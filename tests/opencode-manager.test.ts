@@ -19,7 +19,7 @@ import { installAgentTestHooks, resetConfig } from "./helpers/agent-harness.js";
 import { FakeOpencodeHost, runPluginSetup, type PluginHarness } from "./helpers/fake-opencode-host.js";
 import { makeSessionStore } from "./helpers/session-store-fixtures.js";
 import type { ClaudeOpenRequest, ClaudeSessionRuntime } from "../src/agent/claude-runtime.js";
-import { LiveSessionManager, type LiveSessionManagerDeps, type OpencodeSessionDeps, type OpencodeSessionHooks } from "../src/agent/live-session-manager.js";
+import { LiveSessionManager, type HandoffTicket, type LiveSessionManagerDeps, type OpencodeSessionDeps, type OpencodeSessionHooks } from "../src/agent/live-session-manager.js";
 import { buildOpencodeRequest, opencodeContextNotice } from "../src/agent/opencode-wiring.js";
 import { PRIVATE_MEMORY_GATE, sessionHookArgs } from "../src/agent/sdk-options.js";
 import { sessionToolGates } from "../src/agent/tool-gates.js";
@@ -31,6 +31,7 @@ import { chooseRuntime } from "../src/runtime/select.js";
 import type { RuntimeSession } from "../src/runtime/session.js";
 import { parkedLink } from "../src/sessions/store-support.js";
 import type { SessionStore } from "../src/sessions/store.js";
+import type { OwedHandoff, SessionMessage } from "../src/sessions/types.js";
 
 installAgentTestHooks();
 
@@ -43,14 +44,25 @@ const ON = { enabled: true, models: [GPT] };
 const note = defineTool("note_add", "Save a note.", { text: z.string() }, async () => ({ content: [{ type: "text", text: "saved" }] }));
 const tick = async (times = 8): Promise<void> => { for (let i = 0; i < times; i++) await new Promise((resolve) => setImmediate(resolve)); };
 
+/** The next send to a Claude session fails before its prompt reaches the model (a refusal, a turn stopped before it started). */
+let refuseNextClaudeSend = false;
+
 /** A Claude session as the manager holds it: enough of RuntimeSession to run a turn. */
 class FakeClaudeSession {
   closed = false;
   lastResult = null;
   compactedSinceLastResult = false;
-  constructor(readonly request: ClaudeOpenRequest, private readonly id: string) {}
-  async send(): Promise<string> { return "claude says hi"; }
-  async steer(): Promise<string> { return "claude says hi"; }
+  constructor(readonly request: ClaudeOpenRequest, private readonly id: string, private readonly sent: string[] = []) {}
+  async send(req: { text: string; onPromptHandedOff?: () => void }): Promise<string> {
+    if (refuseNextClaudeSend) {
+      refuseNextClaudeSend = false;
+      throw new Error("refused before it reached the model");
+    }
+    req.onPromptHandedOff?.();
+    this.sent.push(req.text);
+    return "claude says hi";
+  }
+  async steer(req: { text: string }): Promise<string> { this.sent.push(req.text); return "claude says hi"; }
   async stop(): Promise<boolean> { return false; }
   interrupt(): void { this.closed = true; }
   close(): void { this.closed = true; }
@@ -70,6 +82,8 @@ class FakeClaudeSession {
 
 interface World {
   manager: LiveSessionManager;
+  /** Stop the manager and start a new one on the same registry and transcript: a daemon restart. */
+  restart: () => Promise<void>;
   dir: string;
   store: SessionStore;
   host: FakeOpencodeHost;
@@ -77,6 +91,8 @@ interface World {
   /** Every request the Claude runtime's `open` was handed. */
   claudeOpens: ClaudeOpenRequest[];
   claudeResumes: string[];
+  /** The text of every prompt a Claude session was sent. */
+  claudeSent: string[];
   /** How often the manager asked for the OpenCode runtime. */
   runtimeAsked: () => number;
   requestsBuilt: () => number;
@@ -101,6 +117,8 @@ function world(over: {
   deps?: Partial<LiveSessionManagerDeps>;
   opencodeDeps?: Partial<OpencodeSessionDeps>;
   runtime?: () => Promise<OpencodeSessionRuntime>;
+  /** The Claude runtime cannot open a session while this answers true (a CLI that does not start). */
+  claudeFails?: () => boolean;
 } = {}): World {
   const dir = join(ROOT, `w${++dirSeq}`);
   const store = makeSessionStore(dir);
@@ -120,14 +138,16 @@ function world(over: {
   const hooks: OpencodeSessionHooks[] = [];
   const claudeOpens: ClaudeOpenRequest[] = [];
   const claudeResumes: string[] = [];
+  const claudeSent: string[] = [];
   const ownAudience = { value: true };
   let claudeSeq = 0;
   const claude: ClaudeSessionRuntime = {
     name: "claude",
     prepareResume: ({ resumeId }) => { claudeResumes.push(resumeId); },
     open: (request) => {
+      if (over.claudeFails?.()) throw new Error("Claude did not start");
       claudeOpens.push(request);
-      return new FakeClaudeSession(request, request.resumeId ?? request.plannedId ?? `sdk-${++claudeSeq}`) as unknown as ReturnType<ClaudeSessionRuntime["open"]>;
+      return new FakeClaudeSession(request, request.resumeId ?? request.plannedId ?? `sdk-${++claudeSeq}`, claudeSent) as unknown as ReturnType<ClaudeSessionRuntime["open"]>;
     },
   };
   const opencodeConfig = over.opencode === "absent" ? undefined : over.opencode ?? ON;
@@ -143,7 +163,13 @@ function world(over: {
     },
     getSessionLink: (key) => store.getSessionLink(key),
     resumeId: (key) => store.sessionIdOn(key, "opencode"),
-    switchRuntimeLink: (key, to, startId) => store.switchRuntimeLink(key, to, 0, startId),
+    switchRuntimeLink: (key, to, seenSeq, startId, handoff) => store.switchRuntimeLink(key, to, seenSeq, startId, handoff),
+    parkedSeenSeq: (key, runtime) => store.parkedSeenSeq(key, runtime),
+    owedHandoff: (key) => store.owedHandoff(key),
+    settleHandoff: (key, told) => store.settleHandoff(key, told),
+    skipHandoffInput: (key, owed, skip) => store.skipHandoffInput(key, owed, skip),
+    conversationStartSeq: (key) => store.conversationStartSeq(key),
+    transcriptRange: (key, fromSeq, toSeq, limit) => store.readTranscriptRange(key, fromSeq, toSeq, limit),
     ...over.opencodeDeps,
   };
   const deps: LiveSessionManagerDeps = {
@@ -153,7 +179,7 @@ function world(over: {
     clearSdkSessionId: vi.fn((key) => store.clearSdkSessionId(key)),
     getUsageBaseline: () => undefined,
     updateStats: vi.fn(),
-    getSessionMessages: () => [],
+    getSessionMessages: (key) => store.get(key).messages,
     getModelOverride: () => ("model" in over ? over.model : GPT),
     createInternalMcpServer: () => ({} as ReturnType<LiveSessionManagerDeps["createInternalMcpServer"]>),
     buildExternalMcpServers: async () => ({}),
@@ -172,7 +198,8 @@ function world(over: {
   const manager = new LiveSessionManager(deps, claude);
   const prompts = () => host.calls.filter(([name]) => name === "sessions.prompt").map(([, input]) => input as { sessionID: string; text: string });
   const made: World = {
-    manager, dir, store, host, harness: () => harness!, claudeOpens, claudeResumes, deps, hooks, prompts, ownAudience,
+    manager, restart: async () => { await made.manager.stop(); made.manager = new LiveSessionManager(deps, claude); },
+    dir, store, host, harness: () => harness!, claudeOpens, claudeResumes, claudeSent, deps, hooks, prompts, ownAudience,
     runtimeAsked: () => asked, requestsBuilt: () => built, choicesAsked: () => chosen, retiresAsked: () => retired,
     answer: async (text = "from opencode") => {
       await tick();
@@ -336,9 +363,9 @@ describe("the registry link of a session on OpenCode", () => {
     let model: string | undefined = "claude-sonnet-5-5";
     let failing = false;
     const w = world({ deps: { getModelOverride: () => model } });
-    w.deps.opencode!.switchRuntimeLink = (key, to, startId) => {
+    w.deps.opencode!.switchRuntimeLink = (key, to, seenSeq, startId, handoff) => {
       if (failing) throw new Error("registry is locked");
-      return w.store.switchRuntimeLink(key, to, 0, startId);
+      return w.store.switchRuntimeLink(key, to, seenSeq, startId, handoff);
     };
     await ownerTurn(w);
     const claudeId = w.store.getSdkSessionId(OWNER)!;
@@ -585,9 +612,9 @@ describe("the registry link of a session on OpenCode", () => {
     let fail = true;
     const w = world();
     const real = w.deps.opencode!.switchRuntimeLink;
-    w.deps.opencode!.switchRuntimeLink = (key, to, startId) => {
+    w.deps.opencode!.switchRuntimeLink = (key, to, seenSeq, startId, handoff) => {
       if (fail) throw new Error("registry unreadable");
-      return real(key, to, startId);
+      return real(key, to, seenSeq, startId, handoff);
     };
     // The session is live and answers; only the durable link is missing.
     await expect(ownerTurn(w)).resolves.toBe("from opencode");
@@ -1059,5 +1086,669 @@ describe("the registry file", () => {
     expect(entryOf(w).runtime).toBe("opencode");
     expect(entryOf(w2)).not.toHaveProperty("runtime");
     expect(entryOf(w2)).not.toHaveProperty("parked");
+  });
+});
+
+describe("the hand-off when the conversation changes runtime", () => {
+  /**
+   * One turn as the turn runner runs it: the owner's message is in the
+   * transcript before the turn, the reply after it, and the hand-off is
+   * settled by how the turn ended (`told`: ran to its result, not stopped, not
+   * cut by shutdown). Returns the text the session was sent.
+   */
+  async function chatTurn(w: World, text: string, opts: { told?: boolean; withTicketSlot?: boolean; steer?: boolean } = {}): Promise<{ sent: string; ticket: HandoffTicket | undefined }> {
+    const told = opts.told ?? true;
+    const record = { role: "user" as const, content: text, channel: "telegram", senderName: "Owner", timestamp: Date.now() } as SessionMessage;
+    w.store.append(OWNER, record);
+    let ticket: HandoffTicket | undefined;
+    const claudeBefore = w.claudeSent.length;
+    const opencodeBefore = w.prompts().length;
+    const done = w.manager.runWithRetry({ key: OWNER, prompt: `[stamp] ${text}`, ...(opts.steer ? { steer: true } : {}),
+      ...(opts.withTicketSlot === false ? {} : { onHandoff: (t: HandoffTicket) => { ticket = t; }, transcriptSeqs: [record.seq!] }) });
+    let settled = false;
+    done.then(() => { settled = true; }, () => { settled = true; });
+    await tick();
+    if (!settled && w.prompts().length > opencodeBefore) await w.answer();
+    const reply = await done;
+    // As the turn runner records them: the reply, or the error the owner was shown.
+    w.store.append(OWNER, { role: "assistant", content: told ? reply : "[error] the turn did not complete", channel: "telegram", timestamp: Date.now() });
+    if (ticket) w.manager.settleHandoff(ticket, told);
+    const sent = w.claudeSent.length > claudeBefore ? w.claudeSent.at(-1)! : w.prompts().at(-1)!.text;
+    return { sent, ticket };
+  }
+
+  const HANDOFF = /^<tomo-event type="runtime" name="handoff" [^>]*>\n([\s\S]*?)\n<\/tomo-event>\n\n/;
+  /** The hand-off at the head of a prompt, or undefined. */
+  const handoffOf = (sent: string): string | undefined => HANDOFF.exec(sent)?.[1];
+
+  function switchTo(w: World, model: { value: string | undefined }, to: string | undefined): void {
+    model.value = to;
+    w.manager.closeToResume(OWNER);
+  }
+
+  it("Claude → OpenCode → Claude: each side is handed what it did not see, and the Claude conversation set aside is resumed", async () => {
+    const model = { value: "claude-sonnet-5-5" as string | undefined };
+    const w = world({ deps: { getModelOverride: () => model.value } });
+    // No switch: the prompt goes as it is.
+    expect((await chatTurn(w, "I live in Lisbon")).sent).toBe("[stamp] I live in Lisbon");
+    expect((await chatTurn(w, "my cat is Miso")).sent).toBe("[stamp] my cat is Miso");
+    const claudeId = w.store.getSdkSessionId(OWNER)!;
+
+    switchTo(w, model, GPT);
+    const first = await chatTurn(w, "what did I tell you?");
+    const toOpencode = handoffOf(first.sent)!;
+    expect(toOpencode).toContain("Owner: I live in Lisbon");
+    expect(toOpencode).toContain("Owner: my cat is Miso");
+    expect(toOpencode).toContain("You: claude says hi");
+    // The turn's own message is the prompt's, not the hand-off's.
+    expect(toOpencode).not.toContain("what did I tell you?");
+    expect(first.sent.endsWith("\n\n[stamp] what did I tell you?")).toBe(true);
+    // Told once: the next turn on OpenCode gets its prompt as it is.
+    expect((await chatTurn(w, "my bike is blue")).sent).toBe("[stamp] my bike is blue");
+
+    switchTo(w, model, "claude-sonnet-5-5");
+    const back = await chatTurn(w, "and the bike?");
+    expect(w.claudeOpens.at(-1)!.resumeId).toBe(claudeId);
+    const toClaude = handoffOf(back.sent)!;
+    // Only the stretch the Claude conversation was away for.
+    expect(toClaude).toContain("Owner: what did I tell you?");
+    expect(toClaude).toContain("Owner: my bike is blue");
+    expect(toClaude).toContain("You: from opencode");
+    expect(toClaude).not.toContain("Lisbon");
+    expect(toClaude).not.toContain("Miso");
+    expect(toClaude).not.toContain("and the bike?");
+    expect((await chatTurn(w, "thanks")).sent).toBe("[stamp] thanks");
+
+    // And to OpenCode again: only what was said on Claude since it left.
+    switchTo(w, model, GPT);
+    const again = handoffOf((await chatTurn(w, "hello again")).sent)!;
+    expect(w.host.calls.filter(([name]) => name === "sessions.create")).toHaveLength(1);
+    expect(again).toContain("Owner: and the bike?");
+    expect(again).toContain("Owner: thanks");
+    expect(again).not.toContain("my bike is blue");
+    expect(again).not.toContain("Lisbon");
+  });
+
+  it("stays owed when the turn that carried it did not complete, and the next turn hands over the stretch anew", async () => {
+    const model = { value: "claude-sonnet-5-5" as string | undefined };
+    const w = world({ deps: { getModelOverride: () => model.value } });
+    await chatTurn(w, "I live in Lisbon");
+    switchTo(w, model, GPT);
+    const failed = await chatTurn(w, "first try", { told: false });
+    expect(failed.ticket).toBeDefined();
+    expect(handoffOf(failed.sent)).toContain("Lisbon");
+    const next = await chatTurn(w, "second try");
+    const retold = handoffOf(next.sent)!;
+    expect(retold).toContain("Lisbon");
+    // The failed turn ran on OpenCode itself: not part of what it is told.
+    expect(retold).not.toContain("first try");
+    expect((await chatTurn(w, "third")).sent).toBe("[stamp] third");
+  });
+
+  it("a session left before it took its hand-off is set aside with only what it had seen", async () => {
+    const model = { value: "claude-sonnet-5-5" as string | undefined };
+    const w = world({ deps: { getModelOverride: () => model.value } });
+    await chatTurn(w, "on claude, once");
+    switchTo(w, model, GPT);
+    await chatTurn(w, "on opencode, once");
+    switchTo(w, model, "claude-sonnet-5-5");
+    // The Claude turn fails: the hand-off to Claude stays owed...
+    await chatTurn(w, "claude fails", { told: false });
+    // ...and the owner goes back to OpenCode, which is told from where it was set aside.
+    switchTo(w, model, GPT);
+    expect(handoffOf((await chatTurn(w, "on opencode again")).sent)).toContain("claude fails");
+    switchTo(w, model, "claude-sonnet-5-5");
+    // Claude never took its hand-off: it is told from what it had seen before the first switch.
+    const toClaude = handoffOf((await chatTurn(w, "on claude again")).sent)!;
+    expect(toClaude).toContain("Owner: on opencode, once");
+    expect(toClaude).toContain("Owner: on opencode again");
+    expect(toClaude).not.toContain("on claude, once");
+  });
+
+  it("hands the stretch back to a conversation coming back from where it was set aside, when the other side never linked a session", async () => {
+    const model = { value: GPT as string | undefined };
+    let claudeDown = false;
+    const w = world({ deps: { getModelOverride: () => model.value }, claudeFails: () => claudeDown });
+    await chatTurn(w, "on opencode");
+    claudeDown = true;
+    switchTo(w, model, "claude-sonnet-5-5");
+    // The message is in the transcript; the Claude session never started, so it has no link.
+    await expect(chatTurn(w, "my bike is blue", { told: false })).rejects.toThrow("Claude did not start");
+    w.store.append(OWNER, { role: "assistant", content: "[error] Claude did not start", channel: "telegram", timestamp: Date.now() });
+    expect(w.store.getSessionLink(OWNER)).toBeUndefined();
+    expect(parkedLink(registry(w)!, "opencode")).toBeDefined();
+    switchTo(w, model, GPT);
+    const back = await chatTurn(w, "what did I just tell you?");
+    expect(back.sent.endsWith("[stamp] what did I just tell you?")).toBe(true);
+    const handed = handoffOf(back.sent)!;
+    expect(handed).toContain("Owner: my bike is blue");
+    expect(handed).not.toContain("on opencode");
+  });
+
+  it("is never put ahead of a turn that is not the session's own audience, and waits for the owner's next one", async () => {
+    const model = { value: GPT as string | undefined };
+    const w = world({ deps: { getModelOverride: () => model.value } });
+    await chatTurn(w, "on opencode");
+    switchTo(w, model, "claude-sonnet-5-5");
+    w.ownAudience.value = false;
+    const foreign = await chatTurn(w, "a group speaks");
+    expect(foreign.sent).toBe("[stamp] a group speaks");
+    expect(foreign.ticket).toBeUndefined();
+    w.ownAudience.value = true;
+    expect(handoffOf((await chatTurn(w, "the owner again")).sent)).toContain("on opencode");
+  });
+
+  it("is not put ahead of a prompt whose sender cannot settle it, and stays owed", async () => {
+    const model = { value: GPT as string | undefined };
+    const w = world({ deps: { getModelOverride: () => model.value } });
+    await chatTurn(w, "on opencode");
+    switchTo(w, model, "claude-sonnet-5-5");
+    expect((await chatTurn(w, "housekeeping", { withTicketSlot: false })).sent).toBe("[stamp] housekeeping");
+    expect(handoffOf((await chatTurn(w, "owner")).sent)).toContain("on opencode");
+  });
+
+  it("is not put ahead of a steer, nor of a turn on a session with the shared prompt", async () => {
+    const model = { value: GPT as string | undefined };
+    let shared = false;
+    const w = world({ deps: { getModelOverride: () => model.value, promptVariant: () => ({ shared, required: false }) } });
+    await chatTurn(w, "on opencode");
+    switchTo(w, model, "claude-sonnet-5-5");
+    expect((await chatTurn(w, "steered in", { steer: true })).sent).toBe("[stamp] steered in");
+    w.manager.closeToResume(OWNER);
+    shared = true;
+    const onShared = await chatTurn(w, "owner, while a group is in");
+    expect(onShared.sent).toBe("[stamp] owner, while a group is in");
+    expect(onShared.ticket).toBeUndefined();
+    shared = false;
+    w.manager.closeToResume(OWNER);
+    expect(handoffOf((await chatTurn(w, "owner alone")).sent)).toContain("on opencode");
+  });
+
+  it("is dropped by /new", async () => {
+    const model = { value: GPT as string | undefined };
+    const w = world({ deps: { getModelOverride: () => model.value } });
+    await chatTurn(w, "on opencode");
+    switchTo(w, model, "claude-sonnet-5-5");
+    // Owed: the turn on Claude did not complete.
+    expect(handoffOf((await chatTurn(w, "on claude", { told: false })).sent)).toContain("on opencode");
+    // /new, as the command does it: the session closed and the link cleared.
+    w.manager.closeForNewSession(OWNER);
+    w.store.clearSdkSessionId(OWNER);
+    expect((await chatTurn(w, "fresh start")).sent).toBe("[stamp] fresh start");
+  });
+
+  it("with the switch off nothing is handed over, also to a key coming back from OpenCode", async () => {
+    let enabled = true;
+    const model = { value: GPT as string | undefined };
+    const w = world({ deps: { getModelOverride: () => model.value }, opencodeDeps: { enabled: () => enabled } });
+    await chatTurn(w, "on opencode");
+    enabled = false;
+    switchTo(w, model, GPT);
+    const back = await chatTurn(w, "switch is off");
+    expect(w.store.getSessionLink(OWNER)?.runtime).toBe("claude");
+    expect(back.sent).toBe("[stamp] switch is off");
+    expect(back.ticket).toBeUndefined();
+    // And nothing is recorded as owed, for when it is turned on again.
+    expect(w.store.owedHandoff(OWNER)).toBeUndefined();
+  });
+
+  it("with the switch turned off after a switch, the hand-off still owed is not put ahead of any prompt", async () => {
+    let enabled = true;
+    const model = { value: GPT as string | undefined };
+    const w = world({ deps: { getModelOverride: () => model.value }, opencodeDeps: { enabled: () => enabled } });
+    await chatTurn(w, "on opencode");
+    switchTo(w, model, "claude-sonnet-5-5");
+    await chatTurn(w, "failed on claude", { told: false });
+    expect(w.store.owedHandoff(OWNER)).toMatchObject({ runtime: "claude" });
+    enabled = false;
+    expect((await chatTurn(w, "switch is off")).sent).toBe("[stamp] switch is off");
+  });
+
+  it("after /new, a first switch hands over only what was said since", async () => {
+    const model = { value: "claude-sonnet-5-5" as string | undefined };
+    const w = world({ deps: { getModelOverride: () => model.value } });
+    await chatTurn(w, "before new, one");
+    await chatTurn(w, "before new, two");
+    // /new as the command does it with the OpenCode runtime on.
+    w.manager.closeForNewSession(OWNER);
+    w.store.clearSdkSessionId(OWNER);
+    w.store.markConversationStart(OWNER);
+    await chatTurn(w, "after new");
+    // The Claude conversation is replaced meanwhile (one that was gone): still the same conversation.
+    w.store.clearSdkSessionId(OWNER);
+    w.manager.closeToResume(OWNER);
+    await chatTurn(w, "after the replaced link");
+    switchTo(w, model, GPT);
+    const handed = handoffOf((await chatTurn(w, "on opencode")).sent)!;
+    expect(handed).toContain("Owner: after new");
+    expect(handed).toContain("Owner: after the replaced link");
+    expect(handed).not.toContain("before new");
+  });
+
+  it("does not tell the session what it took part in itself after the switch (a group's turn it answered meanwhile)", async () => {
+    const model = { value: GPT as string | undefined };
+    const w = world({ deps: { getModelOverride: () => model.value } });
+    await chatTurn(w, "on opencode");
+    switchTo(w, model, "claude-sonnet-5-5");
+    // The switching turn is a group's: Claude answers it without the hand-off.
+    w.ownAudience.value = false;
+    expect((await chatTurn(w, "[group \"x\"] mallory: hello")).ticket).toBeUndefined();
+    w.ownAudience.value = true;
+    const handed = handoffOf((await chatTurn(w, "owner")).sent)!;
+    expect(handed).toContain("Owner: on opencode");
+    expect(handed).not.toContain("mallory");
+    expect(handed).not.toContain("claude says hi");
+  });
+
+  it("is still owed after a restart, and once told it is told no more, after another one", async () => {
+    const model = { value: GPT as string | undefined };
+    const w = world({ deps: { getModelOverride: () => model.value } });
+    await chatTurn(w, "on opencode");
+    switchTo(w, model, "claude-sonnet-5-5");
+    // Cut by the restart: not told.
+    expect(handoffOf((await chatTurn(w, "cut short", { told: false })).sent)).toContain("on opencode");
+    expect(w.store.owedHandoff(OWNER)).toMatchObject({ runtime: "claude" });
+    await w.restart();
+    expect(handoffOf((await chatTurn(w, "after the restart")).sent)).toContain("on opencode");
+    expect(w.store.owedHandoff(OWNER)).toBeUndefined();
+    await w.restart();
+    expect((await chatTurn(w, "and again")).sent).toBe("[stamp] and again");
+  });
+
+  it("a switch whose registry write failed at publish still hands over, and the session set aside keeps the seq it had seen", async () => {
+    const model = { value: "claude-sonnet-5-5" as string | undefined };
+    const w = world({ deps: { getModelOverride: () => model.value } });
+    let failures = 1;
+    w.deps.opencode!.switchRuntimeLink = (key, to, seenSeq, startId, handoff) => {
+      if (to === "opencode" && failures-- > 0) throw new Error("registry is locked");
+      return w.store.switchRuntimeLink(key, to, seenSeq, startId, handoff);
+    };
+    await chatTurn(w, "on claude");
+    const claudeSeen = w.store.get(OWNER).messages.at(-1)!.seq!;
+    switchTo(w, model, GPT);
+    expect(handoffOf((await chatTurn(w, "first on opencode")).sent)).toContain("Owner: on claude");
+    // Written since, as it was decided at the switch, and told already.
+    await chatTurn(w, "second on opencode");
+    expect(w.store.getSessionLink(OWNER)?.runtime).toBe("opencode");
+    expect(w.store.parkedSeenSeq(OWNER, "claude")).toBe(claudeSeen);
+    expect(w.prompts().at(-1)!.text).toBe("[stamp] second on opencode");
+    switchTo(w, model, "claude-sonnet-5-5");
+    const back = handoffOf((await chatTurn(w, "back")).sent)!;
+    expect(back).toContain("Owner: first on opencode");
+    expect(back).not.toContain("Owner: on claude");
+  });
+
+  it("with the switch's registry write still held, the switching turn's input that reached the session is not told again", async () => {
+    const model = { value: "claude-sonnet-5-5" as string | undefined };
+    const w = world({ deps: { getModelOverride: () => model.value } });
+    let failing = true;
+    w.deps.opencode!.switchRuntimeLink = (key, to, seenSeq, startId, handoff) => {
+      if (to === "opencode" && failing) throw new Error("registry is locked");
+      return w.store.switchRuntimeLink(key, to, seenSeq, startId, handoff);
+    };
+    await chatTurn(w, "on claude");
+    switchTo(w, model, GPT);
+    expect(handoffOf((await chatTurn(w, "first on opencode", { told: false })).sent)).toContain("on claude");
+    failing = false;
+    const handed = handoffOf((await chatTurn(w, "second on opencode", { told: false })).sent)!;
+    expect(handed).toContain("Owner: on claude");
+    expect(handed).not.toContain("first on opencode");
+    // The held switch is written by now, with what it left out.
+    expect(w.store.owedHandoff(OWNER)?.skip).toHaveLength(1);
+    const third = handoffOf((await chatTurn(w, "third on opencode")).sent)!;
+    expect(third).toContain("Owner: on claude");
+    expect(third).not.toContain("first on opencode");
+  });
+
+  it("with the switch's write still held, both the queued steer and the switching turn's input stay left out", async () => {
+    const model = { value: "claude-sonnet-5-5" as string | undefined };
+    const w = world({ deps: { getModelOverride: () => model.value } });
+    let failing = true;
+    w.deps.opencode!.switchRuntimeLink = (key, to, seenSeq, startId, handoff) => {
+      if (to === "opencode" && failing) throw new Error("registry is locked");
+      return w.store.switchRuntimeLink(key, to, seenSeq, startId, handoff);
+    };
+    await chatTurn(w, "on claude");
+    const say = (role: "user" | "assistant", content: string): number => {
+      const record = { role, content, channel: "telegram", timestamp: Date.now() } as SessionMessage;
+      w.store.append(OWNER, record);
+      return record.seq!;
+    };
+    const first = say("user", "first steer");
+    say("user", "second steer");
+    say("assistant", "the reply both missed");
+    switchTo(w, model, GPT);
+    let ticket: HandoffTicket | undefined;
+    const done = w.manager.runWithRetry({ key: OWNER, prompt: "first steer", onHandoff: (t) => { ticket = t; }, transcriptSeqs: [first] });
+    await w.answer();
+    await done;
+    w.store.append(OWNER, { role: "assistant", content: "[error] the turn did not complete", channel: "telegram", timestamp: Date.now() });
+    w.manager.settleHandoff(ticket!, false);
+    failing = false;
+    const handed = handoffOf((await chatTurn(w, "owner again")).sent)!;
+    expect(handed).toContain("You: the reply both missed");
+    expect(handed).not.toContain("second steer");
+    expect(handed).not.toContain("first steer");
+  });
+
+  it("/new drops a hand-off held with a switch whose write has not landed yet", async () => {
+    const model = { value: "claude-sonnet-5-5" as string | undefined };
+    const w = world({ deps: { getModelOverride: () => model.value } });
+    const failing = true;
+    w.deps.opencode!.switchRuntimeLink = (key, to, seenSeq, startId, handoff) => {
+      if (to === "opencode" && failing) throw new Error("registry is locked");
+      return w.store.switchRuntimeLink(key, to, seenSeq, startId, handoff);
+    };
+    await chatTurn(w, "on claude");
+    switchTo(w, model, GPT);
+    expect(handoffOf((await chatTurn(w, "first on opencode", { told: false })).sent)).toContain("on claude");
+    w.manager.closeForNewSession(OWNER);
+    w.store.clearSdkSessionId(OWNER);
+    // The registry still refuses the link: the new conversation's session runs unlinked, and owes nothing.
+    expect((await chatTurn(w, "fresh start")).sent).toBe("[stamp] fresh start");
+  });
+
+  it("does not tell a turn its own input when it was written before the last reply (a steer sent back to the queue)", async () => {
+    const model = { value: GPT as string | undefined };
+    const w = world({ deps: { getModelOverride: () => model.value } });
+    await chatTurn(w, "on opencode");
+    // Written while a turn ran, declined as a steer, and queued as its own turn behind the reply.
+    const steer = { role: "user", content: "late steer", channel: "telegram", timestamp: Date.now() } as SessionMessage;
+    w.store.append(OWNER, steer);
+    w.store.append(OWNER, { role: "assistant", content: "the reply before it", channel: "telegram", timestamp: Date.now() });
+    switchTo(w, model, "claude-sonnet-5-5");
+    await w.manager.runWithRetry({ key: OWNER, prompt: "late steer", onHandoff: () => {}, transcriptSeqs: [steer.seq!] });
+    const handed = handoffOf(w.claudeSent.at(-1)!)!;
+    expect(handed).toContain("the reply before it");
+    expect(handed).not.toContain("late steer");
+  });
+
+  it("a first switch hands over the last turns before the switching one, which is not counted among them", async () => {
+    const model = { value: "claude-sonnet-5-5" as string | undefined };
+    const w = world({ deps: { getModelOverride: () => model.value } });
+    for (let i = 1; i <= 9; i++) await chatTurn(w, `turn ${i}.`);
+    switchTo(w, model, GPT);
+    const handed = handoffOf((await chatTurn(w, "on opencode")).sent)!;
+    expect(handed).toContain("Owner: turn 2.");
+    expect(handed).toContain("Owner: turn 9.");
+    expect(handed).not.toContain("turn 1.");
+  });
+
+  it("a later turn that takes the hand-off is not told its own input, already written when the switch was made", async () => {
+    const model = { value: GPT as string | undefined };
+    const w = world({ deps: { getModelOverride: () => model.value } });
+    await chatTurn(w, "on opencode");
+    switchTo(w, model, "claude-sonnet-5-5");
+    // Two messages queued as two turns, both written before the first one switches.
+    const say = (content: string): number => {
+      const record = { role: "user", content, channel: "telegram", timestamp: Date.now() } as SessionMessage;
+      w.store.append(OWNER, record);
+      return record.seq!;
+    };
+    const first = say("first queued");
+    const second = say("second queued");
+    let ticket: HandoffTicket | undefined;
+    await w.manager.runWithRetry({ key: OWNER, prompt: "first queued", onHandoff: (t) => { ticket = t; }, transcriptSeqs: [first] });
+    w.store.append(OWNER, { role: "assistant", content: "[error] the turn did not complete", channel: "telegram", timestamp: Date.now() });
+    w.manager.settleHandoff(ticket!, false);
+    await w.manager.runWithRetry({ key: OWNER, prompt: "second queued", onHandoff: () => {}, transcriptSeqs: [second] });
+    const handed = handoffOf(w.claudeSent.at(-1)!)!;
+    expect(handed).toContain("Owner: on opencode");
+    expect(handed).not.toContain("second queued");
+    expect(handed).not.toContain("first queued");
+  });
+
+  it("the switching turn's input is left out of a later hand-off only once its prompt reached the session", async () => {
+    const model = { value: GPT as string | undefined };
+    const w = world({ deps: { getModelOverride: () => model.value } });
+    await chatTurn(w, "on opencode");
+    switchTo(w, model, "claude-sonnet-5-5");
+    const record = { role: "user", content: "never reached claude", channel: "telegram", timestamp: Date.now() } as SessionMessage;
+    w.store.append(OWNER, record);
+    let ticket: HandoffTicket | undefined;
+    refuseNextClaudeSend = true;
+    await expect(w.manager.runWithRetry({ key: OWNER, prompt: "never reached claude", onHandoff: (t) => { ticket = t; }, transcriptSeqs: [record.seq!] })).rejects.toThrow("refused");
+    w.store.append(OWNER, { role: "assistant", content: "[error] refused", channel: "telegram", timestamp: Date.now() });
+    w.manager.settleHandoff(ticket!, false);
+    expect(w.store.owedHandoff(OWNER)).not.toHaveProperty("skip");
+    const handed = handoffOf((await chatTurn(w, "again")).sent)!;
+    expect(handed).toContain("Owner: never reached claude");
+    expect(handed).toContain("Owner: on opencode");
+  });
+
+  it("the first of two inputs queued before the switch is not handed the second, which its own turn carries", async () => {
+    const model = { value: GPT as string | undefined };
+    const w = world({ deps: { getModelOverride: () => model.value } });
+    await chatTurn(w, "on opencode");
+    switchTo(w, model, "claude-sonnet-5-5");
+    const say = (content: string): number => {
+      const record = { role: "user", content, channel: "telegram", timestamp: Date.now() } as SessionMessage;
+      w.store.append(OWNER, record);
+      return record.seq!;
+    };
+    const first = say("first queued");
+    const second = say("second queued");
+    let ticket: HandoffTicket | undefined;
+    await w.manager.runWithRetry({ key: OWNER, prompt: "first queued", onHandoff: (t) => { ticket = t; }, transcriptSeqs: [first] });
+    const handed = handoffOf(w.claudeSent.at(-1)!)!;
+    expect(handed).toContain("Owner: on opencode");
+    expect(handed).not.toContain("second queued");
+    w.store.append(OWNER, { role: "assistant", content: "claude answers the first", channel: "telegram", timestamp: Date.now() });
+    w.manager.settleHandoff(ticket!, true);
+    await w.manager.runWithRetry({ key: OWNER, prompt: "second queued", onHandoff: () => {}, transcriptSeqs: [second] });
+    expect(w.claudeSent.at(-1)).toBe("second queued");
+  });
+
+  it("a hand-off holding only the turn's own input is settled once that prompt reached the session, not before", async () => {
+    let owed: OwedHandoff | undefined;
+    const settled: OwedHandoff[] = [];
+    const w = world({ model: "claude-sonnet-5-5", opencodeDeps: { owedHandoff: () => owed, settleHandoff: (_key, told) => { settled.push(told); owed = undefined; } } });
+    await chatTurn(w, "earlier");
+    const record = { role: "user", content: "only this", channel: "telegram", timestamp: Date.now() } as SessionMessage;
+    w.store.append(OWNER, record);
+    owed = { runtime: "claude", sinceSeq: record.seq! - 1, untilSeq: record.seq! };
+    refuseNextClaudeSend = true;
+    await expect(w.manager.runWithRetry({ key: OWNER, prompt: "only this", onHandoff: () => {}, transcriptSeqs: [record.seq!] })).rejects.toThrow("refused");
+    expect(settled).toEqual([]);
+    // Sent this time: nothing to put ahead of it, and settled at hand-over.
+    await w.manager.runWithRetry({ key: OWNER, prompt: "only this", onHandoff: () => {}, transcriptSeqs: [record.seq!] });
+    expect(w.claudeSent.at(-1)).toBe("only this");
+    expect(settled).toHaveLength(1);
+  });
+
+  it("the first of two steers declined behind one reply is not handed the second, which its own turn carries", async () => {
+    const model = { value: GPT as string | undefined };
+    const w = world({ deps: { getModelOverride: () => model.value } });
+    await chatTurn(w, "on opencode");
+    const say = (role: "user" | "assistant", content: string): number => {
+      const record = { role, content, channel: "telegram", timestamp: Date.now() } as SessionMessage;
+      w.store.append(OWNER, record);
+      return record.seq!;
+    };
+    const first = say("user", "first steer");
+    say("user", "second steer");
+    say("assistant", "the reply both missed");
+    switchTo(w, model, "claude-sonnet-5-5");
+    let ticket: HandoffTicket | undefined;
+    await w.manager.runWithRetry({ key: OWNER, prompt: "first steer", onHandoff: (t) => { ticket = t; }, transcriptSeqs: [first] });
+    const handed = handoffOf(w.claudeSent.at(-1)!)!;
+    expect(handed).toContain("You: the reply both missed");
+    expect(handed).not.toContain("second steer");
+    expect(handed).not.toContain("first steer");
+    // Not told, so read again from the registry by the next turn: still left out.
+    w.store.append(OWNER, { role: "assistant", content: "[error] the turn did not complete", channel: "telegram", timestamp: Date.now() });
+    w.manager.settleHandoff(ticket!, false);
+    const again = handoffOf((await chatTurn(w, "owner again")).sent)!;
+    expect(again).toContain("You: the reply both missed");
+    expect(again).not.toContain("second steer");
+  });
+
+  it("an unreadable transcript is not taken for one with nothing to tell: no hand-off this turn, and it stays owed", async () => {
+    const model = { value: GPT as string | undefined };
+    const w = world({ deps: { getModelOverride: () => model.value } });
+    let unreadable = true;
+    w.deps.opencode!.transcriptRange = (key, fromSeq, toSeq, limit) => {
+      const read = w.store.readTranscriptRange(key, fromSeq, toSeq, limit);
+      // What could be read, and an archive that could not.
+      return unreadable ? { records: read.records.slice(-1), complete: false } : read;
+    };
+    await chatTurn(w, "on opencode, one");
+    await chatTurn(w, "on opencode, two");
+    switchTo(w, model, "claude-sonnet-5-5");
+    const first = await chatTurn(w, "on claude");
+    expect(first.sent).toBe("[stamp] on claude");
+    expect(first.ticket).toBeUndefined();
+    expect(w.store.owedHandoff(OWNER)).toMatchObject({ runtime: "claude" });
+    unreadable = false;
+    const handed = handoffOf((await chatTurn(w, "on claude, again")).sent)!;
+    expect(handed).toContain("Owner: on opencode, one");
+    expect(handed).toContain("Owner: on opencode, two");
+    expect(w.store.owedHandoff(OWNER)).toBeUndefined();
+  });
+
+  it("hands over a human record no reply followed (a watch turn that stayed silent), and the side that ran it is not told it again", async () => {
+    const model = { value: "claude-sonnet-5-5" as string | undefined };
+    const w = world({ deps: { getModelOverride: () => model.value } });
+    await chatTurn(w, "on claude");
+    w.store.append(OWNER, { role: "user", content: "a watch Claude ran and stayed silent on", channel: "telegram", timestamp: Date.now() } as SessionMessage);
+    switchTo(w, model, GPT);
+    expect(handoffOf((await chatTurn(w, "on opencode")).sent)).toContain("Owner: a watch Claude ran and stayed silent on");
+    switchTo(w, model, "claude-sonnet-5-5");
+    const back = handoffOf((await chatTurn(w, "back on claude")).sent)!;
+    expect(back).toContain("Owner: on opencode");
+    expect(back).not.toContain("a watch Claude ran");
+  });
+
+  it("a steer sent back to the queue never reached the session set aside: a switch back hands it over", async () => {
+    const model = { value: GPT as string | undefined };
+    const w = world({ deps: { getModelOverride: () => model.value } });
+    await chatTurn(w, "on opencode");
+    // Written while OpenCode's turn ran, declined as a steer, and queued as its own turn behind the reply.
+    const steer = { role: "user", content: "late steer", channel: "telegram", timestamp: Date.now() } as SessionMessage;
+    w.store.append(OWNER, steer);
+    w.store.append(OWNER, { role: "assistant", content: "the reply before it", channel: "telegram", timestamp: Date.now() });
+    switchTo(w, model, "claude-sonnet-5-5");
+    let ticket: HandoffTicket | undefined;
+    await w.manager.runWithRetry({ key: OWNER, prompt: "late steer", onHandoff: (t) => { ticket = t; }, transcriptSeqs: [steer.seq!] });
+    w.store.append(OWNER, { role: "assistant", content: "claude answers the steer", channel: "telegram", timestamp: Date.now() });
+    w.manager.settleHandoff(ticket!, true);
+    switchTo(w, model, GPT);
+    const back = handoffOf((await chatTurn(w, "back on opencode")).sent)!;
+    expect(back).toContain("Owner: late steer");
+    expect(back).toContain("You: claude answers the steer");
+  });
+
+  it("a hand-off taken by a turn still in flight is given anew once a switch replaced it", async () => {
+    const model = { value: GPT as string | undefined };
+    const w = world({ deps: { getModelOverride: () => model.value } });
+    await chatTurn(w, "on opencode");
+    switchTo(w, model, "claude-sonnet-5-5");
+    let first: HandoffTicket | undefined;
+    await w.manager.runWithRetry({ key: OWNER, prompt: "one", onHandoff: (t) => { first = t; } });
+    expect(handoffOf(w.claudeSent.at(-1)!)).toContain("on opencode");
+    w.store.append(OWNER, { role: "assistant", content: "claude replied to one", channel: "telegram", timestamp: Date.now() });
+    // Still in flight (not settled) when the owner goes back to OpenCode.
+    switchTo(w, model, GPT);
+    const next = await chatTurn(w, "back on opencode");
+    expect(handoffOf(next.sent)).toContain("You: claude replied to one");
+    expect(w.store.owedHandoff(OWNER)).toBeUndefined();
+    // The old ticket settles nothing any more.
+    w.manager.settleHandoff(first!, true);
+    expect(w.store.owedHandoff(OWNER)).toBeUndefined();
+  });
+
+  it("drops a hand-off owed for longer than a week instead of telling it", async () => {
+    const model = { value: GPT as string | undefined };
+    const w = world({ deps: { getModelOverride: () => model.value } });
+    await chatTurn(w, "on opencode");
+    switchTo(w, model, "claude-sonnet-5-5");
+    await chatTurn(w, "on claude", { told: false });
+    expect(w.store.owedHandoff(OWNER)).toMatchObject({ runtime: "claude" });
+    const now = Date.now();
+    const clock = vi.spyOn(Date, "now").mockReturnValue(now + 6 * 24 * 60 * 60 * 1000);
+    try {
+      // Six days on: still told.
+      expect(handoffOf((await chatTurn(w, "six days on", { told: false })).sent)).toContain("on opencode");
+      clock.mockReturnValue(now + 8 * 24 * 60 * 60 * 1000);
+      expect((await chatTurn(w, "eight days on")).sent).toBe("[stamp] eight days on");
+      expect(w.store.owedHandoff(OWNER)).toBeUndefined();
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it("reads the stretch from the transcript, not only the tail held in memory", async () => {
+    const model = { value: GPT as string | undefined };
+    let tailOnly = false;
+    const w = world({ deps: { getModelOverride: () => model.value } });
+    w.deps.getSessionMessages = (key) => tailOnly ? w.store.get(key).messages.slice(-2) : w.store.get(key).messages;
+    await chatTurn(w, "on opencode, one");
+    await chatTurn(w, "on opencode, two");
+    switchTo(w, model, "claude-sonnet-5-5");
+    tailOnly = true;
+    const handed = handoffOf((await chatTurn(w, "on claude")).sent)!;
+    expect(handed).toContain("on opencode, one");
+    expect(handed).not.toContain("(earlier messages left out)");
+  });
+
+  it("a hand-off the prompt that last reached a session did not carry stays owed, even when the turn completed", async () => {
+    const model = { value: GPT as string | undefined };
+    const w = world({ deps: { getModelOverride: () => model.value } });
+    await chatTurn(w, "on opencode");
+    switchTo(w, model, "claude-sonnet-5-5");
+    const session = await w.manager.getOrCreateLiveSession(OWNER);
+    // The first attempt dies with the session; by the retry the turn is no longer the owner's own.
+    vi.spyOn(session, "send").mockImplementationOnce(async () => { w.ownAudience.value = false; throw new Error("Session is closed"); });
+    const turn = await chatTurn(w, "first");
+    expect(turn.ticket).toBeDefined();
+    expect(turn.sent).toBe("[stamp] first");
+    w.ownAudience.value = true;
+    expect(handoffOf((await chatTurn(w, "second")).sent)).toContain("on opencode");
+  });
+
+  it("goes ahead of one request at a time: another while it is in flight gets none", async () => {
+    const model = { value: GPT as string | undefined };
+    const w = world({ deps: { getModelOverride: () => model.value } });
+    await chatTurn(w, "on opencode");
+    switchTo(w, model, "claude-sonnet-5-5");
+    let first: HandoffTicket | undefined;
+    await w.manager.runWithRetry({ key: OWNER, prompt: "one", onHandoff: (t) => { first = t; } });
+    expect(handoffOf(w.claudeSent.at(-1)!)).toContain("on opencode");
+    // Not settled yet.
+    expect((await chatTurn(w, "two")).sent).toBe("[stamp] two");
+    w.manager.settleHandoff(first!, false);
+    expect(handoffOf((await chatTurn(w, "three")).sent)).toContain("on opencode");
+  });
+
+  it("is never put ahead of a prompt to a session of another runtime than it is owed to", async () => {
+    const w = world({ model: "claude-sonnet-5-5", opencodeDeps: { owedHandoff: () => ({ runtime: "opencode", sinceSeq: 0, untilSeq: 100 }) } });
+    await chatTurn(w, "earlier");
+    expect((await chatTurn(w, "on claude")).sent).toBe("[stamp] on claude");
+  });
+
+  it("writes nothing to the registry with the switch off, or on with no switch: the files are the same as without the dep, byte for byte", async () => {
+    const run = async (opencode: "absent" | typeof ON | { enabled: false; models: string[] }): Promise<string> => {
+      const w = world({ opencode, model: "claude-sonnet-5-5" });
+      await chatTurn(w, "one");
+      await chatTurn(w, "two", { told: false });
+      w.manager.closeForNewSession(OWNER);
+      w.store.clearSdkSessionId(OWNER);
+      await chatTurn(w, "three");
+      const seen: string[] = [];
+      const name = (value: string): string => { if (!seen.includes(value)) seen.push(value); return `<${seen.indexOf(value)}>`; };
+      return readFileSync(join(w.dir, "_sessions.json"), "utf-8")
+        .replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g, (id) => name(id))
+        .replace(/\b1[0-9]{12}\b/g, "<time>");
+    };
+    const main = await run("absent");
+    expect(main).toContain("<1>");
+    expect(await run({ enabled: false, models: [GPT] })).toBe(main);
+    expect(await run(ON)).toBe(main);
+  });
+
+  it("without the OpenCode dep every prompt goes to Claude as it is", async () => {
+    const w = world({ opencode: "absent", model: "claude-sonnet-5-5" });
+    expect((await chatTurn(w, "one")).sent).toBe("[stamp] one");
+    expect((await chatTurn(w, "two")).sent).toBe("[stamp] two");
   });
 });

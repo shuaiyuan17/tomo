@@ -1,7 +1,7 @@
 import { mkdirSync, appendFileSync, readFileSync, writeFileSync, existsSync, unlinkSync, renameSync, statSync, readdirSync, openSync, closeSync, linkSync, copyFileSync, type BigIntStats } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { basename, join } from "node:path";
-import type { ParkedLink, Session, SessionMessage, SessionEntry, SessionLink, SessionRegistry, SessionStats, ReplyTarget, UsageBaseline, UsageDelta } from "./types.js";
+import type { OwedHandoff, ParkedLink, Session, SessionMessage, SessionEntry, SessionLink, SessionRegistry, SessionStats, ReplyTarget, UsageBaseline, UsageDelta } from "./types.js";
 import { isDmSessionKey } from "./keys.js";
 import { isRecord } from "../is-record.js";
 import { log } from "../logger.js";
@@ -31,7 +31,7 @@ import { usableSeq, usableTimestamp, sortByRecordTime } from "./transcript-order
 import * as transcriptSearch from "./transcript-search.js";
 import type { RecallScanBudget, TranscriptRecall } from "./transcript-search.js";
 import {
-  claudeSessionId, claudeSessionIdsOf, entryRuntime, hasParkedLinks, holdsUnrunnableLink, parkedLink, renameIfPresent, setEntryRuntime, stubMetadata, sameFileOnDisk, unlinkIfPresent, warnOnce,
+  claudeSessionId, claudeSessionIdsOf, entryRuntime, hasParkedLinks, holdsUnrunnableLink, owedHandoffOf, parkedLink, startSeqOf, renameIfPresent, setEntryRuntime, stubMetadata, sameFileOnDisk, unlinkIfPresent, warnOnce,
   type TranscriptReadFile,
 } from "./store-support.js";
 
@@ -457,6 +457,11 @@ export class SessionStore {
     return transcriptSearch.searchTranscript(this.transcriptSource(), key, opts);
   }
 
+  /** The records with seq in [fromSeq, toSeq], and whether all of the transcript could be read; see `readTranscriptSeqRange` in transcript-search.ts. */
+  readTranscriptRange(key: string, fromSeq: number, toSeq: number, limit: number): transcriptSearch.TranscriptSeqRange {
+    return transcriptSearch.readTranscriptSeqRange(this.transcriptSource(), key, fromSeq, toSeq, limit);
+  }
+
   /** Scored search of the transcript (`recall_conversation`); see `recallTranscript` in transcript-search.ts. */
   recallTranscript(key: string, opts: {
     queries: readonly string[];
@@ -580,6 +585,98 @@ export class SessionStore {
     return entry && this.resumable(entry) ? parkedLink(entry, runtime)?.id : undefined;
   }
 
+  /** The last transcript seq the session of `runtime` set aside on the key had seen, when one is set aside. */
+  parkedSeenSeq(key: string, runtime: RuntimeId): number | undefined {
+    this.loadRegistry();
+    const entry = this.registry.find((e) => e.channelKey === key && e.unlinkedAt === null);
+    return entry && this.resumable(entry) ? parkedLink(entry, runtime)?.seenSeq : undefined;
+  }
+
+  /** The hand-off the key's active entry records as owed (`SessionEntry.handoff`), if any. */
+  owedHandoff(key: string): OwedHandoff | undefined {
+    this.loadRegistry();
+    const entry = this.registry.find((e) => e.channelKey === key && e.unlinkedAt === null);
+    return entry ? owedHandoffOf(entry) : undefined;
+  }
+
+  /**
+   * The owed hand-off was told: remove it, if the entry still records this
+   * one (a later switch may have replaced it). Nothing is written otherwise.
+   * Bookkeeping: a save that fails keeps it in memory for the next save, and
+   * at worst the hand-off is told once more.
+   */
+  settleHandoff(key: string, told: OwedHandoff): void {
+    this.mutateRegistry("settleHandoff", "bookkeeping", () => {
+      const entry = this.registry.find((e) => e.channelKey === key && e.unlinkedAt === null);
+      const owed = entry && owedHandoffOf(entry);
+      if (!owed || owed.runtime !== told.runtime || owed.sinceSeq !== told.sinceSeq || owed.untilSeq !== told.untilSeq) return;
+      delete entry.handoff;
+      this.saveRegistry();
+    });
+  }
+
+  /**
+   * The input of the turn the switch was made for reached the session
+   * switched to: the owed hand-off leaves those records out (`skip`), if the
+   * entry still records this one. Nothing is written otherwise.
+   * Bookkeeping, like `settleHandoff`.
+   */
+  skipHandoffInput(key: string, owed: OwedHandoff, skip: readonly number[]): void {
+    this.mutateRegistry("skipHandoffInput", "bookkeeping", () => {
+      const entry = this.registry.find((e) => e.channelKey === key && e.unlinkedAt === null);
+      const now = entry && owedHandoffOf(entry);
+      if (!now || now.runtime !== owed.runtime || now.sinceSeq !== owed.sinceSeq || now.untilSeq !== owed.untilSeq) return;
+      entry.handoff = { ...now, skip: [...new Set([...(now.skip ?? []), ...skip])] };
+      this.saveRegistry();
+    });
+  }
+
+  /**
+   * The last transcript seq before the key's current conversation began
+   * (`SessionEntry.startSeq`, written at `/new`), or undefined when none is
+   * on record: the latest on any of the key's entries, retired ones included
+   * (a link cleared by something else than /new leaves the key with no
+   * active entry until the next one, which carries it on). Read only.
+   */
+  conversationStartSeq(key: string): number | undefined {
+    this.loadRegistry();
+    return this.latestStartSeq(key);
+  }
+
+  /** The highest `startSeq` on any of the key's entries, retired ones included: the latest `/new`, as seq only grows. */
+  private latestStartSeq(key: string): number | undefined {
+    let latest: number | undefined;
+    for (const e of this.registry) {
+      const seq = e.channelKey === key ? startSeqOf(e) : undefined;
+      if (seq !== undefined && (latest === undefined || seq > latest)) latest = seq;
+    }
+    return latest;
+  }
+
+  /** A new active entry for `key` carries the key's `startSeq` on: see SessionEntry.startSeq. Nothing for a key that has none. */
+  private carryStartSeq(entry: SessionEntry, key: string): void {
+    const seq = this.latestStartSeq(key);
+    if (seq !== undefined) entry.startSeq = seq;
+  }
+
+  /**
+   * `/new` with the OpenCode runtime on: record where the new conversation
+   * begins in the transcript (`SessionEntry.startSeq`, the last seq now), on
+   * the key's active entry, a metadata-only stub when `/new` left none. A
+   * seq, not a time: the transcript's own order, untouched by clocks or by
+   * which entries expire. Bookkeeping: a save that fails is logged, and a
+   * first switch then falls back to the start recorded before.
+   */
+  markConversationStart(key: string): void {
+    const seq = this.getLastSeq(this.get(key));
+    this.mutateRegistry("markConversationStart", "bookkeeping", () => {
+      const entry = this.ensureActiveEntry(key);
+      if (entry.startSeq === seq) return;
+      entry.startSeq = seq;
+      this.saveRegistryBestEffort("markConversationStart");
+    });
+  }
+
   /**
    * Whether the key has a conversation the next turn resumes: a link on a
    * runtime this build opens sessions on (SESSION_RUNTIMES). A link on a
@@ -682,10 +779,15 @@ export class SessionStore {
           usageBaseline: this.takeLinkBaseline(key, sessionId),
           stats: emptyStats(),
           parked: superseded.parked,
+          // The new id has not seen the hand-off either.
+          ...(superseded.handoff ? { handoff: superseded.handoff } : {}),
         };
+        // The same conversation goes on: so does where it began.
+        this.carryStartSeq(relinked, key);
         setEntryRuntime(relinked, runtime);
         const retired: SessionEntry = { ...superseded, unlinkedAt: now, expiresAt: now + UNLINKED_TTL_MS };
         delete retired.parked;
+        delete retired.handoff;
         delete retired.usageBaseline;
         this.saveRegistryAs([...this.registry.map((e) => e === superseded ? retired : e), relinked]);
         log.info(
@@ -712,6 +814,8 @@ export class SessionStore {
         stats: emptyStats(),
       };
       setEntryRuntime(linked, runtime);
+      // From the entry just retired: a replaced link is not a new conversation (only /new marks one).
+      this.carryStartSeq(linked, key);
       this.registry.push(linked);
       this.saveRegistry();
     });
@@ -780,8 +884,14 @@ export class SessionStore {
    * A caller that links a session of another runtime without calling this
    * first gets `setSdkSessionId`'s usual replacement: the old link retired
    * with its entry, not parked.
+   *
+   * `handoff`: what the session of `to` is owed (`SessionEntry.handoff`),
+   * recorded in the same write when this is a switch: the active link was
+   * another runtime's, or there was none and `to`'s comes back from where it
+   * was set aside. Any hand-off recorded before is removed by every move,
+   * with or without one, so it always names the runtime now active.
    */
-  switchRuntimeLink(key: string, to: RuntimeId, seenSeq: number, startId?: string): { runtime: RuntimeId; id: string | undefined; seenSeq: number | undefined } {
+  switchRuntimeLink(key: string, to: RuntimeId, seenSeq: number, startId?: string, handoff?: { sinceSeq: number; untilSeq: number; skip?: readonly number[] }): { runtime: RuntimeId; id: string | undefined; seenSeq: number | undefined } {
     return this.mutateRegistry("switchRuntimeLink", "link", () => {
       const fresh = { runtime: to, id: undefined, seenSeq: undefined };
       const entry = this.registry.find((e) => e.channelKey === key && e.unlinkedAt === null);
@@ -822,6 +932,15 @@ export class SessionStore {
       else delete moved.usageBaseline;
       if (Object.keys(parked).length > 0) moved.parked = parked;
       else delete moved.parked;
+      const switching = activeId ? from !== to : target !== undefined;
+      if (handoff && switching) {
+        moved.handoff = {
+          runtime: to, sinceSeq: handoff.sinceSeq, untilSeq: handoff.untilSeq,
+          ...(handoff.skip && handoff.skip.length > 0 ? { skip: [...handoff.skip] } : {}),
+          at: Date.now(),
+        };
+      }
+      else delete moved.handoff;
       this.saveRegistryAs([...this.registry.map((e) => e === entry ? moved : e), ...added]);
       log.info({ key, from, to, parkedId: activeId || undefined, resumedId: target?.id, startedId: target ? undefined : startId }, "Session moved to another runtime");
       return { runtime: to, id: nextId || undefined, seenSeq: target?.seenSeq };
@@ -1111,6 +1230,7 @@ export class SessionStore {
         // identity's removal must restore cron jobs to.
         ...(entry.migratedFrom ? { migratedFrom: entry.migratedFrom } : {}),
         ...(parked ? { parked } : {}),
+        ...(startSeqOf(entry) !== undefined ? { startSeq: startSeqOf(entry) } : {}),
       });
 
       this.saveRegistry();
@@ -1356,6 +1476,7 @@ export class SessionStore {
       expiresAt: null,
       stats: emptyStats(),
     };
+    this.carryStartSeq(entry, key);
     this.registry.push(entry);
     return entry;
   }
@@ -2222,15 +2343,16 @@ export class SessionStore {
    * THE WRITER-SIDE LIST IS `transcriptPath` + `archivesForStem`, and it must
    * stay strictly narrower than this one.
    */
-  private transcriptReadSet(key: string): { files: TranscriptReadFile[]; hasSidecars: boolean } {
+  private transcriptReadSet(key: string): { files: TranscriptReadFile[]; hasSidecars: boolean; listed: boolean } {
     const stem = this.safeKey(key);
     return this.readSetForStem(stem);
   }
 
-  private readSetForStem(stem: string): { files: TranscriptReadFile[]; hasSidecars: boolean } {
+  private readSetForStem(stem: string): { files: TranscriptReadFile[]; hasSidecars: boolean; listed: boolean } {
     // ONE listing for the whole family. Resolving each archive's sidecars with
     // its own `readdirSync` made this O(archives) directory scans per search.
-    const names = this.dirNames();
+    const listing = this.listDir();
+    const names = listing ?? [];
     const files: TranscriptReadFile[] = [{ path: join(this.dir, `${stem}.jsonl`), sidecar: false }];
     for (const sidecar of this.legacySidecarsFor(stem, names).reverse()) {
       files.push({ path: sidecar, sidecar: true });
@@ -2243,17 +2365,25 @@ export class SessionStore {
         files.push({ path: sidecar, sidecar: true });
       }
     }
-    return { files, hasSidecars: files.some((file) => file.sidecar) };
+    // `listed: false`: the directory could not be listed, so the archives (and
+    // sidecars) are missing from `files`, not absent. A reader that must know
+    // it saw everything asks this (readTranscriptSeqRange).
+    return { files, hasSidecars: files.some((file) => file.sidecar), listed: listing !== undefined };
   }
 
   /** The sessions directory, or `[]` when it cannot be listed. Every caller
    *  treats an unlistable directory as "nothing there", which is the same
    *  degradation the readers and the migration already make. */
   private dirNames(): string[] {
+    return this.listDir() ?? [];
+  }
+
+  /** The sessions directory's names, or undefined when it cannot be listed. */
+  private listDir(): string[] | undefined {
     try {
       return readdirSync(this.dir);
     } catch {
-      return [];
+      return undefined;
     }
   }
 

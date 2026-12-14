@@ -233,6 +233,12 @@ export interface JsonlReadProgress {
   cutShort?: boolean;
   /** Set when that stop was `outOfTime`, not the byte budget. */
   timedOut?: boolean;
+  /**
+   * Set when the file exists but could not be opened (EACCES, EISDIR, EMFILE,
+   * …): the generator yields nothing either way, and a reader that must tell
+   * an unreadable file from a missing or empty one asks this.
+   */
+  openFailed?: boolean;
 }
 
 export function* iterateJsonlBackwardsSync<T = unknown>(
@@ -243,7 +249,8 @@ export function* iterateJsonlBackwardsSync<T = unknown>(
   let fd: number;
   try {
     fd = openSync(path, "r");
-  } catch {
+  } catch (err) {
+    if (progress && (err as NodeJS.ErrnoException).code !== "ENOENT") progress.openFailed = true;
     return;
   }
   try {

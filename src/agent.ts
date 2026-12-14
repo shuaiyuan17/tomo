@@ -425,6 +425,7 @@ export class Agent {
         if (told) this.liveSessionManager.settlePromptContextNote(ticket);
         else this.liveSessionManager.restorePromptContextNote(ticket);
       },
+      settleHandoff: (ticket, told) => this.liveSessionManager.settleHandoff(ticket, told),
       // What the owner and this session's sub-sessions said to each other,
       // read from the task table each time (so never replayed stale after a
       // restart) and marked seen only by a turn that completed.
@@ -607,8 +608,14 @@ export class Agent {
         afterTurn: (key, reading) => this.opencodeNudger.maybeNudge(key, reading),
         getSessionLink: (key) => this.sessions.getSessionLink(key),
         resumeId: (key) => this.sessions.sessionIdOn(key, "opencode"),
-        // The last transcript seq is what the session being set aside has seen.
-        switchRuntimeLink: (key, to, startId) => this.sessions.switchRuntimeLink(key, to, this.sessions.get(key).messages.at(-1)?.seq ?? 0, startId),
+        // The manager says what the session being set aside has seen (runtime-handoff.ts).
+        switchRuntimeLink: (key, to, seenSeq, startId, handoff) => this.sessions.switchRuntimeLink(key, to, seenSeq, startId, handoff),
+        parkedSeenSeq: (key, runtime) => this.sessions.parkedSeenSeq(key, runtime),
+        owedHandoff: (key) => this.sessions.owedHandoff(key),
+        settleHandoff: (key, told) => this.sessions.settleHandoff(key, told),
+        skipHandoffInput: (key, owed, skip) => this.sessions.skipHandoffInput(key, owed, skip),
+        conversationStartSeq: (key) => this.sessions.conversationStartSeq(key),
+        transcriptRange: (key, fromSeq, toSeq, limit) => this.sessions.readTranscriptRange(key, fromSeq, toSeq, limit),
       },
       subsessionContext: (key) => this.subsessionContext(key),
       createInternalMcpServer: (key) => createTomoInternalMcpServer(this, key),
@@ -1746,7 +1753,7 @@ export class Agent {
     let requeued = false;
     try {
       if (routed.length === 1) {
-        await this.handleMessage(routed[0].channel, routed[0].message, steer, routed[0].resolution, routed[0].userRecorded, hooks);
+        await this.handleMessage(routed[0].channel, routed[0].message, steer, routed[0].resolution, routed[0].userRecorded, hooks, routed[0]);
         return;
       }
       await this.handleBatchedMessages(routed, steer, hooks);
@@ -2558,6 +2565,7 @@ export class Agent {
       // A summoned group's messages run on the owner's dm: session.
       ...(req.audiences?.some((a) => isGroupSessionKey(a)) ? { usage: { source: "group" as const } } : {}),
       prompt: req.promptText,
+      ...(req.transcriptSeqs ? { transcriptSeqs: req.transcriptSeqs } : {}),
       stampChannelName: req.stampSource ?? req.sourceChannelName,
       stampSenderTimeZone: req.senderTimeZone,
       typing: { channel: req.replyChannel, chatId: req.replyChatId, passiveListen: req.passiveListen },
@@ -2599,6 +2607,8 @@ export class Agent {
     receiptResolution?: SessionResolution,
     userRecorded = false,
     inboxHooks?: InboxTurnHooks,
+    /** The queued item, when there is one: the seq of its transcript entry is kept on it. */
+    item?: { recordedSeq?: number },
   ): Promise<void> {
     if (this.commands.isRestoring) {
       channel.settleMessage?.(message.id, "refused");
@@ -2660,7 +2670,10 @@ export class Agent {
     }
     this.recordLatestInboundMessage(key, channel, message);
 
-    if (!userRecorded) this.appendInboundUser(key, channel, message, textForAgent, { webRequestId: true });
+    if (!userRecorded) {
+      const seq = this.appendInboundUser(key, channel, message, textForAgent, { webRequestId: true });
+      if (item) item.recordedSeq = seq;
+    }
 
     const isPassiveGroup = isGroup && this.isPassiveListenGroup(channel.name, message.chatId);
 
@@ -2674,7 +2687,7 @@ export class Agent {
     if (!destination) return;
     await this.runInboundTurn({
       key,
-      items: [{ channel, message, resolution }],
+      items: [{ channel, message, resolution, ...(item?.recordedSeq !== undefined ? { recordedSeq: item.recordedSeq } : {}) }],
       body: textForAgent,
       destination,
       people,
@@ -2757,7 +2770,8 @@ export class Agent {
     // transcript line, its prompt line, and the batch's sender clock below.
     const people = createPeopleSnapshot();
 
-    for (const { channel, message, userRecorded } of items) {
+    for (const item of items) {
+      const { channel, message, userRecorded } = item;
       if (message.isGroup) this.updateGroupContext(`${channel.name}:${message.chatId}`, message.senderName, message.chatTitle, message.senderId, people);
       this.recordLatestInboundMessage(key, channel, message);
       const transcriptText = this.formatGroupText(channel, message, key, people);
@@ -2772,7 +2786,7 @@ export class Agent {
         } catch { /* ignore */ }
       }
       // Already written by the attempt whose steer was declined (processInboundItems).
-      if (!userRecorded) this.appendInboundUser(key, channel, message, transcriptText, { webRequestId: false });
+      if (!userRecorded) item.recordedSeq = this.appendInboundUser(key, channel, message, transcriptText, { webRequestId: false });
     }
 
     // Transcript recorded; refuse the turn (see resolveReplyDestination).
@@ -2844,6 +2858,7 @@ export class Agent {
   }): Promise<void> {
     const { key, items, people, inboxHooks } = turn;
     const { channel: replyChannel, chatId: replyChatId } = turn.destination;
+    const transcriptSeqs = items.flatMap((it) => it.recordedSeq !== undefined ? [it.recordedSeq] : []);
     const last = items[items.length - 1];
     const isGroup = last.message.isGroup ?? false;
     const isPassiveGroup = isGroup && this.isPassiveListenGroup(last.channel.name, last.message.chatId);
@@ -2879,6 +2894,7 @@ export class Agent {
       await this.runUserTurn({
         key,
         promptText: `${switchNote}${turn.body}${reminder}`,
+        ...(transcriptSeqs.length > 0 ? { transcriptSeqs } : {}),
         sourceChannelName: last.channel.name,
         stampSource: stampSource(last.channel.name, last.message.client),
         senderTimeZone,
@@ -3730,17 +3746,19 @@ export class Agent {
     if (!delivery) throw new Error("No delivery target for the dm session");
     const { channel, chatId } = delivery;
 
-    this.sessions.append(key, {
+    const record: SessionMessage = {
       role: "user",
       content: text,
       channel: "terminal",
       timestamp: Date.now(),
-    });
+    };
+    this.sessions.append(key, record);
 
     this.enqueueForSession(key, () => this.turnRunner.runTurn({
       key,
       source: "user",
       prompt: text,
+      ...(record.seq !== undefined ? { transcriptSeqs: [record.seq] } : {}),
       stampChannelName: "terminal",
       delivery: { kind: "send", channel, chatId },
       silentMatcher: isSilentReply,
@@ -4203,15 +4221,18 @@ export class Agent {
     message: IncomingMessage,
     content: string,
     opts: { webRequestId: boolean },
-  ): void {
-    this.sessions.append(key, {
+  ): number | undefined {
+    const record: SessionMessage = {
       role: "user",
       content,
       channel: channel.name,
       ...(opts.webRequestId && channel.name === "web" ? { requestId: message.id } : {}),
       senderName: message.senderName,
       timestamp: message.timestamp,
-    });
+    };
+    this.sessions.append(key, record);
+    // The store numbers the record it is handed.
+    return record.seq;
   }
 
   /**

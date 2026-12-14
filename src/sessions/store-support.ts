@@ -1,5 +1,5 @@
 import { renameSync, statSync, unlinkSync } from "node:fs";
-import type { ParkedLink, SessionEntry, UsageBaseline } from "./types.js";
+import type { OwedHandoff, ParkedLink, SessionEntry, UsageBaseline } from "./types.js";
 import { DEFAULT_RUNTIME, parseRuntimeId, SESSION_RUNTIMES, type RuntimeId } from "../runtime/ids.js";
 import { isEnoent } from "../fs-utils.js";
 import { isRecord } from "../is-record.js";
@@ -143,6 +143,27 @@ export function parkedLink(entry: SessionEntry, runtime: RuntimeId): ParkedLink 
     seenSeq: typeof slot.seenSeq === "number" && Number.isFinite(slot.seenSeq) ? slot.seenSeq : 0,
     ...(isRecord(baseline) && baseline.sdkSessionId === slot.id ? { usageBaseline: baseline } : {}),
   };
+}
+
+/** The hand-off the entry records as owed (`SessionEntry.handoff`), when it is a usable one. From a file, so its shape is checked. */
+export function owedHandoffOf(entry: SessionEntry): OwedHandoff | undefined {
+  const h: unknown = entry.handoff;
+  const runtime = isRecord(h) ? parseRuntimeId(h.runtime) : undefined;
+  if (!isRecord(h) || runtime === undefined) return undefined;
+  const { sinceSeq, untilSeq } = h;
+  if (!finite(sinceSeq) || !finite(untilSeq)) return undefined;
+  const skip = Array.isArray(h.skip) ? h.skip.filter(finite) : [];
+  return { runtime, sinceSeq, untilSeq, ...(skip.length > 0 ? { skip } : {}), ...(finite(h.at) ? { at: h.at } : {}) };
+}
+
+function finite(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value);
+}
+
+/** The entry's `startSeq` (see SessionEntry.startSeq), when it is a usable one. */
+export function startSeqOf(entry: SessionEntry): number | undefined {
+  const seq: unknown = entry.startSeq;
+  return finite(seq) ? seq : undefined;
 }
 
 /** Whether the entry holds anything under `parked`, a runtime this build does

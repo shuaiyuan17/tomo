@@ -184,6 +184,59 @@ describe("the owner's conversation on a listed OpenCode model", () => {
     await agent.stop();
   });
 
+  it("hands each runtime what was said while the conversation was away from it, and only that", async () => {
+    const { agent, tg } = setup({ runtimes: ON });
+    mockSdk.responseFn = () => "Noted, Lisbon.";
+    await tg.simulateMessage(ownerMsg("I live in Lisbon"));
+    await drainQueue(agent);
+    const claudeId = internals(agent).sessions.getSdkSessionId(OWNER)!;
+    const handoff = (text: string) => /^<tomo-event type="runtime" name="handoff"[^>]*>\n([\s\S]*?)\n<\/tomo-event>/.exec(text)?.[1];
+    // No switch, nothing ahead of the owner's message.
+    expect(mockSdk.promptsBySession.at(-1)!.text).not.toContain('type="runtime"');
+
+    await tg.simulateCommand("model", OWNER_CHAT, "Owner", GPT, OWNER_CHAT);
+    expect(tg.delivered.at(-1)!.text).toContain(GPT);
+    await tg.simulateMessage(ownerMsg("Where do I live?"));
+    await answer(1, "In Lisbon.");
+    await drainQueue(agent);
+    const toOpencode = handoff(prompts()[0]!.text)!;
+    expect(toOpencode).toContain("I live in Lisbon");
+    expect(toOpencode).toContain("You: Noted, Lisbon.");
+    expect(toOpencode).not.toContain("Where do I live?");
+    expect(prompts()[0]!.text).toContain("Where do I live?");
+    await tg.simulateMessage(ownerMsg("My bike is blue"));
+    await answer(2, "Blue it is.");
+    await drainQueue(agent);
+    expect(handoff(prompts()[1]!.text)).toBeUndefined();
+
+    await tg.simulateCommand("model", OWNER_CHAT, "Owner", "sonnet", OWNER_CHAT);
+    expect(tg.delivered.at(-1)!.text).toContain("claude-sonnet");
+    mockSdk.responseFn = () => "Blue.";
+    await tg.simulateMessage(ownerMsg("What colour is my bike?"));
+    await drainQueue(agent);
+    expect(mockSdk.optionsBySession.at(-1)!.options.resume).toBe(claudeId);
+    const toClaude = handoff(mockSdk.promptsBySession.at(-1)!.text)!;
+    expect(toClaude).toContain("Where do I live?");
+    expect(toClaude).toContain("You: In Lisbon.");
+    expect(toClaude).toContain("My bike is blue");
+    expect(toClaude).toContain("You: Blue it is.");
+    expect(toClaude).not.toContain("I live in Lisbon");
+    expect(toClaude).not.toContain("What colour is my bike?");
+    await agent.stop();
+  });
+
+  it("tells the session manager which transcript records are the turn's own input", async () => {
+    const { agent, tg } = setup({ runtimes: ON });
+    const manager = (agent as unknown as { liveSessionManager: { runWithRetry: (req: { transcriptSeqs?: readonly number[] }) => Promise<string> } }).liveSessionManager;
+    const run = vi.spyOn(manager, "runWithRetry");
+    mockSdk.responseFn = () => "ok";
+    await tg.simulateMessage(ownerMsg("first"));
+    await drainQueue(agent);
+    const record = internals(agent).sessions.get(OWNER).messages.find((m) => m.content === "first")!;
+    expect(run.mock.calls[0]![0].transcriptSeqs).toEqual([record.seq]);
+    await agent.stop();
+  });
+
   it("bars every tool of the session while the turn in flight is not the owner's own", async () => {
     const { agent, tg } = setup({ sessionModelOverrides: { [OWNER]: GPT }, runtimes: ON });
     await ownerTurnOnOpencode(agent, tg, 1, "Hello.");

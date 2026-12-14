@@ -119,6 +119,10 @@ export interface CronTurnOptions {
   /** Called with the turn's registered id when it begins (only when `audiences`
    *  registers it). A permission answer binds its Allow once to that id. */
   onTurnBegin?: (turnId: number) => void;
+  /** This turn runs a memory job (`pass:<day>`, `upkeep:<week>`; memory/origin.ts):
+   *  the memory tools' writes while it runs are recorded under it in the
+   *  ledger. Set by the rollup runner on a nudge that carries the memory step. */
+  memoryOrigin?: string;
 }
 
 export interface QueuedInboundWork {

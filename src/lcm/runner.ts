@@ -9,6 +9,8 @@ import { usesLcmCompact } from "../agent/sdk-options.js";
 import { config } from "../config.js";
 import { formatTomoEvent } from "../tomo-event.js";
 import { NudgeCooldownStore, nudgeCooldownStore } from "./nudge-cooldown-store.js";
+import { MemoryRuns } from "../memory/runs.js";
+import { memoryRunOrigin } from "../memory/origin.js";
 
 /**
  * Periodic rollup promotion checker.
@@ -286,9 +288,12 @@ export class RollupRunner {
    * only: after a restart the step is tried once more.
    */
   private memoryStepFailed = new Set<string>();
+  /** Where each memory step's outcome is recorded (`memory_runs`, `tomo memory status`). */
+  private runs: Pick<MemoryRuns, "begin" | "finish" | "skipped" | "closeInterrupted">;
 
-  constructor(agent: Agent, cooldowns?: NudgeCooldownStore, memory?: Partial<MemoryPassDeps>) {
+  constructor(agent: Agent, cooldowns?: NudgeCooldownStore, memory?: Partial<MemoryPassDeps>, runs?: Pick<MemoryRuns, "begin" | "finish" | "skipped" | "closeInterrupted">) {
     this.agent = agent;
+    this.runs = runs ?? new MemoryRuns({ dbPath: config.dbPath });
     this.memory = {
       memoryDir: memory?.memoryDir ?? defaultMemoryDir,
       contextUsage: memory?.contextUsage ?? ((key) => this.agent.contextUsageOf?.(key)),
@@ -318,6 +323,9 @@ export class RollupRunner {
 
   start(): void {
     log.info("Rollup runner started (hourly)");
+    // A memory step that was running when the last process stopped did not finish.
+    const closed = this.runs.closeInterrupted();
+    if (closed > 0) log.info({ closed }, "Memory runs left running by the last process recorded as failed");
     this.initialTimer = setTimeout(() => this.runCheckAll(), INITIAL_DELAY_MS);
     this.timer = setInterval(() => this.runCheckAll(), CHECK_INTERVAL_MS);
   }
@@ -393,6 +401,8 @@ export class RollupRunner {
       // out of that await would otherwise leave a 6h debounce on work that
       // was never asked for.
       let cooldownKey: string | null = null;
+      // A memory run begun for this nudge and not finished yet (closed as failed if anything throws).
+      let runId: number | undefined;
       try {
         const due = findDuePromotions(sdkSessionId, config.sdkSessionsDir);
         if (due.length === 0) continue;
@@ -449,6 +459,15 @@ export class RollupRunner {
           ? (isMemoryStepLevel(next) && sessionKind(sessionKey) === "owner-dm" ? { skip: "the last attempt at this rollup did not finish" } : undefined)
           : buildMemoryPass(next, sessionKey, this.memory);
         const hasStep = memoryPass !== undefined && memoryPass.skip === undefined;
+        // The memory step's record (`memory_runs`): the owner's DM, daily and weekly only.
+        const memoryJob = sessionKind(sessionKey) === "owner-dm" && isMemoryStepLevel(next)
+          ? (next.level === "daily" ? "pass" as const : "upkeep" as const)
+          : undefined;
+        if (memoryJob && !hasStep) {
+          this.runs.skipped(memoryJob, next.period, memoryPass?.skip ?? "the memory step could not be built");
+        } else if (memoryJob) {
+          runId = this.runs.begin(memoryJob, next.period);
+        }
         this.lastNudged.set(cooldownKey, now);
         // The nudge waits its place in the session's queue. A group summoned
         // in meanwhile turns the session shared; one that carries the memory
@@ -460,6 +479,8 @@ export class RollupRunner {
             showTyping: false,
             suppressDelivery: true,
             ...(hasStep ? { dropIf: () => (droppedForSummon = this.agent.hasActiveSummonInto(sessionKey)) } : {}),
+            // The memory tools' writes in this turn are the job's (the ledger's origin).
+            ...(hasStep && memoryJob ? { memoryOrigin: memoryRunOrigin(memoryJob, next.period) } : {}),
           },
         );
         // A turn that completed is not yet a rollup that landed: the model
@@ -470,6 +491,12 @@ export class RollupRunner {
         // same way, which is right: the step's edits are already saved, and
         // the retry only has the rollup left to do.
         const landed = delivered && !(hasStep && this.stillDue(sessionKey, sdkSessionId, next));
+        if (hasStep) {
+          if (landed) this.runs.finish(runId, "done");
+          else if (droppedForSummon) this.runs.finish(runId, "skipped", "a group was summoned in before it ran");
+          else this.runs.finish(runId, "failed", delivered ? "the turn ended without the rollup" : "the turn did not complete");
+          runId = undefined;
+        }
         if (landed) {
           this.memoryStepFailed.delete(cooldownKey);
         } else if (hasStep && !droppedForSummon) {
@@ -499,6 +526,7 @@ export class RollupRunner {
         // implementation (a terminal `.catch(() => false)`) — this loop should
         // not silently depend on that.
         if (cooldownKey) this.lastNudged.clear(cooldownKey);
+        this.runs.finish(runId, "failed", "the rollup check failed");
         log.warn({ err, sessionKey }, "Rollup check failed");
       }
     }

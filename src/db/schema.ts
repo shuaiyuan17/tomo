@@ -110,6 +110,62 @@ export const TOMO_DB_MIGRATIONS: readonly Migration[] = [
       `);
     },
   },
+  {
+    version: 5,
+    up(db) {
+      db.exec(`
+        -- The memory write ledger (src/memory/ledger.ts): one row per write the
+        -- memory tools made. An audit record beside the Markdown files, never
+        -- the truth: memory works without it. Holds private memory text
+        -- (removed / added), so nothing under src/web reads it and it enters no
+        -- prompt. removed / added are the write's line diff, each at most 16 KB
+        -- (truncated = 1 when either was cut), '' for none, and NULL once the
+        -- text is dropped (MEMORY_LEDGER_TEXT_DAYS); the rest stays.
+        -- origin: turn | pass:<YYYY-MM-DD> | upkeep:<YYYY-Www> | group:<key> |
+        -- task:<id> (later: outside). verified: unverified | verified |
+        -- not-checked (journal/ paths). Neither has a CHECK, so the later
+        -- stages can add values without rebuilding the table.
+        CREATE TABLE memory_writes (
+          id INTEGER PRIMARY KEY,
+          at INTEGER NOT NULL,
+          origin TEXT NOT NULL,
+          tool TEXT NOT NULL,
+          path TEXT NOT NULL,
+          to_path TEXT,
+          before_version TEXT,
+          after_version TEXT,
+          removed TEXT,
+          added TEXT,
+          truncated INTEGER NOT NULL DEFAULT 0 CHECK (truncated IN (0, 1)),
+          kept TEXT,
+          verified TEXT NOT NULL DEFAULT 'unverified'
+        ) STRICT;
+        CREATE INDEX memory_writes_at ON memory_writes (at);
+        CREATE INDEX memory_writes_origin ON memory_writes (origin, at);
+        CREATE INDEX memory_writes_unverified ON memory_writes (at) WHERE verified = 'unverified';
+
+        -- The memory jobs' runs (src/memory/runs.ts): one row per attempt at
+        -- the daily memory pass (job 'pass', period YYYY-MM-DD) and the weekly
+        -- upkeep ('upkeep', YYYY-Www); 'verify' comes later. outcome: running |
+        -- done | skipped | failed, with a reason for the last two. writes:
+        -- counted from memory_writes by the run's origin when it ends.
+        -- checked / found: the verify job's (NULL for the others).
+        CREATE TABLE memory_runs (
+          id INTEGER PRIMARY KEY,
+          job TEXT NOT NULL,
+          period TEXT NOT NULL,
+          started_at INTEGER NOT NULL,
+          ended_at INTEGER,
+          outcome TEXT NOT NULL,
+          reason TEXT,
+          writes INTEGER,
+          checked INTEGER,
+          found INTEGER
+        ) STRICT;
+        CREATE INDEX memory_runs_period ON memory_runs (job, period, started_at);
+      `);
+    },
+  },
 ];
 
 /** Tables `tomo db dump` may print, with the column order rows are sorted by. */

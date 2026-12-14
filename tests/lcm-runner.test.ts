@@ -43,7 +43,10 @@ vi.mock("../src/lcm/blocks.js", async (importOriginal) => ({
 const { RollupRunner } = await import("../src/lcm/runner.js");
 const { NudgeCooldownStore } = await import("../src/lcm/nudge-cooldown-store.js");
 
-interface Nudge { text: string; sessionKey: string; options: { suppressDelivery?: boolean; dropIf?: () => boolean } }
+interface Nudge { text: string; sessionKey: string; options: { suppressDelivery?: boolean; dropIf?: () => boolean; memoryOrigin?: string } }
+
+/** What the runner records in `memory_runs`, in order. */
+type RunEvent = { begin: string } | { finish: number; outcome: string; reason?: string } | { skipped: string; reason: string } | { closeInterrupted: true };
 
 interface RunnerOptions {
   summoned?: () => boolean;
@@ -56,8 +59,17 @@ function runnerFor(sessionKey: string, { summoned = () => false, memory, turnOk 
   runner: InstanceType<typeof RollupRunner>;
   nudges: Nudge[];
   cooldowns: InstanceType<typeof NudgeCooldownStore>;
+  runs: RunEvent[];
 } {
   const nudges: Nudge[] = [];
+  const runs: RunEvent[] = [];
+  let nextRun = 1;
+  const recorder = {
+    begin: (job: string, period: string) => { runs.push({ begin: `${job}:${period}` }); return nextRun++; },
+    finish: (id: number | undefined, outcome: string, reason?: string) => { if (id !== undefined) runs.push({ finish: id, outcome, ...(reason ? { reason } : {}) }); },
+    skipped: (job: string, period: string, reason: string) => { runs.push({ skipped: `${job}:${period}`, reason }); },
+    closeInterrupted: () => { runs.push({ closeInterrupted: true }); return 0; },
+  };
   const agent = {
     listActiveSessions: () => [[sessionKey, "sdk-session-1"]] as Array<[string, string]>,
     hasBackgroundWork: (_key: string) => hasBackgroundWork(),
@@ -78,7 +90,7 @@ function runnerFor(sessionKey: string, { summoned = () => false, memory, turnOk 
   // In-memory cooldown (null path): these cases nudge the same period, and
   // a shared file would let the first one's cooldown suppress the second.
   const cooldowns = new NudgeCooldownStore(null);
-  return { runner: new RollupRunner(agent as never, cooldowns, { memoryDir: () => "/nonexistent-memory-root", ...memory }), nudges, cooldowns };
+  return { runner: new RollupRunner(agent as never, cooldowns, { memoryDir: () => "/nonexistent-memory-root", ...memory }, recorder as never), nudges, cooldowns, runs };
 }
 
 /** `checkAll` is private; the scheduler is the only production caller. */
@@ -368,5 +380,76 @@ describe("the memory step never costs the rollup (§4.2)", () => {
     expect(nudges).toHaveLength(1);
     expect(nudges[0].text).not.toContain("memory upkeep");
     expect(nudges[0].text).not.toContain("No calls before 9.");
+  });
+});
+
+describe("the memory step's run record (memory_runs) and the ledger origin", () => {
+  it("a DM daily nudge with the step runs under pass:<day> and is recorded as begun, then done", async () => {
+    const { runner, nudges, runs } = runnerFor("dm:owner");
+    await checkAll(runner);
+    expect(nudges[0].options.memoryOrigin).toBe("pass:2026-08-27");
+    expect(runs).toEqual([{ begin: "pass:2026-08-27" }, { finish: 1, outcome: "done" }]);
+  });
+
+  it("a weekly nudge runs under upkeep:<week>", async () => {
+    fixture.due = [{ level: "weekly", period: "2026-W34", childCount: 7 }];
+    const { runner, nudges, runs } = runnerFor("dm:owner");
+    await checkAll(runner);
+    expect(nudges[0].options.memoryOrigin).toBe("upkeep:2026-W34");
+    expect(runs).toEqual([{ begin: "upkeep:2026-W34" }, { finish: 1, outcome: "done" }]);
+  });
+
+  it("a step skipped for a full context is recorded as skipped with that reason, and the nudge carries no origin", async () => {
+    const { runner, nudges, runs } = runnerFor("dm:owner", { memory: { contextUsage: () => ({ used: 180_000, max: 200_000 }), forceCompactAtPct: () => 95 } });
+    await checkAll(runner);
+    expect(nudges[0].options.memoryOrigin).toBeUndefined();
+    expect(runs).toEqual([{ skipped: "pass:2026-08-27", reason: "the context is too full" }]);
+  });
+
+  it("a turn that fails is recorded as failed, and the retry without the step as skipped (the last attempt did not finish)", async () => {
+    let ok = false;
+    const { runner, runs } = runnerFor("dm:owner", { turnOk: () => ok });
+    await checkAll(runner);
+    expect(runs).toEqual([{ begin: "pass:2026-08-27" }, { finish: 1, outcome: "failed", reason: "the turn did not complete" }]);
+    ok = true;
+    vi.setSystemTime(new Date("2026-08-28T13:00:00"));
+    await checkAll(runner);
+    expect(runs.at(-1)).toEqual({ skipped: "pass:2026-08-27", reason: "the last attempt at this rollup did not finish" });
+  });
+
+  it("a turn that completed without the rollup is a failed run", async () => {
+    fixture.rollupLands = false;
+    const { runner, runs } = runnerFor("dm:owner");
+    await checkAll(runner);
+    expect(runs).toEqual([{ begin: "pass:2026-08-27" }, { finish: 1, outcome: "failed", reason: "the turn ended without the rollup" }]);
+  });
+
+  it("a nudge dropped because a group was summoned in is recorded as skipped", async () => {
+    let summoned = false;
+    const { runner, runs } = runnerFor("dm:owner", { summoned: () => summoned });
+    const agentRunner = runner as unknown as { agent: { handleCronMessage: (t: string, k: string, o: Nudge["options"]) => Promise<boolean> } };
+    const real = agentRunner.agent.handleCronMessage;
+    agentRunner.agent.handleCronMessage = (t, k, o) => { summoned = true; return real(t, k, o); };
+    await checkAll(runner);
+    expect(runs).toEqual([{ begin: "pass:2026-08-27" }, { finish: 1, outcome: "skipped", reason: "a group was summoned in before it ran" }]);
+  });
+
+  it("a group's nudge and a monthly one record nothing and carry no origin", async () => {
+    const group = runnerFor("telegram:-1001234567");
+    await checkAll(group.runner);
+    expect(group.nudges[0].options.memoryOrigin).toBeUndefined();
+    expect(group.runs).toEqual([]);
+    fixture.due = [{ level: "monthly", period: "2026-07", childCount: 4 }];
+    const monthly = runnerFor("dm:owner");
+    await checkAll(monthly.runner);
+    expect(monthly.nudges[0].options.memoryOrigin).toBeUndefined();
+    expect(monthly.runs).toEqual([]);
+  });
+
+  it("start() closes the runs the last process left running", () => {
+    const { runner, runs } = runnerFor("dm:owner");
+    runner.start();
+    runner.stop();
+    expect(runs).toEqual([{ closeInterrupted: true }]);
   });
 });

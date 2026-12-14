@@ -2,7 +2,7 @@ import { API_CONSTANTS, Bot, GrammyError, type Context } from "grammy";
 import { existsSync } from "node:fs";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { isAbsolute, join } from "node:path";
 import type { LanguageCode, MessageReactionUpdated, ReactionType, ReactionTypeEmoji } from "grammy/types";
 import type { AdmissionPredicate, Channel, IncomingMessage, OutgoingMessage, MessageHandler, CommandHandler, ImageAttachment, DocumentAttachment, MessageReaction, RecentChatMessage, SendResult } from "./types.js";
 import { AttachmentUnreadableError, PartialSendError, markDefiniteFailure, markNothingSent, markPartsSent } from "./types.js";
@@ -836,7 +836,10 @@ export class TelegramChannel implements Channel {
       // it can ship the caption by other means without risking a duplicate.
       // grammY would fail too (InputFile reads at request time), but wrapped
       // in an HttpError whose shape is not this channel's to promise.
-      if (!existsSync(message.photo)) throw new AttachmentUnreadableError(message.photo);
+      // A relative path would be read against the daemon's cwd, which is not
+      // what any guard judged (the senders anchor one at the workspace before
+      // it gets here): refused the same way, never opened.
+      if (!isAbsolute(message.photo) || !existsSync(message.photo)) throw new AttachmentUnreadableError(message.photo);
       const { InputFile } = await import("grammy");
       const caption = message.text || undefined;
       // Telegram rejects captions over 1024 chars outright, which would lose

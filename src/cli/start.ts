@@ -398,7 +398,7 @@ async function startForeground(): Promise<void> {
         uploads: { dir: uploadsDir(config.tomoHome), workspaceDir: imageStoreBaseDir, fileDir: fileStoreBaseDir },
         transcribeVoice,
         outgoingMedia: config.workspaceDir && guard
-          ? new OutgoingMediaStore(outgoingImagesDir(config.workspaceDir), { isPrivate: guard.isPrivateAttachmentPath }) : undefined,
+          ? new OutgoingMediaStore(outgoingImagesDir(config.workspaceDir), { isPrivate: guard.isPrivateAttachmentPath, workspaceDir: config.workspaceDir }) : undefined,
         journal: new WebRequestJournal(join(config.tomoHome, "data", "web", "requests.jsonl")),
         reactionsPath: join(config.tomoHome, "data", "web", "reactions.json"),
         ownerKey: ownerSessionKeyReader({

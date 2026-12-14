@@ -1,4 +1,5 @@
 import { existsSync } from "node:fs";
+import { config } from "../config.js";
 import { log } from "../logger.js";
 import { describeError, shortErrorMessage } from "../error-text.js";
 import {
@@ -17,6 +18,7 @@ import { DELIVERY_FAILED_MARKER } from "./block-transcript.js";
 import { formatVisibleError, isSafeguardError } from "./api-errors.js";
 import { isPrivateAttachmentPath } from "./permissions.js";
 import {
+  anchorAttachmentPath,
   endsWithTrailingNoReply,
   extractAttachments,
   hasAttachmentTag,
@@ -156,12 +158,24 @@ export function provablyUndelivered(err: unknown): boolean {
 }
 
 /**
+ * A `MEDIA:` path as every later step sees it: a relative one read against the
+ * workspace ({@link anchorAttachmentPath}). Applied where a tag is parsed, so
+ * the guard, the existence check, the channel and the web view are all handed
+ * the same string, and none of them resolves it against the daemon's cwd.
+ */
+function mediaPathOf(match: RegExpMatchArray): string {
+  return anchorAttachmentPath(String(match[1] ?? match[2]).trim(), config.workspaceDir);
+}
+
+/**
  * The block's independently deliverable pieces, IN THE ORDER THEY APPEAR and
  * with each tag's original text, so a failure entry reads like the block the
  * model wrote (a quoted path stays quoted, a sticker before a picture stays
  * before it). The caption sits where the first non-tag text does. The send
  * order is a separate matter — pictures, then the caption if it has no
- * picture to ride, then stickers — and unchanged.
+ * picture to ride, then stickers — and unchanged. A piece's `text` is the tag
+ * as written; a media `path` is anchored ({@link mediaPathOf}). A sticker id
+ * is kept as written: on Telegram it is a file_id, not a path.
  */
 function planSegments(block: string, caption: string): {
   segments: DeliverySegment[];
@@ -179,7 +193,7 @@ function planSegments(block: string, caption: string): {
   let blanked = block;
   for (const m of block.matchAll(MEDIA_RE)) {
     const segment = { text: m[0], delivered: false };
-    media.push({ path: String(m[1] ?? m[2]).trim(), segment });
+    media.push({ path: mediaPathOf(m), segment });
     placed.push({ index: m.index, segment });
     blanked = blanked.slice(0, m.index) + " ".repeat(m[0].length) + blanked.slice(m.index + m[0].length);
   }
@@ -206,6 +220,8 @@ function planSegments(block: string, caption: string): {
  * group takes. Text runs are cleaned as a caption is (sticker tags and
  * tag-only lines out); stickers are not parts, they go on their own.
  * `files` are the indexes (in `MEDIA:` order) of the pictures the group holds.
+ * `usable` is asked about, and a part carries, the anchored path
+ * ({@link mediaPathOf}): the same string the separate sends use.
  */
 export function groupParts(
   text: string,
@@ -223,7 +239,7 @@ export function groupParts(
   for (const m of text.matchAll(MEDIA_RE)) {
     addText(text.slice(from, m.index));
     from = m.index + m[0].length;
-    const path = String(m[1] ?? m[2]).trim();
+    const path = mediaPathOf(m);
     if (usable(path)) {
       parts.push({ file: path });
       files.push(i);
@@ -438,6 +454,9 @@ export class DeliveryPipeline {
         // in renderBlock, but callers that hand us raw text get it here too.
         if (endsWithTrailingNoReply(block)) return;
 
+        // Only the caption and "is there a tag at all" come from here. The
+        // paths that are judged and sent are planSegments' (anchored at the
+        // workspace), never these, which are as the model spelled them.
         const { cleanText, mediaPaths, stickerIds } = extractAttachments(block);
         if (mediaPaths.length === 0 && stickerIds.length === 0) {
           // No tags stripped, so no blank line to collapse: ship it verbatim.

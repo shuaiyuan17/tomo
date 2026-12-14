@@ -1,0 +1,495 @@
+/**
+ * The OpenCode runtime: how a `RuntimeSession` is opened on the embedded
+ * OpenCode host. The second implementation of `AgentRuntime`
+ * (runtime/session.ts), beside `ClaudeRuntime`.
+ *
+ * TWO STEPS, AS FOR CLAUDE. `open()` must be synchronous (the manager
+ * re-checks shutdown, holds and the key's generation right after it, with no
+ * yield), and everything OpenCode needs first is asynchronous. So `prepare()`
+ * runs in the manager's await zone: it starts the host on first use, waits
+ * for the model to be listed and for Tomo's plugin to be set up, creates the
+ * session or verifies the one to resume, binds it and registers its shell
+ * environment. `open()` then only builds the session object over what was
+ * prepared. A prepared session that is not opened after all is given back
+ * with `discard()`.
+ *
+ * BOUND BEFORE ANYTHING CAN RUN. A session's binding is in the plugin's
+ * registry before `prepare()` returns, so before any prompt: the gate, the
+ * prompt and the shell environment are in place for its first model call.
+ * The binding bars every tool while no turn of Tomo's is in flight
+ * (`OpencodeSession.turnInFlight`), which is also the case between
+ * `prepare()` and `open()`.
+ *
+ * A HOST WITHOUT THE PLUGIN HAS NO GATE. `prepare()` rejects until the plugin
+ * is live in the workspace (OpenCode runs a plugin's setup when a location is
+ * first used, not when the host is created), and rejects when the setup
+ * failed. The session checks again before every prompt, and after it
+ * (session.ts, NO PLUGIN, NO REPLY).
+ *
+ * ONE DIRECTORY. Every session runs in `workspaceDir`: the host refuses to
+ * create one anywhere else (host.ts, `oneWorkspace`), and a stored
+ * conversation that belongs to another directory is not resumed: `prepare()`
+ * answers as for one that is gone, so the caller starts a new conversation.
+ *
+ * OUTSIDE THE WORKSPACE (`outsideWorkspace`). OpenCode's file tools (`read`,
+ * `write`, `edit`, `patch`, `glob`, `grep`) ask its `external_directory`
+ * action for a path outside the session's project. Like every action, the
+ * session's rules never allow it: they deny it, or with `outsideWorkspace`
+ * put it at `ask`, and Tomo's plugin answers that question only for the one
+ * call its gate hook has just approved (plugin.ts, `bindingActions`). The
+ * gates judged that call with the path as the model gave it, before the
+ * question was asked. It is NOT a boundary for `shell`: in 2.5.1 a command
+ * reads and writes outside the project with the action denied; what bounds a
+ * command is Tomo's gates and its sandbox. The owner's session asks for
+ * `outsideWorkspace`, as the owner's Claude session reads and writes
+ * anywhere; the default is off. "Outside" is OpenCode's notion, not Tomo's:
+ * its boundary is the project (the git worktree around the directory, when
+ * there is one), so with the action denied the file tools still reach the
+ * rest of a repository the workspace sits in.
+ *
+ * WHAT OPENCODE READS FROM THE DAEMON'S ENVIRONMENT. Provider keys and
+ * `OPENCODE_*` variables in `process.env` are OpenCode's to read, so the host
+ * may list models Tomo never configured. Which model a session runs on is
+ * the caller's choice (the configured list), checked here only for being
+ * listed by the host.
+ */
+import { realpathSync } from "node:fs";
+import { log } from "../../logger.js";
+import type { ReplyContext } from "../../agent/live-session.js";
+import { SdkResultError } from "../../agent/sdk-result.js";
+import type { UsageRecorder } from "../../usage/ledger.js";
+import type { AgentRuntime } from "../session.js";
+import type { NamedGate } from "../tool-gate.js";
+import type { RuntimeTool } from "../types.js";
+import { EventPump, type SessionEvents } from "./event-pump.js";
+import { createHost, OPENCODE_AGENT, SESSION_NOT_FOUND, type OpencodeHost } from "./host.js";
+import { loadOpencode } from "./load.js";
+import { BindingRegistry, bindingPermissions, sessionShellVariables, tomoPlugin, type SessionBinding, type TomoPlugin } from "./plugin.js";
+import { OpencodeSession, SESSION_CLOSED, type PrepareBlock } from "./session.js";
+
+/** A model on the OpenCode host, in OpenCode's own two parts (`openai` / `gpt-6.1-sol`). */
+export interface OpencodeModel {
+  providerID: string;
+  id: string;
+}
+
+/** What `prepare()` needs to know about one session. Everything a function is read on each use, so it can answer per turn. */
+export interface OpencodePrepareRequest {
+  /** Tomo's session key. */
+  key: string;
+  /** OpenCode's id of the conversation to resume; undefined for a new one. */
+  resumeId: string | undefined;
+  model: OpencodeModel;
+  /** The system prompt, as the texts of its parts. Read before every model call. */
+  systemPrompt: () => readonly string[];
+  /** OpenCode's own tools the session may use, by OpenCode's names (`shell`, `read`, `patch`, …). */
+  builtinTools: readonly string[];
+  /** Tomo's own tools for this session, with the handlers of its key. Each must be in the runtime's catalog by name. */
+  tools: readonly RuntimeTool[];
+  /** The session's tool gates, in order (`sessionToolGates`). An empty list refuses every call. */
+  gates: () => readonly NamedGate[];
+  /** This turn may use no tool at all. */
+  barred: () => boolean;
+  /** The complete environment of the session's shell commands. */
+  shellEnv: () => Record<string, string | undefined>;
+  /** Take known credential values out of tool results (the credential broker is on). */
+  redactOutput: boolean;
+  /** A call the gates approved may reach outside the workspace's project (see OUTSIDE THE WORKSPACE). */
+  outsideWorkspace: boolean;
+  /** The session's title in OpenCode's own list. */
+  title?: string;
+}
+
+/** A session that exists on the host, bound and with its environment registered, waiting to be opened. */
+export interface PreparedOpencodeSession {
+  /** OpenCode's id of the conversation: what the registry stores to resume it. */
+  readonly sessionID: string;
+  /** False when `prepare()` created the conversation. */
+  readonly resumed: boolean;
+  /** Give the session back unopened: its binding is removed and it stops listening. The conversation stays on the host. No-op once opened. */
+  discard(): void;
+}
+
+export interface OpencodeOpenRequest {
+  prepared: PreparedOpencodeSession;
+  /** The inactivity timeout of a turn (`config.liveSessionTimeoutMs`). */
+  timeoutMs: number;
+  showThinking: boolean;
+  /** `prepareReplyBlock` of agent/block-render.ts with this session's settings. */
+  prepareBlock: PrepareBlock;
+  onToolResult?: (toolName: string, content: unknown, isError: boolean, turn?: ReplyContext) => void;
+  recordUsage?: UsageRecorder;
+}
+
+/** The OpenCode runtime as the manager holds it: `AgentRuntime` plus the asynchronous step before `open()`. */
+export interface OpencodeSessionRuntime extends AgentRuntime<OpencodeOpenRequest> {
+  /**
+   * In the manager's await zone. Rejects with a message that includes
+   * "No conversation found" when `resumeId` is not in OpenCode's database or
+   * belongs to another directory than the workspace (the manager then clears
+   * the link and retries once on a new conversation), and with another error
+   * for anything else, link kept.
+   */
+  prepare(request: OpencodePrepareRequest): Promise<PreparedOpencodeSession>;
+}
+
+export interface OpencodeRuntimeOptions {
+  /** The directory sessions run in: where relative paths resolve, and the cwd the guards use. */
+  workspaceDir: string;
+  /** Every tool some session may have (name, description, schema): registered once with the host. Read when the host starts. */
+  catalog: () => readonly RuntimeTool[];
+  /** Start the host with Tomo's plugin, for sessions in `workspaceDir` only. `opencodeHostStarter` for the real one. Called on the first `prepare()`; a failed start is tried again by the next. */
+  startHost: (plugin: TomoPlugin, workspaceDir: string) => Promise<OpencodeHost>;
+  /** How long `prepare()` waits for the model to be listed and the plugin to be set up. */
+  readyTimeoutMs?: number;
+}
+
+/** `startHost` for the real package: load the pinned runtime (load.ts) and create the host in `stateDir` (host.ts). */
+export function opencodeHostStarter(options: {
+  runtimeDir: string;
+  dataDir: string;
+  stateDir: string;
+  providers?: Record<string, unknown>;
+  fetchModels?: boolean;
+}): (plugin: TomoPlugin, workspaceDir: string) => Promise<OpencodeHost> {
+  return async (plugin, workspaceDir) => {
+    const mod = await loadOpencode({ runtimeDir: options.runtimeDir, dataDir: options.dataDir });
+    return createHost(mod, {
+      stateDir: options.stateDir,
+      workspaceDir,
+      plugin,
+      log: (entry) => log.warn({ opencode: entry.message, level: entry.level }, "OpenCode host"),
+      ...(options.providers ? { providers: options.providers } : {}),
+      ...(options.fetchModels === undefined ? {} : { fetchModels: options.fetchModels }),
+    });
+  };
+}
+
+const DEFAULT_READY_TIMEOUT_MS = 30_000;
+const SUPERSEDED = "This OpenCode session was prepared again before it was opened";
+const MODEL_POLL_MS = 125;
+
+interface Started {
+  host: OpencodeHost;
+  pump: EventPump;
+  bindings: BindingRegistry;
+  plugin: TomoPlugin;
+}
+
+/** What `prepare()` made, behind the handle the manager holds. */
+interface PreparedState {
+  request: OpencodePrepareRequest;
+  started: Started;
+  sessionID: string;
+  unbind: () => void;
+  /** The session's events, listened to from the end of `prepare()`. */
+  events: SessionEvents | undefined;
+  /** How often the context hook asked for the prompt since the session last armed the check. */
+  consulted: number;
+  session: OpencodeSession | undefined;
+  /** Opened or discarded. */
+  used: boolean;
+}
+
+export class OpencodeRuntime implements OpencodeSessionRuntime {
+  readonly name = "opencode";
+
+  private started: Promise<Started> | undefined;
+  /** The pump of the host being started or running: what `shutdown()` stops, attached yet or not. */
+  private attaching: EventPump | undefined;
+  private stopped = false;
+  private readonly prepared = new WeakMap<PreparedOpencodeSession, PreparedState>();
+  private readonly live = new Set<OpencodeSession>();
+  /** Closed sessions whose execution may still be running, by OpenCode's session id. */
+  private readonly closing = new Map<string, Promise<void>>();
+  /** What is prepared or open on each conversation, by OpenCode's session id. */
+  private readonly byConversation = new Map<string, PreparedState>();
+  /** The last closed session of a conversation, kept while its prompt call may still be out. */
+  private readonly retired = new Map<string, OpencodeSession>();
+  /** The last `prepare()` of each conversation being resumed, settled either way. */
+  private readonly preparing = new Map<string, Promise<void>>();
+
+  constructor(private readonly options: OpencodeRuntimeOptions) {}
+
+  prepare(request: OpencodePrepareRequest): Promise<PreparedOpencodeSession> {
+    const id = request.resumeId;
+    if (id === undefined) return this.prepareOne(request);
+    // One at a time per conversation: the rules and the environment a later one sets are not overwritten by an earlier one's calls still out.
+    const run = (this.preparing.get(id) ?? Promise.resolve()).then(() => this.prepareOne(request));
+    const tail = run.then(() => {}, () => {});
+    this.preparing.set(id, tail);
+    void tail.then(() => { if (this.preparing.get(id) === tail) this.preparing.delete(id); });
+    return run;
+  }
+
+  private async prepareOne(request: OpencodePrepareRequest): Promise<PreparedOpencodeSession> {
+    if (this.stopped) throw new Error(SESSION_CLOSED);
+    const started = await this.start();
+    const { host } = started;
+    const { workspaceDir } = this.options;
+    const deadline = Date.now() + (this.options.readyTimeoutMs ?? DEFAULT_READY_TIMEOUT_MS);
+
+    // Listing the models is also what makes OpenCode set its plugins up.
+    await this.waitForModel(host, request.model, deadline);
+    // No gate, no session.
+    await started.plugin.whenLive(workspaceDir, Math.max(0, deadline - Date.now()));
+
+    const catalog = new Set(started.bindings.catalog().map((tool) => tool.name));
+    const unregistered = request.tools.filter((tool) => !catalog.has(tool.name)).map((tool) => tool.name);
+    if (unregistered.length > 0) throw new Error(`These tools are not registered with the OpenCode host: ${unregistered.join(", ")}`);
+
+    const state: PreparedState = { request, started, sessionID: "", unbind: () => {}, events: undefined, consulted: 0, session: undefined, used: false };
+    const binding: SessionBinding = {
+      workspaceDir,
+      title: request.title ?? "Tomo",
+      systemPrompt: () => {
+        state.consulted += 1;
+        return request.systemPrompt();
+      },
+      builtinTools: () => request.builtinTools,
+      hostTools: () => request.tools,
+      gates: request.gates,
+      // No turn of Tomo's in flight: whatever is running, nobody asked for it.
+      barred: () => state.session?.turnInFlight() !== true || request.barred(),
+      shellEnv: () => definedOnly(request.shellEnv()),
+      redactOutput: () => request.redactOutput,
+      outsideWorkspace: () => request.outsideWorkspace,
+      backgroundShell: (shellID) => {
+        if (state.session) state.session.backgroundShell(shellID);
+        else void host.experimental.job.cancel({ id: shellID }).catch((err) => log.error({ err, shellID }, "Could not cancel a background shell command"));
+      },
+    };
+    // Nothing is allowed by rule: the plugin's permission hook grants each call the gates approved.
+    const permissions = bindingPermissions(binding);
+
+    let sessionID: string;
+    if (request.resumeId !== undefined) {
+      sessionID = request.resumeId;
+      // One session object per conversation: an earlier one still open is retired first, with whatever it runs.
+      this.supersede(sessionID);
+      // An earlier session object on this conversation may still have an execution ending.
+      await this.closing.get(sessionID);
+      await this.verifyResume(host, sessionID, request.model);
+    } else {
+      const created = await host.sessions.create({ location: { directory: workspaceDir }, title: binding.title, agent: OPENCODE_AGENT, model: request.model, permissions });
+      sessionID = created.id;
+    }
+    if (this.stopped) throw new Error(SESSION_CLOSED);
+
+    if (request.resumeId !== undefined) {
+      // Again, with no await between here and the binding: whatever was opened on it meanwhile.
+      this.supersede(sessionID);
+      await this.closing.get(sessionID);
+      if (this.byConversation.has(sessionID)) throw new Error(`The OpenCode conversation ${sessionID} was opened by another session meanwhile`);
+      // A closed session whose prompt call never returned: that call may still start an execution, which would run under the new binding.
+      const retired = this.retired.get(sessionID);
+      if (retired?.lingering()) throw new Error(`The OpenCode conversation ${sessionID} cannot be opened yet: an earlier prompt to the host has not returned`);
+      this.retired.delete(sessionID);
+    }
+    const unbind = started.bindings.bind(sessionID, binding);
+    this.byConversation.set(sessionID, state);
+    state.sessionID = sessionID;
+    state.unbind = unbind;
+    try {
+      if (request.resumeId !== undefined) {
+        // A resumed conversation keeps the rules it was created with: it gets this build's.
+        await host.sessions.update({ sessionID, permissions });
+      }
+      // The host keeps the environment in memory only, so it is registered on every start.
+      if (state.used) throw new Error(SUPERSEDED);
+      await host.sessions.environment({ sessionID, variables: sessionShellVariables(sessionID, binding) });
+      // The stream does not replay: the session listens from here, with no await before the queue is open.
+      await started.pump.whenAttached();
+      if (this.stopped) throw new Error(SESSION_CLOSED);
+      // Retired while it was being prepared (the conversation was prepared again): no queue, the later one has it.
+      if (state.used) throw new Error(SUPERSEDED);
+      state.events = started.pump.open(sessionID);
+    } catch (err) {
+      unbind();
+      if (this.byConversation.get(sessionID) === state) this.byConversation.delete(sessionID);
+      throw err;
+    }
+
+    const handle: PreparedOpencodeSession = {
+      sessionID,
+      resumed: request.resumeId !== undefined,
+      discard: () => {
+        if (state.used) return;
+        state.used = true;
+        unbind();
+        state.events?.close();
+        if (this.byConversation.get(sessionID) === state) this.byConversation.delete(sessionID);
+      },
+    };
+    this.prepared.set(handle, state);
+    return handle;
+  }
+
+  open(request: OpencodeOpenRequest): OpencodeSession {
+    const state = this.prepared.get(request.prepared);
+    if (!state) throw new Error("This OpenCode session was not prepared by this runtime");
+    if (state.used) throw new Error("This prepared OpenCode session was already opened or given back");
+    if (this.stopped) {
+      request.prepared.discard();
+      throw new Error(SESSION_CLOSED);
+    }
+    const { sessionID, started, events } = state;
+    if (!events) throw new Error("This prepared OpenCode session has no event queue");
+    state.used = true;
+    const { workspaceDir } = this.options;
+    const session = new OpencodeSession({
+      key: state.request.key,
+      sessionID,
+      model: `${state.request.model.providerID}/${state.request.model.id}`,
+      host: started.host,
+      events,
+      whenAttached: () => started.pump.whenAttached(),
+      prepareBlock: request.prepareBlock,
+      timeoutMs: request.timeoutMs,
+      showThinking: request.showThinking,
+      live: () => started.plugin.live(workspaceDir),
+      plugin: {
+        arm: () => { state.consulted = 0; },
+        consulted: () => state.consulted,
+      },
+      unbind: state.unbind,
+      onClosed: (closed) => {
+        if (this.byConversation.get(sessionID) === state) this.byConversation.delete(sessionID);
+        this.sessionClosed(sessionID, closed);
+      },
+      ...(request.onToolResult ? { onToolResult: request.onToolResult } : {}),
+      ...(request.recordUsage ? { recordUsage: request.recordUsage } : {}),
+    });
+    state.session = session;
+    this.live.add(session);
+    return session;
+  }
+
+  /** Close every session, stop reading events and close the host. `prepare()` and `open()` refuse from here on. */
+  async shutdown(): Promise<void> {
+    this.stopped = true;
+    for (const session of [...this.live]) session.close();
+    // A start still waiting for the event stream to attach would wait for ever: stopping its pump fails it, and it closes its host.
+    await this.attaching?.stop().catch(() => {});
+    const started = await this.started?.catch(() => undefined);
+    if (!started) return;
+    // Closing the host ends whatever still runs; nobody waits to see each execution end.
+    await started.pump.stop();
+    await started.host.close();
+  }
+
+  /**
+   * Retire what this runtime still holds on a conversation: an open session
+   * (its turn fails, its execution is interrupted) or a prepared one nobody
+   * opened. Two bindings in a row on one conversation would let the earlier
+   * one's execution run under the later one's gates.
+   */
+  private supersede(sessionID: string): void {
+    const earlier = this.byConversation.get(sessionID);
+    if (!earlier) return;
+    log.warn({ sessionID }, "OpenCode: a conversation is prepared again while a session on it is still open; the earlier one is retired");
+    if (earlier.session) {
+      earlier.session.interrupt(new SdkResultError("This conversation was opened again, so I stopped the turn that was running.", "error_during_execution", ["the conversation was prepared again"]));
+    } else {
+      earlier.used = true;
+      earlier.unbind();
+      earlier.events?.close();
+    }
+    this.byConversation.delete(sessionID);
+  }
+
+  private sessionClosed(sessionID: string, session: OpencodeSession): void {
+    this.live.delete(session);
+    const settled = session.whenClosed();
+    this.closing.set(sessionID, settled);
+    this.retired.set(sessionID, session);
+    void settled.then(() => {
+      if (this.closing.get(sessionID) === settled) this.closing.delete(sessionID);
+      void session.whenPromptReturned().then(() => { if (this.retired.get(sessionID) === session) this.retired.delete(sessionID); });
+    });
+  }
+
+  /** The host, its event pump attached, started once. A failed start is not remembered. */
+  private start(): Promise<Started> {
+    if (this.started) return this.started;
+    const starting = (async (): Promise<Started> => {
+      const bindings = new BindingRegistry(this.options.catalog());
+      const plugin = tomoPlugin(bindings);
+      const host = await this.options.startHost(plugin, this.options.workspaceDir);
+      if (this.stopped) {
+        await host.close().catch(() => {});
+        throw new Error(SESSION_CLOSED);
+      }
+      const pump = new EventPump(host, {
+        onUnrouted: (event) => {
+          // A session with no reader has no binding either: it gets no prompt and no tool.
+          if (event.type === "session.execution.started") log.warn({ sessionID: event.data?.sessionID }, "OpenCode started an execution for a session Tomo has not open");
+        },
+        onStreamLost: (err) => log.warn({ err }, "OpenCode: the event stream was lost; subscribing again"),
+      });
+      this.attaching = pump;
+      try {
+        pump.start();
+        await pump.whenAttached();
+      } catch (err) {
+        await pump.stop().catch(() => {});
+        await host.close().catch(() => {});
+        throw err;
+      }
+      return { host, pump, bindings, plugin };
+    })();
+    this.started = starting;
+    starting.catch(() => { if (this.started === starting) this.started = undefined; });
+    return starting;
+  }
+
+  private async waitForModel(host: OpencodeHost, model: OpencodeModel, deadline: number): Promise<void> {
+    for (;;) {
+      const listed = await host.model.list({ location: { directory: this.options.workspaceDir } });
+      if (listed.data.some((entry) => entry.providerID === model.providerID && entry.id === model.id)) return;
+      if (this.stopped) throw new Error(SESSION_CLOSED);
+      if (Date.now() + MODEL_POLL_MS > deadline) throw new Error(`The model ${model.providerID}/${model.id} is not available on the OpenCode runtime`);
+      await new Promise((resolve) => setTimeout(resolve, MODEL_POLL_MS));
+    }
+  }
+
+  /**
+   * The conversation to resume must be in the database and in the workspace
+   * (the directory relative paths resolve against, which the guards assume,
+   * and the only one the plugin is known to be live in). One that is not is
+   * as good as gone: the caller starts a new one. It is put on the model
+   * asked for.
+   */
+  private async verifyResume(host: OpencodeHost, sessionID: string, model: OpencodeModel): Promise<void> {
+    let info: Awaited<ReturnType<OpencodeHost["sessions"]["get"]>>;
+    // Not an id of OpenCode's at all: the host would answer with a schema error, and it names no conversation either way.
+    if (!sessionID.startsWith("ses")) throw new Error(`No conversation found with session ID: ${sessionID}`);
+    try {
+      info = await host.sessions.get({ sessionID });
+    } catch (err) {
+      // Only "not there" is a conversation that is gone. A database that could not be read is not: the link stays.
+      if ((err as { name?: unknown } | null)?.name === SESSION_NOT_FOUND) throw new Error(`No conversation found with session ID: ${sessionID}`, { cause: err });
+      throw err;
+    }
+    const directory = info.location?.directory;
+    if (typeof directory !== "string" || real(directory) !== real(this.options.workspaceDir)) {
+      log.warn({ sessionID, directory }, "OpenCode: the stored conversation belongs to another directory than the workspace; it is not resumed");
+      throw new Error(`No conversation found with session ID: ${sessionID} (it belongs to another directory than the workspace)`);
+    }
+    if (info.model?.providerID !== model.providerID || info.model.id !== model.id) {
+      await host.sessions.switchModel({ sessionID, model });
+    }
+  }
+}
+
+function real(path: string): string {
+  try {
+    return realpathSync(path);
+  } catch {
+    return path;
+  }
+}
+
+function definedOnly(env: Record<string, string | undefined>): Record<string, string> {
+  return Object.fromEntries(Object.entries(env).filter((entry): entry is [string, string] => typeof entry[1] === "string"));
+}

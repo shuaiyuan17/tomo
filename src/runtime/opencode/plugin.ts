@@ -27,7 +27,9 @@
  * - `permission evaluate`: the only thing that ever permits a tool. See NO
  *   GATE, NO TOOL.
  * - `session title`: a fixed title, so no model call is made for one.
- * - `tool execute.after`: a tripwire only. See `SHELL TIMEOUT`.
+ * - `tool execute.after`: known credential values are taken out of the
+ *   result before the model and the database get it (`redactAfter`), and a
+ *   tripwire: see `SHELL TIMEOUT`.
  *
  * Hygiene and guard are kept apart. Only the gate is relied on to refuse.
  * The other hooks throw on a session they do not know too, and in 2.5.1 that
@@ -98,6 +100,7 @@ import { composeGates, type NamedGate, type ToolCall, type ToolGate } from "../t
 import type { RuntimeTool, RuntimeToolContent } from "../types.js";
 import { INSTRUCTION_FILES, sessionPermissions, type PermissionRule } from "./host.js";
 import { OPENCODE_HOME_ENV } from "./load.js";
+import { OUTPUT_WITHHELD, redactKnownCredentials, type OutputRedactor } from "./redact.js";
 import { HOST_TOOL_SERVER, opencodeToolCalls } from "./tool-call.js";
 
 export const OPENCODE_PLUGIN_ID = "tomo-host";
@@ -130,6 +133,18 @@ export interface SessionBinding {
   barred(): boolean;
   /** The complete environment of the session's shell commands. */
   shellEnv(): Record<string, string>;
+  /**
+   * Take known credential values out of every tool result (the credential
+   * broker is on). False passes results on as they are: with the broker off
+   * the redactor holds no value and never becomes ready.
+   */
+  redactOutput(): boolean;
+  /**
+   * True lets a call the gates approved reach outside the session's project:
+   * OpenCode's `external_directory` question is then answered for that call
+   * like the tool's own (see `bindingActions`). Absent or false, it is denied.
+   */
+  outsideWorkspace?(): boolean;
   /**
    * A `shell` command was left running in the background after all (the
    * shell hook did not hold; see SHELL TIMEOUT in this file's header). The
@@ -187,9 +202,24 @@ export function sessionShellVariables(sessionID: string, binding: SessionBinding
 /** The permission action behind each built-in tool (the file-writing tools share one). */
 const BUILTIN_ACTION: Readonly<Record<string, string>> = { write: "edit", edit: "edit", patch: "edit" };
 
-/** The permission actions a binding's session may be granted: those of its built-in tools, and Tomo's own namespace. */
-function bindingActions(binding: Pick<SessionBinding, "builtinTools">): string[] {
-  return [...new Set(binding.builtinTools().map((tool) => BUILTIN_ACTION[tool] ?? tool)), `${HOST_PREFIX}*`];
+/**
+ * OpenCode's action for a path outside the session's project (the git
+ * worktree around its directory, else the directory): its file tools ask it
+ * for such a path, and `shell` for a command line it cannot work the paths
+ * out of. Like every action it is only ever at `ask`, and only for a binding
+ * that says `outsideWorkspace`: the question is answered for the one call the
+ * gates have just approved, which they judged with the path or the command
+ * the model gave.
+ */
+const EXTERNAL_DIRECTORY = "external_directory";
+
+/** The permission actions a binding's session may be granted: those of its built-in tools, Tomo's own namespace, and outside its project when it says so. */
+function bindingActions(binding: Pick<SessionBinding, "builtinTools" | "outsideWorkspace">): string[] {
+  return [
+    ...new Set(binding.builtinTools().map((tool) => BUILTIN_ACTION[tool] ?? tool)),
+    `${HOST_PREFIX}*`,
+    ...(binding.outsideWorkspace?.() === true ? [EXTERNAL_DIRECTORY] : []),
+  ];
 }
 
 /**
@@ -197,7 +227,7 @@ function bindingActions(binding: Pick<SessionBinding, "builtinTools">): string[]
  * its built-in tools and Tomo's own namespace at `ask`. Never `allow`: see NO
  * GATE, NO TOOL in this file's header.
  */
-export function bindingPermissions(binding: Pick<SessionBinding, "builtinTools">): PermissionRule[] {
+export function bindingPermissions(binding: Pick<SessionBinding, "builtinTools" | "outsideWorkspace">): PermissionRule[] {
   return sessionPermissions(bindingActions(binding));
 }
 
@@ -565,22 +595,78 @@ function permissionHook(bindings: SessionBindings, activation: Activation): (eve
   };
 }
 
-/** The `execute.after` callback: tells the binding about a `shell` call that came back still running. Never throws (a throw here is a defect in OpenCode's eyes, not a refusal). */
-function afterHook(bindings: SessionBindings, activation: Activation): (event: any) => void {
-  return (event) => {
+/**
+ * The `execute.after` callback: tells the binding about a `shell` call that
+ * came back still running, then takes known credential values out of the
+ * result. Never throws: a throw here is a defect in OpenCode's eyes, not a
+ * refusal, and the result would go on as it is. The tripwire reads the result
+ * first, as the tool gave it.
+ */
+function afterHook(bindings: SessionBindings, activation: Activation, redact: OutputRedactor): (event: any) => Promise<void> {
+  return async (event) => {
     try {
       // The call is over: nothing more is granted on it.
       const key = callKey(event?.sessionID, event?.messageID, event?.id);
       if (key !== undefined) activation.approved.delete(key);
-      if (event?.tool !== "shell" || event.status !== "completed") return;
-      const metadata = event.result?.metadata;
-      if (metadata?.status !== "running" || typeof metadata.shellID !== "string") return;
-      log.error({ sessionID: event.sessionID, shellID: metadata.shellID }, "OpenCode: a shell command was left running in the background");
-      bindings.get(event.sessionID)?.backgroundShell(metadata.shellID);
+      const metadata = event?.tool === "shell" && event.status === "completed" ? event.result?.metadata : undefined;
+      if (metadata?.status === "running" && typeof metadata.shellID === "string") {
+        log.error({ sessionID: event.sessionID, shellID: metadata.shellID }, "OpenCode: a shell command was left running in the background");
+        bindings.get(event.sessionID)?.backgroundShell(metadata.shellID);
+      }
     } catch (err) {
       log.error({ err }, "OpenCode: the background-shell check failed");
     }
+    await redactAfter(bindings, redact, event);
   };
+}
+
+/**
+ * Known credential values out of a tool's result, or out of its error.
+ * FAILS CLOSED: an output that could not be checked (the redactor is not
+ * ready, or it threw) is replaced by a fixed notice, never passed on. So is
+ * the result or the error of a session with no binding: the gate refuses its
+ * calls, so there should be none, and one that started while the session was
+ * bound and ended after it closed is checked by nobody.
+ */
+async function redactAfter(bindings: SessionBindings, redact: OutputRedactor, event: any): Promise<void> {
+  const failed = event?.status === "error";
+  try {
+    const binding = bindings.get(event?.sessionID);
+    if (binding && !binding.redactOutput()) return;
+    // No binding says whether to redact: a tool that ran for a session nobody bound, or one that outlived its session.
+    if (!binding) throw new Error(NOT_TOMO_SESSION);
+    if (failed) {
+      // OpenCode's error holds the message, and under `error` whatever was thrown, which says it again.
+      const parts = { message: event.error?.message, metadata: event.error?.metadata, thrown: thrownText(event.error?.error) };
+      const scrubbed = await redact(parts) as typeof parts;
+      if (scrubbed !== parts) event.error = errorOnly(String(scrubbed.message), scrubbed.metadata);
+    } else {
+      event.result = await redact(event.result);
+    }
+  } catch (err) {
+    log.warn({ err, tool: typeof event?.tool === "string" ? event.tool : undefined }, "OpenCode: withheld a tool result that could not be checked for credentials");
+    try {
+      if (failed) event.error = errorOnly(OUTPUT_WITHHELD, undefined);
+      else if (event) event.result = { content: [{ type: "text", text: OUTPUT_WITHHELD }] };
+    } catch (inner) {
+      log.error({ err: inner }, "OpenCode: could not withhold a tool result");
+    }
+  }
+}
+
+/** A tool error of the message alone (OpenCode builds its own from it): what was thrown is left behind, since it repeats the message. */
+function errorOnly(message: string, metadata: unknown): Record<string, unknown> {
+  return { message, ...(metadata !== null && typeof metadata === "object" ? { metadata } : {}) };
+}
+
+function thrownText(thrown: unknown): string {
+  if (thrown === undefined || thrown === null) return "";
+  if (thrown instanceof Error) return `${thrown.message}\n${thrown.stack ?? ""}`;
+  try {
+    return typeof thrown === "string" ? thrown : JSON.stringify(thrown) ?? String(thrown);
+  } catch {
+    return String(thrown);
+  }
 }
 
 /** A tool's arguments as the JSON Schema OpenCode registers: the input side, so an argument with a default is optional. */
@@ -612,7 +698,12 @@ function directoryKey(directory: string): string {
   try { return realpathSync(directory); } catch { return resolve(directory); }
 }
 
-export function tomoPlugin(bindings: SessionBindings): TomoPlugin {
+export interface TomoPluginOptions {
+  /** The redactor of tool results, for tests. The credential broker's known values unless given. */
+  redact?: OutputRedactor;
+}
+
+export function tomoPlugin(bindings: SessionBindings, options: TomoPluginOptions = {}): TomoPlugin {
   // The last run of `setup` per location: its activation, or the error it ended with.
   const locations = new Map<string, Activation | { error: unknown }>();
   const waiters = new Set<() => void>();
@@ -667,7 +758,7 @@ export function tomoPlugin(bindings: SessionBindings): TomoPlugin {
         await ctx.shell.hook("create.before", shellHook(bindings));
         await ctx.permission.hook("evaluate", permissionHook(bindings, activation));
         await ctx.session.hook("title", (event) => { event.result = bindings.get(event?.sessionID)?.title ?? "Tomo"; });
-        await ctx.tool.hook("execute.after", afterHook(bindings, activation));
+        await ctx.tool.hook("execute.after", afterHook(bindings, activation, options.redact ?? redactKnownCredentials));
         await ctx.tool.transform((editor) => {
           // A throw from here makes OpenCode take the whole plugin out, later and without a word to Tomo: disarm instead.
           try {

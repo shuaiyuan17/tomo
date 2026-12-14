@@ -24,6 +24,27 @@ export interface PermissionRule {
   effect: "allow" | "deny" | "ask";
 }
 
+/** A session as the host describes it: the slice Tomo reads before it resumes one. */
+export interface SessionInfo {
+  id: string;
+  model?: { providerID: string; id: string };
+  location?: { directory?: string };
+}
+
+/** The name of the error `sessions.get` rejects with for an id the database does not hold. */
+export const SESSION_NOT_FOUND = "SessionNotFoundError";
+
+/**
+ * A file sent with a prompt. Tomo only ever sends bytes it already holds: a
+ * `data:` URI with `source: inline`. Never a `uri` source or a `file:` URI:
+ * the host reads those itself, with no permission check.
+ */
+export interface PromptFile {
+  uri: `data:${string}`;
+  source: { type: "inline" };
+  name?: string;
+}
+
 /** A running command, subagent or generation the host tracks. A shell command's job id is its shell id. */
 export interface HostJob {
   id: string;
@@ -40,10 +61,18 @@ export interface OpencodeHost {
       model?: { providerID: string; id: string; variant?: string };
       permissions?: PermissionRule[];
     }): Promise<{ id: string }>;
-    /** Rejects when the database does not know the id. */
-    get(input: { sessionID: string }): Promise<{ id: string }>;
+    /**
+     * Rejects when the database does not know the id, with an error named
+     * `SESSION_NOT_FOUND`. It does not check the session's directory: whoever
+     * resumes one compares `location.directory` with the workspace.
+     */
+    get(input: { sessionID: string }): Promise<SessionInfo>;
+    /** Replaces the session's rule list (a resumed session keeps the list it was created with until this is called). */
+    update(input: { sessionID: string; permissions: PermissionRule[] }): Promise<unknown>;
+    switchModel(input: { sessionID: string; model: { providerID: string; id: string } }): Promise<unknown>;
     /** Resolves when the prompt is admitted, not when the turn ends. */
-    prompt(input: { sessionID: string; text: string; files?: unknown[] }): Promise<unknown>;
+    prompt(input: { sessionID: string; text: string; files?: PromptFile[] }): Promise<unknown>;
+    /** Ends the execution in flight, and with it the command a `shell` call is running. */
     interrupt(input: { sessionID: string }): Promise<unknown>;
     /**
      * The environment the session's shell commands start from, in place of
@@ -61,6 +90,10 @@ export interface OpencodeHost {
     reply(input: { sessionID: string; requestID: string; decision: "reject" }): Promise<unknown>;
   };
   experimental: {
+    session: {
+      /** What the session's context holds now, against its model's window. */
+      contextUsage(input: { sessionID: string }): Promise<{ window: { measured: number; limit: number } }>;
+    };
     job: {
       list(input: { sessionID?: string; kind?: string; status?: string }): Promise<HostJob[]>;
       cancel(input: { id: string }): Promise<unknown>;
@@ -71,8 +104,8 @@ export interface OpencodeHost {
 
 /** The dotted paths of `OpencodeHost`'s calls: what the contract test looks for on the real host, and the fake host implements. */
 export const OPENCODE_HOST_CALLS = [
-  "sessions.create", "sessions.get", "sessions.prompt", "sessions.interrupt", "sessions.environment",
-  "events.subscribe", "model.list", "permission.request.list", "permission.reply", "experimental.job.list", "experimental.job.cancel", "close",
+  "sessions.create", "sessions.get", "sessions.update", "sessions.switchModel", "sessions.prompt", "sessions.interrupt", "sessions.environment",
+  "events.subscribe", "model.list", "permission.request.list", "permission.reply", "experimental.session.contextUsage", "experimental.job.list", "experimental.job.cancel", "close",
 ] as const;
 
 /** The one agent sessions run as. Its `system` is a placeholder: the plugin's context hook replaces the system prompt on every model call. */
@@ -205,6 +238,8 @@ export function oneWorkspace(host: OpencodeHost, workspaceDir: string): Opencode
     sessions: {
       create: async (input) => host.sessions.create(here(input)),
       get: (input) => host.sessions.get(input),
+      update: (input) => host.sessions.update(input),
+      switchModel: (input) => host.sessions.switchModel(input),
       prompt: (input) => host.sessions.prompt(input),
       interrupt: (input) => host.sessions.interrupt(input),
       environment: (input) => host.sessions.environment(input),
@@ -213,7 +248,7 @@ export function oneWorkspace(host: OpencodeHost, workspaceDir: string): Opencode
     model: { list: async (input) => host.model.list(here(input)) },
     // Whatever is asked for, the answer is about the workspace: the default would be the daemon's own directory.
     permission: { request: { list: () => host.permission.request.list({ location: { directory: workspaceDir } }) }, reply: (input) => host.permission.reply(input) },
-    experimental: { job: { list: (input) => host.experimental.job.list(input), cancel: (input) => host.experimental.job.cancel(input) } },
+    experimental: { session: { contextUsage: (input) => host.experimental.session.contextUsage(input) }, job: { list: (input) => host.experimental.job.list(input), cancel: (input) => host.experimental.job.cancel(input) } },
     close: () => host.close(),
   };
 }

@@ -91,6 +91,7 @@ describe.skipIf(!installed)("Tomo's plugin on the pinned @opencode/sdk", () => {
       barred: () => false,
       shellEnv: () => ({ PATH: process.env.PATH ?? "", HOME: join(tmp, "shell-home"), TOMO_CONTRACT: name }),
       backgroundShell: (id) => { backgrounded.push(id); },
+      redactOutput: () => false,
       ...over,
     };
   }

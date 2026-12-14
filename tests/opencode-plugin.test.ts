@@ -59,6 +59,7 @@ function makeBinding(session = "owner"): TestBinding {
     barred: () => binding.set.barred?.() ?? false,
     shellEnv: () => binding.set.shellEnv?.() ?? { PATH: "/usr/bin", TOMO_SESSION_KEY: `dm:${session}` },
     backgroundShell: (id) => { binding.backgrounded.push(id); },
+    redactOutput: () => false,
   };
   return binding;
 }

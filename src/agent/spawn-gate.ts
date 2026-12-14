@@ -33,7 +33,10 @@
  */
 
 /** Tool names the SDK uses for a subagent launch (`Task` is the older name). */
-const SUBAGENT_TOOLS: ReadonlySet<string> = new Set(["Agent", "Task"]);
+export const SUBAGENT_TOOLS: ReadonlySet<string> = new Set(["Agent", "Task"]);
+
+/** Tools that only ever start background work, whatever their input says. */
+export const ALWAYS_BACKGROUND_TOOLS: ReadonlySet<string> = new Set(["Monitor"]);
 
 /**
  * Does this Agent/Task call start a subagent that runs in the background? The

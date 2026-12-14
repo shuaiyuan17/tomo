@@ -13,6 +13,7 @@ import { Agent, MockChannel, installAgentTestHooks, mockConfig, mockSdk, resetCo
 import { WebChannel } from "../../src/channels/web.js";
 import { WebSupervisor } from "../../src/web/supervisor.js";
 import { watchBus } from "../../src/watch/bus.js";
+import { settledBox } from "../helpers/e2e-box.js";
 
 installAgentTestHooks();
 let agent: Agent;
@@ -129,7 +130,7 @@ it("puts the owner conversation's tasks first, then sub-sessions; an ended one f
   await browserExpect(rail().getByRole("button", { name: /Group work/ })).toBeVisible();
   // Top to bottom: the owner conversation's own tasks, the sub-sessions, then other conversations.
   const tops = async () => Promise.all([rail().getByRole("button", { name: /Review the release/ }), rail().getByTestId("subsessions"), rail().getByRole("button", { name: /Group work/ })]
-    .map(async (part) => (await part.boundingBox())!.y));
+    .map(async (part) => (await settledBox(part)).y));
   const [dm, subs, group] = await tops();
   expect(dm).toBeLessThan(subs);
   expect(subs).toBeLessThan(group);

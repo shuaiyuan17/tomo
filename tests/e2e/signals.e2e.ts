@@ -12,6 +12,7 @@ import { Agent, MockChannel, installAgentTestHooks, mockConfig, mockSdk } from "
 import { WebChannel } from "../../src/channels/web.js";
 import { WebSupervisor } from "../../src/web/supervisor.js";
 import { watchBus } from "../../src/watch/bus.js";
+import { boxValue, settledBox } from "../helpers/e2e-box.js";
 
 installAgentTestHooks();
 let agent: Agent;
@@ -131,7 +132,7 @@ it("on a phone: no zoom-triggering fields, a compact header, and the view follow
   await page.evaluate(() => { window.location.hash = ""; });
   await browserExpect(input).toBeVisible();
   // The top bar is 45px on a phone too (no safe-area inset in the emulator).
-  expect((await page.locator("header").boundingBox())!.height).toBe(45);
+  expect((await settledBox(page.locator("header"))).height).toBe(45);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 
   let answers = 0;
@@ -172,8 +173,8 @@ it("on a phone the sidebar is a drawer behind the top-left button: navigation, c
   // Closed: one bar of chrome, and nothing of the sidebar is reachable or on screen.
   await browserExpect(menu).toHaveAttribute("aria-expanded", "false");
   await browserExpect(page.getByRole("button", { name: /^Session/ })).toHaveCount(0);
-  expect((await page.getByLabel("Conversation history").boundingBox())!.y).toBeLessThan(70);
-  expect((await drawer.boundingBox())!.x).toBeLessThan(0);
+  expect((await settledBox(page.getByLabel("Conversation history"))).y).toBeLessThan(70);
+  expect((await settledBox(drawer)).x).toBeLessThan(0);
 
   await menu.click();
   await browserExpect(menu).toHaveAttribute("aria-expanded", "true");
@@ -183,7 +184,7 @@ it("on a phone the sidebar is a drawer behind the top-left button: navigation, c
   await browserExpect(drawer.getByText("Plan usage", { exact: true })).toBeVisible();
   await browserExpect(drawer.getByText("Context window", { exact: true })).toBeVisible();
   await browserExpect(drawer.getByRole("radio", { name: "Dark theme" })).toBeVisible();
-  await browserExpect.poll(async () => (await drawer.boundingBox())!.x).toBe(0);
+  await browserExpect.poll(() => boxValue(drawer, "x")).toBe(0);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   // A modal layer: the chat under it is inert, and Escape closes it back to the button.
   await browserExpect(page.locator("#conversation")).toHaveAttribute("inert", "");

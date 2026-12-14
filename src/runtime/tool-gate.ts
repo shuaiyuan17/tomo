@@ -107,3 +107,95 @@ export const ALLOW: GateDecision = Object.freeze({ allow: true });
 export function deny(reason: string): GateDecision {
   return { allow: false, reason };
 }
+
+/**
+ * One gate of a session's ordered list, with the name the list knows it by
+ * (`agent/tool-gates.ts`). `matcher`, when set, is the one tool name the gate
+ * was written for: it judges calls of that name and no other.
+ *
+ * That name is a CLAUDE tool name (`SendMessage`), as are the names some
+ * gates compare `call.name` with. On another runtime's calls a matcher gate
+ * is therefore never asked and a by-name rule never fires. That is safe only
+ * while that runtime's adapter refuses, by default, every tool that does
+ * what those Claude tools do (runtime/opencode/tool-call.ts refuses
+ * subagents, messaging between agents and anything it does not name).
+ */
+export interface NamedGate {
+  name: string;
+  gate: ToolGate;
+  matcher?: string;
+}
+
+/**
+ * Several gates as one, for a runtime that asks once per call. The rules are
+ * the Claude CLI's own for several PreToolUse hooks, so a list of gates
+ * decides the same whichever runtime asks. They are taken from what tomo
+ * already depends on and pins: every hook is run and their answers combined,
+ * "a refusal from any wins, the last `updatedInput` is kept"
+ * (`installedHooks` and `assertPrivateMemoryGateLast` in
+ * agent/sdk-options.ts, the private-memory guard's place at the end of that
+ * list, tests/tool-gate-order.test.ts).
+ *
+ * 1. EVERY GATE JUDGES THE ORIGINAL CALL. No gate sees another's rewrite, and
+ *    every gate is asked, in list order, even after one has refused (a gate
+ *    may keep a record of what it was asked).
+ * 2. ANY REFUSAL WINS, whatever the others answered and wherever it stands in
+ *    the list. The reason is the FIRST refusal's, in list order.
+ * 3. THE LAST REWRITE IS KEPT, whole: rewrites are never merged, and an
+ *    earlier one is dropped without a word. A list with more than one
+ *    rewriting gate must therefore put the one that matters last, as
+ *    `installedHooks` does for the sandbox wrap.
+ * 4. A GATE THAT THROWS (or rejects) REFUSES, as a hook entry with
+ *    `onFailure: "block"` does. So does a gate whose rewrite is not an object
+ *    (`claudeHookOutput` throws on one), or whose answer is not a decision.
+ *    `onGateError` hears the error (what it throws itself is dropped); the
+ *    model reads a fixed line, never the error's text.
+ *
+ * A gate with a `matcher` is asked only about a call whose `name` equals it
+ * (the CLI runs a hook entry with a matcher for that tool only). The
+ * comparison is plain equality: tomo's matchers are single tool names.
+ *
+ * An empty list allows every call: what that means for a session is its
+ * caller's to decide before it composes nothing.
+ */
+export function composeGates(
+  gates: readonly NamedGate[],
+  options: { onGateError?: (name: string, err: unknown) => void } = {},
+): ToolGate {
+  const list = [...gates];
+  return async (call) => {
+    let refusal: string | undefined;
+    let rewrite: unknown;
+    const refuse = (reason: string) => { refusal ??= reason; };
+    for (const { name, gate, matcher } of list) {
+      if (matcher !== undefined && matcher !== call.name) continue;
+      try {
+        const decision = await gate(call);
+        if (decision === null || typeof decision !== "object" || typeof decision.allow !== "boolean") {
+          throw new TypeError("A tool gate must answer with a decision");
+        }
+        if (!decision.allow) {
+          if (typeof decision.reason !== "string") throw new TypeError("A tool gate's refusal must carry a reason");
+          refuse(decision.reason);
+          continue;
+        }
+        if (decision.rewrite === undefined) continue;
+        if (decision.rewrite === null || typeof decision.rewrite !== "object" || Array.isArray(decision.rewrite)) {
+          throw new TypeError("A tool gate's rewrite must be the complete input object");
+        }
+        rewrite = decision.rewrite;
+      } catch (err) {
+        refuse(gateFailureReason(name));
+        // The listener is for a log line: it cannot undo the refusal or stop the gates after this one.
+        try { options.onGateError?.(name, err); } catch { /* refused already */ }
+      }
+    }
+    if (refusal !== undefined) return deny(refusal);
+    return rewrite === undefined ? ALLOW : { allow: true, rewrite };
+  };
+}
+
+/** What the model reads when a gate could not judge a call. */
+export function gateFailureReason(name: string): string {
+  return `This call was refused: the "${name}" check on it failed to run.`;
+}

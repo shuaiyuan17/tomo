@@ -16,6 +16,13 @@ ollama pull qwen3:8b
 node --import tsx scripts/spike-opencode.ts --model ollama/qwen3:8b --ollama http://127.0.0.1:11434/v1
 ```
 
+With a ChatGPT plan (sign in once; the credential stays in the state directory):
+
+```sh
+node --import tsx scripts/spike-opencode-login.ts --state <dir> --method "sign in,device"
+node --import tsx scripts/spike-opencode.ts --state <dir> --model openai/gpt-6.1-sol
+```
+
 Without `--model` it uses OpenCode's free `opencode/big-pickle`, which has a usage limit.
 State goes to `.spike-opencode/` (or `--state <dir>`); HOME and the XDG roots are pointed
 there, so `~/.tomo`, `~/.config/opencode` and `~/.claude` are not touched.

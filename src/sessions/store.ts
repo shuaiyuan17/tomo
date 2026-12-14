@@ -569,6 +569,18 @@ export class SessionStore {
   }
 
   /**
+   * The session of `runtime` the key holds: its active link when that is on
+   * `runtime`, else the one set aside for it (`parked`). For whoever is about
+   * to open a session on `runtime` and asks what to resume.
+   */
+  sessionIdOn(key: string, runtime: RuntimeId): string | undefined {
+    const link = this.getSessionLink(key);
+    if (link?.runtime === runtime) return link.id;
+    const entry = this.registry.find((e) => e.channelKey === key && e.unlinkedAt === null);
+    return entry && this.resumable(entry) ? parkedLink(entry, runtime)?.id : undefined;
+  }
+
+  /**
    * Whether the key has a conversation the next turn resumes: a link on a
    * runtime this build opens sessions on (SESSION_RUNTIMES). A link on a
    * runtime it only knows by name (written by a later build) is not one: the

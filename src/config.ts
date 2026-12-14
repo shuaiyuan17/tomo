@@ -27,6 +27,7 @@ import type { GroupSandboxConfig } from "./agent/group-fs-policy.js";
 import { errorMessage } from "./error-text.js";
 import { zodIssueDetail } from "./zod-issues.js";
 import { CREDENTIAL_NAME_RE } from "./credentials/names.js";
+import { parseBoolLike } from "./bool-like.js";
 
 const HOME = defaultRuntimePaths.homeDir;
 export const TOMO_HOME = defaultRuntimePaths.tomoHome;
@@ -758,12 +759,8 @@ const positiveInt = z.coerce.number().positive("expected a positive number").tra
 const nonNegativeInt = z.coerce.number().min(0, "expected a non-negative number").transform(Math.floor);
 const positiveNumber = z.coerce.number().positive("expected a positive number");
 const boolLike = z.unknown().transform((value, ctx) => {
-  if (typeof value === "boolean") return value;
-  if (typeof value === "string") {
-    const normalized = value.trim().toLowerCase();
-    if (["true", "1", "yes", "on"].includes(normalized)) return true;
-    if (["false", "0", "no", "off"].includes(normalized)) return false;
-  }
+  const parsed = parseBoolLike(value);
+  if (parsed !== undefined) return parsed;
   ctx.addIssue({ code: "custom", message: "expected a boolean (true/false, or yes/no/on/off/1/0)" });
   return z.NEVER;
 });

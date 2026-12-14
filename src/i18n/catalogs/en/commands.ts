@@ -31,6 +31,9 @@ export const commands = {
     persistFailed: "⚠️ [error] Could not save the model override to ~/.tomo/config.json — model unchanged. Check the file (or /restore) and try again.",
     turnInFlight: "⚠️ A reply is still running; try again once it has finished.",
     modelChanged: "⚠️ The model changed meanwhile; check /model and try again.",
+    listed: "  {{model}}",
+    listedActive: "  {{model}} (active)",
+    summonActive: "⚠️ A group is summoned into this conversation, and {{model}} cannot take a group's messages. /dismiss in that group first; the model is unchanged.",
   },
   restore: {
     ownerOnly: "⚠️ Only the owner can restore config.",
@@ -81,6 +84,7 @@ export const commands = {
     noneHere: "⚠️ No main session is summoned here.",
     dismissed: "👋 Handed back to this group's own Tomo session.",
     already: "⚠️ Main session dm:{{identity}} is already summoned here. /dismiss first to hand back.",
+    otherRuntime: "⚠️ The main session cannot be summoned right now: it runs on a model that cannot take a group's messages. Switch to a Claude model first (/model in the private chat).",
     summoned: "📞 {{owner}}'s main Tomo session is now handling this group. /dismiss hands back to the group's own session.",
     summonedExpiry: "📞 {{owner}}'s main Tomo session is now handling this group. /dismiss hands back to the group's own session; it also hands back automatically after {{minutes}}m of inactivity.",
   },

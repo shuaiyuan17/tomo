@@ -60,6 +60,7 @@ import { isRecord } from "../is-record.js";
 import { holdsUnrunnableLink } from "./store-support.js";
 import { withArchiveLockSync } from "./archive-lock.js";
 import type { FileLockOptions } from "../file-lock.js";
+import { inheritedEnv } from "../child-env.js";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -344,7 +345,7 @@ function fsyncDirSync(dir: string): void {
  */
 export function isOpenByAnyProcess(path: string): Promise<boolean> {
   return new Promise((resolve) => {
-    execFile("lsof", ["-t", "--", path], { timeout: 15_000 }, (err, stdout) => {
+    execFile("lsof", ["-t", "--", path], { timeout: 15_000, env: inheritedEnv() }, (err, stdout) => {
       if (!err) { resolve(stdout.trim().length > 0); return; }
       // lsof exits 1 with no output when nobody has the file open.
       if ((err as { code?: unknown }).code === 1) { resolve(false); return; }

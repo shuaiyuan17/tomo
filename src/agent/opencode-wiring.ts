@@ -1,0 +1,263 @@
+/**
+ * What the Agent hands the session manager to run the owner's conversation on
+ * OpenCode (`LiveSessionManagerDeps.opencode`): the runtime, started on first
+ * use, and the request one session is built from.
+ *
+ * NOTHING HERE RUNS WHILE THE SWITCH IS OFF. The runtime's modules are
+ * imported by `runtime()` only, which the manager calls only after
+ * `chooseRuntime` answered "opencode"; the one exception is `warm()`, which
+ * the daemon calls at start and which returns at once unless
+ * `runtimes.opencode.enabled` is on.
+ *
+ * WHAT A SESSION ON OPENCODE GETS, against the owner's Claude session:
+ * - the same prompt text (`buildSessionPrompt`, the cache marker dropped),
+ *   always the full variant;
+ * - Tomo's own tools with the handlers of its key (`buildTomoInternalTools`),
+ *   and OpenCode's `shell`, file, search and web tools;
+ * - the same tool gates, from the same list (`sessionHookArgs` →
+ *   `sessionToolGates`), built once per session as the Claude hooks are;
+ * - a shell environment that holds nothing the owner's Claude shell does not
+ *   (`opencodeShellEnv`).
+ * And what it does not get: skills, plugins, subagents, external MCP servers,
+ * claude.ai connectors, steering into a running turn, Tomo's own compaction.
+ */
+import { join } from "node:path";
+import { config } from "../config.js";
+import { log } from "../logger.js";
+import { errorMessage } from "../error-text.js";
+import { opencodeLoadStarts } from "../child-env.js";
+import { opencodeRuntimeStatus, type OpencodeRuntimeStatus } from "../runtime/opencode/install.js";
+import type { OpencodeRuntime, OpencodeSessionRuntime } from "../runtime/opencode/index.js";
+import type { ModelRef } from "../runtime/model-ref.js";
+import type { RuntimeTool } from "../runtime/types.js";
+import { SYSTEM_PROMPT_DYNAMIC_BOUNDARY } from "../workspace/system-prompt-blocks.js";
+import { prepareReplyBlock } from "./block-render.js";
+import type { OpencodeSessionHooks, OpencodeSessionRequest } from "./live-session-manager.js";
+import { sessionHookArgs, type SessionContext } from "./sdk-options.js";
+import { sessionShellEnv } from "./session-env.js";
+import { buildSessionPrompt } from "./session-prompt.js";
+import { sessionToolGates } from "./tool-gates.js";
+
+/** Tomo's folder for everything OpenCode keeps: `runtime/` (the install), `state/`, and the folders its globals are pointed at. */
+export function opencodeDataDir(tomoHome: string): string {
+  return join(tomoHome, "data", "opencode");
+}
+
+/** The host's own folder: the session database (sign-ins included), its config folder, its pty folder. */
+export function opencodeStateDir(tomoHome: string): string {
+  return join(opencodeDataDir(tomoHome), "state");
+}
+
+/**
+ * OpenCode's own tools the owner's session may use: every one the adapter
+ * can present to the gates (runtime/opencode/tool-call.ts). Not on the list,
+ * so neither offered nor callable: `subagent`, `skill`, Code Mode's `execute`,
+ * `question`, `todowrite`, `cd`.
+ */
+export const OWNER_BUILTIN_TOOLS = ["shell", "read", "write", "edit", "patch", "glob", "grep", "webfetch", "websearch"] as const;
+
+/** What the owner is shown when a turn could not run because the runtime is not there. */
+export function opencodeUnavailableMessage(status: Exclude<OpencodeRuntimeStatus, { state: "installed" }>): string {
+  const what = status.state === "missing"
+    ? "the OpenCode runtime is not installed"
+    : status.state === "outdated"
+      ? `the installed OpenCode runtime is version ${status.version}, and this Tomo needs ${status.pinned}`
+      : `the OpenCode runtime's install is not usable (${status.detail})`;
+  return `This conversation is set to a model that runs on OpenCode, and ${what}. Nothing was run. Run \`tomo runtime install opencode\`, restart Tomo (\`tomo restart\`) and try again, or switch back with /model <a Claude model>.`;
+}
+
+/** What the owner is shown when the runtime is installed but this daemon did not load it when it started. */
+export function opencodeNotLoadedMessage(failure: string | undefined): string {
+  const why = failure === undefined ? "it was installed, or switched on, after that" : `it did not load: ${failure}`;
+  return `This conversation is set to a model that runs on OpenCode, and the OpenCode runtime was not loaded when Tomo started (${why}). Nothing was run. Restart Tomo (\`tomo restart\`) and try again, or switch back with /model <a Claude model>.`;
+}
+
+/**
+ * The environment of an OpenCode session's shell commands: the session's
+ * neutral environment (`sessionShellEnv`) with the two Anthropic variables
+ * treated as `buildSdkEnv` treats them for the Claude child, whose Bash tool
+ * inherits them. So every variable here has the value the owner's Claude
+ * shell has for it; the Claude CLI's own switches (`CLAUDE_CODE_*`, the cache
+ * TTL flag) are left out, they configure a process this session does not run.
+ */
+export function opencodeShellEnv(sessionKey: string): NodeJS.ProcessEnv {
+  const env = sessionShellEnv(sessionKey);
+  delete env.ANTHROPIC_BASE_URL;
+  if (config.auth.method === "api-key" && config.auth.apiKey) env.ANTHROPIC_API_KEY = config.auth.apiKey;
+  else delete env.ANTHROPIC_API_KEY;
+  return env;
+}
+
+export interface OpencodeRequestParts {
+  /** Tomo's own tools for the key (`buildTomoInternalTools(agent, key)`). */
+  tools: readonly RuntimeTool[];
+  /** `memory/private/` is closed to the turn in flight (`Agent.isPrivateMemoryBarred`): such a turn gets no tool at all. */
+  barred: () => boolean;
+}
+
+/** The request for one session of `key` on `model`. Throws for a model it cannot ask for. */
+export function buildOpencodeRequest(key: string, model: ModelRef, hooks: OpencodeSessionHooks, parts: OpencodeRequestParts): OpencodeSessionRequest {
+  const modelId = `${model.providerID}/${model.modelID}`;
+  if (model.variant !== undefined) {
+    throw new Error(`The model ${modelId}#${model.variant} names a variant, which a session on OpenCode cannot be given yet. Nothing was run. List and choose the model without "#${model.variant}".`);
+  }
+  // What the Claude path hands `sdkOptions` for this key, less what only its
+  // CLI reads. `undeliveredReply` and `onCompacted` are left out: they install
+  // hooks of other events, which are not gates.
+  const context: SessionContext = {
+    sessionKey: key,
+    onPromptContext: hooks.onPromptContext,
+    isOwnAudienceTurn: hooks.isOwnAudienceTurn,
+    scopedCallerKey: hooks.scopedCallerKey,
+    ...(hooks.groupSandbox ? { groupSandbox: hooks.groupSandbox } : {}),
+    ...(hooks.noteSandboxedCall ? { noteSandboxedCall: hooks.noteSandboxedCall } : {}),
+    backgroundLaunchDenial: hooks.backgroundLaunchDenial,
+    spawnDenial: hooks.spawnDenial,
+    ...(hooks.resumeGate ? { resumeGate: hooks.resumeGate } : {}),
+  };
+  const prompt = buildSessionPrompt(context);
+  const blocks = prompt.blocksFor(modelId).filter((block) => block !== "" && block !== SYSTEM_PROMPT_DYNAMIC_BOUNDARY);
+  // Once per session, as the Claude hooks are built: a guard that keeps
+  // state between calls keeps it. No plugin is mounted on this runtime.
+  const gates = sessionToolGates(sessionHookArgs(context, { isGroup: prompt.isGroup, pluginDirs: () => [] }));
+  return {
+    prepare: {
+      key,
+      model: { providerID: model.providerID, id: model.modelID },
+      systemPrompt: () => blocks,
+      builtinTools: OWNER_BUILTIN_TOOLS,
+      tools: parts.tools,
+      gates: () => gates,
+      barred: parts.barred,
+      shellEnv: () => opencodeShellEnv(key),
+      // With the broker off the redactor never becomes ready, and `true` would withhold every tool result.
+      redactOutput: config.credentialBroker?.enabled === true,
+      // The owner's Claude session reads and writes anywhere; the gates see every path either way.
+      outsideWorkspace: true,
+      title: config.agentName ?? "Tomo",
+    },
+    open: {
+      timeoutMs: config.liveSessionTimeoutMs,
+      showThinking: config.showThinking,
+      prepareBlock: (block) => prepareReplyBlock(block, { showThinking: config.showThinking, sessionKey: key }),
+    },
+  };
+}
+
+export interface OpencodeHostDeps {
+  /** Every tool a session on this runtime may have: registered once with the host, when it starts. */
+  catalog: () => readonly RuntimeTool[];
+  /** For tests: stands in for the real runtime's modules. */
+  load?: () => Promise<Pick<typeof import("../runtime/opencode/index.js"), "OpencodeRuntime" | "opencodeHostStarter" | "loadOpencode">>;
+  /** For tests: stands in for `opencodeRuntimeStatus(config.tomoHome)`. */
+  status?: () => OpencodeRuntimeStatus;
+}
+
+/** The one OpenCode runtime of a daemon: made on first use, shut down with it. */
+export class OpencodeHostService {
+  private starting: Promise<OpencodeRuntime> | undefined;
+  private stopped = false;
+  /** The load at daemon start, once asked for. */
+  private loading: Promise<void> | undefined;
+  private loaded = false;
+  private loadFailure: string | undefined;
+
+  constructor(private readonly deps: OpencodeHostDeps) {}
+
+  /**
+   * The runtime. Rejects with what the owner is shown when it is not
+   * installed, is another version than this build runs on, or was not loaded
+   * when the daemon started. OPENCODE IS NEVER LOADED LATER THAN `warm()`:
+   * its import changes process-wide variables while it runs, and a Claude
+   * session or any other child started meanwhile would inherit them. So an
+   * install, or the switch turned on, after the start needs a restart, and
+   * the message says so. The host itself starts on the first session's
+   * `prepare()`.
+   */
+  runtime(): Promise<OpencodeSessionRuntime> {
+    if (this.stopped) return Promise.reject(new Error("Session is closed"));
+    if (this.starting) return this.starting;
+    const starting = this.create();
+    this.starting = starting;
+    starting.catch(() => { if (this.starting === starting) this.starting = undefined; });
+    return starting;
+  }
+
+  /**
+   * At daemon start, before any channel takes a message, and only with the
+   * switch on: import OpenCode now. Its import points four `XDG_*` variables
+   * and `TMPDIR` at Tomo's folders for as long as it runs
+   * (runtime/opencode/load.ts). No message is being handled yet, but parts of
+   * the daemon are already running (the continuity runner, the version
+   * check, recovered sub-sessions), so a child can be started in that
+   * window: `opencodeLoadStarts` makes every environment the daemon hands a
+   * child (child-env.ts) carry those variables as they were before, until
+   * the import has ended. A failure is logged and left to the first turn to
+   * report: the daemon starts either way. Undefined, with nothing done,
+   * while the switch is off.
+   */
+  warm(): Promise<void> | undefined {
+    if (!config.runtimes.opencode.enabled) return undefined;
+    return (this.loading ??= this.loadNow());
+  }
+
+  private async loadNow(): Promise<void> {
+    const status = this.status();
+    if (status.state !== "installed") {
+      log.warn({ state: status.state, dir: status.dir }, "runtimes.opencode is on, but the OpenCode runtime is not installed; a turn on an OpenCode model will say so (tomo runtime install opencode)");
+      return;
+    }
+    try {
+      const { loadOpencode } = await this.load();
+      // From here no child gets what the loader does to the environment (child-env.ts).
+      const loadEnded = opencodeLoadStarts();
+      try {
+        await loadOpencode({ runtimeDir: status.dir, dataDir: opencodeDataDir(config.tomoHome) });
+      } finally {
+        loadEnded();
+      }
+      this.loaded = true;
+      log.info({ version: status.version }, "OpenCode runtime loaded");
+    } catch (err) {
+      this.loadFailure = errorMessage(err);
+      log.warn({ err }, "The OpenCode runtime did not load at start; a turn on an OpenCode model will report it");
+    }
+  }
+
+  /** Close every OpenCode session and the host. Undefined, with nothing to wait for, when the runtime was never made. */
+  shutdown(): Promise<void> | undefined {
+    this.stopped = true;
+    const starting = this.starting;
+    if (!starting) return undefined;
+    return starting.then((runtime) => runtime.shutdown(), () => undefined);
+  }
+
+  private status(): OpencodeRuntimeStatus {
+    return (this.deps.status ?? (() => opencodeRuntimeStatus(config.tomoHome)))();
+  }
+
+  private load(): ReturnType<NonNullable<OpencodeHostDeps["load"]>> {
+    return (this.deps.load ?? (() => import("../runtime/opencode/index.js")))();
+  }
+
+  private async create(): Promise<OpencodeRuntime> {
+    await this.loading;
+    const status = this.status();
+    if (status.state !== "installed") throw new Error(opencodeUnavailableMessage(status));
+    if (!this.loaded) throw new Error(opencodeNotLoadedMessage(this.loadFailure));
+    const { OpencodeRuntime, opencodeHostStarter } = await this.load();
+    const dataDir = opencodeDataDir(config.tomoHome);
+    const startHost = opencodeHostStarter({ runtimeDir: status.dir, dataDir, stateDir: opencodeStateDir(config.tomoHome) });
+    return new OpencodeRuntime({
+      workspaceDir: config.workspaceDir,
+      catalog: this.deps.catalog,
+      startHost: async (plugin, workspaceDir) => {
+        try {
+          return await startHost(plugin, workspaceDir);
+        } catch (err) {
+          throw new Error(`The OpenCode runtime did not start (${errorMessage(err)}). Nothing was run. Check \`tomo doctor\`, or switch back with /model <a Claude model>.`, { cause: err });
+        }
+      },
+    });
+  }
+}

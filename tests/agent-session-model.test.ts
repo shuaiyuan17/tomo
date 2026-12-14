@@ -10,8 +10,9 @@ import { Agent, MockChannel, drainQueue, installAgentTestHooks, makeMsg, mockCon
 installAgentTestHooks();
 
 // The model a Claude session is opened with, through the agent's own wiring
-// (Agent.modelForSession, the manager's getModelOverride): what the SDK's
-// query() is handed for the owner's turn.
+// (the manager's getModelOverride and its runtime selector, Agent.runtimeChoice):
+// what the SDK's query() is handed for the owner's turn. A listed id on the
+// owner's key is OpenCode's to run: tests/opencode-owner-session.test.ts.
 
 const OWNER = { identities: [{ name: "owner", channels: { telegram: "12345" }, replyPolicy: "last-active" as const }] };
 const GPT = "openai/gpt-6.1-sol";
@@ -42,8 +43,6 @@ describe("the model the owner's Claude session is opened with", () => {
 
   it("is never a provider/model id with the switch on: the default model instead", async () => {
     const on = { opencode: { enabled: true, models: [GPT] } };
-    // Listed, on the owner's key: OpenCode's to run, and this build has no OpenCode session.
-    expect(await modelOfOwnerTurn({ sessionModelOverrides: { "dm:owner": GPT }, runtimes: on })).toBe(mockConfig.model);
     // Not listed.
     expect(await modelOfOwnerTurn({ sessionModelOverrides: { "dm:owner": "openai/other" }, runtimes: on })).toBe(mockConfig.model);
     // A Claude override is still the override.

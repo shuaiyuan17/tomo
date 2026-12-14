@@ -4,6 +4,7 @@ import { unlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { log } from "../logger.js";
+import { inheritedEnv } from "../child-env.js";
 
 /**
  * HEIC/HEIF normalization for inbound iMessage attachments.
@@ -163,6 +164,7 @@ export function heicHasAlpha(
 
     const child = spawn("sips", ["-g", "hasAlpha", srcPath], {
       stdio: ["ignore", "pipe", "ignore"],
+      env: inheritedEnv(),
     });
     disarm = armSipsDeadline(child, timeoutMs, () => {
       log.error({ srcPath, timeoutMs }, "sips hasAlpha probe timed out; killing it and assuming no alpha");
@@ -231,6 +233,7 @@ export function convertHeicImage(
 
     const child = spawn("sips", ["-s", "format", format, srcPath, "--out", outPath], {
       stdio: ["ignore", "ignore", "pipe"],
+      env: inheritedEnv(),
     });
     // A timeout is a conversion failure like any other: the caller keeps the
     // original bytes and the message is delivered with a note, rather than the

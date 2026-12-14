@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
 import type { IncomingMessage } from "node:http";
 import { isEnoent } from "../fs-utils.js";
+import { childEnv } from "../child-env.js";
 
 /**
  * Pairing by Tailscale identity (`web.tailnetPairing`, on unless set to false): a
@@ -218,7 +219,7 @@ const runCommand: CommandRunner = (command, args, options) => new Promise((resol
  * too, and the next place is tried.
  */
 export async function tailscaleStatus(run: CommandRunner = runCommand, commands: readonly string[] = TAILSCALE_COMMANDS): Promise<string> {
-  const env = { ...process.env, SHLVL: process.env.SHLVL || "1" };
+  const env = { ...childEnv(), SHLVL: process.env.SHLVL || "1" };
   let ran = false;
   for (const command of commands) {
     try {

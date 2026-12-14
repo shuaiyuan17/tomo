@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { resolveClaudeExecutable } from "./claude-login.js";
 import { credentialFailureText, readClaudeCredentials, UsageCredentialError, type ClaudeCredentials } from "./usage-credentials.js";
 import { formatUsageReport, type UsageResponse } from "./usage-format.js";
+import { inheritedEnv } from "../child-env.js";
 
 // The credential readers and the report formatting live in their own modules;
 // everything this module used to export is still exported from here.
@@ -293,6 +294,7 @@ export function runClaudeRefresh(
         cwd: opts.cwd ?? tmpdir(),
         // stdin ignored: `-p` would otherwise wait on an open stdin pipe.
         stdio: ["ignore", "ignore", "ignore"],
+        env: inheritedEnv(),
       });
     } catch {
       settle("failed_to_start");

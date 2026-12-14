@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { parseBoolLike } from "../src/bool-like.js";
 import { opencodeRuntimeCheck, opencodeRuntimeProbe, renderDoctor, runDoctorChecks, type DoctorEnv } from "../src/cli/doctor.js";
 import {
   installOpencodeRuntime, opencodeEnabledInRawConfig, opencodeRuntimeDir, opencodeRuntimeSourceDir, opencodeRuntimeStatus,
@@ -388,7 +389,8 @@ describe("tomo doctor and the OpenCode runtime", () => {
     ["an empty config", () => "{}"],
     ["no runtimes.opencode", () => JSON.stringify({ runtimes: {} })],
     ["the switch off", () => JSON.stringify({ runtimes: { opencode: { enabled: false } } })],
-    ["a switch that is not a boolean", () => JSON.stringify({ runtimes: { opencode: { enabled: "true" } } })],
+    ["a switch the config refuses (and so leaves off)", () => JSON.stringify({ runtimes: { opencode: { enabled: "maybe" } } })],
+    ["the switch off, spelled as a word", () => JSON.stringify({ runtimes: { opencode: { enabled: "off" } } })],
     ["runtimes as a list", () => JSON.stringify({ runtimes: [{ opencode: { enabled: true } }] })],
   ])("says nothing about it with %s: the output is what it was before the runtime existed", async (_name, readConfig) => {
     let asked = 0;
@@ -400,10 +402,26 @@ describe("tomo doctor and the OpenCode runtime", () => {
     expect(asked).toBe(0);
   });
 
-  it("reads only a literal true as on", () => {
-    expect(opencodeEnabledInRawConfig({ runtimes: { opencode: { enabled: true } } })).toBe(true);
-    for (const raw of [undefined, null, 1, "x", [], {}, { runtimes: null }, { runtimes: { opencode: true } }, { runtimes: { opencode: { enabled: 1 } } }]) {
+  it("reads the switch as the daemon's config does", () => {
+    const enabled = (value: unknown) => opencodeEnabledInRawConfig({ runtimes: { opencode: { enabled: value } } });
+    // What config.ts's boolLike takes for true (the same function: parseBoolLike).
+    for (const on of [true, "true", "TRUE", " yes ", "on", "1"]) expect(enabled(on), JSON.stringify(on)).toBe(true);
+    // False, and everything the config refuses and falls back from (to off).
+    for (const off of [false, "false", "no", "off", "0", 1, 0, "enabled", "", null, undefined, {}, []]) expect(enabled(off), JSON.stringify(off)).toBe(false);
+    for (const raw of [undefined, null, 1, "x", [], {}, { runtimes: null }, { runtimes: { opencode: true } }, { runtimes: { opencode: "yes" } }]) {
       expect(opencodeEnabledInRawConfig(raw), JSON.stringify(raw)).toBe(false);
+    }
+  });
+
+  it("parseBoolLike is the one reading of a yes/no value", () => {
+    expect([true, "yes", "On", "1", "true"].map(parseBoolLike)).toEqual([true, true, true, true, true]);
+    expect([false, "no", "OFF", "0", "false"].map(parseBoolLike)).toEqual([false, false, false, false, false]);
+    expect([1, 0, "maybe", "", null, undefined, {}].map(parseBoolLike)).toEqual([undefined, undefined, undefined, undefined, undefined, undefined, undefined]);
+  });
+
+  it("has the line for a switch the config reads as on, however it is spelled", () => {
+    for (const enabled of [true, "true", "yes", "on", "1"]) {
+      expect(opencodeRuntimeProbe(() => JSON.stringify({ runtimes: { opencode: { enabled } } }), () => installed), JSON.stringify(enabled)).toBeDefined();
     }
   });
 

@@ -121,26 +121,47 @@ describe("loadOpencode", () => {
   });
 });
 
-// The feature has no switch yet: this PR adds the runtime's parts, and nothing
-// starts them. Until the session and its config arrive, "off" is held here:
-// no module of the daemon reaches the loader, the host or the plugin.
-describe("the OpenCode runtime is not wired into Tomo", () => {
+// "Off" is held by `runtimes.opencode.enabled` (tests/opencode-owner-session.test.ts:
+// with the switch off the runtime's module is never loaded). What is held here
+// is how the daemon reaches it at all: by type, or through the one dynamic
+// import of agent/opencode-wiring.ts, so starting Tomo never loads the
+// runtime's modules.
+describe("the OpenCode runtime is loaded on demand only", () => {
   const SRC = join(dirname(fileURLToPath(import.meta.url)), "..", "src");
   const files = (readdirSync(SRC, { recursive: true }) as string[]).filter((file) => file.endsWith(".ts")).map((file) => join(SRC, file));
+  const outside = files.filter((file) => !relative(SRC, file).startsWith(join("runtime", "opencode")));
+  const TARGET = String.raw`["'][^"']*\bopencode\/(?!install\.js)`;
 
-  it("is imported by nothing under src/ outside its own folder, install.ts aside", () => {
-    const importers = files
-      .filter((file) => !relative(SRC, file).startsWith(join("runtime", "opencode")))
-      .filter((file) => /(?:from\s+|import\s*\(\s*|import\s+)["'][^"']*\bopencode\/(?!install\.js)/.test(readFileSync(file, "utf-8")));
-    expect(importers.map((file) => relative(SRC, file))).toEqual([]);
+  // `import type { … } from` is erased; a named import, one for its side effects and a re-export are not.
+  const statics = new RegExp(String.raw`^\s*(?:import(?!\s+type\b)|export)\b(?:[^;]*?\bfrom)?\s*${TARGET}`, "m");
+  const dynamic = new RegExp(String.raw`(?<!typeof\s)\bimport\s*\(\s*${TARGET}`);
+
+  it("has no static value import under src/ outside its own folder, install.ts aside", () => {
+    expect(outside.filter((file) => statics.test(readFileSync(file, "utf-8"))).map((file) => relative(SRC, file))).toEqual([]);
   });
 
-  it("would see each way a module can be imported: named, for its side effects, or on demand", () => {
-    const reaches = (line: string) => /(?:from\s+|import\s*\(\s*|import\s+)["'][^"']*\bopencode\/(?!install\.js)/.test(line);
-    expect(reaches('import { loadOpencode } from "./runtime/opencode/index.js";')).toBe(true);
-    expect(reaches('import "./runtime/opencode/index.js";')).toBe(true);
-    expect(reaches('const mod = await import("../runtime/opencode/load.js");')).toBe(true);
-    expect(reaches('import { installOpencodeRuntime } from "../runtime/opencode/install.js";')).toBe(false);
+  it("is imported dynamically by agent/opencode-wiring.ts alone", () => {
+    expect(outside.filter((file) => dynamic.test(readFileSync(file, "utf-8"))).map((file) => relative(SRC, file))).toEqual([join("agent", "opencode-wiring.ts")]);
+  });
+
+  it("has no dynamic import of a path worked out at run time under src/ outside its own folder: such a one could name the runtime", () => {
+    const computed = /(?<!typeof\s)\bimport\s*\(\s*(?!["'])/;
+    const code = (file: string) => readFileSync(file, "utf-8").replace(/^\s*(?:\/\/|\*|\/\*).*$/gm, "");
+    expect(outside.filter((file) => computed.test(code(file))).map((file) => relative(SRC, file))).toEqual([]);
+    expect(computed.test("const mod = await import(path);")).toBe(true);
+    expect(computed.test("await import(`../runtime/${name}/index.js`);")).toBe(true);
+    expect(computed.test('await import("../config.js");')).toBe(false);
+    expect(computed.test('type M = typeof import("../config.js");')).toBe(false);
+  });
+
+  it("would see each way a module can be imported: named, for its side effects, re-exported, or on demand", () => {
+    expect(statics.test('import { a } from "x";\nimport { loadOpencode } from "./runtime/opencode/index.js";')).toBe(true);
+    expect(statics.test('import "./runtime/opencode/index.js";')).toBe(true);
+    expect(statics.test('export { loadOpencode } from "./runtime/opencode/index.js";')).toBe(true);
+    expect(statics.test('import type { OpencodeRuntime } from "../runtime/opencode/index.js";')).toBe(false);
+    expect(statics.test('import { installOpencodeRuntime } from "../runtime/opencode/install.js";')).toBe(false);
+    expect(dynamic.test('const mod = await import("../runtime/opencode/load.js");')).toBe(true);
+    expect(dynamic.test('type M = typeof import("../runtime/opencode/index.js");')).toBe(false);
   });
 
   it("names the package in no import under src/", () => {

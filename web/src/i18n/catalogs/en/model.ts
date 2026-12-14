@@ -2,6 +2,7 @@
 export const model = {
   error: {
     turn_in_flight: "{{agent}} is in the middle of a reply. Try again once it has finished; nothing was changed.",
+    summon_active: "A group is summoned into this conversation, and that model cannot take a group's messages. Dismiss it in the group first; nothing was changed.",
     model_changed: "The model changed since this page loaded. The page has been refreshed; review it and try again.",
     unknown_model: "That is not a model name {{agent}} recognises. Use an alias from the list or a full model id.",
     owner_dm_only: "Only your own conversation can be switched from the browser.",

@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { log } from "../logger.js";
+import { inheritedEnv } from "../child-env.js";
 
 /**
  * ON-DEVICE SPEECH RECOGNITION (Apple SpeechAnalyzer + SpeechTranscriber).
@@ -48,7 +49,7 @@ export type ExecFn = (file: string, args: readonly string[], timeoutMs: number, 
 
 /** Run a program with a hard deadline (SIGKILL), never throwing. */
 export const execWithTimeout: ExecFn = (file, args, timeoutMs, signal) => new Promise((resolve) => {
-  execFile(file, [...args], { timeout: timeoutMs, killSignal: "SIGKILL", maxBuffer: 8 * 1024 * 1024, encoding: "utf8", ...(signal ? { signal } : {}) }, (err, stdout, stderr) => {
+  execFile(file, [...args], { timeout: timeoutMs, killSignal: "SIGKILL", maxBuffer: 8 * 1024 * 1024, encoding: "utf8", env: inheritedEnv(), ...(signal ? { signal } : {}) }, (err, stdout, stderr) => {
     if (!err) { resolve({ code: 0, stdout, stderr, timedOut: false }); return; }
     const e = err as NodeJS.ErrnoException & { killed?: boolean; code?: number | string; signal?: string };
     resolve({

@@ -31,6 +31,9 @@ export const commands = {
     persistFailed: "⚠️ [错误] 无法把模型设置写入 ~/.tomo/config.json，模型未改变。请检查该文件（或使用 /restore）后再试。",
     turnInFlight: "⚠️ 还有回复正在进行，请等它结束后再试。",
     modelChanged: "⚠️ 模型在此期间已被修改，请用 /model 查看后再试。",
+    listed: "  {{model}}",
+    listedActive: "  {{model}}（当前）",
+    summonActive: "⚠️ 有群召唤了这个对话，而 {{model}} 不能处理群消息。请先在那个群里 /dismiss；模型未改变。",
   },
   restore: {
     ownerOnly: "⚠️ 只有 owner 能恢复配置。",
@@ -80,6 +83,7 @@ export const commands = {
     noneHere: "⚠️ 这里没有召唤主 session。",
     dismissed: "👋 已交回给这个群自己的 Tomo session。",
     already: "⚠️ 主 session dm:{{identity}} 已经在这里了。请先用 /dismiss 交回。",
+    otherRuntime: "⚠️ 现在不能召唤主 session：它当前使用的模型不能处理群消息。请先切换到 Claude 模型（在私聊里用 /model）。",
     summoned: "📞 现在由 {{owner}} 的主 Tomo session 处理这个群。/dismiss 可交回给群自己的 session。",
     summonedExpiry: "📞 现在由 {{owner}} 的主 Tomo session 处理这个群。/dismiss 可交回给群自己的 session；群里 {{minutes}} 分钟没有动静也会自动交回。",
   },

@@ -7,6 +7,7 @@ import { DEFAULT_RPC_TIMEOUT_MS, ImsgRpcConnection, ImsgRpcResponseError, notSen
 import { log } from "../logger.js";
 import { writeJsonAtomicSync } from "../fs-utils.js";
 import type { ImsgChannelConfig } from "./imsg-channel-config.js";
+import { inheritedEnv } from "../child-env.js";
 
 export { ImsgRpcResponseError } from "./imsg-rpc-connection.js";
 
@@ -360,7 +361,7 @@ export class ImsgRpcClient {
   private spawnConnection(onNotification: (conn: ImsgRpcConnection, payload: Record<string, unknown>) => void,
     onDown: (conn: ImsgRpcConnection, reason: string) => void): ImsgRpcConnection {
     const args = ["rpc", ...(this.dbPath ? ["--db", this.dbPath] : [])];
-    const child = this.spawnFn(this.cliPath, args, { stdio: ["pipe", "pipe", "pipe"] });
+    const child = this.spawnFn(this.cliPath, args, { stdio: ["pipe", "pipe", "pipe"], env: inheritedEnv() });
     const conn: ImsgRpcConnection = new ImsgRpcConnection(child, this.drainWaitTimeoutMs, {
       onNotification: (payload) => onNotification(conn, payload),
       onDown: (reason) => onDown(conn, reason),
@@ -928,7 +929,7 @@ export class ImsgRpcClient {
   /** Run `imsg status --json` and normalize the capability surface. */
   private probeStatus(): Promise<ImsgCapabilities> {
     return new Promise((resolve, reject) => {
-      execFile(this.cliPath, ["status", "--json"], { timeout: STATUS_PROBE_TIMEOUT_MS }, (err, stdout, stderr) => {
+      execFile(this.cliPath, ["status", "--json"], { timeout: STATUS_PROBE_TIMEOUT_MS, env: inheritedEnv() }, (err, stdout, stderr) => {
         if (err) {
           // execFile hands stderr to the callback, not to the error.
           const withStderr = Object.assign(err, { stderr: (err as { stderr?: unknown }).stderr ?? stderr });

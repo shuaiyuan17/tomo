@@ -413,10 +413,10 @@ export function opencodeRuntimeCheck(env: DoctorEnv): CheckResult | null {
 }
 
 /**
- * What `tomo doctor` reads for the OpenCode line, from config.json as written
- * (the key may be one this build's config does not know yet). Undefined, so
- * no line at all, unless `runtimes.opencode.enabled` is literally true; a
- * config that cannot be read is the Config line's to report.
+ * What `tomo doctor` reads for the OpenCode line, from config.json as written.
+ * Undefined, so no line at all, unless `runtimes.opencode.enabled` is on as
+ * the daemon reads it (`true`, or "yes"/"on"/"true"/"1"); a config that
+ * cannot be read is the Config line's to report.
  */
 export function opencodeRuntimeProbe(readConfig: () => string, status: () => OpencodeRuntimeStatus): (() => OpencodeRuntimeStatus) | undefined {
   let raw: unknown;

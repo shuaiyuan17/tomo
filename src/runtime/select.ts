@@ -52,15 +52,3 @@ export function chooseRuntime(input: RuntimeChoiceInput): RuntimeChoice {
   if (!ref) return refuse(`"${model}" is not a provider/model id`);
   return { runtime: "opencode", model: ref };
 }
-
-/**
- * The model a session that can only run on Claude is opened with: `model`,
- * unless it is a `provider/model` id, which Claude could only refuse on every
- * turn. Then the default model (undefined), and `setAside` says why the id is
- * not in use. With the switch off `model` comes back untouched, whatever it is.
- */
-export function claudeOnlyModel(input: RuntimeChoiceInput): { model: string | undefined; setAside?: string } {
-  const choice = chooseRuntime(input);
-  if (choice.runtime !== "claude") return { model: undefined, setAside: "no OpenCode runtime is running in this build" };
-  return { model: choice.model, ...(choice.refused !== undefined ? { setAside: choice.refused } : {}) };
-}

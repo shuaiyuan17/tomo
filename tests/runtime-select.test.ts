@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { isListedProviderModel, isProviderModelId, OPENCODE_RUNTIME_OFF, parseModelRef, type OpencodeRuntimeConfig } from "../src/runtime/model-ref.js";
-import { chooseRuntime, claudeOnlyModel, type RuntimeChoiceInput } from "../src/runtime/select.js";
+import { chooseRuntime, type RuntimeChoiceInput } from "../src/runtime/select.js";
 import { resolveModelName } from "../src/models.js";
 import { validateTaskModel } from "../src/agent/subsessions/service.js";
 
@@ -119,27 +119,27 @@ describe("chooseRuntime", () => {
   });
 });
 
-describe("claudeOnlyModel", () => {
+describe("the model a Claude session is opened with", () => {
   const base: RuntimeChoiceInput = { key: OWNER, model: GPT, opencode: ON, ownerKey: OWNER };
 
   it.each([undefined, "sonnet", "claude-opus-5-5[1m]", GPT, "openai/other", "claude-foo/bar", "openai/gpt 5", ""])(
-    "with the switch off hands back %j untouched, for any key", (model) => {
+    "with the switch off is %j untouched, for any key", (model) => {
       for (const key of [OWNER, "telegram:-1001", "task:abc"]) {
-        expect(claudeOnlyModel({ key, model, opencode: OFF, ownerKey: OWNER })).toEqual({ model });
-        expect(claudeOnlyModel({ key, model, opencode: OPENCODE_RUNTIME_OFF, ownerKey: undefined })).toEqual({ model });
+        expect(chooseRuntime({ key, model, opencode: OFF, ownerKey: OWNER })).toEqual({ runtime: "claude", model });
+        expect(chooseRuntime({ key, model, opencode: OPENCODE_RUNTIME_OFF, ownerKey: undefined })).toEqual({ runtime: "claude", model });
       }
     });
 
-  it("with the switch on never hands a provider/model id to Claude", () => {
-    // The one case chooseRuntime gives to OpenCode: this build cannot run it.
-    expect(claudeOnlyModel(base)).toEqual({ model: undefined, setAside: "no OpenCode runtime is running in this build" });
-    expect(claudeOnlyModel({ ...base, key: "telegram:-1001" })).toEqual({ model: undefined, setAside: "only the owner's conversation can run on this model" });
-    expect(claudeOnlyModel({ ...base, model: "openai/other" })).toEqual({ model: undefined, setAside: '"openai/other" is not listed in runtimes.opencode.models' });
-    expect(claudeOnlyModel({ ...base, key: "task:abc", model: "claude-foo/bar" })).toEqual({ model: undefined, setAside: '"claude-foo/bar" is not listed in runtimes.opencode.models' });
+  it("with the switch on is never a provider/model id: the default model, with the reason", () => {
+    expect(chooseRuntime({ ...base, key: "telegram:-1001" })).toEqual({ runtime: "claude", model: undefined, refused: "only the owner's conversation can run on this model" });
+    expect(chooseRuntime({ ...base, model: "openai/other" })).toEqual({ runtime: "claude", model: undefined, refused: '"openai/other" is not listed in runtimes.opencode.models' });
+    expect(chooseRuntime({ ...base, key: "task:abc", model: "claude-foo/bar" })).toEqual({ runtime: "claude", model: undefined, refused: '"claude-foo/bar" is not listed in runtimes.opencode.models' });
+    // A task key without its task record is not the owner's key (sub-sessions stay on Claude).
+    expect(chooseRuntime({ ...base, key: "task:abc" })).toEqual({ runtime: "claude", model: undefined, refused: "only the owner's conversation can run on this model" });
   });
 
   it("with the switch on leaves a Claude model, or none, alone", () => {
-    expect(claudeOnlyModel({ ...base, model: "sonnet" })).toEqual({ model: "sonnet" });
-    expect(claudeOnlyModel({ ...base, model: undefined })).toEqual({ model: undefined });
+    expect(chooseRuntime({ ...base, model: "sonnet" })).toEqual({ runtime: "claude", model: "sonnet" });
+    expect(chooseRuntime({ ...base, model: undefined })).toEqual({ runtime: "claude", model: undefined });
   });
 });

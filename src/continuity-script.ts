@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import { statSync } from "node:fs";
 import { dirname } from "node:path";
 import { errorMessage } from "./error-text.js";
+import { childEnv } from "./child-env.js";
 
 export const DEFAULT_CONTINUITY_SCRIPT_TIMEOUT_MS = 30_000;
 /**
@@ -106,7 +107,7 @@ function runProcess(
       child = spawn(command, args, {
         cwd: dirname(scriptPath),
         env: {
-          ...process.env,
+          ...childEnv(),
           TOMO_CONTINUITY: "true",
         },
         stdio: ["ignore", "pipe", "pipe"],

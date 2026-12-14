@@ -33,7 +33,9 @@ export { interruptedNoteChunks } from "./agent/inbound-replay.js";
 import { SubsessionStore } from "./agent/subsessions/store.js";
 import { subsessionDetail, subsessionList, subsessionSearch, subsessionView, type SubsessionLive } from "./web/subsessions-view.js";
 import { resolveModelName } from "./models.js";
-import { claudeOnlyModel } from "./runtime/select.js";
+import { chooseRuntime, type RuntimeChoice } from "./runtime/select.js";
+import { isListedProviderModel } from "./runtime/model-ref.js";
+import { buildOpencodeRequest, OpencodeHostService } from "./agent/opencode-wiring.js";
 import type { SubsessionRecord } from "./agent/subsessions/types.js";
 import type { WebSubsessionAccess } from "./channels/web.js";
 import type { VoiceReplier } from "./voice/reply.js";
@@ -68,7 +70,7 @@ import {
 } from "./people.js";
 import { SummonStore } from "./sessions/summon-store.js";
 import { PauseStore } from "./sessions/pause-store.js";
-import { createTomoInternalMcpServer } from "./mcp/internal-server.js";
+import { buildTomoInternalTools, createTomoInternalMcpServer } from "./mcp/internal-server.js";
 import { McpLoginError, McpOAuthManager, TOKEN_REFRESH_SWEEP_INTERVAL_MS, type McpLoginFailure } from "./mcp/oauth.js";
 import { mcpConnectionStatusPath, writeMcpConnectionStatus } from "./mcp/connection-status-file.js";
 import { mcpSecretLiterals } from "./mcp/external-config.js";
@@ -158,6 +160,8 @@ const USAGE_LEDGER_SHUTDOWN_TIMEOUT_MS = 2_000;
  * (a fork or transcript read); a stall past it is abandoned, never published.
  */
 const REWIND_SHUTDOWN_TIMEOUT_MS = 3_000;
+/** How long shutdown waits for the OpenCode host to close (its sessions are closed before). */
+const OPENCODE_SHUTDOWN_TIMEOUT_MS = 3_000;
 
 /**
  * How long after start the full legacy-transcript migration status is logged
@@ -223,6 +227,11 @@ export class Agent {
   /** The sub-session quota gate's reading, with a usage read of its own when the samples go stale. */
   private quotaGate: QuotaGateReader;
   private modelOverrides = new Map<string, string>();
+  /** The OpenCode runtime, made when the first session on it is built (agent/opencode-wiring.ts). */
+  private readonly opencodeHost = new OpencodeHostService({
+    // Only the owner's conversation runs on it, so its tools are the catalog.
+    catalog: () => { const owner = this.router.ownerSessionKey(); return owner ? buildTomoInternalTools(this, owner) : []; },
+  });
   private readonly ownerAdoption: OwnerAdoption;
   private readonly contextNudger: ContextNudger;
   private readonly restarts: RestartCoordinator;
@@ -465,6 +474,7 @@ export class Agent {
       sessions: this.sessions,
       pauses: this.pauses,
       modelOverrides: this.modelOverrides,
+      providerModels: this.providerModels,
       closeForNewSession: (key) => this.liveSessionManager.closeForNewSession(key),
       closeToResume: (key) => this.liveSessionManager.closeToResume(key),
       isSessionLive: (key) => this.liveSessionManager.isAlive(key),
@@ -510,7 +520,7 @@ export class Agent {
       promptContextSnapshot: (key, { strict }) => promptContextSnapshot({ isGroup: isGroupSessionKey(key), strict }),
       promptVariant: (key) => this.promptVariantFor(key),
       getSdkSessionId: (key) => this.sessions.getSdkSessionId(key),
-      setSdkSessionId: (key, sessionId, replaces) => this.sessions.setSdkSessionId(key, sessionId, replaces),
+      setSdkSessionId: (key, sessionId, replaces, runtime) => this.sessions.setSdkSessionId(key, sessionId, replaces, runtime),
       clearSdkSessionId: (key) => this.sessions.clearSdkSessionId(key),
       getUsageBaseline: (key, sdkSessionId) => this.resumeUsageBaseline(key, sdkSessionId),
       updateStats: (key, result) => {
@@ -555,7 +565,22 @@ export class Agent {
       },
       getSessionMessages: (key) => this.sessions.get(key).messages,
       // A sub-session runs on the model its task record names (or subsessions.defaultModel).
-      getModelOverride: (key) => this.modelForSession(key),
+      getModelOverride: (key) => this.chosenModel(key),
+      // The second runtime. With the switch off no session is chosen for it.
+      opencode: {
+        enabled: () => config.runtimes.opencode.enabled,
+        retireKeepingParked: (key) => { this.sessions.retireSdkSessionId(key); },
+        chooseRuntime: (key) => this.runtimeChoice(key),
+        runtime: () => this.opencodeHost.runtime(),
+        buildRequest: (key, model, hooks) => buildOpencodeRequest(key, model, hooks, {
+          tools: buildTomoInternalTools(this, key),
+          barred: () => this.isPrivateMemoryBarred(key),
+        }),
+        getSessionLink: (key) => this.sessions.getSessionLink(key),
+        resumeId: (key) => this.sessions.sessionIdOn(key, "opencode"),
+        // The last transcript seq is what the session being set aside has seen.
+        switchRuntimeLink: (key, to, startId) => this.sessions.switchRuntimeLink(key, to, this.sessions.get(key).messages.at(-1)?.seq ?? 0, startId),
+      },
       subsessionContext: (key) => this.subsessionContext(key),
       createInternalMcpServer: (key) => createTomoInternalMcpServer(this, key),
       ...(this.runningAgents && config.interruptedAgentsAutoResume
@@ -1194,24 +1219,48 @@ export class Agent {
   }
 
   /** Keys already told that their `provider/model` id is not in use. */
-  private readonly providerModelSetAside = new Set<string>();
+  private readonly providerModelRefused = new Set<string>();
+
+  /** The model chosen for a session: its override, or its task's model. Undefined: the default model. */
+  private chosenModel(key: string): string | undefined {
+    return isTaskSessionKey(key) ? this.subsessions?.modelFor(key) : this.modelOverrides.get(key);
+  }
 
   /**
-   * The model a session is opened with: its override, or its task's model.
-   * Every session of this build runs on Claude, so with the OpenCode switch on
-   * a `provider/model` id is set aside (see claudeOnlyModel) and the session
-   * runs on the default model. With the switch off the model is passed on as
-   * it is.
+   * The runtime a session of `key` is built on, and the model it is opened
+   * with (`chooseRuntime`, runtime/select.ts). A `provider/model` id that is
+   * turned down never reaches Claude: the session runs on the default model,
+   * and the log says why once per key. No task key is handed over: a
+   * sub-session runs on Claude whatever model it names.
    */
-  private modelForSession(key: string): string | undefined {
-    const chosen = isTaskSessionKey(key) ? this.subsessions?.modelFor(key) : this.modelOverrides.get(key);
-    const { model, setAside } = claudeOnlyModel({ key, model: chosen, opencode: config.runtimes.opencode, ownerKey: this.router.ownerSessionKey() });
-    if (setAside !== undefined && !this.providerModelSetAside.has(key)) {
-      this.providerModelSetAside.add(key);
-      log.warn({ key, model: chosen, reason: setAside }, "Session model is a provider/model id that cannot be used; running on the default model");
+  private runtimeChoice(key: string): RuntimeChoice {
+    const model = this.chosenModel(key);
+    const choice = chooseRuntime({ key, model, opencode: config.runtimes.opencode, ownerKey: this.router.ownerSessionKey() });
+    if (choice.runtime === "claude" && choice.refused !== undefined && !this.providerModelRefused.has(key)) {
+      this.providerModelRefused.add(key);
+      log.warn({ key, model, reason: choice.refused }, "Session model is a provider/model id that cannot be used; running on the default model");
     }
-    return model;
+    return choice;
   }
+
+  /** Is `key`'s conversation set to run on OpenCode (the owner's own, on a listed model, switch on)? */
+  private runsOnOpencode(key: string): boolean {
+    return chooseRuntime({ key, model: this.chosenModel(key), opencode: config.runtimes.opencode, ownerKey: this.router.ownerSessionKey() }).runtime === "opencode";
+  }
+
+  /**
+   * What the model pickers ask about `provider/model` ids (model-switch.ts).
+   * Such an id is accepted for the owner's own conversation only, when the
+   * switch is on and the config lists it, and not while a group is summoned
+   * into that conversation: a session on OpenCode has the owner's full prompt
+   * only, so it cannot serve a group's turn.
+   */
+  private readonly providerModels = {
+    accept: (key: string, model: string): boolean => key === this.router.ownerSessionKey() && isListedProviderModel(model, config.runtimes.opencode),
+    listed: (key: string): readonly string[] => config.runtimes.opencode.enabled && key === this.router.ownerSessionKey() ? config.runtimes.opencode.models : [],
+    summonActive: (key: string): boolean => this.router.hasActiveSummonInto(key),
+    sessionOn: (key: string): boolean => this.runsOnOpencode(key),
+  };
 
   /** The SDK session id behind a session key, or undefined before its first turn. */
   sdkSessionIdFor(key: string): string | undefined {
@@ -2235,7 +2284,7 @@ export class Agent {
 
   /** The web Study's view of a session key's model. Never creates a session. */
   webModelView(sessionKey: string): ReturnType<typeof describeSessionModel> {
-    return describeSessionModel(this.modelOverrides, sessionKey, this.liveSessionManager.hasTurnInFlight(sessionKey));
+    return describeSessionModel(this.modelOverrides, sessionKey, this.liveSessionManager.hasTurnInFlight(sessionKey), this.providerModels.listed(sessionKey));
   }
 
   /**
@@ -2250,6 +2299,7 @@ export class Agent {
       modelOverrides: this.modelOverrides,
       closeToResume: (key) => this.liveSessionManager.closeToResume(key),
       hasTurnInFlight: (key) => this.liveSessionManager.hasTurnInFlight(key),
+      providerModels: this.providerModels,
     }, sessionKey, model, { expectedCurrent: from, unchangedIsNoop: true });
     if (outcome.ok && outcome.changed) log.info({ sessionKey, model: outcome.model, previous: outcome.previous }, "Model switched from the web UI");
     else if (!outcome.ok) log.info({ sessionKey, reason: outcome.reason }, "Model switch from the web UI refused");
@@ -3638,6 +3688,9 @@ export class Agent {
     } catch (err) {
       log.error({ err }, "Sub-session recovery failed");
     }
+    // Before any channel ingests (see OpencodeHostService.warm). Nothing to wait for with the switch off.
+    const opencodeWarming = this.opencodeHost.warm();
+    if (opencodeWarming) await opencodeWarming;
     // A channel broken by a setup mistake is reported and left out; the rest run (agent/channel-starter.ts).
     const configured = this.channels.map((ch) => ch.name);
     this.channels = await startChannels(this.channels, { onHealth: (name, health) => this.channelHealthListener?.(name, health) });
@@ -3894,6 +3947,9 @@ export class Agent {
         // transcript. Channels are still alive here, so a block produced
         // during this drain still reaches the user.
         await this.liveSessionManager.stop();
+        // Its sessions are closed by the manager above; this ends the host. Nothing when no OpenCode session ever ran.
+        const opencodeClosing = this.opencodeHost.shutdown();
+        if (opencodeClosing) await this.boundedShutdownStep("opencode runtime", OPENCODE_SHUTDOWN_TIMEOUT_MS, () => opencodeClosing);
       } finally {
         await this.boundedShutdownStep(
           "channel teardown",

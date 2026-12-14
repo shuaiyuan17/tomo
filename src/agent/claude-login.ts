@@ -3,6 +3,7 @@ import { existsSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { errorMessage } from "../error-text.js";
+import { childEnv, inheritedEnv } from "../child-env.js";
 
 const LOGIN_TIMEOUT_MS = 10 * 60 * 1000;
 /**
@@ -298,7 +299,7 @@ function parseUrl(text: string): URL | null {
 
 /** The environment for `claude auth login`: ours, asking for the full sign-in link. */
 export function claudeLoginEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
-  return { ...env, [FULL_SIGN_IN_LINK_ENV]: "1" };
+  return { ...childEnv(env), [FULL_SIGN_IN_LINK_ENV]: "1" };
 }
 
 export function verifyClaudeLogin(): Promise<void> {
@@ -306,7 +307,7 @@ export function verifyClaudeLogin(): Promise<void> {
     execFile(
       resolveClaudeExecutable(),
       ["-p", "Reply with exactly OK.", "--safe-mode", "--no-session-persistence", "--tools", ""],
-      { timeout: 60_000 },
+      { timeout: 60_000, env: inheritedEnv() },
       (err, stdout, stderr) => {
         if (!err) {
           resolve();

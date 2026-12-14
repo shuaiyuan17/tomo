@@ -13,7 +13,7 @@
 // Skipped when the package is not installed, like the other contract tests
 // and under the same switches: TOMO_OPENCODE_CONTRACT=required makes "not
 // installed" a failure (CI), TOMO_OPENCODE_RUNTIME_DIR points at an install.
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
@@ -254,6 +254,77 @@ describe.skipIf(!installed)("Tomo's context management on the pinned @opencode/s
     const listed = await raw.sessions.list({ location: { directory: workspace } });
     expect(JSON.stringify(listed)).not.toContain("Tomo summary");
     expect(await stored(o.id)).toContain("OLD-ZZZ");
+    o.session.close();
+    await o.session.whenClosed();
+  }, 180_000);
+
+  /**
+   * An owner's turn reads a file whose folder has an AGENTS.md (OpenCode
+   * loads it, once per session), five more turns, then a turn that
+   * overflows: the owner's own (`summoned` false) or a summoned group's.
+   */
+  async function overflowAfterInstructionFile(key: string, summoned: boolean) {
+    const docs = join(workspace, `${key.replace(/\W/g, "-")}-docs`);
+    mkdirSync(docs, { recursive: true });
+    writeFileSync(join(docs, "AGENTS.md"), "AGENTS-CTX-MARKER\n");
+    writeFileSync(join(docs, "f.txt"), "plain\n");
+    let own = true;
+    const o = await open({
+      key,
+      builtinTools: ["read", "shell"],
+      systemPrompt: () => [own ? "FULL-PROMPT-MARKER" : "SHARED-PROMPT-MARKER"],
+      stripInstructions: () => !own,
+    });
+    model.reply({ calls: [{ name: "read", input: { path: join(docs, "f.txt") } }] }, { text: "S1" });
+    await o.session.send({ text: "S1-USER read it" });
+    expect(text(model.requests.at(-1)!)).toContain("AGENTS-CTX-MARKER");
+    for (let i = 2; i <= 6; i++) {
+      model.reply({ text: `S${i}` });
+      // Long enough that a summary of them gets the view under the safe line with the tools' definitions still in it.
+      await o.session.send({ text: `S${i}-USER ${"w".repeat(4_000)}` });
+    }
+    const size = model.requests.at(-1)!;
+    model.overflowAt = Math.ceil((JSON.stringify(size.messages) + JSON.stringify(size.tools)).length / 4) + 50;
+    own = !summoned;
+    const before = model.requests.length;
+    model.reply({ text: "FORCED-SUMMARY-MARKER: the user had a file read and sent a few long messages; nothing else of note happened." }, { text: "ANSWERED-AFTER-RECOVERY" });
+    try {
+      expect(await o.session.send({ text: `OVER-USER ${"x".repeat(800)}` })).toBe("ANSWERED-AFTER-RECOVERY");
+    } finally {
+      model.overflowAt = undefined;
+    }
+    expect(model.requests.length - before).toBe(3);
+    const [refused, summary, retried] = model.requests.slice(before);
+    expect(model.offered(before + 1).system).toEqual([FORCE_SUMMARY_SYSTEM_PROMPT]);
+    // The summary reads the owner's turn, the read included, never the file OpenCode loaded after it.
+    expect(text(summary!)).toContain("S1-USER");
+    expect(text(summary!)).toContain("f.txt");
+    expect(text(summary!)).not.toContain("AGENTS-CTX-MARKER");
+    expect(text(retried!)).toContain("FORCED-SUMMARY-MARKER");
+    return { o, refused: refused!, retried: retried!, before, setOwn: (value: boolean) => { own = value; } };
+  }
+
+  it("keeps an instruction file in the owner's view past a forced summary: OpenCode does not load it again", async () => {
+    const { o, retried, setOwn } = await overflowAfterInstructionFile("dm:context-owner-instructions", false);
+    expect(text(retried)).toContain("AGENTS-CTX-MARKER");
+    expect(text(retried).indexOf("FORCED-SUMMARY-MARKER")).toBeLessThan(text(retried).indexOf("AGENTS-CTX-MARKER"));
+    // And on the next turn, with nothing read again.
+    setOwn(true);
+    model.reply({ text: "NEXT" });
+    await o.session.send({ text: "NEXT-USER" });
+    expect(text(model.requests.at(-1)!)).toContain("AGENTS-CTX-MARKER");
+    o.session.close();
+    await o.session.whenClosed();
+  }, 180_000);
+
+  it("recovers an overflow on a summoned turn with the shared prompt and no instruction file: not in the refused call, the summary or the retry", async () => {
+    const { o, refused, retried, before } = await overflowAfterInstructionFile("dm:context-summoned", true);
+    for (const [name, r] of [["refused", refused], ["retried", retried]] as const) {
+      expect(text(r), name).not.toContain("AGENTS-CTX-MARKER");
+      expect(JSON.stringify(r), name).not.toContain("FULL-PROMPT-MARKER");
+    }
+    expect(model.offered(before).system.join("\n")).toContain("SHARED-PROMPT-MARKER");
+    expect(model.offered(before + 2).system.join("\n")).toContain("SHARED-PROMPT-MARKER");
     o.session.close();
     await o.session.whenClosed();
   }, 180_000);

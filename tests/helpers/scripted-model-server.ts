@@ -48,6 +48,11 @@ export class ScriptedModelServer {
     this.script.push(...replies);
   }
 
+  /** How many queued replies no request has taken yet. */
+  get queued(): number {
+    return this.script.length;
+  }
+
   /** The system messages of request `index`, and the names of the tools it offered. */
   offered(index: number): { system: string[]; tools: string[] } {
     const request = this.requests[index]!;

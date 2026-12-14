@@ -45,7 +45,7 @@ import { DEFAULT_PRUNE_MIN_SIZE } from "../../lcm/prune-tools.js";
 import { estimateTokens } from "../../lcm/stats.js";
 import { errorMessage } from "../../error-text.js";
 import { ContextStoreError, EMPTY_CONTEXT, type ContextState, type OpencodeContextStore } from "./context-store.js";
-import { conversationView, idBefore, turnMessageId, newestId, prunable, renderView, selectForcedStretch, summaryInput, withBlock, withPruneMark, ContextViewError } from "./context-view.js";
+import { conversationView, idBefore, turnMessageId, newestId, prunable, renderView, selectForcedStretch, summaryInput, withBlock, withPruneMark, ContextViewError, INSTRUCTION_CARRY_CHARS, type DroppedInstructions } from "./context-view.js";
 
 /** When each stored message of a conversation was created: what `sessions.context` answers, as far as it is read here. */
 export type StoredMessages = ReadonlyArray<{ id?: unknown; time?: { created?: unknown } }>;
@@ -119,6 +119,15 @@ export class OpencodeContext {
   private promptId: string | undefined;
   /** The owner was told the record is broken, it could not be moved, and it has not been usable since. */
   private brokenTold = false;
+  /**
+   * How many characters of instruction files under blocks the view carries:
+   * 0 once a forced compaction could not reach its safe line with them
+   * (`compact`), for as long as this conversation is open (a restart carries
+   * them again, and the next overflow drops them again).
+   */
+  private carryChars = INSTRUCTION_CARRY_CHARS;
+  /** How many instruction files the view last left out (`toldDropped`). */
+  private droppedTold = 0;
   /** A record that could not be used nor moved aside is in place: no forced compaction writes over it (see A BROKEN RECORD). */
   private stuck = false;
 
@@ -144,7 +153,9 @@ export class OpencodeContext {
   view(messages: readonly unknown[], request: { system?: unknown; tools?: unknown } = {}): unknown[] {
     let rendered: unknown[];
     try {
-      rendered = renderView(messages, this.state());
+      let dropped: DroppedInstructions | undefined;
+      rendered = renderView(messages, this.state(), (d) => { dropped = d; }, this.carryChars);
+      this.toldDropped(dropped);
       this.brokenTold = false;
       this.stuck = false;
     } catch (err) {
@@ -155,6 +166,15 @@ export class OpencodeContext {
     this.request = request;
     this.lastView = rendered;
     return rendered;
+  }
+
+  /** Logs the instruction files the view leaves out, once for each new count (not on every model call). */
+  private toldDropped(dropped: DroppedInstructions | undefined): void {
+    const count = dropped?.count ?? 0;
+    if (dropped && count !== this.droppedTold) {
+      log.warn({ key: this.deps.key, dropped: dropped.count, chars: dropped.chars, budget: INSTRUCTION_CARRY_CHARS }, "OpenCode context: instruction files under summary blocks exceed what the view carries; the oldest are left out");
+    }
+    this.droppedTold = count;
   }
 
   /** The turn in flight's prompt was stored as `id` (`sessions.prompt`'s answer): the boundary of a forced compaction. */
@@ -289,7 +309,7 @@ export class OpencodeContext {
   }
 
   private estimate(messages: readonly unknown[], state: ContextState): number {
-    return estimateTokens(JSON.stringify(renderView(messages, state))) + this.overheadTokens();
+    return estimateTokens(JSON.stringify(renderView(messages, state, undefined, this.carryChars))) + this.overheadTokens();
   }
 
   /**
@@ -386,9 +406,23 @@ export class OpencodeContext {
         text, createdAt: new Date().toISOString(), forced: true,
       });
       this.write(after);
+      state = after;
       (why === null ? outcome.summarized : outcome.archived).push(step);
       outcome.afterTokens = this.estimate(messages, after);
       onRound?.();
+    }
+    // Still over the line: the carried instruction files go too, as before they were carried (context-view.ts, INSTRUCTION FILES).
+    if (safe !== undefined && !under() && !signal?.aborted && this.carryChars > 0) {
+      const withFiles = outcome.afterTokens;
+      this.carryChars = 0;
+      const without = this.estimate(messages, state);
+      if (without < withFiles) {
+        outcome.afterTokens = without;
+        log.warn({ key: this.deps.key, before: withFiles, after: without, window }, "OpenCode context: still over the safe line after the forced summary; instruction files under summary blocks are left out of the view from now on");
+      } else {
+        // None was carried: nothing to give up.
+        this.carryChars = INSTRUCTION_CARRY_CHARS;
+      }
     }
     outcome.reachedSafe = under();
     log.warn({ key: this.deps.key, before: outcome.beforeTokens, after: outcome.afterTokens, window, summarized: outcome.summarized.length, archived: outcome.archived.length, pruned: outcome.pruned?.results ?? 0 }, "OpenCode context: forced compaction");

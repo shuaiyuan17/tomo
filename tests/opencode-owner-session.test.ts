@@ -56,6 +56,8 @@ vi.mock("../src/runtime/opencode/install.js", async (importOriginal) => ({
 
 import { Agent, MockChannel, agentEnv, drainQueue, installAgentTestHooks, makeMsg, mockConfig, mockSdk, resetConfig, waitFor } from "./helpers/agent-harness.js";
 import { FakeOpencodeHost, type PluginHarness } from "./helpers/fake-opencode-host.js";
+import { SHARED_PROMPT_MARK } from "./helpers/agent-mocks.js";
+import { PRIVATE_MEMORY_DIR } from "../src/workspace/index.js";
 import { OpencodeHostService, opencodeDataDir, opencodeShellEnv, opencodeStateDir, OWNER_BUILTIN_TOOLS } from "../src/agent/opencode-wiring.js";
 import { buildSdkEnv } from "../src/agent/sdk-options.js";
 import { describeSessionModel } from "../src/agent/model-switch.js";
@@ -237,7 +239,7 @@ describe("the owner's conversation on a listed OpenCode model", () => {
     await agent.stop();
   });
 
-  it("bars every tool of the session while the turn in flight is not the owner's own", async () => {
+  it("while the turn in flight is not the owner's own, hands the session the shared prompt and lets the gates refuse private memory", async () => {
     const { agent, tg } = setup({ sessionModelOverrides: { [OWNER]: GPT }, runtimes: ON });
     await ownerTurnOnOpencode(agent, tg, 1, "Hello.");
     const sessionID = prompts()[0]!.sessionID;
@@ -245,16 +247,21 @@ describe("the owner's conversation on a listed OpenCode model", () => {
     await tg.simulateMessage(ownerMsg("Again"));
     await waitFor(() => expect(prompts()).toHaveLength(2));
     host().emit("session.execution.started", { sessionID });
-    await harness().fire("session context", { sessionID, system: [], tools: {} });
+    const system = async () => ((await harness().fire("session context", { sessionID, system: [], tools: {} })).system as Array<{ text: string }>).map((part) => part.text).join("\n");
     let calls = 0;
-    const call = () => harness().fire("tool execute.before", { sessionID, messageID: "msg_1", id: `call_${++calls}`, tool: "tomo-internal_list_sessions", input: {}, codemode: false });
-    await expect(call()).resolves.toBeDefined();
+    const call = (tool: string, input: unknown) => harness().fire("tool execute.before", { sessionID, messageID: "msg_1", id: `call_${++calls}`, tool, input, codemode: false });
+    const privateRead = () => call("read", { path: join(PRIVATE_MEMORY_DIR, "notes.md") });
+    expect(await system()).not.toContain(SHARED_PROMPT_MARK);
+    await expect(privateRead()).rejects.toThrow("File not found");
     // A group's turn registers on the key meanwhile (as a steered message does).
     const audiences = (agent as unknown as { turnAudiences: { begin(key: string, audiences: string[]): number; end(key: string, id: number): void } }).turnAudiences;
     const turnId = audiences.begin(OWNER, [GROUP]);
-    await expect(call()).rejects.toThrow();
+    expect(await system()).toContain(SHARED_PROMPT_MARK);
+    await expect(privateRead()).rejects.toThrow("unavailable during a summoned turn");
+    await expect(call("tomo-internal_list_sessions", {})).resolves.toBeDefined();
     audiences.end(OWNER, turnId);
-    await expect(call()).resolves.toBeDefined();
+    expect(await system()).not.toContain(SHARED_PROMPT_MARK);
+    await expect(privateRead()).rejects.toThrow("File not found");
     host().emit("session.execution.succeeded", { sessionID });
     await drainQueue(agent);
     await agent.stop();

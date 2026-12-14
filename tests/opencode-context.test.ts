@@ -4,13 +4,14 @@
  * them (context.ts). The real package is driven in
  * opencode-context-contract.test.ts.
  */
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { config } from "../src/config.js";
+import { log } from "../src/logger.js";
 import { OpencodeContextStore, readOpencodeSummaryBlocks, coveredThrough, EMPTY_CONTEXT, ContextStoreError, type ContextBlock, type ContextState } from "../src/runtime/opencode/context-store.js";
-import { renderView, prunedPlaceholder, blockText, ContextViewError, conversationView, withBlock, prunable, selectForcedStretch } from "../src/runtime/opencode/context-view.js";
+import { renderView, prunedPlaceholder, blockText, ContextViewError, conversationView, withBlock, prunable, selectForcedStretch, summaryInput, INSTRUCTION_CARRY_CHARS } from "../src/runtime/opencode/context-view.js";
 import { OpencodeContext, OpencodeContexts, ContextUnavailableError, type BrokenRecord } from "../src/runtime/opencode/context.js";
 import { FORCE_COMPACT_MAX_ROUNDS } from "../src/lcm/force-compact.js";
 
@@ -163,6 +164,73 @@ describe("selectForcedStretch", () => {
     const stretch = selectForcedStretch(messages, view, { freshTail: 2, minTail: 2, maxInputTokens: 100_000 });
     expect(stretch).toMatchObject({ fromIdx: 0, toIdx: 2, tag: "daily 2026-12-01" });
     expect(selectForcedStretch(messages, view, { freshTail: 4, minTail: 4, maxInputTokens: 100_000 })).toBeNull();
+  });
+});
+
+describe("an instruction file under a block", () => {
+  it("is carried past the block as it is, since OpenCode does not load it again", () => {
+    const instruction = { id: "m2i", role: "user", content: [{ type: "text", text: "INSTRUCTION-FILE-TEXT" }], metadata: { instruction: { paths: ["/w/AGENTS.md"] } } };
+    const messages = [...conversation().slice(0, 3), instruction, ...conversation().slice(3)];
+    const view = renderView(messages, { blocks: [block()] });
+    expect(view[1]).toBe(instruction);
+    expect(JSON.stringify(view[0])).toContain("SUMMARY");
+    expect(view.slice(2)).toEqual(conversation().slice(4));
+    expect(renderView(messages, { blocks: [block()] })).toEqual(view);
+  });
+});
+
+describe("instruction files under blocks, past the carry budget", () => {
+  /** Four turns, each reading a folder whose AGENTS.md OpenCode loads: each file a little over a quarter of the budget, all under one block. */
+  const files = [1, 2, 3, 4].map((n) => ({ id: `i${n}`, role: "user", content: [{ type: "text", text: `FILE-${n} ${"a".repeat(Math.floor(INSTRUCTION_CARRY_CHARS / 3.5))}` }], metadata: { instruction: { paths: [`/w/d${n}/AGENTS.md`] } } }));
+  const messages = [user("m1", "q"), ...files.flatMap((file, k) => [said(`a${k}`, `read ${k}`), file]), said("m3", "done"), user("m4", "next"), said("m5", "answer")];
+  const state: ContextState = { blocks: [block({ firstId: "m1", lastId: "m3" })] };
+
+  it("carries the newest files while they fit, and leaves the oldest out, telling how many", () => {
+    const dropped: Array<{ count: number; chars: number }> = [];
+    const view = renderView(messages, state, (d) => { dropped.push(d); });
+    expect(view.slice(1, -2)).toEqual([files[1], files[2], files[3]]);
+    expect(JSON.stringify(view.slice(1, -2)).length).toBeLessThanOrEqual(INSTRUCTION_CARRY_CHARS + 10);
+    expect(JSON.stringify(view)).not.toContain("FILE-1 ");
+    expect(dropped).toEqual([{ count: 1, chars: JSON.stringify(files[0]).length }]);
+  });
+
+  it("never carries more than the budget, however many files there are", () => {
+    const many = Array.from({ length: 40 }, (_, n) => ({ id: `j${n}`, role: "user", content: [{ type: "text", text: `MANY-${n} ${"b".repeat(4_000)}` }], metadata: { instruction: { paths: [`/w/m${n}/AGENTS.md`] } } }));
+    const long = [user("m1", "q"), ...many.flatMap((file, k) => [said(`b${k}`, `read ${k}`), file]), said("m3", "done"), user("m4", "next")];
+    const view = renderView(long, state);
+    const carried = view.filter((message) => (message as { metadata?: { instruction?: unknown } }).metadata?.instruction !== undefined);
+    expect(JSON.stringify(carried).length).toBeLessThanOrEqual(INSTRUCTION_CARRY_CHARS + carried.length);
+    expect(carried.length).toBeGreaterThan(0);
+    expect(carried.at(-1)).toBe(many.at(-1));
+    expect(carried).toEqual(many.slice(-carried.length));
+  });
+
+  it("logs the files left out once for each new count, not on every model call", () => {
+    const warn = vi.spyOn(log, "warn");
+    try {
+      const store = { path: () => "/nowhere/record.json", setAside: () => undefined, read: () => state, write: () => undefined } as unknown as OpencodeContextStore;
+      const context = new OpencodeContext({ store, key: "k", sessionID: "ses_c", storedMessages: async () => [], summarize: async () => "S" });
+      context.view(messages);
+      context.view(messages);
+      const told = warn.mock.calls.filter((call) => String(call[1]).includes("instruction files under summary blocks"));
+      expect(told).toHaveLength(1);
+      expect(told[0]![0]).toMatchObject({ dropped: 1, budget: INSTRUCTION_CARRY_CHARS });
+    } finally {
+      warn.mockRestore();
+    }
+  });
+});
+
+describe("summaryInput", () => {
+  it("leaves out an instruction file OpenCode loaded after a read, so a summary does not carry one a stripping turn never sent", () => {
+    const messages = [...conversation().slice(0, 3), { id: "m2i", role: "user", content: [{ type: "text", text: "INSTRUCTION-FILE-TEXT" }], metadata: { instruction: { paths: ["/w/AGENTS.md"] } } }, ...conversation().slice(3)];
+    const times = new Map(["m1", "m2", "m2i", "m3", "m4", "m5"].map((id) => [id, Date.parse("2026-12-01T10:00:00")]));
+    const view = conversationView(messages, EMPTY_CONTEXT, times);
+    // As OpenCode stores it: a message of its own (a synthetic user message).
+    expect(view.events.map((event) => event.uuid)).toContain("m2i");
+    const text = summaryInput(messages, view, 0, view.events.length - 1);
+    expect(text).toContain("first answer");
+    expect(text).not.toContain("INSTRUCTION-FILE-TEXT");
   });
 });
 
@@ -412,6 +480,54 @@ describe("OpencodeContext", () => {
     const { context } = make("force-short", async () => "");
     context.view(conversation());
     expect((await context.forceCompact(undefined))?.archived).toHaveLength(1);
+  });
+
+  it("forced compaction: reaches the safe line over a stretch holding more instruction files than the view carries", async () => {
+    config.lcm.dailyFreshTail = 2;
+    const files = Array.from({ length: 20 }, (_, n) => ({ id: `i${n}`, role: "user", content: [{ type: "text", text: `FILE-${n} ${"a".repeat(8_000)}` }], metadata: { instruction: { paths: [`/w/d${n}/AGENTS.md`] } } }));
+    const messages = [user("m1", "q"), ...files, said("m3", "first answer"), user("m4", "second question"), said("m5", "second answer")];
+    const ids = messages.map((message) => (message as { id: string }).id);
+    const context = new OpencodeContext({
+      store: new OpencodeContextStore(join(dir, "force-instructions")), key: "k", sessionID: "ses_c",
+      storedMessages: async () => ids.map((id, i) => ({ id, time: { created: DAY + i * 1000 } })),
+      summarize: async () => "A SUMMARY THAT IS LONG ENOUGH TO PASS THE LENGTH CHECK",
+    });
+    context.view(messages);
+    // About 40k tokens before; the window's safe line (70%) is under that, and above what the budget lets through.
+    const window = 20_000;
+    const outcome = await context.forceCompact(window);
+    expect(outcome?.beforeTokens).toBeGreaterThan(window);
+    expect(outcome?.reachedSafe).toBe(true);
+    const view = context.view(messages);
+    expect(JSON.stringify(view)).toContain("FILE-19 ");
+    expect(JSON.stringify(view)).not.toContain("FILE-0 ");
+  });
+
+  it("forced compaction: on a window too small for the carried instruction files, leaves them out and still reaches the safe line", async () => {
+    config.lcm.dailyFreshTail = 2;
+    // Four files, together within the carry budget, about 7k tokens.
+    const files = Array.from({ length: 4 }, (_, n) => ({ id: `i${n}`, role: "user", content: [{ type: "text", text: `FILE-${n} ${"a".repeat(7_000)}` }], metadata: { instruction: { paths: [`/w/d${n}/AGENTS.md`] } } }));
+    expect(JSON.stringify(files).length).toBeLessThan(INSTRUCTION_CARRY_CHARS);
+    const messages = [user("m1", "q"), ...files, said("m3", "first answer"), user("m4", "second question"), said("m5", "second answer")];
+    const ids = messages.map((message) => (message as { id: string }).id);
+    const context = new OpencodeContext({
+      store: new OpencodeContextStore(join(dir, "force-small-window")), key: "k", sessionID: "ses_c",
+      storedMessages: async () => ids.map((id, i) => ({ id, time: { created: DAY + i * 1000 } })),
+      summarize: async () => "A SUMMARY THAT IS LONG ENOUGH TO PASS THE LENGTH CHECK",
+    });
+    context.view(messages);
+    const warn = vi.spyOn(log, "warn");
+    try {
+      // The safe line (70% of 8k) is under what the carried files alone take.
+      const outcome = await context.forceCompact(8_000);
+      expect(outcome?.reachedSafe).toBe(true);
+      expect(outcome?.summarized).toHaveLength(1);
+      expect(warn.mock.calls.some((call) => String(call[1]).includes("instruction files under summary blocks are left out of the view from now on"))).toBe(true);
+    } finally {
+      warn.mockRestore();
+    }
+    // And from then on: the next model call is sent none of them.
+    expect(JSON.stringify(context.view(messages))).not.toContain("FILE-");
   });
 
   it("forced compaction: stops at the safe line, at most FORCE_COMPACT_MAX_ROUNDS stretches", async () => {

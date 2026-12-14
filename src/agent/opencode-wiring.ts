@@ -11,8 +11,9 @@
  * `runtimes.opencode.enabled` is on.
  *
  * WHAT A SESSION ON OPENCODE GETS, against the owner's Claude session:
- * - the same prompt text (`buildSessionPrompt`, the cache marker dropped),
- *   always the full variant;
+ * - the same prompt text (`buildSessionPrompt`, the cache marker dropped):
+ *   the full variant, and on a `dm:` session the shared one for a turn that
+ *   is not its own audience (see BARRED TURNS below);
  * - Tomo's own tools with the handlers of its key (`buildTomoInternalTools`),
  *   and OpenCode's `shell`, file, search and web tools;
  * - the same tool gates, from the same list (`sessionHookArgs` →
@@ -41,6 +42,7 @@ import { ownerT, type OwnerText } from "../i18n/index.js";
 import { log } from "../logger.js";
 import { errorMessage } from "../error-text.js";
 import { opencodeLoadStarts } from "../child-env.js";
+import { isDmSessionKey } from "../sessions/keys.js";
 import { opencodeRuntimeStatus, type OpencodeRuntimeStatus } from "../runtime/opencode/install.js";
 import { withOpencodeLcmTools } from "../mcp/opencode-lcm-tools.js";
 import type { BrokenRecord, OpencodeContext, OpencodeContexts, OpencodeRuntime, OpencodeSessionRuntime } from "../runtime/opencode/index.js";
@@ -51,7 +53,7 @@ import { prepareReplyBlock } from "./block-render.js";
 import type { OpencodeSessionHooks, OpencodeSessionRequest } from "./live-session-manager.js";
 import { sessionHookArgs, type SessionContext } from "./sdk-options.js";
 import { sessionShellEnv } from "./session-env.js";
-import { buildSessionPrompt } from "./session-prompt.js";
+import { buildSessionPrompt, type SessionPrompt } from "./session-prompt.js";
 import { sessionToolGates } from "./tool-gates.js";
 
 /** Tomo's folder for everything OpenCode keeps: `runtime/` (the install), `state/`, and the folders its globals are pointed at. */
@@ -132,7 +134,11 @@ export function opencodeErrorFor(key: string, err: unknown, task: { turnComplete
 export interface OpencodeRequestParts {
   /** Tomo's own tools for the key (`buildTomoInternalTools(agent, key)`). */
   tools: readonly RuntimeTool[];
-  /** `memory/private/` is closed to the turn in flight (`Agent.isPrivateMemoryBarred`): such a turn gets no tool at all. */
+  /**
+   * `memory/private/` is closed to the turn in flight
+   * (`Agent.isPrivateMemoryBarred`). Such a turn gets no tool at all, unless
+   * the session was built for it (see BARRED TURNS in `buildOpencodeRequest`).
+   */
   barred: () => boolean;
   /** For a sub-session: its prompt and scope, as its Claude session is given them (`SessionContext.subsession`). */
   subsession?: SessionContext["subsession"];
@@ -140,7 +146,42 @@ export interface OpencodeRequestParts {
   context?: () => OpencodeContext | undefined;
 }
 
-/** The request for one session of `key` on `model`. Throws for a model it cannot ask for. */
+/**
+ * A system prompt's blocks as an OpenCode session takes them: for `modelId`,
+ * without the cache marker (OpenCode has none) and without empty blocks.
+ */
+function opencodeBlocks(prompt: SessionPrompt, modelId: string): string[] {
+  return prompt.blocksFor(modelId).filter((block) => block !== "" && block !== SYSTEM_PROMPT_DYNAMIC_BOUNDARY);
+}
+
+/**
+ * The request for one session of `key` on `model`. Throws for a model it
+ * cannot ask for.
+ *
+ * BARRED TURNS. On a turn `parts.barred` names, the session gets no tool, but
+ * for two sessions whose own gates are built for exactly that turn (the same
+ * list the Claude path installs for it: `sessionToolGates`, the
+ * private-memory gate last, a sandboxed group's shell rewritten to run under
+ * `sandbox-exec`), which then decide each call as they do on Claude:
+ * - a group's session (`isGroup`): every turn is barred, and its gates are
+ *   the group's;
+ * - a `dm:` session on a turn that is not its own audience (a summoned
+ *   group's): it has the SHARED prompt variant, which is handed over for that
+ *   turn in place of the full one (no reload, unlike Claude: the prompt is
+ *   read before every model call), and its gates read the turn's audience
+ *   per call.
+ * Any other barred turn (a session with no shared variant) stays without
+ * tools. Neither of the two reaches OpenCode yet: `chooseRuntime` puts no
+ * group key there, and the manager refuses a turn that is not the owner's own
+ * before it reaches an OpenCode session (`refuseForeignTurn`).
+ *
+ * WHAT A GROUP'S TURN DOES NOT GET, against the owner's: instruction files
+ * (`stripInstructions`: whatever `AGENTS.md` OpenCode loads after a `read` is
+ * dropped from every model call), and file tools outside the workspace's
+ * project (`outsideWorkspace` false). The second is stricter than the Claude
+ * path, where a group's file tools reach every path the gates allow
+ * (`/etc/hosts`, a granted folder outside the workspace).
+ */
 export function buildOpencodeRequest(key: string, model: ModelRef, hooks: OpencodeSessionHooks, parts: OpencodeRequestParts): OpencodeSessionRequest {
   const modelId = `${model.providerID}/${model.modelID}`;
   if (model.variant !== undefined) {
@@ -162,7 +203,13 @@ export function buildOpencodeRequest(key: string, model: ModelRef, hooks: Openco
     ...(parts.subsession ? { subsession: parts.subsession } : {}),
   };
   const prompt = buildSessionPrompt(context);
-  const blocks = prompt.blocksFor(modelId).filter((block) => block !== "" && block !== SYSTEM_PROMPT_DYNAMIC_BOUNDARY);
+  const blocks = opencodeBlocks(prompt, modelId);
+  // The other variant of a dm: session, for a turn that is not its own
+  // audience. Built without telling `onPromptContext`: the lines a memory
+  // change is measured against are the full prompt's (the manager tells a
+  // change only on the owner's own turn).
+  const shared = isDmSessionKey(key) && !prompt.isGroup ? opencodeBlocks(buildSessionPrompt({ ...context, onPromptContext: undefined, sharedPrompt: true }), modelId) : undefined;
+  const ownTurn = (): boolean => hooks.isOwnAudienceTurn();
   // Once per session, as the Claude hooks are built: a guard that keeps
   // state between calls keeps it. No plugin is mounted on this runtime.
   const gates = sessionToolGates(sessionHookArgs(context, { isGroup: prompt.isGroup, pluginDirs: () => [] }));
@@ -170,16 +217,20 @@ export function buildOpencodeRequest(key: string, model: ModelRef, hooks: Openco
     prepare: {
       key,
       model: { providerID: model.providerID, id: model.modelID },
-      systemPrompt: () => blocks,
+      // A dm: session's audience is read per model call, as its gates read it per tool call.
+      systemPrompt: shared ? () => (ownTurn() ? blocks : shared) : () => blocks,
       builtinTools: OWNER_BUILTIN_TOOLS,
       tools: parts.context ? withOpencodeLcmTools(parts.tools, { sessionKey: key, context: parts.context }) : parts.tools,
       gates: () => gates,
-      barred: parts.barred,
+      // See BARRED TURNS above.
+      barred: prompt.isGroup || shared ? () => false : parts.barred,
       shellEnv: () => opencodeShellEnv(key),
       // With the broker off the redactor never becomes ready, and `true` would withhold every tool result.
       redactOutput: config.credentialBroker?.enabled === true,
-      // The owner's Claude session, and the owner's task, read and write anywhere; the gates see every path either way.
-      outsideWorkspace: true,
+      // The owner's Claude session, and the owner's task, read and write anywhere; the gates see
+      // every path either way. A group's file tools stay in the workspace.
+      outsideWorkspace: !prompt.isGroup,
+      stripInstructions: prompt.isGroup ? () => true : shared ? () => !ownTurn() : () => false,
       title: config.agentName ?? "Tomo",
     },
     open: {

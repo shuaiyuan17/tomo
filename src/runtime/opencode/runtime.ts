@@ -42,7 +42,8 @@
  * reads and writes outside the project with the action denied; what bounds a
  * command is Tomo's gates and its sandbox. The owner's session asks for
  * `outsideWorkspace`, as the owner's Claude session reads and writes
- * anywhere; the default is off. "Outside" is OpenCode's notion, not Tomo's:
+ * anywhere; a group's does not (stricter than its Claude session); the
+ * default is off. "Outside" is OpenCode's notion, not Tomo's:
  * its boundary is the project (the git worktree around the directory, when
  * there is one), so with the action denied the file tools still reach the
  * rest of a repository the workspace sits in.
@@ -109,6 +110,13 @@ export interface OpencodePrepareRequest {
   redactOutput: boolean;
   /** A call the gates approved may reach outside the workspace's project (see OUTSIDE THE WORKSPACE). */
   outsideWorkspace: boolean;
+  /**
+   * True drops every instruction file OpenCode loads after a `read` from the
+   * model calls of the turn in flight, and skips the look at them before the
+   * read (plugin.ts, INSTRUCTION FILES). Read before every model call and
+   * every `read`. Absent: kept when the gates allow reading them.
+   */
+  stripInstructions?: () => boolean;
   /** The session's title in OpenCode's own list. */
   title?: string;
 }
@@ -273,6 +281,7 @@ export class OpencodeRuntime implements OpencodeSessionRuntime {
       shellEnv: () => definedOnly(request.shellEnv()),
       redactOutput: () => request.redactOutput,
       outsideWorkspace: () => request.outsideWorkspace,
+      stripInstructions: () => request.stripInstructions?.() === true,
       backgroundShell: (shellID) => {
         if (state.session) state.session.backgroundShell(shellID);
         else void host.experimental.job.cancel({ id: shellID }).catch((err) => log.error({ err, shellID }, "Could not cancel a background shell command"));

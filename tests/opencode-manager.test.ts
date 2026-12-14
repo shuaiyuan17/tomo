@@ -16,6 +16,8 @@ vi.mock("../src/logger.js", async () => (await import("./helpers/agent-mocks.js"
 
 import { z } from "zod";
 import { installAgentTestHooks, resetConfig } from "./helpers/agent-harness.js";
+import { GROUP_PROMPT_MARK, SHARED_PROMPT_MARK } from "./helpers/agent-mocks.js";
+import { PRIVATE_MEMORY_DIR } from "../src/workspace/index.js";
 import { FakeOpencodeHost, runPluginSetup, type PluginHarness } from "./helpers/fake-opencode-host.js";
 import { makeSessionStore } from "./helpers/session-store-fixtures.js";
 import type { ClaudeOpenRequest, ClaudeSessionRuntime } from "../src/agent/claude-runtime.js";
@@ -963,22 +965,45 @@ describe("a turn on an OpenCode session", () => {
     expect(w.manager.hasSharedPrompt(OWNER)).toBe(false);
   });
 
-  it("bars every tool for a turn that is not the owner's own, should one reach the session", async () => {
+  it("hands a turn that is not the owner's own, should one reach the session, the shared prompt, no instruction file and the gates' answers, per model call", async () => {
     const w = world();
     await ownerTurn(w);
     const sessionID = w.prompts()[0]!.sessionID;
     const done = w.manager.runWithRetry({ key: OWNER, prompt: "again" });
     await tick();
     w.host.emit("session.execution.started", { sessionID });
-    await w.harness().fire("session context", { sessionID, system: [], tools: {} });
+    const instruction = { role: "user", content: [{ type: "text", text: "Instructions from AGENTS.md" }], metadata: { instruction: { paths: [join(tmpdir(), "AGENTS.md")] } } };
+    const context = async () => {
+      const event = await w.harness().fire("session context", { sessionID, system: [], tools: { read: { description: "read", input: {} } }, messages: [instruction] });
+      return { system: (event.system as Array<{ text: string }>).map((part) => part.text).join("\n"), tools: Object.keys(event.tools as object), instructions: (event.messages as unknown[]).length };
+    };
     let calls = 0;
-    const call = () => w.harness().fire("tool execute.before", { sessionID, messageID: "msg_1", id: `call_${++calls}`, tool: "tomo-internal_note_add", input: { text: "x" }, codemode: false });
-    await expect(call()).resolves.toBeDefined();
+    const call = (tool: string, input: unknown) => w.harness().fire("tool execute.before", { sessionID, messageID: "msg_1", id: `call_${++calls}`, tool, input, codemode: false });
+    const privateRead = () => call("read", { path: join(PRIVATE_MEMORY_DIR, "notes.md") });
+
+    const own = await context();
+    expect(own.system).not.toContain(SHARED_PROMPT_MARK);
+    expect(own.instructions).toBe(1);
+    // The owner may read it (there is no such file: past the gates).
+    await expect(privateRead()).rejects.toThrow("File not found");
+
+    // A summoned group's turn is what is registered now.
     w.ownAudience.value = false;
-    await expect(call()).rejects.toThrow();
+    const summoned = await context();
+    expect(summoned.system).toContain(SHARED_PROMPT_MARK);
+    expect(summoned.system.replace(SHARED_PROMPT_MARK, "")).toBe(own.system);
+    expect(summoned.tools).toEqual(["read"]);
+    expect(summoned.instructions).toBe(0);
+    // The gates, not a bar, decide: Tomo's own tool runs, private memory is refused by the private-memory gate.
+    await expect(call("tomo-internal_note_add", { text: "x" })).resolves.toBeDefined();
+    await expect(privateRead()).rejects.toThrow("unavailable during a summoned turn");
+
     w.ownAudience.value = true;
+    expect(await context()).toEqual(own);
     w.host.emit("session.execution.succeeded", { sessionID });
     await done;
+    // No session was built for it.
+    expect(w.host.calls.filter(([name]) => name === "sessions.create")).toHaveLength(1);
   });
 });
 
@@ -1064,6 +1089,65 @@ describe("buildOpencodeRequest", () => {
 
   it("refuses a model variant: nothing can ask OpenCode for one yet", () => {
     expect(() => build({ providerID: "openai", modelID: "gpt-test", variant: "high" })).toThrow("openai/gpt-test#high names a variant");
+  });
+
+  describe("for a turn that is barred from private memory (BARRED TURNS)", () => {
+    const GROUP = "telegram:-100555";
+    const audience = { own: true };
+    const told: unknown[] = [];
+    const turnHooks = (key: string): OpencodeSessionHooks => ({
+      onPromptContext: (context) => { told.push(context); }, isOwnAudienceTurn: () => audience.own, scopedCallerKey: () => key,
+      backgroundLaunchDenial: () => null, spawnDenial: () => null,
+    });
+    // What the Agent passes: `isPrivateMemoryBarred(key)`, true on every turn of a group.
+    const barredBy = (key: string) => () => key === GROUP || !audience.own;
+    const request = (key: string) => buildOpencodeRequest(key, { providerID: "openai", modelID: "gpt-test" }, turnHooks(key), { tools: [note], barred: barredBy(key) }).prepare;
+    const text = (prepare: ReturnType<typeof request>) => prepare.systemPrompt().join("\n");
+    beforeEach(() => { audience.own = true; told.length = 0; });
+
+    it("a group's session: its own gates decide instead of a bar, with the group's prompt, no instruction files and no file tool outside the workspace", () => {
+      audience.own = false;
+      const prepare = request(GROUP);
+      expect(prepare.barred()).toBe(false);
+      expect(prepare.stripInstructions?.()).toBe(true);
+      expect(prepare.outsideWorkspace).toBe(false);
+      expect(text(prepare)).toContain(GROUP_PROMPT_MARK);
+      // The list the Claude path installs for the group, the private-memory gate last.
+      const claude = sessionToolGates(sessionHookArgs({ sessionKey: GROUP, ...turnHooks(GROUP) }, { isGroup: true, pluginDirs: () => [] }));
+      expect(prepare.gates().map((gate) => gate.name)).toEqual(claude.map((gate) => gate.name));
+      expect(prepare.gates().at(-1)!.name).toBe(PRIVATE_MEMORY_GATE);
+      audience.own = true;
+      expect(prepare.barred()).toBe(false);
+      expect(prepare.stripInstructions?.()).toBe(true);
+    });
+
+    it("the owner's dm: session: the full prompt on the owner's turn, the shared one and no instruction files on any other, never barred, the prompt's lines told once", () => {
+      const prepare = request(OWNER);
+      expect(told).toHaveLength(1);
+      expect(prepare.outsideWorkspace).toBe(true);
+      const full = text(prepare);
+      expect(full).not.toContain(SHARED_PROMPT_MARK);
+      expect(prepare.stripInstructions?.()).toBe(false);
+      audience.own = false;
+      expect(prepare.barred()).toBe(false);
+      expect(text(prepare)).toContain(SHARED_PROMPT_MARK);
+      expect(text(prepare).replace(SHARED_PROMPT_MARK, "")).toBe(full);
+      expect(prepare.stripInstructions?.()).toBe(true);
+      audience.own = true;
+      expect(text(prepare)).toBe(full);
+      expect(told).toHaveLength(1);
+    });
+
+    it("a session with no shared variant (the owner's sub-session) stays barred on such a turn, with its one prompt", () => {
+      const prepare = request("task:abc");
+      const prompt = text(prepare);
+      expect(prepare.barred()).toBe(false);
+      audience.own = false;
+      expect(prepare.barred()).toBe(true);
+      expect(text(prepare)).toBe(prompt);
+      expect(prepare.stripInstructions?.()).toBe(false);
+      expect(prepare.outsideWorkspace).toBe(true);
+    });
   });
 
   it("uses the session's own timeout and thinking settings, and Tomo's block rules", () => {

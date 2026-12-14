@@ -120,6 +120,7 @@ const { PRIVATE_MEMORY_GATE } = await import("../src/agent/sdk-options.js");
 const { claudeHookCall, claudeToolCall } = await import("../src/agent/claude-tool-call.js");
 const { composeGates } = await import("../src/runtime/tool-gate.js");
 const { opencodeToolCalls, HOST_TOOL_SERVER } = await import("../src/runtime/opencode/tool-call.js");
+const { droppedRead, readAsOnDisk } = await import("../src/runtime/opencode/read-target.js");
 const { resetBashSandboxForTests, SANDBOX_EXEC_PATH, SANDBOX_SHELL_PATH } = await import("../src/agent/bash-sandbox.js");
 const { MIXED_AUDIENCE_KEY } = await import("../src/agent/audience.js");
 const { groupMemoryDir } = await import("../src/workspace/memory-index.js");
@@ -333,17 +334,24 @@ async function judgeCall(gate: ToolGate, spelling: Spelling): Promise<Omit<Judge
   resetBashSandboxForTests();
   const translated = opencodeToolCalls(spelling.tool as string, spelling.input, HOST_NAMESPACE, { workspaceDir: fx.ws });
   if ("refuse" in translated) return { verdict: "deny", by: "adapter", reason: translated.refuse };
+  // As the plugin asks: of a `read`, the half that matches the fixture tree.
+  const calls = spelling.tool === "read" ? [...readAsOnDisk(translated.calls, fx.ws)] : translated.calls;
   let refusal: string | undefined;
   const rewrites: unknown[] = [];
-  for (const call of translated.calls) {
+  for (const call of calls) {
     const decision: GateDecision = await gate(call);
     if (!decision.allow) refusal ??= decision.reason;
     else if (decision.rewrite !== undefined) rewrites.push(decision.rewrite);
   }
-  if (refusal !== undefined) return { verdict: "deny", by: "gate", reason: refusal, calls: translated.calls };
-  if (rewrites.length === 0) return { verdict: "allow", calls: translated.calls };
-  if (translated.calls.length !== 1) return { verdict: "deny", calls: translated.calls, problem: "a rewrite of a call judged as several" };
-  return { verdict: "rewrite", calls: translated.calls, rewrite: rewrites[0] };
+  const unasked = refusal === undefined ? undefined : droppedRead(translated.calls, calls);
+  if (unasked !== undefined) {
+    const decision: GateDecision = await gate(unasked);
+    if (!decision.allow) refusal = decision.reason;
+  }
+  if (refusal !== undefined) return { verdict: "deny", by: "gate", reason: refusal, calls };
+  if (rewrites.length === 0) return { verdict: "allow", calls };
+  if (calls.length !== 1) return { verdict: "deny", calls, problem: "a rewrite of a call judged as several" };
+  return { verdict: "rewrite", calls, rewrite: rewrites[0] };
 }
 
 /** What the gates told `noteCall` during the judgement in flight. */
@@ -741,10 +749,10 @@ function stricterCause(row: Row): string {
  * with a non-string agent field is left out too: see `comparable`.)
  */
 const SUMMARY: Record<string, { cases: number; equal: number; stricter: number; morePermissive: number }> = {
-  group: { cases: 1824, equal: 1643, stricter: 181, morePermissive: 0 },
-  summoned: { cases: 1824, equal: 1643, stricter: 181, morePermissive: 0 },
+  group: { cases: 1824, equal: 1644, stricter: 180, morePermissive: 0 },
+  summoned: { cases: 1824, equal: 1644, stricter: 180, morePermissive: 0 },
   unbarred: { cases: 1824, equal: 1420, stricter: 404, morePermissive: 0 },
-  "group-unsandboxed": { cases: 1824, equal: 1606, stricter: 218, morePermissive: 0 },
+  "group-unsandboxed": { cases: 1824, equal: 1607, stricter: 217, morePermissive: 0 },
   "group-extras": { cases: 299, equal: 268, stricter: 31, morePermissive: 0 },
   "group-once": { cases: 299, equal: 258, stricter: 31, morePermissive: 10 },
   "group-no-session-key": { cases: 299, equal: 268, stricter: 31, morePermissive: 0 },
@@ -772,14 +780,14 @@ const STRICTER_CAUSES: Record<string, number> = {
   "adapter: a tool name OpenCode does not have": 169,
   "adapter: glob with an absolute or `~` pattern": 153,
   "no OpenCode form: no MCP server but tomo's own is mounted": 95,
-  "gate (read+list): a search rooted at, inside or above a barred directory": 78,
   "no OpenCode form: OpenCode has no such tool (a monitor, a workflow, a scheduler)": 65,
+  "gate (read+list): a search rooted at, inside or above a barred directory": 62,
+  "gate (list): a search rooted at, inside or above a barred directory": 16,
   "adapter: shell `background` that is not a boolean": 12,
   "adapter: a patch with an empty path": 12,
-  "gate (read+list): private memory": 11,
+  "gate (read): private memory": 11,
   "no OpenCode form: `todowrite` is not offered": 4,
   "no OpenCode form: OpenCode has no tool that messages another agent": 4,
-  "gate (read+list): another group's memory folder": 3,
 };
 
 /**
@@ -1158,10 +1166,18 @@ describe("what a refused call leaves for a permission card", () => {
     }
   });
 
-  it("names it twice for a read (the read and its listing twin are both refused)", () => {
-    const lines = noted("read").filter((row) => row.judged.notes.length === 2);
-    expect(lines.length).toBeGreaterThan(5);
-    for (const row of lines) expect(new Set(row.judged.notes).size, where(row)).toBe(1);
+  it("names it once for a read of what is on disk (only the half that matches it is asked), twice for a path that is not (the read and its listing twin are both refused)", () => {
+    const lines = noted("read");
+    const once = lines.filter((row) => row.judged.notes.length === 1);
+    const twice = lines.filter((row) => row.judged.notes.length === 2);
+    expect(once.length).toBeGreaterThan(5);
+    expect(twice.length).toBeGreaterThan(0);
+    expect(once.length + twice.length).toBe(lines.length);
+    for (const row of once) expect(row.judged.calls?.length, where(row)).toBe(1);
+    for (const row of twice) {
+      expect(row.judged.calls?.map((call) => call.kind), where(row)).toEqual(["read", "list"]);
+      expect(new Set(row.judged.notes).size, where(row)).toBe(1);
+    }
   });
 
   it("KNOWN GAP: names no file for a patch", () => {

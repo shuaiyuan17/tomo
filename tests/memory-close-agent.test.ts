@@ -253,10 +253,17 @@ describe("the daily nudge through the real agent", () => {
     mkdirSync(memoryDir, { recursive: true });
     const runner = new RollupRunner(agent, new NudgeCooldownStore(null), { memoryDir: () => memoryDir }, recorder as never);
     mockSdk.responseFn = () => "NO_REPLY";
+    // The runner skips outside 07:00–22:00 local time: pin noon of today, the
+    // clock only (timers stay real for the queue).
+    const noon = new Date();
+    noon.setHours(12, 0, 0, 0);
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(noon);
     try {
       await (runner as unknown as { checkAll(): Promise<void> }).checkAll();
       await drainQueue(agent);
     } finally {
+      vi.useRealTimers();
       due.list = [];
     }
     const nudge = turns("the memory pass for 2026-12-13");

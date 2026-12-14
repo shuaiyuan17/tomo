@@ -7,16 +7,16 @@ import { nodeSupported, nodeVersionProblem } from "../src/node-version.js";
 // `engines` check only warns. The entry point now says what to install.
 describe("the Node.js version check", () => {
   it("accepts what package.json engines accepts", () => {
-    for (const v of ["22.16.0", "v22.22.0", "24.0.0", "26.1.0"]) expect(nodeSupported(v)).toBe(true);
-    for (const v of ["18.19.0", "20.11.1", "22.15.1", "23.11.0"]) expect(nodeSupported(v)).toBe(false);
+    for (const v of ["24.0.0", "v24.11.1", "25.2.0", "26.1.0", "v100.0.0"]) expect(nodeSupported(v)).toBe(true);
+    for (const v of ["18.19.0", "20.11.1", "22.15.1", "22.16.0", "v22.22.0", "23.11.0", "not-a-version", ""]) expect(nodeSupported(v)).toBe(false);
     const engines = (JSON.parse(readFileSync(join(__dirname, "..", "package.json"), "utf8")) as { engines: { node: string } }).engines.node;
-    expect(engines).toBe("^22.16.0 || >=24.0.0");
+    expect(engines).toBe(">=24.0.0");
   });
 
   it("says which version is needed and how to get it", () => {
-    expect(nodeVersionProblem("22.22.0")).toBeNull();
-    const text = nodeVersionProblem("20.11.1")!;
-    expect(text).toContain("this is Node 20.11.1");
+    expect(nodeVersionProblem("24.0.0")).toBeNull();
+    const text = nodeVersionProblem("v22.22.0")!;
+    expect(text).toContain("Tomo needs Node.js 24 or newer; this is Node 22.22.0.");
     expect(text).toContain("brew install node@24");
     expect(text).toContain("npm install -g tomo-ai");
   });

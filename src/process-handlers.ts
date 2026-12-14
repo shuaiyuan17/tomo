@@ -326,9 +326,9 @@ export function installProcessErrorHandlers(options: ProcessErrorHandlerOptions 
 /**
  * Render any rejection reason usefully — objects included. Must not throw:
  * a value with a hostile `util.inspect.custom` (or `toString`) reaching the
- * exception handler would otherwise make the handler itself throw, which on
- * Node 22 skips the `exit` event — and with it the pid-file release and the
- * inbound salvage.
+ * exception handler would otherwise make the handler itself throw, which
+ * skips the `exit` event (seen on Node 22 and 24) — and with it the pid-file
+ * release and the inbound salvage.
  */
 function describeReason(reason: unknown): string {
   if (typeof reason === "string") return reason;

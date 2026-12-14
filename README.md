@@ -57,7 +57,7 @@ To use Tomo from your iPhone (Tomo for iOS) or another device, share it privatel
 
 ### Requirements
 
-- **Node.js 22.16+ or 24+** (Node 23 is not supported; Tomo keeps its runtime state in the built-in `node:sqlite`)
+- **Node.js 24 or newer** (Tomo keeps its runtime state in the built-in `node:sqlite`)
 - **A Claude login or an Anthropic API key.** Tomo bundles the Claude Code binary through its Agent SDK dependency, so no separate `claude` install is needed; `tomo init` offers to log in, and `tomo login` (or `/login` in your DM) refreshes it later.
 - **Optionally, a messaging channel** (the web UI works without one):
   - **Telegram** — a bot token from [@BotFather](https://t.me/BotFather)

@@ -32,7 +32,7 @@ let suppressionAnnounced = false;
 
 /**
  * The regions of the tz database. Used only as a fallback for a runtime
- * without `Intl.supportedValuesOf` — on Node 22 (this package's floor) the
+ * without `Intl.supportedValuesOf` — on Node 24 (this package's floor) the
  * real list is available and is exactly these ten prefixes.
  */
 const TZ_REGIONS = new Set([

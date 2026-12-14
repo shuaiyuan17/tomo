@@ -112,7 +112,7 @@ export async function runDoctorChecks(env: DoctorEnv): Promise<CheckResult[]> {
   // Node
   add(nodeSupported(env.nodeVersion)
     ? { name: "Node.js", status: "ok", detail: env.nodeVersion }
-    : { name: "Node.js", status: "fail", detail: `${env.nodeVersion} is not supported (needs 22.16+ or 24+)`, fix: "Install Node 24 (brew install node@24), then reinstall Tomo: npm install -g tomo-ai" });
+    : { name: "Node.js", status: "fail", detail: `${env.nodeVersion} is not supported (needs 24 or newer)`, fix: "Install Node 24 (brew install node@24), then reinstall Tomo: npm install -g tomo-ai" });
 
   // Config
   add(env.configIssues.length === 0

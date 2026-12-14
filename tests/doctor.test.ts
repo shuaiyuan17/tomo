@@ -45,6 +45,7 @@ describe("tomo doctor", () => {
     ["a Telegram owner that is not an ID", { owner: { name: "sam", telegram: ["@sam"], imessage: ["sam@example.com"] } }, "Telegram owner", "@userinfobot"],
     ["a Telegram owner that is a group ID", { owner: { name: "sam", telegram: ["-100123"], imessage: ["sam@example.com"] } }, "Telegram owner", "@userinfobot"],
     ["Node 23", { nodeVersion: "v23.4.0" }, "Node.js", "node@24"],
+    ["Node 22", { nodeVersion: "v22.22.0" }, "Node.js", "node@24"],
     ["an API key that is not there", { authMethod: "api-key", authError: "auth.method is api-key but no key is set" }, "Claude", "Anthropic authentication"],
     ["macOS 13", { darwinMajor: 22 }, "macOS", "Update macOS"],
     ["the owner's own address on this Mac", { imessageChecks: { ownerAddressOnThisMac: { address: "sam@example.com", lastSeenAt: 1 }, echoesIgnored: null, updatedAt: 1 } }, "iMessage account", "imessage-setup.md"],

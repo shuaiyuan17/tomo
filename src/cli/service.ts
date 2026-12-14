@@ -356,7 +356,7 @@ const defaultPathDeps: PathDeps = {
  * A path to the running node binary that survives a package-manager upgrade.
  *
  * `process.execPath` is the resolved binary, which under Homebrew is a
- * versioned keg (`<prefix>/Cellar/node@22/22.22.0/bin/node`). Written into the
+ * versioned keg (`<prefix>/Cellar/node@24/24.11.1/bin/node`). Written into the
  * plist as is, the daemon stops starting the moment an upgrade removes that
  * keg. Homebrew keeps two version-free links to it: `<prefix>/opt/<formula>`
  * (follows upgrades of the same formula, so the major version stays put) and

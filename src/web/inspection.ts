@@ -9,6 +9,7 @@ import { computeContextStatsFromEvents } from "../lcm/stats.js";
 import { summaryBlocksFromEvents, type SummaryBlock } from "../lcm/summary-reader.js";
 import type { TranscriptEvent } from "../sessions/transcript-event.js";
 import type { SessionEntry } from "../sessions/types.js";
+import { claudeSessionId } from "../sessions/store-support.js";
 import { WebError, type WebContext, type WebCronJob } from "./protocol.js";
 import { isEnoent } from "../fs-utils.js";
 import { webSessionId } from "./owner.js";
@@ -79,7 +80,8 @@ export async function readSessionContext(entry: SessionEntry | undefined, sdkSes
   const base = { used: usage?.contextMax ? usage.contextUsed : null, max: usage?.contextMax || null, estimated: usage?.contextEstimated ?? false,
     recordedAt: entry?.lastActiveAt ?? null, breakdown: usage?.contextBreakdown ?? [] };
   const none = { ...base, analysis: null, summaries: [], summariesTruncated: false };
-  if (!entry?.sdkSessionId) return { ...none, analysisStatus: "unavailable" };
+  // The analysis reads the Claude SDK's file; an id of another runtime has none.
+  if (!entry || !claudeSessionId(entry)) return { ...none, analysisStatus: "unavailable" };
   if (!/^[A-Za-z0-9_-]{1,128}$/.test(entry.sdkSessionId)) throw new WebError(503, "context_unavailable");
   try {
     const path = resolve(await realpath(sdkSessionsDir), `${entry.sdkSessionId}.jsonl`);

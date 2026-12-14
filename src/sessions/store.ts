@@ -121,7 +121,7 @@ function isRestorableEntry(e: unknown): boolean {
  *  which runtime session, and whether it is unlinked. Stats and titles may lag. */
 function registryLinkSignature(entries: SessionEntry[]): string {
   return JSON.stringify(entries
-    .map((e) => [e.channelKey, e.sdkSessionId, e.unlinkedAt, e.expiresAt, e.migratedFrom ?? null, (e.runtime as unknown) ?? null])
+    .map((e) => [e.channelKey, e.sdkSessionId, e.unlinkedAt, e.expiresAt, e.migratedFrom ?? null, e.runtime === undefined ? null : [e.runtime as unknown]])
     .sort((a, b) => JSON.stringify(a) < JSON.stringify(b) ? -1 : 1));
 }
 
@@ -950,9 +950,10 @@ export class SessionStore {
       if (!entry.sdkSessionId) continue;
 
       // Skip deletion if any surviving entry still references this sdkSessionId
-      // (e.g. shared after migrateSessionKey, or unlinked but not yet expired)
+      // (e.g. shared after migrateSessionKey, unlinked but not yet expired, or
+      // kept because it is on a runtime this build does not know)
       const stillReferenced = this.registry.some(
-        (e) => e.sdkSessionId === entry.sdkSessionId && (e.expiresAt === null || e.expiresAt > now),
+        (e) => e.sdkSessionId === entry.sdkSessionId && (e.expiresAt === null || e.expiresAt > now || !expired.includes(e)),
       );
       if (stillReferenced) {
         log.info(

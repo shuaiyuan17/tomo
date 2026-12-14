@@ -4,6 +4,7 @@ import { basename, extname, join, sep } from "node:path";
 import { homedir } from "node:os";
 import { ownerBindings, ownerDisplayName, ownerSessionKey, OWNER_CHANNELS, type OwnerConfig } from "../owner.js";
 import { SessionStore } from "../sessions/store.js";
+import { claudeSessionId } from "../sessions/store-support.js";
 import { readHistoryPage, HistoryReadError } from "../sessions/history-reader.js";
 import { isGroupSessionKey, legacySessionKeysForBinding, normalizeImessageHandle, parseRawSessionKey, taskIdFromSessionKey } from "../sessions/keys.js";
 import { readSubsessionTitles } from "../agent/subsessions/store.js";
@@ -135,7 +136,7 @@ export function subagentModelReader(options: WebDataOptions): (sessionKey: strin
   return async (sessionKey, taskId) => {
     try {
       const entry = SessionStore.readSnapshot(options.sessionsDir, options.sdkSessionsDir)
-        .find((e) => e.channelKey === sessionKey && e.sdkSessionId);
+        .find((e) => e.channelKey === sessionKey && claudeSessionId(e));
       return entry ? await readSubagentModel(options.sdkSessionsDir, entry.sdkSessionId, taskId) : undefined;
     } catch { return undefined; }
   };
@@ -398,7 +399,7 @@ export class WebData {
    */
   async subagent(sessionKey: string, taskId: string, cursor: { before?: number; after?: number }): Promise<SubagentPage> {
     const entry = SessionStore.readSnapshot(this.options.sessionsDir, this.options.sdkSessionsDir)
-      .find((e) => e.channelKey === sessionKey && e.sdkSessionId);
+      .find((e) => e.channelKey === sessionKey && claudeSessionId(e));
     if (!entry) throw new WebError(404, "transcript_not_found");
     try { return await readSubagentPage(this.options.sdkSessionsDir, entry.sdkSessionId, taskId, cursor); }
     catch (error) {
@@ -562,7 +563,7 @@ export class WebData {
     const entry = SessionStore.readSnapshot(this.options.sessionsDir, this.options.sdkSessionsDir).find((e) => e.channelKey === key);
     // The owner's DM shows its calls whole; a group's keep #464's withholding.
     const owner = id === catalog.ownerId && !isGroupSessionKey(key);
-    try { return await readSessionTools(this.options.sdkSessionsDir, entry?.sdkSessionId, query, { workspaceDir: this.options.workspaceDir, owner }); }
+    try { return await readSessionTools(this.options.sdkSessionsDir, (entry && claudeSessionId(entry)) || undefined, query, { workspaceDir: this.options.workspaceDir, owner }); }
     catch (error) {
       if (error instanceof SessionToolsError) throw new WebError(error.code === "invalid_cursor" ? 400 : 409, error.code);
       throw error;
@@ -572,7 +573,7 @@ export class WebData {
   /** The brief of a shown subagent (sessionKey from the daemon's task gate). */
   async subagentBrief(sessionKey: string, taskId: string): Promise<SubagentBrief> {
     const entry = SessionStore.readSnapshot(this.options.sessionsDir, this.options.sdkSessionsDir)
-      .find((e) => e.channelKey === sessionKey && e.sdkSessionId);
+      .find((e) => e.channelKey === sessionKey && claudeSessionId(e));
     const brief = entry ? await readSubagentBrief(this.options.sdkSessionsDir, entry.sdkSessionId, taskId) : undefined;
     if (!brief) throw new WebError(404, "brief_not_found");
     return brief;

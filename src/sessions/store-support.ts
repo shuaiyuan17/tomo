@@ -117,6 +117,16 @@ export function entryRuntime(entry: SessionEntry): RuntimeId | undefined {
   return raw === undefined ? DEFAULT_RUNTIME : parseRuntimeId(raw);
 }
 
+/**
+ * The entry's session id when it names a Claude session, else "". For readers
+ * of the Claude SDK's own files (`<sdkSessionsDir>/<id>.jsonl` and what hangs
+ * off it): an id of another runtime must not be looked up there, where it
+ * could only miss or hit an unrelated session's file.
+ */
+export function claudeSessionId(entry: SessionEntry): string {
+  return entryRuntime(entry) === "claude" ? entry.sdkSessionId : "";
+}
+
 /** Record the runtime of a link being set or replaced. The default is never
  *  written: an older build reads the file, and existing files do not change. */
 export function setEntryRuntime(entry: SessionEntry, runtime: RuntimeId): void {

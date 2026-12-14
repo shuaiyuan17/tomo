@@ -16,7 +16,7 @@
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { renderBlock } from "../src/agent/block-render.js";
 import { config } from "../src/config.js";
 import { log } from "../src/logger.js";
@@ -116,6 +116,32 @@ describe.skipIf(!installed)("Tomo's context management on the pinned @opencode/s
       },
     });
   }, 120_000);
+
+  // A reply a test scripted and no request took fails that test, and is not the next test's answer.
+  afterEach(() => {
+    expect(model.clearScript(), "every scripted reply was asked for").toBe(0);
+  });
+
+  /**
+   * Ask the host to compact `id` as OpenCode would by itself, and resolve once
+   * the plugin's tripwire refused it. `whenEnded`: once the execution it ran
+   * in has ended too (the session logs that end as no turn's).
+   */
+  async function askCompaction(id: string): Promise<{ whenEnded: () => Promise<void>; restore: () => void }> {
+    const errors = vi.spyOn(log, "error");
+    const warns = vi.spyOn(log, "warn");
+    await raw.sessions.compact({ sessionID: id });
+    const until = async (done: () => boolean, what: string): Promise<void> => {
+      const deadline = Date.now() + 10_000;
+      while (!done() && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 1));
+      expect(done(), what).toBe(true);
+    };
+    await until(() => errors.mock.calls.some((call) => String(call[1]).includes("asked to compact")), "the tripwire was hit");
+    return {
+      whenEnded: () => until(() => warns.mock.calls.some((call) => String(call[1]).includes("was not the turn's ended")), "the compaction's execution ended"),
+      restore: () => { errors.mockRestore(); warns.mockRestore(); },
+    };
+  }
 
   const freshTail = config.lcm.dailyFreshTail;
   afterAll(async () => {
@@ -334,18 +360,37 @@ describe.skipIf(!installed)("Tomo's context management on the pinned @opencode/s
     model.reply({ text: "C1" });
     await o.session.send({ text: "C1-USER hello" });
     const before = model.requests.length;
-    const errors = vi.spyOn(log, "error");
-    await raw.sessions.compact({ sessionID: o.id }).catch(() => undefined);
-    const deadline = Date.now() + 10_000;
-    const tripped = () => errors.mock.calls.some((call) => String(call[1]).includes("asked to compact"));
-    while (!tripped() && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 100));
-    expect(tripped()).toBe(true);
-    errors.mockRestore();
+    const compaction = await askCompaction(o.id);
+    // Its execution is over before the next message is sent (the race is the test below).
+    await compaction.whenEnded();
+    compaction.restore();
     // No summary request reached the model.
     expect(model.requests.length).toBe(before);
     expect(await stored(o.id)).not.toContain("\"summary\":\"");
     model.reply({ text: "C2" });
     expect(await o.session.send({ text: "C2-USER still here?" })).toBe("C2");
+    o.session.close();
+    await o.session.whenClosed();
+  }, 120_000);
+
+  it("a message sent while a refused compaction is still ending gets its own answer: the compaction's end is no turn's", async () => {
+    const o = await open({ key: "dm:context-compaction-race" });
+    model.reply({ text: "R1" });
+    await o.session.send({ text: "R1-USER hello" });
+    // Sent the moment the tripwire is hit, and the moment the request is taken: the compaction's execution has not ended either time.
+    for (const [n, when] of [[2, "tripped"], [3, "asked"]] as const) {
+      const compaction = when === "tripped" ? await askCompaction(o.id) : undefined;
+      const asked = when === "asked" ? raw.sessions.compact({ sessionID: o.id }) : undefined;
+      if (asked) await asked;
+      model.reply({ text: `R${n}` });
+      expect(await o.session.send({ text: `R${n}-USER still here?` }), when).toBe(`R${n}`);
+      compaction?.restore();
+    }
+    // Each message reached the model once, and the conversation holds each once.
+    const users = model.requests.flatMap((r) => r.messages.filter((m) => m.role === "user").map((m) => JSON.stringify(m.content)));
+    for (const n of [2, 3]) expect(users.filter((u) => u.includes(`R${n}-USER`)).length, `R${n}`).toBeGreaterThan(0);
+    const conversation = await stored(o.id);
+    for (const n of [2, 3]) expect(conversation.split(`R${n}-USER`).length - 1, `R${n} stored once`).toBe(1);
     o.session.close();
     await o.session.whenClosed();
   }, 120_000);

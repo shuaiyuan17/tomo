@@ -38,6 +38,7 @@ function server(key: string, barred: () => boolean, steering?: () => string, par
     isPrivateMemoryBarred: barred,
     isOwnAudienceTurn: () => !barred(),
     scopedCallerKey: (k: string) => steering?.() ?? k,
+    fullAccessGroup: () => undefined,
     turnOwnerMessages: () => [],
     memoryOriginFor: () => memoryRun,
     sdkSessionIdFor: () => undefined,

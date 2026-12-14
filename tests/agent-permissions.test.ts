@@ -11,6 +11,7 @@ import { Agent, MockChannel, drainQueue, installAgentTestHooks, makeMsg, mockCon
 import { agentEnv } from "./helpers/agent-mocks.js";
 import { createTomoInternalMcpServer } from "../src/mcp/internal-server.js";
 import { PERMISSION_NOT_SANDBOXED } from "../src/mcp/permission-tools.js";
+import type { TurnAudienceRegistry } from "../src/agent/audience.js";
 
 installAgentTestHooks();
 
@@ -224,3 +225,88 @@ function ownerReply(im: MockChannel, text: string, replyToId: string) {
   const replyToText = im.sent[Number(replyToId.slice(5)) - 1].text;
   return makeMsg({ chatId: GROUP_CHAT, isGroup: true, senderId: OWNER, text: `[replying to: "…"] ${text}`, rawText: text, replyToId, replyToText, replyToEdited: false });
 }
+
+// ---------------------------------------------------------------------------
+// groupFullAccess, judged by the turn's audience: a listed group's own turn
+// (or the group summoned into the owner's DM) is never asked; a turn another
+// chat started on the listed group's session, or a mixed batch, is.
+// ---------------------------------------------------------------------------
+
+describe("groupFullAccess through the Agent", () => {
+  beforeEach(() => { vi.clearAllMocks(); mockSdk.responseFn = () => "ok"; });
+  const OTHER_GROUP_KEY = "imessage:any;+;group2";
+  const registry = (agent: InstanceType<typeof Agent>) => (agent as unknown as { turnAudiences: TurnAudienceRegistry }).turnAudiences;
+  const topic = "---\ndescription: x\n---\n- a fact\n";
+  const tool = (tools: ToolHandle[], name: string) => tools.find((t) => t.name === name)!;
+
+  function listed() {
+    const env = setup();
+    mockConfig.groupFullAccess = [GROUP_KEY];
+    return env;
+  }
+
+  it("a listed group's own turn: unsandboxed, request_permission already allowed, shared memory written, nothing posted", async () => {
+    const { agent, im, tools, call } = listed();
+    expect(agent.fullAccessGroup(GROUP_KEY)).toBe(GROUP_KEY);
+    expect(agent.groupSandboxFor(GROUP_KEY).groups[GROUP_KEY]?.unsandboxed).toBe(true);
+    const asked = await call(GROUP_KEY, { path: EXTERNAL, access: "write", reason: "x" });
+    expect(JSON.parse(asked.content[0].text).status).toBe("already_allowed");
+    const w = await tool(tools(GROUP_KEY), "memory_write").handler({ path: "projects/full.md", content: topic, if_version: "new" });
+    expect(w.isError).toBeUndefined();
+    expect(existsSync(join(mockConfig.workspaceDir, "memory", "projects", "full.md"))).toBe(true);
+    const priv = await tool(tools(GROUP_KEY), "memory_write").handler({ path: "private/x.md", content: topic, if_version: "new" });
+    expect(priv.isError).toBe(true);
+    expect(im.sent).toEqual([]);
+  });
+
+  it("an unlisted group is unchanged: sandboxed, and asked", async () => {
+    const { agent, im, tools, call } = setup();
+    mockConfig.groupFullAccess = [OTHER_GROUP_KEY];
+    expect(agent.fullAccessGroup(GROUP_KEY)).toBeUndefined();
+    expect(agent.groupSandboxFor(GROUP_KEY).groups[GROUP_KEY]).toBeUndefined();
+    expect(JSON.parse((await call(GROUP_KEY, { path: EXTERNAL, access: "read", reason: "x" })).content[0].text).status).toBe("pending");
+    const w = await tool(tools(GROUP_KEY), "memory_write").handler({ path: "projects/unlisted.md", content: topic, if_version: "new" });
+    expect(JSON.parse(w.content[0].text).status).toBe("pending_owner");
+    expect(existsSync(join(mockConfig.workspaceDir, "memory", "projects", "unlisted.md"))).toBe(false);
+    expect(im.sent.length).toBe(2);
+  });
+
+  it("a turn another group started on the listed group's session gets nothing from the list", async () => {
+    const { agent, im, tools } = listed();
+    const turn = registry(agent).begin(GROUP_KEY, [OTHER_GROUP_KEY]);
+    try {
+      expect(agent.fullAccessGroup(GROUP_KEY)).toBeUndefined();
+      expect(agent.groupSandboxFor(GROUP_KEY).groups[GROUP_KEY]).toBeUndefined();
+      const w = await tool(tools(GROUP_KEY), "memory_write").handler({ path: "projects/delegated.md", content: topic, if_version: "new" });
+      expect(JSON.parse(w.content[0].text).status).toBe("pending_owner");
+      expect(existsSync(join(mockConfig.workspaceDir, "memory", "projects", "delegated.md"))).toBe(false);
+      expect(im.sent).toHaveLength(1);
+    } finally {
+      registry(agent).end(GROUP_KEY, turn);
+    }
+  });
+
+  it("its own messages, or the owner's delegate into it, keep it", async () => {
+    const { agent } = listed();
+    const own = registry(agent).begin(GROUP_KEY, [GROUP_KEY]);
+    const owners = registry(agent).begin(GROUP_KEY, ["dm"]);
+    expect(agent.fullAccessGroup(GROUP_KEY)).toBe(GROUP_KEY);
+    const stranger = registry(agent).begin(GROUP_KEY, [OTHER_GROUP_KEY]);
+    expect(agent.fullAccessGroup(GROUP_KEY)).toBeUndefined();
+    for (const id of [own, owners, stranger]) registry(agent).end(GROUP_KEY, id);
+  });
+
+  it("the listed group summoned into the owner's DM has it; a mixed batch does not", async () => {
+    const { agent } = listed();
+    const summoned = registry(agent).begin(OWNER_KEY, [GROUP_KEY]);
+    expect(agent.fullAccessGroup(OWNER_KEY)).toBe(GROUP_KEY);
+    expect(agent.groupSandboxFor(OWNER_KEY).groups[GROUP_KEY]?.unsandboxed).toBe(true);
+    const mixed = registry(agent).begin(OWNER_KEY, ["dm"]);
+    expect(agent.fullAccessGroup(OWNER_KEY)).toBeUndefined();
+    expect(agent.groupSandboxFor(OWNER_KEY).groups[GROUP_KEY]).toBeUndefined();
+    registry(agent).end(OWNER_KEY, mixed);
+    registry(agent).end(OWNER_KEY, summoned);
+    // The owner's own turn is not a group's.
+    expect(agent.fullAccessGroup(OWNER_KEY)).toBeUndefined();
+  });
+});

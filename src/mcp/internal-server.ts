@@ -21,7 +21,7 @@ import { join } from "node:path";
 import { isDmSessionKey, isGroupSessionKey, isTaskSessionKey, taskIdFromSessionKey, taskSessionKey } from "../sessions/keys.js";
 import { contentFileRules } from "../memory/content-file.js";
 import { buildTaskOwnerTools, buildTaskSelfTools } from "./subsession-tools.js";
-import { askOwnerUnlessFullAccess, hasGroupFullAccess } from "../permissions/full-access.js";
+import { askOwnerUnlessFullAccess } from "../permissions/full-access.js";
 import { ownerSessionKey } from "../owner.js";
 import { homeService } from "../home/service.js";
 import { watchBus } from "../watch/bus.js";
@@ -93,7 +93,7 @@ export function buildTomoInternalTools(agent: Agent, callerSessionKey: string): 
    */
   const askOwner = askOwnerUnlessFullAccess({
     group: askingGroup,
-    fullAccess: (groupKey) => hasGroupFullAccess(groupKey, config.groupFullAccess),
+    fullAccess: (groupKey) => agent.fullAccessGroup(callerSessionKey) === groupKey,
     ask: async (groupKey, request, run) => {
       const result = await agent.permissionBroker.requestAction({ sessionKey: callerSessionKey, groupKey, ...request, run });
       if (result.status === "denied") return { content: [{ type: "text" as const, text: `${request.tool} was not run: ${result.reason}` }], isError: true };
@@ -385,7 +385,7 @@ export function buildTomoInternalTools(agent: Agent, callerSessionKey: string): 
         return {
           privateBarred: true, canWrite: true, canWriteCore: false, origin: groupOrigin(groupKey),
           ...(groupKey ? { groupDir: groupMemoryDir(groupKey) } : {}),
-          ...(hasGroupFullAccess(groupKey, config.groupFullAccess) ? { outsideGroupAllowed: true } : {}),
+          ...(groupKey !== undefined && agent.fullAccessGroup(callerSessionKey) === groupKey ? { outsideGroupAllowed: true } : {}),
         };
       },
       askOwner,

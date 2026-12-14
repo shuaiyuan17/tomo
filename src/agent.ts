@@ -55,6 +55,7 @@ import { UNDELIVERED_REPLY_TURN_END_NOTICE, type SessionContext } from "./agent/
 import { privateMemoryBarFor } from "./agent/permissions.js";
 import { assessGroupPermission, attachmentBarredFor } from "./agent/private-memory-guard.js";
 import { effectiveGroupSandbox, type GroupSandboxConfig } from "./agent/group-fs-policy.js";
+import { hasGroupFullAccess } from "./permissions/full-access.js";
 import { PermissionBroker, PermissionLedger, permissionLedgerPath, type PermissionAccess, type PermissionAssessment, type PermissionRequestView } from "./permissions/broker.js";
 import { findGrant, grantForRequest, newGrantId, persistGroupGrant, revokeGroupGrant } from "./permissions/config-grants.js";
 import { OwnerRouter, type SessionResolution } from "./router.js";
@@ -1010,8 +1011,27 @@ export class Agent {
    * grants live on this session's turns.
    */
   groupSandboxFor(sessionKey: string, opts: { once: boolean } = { once: true }): GroupSandboxConfig {
-    const base = effectiveGroupSandbox(config.groupSandbox, config.groupShellAllowlist, config.groupFullAccess);
+    const full = this.fullAccessGroup(sessionKey);
+    const base = effectiveGroupSandbox(config.groupSandbox, config.groupShellAllowlist, full ? [full] : []);
     return opts.once ? this.permissionBroker.withOnceGrants(base, sessionKey) : base;
+  }
+
+  /**
+   * The `groupFullAccess` group the turn in flight on `sessionKey` belongs to,
+   * or undefined. Judged by the turn's AUDIENCE (scopedCallerKey), not by the
+   * session: a listed group's own turn, or the listed group summoned into the
+   * owner's DM. A turn another chat started on a listed group's session (a
+   * delegate from another group) or a mixed batch gets nothing from the list.
+   */
+  fullAccessGroup(sessionKey: string): string | undefined {
+    const scoped = this.scopedCallerKey(sessionKey);
+    if (!hasGroupFullAccess(scoped, config.groupFullAccess)) return undefined;
+    // On a group's own session scopedCallerKey is the session key whoever
+    // started the turn, so look at the live audiences too: another chat's
+    // (a delegate from a different group) takes the list away. The owner's
+    // ("dm") does not: their request into the group is not a stranger's.
+    const live = this.turnAudiences.liveAudiences(sessionKey) ?? [];
+    return live.every((a) => a === scoped || a === "dm") ? scoped : undefined;
   }
 
   /** Is `path` already reachable for the group, never grantable, or worth asking the owner about? */

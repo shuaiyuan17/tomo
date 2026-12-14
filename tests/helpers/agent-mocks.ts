@@ -427,6 +427,7 @@ export const mockConfig = {
   passiveGroups: {} as Record<string, string[]>,
   groupSecret: null as string | null,
   groupShellAllowlist: [] as string[],
+  groupFullAccess: [] as string[],
   groupSandbox: { groups: {} },
   steering: true,
   /** Off by default here so the pre-inbox shutdown/recording suites keep

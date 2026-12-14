@@ -46,6 +46,7 @@ import {
   drainQueue,
   installAgentTestHooks,
   makeMsg,
+  mockConfig,
   mockSdk,
   resetConfig,
 } from "./helpers/agent-harness.js";
@@ -270,6 +271,53 @@ describe("send_message(delegate) carries the caller's audience", () => {
     // Nothing was dispatched — no turn ran on any session.
     expect(mockSdk.promptsBySession.some((p) => p.text.includes("From your other conversation"))).toBe(false);
 
+    await agent.stop();
+  });
+});
+
+describe("a delegate into a groupFullAccess group", () => {
+  const OTHER = "telegram:-555";
+
+  it("is refused from another group, and still allowed from the owner's DM and from the group itself", async () => {
+    ownerConfig();
+    mockConfig.groupFullAccess = [GROUP];
+    const agent = new Agent();
+    const tg = new MockChannel("telegram");
+    agent.addChannel(tg);
+    const send = (caller: string) => internalTools(agent, caller).get("send_message")!.handler({ target: GROUP, mode: "delegate", message: "do it" }, {});
+
+    const other = registry(agent).begin(OTHER, [OTHER]);
+    const refused = await send(OTHER);
+    expect(refused.isError).toBe(true);
+    expect(refused.content[0].text).toMatch(/full access/);
+    // A summoned other group, on the owner's session: refused too.
+    const summoned = registry(agent).begin(OWNER, [OTHER]);
+    expect((await send(OWNER)).isError).toBe(true);
+    registry(agent).end(OWNER, summoned);
+    registry(agent).end(OTHER, other);
+    await drainQueue(agent);
+    expect(mockSdk.promptsBySession.some((p) => p.text.includes("From your other conversation"))).toBe(false);
+
+    const owner = registry(agent).begin(OWNER, ["dm"]);
+    expect((await send(OWNER)).isError).toBeFalsy();
+    registry(agent).end(OWNER, owner);
+    const own = registry(agent).begin(GROUP, [GROUP]);
+    expect((await send(GROUP)).isError).toBeFalsy();
+    registry(agent).end(GROUP, own);
+    await drainQueue(agent);
+    await agent.stop();
+  });
+
+  it("from another group is unchanged while the target is not listed", async () => {
+    ownerConfig();
+    mockConfig.groupFullAccess = [OTHER];
+    const agent = new Agent();
+    agent.addChannel(new MockChannel("telegram"));
+    const other = registry(agent).begin(OTHER, [OTHER]);
+    const r = await internalTools(agent, OTHER).get("send_message")!.handler({ target: GROUP, mode: "delegate", message: "do it" }, {});
+    expect(r.isError).toBeFalsy();
+    registry(agent).end(OTHER, other);
+    await drainQueue(agent);
     await agent.stop();
   });
 });

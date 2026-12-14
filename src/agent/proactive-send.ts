@@ -3,6 +3,7 @@ import { existsSync } from "node:fs";
 import type { Channel, IncomingMessage, MessageReaction, RecentChatMessage } from "../channels/types.js";
 import { IMESSAGE_SEND_EFFECTS } from "../channels/types.js";
 import { config } from "../config.js";
+import { hasGroupFullAccess } from "../permissions/full-access.js";
 import { log } from "../logger.js";
 import { shortErrorMessage } from "../error-text.js";
 import type { ReplyTarget, SessionEntry } from "../sessions/types.js";
@@ -390,6 +391,14 @@ export class ProactiveSendService {
 
     if (!this.deps.getChannel(replyTarget.channelName)) {
       return { ok: false, error: `Channel "${replyTarget.channelName}" is not connected` };
+    }
+
+    // A group in `groupFullAccess` runs its own turns with full access, and
+    // a background agent a turn starts there can outlive that turn and pass
+    // for the group's own later (permissions/full-access.ts). So another
+    // group may not start a turn there; the owner's own delegate ("dm") may.
+    if (hasGroupFullAccess(sessionKey, config.groupFullAccess) && (callerAudiences ?? []).some((a) => a !== "dm" && a !== sessionKey)) {
+      return { ok: false, error: `delegate mode is unavailable into "${target}" from here: that group has full access, so only its own members or the owner may start a turn in it. Use mode "direct" to send verbatim text instead.` };
     }
 
     const systemMsg = formatTomoEvent(

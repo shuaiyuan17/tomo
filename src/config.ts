@@ -377,9 +377,9 @@ export interface TomoConfig {
    *  Group session keys whose Bash calls skip the `sandbox-exec` wrapper. */
   groupShellAllowlist: string[];
   /** Group session keys with full access (`src/permissions/full-access.ts`):
-   *  no permission requests (the call runs at once), memory writes outside
-   *  the group's folder, and an unsandboxed shell. Private memory, data/,
-   *  other groups' memory and the core memory files stay refused. */
+   *  the group's turns are handled as the owner's own (private memory, data/,
+   *  every tool, an unsandboxed shell, no permission requests). Only slash
+   *  commands stay the owner's. Empty by default. */
   groupFullAccess: string[];
   /** Per-group path policy for group turns (`src/agent/group-fs-policy.ts`):
    *  extra read / write directories, or `unsandboxed` for full trust. A group

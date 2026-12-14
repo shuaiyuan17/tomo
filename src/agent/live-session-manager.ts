@@ -230,6 +230,7 @@ export interface OpencodeSessionHooks {
   /** The lines the prompt was built from (as `SessionContext.onPromptContext`). */
   onPromptContext(context: PromptContextLines): void;
   isOwnAudienceTurn(): boolean;
+  fullAccess?: () => boolean;
   scopedCallerKey(): string;
   groupSandbox?: (opts: { once: boolean }) => GroupSandboxConfig;
   noteSandboxedCall?: (text: string) => void;
@@ -403,6 +404,8 @@ export interface LiveSessionManagerDeps {
    * and not a value snapshotted at session creation.
    */
   isOwnAudienceTurn(key: string): boolean;
+  /** Does the turn in flight on `key` belong to a `groupFullAccess` group? (`Agent.fullAccessGroup`.) A live query, like the one above. */
+  fullAccess?(key: string): boolean;
   /**
    * The key the turn in flight on `key` is scoped to (`Agent.scopedCallerKey`),
    * which is the steering group's key on a summoned turn. Read per tool call by
@@ -1470,6 +1473,7 @@ export class LiveSessionManager {
       group,
       onPromptContext: (context: PromptContextLines) => { promptContext = context; },
       isOwnAudienceTurn: () => this.deps.isOwnAudienceTurn(key),
+      ...(this.deps.fullAccess ? { fullAccess: () => this.deps.fullAccess!(key) } : {}),
       scopedCallerKey: () => this.deps.scopedCallerKey(key),
       ...(this.deps.groupSandbox ? { groupSandbox: (opts: { once: boolean }) => this.deps.groupSandbox!(key, opts) } : {}),
       ...(this.deps.noteSandboxedCall ? { noteSandboxedCall: (text: string) => this.deps.noteSandboxedCall!(key, text) } : {}),
@@ -1793,6 +1797,7 @@ export class LiveSessionManager {
     const request = opencode.buildRequest(key, model, {
       onPromptContext: (context) => { promptContext = context; },
       isOwnAudienceTurn: () => this.deps.isOwnAudienceTurn(key),
+      ...(this.deps.fullAccess ? { fullAccess: () => this.deps.fullAccess!(key) } : {}),
       scopedCallerKey: () => this.deps.scopedCallerKey(key),
       ...(this.deps.groupSandbox ? { groupSandbox: (opts: { once: boolean }) => this.deps.groupSandbox!(key, opts) } : {}),
       ...(this.deps.noteSandboxedCall ? { noteSandboxedCall: (text: string) => this.deps.noteSandboxedCall!(key, text) } : {}),

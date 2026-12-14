@@ -195,6 +195,7 @@ export function buildOpencodeRequest(key: string, model: ModelRef, hooks: Openco
     sessionKey: key,
     onPromptContext: hooks.onPromptContext,
     isOwnAudienceTurn: hooks.isOwnAudienceTurn,
+    ...(hooks.fullAccess ? { fullAccess: hooks.fullAccess } : {}),
     scopedCallerKey: hooks.scopedCallerKey,
     ...(hooks.groupSandbox ? { groupSandbox: hooks.groupSandbox } : {}),
     ...(hooks.noteSandboxedCall ? { noteSandboxedCall: hooks.noteSandboxedCall } : {}),

@@ -126,22 +126,6 @@ describe("effectiveGroupSandbox — the legacy allowlist, read in place", () => 
   it("is empty with neither", () => {
     expect(effectiveGroupSandbox(undefined, undefined)).toEqual({ groups: {} });
   });
-
-  it("makes every groupFullAccess key unsandboxed, keeping an entry's extras and grants", () => {
-    const explicit = { extraRead: ["/x"], extraWrite: ["/y"], unsandboxed: false, grants: { "G-AAAAAA": { path: "/x", access: "read" as const } } };
-    const out = effectiveGroupSandbox({ groups: { "group:a": explicit, "group:c": { extraRead: [], extraWrite: [], unsandboxed: false } } }, ["group:legacy"], ["group:a", "group:b"]);
-    expect(out.groups["group:a"]).toEqual({ ...explicit, unsandboxed: true });
-    expect(explicit.unsandboxed).toBe(false); // the config object is not mutated
-    expect(out.groups["group:b"]).toEqual({ extraRead: [], extraWrite: [], unsandboxed: true });
-    expect(out.groups["group:legacy"].unsandboxed).toBe(true);
-    expect(out.groups["group:c"].unsandboxed).toBe(false);
-  });
-
-  it("an empty or absent groupFullAccess changes nothing", () => {
-    const sandbox = { groups: { "group:a": { extraRead: [], extraWrite: [], unsandboxed: false } } };
-    expect(effectiveGroupSandbox(sandbox, ["group:b"], [])).toEqual(effectiveGroupSandbox(sandbox, ["group:b"]));
-    expect(effectiveGroupSandbox(sandbox, ["group:b"], undefined)).toEqual(effectiveGroupSandbox(sandbox, ["group:b"]));
-  });
 });
 
 describe("isValidExtraPath", () => {
@@ -1067,5 +1051,17 @@ describe("protected entries whose name differs only in case", () => {
     expect(r.out).not.toContain("CASE-SECRET");
     expect(r.out).not.toContain("CASE-LINK-SECRET");
     expect(r.out).toContain("PLAIN");
+  });
+});
+
+describe("privateMemoryBarFor with groupFullAccess", async () => {
+  const { privateMemoryBarFor } = await import("../src/agent/private-memory-guard.js");
+  it("a full-access turn is never barred; without it the bar is unchanged", () => {
+    expect(privateMemoryBarFor(true, () => true, () => true)).toBeNull();
+    expect(privateMemoryBarFor(false, () => false, () => true)).toBeNull();
+    expect(privateMemoryBarFor(true, () => true, () => false)).toBe("group-session");
+    expect(privateMemoryBarFor(true, () => true)).toBe("group-session");
+    expect(privateMemoryBarFor(false, () => false, () => false)).toBe("summoned-turn");
+    expect(privateMemoryBarFor(false, () => true, () => false)).toBeNull();
   });
 });

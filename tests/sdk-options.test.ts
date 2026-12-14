@@ -296,6 +296,13 @@ describe("sdkOptions claude.ai connectors", () => {
     }
   });
 
+  it("keeps them for a groupFullAccess group's own session, and only for a listed one", () => {
+    resetConfig({ groupFullAccess: ["telegram:-100123"] });
+    expect(sdkOptions(internalServer, undefined, undefined, { sessionKey: "telegram:-100123" }).settings).not.toHaveProperty("disableClaudeAiConnectors");
+    expect((sdkOptions(internalServer, undefined, undefined, { sessionKey: "telegram:-100456" }).settings as { disableClaudeAiConnectors?: boolean }).disableClaudeAiConnectors).toBe(true);
+    resetConfig();
+  });
+
   it("keeps claude.ai connectors for the owner's DM and keyless (cron) sessions", () => {
     resetConfig();
     const dm = sdkOptions(internalServer, undefined, undefined, { sessionKey: "dm:shuai" });

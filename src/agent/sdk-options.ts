@@ -7,6 +7,7 @@ import { log } from "../logger.js";
 import type { PromptContextLines } from "../workspace/prompt-context-diff.js";
 import { buildSessionPrompt } from "./session-prompt.js";
 import { isDmSessionKey, isGroupSessionKey, isTaskSessionKey } from "../sessions/keys.js";
+import { hasGroupFullAccess } from "../permissions/full-access.js";
 import { TOMO_INTERNAL_MCP_NAME } from "../mcp/internal-server.js";
 import { canonicalModelId, resolveModelName } from "../models.js";
 import { effectiveGroupSandbox, type GroupSandboxConfig } from "./group-fs-policy.js";
@@ -34,6 +35,11 @@ import { ensureRedactionReady, redactionReady, scrubDeep, WITHHELD_OUTPUT, withh
 // rollup structure behind our back. Group sessions default to the same
 // hierarchical LCM flow (config.lcm.groupCompactStyle="lcm"); set it to "sdk"
 // to fall back to SDK auto-compact for groups.
+
+/** A `groupFullAccess` group's own session (permissions/full-access.ts): set at session start, from config. */
+function fullAccessSession(sessionKey: string | undefined): boolean {
+  return sessionKey !== undefined && isGroupSessionKey(sessionKey) && hasGroupFullAccess(sessionKey, config.groupFullAccess);
+}
 
 /** True when the session uses our custom LCM compaction (DMs always; groups
  *  unless config.lcm.groupCompactStyle="sdk"). When false, SDK auto-compact is
@@ -82,6 +88,12 @@ export interface SessionContext {
    * session's own.
    */
   isOwnAudienceTurn?: () => boolean;
+  /**
+   * Does the turn in flight belong to a `groupFullAccess` group
+   * (`Agent.fullAccessGroup`)? Then nothing is barred, as on the owner's own
+   * turn. A getter, read per tool call; undefined: never.
+   */
+  fullAccess?: () => boolean;
   /**
    * The key the turn in flight is scoped to (`Agent.scopedCallerKey`): the
    * session key for its own turns, the steering group's key on a summoned
@@ -294,7 +306,8 @@ export function sdkOptions(
       // group's own session never loads them. Session-level: a group
       // summoned into the owner's DM keeps them on purpose (owner present).
       // A sub-session never loads them, whatever its scope (see externalMcpServers).
-      ...(isGroup || unattended ? { disableClaudeAiConnectors: true } : {}),
+      // A `groupFullAccess` group's own session has the owner's reach, these included.
+      ...((isGroup && !fullAccessSession(sessionContext?.sessionKey)) || unattended ? { disableClaudeAiConnectors: true } : {}),
       attribution: {
         commit: "Made by [Tomo](https://github.com/shuaiyuan17/tomo)",
         pr: "Made by [Tomo](https://github.com/shuaiyuan17/tomo)",
@@ -473,7 +486,8 @@ export function sessionHookArgs(
   // (delivery-pipeline.ts, which drops private MEDIA: attachments on a barred
   // turn) decides it from the same function rather than a second copy.
   const ownAudienceTurn = sessionContext?.isOwnAudienceTurn;
-  const privateMemoryBar = (): PrivateMemoryBar | null => privateMemoryBarFor(isGroup, ownAudienceTurn);
+  const fullAccess = sessionContext?.fullAccess;
+  const privateMemoryBar = (): PrivateMemoryBar | null => privateMemoryBarFor(isGroup, ownAudienceTurn, fullAccess);
 
   // Per-subagent-type permission scoping. Read from config PER TOOL CALL, not
   // snapshotted here, for the same reason `privateMemoryBar` is a getter: these
@@ -495,8 +509,6 @@ export function sessionHookArgs(
     // Read from config per call, not snapshotted: a config reload mid-session
     // takes effect on the next tool call rather than the next session.
     // The legacy `groupShellAllowlist` is folded in on read (unsandboxed).
-    // `groupFullAccess` is not: it depends on the turn's audience, which only
-    // the Agent's own `groupSandboxFor` (sessionContext) can judge.
     groupSandbox: sessionContext?.groupSandbox ?? (() => effectiveGroupSandbox(config.groupSandbox, config.groupShellAllowlist)),
     noteCall: sessionContext?.noteSandboxedCall,
     // Which group is steering a summoned turn, so the group's entry is judged

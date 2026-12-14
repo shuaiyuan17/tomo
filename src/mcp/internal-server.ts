@@ -21,8 +21,8 @@ import { join } from "node:path";
 import { isDmSessionKey, isGroupSessionKey, isTaskSessionKey, taskIdFromSessionKey, taskSessionKey } from "../sessions/keys.js";
 import { contentFileRules } from "../memory/content-file.js";
 import { buildTaskOwnerTools, buildTaskSelfTools } from "./subsession-tools.js";
-import { askOwnerUnlessFullAccess } from "../permissions/full-access.js";
 import { ownerSessionKey } from "../owner.js";
+import { hasGroupFullAccess } from "../permissions/full-access.js";
 import { homeService } from "../home/service.js";
 import { watchBus } from "../watch/bus.js";
 import { defineTool } from "./define-tool.js";
@@ -78,32 +78,38 @@ export function buildTomoInternalTools(agent: Agent, callerSessionKey: string): 
   /** The owner's own DM session: the only one that gets Tomo's home. */
   const ownerSession = !!config.owner && callerSessionKey === ownerSessionKey(config.owner);
   /**
+   * A `groupFullAccess` group's own session (permissions/full-access.ts): it
+   * gets the owner's tools, which its turns use while `fullAccessTurn` holds.
+   * Decided once, like `ownerSession`: the config is read at start.
+   */
+  const fullAccessSession = isGroupSessionKey(callerSessionKey) && hasGroupFullAccess(callerSessionKey, config.groupFullAccess);
+  /** The turn in flight belongs to a `groupFullAccess` group (Agent.fullAccessGroup): nothing is barred. */
+  const fullAccessTurn = (): boolean => agent.fullAccessGroup(callerSessionKey) !== undefined;
+  const barFor = () => privateMemoryBarFor(isGroupSessionKey(callerSessionKey), isOwnAudience, fullAccessTurn);
+  /**
    * The one group a barred turn belongs to (as for request_permission), or
    * undefined: the owner's own turn, or a batch spanning several chats.
    */
   const askingGroup = (): string | undefined => {
-    const bar = privateMemoryBarFor(isGroupSessionKey(callerSessionKey), isOwnAudience);
+    const bar = barFor();
     return bar ? groupKeyFor(bar, callerSessionKey, () => agent.scopedCallerKey(callerSessionKey)) : undefined;
   };
   /**
    * A call a group turn may not make by itself, put to the owner in that
    * group (PermissionBroker.requestAction). Undefined when no single group can
-   * be asked: the caller's refusal stands. A group listed in
-   * `groupFullAccess` is not asked: the call runs at once (permissions/full-access.ts).
+   * be asked: the caller's own refusal stands.
    */
-  const askOwner = askOwnerUnlessFullAccess({
-    group: askingGroup,
-    fullAccess: (groupKey) => agent.fullAccessGroup(callerSessionKey) === groupKey,
-    ask: async (groupKey, request, run) => {
-      const result = await agent.permissionBroker.requestAction({ sessionKey: callerSessionKey, groupKey, ...request, run });
-      if (result.status === "denied") return { content: [{ type: "text" as const, text: `${request.tool} was not run: ${result.reason}` }], isError: true };
-      const pending = result.status === "pending" ? result : undefined;
-      return { content: [{ type: "text" as const, text: JSON.stringify({
-        status: "pending_owner", id: pending?.id, code: pending?.code,
-        note: `A group turn cannot make this call by itself, so it was put to the owner as a permission request in this group${pending?.note ? ` (${pending.note})` : ""}. Nothing has been done yet. If they allow it, the harness makes the call exactly as you asked and a <tomo-event type="permission"> brings you the result; if not, that event says so. Do not call it again or wait: say you asked the owner, and end the turn.`,
-      }) }] };
-    },
-  });
+  const askOwner = async (request: { tool: string; summary: string; detail?: string }, run: () => Promise<string>) => {
+    const groupKey = askingGroup();
+    if (!groupKey) return undefined;
+    const result = await agent.permissionBroker.requestAction({ sessionKey: callerSessionKey, groupKey, ...request, run });
+    if (result.status === "denied") return { content: [{ type: "text" as const, text: `${request.tool} was not run: ${result.reason}` }], isError: true };
+    const pending = result.status === "pending" ? result : undefined;
+    return { content: [{ type: "text" as const, text: JSON.stringify({
+      status: "pending_owner", id: pending?.id, code: pending?.code,
+      note: `A group turn cannot make this call by itself, so it was put to the owner as a permission request in this group${pending?.note ? ` (${pending.note})` : ""}. Nothing has been done yet. If they allow it, the harness makes the call exactly as you asked and a <tomo-event type="permission"> brings you the result; if not, that event says so. Do not call it again or wait: say you asked the owner, and end the turn.`,
+    }) }] };
+  };
 
   if (isTaskSessionKey(callerSessionKey)) return buildSubsessionTools(agent, callerSessionKey);
 
@@ -374,19 +380,17 @@ export function buildTomoInternalTools(agent: Agent, callerSessionKey: string): 
       // it when it dispatches the nudge, Agent.memoryOriginFor); a group's
       // turn is the group's, whatever runs beside it.
       access: () => {
-        const bar = privateMemoryBarFor(isGroupSessionKey(callerSessionKey), isOwnAudience);
-        if (!bar) return { privateBarred: false, canWrite: true, canWriteCore: true, contentFiles: true, origin: agent.memoryOriginFor(callerSessionKey) ?? TURN_ORIGIN };
+        const bar = barFor();
+        if (!bar) {
+          // A full-access group's turn has the owner's reach; its writes are still the group's in the ledger.
+          const fullGroup = agent.fullAccessGroup(callerSessionKey);
+          return { privateBarred: false, canWrite: true, canWriteCore: true, contentFiles: true, origin: fullGroup ? groupOrigin(fullGroup) : agent.memoryOriginFor(callerSessionKey) ?? TURN_ORIGIN };
+        }
         // The one group the turn belongs to (as for request_permission):
         // its folder under groups/ is the only place it writes. None for a
         // batch spanning several chats.
         const groupKey = groupKeyFor(bar, callerSessionKey, () => agent.scopedCallerKey(callerSessionKey));
-        // A full-access group writes outside its folder without asking; the
-        // store still refuses private/, another group's folder and MEMORY.md.
-        return {
-          privateBarred: true, canWrite: true, canWriteCore: false, origin: groupOrigin(groupKey),
-          ...(groupKey ? { groupDir: groupMemoryDir(groupKey) } : {}),
-          ...(groupKey !== undefined && agent.fullAccessGroup(callerSessionKey) === groupKey ? { outsideGroupAllowed: true } : {}),
-        };
+        return { privateBarred: true, canWrite: true, canWriteCore: false, origin: groupOrigin(groupKey), ...(groupKey ? { groupDir: groupMemoryDir(groupKey) } : {}) };
       },
       askOwner,
     }),
@@ -396,10 +400,11 @@ export function buildTomoInternalTools(agent: Agent, callerSessionKey: string): 
     // owner's own once allowed. The others stay refused: their answers
     // would show the owner's tasks to the group. Group-scoped spawning (a
     // group's own session) is future work: the records already carry their
-    // owning scope (parentKey).
-    ...(ownerSession && agent.subsessions ? buildTaskOwnerTools({
+    // owning scope (parentKey). A `groupFullAccess` group's own session gets
+    // them too, scoped to the group: its tasks report back to it.
+    ...((ownerSession || fullAccessSession) && agent.subsessions ? buildTaskOwnerTools({
       service: () => agent.subsessions,
-      scope: () => (isOwnAudience() ? callerSessionKey : undefined),
+      scope: () => ((ownerSession ? isOwnAudience() : fullAccessTurn()) ? callerSessionKey : undefined),
       ownerMessages: () => agent.turnOwnerMessages(callerSessionKey),
       managedReady: () => agent.managedReady(),
       managedRepo: (repo, branch) => agent.managedRepo(repo, branch),
@@ -427,7 +432,7 @@ export function buildTomoInternalTools(agent: Agent, callerSessionKey: string): 
     // that group's messages run on the owner's dm: session. `isOwnAudience`
     // resolves the turn's real audience and fails closed on a mixed batch.
     ...buildPeopleTools({
-      includePrivate: () => isOwnAudience() && !isGroupSessionKey(callerSessionKey),
+      includePrivate: () => (isOwnAudience() && !isGroupSessionKey(callerSessionKey)) || fullAccessTurn(),
     }),
     // Bound to the calling session's key: recall can only read the caller's
     // own transcript, so group sessions cannot search DM history.
@@ -460,9 +465,9 @@ export function buildTomoInternalTools(agent: Agent, callerSessionKey: string): 
     }),
     // Tomo's home: the owner's DM session only (a group never gets the
     // tool), and even there refused while a summoned group steers the turn.
-    ...(ownerSession ? buildHomeTools({
+    ...(ownerSession || fullAccessSession ? buildHomeTools({
       workspaceDir: config.workspaceDir,
-      allowed: isOwnAudience,
+      allowed: ownerSession ? isOwnAudience : fullAccessTurn,
       service: homeService,
     }) : []),
     // Absent while the broker is off. On a group session they are listed and
@@ -471,7 +476,9 @@ export function buildTomoInternalTools(agent: Agent, callerSessionKey: string): 
       ? buildCredentialTools({
         broker: agent.credentialBroker,
         sessionKey: callerSessionKey,
-        canUse: () => isOwnAudience() && isDmSessionKey(callerSessionKey),
+        // Never a group's, full access or not: the value is typed as the next
+        // message in the chat the turn came from, which for a group is the group.
+        canUse: () => isOwnAudience() && isDmSessionKey(callerSessionKey) && !fullAccessTurn(),
         origin: () => agent.turnOrigin(callerSessionKey),
       })
       : []),
@@ -482,7 +489,7 @@ export function buildTomoInternalTools(agent: Agent, callerSessionKey: string): 
       broker: agent.permissionBroker,
       sessionKey: callerSessionKey,
       scope: () => {
-        const bar = privateMemoryBarFor(isGroupSessionKey(callerSessionKey), isOwnAudience);
+        const bar = barFor();
         if (!bar) return { refusal: PERMISSION_NOT_SANDBOXED };
         const groupKey = groupKeyFor(bar, callerSessionKey, () => agent.scopedCallerKey(callerSessionKey));
         return groupKey ? { groupKey } : { refusal: PERMISSION_NO_GROUP };

@@ -11,6 +11,7 @@ import type { PromptContextLines } from "../workspace/prompt-context-diff.js";
 import { assembleSystemPrompt, renderRuntimeSection, renderSessionSection, type SessionPromptContext } from "../workspace/system-prompt-blocks.js";
 import { isGroupSessionKey } from "../sessions/keys.js";
 import { modelLabel } from "../models.js";
+import { hasGroupFullAccess } from "../permissions/full-access.js";
 
 /** What of a session the prompt is built from (`SessionContext` has all of it). */
 export interface SessionPromptInput extends SessionPromptContext {
@@ -54,7 +55,10 @@ export function buildSessionPrompt(sessionContext: SessionPromptInput | undefine
   const isGroup = isGroupSession(sessionContext);
   const staticPrompt = subsession
     ? subsession.staticPrompt
-    : buildSystemPrompt({ isGroup, shared: !isGroup && sessionContext?.sharedPrompt === true, subsessions: config.subsessions.enabled, onContext: sessionContext?.onPromptContext });
+    // A `groupFullAccess` group's own session gets the owner's prompt, private
+    // memory included (permissions/full-access.ts); its group block (title,
+    // participants) is still added below.
+    : buildSystemPrompt({ isGroup: isGroup && !hasGroupFullAccess(sessionContext?.sessionKey, config.groupFullAccess), shared: !isGroup && sessionContext?.sharedPrompt === true, subsessions: config.subsessions.enabled, onContext: sessionContext?.onPromptContext });
 
   // The small amount of runtime context that cannot live in the user-editable
   // workspace prompt. It goes AFTER the cache boundary (see

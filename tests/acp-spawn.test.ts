@@ -66,6 +66,7 @@ function harness(quotaPercent = 0): H {
     quotaReading: () => ({ window: "five_hour", percent: quotaPercent }),
     managedSecretsKnown: () => h.on.secretsKnown,
     acpBackend: () => (h.on.acp ? fake : undefined),
+    ownerEquivalentScope: (key) => key === "telegram:-100999",
     acpPlace: (agent, cwd) => acpPlace({ agents: { codex: { command: "codex-acp", args: [], env: {}, label: "Codex", sessionOptions: { mode: "workspace-write" } } }, roots: [join(dir, "root")] }, join(dir, "ws"), agent, cwd),
   });
   h.service.recoverAtStartup();
@@ -108,6 +109,13 @@ describe("service.spawn backend acp", () => {
     expect(h.service.spawn("dm:owner", { title: "t", brief: "b", backend: "acp", agent: "codex" })).toMatchObject({ ok: false });
     expect(h.service.spawn("dm:owner", { title: "t", brief: "b", agent: "codex" })).toMatchObject({ ok: false, error: expect.stringContaining("only for an agent CLI task") });
     expect(h.store.list()).toEqual([]);
+  });
+
+  it("is started from a groupFullAccess group, which has the owner's reach", () => {
+    const h = harness();
+    const out = h.service.spawn("telegram:-100999", { title: "t", brief: "b", backend: "acp", agent: "codex" });
+    expect(out.ok).toBe(true);
+    expect(h.store.list().map((t) => t.parentKey)).toEqual(["telegram:-100999"]);
   });
 
   it("keeps a secret out of a message to an acp task", () => {

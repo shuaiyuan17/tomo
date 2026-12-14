@@ -109,20 +109,34 @@ A turn that mixes several chats (a batch spanning two groups, or you and a group
 
 ## Full access for a group (`groupFullAccess`)
 
-For a group you trust completely and do not want to be asked about, list its session key in `groupFullAccess`:
+`groupFullAccess` lists groups that get **the same access as your own DM, private memory included**:
 
 ```json
 { "groupFullAccess": ["telegram:-1001234567890"] }
 ```
 
-A listed group's turns (its own session, or the group summoned into your DM) **never post a permission request**:
+It is meant for an instance that keeps nothing private (a work assistant), or for a group whose members you trust with everything you keep. Nothing is listed by default.
 
-- Every call in [Calls a group turn may not make by itself](#calls-a-group-turn-may-not-make-by-itself) runs at once, exactly as it would after your `ok`: a summoned group's `task_spawn` starts a task that is yours (a local task can read private memory; a cloud or agent-CLI task, where those are on, starts too, with what it costs), and memory writes and moves outside the group's own folder go through.
-- Its shell runs unsandboxed, as with `unsandboxed: true`, so `request_permission` has nothing to ask for. **That is full trust**: the shell can read and write any file you can, `memory/private/`, `data/` and `~/.tomo/config.json` included. The limits below hold for the memory tools and file tools, not against a shell command that sets out to get past them. Only list a group if you trust everyone in it.
+A listed group's turns are handled as yours. This applies to its own chat, and to the group when it is summoned into your DM.
 
-What stays refused is everything above that is refused rather than asked about: the memory tools and the file tools still keep `memory/private/`, `data/`, other groups' memory folders and `MEMORY.md` out of reach; `task_status` / `task_cancel` / `task_message`, `request_credential`, recall of your DM history and the claude.ai connectors stay refused; slash commands from anyone but you are still ignored. It is judged by who started the turn, not by the chat it runs in, and only while the group's own turn is running. A turn that mixes several chats, a turn another conversation started in the listed group's chat (a delegated message), and work that runs with no turn of the group's live (a scheduled job, a background agent still going after its turn ended) get the ordinary group limits: sandboxed, and asked. Because a background agent started by someone else's turn could outlive it and later pass for the group's own, another group cannot delegate a turn into a listed group (`send_message` in delegate mode is refused; direct mode still works); your own DM can.
+- **No guards.** Nothing is sandboxed. The shell, the file tools and the memory tools reach everything they reach in your DM: `memory/private/`, `data/`, other groups' memory folders, `MEMORY.md`. Attachments are not filtered.
+- **No permission requests.** No request is ever posted, because nothing is held back.
+- **Your tools.** The sub-session tools (`task_spawn`, `task_status`, `task_message`, `task_cancel`, `task_compact` …) work in the group. Tasks started there belong to the group and report back to it. Cloud and agent-CLI tasks start too, where they are on. Also available: Tomo's home, private people records, and the claude.ai connectors. In your DM, a summoned listed group gets the full prompt rather than the shared one.
+- **Your prompt.** The group's session is built with the DM prompt, private memory included, plus the group's own block (title, participants).
 
-Nothing is listed by default. A group that is only `unsandboxed` (or in the older `groupShellAllowlist`) is still asked as before: `groupFullAccess` is a separate list, so upgrading widens no group by itself.
+What does not change:
+
+- Slash commands from anyone but you are still ignored. That rule is about who you are, not about access.
+- `request_credential` stays in your own DM. The value is typed as the next message in the chat the request came from, which in a group would be the group.
+
+Only the group's own turns get this. These turns get the ordinary group limits:
+
+- a turn that mixes several chats;
+- a turn another group started in the listed group's chat.
+
+Another group cannot delegate a turn into a listed group: `send_message` in delegate mode is refused, though direct mode works. Your own DM can delegate there.
+
+`groupFullAccess` is a separate list. A group that is only `unsandboxed`, or in the older `groupShellAllowlist`, is unchanged by it.
 
 ## Credential broker
 

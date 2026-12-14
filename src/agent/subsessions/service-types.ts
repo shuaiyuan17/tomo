@@ -191,6 +191,8 @@ export interface SubsessionServiceDeps {
    * and a given cwd must resolve inside one of acp.roots; none given, the
    * task's own scratch directory (`scratch`: the id is appended).
    */
+  /** Is `parentKey` a group with the owner's reach (`groupFullAccess`, permissions/full-access.ts)? Absent: none is. */
+  ownerEquivalentScope?(parentKey: string): boolean;
   acpPlace?(agent: string, cwd?: string): { ok: true; agent: string; cwd: string; scratch?: boolean } | { ok: false; error: string };
   /**
    * An acp task was archived or forgotten (only what mayCleanUp allows):

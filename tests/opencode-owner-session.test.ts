@@ -56,7 +56,7 @@ vi.mock("../src/runtime/opencode/install.js", async (importOriginal) => ({
 
 import { Agent, MockChannel, agentEnv, drainQueue, installAgentTestHooks, makeMsg, mockConfig, mockSdk, resetConfig, waitFor } from "./helpers/agent-harness.js";
 import { FakeOpencodeHost, type PluginHarness } from "./helpers/fake-opencode-host.js";
-import { SHARED_PROMPT_MARK } from "./helpers/agent-mocks.js";
+import { GROUP_PROMPT_MARK, SHARED_PROMPT_MARK } from "./helpers/agent-mocks.js";
 import { PRIVATE_MEMORY_DIR } from "../src/workspace/index.js";
 import { OpencodeHostService, opencodeDataDir, opencodeShellEnv, opencodeStateDir, OWNER_BUILTIN_TOOLS } from "../src/agent/opencode-wiring.js";
 import { buildSdkEnv } from "../src/agent/sdk-options.js";
@@ -494,6 +494,95 @@ describe("/summon and a conversation on OpenCode", () => {
     tg.clearDelivered();
     await ownerTurnOnOpencode(agent, tg, 2, "Still here.");
     expect(tg.delivered.filter((d) => d.chatId === OWNER_CHAT).map((d) => d.text)).toContain("Still here.");
+    await agent.stop();
+  });
+});
+
+describe("group chats on OpenCode (runtimes.opencode.groups)", () => {
+  const GROUPS = { opencode: { enabled: true, models: [GPT], groups: true } };
+  const ALLOW = { channelAllowlists: { telegram: [GROUP_CHAT] } };
+
+  /** Answer the `n`th prompt like `answer`, and return the system prompt its model call got. */
+  async function answerSeeing(n: number, text: string): Promise<{ sessionID: string; system: string }> {
+    await waitFor(() => expect(prompts()).toHaveLength(n));
+    const sessionID = prompts()[n - 1]!.sessionID;
+    host().emit("session.execution.started", { sessionID });
+    const event = await harness().fire("session context", { sessionID, system: [], tools: {} });
+    const system = (event.system as Array<{ text: string }>).map((part) => part.text).join("\n");
+    host().emit("session.step.started", { sessionID, model: { providerID: "openai", id: "gpt-6.1-sol", variant: "default" } });
+    host().emit("session.text.ended", { sessionID, text });
+    host().emit("session.step.ended", { sessionID, tokens: { input: 10, output: 5, reasoning: 0, cache: { read: 0, write: 0 } }, cost: 0 });
+    host().emit("session.execution.succeeded", { sessionID });
+    return { sessionID, system };
+  }
+
+  it("on: the owner's /model in a group puts that group's conversation on OpenCode, with the group's prompt", async () => {
+    const { agent, tg } = setup({ runtimes: GROUPS, ...ALLOW });
+    // Not someone else's /model.
+    await tg.simulateCommand("model", GROUP_CHAT, "Alice", GPT, "777");
+    expect(internals(agent).modelOverrides.has(GROUP)).toBe(false);
+    await tg.simulateCommand("model", GROUP_CHAT, "Owner", GPT, OWNER_CHAT);
+    expect(internals(agent).modelOverrides.get(GROUP)).toBe(GPT);
+    const before = mockSdk.optionsBySession.length;
+    tg.clearDelivered();
+    await tg.simulateMessage(groupMsg("hello tomo"));
+    const { system } = await answerSeeing(1, "Hello, book club.");
+    await drainQueue(agent);
+    expect(system).toContain(GROUP_PROMPT_MARK);
+    expect(tg.delivered.filter((d) => d.chatId === GROUP_CHAT).map((d) => d.text)).toContain("Hello, book club.");
+    expect(mockSdk.optionsBySession.slice(before)).toEqual([]);
+    await agent.stop();
+  });
+
+  it("on: another person's conversation still cannot be put on an OpenCode model", async () => {
+    const OTHER_DM = "dm:alice";
+    const { agent } = setup({ runtimes: GROUPS, ...ALLOW });
+    expect(agent.switchModelFromWeb(OTHER_DM, GPT, mockConfig.model)).toMatchObject({ ok: false, reason: "unknown_model" });
+    expect(agent.webModelView(OTHER_DM).options.map((option) => option.id)).not.toContain(GPT);
+    expect(internals(agent).modelOverrides.has(OTHER_DM)).toBe(false);
+    // The group and the owner can.
+    expect(agent.webModelView(GROUP).options.map((option) => option.id)).toContain(GPT);
+    expect(agent.switchModelFromWeb(GROUP, GPT, mockConfig.model)).toMatchObject({ ok: true, model: GPT });
+    await agent.stop();
+  });
+
+  it("off, or not set: a group cannot be put on an OpenCode model, and its turn runs on Claude", async () => {
+    for (const runtimes of [ON, { opencode: { ...GROUPS.opencode, groups: false } }]) {
+      const { agent, tg } = setup({ runtimes, ...ALLOW });
+      await tg.simulateCommand("model", GROUP_CHAT, "Owner", GPT, OWNER_CHAT);
+      expect(internals(agent).modelOverrides.has(GROUP)).toBe(false);
+      // Even with the override in place (the config file edited by hand), the group runs on Claude.
+      internals(agent).modelOverrides.set(GROUP, GPT);
+      mockSdk.responseFn = () => "On Claude.";
+      await tg.simulateMessage(groupMsg("hello tomo"));
+      await drainQueue(agent);
+      expect(prompts()).toHaveLength(0);
+      expect(tg.delivered.filter((d) => d.chatId === GROUP_CHAT).map((d) => d.text)).toContain("On Claude.");
+      await agent.stop();
+    }
+  });
+
+  it("on: /summon is allowed while the owner's conversation is on OpenCode, and the group's turn runs there with the shared prompt", async () => {
+    const { agent, tg } = setup({ sessionModelOverrides: { [OWNER]: GPT }, runtimes: GROUPS, ...ALLOW });
+    const own = await (async () => { await tg.simulateMessage(ownerMsg("Hi")); const seen = await answerSeeing(1, "Hello."); await drainQueue(agent); return seen; })();
+    expect(own.system).not.toContain(SHARED_PROMPT_MARK);
+    await tg.simulateCommand("summon", GROUP_CHAT, "Owner", undefined, OWNER_CHAT);
+    expect(internals(agent).router.getSummonedIdentity("telegram", GROUP_CHAT)).toBe("owner");
+    tg.clearDelivered();
+    await tg.simulateMessage(groupMsg("what is new?"));
+    const summoned = await answerSeeing(2, "Answering the group.");
+    await drainQueue(agent);
+    // The owner's session and conversation, on its shared prompt; no refusal line to the group.
+    expect(summoned.sessionID).toBe(own.sessionID);
+    expect(summoned.system).toContain(SHARED_PROMPT_MARK);
+    expect(tg.delivered.find((d) => d.chatId === GROUP_CHAT)?.text).not.toBe("Busy right now — try again in a bit.");
+    await agent.stop();
+  });
+
+  it("on: switching the owner's conversation to an OpenCode model while a group is summoned is allowed", async () => {
+    const { agent, tg } = setup({ runtimes: GROUPS, ...ALLOW });
+    await tg.simulateCommand("summon", GROUP_CHAT, "Owner", undefined, OWNER_CHAT);
+    expect(agent.switchModelFromWeb(OWNER, GPT, mockConfig.model)).toMatchObject({ ok: true, model: GPT });
     await agent.stop();
   });
 });

@@ -948,6 +948,69 @@ describe("a turn on an OpenCode session", () => {
     await expect(done).resolves.toBe("second try");
   });
 
+  describe("with runtimes.opencode.groups (the gate to group turns)", () => {
+    /** A summoned group's turn on the owner's session, past the turn already run; `system`: the prompt its model call got. */
+    async function summonedTurn(w: World): Promise<{ reply: Promise<string>; system: string }> {
+      const before = w.prompts().length;
+      const reply = w.manager.runWithRetry({ key: OWNER, prompt: "from the group" });
+      reply.catch(() => {});
+      await tick();
+      expect(w.prompts()).toHaveLength(before + 1);
+      const sessionID = w.prompts().at(-1)!.sessionID;
+      w.host.emit("session.execution.started", { sessionID });
+      const event = await w.harness().fire("session context", { sessionID, system: [], tools: {} });
+      const system = (event.system as Array<{ text: string }>).map((part) => part.text).join("\n");
+      w.host.emit("session.step.started", { sessionID, model: { providerID: "openai", id: "gpt-test", variant: "default" } });
+      w.host.emit("session.text.ended", { sessionID, text: "to the owner" });
+      w.host.emit("session.step.ended", { sessionID, tokens: { input: 1, output: 1, reasoning: 0, cache: { read: 0, write: 0 } }, cost: 0 });
+      w.host.emit("session.execution.succeeded", { sessionID });
+      await tick();
+      return { reply, system };
+    }
+
+    it("on, runs a summoned group's turn on the owner's session with the shared prompt: no refusal, no reload", async () => {
+      // Bounded: a dispatch that loops on the turn (asking for its prompt over
+      // and over, with no timer between) would hang the test, not fail it.
+      let asked = 0;
+      const promptVariant = () => {
+        if (++asked > 50) throw new Error("the dispatch loops on this turn");
+        return { shared: !w.ownAudience.value, required: !w.ownAudience.value };
+      };
+      const w = world({ opencodeDeps: { groups: () => true }, deps: { promptVariant } });
+      await ownerTurn(w);
+      w.ownAudience.value = false;
+      const { reply, system } = await summonedTurn(w);
+      await expect(reply).resolves.toBe("to the owner");
+      expect(system).toContain(SHARED_PROMPT_MARK);
+      // The same session and conversation: nothing closed or rebuilt for it.
+      expect(w.host.calls.filter(([name]) => name === "sessions.create")).toHaveLength(1);
+      expect(w.requestsBuilt()).toBe(1);
+      // And the owner's next turn runs on it, on the full prompt.
+      w.ownAudience.value = true;
+      await expect(ownerTurn(w)).resolves.toBe("from opencode");
+    });
+
+    it("off, or not given, refuses that turn as before", async () => {
+      for (const groups of [() => false, undefined]) {
+        const w = world({ opencodeDeps: groups ? { groups } : {} });
+        await ownerTurn(w);
+        w.ownAudience.value = false;
+        await expect(w.manager.runWithRetry({ key: OWNER, prompt: "from the group" })).rejects.toBeInstanceOf(SharedPromptUnavailableError);
+        expect(w.prompts()).toHaveLength(1);
+      }
+    });
+
+    it("on, still refuses such a turn on a session that has no shared prompt (not a dm: key)", async () => {
+      const TASK = "task:t1";
+      const w = world({ opencodeDeps: { groups: () => true, chooseRuntime: () => ({ runtime: "opencode", model: { providerID: "openai", modelID: "gpt-test" } }) } });
+      await ownerTurn(w, TASK);
+      expect(w.prompts()).toHaveLength(1);
+      w.ownAudience.value = false;
+      await expect(w.manager.runWithRetry({ key: TASK, prompt: "not its own" })).rejects.toBeInstanceOf(SharedPromptUnavailableError);
+      expect(w.prompts()).toHaveLength(1);
+    });
+  });
+
   it("declines a steer that is not the owner's own", async () => {
     const w = world();
     await ownerTurn(w);

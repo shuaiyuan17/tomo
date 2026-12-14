@@ -20,7 +20,7 @@ import { LOCALES, type Locale } from "./i18n/locales.js";
 import { redactSecrets } from "./redact.js";
 import { log } from "./logger.js";
 import { parseWebConfig, type WebConfig } from "./web/config.js";
-import { normalizeImessageHandle } from "./sessions/keys.js";
+import { isGroupSessionKey, normalizeImessageHandle } from "./sessions/keys.js";
 import { ownerSessionKey, resolveOwner, type OwnerConfig, type OwnerNotice, type OwnerSource } from "./owner.js";
 import { isListedProviderModel, isProviderModelId, OPENCODE_RUNTIME_OFF, type OpencodeRuntimeConfig } from "./runtime/model-ref.js";
 import type { GroupSandboxConfig } from "./agent/group-fs-policy.js";
@@ -407,9 +407,10 @@ export interface TomoConfig {
   subsessions: SubsessionConfig;
   /**
    * Agent runtimes besides Claude. `opencode`: off by default. File key
-   * `runtimes: { opencode: { enabled?, models? } }`; `models` lists the
+   * `runtimes: { opencode: { enabled?, models?, groups? } }`; `models` lists the
    * `provider/model` ids the owner's conversation, a task or
-   * `subsessions.defaultModel` may name. While it is off, or for an id that is
+   * `subsessions.defaultModel` may name, and, with `groups` on (off by
+   * default), a group's conversation. While it is off, or for an id that is
    * not listed, a `provider/model` id is retired as before (see
    * `retiredConfigKeys`).
    */
@@ -1021,6 +1022,7 @@ function parseRuntimesConfig(raw: unknown): TomoConfig["runtimes"] {
       enabled: validated("runtimes.opencode.enabled", boolLike, entry.enabled, OPENCODE_RUNTIME_OFF.enabled),
       models: validated("runtimes.opencode.models",
         z.array(z.string().refine(isProviderModelId, "expected provider/model ids")), entry.models, [...OPENCODE_RUNTIME_OFF.models]),
+      groups: validated("runtimes.opencode.groups", boolLike, entry.groups, false),
     },
   };
 }
@@ -1581,7 +1583,8 @@ function buildConfig(): TomoConfig {
   if (model !== configuredModel) retireGateway(`model "${configuredModel}" (using ${DEFAULT_MODEL})`);
   const sessionModelOverrides: Record<string, string> = {};
   // Overrides naming a model the OpenCode runtime lists: kept only on the
-  // owner's key, which is not known until the owner is resolved below.
+  // owner's key, which is not known until the owner is resolved below, and,
+  // with `runtimes.opencode.groups` on, on a group's key.
   const listedOverrides: Array<[key: string, override: string]> = [];
   for (const [key, override] of Object.entries(validated("sessionModelOverrides", z.record(z.string(), z.string()), file.sessionModelOverrides, {}))) {
     if (isListedProviderModel(override, runtimes.opencode)) listedOverrides.push([key, override]);
@@ -1750,7 +1753,7 @@ function buildConfig(): TomoConfig {
   };
   const ownerKey = built.owner ? ownerSessionKey(built.owner) : undefined;
   for (const [key, override] of listedOverrides) {
-    if (key === ownerKey) sessionModelOverrides[key] = override;
+    if (key === ownerKey || (runtimes.opencode.groups && isGroupSessionKey(key))) sessionModelOverrides[key] = override;
     else retireGateway(`sessionModelOverrides.${key} "${override}"`);
   }
   return built;

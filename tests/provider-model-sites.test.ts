@@ -100,8 +100,10 @@ describe("config with the OpenCode runtime on", () => {
   const on = { opencode: { enabled: true, models: [GPT] } };
 
   it("is off, with no model, when the file has no runtimes block", async () => {
-    expect((await load({})).config.runtimes).toEqual({ opencode: { enabled: false, models: [] } });
-    expect((await load(undefined)).config.runtimes).toEqual({ opencode: { enabled: false, models: [] } });
+    // `groups` too: off unless the file says so (the gate to group chats on OpenCode).
+    expect((await load({})).config.runtimes).toEqual({ opencode: { enabled: false, models: [], groups: false } });
+    expect((await load(undefined)).config.runtimes).toEqual({ opencode: { enabled: false, models: [], groups: false } });
+    expect((await load({ runtimes: on })).config.runtimes.opencode.groups).toBe(false);
   });
 
   it("keeps a listed model on the owner's key and as subsessions.defaultModel, and nowhere else", async () => {
@@ -114,7 +116,7 @@ describe("config with the OpenCode runtime on", () => {
       lcm: { forceCompactModel: GPT },
     });
     expect(loaded.configIssues).toEqual([]);
-    expect(loaded.config.runtimes).toEqual(on);
+    expect(loaded.config.runtimes).toEqual({ opencode: { ...on.opencode, groups: false } });
     expect(loaded.config.sessionModelOverrides).toEqual({ "telegram:7": "claude-sonnet-5", "dm:alex": GPT });
     expect(loaded.config.subsessions.defaultModel).toBe(GPT);
     // The default model and the compaction model stay Claude's.
@@ -125,6 +127,29 @@ describe("config with the OpenCode runtime on", () => {
       `${NOTICE} (ignoring model "${GPT}" (using claude-opus-5-5), lcm.forceCompactModel "${GPT}" (using sonnet), `
       + `sessionModelOverrides.telegram:-1001 "${GPT}", sessionModelOverrides.task:abc "${GPT}", sessionModelOverrides.dm:blake "${GPT}")`,
     );
+  });
+
+  it("with groups on, keeps a listed model on a group's key too, and still nowhere else", async () => {
+    const loaded = await load({
+      owner: { name: "Alex", telegram: "1" },
+      runtimes: { opencode: { ...on.opencode, groups: true } },
+      sessionModelOverrides: { "telegram:-1001": GPT, "dm:alex": GPT, "task:abc": GPT, "dm:blake": GPT, "telegram:7": GPT },
+    });
+    expect(loaded.configIssues).toEqual([]);
+    expect(loaded.config.runtimes.opencode.groups).toBe(true);
+    expect(loaded.config.sessionModelOverrides).toEqual({ "telegram:-1001": GPT, "dm:alex": GPT });
+    expect(loaded.retiredConfigNotice()).toBe(
+      `${NOTICE} (ignoring sessionModelOverrides.task:abc "${GPT}", sessionModelOverrides.dm:blake "${GPT}", sessionModelOverrides.telegram:7 "${GPT}")`,
+    );
+  });
+
+  it("with groups on but the switch off, keeps no listed model on a group's key", async () => {
+    const loaded = await load({
+      owner: { name: "Alex", telegram: "1" },
+      runtimes: { opencode: { enabled: false, models: [GPT], groups: true } },
+      sessionModelOverrides: { "telegram:-1001": GPT },
+    });
+    expect(loaded.config.sessionModelOverrides).toEqual({});
   });
 
   it("retires a provider/model id that is not listed, on the owner's key too", async () => {
@@ -152,7 +177,7 @@ describe("config with the OpenCode runtime on", () => {
       runtimes: { opencode: { enabled: "yes", models: [GPT, "claude-opus-5-5"] } },
       sessionModelOverrides: { "dm:alex": GPT },
     });
-    expect(loaded.config.runtimes).toEqual({ opencode: { enabled: true, models: [] } });
+    expect(loaded.config.runtimes).toEqual({ opencode: { enabled: true, models: [], groups: false } });
     expect(loaded.config.sessionModelOverrides).toEqual({});
     expect(loaded.configIssues).toHaveLength(1);
     expect(loaded.configIssues[0]).toMatch(/^runtimes\.opencode\.models: .*expected provider\/model ids/);

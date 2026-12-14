@@ -550,10 +550,11 @@ export class ChatCommandHandler {
       return;
     }
 
-    // A session on OpenCode has the owner's full prompt and no other: a
-    // group's turn would be refused there (LiveSessionManager.refuseForeignTurn),
-    // so the summon is refused here, where the owner can do something about it.
-    if (this.deps.providerModels?.sessionOn(dmSessionKeyForIdentity(identity.name))) {
+    // Without `runtimes.opencode.groups`, a session on OpenCode serves the
+    // owner's own turns only: a group's turn would be refused there
+    // (LiveSessionManager.refuseForeignTurn), so the summon is refused here,
+    // where the owner can do something about it.
+    if (this.deps.providerModels?.servesSummons?.() !== true && this.deps.providerModels?.sessionOn(dmSessionKeyForIdentity(identity.name))) {
       log.info({ channel: channel.name, chatId, identity: identity.name }, "/summon refused (the owner's conversation runs on OpenCode)");
       await this.reply(channel, chatId, t("summon.otherRuntime"));
       return;

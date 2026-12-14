@@ -62,6 +62,11 @@ export interface ProviderModelRules {
   listed(key: string): readonly string[];
   /** A group is summoned into `key`'s conversation right now. */
   summonActive(key: string): boolean;
+  /**
+   * A summoned group's turn runs on a session on such a model
+   * (`runtimes.opencode.groups`): a summon then refuses nothing. Absent: false.
+   */
+  servesSummons?(): boolean;
   /** `key`'s conversation is set to run on such a model now. */
   sessionOn(key: string): boolean;
 }
@@ -96,10 +101,11 @@ export function switchSessionModel(deps: ModelSwitchDeps, key: string, input: st
   if (options.unchangedIsNoop && sameModel(previous, target.model)) {
     return { ok: true, model: target.model, previous, changed: false };
   }
-  // A session on a `provider/model` id has the owner's full prompt only, and
-  // a summoned group's turn may not run on that (see `/summon`, refused the
-  // other way round). Only reachable with `rules`: no such id validates without them.
-  if (rules && isProviderModelId(target.model) && rules.summonActive(key)) return { ok: false, reason: "summon_active", model: target.model };
+  // Without `runtimes.opencode.groups`, a session on a `provider/model` id
+  // serves the owner's own turns only, and a summoned group's turn may not
+  // run on it (see `/summon`, refused the other way round). Only reachable
+  // with `rules`: no such id validates without them.
+  if (rules && isProviderModelId(target.model) && rules.summonActive(key) && rules.servesSummons?.() !== true) return { ok: false, reason: "summon_active", model: target.model };
   // Checked last, right before the synchronous write and close: no turn can
   // start in between on this (single) event loop.
   if (deps.hasTurnInFlight?.(key)) return { ok: false, reason: "turn_in_flight", model: target.model };

@@ -25,11 +25,12 @@ import { PendingNotesStore } from "./pending-notes-store.js";
 import { LegacyStemLedger } from "./legacy-stem-ledger.js";
 import { LegacyTranscriptMigration, type LegacyTranscriptHost } from "./legacy-transcripts.js";
 import { defaultRuntimePaths } from "../runtime-paths.js";
+import { DEFAULT_RUNTIME, type RuntimeId } from "../runtime/ids.js";
 import { usableSeq, usableTimestamp, sortByRecordTime } from "./transcript-order.js";
 import * as transcriptSearch from "./transcript-search.js";
 import type { RecallScanBudget, TranscriptRecall } from "./transcript-search.js";
 import {
-  renameIfPresent, stubMetadata, sameFileOnDisk, unlinkIfPresent, warnOnce,
+  entryRuntime, renameIfPresent, setEntryRuntime, stubMetadata, sameFileOnDisk, unlinkIfPresent, warnOnce,
   type TranscriptReadFile,
 } from "./store-support.js";
 
@@ -117,10 +118,10 @@ function isRestorableEntry(e: unknown): boolean {
 }
 
 /** What the backup must agree with the registry on: which session holds
- *  which SDK session, and whether it is unlinked. Stats and titles may lag. */
+ *  which runtime session, and whether it is unlinked. Stats and titles may lag. */
 function registryLinkSignature(entries: SessionEntry[]): string {
   return JSON.stringify(entries
-    .map((e) => [e.channelKey, e.sdkSessionId, e.unlinkedAt, e.expiresAt, e.migratedFrom ?? null])
+    .map((e) => [e.channelKey, e.sdkSessionId, e.unlinkedAt, e.expiresAt, e.migratedFrom ?? null, e.runtime === undefined ? null : [e.runtime as unknown]])
     .sort((a, b) => JSON.stringify(a) < JSON.stringify(b) ? -1 : 1));
 }
 
@@ -212,6 +213,8 @@ export class SessionStore {
   private registryStat: RegistryFileIdentity | null = null;
   /** One warn per streak for a `_sessions.json.bak` write that failed. */
   private registryBackupErrorLogged = false;
+  /** Keys already warned about for a link on a runtime this build does not know. */
+  private readonly foreignRuntimeWarned = new Set<string>();
   /** One warn for an old `_sdk_sessions.json` that could not be migrated. */
   private oldFormatMigrationErrorLogged = false;
   /** A link change this process made (or tried) that `.bak` may not hold yet:
@@ -532,7 +535,22 @@ export class SessionStore {
     this.loadRegistry();
     this.noteStaleRead("getSdkSessionId");
     const entry = this.registry.find((e) => e.channelKey === key && e.unlinkedAt === null);
-    return entry?.sdkSessionId || undefined;
+    return entry && this.resumable(entry) ? entry.sdkSessionId || undefined : undefined;
+  }
+
+  /**
+   * Whether this build may use the entry's session id. False for a link on a
+   * runtime it does not know (a newer build wrote it): the id is not a session
+   * of ours, so the key reads as unlinked and a turn starts fresh. The entry
+   * itself is left as it is. Warned once per key.
+   */
+  private resumable(entry: SessionEntry): boolean {
+    if (entryRuntime(entry) !== undefined) return true;
+    warnOnce(this.foreignRuntimeWarned, entry.channelKey, () => log.warn(
+      { key: entry.channelKey, runtime: entry.runtime as unknown },
+      "Session is linked on a runtime this build does not know; not resuming it (the registry entry is kept)",
+    ));
+    return false;
   }
 
   /**
@@ -546,7 +564,7 @@ export class SessionStore {
     const entry = this.registry.find((e) => e.channelKey === key && e.unlinkedAt === null);
     const baseline = entry?.usageBaseline;
     if (!entry?.sdkSessionId || !baseline || baseline.sdkSessionId !== entry.sdkSessionId) return undefined;
-    return baseline;
+    return this.resumable(entry) ? baseline : undefined;
   }
 
   /** Get the active registry entry for a channel key */
@@ -556,8 +574,9 @@ export class SessionStore {
     return this.registry.find((e) => e.channelKey === key && e.unlinkedAt === null);
   }
 
-  /** Link a new SDK session to a channel key */
-  setSdkSessionId(key: string, sessionId: string, replaces?: string): void {
+  /** Link a new runtime session to a channel key. `runtime` is the runtime
+   *  `sessionId` belongs to; it replaces the one of any link it supersedes. */
+  setSdkSessionId(key: string, sessionId: string, replaces?: string, runtime: RuntimeId = DEFAULT_RUNTIME): void {
     // Link change: mutateRegistry refuses (throws) before anything is mutated
     // in memory, both for an unreadable file and for a lock we could not take.
     this.mutateRegistry("setSdkSessionId", "link", () => {
@@ -570,6 +589,7 @@ export class SessionStore {
         : undefined;
       if (early) {
         early.sdkSessionId = sessionId;
+        setEntryRuntime(early, runtime);
         early.usageBaseline = this.takeLinkBaseline(key, sessionId);
         early.lastActiveAt = Date.now();
         this.saveRegistry();
@@ -581,6 +601,7 @@ export class SessionStore {
       const stub = this.registry.find((e) => e.channelKey === key && e.unlinkedAt === null && !e.sdkSessionId);
       if (stub) {
         stub.sdkSessionId = sessionId;
+        setEntryRuntime(stub, runtime);
         // A new SDK session starts its cumulative totals from zero — which is
         // exactly what its baseline says until a usage-ledger row lands.
         stub.usageBaseline = this.takeLinkBaseline(key, sessionId);
@@ -595,7 +616,7 @@ export class SessionStore {
       this.clearSdkSessionId(key);
 
       const now = Date.now();
-      this.registry.push({
+      const linked: SessionEntry = {
         sdkSessionId: sessionId,
         channelKey: key,
         createdAt: now,
@@ -604,13 +625,15 @@ export class SessionStore {
         expiresAt: null,
         usageBaseline: this.takeLinkBaseline(key, sessionId),
         stats: emptyStats(),
-      });
+      };
+      setEntryRuntime(linked, runtime);
+      this.registry.push(linked);
       this.saveRegistry();
     });
   }
 
   /** Atomically publish a rewind, retaining routing metadata and the old SDK file. */
-  replaceSdkSessionId(key: string, expectedId: string, replacementId?: string): void {
+  replaceSdkSessionId(key: string, expectedId: string, replacementId?: string, runtime: RuntimeId = DEFAULT_RUNTIME): void {
     this.mutateRegistry("replaceSdkSessionId", "link", () => {
       const entry = this.registry.find((e) => e.channelKey === key && e.unlinkedAt === null);
       if (!entry || entry.sdkSessionId !== expectedId) throw new Error("Session changed during rewind. Try again.");
@@ -623,6 +646,8 @@ export class SessionStore {
         stats: emptyStats(),
       };
       delete replacement.usageBaseline;
+      // The retired copy keeps the runtime its id belongs to.
+      setEntryRuntime(replacement, runtime);
       const retired = { ...entry, unlinkedAt: now, expiresAt: now + UNLINKED_TTL_MS };
       delete retired.usageBaseline;
       const previous = this.registry;
@@ -784,7 +809,7 @@ export class SessionStore {
     this.loadRegistry();
     this.noteStaleRead("listSdkSessionIds");
     return this.registry
-      .filter((e) => e.unlinkedAt === null && e.sdkSessionId)
+      .filter((e) => e.unlinkedAt === null && e.sdkSessionId && this.resumable(e))
       .map((e) => [e.channelKey, e.sdkSessionId]);
   }
 
@@ -914,7 +939,9 @@ export class SessionStore {
   private cleanupExpiredLocked(): void {
     const now = Date.now();
     const sdkDir = this.sdkSessionsDir;
-    const expired = this.registry.filter((e) => e.expiresAt !== null && e.expiresAt <= now);
+    // An entry on a runtime this build does not know is not ours to expire:
+    // neither its registry row nor a file that happens to carry its id.
+    const expired = this.registry.filter((e) => e.expiresAt !== null && e.expiresAt <= now && entryRuntime(e) !== undefined);
     const deletedFiles = new Set<string>();
 
     for (const entry of expired) {
@@ -923,9 +950,10 @@ export class SessionStore {
       if (!entry.sdkSessionId) continue;
 
       // Skip deletion if any surviving entry still references this sdkSessionId
-      // (e.g. shared after migrateSessionKey, or unlinked but not yet expired)
+      // (e.g. shared after migrateSessionKey, unlinked but not yet expired, or
+      // kept because it is on a runtime this build does not know)
       const stillReferenced = this.registry.some(
-        (e) => e.sdkSessionId === entry.sdkSessionId && (e.expiresAt === null || e.expiresAt > now),
+        (e) => e.sdkSessionId === entry.sdkSessionId && (e.expiresAt === null || e.expiresAt > now || !expired.includes(e)),
       );
       if (stillReferenced) {
         log.info(
@@ -962,7 +990,7 @@ export class SessionStore {
       const forgotten = expired.flatMap((e) => [e.channelKey, ...(e.migratedFrom ? [e.migratedFrom] : [])]);
       if (!this.ledger.remember(forgotten)) return;
 
-      this.registry = this.registry.filter((e) => e.expiresAt === null || e.expiresAt > now);
+      this.registry = this.registry.filter((e) => !expired.includes(e));
       // BEST-EFFORT, because of the header above: this runs from the
       // constructor, and a bare `saveRegistry()` throws on any write failure
       // (ENOSPC, EACCES, a read-only volume) — which means `new

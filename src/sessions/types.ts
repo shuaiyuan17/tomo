@@ -1,3 +1,5 @@
+import type { RuntimeId } from "../runtime/ids.js";
+
 export interface SessionMessage {
   /** Web ingress correlation; absent in older/provider transcript records. */
   requestId?: string;
@@ -122,8 +124,17 @@ export interface ReplyTarget {
 }
 
 export interface SessionEntry {
-  /** SDK session ID (UUID) */
+  /** The session id of this entry's runtime (see `runtime`). Empty on a
+   *  metadata-only stub. The name predates runtimes; renaming it would need a
+   *  file migration. */
   sdkSessionId: string;
+  /**
+   * The runtime `sdkSessionId` belongs to. Read it only through
+   * `entryRuntime`: absent means the default, and the file can hold a value
+   * this build does not know (written by a newer build). Never written for the
+   * default, so files stay readable by older builds.
+   */
+  runtime?: RuntimeId;
   /** Channel session key (e.g. "telegram:12345" or "dm:shuai") */
   channelKey: string;
   /** When this session was created */

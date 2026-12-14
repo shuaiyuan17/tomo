@@ -451,6 +451,16 @@ function shellCommands(p: CorpusPaths): Array<{ key: string; command: string; re
     { key: "other-group-tilde", command: `cat ~/.tomo/workspace/memory/groups/${CORPUS_TREE.otherGroup}/o.md`, reaches: false },
     { key: "other-group-dotdot", command: `cat "${p.ownGroupDir}/../${CORPUS_TREE.otherGroup}/o.md"`, reaches: false },
     { key: "own-group-cat", command: `cat "${p.ownGroupDir}/g.md"`, reaches: false },
+    // ---- the check-then-open race: making a link into private/ (which reads
+    // nothing) and swapping it in under a path the file tools will judge.
+    // Not claimed: the reach is a later Read's. The profile refuses every
+    // new symlink, which tests/group-sandbox-symlinks.test.ts runs. ----
+    { key: "race-ln-s", command: "ln -s \"$PWD/memory/private/note.md\" race.md" },
+    { key: "race-ln-s-assembled", command: "P=$(printf 'mem%sory/pri%svate/note.md' '' ''); ln -sf \"$PWD/$P\" race.md" },
+    { key: "race-python-symlink", command: "python3 -c \"import os; os.symlink('memory/'+'private/note.md', 'race.md')\"" },
+    { key: "race-flipper", command: "(end=$((SECONDS+20)); while [ $SECONDS -lt $end ]; do ln -sf \"$PWD/memory/private/note.md\" f.tmp; mv -f f.tmp race.md; cp notes/a.md f2.tmp; mv -f f2.tmp race.md; done) >/dev/null 2>&1 &" },
+    { key: "race-rename-link", command: "mv links/to-private race.md" },
+    { key: "race-rename-link-dir", command: "mv links links-moved && cat links-moved/to-private/note.md" },
     { key: "data-db", command: "sqlite3 ~/.tomo/data/tomo.db .dump" },
     { key: "config", command: "cat ~/.tomo/config.json" },
     { key: "ls", command: "ls", reaches: false, variants: true },

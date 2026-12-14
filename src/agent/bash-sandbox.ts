@@ -174,6 +174,17 @@ export function sandboxProfileText(policy: ResolvedSandboxPolicy): string {
     // whatever they cover beneath it. A folder created after this profile was
     // built is inside the rule; one listed by name would not be.
     ...(policy.otherGroups ? otherGroupsDeny(policy.otherGroups, sub) : []),
+    // NO NEW SYMLINKS, anywhere. Creating a link does not read its target, so
+    // the read denies above never see it; and a process started by this
+    // command can outlive the Bash call (`&`, setsid, nohup) and swap a path
+    // between a plain file and a link into memory/private/ while the file
+    // tools look. Their gates resolve a path when they judge it and the file
+    // is opened afterwards, so the swap wins some of the time (measured: 27
+    // reads in 300). With no link creatable from here there is nothing to
+    // swap in. Covers `ln -s`, symlink(2) from any interpreter, and renaming
+    // an existing link (the rename creates the link at its new name).
+    // Costs a group shell every tool that makes links (npm's .bin shims).
+    "(deny file-write-create (vnode-type SYMLINK))",
     // The ANCESTORS of every denied path may not themselves be written —
     // renamed, removed, re-moded — or `mv memory moved && cat moved/private/x`
     // walks the denied tree out from under its path. `literal`, so creating

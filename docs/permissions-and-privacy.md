@@ -53,6 +53,29 @@ Per group, `groupSandbox.groups["<session key>"]` can add `extraRead` / `extraWr
 
 An `unsandboxed` group's Bash runs as it does in your DM, including while it is summoned into your DM session, and its file tools keep only the private-memory guards. **That is full trust**: that shell can read any file you can. The older `groupShellAllowlist` (a list of session keys) is still read and means `unsandboxed: true` for each key not listed in `groupSandbox`.
 
+## Group chats on OpenCode
+
+With [`runtimes.opencode.groups`](configuration.md#group-chats-on-opencode-groups) on, a group chat, or a group summoned into your DM session, can run on the optional OpenCode runtime. What holds there:
+
+- **The same guards decide.** Every tool call is translated into the calls the guards above know and put to the same list, in the same order, private-memory guard last; a call the translation does not know is refused. Tools Tomo cannot judge (`execute`, subagents, `question`, skills) are never offered and are refused by name. A refusal means the tool did not run.
+- **The same sandbox.** A group's shell command is rewritten to the `sandbox-exec` profile above and run in a pinned POSIX shell, in the workspace only (`workdir` elsewhere is refused). On a system without `sandbox-exec`, a group's shell is refused.
+- **Your DM's shared prompt** on a summoned turn, chosen for each model call: no reload, and your own next turn is back on the full prompt.
+- **No instruction files.** An `AGENTS.md` that OpenCode loads after a read is left out of every model call of a group's turn (and of a summoned turn): a file could be swapped between OpenCode's load and the model call.
+- **Stricter than Claude in one place:** a group's file tools stay inside the workspace on OpenCode (`/etc/hosts` or a folder granted elsewhere is refused), where on Claude they reach any path the guards allow.
+
+Accepted, and how it compares with Claude:
+
+- **A command's background children outlive its turn.** A child started with `&` (or `nohup`) keeps running after the shell call returns, as with Claude's Bash. It stays inside the same sandbox, and since a group's shell cannot create links it cannot swap one in under the file tools. Stopping a turn kills the command it is running.
+- **OpenCode keeps each shell command's raw output** in files under `~/.tomo/data/opencode/`, before Tomo redacts credentials from what the model is sent. That is Tomo's own data folder: a group's tools and shell cannot read it.
+- **Rules keyed on tool names are not finished for OpenCode.** A few guards still match Claude's tool names; the tests found no OpenCode tool that gets past one, and moving them onto the translated calls is a follow-up.
+
+Known gaps (the same on Claude unless said):
+
+- A link into `memory/private/` made **outside** a group's sandbox (by you, an `unsandboxed` group or another process), in a folder a group may write, can still be raced: the group's shell cannot create or move a link, but it can swap the folder that holds one. No such link is in a normal workspace.
+- Other groups' file sizes and times (not contents) are visible to a group's shell; the workspace and its `tmp/` are shared by all groups, as before.
+- Subagents stay off on OpenCode: the translation cannot tell a subagent's call from the session's own, which some guards need.
+- Context: an instruction file your own turn loaded can drop out of your conversation after an overflow on a summoned turn (until the conversation is reopened), and when the provider does not report its window an overflow recovery that only has carried instruction files left to drop can fail the turn.
+
 ## Permission requests from groups
 
 A group turn that needs a path outside its sandbox can ask with `request_permission` (path, read or write, a reason). The request is posted **in that group** (for a summoned group too), and a card opens in the web UI, with three answers:

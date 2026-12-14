@@ -50,7 +50,7 @@ These are answered by Tomo itself, without a model call. In a group, only the ow
 |---------|-------------|
 | `/new` | Start a new conversation (resets session). A turn still running is stopped, not run again |
 | `/rewind [N]` | Return to before the last N recorded user messages (default 1; owner's private DM only) |
-| `/model` | Switch model (Claude aliases or direct model IDs; in your private DM also a `provider/model` id listed under [`runtimes`](configuration.md#other-agent-runtimes-runtimes)) |
+| `/model` | Switch model (Claude aliases or direct model IDs; in your private DM, and in a group with `runtimes.opencode.groups` on, also a `provider/model` id listed under [`runtimes`](configuration.md#other-agent-runtimes-runtimes)) |
 | `/restore` | Restore `config.json` from `config.json.bak` and restart |
 | `/login` | Refresh Claude login from the owner's private DM (`/login cancel` aborts a pending login) |
 | `/mcp` | Show external MCP health; `/mcp login <server>` starts per-server OAuth (owner DM only) |

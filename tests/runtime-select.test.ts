@@ -47,7 +47,7 @@ describe("isListedProviderModel", () => {
   it("accepts nothing with the switch off", () => {
     expect(isListedProviderModel(GPT, OFF)).toBe(false);
     expect(isListedProviderModel(GPT, OPENCODE_RUNTIME_OFF)).toBe(false);
-    expect(OPENCODE_RUNTIME_OFF).toEqual({ enabled: false, models: [] });
+    expect(OPENCODE_RUNTIME_OFF).toEqual({ enabled: false, models: [], groups: false });
   });
 
   it("is what the model validators take as their predicate, and they refuse without one", () => {
@@ -108,6 +108,36 @@ describe("chooseRuntime", () => {
     ["an empty list", { opencode: { enabled: true, models: [] } }, `"${GPT}" is not listed in runtimes.opencode.models`],
   ])("with the switch on: Claude on the default model, with the reason, for %s", (_label, over, refused) => {
     expect(chooseRuntime({ ...base, ...over })).toEqual({ runtime: "claude", model: undefined, refused });
+  });
+
+  describe("with runtimes.opencode.groups", () => {
+    const GROUPS = { ...ON, groups: true };
+    const OPENCODE = { runtime: "opencode", model: { providerID: "openai", modelID: "gpt-6.1-sol" } };
+
+    it("on: a group's key with a listed model runs on OpenCode, and the owner's as before", () => {
+      for (const key of ["telegram:-1001", OWNER]) expect(chooseRuntime({ ...base, key, opencode: GROUPS }), key).toEqual(OPENCODE);
+    });
+
+    it("off, or absent: a group's key is refused as before", () => {
+      for (const opencode of [{ ...ON, groups: false }, ON]) {
+        expect(chooseRuntime({ ...base, key: "telegram:-1001", opencode })).toEqual({ runtime: "claude", model: undefined, refused: "only the owner's conversation can run on this model" });
+      }
+    });
+
+    it.each<[string, Partial<RuntimeChoiceInput>, string]>([
+      ["another person's dm key", { key: "dm:blake" }, "only the owner's conversation can run on this model"],
+      ["a group-scoped task", { key: "task:abc", task: { parentKey: OWNER, groupScope: true } }, "the task works for a group"],
+      ["a task started from a group", { key: "task:abc", task: { parentKey: "telegram:-1001", groupScope: false } }, "the task was not started from the owner's conversation"],
+      ["a group with no owner configured", { key: "telegram:-1001", ownerKey: undefined }, "no owner is configured"],
+      ["a group on an unlisted model", { key: "telegram:-1001", model: "openai/other" }, '"openai/other" is not listed in runtimes.opencode.models'],
+    ])("on: still Claude for %s", (_label, over, refused) => {
+      expect(chooseRuntime({ ...base, ...over, opencode: GROUPS })).toEqual({ runtime: "claude", model: undefined, refused });
+    });
+
+    it("on, with the switch off: Claude and the model untouched", () => {
+      const input = { ...base, key: "telegram:-1001", opencode: { ...OFF, groups: true } };
+      expect(chooseRuntime(input)).toEqual({ runtime: "claude", model: GPT });
+    });
   });
 
   it("with the switch on: a Claude model, or none, is Claude as before", () => {

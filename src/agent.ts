@@ -235,7 +235,7 @@ export class Agent {
   private modelOverrides = new Map<string, string>();
   /** The OpenCode runtime, made when the first session on it is built (agent/opencode-wiring.ts). */
   private readonly opencodeHost = new OpencodeHostService({
-    // Only the owner's conversation and the owner's tasks run on it, so their tools are the catalog.
+    // The owner's conversation and tasks run on it, and groups (whose tools are a subset by name), so theirs are the catalog.
     catalog: () => this.opencodeToolCatalog(),
     onContextBroken: (broken) => {
       void this.notifyOwner(opencodeContextNotice(broken)).catch((err) => log.warn({ err }, "Could not tell the owner about a broken OpenCode context record"));
@@ -585,6 +585,7 @@ export class Agent {
       // The second runtime. With the switch off no session is chosen for it.
       opencode: {
         enabled: () => config.runtimes.opencode.enabled,
+        groups: () => config.runtimes.opencode.groups === true,
         retireKeepingParked: (key) => { this.sessions.retireSdkSessionId(key); },
         chooseRuntime: (key) => this.runtimeChoice(key),
         runtime: (key) => this.opencodeHost.runtime().catch((err: unknown) => { throw opencodeErrorFor(key, err, this.taskTurnState(key)); }),
@@ -1314,7 +1315,7 @@ export class Agent {
     return choice;
   }
 
-  /** Is `key`'s conversation set to run on OpenCode (the owner's own, on a listed model, switch on)? */
+  /** Is `key`'s conversation set to run on OpenCode (the owner's own or, with `groups` on, a group's, on a listed model, switch on)? */
   private runsOnOpencode(key: string): boolean {
     return chooseRuntime(this.runtimeChoiceInput(key, this.chosenModel(key))).runtime === "opencode";
   }
@@ -1390,17 +1391,25 @@ export class Agent {
 
   /**
    * What the model pickers ask about `provider/model` ids (model-switch.ts).
-   * Such an id is accepted for the owner's own conversation only, when the
-   * switch is on and the config lists it, and not while a group is summoned
-   * into that conversation: a session on OpenCode has the owner's full prompt
-   * only, so it cannot serve a group's turn.
+   * Such an id is accepted for the owner's own conversation, when the switch
+   * is on and the config lists it, and for a group's with
+   * `runtimes.opencode.groups` on too (the owner's `/model` in that group).
+   * Without `groups`, not while a group is summoned into the owner's
+   * conversation: a session on OpenCode then serves the owner's own turns
+   * only (LiveSessionManager.refuseForeignTurn).
    */
   private readonly providerModels = {
-    accept: (key: string, model: string): boolean => key === this.router.ownerSessionKey() && isListedProviderModel(model, config.runtimes.opencode),
-    listed: (key: string): readonly string[] => config.runtimes.opencode.enabled && key === this.router.ownerSessionKey() ? config.runtimes.opencode.models : [],
+    accept: (key: string, model: string): boolean => this.mayRunOnOpencode(key) && isListedProviderModel(model, config.runtimes.opencode),
+    listed: (key: string): readonly string[] => config.runtimes.opencode.enabled && this.mayRunOnOpencode(key) ? config.runtimes.opencode.models : [],
     summonActive: (key: string): boolean => this.router.hasActiveSummonInto(key),
     sessionOn: (key: string): boolean => this.runsOnOpencode(key),
+    servesSummons: (): boolean => config.runtimes.opencode.groups === true,
   };
+
+  /** May `key`'s conversation be put on a `provider/model` id: the owner's own, and a group's with `runtimes.opencode.groups` on. */
+  private mayRunOnOpencode(key: string): boolean {
+    return key === this.router.ownerSessionKey() || (config.runtimes.opencode.groups === true && isGroupSessionKey(key));
+  }
 
   /** The SDK session id behind a session key, or undefined before its first turn. */
   sdkSessionIdFor(key: string): string | undefined {

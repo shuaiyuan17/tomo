@@ -171,9 +171,10 @@ function opencodeBlocks(prompt: SessionPrompt, modelId: string): string[] {
  *   read before every model call), and its gates read the turn's audience
  *   per call.
  * Any other barred turn (a session with no shared variant) stays without
- * tools. Neither of the two reaches OpenCode yet: `chooseRuntime` puts no
- * group key there, and the manager refuses a turn that is not the owner's own
- * before it reaches an OpenCode session (`refuseForeignTurn`).
+ * tools. Neither of the two reaches OpenCode unless `runtimes.opencode.groups`
+ * is on: without it `chooseRuntime` puts no group key there, and the manager
+ * refuses a turn that is not the owner's own before it reaches an OpenCode
+ * session (`refuseForeignTurn`).
  *
  * WHAT A GROUP'S TURN DOES NOT GET, against the owner's: instruction files
  * (`stripInstructions`: whatever `AGENTS.md` OpenCode loads after a `read` is

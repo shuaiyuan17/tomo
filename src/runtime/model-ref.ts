@@ -16,10 +16,16 @@ export interface OpencodeRuntimeConfig {
   enabled: boolean;
   /** The `provider/model` ids a session may be put on, as written. */
   models: readonly string[];
+  /**
+   * Group sessions, and a group's summoned turns on the owner's conversation,
+   * may run on OpenCode too. Off (or absent): the owner's conversation and
+   * its tasks only.
+   */
+  groups?: boolean;
 }
 
 /** What a build with no `runtimes` block runs with: the runtime is off. */
-export const OPENCODE_RUNTIME_OFF: OpencodeRuntimeConfig = { enabled: false, models: [] };
+export const OPENCODE_RUNTIME_OFF: OpencodeRuntimeConfig = { enabled: false, models: [], groups: false };
 
 // The provider is one lower-case word. The model may itself hold slashes
 // (`openrouter/openai/gpt-4o-mini`). No whitespace anywhere, and the value is

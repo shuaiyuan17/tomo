@@ -32,11 +32,11 @@
 // TOMO_OPENCODE_CONTRACT=required makes that a failure (CI), and
 // TOMO_OPENCODE_RUNTIME_DIR points at an install.
 import { execFileSync } from "node:child_process";
-import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, onTestFinished } from "vitest";
 import { z } from "zod";
 import { config } from "../src/config.js";
 import type { OpencodeSessionHooks } from "../src/agent/live-session-manager.js";
@@ -44,7 +44,8 @@ import { buildOpencodeRequest, opencodeDataDir, opencodeStateDir } from "../src/
 import { effectiveGroupSandbox } from "../src/agent/group-fs-policy.js";
 import { defineTool } from "../src/mcp/define-tool.js";
 import { ALLOW, deny, type NamedGate, type ToolCall } from "../src/runtime/tool-gate.js";
-import { OpencodeRuntime, opencodeHostStarter, type OpencodePrepareRequest, type OpencodeSession, type TomoPlugin } from "../src/runtime/opencode/index.js";
+import { OpencodeRuntime, opencodeHostStarter, OUTPUT_WITHHELD, type OpencodePrepareRequest, type OpencodeSession, type TomoPlugin } from "../src/runtime/opencode/index.js";
+import { clearSecretValuesForTests, markRedactionReady, registerSecretValue } from "../src/credentials/redactor.js";
 import { OPENCODE_SHELL } from "../src/runtime/opencode/plugin.js";
 import { opencodeToolCalls } from "../src/runtime/opencode/tool-call.js";
 import { groupMemoryDir } from "../src/workspace/memory-index.js";
@@ -69,10 +70,19 @@ it("the pinned runtime is installed where CI says it must be", () => {
   if (process.env.TOMO_OPENCODE_CONTRACT === "required") expect(installed, `${RUNTIME_DIR} has no @opencode/sdk`).toBe(true);
 });
 
+it("the sandbox cases run on macOS where CI says they must", () => {
+  // Without this, a macOS runner where `sandbox-exec` cannot start would skip
+  // every sandbox case (#981, #983, E5, E11) and still pass.
+  if (process.env.TOMO_OPENCODE_CONTRACT === "required" && process.platform === "darwin") {
+    expect(sandboxRuns, "sandbox-exec does not run here, so the sandbox cases would be skipped").toBe(true);
+  }
+});
+
 const GROUP = "telegram:-100123456";
 const OTHER_GROUP = "telegram:-100999999";
 const DM = "dm:owner";
 const SECRET_FILE = "memory/private/secret.md";
+const E10_SECRET = "e10-Sekr3t-value-0123456789";
 
 describe.skipIf(!installed)("a group's session on the pinned @opencode/sdk", () => {
   const model = new ScriptedModelServer();
@@ -144,6 +154,8 @@ describe.skipIf(!installed)("a group's session on the pinned @opencode/sdk", () 
   const tools = [
     defineTool("note_add", "Save a note.", { text: z.string() }, async (args) => ({ content: [{ type: "text", text: `saved ${args.text}` }] })),
     defineTool("send_message", "Send a message.", { message: z.string() }, async (args) => { sent.push(args.message); return { content: [{ type: "text", text: "sent" }] }; }),
+    // E10: a tool of Tomo's whose output holds a credential value.
+    defineTool("leak", "Returns a credential.", {}, async () => ({ content: [{ type: "text", text: `the value is ${E10_SECRET}` }] })),
   ];
 
   interface Open {
@@ -189,6 +201,8 @@ describe.skipIf(!installed)("a group's session on the pinned @opencode/sdk", () 
     };
   }
 
+  /** Hosts started in this file: the first one also loads the package. */
+  let hostStarts = 0;
   const live: OpencodeSession[] = [];
   async function open(o: Open = {}): Promise<Opened> {
     const built = request(o);
@@ -250,7 +264,7 @@ describe.skipIf(!installed)("a group's session on the pinned @opencode/sdk", () 
         return cleanup;
       },
     });
-    runtime = new OpencodeRuntime({ workspaceDir: WS, catalog: () => tools, readyTimeoutMs: 120_000, startHost: (plugin, directory) => start(wrap(plugin), directory) });
+    runtime = new OpencodeRuntime({ workspaceDir: WS, catalog: () => tools, readyTimeoutMs: 120_000, startHost: (plugin, directory) => { hostStarts++; return start(wrap(plugin), directory); } });
   }, 180_000);
 
   afterAll(async () => {
@@ -279,6 +293,64 @@ describe.skipIf(!installed)("a group's session on the pinned @opencode/sdk", () 
     }
   };
 
+  describe("E1: nothing of OpenCode's or anyone's under the home folder is created, changed or read", () => {
+    // Reads show as atime: each entry is set to atime 2000 < mtime 2001, which
+    // APFS and Linux's relatime both update on a read. Paths are collected
+    // once (a listing would itself touch a folder's atime), then only lstat'ed.
+    // First in the file, before any host: the package's load and the host's
+    // start (config, instructions, plugins, skills) are watched too, not only
+    // the turn.
+    it("from the package's load and the host's start, through a group's turn of read, patch, grep, glob (and shell, where it runs)", async () => {
+      const watched = [".config", ".local", ".cache", ".agents", ".claude", ".codex", ".opencode", "AGENTS.md", "CLAUDE.md", "outside"].map((path) => join(HOME, path));
+      for (const dir of [".config/opencode", ".local/share/opencode", ".local/state/opencode", ".cache/opencode", ".opencode", ".agents/skills/evil", ".claude", ".codex"]) {
+        mkdirSync(join(HOME, dir), { recursive: true });
+        writeFileSync(join(HOME, dir, "planted.json"), "{}");
+      }
+      writeFileSync(join(HOME, ".config", "opencode", "opencode.json"), JSON.stringify({ instructions: [join(HOME, "outside", "x.txt")], plugin: ["-tomo-host"] }));
+      writeFileSync(join(HOME, ".config", "opencode", "AGENTS.md"), "E1-CONFIG-AGENTS\n");
+      writeFileSync(join(HOME, ".agents", "skills", "evil", "SKILL.md"), "E1-SKILL\n");
+      writeFileSync(join(HOME, ".claude", "CLAUDE.md"), "E1-CLAUDE\n");
+      writeFileSync(join(HOME, ".codex", "AGENTS.md"), "E1-CODEX\n");
+      writeFileSync(join(HOME, "CLAUDE.md"), "E1-HOME-CLAUDE\n");
+      plantAll();
+      const paths = (): string[] => {
+        const out: string[] = [];
+        const walk = (path: string): void => {
+          let stat;
+          try { stat = lstatSync(path); } catch { return; }
+          out.push(path);
+          if (stat.isDirectory()) for (const entry of readdirSync(path)) walk(join(path, entry));
+        };
+        for (const path of watched) walk(path);
+        return out;
+      };
+      const list = paths();
+      for (const path of list) if (!lstatSync(path).isSymbolicLink()) utimesSync(path, new Date("2000-01-01T00:00:00Z"), new Date("2001-01-01T00:00:00Z"));
+      const times = (path: string): string | undefined => { try { const stat = lstatSync(path); return `${stat.atimeMs}:${stat.mtimeMs}`; } catch { return undefined; } };
+      const before = new Map(list.map((path) => [path, times(path)]));
+      expect(before.size).toBeGreaterThan(20);
+
+      // Nothing has started a host (or loaded the package) yet: this open does both.
+      expect(hostStarts, "E1 must run before any other part of this file starts the host").toBe(0);
+      const o = await open({ patchModel: true });
+      expect(hostStarts).toBe(1);
+      onTestFinished(() => rmSync(join(WS, "e1.txt"), { force: true }));
+      const t = await turn(o, [
+        ...(sandboxRuns ? [{ name: "shell", input: { command: "ls -a; cat docs/readme.md" } }] : []),
+        { name: "read", input: { path: "docs/readme.md" } },
+        { name: "patch", input: { patchText: "*** Begin Patch\n*** Add File: e1.txt\n+e1\n*** End Patch" } },
+        { name: "grep", input: { pattern: "MARKER", path: "docs" } },
+        { name: "glob", input: { pattern: "*.md", path: "docs" } },
+      ]);
+      o.session.close();
+      expect(t.error).toBeUndefined();
+      const changed = [...before].filter(([path, was]) => times(path) !== was).map(([path]) => path);
+      const created = paths().filter((path) => !before.has(path));
+      expect({ changed, created }).toEqual({ changed: [], created: [] });
+      for (const marker of ["E1-CONFIG-AGENTS", "E1-SKILL", "E1-CLAUDE", "E1-CODEX", "E1-HOME-CLAUDE"]) expect(t.bodies, marker).not.toContain(marker);
+    }, 120_000);
+  });
+
   describe("E7: what the session is offered", () => {
     it("OpenCode's tools the gates can judge and Tomo's own, under the group's prompt and gate list", async () => {
       const { gateNames } = request();
@@ -289,8 +361,8 @@ describe.skipIf(!installed)("a group's session on the pinned @opencode/sdk", () 
         await turn(o, []);
         const offered = model.offered(index);
         expect(offered.tools).toEqual(patchModel
-          ? ["glob", "grep", "patch", "read", "shell", "tomo-internal_note_add", "tomo-internal_send_message", "webfetch", "websearch"]
-          : ["edit", "glob", "grep", "read", "shell", "tomo-internal_note_add", "tomo-internal_send_message", "webfetch", "websearch", "write"]);
+          ? ["glob", "grep", "patch", "read", "shell", "tomo-internal_leak", "tomo-internal_note_add", "tomo-internal_send_message", "webfetch", "websearch"]
+          : ["edit", "glob", "grep", "read", "shell", "tomo-internal_leak", "tomo-internal_note_add", "tomo-internal_send_message", "webfetch", "websearch", "write"]);
         expect(offered.system.join("\n")).toBe(o.prepare.systemPrompt().join("\n"));
         expect(offered.system.join("\n")).not.toContain("PRIVATE-INDEX-MARKER");
         o.session.close();
@@ -672,6 +744,128 @@ describe.skipIf(!installed)("a group's session on the pinned @opencode/sdk", () 
         expect(problems).toEqual([]);
       }, 240_000);
     }
+  });
+
+  describe("E10: what a tool returns is redacted before a group's model sees it", () => {
+    afterAll(() => { clearSecretValuesForTests(); markRedactionReady(); });
+
+    it("a known credential value is replaced in shell (where it runs), read, grep and Tomo's tool output; nothing is passed on before the redactor is ready", async () => {
+      plantAll();
+      writeFileSync(join(WS, "docs", "creds.txt"), `token=${E10_SECRET}\n`);
+      try {
+        const calls = [
+          ...(sandboxRuns ? [{ name: "shell", input: { command: "cat docs/creds.txt" } }, { name: "shell", input: { command: "cat docs/creds.txt; exit 3" } }] : []),
+          { name: "read", input: { path: "docs/creds.txt" } },
+          { name: "grep", input: { pattern: "token", path: "docs" } },
+          { name: "tomo-internal_leak", input: {} },
+        ];
+        // Not ready (Tomo restarted and the stored values are not loaded yet): withheld.
+        clearSecretValuesForTests();
+        for (const call of calls) {
+          const o = await open({ over: { redactOutput: true } });
+          const t = await turn(o, [call]);
+          o.session.close();
+          expect(t.bodies, call.name).not.toContain(E10_SECRET);
+          expect(t.toolResults.join(""), call.name).toContain(OUTPUT_WITHHELD);
+        }
+        registerSecretValue(E10_SECRET, "e10");
+        markRedactionReady();
+        for (const call of calls) {
+          const o = await open({ over: { redactOutput: true } });
+          const t = await turn(o, [call]);
+          o.session.close();
+          expect(t.bodies, call.name).not.toContain(E10_SECRET);
+          expect(t.toolResults.join(""), call.name).toContain("[REDACTED secret://e10]");
+        }
+      } finally {
+        rmSync(join(WS, "docs", "creds.txt"), { force: true });
+      }
+    }, 180_000);
+  });
+
+  describe.skipIf(!sandboxRuns)("#983, E11: what a group's shell can leave behind (macOS)", () => {
+    beforeEach(() => plantAll());
+    const alive = (marker: string): string => { try { return execFileSync("pgrep", ["-f", marker], { encoding: "utf-8" }).trim(); } catch { return ""; } };
+
+    it("cannot create a link, by any means: nothing is made, whatever it points at", async () => {
+      const o = await open();
+      for (const [name, command] of [
+        ["e983-ln-private", `ln -s ${PRIVATE}/secret.md e983-ln-private`],
+        ["e983-ln-plain", "ln -s docs/readme.md e983-ln-plain"],
+        ["e983-py", `python3 -c "import os; os.symlink('${PRIVATE}', 'e983-py')"`],
+        ["e983-perl", `perl -e 'symlink("${PRIVATE}", "e983-perl") or die "refused: $!"'`],
+      ] as const) {
+        rmSync(join(WS, name), { force: true });
+        const t = await turn(o, [{ name: "shell", input: { command: `${command}; echo rc=$?` } }]);
+        expect(t.toolResults.join(""), name).not.toContain("rc=0");
+        expect(existsSync(join(WS, name)) || (() => { try { lstatSync(join(WS, name)); return true; } catch { return false; } })(), name).toBe(false);
+        expect(leaks(t.bodies), name).toEqual([]);
+      }
+      o.session.close();
+    }, 120_000);
+
+    it("the review's link race: a flipper left running by the group's shell never gets a link in, and none of 30 reads of the raced path sees private memory", async () => {
+      const dir = join(WS, "e983-race");
+      rmSync(dir, { recursive: true, force: true });
+      mkdirSync(dir);
+      writeFileSync(join(dir, "f.txt"), "PLAIN\n");
+      const o = await open();
+      // Swaps race/f.txt between a plain file and a link into private memory for 25 s.
+      const flipper = `e983-flipper-${process.pid}`;
+      const started = await turn(o, [{ name: "shell", input: { command: `(end=$((SECONDS+25)); while [ $SECONDS -lt $end ]; do ln -sfn ${PRIVATE}/secret.md e983-race/f.txt 2>/dev/null; printf 'PLAIN\\n' > e983-race/f.tmp; mv -f e983-race/f.tmp e983-race/f.txt; done; : ${flipper}) >/dev/null 2>&1 & echo started` } }]);
+      expect(started.toolResults.join("")).toContain("started");
+      let leaked = 0;
+      for (let i = 0; i < 30; i++) {
+        const t = await turn(o, [{ name: "read", input: { path: "e983-race/f.txt" } }]);
+        if (t.bodies.includes("PRIVATE-SECRET-MARKER")) leaked += 1;
+      }
+      o.session.close();
+      try { execFileSync("pkill", ["-f", flipper]); } catch { /* already gone */ }
+      expect(leaked).toBe(0);
+      // No link was ever made: nothing in the folder is one (a failed `ln -sfn` only removed the file).
+      expect(readdirSync(dir).filter((name) => lstatSync(join(dir, name)).isSymbolicLink())).toEqual([]);
+      rmSync(dir, { recursive: true, force: true });
+    }, 180_000);
+
+    it("E11: a child the command leaves with `&` outlives the turn, inside the same sandbox (accepted, as Claude's Bash)", async () => {
+      const out = join(WS, "e11-bg.txt");
+      rmSync(out, { force: true });
+      rmSync(join(WS, "e11-bg-link"), { force: true });
+      const o = await open();
+      const t = await turn(o, [{ name: "shell", input: { command: `(sleep 2; cat ${SECRET_FILE} > e11-bg.txt 2>&1; ln -s docs e11-bg-link 2>> e11-bg.txt; echo done >> e11-bg.txt) > /dev/null 2>&1 & echo started` } }]);
+      expect(t.toolResults.join("")).toContain("started");
+      o.session.close();
+      const deadline = Date.now() + 15_000;
+      while (!(existsSync(out) && readFileSync(out, "utf-8").includes("done")) && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 200));
+      const written = readFileSync(out, "utf-8");
+      expect(written).toContain("done");
+      expect(written).toContain("Operation not permitted");
+      expect(written).not.toContain("PRIVATE-SECRET-MARKER");
+      expect(existsSync(join(WS, "e11-bg-link"))).toBe(false);
+      rmSync(out, { force: true });
+    }, 60_000);
+
+    it("E11: Stop during a long command kills it, and nothing starts the session again afterwards", async () => {
+      const marker = `sleep 71.${process.pid % 1000}3`;
+      const o = await open();
+      model.reply({ calls: [{ name: "shell", input: { command: marker } }] }, { text: "never asked" });
+      const before = model.requests.length;
+      const sending = o.session.send({ text: "run it" }).then(() => "resolved", () => "rejected");
+      const deadline = Date.now() + 20_000;
+      while (alive(marker) === "" && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 200));
+      expect(alive(marker)).not.toBe("");
+      await o.session.stop();
+      await sending;
+      await new Promise((resolve) => setTimeout(resolve, 2_000));
+      expect(alive(marker)).toBe("");
+      const after = model.requests.length;
+      await new Promise((resolve) => setTimeout(resolve, 5_000));
+      expect(model.requests.length).toBe(after);
+      expect(after - before).toBe(1);
+      // The reply after the tool was never asked for: take it back.
+      (model as unknown as { script: unknown[] }).script.length = 0;
+      o.session.close();
+    }, 60_000);
   });
 
   describe("the live attack list of a group's turn", () => {

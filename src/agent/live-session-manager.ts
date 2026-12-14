@@ -256,6 +256,12 @@ export interface OpencodeSessionDeps {
   /** `runtimes.opencode.enabled`, read each time. */
   enabled(): boolean;
   /**
+   * `runtimes.opencode.groups`, read each time: a `dm:` session on OpenCode
+   * serves a turn that is not the owner's own (a summoned group's) with its
+   * shared prompt (`foreignTurnOnOpencode`). Absent: false.
+   */
+  groups?(): boolean;
+  /**
    * Retire the key's Claude conversation and keep the links parked on its
    * entry with the key, in one registry write (the store's
    * `retireSdkSessionId`). Throws when the write fails, with nothing changed.
@@ -1768,9 +1774,10 @@ export class LiveSessionManager {
    * by another model than the owner chose is worse than one that says why it
    * did not run.
    *
-   * The prompt is the owner's FULL one, always: there is no shared variant
-   * on this runtime, which is why a turn that is not the owner's own is
-   * refused before it reaches such a session (`refuseForeignTurn`).
+   * A `dm:` session has both prompts and picks one per model call; any other
+   * has one. A turn that is not the session's own is refused before it
+   * reaches such a session unless `runtimes.opencode.groups` is on and the
+   * session is a `dm:` one (`refuseForeignTurn`).
    *
    * A CONVERSATION OPENCODE NO LONGER HAS ("No conversation found") starts a
    * new one here, once, and its id replaces the dead one in place when the
@@ -1906,9 +1913,17 @@ export class LiveSessionManager {
    * The owner's own turn while a group is summoned runs: nothing private is
    * shown to anyone but the owner, as on a Claude session that could not be
    * reloaded. Nothing for a Claude session.
+   *
+   * WITH `runtimes.opencode.groups` ON, a `dm:` session serves such a turn:
+   * it is built with both prompts and picks one per model call, the shared
+   * one and no instruction files on a turn that is not the owner's own, with
+   * the gates judging each tool call for that turn (buildOpencodeRequest,
+   * BARRED TURNS). Any other session (a task's) has no shared prompt, and
+   * the rule above stands for it.
    */
   private foreignTurnOnOpencode(key: string, session: RuntimeSession): boolean {
-    return this.runtimeOf.get(session) === "opencode" && !this.deps.isOwnAudienceTurn(key);
+    if (this.runtimeOf.get(session) !== "opencode" || this.deps.isOwnAudienceTurn(key)) return false;
+    return !(this.deps.opencode?.groups?.() === true && isDmSessionKey(key));
   }
 
   /** See foreignTurnOnOpencode's rule above: throws for such a turn, nothing for any other. */
@@ -2566,6 +2581,10 @@ export class LiveSessionManager {
   /** A live session with the full prompt, on a key whose turn in flight may only run on the shared one. */
   private lacksRequiredSharedPrompt(key: string, session: RuntimeSession): boolean {
     if (!this.deps.promptVariant || !session.isAlive() || this.sharedPrompt.has(session)) return false;
+    // An OpenCode session picks its prompt per model call: there is nothing
+    // to reload it as (sessionForTurn). Whether the turn may run on it is
+    // `refuseForeignTurn`'s, checked just before this.
+    if (this.runtimeOf.get(session) === "opencode") return false;
     const need = this.deps.promptVariant(key);
     return need.shared && need.required;
   }

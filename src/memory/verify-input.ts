@@ -11,7 +11,7 @@
 import type { TomoDb } from "../db/index.js";
 import type { MemoryCheckLens } from "./checks.js";
 import { initialVerified, type MemoryWriteTool } from "./ledger.js";
-import { TURN_ORIGIN } from "./origin.js";
+import { OUTSIDE_ORIGIN, TURN_ORIGIN } from "./origin.js";
 
 /** About this much delta text (removed + added, UTF-8) is checked in one night. */
 export const VERIFY_NIGHT_MAX_BYTES = 150 * 1024;
@@ -73,7 +73,8 @@ export function isOwnerConversationOrigin(origin: string): boolean {
  * The lenses a row is judged by: all four for a write from the owner's own
  * conversation; `preservation` and `placement` only for a group's or a
  * task's (the checker cannot see their conversation: evidence and temporal
- * are reported as not checked).
+ * are reported as not checked). An `outside` row (an edit made outside the
+ * memory tools) is never offered: it is recorded not-checked, without text.
  */
 export function applicableLenses(origin: string): MemoryCheckLens[] {
   return isOwnerConversationOrigin(origin) ? ["evidence", "temporal", "preservation", "placement"] : ["preservation", "placement"];
@@ -236,7 +237,11 @@ export function gaveUp(row: { verified: string; verify_attempts: number }): bool
   return row.verified === "not-checked" && row.verify_attempts >= VERIFY_MAX_ATTEMPTS;
 }
 
-/** Was this row given up on by age (not a journal row, which is never checked, nor one given up after its attempts)? */
-export function agedOut(row: { path: string; to_path: string | null; verified: string; verify_attempts: number }): boolean {
-  return row.verified === "not-checked" && !gaveUp(row) && initialVerified(row.path, row.to_path ?? undefined) === "unverified";
+/**
+ * Was this row given up on by age (not a journal row, which is never
+ * checked, nor one given up after its attempts, nor an edit made outside the
+ * memory tools, which is recorded not-checked)?
+ */
+export function agedOut(row: { origin: string; path: string; to_path: string | null; verified: string; verify_attempts: number }): boolean {
+  return row.verified === "not-checked" && row.origin !== OUTSIDE_ORIGIN && !gaveUp(row) && initialVerified(row.path, row.to_path ?? undefined) === "unverified";
 }

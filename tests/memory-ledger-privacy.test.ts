@@ -32,9 +32,9 @@ const files = (dir: string): string[] => (readdirSync(join(REPO, dir), { recursi
   .map((f) => join(dir, f).split("\\").join("/"));
 
 /** Source that queries a ledger table (SQL naming it; a comment may mention one). */
-const NAMES_TABLE = /\b(?:FROM|INTO|UPDATE|TABLE|JOIN|INDEX \w+ ON)\s+memory_(?:writes|runs|checks)\b/i;
+const NAMES_TABLE = /\b(?:FROM|INTO|UPDATE|TABLE|JOIN|INDEX \w+ ON)\s+memory_(?:writes|runs|checks|rechecks|file_versions|outside_scan)\b/i;
 /** The modules reading or writing them, the check's input, report and session included. */
-const LEDGER_MODULES = "ledger|runs|status|checks|close|verify|verify-input|verify-report|verify-prompt|verify-session|verify-wiring";
+const LEDGER_MODULES = "ledger|runs|status|checks|close|verify|verify-input|verify-report|verify-prompt|verify-session|verify-wiring|outside|recheck";
 /** Source that imports one of them. */
 const IMPORTS_LEDGER = new RegExp(`from\\s+["'][./]*(?:memory\\/)?(${LEDGER_MODULES})\\.js["']`);
 const IMPORTS_LEDGER_FROM_OUTSIDE = new RegExp(`(?:from\\s+|import\\(\\s*)["'][^"']*memory\\/(${LEDGER_MODULES})\\.js["']`);
@@ -47,6 +47,8 @@ describe("the memory ledger's privacy boundary", () => {
       "src/memory/checks.ts",
       "src/memory/close.ts",
       "src/memory/ledger.ts",
+      "src/memory/outside.ts",
+      "src/memory/recheck.ts",
       "src/memory/runs.ts",
       "src/memory/status.ts",
       "src/memory/verify-input.ts",
@@ -70,6 +72,7 @@ describe("the memory ledger's privacy boundary", () => {
       "src/mcp/verify-tools.ts",
       "src/memory/checks.ts",
       "src/memory/close.ts",
+      "src/memory/recheck.ts",
       "src/memory/status.ts",
       "src/memory/store.ts",
       "src/memory/verify-input.ts",
@@ -80,7 +83,7 @@ describe("the memory ledger's privacy boundary", () => {
     ]);
     for (const f of [...files("src/web"), ...files("web"), ...files("src/workspace")]) {
       const text = readFileSync(join(REPO, f), "utf8");
-      expect(/\bmemory_(?:writes|runs|checks)\b/.test(text) || new RegExp(`memory/(${LEDGER_MODULES})(\\.js)?["']`).test(text), f).toBe(false);
+      expect(/\bmemory_(?:writes|runs|checks|rechecks|file_versions|outside_scan)\b/.test(text) || new RegExp(`memory/(${LEDGER_MODULES})(\\.js)?["']`).test(text), f).toBe(false);
     }
   });
 
@@ -108,6 +111,25 @@ describe("the memory ledger's privacy boundary", () => {
     const { DUMPABLE_TABLES } = await import("../src/db/schema.js");
     expect(Object.keys(DUMPABLE_TABLES)).not.toContain("memory_checks");
     expect(Object.keys(DUMPABLE_TABLES)).not.toContain("memory_writes");
+  });
+
+  it("stage 4's tables (the re-check's state, the outside-edit snapshot) are tomo.db's too: not dumpable, read only by the loop's modules", async () => {
+    const { TOMO_DB_MIGRATIONS, DUMPABLE_TABLES } = await import("../src/db/schema.js");
+    const created: string[] = [];
+    for (const m of TOMO_DB_MIGRATIONS) m.up({ exec: (sql: string) => { created.push(...[...sql.matchAll(/CREATE TABLE (\w+)/g)].map((x) => x[1])); } } as never);
+    for (const t of ["memory_rechecks", "memory_file_versions", "memory_outside_scan"]) {
+      expect(created).toContain(t);
+      expect(Object.keys(DUMPABLE_TABLES)).not.toContain(t);
+    }
+    // The re-check (it puts whole files in a prompt) and the outside-edit scan
+    // are run by the nightly check only; status and the CLI's dry run read
+    // their counts. Nothing that builds a live session's prompt or tools.
+    const importers = (mod: string) => files("src").filter((f) => new RegExp(`(?:from\\s+|import\\(\\s*)["'][^"']*/${mod}\\.js["']`).test(readFileSync(join(REPO, f), "utf8"))).sort();
+    expect(importers("recheck")).toEqual(["src/cli/memory-verify.ts", "src/mcp/verify-tools.ts", "src/memory/status.ts", "src/memory/verify.ts"]);
+    expect(importers("outside")).toEqual(["src/cli/memory-verify.ts", "src/memory/recheck.ts", "src/memory/status.ts", "src/memory/verify.ts"]);
+    // report_rechecks is built beside report_checks, on the check's own server: no live session gets it.
+    const builders = files("src").filter((f) => /buildRecheckTools\(/.test(readFileSync(join(REPO, f), "utf8"))).sort();
+    expect(builders).toEqual(["src/mcp/verify-tools.ts", "src/memory/verify.ts"]);
   });
 
   it("the database and the missed-writes file are under data/, closed to a group's turn", () => {

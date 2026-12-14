@@ -238,6 +238,56 @@ export const TOMO_DB_MIGRATIONS: readonly Migration[] = [
       `);
     },
   },
+  {
+    version: 8,
+    up(db) {
+      db.exec(`
+        -- The memory loop's gaps (§7 of its design). Like the other memory
+        -- tables these hold private memory paths (and, in memory_checks,
+        -- text): nothing under src/web reads them, none enters a prompt.
+        --
+        -- kind: 'change' (a finding on recorded changes, write_ids naming
+        -- them) or 'recheck' (the rotating re-check of a file's existing
+        -- content, src/memory/recheck.ts: write_ids '[]', first_write_at the
+        -- time the file was read, so its text is dropped 30 days after).
+        ALTER TABLE memory_checks ADD COLUMN kind TEXT NOT NULL DEFAULT 'change';
+        -- correction = 1: the check's evidence lens passed this write and
+        -- saw it as the owner correcting a value memory held.
+        -- corrects_write: the earlier write that added the corrected lines
+        -- (NULL: none found in the ledger).
+        ALTER TABLE memory_writes ADD COLUMN correction INTEGER NOT NULL DEFAULT 0;
+        ALTER TABLE memory_writes ADD COLUMN corrects_write INTEGER;
+        CREATE INDEX memory_writes_correction ON memory_writes (at) WHERE correction = 1;
+        -- rechecked: the verify job's files re-checked (NULL for the others).
+        ALTER TABLE memory_runs ADD COLUMN rechecked INTEGER;
+        -- The rotating re-check, one row per memory file it offered:
+        -- version / checked_at: the version it last judged and when (NULL:
+        -- never judged); offered_at: when it was last offered (the rotation
+        -- goes oldest offered first).
+        CREATE TABLE memory_rechecks (
+          path TEXT PRIMARY KEY,
+          version TEXT,
+          checked_at INTEGER,
+          offered_at INTEGER NOT NULL
+        ) STRICT;
+        -- Edits made outside the memory tools (src/memory/outside.ts): every
+        -- memory file's version as the last nightly scan saw it (key: the
+        -- folded path), and in memory_outside_scan (one row) when that scan
+        -- ran and the highest memory_writes id it had accounted for. No row
+        -- there: no baseline yet, and the first scan takes one silently.
+        CREATE TABLE memory_file_versions (
+          key TEXT PRIMARY KEY,
+          path TEXT NOT NULL,
+          version TEXT NOT NULL
+        ) STRICT;
+        CREATE TABLE memory_outside_scan (
+          one INTEGER PRIMARY KEY CHECK (one = 1),
+          at INTEGER NOT NULL,
+          ledger_id INTEGER NOT NULL
+        ) STRICT;
+      `);
+    },
+  },
 ];
 
 /** Tables `tomo db dump` may print, with the column order rows are sorted by. */

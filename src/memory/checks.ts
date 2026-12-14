@@ -15,6 +15,7 @@
 // the ledger's retention (tests/memory-ledger-privacy.test.ts).
 import type { TomoDb } from "../db/index.js";
 import { MEMORY_LEDGER_TEXT_DAYS } from "./ledger.js";
+import { OUTSIDE_ORIGIN } from "./origin.js";
 import { isOwnerConversationOrigin } from "./verify-input.js";
 
 export const MEMORY_CHECK_LENSES = ["evidence", "temporal", "preservation", "placement"] as const;
@@ -33,10 +34,19 @@ export const MEMORY_CHECK_OUTCOMES = ["fixed", "dismissed", "ask_owner"] as cons
 /** A finding memory_check_list showed on this many days and still open is parked. */
 export const MEMORY_CHECK_PARK_AFTER = 3;
 
+/**
+ * What a finding is about: `change`, recorded changes (its write ids);
+ * `recheck`, a file's existing content, from the rotating re-check
+ * (memory/recheck.ts: no write ids).
+ */
+export type MemoryCheckKind = "change" | "recheck";
+
 /** One finding as the check run records it. */
 export interface MemoryCheckFinding {
+  /** Default `change`. */
+  kind?: MemoryCheckKind;
   writeIds: number[];
-  /** When the oldest of those writes was made: the finding's text is kept as long as that write's. */
+  /** When the oldest of those writes was made (a re-check: when the file was read): the finding's text is kept as long as that write's. */
   firstWriteAt: number;
   /** The file it concerns (a move's: where the file went). */
   path: string;
@@ -48,6 +58,7 @@ export interface MemoryCheckFinding {
 }
 
 export interface MemoryCheckRow extends MemoryCheckFinding {
+  kind: MemoryCheckKind;
   id: number;
   createdAt: number;
   runId: number | null;
@@ -71,9 +82,9 @@ export function insertMemoryChecks(db: TomoDb, runId: number | null, at: number,
   const ids: number[] = [];
   for (const f of findings) {
     db.run(
-      `INSERT INTO memory_checks (created_at, run_id, write_ids, first_write_at, path, lines, lens, verdict, reason, evidence, status, times_listed)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', 0)`,
-      at, runId, JSON.stringify(f.writeIds), f.firstWriteAt, f.path, f.lines ?? null, f.lens, f.verdict, f.reason, f.evidence ?? null,
+      `INSERT INTO memory_checks (created_at, run_id, kind, write_ids, first_write_at, path, lines, lens, verdict, reason, evidence, status, times_listed)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', 0)`,
+      at, runId, f.kind ?? "change", JSON.stringify(f.writeIds), f.firstWriteAt, f.path, f.lines ?? null, f.lens, f.verdict, f.reason, f.evidence ?? null,
     );
     ids.push(Number(db.get<{ id: number }>("SELECT last_insert_rowid() AS id")?.id));
   }
@@ -99,6 +110,8 @@ function rowOf(r: Record<string, unknown>): MemoryCheckRow {
     id: Number(r.id),
     createdAt: Number(r.created_at),
     runId: r.run_id === null ? null : Number(r.run_id),
+    // Before migration 8 every finding was on changes.
+    kind: r.kind === "recheck" ? "recheck" : "change",
     writeIds: writeIdsOf(r.write_ids),
     firstWriteAt: Number(r.first_write_at),
     path: String(r.path),
@@ -262,6 +275,9 @@ export type FixMissing = "pruned" | "no-change";
  * Quoted lines dropped by retention: never (it cannot be checked). No
  * meaningful quoted lines ever recorded: any such write counts. What `fixed`
  * is checked against: the model's word is not enough, nor touching the file.
+ * A re-check finding (kind `recheck`, lens temporal) is held to the same
+ * rule: the quoted lines of the file removed or rewritten after it. An edit
+ * outside the memory tools (origin `outside`) never counts: it has no text.
  */
 export function fixMissing(db: TomoDb, row: Pick<MemoryCheckRow, "path" | "createdAt" | "lines" | "lens" | "textPruned">): FixMissing | undefined {
   if (row.textPruned) return "pruned";
@@ -348,4 +364,79 @@ export function pruneMemoryCheckText(db: TomoDb, now: number, days = MEMORY_LEDG
     "UPDATE memory_checks SET lines = NULL, reason = NULL, evidence = NULL, resolution = NULL WHERE first_write_at < ? AND (lines IS NOT NULL OR reason IS NOT NULL OR evidence IS NOT NULL OR resolution IS NOT NULL)",
     cutoff,
   ));
+}
+
+/**
+ * The check passed write `id` (evidence) and saw it as the owner correcting
+ * a value memory held: mark it, and find the write that added the corrected
+ * lines: the latest earlier write by the memory tools to that file (followed
+ * back through moves) whose added lines overlap the lines this one removed.
+ * Inside the caller's transaction. Returns that write's id, or undefined
+ * when none is in the ledger (older than it, or its text no longer kept).
+ */
+export function attributeCorrection(db: TomoDb, id: number): number | undefined {
+  const c = db.get<{ path: string; to_path: string | null; removed: string | null }>("SELECT path, to_path, removed FROM memory_writes WHERE id = ?", id);
+  if (!c) return undefined;
+  let source: number | undefined;
+  if (c.removed && meaningfulLines(String(c.removed)).length > 0) {
+    const paths = new Set([String(c.to_path ?? c.path)]);
+    const earlier = db.all<{ id: number; origin: string; tool: string; path: string; to_path: string | null; added: string | null }>(
+      "SELECT id, origin, tool, path, to_path, added FROM memory_writes WHERE id < ? ORDER BY id DESC", id,
+    );
+    for (const w of earlier) {
+      if (w.tool === "move") {
+        if (w.to_path !== null && paths.has(String(w.to_path))) paths.add(String(w.path));
+        continue;
+      }
+      if (!paths.has(String(w.path)) || w.added === null || w.origin === OUTSIDE_ORIGIN) continue;
+      if (linesOverlap(String(c.removed), String(w.added))) {
+        source = Number(w.id);
+        break;
+      }
+    }
+  }
+  db.run("UPDATE memory_writes SET correction = 1, corrects_write = ? WHERE id = ?", source ?? null, id);
+  return source;
+}
+
+/** The owner's corrections since a time, by what the nightly check had made of the lines they corrected. */
+export interface CorrectionSummary {
+  total: number;
+  /** The write that added the corrected lines was checked and passed (no finding on it). */
+  passed: number;
+  /** It had a finding (any lens), or a re-check finding quoted the corrected lines first. */
+  flagged: number;
+  /** The check never saw it: not checked (yet, or given up on), or no such write in the ledger. */
+  neverSeen: number;
+  /** Who wrote the corrected lines, by origin kind (`turn`, `pass`, …; `unknown`: not in the ledger). */
+  byOrigin: Record<string, number>;
+}
+
+/**
+ * Corrections the check recognised (memory_writes.correction) since `since`,
+ * attributed. Reads only; throws on a database error.
+ */
+export function correctionSummary(db: TomoDb, since: number): CorrectionSummary {
+  const out: CorrectionSummary = { total: 0, passed: 0, flagged: 0, neverSeen: 0, byOrigin: {} };
+  const rows = db.all<{ id: number; at: number; path: string; to_path: string | null; removed: string | null; corrects_write: number | null }>(
+    "SELECT id, at, path, to_path, removed, corrects_write FROM memory_writes WHERE correction = 1 AND at >= ? ORDER BY id", since,
+  );
+  for (const c of rows) {
+    out.total++;
+    const s = c.corrects_write === null ? undefined : db.get<{ id: number; origin: string; verified: string }>(
+      "SELECT id, origin, verified FROM memory_writes WHERE id = ?", Number(c.corrects_write),
+    );
+    const kind = s ? String(s.origin).split(":")[0] : "unknown";
+    out.byOrigin[kind] = (out.byOrigin[kind] ?? 0) + 1;
+    const onSource = s !== undefined && Number(db.get<{ n: number }>(
+      "SELECT count(*) AS n FROM memory_checks, json_each(memory_checks.write_ids) AS w WHERE w.value = ?", Number(s.id),
+    )?.n ?? 0) > 0;
+    const rechecked = c.removed !== null && db.all<{ lines: string | null }>(
+      "SELECT lines FROM memory_checks WHERE kind = 'recheck' AND path = ? AND created_at < ? AND lines IS NOT NULL", String(c.to_path ?? c.path), Number(c.at),
+    ).some((f) => linesOverlap(String(f.lines), String(c.removed)));
+    if (onSource || rechecked) out.flagged++;
+    else if (s?.verified === "verified") out.passed++;
+    else out.neverSeen++;
+  }
+  return out;
 }

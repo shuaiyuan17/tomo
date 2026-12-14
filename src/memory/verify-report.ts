@@ -18,6 +18,8 @@ export interface ReportedVerdict {
   reason?: string;
   evidence?: string;
   lines?: string;
+  /** Evidence only: the change is the owner correcting a value memory held (§7, correction attribution). */
+  correction?: boolean;
 }
 
 /** One entry of `report_checks`: one change, or several changes to one file judged together. */
@@ -43,6 +45,8 @@ interface Judgement {
   reason?: string;
   lines?: string;
   evidence?: string;
+  /** An evidence verdict that saw the change as the owner's correction. */
+  correction?: true;
 }
 
 export class VerifyReport {
@@ -89,7 +93,9 @@ export class VerifyReport {
         const applies = ids.filter((id) => applicableLenses(this.rows.get(id)!.origin).includes(lens));
         const notApplied = ids.filter((id) => !applies.includes(id));
         if (notApplied.length > 0) ignored.push(`${lens} for ${notApplied.map((id) => `change ${id}`).join(", ")}`);
-        const judgement: Judgement = v.verdict === "pass" ? { verdict: "pass", named: ids } : {
+        const correction = lens === "evidence" && v.correction === true ? { correction: true as const } : {};
+        const judgement: Judgement = v.verdict === "pass" ? { verdict: "pass", named: ids, ...correction } : {
+          ...correction,
           verdict: v.verdict,
           named: ids,
           reason: clip(v.reason, REASON_MAX) ?? "",
@@ -126,6 +132,20 @@ export class VerifyReport {
   /** Changes with every applicable lens judged: what the session verified, however it ended. */
   covered(): number[] {
     return [...this.rows.values()].filter((row) => this.missingFor(row).length === 0).map((row) => row.id);
+  }
+
+  /**
+   * The changes the check saw as the owner correcting a stored value: the
+   * evidence lens passed them and said so (a correction it could not back is
+   * not counted). Only covered ones, and of those only `onlyIds`.
+   */
+  corrections(onlyIds?: ReadonlySet<number>): number[] {
+    return this.covered()
+      .filter((id) => !onlyIds || onlyIds.has(id))
+      .filter((id) => {
+        const j = this.verdicts.get(`${id}:evidence`);
+        return j?.verdict === "pass" && j.correction === true;
+      });
   }
 
   /**

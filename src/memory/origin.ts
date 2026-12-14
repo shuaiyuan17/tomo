@@ -25,3 +25,11 @@ export function groupOrigin(groupKey: string | undefined): string {
 export function taskOrigin(id: string): string {
   return `task:${id}`;
 }
+
+/**
+ * A change made outside the memory tools (by hand, by a script), found by the
+ * nightly scan (memory/outside.ts): the file's version on disk is not the one
+ * the ledger and the last scan account for. Recorded without text, never
+ * checked by the nightly check, counted by status.
+ */
+export const OUTSIDE_ORIGIN = "outside";

@@ -46,7 +46,9 @@ const { NudgeCooldownStore } = await import("../src/lcm/nudge-cooldown-store.js"
 interface Nudge { text: string; sessionKey: string; options: { suppressDelivery?: boolean; dropIf?: () => boolean; memoryOrigin?: string } }
 
 /** What the runner records in `memory_runs`, in order. */
-type RunEvent = { begin: string } | { finish: number; outcome: string; reason?: string; failed?: true } | { skipped: string; reason: string } | { closeInterrupted: true };
+type RunEvent = { begin: string } | { finish: number; outcome: string; reason?: string; failed?: true } | { skipped: string; reason: string };
+/** Each call that closes the last process's runs: the cutoff it was given, and whether it failed. */
+type CloseEvent = { before: number; failed?: true };
 
 interface RunnerOptions {
   summoned?: () => boolean;
@@ -55,16 +57,20 @@ interface RunnerOptions {
   hasBackgroundWork?: () => boolean;
   /** Does the run record's finish write succeed (default yes)? */
   finishOk?: () => boolean;
+  /** Does closing the last process's runs succeed (default yes)? */
+  closeOk?: () => boolean;
 }
 
-function runnerFor(sessionKey: string, { summoned = () => false, memory, turnOk = () => true, hasBackgroundWork = () => false, finishOk = () => true }: RunnerOptions = {}): {
+function runnerFor(sessionKey: string, { summoned = () => false, memory, turnOk = () => true, hasBackgroundWork = () => false, finishOk = () => true, closeOk = () => true }: RunnerOptions = {}): {
   runner: InstanceType<typeof RollupRunner>;
   nudges: Nudge[];
   cooldowns: InstanceType<typeof NudgeCooldownStore>;
   runs: RunEvent[];
+  closes: CloseEvent[];
 } {
   const nudges: Nudge[] = [];
   const runs: RunEvent[] = [];
+  const closes: CloseEvent[] = [];
   let nextRun = 1;
   const recorder = {
     begin: (job: string, period: string) => { runs.push({ begin: `${job}:${period}` }); return nextRun++; },
@@ -75,7 +81,11 @@ function runnerFor(sessionKey: string, { summoned = () => false, memory, turnOk 
       return ok;
     },
     skipped: (job: string, period: string, reason: string) => { runs.push({ skipped: `${job}:${period}`, reason }); },
-    closeInterrupted: () => { runs.push({ closeInterrupted: true }); return 0; },
+    closeInterrupted: (before: number) => {
+      const ok = closeOk();
+      closes.push({ before, ...(ok ? {} : { failed: true as const }) });
+      return ok ? 0 : undefined;
+    },
   };
   const agent = {
     listActiveSessions: () => [[sessionKey, "sdk-session-1"]] as Array<[string, string]>,
@@ -97,7 +107,7 @@ function runnerFor(sessionKey: string, { summoned = () => false, memory, turnOk 
   // In-memory cooldown (null path): these cases nudge the same period, and
   // a shared file would let the first one's cooldown suppress the second.
   const cooldowns = new NudgeCooldownStore(null);
-  return { runner: new RollupRunner(agent as never, cooldowns, { memoryDir: () => "/nonexistent-memory-root", ...memory }, recorder as never), nudges, cooldowns, runs };
+  return { runner: new RollupRunner(agent as never, cooldowns, { memoryDir: () => "/nonexistent-memory-root", ...memory }, recorder as never), nudges, cooldowns, runs, closes };
 }
 
 /** `checkAll` is private; the scheduler is the only production caller. */
@@ -472,10 +482,29 @@ describe("the memory step's run record (memory_runs) and the ledger origin", () 
     expect(monthly.runs).toEqual([]);
   });
 
-  it("start() closes the runs the last process left running", () => {
-    const { runner, runs } = runnerFor("dm:owner");
+  it("start() closes the runs the last process left running, only those begun before this runner", () => {
+    const built = Date.now();
+    const { runner, closes } = runnerFor("dm:owner");
     runner.start();
     runner.stop();
-    expect(runs).toEqual([{ closeInterrupted: true }]);
+    expect(closes).toEqual([{ before: built }]);
+  });
+
+  it("when that fails at start it is tried at the start of each check until it succeeds, still with the start time", async () => {
+    const built = Date.now();
+    let ok = false;
+    const { runner, closes } = runnerFor("dm:owner", { closeOk: () => ok });
+    runner.start();
+    runner.stop();
+    vi.setSystemTime(new Date("2026-08-28T13:00:00"));
+    await checkAll(runner);
+    expect(closes).toEqual([{ before: built, failed: true }, { before: built, failed: true }]);
+    ok = true;
+    vi.setSystemTime(new Date("2026-08-28T14:00:00"));
+    await checkAll(runner);
+    vi.setSystemTime(new Date("2026-08-28T15:00:00"));
+    await checkAll(runner);
+    // Closed once, at the third check; never asked again.
+    expect(closes).toEqual([{ before: built, failed: true }, { before: built, failed: true }, { before: built }]);
   });
 });

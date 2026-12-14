@@ -29,7 +29,12 @@ export interface MemoryRunRow {
 }
 
 /** The reasons the harness skips a memory step, as recorded. */
-export const SKIP_FORCED_COMPACTION = "forced compaction took the day";
+/**
+ * The compaction may have taken only part of the day: what is left still
+ * comes due for a rollup with the pass, and any such attempt outranks this
+ * skip (decisiveRun).
+ */
+export const SKIP_FORCED_COMPACTION = "forced compaction took part or all of the day";
 
 export interface MemoryRunsOptions {
   dbPath: string;
@@ -109,12 +114,14 @@ export class MemoryRuns {
 
   /**
    * Runs left `running` by a process that stopped mid-turn: failed, with
-   * why. Called once when the daemon starts its runner, before any new run.
+   * why. Only runs started before `before` (this process's start), so a late
+   * call never closes a run this process began. Returns how many it closed,
+   * or undefined when the database could not be written (call again later).
    */
-  closeInterrupted(): number {
-    return this.guarded("close interrupted", 0, (db) => db.run(
-      "UPDATE memory_runs SET outcome = 'failed', reason = 'Tomo stopped before it finished', ended_at = ? WHERE outcome = 'running'",
-      this.now(),
+  closeInterrupted(before: number): number | undefined {
+    return this.guarded<number | undefined>("close interrupted", undefined, (db) => db.run(
+      "UPDATE memory_runs SET outcome = 'failed', reason = 'Tomo stopped before it finished', ended_at = ? WHERE outcome = 'running' AND started_at < ?",
+      this.now(), before,
     ));
   }
 }

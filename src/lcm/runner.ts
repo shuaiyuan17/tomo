@@ -298,6 +298,10 @@ export class RollupRunner {
    * Tried again at the start of the next check (the next timer, never a
    * loop), so a row is not left `running` until a restart fails it.
    */
+  /** When this runner was built: runs begun before it belong to an earlier process. */
+  private readonly startedAt = Date.now();
+  /** The earlier process's unfinished runs have been closed (see closeInterrupted). */
+  private interruptedClosed = false;
   private unfinished = new Map<number, { outcome: Parameters<MemoryRuns["finish"]>[1]; reason?: string; endedAt: number }>();
 
   constructor(agent: Agent, cooldowns?: NudgeCooldownStore, memory?: Partial<MemoryPassDeps>, runs?: Pick<MemoryRuns, "begin" | "finish" | "skipped" | "closeInterrupted">) {
@@ -330,11 +334,23 @@ export class RollupRunner {
     }
   }
 
+  /**
+   * Close the runs the last process left `running` (it stopped mid-turn):
+   * at start, and at the start of each later check until it has succeeded
+   * once (the database may be busy at start). Only runs begun before this
+   * runner was built, so a late retry never closes one of this process's.
+   */
+  private closeInterrupted(): void {
+    if (this.interruptedClosed) return;
+    const closed = this.runs.closeInterrupted(this.startedAt);
+    if (closed === undefined) return;
+    this.interruptedClosed = true;
+    if (closed > 0) log.info({ closed }, "Memory runs left running by the last process recorded as failed");
+  }
+
   start(): void {
     log.info("Rollup runner started (hourly)");
-    // A memory step that was running when the last process stopped did not finish.
-    const closed = this.runs.closeInterrupted();
-    if (closed > 0) log.info({ closed }, "Memory runs left running by the last process recorded as failed");
+    this.closeInterrupted();
     this.initialTimer = setTimeout(() => this.runCheckAll(), INITIAL_DELAY_MS);
     this.timer = setInterval(() => this.runCheckAll(), CHECK_INTERVAL_MS);
   }
@@ -373,6 +389,7 @@ export class RollupRunner {
 
   private async checkAll(): Promise<void> {
     // Before the daytime gate: a finish that failed is not held to the rollup hours.
+    this.closeInterrupted();
     this.retryUnfinished();
     if (!isDaytime()) {
       log.debug("Rollup check deferred (outside daytime hours)");

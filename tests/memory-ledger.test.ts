@@ -212,20 +212,26 @@ describe("memory_runs", () => {
     } finally { db.close(); }
   });
 
-  it("runs left running are failed at start; a database that fails is logged, never thrown", () => {
+  it("runs left running before this process started are failed, never one it began; a database that fails is logged, never thrown", () => {
     const runs = new MemoryRuns({ dbPath, now: () => now });
     runs.begin("pass", "2026-12-12");
-    expect(runs.closeInterrupted()).toBe(1);
+    const processStart = now + 1;
+    now += 10;
+    runs.begin("pass", "2026-12-13");
+    expect(runs.closeInterrupted(processStart)).toBe(1);
+    expect(runs.closeInterrupted(processStart)).toBe(0);
     const db = openTomoDb(dbPath, { readOnly: true });
     try {
       expect(readMemoryRuns(db, "pass", ["2026-12-12"])).toMatchObject([{ outcome: "failed", reason: "Tomo stopped before it finished" }]);
+      expect(readMemoryRuns(db, "pass", ["2026-12-13"])).toMatchObject([{ outcome: "running" }]);
     } finally { db.close(); }
     const broken = new MemoryRuns({ dbPath, db: () => { throw new Error("damaged"); } });
     expect(broken.begin("pass", "2026-12-12")).toBeUndefined();
     // A finish that could not be written says so, for the caller to try again.
     expect(broken.finish(1, "done")).toBe(false);
     expect(() => broken.skipped("pass", "2026-12-12", "x")).not.toThrow();
-    expect(broken.closeInterrupted()).toBe(0);
+    // Undefined, not 0: the caller tries again on its next check.
+    expect(broken.closeInterrupted(now)).toBeUndefined();
   });
 
   it("the run that speaks for a period: done first, then the latest attempt that carried the step, a skip only alone", () => {
@@ -235,6 +241,27 @@ describe("memory_runs", () => {
     expect(decisiveRun([run(1, "ran"), run(2, "failed"), run(3, "skipped")])?.id).toBe(2);
     expect(decisiveRun([run(1, "skipped"), run(2, "skipped")])?.id).toBe(2);
     expect(decisiveRun([])).toBeUndefined();
+  });
+
+  it("a forced-compaction skip never outranks an attempt at that day, before or after it", () => {
+    const runs = new MemoryRuns({ dbPath, now: () => now });
+    const earlier = runs.begin("pass", "2026-12-10");
+    runs.finish(earlier, "failed", "the turn did not complete");
+    now += 1000;
+    runs.skipped("pass", "2026-12-10", SKIP_FORCED_COMPACTION);
+    runs.skipped("pass", "2026-12-11", SKIP_FORCED_COMPACTION);
+    now += 1000;
+    const later = runs.begin("pass", "2026-12-11");
+    runs.finish(later, "ran", "the rollup did not land");
+    runs.skipped("pass", "2026-12-12", SKIP_FORCED_COMPACTION);
+    now += 1000;
+    const done = runs.begin("pass", "2026-12-12");
+    runs.finish(done, "done");
+    const db = openTomoDb(dbPath, { readOnly: true });
+    try {
+      const pick = (day: string) => decisiveRun(readMemoryRuns(db, "pass", [day]))?.outcome;
+      expect([pick("2026-12-10"), pick("2026-12-11"), pick("2026-12-12")]).toEqual(["failed", "ran", "done"]);
+    } finally { db.close(); }
   });
 
   it("a skip is one row per job, period and reason, however often it is recorded", () => {
@@ -321,7 +348,7 @@ describe("tomo memory status", () => {
     expect(dayRows[0]).toMatch(/^2026-12-14\s+not due yet\s+0\s+2$/);
     expect(dayRows[1]).toMatch(/^2026-12-13\s+done\s+1\s+0$/);
     expect(dayRows[2]).toMatch(/^2026-12-12\s+skipped \(the context is too full\)\s+0\s+0$/);
-    expect(dayRows[3]).toContain("skipped (forced compaction took the day)");
+    expect(dayRows[3]).toContain("skipped (forced compaction took part or all of the day)");
     expect(dayRows[4]).toContain("failed (the turn did not complete)");
     expect(dayRows[5]).toMatch(/^2026-12-09\s+ran, rollup not landed\s+0\s+0$/);
     expect(dayRows[13]).toMatch(/^2026-12-01\s+none recorded/);

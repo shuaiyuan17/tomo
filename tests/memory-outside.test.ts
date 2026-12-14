@@ -1,5 +1,5 @@
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, linkSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 
@@ -16,7 +16,7 @@ afterAll(() => rmSync(ROOT, { recursive: true, force: true }));
 const { MemoryStore } = await import("../src/memory/store.js");
 const { MemoryLedger } = await import("../src/memory/ledger.js");
 const { openTomoDb, closeSharedTomoDbs, sharedTomoDb } = await import("../src/db/index.js");
-const { scanMemoryFiles, recordOutsideEdits, planOutsideEdits } = await import("../src/memory/outside.js");
+const { scanMemoryFiles, scanMemoryFilesAsync, recordOutsideEdits, planOutsideEdits } = await import("../src/memory/outside.js");
 const { runMemoryVerify } = await import("../src/memory/verify.js");
 const { selectVerifyRows, agedOut } = await import("../src/memory/verify-input.js");
 const { fixMissing, insertMemoryChecks } = await import("../src/memory/checks.js");
@@ -208,13 +208,13 @@ describe("outside rows and the rest of the loop", () => {
   it("status counts them per day and in one line, without paths; before the first scan it says there is no baseline", () => {
     const status = () => memoryStatusReport({ dbPath, memoryDir: mem, missedPath: join(dir, "data", "missed.jsonl"), now: new Date(now) });
     writer().writeFile(OWNER, "a.md", topic("- a\n"), "new");
-    expect(status()).toContain("Edits outside the memory tools: no baseline yet (the next nightly check takes one)");
+    expect(status()).toContain("Edits outside the memory tools: no scan yet (the next nightly check takes a baseline)");
     scanNow();
     hand("private/money.md", topic("- SECRET balance\n"));
     hand("a.md", topic("- a by hand\n"));
     scanNow();
     const out = status();
-    expect(out).toContain("Edits outside the memory tools in the last 14 days: 2 to 2 files (found by the nightly scan; recorded without text, not checked)");
+    expect(out).toContain("Edits outside the memory tools in the last 14 days: 2 to 2 files (found by the nightly scan, dated when found; recorded without text, not checked); last complete scan 2026-12-15 03:12\n");
     expect(out).toMatch(/^2026-12-15\s+.*\s3\s+1 waiting, 2 outside the tools$/m);
     expect(out).toContain("Writes in the last 14 days by origin: outside 2, turn 1");
     expect(out).not.toContain("money.md");
@@ -229,5 +229,100 @@ describe("outside rows and the rest of the loop", () => {
     expect(out.text).toContain("Edits outside the memory tools: 1 would be recorded (0 created, 1 changed, 0 deleted)");
     const ro = openTomoDb(dbPath, { readOnly: true });
     try { expect(ro.all("SELECT * FROM memory_writes")).toEqual([]); } finally { ro.close(); }
+  });
+});
+
+describe("review round 1", () => {
+  it("a hand edit that a later tool write hid from the disk is still recorded: the tool's before-version is not the known one", () => {
+    const s = writer();
+    s.writeFile(OWNER, "a.md", topic("- a\n"), "new");
+    scanNow();
+    hand("a.md", topic("- a, by hand\n"));
+    s.strReplace(OWNER, "a.md", "- a, by hand", "- a, by hand, then by the tool");
+    expect(scanNow().recorded).toBe(1);
+    expect(outsideRows()).toMatchObject([{ path: "a.md", tool: "write", before_version: memoryVersion(topic("- a\n")), after_version: memoryVersion(topic("- a, by hand\n")) }]);
+    // A file made by hand and then appended to by a tool: created.
+    hand("b.md", topic("- b by hand\n"));
+    s.append(OWNER, "b.md", "- and by the tool");
+    expect(scanNow().recorded).toBe(1);
+    expect(outsideRows().at(-1)).toMatchObject({ path: "b.md", before_version: null, after_version: memoryVersion(topic("- b by hand\n")) });
+  });
+
+  it("a folder whose entries cannot be looked at makes the scan incomplete, never a delete", () => {
+    hand("private/health.md", topic("- x\n"));
+    scanNow();
+    // Readable (listable) but not searchable: lstat of its entries fails.
+    chmodSync(join(mem, "private"), 0o444);
+    try {
+      expect(scanNow()).toEqual({ baseline: false, recorded: 0, partial: true });
+    } finally { chmodSync(join(mem, "private"), 0o755); }
+    expect(outsideRows()).toEqual([]);
+    expect(scanNow().recorded).toBe(0);
+  });
+
+  it("a file replaced by a link or a hard link, or under a linked folder, keeps its last version: never a delete", () => {
+    hand("a.md", topic("- a\n"));
+    hand("b.md", topic("- b\n"));
+    mkdirSync(join(mem, "work"));
+    hand("work/c.md", topic("- c\n"));
+    scanNow();
+    const elsewhere = join(dir, "elsewhere");
+    mkdirSync(elsewhere);
+    writeFileSync(join(elsewhere, "a.md"), "other");
+    unlinkSync(join(mem, "a.md"));
+    symlinkSync(join(elsewhere, "a.md"), join(mem, "a.md"));
+    linkSync(join(mem, "b.md"), join(elsewhere, "b-link.md"));
+    rmSync(join(mem, "work"), { recursive: true });
+    mkdirSync(join(elsewhere, "work"));
+    symlinkSync(join(elsewhere, "work"), join(mem, "work"));
+    expect(scanNow()).toEqual({ baseline: false, recorded: 0, partial: false });
+    expect(db().all<{ path: string }>("SELECT path FROM memory_file_versions ORDER BY path").map((r) => r.path)).toEqual(["a.md", "b.md", "work/c.md"]);
+  });
+
+  it("the first baseline takes the ledger's version for a file a tool wrote during the walk: the next scan finds nothing", () => {
+    const s = writer();
+    s.writeFile(OWNER, "a.md", topic("- a\n"), "new");
+    now += MIN;
+    const scan = scanMemoryFiles(mem, now);
+    s.strReplace(OWNER, "a.md", "- a", "- a, during the walk");
+    expect(recordOutsideEdits(db(), scan, now)).toMatchObject({ baseline: true, recorded: 0 });
+    expect(scanNow().recorded).toBe(0);
+    expect(outsideRows()).toEqual([]);
+  });
+
+  it("a ledger row for a path the scan does not cover (an attachment) is not compared: no delete every night", () => {
+    scanNow();
+    db().run("INSERT INTO memory_writes (at, origin, tool, path, before_version, after_version, removed, added, verified) VALUES (?, 'turn', 'write', 'incoming-files/x.md', NULL, 'abc123abc123', '', '- x', 'unverified')", now);
+    expect(scanNow().recorded).toBe(0);
+    expect(scanNow().recorded).toBe(0);
+  });
+
+  it("status says when the last complete scan was, flags it after two days, and says when the attempts since were incomplete", () => {
+    const status = (at = now) => memoryStatusReport({ dbPath, memoryDir: mem, missedPath: join(dir, "data", "missed.jsonl"), now: new Date(at) });
+    // Only incomplete attempts: never "takes a baseline" forever.
+    db().run("INSERT INTO memory_outside_scan (one, at, ledger_id, tried_at, partial) VALUES (1, NULL, NULL, ?, 1)", now);
+    expect(status()).toContain("Edits outside the memory tools: no complete scan yet, so no baseline; the last attempt, 2026-12-15 03:10, was incomplete");
+    scanNow();
+    expect(status()).toMatch(/last complete scan 2026-12-15 03:11\n/);
+    expect(status(now + 3 * DAY)).toContain("last complete scan 2026-12-15 03:11 STALE (over 2 days)");
+    mkdirSync(join(mem, "locked"));
+    chmodSync(join(mem, "locked"), 0o000);
+    try { scanNow(); } finally { chmodSync(join(mem, "locked"), 0o755); }
+    expect(status()).toContain("last complete scan 2026-12-15 03:11; the last attempt, 2026-12-15 03:12, was incomplete");
+  });
+
+  it("the daemon's walk hands the event loop back while it reads, inside the same budget", async () => {
+    for (let i = 0; i < 30; i++) hand(`f${i}.md`, `- ${i}\n`);
+    let ranDuring = false;
+    let done = false;
+    setImmediate(() => { ranDuring = !done; });
+    const scan = await scanMemoryFilesAsync(mem, now, { yieldMs: 0 }).finally(() => { done = true; });
+    expect(ranDuring).toBe(true);
+    expect(scan.files).toHaveLength(30);
+    expect(scan.complete).toBe(true);
+    // The overall budget still holds: past it, the scan is incomplete.
+    let t = 0;
+    const slow = await scanMemoryFilesAsync(mem, now, { yieldMs: 0, budgetMs: 5, clock: () => (t += 1) });
+    expect(slow.complete).toBe(false);
   });
 });

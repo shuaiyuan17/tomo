@@ -150,6 +150,22 @@ describe("the evidence lens marks a correction", () => {
     expect(status()).toContain("Owner corrections in the last 30 days (as the check's evidence lens recognised them): 0");
   });
 
+  it("a grouped entry's correction flag marks only the changes that removed something: a pure append in the group is not a correction", async () => {
+    const s = writer();
+    s.writeFile(OWNER, "a.md", topic(`${OLD}\n`), "new");
+    now += MIN;
+    await check(allPass);
+    s.strReplace(OWNER, "a.md", OLD, NEW);
+    s.append(OWNER, "a.md", "- Bring the insurance card.");
+    now += MIN;
+    const r = await check((list) => [{ ids: list, evidence: { verdict: "pass", correction: true }, temporal: pass, preservation: pass, placement: pass }]);
+    expect(r.corrections).toBe(1);
+    expect(db().all<{ id: number; correction: number }>("SELECT id, correction FROM memory_writes ORDER BY id")).toEqual([
+      { id: 1, correction: 0 }, { id: 2, correction: 1 }, { id: 3, correction: 0 },
+    ]);
+    expect(correctionSummary(db(), 0).total).toBe(1);
+  });
+
   it("follows the corrected line back through a move; a re-check finding that quoted it first counts as flagged", async () => {
     const s = writer();
     s.writeFile(as("upkeep:2026-W49"), "notes.md", topic(`${OLD}\n`), "new");

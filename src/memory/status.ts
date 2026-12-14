@@ -25,7 +25,7 @@ import {
   readMemoryFile,
 } from "../workspace/memory-index.js";
 import { correctionSummary, MEMORY_CHECK_PARK_AFTER, memoryCheckStatusCounts, openMemoryCheckSummary, readMemoryChecksSince } from "./checks.js";
-import { hasOutsideSchema } from "./outside.js";
+import { hasOutsideSchema, readOutsideScanState } from "./outside.js";
 import { RECHECK_AFTER_DAYS, RECHECK_FILES_PER_NIGHT } from "./recheck.js";
 import { countMissedWrites } from "./ledger.js";
 import { agedOut, gaveUp, isOwnerConversationOrigin, verifyRowBytes, VERIFY_MAX_AGE_DAYS, VERIFY_MAX_ATTEMPTS } from "./verify-input.js";
@@ -33,6 +33,8 @@ import { memoryRunOrigin, OUTSIDE_ORIGIN } from "./origin.js";
 import { decisiveRun, readMemoryRuns, type MemoryRunRow } from "./runs.js";
 
 export const MEMORY_STATUS_DAYS = 14;
+/** A last complete outside-edit scan older than this is flagged. */
+const OUTSIDE_SCAN_STALE_DAYS = 2;
 /** The owner's corrections are counted over this many days. */
 export const MEMORY_CORRECTION_DAYS = 30;
 const MEMORY_STATUS_WEEKS = 3;
@@ -175,13 +177,19 @@ function checkLines(db: TomoDb, today: Date, now: Date, withChecks: boolean, act
 function gapLines(db: TomoDb, today: Date, now: Date): string[] {
   if (!hasOutsideSchema(db)) return ["Outside edits, re-check and corrections: not in the database yet (restart Tomo)"];
   const since = dayStart(today, -(MEMORY_STATUS_DAYS - 1)).getTime();
-  const baseline = db.get<{ at: number }>("SELECT at FROM memory_outside_scan WHERE one = 1");
+  const scan = readOutsideScanState(db);
   const outside = db.get<{ n: number; files: number }>(
     "SELECT count(*) AS n, count(DISTINCT path) AS files FROM memory_writes WHERE origin = ? AND at >= ?", OUTSIDE_ORIGIN, since,
   );
-  const outsideLine = baseline
-    ? `Edits outside the memory tools in the last ${MEMORY_STATUS_DAYS} days: ${Number(outside?.n ?? 0)} to ${Number(outside?.files ?? 0)} file${Number(outside?.files ?? 0) === 1 ? "" : "s"} (found by the nightly scan; recorded without text, not checked)`
-    : "Edits outside the memory tools: no baseline yet (the next nightly check takes one)";
+  const stamp = (ms: number) => { const d = new Date(ms); return `${localDateTag(d)} ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`; };
+  const lastTry = scan?.partial ? `; the last attempt, ${stamp(scan.triedAt)}, was incomplete (a folder or file could not be looked at, or it ran out of time)` : "";
+  let outsideLine: string;
+  if (!scan) outsideLine = "Edits outside the memory tools: no scan yet (the next nightly check takes a baseline)";
+  else if (!scan.complete) outsideLine = `Edits outside the memory tools: no complete scan yet, so no baseline${lastTry}`;
+  else {
+    const stale = now.getTime() - scan.complete.at > OUTSIDE_SCAN_STALE_DAYS * DAY_MS ? ` STALE (over ${OUTSIDE_SCAN_STALE_DAYS} days)` : "";
+    outsideLine = `Edits outside the memory tools in the last ${MEMORY_STATUS_DAYS} days: ${Number(outside?.n ?? 0)} to ${Number(outside?.files ?? 0)} file${Number(outside?.files ?? 0) === 1 ? "" : "s"} (found by the nightly scan, dated when found; recorded without text, not checked); last complete scan ${stamp(scan.complete.at)}${stale}${lastTry}`;
+  }
   const judged = Number(db.get<{ n: number }>("SELECT count(*) AS n FROM memory_rechecks WHERE checked_at >= ?", now.getTime() - RECHECK_AFTER_DAYS * DAY_MS)?.n ?? 0);
   const rf = db.get<{ open: number | null; total: number }>("SELECT sum(CASE WHEN status = 'open' THEN 1 ELSE 0 END) AS open, count(*) AS total FROM memory_checks WHERE kind = 'recheck'");
   const recheckLine = `Re-check of old content (temporal lens, about ${RECHECK_FILES_PER_NIGHT} files a night when the changes leave room): ${judged} file${judged === 1 ? "" : "s"} judged in the last ${RECHECK_AFTER_DAYS} days; its findings: ${Number(rf?.open ?? 0)} open of ${Number(rf?.total ?? 0)}`;

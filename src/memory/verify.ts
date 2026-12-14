@@ -32,7 +32,6 @@
 // group changes nothing here and it runs whatever the summon state. Its
 // prompt, its tool results and its findings reach only the check's own CLI
 // child and tomo.db; the log gets counts and harness-made reasons only.
-import { realpathSync } from "node:fs";
 import type { TomoDb } from "../db/index.js";
 import { sharedTomoDb } from "../db/index.js";
 import { localDateTag } from "../lcm/blocks.js";
@@ -43,8 +42,8 @@ import { isGroupSessionKey } from "../sessions/keys.js";
 import { groupRecallSourcesOf } from "../mcp/recall-tools.js";
 import type { SessionStore } from "../sessions/store.js";
 import { attributeCorrection, insertMemoryChecks } from "./checks.js";
-import { hasOutsideSchema, recordOutsideEdits, scanMemoryFiles, type MemoryScan, type OutsideResult } from "./outside.js";
-import { dueRecheckFiles, pickRecheckFiles, readRecheckItems, RECHECK_FILES_PER_NIGHT, RECHECK_MAX_BYTES, RECHECK_SYSTEM_PROMPT, RecheckReport, recheckPrompt, recordRechecks, type RecheckCandidate } from "./recheck.js";
+import { hasOutsideSchema, recordOutsideEdits, scanMemoryFilesAsync, type MemoryScan, type OutsideResult } from "./outside.js";
+import { dueRecheckFiles, pickRecheckFiles, markRecheckOffered, readRecheckItems, RECHECK_FILES_PER_NIGHT, RECHECK_MAX_BYTES, RECHECK_SYSTEM_PROMPT, RecheckReport, recheckPrompt, recordRechecks, type RecheckCandidate, type RecheckItem } from "./recheck.js";
 import type { MemoryStore } from "./store.js";
 import { ageOutUnverified, chunkVerifyRows, countVerifyAttempt, giveUpUnverified, refundVerifyAttempt, selectVerifyRows, VERIFY_CHUNK_MAX_BYTES, VERIFY_CHUNK_MAX_ROWS, VERIFY_NIGHT_MAX_BYTES, verifyRowFile, type VerifyChunk } from "./verify-input.js";
 import { VERIFY_SYSTEM_PROMPT, verifyChunkPrompt } from "./verify-prompt.js";
@@ -94,6 +93,8 @@ export interface MemoryVerifyDeps {
   /** The re-check's file and byte limits (default RECHECK_FILES_PER_NIGHT, RECHECK_MAX_BYTES). */
   recheckMaxFiles?: number;
   recheckMaxBytes?: number;
+  /** How often the folder scan hands the event loop back (default OUTSIDE_SCAN_YIELD_MS). */
+  scanYieldMs?: number;
   /** Recall over the owner's DM; undefined when there is no owner (the run is skipped). */
   recall: VerifyRecallSource | undefined;
   /** One isolated check session (sdkVerifySession; a fake in tests). */
@@ -288,13 +289,14 @@ export const RECHECK_SKIPPED = {
 } as const;
 
 /** The outside-edit scan and the files due for the re-check, before the claim. Never throws. */
-function scanBeforeClaim(deps: MemoryVerifyDeps, db: () => TomoDb, started: number): { scan?: MemoryScan; outside?: OutsideResult; due: RecheckCandidate[] } {
+async function scanBeforeClaim(deps: MemoryVerifyDeps, db: () => TomoDb, started: number): Promise<{ scan?: MemoryScan; outside?: OutsideResult; due: RecheckCandidate[] }> {
   if (!deps.memoryDir) return { due: [] };
   let scan: MemoryScan;
   try {
     const conn = db();
     if (!hasOutsideSchema(conn)) return { due: [] };
-    scan = scanMemoryFiles(deps.memoryDir, started);
+    // In the daemon: a walk that hands the event loop back, so chat handling goes on meanwhile.
+    scan = await scanMemoryFilesAsync(deps.memoryDir, started, deps.scanYieldMs !== undefined ? { yieldMs: deps.scanYieldMs } : {});
   } catch (err) {
     log.warn({ err: errorText(err) }, "Memory check: the memory folder could not be scanned (no outside-edit scan, no re-check tonight)");
     return { due: [] };
@@ -336,7 +338,7 @@ export async function runMemoryVerify(deps: MemoryVerifyDeps, signal: AbortSigna
   // Before the input is built: edits made outside the memory tools go into
   // the ledger (never checked: recorded not-checked), and the files due for
   // the re-check are known, so a night with no change but files due runs.
-  const { scan, outside, due } = scanBeforeClaim(deps, db, started);
+  const { scan, outside, due } = await scanBeforeClaim(deps, db, started);
   const withOutside = outside ? { outside } : {};
 
   // One write transaction decides it all (claimVerifyRun): another check
@@ -525,8 +527,26 @@ export async function runMemoryVerify(deps: MemoryVerifyDeps, signal: AbortSigna
   const picked = recheckSkip ? [] : pickRecheckFiles(due.filter((f) => !changedFiles.has(f.path)), recheckBudget, deps.recheckMaxFiles ?? RECHECK_FILES_PER_NIGHT);
   if (!recheckSkip && picked.length === 0) recheckSkip = due.some((f) => !changedFiles.has(f.path)) ? RECHECK_SKIPPED.budget : RECHECK_SKIPPED.none;
   if (!recheckSkip) {
-    const items = readRecheckItems(scanRoot(deps.memoryDir!), picked);
-    if (items.length > 0) {
+    let items: RecheckItem[] = [];
+    try {
+      const read = readRecheckItems(deps.memoryDir!, picked);
+      items = read.items;
+      // A picked file gone or blank since the scan still takes its turn: to the back of the line.
+      if (read.dropped.length > 0) {
+        const conn = db();
+        conn.transaction(() => {
+          holdClaim(conn, runId, now());
+          markRecheckOffered(conn, read.dropped, now());
+        });
+      }
+    } catch (err) {
+      if (!lose(err)) {
+        log.warn({ err: errorText(err) }, "Memory check: the re-check could not read the memory folder");
+        stop("failed", "the re-check: the memory folder could not be read");
+      }
+      items = [];
+    }
+    if (items.length > 0 && !lost) {
       const part = "the re-check: ";
       const report = new RecheckReport(items);
       const failure = await session(
@@ -600,10 +620,6 @@ export async function runMemoryVerify(deps: MemoryVerifyDeps, signal: AbortSigna
   return result;
 }
 
-/** The memory folder's real path (the re-check reads under it). */
-function scanRoot(memoryDir: string): string {
-  return realpathSync(memoryDir);
-}
 
 /**
  * Write a run's outcome, only over its own `running` row (another check may

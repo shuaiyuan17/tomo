@@ -7,6 +7,9 @@
 // current that has since passed, or that the owner's conversation shows has
 // changed?
 //
+// It covers a file's first RECHECK_FILE_MAX_BYTES (16 KB): only that is
+// shown and judged, and a judged file counts as re-checked at its version.
+//
 // The rotation: about RECHECK_FILES_PER_NIGHT files a night, never judged
 // first, then the longest since they were last offered. A file whose version
 // is the one last judged, judged within RECHECK_AFTER_DAYS, is skipped. Not
@@ -21,6 +24,7 @@
 //
 // PRIVATE: the files' text goes to the check's own isolated session only
 // (the changes' session rules: memory/verify-session.ts); the log gets counts.
+import { realpathSync } from "node:fs";
 import { join } from "node:path";
 import type { TomoDb } from "../db/index.js";
 import { isArchiveMemoryPath, isJournalMemoryPath, memoryVersion, readMemoryFile } from "../workspace/memory-index.js";
@@ -33,7 +37,7 @@ import { VERIFY_CHUNK_MAX_BYTES } from "./verify-input.js";
 export const RECHECK_FILES_PER_NIGHT = 10;
 /** A file judged at its current version is not re-checked again for this many days. */
 export const RECHECK_AFTER_DAYS = 60;
-/** One file is shown up to this much (the rest: memory_read). */
+/** One file is shown up to this much; the re-check covers only what is shown (a file's first 16 KB). */
 export const RECHECK_FILE_MAX_BYTES = 16 * 1024;
 /** The re-check's share of a night is at most one check session's worth. */
 export const RECHECK_MAX_BYTES = VERIFY_CHUNK_MAX_BYTES;
@@ -99,7 +103,8 @@ export function dueRecheckFiles(db: TomoDb, scan: MemoryScan, now: number, exclu
 
 /**
  * Tonight's files: in rotation order, up to `max` files and `budget` bytes.
- * None when even the first does not fit: the changes used the night.
+ * A file that does not fit what is left is passed over tonight (it stays at
+ * the head of the line for a night with room) and the next ones are tried.
  */
 export function pickRecheckFiles(due: readonly RecheckCandidate[], budget: number, max = RECHECK_FILES_PER_NIGHT): RecheckCandidate[] {
   const out: RecheckCandidate[] = [];
@@ -107,7 +112,7 @@ export function pickRecheckFiles(due: readonly RecheckCandidate[], budget: numbe
   for (const f of due) {
     if (out.length >= max) break;
     const size = recheckFileBytes(f.bytes);
-    if (used + size > budget) break;
+    if (used + size > budget) continue;
     out.push(f);
     used += size;
   }
@@ -116,22 +121,36 @@ export function pickRecheckFiles(due: readonly RecheckCandidate[], budget: numbe
 
 /**
  * Read the picked files now, the way the memory tools read (no links, inside
- * memory/). A file gone or unreadable since the scan is left out. The version
- * is the one read now.
+ * memory/). A file gone, unreadable or blank since the scan is left out and
+ * listed in `dropped` (it is marked offered, so it does not head the line
+ * forever). The version is the one read now. Throws when the memory folder
+ * itself cannot be resolved.
  */
-export function readRecheckItems(memoryRoot: string, files: readonly RecheckCandidate[]): RecheckItem[] {
+export function readRecheckItems(memoryDir: string, files: readonly RecheckCandidate[]): { items: RecheckItem[]; dropped: string[] } {
+  const memoryRoot = realpathSync(memoryDir);
   const items: RecheckItem[] = [];
+  const dropped: string[] = [];
   for (const f of files) {
     let read: ReturnType<typeof readMemoryFile>;
-    try { read = readMemoryFile(join(memoryRoot, ...f.path.split("/")), memoryRoot, false); } catch { continue; }
-    if (read === null || "refused" in read) continue;
+    try { read = readMemoryFile(join(memoryRoot, ...f.path.split("/")), memoryRoot, false); } catch { dropped.push(f.path); continue; }
+    if (read === null || "refused" in read) { dropped.push(f.path); continue; }
     const whole = read.bytes.toString("utf8");
-    if (!whole.trim()) continue;
+    if (!whole.trim()) { dropped.push(f.path); continue; }
     const all = whole.split("\n");
     const shown = capLines(all, RECHECK_FILE_MAX_BYTES);
     items.push({ n: items.length + 1, path: f.path, version: memoryVersion(read.bytes), text: shown.text, truncated: shown.truncated, lines: all.length });
   }
-  return items;
+  return { items, dropped };
+}
+
+/** These files were offered but not judged (gone or blank when read): to the back of the rotation. Inside the caller's transaction. */
+export function markRecheckOffered(db: TomoDb, paths: readonly string[], now: number): void {
+  for (const path of paths) {
+    db.run(
+      "INSERT INTO memory_rechecks (path, version, checked_at, offered_at) VALUES (?, NULL, NULL, ?) ON CONFLICT (path) DO UPDATE SET offered_at = excluded.offered_at",
+      path, now,
+    );
+  }
 }
 
 export const RECHECK_SYSTEM_PROMPT = `You are the nightly memory re-check of Tomo, a personal assistant. Tomo keeps its long-term memory as Markdown files. Most of a file was written long ago and nobody has looked at it since. You read a few such files, listed in the user message, through one lens, \`temporal\`, and report with ${REPORT_RECHECKS_TOOL}. You change nothing: you have no tool that writes, and nothing you write outside ${REPORT_RECHECKS_TOOL} is read by anyone.
@@ -172,7 +191,7 @@ export function renderRecheckItem(item: RecheckItem): string[] {
   const shownLines = item.text.split("\n");
   const out = [`### file ${item.n}: ${item.path}`, ""];
   out.push(...shownLines.map((l, i) => `${i + 1}| ${l}`));
-  if (item.truncated) out.push("", `Only the first ${shownLines.length} of its ${item.lines} lines are shown: memory_read ${item.path} with an offset for the rest.`);
+  if (item.truncated) out.push("", `Only the first ${shownLines.length} of its ${item.lines} lines are shown. Judge only these: the rest of the file is not under review tonight.`);
   return out;
 }
 

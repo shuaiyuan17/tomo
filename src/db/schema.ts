@@ -271,10 +271,12 @@ export const TOMO_DB_MIGRATIONS: readonly Migration[] = [
           offered_at INTEGER NOT NULL
         ) STRICT;
         -- Edits made outside the memory tools (src/memory/outside.ts): every
-        -- memory file's version as the last nightly scan saw it (key: the
-        -- folded path), and in memory_outside_scan (one row) when that scan
-        -- ran and the highest memory_writes id it had accounted for. No row
-        -- there: no baseline yet, and the first scan takes one silently.
+        -- memory file's version as the last complete nightly scan saw it
+        -- (key: the folded path). memory_outside_scan (one row): at /
+        -- ledger_id, when the last complete scan ran and the highest
+        -- memory_writes id it accounted for (NULL: no baseline yet, the
+        -- first complete scan takes one silently); tried_at / partial, the
+        -- last attempt and whether it was incomplete.
         CREATE TABLE memory_file_versions (
           key TEXT PRIMARY KEY,
           path TEXT NOT NULL,
@@ -282,8 +284,10 @@ export const TOMO_DB_MIGRATIONS: readonly Migration[] = [
         ) STRICT;
         CREATE TABLE memory_outside_scan (
           one INTEGER PRIMARY KEY CHECK (one = 1),
-          at INTEGER NOT NULL,
-          ledger_id INTEGER NOT NULL
+          at INTEGER,
+          ledger_id INTEGER,
+          tried_at INTEGER NOT NULL,
+          partial INTEGER NOT NULL DEFAULT 0
         ) STRICT;
       `);
     },

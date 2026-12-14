@@ -8,7 +8,7 @@ import { readAllMemoryChecks, readUnresolvedMemoryChecks, type MemoryCheckRow } 
 import { memoryLedgerMissedPath } from "../memory/ledger.js";
 import { memoryStatusReport } from "../memory/status.js";
 import { TOMO_SESSION_KEY_ENV } from "../restart-reason.js";
-import { isGroupSessionKey } from "../sessions/keys.js";
+import { isGroupSessionKey, isTaskSessionKey } from "../sessions/keys.js";
 
 /**
  * `tomo memory`: how the memory jobs are doing. `status` and `checks` are
@@ -22,11 +22,17 @@ export const memoryCommand = new Command("memory")
  * A group's shell (it inherits $TOMO_SESSION_KEY) gets no answer: these
  * commands are about the owner's private memory. A sandboxed group shell could
  * not open the database anyway; this covers the one a group's owner
- * unsandboxed.
+ * unsandboxed. The commands that print finding text or run the check
+ * (`checks`, `verify`) refuse a sub-session's shell (`task:` keys) too:
+ * findings quote private memory, and a sub-session's report goes wherever
+ * its brief says.
  */
 export function memoryStatusRefusal(env: NodeJS.ProcessEnv = process.env, command = "tomo memory status"): string | undefined {
   const key = env[TOMO_SESSION_KEY_ENV]?.trim();
-  return key && isGroupSessionKey(key) ? `${command} is for the owner's own conversation, not a group's.` : undefined;
+  if (!key) return undefined;
+  if (isGroupSessionKey(key)) return `${command} is for the owner's own conversation, not a group's.`;
+  if (command !== "tomo memory status" && isTaskSessionKey(key)) return `${command} is for the owner's own conversation, not a sub-session's.`;
+  return undefined;
 }
 
 function refuseFromGroup(command: string): void {

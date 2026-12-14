@@ -137,6 +137,26 @@ export interface ParkedLink {
   usageBaseline?: UsageBaseline;
 }
 
+/**
+ * What the session of `runtime` has to be told when it next takes a turn: the
+ * transcript records after `sinceSeq` up to `untilSeq`, said while the
+ * conversation ran on another runtime (see `SessionEntry.handoff`).
+ */
+export interface OwedHandoff {
+  runtime: RuntimeId;
+  /** The last seq that session had seen. */
+  sinceSeq: number;
+  /** The last seq when the conversation moved to it: what comes after, it sees itself. */
+  untilSeq: number;
+  /**
+   * Records of the range that are not told: the input of the turn the switch
+   * was made for, which went to that session in its own prompt.
+   */
+  skip?: number[];
+  /** When it was recorded (ms): a hand-off owed for too long is dropped (see HANDOFF_MAX_AGE_MS). */
+  at?: number;
+}
+
 /** The session a key resumes, and the runtime that session belongs to. */
 export interface SessionLink {
   runtime: RuntimeId;
@@ -164,6 +184,23 @@ export interface SessionEntry {
    * before it do not change. An older build keeps the field as it finds it.
    */
   parked?: Partial<Record<RuntimeId, ParkedLink>>;
+  /**
+   * The hand-off owed to the session the key moved to on its last runtime
+   * switch, until a turn that carried it completed. Written only by
+   * `switchRuntimeLink` (set or removed with the move) and removed by
+   * `settleHandoff`; read only through `owedHandoff`. Absent on every entry
+   * that never switched, so files from before it do not change.
+   */
+  handoff?: OwedHandoff;
+  /**
+   * The last transcript seq before the key's current conversation began
+   * (`/new`): a first switch to another runtime hands over nothing at or
+   * before it. Written by `markConversationStart` only while the OpenCode
+   * runtime is on, and carried by every write that moves the key's
+   * conversation to a new entry; read only through `conversationStartSeq`.
+   * Absent otherwise, so files from before it do not change.
+   */
+  startSeq?: number;
   /** Channel session key (e.g. "telegram:12345" or "dm:shuai") */
   channelKey: string;
   /** When this session was created */

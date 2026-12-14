@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { SessionRegistryReadError, type SessionStore } from "../src/sessions/store.js";
@@ -93,12 +93,14 @@ describe("session registry: a registry whose links are all Claude", () => {
     store.replaceSdkSessionId(OWNER, "sdk-bbb", "sdk-ccc");
     store.retireSdkSessionId(OWNER);
     store.setSdkSessionId(OWNER, "sdk-ddd");
-    store.switchRuntimeLink(OWNER, "claude", 3); // already there: nothing moves
+    store.switchRuntimeLink(OWNER, "claude", 3, undefined, { sinceSeq: 1, untilSeq: 2 }); // already there: nothing moves
+    store.settleHandoff(OWNER, { runtime: "claude", sinceSeq: 1, untilSeq: 2 }); // nothing owed: nothing written
     store.clearSdkSessionId(OWNER);
     for (const file of [REGISTRY, BACKUP]) {
       const text = readFileSync(file, "utf-8");
       expect(text).not.toContain("parked");
       expect(text).not.toContain("runtime");
+      expect(text).not.toContain("handoff");
     }
   });
 
@@ -664,5 +666,204 @@ describe("session registry: a file this build wrote, read by the build before it
   it("keeps both files of such an entry while it stands", () => {
     const entry = { sdkSessionId: "sdk-rollback", parked: { claude: { id: "sdk-aaa", seenSeq: 7 } } } as unknown as SessionEntry;
     expect(claudeSessionIdsOf(entry)).toEqual(["sdk-rollback", "sdk-aaa"]);
+  });
+});
+
+describe("session registry: the hand-off owed after a switch", () => {
+  it("is recorded with the switch, in the same write, and names the runtime switched to", () => {
+    const store = ownerOnClaude();
+    store.switchRuntimeLink(OWNER, "opencode", 7, "ses_1", { sinceSeq: 2, untilSeq: 7 });
+    expect(store.owedHandoff(OWNER)).toEqual({ runtime: "opencode", sinceSeq: 2, untilSeq: 7, at: expect.any(Number) });
+    expect(entryOn(REGISTRY, OWNER)!.handoff).toEqual({ runtime: "opencode", sinceSeq: 2, untilSeq: 7, at: expect.any(Number) });
+    // A new store, as after a restart, reads it back.
+    expect(makeSessionStore(TEST_DIR).owedHandoff(OWNER)).toEqual({ runtime: "opencode", sinceSeq: 2, untilSeq: 7, at: expect.any(Number) });
+  });
+
+  it("is replaced or removed by every later move, and settled only when it is the one told", () => {
+    const store = ownerOnClaude();
+    store.switchRuntimeLink(OWNER, "opencode", 7, "ses_1", { sinceSeq: 2, untilSeq: 7 });
+    store.settleHandoff(OWNER, { runtime: "opencode", sinceSeq: 2, untilSeq: 6 });
+    expect(store.owedHandoff(OWNER)).toBeDefined();
+    store.switchRuntimeLink(OWNER, "claude", 9, undefined, { sinceSeq: 7, untilSeq: 9 });
+    expect(store.owedHandoff(OWNER)).toEqual({ runtime: "claude", sinceSeq: 7, untilSeq: 9, at: expect.any(Number) });
+    expect(store.parkedSeenSeq(OWNER, "opencode")).toBe(9);
+    store.settleHandoff(OWNER, { runtime: "claude", sinceSeq: 7, untilSeq: 9 });
+    expect(store.owedHandoff(OWNER)).toBeUndefined();
+    expect(entryOn(REGISTRY, OWNER)).not.toHaveProperty("handoff");
+    store.switchRuntimeLink(OWNER, "opencode", 12, undefined, { sinceSeq: 9, untilSeq: 12 });
+    store.switchRuntimeLink(OWNER, "claude", 13);
+    expect(store.owedHandoff(OWNER)).toBeUndefined();
+  });
+
+  it("is not recorded when nothing moves, or when a key's first link is made", () => {
+    const store = ownerOnClaude();
+    store.switchRuntimeLink(OWNER, "claude", 3, undefined, { sinceSeq: 1, untilSeq: 2 });
+    expect(store.owedHandoff(OWNER)).toBeUndefined();
+    store.ensureEntry("dm:other");
+    store.switchRuntimeLink("dm:other", "opencode", 3, "ses_9", { sinceSeq: 1, untilSeq: 2 });
+    expect(store.owedHandoff("dm:other")).toBeUndefined();
+  });
+
+  it("stays with the key when the same runtime's session gets a new id, and goes with the entry /new retires", () => {
+    const store = ownerOnClaude();
+    store.switchRuntimeLink(OWNER, "opencode", 7, "ses_1");
+    store.switchRuntimeLink(OWNER, "claude", 9, undefined, { sinceSeq: 7, untilSeq: 9 });
+    store.setSdkSessionId(OWNER, "sdk-new");
+    expect(store.owedHandoff(OWNER)).toEqual({ runtime: "claude", sinceSeq: 7, untilSeq: 9, at: expect.any(Number) });
+    expect(entriesOn(REGISTRY).filter((e) => e.channelKey === OWNER && e.unlinkedAt !== null).every((e) => !("handoff" in e))).toBe(true);
+    store.clearSdkSessionId(OWNER);
+    expect(store.owedHandoff(OWNER)).toBeUndefined();
+  });
+
+  it("reads a malformed one as none", () => {
+    const store = ownerOnClaude();
+    store.switchRuntimeLink(OWNER, "opencode", 7, "ses_1", { sinceSeq: 2, untilSeq: 7 });
+    for (const bad of [{ runtime: FOREIGN, sinceSeq: 1, untilSeq: 2 }, { runtime: "opencode", sinceSeq: "1", untilSeq: 2 }, "x", null]) {
+      editRegistry((sessions) => { sessions.find((e) => e.channelKey === OWNER && e.unlinkedAt === null)!.handoff = bad; });
+      expect(makeSessionStore(TEST_DIR).owedHandoff(OWNER)).toBeUndefined();
+    }
+  });
+
+  it("records the input of the switching turn as not told, and when it was recorded; a malformed one is left out", () => {
+    const store = ownerOnClaude();
+    const before = Date.now();
+    store.switchRuntimeLink(OWNER, "opencode", 7, "ses_1", { sinceSeq: 2, untilSeq: 9, skip: [8, 9] });
+    const owed = makeSessionStore(TEST_DIR).owedHandoff(OWNER)!;
+    expect(owed).toMatchObject({ runtime: "opencode", sinceSeq: 2, untilSeq: 9, skip: [8, 9] });
+    expect(owed.at).toBeGreaterThanOrEqual(before);
+    editRegistry((sessions) => { const h = sessions.find((e) => e.channelKey === OWNER && e.unlinkedAt === null)!.handoff as Record<string, unknown>; h.skip = [8, "9", null]; h.at = "soon"; });
+    expect(makeSessionStore(TEST_DIR).owedHandoff(OWNER)).toEqual({ runtime: "opencode", sinceSeq: 2, untilSeq: 9, skip: [8] });
+  });
+
+  it("adds the switching turn's input as not told once it reached the session, only to the hand-off it was recorded with", () => {
+    const store = ownerOnClaude();
+    store.switchRuntimeLink(OWNER, "opencode", 7, "ses_1", { sinceSeq: 2, untilSeq: 9 });
+    const owed = store.owedHandoff(OWNER)!;
+    expect(owed).not.toHaveProperty("skip");
+    store.skipHandoffInput(OWNER, { ...owed, untilSeq: 8 }, [9]);
+    expect(store.owedHandoff(OWNER)).not.toHaveProperty("skip");
+    store.skipHandoffInput(OWNER, owed, [9]);
+    expect(makeSessionStore(TEST_DIR).owedHandoff(OWNER)).toMatchObject({ runtime: "opencode", sinceSeq: 2, untilSeq: 9, skip: [9] });
+  });
+});
+
+describe("session registry: where the conversation began (/new with the OpenCode runtime on)", () => {
+  const say = (store: SessionStore, text: string): number => {
+    const record = { role: "user" as const, content: text, channel: "telegram", timestamp: Date.now() };
+    store.append(OWNER, record);
+    return (record as { seq?: number }).seq!;
+  };
+
+  it("is the transcript's last seq at /new, on a stub when /new left no entry, and the next link keeps it", () => {
+    const store = ownerOnClaude();
+    say(store, "one");
+    const last = say(store, "two");
+    expect(store.conversationStartSeq(OWNER)).toBeUndefined();
+    store.clearSdkSessionId(OWNER);
+    store.markConversationStart(OWNER);
+    expect(entryOn(REGISTRY, OWNER)).toMatchObject({ sdkSessionId: "", startSeq: last });
+    expect(store.conversationStartSeq(OWNER)).toBe(last);
+    store.setSdkSessionId(OWNER, "sdk-next");
+    expect(entryOn(REGISTRY, OWNER)).toMatchObject({ sdkSessionId: "sdk-next", startSeq: last });
+    // A second /new moves it on.
+    const later = say(store, "three");
+    store.clearSdkSessionId(OWNER);
+    store.markConversationStart(OWNER);
+    expect(makeSessionStore(TEST_DIR).conversationStartSeq(OWNER)).toBe(later);
+  });
+
+  it("stays with the conversation through every write that moves it to a new entry, and outlives the retired entries", () => {
+    const store = ownerOnClaude();
+    const start = say(store, "one");
+    store.clearSdkSessionId(OWNER);
+    store.markConversationStart(OWNER);
+    store.setSdkSessionId(OWNER, "sdk-b");
+    // A replaced link (a Claude conversation that was gone): not a new conversation.
+    store.setSdkSessionId(OWNER, "sdk-c");
+    expect(entryOn(REGISTRY, OWNER)).toMatchObject({ sdkSessionId: "sdk-c", startSeq: start });
+    // Retired keeping its metadata.
+    store.retireSdkSessionId(OWNER);
+    expect(entryOn(REGISTRY, OWNER)).toMatchObject({ sdkSessionId: "", startSeq: start });
+    store.setSdkSessionId(OWNER, "sdk-d");
+    // A switch, and the same runtime's new id on a key with a parked link.
+    store.switchRuntimeLink(OWNER, "opencode", 1, "ses_1");
+    store.setSdkSessionId(OWNER, "ses_2", undefined, "opencode");
+    expect(entryOn(REGISTRY, OWNER)).toMatchObject({ sdkSessionId: "ses_2", startSeq: start });
+    // Cleared by something else than /new, and linked again.
+    store.clearSdkSessionId(OWNER);
+    store.setSdkSessionId(OWNER, "sdk-e");
+    expect(entryOn(REGISTRY, OWNER)).toMatchObject({ sdkSessionId: "sdk-e", startSeq: start });
+    // Cleared, and a stub made for the reply target before the next link fills it in.
+    store.clearSdkSessionId(OWNER);
+    store.setReplyTarget(OWNER, { channelName: "telegram", chatId: "2" });
+    store.setSdkSessionId(OWNER, "sdk-f");
+    expect(entryOn(REGISTRY, OWNER)).toMatchObject({ sdkSessionId: "sdk-f", startSeq: start });
+    // Every retired entry gone (expired): the active one still holds it.
+    editRegistry((sessions) => { for (let i = sessions.length - 1; i >= 0; i--) if (sessions[i]!.unlinkedAt !== null) sessions.splice(i, 1); });
+    expect(makeSessionStore(TEST_DIR).conversationStartSeq(OWNER)).toBe(start);
+  });
+
+  it("is never written without /new marking it: a Claude-only registry gains no field", () => {
+    const store = ownerOnClaude();
+    say(store, "one");
+    store.clearSdkSessionId(OWNER);
+    store.setSdkSessionId(OWNER, "sdk-b");
+    store.retireSdkSessionId(OWNER);
+    store.ensureEntry("dm:other");
+    expect(entriesOn(REGISTRY).some((e) => "startSeq" in e)).toBe(false);
+    expect(store.conversationStartSeq(OWNER)).toBeUndefined();
+  });
+});
+
+describe("session store: the transcript range a hand-off reads", () => {
+  const say = (store: SessionStore, text: string, extra: Record<string, unknown> = {}): number => {
+    const record = { role: "user" as const, content: text, channel: "telegram", timestamp: Date.now(), ...extra };
+    store.append(OWNER, record);
+    return (record as { seq?: number }).seq!;
+  };
+  const activeFile = (): string => join(TEST_DIR, readdirSync(TEST_DIR).find((n) => n.endsWith(".jsonl") && !n.startsWith("_") && n.includes("alex"))!);
+
+  it.skipIf(process.getuid?.() === 0)("tells an unreadable transcript from an empty one", () => {
+    const store = ownerOnClaude();
+    const one = say(store, "one");
+    const two = say(store, "two");
+    expect(store.readTranscriptRange(OWNER, one, two, 500)).toMatchObject({ complete: true, records: [{ content: "one" }, { content: "two" }] });
+    const file = activeFile();
+    chmodSync(file, 0o000);
+    try {
+      // The search answers "nothing there"; the range read says it could not read it.
+      expect(store.searchTranscript(OWNER, { fromSeq: one, toSeq: two, limit: 500 })).toEqual([]);
+      expect(store.readTranscriptRange(OWNER, one, two, 500)).toEqual({ records: [], complete: false });
+    } finally {
+      chmodSync(file, 0o600);
+    }
+    // A key with no transcript at all has nothing to tell, and that is complete.
+    expect(store.readTranscriptRange("dm:nobody", 1, 10, 500)).toEqual({ records: [], complete: true });
+  });
+
+  it.skipIf(process.getuid?.() === 0)("a directory that cannot be listed hides the archives: the read is incomplete, though the active file is read", () => {
+    const store = ownerOnClaude();
+    const one = say(store, "one");
+    const two = say(store, "two");
+    chmodSync(TEST_DIR, 0o300);
+    try {
+      expect(store.readTranscriptRange(OWNER, one, two, 500)).toMatchObject({ complete: false, records: [{ content: "one" }, { content: "two" }] });
+    } finally {
+      chmodSync(TEST_DIR, 0o700);
+    }
+    expect(store.readTranscriptRange(OWNER, one, two, 500).complete).toBe(true);
+  });
+
+  it("reads no legacy sidecar: its seqs are another run's, and its records do not crowd the range out", () => {
+    const store = ownerOnClaude();
+    const one = say(store, "one");
+    const two = say(store, "two");
+    const later = Date.now() + 60_000;
+    const lines = Array.from({ length: 600 }, (_, i) => JSON.stringify({ seq: i + 1, role: "user", content: `legacy ${i}`, channel: "telegram", timestamp: later + i }));
+    writeFileSync(activeFile().replace(/\.jsonl$/, ".legacy-20260301-120000.jsonl"), `${lines.join("\n")}\n`);
+    // What the search does with it: the legacy records fill the limit.
+    expect(store.searchTranscript(OWNER, { fromSeq: one, toSeq: two, limit: 500 }).some((m) => m.content === "one")).toBe(false);
+    expect(store.readTranscriptRange(OWNER, one, two, 500)).toMatchObject({ complete: true, records: [{ content: "one" }, { content: "two" }] });
+    expect(store.readTranscriptRange(OWNER, one, two, 500).records).toHaveLength(2);
   });
 });

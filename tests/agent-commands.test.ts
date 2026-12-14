@@ -471,6 +471,35 @@ describe("chat commands", () => {
     await agent.stop();
   });
 
+  /** /new on a chat that had one turn, with the OpenCode runtime on or off: the chat's registry entries after it. */
+  async function entriesAfterNew(opencode: boolean): Promise<{ entries: Array<Record<string, unknown>>; lastSeq: number }> {
+    if (opencode) resetConfig({ runtimes: { opencode: { enabled: true, models: ["openai/gpt-test"] } } });
+    const agent = new Agent();
+    const tg = new MockChannel("telegram");
+    agent.addChannel(tg);
+    const sessions = (agent as unknown as { sessions: InstanceType<typeof SessionStore> }).sessions;
+    await tg.simulateMessage(makeMsg({ chatId: "12345", text: "Hi" }));
+    await drainQueue(agent);
+    await tg.simulateCommand("new", "12345", "TestUser");
+    const lastSeq = Math.max(...sessions.get("telegram:12345").messages.map((m) => m.seq ?? 0));
+    const entries = sessions.listAllSessions().filter((e) => e.channelKey === "telegram:12345") as unknown as Array<Record<string, unknown>>;
+    await agent.stop();
+    return { entries, lastSeq };
+  }
+
+  it("/new with the OpenCode runtime off leaves the registry as it always did: the entry retired, nothing new", async () => {
+    const { entries } = await entriesAfterNew(false);
+    expect(entries).toHaveLength(1);
+    expect(entries[0]!.unlinkedAt).not.toBeNull();
+    expect(entries.some((e) => "startSeq" in e)).toBe(false);
+  });
+
+  it("/new with the OpenCode runtime on records where the new conversation begins (for a first switch's hand-off)", async () => {
+    const { entries, lastSeq } = await entriesAfterNew(true);
+    expect(lastSeq).toBeGreaterThan(0);
+    expect(entries.find((e) => e.unlinkedAt === null)).toMatchObject({ sdkSessionId: "", startSeq: lastSeq });
+  });
+
   it("replies in the configured locale: Chinese under zh-Hans, English when unset", async () => {
     const agent = new Agent();
     const tg = new MockChannel("telegram");

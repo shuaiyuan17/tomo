@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { ReplyContext, TurnRequest } from "./live-session.js";
-import type { PromptContextTicket } from "./live-session-manager.js";
+import type { HandoffTicket, PromptContextTicket } from "./live-session-manager.js";
 import type { Channel, IncomingMessage, StopTyping } from "../channels/types.js";
 import { log } from "../logger.js";
 import { shortErrorMessage } from "../error-text.js";
@@ -35,6 +35,11 @@ export interface RunWithRetryRequest {
   /** The memory-change note at the head of `prompt`, if any: dropped from the
    *  prompt if the turn lands on another session than it was written for. */
   contextNote?: PromptContextTicket;
+  /** The manager put a hand-off ahead of the prompt (LiveSessionManager.handoffPrompt):
+   *  the caller settles it with `told` when the turn ends. Absent: none is put. */
+  onHandoff?: (ticket: HandoffTicket) => void;
+  /** The transcript seqs of this turn's own input records: a hand-off does not tell them again. Sent only with `onHandoff`. */
+  transcriptSeqs?: readonly number[];
   replyContext?: ReplyContext;
   onJoined?: TurnRequest["onJoined"];
   /** See SteerJoin.onHandedOff. */
@@ -321,6 +326,8 @@ export interface OwnerNoticeTarget {
 
 export interface TurnSpec {
   replyContext?: ReplyContext;
+  /** The transcript seqs of this turn's own input records (RunWithRetryRequest.transcriptSeqs). */
+  transcriptSeqs?: readonly number[];
   joined?: boolean;
   /** Owner web input reached the SDK's input queue (steer). From then on it
    *  may have run, echo or not: never retried, and a failure is reported as
@@ -441,6 +448,10 @@ export interface TurnRunnerDeps {
   /** The turn that carried the note ended: `told` when it ran to its normal
    *  result, else the session goes back to its earlier snapshot. */
   settlePromptContextNote?(ticket: PromptContextTicket, told: boolean): void;
+  /** The turn that carried a hand-off from another runtime ended (see
+   *  RunWithRetryRequest.onHandoff): `told` as for the memory note. Absent:
+   *  no turn is handed one. */
+  settleHandoff?(ticket: HandoffTicket, told: boolean): void;
   /** The owning session's view of its sub-sessions' conversations with the
    *  owner (never durable: read from the task table each time), put after the
    *  memory note and ahead of the notes. */
@@ -583,6 +594,8 @@ export class TurnRunner {
     let notes = "";
     let contextNote: PromptContextTicket | undefined;
     let mirrorNote: MirrorTicket | undefined;
+    // Filled by the manager when it puts a hand-off ahead of the prompt.
+    const handoff: { ticket?: HandoffTicket } = {};
     try {
       notes = spec.bare ? "" : this.deps.drainPendingNotes(spec.key);
       contextNote = spec.bare ? undefined : this.deps.takePromptContextNote?.(spec.key);
@@ -593,7 +606,7 @@ export class TurnRunner {
           ? injectTimestamp(spec.prompt, spec.stampChannelName, spec.stampSenderTimeZone)
           : spec.prompt);
 
-      ok = await this.runDelivery(spec, prompt, stopTyping, contextNote);
+      ok = await this.runDelivery(spec, prompt, stopTyping, contextNote, spec.bare ? undefined : handoff);
       return ok;
     } catch (err) {
       // A steer declined before injection never became a turn: the caller
@@ -604,6 +617,7 @@ export class TurnRunner {
         if (notes) this.deps.restorePendingNotes?.(spec.key, notes);
         if (contextNote) this.deps.settlePromptContextNote?.(contextNote, false);
         if (mirrorNote) this.deps.settleMirrorNote?.(mirrorNote, false);
+        if (handoff.ticket) this.deps.settleHandoff?.(handoff.ticket, false);
         await stopTyping({ clear: true });
         if (spec.requestId) watchBus.publish({ type: "turn.requeue", sessionKey: spec.key, requestId: spec.requestId });
         throw err;
@@ -646,6 +660,7 @@ export class TurnRunner {
           && !spec.replyContext?.stopped;
         if (contextNote) this.deps.settlePromptContextNote?.(contextNote, told);
         if (mirrorNote) this.deps.settleMirrorNote?.(mirrorNote, told);
+        if (handoff.ticket) this.deps.settleHandoff?.(handoff.ticket, told);
         this.deps.recordTurnOutcome?.(spec.key, ok);
         watchBus.publish({
           type: "turn.end",
@@ -686,6 +701,7 @@ export class TurnRunner {
     prompt: string,
     stopTyping: StopTyping,
     contextNote?: PromptContextTicket,
+    handoff?: { ticket?: HandoffTicket },
   ): Promise<boolean> {
     const delivery = spec.delivery;
     const reply = delivery.kind === "reply" ? delivery : undefined;
@@ -701,6 +717,10 @@ export class TurnRunner {
         key: spec.key,
         prompt,
         ...(contextNote ? { contextNote } : {}),
+        ...(handoff && this.deps.settleHandoff ? {
+          onHandoff: (ticket: HandoffTicket) => { handoff.ticket = ticket; },
+          ...(spec.transcriptSeqs && spec.transcriptSeqs.length > 0 ? { transcriptSeqs: spec.transcriptSeqs } : {}),
+        } : {}),
         origin: originForSource(spec.source),
         silentDelivery: isSuppressed(delivery),
         onBlock: sink.onBlock,

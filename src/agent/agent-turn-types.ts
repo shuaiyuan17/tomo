@@ -46,6 +46,8 @@ export interface UserTurnRequest {
    * own turn (which needs no reload), not dropped with the group's.
    */
   ownerItems?: InboundItem[];
+  /** The transcript seqs of the turn's own input records (TurnSpec.transcriptSeqs). */
+  transcriptSeqs?: readonly number[];
   /** The owner's own messages in this turn (their private DM ones), for
    *  task_message to attach. See TurnAudienceRegistry.ownerMessages. */
   ownerMessages?: OwnerTurnMessage[];

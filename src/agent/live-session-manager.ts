@@ -19,7 +19,7 @@ import { existsSync } from "node:fs";
 import { CompactReservations, type BackgroundState, type ReserveResult } from "./compact-reservations.js";
 import { TOMO_INTERNAL_MCP_NAME } from "../mcp/internal-server.js";
 import { getSdkSessionPath } from "../sessions/store.js";
-import type { SessionMessage, UsageBaseline } from "../sessions/types.js";
+import type { OwedHandoff, SessionMessage, UsageBaseline } from "../sessions/types.js";
 import { isDmSessionKey, isTaskSessionKey } from "../sessions/keys.js";
 import { skillsDirSignature, workspaceSkillsDir, type SkillList } from "../workspace/skills-dir.js";
 import type { UsageLedgerRow } from "../usage/ledger.js";
@@ -41,6 +41,7 @@ import { classifyPromptContextChange, rereadNote, type PromptContextLines } from
 import { formatTomoEvent } from "../tomo-event.js";
 import { errorMessage } from "../error-text.js";
 import { isContextOverflowError } from "./api-errors.js";
+import { buildHandoff, HANDOFF_MAX_AGE_MS, recentTurnsSince, seenBoundary } from "./runtime-handoff.js";
 
 /**
  * How long a prompt-stale session may wait for its background tasks before it
@@ -204,6 +205,26 @@ export interface PromptContextTicket {
   readonly prefix: string;
 }
 
+/** The most transcript records a hand-off reads: far more than its budget shows. */
+const HANDOFF_READ_LIMIT = 500;
+
+function sameHandoff(a: OwedHandoff, b: OwedHandoff): boolean {
+  return a.runtime === b.runtime && a.sinceSeq === b.sinceSeq && a.untilSeq === b.untilSeq;
+}
+
+/**
+ * One hand-off in flight (see LiveSessionManager.handoffPrompt): the stretch
+ * of the transcript the session of `runtime` did not see, put ahead of the
+ * turn's prompt. Settled by the turn runner with the same rule as the memory
+ * note (`settleHandoff`).
+ */
+export interface HandoffTicket {
+  readonly key: string;
+  readonly runtime: RuntimeId;
+  /** What goes ahead of the turn's prompt: the hand-off and a blank line. */
+  readonly prefix: string;
+}
+
 /** What the gates and the prompt of an OpenCode session read from the manager, per call. */
 export interface OpencodeSessionHooks {
   /** The lines the prompt was built from (as `SessionContext.onPromptContext`). */
@@ -262,12 +283,32 @@ export interface OpencodeSessionDeps {
   resumeId(key: string): string | undefined;
   /**
    * Make `to` the runtime of the key's active link, setting the other
-   * runtime's link aside (SessionStore.switchRuntimeLink). Returns the id now
-   * active for `to`, if any. `startId`: the session `to` starts on.
+   * runtime's link aside with `seenSeq`, the last transcript seq its session
+   * has seen (SessionStore.switchRuntimeLink), and recording `handoff`, what
+   * the session of `to` is owed, in the same write when it is a switch.
+   * Returns the id now active for `to`, if any. `startId`: the session `to`
+   * starts on.
    */
-  switchRuntimeLink(key: string, to: RuntimeId, startId?: string): { id: string | undefined };
+  switchRuntimeLink(key: string, to: RuntimeId, seenSeq: number, startId?: string, handoff?: { sinceSeq: number; untilSeq: number; skip?: readonly number[] }): { id: string | undefined };
   /** A turn of `key` on OpenCode completed (or failed): Tomo's context check for it (agent/opencode-context-nudger.ts). */
   afterTurn?(key: string, reading: QueryResult | null): void;
+  /** The last seq the session of `runtime` set aside on the key had seen, when one is set aside. */
+  parkedSeenSeq(key: string, runtime: RuntimeId): number | undefined;
+  /** The hand-off the key's entry records as owed (SessionStore.owedHandoff). */
+  owedHandoff(key: string): OwedHandoff | undefined;
+  /** That hand-off was told (SessionStore.settleHandoff). */
+  settleHandoff(key: string, told: OwedHandoff): void;
+  /** The switching turn's records reached its session: that hand-off leaves them out (SessionStore.skipHandoffInput). */
+  skipHandoffInput(key: string, owed: OwedHandoff, skip: readonly number[]): void;
+  /** The last transcript seq before the key's current conversation began, if on record (SessionStore.conversationStartSeq). */
+  conversationStartSeq(key: string): number | undefined;
+  /**
+   * The key's transcript records with seq in [fromSeq, toSeq], oldest first,
+   * read from the whole transcript (archives included, not only the tail held
+   * in memory), at most the newest `limit`, and whether every file could be
+   * read (SessionStore.readTranscriptRange).
+   */
+  transcriptRange(key: string, fromSeq: number, toSeq: number, limit: number): { records: SessionMessage[]; complete: boolean };
 }
 
 /**
@@ -444,6 +485,42 @@ export class LiveSessionManager {
    *  change is told again. Keyed by the session, so a replacement session
    *  never inherits it. */
   private promptContextUntold = new WeakMap<RuntimeSession, PromptContextTicket>();
+  /**
+   * Per key: the hand-off in flight, at most one (see handoffPrompt): what
+   * it tells, its ticket, the request carrying it and whether the prompt that
+   * last reached a session had it. What is OWED lives in the registry
+   * (`SessionEntry.handoff`), so it survives a restart; only this does not,
+   * and a turn cut by the restart never counts as told anyway.
+   */
+  private handoffTaken = new Map<string, { owed: OwedHandoff; ticket: HandoffTicket; req: RunWithRetryRequest; carried: boolean }>();
+  /**
+   * Per key: a switch to OpenCode whose registry write failed at publish
+   * (setOpencodeLink), held until the write is retried: what the session set
+   * aside had seen when the switch was made, and the hand-off owed (undefined
+   * once told meanwhile). The session runs regardless, so its first turn must
+   * neither miss the hand-off nor move what the other session counts as seen.
+   */
+  private unwrittenSwitch = new Map<string, { to: RuntimeId; seen: number; owed: OwedHandoff | undefined }>();
+  /**
+   * Per key: the transcript records of the turn being dispatched (its
+   * `transcriptSeqs`), while it is, for a turn that can take a hand-off. A
+   * session built meanwhile is built for it, and a switch made by that build
+   * knows exactly which records are that turn's input (see switchLink).
+   */
+  private turnInDispatch = new Map<string, readonly number[]>();
+  /**
+   * Per key: the records of the turn a switch was just made for, and the
+   * hand-off that switch recorded, until that turn's prompt reaches the
+   * session (skipHandedOver) or the next switch replaces it. Matched by the
+   * request's own `transcriptSeqs` array, so no other turn's hand-over uses it.
+   */
+  private skipOnHandOver = new Map<string, { seqs: readonly number[]; owed: OwedHandoff }>();
+  /**
+   * Per key: a hand-off that held nothing but the input of the turn being
+   * sent, and that turn's records: settled when its prompt reaches the
+   * session (see handoffPrompt), matched by the same array.
+   */
+  private settleOnHandOver = new Map<string, { seqs: readonly number[]; owed: OwedHandoff }>();
   /** Live sessions built with the SHARED prompt variant (dm: keys only). Absent: the full prompt. */
   private sharedPrompt = new WeakSet<RuntimeSession>();
   /** What a dm: conversation's full prompt showed (or was last told) when its
@@ -1464,7 +1541,217 @@ export class LiveSessionManager {
   private backToClaudeLink(key: string): string | undefined {
     const opencode = this.deps.opencode;
     if (!opencode || opencode.getSessionLink(key)?.runtime !== "opencode") return undefined;
-    return opencode.switchRuntimeLink(key, "claude").id;
+    return this.switchLink(key, "claude").id;
+  }
+
+  /**
+   * Move the key's active link to `to` (OpencodeSessionDeps.switchRuntimeLink),
+   * telling the store what the session set aside has seen and, with the
+   * OpenCode switch on, what the session of `to` is owed, in the same write.
+   *
+   * With the turn the switch is made for known (`turnInDispatch`, its own
+   * transcript records):
+   * - the session set aside has seen everything before that turn's first
+   *   record. A record of it written earlier than the last reply (a steer
+   *   declined and queued behind that reply) never reached that session, and
+   *   a later switch back hands it over (with that reply, which it did see).
+   * - `to` is owed everything up to that turn's last record, or the last
+   *   reply when one was written after it (a declined steer's turn): a human
+   *   record with no reply after it before that turn (a watch turn that stayed
+   *   silent, a message never answered) is handed over too, and one written
+   *   after it is the input of a later turn, which its own prompt carries:
+   *   left out (`skip`) from the start, also when a reply after it ends the
+   *   range (two steers declined behind one reply).
+   *   That turn's records are left out (`skip`) once its prompt has reached
+   *   the session (`skipHandedOver`): on this turn or on any later one that
+   *   takes the hand-off. A turn that ended before that (refused, stopped,
+   *   failed to start) leaves them in, so the session still hears them.
+   * Not known (a session built for no such turn): both are the transcript up
+   * to the human records at its end (`seenBoundary`), taken to be that
+   * turn's input.
+   *
+   * When the session set aside was itself still owed a hand-off it never
+   * took, it has seen only what it had before that one.
+   *
+   * What `to` is owed starts after the seq its parked session had seen or,
+   * the first time the conversation runs there, at its last turns since the
+   * conversation began (`recentTurnsSince`, floored by `conversationStartSeq`).
+   * A switch is a move from another runtime's link, or from none to a parked
+   * one of `to`'s.
+   *
+   * A write to OpenCode that fails is held (`unwrittenSwitch`) and written
+   * as it was decided when it is retried. Throws as the store's switch does.
+   */
+  private switchLink(key: string, to: RuntimeId, startId?: string): { id: string | undefined } {
+    const opencode = this.deps.opencode!;
+    const held = this.unwrittenSwitch.get(key);
+    let seen: number;
+    let owed: OwedHandoff | undefined;
+    if (held?.to === to) {
+      ({ seen, owed } = held);
+    } else {
+      this.unwrittenSwitch.delete(key);
+      const from = opencode.getSessionLink(key)?.runtime;
+      const messages = this.deps.getSessionMessages(key);
+      const before = this.owedFor(key);
+      const turn = this.turnInDispatch.get(key);
+      const boundary = seenBoundary(messages);
+      const turnStart = turn && turn.length > 0 ? Math.min(...turn) - 1 : undefined;
+      const untilSeq = turnStart !== undefined ? Math.max(boundary, ...turn!) : boundary;
+      const skip = turnStart !== undefined ? [...turn!] : [];
+      // Human records after the turn's own, up to the reply that ends the
+      // range: inputs queued for later turns (steers declined behind that
+      // reply), which their own prompts carry. Left out from the start.
+      const ownLast = turnStart !== undefined ? Math.max(...turn!) : untilSeq;
+      const later = messages
+        .filter((m) => m.role === "user" && typeof m.seq === "number" && m.seq > ownLast && m.seq <= untilSeq)
+        .map((m) => m.seq!);
+      seen = from !== undefined && from !== to && before?.runtime === from ? before.sinceSeq : turnStart ?? boundary;
+      const parkedSeen = opencode.parkedSeenSeq(key, to);
+      const switching = from !== undefined ? from !== to : parkedSeen !== undefined;
+      owed = switching && opencode.enabled()
+        ? {
+          runtime: to,
+          sinceSeq: parkedSeen ?? recentTurnsSince(messages, { untilSeq, skip, floorSeq: opencode.conversationStartSeq(key) }),
+          untilSeq,
+          ...(later.length > 0 ? { skip: later } : {}),
+        }
+        : undefined;
+      if (owed && turn && skip.length > 0) this.skipOnHandOver.set(key, { seqs: turn, owed });
+      else this.skipOnHandOver.delete(key);
+    }
+    try {
+      const moved = opencode.switchRuntimeLink(key, to, seen, startId, owed && { sinceSeq: owed.sinceSeq, untilSeq: owed.untilSeq, ...(owed.skip ? { skip: owed.skip } : {}) });
+      this.unwrittenSwitch.delete(key);
+      return moved;
+    } catch (err) {
+      if (to === "opencode") this.unwrittenSwitch.set(key, { to, seen, owed });
+      throw err;
+    }
+  }
+
+  /**
+   * The prompt of the turn a switch was made for reached the session: its
+   * records are now that session's own, and the hand-off owed (if it is
+   * still the one that switch recorded) leaves them out from here on, in
+   * memory or in the registry. Bookkeeping: a write that fails is logged,
+   * and the records are at worst told once more.
+   */
+  private skipHandedOver(key: string, seqs: readonly number[]): void {
+    const pending = this.skipOnHandOver.get(key);
+    if (pending?.seqs !== seqs) return;
+    this.skipOnHandOver.delete(key);
+    const skip = [...seqs];
+    const held = this.unwrittenSwitch.get(key);
+    if (held) {
+      if (held.owed && sameHandoff(held.owed, pending.owed)) held.owed = { ...held.owed, skip: [...new Set([...(held.owed.skip ?? []), ...skip])] };
+      return;
+    }
+    try {
+      this.deps.opencode?.skipHandoffInput(key, pending.owed, skip);
+    } catch (err) {
+      log.warn({ err, key }, "Could not record the switching turn's input as its session's own");
+    }
+  }
+
+  /** The hand-off the key owes its session: one held with a switch not yet written, else the registry's. */
+  private owedFor(key: string): OwedHandoff | undefined {
+    const held = this.unwrittenSwitch.get(key);
+    return held ? held.owed : this.deps.opencode?.owedHandoff(key);
+  }
+
+  /** The hand-off was told: nothing is owed any more, in memory or in the registry. */
+  private settleOwed(key: string, owed: OwedHandoff): void {
+    const held = this.unwrittenSwitch.get(key);
+    if (held) {
+      if (held.owed && sameHandoff(held.owed, owed)) held.owed = undefined;
+      return;
+    }
+    try {
+      this.deps.opencode?.settleHandoff(key, owed);
+    } catch (err) {
+      // Still owed: told once more on the next turn, never lost.
+      log.warn({ err, key }, "Could not record the hand-off as told");
+    }
+  }
+
+  /**
+   * The prompt with the hand-off the session is owed put ahead of it (see
+   * switchLink), or the prompt as it is. Only with the OpenCode switch on,
+   * for a turn that can settle it (`onHandoff`, the turn runner's) and is not
+   * a steer, on a session of the runtime it is owed to, with the full prompt,
+   * and only when the turn is the session's own audience: the transcript
+   * holds the owner's conversation, and a summoned group's turn must not be
+   * handed it (the same rule as the memory note). One in flight per key; the
+   * request that took it carries it again on its retry session. Nothing to
+   * tell: it is settled.
+   */
+  private handoffPrompt(key: string, req: RunWithRetryRequest, session: RuntimeSession, prompt: string): string {
+    if (!req.onHandoff || req.steer || !this.deps.opencode?.enabled()) return prompt;
+    const owed = this.owedFor(key);
+    let taken = this.handoffTaken.get(key);
+    // Replaced by a switch since it was taken: that ticket tells nothing any more.
+    if (taken && (!owed || !sameHandoff(taken.owed, owed))) {
+      this.handoffTaken.delete(key);
+      taken = undefined;
+    }
+    if (!owed) return prompt;
+    if (!taken && owed.at !== undefined && Date.now() - owed.at > HANDOFF_MAX_AGE_MS) {
+      log.info({ key, runtime: owed.runtime, sinceSeq: owed.sinceSeq, untilSeq: owed.untilSeq, at: new Date(owed.at).toISOString() }, "Dropping a hand-off owed for too long: the conversation went on without it");
+      this.settleOwed(key, owed);
+      return prompt;
+    }
+    if (taken && taken.req !== req) return prompt;
+    const fits = this.runtimeOf.get(session) === owed.runtime && !this.sharedPrompt.has(session) && this.deps.isOwnAudienceTurn(key);
+    if (taken) {
+      taken.carried = fits;
+      return fits ? taken.ticket.prefix + prompt : prompt;
+    }
+    if (!fits) return prompt;
+    // From the transcript itself: after a restart the tail in memory may
+    // start after the seq the session had seen.
+    const { records, complete } = this.deps.opencode.transcriptRange(key, owed.sinceSeq + 1, owed.untilSeq, HANDOFF_READ_LIMIT);
+    // Part of the transcript could not be read: what is missing cannot be
+    // told from what was never said, and settling would lose it for good.
+    // Not told this turn; still owed, and read again by the next one.
+    if (!complete) {
+      log.warn({ key, runtime: owed.runtime, sinceSeq: owed.sinceSeq, untilSeq: owed.untilSeq }, "Could not read the transcript for the hand-off; it stays owed");
+      return prompt;
+    }
+    const text = buildHandoff(records, {
+      ...owed,
+      ...(req.transcriptSeqs ? { turnSeqs: req.transcriptSeqs } : {}),
+      earlierMissing: records.length >= HANDOFF_READ_LIMIT,
+    });
+    if (text === undefined) {
+      // Nothing left to tell but this turn's own input: told once its prompt
+      // reaches the session (settleOnHandOver). A turn that ends before that
+      // leaves it owed, and the next turn is told that input.
+      const ownInput = req.transcriptSeqs !== undefined && buildHandoff(records, owed) !== undefined;
+      if (ownInput) this.settleOnHandOver.set(key, { seqs: req.transcriptSeqs!, owed });
+      else this.settleOwed(key, owed);
+      return prompt;
+    }
+    const ticket: HandoffTicket = { key, runtime: owed.runtime, prefix: `${text}\n\n` };
+    this.handoffTaken.set(key, { owed, ticket, req, carried: true });
+    req.onHandoff(ticket);
+    log.info({ key, runtime: owed.runtime, sinceSeq: owed.sinceSeq, untilSeq: owed.untilSeq, chars: text.length }, "Handing the session what was said while the conversation ran on another runtime");
+    return ticket.prefix + prompt;
+  }
+
+  /**
+   * The turn that carried this hand-off ended. `told`: it ran to its result
+   * and was not stopped or cut by shutdown (the turn runner's rule for the
+   * memory note). Told, and carried by the prompt that last reached a
+   * session: settled, in the registry too. Otherwise it stays owed, and the
+   * next turn renders it anew. A ticket the key no longer holds (another
+   * switch replaced it, /new dropped it) changes nothing.
+   */
+  settleHandoff(ticket: HandoffTicket, told: boolean): void {
+    const taken = this.handoffTaken.get(ticket.key);
+    if (taken?.ticket !== ticket) return;
+    this.handoffTaken.delete(ticket.key);
+    if (told && taken.carried) this.settleOwed(ticket.key, taken.owed);
   }
 
   /**
@@ -1599,7 +1886,7 @@ export class LiveSessionManager {
    * another one (a conversation OpenCode no longer had).
    */
   private setOpencodeLink(key: string, sid: string): void {
-    const held = this.deps.opencode!.switchRuntimeLink(key, "opencode", sid).id;
+    const held = this.switchLink(key, "opencode", sid).id;
     if (held !== sid) this.deps.setSdkSessionId(key, sid, held, "opencode");
   }
 
@@ -1827,6 +2114,10 @@ export class LiveSessionManager {
    * the old conversation's message in the new one.
    */
   closeForNewSession(key: string): void {
+    // A new conversation is not owed the old one's hand-off: the registry's
+    // goes with the entry /new retires, and one held with an unwritten
+    // switch goes here.
+    this.unwrittenSwitch.delete(key);
     for (const token of this.dispatches.get(key) ?? []) token.interrupted = true;
     if (!this.closingWait(key)) this.liveSessions.get(key)?.interrupt(new TurnInterruptedError("Turn stopped by /new."));
     this.closeLiveSession(key);
@@ -2050,6 +2341,8 @@ export class LiveSessionManager {
     let tokens = this.dispatches.get(req.key);
     if (!tokens) this.dispatches.set(req.key, tokens = new Set());
     tokens.add(token);
+    const seqs = req.onHandoff && !req.steer ? req.transcriptSeqs : undefined;
+    if (seqs) this.turnInDispatch.set(req.key, seqs);
     try {
       return await this.dispatchTurnOnce(req, token);
     } catch (err) {
@@ -2058,6 +2351,7 @@ export class LiveSessionManager {
       if (token.interrupted && err instanceof TurnInterruptedError) req.onRewound?.();
       throw err;
     } finally {
+      if (seqs && this.turnInDispatch.get(req.key) === seqs) this.turnInDispatch.delete(req.key);
       tokens.delete(token);
       if (tokens.size === 0 && this.dispatches.get(req.key) === tokens) this.dispatches.delete(req.key);
     }
@@ -2078,7 +2372,18 @@ export class LiveSessionManager {
 
     // Did the SDK take the prompt, in any attempt?
     let handedOff = false;
-    const onPromptHandedOff = () => { handedOff = true; req.onPromptHandedOff?.(); };
+    const onPromptHandedOff = () => {
+      handedOff = true;
+      if (req.transcriptSeqs) {
+        this.skipHandedOver(key, req.transcriptSeqs);
+        const pending = this.settleOnHandOver.get(key);
+        if (pending?.seqs === req.transcriptSeqs) {
+          this.settleOnHandOver.delete(key);
+          this.settleOwed(key, pending.owed);
+        }
+      }
+      req.onPromptHandedOff?.();
+    };
 
     let session: RuntimeSession | undefined;
     try {
@@ -2110,7 +2415,7 @@ export class LiveSessionManager {
         if (!this.lacksRequiredSharedPrompt(key, session)) break;
         if (steer) throw new SteerDeclinedError();
       }
-      const sessionPrompt = this.promptForSession(key, req.contextNote, session, prompt);
+      const sessionPrompt = this.handoffPrompt(key, req, session, this.promptForSession(key, req.contextNote, session, prompt));
       return await this.runTurnOnSession(key, session, steer, () => (steer
         ? session!.steer({ text: sessionPrompt, images, documents, onBlock, onBlockAbandoned, onBlockRetract, origin, audience: steerAudience, join: {
           replyContext: req.replyContext, onJoined: req.onJoined, onHandedOff: req.onHandedOff,
@@ -2232,7 +2537,7 @@ export class LiveSessionManager {
         // nothing, so this retry is the first and only delivery of the turn.
         // Same bookkeeping as the first attempt — a retry that ends on an SDK
         // error result still ran, and its (new) session id must be kept.
-        const retryPrompt = this.promptForSession(key, req.contextNote, retrySession, prompt);
+        const retryPrompt = this.handoffPrompt(key, req, retrySession, this.promptForSession(key, req.contextNote, retrySession, prompt));
         const earlierCalls = blockCalls;
         const retryRetract = onBlockRetract && ((block: string, outgoing: string, seq: number) => onBlockRetract(block, outgoing, seq + earlierCalls));
         try {

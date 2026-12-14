@@ -214,6 +214,16 @@ export class ChatCommandHandler {
     if (command === "new") {
       this.deps.closeForNewSession(key);
       this.deps.sessions.clearSdkSessionId(key);
+      // Where the new conversation begins, for the runtime hand-off's first
+      // switch (SessionEntry.startSeq). Only with the OpenCode runtime on: a
+      // registry that only ever ran Claude is written as it always was.
+      if (config.runtimes.opencode.enabled) {
+        try {
+          this.deps.sessions.markConversationStart(key);
+        } catch (err) {
+          log.warn({ err, key }, "Could not record where the new conversation begins");
+        }
+      }
       log.info({ channel: channel.name, chatId, sender: senderName }, "New session started via /new");
       await this.reply(channel, chatId, t("newSession"));
       return;

@@ -103,6 +103,18 @@ describe("the check session", () => {
     expect((spawn as Error).message).not.toContain("SDK-WORDS");
   });
 
+  it("provider trouble (overload, limits, the network) is its own kind: the night stops", async () => {
+    for (const text of ["API Error: 529 overloaded_error", "Claude AI usage limit reached", "rate_limit_error"]) {
+      fake.next = async function* () { yield { type: "result", subtype: "success", is_error: true, result: text }; };
+      const err = await sdkVerifySession({ model: "sonnet" })(input).catch((e: unknown) => e);
+      expect((err as InstanceType<typeof VerifySessionError>).kind).toBe("provider");
+      expect((err as Error).message).toBe(VERIFY_SESSION_REASONS.provider);
+    }
+    fake.next = async function* () { yield await Promise.reject(new Error("fetch failed: ECONNRESET")); };
+    const thrown = await sdkVerifySession({ model: "sonnet" })(input).catch((e: unknown) => e);
+    expect((thrown as InstanceType<typeof VerifySessionError>).kind).toBe("provider");
+  });
+
   it("a stream that ends without a result is a failure (ended early), not a success, and says once that no usage came back", async () => {
     vi.mocked(log.info).mockClear();
     fake.next = async function* () { yield { type: "assistant" }; };

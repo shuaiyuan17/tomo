@@ -8,7 +8,7 @@
 //
 // How Tomo works goes in code (CLAUDE.md), so this lives here, not in defaults/.
 import { MEMORY_LEDGER_TEXT_MAX_BYTES } from "./ledger.js";
-import { applicableLenses, type VerifyChunk, type VerifyRow } from "./verify-input.js";
+import { applicableLenses, verifyRowFile, type VerifyChunk, type VerifyRow } from "./verify-input.js";
 import {
   NEVER_STORE_INSTEAD,
   NEVER_STORE_ITEMS,
@@ -152,9 +152,9 @@ export function verifyChunkPrompt(chunk: VerifyChunk, opts: { now: number; part:
   const weekday = new Date(opts.now).toLocaleDateString("en-US", { weekday: "long" });
   const byFile = new Map<string, VerifyRow[]>();
   for (const row of chunk.rows) {
-    const rows = byFile.get(row.path);
+    const rows = byFile.get(verifyRowFile(row));
     if (rows) rows.push(row);
-    else byFile.set(row.path, [row]);
+    else byFile.set(verifyRowFile(row), [row]);
   }
   const files = [...byFile].map(([path, rows]) => [`## ${path}`, "", ...rows.flatMap((r) => [...renderVerifyRow(r), ""])].join("\n"));
   const part = opts.parts > 1 ? ` (part ${opts.part} of ${opts.parts}; the other parts are checked separately)` : "";

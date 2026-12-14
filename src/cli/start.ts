@@ -517,16 +517,16 @@ async function startForeground(): Promise<void> {
   // The nightly memory check (src/memory/verify.ts), in shadow: once a day
   // from 03:00, an isolated read-only session judges the day's memory writes
   // and records what it finds in tomo.db; nothing is sent. Started after the
-  // rollup runner, which fails the runs a stopped process left running (by
-  // row id, read at its start: never a check this daemon or a later CLI run
-  // begins), and
+  // rollup runner (whose closeInterrupted leaves verify rows alone: they are
+  // told live or stale by their heartbeat, here and in the claim), and
   // started (below) only once the agent is up: its recall reads through it.
-  const { MemoryVerifyScheduler, memoryVerifyDue, runMemoryVerify } = await import("../memory/verify.js");
+  const { MemoryVerifyScheduler, closeStaleVerifyRuns, memoryVerifyDue, runMemoryVerify } = await import("../memory/verify.js");
   const { configuredVerifyDeps, verifyOwnerKey } = await import("../memory/verify-wiring.js");
   const { sharedTomoDb } = await import("../db/index.js");
   const memoryVerify = new MemoryVerifyScheduler({
     enabled: () => config.memory.verify.enabled,
     due: () => memoryVerifyDue(sharedTomoDb(config.dbPath), Date.now()),
+    closeStale: () => { closeStaleVerifyRuns(sharedTomoDb(config.dbPath), Date.now()); },
     run: async (signal) => {
       const ownerKey = verifyOwnerKey();
       // Recall bound to the owner's DM key, read through the daemon's own
@@ -619,7 +619,8 @@ async function startForeground(): Promise<void> {
     home.stop();
     versionChecker.stop();
     rollupRunner.stop();
-    memoryVerify.stop();
+    // Bounded: an aborted check saves its verdicts and records itself interrupted first.
+    const verifySettled = memoryVerify.stop();
     diskGuard.stop();
     continuity.stop();
     petScheduler.stop();
@@ -629,6 +630,7 @@ async function startForeground(): Promise<void> {
     // stale PID file, holding the port and the imsg child, and `tomo restart`
     // would find a pid that never dies. Exit is the one thing that always
     // happens.
+    await verifySettled;
     try {
       await agent.stop();
     } catch (err) {

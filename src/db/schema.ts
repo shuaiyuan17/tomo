@@ -209,6 +209,11 @@ export const TOMO_DB_MIGRATIONS: readonly Migration[] = [
         -- and still without every verdict is given up on (not-checked), so
         -- the same change is never offered a third time.
         ALTER TABLE memory_writes ADD COLUMN verify_attempts INTEGER NOT NULL DEFAULT 0;
+        -- The nightly check's liveness: a verify run touches heartbeat_at at
+        -- the start and end of each session; a running row whose heartbeat
+        -- is older than a session's limit plus a margin was cut off. Other
+        -- jobs leave it NULL.
+        ALTER TABLE memory_runs ADD COLUMN heartbeat_at INTEGER;
       `);
     },
   },

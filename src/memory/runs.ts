@@ -17,9 +17,11 @@ export type MemoryRunJobName = "pass" | "upkeep" | "verify";
  * step short (a memory tool that keeps failing) and the harness cannot see
  * that; the run's `writes` is the evidence of what it did. `ran`: that turn
  * completed but its rollup did not land (the step may have written).
- * `failed`: the turn itself did not complete.
+ * `failed`: the turn itself did not complete. `interrupted` (the nightly
+ * check only, memory/verify.ts): stopped by a shutdown, or found stale by
+ * the next claim; it does not use up the day, once.
  */
-export type MemoryRunOutcome = "running" | "done" | "ran" | "skipped" | "failed";
+export type MemoryRunOutcome = "running" | "done" | "ran" | "skipped" | "failed" | "interrupted";
 
 export interface MemoryRunRow {
   id: number;
@@ -130,13 +132,15 @@ export class MemoryRuns {
    * why. Told apart by id, not by time (a clock step would misjudge them):
    * only rows with id at or below `upToId` (the last id when this process
    * started, or when it could first read it), and never the ids in
-   * `exclude` (the runs this process began). Returns how many it closed, or
-   * undefined when the database could not be written (call again later).
+   * `exclude` (the runs this process began). Never a `verify` run: a CLI
+   * check may still be alive; those are told by their heartbeat and closed
+   * only by the next check's claim (memory/verify.ts). Returns how many it
+   * closed, or undefined when the database could not be written (call again later).
    */
   closeInterrupted(upToId: number, exclude: readonly number[] = []): number | undefined {
     return this.guarded<number | undefined>("close interrupted", undefined, (db) => db.run(
       `UPDATE memory_runs SET outcome = 'failed', reason = 'Tomo stopped before it finished', ended_at = ?
-       WHERE outcome = 'running' AND id <= ?${exclude.length > 0 ? ` AND id NOT IN (${exclude.map(() => "?").join(", ")})` : ""}`,
+       WHERE outcome = 'running' AND job != 'verify' AND id <= ?${exclude.length > 0 ? ` AND id NOT IN (${exclude.map(() => "?").join(", ")})` : ""}`,
       this.now(), upToId, ...exclude,
     ));
   }

@@ -55,6 +55,15 @@ export interface VerifyChunk {
   bytes: number;
 }
 
+/**
+ * The file a change is grouped and filed under: a move's destination, else
+ * its path. One key for the chunks, the prompt's headings, what
+ * report_checks validates an entry by, and the finding's path.
+ */
+export function verifyRowFile(row: Pick<VerifyRow, "path" | "toPath">): string {
+  return row.toPath ?? row.path;
+}
+
 /** The owner's own conversation: their turn, the daily pass, the weekly upkeep. */
 export function isOwnerConversationOrigin(origin: string): boolean {
   return origin === TURN_ORIGIN || origin.startsWith("pass:") || origin.startsWith("upkeep:");
@@ -131,6 +140,19 @@ export function verifyAgeCutoff(now: number, days = VERIFY_MAX_AGE_DAYS): number
   return now - days * DAY_MS;
 }
 
+/**
+ * Does the database have the check's schema (migration 6: memory_checks,
+ * memory_writes.verify_attempts, memory_runs.heartbeat_at)? A read-only
+ * opener on an older database (a daemon not yet restarted) says so instead
+ * of throwing on a missing column.
+ */
+export function hasVerifySchema(db: TomoDb): boolean {
+  const n = (sql: string) => Number(db.get<{ n: number }>(sql)?.n ?? 0);
+  return n("SELECT count(*) AS n FROM sqlite_master WHERE type = 'table' AND name = 'memory_checks'") === 1
+    && n("SELECT count(*) AS n FROM pragma_table_info('memory_writes') WHERE name = 'verify_attempts'") === 1
+    && n("SELECT count(*) AS n FROM pragma_table_info('memory_runs') WHERE name = 'heartbeat_at'") === 1;
+}
+
 /** Every unverified row, too old or not. */
 export function countUnverified(db: TomoDb): number {
   return Number(db.get<{ n: number }>("SELECT count(*) AS n FROM memory_writes WHERE verified = 'unverified'")?.n ?? 0);
@@ -173,9 +195,9 @@ export function selectVerifyRows(db: TomoDb, now: number, maxBytes = VERIFY_NIGH
 export function chunkVerifyRows(rows: readonly VerifyRow[], maxBytes = VERIFY_CHUNK_MAX_BYTES, maxRows = VERIFY_CHUNK_MAX_ROWS): VerifyChunk[] {
   const groups = new Map<string, VerifyRow[]>();
   for (const row of rows) {
-    const group = groups.get(row.path);
+    const group = groups.get(verifyRowFile(row));
     if (group) group.push(row);
-    else groups.set(row.path, [row]);
+    else groups.set(verifyRowFile(row), [row]);
   }
   const chunks: VerifyChunk[] = [];
   let current: VerifyChunk = { rows: [], bytes: 0 };
@@ -201,7 +223,7 @@ export function chunkVerifyRows(rows: readonly VerifyRow[], maxBytes = VERIFY_CH
 export function verifyRowCounts(rows: readonly VerifyRow[]): { rows: number; files: number; ownerRows: number; otherRows: number; truncated: number; moves: number } {
   return {
     rows: rows.length,
-    files: new Set(rows.map((r) => r.path)).size,
+    files: new Set(rows.map(verifyRowFile)).size,
     ownerRows: rows.filter((r) => isOwnerConversationOrigin(r.origin)).length,
     otherRows: rows.filter((r) => !isOwnerConversationOrigin(r.origin)).length,
     truncated: rows.filter((r) => r.truncated).length,

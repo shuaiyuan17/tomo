@@ -30,12 +30,13 @@ export const VERIFY_SESSION_MAX_TURNS = 150;
 
 /**
  * How a check session ended without completing. `unavailable` (Claude
- * cannot be used: not signed in, the CLI missing) and `stopped` (the run was
+ * cannot be used: not signed in, the CLI missing), `provider` (a rate or
+ * usage limit, an overload, the network) and `stopped` (the run was
  * aborted: shutdown, Ctrl-C) would end every later session the same way, so
  * the night stops; the others are this session's own and the next chunk
  * still runs.
  */
-export type VerifySessionFailure = "unavailable" | "stopped" | "timeout" | "max-turns" | "ended-early" | "error";
+export type VerifySessionFailure = "unavailable" | "provider" | "stopped" | "timeout" | "max-turns" | "ended-early" | "error";
 
 /**
  * The reason recorded for each (memory_runs.reason, the log, status): fixed
@@ -43,6 +44,7 @@ export type VerifySessionFailure = "unavailable" | "stopped" | "timeout" | "max-
  */
 export const VERIFY_SESSION_REASONS: Readonly<Record<VerifySessionFailure, string>> = {
   unavailable: "Claude is not available (not signed in, or the Claude CLI could not start)",
+  provider: "Claude could not take the work (a rate or usage limit, an overload, or the network)",
   stopped: "the check was stopped",
   timeout: "a check session timed out",
   "max-turns": "a check session ran out of turns",
@@ -62,6 +64,16 @@ export class VerifyUnavailableError extends VerifySessionError {
   constructor(options?: ErrorOptions) {
     super("unavailable", options);
   }
+}
+
+/** Trouble on the provider's side or on the way to it: every later session would meet it too. */
+const PROVIDER = /rate.?limit|usage limit|overloaded|\b(?:429|529)\b|ECONNRESET|ECONNREFUSED|ENOTFOUND|ETIMEDOUT|EAI_AGAIN|ENETUNREACH|fetch failed|socket hang up|network|connection (?:error|refused|reset)/i;
+
+/** Which failure an error text names (only matched: the text itself is never kept). */
+function classify(text: string): "unavailable" | "provider" | undefined {
+  if (UNAVAILABLE.test(text)) return "unavailable";
+  if (PROVIDER.test(text)) return "provider";
+  return undefined;
 }
 
 /** An SDK error that says Claude is not usable, as opposed to a call that went wrong. */
@@ -143,7 +155,9 @@ export function sdkVerifySession(opts: SdkVerifySessionOptions): VerifySession {
         if (msg.subtype !== "success" || msg.is_error) {
           const detail = msg.subtype === "success" ? msg.result : (msg as { errors?: string[] }).errors?.join("; ");
           // The detail is only matched, never kept: the reason is fixed text.
-          if (UNAVAILABLE.test(detail ?? "")) throw new VerifyUnavailableError();
+          const kind = classify(detail ?? "");
+          if (kind === "unavailable") throw new VerifyUnavailableError();
+          if (kind) throw new VerifySessionError(kind);
           throw new VerifySessionError(msg.subtype === "error_max_turns" ? "max-turns" : "error");
         }
       }
@@ -157,9 +171,9 @@ export function sdkVerifySession(opts: SdkVerifySessionOptions): VerifySession {
       if (signal.aborted) throw new VerifySessionError("stopped", { cause: err });
       if (timedOut) throw new VerifySessionError("timeout", { cause: err });
       if (err instanceof VerifySessionError) throw err;
-      const text = err instanceof Error ? err.message : String(err);
-      if (UNAVAILABLE.test(text)) throw new VerifyUnavailableError({ cause: err });
-      throw new VerifySessionError("error", { cause: err });
+      const kind = classify(err instanceof Error ? err.message : String(err));
+      if (kind === "unavailable") throw new VerifyUnavailableError({ cause: err });
+      throw new VerifySessionError(kind ?? "error", { cause: err });
     } finally {
       finished();
       clearTimeout(timer);

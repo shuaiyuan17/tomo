@@ -10,7 +10,7 @@
 // temporal on a group's or a task's write) is dropped: that lens is reported
 // as not checked for it, whatever the model says.
 import { MEMORY_CHECK_LENSES, type MemoryCheckFinding, type MemoryCheckLens, type MemoryCheckVerdict } from "./checks.js";
-import { applicableLenses, type VerifyRow } from "./verify-input.js";
+import { applicableLenses, verifyRowFile, type VerifyRow } from "./verify-input.js";
 
 /** One lens's verdict on an entry, as `report_checks` takes it. */
 export interface ReportedVerdict {
@@ -33,11 +33,6 @@ function clip(text: string | undefined, max: number): string | undefined {
   if (!t) return undefined;
   const chars = Array.from(t);
   return chars.length > max ? `${chars.slice(0, max).join("")}…` : t;
-}
-
-/** The file a change is filed under: a move's destination, else its path. */
-export function verifyRowFile(row: Pick<VerifyRow, "path" | "toPath">): string {
-  return row.toPath ?? row.path;
 }
 
 /** One reported verdict on one lens, as it applies to the changes of its entry. */

@@ -15,8 +15,9 @@ afterAll(() => rmSync(ROOT, { recursive: true, force: true }));
 const { MemoryStore } = await import("../src/memory/store.js");
 const { MemoryLedger } = await import("../src/memory/ledger.js");
 const { MemoryRuns, readMemoryRuns } = await import("../src/memory/runs.js");
+const { localDateTag } = await import("../src/lcm/blocks.js");
 const { openTomoDb, closeSharedTomoDbs } = await import("../src/db/index.js");
-const { runMemoryVerify, memoryVerifyDue, memoryVerifyRunning, MemoryVerifyScheduler, storeRecallSource, VERIFY_NOTHING_TO_CHECK, VERIFY_NO_OWNER, VERIFY_ALREADY_RUNNING, VERIFY_NOT_RECORDED, VERIFY_STOPPED } = await import("../src/memory/verify.js");
+const { runMemoryVerify, memoryVerifyDue, memoryVerifyRunning, MemoryVerifyScheduler, storeRecallSource, VERIFY_NOTHING_TO_CHECK, VERIFY_NO_OWNER, VERIFY_ALREADY_RUNNING, VERIFY_NOT_RECORDED, VERIFY_STOPPED, VERIFY_LIVE_MS, VERIFY_FOUND_STALE, VERIFY_REPEATED_ERRORS } = await import("../src/memory/verify.js");
 const { VerifyUnavailableError, VerifySessionError, VERIFY_SESSION_REASONS } = await import("../src/memory/verify-session.js");
 const { buildVerifyTools, VERIFY_TOOL_NAMES, VERIFY_MEMORY_ACCESS } = await import("../src/mcp/verify-tools.js");
 const { VerifyReport } = await import("../src/memory/verify-report.js");
@@ -63,6 +64,10 @@ type WriteRow = { id: number; origin: string; path: string; verified: string; at
 function writes(): WriteRow[] {
   const db = openTomoDb(dbPath, { readOnly: true });
   try { return db.all<WriteRow>("SELECT id, origin, path, verified, at FROM memory_writes ORDER BY id"); } finally { db.close(); }
+}
+function attempts(): number[] {
+  const db = openTomoDb(dbPath, { readOnly: true });
+  try { return db.all<{ n: number }>("SELECT verify_attempts AS n FROM memory_writes ORDER BY id").map((r) => Number(r.n)); } finally { db.close(); }
 }
 function checks(): Array<Record<string, unknown>> {
   const db = openTomoDb(dbPath, { readOnly: true });
@@ -296,14 +301,61 @@ describe("the nightly check run", () => {
     try { expect(db.get("SELECT verified, verify_attempts FROM memory_writes")).toEqual({ verified: "unverified", verify_attempts: 0 }); } finally { db.close(); }
   });
 
-  it("a shutdown that stops a run does not use up the day, once: a second stopped run does", async () => {
+  it("a shutdown that stops a run records it interrupted, which does not use up the day, once: a second does; the chunk in flight is refunded", async () => {
     writer().writeFile(OWNER, "a.md", topic("- a\n"), "new");
     const stopAll = async (input: SessionInput) => { void input; throw new VerifySessionError("stopped"); };
-    expect(await runMemoryVerify(deps(stopAll))).toMatchObject({ outcome: "failed", reason: VERIFY_STOPPED });
+    expect(await runMemoryVerify(deps(stopAll))).toMatchObject({ outcome: "interrupted", reason: VERIFY_STOPPED });
+    expect(attempts()).toEqual([0]);
     const due = () => { const db = openTomoDb(dbPath, { readOnly: true }); try { return memoryVerifyDue(db, now + 60_000); } finally { db.close(); } };
     expect(due()).toBe(true);
-    expect(await runMemoryVerify(deps(stopAll))).toMatchObject({ outcome: "failed", reason: VERIFY_STOPPED });
+    expect(await runMemoryVerify(deps(stopAll))).toMatchObject({ outcome: "interrupted", reason: VERIFY_STOPPED });
     expect(due()).toBe(false);
+    expect(attempts()).toEqual([0]);
+  });
+
+  it("an earlier incomplete session and then a stop: the run is interrupted (the day is not used up)", async () => {
+    const s = writer();
+    for (const f of ["a", "b"]) s.writeFile(OWNER, `${f}.md`, topic(`- ${f.repeat(600)}\n`), "new");
+    let n = 0;
+    const r = await runMemoryVerify(deps(async () => { n++; throw new VerifySessionError(n === 1 ? "timeout" : "stopped"); }, { chunkMaxBytes: 900 }));
+    expect(r.outcome).toBe("interrupted");
+    expect(r.reason).toContain(VERIFY_STOPPED);
+    const db = openTomoDb(dbPath, { readOnly: true });
+    try { expect(memoryVerifyDue(db, now + 60_000)).toBe(true); } finally { db.close(); }
+  });
+
+  it("a done run uses up the day: new writes after it wait for tomorrow", async () => {
+    writer().writeFile(OWNER, "a.md", topic("- a\n"), "new");
+    await runMemoryVerify(deps(async (input) => { await call(input.tools, "report_checks", { entries: ids(input.prompt).map((id) => ({ ids: [id], ...allPass })) }); }));
+    now += 3600_000;
+    writer().writeFile(OWNER, "b.md", topic("- b\n"), "new");
+    const db = openTomoDb(dbPath, { readOnly: true });
+    try {
+      expect(db.get("SELECT outcome, reason FROM memory_runs WHERE job = 'verify'")).toEqual({ outcome: "done", reason: null });
+      expect(memoryVerifyDue(db, now)).toBe(false);
+      expect(memoryVerifyDue(db, new Date(2026, 11, 16, 3, 0).getTime())).toBe(true);
+    } finally { db.close(); }
+  });
+
+  it("provider trouble (limits, overload, the network) ends the night and refunds the chunk in flight", async () => {
+    const s = writer();
+    for (const f of ["a", "b"]) s.writeFile(OWNER, `${f}.md`, topic(`- ${f.repeat(600)}\n`), "new");
+    let n = 0;
+    const r = await runMemoryVerify(deps(async () => { n++; throw new VerifySessionError("provider"); }, { chunkMaxBytes: 900 }));
+    expect(n).toBe(1);
+    expect(r).toMatchObject({ outcome: "failed", reason: `part 1 of 2: ${VERIFY_SESSION_REASONS.provider}` });
+    expect(attempts()).toEqual([0, 0]);
+  });
+
+  it("two sessions in a row ending with an unplaced error end the night and refund both", async () => {
+    const s = writer();
+    for (const f of ["a", "b", "c"]) s.writeFile(OWNER, `${f}.md`, topic(`- ${f.repeat(600)}\n`), "new");
+    let n = 0;
+    const r = await runMemoryVerify(deps(async () => { n++; throw new VerifySessionError("error"); }, { chunkMaxBytes: 900 }));
+    expect(n).toBe(2);
+    expect(r).toMatchObject({ outcome: "failed", reason: `part 2 of 3: ${VERIFY_REPEATED_ERRORS}` });
+    expect(attempts()).toEqual([0, 0, 0]);
+    expect(writes().map((w) => w.verified)).toEqual(["unverified", "unverified", "unverified"]);
   });
 
   it("makes no model call without today's run row: a failed claim spends nothing", async () => {
@@ -463,6 +515,80 @@ describe("when it runs", () => {
     } finally { ro.close(); }
   });
 
+  it("is live by heartbeat: a fresh one refuses the claim and retires nothing; a stale one is recorded interrupted and the claim goes on", async () => {
+    const t0 = now;
+    now = t0 - (VERIFY_MAX_AGE_DAYS + 1) * DAY;
+    writer().writeFile(OWNER, "old.md", topic("- old\n"), "new");
+    now = t0;
+    writer().writeFile(OWNER, "a.md", topic("- a\n"), "new");
+    const conn = openTomoDb(dbPath);
+    try {
+      conn.transaction(() => conn.run("INSERT INTO memory_runs (job, period, started_at, outcome, heartbeat_at) VALUES ('verify', '2026-12-14', ?, 'running', ?)", now - 5 * 3600_000, now - 60_000));
+    } finally { conn.close(); }
+    const session = vi.fn(async () => undefined);
+    // Started five hours ago but beating: alive (a long CLI check). Nothing is aged out under it.
+    expect(await runMemoryVerify(deps(session))).toMatchObject({ outcome: "skipped", reason: VERIFY_ALREADY_RUNNING });
+    expect(session).not.toHaveBeenCalled();
+    expect(writes().map((w) => w.verified)).toEqual(["unverified", "unverified"]);
+    // Its heartbeat goes quiet: the next claim records it interrupted, then runs (and ages out the old row).
+    now += VERIFY_LIVE_MS;
+    const r = await runMemoryVerify(deps(session));
+    expect(r).toMatchObject({ agedOut: 1, rows: 1 });
+    expect(session).toHaveBeenCalledTimes(1);
+    const db = openTomoDb(dbPath, { readOnly: true });
+    try {
+      expect(db.all("SELECT period, outcome, reason FROM memory_runs WHERE job = 'verify' ORDER BY id")).toEqual([
+        { period: "2026-12-14", outcome: "interrupted", reason: VERIFY_FOUND_STALE },
+        { period: localDateTag(new Date(now)), outcome: "done", reason: null },
+      ]);
+    } finally { db.close(); }
+  });
+
+  it("touches its heartbeat at each session's start and end", async () => {
+    const s = writer();
+    for (const f of ["a", "b"]) s.writeFile(OWNER, `${f}.md`, topic(`- ${f.repeat(600)}\n`), "new");
+    const beats: Array<number | null> = [];
+    const beat = () => { const db = openTomoDb(dbPath, { readOnly: true }); try { return db.get<{ h: number | null }>("SELECT heartbeat_at AS h FROM memory_runs WHERE job = 'verify'")?.h ?? null; } finally { db.close(); } };
+    const start = now;
+    await runMemoryVerify(deps(async () => { beats.push(beat()); now += 60_000; }, { chunkMaxBytes: 900 }));
+    expect(beats).toEqual([start, start + 60_000]);
+    expect(beat()).toBe(start + 120_000);
+  });
+
+  it("the rollup runner's closeInterrupted never closes a verify run (a CLI check may be alive)", () => {
+    const runs = new MemoryRuns({ dbPath, now: () => now });
+    const pass = runs.begin("pass", "2026-12-15")!;
+    const conn = openTomoDb(dbPath);
+    try { conn.transaction(() => conn.run("INSERT INTO memory_runs (job, period, started_at, outcome, heartbeat_at) VALUES ('verify', '2026-12-15', ?, 'running', ?)", now, now)); } finally { conn.close(); }
+    expect(runs.closeInterrupted(1_000_000)).toBe(1);
+    const db = openTomoDb(dbPath, { readOnly: true });
+    try { expect(db.all("SELECT id, job, outcome FROM memory_runs ORDER BY id")).toEqual([{ id: pass, job: "pass", outcome: "failed" }, { id: pass + 1, job: "verify", outcome: "running" }]); } finally { db.close(); }
+  });
+
+  it("the tick records a stale run interrupted even when the check is not due", () => {
+    const closeStale = vi.fn();
+    const scheduler = new MemoryVerifyScheduler({ enabled: () => false, due: () => false, run: vi.fn(), closeStale, initialDelayMs: 1e9, intervalMs: 1e9 });
+    scheduler.tick();
+    expect(closeStale).toHaveBeenCalledTimes(1);
+    void scheduler.stop();
+  });
+
+  it("stop() waits, bounded, for an aborted run to settle", async () => {
+    let saved = false;
+    const run = (signal: AbortSignal) => new Promise<void>((resolve) => {
+      signal.addEventListener("abort", () => setTimeout(() => { saved = true; resolve(); }, 20));
+    });
+    const scheduler = new MemoryVerifyScheduler({ enabled: () => true, due: () => true, run, initialDelayMs: 1e9, intervalMs: 1e9 });
+    scheduler.tick();
+    await scheduler.stop();
+    expect(saved).toBe(true);
+    const hung = new MemoryVerifyScheduler({ enabled: () => true, due: () => true, run: () => new Promise<void>(() => undefined), settleMs: 30, initialDelayMs: 1e9, intervalMs: 1e9 });
+    hung.tick();
+    const t = Date.now();
+    await hung.stop();
+    expect(Date.now() - t).toBeLessThan(1000);
+  });
+
   it("the hourly tick runs it when on and due, never twice at once, and not when off", async () => {
     let release!: () => void;
     const run = vi.fn(() => new Promise<void>((resolve) => { release = resolve; }));
@@ -585,6 +711,18 @@ describe("the lens prompt", () => {
     expect(p).toContain("removed (2 lines):");
     expect(p).toContain("Ids: 7.");
   });
+
+  it("puts a move under the file report_checks takes it by (where it went), with that file's other changes", () => {
+    const base = { at: now, origin: "turn", created: false, truncated: false };
+    const move = { ...base, id: 1, tool: "move" as const, path: "old/a.md", toPath: "new/a.md", removed: "", added: "" };
+    const edit = { ...base, id: 2, tool: "str_replace" as const, path: "new/a.md", toPath: null, removed: "- x", added: "- y" };
+    const p = verifyChunkPrompt({ rows: [move, edit], bytes: 0 }, { now, part: 1, parts: 1, timeZone: "UTC" });
+    expect(p).toContain("to 1 file.");
+    expect(p).toMatch(/## new\/a\.md\n\n### change 1[\s\S]*### change 2/);
+    expect(p).not.toContain("## old/a.md");
+    expect(new VerifyReport([move, edit]).add([{ ids: [1, 2], ...allPass }]).ok).toBe(true);
+    expect(chunkVerifyRows([move, edit]).map((c) => c.rows.map((r) => r.id))).toEqual([[1, 2]]);
+  });
 });
 
 describe("tomo memory status and tomo memory checks", () => {
@@ -647,6 +785,14 @@ describe("tomo memory verify --dry-run", () => {
     expect(out.text).not.toContain("money.md");
     expect(writes().map((w) => w.verified)).toEqual(["unverified", "unverified"]);
     expect(memoryVerifyDryRun({ dbPath: join(dir, "none.db"), now }).text).toBe("No database yet: nothing has been recorded.");
+  });
+
+  it("on a database without this version's check (not restarted yet) says a restart is needed, no throw", () => {
+    writer().writeFile(OWNER, "a.md", topic("- a\n"), "new");
+    const db = openTomoDb(dbPath);
+    try { db.transaction(() => { db.run("ALTER TABLE memory_writes DROP COLUMN verify_attempts"); db.run("ALTER TABLE memory_runs DROP COLUMN heartbeat_at"); }); } finally { db.close(); }
+    const out = memoryVerifyDryRun({ dbPath, now });
+    expect(out).toEqual({ text: "The nightly check is not in the database yet: it starts once Tomo runs this version (restart it).", exitCode: 0 });
   });
 });
 

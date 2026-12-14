@@ -36,6 +36,11 @@ export interface WebState {
   /** The SDK's predicted next message per conversation. */
   suggestions: Record<string, string>;
   revision: number;
+  /** Catalog revisions are global; history and inline tools only follow their own conversation. */
+  historyRevision: number;
+  historyRevisions: ReadonlyMap<string, number>;
+  /** A new authoritative snapshot supersedes in-flight task reads, unlike an ordinary task event. */
+  taskGeneration: number;
   /** Bumped whenever the daemon reports a cron run; Study / Scheduled re-read /cron. */
   cronRevision: number;
   /** Bumped whenever the daemon reports a sub-session change (and on every (re)connect); the rail re-reads /subsessions. */
@@ -80,10 +85,17 @@ function initialState(): WebState {
     rateLimit: undefined,
     suggestions: {},
     revision: 0,
+    historyRevision: 0,
+    historyRevisions: new Map(),
+    taskGeneration: 0,
     cronRevision: 0,
     subsessionRevision: 0,
     home: { revision: 0 },
   };
+}
+
+export function conversationRevision(state: WebState, sessionId: string): number {
+  return state.historyRevisions.get(sessionId) ?? state.historyRevision;
 }
 
 function without<T>(record: Record<string, T>, key: string): Record<string, T> {
@@ -177,16 +189,32 @@ export function useWebStore(): WebStore {
     let retryTimer: ReturnType<typeof setTimeout> | undefined;
     const { setState, emitToolEvent } = store;
 
-    const refresh = () => {
+    let allSessions = false;
+    const dirty = new Set<string>();
+    let catalogRead = 0;
+    const refresh = (sessionId?: string) => {
+      if (sessionId) dirty.add(sessionId); else allSessions = true;
       clearTimeout(invalidation);
       invalidation = setTimeout(() => {
-        setState((old) => ({ ...old, revision: old.revision + 1 }));
+        setState((old) => {
+          const revision = old.revision + 1;
+          if (allSessions) return { ...old, revision, historyRevision: revision, historyRevisions: new Map() };
+          const historyRevisions = new Map(old.historyRevisions);
+          for (const id of dirty) historyRevisions.set(id, revision);
+          return { ...old, revision, historyRevisions };
+        });
+        allSessions = false;
+        dirty.clear();
+        const read = ++catalogRead;
         void api<Pick<WebBootstrap, "sessions" | "ownerId" | "setupRequired">>("/sessions", { signal: controller.signal })
-          .then((catalog) => setState((old) => old.bootstrap ? { ...old, bootstrap: { ...old.bootstrap, ...catalog } } : old)).catch(() => {});
+          .then((catalog) => setState((old) => read === catalogRead && old.bootstrap ? { ...old, bootstrap: { ...old.bootstrap, ...catalog } } : old)).catch(() => {});
       }, 100);
     };
 
-    const snapshot = (value: WebSnapshot) => {
+    // Selecting the first bootstrap's session starts history. Don't abort it
+    // with a synthetic revision when the stream confirms the same cursor.
+    const snapshot = (value: WebSnapshot, mode: "first" | "same" | "refresh") => {
+      const bump = mode === "same" ? 0 : 1;
       // Atomic update: one notification for the whole snapshot instead of a dozen renders.
       setState((old) => ({
         ...old,
@@ -204,11 +232,12 @@ export function useWebStore(): WebStore {
         rateLimit: value.rateLimit,
         connection: "live",
         // A (re)connect may have missed cron, subsession, or home events while the stream was down.
-        cronRevision: old.cronRevision + 1,
-        subsessionRevision: old.subsessionRevision + 1,
-        home: { ...old.home, revision: old.home.revision + 1 },
+        cronRevision: old.cronRevision + bump,
+        subsessionRevision: old.subsessionRevision + bump,
+        taskGeneration: old.taskGeneration + bump,
+        home: bump ? { ...old.home, revision: old.home.revision + 1 } : old.home,
       }));
-      refresh();
+      if (mode === "refresh") refresh();
     };
 
     // Content or a tool boundary means the turn moved on: a retry or a tool's progress no longer describes it.
@@ -258,9 +287,9 @@ export function useWebStore(): WebStore {
         }
         case "request":
           setState((old) => ({ ...old, requests: trimRequests([...old.requests.filter((r) => r.requestId !== event.request.requestId), event.request]) }));
-          if (!["queued", "running"].includes(event.request.state)) refresh();
+          if (!["queued", "running"].includes(event.request.state)) refresh(event.request.sessionId);
           break;
-        case "invalidate": refresh(); break;
+        case "invalidate": refresh(event.sessionId); break;
         case "cron": setState((old) => ({ ...old, cronRevision: old.cronRevision + 1 })); break;
         case "subsessions": setState((old) => ({ ...old, subsessionRevision: old.subsessionRevision + 1 })); break;
         case "home": setState((old) => ({ ...old, home: { ...old.home, revision: old.home.revision + 1 } })); break;
@@ -312,11 +341,25 @@ export function useWebStore(): WebStore {
       try {
         const value = await readBootstrap(own.signal);
         if (own.signal.aborted) return;
+        const first = !epoch;
         if (epoch !== value.epoch) { cursor = value.cursor; epoch = value.epoch; }
+        catalogRead++;
         setState((old) => ({ ...old, bootstrap: value }));
-        snapshot(value);
+        snapshot(value, first ? "first" : "refresh");
         delay = 1_000;
-        await stream(cursor || value.cursor, own.signal, { snapshot, update, cursor: (nextCursor) => { cursor = nextCursor; } });
+        // Always accept the SSE payload (e.g. receipts can age out). Only its
+        // first matching envelope can omit the second round of dependent reads.
+        let opening = true;
+        await stream(cursor || value.cursor, own.signal, {
+          snapshot: (next) => {
+            if (own.signal.aborted) return;
+            const same = opening && next.epoch === value.epoch && next.cursor === value.cursor && !next.resync;
+            opening = false;
+            snapshot(next, same ? "same" : "refresh");
+          },
+          update: (event) => { if (!own.signal.aborted) { opening = false; update(event); } },
+          cursor: (nextCursor) => { if (!own.signal.aborted) cursor = nextCursor; },
+        });
       } catch (error) {
         if (own.signal.aborted) return;
         if (error instanceof ApiError && error.status === 401) { locked = true; setState((old) => old.connection === "locked" ? old : { ...old, connection: "locked" }); return; }

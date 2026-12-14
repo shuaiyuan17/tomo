@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { createHash } from "node:crypto";
 import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync, symlinkSync, statSync, truncateSync, utimesSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -30,6 +31,23 @@ function row(content: string, time = timestamp, seq = 1) {
 }
 
 describe("store-owned web history reads", () => {
+  it("retains the original line and physical ordinal in page ids across ties, invalid rows and appends", async () => {
+    const name = transcriptFileStem(key) + ".jsonl";
+    const lines = ["bad-json", ...Array.from({ length: 110 }, (_, i) => "  " + row("item " + i, timestamp, i + 1).trim() + "  ")];
+    const write = () => writeFileSync(join(dirs.sessionsDir, name), lines.join("\n") + "\n");
+    write();
+    const latest = await readHistoryPage(dirs, key);
+    const older = await readHistoryPage(dirs, key, latest.nextCursor!);
+    const expected = lines.slice(1).map((line, index) =>
+      createHash("sha256").update(`${name}:${index + 2}:${line}`).digest("base64url"));
+    expect([...older.messages, ...latest.messages].map((message) => message.id)).toEqual(expected);
+    lines.push(row("append", timestamp, 111).trim());
+    write();
+    const appended = await readHistoryPage(dirs, key);
+    expect(appended.messages.at(-1)?.content).toBe("append");
+    expect(appended.messages[0].id).toBe(latest.messages[1].id);
+  });
+
   it("paginates archives and sidecars with overlapping seqs, preserving tied record order without writes", async () => {
     const stem = transcriptFileStem(key);
     writeFileSync(join(dirs.sessionsDir, `${stem}.jsonl`), Array.from({ length: 120 }, (_, i) => row(`active ${i}`, timestamp + i, i + 1)).join(""));

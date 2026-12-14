@@ -8,6 +8,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Progress } from "@/components/ui/progress";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger, Reveal } from "@/components/ui/collapsible";
 import { api, ApiError } from "./api.js";
+import { useTaskRead } from "./use-task-read.js";
 import { Text } from "./markdown.js";
 import { formatWhen } from "./study-data.js";
 import { ModelBadge } from "./model-badge.js";
@@ -60,7 +61,7 @@ type Status = "loading" | "ready" | "gone" | "error";
  * is a message or a report, that folds into one line under the brief, above the chat (the step
  * it is on), which opens it again.
  */
-export function SubsessionView({ summary, revision, onBack, send, done, work }: { summary: WebSubsession; revision: number; onBack: () => void; send?: SubsessionSend; done?: SubsessionDone;
+export function SubsessionView({ summary, revision, generation = 1, onBack, send, done, work }: { summary: WebSubsession; revision: number; generation?: number; onBack: () => void; send?: SubsessionSend; done?: SubsessionDone;
   /** Its own subagents and background commands, as the rail draws them (TasksPanel's SubsessionWork); absent when it has none. */
   work?: ReactNode }) {
   const { t } = useTranslation("tasks");
@@ -70,19 +71,19 @@ export function SubsessionView({ summary, revision, onBack, send, done, work }: 
   const setPending = (update: (old: PendingSubsessionMessage[]) => PendingSubsessionMessage[]) => updatePending(summary.id, update);
   const [reload, setReload] = useState(0);
   const id = summary.id;
-  useEffect(() => {
-    const controller = new AbortController();
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    void api<WebSubsessionDetail>(`/subsessions/${encodeURIComponent(id)}`, { signal: controller.signal }).then((value) => { setDetail(value); setStatus("ready"); },
-      (error: unknown) => {
-        if (controller.signal.aborted) return;
-        // Only a 404 means the task is gone; anything else (the table unreadable for a moment, the network) is read again.
-        if (error instanceof ApiError && error.status === 404) { setStatus("gone"); return; }
-        setStatus("error");
-        timer = setTimeout(() => setReload((n) => n + 1), SUBSESSIONS_RETRY_MS);
-      });
-    return () => { controller.abort(); clearTimeout(timer); };
-  }, [id, revision, reload]);
+  const read = useCallback(async (signal: AbortSignal) => {
+    try {
+      const value = await api<WebSubsessionDetail>(`/subsessions/${encodeURIComponent(id)}`, { signal });
+      if (!signal.aborted) { setDetail(value); setStatus("ready"); }
+    } catch (error) {
+      if (signal.aborted) return;
+      // Only a 404 means the task is gone; transient errors are tried again.
+      if (error instanceof ApiError && error.status === 404) { setStatus("gone"); return; }
+      setStatus("error");
+      return SUBSESSIONS_RETRY_MS;
+    }
+  }, [id]);
+  useTaskRead(generation, revision + reload, read);
   // The task as Done returned it, while the list still shows the ask it cleared: the list can lag (coalesced),
   // or no longer carry the task at all (an old one leaves it once it no longer needs the owner), and the rail
   // then keeps the summary it was opened with. A list showing anything else (a newer report) wins.

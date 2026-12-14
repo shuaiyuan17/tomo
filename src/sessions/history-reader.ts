@@ -30,7 +30,7 @@ export class HistoryReadError extends Error {
   constructor(readonly code: "invalid_cursor" | "history_changed" | "history_too_large") { super(code); }
 }
 export interface HistoryRecord extends SessionMessage { id: string }
-type PositionedRecord = HistoryRecord & { order: number };
+type PositionedRecord = { timestamp: number; order: number; file: string; ordinal: number; line: string };
 const position = (m: PositionedRecord) => ({ time: m.timestamp, order: m.order });
 const compare = (a: { time: number; order: number }, b: { time: number; order: number }) =>
   a.time - b.time || a.order - b.order;
@@ -93,10 +93,7 @@ export async function readHistoryPage(
           const m = value as SessionMessage;
           if (!["user", "assistant", "tool_summary"].includes(m.role) || typeof m.content !== "string"
             || !Number.isFinite(m.timestamp) || typeof m.channel !== "string") continue;
-          const id = createHash("sha256").update(`${basename(file)}:${ordinal}:${line}`).digest("base64url");
-          const record: PositionedRecord = { id, order, role: m.role, content: m.content, timestamp: m.timestamp,
-            channel: m.channel, ...(m.requestId ? { requestId: m.requestId } : {}), ...(m.turnId ? { turnId: m.turnId } : {}),
-            ...(typeof m.mediaRef === "string" && m.mediaRef.length <= 64 ? { mediaRef: m.mediaRef } : {}) };
+          const record: PositionedRecord = { order, timestamp: m.timestamp, file, ordinal, line };
           if (before && compare(position(record), before) >= 0) continue;
           let low = 0; let high = tail.length;
           while (low < high) {
@@ -112,7 +109,15 @@ export async function readHistoryPage(
   }
   const hasMore = tail.length > 100;
   const selected = tail.slice(0, 100).reverse();
-  const messages = selected.map(({ order, ...message }) => { void order; return message; });
+  // Hash only the returned page, never each discarded record. Keep the exact
+  // original line (including whitespace and ignored fields) for stable ids.
+  const messages = selected.map(({ file, ordinal, line }): HistoryRecord => {
+    const id = createHash("sha256").update(`${basename(file)}:${ordinal}:${line}`).digest("base64url");
+    const m = JSON.parse(line) as SessionMessage;
+    return { id, role: m.role, content: m.content, timestamp: m.timestamp, channel: m.channel,
+      ...(m.requestId ? { requestId: m.requestId } : {}), ...(m.turnId ? { turnId: m.turnId } : {}),
+      ...(typeof m.mediaRef === "string" && m.mediaRef.length <= 64 ? { mediaRef: m.mediaRef } : {}) };
+  });
   if (Buffer.byteLength(JSON.stringify(messages)) > 2 * 1024 * 1024) throw new HistoryReadError("history_too_large");
   return { messages, revision, nextCursor: hasMore
     ? Buffer.from(JSON.stringify({ v: CURSOR_VERSION, ...position(selected[0]), revision })).toString("base64url") : null };

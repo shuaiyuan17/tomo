@@ -25,7 +25,7 @@ import { useNow } from "./use-now.js";
 const SubagentView = lazy(() => import("./subagent-view.js").then((m) => ({ default: m.SubagentView })));
 
 /** The owner's sub-sessions as the rail shows them: the list, its revision (an open chat re-reads on it), how to write to one and to mark its report's ask done. */
-export interface RailSubsessions { tasks: WebSubsession[]; revision: number; send?: SubsessionSend; done?: SubsessionDone }
+export interface RailSubsessions { tasks: WebSubsession[]; revision: number; generation?: number; send?: SubsessionSend; done?: SubsessionDone }
 
 /**
  * Shows what is running. The list itself offers nothing to act on; an opened task of the owner
@@ -95,7 +95,7 @@ export function TasksPanel({ tasks, sessions, onClose, footer, control, subsessi
     {over && taskView}
     <div className={cn("relative flex min-h-0 flex-1 flex-col", over ? "hidden" : backToSub === openSub.id && "motion-from-left")}>
       <div className="absolute top-0 right-1 z-10">{close}</div>
-      <SubsessionView key={openSub.id} summary={openSub} revision={subsessions.revision} send={subsessions.send} done={subsessions.done}
+      <SubsessionView key={openSub.id} summary={openSub} revision={subsessions.revision} generation={subsessions.generation} send={subsessions.send} done={subsessions.done}
         work={work && work.rows.length > 0 ? <SubsessionWork id={openSub.id} rows={work.rows} running={work.running} openFolds={openFolds} setOpenFolds={setOpenFolds}
           onOpen={handleOpenTask} /> : undefined}
         onBack={handleBackFromSub} />

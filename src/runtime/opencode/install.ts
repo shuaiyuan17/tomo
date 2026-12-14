@@ -25,7 +25,8 @@
 import { chmodSync, copyFileSync, lstatSync, mkdirSync, readFileSync, renameSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { acquireMaintenanceLock } from "../../db/lock.js";
+import { liveRestorePid, restoreLockPath } from "../../cli/backup-restore.js";
+import { acquireMaintenanceLock, type MaintenanceLock } from "../../db/lock.js";
 import { isEnoent } from "../../fs-utils.js";
 import { parseBoolLike } from "../../bool-like.js";
 
@@ -42,8 +43,22 @@ export function opencodeRuntimeSourceDir(): string {
   return join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "contrib", "opencode-runtime");
 }
 
+/** Everything of OpenCode's under Tomo's home: the installed packages, its state, and the folders it is pointed at instead of the owner's own. */
+export function opencodeDataDir(tomoHome: string): string {
+  return join(tomoHome, "data", "opencode");
+}
+
 export function opencodeRuntimeDir(tomoHome: string): string {
-  return join(tomoHome, "data", "opencode", "runtime");
+  return join(opencodeDataDir(tomoHome), "runtime");
+}
+
+/**
+ * The host's state: `sessions.db` (sessions, and the sign-in, as plain JSON)
+ * and its config folder. One definition, so the daemon's host and
+ * `tomo login openai` cannot open two different databases.
+ */
+export function opencodeStateDir(tomoHome: string): string {
+  return join(opencodeDataDir(tomoHome), "state");
 }
 
 /**
@@ -132,6 +147,9 @@ export async function installOpencodeRuntime(tomoHome: string, deps: InstallOpen
     throw new Error(`${join(sourceDir, "package.json")} pins ${OPENCODE_SDK_PACKAGE} to ${pin ?? "nothing"}, and this Tomo needs exactly ${OPENCODE_SDK_VERSION}`);
   }
   const dir = opencodeRuntimeDir(tomoHome);
+  // Before anything is made under data/: a restore that is running may be about to swap it.
+  return withOpencodeLock(tomoHome, async () => {
+  refuseDuringRestore(tomoHome);
   // 0700 from data/opencode down: the folder beside this one will hold the runtime's sessions and sign-in.
   ownFolder(dirname(dir));
   return withRuntimeLock(dir, async () => {
@@ -182,6 +200,36 @@ export async function installOpencodeRuntime(tomoHome: string, deps: InstallOpen
     }
     return { status: opencodeRuntimeStatus(tomoHome), changed: true };
   });
+  });
+}
+
+/**
+ * Refuse while a `tomo backup restore` runs on this home. A restore takes
+ * OpenCode's lock only when this home has something of OpenCode's
+ * (`data/opencode`, or `opencode.lock` itself), so that an install without
+ * the runtime gets nothing OpenCode-related from a restore; this check is
+ * what keeps a first install out of a restore that did not take it.
+ *
+ * WHY THE ORDER HOLDS. A restore takes `restore.lock` first and looks for
+ * `data/opencode` and `opencode.lock` after; an install creates
+ * `opencode.lock` (by taking it) first and looks at `restore.lock` after
+ * (here). Whichever of the two looks second sees what the other made first:
+ * if the restore looks after the install took its lock, it finds
+ * `opencode.lock`, takes it, and is refused while the install holds it; if
+ * it looked before, its `restore.lock` was already there when the install
+ * looks, and the install is refused. Neither can miss the other.
+ */
+function refuseDuringRestore(tomoHome: string): void {
+  let pid: number | null;
+  try {
+    pid = liveRestorePid(tomoHome);
+  } catch (err) {
+    // Not knowing is not "no restore": refused, with the file to look at.
+    throw new Error(`cannot tell whether \`tomo backup restore\` is running: ${err instanceof Error ? err.message : String(err)}. If no restore is running, remove ${restoreLockPath(tomoHome)} and run this again`, { cause: err });
+  }
+  if (pid !== null) {
+    throw new Error(`\`tomo backup restore\` is running (pid ${pid}) and may be about to swap data/. Let it finish and run this again (if no restore is running, remove ${restoreLockPath(tomoHome)})`);
+  }
 }
 
 /**
@@ -195,12 +243,12 @@ export async function removeOpencodeRuntime(tomoHome: string): Promise<boolean> 
   if (lstatOrMissing(dirname(dir))?.isSymbolicLink()) throw new Error(`${dirname(dir)} is a link; remove ${dir} by hand`);
   // No data/opencode at all: nothing was ever installed, and the lock file is not created for the asking.
   if (lstatOrMissing(dirname(dir)) === undefined) return false;
-  return withRuntimeLock(dir, async () => {
+  return withOpencodeLock(tomoHome, () => withRuntimeLock(dir, async () => {
     const paths = [dir, `${dir}.staging`, `${dir}.old`];
     const existed = paths.some((path) => lstatOrMissing(path) !== undefined);
     for (const path of paths) removeWithoutFollowing(path);
     return existed;
-  });
+  }));
 }
 
 /** Delete what is at `path` itself: a link is unlinked, never followed; only a real folder is emptied (and links inside it are unlinked the same way). */
@@ -209,6 +257,71 @@ function removeWithoutFollowing(path: string): void {
   if (stat === undefined) return;
   if (stat.isDirectory()) rmSync(path, { recursive: true, force: true });
   else unlinkSync(path);
+}
+
+/**
+ * The lock of whoever has `data/opencode` open or is changing it: a host
+ * running from it (`tomo login openai`; the daemon's own, once it has one),
+ * `tomo runtime install | remove`, and `tomo backup restore` from before its
+ * prompt to its end. One file, `opencode.lock`, in the Tomo home itself and
+ * not under `data/`: a restore swaps the whole of `data/`, and a lock file in
+ * there would be swapped out from under its holder (the same reason
+ * `tomo.lock` is where it is, db/lock.ts).
+ *
+ * Never waited for: a busy lock is a refusal, so no two holders can wait on
+ * each other whatever else they hold. It dies with its process (a killed
+ * holder leaves the empty file, unlocked). A restore takes it only when
+ * `data/opencode` or this file is there, so an install without the runtime
+ * never gets the file from a restore; an install keeps out of a restore that
+ * did not take it by `refuseDuringRestore`.
+ */
+export const OPENCODE_LOCK_FILENAME = "opencode.lock";
+
+export function opencodeLockPath(tomoHome: string): string {
+  return join(tomoHome, OPENCODE_LOCK_FILENAME);
+}
+
+/** Take the lock; null when another process holds it. A link or a folder under its name is refused, not followed. */
+export function acquireOpencodeLock(tomoHome: string): MaintenanceLock | null {
+  const path = opencodeLockPath(tomoHome);
+  const there = lstatOrMissing(path);
+  if (there !== undefined && !there.isFile()) throw new Error(`${path} is not a plain file; move it away and try again`);
+  return acquireMaintenanceLock(path);
+}
+
+/** What a command says when the lock is taken. */
+export function opencodeLockBusyMessage(tomoHome: string): string {
+  return `the OpenCode runtime is in use: another \`tomo runtime\` command, a ChatGPT sign-in (\`tomo login openai\`) or \`tomo backup restore\` is working on it (${opencodeLockPath(tomoHome)} is locked). Let it finish and run this again`;
+}
+
+/**
+ * Whether a ChatGPT sign-in may be what a starting daemon is waiting behind:
+ * this install has the runtime's folder, and some process holds the lock
+ * right now. Looks only: nothing is created. With no runtime it is false
+ * whoever holds the lock, and anything it cannot tell is false too: it only
+ * words a message.
+ */
+export function opencodeSignInMayBeOpen(tomoHome: string): boolean {
+  try {
+    if (lstatOrMissing(opencodeRuntimeDir(tomoHome)) === undefined) return false;
+    if (!lstatOrMissing(opencodeLockPath(tomoHome))?.isFile()) return false;
+    const lock = acquireMaintenanceLock(opencodeLockPath(tomoHome));
+    lock?.release();
+    return lock === null;
+  } catch {
+    return false;
+  }
+}
+
+/** Run `fn` holding {@link acquireOpencodeLock}, or refuse. */
+async function withOpencodeLock<T>(tomoHome: string, fn: () => Promise<T>): Promise<T> {
+  const lock = acquireOpencodeLock(tomoHome);
+  if (!lock) throw new Error(opencodeLockBusyMessage(tomoHome));
+  try {
+    return await fn();
+  } finally {
+    lock.release();
+  }
 }
 
 /** One install or remove at a time. The lock dies with its process, so a killed install leaves nothing to clear. */

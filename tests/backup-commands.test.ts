@@ -38,6 +38,22 @@ const paths = vi.hoisted(() => {
 const OVERRIDDEN_SESSIONS = `${paths.home}/elsewhere/sessions`;
 const DEFAULT_SESSIONS = `${paths.tomoHome}/data/sessions`;
 
+/** A look at (or a fault in) each rename the restore makes: null leaves `node:fs` as it is. */
+const renames = vi.hoisted(() => ({ before: null as null | ((from: string, to: string) => void), afterCopy: null as null | ((to: string) => void), copies: [] as Array<{ to: string; options: unknown }> }));
+vi.mock("node:fs", async (orig) => {
+  const actual = await orig<typeof import("node:fs")>();
+  const renameSync: typeof actual.renameSync = (from, to) => {
+    renames.before?.(String(from), String(to));
+    actual.renameSync(from, to);
+  };
+  const cpSync: typeof actual.cpSync = (from, to, options) => {
+    renames.copies.push({ to: String(to), options });
+    actual.cpSync(from, to, options);
+    renames.afterCopy?.(String(to));
+  };
+  return { ...actual, default: { ...actual, renameSync, cpSync }, renameSync, cpSync };
+});
+
 vi.mock("node:os", async (orig) => {
   const actual = await orig<typeof import("node:os")>();
   return { ...actual, default: { ...actual, homedir: () => paths.home }, homedir: () => paths.home };
@@ -64,10 +80,12 @@ vi.mock("../src/runtime-paths.js", () => ({
   },
 }));
 
-const { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } = await import("node:fs");
-const { backupCommand, setPromptOutput, DEFAULT_RETENTION_DAYS } = await import("../src/cli/backup.js");
+const { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } = await import("node:fs");
+const { backupCommand, setPromptOutput, DEFAULT_RETENTION_DAYS, keepOpencodeData, opencodeRestoreLines } = await import("../src/cli/backup.js");
+const { acquireOpencodeLock, installOpencodeRuntime, removeOpencodeRuntime } = await import("../src/runtime/opencode/install.js");
+const { acquireMaintenanceLock } = await import("../src/db/lock.js");
 
-const run = (argv: string[], answer?: string[]) => runBackupCommand(backupCommand, setPromptOutput, argv, answer);
+const run = (argv: string[], answer?: Iterable<string> | AsyncIterable<string>) => runBackupCommand(backupCommand, setPromptOutput, argv, answer);
 
 afterAll(() => {
   rmSync(paths.home, { recursive: true, force: true });
@@ -367,5 +385,390 @@ describe("the database (data/tomo.db)", () => {
     expect(errors.join("\n")).toMatch(/data\/: staged copy failed its check/);
     expect(errors.join("\n")).toContain("Nothing was replaced");
     expect(readFileSync(join(paths.tomoHome, "data", "cron", "jobs.json"), "utf-8")).toBe('{"jobs":["live"]}');
+  });
+});
+
+/**
+ * `data/opencode` holds the optional OpenCode runtime (360 MB of packages) and
+ * its state, where the ChatGPT sign-in is plain JSON. A backup leaves it out,
+ * and a restore, which swaps the whole of `data/`, keeps the one that is there.
+ */
+describe("data/opencode (the OpenCode runtime and its sign-in)", () => {
+  const opencode = join(paths.tomoHome, "data", "opencode");
+  const SIGN_IN = '{"refresh":"not-for-a-backup"}';
+  function opencodeFixture(): void {
+    mkdirSync(join(opencode, "state"), { recursive: true, mode: 0o700 });
+    writeFileSync(join(opencode, "state", "sessions.db"), SIGN_IN, { mode: 0o600 });
+    mkdirSync(join(opencode, "runtime", "node_modules", "pkg"), { recursive: true });
+    writeFileSync(join(opencode, "runtime", "node_modules", "pkg", "index.js"), "export {};\n");
+  }
+  const filesOf = (dir: string) => (readdirSync(dir, { recursive: true }) as string[]).sort();
+
+  it("create leaves it out, says so, and copies the rest of data/ as before", async () => {
+    liveFixture();
+    opencodeFixture();
+    const { logs, errors } = await run(["create"]);
+    expect(errors).toEqual([]);
+    const backup = join(paths.backups, readdirSync(paths.backups)[0]);
+    expect(existsSync(join(backup, "data", "opencode"))).toBe(false);
+    expect(filesOf(backup).filter((file) => file.includes("opencode"))).toEqual([]);
+    expect(readFileSync(join(backup, "data", "cron", "jobs.json"), "utf-8")).toBe('{"jobs":[]}');
+    expect(logs.join("\n")).toContain("[--] data/opencode/ (left out");
+  });
+
+  it("an install without it is backed up and restored exactly as before, with nothing said about it", async () => {
+    liveFixture();
+    const created = await run(["create"]);
+    const name = readdirSync(paths.backups)[0];
+    const before = filesOf(join(paths.tomoHome, "data"));
+    const restored = await run(["restore", name]);
+    expect(restored.logs.join("\n")).toContain("Restore complete.");
+    expect([...created.logs, ...restored.logs].join("\n")).not.toMatch(/opencode/i);
+    expect(filesOf(join(paths.tomoHome, "data"))).toEqual(before);
+  });
+
+  it("restore keeps the runtime and the sign-in that are on the machine", async () => {
+    liveFixture();
+    expect((await run(["create"])).errors).toEqual([]);
+    const name = readdirSync(paths.backups)[0];
+    // Installed and signed in after the backup was taken.
+    opencodeFixture();
+    writeFileSync(join(paths.tomoHome, "data", "cron", "jobs.json"), '{"jobs":["newer"]}');
+
+    const { logs } = await run(["restore", name]);
+
+    expect(logs.join("\n")).toContain("Restore complete.");
+    expect(logs.join("\n")).toContain("[ok] data/opencode/ (kept as it is");
+    expect(readFileSync(join(paths.tomoHome, "data", "cron", "jobs.json"), "utf-8")).toBe('{"jobs":[]}');
+    expect(readFileSync(join(opencode, "state", "sessions.db"), "utf-8")).toBe(SIGN_IN);
+    expect(statSync(join(opencode, "state", "sessions.db")).mode & 0o777).toBe(0o600);
+    expect(statSync(join(opencode, "state")).mode & 0o777).toBe(0o700);
+    expect(existsSync(join(opencode, "runtime", "node_modules", "pkg", "index.js"))).toBe(true);
+  });
+
+  it("a backup that holds the folder itself (hand-made, or older) does not bring its sign-in back: the live one stays, and with none live there is none after", async () => {
+    liveFixture();
+    expect((await run(["create"])).errors).toEqual([]);
+    const name = readdirSync(paths.backups)[0];
+    mkdirSync(join(paths.backups, name, "data", "opencode", "state"), { recursive: true });
+    writeFileSync(join(paths.backups, name, "data", "opencode", "state", "sessions.db"), "the backup's own");
+    opencodeFixture();
+
+    const { logs } = await run(["restore", name]);
+
+    expect(logs.join("\n")).toContain("Restore complete.");
+    expect(readFileSync(join(opencode, "state", "sessions.db"), "utf-8")).toBe(SIGN_IN);
+    // And it says so: the owner asked for this backup, and part of it was not put back.
+    expect(logs).toContain("  [--] data/opencode/ in this backup was NOT restored: the runtime and sign-in on this machine stay.");
+
+    rmSync(opencode, { recursive: true });
+    const bare = await run(["restore", name]);
+    expect(bare.logs.join("\n")).toContain("Restore complete.");
+    expect(bare.logs).toContain("  [--] data/opencode/ in this backup was NOT restored (a backed-up ChatGPT sign-in is out of date). Run `tomo runtime install opencode` and `tomo login openai` if you use the OpenCode runtime.");
+    expect(existsSync(opencode)).toBe(false);
+    expect(existsSync(join(paths.backups, name, "data", "opencode", "state", "sessions.db"))).toBe(true);
+  });
+
+  it("a backup that holds data/opencode, restored on a home without the runtime, puts nothing of it on disk: not even in the staged copy", async () => {
+    liveFixture();
+    expect((await run(["create"])).errors).toEqual([]);
+    const name = readdirSync(paths.backups)[0];
+    const inBackup = join(paths.backups, name, "data", "opencode");
+    mkdirSync(join(inBackup, "state"), { recursive: true });
+    writeFileSync(join(inBackup, "state", "sessions.db"), SIGN_IN);
+    mkdirSync(join(inBackup, "runtime", "node_modules", "pkg"), { recursive: true });
+    writeFileSync(join(inBackup, "runtime", "node_modules", "pkg", "index.js"), "export {};\n");
+    const opencodeIn = (dir: string) => filesOf(dir).filter((file) => /opencode/i.test(file));
+    const staged: string[][] = [];
+    // Looked at right after the backup's data/ is copied into staging, before anything is dropped from it.
+    renames.afterCopy = (to) => {
+      if (to.startsWith(`${join(paths.tomoHome, "data")}.restoring-`)) staged.push(opencodeIn(to));
+    };
+    let restored;
+    try {
+      restored = await run(["restore", name]);
+    } finally {
+      renames.afterCopy = null;
+    }
+    expect(restored.logs.join("\n")).toContain("Restore complete.");
+    expect(restored.logs).toContain("  [--] data/opencode/ in this backup was NOT restored (a backed-up ChatGPT sign-in is out of date). Run `tomo runtime install opencode` and `tomo login openai` if you use the OpenCode runtime.");
+    expect(staged).toEqual([[]]);
+    expect(opencodeIn(paths.tomoHome)).toEqual([]);
+    expect(existsSync(join(inBackup, "state", "sessions.db"))).toBe(true);
+  });
+
+  it("restore refused by Tomo's maintenance lock names a ChatGPT sign-in only when the runtime is there and OpenCode's lock is held too", async () => {
+    liveFixture();
+    expect((await run(["create"])).errors).toEqual([]);
+    const name = readdirSync(paths.backups)[0];
+    const path = join(paths.tomoHome, "tomo.lock");
+    const maintenance = acquireMaintenanceLock(path);
+    expect(maintenance).not.toBeNull();
+    try {
+      const plain = await run(["restore", name]);
+      expect(plain.errors).toEqual([`Cannot restore: Tomo is running, or another maintenance command is (${path} is locked). Stop Tomo first (\`tomo stop\`), or wait for the other command to finish.`]);
+      opencodeFixture();
+      const signIn = acquireOpencodeLock(paths.tomoHome);
+      try {
+        const named = await run(["restore", name]);
+        expect(named.errors).toEqual([`Cannot restore: A ChatGPT sign-in (\`tomo login openai\`) is open, or Tomo is running, or another maintenance command is (${path} is locked). Let the sign-in finish (or press Ctrl-C in it), or stop Tomo first (\`tomo stop\`), or wait for the other command to finish.`]);
+      } finally {
+        signIn?.release();
+      }
+    } finally {
+      maintenance?.release();
+    }
+  });
+
+  it("a backup without data/opencode is staged by main's own copy: cpSync with no filter, the same options, nothing left out", async () => {
+    liveFixture();
+    opencodeFixture();
+    expect((await run(["create"])).errors).toEqual([]);
+    const name = readdirSync(paths.backups)[0];
+    expect(existsSync(join(paths.backups, name, "data", "opencode"))).toBe(false);
+    const stagingOf = (to: string) => to.startsWith(`${join(paths.tomoHome, "data")}.restoring-`) && !to.slice(join(paths.tomoHome, "data").length).includes("/");
+    renames.copies.length = 0;
+    expect((await run(["restore", name])).logs.join("\n")).toContain("Restore complete.");
+    const dataCopies = renames.copies.filter((c) => stagingOf(c.to));
+    expect(dataCopies.map((c) => c.options)).toEqual([{ recursive: true, dereference: false }]);
+
+    // With one in the backup, and only then, the copy leaves it out.
+    mkdirSync(join(paths.backups, name, "data", "opencode"), { recursive: true });
+    renames.copies.length = 0;
+    expect((await run(["restore", name])).logs.join("\n")).toContain("Restore complete.");
+    const filtered = renames.copies.filter((c) => stagingOf(c.to));
+    expect(filtered).toHaveLength(1);
+    expect(typeof (filtered[0].options as { filter?: unknown }).filter).toBe("function");
+  });
+
+  it("keepOpencodeData refuses, rather than call it absent, a live folder it cannot look at; a link is not followed or carried", () => {
+    const base = join(paths.home, "keep-opencode");
+    mkdirSync(base, { recursive: true });
+    try {
+      const staged = join(base, "staged");
+      mkdirSync(join(staged, "opencode"), { recursive: true });
+      writeFileSync(join(base, "not-a-dir"), "");
+      expect(() => keepOpencodeData(join(base, "not-a-dir"), staged)).toThrow(/cannot look at/);
+      // Nothing was dropped from the staged tree before the refusal.
+      expect(existsSync(join(staged, "opencode"))).toBe(true);
+
+      const elsewhere = join(base, "elsewhere");
+      mkdirSync(elsewhere);
+      writeFileSync(join(elsewhere, "keep.txt"), "kept");
+      mkdirSync(join(base, "live"));
+      symlinkSync(elsewhere, join(base, "live", "opencode"));
+      // The backup's own copy goes; the live link is made again as the link it is, and what it points at is not read or copied.
+      expect(keepOpencodeData(join(base, "live"), staged)).toEqual({ kept: "link", droppedBackupCopy: true });
+      expect(lstatSync(join(staged, "opencode")).isSymbolicLink()).toBe(true);
+      expect(readlinkSync(join(staged, "opencode"))).toBe(elsewhere);
+      expect(readFileSync(join(elsewhere, "keep.txt"), "utf-8")).toBe("kept");
+
+      // A second time, over the link it staged: the link is unlinked, not followed.
+      expect(keepOpencodeData(join(base, "absent"), staged)).toEqual({ kept: "none", droppedBackupCopy: true });
+      expect(readFileSync(join(elsewhere, "keep.txt"), "utf-8")).toBe("kept");
+      expect(keepOpencodeData(join(base, "absent"), staged)).toEqual({ kept: "none", droppedBackupCopy: false });
+
+      mkdirSync(join(base, "odd"));
+      writeFileSync(join(base, "odd", "opencode"), "a file");
+      expect(() => keepOpencodeData(join(base, "odd"), staged)).toThrow(/neither a folder nor a link/);
+    } finally {
+      rmSync(base, { recursive: true, force: true });
+    }
+  });
+
+  it("says nothing about data/opencode when neither the machine nor the backup has one, and one line for each thing it did otherwise", () => {
+    expect(opencodeRestoreLines({ kept: "none", droppedBackupCopy: false })).toEqual([]);
+    expect(opencodeRestoreLines({ kept: "folder", droppedBackupCopy: false })).toEqual(["  [ok] data/opencode/ (kept as it is: not part of a backup)"]);
+    expect(opencodeRestoreLines({ kept: "link", droppedBackupCopy: false })).toEqual(["  [ok] data/opencode (a link; kept as the link it is: not part of a backup)"]);
+    expect(opencodeRestoreLines({ kept: "link", droppedBackupCopy: true })).toHaveLength(2);
+  });
+
+  it("restore keeps a live data/opencode that is a link as that link, and says so", async () => {
+    liveFixture();
+    expect((await run(["create"])).errors).toEqual([]);
+    const name = readdirSync(paths.backups)[0];
+    const elsewhere = join(paths.home, "opencode-elsewhere");
+    mkdirSync(elsewhere, { recursive: true });
+    writeFileSync(join(elsewhere, "keep.txt"), "kept");
+    symlinkSync(elsewhere, opencode);
+
+    const { logs } = await run(["restore", name]);
+
+    expect(logs.join("\n")).toContain("Restore complete.");
+    expect(logs).toContain("  [ok] data/opencode (a link; kept as the link it is: not part of a backup)");
+    expect(readlinkSync(opencode)).toBe(elsewhere);
+    expect(readFileSync(join(elsewhere, "keep.txt"), "utf-8")).toBe("kept");
+    // A link is not a folder of this install: no lock was made through it.
+    expect(readdirSync(elsewhere)).toEqual(["keep.txt"]);
+  });
+
+  it("restore refuses while a `tomo runtime` command or a sign-in holds OpenCode's lock, and moves nothing", async () => {
+    liveFixture();
+    expect((await run(["create"])).errors).toEqual([]);
+    const name = readdirSync(paths.backups)[0];
+    opencodeFixture();
+    writeFileSync(join(paths.tomoHome, "data", "cron", "jobs.json"), "changed since the backup");
+    const held = acquireOpencodeLock(paths.tomoHome);
+    expect(held).not.toBeNull();
+    try {
+      const refused = await run(["restore", name]);
+      expect(refused.errors.join("\n")).toMatch(/Cannot restore: the OpenCode runtime is in use: another `tomo runtime` command, a ChatGPT sign-in \(`tomo login openai`\) or `tomo backup restore` is working on it \(.*opencode\.lock is locked\)\. Let it finish and restore again\./);
+      expect(refused.exitCodes).toEqual([1]);
+      expect(refused.prompts).toBe("");
+      expect(readFileSync(join(paths.tomoHome, "data", "cron", "jobs.json"), "utf-8")).toBe("changed since the backup");
+    } finally {
+      held?.release();
+    }
+    // Let go of, and with it the locks the refused restore took: the next one runs.
+    expect((await run(["restore", name])).logs.join("\n")).toContain("Restore complete.");
+    expect(readFileSync(join(paths.tomoHome, "data", "cron", "jobs.json"), "utf-8")).toBe('{"jobs":[]}');
+    expect(readFileSync(join(opencode, "state", "sessions.db"), "utf-8")).toBe(SIGN_IN);
+  });
+
+  it("an install without the runtime gets nothing OpenCode-related from a restore: no lock file, nothing named opencode", async () => {
+    liveFixture();
+    expect((await run(["create"])).errors).toEqual([]);
+    const name = readdirSync(paths.backups)[0];
+    // A backup makes none.
+    expect(existsSync(join(paths.tomoHome, "opencode.lock"))).toBe(false);
+    const before = readdirSync(paths.tomoHome).sort();
+    const dataBefore = filesOf(join(paths.tomoHome, "data"));
+    expect(filesOf(paths.tomoHome).filter((file) => /opencode/i.test(file))).toEqual([]);
+
+    const restored = await run(["restore", name]);
+
+    expect(restored.errors).toEqual([]);
+    expect(restored.logs.join("\n")).toContain("Restore complete.");
+    expect(restored.logs.join("\n")).not.toMatch(/opencode/i);
+    const added = readdirSync(paths.tomoHome).filter((entry) => !before.includes(entry) && !entry.includes("pre-restore"));
+    // `tomo.lock` is the maintenance lock a restore has always made, and the only new file.
+    expect(added.sort()).toEqual(["tomo.lock"]);
+    expect(filesOf(paths.tomoHome).filter((file) => /opencode/i.test(file))).toEqual([]);
+    expect(filesOf(join(paths.tomoHome, "data"))).toEqual(dataBefore);
+  });
+
+  it("restore takes OpenCode's lock when data/opencode is there, as a folder or as a link to nothing, though no lock file is yet", async () => {
+    liveFixture();
+    expect((await run(["create"])).errors).toEqual([]);
+    const name = readdirSync(paths.backups)[0];
+    for (const make of [opencodeFixture, () => symlinkSync(join(paths.home, "nowhere"), opencode)]) {
+      make();
+      rmSync(join(paths.tomoHome, "opencode.lock"), { force: true });
+      let heldDuring = false;
+      const restored = await run(["restore", name], (async function* () {
+        const probe = existsSync(join(paths.tomoHome, "opencode.lock")) ? acquireOpencodeLock(paths.tomoHome) : undefined;
+        probe?.release();
+        heldDuring = probe === null;
+        yield "y\n";
+      })());
+      expect(restored.logs.join("\n")).toContain("Restore complete.");
+      expect(heldDuring).toBe(true);
+      rmSync(opencode, { recursive: true, force: true });
+    }
+  });
+
+  it("restore takes OpenCode's lock when only the lock file is there, and refuses while it is held", async () => {
+    liveFixture();
+    expect((await run(["create"])).errors).toEqual([]);
+    const name = readdirSync(paths.backups)[0];
+    writeFileSync(join(paths.tomoHome, "data", "cron", "jobs.json"), "changed since the backup");
+    // A first install holding it, before it has made data/opencode.
+    const held = acquireOpencodeLock(paths.tomoHome);
+    expect(held).not.toBeNull();
+    expect(existsSync(opencode)).toBe(false);
+    try {
+      const refused = await run(["restore", name]);
+      expect(refused.errors.join("\n")).toMatch(/Cannot restore: the OpenCode runtime is in use: .*opencode\.lock is locked\)\. Let it finish and restore again\./);
+      expect(refused.exitCodes).toEqual([1]);
+      expect(readFileSync(join(paths.tomoHome, "data", "cron", "jobs.json"), "utf-8")).toBe("changed since the backup");
+    } finally {
+      held?.release();
+    }
+    // Free again: the restore runs, and holds it while it does.
+    let heldDuring = false;
+    const restored = await run(["restore", name], (async function* () {
+      const probe = acquireOpencodeLock(paths.tomoHome);
+      probe?.release();
+      heldDuring = probe === null;
+      yield "y\n";
+    })());
+    expect(restored.logs.join("\n")).toContain("Restore complete.");
+    expect(heldDuring).toBe(true);
+  });
+
+  it("a runtime install that starts while a restore waits at its prompt is refused and makes nothing, though data/opencode was not there when the restore began", async () => {
+    liveFixture();
+    expect((await run(["create"])).errors).toEqual([]);
+    const name = readdirSync(paths.backups)[0];
+    expect(existsSync(opencode)).toBe(false);
+    const npmRuns: string[] = [];
+    let attempted = false;
+
+    const restored = await run(["restore", name], (async function* () {
+      // Runs when the prompt reads its answer: the restore holds its locks and has staged nothing yet.
+      attempted = true;
+      // The restore did not take OpenCode's lock (there was nothing of OpenCode's here): its own lock is what refuses.
+      await expect(installOpencodeRuntime(paths.tomoHome, { run: async (command) => { npmRuns.push(command); return { code: 0, signal: null }; } })).rejects.toThrow(/`tomo backup restore` is running \(pid \d+\) and may be about to swap data\/\. Let it finish and run this again/);
+      await expect(removeOpencodeRuntime(paths.tomoHome)).resolves.toBe(false);
+      expect(existsSync(opencode)).toBe(false);
+      yield "y\n";
+    })());
+
+    expect(attempted).toBe(true);
+    expect(npmRuns).toEqual([]);
+    expect(restored.logs.join("\n")).toContain("Restore complete.");
+    expect(existsSync(opencode)).toBe(false);
+  });
+
+  it("holds the lock through the swap of data/ and through a rollback, and lets go after", async () => {
+    liveFixture();
+    expect((await run(["create"])).errors).toEqual([]);
+    const name = readdirSync(paths.backups)[0];
+    opencodeFixture();
+    const liveData = join(paths.tomoHome, "data");
+    const heldAt: Array<[string, boolean]> = [];
+    const held = () => {
+      const lock = acquireOpencodeLock(paths.tomoHome);
+      lock?.release();
+      return lock === null;
+    };
+
+    // A good restore: looked at right after the live data/ (with the lock file's old home, data/opencode/) has been moved aside, and after the staged tree is in.
+    renames.before = (from, to) => {
+      if (from === liveData) heldAt.push(["live data/ moved aside", held()]);
+      if (to === liveData) heldAt.push(["staged data/ moved in", held()]);
+    };
+    try {
+      expect((await run(["restore", name])).logs.join("\n")).toContain("Restore complete.");
+    } finally {
+      renames.before = null;
+    }
+    expect(heldAt).toEqual([["live data/ moved aside", true], ["staged data/ moved in", true]]);
+    expect(held()).toBe(false);
+
+    // A restore that fails in the middle of the swap and rolls back.
+    heldAt.length = 0;
+    writeFileSync(join(liveData, "cron", "jobs.json"), "changed since the backup");
+    let failed = false;
+    renames.before = (from, to) => {
+      if (to === liveData && !failed && from.includes(".restoring-")) {
+        failed = true;
+        heldAt.push(["the swap fails", held()]);
+        throw new Error("EIO: i/o error");
+      }
+      if (to === liveData && failed) heldAt.push(["rolled back", held()]);
+    };
+    let rolledBack;
+    try {
+      rolledBack = await run(["restore", name]);
+    } finally {
+      renames.before = null;
+    }
+    expect(failed).toBe(true);
+    expect(rolledBack.errors.join("\n")).toMatch(/Restore failed/);
+    expect(heldAt).toEqual([["the swap fails", true], ["rolled back", true]]);
+    expect(readFileSync(join(liveData, "cron", "jobs.json"), "utf-8")).toBe("changed since the backup");
+    expect(readFileSync(join(opencode, "state", "sessions.db"), "utf-8")).toBe(SIGN_IN);
+    expect(held()).toBe(false);
   });
 });

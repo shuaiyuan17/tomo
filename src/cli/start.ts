@@ -5,6 +5,7 @@ import { defaultRuntimePaths } from "../runtime-paths.js";
 import { acquirePidFile, readPidFileRecord, releasePidFile } from "./pidfile.js";
 import { acquireMaintenanceLock, maintenanceLockPath, type MaintenanceLock } from "../db/lock.js";
 import { getRunningPid } from "./status-info.js";
+import { opencodeSignInMayBeOpen } from "../runtime/opencode/install.js";
 import type { AllDeps } from "../all-deps.js";
 import type { CronJob } from "../cron/types.js";
 import { sleep } from "../sleep.js";
@@ -14,6 +15,22 @@ import type { WebChannelOptions } from "../channels/web.js";
 import type { WebSupervisorOptions } from "../web/supervisor.js";
 import { readStartupReport, setupProblemKey, StartupReporter, startupReportPath, type StartupReport } from "../startup-report.js";
 import { explainStartupFailure, RELAUNCH_EXIT_CODE, RELAUNCH_ON_EXIT_ENV, runningUnderLaunchAgent, startupFailureExit, type StartupProblem } from "../startup-errors.js";
+
+/**
+ * What a daemon says when it cannot start because the maintenance lock is
+ * taken. `signInOpen`: this install has the OpenCode runtime and its lock is held too, which a ChatGPT
+ * sign-in (`tomo login openai`) does for as long as it waits; then it is
+ * named, since it is no "maintenance command" and may sit there ten minutes.
+ */
+export function maintenanceLockRefusal(lockPath: string, signInOpen: boolean): { line: string; reason: string } {
+  const what = signInOpen
+    ? "A ChatGPT sign-in (tomo login openai), or a maintenance command (tomo db repair / export, tomo backup restore),"
+    : "A maintenance command (tomo db repair / export, tomo backup restore)";
+  return {
+    line: `${what} is running (${lockPath} is locked). Refusing to start until it finishes.`,
+    reason: `${what} was running.`,
+  };
+}
 
 const TOMO_HOME = defaultRuntimePaths.tomoHome;
 const PID_FILE = defaultRuntimePaths.pidFile;
@@ -126,8 +143,9 @@ async function startForeground(): Promise<void> {
   // (`??=`: a second start in one process, as the start tests do, already holds it.)
   daemonMaintenanceLock ??= acquireMaintenanceLock(maintenanceLockPath(TOMO_HOME), { waitMs: MAINTENANCE_LOCK_WAIT_MS });
   if (!daemonMaintenanceLock) {
-    console.error(`A maintenance command (tomo db repair / export, tomo backup restore) is running (${maintenanceLockPath(TOMO_HOME)} is locked). Refusing to start until it finishes.`);
-    startupReporter?.ended("failed", { reason: "A maintenance command (tomo db repair / export, tomo backup restore) was running.", fix: "Wait for it to finish, then start Tomo again." });
+    const refusal = maintenanceLockRefusal(maintenanceLockPath(TOMO_HOME), opencodeSignInMayBeOpen(TOMO_HOME));
+    console.error(refusal.line);
+    startupReporter?.ended("failed", { reason: refusal.reason, fix: "Wait for it to finish, then start Tomo again." });
     process.exit(1);
   }
 

@@ -127,7 +127,7 @@ function errno(code: string, message: string): NodeJS.ErrnoException {
   return err;
 }
 
-const { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } =
+const { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } =
   await import("node:fs");
 const actualCopy = (from: string, to: string): void => cpSync(from, to, { recursive: true, dereference: false });
 const { backupCommand, setPromptOutput } = await import("../src/cli/backup.js");
@@ -546,6 +546,64 @@ describe("restoreLegsStaged — what it refuses to guess", () => {
     expect((thrown as Error).message).toMatch(/alpha\/: staged copy does not match the backup/);
     expect((thrown as Error).message).toContain("eile.txt");
     expect(leftovers(join(paths.unit, "live"))).toEqual([]);
+  });
+
+  it("counts what a leg's prepare step will add to the staged copy, and nothing for a tree that is not there", () => {
+    const src = join(paths.unit, "backup");
+    mkdirSync(join(src, "alpha"), { recursive: true });
+    writeFileSync(join(src, "alpha", "file.txt"), "x".repeat(100));
+    const kept = join(paths.unit, "kept");
+    mkdirSync(kept, { recursive: true });
+    writeFileSync(join(kept, "big.bin"), "z".repeat(1_000_000));
+    const leg = (alsoStaged?: string[]): RestoreLeg[] => [{ label: "alpha/", src: join(src, "alpha"), dest: join(paths.unit, "live", "alpha"), ...(alsoStaged ? { alsoStaged } : {}) }];
+    const room = { freeSpace: () => 500_000 };
+
+    expect(() => restoreLegsStaged(leg([kept]), room)).toThrow(/not enough free space/);
+    expect(existsSync(join(paths.unit, "live", "alpha"))).toBe(false);
+    expect(() => restoreLegsStaged(leg([join(paths.unit, "absent")]), room)).not.toThrow();
+    expect(readFileSync(join(paths.unit, "live", "alpha", "file.txt"), "utf-8")).toBe("x".repeat(100));
+  });
+
+  it("never stages what a leg leaves out: not copied, not compared, not counted, and not in a staged copy a killed run leaves", () => {
+    const src = join(paths.unit, "backup", "data");
+    mkdirSync(join(src, "cron"), { recursive: true });
+    writeFileSync(join(src, "cron", "jobs.json"), "{}");
+    mkdirSync(join(src, "opencode", "state"), { recursive: true });
+    writeFileSync(join(src, "opencode", "state", "sessions.db"), "y".repeat(1_000_000));
+    // A same-named entry deeper down is not what is left out.
+    mkdirSync(join(src, "cron", "opencode"), { recursive: true });
+    const leg: RestoreLeg = { label: "data/", src, dest: join(paths.unit, "live", "data"), leaveOut: ["opencode"] };
+    const staged: string[][] = [];
+    // A run killed after its copy: the check fails and nothing is cleaned up, as after a kill.
+    expect(() => restoreLegsStaged([{ ...leg, verify: (staging) => { staged.push((readdirSync(staging, { recursive: true }) as string[]).sort()); throw new Error("killed"); } }], {
+      remove: () => {}, freeSpace: () => 500_000, stamp: "20260101-000000-1",
+    })).toThrow(/killed/);
+    expect(staged).toEqual([["cron", "cron/jobs.json", "cron/opencode"]]);
+    const leftOver = join(paths.unit, "live", "data.restoring-20260101-000000-1");
+    expect((readdirSync(leftOver, { recursive: true }) as string[]).filter((file) => file.startsWith("opencode"))).toEqual([]);
+    rmSync(leftOver, { recursive: true, force: true });
+
+    // And the restore goes through, the 1 MB left out of the free-space count.
+    restoreLegsStaged([leg], { freeSpace: () => 500_000 });
+    expect(readdirSync(join(paths.unit, "live", "data")).sort()).toEqual(["cron"]);
+  });
+
+  it("does not walk what a leg leaves out when it counts free space: an unreadable one there neither is read nor drops the rest of the leg from the count", () => {
+    const src = join(paths.unit, "backup", "data");
+    mkdirSync(join(src, "cron"), { recursive: true });
+    writeFileSync(join(src, "cron", "big.bin"), "z".repeat(1_000_000));
+    const locked = join(src, "opencode", "state");
+    mkdirSync(locked, { recursive: true });
+    chmodSync(locked, 0o000);
+    try {
+      const leg: RestoreLeg = { label: "data/", src, dest: join(paths.unit, "live", "data"), leaveOut: ["opencode"] };
+      // Counted without the left-out tree: 1 MB is still more than 500 kB.
+      expect(() => restoreLegsStaged([leg], { freeSpace: () => 500_000 })).toThrow(/not enough free space/);
+      restoreLegsStaged([leg], { freeSpace: () => null });
+      expect(readdirSync(join(paths.unit, "live", "data"))).toEqual(["cron"]);
+    } finally {
+      chmodSync(locked, 0o700);
+    }
   });
 
   it("checks free space on the volume each leg is going to, not just the first", () => {

@@ -46,3 +46,18 @@ export {
   type PreparedOpencodeSession,
 } from "./runtime.js";
 export { EventPump, type EventPumpOptions, type PumpItem, type SessionEvents } from "./event-pump.js";
+export {
+  openaiLogout,
+  openaiSignIns,
+  openLoginHost,
+  readStoredOpenaiSignIns,
+  runOpenaiLogin, signInLink,
+  SignInStoreError,
+  withoutSecrets,
+  LOGIN_HOST_CALLS,
+  type LoginHost,
+  type LoginIo,
+  type OpenaiLoginResult,
+  type OpenaiSignIn,
+  type StoredOpenaiSignIn,
+} from "./login.js";

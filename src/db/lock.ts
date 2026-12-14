@@ -93,7 +93,16 @@ export function acquireMaintenanceLock(path: string, opts: { waitMs?: number } =
   };
 }
 
-/** The message a maintenance command prints when the lock is taken. */
-export function maintenanceLockBusyMessage(path: string): string {
+/**
+ * The message a maintenance command prints when the lock is taken.
+ * `signInOpen` (`opencodeSignInMayBeOpen`: the OpenCode runtime is installed
+ * and its lock is held): a ChatGPT sign-in may be what holds it, and is
+ * named, as the daemon's own refusal names it. Without it the message is
+ * what it always was.
+ */
+export function maintenanceLockBusyMessage(path: string, signInOpen = false): string {
+  if (signInOpen) {
+    return `A ChatGPT sign-in (\`tomo login openai\`) is open, or Tomo is running, or another maintenance command is (${path} is locked). Let the sign-in finish (or press Ctrl-C in it), or stop Tomo first (\`tomo stop\`), or wait for the other command to finish.`;
+  }
   return `Tomo is running, or another maintenance command is (${path} is locked). Stop Tomo first (\`tomo stop\`), or wait for the other command to finish.`;
 }

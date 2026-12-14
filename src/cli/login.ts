@@ -1,4 +1,5 @@
 import { Command } from "commander";
+import { loginOpenaiCommand } from "./login-openai.js";
 
 /**
  * `tomo login`: sign Tomo in to Claude from a terminal on this Mac. The same
@@ -30,6 +31,8 @@ export function runLogin(deps: LoginDeps): number {
 
 export const loginCommand = new Command("login")
   .description("Sign Tomo in to Claude (opens a browser)")
+  // `tomo login openai` is its own command; `tomo login` alone is still the Claude login below.
+  .addCommand(loginOpenaiCommand)
   .action(async () => {
     const { config } = await import("../config.js");
     const { runInteractiveClaudeLogin } = await import("./init-setup.js");

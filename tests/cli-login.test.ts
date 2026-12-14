@@ -1,5 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
-import { runLogin, type LoginDeps } from "../src/cli/login.js";
+
+const claudeLogin = vi.hoisted(() => ({ calls: 0 }));
+vi.mock("../src/config.js", () => ({ config: { auth: { method: "oauth" } } }));
+vi.mock("../src/cli/init-setup.js", () => ({ runInteractiveClaudeLogin: () => { claudeLogin.calls++; return true; } }));
+vi.mock("../src/cli/status-info.js", () => ({ getRunningPid: () => null }));
+import { loginCommand, runLogin, type LoginDeps } from "../src/cli/login.js";
 import { formatVisibleError } from "../src/agent/api-errors.js";
 
 function deps(o: Partial<LoginDeps> = {}) {
@@ -31,6 +36,24 @@ describe("tomo login", () => {
     const d = deps({ authMethod: () => "api-key", login });
     expect(runLogin(d.deps)).toBe(0);
     expect(login).not.toHaveBeenCalled();
+  });
+});
+
+describe("tomo login, as the command line reaches it", () => {
+  // `tomo login openai` is a subcommand of it; `tomo login` alone must still be the Claude login.
+  it("with nothing after it runs the Claude login, and only `openai` reaches the other one", async () => {
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    const exit = vi.spyOn(process, "exit").mockImplementation(((code?: number) => { throw new Error(`exit ${code}`); }) as never);
+    try {
+      await expect(loginCommand.parseAsync([], { from: "user" })).rejects.toThrow("exit 0");
+      expect(claudeLogin.calls).toBe(1);
+      expect(log.mock.calls).toEqual([["Logged in to Claude. Start Tomo with `tomo start`."]]);
+    } finally {
+      log.mockRestore();
+      exit.mockRestore();
+    }
+    expect(loginCommand.commands.map((c) => c.name())).toEqual(["openai"]);
+    expect(loginCommand.description()).toBe("Sign Tomo in to Claude (opens a browser)");
   });
 });
 

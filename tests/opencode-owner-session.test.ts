@@ -451,7 +451,7 @@ describe("the OpenCode host service", () => {
 
     resetConfig({ runtimes: ON });
     const loadOpencode = vi.fn(async () => ({}));
-    const on = new OpencodeHostService({ catalog: () => [], load: (async () => ({ OpencodeRuntime: class {}, opencodeHostStarter: () => async () => ({}), loadOpencode })) as never, status });
+    const on = new OpencodeHostService({ catalog: () => [], load: (async () => ({ OpencodeRuntime: class {}, opencodeHostStarter: () => async () => ({}), loadOpencode, OpencodeContexts: class {}, OpencodeContextStore: class {} })) as never, status });
     await on.warm();
     expect(loadOpencode).toHaveBeenCalledWith({ runtimeDir: "/r", dataDir: opencodeDataDir(mockConfig.tomoHome) });
 
@@ -471,7 +471,7 @@ describe("the OpenCode host service", () => {
     const loadOpencode = vi.fn(async () => { throw new Error("bad module"); });
     const service = new OpencodeHostService({
       catalog: () => [],
-      load: (async () => ({ OpencodeRuntime: class {}, opencodeHostStarter: () => async () => ({}), loadOpencode })) as never,
+      load: (async () => ({ OpencodeRuntime: class {}, opencodeHostStarter: () => async () => ({}), loadOpencode, OpencodeContexts: class {}, OpencodeContextStore: class {} })) as never,
       status: () => ({ state: "installed", dir: "/r", pinned: "2.5.1", version: "2.5.1" }),
     });
     await service.warm();
@@ -496,7 +496,7 @@ describe("the OpenCode host service", () => {
       process.env.XDG_CONFIG_HOME = "/the/owner/config";
       return {};
     });
-    const load = (async () => ({ OpencodeRuntime: class {}, opencodeHostStarter: () => async () => ({}), loadOpencode })) as never;
+    const load = (async () => ({ OpencodeRuntime: class {}, opencodeHostStarter: () => async () => ({}), loadOpencode, OpencodeContexts: class {}, OpencodeContextStore: class {} })) as never;
 
     resetConfig({ runtimes: { opencode: { enabled: false, models: [] } } });
     new OpencodeHostService({ catalog: () => [], load, status }).warm();

@@ -266,6 +266,8 @@ export interface OpencodeSessionDeps {
    * active for `to`, if any. `startId`: the session `to` starts on.
    */
   switchRuntimeLink(key: string, to: RuntimeId, startId?: string): { id: string | undefined };
+  /** A turn of `key` on OpenCode completed (or failed): Tomo's context check for it (agent/opencode-context-nudger.ts). */
+  afterTurn?(key: string, reading: QueryResult | null): void;
 }
 
 /**
@@ -2608,8 +2610,12 @@ export class LiveSessionManager {
     }
 
     // Both checks below drive Tomo's compaction of the Claude SDK's own file.
-    // A session on another runtime has none: OpenCode compacts by itself.
-    if (this.runtimeOf.get(session) === "opencode") return;
+    // A session on OpenCode has its own (its overflow is recovered inside the
+    // turn, runtime/opencode/session.ts).
+    if (this.runtimeOf.get(session) === "opencode") {
+      this.deps.opencode?.afterTurn?.(key, session.lastResult);
+      return;
+    }
 
     // Past lcm.forceCompactAtPct the harness compacts the session itself;
     // the nudge would only ask a model that has no room left.

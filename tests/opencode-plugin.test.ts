@@ -86,7 +86,7 @@ const gates = (...list: NamedGate[]) => { binding.set.gates = () => list; };
 describe("setup", () => {
   it("puts the gate in place before anything else, and registers exactly the hooks it documents", () => {
     expect(harness.order).toEqual([
-      "tool execute.before", "session context", "shell create.before", "permission evaluate", "session title", "tool execute.after", "tool transform",
+      "tool execute.before", "session context", "session compaction", "session generate", "shell create.before", "permission evaluate", "session title", "tool execute.after", "tool transform",
     ]);
   });
 
@@ -110,7 +110,7 @@ describe("setup", () => {
   });
 
   it("fails setup itself when a registration fails, and is not live there", async () => {
-    for (const failOn of ["tool execute.before", "session context", "shell create.before", "permission evaluate", "session title", "tool execute.after", "tool transform"]) {
+    for (const failOn of ["tool execute.before", "session context", "session compaction", "session generate", "shell create.before", "permission evaluate", "session title", "tool execute.after", "tool transform"]) {
       const broken = tomoPlugin(bindings);
       await expect(runPluginSetup(broken, { failOn })).rejects.toThrow(`registering ${failOn} failed`);
       expect(broken.live(FAKE_LOCATION), failOn).toBe(false);
@@ -614,6 +614,49 @@ describe("the context hook", () => {
     const event = context({ sessionID: "ses_unknown" });
     await expect(harness.fire("session context", event)).rejects.toThrow("This session is not one Tomo runs");
     expect((event.system as unknown[]).length).toBe(2);
+  });
+
+  describe("with Tomo's view of the conversation (context.ts)", () => {
+    const stored = [{ id: "msg_1", role: "user", content: [{ type: "text", text: "old" }] }, { id: "msg_2", role: "user", content: [{ type: "text", text: "new" }] }];
+    const event = () => ({ sessionID: SESSION, system: [], messages: structuredClone(stored), tools: {} });
+
+    it("sends the view instead of the stored messages, and hands the view the request's system parts and tools", async () => {
+      const seen: Array<{ messages: readonly unknown[]; call: unknown }> = [];
+      binding.view = (messages, call) => { seen.push({ messages, call }); return [{ role: "user", content: [{ type: "text", text: "SUMMARY" }] }, messages[1]]; };
+      const sent = await harness.fire("session context", event());
+      expect(sent.messages).toEqual([{ role: "user", content: [{ type: "text", text: "SUMMARY" }] }, stored[1]]);
+      expect(seen[0]!.messages).toEqual(stored);
+      expect(seen[0]!.call).toEqual({ system: [{ type: "text", text: "You are Tomo for owner." }, { type: "text", text: "Second part." }], tools: {} });
+    });
+
+    it("fails the model call when the view cannot be made: nothing unviewed is sent", async () => {
+      binding.view = () => { throw new Error("the record does not fit"); };
+      const sent = event();
+      await expect(harness.fire("session context", sent)).rejects.toThrow("the record does not fit");
+      expect(sent.messages).toEqual(stored);
+    });
+  });
+});
+
+describe("the compaction hook", () => {
+  it("refuses: OpenCode's own compaction never runs in a session Tomo runs", async () => {
+    await expect(harness.fire("session compaction", { sessionID: SESSION, messages: [] })).rejects.toThrow("compaction is refused");
+  });
+});
+
+describe("the generate hook (a one-off summary call)", () => {
+  it("gives the call the binding's summary instructions as its whole system prompt, and no tools", async () => {
+    binding.generateSystem = () => ["Summarize."];
+    const event = await harness.fire("session generate", { sessionID: SESSION, system: [{ type: "text", text: "OpenCode's own" }], tools: { shell: {} } });
+    expect(event.system).toEqual([{ type: "text", text: "Summarize." }]);
+    expect(event.tools).toEqual({});
+  });
+
+  it("refuses a session with no binding, or whose binding is not for summary calls", async () => {
+    await expect(harness.fire("session generate", { sessionID: "ses_unknown", system: [], tools: {} })).rejects.toThrow("This session is not one Tomo runs");
+    await expect(harness.fire("session generate", { sessionID: SESSION, system: [], tools: {} })).rejects.toThrow("This session is not one Tomo runs");
+    binding.generateSystem = () => [];
+    await expect(harness.fire("session generate", { sessionID: SESSION, system: [], tools: {} })).rejects.toThrow("This session is not one Tomo runs");
   });
 });
 

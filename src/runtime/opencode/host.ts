@@ -80,6 +80,20 @@ export interface OpencodeHost {
      * restart, and a session without one gets the whole `process.env`.
      */
     environment(input: { sessionID: string; variables: Record<string, string> }): Promise<unknown>;
+    /**
+     * The conversation's stored messages since OpenCode's last compaction
+     * (with its own compaction off, all of them), oldest first: what each
+     * model call is built from. Tomo reads their creation times.
+     */
+    context(input: { sessionID: string }): Promise<Array<{ id?: unknown; type?: unknown; time?: { created?: unknown } }>>;
+    /**
+     * One model call on the session's model outside its conversation: nothing
+     * is stored. The plugin's `generate` hook sets its system prompt and tools
+     * (plugin.ts); the conversation's own messages are not sent.
+     */
+    generate(input: { sessionID: string; prompt: string }): Promise<{ text: string; tokens?: unknown; cost?: unknown }>;
+    /** Delete a conversation from the database. */
+    remove(input: { sessionID: string }): Promise<unknown>;
   };
   events: { subscribe(input?: Record<string, unknown>, options?: { signal?: AbortSignal }): AsyncIterable<RawEvent> };
   model: { list(input: { location: { directory: string } }): Promise<{ data: Array<{ id: string; providerID: string }> }> };
@@ -105,6 +119,7 @@ export interface OpencodeHost {
 /** The dotted paths of `OpencodeHost`'s calls: what the contract test looks for on the real host, and the fake host implements. */
 export const OPENCODE_HOST_CALLS = [
   "sessions.create", "sessions.get", "sessions.update", "sessions.switchModel", "sessions.prompt", "sessions.interrupt", "sessions.environment",
+  "sessions.context", "sessions.generate", "sessions.remove",
   "events.subscribe", "model.list", "permission.request.list", "permission.reply", "experimental.session.contextUsage", "experimental.job.list", "experimental.job.cancel", "close",
 ] as const;
 
@@ -172,6 +187,9 @@ export function hostConfig(options: Pick<CreateHostOptions, "providers">): strin
     // The workspace's services (Tomo's plugin among them) are not unloaded for being idle.
     experimental: { location_idle_timeout: false },
     permissions: [DENY_ALL],
+    // Tomo manages the context itself (context.ts): OpenCode neither compacts
+    // on its own nor on an overflow, and never summarizes with its own prompt.
+    compaction: { auto: false },
     ...(options.providers ? { providers: options.providers } : {}),
     agents: { [OPENCODE_AGENT]: { mode: "primary", description: "Tomo", system: "You are Tomo." } },
   });
@@ -243,6 +261,9 @@ export function oneWorkspace(host: OpencodeHost, workspaceDir: string): Opencode
       prompt: (input) => host.sessions.prompt(input),
       interrupt: (input) => host.sessions.interrupt(input),
       environment: (input) => host.sessions.environment(input),
+      context: (input) => host.sessions.context(input),
+      generate: (input) => host.sessions.generate(input),
+      remove: (input) => host.sessions.remove(input),
     },
     events: { subscribe: (input, signal) => host.events.subscribe(input, signal) },
     model: { list: async (input) => host.model.list(here(input)) },

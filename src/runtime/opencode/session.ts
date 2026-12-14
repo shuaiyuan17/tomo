@@ -91,19 +91,29 @@
  * are left out), merging a message into a running turn (`steer` declines
  * while busy), taking a block back (`onBlockRetract` is never called).
  *
- * COMPACTION. OpenCode compacts a long conversation by itself, with a request
- * built from its own system parts, not Tomo's prompt (the plugin's context
- * hook is for a turn's own model calls). For the owner's session that request
- * holds the owner's own conversation and goes to the model the turns go to;
- * nothing private is kept out of a turn that would be in it. A session with a
- * narrower audience must not rest on that.
+ * COMPACTION. OpenCode's own compaction is off (host.ts): Tomo manages the
+ * context (context.ts), and the plugin refuses a compaction request.
+ *
+ * OVERFLOW. With its compaction off, a request the provider refuses as too
+ * long fails the execution (`provider.invalid-request`, with the provider's
+ * words). With `recoverOverflow` given, the turn does not fail there: the
+ * context is force-compacted, and the session is prompted again with a short
+ * note in place of the message, which is stored and unanswered, so the model
+ * is not sent it twice. The turn then ends with that execution. Once per
+ * turn: a second refusal or a compaction that changed nothing fails it as
+ * before. The compaction is on the turn's inactivity clock, restarted after
+ * each stretch it writes (a timeout fails the turn and aborts it); the
+ * owner's Stop aborts it and the turn ends as stopped.
  */
 import { renderResponseBlocks, type ResponseBlock } from "../../agent/block-render.js";
 import { EMPTY_REPLY, EXECUTION_ERROR_RESPONSE, SdkResultError, SteerDeclinedError, type QueryResult } from "../../agent/sdk-result.js";
 import { DELIVERY_TIMEOUT_MS, formatTimeout, normalizeTimeoutMs, queryTimeoutError } from "../../agent/turn-timeouts.js";
 import type { ReplyContext } from "../../agent/live-session.js";
 import { log } from "../../logger.js";
+import { isTaskSessionKey } from "../../sessions/keys.js";
 import { USAGE_LEDGER_VERSION, type UsageLedgerRow, type UsageRecorder } from "../../usage/ledger.js";
+import { formatTomoEvent } from "../../tomo-event.js";
+import type { ForceCompactOutcome } from "./context.js";
 import type { RuntimeSendOptions, RuntimeSession, RuntimeSteerOptions } from "../session.js";
 import type { PumpItem, SessionEvents } from "./event-pump.js";
 import type { OpencodeHost, PromptFile, RawEvent } from "./host.js";
@@ -154,6 +164,11 @@ export interface OpencodeSessionDeps {
   onToolResult?: (toolName: string, content: unknown, isError: boolean, turn?: ReplyContext) => void;
   /** One row per execution for the usage ledger. */
   recordUsage?: UsageRecorder;
+  /** Force-compact the context after the provider refused a request as too long (`window`: its size, when known). See OVERFLOW. */
+  /** The turn's prompt was stored, under `id` when the host said (`sessions.prompt`'s answer); undefined first, as the prompt is sent. */
+  onPromptStored?: (id: string | undefined) => void;
+  /** `onRound`: a stretch was written (the inactivity clock restarts). */
+  recoverOverflow?: (window: number | undefined, signal: AbortSignal, onRound: () => void) => Promise<ForceCompactOutcome | null>;
 }
 
 interface Turn {
@@ -205,6 +220,10 @@ interface Turn {
   model: string | undefined;
   /** Tool names by call id. */
   toolNames: Map<string, string>;
+  /** The context was force-compacted for an overflow in this turn (see OVERFLOW). */
+  overflowRecovered: boolean;
+  /** Aborts the forced compaction running for this turn, if one is. */
+  recovery: AbortController | undefined;
 }
 
 interface OutstandingDelivery {
@@ -259,7 +278,7 @@ export class OpencodeSession implements RuntimeSession {
         parts: [], held: [], streamed: false, stepFailed: false, pendingCalls: new Set(), countedCalls: new Set(), stood: false, recorded: false, settle: undefined, promptSent: false, handedOff: false, stopRequested: false, pluginChecked: false, stepsStarted: 0, executionSeen: false,
         startedAt: Date.now(), steps: 0, tools: 0, costUsd: 0,
         tokens: { input: 0, output: 0, cacheRead: 0, cacheCreated: 0 },
-        lastStepPrompt: 0, model: undefined, toolNames: new Map(),
+        lastStepPrompt: 0, model: undefined, toolNames: new Map(), overflowRecovered: false, recovery: undefined,
       };
       this.waiting.push(turn);
       // Rejects only if the session dies before the claim; once claimed, the turn settles this promise.
@@ -338,7 +357,14 @@ export class OpencodeSession implements RuntimeSession {
       }
       this.executing = true;
       turn.promptSent = true;
+      // The last turn's prompt id is not this turn's boundary: until this one's is known, the context's fallback rule applies.
+      this.deps.onPromptStored?.(undefined);
       const admitted = Promise.resolve().then(() => this.deps.host.sessions.prompt({ sessionID: this.deps.sessionID, text: turn.options.text, ...(files.length > 0 ? { files } : {}) }));
+      // The id the prompt is stored under: where the turn in flight starts, for a forced compaction (context.ts).
+      void admitted.then((stored) => {
+        const id = (stored as { id?: unknown } | null)?.id;
+        if (this.current === turn) this.deps.onPromptStored?.(typeof id === "string" ? id : undefined);
+      }, () => {});
       const out: Promise<void> = admitted.then(() => {}, () => {}).then(() => { if (this.promptOut === out) this.promptOut = undefined; });
       this.promptOut = out;
       await admitted;
@@ -386,6 +412,7 @@ export class OpencodeSession implements RuntimeSession {
   private endTurn(turn: Turn): void {
     if (this.current !== turn) return;
     this.current = null;
+    turn.recovery?.abort();
     this.clearActivityTimeout();
     for (const wake of this.idleWaiters.splice(0)) wake();
   }
@@ -560,6 +587,7 @@ export class OpencodeSession implements RuntimeSession {
         await this.finish(turn, { kind: "succeeded" });
         return;
       case "session.execution.failed":
+        if (await this.recoverFromOverflow(turn, data.error)) return;
         await this.finish(turn, { kind: "failed", detail: errorDetail(data.error) });
         return;
       case "session.execution.interrupted":
@@ -568,6 +596,58 @@ export class OpencodeSession implements RuntimeSession {
       default:
         return;
     }
+  }
+
+  /**
+   * See OVERFLOW. True when the turn goes on (a new prompt was sent, or the
+   * session closed meanwhile and the turn was settled by that); false to
+   * fail it as the execution failed.
+   */
+  private async recoverFromOverflow(turn: Turn, error: unknown): Promise<boolean> {
+    const recover = this.deps.recoverOverflow;
+    if (!recover || turn.overflowRecovered || turn.stopRequested || !isOverflowError(error)) return false;
+    turn.overflowRecovered = true;
+    this.forgetStep(turn);
+    log.warn({ session: this.deps.key, error: errorDetail(error) }, "OpenCode: the provider refused the request as too long; compacting the context and going on with the turn");
+    let outcome: ForceCompactOutcome | null = null;
+    // On the turn's inactivity clock: a summary call that hangs times the turn out, which aborts it (endTurn).
+    const recovery = new AbortController();
+    turn.recovery = recovery;
+    this.refreshActivityTimeout();
+    try {
+      // Each finished round restarts the clock; the rounds are bounded (FORCE_COMPACT_MAX_ROUNDS), so the whole is too.
+      outcome = await recover(overflowWindow(error) ?? (this.lastContextMax > 0 ? this.lastContextMax : undefined), recovery.signal, () => {
+        if (this.current === turn && !recovery.signal.aborted) this.refreshActivityTimeout();
+      });
+    } catch (err) {
+      log.error({ err, session: this.deps.key }, "OpenCode: the forced compaction failed");
+    } finally {
+      turn.recovery = undefined;
+    }
+    // Closed or timed out meanwhile: that settled the turn.
+    if (this.current !== turn || !this.alive) return true;
+    if (turn.stopRequested) {
+      await this.finish(turn, { kind: "interrupted", detail: "interrupted: stopped during the forced compaction" });
+      return true;
+    }
+    this.refreshActivityTimeout();
+    const changed = !!outcome && (outcome.pruned !== null || outcome.summarized.length > 0 || outcome.archived.length > 0);
+    if (!changed) return false;
+    this.executing = true;
+    const admitted = Promise.resolve().then(() => this.deps.host.sessions.prompt({ sessionID: this.deps.sessionID, text: overflowNote(outcome!, !isTaskSessionKey(this.deps.key)) }));
+    const out: Promise<void> = admitted.then(() => {}, () => {}).then(() => { if (this.promptOut === out) this.promptOut = undefined; });
+    this.promptOut = out;
+    try {
+      await admitted;
+    } catch (err) {
+      if (this.current !== turn) return true;
+      log.warn({ err, session: this.deps.key }, "OpenCode did not take the prompt after a forced compaction; the turn fails and the session closes");
+      this.promptOut = undefined;
+      this.interrupt(new SdkResultError(EXECUTION_ERROR_RESPONSE, "error_during_execution", ["the OpenCode host did not take the prompt after a forced compaction", err instanceof Error ? err.message : String(err)], turn.steps));
+      return true;
+    }
+    if (this.current === turn && turn.stopRequested) void this.fireInterrupt();
+    return true;
   }
 
   /** An event while no turn of Tomo's is in flight. Never delivered. */
@@ -792,6 +872,9 @@ export class OpencodeSession implements RuntimeSession {
       const { measured, limit } = usage?.window ?? {};
       if (typeof measured !== "number" || typeof limit !== "number" || !(limit > 0)) throw new Error("the context reading has no window");
       this.lastContextMax = limit;
+      result.contextMax = limit;
+      // 0 is what a provider that reports no usage leaves: not known, not empty.
+      if (!(measured > 0)) throw new Error("the provider reported no usage");
       result.contextUsed = measured;
       result.contextMax = limit;
       delete result.contextEstimated;
@@ -853,6 +936,12 @@ export class OpencodeSession implements RuntimeSession {
       return true;
     }
     if (turn.settle) return false;
+    if (turn.recovery) {
+      // A forced compaction, with no execution to interrupt: it is aborted, and the turn ends as stopped (recoverFromOverflow).
+      turn.stopRequested = true;
+      turn.recovery.abort();
+      return true;
+    }
     if (!turn.promptSent) {
       // Still waiting to be sent: it is not sent. Nothing ran, and nothing was said.
       turn.stopRequested = true;
@@ -1096,6 +1185,43 @@ function addStep(turn: Turn, data: Record<string, unknown>): void {
   turn.costUsd += count(data.cost);
   // A step that failed before the model answered reports no tokens: the last real figure stands.
   if (input + cacheRead + cacheCreated > 0) turn.lastStepPrompt = input + cacheRead + cacheCreated;
+}
+
+/**
+ * A request the provider refused for its size. OpenCode reports it as a
+ * `provider.invalid-request` with no kind of its own, so the provider's words
+ * decide, in the message or the response body: the patterns of
+ * `@opencode/ai`'s own overflow check.
+ */
+export function isOverflowError(error: unknown): boolean {
+  if (error === null || typeof error !== "object") return false;
+  const { message, response } = error as { message?: unknown; response?: { body?: unknown } };
+  const body = response?.body;
+  const text = `${typeof message === "string" ? message : ""}\n${typeof body === "string" ? body : body === undefined ? "" : JSON.stringify(body)}`;
+  return /context_length_exceeded|maximum context length|prompt is too long|exceeds? the context window|input is too long for (?:the )?requested model|context window exceeded/i.test(text);
+}
+
+/** The window an overflow error names ("maximum context length is N tokens"), if it names one. */
+function overflowWindow(error: unknown): number | undefined {
+  const message = (error as { message?: unknown } | null)?.message;
+  const match = typeof message === "string" ? /maximum context length is (\d+) tokens/i.exec(message) : null;
+  const window = match ? Number(match[1]) : NaN;
+  return Number.isFinite(window) && window > 0 ? window : undefined;
+}
+
+/** What the model is told in place of the message it could not be sent. `lcmTools`: the session has `lcm_rollup` / `lcm_prune` (an owner's task does not). */
+function overflowNote(outcome: ForceCompactOutcome, lcmTools: boolean): string {
+  const done: string[] = [];
+  if (outcome.pruned) done.push(`pruned ${outcome.pruned.results} bulky tool results`);
+  for (const step of outcome.summarized) done.push(`summarized ${step.from} → ${step.to} (${step.events} messages) into ${step.blockTag ? `the "${step.blockTag}" block` : "an untagged summary block"}, written by a separate summary call`);
+  for (const step of outcome.archived) done.push(`archived ${step.from} → ${step.to} (${step.events} messages) without a summary`);
+  const size = outcome.window ? `about ${Math.round((outcome.afterTokens / outcome.window) * 100)}% of the window` : `about ${outcome.afterTokens} tokens`;
+  return formatTomoEvent("force-compacted", [
+    "The provider refused the last request as too long, so the harness compacted this conversation; you did not do this yourself.",
+    `What was done: ${done.join("; ")}. Context is now ${size}.`,
+    "The message before this note is still unanswered: carry on with it now, as you would have.",
+    ...(outcome.reachedSafe ? [] : [lcmTools ? "Context is still high: keep this turn short, and roll up or prune when you can." : "Context is still high: keep this turn short."]),
+  ].join("\n"));
 }
 
 function errorDetail(error: unknown): string {

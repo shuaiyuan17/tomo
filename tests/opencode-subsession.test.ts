@@ -150,6 +150,8 @@ describe("the owner's task on a listed OpenCode model", () => {
     expect(turn.tools).toEqual(["shell", "tomo-internal_memory_write", "tomo-internal_task_finish", "write"]);
     expect(sessions(agent).getSessionLink("task:s1")).toEqual({ runtime: "opencode", id: turn.sessionID });
     expect(claudeOpened("task:s1")).toEqual([]);
+    // Its context is Tomo's, as the owner's conversation's is: a view on every model call and overflow recovery.
+    expect((agent as unknown as { opencodeHost: { contextFor(key: string): unknown } }).opencodeHost.contextFor("task:s1")).toBeDefined();
 
     await waitFor(() => expect(agent.subsessions!.get("s1")).toMatchObject({ status: "finished" }));
     // Through the owner's session: the report is a note its next (Claude) turn reads.

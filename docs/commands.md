@@ -7,7 +7,7 @@ Two surfaces: the `tomo` CLI on the machine running the daemon, and slash comman
 ```bash
 tomo init              # First-time setup
 tomo login             # Sign Tomo in to Claude (the same login /login makes in a DM)
-tomo config            # Interactive settings (authentication, model, LiteLLM, owner, channels, groups)
+tomo config            # Interactive settings (authentication, model, owner, channels, groups)
 tomo start             # Start in background (daemon); waits until each channel is up or says why it is not
 tomo start -f          # Start in foreground (for dev)
 tomo stop              # Stop the daemon
@@ -45,7 +45,7 @@ These are answered by Tomo itself, without a model call. In a group, only the ow
 |---------|-------------|
 | `/new` | Start a new conversation (resets session). A turn still running is stopped, not run again |
 | `/rewind [N]` | Return to before the last N recorded user messages (default 1; owner's private DM only) |
-| `/model` | Switch model (Claude aliases, direct model IDs, or LiteLLM `provider/model` names) |
+| `/model` | Switch model (Claude aliases or direct model IDs) |
 | `/restore` | Restore `config.json` from `config.json.bak` and restart |
 | `/login` | Refresh Claude login from the owner's private DM (`/login cancel` aborts a pending login) |
 | `/mcp` | Show external MCP health; `/mcp login <server>` starts per-server OAuth (owner DM only) |

@@ -58,6 +58,17 @@ describe("config.json lost updates between `tomo config` and the daemon", () => 
     expect(disk().model).toBe("claude-sonnet-5-5[1m]");
   });
 
+  // The LiteLLM gateway was removed; Tomo ignores the block (config.test.ts).
+  // A save neither refuses the file nor drops what it does not read.
+  it("a save keeps a key Tomo no longer reads (the removed litellm block), untouched", () => {
+    const litellm = { mode: "chatgpt-subscription", baseUrl: "http://localhost:4000", apiKey: "sk-gw" };
+    writeDisk({ model: "chatgpt/gpt-5.5", litellm });
+    const ui = loadConfig();
+    ui.model = "claude-sonnet-5-5";
+    saveConfig(ui);
+    expect(disk()).toEqual({ model: "claude-sonnet-5-5", litellm });
+  });
+
   it("the user's own edit wins on the field they changed, and a field they deleted stays deleted", () => {
     writeDisk({ sessionModelOverrides: { "dm:owner": "a", "telegram:-1": "b" }, groupSecret: "old" });
     const ui = loadConfig();

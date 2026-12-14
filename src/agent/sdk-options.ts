@@ -9,8 +9,7 @@ import type { PromptContextLines } from "../workspace/prompt-context-diff.js";
 import { assembleSystemPrompt, renderRuntimeSection, renderSessionSection } from "../workspace/system-prompt-blocks.js";
 import { isDmSessionKey, isGroupSessionKey, isTaskSessionKey } from "../sessions/keys.js";
 import { TOMO_INTERNAL_MCP_NAME } from "../mcp/internal-server.js";
-import { canonicalModelId, isLiteLlmProviderModel, resolveModelName, modelLabel } from "../models.js";
-import { litellmRoutesModel } from "../litellm.js";
+import { canonicalModelId, resolveModelName, modelLabel } from "../models.js";
 import { effectiveGroupSandbox, type GroupSandboxConfig } from "./group-fs-policy.js";
 import { agentProfileGuardHooks, privateMemoryBarFor, privateMemoryGuardHooks, skillsCanUseTool, todoStoreGuardHooks, type PrivateMemoryBar } from "./permissions.js";
 import { TODO_TOOL_NAMES } from "../mcp/todo-tools.js";
@@ -243,7 +242,7 @@ export function sdkOptions(
   // the next session start (daemon restart, or a `/model` switch, which
   // restarts the session). Tomo has no live config edit, so nothing calls
   // `applyFlagSettings({ effortLevel })` mid-session.
-  const effort = subsession?.effort ?? effectiveEffort(config, sessionContext?.sessionKey, effectiveModel).level;
+  const effort = subsession?.effort ?? effectiveEffort(config, sessionContext?.sessionKey).level;
 
   // Resolved at session spawn, not config load: CLI-installed plugin paths are
   // version-pinned and change on `claude plugin update` (old dirs are GC'd),
@@ -424,8 +423,6 @@ function adaptiveThinkingForModel(
   showThinking: boolean,
 ): { type: "adaptive"; display: "summarized" | "omitted" } | undefined {
   const resolved = resolveModelName(model) ?? model;
-  if (isLiteLlmProviderModel(resolved)) return undefined;
-
   const base = resolved.replace(/\[[^\]]+\]$/, "");
   const adaptiveThinkingModel =
     /^claude-sonnet-(?:4-(?:[6-9]|\d{2,})|[5-9](?:-\d+)?|\d{2,}(?:-\d+)?)$/.test(base) ||
@@ -484,19 +481,11 @@ export function buildSdkEnv(args: {
   /** A sub-session (see SUBSESSION_SDK_ENV). */
   unattended?: boolean;
 }): NodeJS.ProcessEnv {
-  // Decide whether this session routes through the LiteLLM proxy. A generic
-  // anthropic-compatible proxy forwards every model (that's its purpose), so it
-  // routes all sessions. A chatgpt-subscription proxy only serves its LiteLLM
-  // provider/model (e.g. chatgpt/gpt-5.5), so a Claude-model session — such as a
-  // leftover per-session "opus" override — must bypass it and hit Anthropic
-  // directly rather than be sent to a proxy that can't serve Claude.
-  const litellm = config.litellm;
-  const useGateway = litellmRoutesModel(litellm, args.model);
-  const useDirectApiKey = !useGateway && config.auth.method === "api-key";
+  const useDirectApiKey = config.auth.method === "api-key";
 
   // Nothing session-specific to wire: pass the daemon's env through unchanged
   // (credentials included, as before), plus the always-on flags.
-  if (!args.disableAutoCompact && !useGateway && !useDirectApiKey && !args.sessionKey && !args.unattended) {
+  if (!args.disableAutoCompact && !useDirectApiKey && !args.sessionKey && !args.unattended) {
     return withoutDaemonOnlyEnv({ ...process.env, ...ALWAYS_ON_SDK_ENV });
   }
 
@@ -505,24 +494,13 @@ export function buildSdkEnv(args: {
   // child CLI spawns with an empty env and fails to locate its runtime.
   const env: NodeJS.ProcessEnv = withoutDaemonOnlyEnv({ ...process.env });
   Object.assign(env, ALWAYS_ON_SDK_ENV);
-  if (useGateway && litellm) {
-    env.ANTHROPIC_BASE_URL = litellm.baseUrl;
-    // Never forward a direct Anthropic credential inherited by the daemon to
-    // a gateway. Only the gateway's explicitly configured key belongs here.
-    delete env.ANTHROPIC_API_KEY;
-    if (litellm.apiKey) {
-      env.ANTHROPIC_API_KEY = litellm.apiKey;
-    }
+  // A base URL the daemon inherited is not passed on here: model calls go to
+  // Anthropic directly.
+  delete env.ANTHROPIC_BASE_URL;
+  if (useDirectApiKey && config.auth.apiKey) {
+    env.ANTHROPIC_API_KEY = config.auth.apiKey;
   } else {
-    // If the parent daemon was started with ANTHROPIC_BASE_URL pointing at
-    // LiteLLM, a deliberate chatgpt-subscription bypass must scrub it so Claude
-    // models really go to Anthropic direct.
-    delete env.ANTHROPIC_BASE_URL;
-    if (useDirectApiKey && config.auth.apiKey) {
-      env.ANTHROPIC_API_KEY = config.auth.apiKey;
-    } else {
-      delete env.ANTHROPIC_API_KEY;
-    }
+    delete env.ANTHROPIC_API_KEY;
   }
   if (args.disableAutoCompact) {
     env.DISABLE_AUTO_COMPACT = "1";
@@ -548,7 +526,7 @@ export function buildSdkEnv(args: {
     // trusting an env var that any descendant shell inherits forever.
     env[TOMO_DAEMON_PID_ENV] = String(process.pid);
   }
-  // Preserve the 1-hour prompt-cache TTL under api-key/gateway auth — without
+  // Preserve the 1-hour prompt-cache TTL under api-key auth — without
   // this flag it silently drops to the 5-minute default, so idle-but-alive
   // sessions re-pay full cache writes on their large system-prompt prefixes.
   // No-op on subscription auth. Respect an explicit user override.

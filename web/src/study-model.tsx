@@ -127,10 +127,7 @@ export function ModelPage({ session, reload, mutator }: { session?: WebSession; 
           </InputGroup>
           <Button type="submit" variant="outline" className="h-10 rounded-xl" disabled={!canSwitch || busy || !draft.trim()}>{t("switchOther")}</Button>
         </div>
-        <p className={cn(meta, "mt-2 mb-0")}>{view.gateway.configured
-          ? view.gateway.chatgptOnly ? t("gateway.chatgptOnly", { example: view.gateway.example })
-            : t("gateway.litellm", { example: view.gateway.example })
-          : t("gateway.none")}</p>
+        <p className={cn(meta, "mt-2 mb-0")}>{t("otherHint")}</p>
       </form>}
     </section>
   </div>;

@@ -21,9 +21,9 @@ describe("redactSecrets", () => {
       token: "***9xQz",
       allowlist: "123456789",
     });
-    expect(redactSecrets({ litellm: { baseUrl: "http://x", apiKey: "sk-abcdef" } })).toEqual({
+    expect(redactSecrets({ auth: { baseUrl: "http://x", apiKey: "sk-abcdef" } })).toEqual({
       // Too short to keep a tail: four of nine characters is not a fingerprint.
-      litellm: { baseUrl: "http://x", apiKey: "***" },
+      auth: { baseUrl: "http://x", apiKey: "***" },
     });
   });
 
@@ -443,11 +443,12 @@ describe("configIssues secret redaction", () => {
   it("redacts a value that is itself the secret", async () => {
     const { configIssues } = await loadWithConfigFile(JSON.stringify({
       groupSecret: 42,
-      litellm: { baseUrl: "http://localhost:4000", apiKey: { oops: TOKEN } },
+      channels: { telegram: { allowlist: ["1"], token: { oops: TOKEN } } },
     }));
 
     const report = configIssues.join("\n");
     expect(report).toContain("groupSecret");
+    expect(report).toContain("channels.telegram");
     expect(report).not.toContain("42");
     expect(report).not.toContain(TOKEN);
   });
@@ -495,7 +496,7 @@ describe("logger redaction", () => {
       // 6. The short path ladder's own cases: top level, nested, twice nested.
       log.info({ token: TOKEN }, "top level");
       log.error({ channel: { name: "telegram", token: TOKEN } }, "redaction probe");
-      log.info({ config: { litellm: { apiKey: "sk-secret" } } }, "twice nested");
+      log.info({ config: { auth: { apiKey: "sk-secret" } } }, "twice nested");
       // 7. Not everything named "key" is a credential.
       log.info({ key: "dm:alice", sessionKey: "dm:alice" }, "identifiers");
 

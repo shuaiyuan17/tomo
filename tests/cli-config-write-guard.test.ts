@@ -217,7 +217,7 @@ describe("`tomo config` against a corrupt config", { timeout: 60_000 }, () => {
   it("keeps the command alive and offers only the submenus that read no config", () => {
     // Withdrawn: every one of these is loadConfig() -> mutate -> saveConfig().
     for (const label of [
-      "Anthropic authentication", "Model", "LiteLLM gateway",
+      "Anthropic authentication", "Model",
       "Channels", "Owner", "Group chats", "Sessions",
     ]) {
       expect(corruptOnly.output).not.toContain(label);

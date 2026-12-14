@@ -9,7 +9,7 @@ import { checkTelegramToken } from "../src/cli/setup-probes.js";
 
 function healthy(o: Partial<DoctorEnv> = {}): DoctorEnv {
   return {
-    nodeVersion: "v24.1.0", platform: "darwin", darwinMajor: 24, configIssues: [], authMethod: "subscription", authError: null, liteLlmConfigured: false,
+    nodeVersion: "v24.1.0", platform: "darwin", darwinMajor: 24, configIssues: [], authMethod: "subscription", authError: null,
     owner: { name: "sam", telegram: ["111"], imessage: ["sam@example.com"] },
     telegramToken: "123:abc", imessageEnabled: true, imsgCliPath: "imsg", webEnabled: true,
     claudeAuth: async () => ({ kind: "logged-in", method: "Claude account" }),
@@ -59,6 +59,13 @@ describe("tomo doctor", () => {
     expect(await failures(healthy({ imessageChecks: sighting }))).toEqual([]);
     expect(await failures(healthy({ daemonPid: null, startupReport: null, imessageChecks: { ...sighting, ownerAddressOnThisMac: { address: "sam@example.com", lastSeenAt: 1 } } })))
       .toEqual([expect.objectContaining({ name: "Tomo", status: "warn" })]);
+  });
+
+  it("warns, and does not fail, about a setting that no longer does anything", async () => {
+    const notice = "LiteLLM gateway support was removed; these settings are ignored and model calls go directly to Anthropic (ignoring litellm)";
+    expect(await failures(healthy({ retiredConfigNotice: notice }))).toEqual([expect.objectContaining({ name: "Config", status: "warn", detail: notice })]);
+    // A config that is invalid as well is reported as that.
+    expect(await failures(healthy({ retiredConfigNotice: notice, configIssues: ["model: bad"] }))).toEqual([expect.objectContaining({ name: "Config", status: "fail", detail: "model: bad" })]);
   });
 
   it("says why the last start failed, channel by channel", async () => {

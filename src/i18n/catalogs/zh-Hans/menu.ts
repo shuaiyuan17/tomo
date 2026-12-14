@@ -4,7 +4,7 @@ import type { menu as en } from "../en/menu.js";
 export const menu = {
   new: "开始新对话",
   rewind: "把上下文回退 N 条用户消息（默认 1，仅限 owner 私聊）",
-  model: "切换模型（Claude 别名或 LiteLLM provider/model）",
+  model: "切换模型（Claude 别名或模型 ID）",
   restore: "从备份恢复配置并重启",
   login: "刷新 Claude 登录（仅限 owner 私聊）",
   mcp: "查看或重新授权外部 MCP 服务器",

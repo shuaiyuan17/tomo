@@ -29,7 +29,7 @@ Powered by the Claude Agent SDK, Tomo combines the ability to use files, shell, 
 - **A personality of its own.** Edit `SOUL.md`, `AGENT.md` and `IDENTITY.md` to shape how Tomo behaves.
 - **Privacy-aware group chats.** Separate group sessions, scoped memory and permission controls. See the security section for the trust boundaries and limitations.
 - **Built for continuous operation.** Durable inbound messages, persisted task state and transactional task-report recording support recovery after interruptions.
-- **Yours to extend.** Add MCP servers with managed OAuth, Claude Code plugins and skills, or use LiteLLM for other supported model backends.
+- **Yours to extend.** Add MCP servers with managed OAuth, and Claude Code plugins and skills.
 
 ## Quick start
 
@@ -58,7 +58,7 @@ To use Tomo from your iPhone (Tomo for iOS) or another device, share it privatel
 ### Requirements
 
 - **Node.js 22.16+ or 24+** (Node 23 is not supported; Tomo keeps its runtime state in the built-in `node:sqlite`)
-- **A Claude login or an Anthropic API key.** Tomo bundles the Claude Code binary through its Agent SDK dependency, so no separate `claude` install is needed; `tomo init` offers to log in, and `tomo login` (or `/login` in your DM) refreshes it later. [LiteLLM gateways](docs/configuration.md#litellm--chatgpt-subscription-models) support other backends.
+- **A Claude login or an Anthropic API key.** Tomo bundles the Claude Code binary through its Agent SDK dependency, so no separate `claude` install is needed; `tomo init` offers to log in, and `tomo login` (or `/login` in your DM) refreshes it later.
 - **Optionally, a messaging channel** (the web UI works without one):
   - **Telegram** — a bot token from [@BotFather](https://t.me/BotFather)
   - **iMessage** — a Mac with its own iMessage address for Tomo, the [imsg CLI](https://github.com/openclaw/imsg), Full Disk Access and Messages automation. Follow the [iMessage setup guide](docs/imessage-setup.md)
@@ -125,7 +125,7 @@ Trust model and vulnerability reporting: [SECURITY.md](SECURITY.md).
 | `tomo status` / `tomo logs -f` | Is it running, and what is it saying? |
 | `tomo doctor` | Something's off? Checks the login, channels and permissions, and says how to fix each problem |
 | `tomo watch` | Live mission-control TUI (activity feed, vitals, log tail) |
-| `tomo config` | Interactive settings: auth, model, LiteLLM, owner, channels, groups |
+| `tomo config` | Interactive settings: auth, model, owner, channels, groups |
 | `tomo restart` / `tomo stop` | Restart or stop the daemon |
 | `tomo update` | Update to the latest version and restart |
 | `tomo backup` | Back up all Tomo data (`list`, `restore <date>`) |
@@ -157,7 +157,7 @@ Full reference: [docs/configuration.md](docs/configuration.md).
 
 | Doc | What's in it |
 |-----|--------------|
-| [Configuration](docs/configuration.md) | `config.json`, environment variables, MCP servers, plugins, LiteLLM, inbox, steering, observability, files on disk |
+| [Configuration](docs/configuration.md) | `config.json`, environment variables, MCP servers, plugins, inbox, steering, observability, files on disk |
 | [Commands](docs/commands.md) | Every CLI and chat command, with details |
 | [Channels, sessions and groups](docs/channels.md) | Owner session, Telegram, iMessage, group activation, people registry |
 | [Permissions and privacy](docs/permissions-and-privacy.md) | Private memory, group sandbox, permission requests, credential broker, `agentProfiles` |

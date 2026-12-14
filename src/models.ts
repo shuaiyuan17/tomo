@@ -85,14 +85,9 @@ export function sameModel(a: string, b: string): boolean {
 }
 
 const DIRECT_MODEL_RE = /^[a-z0-9][a-z0-9._:-]*(?:\[[a-z0-9_-]+\])?$/i;
-const LITELLM_PROVIDER_MODEL_RE = /^[a-z][a-z0-9_-]*\/[a-z0-9][a-z0-9._:/-]*(?:\[[a-z0-9_-]+\])?$/i;
 
 export function isKnownClaudeModel(model: string): boolean {
   return Object.values(MODEL_ALIASES).includes(model);
-}
-
-export function isLiteLlmProviderModel(model: string): boolean {
-  return LITELLM_PROVIDER_MODEL_RE.test(model);
 }
 
 export function isDirectModelName(model: string): boolean {
@@ -107,7 +102,6 @@ export function resolveModelName(input: string): string | null {
   if (alias) return alias;
 
   if (isKnownClaudeModel(trimmed)) return trimmed;
-  if (isLiteLlmProviderModel(trimmed)) return trimmed;
   if (isDirectModelName(trimmed)) return normalizeModelId(trimmed);
 
   return null;

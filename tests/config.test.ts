@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { homedir } from "node:os";
 import { join, relative } from "node:path";
+import { DEFAULT_MODEL } from "../src/models.js";
 import { configLoader, type ConfigModule } from "./helpers/config-loader.js";
 
 // Every load gets a scratch HOME and a cleared ambient env (see the helper),
@@ -153,6 +154,104 @@ describe("config file validation", () => {
     expect(loaded.config.subsessions).not.toHaveProperty("maxTurns");
     expect(loaded.retiredConfigKeys).toEqual(keys);
     expect(loaded.retiredConfigNotice()).toMatch(/^maxTurns is no longer used; turns are not capped/);
+  });
+
+  // The LiteLLM gateway was removed. A config or environment that still sets
+  // it must start, whatever the block holds, with one warning; nothing of it
+  // reaches the loaded config.
+  const GATEWAY_NOTICE = "LiteLLM gateway support was removed; these settings are ignored and model calls go directly to Anthropic";
+  it.each([
+    ["a full litellm block", { litellm: { mode: "chatgpt-subscription", baseUrl: "http://127.0.0.1:4000", apiKey: "sk-gw" } }, {}, ["litellm"]],
+    ["a litellm block the old schema refused", { litellm: { baseUrl: 42, apiKey: { oops: true } } }, {}, ["litellm"]],
+    ["a litellm value that is not an object", { litellm: "http://127.0.0.1:4000" }, {}, ["litellm"]],
+    ["the env overrides", undefined, { TOMO_LITELLM_BASE_URL: "http://127.0.0.1:4000", TOMO_LITELLM_API_KEY: "sk-gw", TOMO_LITELLM_MODE: "chatgpt" },
+      ["TOMO_LITELLM_BASE_URL", "TOMO_LITELLM_API_KEY", "TOMO_LITELLM_MODE"]],
+    ["both", { litellm: { baseUrl: "http://127.0.0.1:4000" } }, { TOMO_LITELLM_BASE_URL: "http://127.0.0.1:4001" }, ["litellm", "TOMO_LITELLM_BASE_URL"]],
+  ] as const)("accepts and ignores the removed LiteLLM gateway (%s), with one warning", async (_label, file, env, keys) => {
+    const loaded = await load(file as never, env as never);
+    expect(loaded.configIssues).toEqual([]);
+    expect(() => loaded.assertConfigValid()).not.toThrow();
+    expect(loaded.config).not.toHaveProperty("litellm");
+    expect(JSON.stringify(loaded.config)).not.toContain("127.0.0.1:400");
+    expect(loaded.config.model).toBe(DEFAULT_MODEL);
+    expect(loaded.retiredConfigKeys).toEqual(keys);
+    // One line, said once.
+    expect(loaded.retiredConfigNotice()).toBe(`${GATEWAY_NOTICE} (ignoring ${keys.join(", ")})`);
+  });
+
+  it("points no session at the old gateway: buildSdkEnv sets no ANTHROPIC_BASE_URL from it", async () => {
+    // Whatever the runner's shell has, so only the old gateway could set them.
+    vi.stubEnv("ANTHROPIC_BASE_URL", undefined);
+    vi.stubEnv("ANTHROPIC_API_KEY", undefined);
+    await load(
+      { litellm: { mode: "anthropic-compatible", baseUrl: "http://127.0.0.1:4000", apiKey: "sk-gw" } },
+      { TOMO_LITELLM_BASE_URL: "http://127.0.0.1:4001", TOMO_LITELLM_API_KEY: "sk-gw-env" },
+    );
+    // The real sdk-options, reading the config just loaded.
+    const { buildSdkEnv } = await import("../src/agent/sdk-options.js");
+    for (const args of [
+      { disableAutoCompact: false, model: DEFAULT_MODEL },
+      { disableAutoCompact: true, model: DEFAULT_MODEL, sessionKey: "dm:alex" },
+      { disableAutoCompact: false, model: "chatgpt/gpt-5.5", sessionKey: "dm:alex" },
+    ]) {
+      const env = buildSdkEnv(args);
+      expect(env.ANTHROPIC_BASE_URL).toBeUndefined();
+      expect(env.ANTHROPIC_API_KEY).toBeUndefined();
+    }
+  });
+
+  it("says nothing about a null litellm key or blank TOMO_LITELLM_* variables", async () => {
+    const loaded = await load({ litellm: null }, { TOMO_LITELLM_BASE_URL: "", TOMO_LITELLM_MODE: "  " });
+    expect(loaded.retiredConfigKeys).toEqual([]);
+    expect(loaded.retiredConfigNotice()).toBeUndefined();
+  });
+
+  // A `provider/model` id only the gateway could serve would fail every turn
+  // if it were sent to Anthropic: the default model falls back to
+  // DEFAULT_MODEL and a session's override is dropped, in the same warning.
+  it("replaces a LiteLLM-only default model and drops such session overrides", async () => {
+    const loaded = await load({
+      model: "chatgpt/gpt-5.5",
+      litellm: { mode: "chatgpt-subscription", baseUrl: "http://127.0.0.1:4000" },
+      sessionModelOverrides: { "dm:alex": "openrouter/openai/gpt-4o-mini", "telegram:-1001": "claude-sonnet-5" },
+    });
+    expect(loaded.configIssues).toEqual([]);
+    expect(() => loaded.assertConfigValid()).not.toThrow();
+    expect(loaded.config.model).toBe(DEFAULT_MODEL);
+    expect(loaded.config.sessionModelOverrides).toEqual({ "telegram:-1001": "claude-sonnet-5" });
+    expect(loaded.retiredConfigNotice()).toBe(
+      `${GATEWAY_NOTICE} (ignoring litellm, model "chatgpt/gpt-5.5" (using ${DEFAULT_MODEL}), sessionModelOverrides.dm:alex "openrouter/openai/gpt-4o-mini")`,
+    );
+  });
+
+  it("drops a LiteLLM-only subsessions.defaultModel, so tasks follow the default model", async () => {
+    const loaded = await load({ subsessions: { defaultModel: "chatgpt/gpt-5.5" } });
+    expect(loaded.configIssues).toEqual([]);
+    expect(loaded.config.subsessions.defaultModel).toBeNull();
+    expect(loaded.retiredConfigNotice()).toBe(`${GATEWAY_NOTICE} (ignoring subsessions.defaultModel "chatgpt/gpt-5.5")`);
+    const kept = await load({ subsessions: { defaultModel: "claude-sonnet-5" } });
+    expect(kept.config.subsessions.defaultModel).toBe("claude-sonnet-5");
+    expect(kept.retiredConfigNotice()).toBeUndefined();
+  });
+
+  it("replaces a LiteLLM-only lcm.forceCompactModel with its default", async () => {
+    const loaded = await load({ lcm: { forceCompactModel: "chatgpt/gpt-5.5", nudgeAtPct: 60 } });
+    expect(loaded.configIssues).toEqual([]);
+    expect(loaded.config.lcm.forceCompactModel).toBe("sonnet");
+    expect(loaded.config.lcm.nudgeAtPct).toBe(60);
+    expect(loaded.retiredConfigNotice()).toBe(`${GATEWAY_NOTICE} (ignoring lcm.forceCompactModel "chatgpt/gpt-5.5" (using sonnet))`);
+    const kept = await load({ lcm: { forceCompactModel: "haiku" } });
+    expect(kept.config.lcm.forceCompactModel).toBe("haiku");
+    expect(kept.retiredConfigNotice()).toBeUndefined();
+  });
+
+  it("replaces a LiteLLM-only CLAUDE_MODEL too, and joins the notice with other retired keys", async () => {
+    const loaded = await load({ maxTurns: 50, model: "claude-sonnet-5" }, { CLAUDE_MODEL: "chatgpt/gpt-5.5" });
+    expect(loaded.configIssues).toEqual([]);
+    expect(loaded.config.model).toBe(DEFAULT_MODEL);
+    expect(loaded.retiredConfigNotice()).toBe(
+      `${GATEWAY_NOTICE} (ignoring model "chatgpt/gpt-5.5" (using ${DEFAULT_MODEL})); maxTurns is no longer used; turns are not capped (ignoring maxTurns)`,
+    );
   });
 
   it("warns about nothing when no retired key is set", async () => {
@@ -790,12 +889,6 @@ describe("empty-string env overrides", () => {
     ["still lets a non-empty TELEGRAM_BOT_TOKEN override the file",
       { channels: { telegram: { token: "file-token", allowlist: ["1"] } } }, { TELEGRAM_BOT_TOKEN: "env-token" },
       (m) => m.config.telegramToken, "env-token"],
-    // An empty base URL used to return null here: the daemon silently started
-    // against the wrong backend, with no configIssues entry to explain it.
-    ["keeps the configured LiteLLM gateway when TOMO_LITELLM_BASE_URL is empty",
-      { litellm: { baseUrl: "http://127.0.0.1:4000", apiKey: "sk-file" } }, { TOMO_LITELLM_BASE_URL: "", TOMO_LITELLM_API_KEY: "" },
-      (m) => m.config.litellm && { baseUrl: m.config.litellm.baseUrl, apiKey: m.config.litellm.apiKey },
-      { baseUrl: "http://127.0.0.1:4000", apiKey: "sk-file" }],
     ["keeps the configured model when CLAUDE_MODEL is empty, with no config issue",
       { model: "claude-sonnet-5" }, { CLAUDE_MODEL: "" },
       (m) => [m.config.model, m.configIssues.join("\n").includes("model")], ["claude-sonnet-5", false]],
@@ -815,12 +908,6 @@ describe("empty-string env overrides", () => {
     ["treats a whitespace-only TOMO_CONTINUITY_SCRIPT as unset too",
       { continuityScript: { path: "/tmp/continuity.sh" } }, { TOMO_CONTINUITY_SCRIPT: "   " },
       (m) => m.config.continuityScript?.path, "/tmp/continuity.sh"],
-    // An empty mode used to fall through inferLiteLlmMode's "no explicit
-    // value" branch, which infers from the model — silently routing a
-    // chatgpt-subscription gateway as a generic anthropic-compatible proxy.
-    ["keeps the configured LiteLLM mode when TOMO_LITELLM_MODE is empty",
-      { model: "claude-sonnet-5", litellm: { baseUrl: "http://127.0.0.1:4000", mode: "chatgpt-subscription" } }, { TOMO_LITELLM_MODE: "" },
-      (m) => m.config.litellm?.mode, "chatgpt-subscription"],
     // resolve("") is the CURRENT WORKING DIRECTORY: a blank TOMO_WORKSPACE
     // used to make whatever directory the daemon was launched from the
     // workspace, and sdkSessionsDir is derived from that path.

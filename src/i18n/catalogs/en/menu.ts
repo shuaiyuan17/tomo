@@ -2,7 +2,7 @@
 export const menu = {
   new: "Start a new conversation",
   rewind: "Rewind context by N user messages (default 1, owner DM only)",
-  model: "Switch model (Claude aliases or LiteLLM provider/model)",
+  model: "Switch model (Claude alias or model ID)",
   restore: "Restore config from backup and restart",
   login: "Refresh Claude login (owner DM only)",
   mcp: "Inspect or re-authenticate external MCP servers",

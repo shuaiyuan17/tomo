@@ -329,6 +329,7 @@ describe("tomo init --force merges onto the existing config", () => {
   const EXISTING = {
     auth: { method: "api-key", apiKey: "sk-test-existing" },
     sessionModelOverrides: { "dm:alex": "claude-opus-5-5[1m]" },
+    // A key Tomo no longer reads (the removed LiteLLM gateway) is carried over like any other.
     litellm: { baseUrl: "http://localhost:4000" },
     web: { port: 9999 },
     groupSecret: "tomo-existing",

@@ -33,17 +33,20 @@ describe("model switch from the web (agent side)", () => {
     const agent = new Agent();
     const tg = new MockChannel("telegram");
     agent.addChannel(tg);
-    writeFileSync(agentEnv.configFilePath, JSON.stringify({ model: "claude-haiku-4-5" }) + "\n");
+    // `litellm`: a block Tomo no longer reads (the removed gateway); the switch's rewrite keeps it.
+    const litellm = { mode: "chatgpt-subscription", baseUrl: "http://localhost:4000", apiKey: "sk-gw" };
+    writeFileSync(agentEnv.configFilePath, JSON.stringify({ model: "claude-haiku-4-5", litellm }) + "\n");
     await tg.simulateMessage(makeMsg({ chatId: "12345", text: "Hi" }));
     await drainQueue(agent);
     const internals = agent as unknown as Internals;
     expect(internals.liveSessionManager.isAlive("dm:owner")).toBe(true);
 
     const before = agent.webModelView("dm:owner");
-    expect(before).toMatchObject({ model: { id: mockConfig.model }, overridden: false, busy: false, gateway: { configured: false } });
+    expect(before).toMatchObject({ model: { id: mockConfig.model }, overridden: false, busy: false });
     const outcome = agent.switchModelFromWeb("dm:owner", "sonnet", before.model.id);
     expect(outcome).toEqual({ ok: true, model: "claude-sonnet-5-5", previous: mockConfig.model, changed: true });
     expect(savedOverrides()?.["dm:owner"]).toBe("claude-sonnet-5-5");
+    expect(JSON.parse(readFileSync(agentEnv.configFilePath, "utf-8"))).toMatchObject({ model: "claude-haiku-4-5", litellm });
     expect(internals.liveSessionManager.isAlive("dm:owner")).toBe(false);
     expect((agent as unknown as { sessions: SessionStore }).sessions.getSdkSessionId("dm:owner")).toBe("mock-sdk-session-123");
     expect(agent.webModelView("dm:owner")).toMatchObject({ model: { id: "claude-sonnet-5-5", label: "Sonnet 5.5 (fast)" }, overridden: true });
@@ -54,7 +57,7 @@ describe("model switch from the web (agent side)", () => {
     await agent.stop();
   });
 
-  it("refuses while a turn is in flight, for a stale review, and for unknown or unroutable models — writing nothing", async () => {
+  it("refuses while a turn is in flight, for a stale review, and for unknown models — writing nothing", async () => {
     resetConfig(OWNER);
     const agent = new Agent();
     agent.addChannel(new MockChannel("telegram"));
@@ -67,9 +70,8 @@ describe("model switch from the web (agent side)", () => {
     dispatches.delete("dm:owner");
     expect(agent.switchModelFromWeb("dm:owner", "haiku", "claude-opus-4-8")).toMatchObject({ ok: false, reason: "model_changed" });
     expect(agent.switchModelFromWeb("dm:owner", "not a model", current)).toEqual({ ok: false, reason: "unknown_model" });
-    expect(agent.switchModelFromWeb("dm:owner", "chatgpt/gpt-5.5", current)).toMatchObject({ ok: false, reason: "gateway_required" });
-    mockConfig.litellm = { mode: "chatgpt-subscription", baseUrl: "http://localhost:4000", apiKey: "sk-test" };
-    expect(agent.switchModelFromWeb("dm:owner", "openrouter/x/y", current)).toMatchObject({ ok: false, reason: "gateway_unroutable" });
+    // A provider/model name: the gateway that served those was removed.
+    expect(agent.switchModelFromWeb("dm:owner", "chatgpt/gpt-5.5", current)).toEqual({ ok: false, reason: "unknown_model" });
     expect(savedOverrides()).toBeUndefined();
     expect(mockConfig.sessionModelOverrides["dm:owner"]).toBeUndefined();
     // Choosing the model already in use changes nothing.
@@ -262,11 +264,10 @@ describe("Model page effort", () => {
   it("shows the level each session starts with and where it comes from, as sdkOptions sends it", () => {
     const LEGACY = "imessage:any;+;chat0000000001";
     resetConfig({ effort: "high", sessionEffortOverrides: { [LEGACY]: "low" } });
-    const overrides = new Map<string, string>([["dm:gateway", "chatgpt/gpt-5.5"]]);
+    const overrides = new Map<string, string>([["dm:owner", "claude-sonnet-5"]]);
     const cases: Array<[string, WebModelView["effort"]]> = [
       [LEGACY, { level: "low", source: "session" }],
       ["dm:owner", { level: "high", source: "global" }],
-      ["dm:gateway", { level: null, source: "not-supported" }],
     ];
     for (const [key, expected] of cases) {
       const view = describeSessionModel(overrides, key, false);
@@ -282,6 +283,5 @@ describe("Model page effort", () => {
     expect(effortText({ level: "low", source: "session" })).toContain("chosen for this conversation");
     expect(effortText({ level: "high", source: "global" })).toBe("high, the default from config.json.");
     expect(effortText({ level: null, source: "sdk-default" })).toContain("model's own default");
-    expect(effortText({ level: null, source: "not-supported" })).toContain("does not take an effort");
   });
 });

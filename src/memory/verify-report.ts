@@ -38,6 +38,8 @@ function clip(text: string | undefined, max: number): string | undefined {
 /** One reported verdict on one lens, as it applies to the changes of its entry. */
 interface Judgement {
   verdict: MemoryCheckVerdict;
+  /** Every change the reporting entry named: its text may quote any of them. */
+  named: number[];
   reason?: string;
   lines?: string;
   evidence?: string;
@@ -87,8 +89,9 @@ export class VerifyReport {
         const applies = ids.filter((id) => applicableLenses(this.rows.get(id)!.origin).includes(lens));
         const notApplied = ids.filter((id) => !applies.includes(id));
         if (notApplied.length > 0) ignored.push(`${lens} for ${notApplied.map((id) => `change ${id}`).join(", ")}`);
-        const judgement: Judgement = v.verdict === "pass" ? { verdict: "pass" } : {
+        const judgement: Judgement = v.verdict === "pass" ? { verdict: "pass", named: ids } : {
           verdict: v.verdict,
+          named: ids,
           reason: clip(v.reason, REASON_MAX) ?? "",
           ...(clip(v.lines, LINES_MAX) ? { lines: clip(v.lines, LINES_MAX) } : {}),
           ...(clip(v.evidence, EVIDENCE_MAX) ? { evidence: clip(v.evidence, EVIDENCE_MAX) } : {}),
@@ -150,7 +153,9 @@ export class VerifyReport {
       const rows = ids.map((id) => this.rows.get(id)!);
       out.push({
         writeIds: ids,
-        firstWriteAt: Math.min(...rows.map((r) => r.at)),
+        // From every change the entry named, covered or not: its reason and
+        // lines may quote an older one, whose ledger text goes first.
+        firstWriteAt: Math.min(...j.named.map((id) => this.rows.get(id)!.at)),
         path: verifyRowFile(rows[0]),
         lens: g.lens,
         verdict: j.verdict as "fail" | "hold",

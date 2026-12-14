@@ -68,7 +68,7 @@ vi.mock("../src/mcp/pet-scheduler.js", () => ({ PetScheduler: class extends fixt
 vi.mock("../src/continuity.js", () => ({ ContinuityRunner: class extends fixture.part("continuity") {} }));
 vi.mock("../src/version.js", () => ({ VersionChecker: class extends fixture.part("version") {}, getCurrentVersion: () => "test" }));
 vi.mock("../src/lcm/runner.js", () => ({ RollupRunner: class extends fixture.part("rollup") {} }));
-vi.mock("../src/memory/verify.js", () => ({ MemoryVerifyScheduler: class extends fixture.part("memory-verify") {}, memoryVerifyDue: () => false, closeStaleVerifyRuns: () => 0, runMemoryVerify: async () => undefined }));
+vi.mock("../src/memory/verify.js", () => ({ MemoryVerifyScheduler: class extends fixture.part("memory-verify") {}, memoryVerifyDue: () => false, tidyVerifyRows: () => ({ gaveUp: 0, agedOut: 0 }), runMemoryVerify: async () => undefined }));
 vi.mock("../src/memory/verify-wiring.js", () => ({ configuredVerifyDeps: () => ({}), verifyOwnerKey: () => undefined }));
 vi.mock("../src/watch/server.js", () => ({ WatchServer: class extends fixture.part("watch") {} }));
 vi.mock("../src/disk-guard.js", async (original) => ({ ...await original<typeof import("../src/disk-guard.js")>(), DiskGuard: class extends fixture.part("disk") {} }));

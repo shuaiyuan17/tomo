@@ -55,6 +55,10 @@ export const VERIFY_NOTHING_TO_CHECK = "nothing to check";
 export const VERIFY_FOUND_STALE = "its process stopped before it finished";
 /** Two sessions in a row ended with an error the harness cannot place: the night stops rather than spend on more. */
 export const VERIFY_REPEATED_ERRORS = "two check sessions in a row ended with an error";
+/** This run's heartbeat went stale (the machine slept, say) and another check took over: it stops and records nothing more. */
+export const VERIFY_CLAIM_LOST = "another check took over (this one's heartbeat had gone stale)";
+/** How often a session in progress touches the heartbeat (and finds out if it lost its claim). */
+export const VERIFY_HEARTBEAT_MS = 60 * 1000;
 /** Another check (the daemon's or a CLI run) holds the running row: nothing is recorded or spent. */
 export const VERIFY_ALREADY_RUNNING = "another check is running";
 /** Today's run row could not be written: no session is started without it. */
@@ -76,6 +80,8 @@ export interface MemoryVerifyDeps {
   /** Why Claude cannot be used now (e.g. auth not configured), or undefined. */
   unavailable?: () => string | undefined;
   now?: () => number;
+  /** How often a session in progress touches the heartbeat (default VERIFY_HEARTBEAT_MS). */
+  heartbeatMs?: number;
   nightMaxBytes?: number;
   chunkMaxBytes?: number;
   chunkMaxRows?: number;
@@ -145,13 +151,30 @@ export function closeStaleVerifyRuns(db: TomoDb, now: number): number {
   ));
 }
 
-/** Touch a run's heartbeat (it is alive). Bookkeeping: a failure is logged, never thrown. */
-function heartbeat(db: TomoDb, runId: number, now: number): void {
-  try {
-    db.transaction(() => db.run("UPDATE memory_runs SET heartbeat_at = ? WHERE id = ? AND outcome = 'running'", now, runId));
-  } catch (err) {
-    log.warn({ err: errorText(err) }, "Memory check: the heartbeat could not be written");
-  }
+/**
+ * Retire the rows no check will take any more (offered their last time, or
+ * waited too long), and record stale runs interrupted: one transaction, and
+ * only while no check is live, so no row a live session is judging is
+ * retired. Run at every tick (and before a run), whether or not anything is
+ * left to check: otherwise rows that are all ineligible would wait forever.
+ */
+export function tidyVerifyRows(db: TomoDb, now: number): { gaveUp: number; agedOut: number } {
+  return db.transaction(() => {
+    closeStaleVerifyRuns(db, now);
+    if (memoryVerifyRunning(db, now)) return { gaveUp: 0, agedOut: 0 };
+    return { gaveUp: giveUpUnverified(db), agedOut: ageOutUnverified(db, now) };
+  });
+}
+
+/** This run's row is no longer `running`: another check found it stale and took over. */
+class LostClaim extends Error {}
+
+/**
+ * Inside the caller's transaction: touch this run's heartbeat, and throw
+ * LostClaim (rolling the transaction back) when its row is no longer ours.
+ */
+function holdClaim(db: TomoDb, runId: number, now: number): void {
+  if (db.run("UPDATE memory_runs SET heartbeat_at = ? WHERE id = ? AND outcome = 'running'", now, runId) === 0) throw new LostClaim();
 }
 
 export interface VerifyClaim {
@@ -213,13 +236,15 @@ export async function runMemoryVerify(deps: MemoryVerifyDeps, signal: AbortSigna
     },
   }));
 
-  // Is there anything to check? A read only: rows are given up on only
-  // under the claim, below.
-  let agedOut = 0;
-  let gaveUp = 0;
+  // Retire what no check will take (only while none is live), then: is
+  // there anything to check?
+  let agedOut: number;
+  let gaveUp: number;
   let waiting: number;
   try {
-    waiting = selectVerifyRows(db(), started, 1).rows.length;
+    const conn = db();
+    ({ gaveUp, agedOut } = tidyVerifyRows(conn, started));
+    waiting = selectVerifyRows(conn, started, 1).rows.length;
   } catch (err) {
     log.warn({ err: errorText(err) }, "Memory check: the ledger could not be read");
     return { ...empty, outcome: "failed", reason: "the ledger could not be read" };
@@ -241,8 +266,8 @@ export async function runMemoryVerify(deps: MemoryVerifyDeps, signal: AbortSigna
   if (claim === "busy") return { ...empty, outcome: "skipped", reason: VERIFY_ALREADY_RUNNING };
   if (claim === undefined) return { ...empty, outcome: "failed", reason: VERIFY_NOT_RECORDED };
   const runId = claim.runId;
-  gaveUp = claim.gaveUp;
-  agedOut = claim.agedOut;
+  gaveUp += claim.gaveUp;
+  agedOut += claim.agedOut;
 
   let chunks: VerifyChunk[];
   let rows: number;
@@ -254,7 +279,7 @@ export async function runMemoryVerify(deps: MemoryVerifyDeps, signal: AbortSigna
     chunks = chunkVerifyRows(selection.rows, deps.chunkMaxBytes ?? VERIFY_CHUNK_MAX_BYTES, deps.chunkMaxRows ?? VERIFY_CHUNK_MAX_ROWS);
   } catch (err) {
     log.warn({ err: errorText(err) }, "Memory check: the ledger could not be read");
-    const result = finishRun(runs, runId, now(), "failed", "the ledger could not be read", { checked: 0, found: 0 });
+    const result = finishRun(db, runId, now(), "failed", "the ledger could not be read", { checked: 0, found: 0 });
     return { ...empty, agedOut, gaveUp, outcome: "failed", reason: "the ledger could not be read", ...result };
   }
 
@@ -268,6 +293,14 @@ export async function runMemoryVerify(deps: MemoryVerifyDeps, signal: AbortSigna
   /** The rows the last session left, when it ended with an unplaced error (for the two-in-a-row backstop). */
   let lastErrorLeft: number[] | undefined;
   const stop = (o: MemoryVerifyResult["outcome"], r: string) => { outcome = o; reason = r; };
+  /** Set when another check took this run's row over: nothing more is saved or recorded. */
+  let lost = false;
+  const lose = (err: unknown): boolean => {
+    if (!(err instanceof LostClaim)) return false;
+    lost = true;
+    stop("interrupted", VERIFY_CLAIM_LOST);
+    return true;
+  };
   for (const [i, chunk] of chunks.entries()) {
     const part = chunks.length > 1 ? `part ${i + 1} of ${chunks.length}: ` : "";
     if (signal.aborted) {
@@ -275,27 +308,47 @@ export async function runMemoryVerify(deps: MemoryVerifyDeps, signal: AbortSigna
       break;
     }
     const ids = chunk.rows.map((r) => r.id);
-    heartbeat(db(), runId, now());
     try {
       const conn = db();
-      conn.transaction(() => countVerifyAttempt(conn, ids));
+      conn.transaction(() => {
+        holdClaim(conn, runId, now());
+        countVerifyAttempt(conn, ids);
+      });
     } catch (err) {
+      if (lose(err)) break;
       log.warn({ err: errorText(err) }, "Memory check: the ledger could not be written");
       stop("failed", `${part}the ledger could not be written`);
       break;
     }
     const report = new VerifyReport(chunk.rows);
     let failure: VerifySessionFailure | undefined;
+    // The session's own signal: the run's, or this run losing its claim (the
+    // heartbeat below finds that out while the session works).
+    const session = new AbortController();
+    const onAbort = () => session.abort();
+    signal.addEventListener("abort", onAbort, { once: true });
+    const beat = setInterval(() => {
+      try {
+        const conn = db();
+        conn.transaction(() => holdClaim(conn, runId, now()));
+      } catch (err) {
+        if (err instanceof LostClaim) session.abort();
+        else log.warn({ err: errorText(err) }, "Memory check: the heartbeat could not be written");
+      }
+    }, deps.heartbeatMs ?? VERIFY_HEARTBEAT_MS);
     try {
       await deps.session({
         systemPrompt: VERIFY_SYSTEM_PROMPT,
         prompt: verifyChunkPrompt(chunk, { now: started, part: i + 1, parts: chunks.length, ...(deps.timeZone ? { timeZone: deps.timeZone } : {}) }),
         tools: counted(buildVerifyTools({ store: deps.memoryStore, recall: deps.recall!, report })),
-        signal,
+        signal: session.signal,
       });
       ran++;
     } catch (err) {
-      failure = err instanceof VerifySessionError ? err.kind : signal.aborted ? "stopped" : "error";
+      failure = err instanceof VerifySessionError ? err.kind : session.signal.aborted ? "stopped" : "error";
+    } finally {
+      clearInterval(beat);
+      signal.removeEventListener("abort", onAbort);
     }
     const repeatedError = failure === "error" && lastErrorLeft !== undefined;
     // What was validly reported is kept however the session ended: the
@@ -303,10 +356,12 @@ export async function runMemoryVerify(deps: MemoryVerifyDeps, signal: AbortSigna
     // (only for rows this transaction really changed: another run may have
     // got there first); the rest stay unverified. An offer that never got a
     // fair run (night-wide trouble, or the second error in a row, with the
-    // one before it) is not counted against the rows.
+    // one before it) is not counted against the rows. All of it only while
+    // this run still holds its row (checked first, in the same transaction).
     try {
       const conn = db();
       const saved = conn.transaction(() => {
+        holdClaim(conn, runId, now());
         const changed = new Set<number>();
         for (const id of report.covered()) {
           if (conn.run("UPDATE memory_writes SET verified = 'verified' WHERE id = ? AND verified = 'unverified'", id) > 0) changed.add(id);
@@ -316,13 +371,13 @@ export async function runMemoryVerify(deps: MemoryVerifyDeps, signal: AbortSigna
         const left = ids.filter((id) => !changed.has(id));
         if (failure && nightWide(failure)) refundVerifyAttempt(conn, left);
         if (repeatedError) refundVerifyAttempt(conn, [...lastErrorLeft!, ...left]);
-        conn.run("UPDATE memory_runs SET heartbeat_at = ? WHERE id = ? AND outcome = 'running'", now(), runId);
         return { checked: changed.size, found: findings.length, left };
       });
       checked += saved.checked;
       found += saved.found;
       lastErrorLeft = failure === "error" ? saved.left : undefined;
     } catch (err) {
+      if (lose(err)) break;
       log.warn({ err: errorText(err) }, "Memory check: results could not be saved");
       stop("failed", `${part}its results could not be saved`);
       break;
@@ -345,15 +400,23 @@ export async function runMemoryVerify(deps: MemoryVerifyDeps, signal: AbortSigna
   } else if (incomplete.length > 0) {
     reason = `${reason}; earlier, ${incomplete.join("; ")}`;
   }
+  if (lost) {
+    // The row is the other check's now: nothing is written over its state.
+    log.info({ rows, chunks: chunks.length, ran, checked, found }, "Memory check stopped: another check took over its run");
+    return { outcome, ...(reason ? { reason } : {}), rows, chunks: ran, checked, found, left, agedOut, gaveUp, toolCalls };
+  }
   // The rows that had their last offer tonight are given up on now (after
   // any refund above); still under this run's claim.
   try {
     const conn = db();
-    gaveUp += conn.transaction(() => giveUpUnverified(conn));
+    gaveUp += conn.transaction(() => {
+      holdClaim(conn, runId, now());
+      return giveUpUnverified(conn);
+    });
   } catch (err) {
-    log.warn({ err: errorText(err) }, "Memory check: rows could not be given up on (the next claim will)");
+    if (!(err instanceof LostClaim)) log.warn({ err: errorText(err) }, "Memory check: rows could not be given up on (the next claim will)");
   }
-  const recorded = finishRun(runs, runId, now(), outcome, reason, { checked, found });
+  const recorded = finishRun(db, runId, now(), outcome, reason, { checked, found });
   const result: MemoryVerifyResult = { outcome, ...(reason ? { reason } : {}), rows, chunks: ran, checked, found, left, agedOut, gaveUp, toolCalls, ...recorded };
   // Counts only and harness-written reasons: never a path, a line, a finding's or the SDK's text.
   log.info({ outcome, rows, chunks: chunks.length, ran, checked, found, left, agedOut, gaveUp, toolCalls, ...(reason ? { reason } : {}) },
@@ -361,9 +424,25 @@ export async function runMemoryVerify(deps: MemoryVerifyDeps, signal: AbortSigna
   return result;
 }
 
-/** Write a run's outcome; when that fails, hand back the write to retry. */
-function finishRun(runs: MemoryRuns, runId: number, endedAt: number, outcome: MemoryVerifyResult["outcome"], reason: string | undefined, counts: { checked: number; found: number }): Pick<MemoryVerifyResult, "retryFinish"> {
-  const finish = () => runs.finish(runId, outcome, reason, endedAt, counts);
+/**
+ * Write a run's outcome, only over its own `running` row (another check may
+ * have taken it over meanwhile: then nothing is written, and that is done);
+ * when the write fails, hand it back to retry.
+ */
+function finishRun(db: () => TomoDb, runId: number, endedAt: number, outcome: MemoryVerifyResult["outcome"], reason: string | undefined, counts: { checked: number; found: number }): Pick<MemoryVerifyResult, "retryFinish"> {
+  const finish = (): boolean => {
+    try {
+      const conn = db();
+      conn.transaction(() => conn.run(
+        "UPDATE memory_runs SET ended_at = ?, outcome = ?, reason = ?, writes = NULL, checked = ?, found = ? WHERE id = ? AND outcome = 'running'",
+        endedAt, outcome, reason ?? null, counts.checked, counts.found, runId,
+      ));
+      return true;
+    } catch (err) {
+      log.warn({ err: errorText(err) }, "Memory check: the run's outcome could not be recorded");
+      return false;
+    }
+  };
   return finish() ? {} : { retryFinish: finish };
 }
 
@@ -384,8 +463,8 @@ export interface MemoryVerifySchedulerDeps {
   due: () => boolean;
   /** One check (runMemoryVerify); a result with `retryFinish` is retried at the next ticks. */
   run: (signal: AbortSignal) => Promise<Pick<MemoryVerifyResult, "retryFinish"> | void>;
-  /** Record running verify rows whose heartbeat stopped as interrupted (closeStaleVerifyRuns), each tick. */
-  closeStale?: () => void;
+  /** Record stale runs interrupted and retire ineligible rows (tidyVerifyRows), each tick before the due check. */
+  tidy?: () => void;
   /** How long stop() waits for an aborted run to save what it has (default VERIFY_SETTLE_MS). */
   settleMs?: number;
   intervalMs?: number;
@@ -439,9 +518,9 @@ export class MemoryVerifyScheduler {
     // Before the enabled and due checks: a finish that failed is written whatever they say.
     if (this.unfinished?.()) this.unfinished = undefined;
     try {
-      this.deps.closeStale?.();
+      this.deps.tidy?.();
     } catch (err) {
-      log.warn({ err: errorText(err) }, "Memory check: stale runs could not be closed");
+      log.warn({ err: errorText(err) }, "Memory check: stale runs and ineligible rows could not be tidied");
     }
     let due: boolean;
     try {

@@ -520,13 +520,13 @@ async function startForeground(): Promise<void> {
   // rollup runner (whose closeInterrupted leaves verify rows alone: they are
   // told live or stale by their heartbeat, here and in the claim), and
   // started (below) only once the agent is up: its recall reads through it.
-  const { MemoryVerifyScheduler, closeStaleVerifyRuns, memoryVerifyDue, runMemoryVerify } = await import("../memory/verify.js");
+  const { MemoryVerifyScheduler, tidyVerifyRows, memoryVerifyDue, runMemoryVerify } = await import("../memory/verify.js");
   const { configuredVerifyDeps, verifyOwnerKey } = await import("../memory/verify-wiring.js");
   const { sharedTomoDb } = await import("../db/index.js");
   const memoryVerify = new MemoryVerifyScheduler({
     enabled: () => config.memory.verify.enabled,
     due: () => memoryVerifyDue(sharedTomoDb(config.dbPath), Date.now()),
-    closeStale: () => { closeStaleVerifyRuns(sharedTomoDb(config.dbPath), Date.now()); },
+    tidy: () => { tidyVerifyRows(sharedTomoDb(config.dbPath), Date.now()); },
     run: async (signal) => {
       const ownerKey = verifyOwnerKey();
       // Recall bound to the owner's DM key, read through the daemon's own

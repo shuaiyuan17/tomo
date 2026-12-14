@@ -206,7 +206,7 @@ describe("memory_runs", () => {
     const db = openTomoDb(dbPath, { readOnly: true });
     try {
       expect(readMemoryRuns(db, "pass", ["2026-12-13"])).toEqual([
-        { id, job: "pass", period: "2026-12-13", startedAt: now, endedAt: now, outcome: "done", reason: null, writes: 2 },
+        { id, job: "pass", period: "2026-12-13", startedAt: now, endedAt: now, outcome: "done", reason: null, writes: 2, checked: null, found: null },
       ]);
       expect(readMemoryRuns(db, "upkeep", ["2026-W50"])).toMatchObject([{ outcome: "skipped", reason: "the context is too full", writes: 0 }]);
     } finally { db.close(); }
@@ -241,7 +241,7 @@ describe("memory_runs", () => {
   });
 
   it("the run that speaks for a period: done first, then the latest attempt that carried the step, a skip only alone", () => {
-    const run = (id: number, outcome: "done" | "failed" | "ran" | "skipped") => ({ id, job: "pass" as const, period: "p", startedAt: id, endedAt: id, outcome, reason: null, writes: 0 });
+    const run = (id: number, outcome: "done" | "failed" | "ran" | "skipped") => ({ id, job: "pass" as const, period: "p", startedAt: id, endedAt: id, outcome, reason: null, writes: 0, checked: null, found: null });
     expect(decisiveRun([run(1, "done"), run(2, "skipped"), run(3, "failed")])?.id).toBe(1);
     expect(decisiveRun([run(1, "failed"), run(2, "skipped")])?.id).toBe(1);
     expect(decisiveRun([run(1, "ran"), run(2, "failed"), run(3, "skipped")])?.id).toBe(2);
@@ -353,13 +353,13 @@ describe("tomo memory status", () => {
     const out = report();
     const dayRows = out.split("\n").filter((l) => /^\d{4}-\d{2}-\d{2}\s/.test(l));
     expect(dayRows).toHaveLength(14);
-    expect(dayRows[0]).toMatch(/^2026-12-14\s+not due yet\s+0\s+2$/);
-    expect(dayRows[1]).toMatch(/^2026-12-13\s+done\s+1\s+0$/);
-    expect(dayRows[2]).toMatch(/^2026-12-12\s+skipped \(the context is too full\)\s+0\s+0$/);
+    expect(dayRows[0]).toMatch(/^2026-12-14\s+not due yet\s+0\s+2\s+2 waiting$/);
+    expect(dayRows[1]).toMatch(/^2026-12-13\s+done\s+1\s+0\s+-$/);
+    expect(dayRows[2]).toMatch(/^2026-12-12\s+skipped \(the context is too full\)\s+0\s+0\s+-$/);
     expect(dayRows[3]).toContain("skipped (forced compaction took part or all of the day)");
     expect(dayRows[4]).toContain("failed (the turn did not complete)");
-    expect(dayRows[5]).toMatch(/^2026-12-09\s+ran \(the rollup did not land\)\s+0\s+0$/);
-    expect(dayRows[6]).toMatch(/^2026-12-08\s+ran \(could not confirm the rollup landed\)\s+0\s+0$/);
+    expect(dayRows[5]).toMatch(/^2026-12-09\s+ran \(the rollup did not land\)\s+0\s+0\s+-$/);
+    expect(dayRows[6]).toMatch(/^2026-12-08\s+ran \(could not confirm the rollup landed\)\s+0\s+0\s+-$/);
     expect(dayRows[13]).toMatch(/^2026-12-01\s+none recorded/);
     expect(out).toContain("Weekly upkeep: 2026-W51 not due yet; 2026-W50 none recorded; 2026-W49 none recorded");
     expect(out).toContain("by origin: pass 1, turn 1");

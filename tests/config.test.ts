@@ -820,7 +820,7 @@ describe("voice", () => {
 describe("memory", () => {
   it("enforces the store guard by default", async () => {
     const { config, configIssues } = await load({});
-    expect(config.memory).toEqual({ storeGuard: "enforce", contentFileRoots: [] });
+    expect(config.memory).toEqual({ storeGuard: "enforce", contentFileRoots: [], verify: { enabled: true, model: "sonnet" } });
     expect(configIssues.join("\n")).not.toContain("memory");
   });
 
@@ -833,6 +833,19 @@ describe("memory", () => {
     const { config, configIssues } = await load({ memory: { storeGuard: "loose" } });
     expect(config.memory.storeGuard).toBe("enforce");
     expect(configIssues.join("\n")).toContain("memory.storeGuard");
+  });
+
+  it("the nightly check: on with sonnet by default; takes enabled and model; a bad value is reported and the default kept", async () => {
+    expect((await load({ memory: { verify: { enabled: false, model: "opus" } } })).config.memory.verify).toEqual({ enabled: false, model: "opus" });
+    const bad = await load({ memory: { verify: { enabled: "maybe", model: "" } } });
+    expect(bad.config.memory.verify).toEqual({ enabled: true, model: "sonnet" });
+    expect(bad.configIssues.join("\n")).toContain("memory.verify.enabled");
+    expect(bad.configIssues.join("\n")).toContain("memory.verify.model");
+    const notObject = await load({ memory: { verify: "on" } });
+    expect(notObject.config.memory.verify).toEqual({ enabled: true, model: "sonnet" });
+    expect(notObject.configIssues.join("\n")).toContain("memory.verify");
+    // A retired gateway id is not used: the default takes its place.
+    expect((await load({ memory: { verify: { model: "chatgpt/gpt-5.5" } } })).config.memory.verify.model).toBe("sonnet");
   });
 
   it("takes content file roots, absolute or under ~, and drops a bad list whole", async () => {

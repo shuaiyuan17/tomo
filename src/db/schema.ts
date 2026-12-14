@@ -170,6 +170,41 @@ export const TOMO_DB_MIGRATIONS: readonly Migration[] = [
       `);
     },
   },
+  {
+    version: 6,
+    up(db) {
+      db.exec(`
+        -- What the nightly memory check found (src/memory/checks.ts): one row
+        -- per lens that failed or held on a change, appended by the check run
+        -- (run_id: its memory_runs row). Holds private memory text (lines,
+        -- reason, evidence), so like the ledger nothing under src/web reads
+        -- it and it enters no prompt; the text is dropped after the ledger's
+        -- retention (reason / evidence / lines NULL), the rest stays.
+        -- write_ids: JSON array of the memory_writes ids it concerns.
+        -- lens: evidence | temporal | preservation | placement.
+        -- verdict: fail | hold. status: open | fixed | dismissed |
+        -- waiting-owner (only open is written so far); times_listed: how often
+        -- it was put to the owner's DM (stage 3). No CHECK on the text
+        -- columns, so later stages can add values without rebuilding.
+        CREATE TABLE memory_checks (
+          id INTEGER PRIMARY KEY,
+          created_at INTEGER NOT NULL,
+          run_id INTEGER,
+          write_ids TEXT NOT NULL,
+          path TEXT NOT NULL,
+          lines TEXT,
+          lens TEXT NOT NULL,
+          verdict TEXT NOT NULL,
+          reason TEXT,
+          evidence TEXT,
+          status TEXT NOT NULL DEFAULT 'open',
+          times_listed INTEGER NOT NULL DEFAULT 0
+        ) STRICT;
+        CREATE INDEX memory_checks_status ON memory_checks (status, created_at);
+        CREATE INDEX memory_checks_created ON memory_checks (created_at);
+      `);
+    },
+  },
 ];
 
 /** Tables `tomo db dump` may print, with the column order rows are sorted by. */

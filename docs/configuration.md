@@ -65,7 +65,7 @@ Security-related settings (`groupSandbox`, `credentialBroker`, `agentProfiles`) 
     "archiveImageStripDays": 14
   },
   "todos": { "maxOpen": 30, "maxSnoozes": 3 },
-  "memory": { "storeGuard": "enforce", "contentFileRoots": [] },
+  "memory": { "storeGuard": "enforce", "contentFileRoots": [], "verify": { "enabled": true, "model": "sonnet" } },
   "voice": { "language": "en-US", "reply": true },
   "web": { "enabled": true, "port": 9465 }
 }
@@ -241,6 +241,12 @@ Every write the memory tools make is also recorded in Tomo's database (`memory_w
 - `"off"`: not checked.
 
 Attachments under `memory/incoming-*/`, reads, and non-Markdown files are never affected. Sub-sessions keep their own, stricter guard (no writes under `memory/` at all). On a group's turn (a group session, or a summoned group's turn on your DM session) a direct write is refused whatever this says, and a group's sandboxed shell cannot write under `memory/` at all: the shared files go into your own prompt. The shell check reads the command text, so it catches habits, not a script determined to get around it.
+
+### The nightly memory check
+
+Once a day from 03:00 (or at the first hourly check after that, if Tomo was not running then), when there are recorded writes it has not checked yet, Tomo checks them with a separate model call (`memory.verify.model`, default `"sonnet"`). That call starts fresh: none of your conversation is in it, nothing of it is saved, it sends nothing, and its only tools read: `memory_read`, `memory_search` and `memory_list` with your private reach, `recall_conversation` over your own conversation (and, as there, your group chats), and one that hands in its verdicts. It judges each change through four lenses: **evidence** (does the conversation support it; a `said` line must be your words or a clear yes), **temporal** (a plan kept apart from what happened; a passed date proves nothing happened), **preservation** (nothing still true lost in a rewrite or deletion) and **placement** (nothing from the private list in a shared file; no password, code, card or account number, ID number). Writes from a group or a sub-session are checked for preservation and placement only: their conversation is out of its reach. About 150 KB of changes are checked a night, in sessions of about 50 KB; the rest waits for the next night, and a change that has waited more than 7 days is no longer checked. Each change it judged is marked checked; each lens that failed, or could not be settled ("hold"), is recorded in `memory_checks` in `~/.tomo/data/tomo.db`. A session that fails or times out leaves its changes for the next night. If Claude cannot be used (not signed in), the night is recorded as skipped. Its cost is in the usage ledger, as background work.
+
+For now the check only records (shadow mode): nothing is sent to you or put in front of Tomo. `tomo memory status` shows, for each day, how many of its writes passed, failed or were held, how many open findings there are and how old the oldest is, the backlog, and how many changes were never checked. `tomo memory checks` prints the open findings in full; they quote your private memory and conversation, so it refuses in a group's shell, like `tomo memory status`. `tomo memory verify --dry-run` shows what tonight's check would take (sizes and counts only, no model call); `tomo memory verify` runs one check now. The findings' text is dropped after 30 days, like the record's. `"memory": { "verify": { "enabled": false } }` turns the nightly check off.
 
 ## Continuity heartbeats
 

@@ -18,6 +18,7 @@ const CLAUDE_SDK_ALLOWLIST = [
   "src/lcm/chain-check.ts",
   "src/lcm/force-summarizer.ts",
   "src/mcp/claude-server.ts",
+  "src/memory/verify-session.ts",
   "src/workspace/system-prompt-blocks.ts",
 ];
 // Types only (MCP server configs, and elicitation in the manager's deps): no SDK value.

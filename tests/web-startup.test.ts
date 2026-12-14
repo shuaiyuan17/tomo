@@ -68,6 +68,8 @@ vi.mock("../src/mcp/pet-scheduler.js", () => ({ PetScheduler: class extends fixt
 vi.mock("../src/continuity.js", () => ({ ContinuityRunner: class extends fixture.part("continuity") {} }));
 vi.mock("../src/version.js", () => ({ VersionChecker: class extends fixture.part("version") {}, getCurrentVersion: () => "test" }));
 vi.mock("../src/lcm/runner.js", () => ({ RollupRunner: class extends fixture.part("rollup") {} }));
+vi.mock("../src/memory/verify.js", () => ({ MemoryVerifyScheduler: class extends fixture.part("memory-verify") {}, memoryVerifyDue: () => false, runMemoryVerify: async () => undefined }));
+vi.mock("../src/memory/verify-wiring.js", () => ({ configuredVerifyDeps: () => ({}), verifyOwnerKey: () => undefined }));
 vi.mock("../src/watch/server.js", () => ({ WatchServer: class extends fixture.part("watch") {} }));
 vi.mock("../src/disk-guard.js", async (original) => ({ ...await original<typeof import("../src/disk-guard.js")>(), DiskGuard: class extends fixture.part("disk") {} }));
 vi.mock("../src/watch/snapshot.js", () => ({ buildWatchSnapshot: () => ({}) }));
@@ -108,10 +110,10 @@ it("starts every background part, and on SIGTERM stops each of them before the a
   const exit = vi.spyOn(process, "exit").mockImplementation((() => { fixture.lifecycle.push("exit"); }) as () => never);
   try {
     await startCommand.parseAsync(["--foreground"], { from: "user" });
-    const parts = ["continuity", "version", "rollup", "disk", "cron", "pets", "watch"];
+    const parts = ["continuity", "version", "rollup", "memory-verify", "disk", "cron", "pets", "watch"];
     expect(fixture.lifecycle.filter((line) => line.endsWith(" start")).sort()).toEqual([...parts, "agent"].map((name) => `${name} start`).sort());
     // Jobs may fire the moment a scheduler starts, so the agent is up first.
-    for (const name of ["cron", "pets"]) expect(fixture.lifecycle.indexOf(`${name} start`)).toBeGreaterThan(fixture.lifecycle.indexOf("agent start"));
+    for (const name of ["cron", "pets", "memory-verify"]) expect(fixture.lifecycle.indexOf(`${name} start`)).toBeGreaterThan(fixture.lifecycle.indexOf("agent start"));
 
     fixture.lifecycle = [];
     const added = process.listeners("SIGTERM").filter((listener) => !initialSigterm.includes(listener));

@@ -3283,19 +3283,25 @@ describe("a session without the optional capabilities (no background tasks, no t
       open: ({ resumeId }) => { order.push(`open ${resumeId}`); return new BareSession(); },
     };
     const manager = new LiveSessionManager(makeDeps({
-      getSdkSessionId: () => "stored-1",
+      // Each read of the stored id queues a microtask: one that runs before
+      // prepareResume means the manager yielded between choosing the session
+      // to resume and repairing it.
+      getSdkSessionId: () => { order.push("getSdkSessionId"); queueMicrotask(() => order.push("yield")); return "stored-1"; },
       buildExternalMcpServers: async () => { order.push("buildExternalMcpServers"); await Promise.resolve(); order.push("buildExternalMcpServers done"); return {}; },
       getUsageBaseline: async () => { order.push("getUsageBaseline"); await Promise.resolve(); order.push("getUsageBaseline done"); return undefined; },
     }), runtime);
 
     await expect(manager.runWithRetry({ key: "telegram:1", prompt: "hello" })).resolves.toBe("ok");
 
-    expect(order).toEqual([
+    const prepared = order.indexOf("prepareResume telegram:1 stored-1");
+    expect(order[prepared - 1]).toBe("getSdkSessionId");
+    expect(order.slice(prepared).filter((step) => step !== "yield" && step !== "getSdkSessionId")).toEqual([
       "prepareResume telegram:1 stored-1",
       "buildExternalMcpServers", "buildExternalMcpServers done",
       "getUsageBaseline", "getUsageBaseline done",
       "open stored-1",
     ]);
+    expect(order.filter((step) => step.startsWith("prepareResume"))).toHaveLength(1);
   });
 
   it("does not prepare a resume for a conversation with no stored session", async () => {

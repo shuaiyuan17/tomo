@@ -3295,6 +3295,8 @@ describe("a session without the optional capabilities (no background tasks, no t
 
     const prepared = order.indexOf("prepareResume telegram:1 stored-1");
     expect(order[prepared - 1]).toBe("getSdkSessionId");
+    // Nothing but id reads (and their microtasks) before it: no MCP setup, no baseline.
+    expect(order.slice(0, prepared).filter((step) => step !== "yield" && step !== "getSdkSessionId")).toEqual([]);
     expect(order.slice(prepared).filter((step) => step !== "yield" && step !== "getSdkSessionId")).toEqual([
       "prepareResume telegram:1 stored-1",
       "buildExternalMcpServers", "buildExternalMcpServers done",

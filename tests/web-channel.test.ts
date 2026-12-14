@@ -136,19 +136,20 @@ describe("WebChannel", () => {
     await channel.send({ chatId: second, text: "second block" });
     expect(events.filter((e) => e.type === "block").map((e) => [e.requestId, e.text])).toEqual([[first, "first block"], [second, "second block"]]);
   });
-  it("takes back a superseded block by its text, newest first, and never reuses a block id", async () => {
+  it("takes back only the matching request and token, and never reuses a block id", async () => {
     const { channel, events } = setup();
     const requestId = randomUUID(); const other = randomUUID();
     await channel.receive({ requestId, text: "q" });
     await channel.receive({ requestId: other, text: "q2" });
+    const token = Symbol();
     await channel.send({ chatId: requestId, text: "keep" });
-    await channel.send({ chatId: requestId, text: "draft" });
+    await channel.send({ chatId: requestId, text: "draft", blockToken: token });
     await channel.send({ chatId: other, text: "draft" });
     const before = channel.snapshot().blocks.map((b) => b.id);
-    await expect(channel.retractBlock(requestId, "draft\n", 1)).resolves.toBe(false);
-    await expect(channel.retractBlock(requestId, "draft\n", 0)).resolves.toBe(true);
-    await expect(channel.retractBlock(requestId, "draft", 0)).resolves.toBe(false);
-    await expect(channel.retractBlock(requestId, "never sent", 0)).resolves.toBe(false);
+    await expect(channel.retractBlock(other, token)).resolves.toBe(false);
+    await expect(channel.retractBlock(requestId, Symbol())).resolves.toBe(false);
+    await expect(channel.retractBlock(requestId, token)).resolves.toBe(true);
+    await expect(channel.retractBlock(requestId, token)).resolves.toBe(false);
     const retracted = events.filter((e) => e.type === "block-retract");
     expect(retracted).toEqual([{ type: "block-retract", sessionId: channel.ownerId, requestId, id: before[1] }]);
     expect(channel.snapshot().blocks.map((b) => [b.requestId, b.text])).toEqual([[requestId, "keep"], [other, "draft"]]);

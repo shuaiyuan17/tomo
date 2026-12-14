@@ -216,6 +216,8 @@ export class WebChannel implements Channel {
   private receiving = new Set<Promise<void>>();
   private receipts = new Map<string, Receipt>();
   private blocks: Extract<WebEvent, { type: "block" }>[] = [];
+  // Tokens never enter events or snapshots, and cannot keep evicted blocks alive.
+  private readonly blockTokens = new WeakMap<WebEvent, symbol>();
   private blockBytes = 0;
   /** Numbers block ids: never reused, also after a block is taken back or a request's blocks are dropped. */
   private blockSeq = 0;
@@ -952,6 +954,7 @@ export class WebChannel implements Channel {
       this.state(requestId, "failed");
       throw markDefiniteFailure(err);
     }
+    if (message.blockToken && !message.photo && !message.sticker) this.blockTokens.set(block, message.blockToken);
     this.blocks.push(block);
     this.blockBytes += bytes;
   }
@@ -966,33 +969,12 @@ export class WebChannel implements Channel {
   }
 
   /**
-   * Take back a text block this request showed (Channel.retractBlock): the SDK
-   * superseded the message it came from. The `occurrence`-th (oldest first)
-   * of the request's blocks with exactly this text and no picture or file.
-   * The browser drops it from the live view (`block-retract`).
-   *
-   * TEXT-ONLY ON PURPOSE (#936). A model block that names a picture or file
-   * does not map onto one web block: the pipeline splits it into pieces
-   * (caption, each attachment, a caption sent on its own when its picture
-   * failed), and `text` here is the block's wire text, tags included, which
-   * none of those pieces carries. Matching them would mean guessing which
-   * pieces came from which block, and taking back the wrong one hides a
-   * message the owner should see. The attachment is also already filed in the
-   * outgoing store and the web history under this turn. So a superseded block
-   * that carried a picture stays shown, beside its replacement, while the
-   * turn's response no longer has it; this is rare (the SDK supersedes only
-   * after a refusal fallback or a response it dropped).
+   * Only a pure text send carries a token. An attachment block and its
+   * fallback captions can span several sends and deliberately stay shown.
    */
-  async retractBlock(chatId: string, text: string, occurrence: number): Promise<boolean> {
-    const wanted = text.trim();
-    if (!wanted) return false;
-    let at = -1;
-    let seen = 0;
-    for (let i = 0; i < this.blocks.length; i++) {
-      const block = this.blocks[i]!;
-      if (block.requestId !== chatId || block.images || block.files || block.text.trim() !== wanted) continue;
-      if (seen++ === occurrence) { at = i; break; }
-    }
+  async retractBlock(chatId: string, token: symbol): Promise<boolean> {
+    if (typeof token !== "symbol") return false;
+    const at = this.blocks.findIndex((block) => block.requestId === chatId && this.blockTokens.get(block) === token);
     if (at < 0) return false;
     const [block] = this.blocks.splice(at, 1);
     this.blockBytes = Math.max(0, this.blockBytes - Buffer.byteLength(JSON.stringify(block)));

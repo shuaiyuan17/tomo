@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -20,6 +21,7 @@ import type { SDKMessageOrigin } from "@anthropic-ai/claude-agent-sdk";
 import { SteerDeclinedError } from "../src/agent/sdk-result.js";
 import { watchBus } from "../src/watch/bus.js";
 import type { WatchEvent } from "../src/watch/protocol.js";
+import { useWebChannels } from "./helpers/web-channel.js";
 
 vi.mock("../src/logger.js", () => ({
   log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
@@ -1040,27 +1042,53 @@ describe("TurnRunner: an error the policy kept out of the chat", () => {
 
 describe("superseded blocks", () => {
   type Retractable = FakeChannel & { retractBlock?: Channel["retractBlock"] };
+  const webChannel = useWebChannels();
+
+  it("speaks only the wire text left on the web, even when the transcript keeps the retracted block", async () => {
+    const { channel, events } = webChannel();
+    const requestId = randomUUID();
+    await channel.receive({ requestId, text: "question" });
+    const voiceReply = vi.fn(async () => null);
+    const h = makeHarness(async (req) => {
+      const token = Symbol();
+      await req.onBlock?.("Draft", undefined, token);
+      await req.onBlockRetract?.(token);
+      await req.onBlock?.("Final", "Advisory\nFinal", Symbol());
+      return "Final";
+    }, { voiceReply });
+    await h.runner.runTurn(replySpec(h, {
+      key: "dm:owner", requestId, stampChannelName: "web", transcript: "on-delivery",
+      typing: { channel, chatId: requestId, passiveListen: false },
+      delivery: { kind: "reply", channel, chatId: requestId, voiceReply: { group: false, spoken: true } },
+    }));
+    expect(events.filter((e) => e.type === "block-retract")).toHaveLength(1);
+    expect(channel.snapshot().blocks.map((b) => b.text)).toEqual(["Advisory\nFinal"]);
+    expect(h.transcript.map((m) => m.content)).toEqual(["Draft", "Final"]);
+    expect(voiceReply).toHaveBeenCalledExactlyOnceWith(expect.anything(), "Advisory\nFinal");
+  });
 
   it("are taken back where the channel can, and left on one that cannot", async () => {
     for (const retractable of [true, false]) {
-      const taken: Array<[string, string, number]> = [];
+      const taken: Array<[string, symbol]> = [];
+      const token = Symbol();
       const h = makeHarness(async (req) => {
-        await req.onBlock?.("draft");
-        await req.onBlockRetract?.("draft", "draft", 0);
+        await req.onBlock?.("draft", undefined, token);
+        await req.onBlockRetract?.(token);
         return "draft";
       });
-      if (retractable) (h.channel as Retractable).retractBlock = async (chatId, text, occurrence) => { taken.push([chatId, text, occurrence]); return true; };
+      if (retractable) (h.channel as Retractable).retractBlock = async (chatId, id) => { taken.push([chatId, id]); return true; };
       await h.runner.runTurn(replySpec(h));
-      expect(taken).toEqual(retractable ? [["123", "draft", 0]] : []);
+      expect(taken).toEqual(retractable ? [["123", token]] : []);
     }
   });
 
   it("leave an always transcript when the turn then fails, taken back or not", async () => {
     for (const retractable of [true, false]) {
+      const token = Symbol();
       const h = makeHarness(async (req) => {
-        await req.onBlock?.("draft");
+        await req.onBlock?.("draft", undefined, token);
         await req.onBlock?.("final");
-        await req.onBlockRetract?.("draft", "draft", 0);
+        await req.onBlockRetract?.(token);
         throw new SdkResultError("Something went wrong.", "error_during_execution");
       });
       if (retractable) (h.channel as Retractable).retractBlock = async () => true;
@@ -1071,9 +1099,10 @@ describe("superseded blocks", () => {
   });
 
   it("still leave a record when every per-block entry was superseded", async () => {
+    const token = Symbol();
     const h = makeHarness(async (req) => {
-      await req.onBlock?.("draft");
-      await req.onBlockRetract?.("draft", "draft", 0);
+      await req.onBlock?.("draft", undefined, token);
+      await req.onBlockRetract?.(token);
       return "NO_REPLY";
     });
     let calls = 0;
@@ -1083,10 +1112,11 @@ describe("superseded blocks", () => {
   });
 
   it("no longer count a superseded block's failed send against the rest of the turn", async () => {
+    const token = Symbol();
     const h = makeHarness(async (req) => {
       await req.onBlock?.("working");
-      await req.onBlock?.("draft");
-      await req.onBlockRetract?.("draft", "draft", 1);
+      await req.onBlock?.("draft", undefined, token);
+      await req.onBlockRetract?.(token);
       return "working\nNO_REPLY";
     });
     let calls = 0;
@@ -1097,23 +1127,26 @@ describe("superseded blocks", () => {
 
   it("count a block as shown when its caption went out, even one that begins like a cut-off tag", async () => {
     const block = 'MEDIA:"/tmp/cha\nSTICKER:bad';
-    const taken: string[] = [];
+    const taken: symbol[] = [];
+    const token = Symbol();
     const h = makeHarness(async (req) => {
-      await req.onBlock?.(block);
-      await req.onBlockRetract?.(block, block, 0);
+      await req.onBlock?.(block, undefined, token);
+      await req.onBlockRetract?.(token);
       return block;
     });
     h.channel.send = async (message) => { if (message.sticker) throw new Error("sticker refused"); h.channel.sent.push(message); };
-    (h.channel as Retractable).retractBlock = async (_c, text) => { taken.push(text); return true; };
+    (h.channel as Retractable).retractBlock = async (_c, id) => { taken.push(id); return true; };
     await h.runner.runTurn(replySpec(h));
     expect(h.channel.sent.map((m) => m.text)).toEqual(['MEDIA:"/tmp/cha']);
-    expect(taken).toEqual([block]);
+    expect(taken).toEqual([token]);
+    expect(h.channel.sent[0].blockToken).toBeUndefined(); // caption fallback, not a retractable plain text send
   });
 
   it("keep an on-delivery entry already written", async () => {
+    const token = Symbol();
     const h = makeHarness(async (req) => {
-      await req.onBlock?.("draft");
-      await req.onBlockRetract?.("draft", "draft", 0);
+      await req.onBlock?.("draft", undefined, token);
+      await req.onBlockRetract?.(token);
       return "draft";
     });
     (h.channel as Retractable).retractBlock = async () => true;
@@ -1122,19 +1155,20 @@ describe("superseded blocks", () => {
   });
 
   it("names which copy when the same text went out twice, and never one that was not shown", async () => {
-    const taken: Array<[string, number]> = [];
+    const taken: symbol[] = [];
+    const first = Symbol(), second = Symbol();
     const h = makeHarness(async (req) => {
-      await req.onBlock?.("Working on it");
+      await req.onBlock?.("Working on it", undefined, first);
       await req.onBlock?.("other");
-      await req.onBlock?.("Working on it");
-      await req.onBlockRetract?.("Working on it", "Working on it", 2);
-      await req.onBlockRetract?.("Working on it", "Working on it", 0);
-      await req.onBlockRetract?.("Working on it", "Working on it", 0);
-      await req.onBlockRetract?.("never sent", "never sent", 7);
+      await req.onBlock?.("Working on it", undefined, second);
+      await req.onBlockRetract?.(second);
+      await req.onBlockRetract?.(first);
+      await req.onBlockRetract?.(first);
+      await req.onBlockRetract?.(Symbol());
       return "x";
     });
-    (h.channel as Retractable).retractBlock = async (_c, text, occurrence) => { taken.push([text, occurrence]); return true; };
+    (h.channel as Retractable).retractBlock = async (_c, id) => { taken.push(id); return true; };
     await h.runner.runTurn(replySpec(h));
-    expect(taken).toEqual([["Working on it", 1], ["Working on it", 0]]);
+    expect(taken).toEqual([second, first]);
   });
 });

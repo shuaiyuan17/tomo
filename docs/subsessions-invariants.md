@@ -151,7 +151,7 @@ Rules that cross several invariants, or that only the code showed before. Same s
 
 - Commands are exact (`stop`, `start`, `done`, `model <alias>`) and cost no model call; anything else is a message. A task that is unknown, ended or unreadable sends the message to the owner session with a note. Telegram lets `/s` past its slash-command filter (`looksLikeTaskAddress`).
 - A reply or reaction to a message in the owner's chat never reaches a task: a task's words reach the owner only through the main session, so there is no task message to reply to. (Tasks' messages sent straight to the chat by the retired `ownerMessages: "direct"` no longer route either; a reply to one goes to the owner session like any other.)
-- A message to a task is exempt from the inbox replay window: it waits in the task's own queue. Only one whose channel is gone is recorded as not processed, with a pinned note to the owner's session, and its inbox row is closed once that note is on disk. One the task already has is closed quietly.
+- A message to a task is exempt from the inbox replay window: it waits in the task's own queue. Only one whose channel is gone is recorded as not processed. The pinned note to the owner's session (including their words) and the closed inbox row commit together. Its JSONL copy is best effort after commit: a file failure can miss that copy, never repeat the note. One the task already has is closed quietly.
 - A model-written `[s3 · ` line is a fabricated marker. Nothing in the harness writes that prefix any more (the retired `ownerMessages: "direct"` did).
 
 **Following along**

@@ -3,11 +3,10 @@ import { ownerT, type OwnerText } from "../../i18n/index.js";
 import { isDmSessionKey, isTaskSessionKey, taskIdFromSessionKey } from "../../sessions/keys.js";
 import { formatTomoEvent } from "../../tomo-event.js";
 import type { QuotaGateReading } from "../../usage/limits-log.js";
-import { MODEL_ALIASES } from "../../models.js";
 import { DbDamagedError } from "../../db/index.js";
 import { SubsessionStoreError, type CreateTaskInput, type SubsessionStore, type TransitionOptions, type TransitionOutcome } from "./store.js";
 import type { SubsessionEvent } from "./state-machine.js";
-import { ACP_TRAITS, LocalBackend, UnavailableBackend, type BackendTraits, type TaskBackend, type TaskBackendKind } from "./backend.js";
+import { BACKEND_TRAITS, turnEnd, type SettledTurn, type TurnEnd, LocalBackend, UnavailableBackend, type BackendTraits, type TaskBackend, type TaskBackendKind } from "./backend.js";
 import { findSecret } from "../managed/secrets.js";
 import { defuseAttachmentTags, hasAttachmentTag } from "../text-utils.js";
 import { pushBranchFor, type RepoSpawn } from "../managed/repos.js";
@@ -32,7 +31,7 @@ import { COMPACTIONS_KEEP, type SubsessionCompaction, MAIN_RELEASABLE_PAUSES, ty
 
 /** A cloud-hosted task's backend while none is set up. */
 export { MESSAGE_NOTE_MARKER, messageNoteNameOf };
-import type { FinishOutcome, MainRelease, MirrorNote, OwnerMessageResult, PlanOutcome, SpawnResult, SpeakResult, SubsessionServiceDeps, TaskTurnOutcome } from "./service-types.js";
+import type { FinishOutcome, MainRelease, MirrorNote, OwnerMessageResult, PlanOutcome, SpawnResult, SpeakResult, SubsessionServiceDeps } from "./service-types.js";
 export type { FinishOutcome, MainRelease, MirrorNote, OwnerMessageResult, PlanOutcome, SpawnResult, SpeakResult, SubsessionServiceDeps, TaskTurnOutcome } from "./service-types.js";
 import { NOT_RELEASABLE, grantQuotaPass, hasNewOwnerInput, hasPendingInput, holdInput, inputQueueFull, isOwnerInput, isOwnerMessageInput, mainMayRelease, newOwnerInputPending, ownerWords, planNeedsReason, pushConversation, sameQuestion, taskNumber, truncate, withoutTimes } from "./record-helpers.js";
 export { planNeedsReason } from "./record-helpers.js";
@@ -43,7 +42,7 @@ import { NotifyWakeLimiter } from "./notify-wake.js";
 export { IDLE_RECHECK_MS, PROMPT_CACHE_TTL_MS } from "./idle-reminder.js";
 
 const MANAGED_OFF = new UnavailableBackend("cloud tasks (managedAgents) are turned off or have no API key");
-const ACP_OFF = new UnavailableBackend("agent CLI tasks (acp) are turned off (acp.enabled)", "acp", ACP_TRAITS);
+const ACP_OFF = new UnavailableBackend("agent CLI tasks (acp) are turned off (acp.enabled)", "acp");
 
 export const STOP_TIMEOUT_MS = 30_000;
 export const FINISHED_KEEP_MS = 7 * 24 * 60 * 60 * 1000;
@@ -104,21 +103,7 @@ const CONVERSATION_TEXT_MAX = 4000;
 /** While a task's turn runs, how often its `activeSeenAt` is refreshed. */
 export const ACTIVE_HEARTBEAT_MS = 60_000;
 
-/** Models a task may use: aliases opus / sonnet / fable, or any full id that is not a Haiku model. */
-export function validateTaskModel(model: string): string | null {
-  const name = model.trim();
-  if (!name) return "model is empty";
-  if (/haiku/i.test(name)) return "Haiku is not offered for sub-sessions: a sub-session means a long task, and the savings don't cover the rework. Use sonnet for routine work.";
-  if (name in MODEL_ALIASES || /^claude-/.test(name)) return null;
-  return `unknown model "${name}"; use opus, sonnet or fable`;
-}
-
-/** A model for an agent CLI task (backend acp): the agent's own id, passed to it as is (it says whether it takes it). */
-export function validateAgentModel(model: string): string | null {
-  const name = model.trim();
-  if (!name) return "model is empty";
-  return /^[A-Za-z0-9][A-Za-z0-9._:/[\]-]{0,99}$/.test(name) ? null : `"${name}" does not look like a model id`;
-}
+export { validateTaskModel, validateAgentModel } from "./backend.js";
 
 /**
  * What the service keeps about a task's turn in flight. One object per turn,
@@ -135,7 +120,7 @@ interface TurnInFlight {
   retry: boolean;
   /** An interrupt may stop it (not a compact). */
   interruptible: boolean;
-  /** An interrupt stopped it, or is stopping it (see TaskTurnOutcome.interrupted). */
+  /** An interrupt stopped it, or is stopping it (see turnEnd). */
   interrupted: boolean;
   /** The message notes the turn already wrote or matched (see handToMain). */
   notesUsed: Set<string>;
@@ -468,24 +453,32 @@ export class SubsessionService {
   spawn(parentKey: string, input: { title: string; brief: string; quote?: string[]; model?: string; effort?: string; backend?: "local" | "managed" | "acp"; budgetCents?: number; repo?: RepoSpawn; agent?: string; cwd?: string }): SpawnResult {
     if (!this.available()) return { ok: false, error: "Sub-sessions are not available right now." };
     const cfg = this.deps.config();
+    const kind = input.backend ?? "local";
+    if (!Object.hasOwn(BACKEND_TRAITS, kind)) return { ok: false, error: "Unknown task backend." };
+    const traits = BACKEND_TRAITS[kind];
     if (input.model !== undefined) {
-      // An agent CLI names its own vendor's models.
-      const problem = input.backend === "acp" ? validateAgentModel(input.model) : validateTaskModel(input.model);
+      const problem = traits.validateModel(input.model);
       if (problem) return { ok: false, error: problem };
     }
     let managed: CreateTaskInput["managed"];
     let acp: CreateTaskInput["acp"];
     if (input.repo && input.backend !== "managed") return { ok: false, error: "A repository is only for a cloud task (backend \"managed\")." };
     if ((input.agent !== undefined || input.cwd !== undefined) && input.backend !== "acp") return { ok: false, error: "agent and cwd are only for an agent CLI task (backend \"acp\")." };
+    const checkBrief = (): string | undefined => {
+      const problem = this.textProblem(traits, [input.title, input.brief, ...(input.quote ?? [])]);
+      if (!problem) return undefined;
+      if (problem.reason === "unchecked") return `${SECRETS_UNKNOWN}. Turn it on, or try again in a minute.`;
+      return kind === "acp"
+        ? `The brief holds ${problem.what}. An agent CLI task's brief goes to the agent's vendor: take it out and spawn again.`
+        : `The brief holds ${problem.what}. A cloud task's brief leaves this machine and is kept on Anthropic's servers, and the task can't use your credentials anyway: take it out and spawn again.`;
+    };
     if (input.backend === "acp") {
       if (!this.deps.acpBackend?.() || !this.deps.acpPlace) return { ok: false, error: "Agent CLI tasks are off: they need acp.enabled in the config." };
       // Outside every hook Tomo has on a Claude session (memory guard, group privacy): the owner's own tasks only.
       if (!isDmSessionKey(parentKey)) return { ok: false, error: "An agent CLI task can only be started from the owner's own conversation." };
       if (!input.agent) return { ok: false, error: "An agent CLI task needs `agent` (one of acp.agents)." };
-      // The brief goes to the agent's vendor, and stays in its history.
-      const problem = this.cloudTextProblem([input.title, input.brief, ...(input.quote ?? [])]);
-      if (problem?.reason === "unchecked") return { ok: false, error: `${SECRETS_UNKNOWN}. Turn it on, or try again in a minute.` };
-      if (problem) return { ok: false, error: `The brief holds ${problem.what}. An agent CLI task's brief goes to the agent's vendor: take it out and spawn again.` };
+      const error = checkBrief();
+      if (error) return { ok: false, error };
       const place = this.deps.acpPlace(input.agent, input.cwd);
       if (!place.ok) return { ok: false, error: place.error };
       acp = { agent: place.agent, cwd: place.cwd, ...(place.scratch ? { scratch: true } : {}) };
@@ -495,12 +488,8 @@ export class SubsessionService {
       if (!limits || !this.deps.managedBackend?.()) {
         return { ok: false, error: "Cloud tasks are off: they need managedAgents.enabled in the config and an Anthropic API key in the keychain." };
       }
-      // The brief leaves this machine and stays on Anthropic's servers until the task ends.
-      const problem = this.cloudTextProblem([input.title, input.brief, ...(input.quote ?? [])]);
-      if (problem?.reason === "unchecked") return { ok: false, error: `${SECRETS_UNKNOWN}. Turn it on, or try again in a minute.` };
-      if (problem) {
-        return { ok: false, error: `The brief holds ${problem.what}. A cloud task's brief leaves this machine and is kept on Anthropic's servers, and the task can't use your credentials anyway: take it out and spawn again.` };
-      }
+      const error = checkBrief();
+      if (error) return { ok: false, error };
       const cap = input.budgetCents ?? limits.budgetCents;
       if (!Number.isFinite(cap) || cap < 1 || cap > limits.budgetCents) {
         return { ok: false, error: `A cloud task's budget is more than $0 and at most $${(limits.budgetCents / 100).toFixed(2)} (managedAgents.perTaskBudgetUsd).` };
@@ -660,8 +649,9 @@ export class SubsessionService {
     try { const table = this.store.read(); return !!table.untrusted || table.tasks.some((t) => t.restored); } catch { return false; }
   }
 
-  /** Why these words may not go to a cloud task: they hold a secret (`what`), or the stored credentials to check them for are not known. */
-  private cloudTextProblem(texts: readonly string[]): { reason: "secret"; what: string } | { reason: "unchecked" } | undefined {
+  /** Why these words may not go to a task: they hold a secret (`what`), or the stored credentials to check them for are not known. */
+  private textProblem(traits: BackendTraits, texts: readonly string[]): { reason: "secret"; what: string } | { reason: "unchecked" } | undefined {
+    if (!traits.requiresSecretCheck) return undefined;
     if (this.deps.managedSecretsKnown?.() === false) return { reason: "unchecked" };
     const what = findSecret(texts);
     return what ? { reason: "secret", what } : undefined;
@@ -671,8 +661,8 @@ export class SubsessionService {
   relay(id: string, text: string, ownerMessages: readonly OwnerTurnMessage[] = [], opts: { interrupt?: boolean } = {}): TransitionOutcome & { held?: "answer" | "paused"; released?: MainRelease; interrupted?: boolean; kept?: "secret" | "unchecked" } {
     if (!this.available()) return { ok: false, from: null };
     const target = this.store.get(id);
-    if (target?.backend === "managed" || target?.backend === "acp") {
-      const problem = this.cloudTextProblem([text, ...ownerMessages.map((m) => m.text)]);
+    if (target) {
+      const problem = this.textProblem(this.traitsOf(target), [text, ...ownerMessages.map((m) => m.text)]);
       if (problem) {
         return { ok: false, from: target.status, record: target, kept: problem.reason, refused: problem.reason === "secret"
           ? `it holds ${problem.what}, and what ${target.backend === "acp" ? "an agent CLI task is told goes to the agent's vendor" : "a cloud task is told leaves this machine"}. Take it out and send it again`
@@ -815,7 +805,7 @@ export class SubsessionService {
     if (TERMINAL_STATUSES.has(record.status)) return { ok: false, reason: "ended" };
     if (opts.messageId && record.ownerMessageIds.includes(opts.messageId)) return { ok: true, record, duplicate: true };
     // What a cloud task (or an agent CLI task) is told leaves this machine, as its brief did.
-    const problem = record.backend === "managed" || record.backend === "acp" ? this.cloudTextProblem([text]) : undefined;
+    const problem = this.textProblem(this.traitsOf(record), [text]);
     if (problem) return { ok: false, reason: problem.reason };
     let outcome: TransitionOutcome;
     try {
@@ -845,7 +835,7 @@ export class SubsessionService {
     const record = this.safeGet(id);
     if (!record || record.parentKey !== scope) return { ok: false, error: "unknown" };
     if (TERMINAL_STATUSES.has(record.status)) return { ok: false, error: "ended" };
-    const problem = record.backend === "acp" ? validateAgentModel(model) : validateTaskModel(model);
+    const problem = this.traitsOf(record).validateModel(model);
     if (problem) return { ok: false, error: "invalid", detail: problem };
     if (this.backendFor(record).hasTurnInFlight?.(record) === true || this.driving.has(id)) return { ok: false, error: "busy" };
     const updated = this.store.update(id, (r) => { r.model = model.trim(); });
@@ -2377,9 +2367,9 @@ export class SubsessionService {
         panelRepeatsUsed: new Set(),
       };
       this.inflight.set(id, inFlight);
-      let outcome: TaskTurnOutcome;
+      let outcome: TurnEnd;
       try {
-        outcome = await this.backendFor(record).runTurn(record, {
+        const result = await this.backendFor(record).runTurn(record, {
           prompt: turn.prompt,
           bare: turn.kind === "compact",
           start: turn.start,
@@ -2389,13 +2379,14 @@ export class SubsessionService {
           ownerApproved: turn.approvalSeq !== undefined,
           ...(turn.approvalSeq !== undefined ? { approvalSeq: turn.approvalSeq } : {}),
         });
-        // Stopped by an interrupt, not by the owner: it ends for the input that interrupted it.
-        if (outcome.stopped && inFlight.interrupted) outcome = { ...outcome, stopped: false, interrupted: true };
-        if (turn.kind !== "compact") {
-          if (outcome.ok) this.lastTurnFailed.delete(id);
-          else this.lastTurnFailed.add(id);
-        }
-        if (!outcome.shutdown) outcome = await this.answerUnanswered(id, turn, outcome);
+        outcome = turnEnd(result, inFlight.interrupted);
+        if (outcome.kind === "completed" || outcome.kind === "budgetBeforeSend") {
+          if (turn.kind !== "compact") this.lastTurnFailed.delete(id);
+          // Even a cap reached before send can bring text from the earlier work.
+          // Never consume this turn's input on that basis.
+          const delivery = await this.tryFallbackAnswer(id, turn, outcome.response);
+          if (delivery === "undelivered" && outcome.kind === "completed") outcome.answerUndelivered = true;
+        } else if (turn.kind !== "compact") this.lastTurnFailed.add(id);
       } finally {
         clearInterval(heartbeat);
         this.inflight.delete(id);
@@ -2404,14 +2395,15 @@ export class SubsessionService {
         // and an owed compactPending runs one before the next turn.
         if (turn.kind !== "compact" && this.finishRefusals.get(id)?.turn !== serial) this.finishRefusals.delete(id);
       }
-      if (outcome.budget?.unsent) {
+      if (outcome.kind === "shutdown") return; // Nothing to settle: recovery keeps the inputs.
+      if (outcome.kind === "budgetBeforeSend") {
         // Nothing this turn carried reached the session: its inputs stay on
         // the record (no result is written), held for the owner's next word.
         this.pauseAtBudget(id, outcome.budget);
         return;
       }
       const goOn = this.afterTurn(id, turn, outcome);
-      if (outcome.budget) {
+      if (outcome.kind === "completed" && outcome.budget) {
         this.pauseAtBudget(id, outcome.budget);
         return;
       }
@@ -2499,27 +2491,27 @@ export class SubsessionService {
    * input of a turn that did not complete) and the next turn answers again.
    * Failures count toward the usual fail streak, so it cannot loop.
    */
-  private async answerUnanswered(id: string, turn: PlannedTurn, outcome: TaskTurnOutcome): Promise<TaskTurnOutcome> {
-    const text = outcome.response?.trim();
-    if (!outcome.ok || !turn.fromOwner || this.tally.get(id)?.spoke === true) return outcome;
+  private async tryFallbackAnswer(id: string, turn: PlannedTurn, response: string | undefined): Promise<"ok" | "undelivered"> {
+    const text = response?.trim();
+    if (!turn.fromOwner || this.tally.get(id)?.spoke === true) return "ok";
     if (!text) {
-      if (!turn.ownerMessage) return outcome;
+      if (!turn.ownerMessage) return "ok";
       // It said nothing at all: the owner's message is unanswered, and stays
       // like one whose answer could not be sent (the fail streak bounds it).
       log.warn({ id }, "Sub-session gave no answer to the owner's message; it stays for the next turn");
-      return { ...outcome, answerUndelivered: true };
+      return "undelivered";
     }
     const key = this.safeGet(id)?.sessionKey;
-    if (!key) return outcome;
+    if (!key) return "ok";
     let sent: { ok: boolean; error?: string };
     try {
       sent = this.speak(key, "fallback", truncate(text, FALLBACK_MAX));
     } catch (err) {
       sent = { ok: false, error: err instanceof Error ? err.message : String(err) };
     }
-    if (sent.ok) return outcome;
+    if (sent.ok) return "ok";
     log.warn({ id, error: sent.error }, "Sub-session fallback answer failed; the owner's message stays for the next turn");
-    return { ...outcome, answerUndelivered: true };
+    return "undelivered";
   }
 
   /** What the task's next turn is, if it has one. */
@@ -2629,12 +2621,8 @@ export class SubsessionService {
    * one write, with everything else the result changes; until it succeeds,
    * none of them is consumed. Returns false when the driver must stop.
    */
-  private afterTurn(id: string, turn: PlannedTurn, outcome: TaskTurnOutcome): boolean {
-    if (outcome.shutdown) {
-      // Never an outcome. Its inputs are still on the record; the next
-      // start's recovery marks them as possibly seen.
-      return false;
-    }
+  private afterTurn(id: string, turn: PlannedTurn, outcome: SettledTurn): boolean {
+    const completed = outcome.kind === "completed";
     const tally = this.tally.get(id);
     const tools = tally?.tools ?? 0;
     const progressed = tools > 0 || tally?.progressChanged === true;
@@ -2652,18 +2640,18 @@ export class SubsessionService {
       try {
         this.store.update(id, (r) => {
           r.compactPending = false;
-          if (outcome.ok) r.postCompactReminder = true;
+          if (completed) r.postCompactReminder = true;
           // Kept on the record (task_status): when, who asked, and the
           // context before and after. `after` only from a fresh reading the
           // compact itself gave (smaller than before); an unchanged one is
           // the turn before it.
           const before = asked ? asked.before : r.lastContextTokens;
           const usage = this.backendFor(r).contextUsage(r);
-          const after = outcome.ok && usage && !usage.estimated && (before === undefined || usage.used < before) ? usage.used : undefined;
-          const entry: SubsessionCompaction = { at: this.now(), by: asked ? "main" : "limit", ok: outcome.ok,
+          const after = completed && usage && !usage.estimated && (before === undefined || usage.used < before) ? usage.used : undefined;
+          const entry: SubsessionCompaction = { at: this.now(), by: asked ? "main" : "limit", ok: completed,
             ...(before !== undefined ? { before } : {}), ...(after !== undefined ? { after } : {}), ...(asked?.reason ? { reason: asked.reason } : {}) };
           r.compactions = [...(r.compactions ?? []), entry].slice(-COMPACTIONS_KEEP);
-          if (outcome.ok) {
+          if (completed) {
             if (after !== undefined) r.lastContextTokens = after;
             else delete r.lastContextTokens;
           }
@@ -2687,10 +2675,10 @@ export class SubsessionService {
     const compactsNow = this.autoCompacts.get(id);
     const compactedSincePlan = compactsNow !== undefined && compactsNow !== turn.autoCompactsSeen;
     // A reminder only owed in memory still owed after this turn goes on the record with its result.
-    const reminderAnswered = outcome.ok && turn.afterCompact && !compactedSincePlan;
-    const lost = (failedTexts.length > 0 && turn.throughSeq > 0) || outcome.answerUndelivered === true;
+    const reminderAnswered = completed && turn.afterCompact && !compactedSincePlan;
+    const lost = (failedTexts.length > 0 && turn.throughSeq > 0) || (completed && outcome.answerUndelivered === true);
     this.tally.delete(id);
-    const keep = !outcome.ok || lost;
+    const keep = !completed || lost;
     // A finished task's answer that keeps failing (or that the owner
     // stopped) is held, never deleted: plan() would run a finished task
     // again at once while its input is pending, so it waits for the owner's
@@ -2707,7 +2695,7 @@ export class SubsessionService {
         else delete r.lastContextTokens;
         // The window outlives a turn whose reading failed: the model did not change.
         if (reading?.max !== undefined && reading.max > 0) r.lastContextMax = reading.max;
-        if (outcome.ok) {
+        if (completed) {
           r.interruptStreak = 0;
           if (turn.start) r.startDelivered = true;
           if (turn.resume) r.resumeNeeded = false;
@@ -2718,26 +2706,26 @@ export class SubsessionService {
           r.failStreak = 0;
           r.lastFailure = undefined;
           r.pendingInput = r.pendingInput.filter((i) => i.seq > turn.throughSeq);
-        } else if (outcome.interrupted) {
+        } else if (outcome.kind === "interrupted") {
           // Stopped for newer input: no failure. What it carried goes out
           // again with that input, marked as possibly seen.
           r.seenThrough = Math.max(r.seenThrough, turn.throughSeq);
         } else {
           r.failStreak += 1;
-          if (!outcome.ok && !outcome.stopped) {
+          if (outcome.kind === "failed") {
             const { category, refused } = classifyFailure(outcome.failure);
             // A refusal is not tried again on the same conversation: it
             // would be refused again, and billed again (failure.ts REFUSED).
             if (refused) r.failStreak = Math.max(r.failStreak, MAX_FAIL_STREAK);
             const detail = failureDetail(outcome.failure);
             r.lastFailure = { at: this.now(), ...(category ? { category } : {}), ...(refused ? { refused } : {}), ...(detail ? { detail } : {}) };
-          } else if (outcome.ok) {
+          } else if (completed) {
             r.lastFailure = { at: this.now(), category: "answer_undelivered", detail: "its answer to the owner could not be delivered" };
           }
           // They stay first in line, marked as possibly seen: the turn may
           // have acted on part of them.
           r.seenThrough = Math.max(r.seenThrough, turn.throughSeq);
-          if (r.status === "finished" && (outcome.stopped || r.failStreak >= MAX_FAIL_STREAK)) {
+          if (r.status === "finished" && (outcome.kind === "stopped" || r.failStreak >= MAX_FAIL_STREAK)) {
             r.failStreak = 0;
             // What this turn carried, and nothing newer: input that arrived
             // during it was never part of the failing answer and gets a turn.
@@ -2781,7 +2769,7 @@ export class SubsessionService {
     // active with no driver and nothing planned.
     this.continueOwed.add(id);
     try {
-      this.afterActiveTurn(record, turn, keep, outcome.stopped === true, progressed);
+      this.afterActiveTurn(record, turn, keep, outcome.kind === "stopped", progressed);
     } catch (err) {
       log.error({ err, id }, "Could not record what follows a sub-session turn; it stays active and continues");
     }

@@ -1901,31 +1901,25 @@ describe("LiveSessionManager.runWithRetry", () => {
     expect(received).toEqual(["A"]);
   });
 
-  it("a retry's superseded block is named past the blocks the first attempt handed over", async () => {
-    const deps = makeDeps();
-    const manager = new LiveSessionManager(deps);
-    const retracted: number[] = [];
+  it("forwards a retry's retraction token unchanged past a filtered first attempt", async () => {
+    const manager = new LiveSessionManager(makeDeps());
+    const token = Symbol();
+    const retracted: symbol[] = [];
     let attempts = 0;
     mockState.sendImpl = async (_prompt, session, onBlock) => {
-      attempts++;
-      // Handed over and filtered by the sink: nothing shipped, so it retries.
       await onBlock?.("API Error: 500 internal");
-      if (attempts === 1) throw new Error("Session is closed");
-      await onBlock?.("draft");
-      const args = (session as unknown as { sendArgs: Array<{ onBlockRetract?: (b: string, o: string, seq: number) => Promise<void> }> }).sendArgs;
-      // The retry's session counts its own calls: "draft" is its second (seq 1).
-      await args.at(-1)!.onBlockRetract?.("draft", "draft", 1);
+      if (++attempts === 1) throw new Error("Session is closed");
+      const { sendArgs } = session as unknown as { sendArgs: Array<{ onBlockRetract?: (token: symbol) => Promise<void> }> };
+      await sendArgs.at(-1)!.onBlockRetract?.(token);
       return "draft";
     };
     await manager.runWithRetry({
-      key: "telegram:1",
-      prompt: "hi",
-      onBlock: async () => {},
-      onBlockRetract: async (_b: string, _o: string, seq: number) => { retracted.push(seq); },
+      key: "telegram:1", prompt: "hi", onBlock: async () => {},
+      onBlockRetract: async (id: symbol) => { retracted.push(id); },
       hasShipped: () => false,
     } as never);
     expect(attempts).toBe(2);
-    expect(retracted).toEqual([2]);
+    expect(retracted).toEqual([token]);
   });
 
   it("a /rewind interrupt stops the running turn without retrying it, and holds new turns until released", async () => {

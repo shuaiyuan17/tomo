@@ -7,6 +7,7 @@ vi.mock("@anthropic-ai/claude-agent-sdk", async () => (await import("./helpers/a
 vi.mock("../src/logger.js", async () => (await import("./helpers/agent-mocks.js")).loggerModuleMock());
 
 import { Agent, MockChannel, SessionStore, drainQueue, installAgentTestHooks, makeMsg, mockConfig, mockSdk, waitFor } from "./helpers/agent-harness.js";
+import { LiveSession } from "../src/agent/live-session.js";
 import { WebChannel } from "../src/channels/web.js";
 import { watchBus } from "../src/watch/bus.js";
 import { WebData } from "../src/web/data.js";
@@ -34,6 +35,37 @@ const webBlocks = () => events.filter((event) => event.type === "block");
 const statesOf = (requestId: string) => events.flatMap((event) => event.type === "request" && event.request.requestId === requestId ? [event.request.state] : []);
 
 describe("web routing through the real Agent", () => {
+  it("retracts only the second identical text block after a retry, on screen and in history", async () => {
+    const send = vi.spyOn(LiveSession.prototype, "send").mockImplementationOnce(async ({ onBlock }) => {
+      await onBlock?.("API Error: 500 internal", undefined, Symbol()); // filtered, so safe to retry
+      throw new Error("Session is closed");
+    });
+    try {
+      mockSdk.responseFn = () => {
+        const sdk = mockSdk.queryControllers.at(-1)!;
+        for (const uuid of ["first", "second"]) {
+          sdk.pushEvent({ type: "assistant", uuid, message: { content: [{ type: "text", text: "Same" }] } });
+        }
+        sdk.pushEvent({ type: "assistant", uuid: "third", supersedes: ["second"], message: { content: [{ type: "text", text: "Final" }] } });
+        return [];
+      };
+      const requestId = randomUUID();
+      // The live mailbox is evicted once the request completes.
+      let visibleAtRetract: string[] = [];
+      web.events.subscribe(({ event }) => {
+        if (event.type === "block-retract") visibleAtRetract = web.snapshot().blocks.map((b) => b.id);
+      });
+      await web.receive({ requestId, text: "question" });
+      await drainQueue(agent);
+      expect(send).toHaveBeenCalledTimes(2);
+      const blocks = webBlocks();
+      expect(blocks.map((b) => b.text)).toEqual(["Same", "Same", "Final"]);
+      expect(events.filter((e) => e.type === "block-retract").map((e) => e.id)).toEqual([blocks[1].id]);
+      expect(visibleAtRetract).toEqual([blocks[0].id]);
+      expect(store().get("dm:owner").messages.filter((m) => m.role === "assistant").map((m) => m.content)).toEqual(["Same\nFinal"]);
+    } finally { send.mockRestore(); }
+  });
+
   it("defaults to owner DM, uses the ordered delivery pipeline, and appends one canonical assistant entry", async () => {
     mockSdk.responseFn = () => ["First complete block", "Second complete block"];
     const requestId = randomUUID();

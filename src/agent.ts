@@ -83,7 +83,7 @@ import { audienceOf, audienceSwitchNote, TurnAudienceRegistry, type OwnerTurnMes
 import { InboundBatcher, type InboundItem } from "./agent/inbound-batcher.js";
 import { RunningAgentsLedger } from "./agent/running-agents-ledger.js";
 import { InterruptedAgentNotices } from "./agent/interrupted-agent-notices.js";
-import { DurableInbox, LEGACY_INBOX_FILENAME } from "./agent/durable-inbox.js";
+import { DurableInbox, INBOX_STALE_NOT_PROCESSED, LEGACY_INBOX_FILENAME } from "./agent/durable-inbox.js";
 import { ChatCommandHandler, backupConfigFile, type ChatCommandDeps } from "./agent/commands.js";
 import { boundCommandHandoff, isDetachableCommand } from "./agent/command-handoff.js";
 import type { TaskBoard } from "./web/tasks.js";
@@ -244,7 +244,7 @@ export class Agent {
     getChannel: (name) => this.getChannel(name),
     queuePendingNote: (sessionKey, note) => this.queuePendingNote(sessionKey, note),
     dispatchInbound: (channel, message, resolution, inboxId) => this.dispatchInbound(channel, message, resolution, inboxId),
-    recordInboundItems: (pending, marker) => this.recordInboundItems(pending, marker),
+    recordStale: (pending) => this.recordInboundItems(pending, "stale"),
   });
   private readonly interruptedNotices = new InterruptedAgentNotices({
     runningAgents: () => this.runningAgents,
@@ -801,7 +801,7 @@ export class Agent {
    * follows. The text it ended with comes back for the service's fallback.
    */
   private runTaskTurn(key: string, prompt: string, opts: { bare: boolean }): Promise<TaskTurnOutcome> {
-    return this.enqueueForSession(key, async () => {
+    return this.enqueueForSession(key, async (): Promise<TaskTurnOutcome> => {
       let stopped = false;
       let shutdown = false;
       let response: string | undefined;
@@ -845,15 +845,13 @@ export class Agent {
       } finally {
         unsubscribe();
       }
-      const failed = !ok && !stopped && !shutdown;
-      return {
-        ok: ok && !stopped && !shutdown, stopped, shutdown,
-        ...(response !== undefined ? { response } : {}),
-        ...(failed && (failure.refusal || failure.errorKind || failure.detail) ? { failure } : {}),
-      };
+      if (shutdown) return { ok: false, shutdown: true };
+      if (stopped) return { ok: false, stopped: true };
+      if (ok) return { ok: true, ...(response !== undefined ? { response } : {}) };
+      return { ok: false, ...(failure.refusal || failure.errorKind || failure.detail ? { failure } : {}) };
     }).catch((err): TaskTurnOutcome => {
       log.error({ err, sessionKey: key }, "Sub-session turn failed in queue");
-      return { ok: false, shutdown: this.stopping };
+      return this.stopping ? { ok: false, shutdown: true } : { ok: false };
     });
   }
 
@@ -1649,7 +1647,7 @@ export class Agent {
         { sessionKey, count: items.length },
         "Inbound arrived after the shutdown drain; recording without processing",
       );
-      this.recordInboundItems(new Map([[sessionKey, items]]));
+      this.recordInboundItems(new Map([[sessionKey, items]]), "shutdown");
       return;
     }
     const token = Symbol(sessionKey);
@@ -3981,7 +3979,7 @@ export class Agent {
     for (const [key, items] of batched) {
       pending.set(key, [...(pending.get(key) ?? []), ...items]);
     }
-    this.recordInboundItems(pending);
+    this.recordInboundItems(pending, "shutdown");
   }
 
   /**
@@ -4014,38 +4012,46 @@ export class Agent {
   /**
    * Append `<user message>` + the not-processed marker for each item.
    *
-   * Items still pending in the durable inbox are skipped: the next start
+   * On shutdown, items still pending in the inbox are skipped: the next start
    * replays them, and recording them here as well would put the message in
    * the transcript twice with a marker that turns out to be false.
    */
   private recordInboundItems(
     pending: Map<string, Array<Pick<InboundItem, "message" | "inboxId" | "userRecorded"> & { channel: Pick<Channel, "name"> }>>,
-    marker: string = SHUTDOWN_NOT_PROCESSED,
+    reason: "shutdown" | "stale",
   ): void {
+    const marker = reason === "shutdown" ? SHUTDOWN_NOT_PROCESSED : INBOX_STALE_NOT_PROCESSED;
     // One read for the whole drain: this runs during shutdown, where every
     // avoidable synchronous file read delays the exit.
     const people = createPeopleSnapshot();
     for (const [key, all] of pending) {
-      const items = all.filter((it) => !(it.inboxId && this.inbox?.isPending(it.inboxId) && marker === SHUTDOWN_NOT_PROCESSED));
+      const items = all.filter((it) => !(reason === "shutdown" && it.inboxId && this.inbox?.isPending(it.inboxId)));
       const leftForReplay = all.length - items.length;
       if (leftForReplay > 0) {
         log.info({ sessionKey: key, count: leftForReplay }, "Inbound messages left in the durable inbox for replay on next start");
       }
       if (items.length === 0) continue;
-      for (const { channel, message, userRecorded } of items) {
-        if (!userRecorded) this.appendInboundUser(key, channel, message, this.formatGroupText(channel, message, key, people), { webRequestId: true });
-        this.sessions.append(key, {
-          role: "assistant",
-          content: marker,
-          channel: channel.name,
-          ...(channel.name === "web" ? { requestId: message.id } : {}),
-          timestamp: Date.now(),
-        });
+      for (const { channel, message, userRecorded, inboxId } of items) {
+        try {
+          if (!userRecorded) this.appendInboundUser(key, channel, message, this.formatGroupText(channel, message, key, people), { webRequestId: true });
+          this.sessions.append(key, {
+            role: "assistant",
+            content: marker,
+            channel: channel.name,
+            ...(channel.name === "web" ? { requestId: message.id } : {}),
+            timestamp: Date.now(),
+          });
+        } catch (err) {
+          // A stale task message is already safe in its owner's durable note.
+          if (reason !== "stale" || inboxId) throw err;
+          log.error({ err, sessionKey: key }, "Could not project an already handed-off task message into the transcript");
+        }
       }
-      this.inbox?.markDone(inboxIdsOf(items));
+      const ids = inboxIdsOf(items);
+      if (ids.length) this.inbox?.markDone(ids);
       log.info(
-        { sessionKey: key, count: items.length },
-        "Recorded inbound messages shutdown will not process",
+        { sessionKey: key, count: items.length, reason },
+        "Recorded unprocessed inbound messages",
       );
     }
   }

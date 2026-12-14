@@ -7,9 +7,10 @@ vi.mock("../src/logger.js", async () => (await import("./helpers/agent-mocks.js"
 
 import { join } from "node:path";
 import type { IncomingMessage, OutgoingMessage, SendResult } from "../src/channels/types.js";
-import { Agent, MockChannel, drainQueue, installAgentTestHooks, makeMsg, mockConfig, mockSdk, peekPendingNotes, resetConfig, waitFor } from "./helpers/agent-harness.js";
+import { Agent, MockChannel, SessionStore, drainQueue, installAgentTestHooks, makeMsg, mockConfig, mockSdk, peekPendingNotes, resetConfig, waitFor } from "./helpers/agent-harness.js";
 import { SubsessionStore } from "../src/agent/subsessions/store.js";
 import { formatTomoEvent } from "../src/tomo-event.js";
+import { PendingNotesQueue } from "../src/agent/pending-notes-queue.js";
 import { DurableInbox, INBOX_STALE_NOT_PROCESSED } from "../src/agent/durable-inbox.js";
 import { sharedTomoDb } from "../src/db/index.js";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -426,13 +427,57 @@ describe("sub-sessions through the Agent", () => {
       await agent.stop();
     });
 
+    it("rolls back the stale-task note with a failed done write and projects it once across restarts", async () => {
+      waitingTask();
+      leaveInInbox();
+      let inside = false;
+      const spy = vi.spyOn(DurableInbox.prototype, "markDoneOrThrow").mockImplementation(() => {
+        inside = sharedTomoDb(mockConfig.dbPath).inWriteTransaction();
+        throw new Error("SQLITE_IOERR");
+      });
+      try {
+        const first = await staleBoot("imessage");
+        expect(inside).toBe(true);
+        expect(peekPendingNotes(first, "dm:alex").join("")).not.toContain("stale-task-message");
+        expect(transcript("dm:alex")).not.toContain("use plan B");
+        expect(pendingInbox()).toHaveLength(1);
+        await first.stop();
+      } finally { spy.mockRestore(); }
+      for (let boot = 0; boot < 2; boot++) {
+        const next = await staleBoot("imessage");
+        expect(pendingInbox()).toEqual([]);
+        expect(peekPendingNotes(next, "dm:alex").filter((n) => n.includes("stale-task-message"))).toHaveLength(1);
+        expect(transcript("dm:alex").match(/use plan B/g)).toHaveLength(1);
+        await next.stop();
+      }
+    });
+
+    it("does not hand the same task message back twice if the JSONL projection fails", async () => {
+      waitingTask();
+      leaveInInbox();
+      const append = SessionStore.prototype.append;
+      const spy = vi.spyOn(SessionStore.prototype, "append").mockImplementation(function (this: SessionStore, key, message) {
+        if (message.content.includes("use plan B")) throw new Error("transcript unavailable");
+        append.call(this, key, message);
+      });
+      try {
+        const first = await staleBoot("imessage");
+        expect(pendingInbox()).toEqual([]);
+        expect(peekPendingNotes(first, "dm:alex").join("")).toContain("use plan B");
+        await first.stop();
+      } finally { spy.mockRestore(); }
+      const next = await staleBoot("imessage");
+      expect(peekPendingNotes(next, "dm:alex").filter((n) => n.includes("stale-task-message"))).toHaveLength(1);
+      expect(transcript("dm:alex")).not.toContain("use plan B");
+      await next.stop();
+    });
+
     it("keeps the inbox record when the note to the owner's session cannot be written", async () => {
       waitingTask();
       leaveInInbox();
-      const proto = Agent.prototype as unknown as { queuePendingNote(key: string, note: string): boolean };
-      const real = proto.queuePendingNote;
-      const spy = vi.spyOn(proto, "queuePendingNote").mockImplementation(function (this: unknown, key: string, note: string) {
-        return note.includes("stale-task-message") ? false : real.call(this, key, note);
+      const real = PendingNotesQueue.prototype.queueNotesWith;
+      const spy = vi.spyOn(PendingNotesQueue.prototype, "queueNotesWith").mockImplementation(function (this: PendingNotesQueue, key, notes, also) {
+        return notes.some((note) => note.includes("stale-task-message")) ? false : real.call(this, key, notes, also);
       });
       try {
         const agent = await staleBoot("imessage");

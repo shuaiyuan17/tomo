@@ -4,10 +4,12 @@ import { log } from "../logger.js";
 import type { OwnerRouter, SessionResolution } from "../router.js";
 import { isTaskSessionKey, taskIdFromSessionKey } from "../sessions/keys.js";
 import { formatTomoEvent, markOwnerAudience } from "../tomo-event.js";
-import { INBOX_STALE_NOT_PROCESSED, restoreMessage, type DurableInbox, type InboxRecord } from "./durable-inbox.js";
-import type { InboundItem } from "./inbound-batcher.js";
+import { restoreMessage, type DurableInbox, type InboxRecord } from "./durable-inbox.js";
 import type { PendingNotesQueue } from "./pending-notes-queue.js";
 import { taskMessageId, type TaskOwnerRouting } from "./subsessions/owner-routing.js";
+
+/** No inbox id after an atomic handoff: the JSONL copy is only a projection. */
+type StaleItem = { channel: Pick<Channel, "name">; message: IncomingMessage; inboxId?: string };
 
 /** What settling the durable inbox at start needs from the agent. All read at call time. */
 export interface InboxReplayDeps {
@@ -21,7 +23,7 @@ export interface InboxReplayDeps {
   /** Hand a message on to the session it resolves to (Agent.dispatchInbound). */
   dispatchInbound(channel: Channel, message: IncomingMessage, resolution: SessionResolution, inboxId: string | undefined): boolean;
   /** Write messages to the transcript with a not-processed marker (Agent.recordInboundItems). */
-  recordInboundItems(pending: Map<string, Array<Pick<InboundItem, "message" | "inboxId" | "userRecorded"> & { channel: Pick<Channel, "name"> }>>, marker: string): void;
+  recordStale(pending: Map<string, StaleItem[]>): void;
 }
 
 /** What the durable inbox still holds from the previous run, settled once at start. Holds no state of its own. */
@@ -37,9 +39,6 @@ export class InboxReplay {
   private queuePendingNote(sessionKey: string, note: string): boolean { return this.deps.queuePendingNote(sessionKey, note); }
   private dispatchInbound(channel: Channel, message: IncomingMessage, resolution: SessionResolution, inboxId: string | undefined): boolean {
     return this.deps.dispatchInbound(channel, message, resolution, inboxId);
-  }
-  private recordInboundItems(pending: Parameters<InboxReplayDeps["recordInboundItems"]>[0], marker: string): void {
-    this.deps.recordInboundItems(pending, marker);
   }
 
   /**
@@ -65,7 +64,7 @@ export class InboxReplay {
     // Per session, and apart: a turn cut short by the `tomo restart` it ran
     // itself gets its own wording (see selfRestartLead).
     const interrupted = new Map<string, { session: string; selfRestart: boolean; recs: InboxRecord[] }>();
-    const stale = new Map<string, Array<{ channel: Pick<Channel, "name">; message: IncomingMessage; inboxId: string }>>();
+    const stale = new Map<string, StaleItem[]>();
     const replay: Array<{ rec: InboxRecord; channel: Channel }> = [];
     for (const rec of records) {
       const key = rec.resolution.sessionKey;
@@ -101,18 +100,21 @@ export class InboxReplay {
           recordAt = owner;
           const typed = message.text;
           message = { ...message, text: `[The owner sent this to sub-session ${id}; it was too old to deliver after the restart.]\n${message.text}` };
-          // And the owner's session is told, so the owner hears it may never
-          // have arrived. Only once that note is on disk is the record closed;
-          // otherwise the next start tries again.
-          const told = this.queuePendingNote(owner, markOwnerAudience(formatTomoEvent("inbox",
+          // The note (including the original text) owns this message from here.
+          // Keep the JSONL projection outside that transaction, never in charge
+          // of closing the record: a failed projection must not repeat a note.
+          const inbox = this.inbox;
+          if (!inbox.isPending(rec.id)) continue;
+          const note = markOwnerAudience(formatTomoEvent("inbox",
             `Before Tomo restarted the owner sent this to sub-session ${id}, and it was too old to deliver after the restart, so the task ${delivered === false ? "never got it" : "may never have got it (its task list could not be read to check)"}. Tell the owner, and ask whether to send it again (/s ${id} <message>):\n\n${typed}`,
-            { name: "stale-task-message" })));
+            { name: "stale-task-message" }));
+          const told = this.pendingNotesQueue.queueNotesWith(owner, [note], () => inbox.markDoneOrThrow([rec.id]));
           if (!told) {
             log.error({ task: id, inboxId: rec.id }, "Could not persist the note for a stale message to a sub-session; the inbox record is kept for the next start");
             continue;
           }
         }
-        stale.set(recordAt, [...(stale.get(recordAt) ?? []), { channel: channel ?? { name: rec.channel }, message, inboxId: rec.id }]);
+        stale.set(recordAt, [...(stale.get(recordAt) ?? []), { channel: channel ?? { name: rec.channel }, message, ...(owner ? {} : { inboxId: rec.id }) }]);
         continue;
       }
       replay.push({ rec, channel });
@@ -151,7 +153,7 @@ export class InboxReplay {
       }
     }
 
-    if (stale.size > 0) this.recordInboundItems(stale, INBOX_STALE_NOT_PROCESSED);
+    if (stale.size > 0) this.deps.recordStale(stale);
 
     const perSession = new Map<string, number>();
     for (const { rec } of replay) perSession.set(rec.resolution.sessionKey, (perSession.get(rec.resolution.sessionKey) ?? 0) + 1);

@@ -5,20 +5,14 @@
  */
 export const permissions = {
   access: { read: "read", write: "read and write" },
-  group: "🔐 Permission request: {{access}} {{path}}\nScope: this group. Reason (from the agent, not verified): {{reason}}\nOwner, use Reply on this message: \"ok\" allows once (file tools only; the shell needs always), \"always\" always allows, \"no\" denies. Expires in {{minutes}} min.",
+  group: "🔐 Permission request: {{access}} {{path}}\nAgent's reason: {{reason}}\nReply ok to allow once, always to always allow, no to deny ({{minutes}} min).",
   action: {
     spawnTask: "start a background task: “{{title}}”",
     memoryWrite: "change a memory file ({{tool}}): {{path}}", memoryMove: "move the memory file {{from}} to {{to}}",
   },
-  scope: {
-    owner: "Scope: your own task (local tasks can read private memory).",
-    group: "Scope: one group write; private memory and core files stay blocked.",
-  },
-  cardAction: "🔐 Permission request: {{summary}}\n{{scope}}{{excerpt}}\nReview and allow only on the full web card. Reply “no” here to deny. Expires in {{minutes}} min.",
-  cardRequired: "This message shows only an excerpt. Review and approve the complete call on the web card.",
   unverified: "The original permission message could not be verified. Request denied.",
-  groupAction: "🔐 Permission request: {{summary}}\n{{scope}}{{excerpt}}\nOwner, use Reply on this message: \"ok\" allows it (this once), \"no\" denies. Expires in {{minutes}} min.",
-  moreOnCard: "(cut here: the whole call is on the web card)",
+  groupAction: "🔐 Permission request: {{summary}}{{excerpt}}\nReply ok to allow, no to deny ({{minutes}} min).",
+  truncated: "(truncated, full text on the web)",
   allowedAction: "Allowed ({{code}}): {{summary}}. Running it now.",
   allowedOnce: "Allowed once ({{code}}): this group may {{access}} {{path}} for one turn, with file tools (not the shell).",
   allowedAlways: "Always allowed ({{code}}): this group may {{access}} {{path}}. Saved to its sandbox config as {{grant}}; send \"revoke {{grant}}\" in your private chat to take it back.",

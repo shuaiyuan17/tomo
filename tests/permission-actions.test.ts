@@ -93,9 +93,9 @@ function harness(opts: { timeoutMs?: number; card?: "offline" | "rejected" } = {
     timeoutMs: opts.timeoutMs ?? 300_000,
   });
   /** A message in the group: the owner's unless `senderId` says otherwise. `replyTo` n: a real reply to the n-th message posted. */
-  const say = (text: string, o: { replyTo?: number; senderId?: string } = {}) => broker.handleInbound(chat as never, {
+  const say = (text: string, o: { replyTo?: number; senderId?: string; parentText?: string } = {}) => broker.handleInbound(chat as never, {
     id: `in-${++seq}`, chatId: GROUP_CHAT, isGroup: true, senderName: "x", senderId: o.senderId ?? OWNER_ID, text, rawText: text, timestamp: Date.now(),
-    ...(o.replyTo !== undefined ? { replyToId: chat.sent[o.replyTo - 1].id, replyToText: chat.sent[o.replyTo - 1].text } : {}),
+    ...(o.replyTo !== undefined ? { replyToId: chat.sent[o.replyTo - 1].id, replyToText: o.parentText ?? chat.sent[o.replyTo - 1].text } : {}),
   } as never);
   /** The result turn of an allowed action comes once its call has run. */
   const settled = () => vi.waitFor(() => expect(notes.length).toBeGreaterThan(0));
@@ -123,8 +123,9 @@ describe("an action request", () => {
     expect(h.chat.sent).toHaveLength(1);
     expect(h.chat.sent[0].text.split("\n")[0]).toBe("🔐 Permission request: start a background task: “Fix the build”");
     expect(h.chat.sent[0]).toMatchObject({ permissionPrompt: true });
-    expect(h.chat.sent[0].text).toContain("local tasks can read private memory");
-    expect(h.broker.views()[0].action?.summary).toContain("your own task");
+    // Short: what it does, and how to answer. No scope line.
+    expect(h.chat.sent[0].text).toBe("🔐 Permission request: start a background task: “Fix the build”\nthe brief\nReply ok to allow, no to deny (5 min).");
+    expect(h.broker.views()[0].action?.summary).toBe("start a background task: “Fix the build”");
     expect(h.broker.views()[0]).toMatchObject({ action: { tool: "task_spawn" }, command: "the brief", path: "" });
     expect(run).not.toHaveBeenCalled();
 
@@ -184,32 +185,42 @@ describe("an action request", () => {
     expect(run).toHaveBeenCalledTimes(1);
   });
 
-  it.each(["offline", "rejected"] as const)("declines an excerpt without its full web card (%s)", async (card) => {
+  // Deliberately relaxed at the owner's request (#949 made a cut call web-card-only):
+  // a call longer than the group message quotes is cut, says so, and a real reply
+  // allows it. The other #949 checks stay: the owner only, a real reply to the
+  // unedited request, normalized text.
+  it.each(["offline", "rejected"] as const)("asks a long call in the group even without the web card (%s), and a reply allows it", async (card) => {
     const h = harness({ card });
     const run = vi.fn(async () => "done");
-    const request = { sessionKey: GROUP, groupKey: GROUP, tool: "memory_write", summary: "save note", run };
-    expect(await h.broker.requestAction({ ...request, detail: "x".repeat(601) }))
-      .toMatchObject({ status: "denied", reason: expect.stringContaining("shorter") });
-    expect(h.broker.views()).toEqual([]);
-    expect(h.chat.sent).toEqual([]);
-    expect((await h.broker.requestAction({ ...request, detail: "x".repeat(600) })).status).toBe("pending");
-    expect(h.chat.sent[0].text).toContain("one group write");
+    expect((await h.broker.requestAction({ sessionKey: GROUP, groupKey: GROUP, tool: "memory_write", summary: "save note", detail: "x".repeat(601), run })).status).toBe("pending");
+    expect(h.chat.sent[0].text).toContain("(truncated, full text on the web)");
     expect(await h.say("ok", { replyTo: 1 })).toBe(true);
+    await h.settled();
     expect(run).toHaveBeenCalledOnce();
   });
 
-  it("only the full-detail card can allow an excerpt, even with the exact native parent", async () => {
+  it("a cut call is allowed by the owner's real reply; a member's reply, an edited parent, or no reply still allow nothing", async () => {
     const h = harness();
     const run = vi.fn(async () => "done");
     const detail = "x".repeat(601);
     await h.broker.requestAction({ sessionKey: GROUP, groupKey: GROUP, tool: "task_spawn", summary: "review", detail, run });
-    expect(h.chat.sent[0].text).toContain("allow only on the full web card");
-    expect(await h.say("ok", { replyTo: 1 })).toBe(true);
+    expect(h.chat.sent[0].text).toBe(`🔐 Permission request: review\n${"x".repeat(600)}… (truncated, full text on the web)\nReply ok to allow, no to deny (5 min).`);
+    expect(await h.say("ok", { replyTo: 1, senderId: MEMBER_ID })).toBe(false);
+    expect(await h.say("ok")).toBe(false);
     expect(run).not.toHaveBeenCalled();
     const [card] = h.broker.views();
     expect(card.command).toBe(detail);
-    expect(h.broker.decide(card.id, "once", "web")).toMatchObject({ ok: true });
+    expect(await h.say("ok", { replyTo: 1 })).toBe(true);
+    await h.settled();
     expect(run).toHaveBeenCalledOnce();
+
+    // A reply whose parent is not the request as posted closes it, cut or not.
+    const edited = harness();
+    const never = vi.fn(async () => "x");
+    await edited.broker.requestAction({ sessionKey: GROUP, groupKey: GROUP, tool: "task_spawn", summary: "review", detail, run: never });
+    expect(await edited.say("ok", { replyTo: 1, parentText: edited.chat.sent[0].text.replace("review", "reviewed") })).toBe(true);
+    expect(never).not.toHaveBeenCalled();
+    expect(edited.broker.views()).toEqual([]);
   });
 
   it("a call too long to show whole is not asked (nothing the owner approves is cut)", async () => {
@@ -224,8 +235,8 @@ describe("an action request", () => {
     const long = "d".repeat(23_990);
     expect((await h.broker.requestAction({ sessionKey: GROUP, groupKey: GROUP, tool: "t", summary: "s", detail: long, run })).status).toBe("pending");
     expect(h.broker.views()[0].command).toBe(long);
-    // The group message quotes its start and says the rest is on the card.
-    expect(h.chat.sent[0].text).toContain("the whole call is on the web card");
+    // The group message quotes its start and says it was cut.
+    expect(h.chat.sent[0].text).toContain("(truncated, full text on the web)");
   });
 
   it("all open calls' details together stay inside one web event, across groups", async () => {
@@ -421,7 +432,7 @@ describe("a summoned group's sub-session calls", () => {
     const svc = service();
     const tools = buildTaskOwnerTools({ service: () => svc, scope: () => undefined, askOwner: askOwnerFor(h.broker, OWNER_DM_KEY), ownerScope: OWNER_DM_KEY });
     await call(tools, "task_spawn", { title: "Fix", brief: "b".repeat(5000), model: "sonnet" });
-    expect(h.chat.sent[0].text).toContain("the whole call is on the web card");
+    expect(h.chat.sent[0].text).toContain("(truncated, full text on the web)");
     const card = h.broker.views()[0].command!;
     expect(JSON.parse(card)).toEqual({ title: "Fix", brief: "b".repeat(5000), model: "sonnet" });
     expect(h.chat.sent[0].text).toContain('"model": "sonnet"');

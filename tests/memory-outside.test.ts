@@ -16,7 +16,7 @@ afterAll(() => rmSync(ROOT, { recursive: true, force: true }));
 const { MemoryStore } = await import("../src/memory/store.js");
 const { MemoryLedger } = await import("../src/memory/ledger.js");
 const { openTomoDb, closeSharedTomoDbs, sharedTomoDb } = await import("../src/db/index.js");
-const { scanMemoryFiles, scanMemoryFilesAsync, recordOutsideEdits, planOutsideEdits } = await import("../src/memory/outside.js");
+const { scanMemoryFiles, scanMemoryFilesAsync, recordOutsideEdits, planOutsideEdits, outsideScanBasis } = await import("../src/memory/outside.js");
 const { runMemoryVerify } = await import("../src/memory/verify.js");
 const { selectVerifyRows, agedOut } = await import("../src/memory/verify-input.js");
 const { fixMissing, insertMemoryChecks } = await import("../src/memory/checks.js");
@@ -324,5 +324,69 @@ describe("review round 1", () => {
     let t = 0;
     const slow = await scanMemoryFilesAsync(mem, now, { yieldMs: 0, budgetMs: 5, clock: () => (t += 1) });
     expect(slow.complete).toBe(false);
+  });
+});
+
+describe("review round 2", () => {
+  it("of two overlapping scans only the one that starts from the current state commits: no phantom edit from the stale view", () => {
+    hand("a.md", topic("- a\n"));
+    scanNow();
+    const basis = outsideScanBasis(db());
+    const stale = scanMemoryFiles(mem, now + MIN);
+    hand("a.md", topic("- a, by hand\n"));
+    expect(scanNow().recorded).toBe(1);
+    expect(recordOutsideEdits(db(), stale, now, basis)).toEqual({ baseline: false, recorded: 0, partial: false, superseded: true });
+    expect(outsideRows()).toHaveLength(1);
+    expect(scanNow().recorded).toBe(0);
+  });
+
+  it("a move onto a path whose known file was deleted by hand records that deletion", () => {
+    hand("a.md", topic("- a\n"));
+    hand("b.md", topic("- b\n"));
+    scanNow();
+    unlinkSync(join(mem, "b.md"));
+    writer().move(OWNER, "a.md", "b.md");
+    expect(scanNow().recorded).toBe(1);
+    expect(outsideRows()).toMatchObject([{ path: "b.md", tool: "delete", before_version: memoryVersion(topic("- b\n")), after_version: null }]);
+  });
+
+  it("a folder named like a file (x.md/) replaced by a link keeps what was known under it", () => {
+    mkdirSync(join(mem, "x.md"));
+    hand("x.md/c.md", topic("- c\n"));
+    scanNow();
+    const elsewhere = join(dir, "elsewhere");
+    mkdirSync(elsewhere);
+    rmSync(join(mem, "x.md"), { recursive: true });
+    symlinkSync(elsewhere, join(mem, "x.md"));
+    expect(scanNow()).toEqual({ baseline: false, recorded: 0, partial: false });
+    expect(db().all<{ path: string }>("SELECT path FROM memory_file_versions ORDER BY path").map((r) => r.path)).toContain("x.md/c.md");
+  });
+
+  it("a file present but unreadable at the first baseline is not reported as created once it becomes readable", () => {
+    hand("a.md", topic("- a\n"));
+    const other = join(dir, "a-second-name.md");
+    linkSync(join(mem, "a.md"), other);
+    expect(scanNow().baseline).toBe(true);
+    unlinkSync(other);
+    expect(scanNow().recorded).toBe(0);
+    // Readable from now on: a later hand edit is an edit as usual.
+    hand("a.md", topic("- a, by hand\n"));
+    expect(scanNow().recorded).toBe(1);
+  });
+
+  it("the daemon's budget counts the walk's own time: a busy event loop does not make it partial; a wall-clock ceiling still ends it", async () => {
+    for (let i = 0; i < 20; i++) hand(`f${i}.md`, `- ${i}\n`);
+    const busy = async (opts: { wallMs?: number }) => {
+      let t = 0;
+      let done = false;
+      // Others hold the event loop 3 s at every pause.
+      const tick = () => { if (!done) { t += 3000; setImmediate(tick); } };
+      setImmediate(tick);
+      try { return await scanMemoryFilesAsync(mem, now, { yieldMs: 0, clock: () => t, ...opts }); } finally { done = true; }
+    };
+    const scan = await busy({});
+    expect(scan.complete).toBe(true);
+    expect(scan.files).toHaveLength(20);
+    expect((await busy({ wallMs: 10_000 })).complete).toBe(false);
   });
 });

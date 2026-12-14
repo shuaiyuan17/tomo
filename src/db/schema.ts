@@ -276,7 +276,10 @@ export const TOMO_DB_MIGRATIONS: readonly Migration[] = [
         -- ledger_id, when the last complete scan ran and the highest
         -- memory_writes id it accounted for (NULL: no baseline yet, the
         -- first complete scan takes one silently); tried_at / partial, the
-        -- last attempt and whether it was incomplete.
+        -- last attempt and whether it was incomplete; seq, bumped by each
+        -- complete scan's commit (a scan that started from an older seq
+        -- does not commit). memory_file_versions.version '' means present
+        -- but never readable.
         CREATE TABLE memory_file_versions (
           key TEXT PRIMARY KEY,
           path TEXT NOT NULL,
@@ -287,7 +290,8 @@ export const TOMO_DB_MIGRATIONS: readonly Migration[] = [
           at INTEGER,
           ledger_id INTEGER,
           tried_at INTEGER NOT NULL,
-          partial INTEGER NOT NULL DEFAULT 0
+          partial INTEGER NOT NULL DEFAULT 0,
+          seq INTEGER NOT NULL DEFAULT 0
         ) STRICT;
       `);
     },

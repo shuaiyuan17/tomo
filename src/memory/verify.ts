@@ -42,7 +42,7 @@ import { isGroupSessionKey } from "../sessions/keys.js";
 import { groupRecallSourcesOf } from "../mcp/recall-tools.js";
 import type { SessionStore } from "../sessions/store.js";
 import { attributeCorrection, insertMemoryChecks } from "./checks.js";
-import { hasOutsideSchema, recordOutsideEdits, scanMemoryFilesAsync, type MemoryScan, type OutsideResult } from "./outside.js";
+import { hasOutsideSchema, outsideScanBasis, recordOutsideEdits, scanMemoryFilesAsync, type MemoryScan, type OutsideResult } from "./outside.js";
 import { dueRecheckFiles, pickRecheckFiles, markRecheckOffered, readRecheckItems, RECHECK_FILES_PER_NIGHT, RECHECK_MAX_BYTES, RECHECK_SYSTEM_PROMPT, RecheckReport, recheckPrompt, recordRechecks, type RecheckCandidate, type RecheckItem } from "./recheck.js";
 import type { MemoryStore } from "./store.js";
 import { ageOutUnverified, chunkVerifyRows, countVerifyAttempt, giveUpUnverified, refundVerifyAttempt, selectVerifyRows, VERIFY_CHUNK_MAX_BYTES, VERIFY_CHUNK_MAX_ROWS, VERIFY_NIGHT_MAX_BYTES, verifyRowFile, type VerifyChunk } from "./verify-input.js";
@@ -292,9 +292,11 @@ export const RECHECK_SKIPPED = {
 async function scanBeforeClaim(deps: MemoryVerifyDeps, db: () => TomoDb, started: number): Promise<{ scan?: MemoryScan; outside?: OutsideResult; due: RecheckCandidate[] }> {
   if (!deps.memoryDir) return { due: [] };
   let scan: MemoryScan;
+  let basis: number;
   try {
     const conn = db();
     if (!hasOutsideSchema(conn)) return { due: [] };
+    basis = outsideScanBasis(conn);
     // In the daemon: a walk that hands the event loop back, so chat handling goes on meanwhile.
     scan = await scanMemoryFilesAsync(deps.memoryDir, started, deps.scanYieldMs !== undefined ? { yieldMs: deps.scanYieldMs } : {});
   } catch (err) {
@@ -303,9 +305,10 @@ async function scanBeforeClaim(deps: MemoryVerifyDeps, db: () => TomoDb, started
   }
   let outside: OutsideResult | undefined;
   try {
-    outside = recordOutsideEdits(db(), scan, started);
+    outside = recordOutsideEdits(db(), scan, started, basis);
     // Counts only: never a path.
-    if (outside.partial) log.info("Memory check: the memory folder scan was incomplete; outside edits are looked for again next night");
+    if (outside.superseded) log.info("Memory check: another scan of the memory folder committed first; this one's view is not recorded");
+    else if (outside.partial) log.info("Memory check: the memory folder scan was incomplete; outside edits are looked for again next night");
     else if (outside.baseline) log.info({ files: scan.files.length }, "Memory check: took the first baseline of memory file versions");
     else if (outside.recorded > 0) log.info({ recorded: outside.recorded }, "Memory check: recorded edits made outside the memory tools");
   } catch (err) {

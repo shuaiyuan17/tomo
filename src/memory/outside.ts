@@ -45,6 +45,8 @@ import { OUTSIDE_ORIGIN } from "./origin.js";
 
 /** How long the nightly scan may walk the memory folder (it reads every file once). */
 export const OUTSIDE_SCAN_BUDGET_MS = 10_000;
+/** However busy the daemon is, the walk ends (incomplete) after this long on the clock. */
+export const OUTSIDE_SCAN_WALL_MS = 2 * 60 * 1000;
 /** The daemon's walk hands the event loop back at least this often. */
 export const OUTSIDE_SCAN_YIELD_MS = 10;
 
@@ -79,8 +81,7 @@ export function scanCovers(path: string): boolean {
  * The walk, as steps: it yields between files (the async driver gives the
  * event loop a turn there, the sync one goes straight on).
  */
-function* walkSteps(root: string, now: () => number, budgetMs: number, out: MemoryScan): Generator<void, void, void> {
-  const deadline = now() + budgetMs;
+function* walkSteps(root: string, overBudget: () => boolean, out: MemoryScan): Generator<void, void, void> {
   const walk = function* (relDir: string, depth: number): Generator<void, void, void> {
     let names: string[];
     try { names = readdirSync(relDir ? join(root, relDir) : root); } catch (err) {
@@ -90,7 +91,7 @@ function* walkSteps(root: string, now: () => number, budgetMs: number, out: Memo
     names.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
     for (const name of names) {
       if (!out.complete) return;
-      if (now() > deadline) { out.complete = false; return; }
+      if (overBudget()) { out.complete = false; return; }
       if (name.startsWith(".")) continue;
       const rel = relDir ? `${relDir}/${name}` : name;
       if (isPeopleMemoryPath(rel) || isIncomingMemoryPath(rel)) continue;
@@ -101,9 +102,10 @@ function* walkSteps(root: string, now: () => number, budgetMs: number, out: Memo
         continue;
       }
       if (st.isSymbolicLink()) {
-        // Not followed. A linked file, or everything under a linked folder, is not known.
+        // Not followed. A linked file is not known, nor is anything the path
+        // held below it (it may have been a folder, whatever its name).
         if (scanCovers(rel)) out.files.push({ path: rel, bytes: 0 });
-        else out.opaque.push(rel);
+        out.opaque.push(rel);
         continue;
       }
       if (st.isDirectory()) {
@@ -135,7 +137,8 @@ function startScan(memoryDir: string, now: number): { root: string; out: MemoryS
 /** Walk the memory folder in one go (the CLI's dry run, tests). Throws when the folder cannot be resolved. */
 export function scanMemoryFiles(memoryDir: string, now: number, budgetMs = OUTSIDE_SCAN_BUDGET_MS, clock: () => number = Date.now): MemoryScan {
   const { root, out } = startScan(memoryDir, now);
-  const steps = walkSteps(root, clock, budgetMs, out);
+  const start = clock();
+  const steps = walkSteps(root, () => clock() - start > budgetMs, out);
   while (!steps.next().done) { /* no pause */ }
   out.files.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
   return out;
@@ -143,17 +146,25 @@ export function scanMemoryFiles(memoryDir: string, now: number, budgetMs = OUTSI
 
 /**
  * The daemon's walk: the same, handing the event loop back (setImmediate)
- * whenever it has run `yieldMs` since the last pause, inside the same overall
- * budget. Rejects when the folder cannot be resolved.
+ * whenever it has run `yieldMs` since the last pause. The budget counts the
+ * walk's own time only, not the time others had the event loop (a busy
+ * daemon does not make the scan partial); a wall-clock ceiling
+ * (OUTSIDE_SCAN_WALL_MS) still ends it. Rejects when the folder cannot be resolved.
  */
-export async function scanMemoryFilesAsync(memoryDir: string, now: number, opts: { budgetMs?: number; yieldMs?: number; clock?: () => number } = {}): Promise<MemoryScan> {
+export async function scanMemoryFilesAsync(memoryDir: string, now: number, opts: { budgetMs?: number; wallMs?: number; yieldMs?: number; clock?: () => number } = {}): Promise<MemoryScan> {
   const clock = opts.clock ?? Date.now;
   const { root, out } = startScan(memoryDir, now);
   const yieldMs = opts.yieldMs ?? OUTSIDE_SCAN_YIELD_MS;
-  let last = clock();
-  const steps = walkSteps(root, clock, opts.budgetMs ?? OUTSIDE_SCAN_BUDGET_MS, out);
+  const budgetMs = opts.budgetMs ?? OUTSIDE_SCAN_BUDGET_MS;
+  const wallMs = opts.wallMs ?? OUTSIDE_SCAN_WALL_MS;
+  const wallStart = clock();
+  /** The walk's own time before the current stretch, and when that stretch began. */
+  let spent = 0;
+  let last = wallStart;
+  const steps = walkSteps(root, () => spent + (clock() - last) > budgetMs || clock() - wallStart > wallMs, out);
   while (!steps.next().done) {
     if (clock() - last >= yieldMs) {
+      spent += clock() - last;
       await new Promise<void>((resolve) => setImmediate(resolve));
       last = clock();
     }
@@ -197,16 +208,24 @@ export interface OutsideScanState {
   /** When the last scan was attempted, and whether it was incomplete. */
   triedAt: number;
   partial: boolean;
+  /** Bumped by every complete scan's commit: what a scan started from (outsideScanBasis). */
+  seq: number;
+}
+
+/** The scan state a scan starts from: read before the walk, checked by its commit (recordOutsideEdits). */
+export function outsideScanBasis(db: TomoDb): number {
+  return Number(db.get<{ seq: number }>("SELECT seq FROM memory_outside_scan WHERE one = 1")?.seq ?? 0);
 }
 
 /** The scan state, or undefined when no scan was ever attempted. */
 export function readOutsideScanState(db: TomoDb): OutsideScanState | undefined {
-  const r = db.get<{ at: number | null; ledger_id: number | null; tried_at: number; partial: number }>("SELECT at, ledger_id, tried_at, partial FROM memory_outside_scan WHERE one = 1");
+  const r = db.get<{ at: number | null; ledger_id: number | null; tried_at: number; partial: number; seq: number }>("SELECT at, ledger_id, tried_at, partial, seq FROM memory_outside_scan WHERE one = 1");
   if (!r) return undefined;
   return {
     ...(r.at !== null && r.ledger_id !== null ? { complete: { at: Number(r.at), ledgerId: Number(r.ledger_id) } } : {}),
     triedAt: Number(r.tried_at),
     partial: Number(r.partial) === 1,
+    seq: Number(r.seq),
   };
 }
 
@@ -228,7 +247,8 @@ export function planOutsideEdits(db: TomoDb, scan: MemoryScan): OutsidePlan | un
   const edits: OutsideEdit[] = [];
   /** A known version that differs from what a tool found: something else changed the file in between. */
   const between = (path: string, known: string | null, found: string | null) => {
-    if (known === found) return;
+    // UNKNOWN_VERSION: present, never read: nothing can be told against it.
+    if (known === found || known === UNKNOWN_VERSION) return;
     if (known === null) edits.push({ path, kind: "created", afterVersion: found! });
     else if (found === null) edits.push({ path, kind: "deleted", beforeVersion: known });
     else edits.push({ path, kind: "changed", beforeVersion: known, afterVersion: found });
@@ -264,7 +284,9 @@ export function planOutsideEdits(db: TomoDb, scan: MemoryScan): OutsidePlan | un
       if (!state && !late) continue;
       // The snapshot of a complete scan holds every covered file: a key it
       // lacks (and no write since) was absent.
-      if (state && tool && !underOpaque(key) && !(r.tool === "move" && side.after !== null)) between(side.path, known?.version ?? null, side.before);
+      // A move's destination too: the move never overwrites, so a file known
+      // there was removed by something else first.
+      if (state && tool && !underOpaque(key)) between(side.path, known?.version ?? null, side.before);
       expected.set(key, { path: side.path, version: side.after });
       if (late) inFlight.add(key);
     }
@@ -273,7 +295,8 @@ export function planOutsideEdits(db: TomoDb, scan: MemoryScan): OutsidePlan | un
   if (!state) {
     // The first baseline: what is on disk, except what a tool wrote during the
     // walk, which takes the ledger's version (the cursor covers those writes).
-    for (const [key, f] of disk) if (!inFlight.has(key) && f.version !== undefined) snapshot.set(key, { path: f.path, version: f.version });
+    // A file present but not readable is remembered as present (version unknown).
+    for (const [key, f] of disk) if (!inFlight.has(key)) snapshot.set(key, { path: f.path, version: f.version ?? UNKNOWN_VERSION });
     for (const key of inFlight) snapshot.set(key, expected.get(key)!);
     return { baseline: true, edits: [], snapshot: known(snapshot), ledgerId: maxId };
   }
@@ -287,10 +310,12 @@ export function planOutsideEdits(db: TomoDb, scan: MemoryScan): OutsidePlan | un
       // linked folder, or it could not be read safely. What the ledger says
       // stands; the next scan looks again.
       if (wantVersion !== null) snapshot.set(key, { path: want!.path, version: wantVersion });
+      // Present but unreadable, and not known before: remembered as present.
+      else if (seen !== undefined) snapshot.set(key, { path: seen.path, version: UNKNOWN_VERSION });
       continue;
     }
     if (seen === undefined) {
-      if (wantVersion !== null) edits.push({ path: want!.path, kind: "deleted", beforeVersion: wantVersion });
+      if (wantVersion !== null) edits.push({ path: want!.path, kind: "deleted", ...(wantVersion !== UNKNOWN_VERSION ? { beforeVersion: wantVersion } : {}) });
       continue;
     }
     const v = seen.version!;
@@ -299,6 +324,9 @@ export function planOutsideEdits(db: TomoDb, scan: MemoryScan): OutsidePlan | un
   }
   return { baseline: false, edits, snapshot: known(snapshot), ledgerId: maxId };
 }
+
+/** The snapshot's version for a file seen present but never read (unreadable, refused): its first readable version is taken silently. */
+const UNKNOWN_VERSION = "";
 
 /** The snapshot entries with a version (an absent file has no row). */
 function known(m: Map<string, { path: string; version: string | null }>): Map<string, { path: string; version: string }> {
@@ -314,16 +342,24 @@ export interface OutsideResult {
   recorded: number;
   /** The scan was incomplete: nothing decided, nothing recorded (the attempt is noted for status). */
   partial: boolean;
+  /** Another scan committed after this one started: its view is stale, nothing was recorded. */
+  superseded?: true;
 }
 
 /**
  * Plan and record, in one write transaction: one `outside` row per edit (no
  * text, `not-checked`, at `now`: when it was found), then the new snapshot and
  * the ledger id it accounts for (the rows just recorded included). An
- * incomplete scan only notes the attempt. Throws on a database error.
+ * incomplete scan only notes the attempt. `basis` (outsideScanBasis, read
+ * before the walk): when another scan has committed since, nothing is
+ * recorded (superseded). Throws on a database error.
  */
-export function recordOutsideEdits(db: TomoDb, scan: MemoryScan, now: number): OutsideResult {
+export function recordOutsideEdits(db: TomoDb, scan: MemoryScan, now: number, basis?: number): OutsideResult {
   return db.transaction(() => {
+    // Two scans that overlap (the daemon's and a manual run's): only the one
+    // that still starts from the current state commits; the other's view of
+    // the disk may predate the first one's snapshot.
+    if (basis !== undefined && outsideScanBasis(db) !== basis) return { baseline: false, recorded: 0, partial: false, superseded: true as const };
     const plan = planOutsideEdits(db, scan);
     if (!plan) {
       db.run(
@@ -343,8 +379,8 @@ export function recordOutsideEdits(db: TomoDb, scan: MemoryScan, now: number): O
     for (const [key, v] of plan.snapshot) db.run("INSERT INTO memory_file_versions (key, path, version) VALUES (?, ?, ?)", key, v.path, v.version);
     const ledgerId = Number(db.get<{ id: number | null }>("SELECT max(id) AS id FROM memory_writes")?.id ?? 0);
     db.run(
-      `INSERT INTO memory_outside_scan (one, at, ledger_id, tried_at, partial) VALUES (1, ?, ?, ?, 0)
-       ON CONFLICT (one) DO UPDATE SET at = excluded.at, ledger_id = excluded.ledger_id, tried_at = excluded.tried_at, partial = 0`,
+      `INSERT INTO memory_outside_scan (one, at, ledger_id, tried_at, partial, seq) VALUES (1, ?, ?, ?, 0, 1)
+       ON CONFLICT (one) DO UPDATE SET at = excluded.at, ledger_id = excluded.ledger_id, tried_at = excluded.tried_at, partial = 0, seq = seq + 1`,
       now, ledgerId, now,
     );
     return { baseline: plan.baseline, recorded: plan.edits.length, partial: false };

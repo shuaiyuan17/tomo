@@ -9,7 +9,7 @@
 // reason, and a verdict on a lens that does not apply to a change (evidence or
 // temporal on a group's or a task's write) is dropped: that lens is reported
 // as not checked for it, whatever the model says.
-import { MEMORY_CHECK_LENSES, meaningfulLines, type MemoryCheckFinding, type MemoryCheckLens, type MemoryCheckVerdict } from "./checks.js";
+import { MEMORY_CHECK_LENSES, removedSomething, type MemoryCheckFinding, type MemoryCheckLens, type MemoryCheckVerdict } from "./checks.js";
 import { applicableLenses, verifyRowFile, type VerifyRow } from "./verify-input.js";
 
 /** One lens's verdict on an entry, as `report_checks` takes it. */
@@ -138,14 +138,14 @@ export class VerifyReport {
    * The changes the check saw as the owner correcting a stored value: the
    * evidence lens passed them and said so (a correction it could not back is
    * not counted). Only covered ones, and of those only `onlyIds`; and only a
-   * change that removed something to correct (meaningful removed lines, the
-   * rule the attribution matches by): a grouped entry's flag does not mark
-   * the pure additions in its group.
+   * change that removed something to correct (removedSomething: any
+   * non-blank, non-frontmatter line, short ones included): a grouped entry's
+   * flag does not mark the pure additions in its group.
    */
   corrections(onlyIds?: ReadonlySet<number>): number[] {
     return this.covered()
       .filter((id) => !onlyIds || onlyIds.has(id))
-      .filter((id) => meaningfulLines(this.rows.get(id)!.removed ?? "").length > 0)
+      .filter((id) => removedSomething(this.rows.get(id)!.removed))
       .filter((id) => {
         const j = this.verdicts.get(`${id}:evidence`);
         return j?.verdict === "pass" && j.correction === true;

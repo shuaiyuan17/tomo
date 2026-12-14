@@ -166,6 +166,18 @@ describe("the evidence lens marks a correction", () => {
     expect(correctionSummary(db(), 0).total).toBe(1);
   });
 
+  it("a correction that removed only a short line still counts (it has no earlier write to match: never seen)", async () => {
+    const s = writer();
+    s.writeFile(OWNER, "a.md", topic("- Mar 4\n"), "new");
+    now += MIN;
+    await check(allPass);
+    s.strReplace(OWNER, "a.md", "- Mar 4", "- Mar 5");
+    now += MIN;
+    const r = await check((list) => list.map((id) => ({ ids: [id], evidence: { verdict: "pass", correction: true }, temporal: pass, preservation: pass, placement: pass })));
+    expect(r.corrections).toBe(1);
+    expect(correctionSummary(db(), 0)).toMatchObject({ total: 1, neverSeen: 1 });
+  });
+
   it("follows the corrected line back through a move; a re-check finding that quoted it first counts as flagged", async () => {
     const s = writer();
     s.writeFile(as("upkeep:2026-W49"), "notes.md", topic(`${OLD}\n`), "new");

@@ -254,6 +254,17 @@ export function meaningfulLines(text: string): string[] {
     .filter((l) => l.length >= OVERLAP_MIN_CHARS);
 }
 
+/**
+ * Did a write remove anything a correction could be about: a non-blank line
+ * that is not frontmatter (its `---` fences or `key: value` lines)? Short
+ * lines count ("- Mar 4"): unlike matching, flagging needs no length.
+ */
+export function removedSomething(removed: string | null | undefined): boolean {
+  return (removed ?? "").split("\n")
+    .map((l) => l.trim())
+    .some((l) => l !== "" && l !== "---" && !/^[A-Za-z_][\w-]*:( |$)/.test(l));
+}
+
 /** Does a meaningful line of `quoted` contain, or lie inside, a meaningful line of `diff`? */
 export function linesOverlap(quoted: string, diff: string): boolean {
   const left = meaningfulLines(quoted);

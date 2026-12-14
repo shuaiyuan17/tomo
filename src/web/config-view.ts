@@ -66,7 +66,7 @@ export const SHOWN_STRING_PATHS: ShownPath[] = [
   shown("model"), shown("effort"), shown("city"), shown("timezone"), shown("workspaceDir"),
   shown("owner.name"), shown("owner.telegram"), shown("owner.imessage"), shown("owner.timezone"),
   shown("lcm.groupCompactStyle"), shown("web.ownerIdentity"), shown("web.externalOrigin"), shown("web.tailnetPairing"), shown("web.tailnetOwner"),
-  shown("writeRoots"), shown("denyPaths"), shown("denyReadPaths"), shown("groupShellAllowlist"), shown("mcpAllowedTools"),
+  shown("writeRoots"), shown("denyPaths"), shown("denyReadPaths"), shown("groupShellAllowlist"), shown("groupFullAccess"), shown("mcpAllowedTools"),
   shown("continuityScript"), shown("continuityScript.path"), shown("plugins"),
   shown("sessionModelOverrides.*", MODEL_ID, SESSION_KEY),
   shown("sessionEffortOverrides.*", EFFORT_LEVEL, SESSION_KEY),

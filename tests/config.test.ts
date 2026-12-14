@@ -582,6 +582,15 @@ describe("groupSandbox", () => {
     expect(effectiveGroupSandbox(config.groupSandbox, config.groupShellAllowlist).groups["group:test-1"])
       .toEqual({ extraRead: [], extraWrite: [], unsandboxed: true });
   });
+
+  it("reads groupFullAccess as a list of group keys, empty by default, never widened from groupShellAllowlist", async () => {
+    expect((await load({ groupShellAllowlist: ["group:test-1"] })).config.groupFullAccess).toEqual([]);
+    const { config } = await load({ groupFullAccess: ["group:test-2"] });
+    expect(config.groupFullAccess).toEqual(["group:test-2"]);
+    const bad = await load({ groupFullAccess: "group:test-2" });
+    expect(bad.config.groupFullAccess).toEqual([]);
+    expect(bad.configIssues.join("\n")).toContain("groupFullAccess");
+  });
 });
 
 // One `describe` per config section that has its own parser and defaults.

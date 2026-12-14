@@ -5,6 +5,7 @@ Tomo runs the Claude Agent SDK with permissions bypassed, so in your own DM the 
 - [Private memory and group turns](#private-memory-and-group-turns)
 - [Per-group sandbox settings](#per-group-sandbox-settings)
 - [Permission requests from groups](#permission-requests-from-groups)
+- [Full access for a group (`groupFullAccess`)](#full-access-for-a-group-groupfullaccess)
 - [Credential broker](#credential-broker)
 - [Per-agent permission scoping (`agentProfiles`)](#per-agent-permission-scoping-agentprofiles)
 - [Agent CLI tasks](#agent-cli-tasks)
@@ -105,6 +106,23 @@ These stay refused, without asking. They would bring private things into a group
 - `MEMORY.md` (it is in every conversation's prompt), `~/.tomo/config.json` and the sandbox config, `.claude/` settings and hooks, and the Bash sandbox itself.
 
 A turn that mixes several chats (a batch spanning two groups, or you and a group) cannot be asked about in one group, so its refusals stand.
+
+## Full access for a group (`groupFullAccess`)
+
+For a group you trust completely and do not want to be asked about, list its session key in `groupFullAccess`:
+
+```json
+{ "groupFullAccess": ["telegram:-1001234567890"] }
+```
+
+A listed group's turns (its own session, or the group summoned into your DM) **never post a permission request**:
+
+- Every call in [Calls a group turn may not make by itself](#calls-a-group-turn-may-not-make-by-itself) runs at once, exactly as it would after your `ok`: a summoned group's `task_spawn` starts a task that is yours (a local task can read private memory), and memory writes and moves outside the group's own folder go through.
+- Its shell runs unsandboxed, as with `unsandboxed: true`, so `request_permission` has nothing to ask for. **That is full trust**: the shell can read any file you can, `memory/private/` and `data/` included.
+
+What stays refused is everything above that is refused rather than asked about: the memory tools and the file tools still keep `memory/private/`, `data/`, other groups' memory folders and `MEMORY.md` out of reach; `task_status` / `task_cancel` / `task_message`, `request_credential`, recall of your DM history and the claude.ai connectors stay refused; slash commands from anyone but you are still ignored. A turn that mixes several chats gets nothing from the list.
+
+Nothing is listed by default. A group that is only `unsandboxed` (or in the older `groupShellAllowlist`) is still asked as before: `groupFullAccess` is a separate list, so upgrading widens no group by itself.
 
 ## Credential broker
 

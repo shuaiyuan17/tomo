@@ -1010,7 +1010,7 @@ export class Agent {
    * grants live on this session's turns.
    */
   groupSandboxFor(sessionKey: string, opts: { once: boolean } = { once: true }): GroupSandboxConfig {
-    const base = effectiveGroupSandbox(config.groupSandbox, config.groupShellAllowlist);
+    const base = effectiveGroupSandbox(config.groupSandbox, config.groupShellAllowlist, config.groupFullAccess);
     return opts.once ? this.permissionBroker.withOnceGrants(base, sessionKey) : base;
   }
 

@@ -56,6 +56,7 @@ const {
   PRIVATE_MEMORY_SUMMONED_DENIAL,
 } = await import("../src/agent/permissions.js");
 const { MIXED_AUDIENCE_KEY } = await import("../src/agent/audience.js");
+const { groupMemoryDir } = await import("../src/workspace/memory-index.js");
 const { barredSearchDenialReason, harnessDataDenialReason, isPrivateAttachmentPath } = await import("../src/agent/private-memory-guard.js");
 const { config } = await import("../src/config.js");
 const { effectiveGroupSandbox } = await import("../src/agent/group-fs-policy.js");
@@ -166,16 +167,18 @@ function hookFor(
   opts?: {
     sessionKey?: string;
     groupShellAllowlist?: () => readonly string[] | undefined;
+    groupFullAccess?: () => readonly string[] | undefined;
     scopedCallerKey?: () => string | undefined;
   },
 ): PreToolUseHook {
   const list = opts?.groupShellAllowlist;
+  const full = opts?.groupFullAccess;
   const hooks = privateMemoryGuardHooks(
     opts?.sessionKey ?? "dm:shuai",
     bar,
     undefined,
     // The legacy allowlist, read the way sdk-options reads it.
-    list ? () => effectiveGroupSandbox(undefined, list()) : undefined,
+    list || full ? () => effectiveGroupSandbox(undefined, list?.(), full?.()) : undefined,
     opts?.scopedCallerKey,
   ) as {
     PreToolUse: Array<{ hooks: PreToolUseHook[] }>;
@@ -899,6 +902,47 @@ describe("privateMemoryGuardHooks - Monitor, Workflow and schedulers on a barred
   it("leaves them alone on the owner's own turn", async () => {
     const hook = hookFor(() => null);
     for (const call of calls) expect(await hook(call), call.tool_name).toEqual({});
+  });
+});
+
+// ---------------------------------------------------------------------------
+// groupFullAccess: Bash unsandboxed, as for the allowlist; every file-tool
+// guard that refuses (private memory, data/, other groups' memory) unchanged.
+// ---------------------------------------------------------------------------
+
+describe("privateMemoryGuardHooks - groupFullAccess", () => {
+  const FULL_KEY = "telegram:-100555";
+  const OTHER_KEY = "telegram:-100666";
+  const cfg = config as unknown as { tomoHome?: string; sessionsDir?: string };
+  beforeEach(() => { cfg.tomoHome = "/th"; cfg.sessionsDir = "/th/data/sessions"; });
+  afterEach(() => { delete cfg.tomoHome; delete cfg.sessionsDir; });
+
+  it("runs a listed group's Bash unsandboxed, its own session and summoned into the owner's", async () => {
+    expect(await hookFor(() => "group-session", { sessionKey: FULL_KEY, groupFullAccess: () => [FULL_KEY] })(INNOCUOUS_BASH)).toEqual({});
+    const summoned = hookFor(() => "summoned-turn", { sessionKey: "dm:shuai", groupFullAccess: () => [FULL_KEY], scopedCallerKey: () => FULL_KEY });
+    expect(await summoned(INNOCUOUS_BASH)).toEqual({});
+  });
+
+  it("still sandboxes an unlisted group, and a mixed batch", async () => {
+    expect(rewritten(await hookFor(() => "group-session", { sessionKey: OTHER_KEY, groupFullAccess: () => [FULL_KEY] })(INNOCUOUS_BASH))).toBe("SANDBOXED:ls -la /tmp");
+    const mixed = hookFor(() => "summoned-turn", { sessionKey: "dm:shuai", groupFullAccess: () => [FULL_KEY, "dm:shuai", MIXED_AUDIENCE_KEY], scopedCallerKey: () => MIXED_AUDIENCE_KEY });
+    expect(rewritten(await mixed(INNOCUOUS_BASH))).toBe("SANDBOXED:ls -la /tmp");
+  });
+
+  it("keeps the file tools off private memory, data/ and another group's memory", async () => {
+    for (const bar of ["group-session", "summoned-turn"] as const) {
+      const hook = hookFor(() => bar, { sessionKey: bar === "group-session" ? FULL_KEY : "dm:shuai", groupFullAccess: () => [FULL_KEY], scopedCallerKey: () => FULL_KEY });
+      for (const call of [
+        PRIVATE_READ, PRIVATE_GLOB,
+        { tool_name: "Write", tool_input: { file_path: "/ws/memory/private/x.md", content: "x" } },
+        { tool_name: "Read", tool_input: { file_path: "/th/data/inbox.jsonl" } },
+        { tool_name: "Read", tool_input: { file_path: "/th/data/sessions/dm_owner.jsonl" } },
+        { tool_name: "Read", tool_input: { file_path: `/ws/memory/${groupMemoryDir(OTHER_KEY)}/notes.md` } },
+      ]) {
+        expect(decision(await hook({ ...call, tool_input: { ...call.tool_input } })), `${bar} ${JSON.stringify(call)}`).toBe("deny");
+      }
+      expect(await hook(PUBLIC_READ)).toEqual({});
+    }
   });
 });
 

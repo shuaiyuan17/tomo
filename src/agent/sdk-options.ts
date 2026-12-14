@@ -494,8 +494,8 @@ export function sessionHookArgs(
     pluginDirs: session.pluginDirs,
     // Read from config per call, not snapshotted: a config reload mid-session
     // takes effect on the next tool call rather than the next session.
-    // The legacy `groupShellAllowlist` is folded in on read (unsandboxed).
-    groupSandbox: sessionContext?.groupSandbox ?? (() => effectiveGroupSandbox(config.groupSandbox, config.groupShellAllowlist)),
+    // The legacy `groupShellAllowlist` and `groupFullAccess` are folded in on read (unsandboxed).
+    groupSandbox: sessionContext?.groupSandbox ?? (() => effectiveGroupSandbox(config.groupSandbox, config.groupShellAllowlist, config.groupFullAccess)),
     noteCall: sessionContext?.noteSandboxedCall,
     // Which group is steering a summoned turn, so the group's entry is judged
     // against that group's key rather than the owner's dm: key.

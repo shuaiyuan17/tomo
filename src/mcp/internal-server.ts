@@ -21,6 +21,7 @@ import { join } from "node:path";
 import { isDmSessionKey, isGroupSessionKey, isTaskSessionKey, taskIdFromSessionKey, taskSessionKey } from "../sessions/keys.js";
 import { contentFileRules } from "../memory/content-file.js";
 import { buildTaskOwnerTools, buildTaskSelfTools } from "./subsession-tools.js";
+import { askOwnerUnlessFullAccess, hasGroupFullAccess } from "../permissions/full-access.js";
 import { ownerSessionKey } from "../owner.js";
 import { homeService } from "../home/service.js";
 import { watchBus } from "../watch/bus.js";
@@ -87,19 +88,22 @@ export function buildTomoInternalTools(agent: Agent, callerSessionKey: string): 
   /**
    * A call a group turn may not make by itself, put to the owner in that
    * group (PermissionBroker.requestAction). Undefined when no single group can
-   * be asked: the caller's own refusal stands.
+   * be asked: the caller's refusal stands. A group listed in
+   * `groupFullAccess` is not asked: the call runs at once (permissions/full-access.ts).
    */
-  const askOwner = async (request: { tool: string; summary: string; detail?: string }, run: () => Promise<string>) => {
-    const groupKey = askingGroup();
-    if (!groupKey) return undefined;
-    const result = await agent.permissionBroker.requestAction({ sessionKey: callerSessionKey, groupKey, ...request, run });
-    if (result.status === "denied") return { content: [{ type: "text" as const, text: `${request.tool} was not run: ${result.reason}` }], isError: true };
-    const pending = result.status === "pending" ? result : undefined;
-    return { content: [{ type: "text" as const, text: JSON.stringify({
-      status: "pending_owner", id: pending?.id, code: pending?.code,
-      note: `A group turn cannot make this call by itself, so it was put to the owner as a permission request in this group${pending?.note ? ` (${pending.note})` : ""}. Nothing has been done yet. If they allow it, the harness makes the call exactly as you asked and a <tomo-event type="permission"> brings you the result; if not, that event says so. Do not call it again or wait: say you asked the owner, and end the turn.`,
-    }) }] };
-  };
+  const askOwner = askOwnerUnlessFullAccess({
+    group: askingGroup,
+    fullAccess: (groupKey) => hasGroupFullAccess(groupKey, config.groupFullAccess),
+    ask: async (groupKey, request, run) => {
+      const result = await agent.permissionBroker.requestAction({ sessionKey: callerSessionKey, groupKey, ...request, run });
+      if (result.status === "denied") return { content: [{ type: "text" as const, text: `${request.tool} was not run: ${result.reason}` }], isError: true };
+      const pending = result.status === "pending" ? result : undefined;
+      return { content: [{ type: "text" as const, text: JSON.stringify({
+        status: "pending_owner", id: pending?.id, code: pending?.code,
+        note: `A group turn cannot make this call by itself, so it was put to the owner as a permission request in this group${pending?.note ? ` (${pending.note})` : ""}. Nothing has been done yet. If they allow it, the harness makes the call exactly as you asked and a <tomo-event type="permission"> brings you the result; if not, that event says so. Do not call it again or wait: say you asked the owner, and end the turn.`,
+      }) }] };
+    },
+  });
 
   if (isTaskSessionKey(callerSessionKey)) return buildSubsessionTools(agent, callerSessionKey);
 
@@ -376,7 +380,13 @@ export function buildTomoInternalTools(agent: Agent, callerSessionKey: string): 
         // its folder under groups/ is the only place it writes. None for a
         // batch spanning several chats.
         const groupKey = groupKeyFor(bar, callerSessionKey, () => agent.scopedCallerKey(callerSessionKey));
-        return { privateBarred: true, canWrite: true, canWriteCore: false, origin: groupOrigin(groupKey), ...(groupKey ? { groupDir: groupMemoryDir(groupKey) } : {}) };
+        // A full-access group writes outside its folder without asking; the
+        // store still refuses private/, another group's folder and MEMORY.md.
+        return {
+          privateBarred: true, canWrite: true, canWriteCore: false, origin: groupOrigin(groupKey),
+          ...(groupKey ? { groupDir: groupMemoryDir(groupKey) } : {}),
+          ...(hasGroupFullAccess(groupKey, config.groupFullAccess) ? { outsideGroupAllowed: true } : {}),
+        };
       },
       askOwner,
     }),

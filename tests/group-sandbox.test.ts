@@ -126,6 +126,22 @@ describe("effectiveGroupSandbox — the legacy allowlist, read in place", () => 
   it("is empty with neither", () => {
     expect(effectiveGroupSandbox(undefined, undefined)).toEqual({ groups: {} });
   });
+
+  it("makes every groupFullAccess key unsandboxed, keeping an entry's extras and grants", () => {
+    const explicit = { extraRead: ["/x"], extraWrite: ["/y"], unsandboxed: false, grants: { "G-AAAAAA": { path: "/x", access: "read" as const } } };
+    const out = effectiveGroupSandbox({ groups: { "group:a": explicit, "group:c": { extraRead: [], extraWrite: [], unsandboxed: false } } }, ["group:legacy"], ["group:a", "group:b"]);
+    expect(out.groups["group:a"]).toEqual({ ...explicit, unsandboxed: true });
+    expect(explicit.unsandboxed).toBe(false); // the config object is not mutated
+    expect(out.groups["group:b"]).toEqual({ extraRead: [], extraWrite: [], unsandboxed: true });
+    expect(out.groups["group:legacy"].unsandboxed).toBe(true);
+    expect(out.groups["group:c"].unsandboxed).toBe(false);
+  });
+
+  it("an empty or absent groupFullAccess changes nothing", () => {
+    const sandbox = { groups: { "group:a": { extraRead: [], extraWrite: [], unsandboxed: false } } };
+    expect(effectiveGroupSandbox(sandbox, ["group:b"], [])).toEqual(effectiveGroupSandbox(sandbox, ["group:b"]));
+    expect(effectiveGroupSandbox(sandbox, ["group:b"], undefined)).toEqual(effectiveGroupSandbox(sandbox, ["group:b"]));
+  });
 });
 
 describe("isValidExtraPath", () => {

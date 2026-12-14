@@ -65,16 +65,24 @@ export interface GroupSandboxConfig {
 /**
  * The group config in force: `groupSandbox`, plus every key of the legacy
  * `groupShellAllowlist` not already listed there, mapped to `unsandboxed: true`
- * — exactly what that list meant. Computed on read, so an old config file keeps
+ * — exactly what that list meant. Every key of `groupFullAccess` is
+ * unsandboxed whatever its entry says (its extras and grants kept): full
+ * access includes the shell. Computed on read, so an old config file keeps
  * working unchanged and nothing is written back.
  */
 export function effectiveGroupSandbox(
   groupSandbox: GroupSandboxConfig | undefined,
   legacyAllowlist: readonly string[] | undefined,
+  fullAccess?: readonly string[],
 ): GroupSandboxConfig {
   const groups: Record<string, GroupSandboxEntry> = { ...(groupSandbox?.groups ?? {}) };
   for (const key of legacyAllowlist ?? []) {
     if (!(key in groups)) groups[key] = { extraRead: [], extraWrite: [], unsandboxed: true };
+  }
+  for (const key of fullAccess ?? []) {
+    const entry = groups[key];
+    if (!entry) groups[key] = { extraRead: [], extraWrite: [], unsandboxed: true };
+    else if (!entry.unsandboxed) groups[key] = { ...entry, unsandboxed: true };
   }
   return { groups };
 }

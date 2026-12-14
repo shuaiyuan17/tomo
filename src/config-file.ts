@@ -26,7 +26,7 @@ function same(a: unknown, b: unknown): boolean {
  * lands while `tomo config` is open). Other arrays (e.g. an MCP server's `args`) are ordered
  * and stay atomic.
  */
-const SET_ARRAY_KEYS = new Set(["allowlist", "passiveGroups", "groupShellAllowlist", "telegram", "imessage", "extraRead", "extraWrite"]);
+const SET_ARRAY_KEYS = new Set(["allowlist", "passiveGroups", "groupShellAllowlist", "groupFullAccess", "telegram", "imessage", "extraRead", "extraWrite"]);
 
 function isStringArray(value: unknown): value is string[] {
   return Array.isArray(value) && value.every((v) => typeof v === "string");

@@ -9,7 +9,10 @@ import { tmpdir } from "node:os";
 // the runner sends (with open findings in the table), and the owner DM's
 // tool list. tests/fixtures/memory-close-shadow.json was written by THIS
 // file run against stage 2's code (origin/memory-verify), before stage 3
-// existed; a change to it is a change to shadow mode.
+// existed; a change to it is a change to shadow mode. Notes: stage 2 queues
+// none, and in shadow the urgent notifier the daemon ticks queues none
+// either (the second test; stage 2 had no notifier, so it is not in the
+// fixture).
 const ROOT = realpathSync(mkdtempSync(join(tmpdir(), "tomo-test-memory-shadow-")));
 afterAll(() => rmSync(ROOT, { recursive: true, force: true }));
 const WS = join(ROOT, "workspace");
@@ -42,6 +45,8 @@ const { dailyMemoryPassText, weeklyMemoryUpkeepText, nudgeText, RollupRunner } =
 const { NudgeCooldownStore } = await import("../src/lcm/nudge-cooldown-store.js");
 const { createTomoInternalMcpServer } = await import("../src/mcp/internal-server.js");
 const { openTomoDb, closeSharedTomoDbs } = await import("../src/db/index.js");
+const { configuredUrgentNotifier } = await import("../src/memory/close.js");
+const { MemoryVerifyScheduler } = await import("../src/memory/verify.js");
 
 const today = "2026-12-14";
 const said = {
@@ -152,5 +157,22 @@ describe("shadow mode (memory.verify.act off) is stage 2, byte for byte", () => 
     // Nothing of a finding reaches a nudge in shadow mode.
     expect(JSON.stringify(snapshot.runnerNudges)).not.toContain("SECRET-REASON");
     await expect(JSON.stringify(snapshot, null, 2)).toMatchFileSnapshot("./fixtures/memory-close-shadow.json");
+  });
+
+  it("no note: the urgent notifier the daemon ticks queues nothing and marks nothing, with an urgent finding open", async () => {
+    seedFindings();
+    const queued: string[] = [];
+    const agent = { hasMemoryCheckNote: () => false, queueMemoryCheckNote: (body: string) => { queued.push(body); return true; } };
+    const scheduler = new MemoryVerifyScheduler({ enabled: () => true, due: () => false, run: async () => undefined, notify: configuredUrgentNotifier(agent) });
+    scheduler.tick();
+    await scheduler.stop();
+    expect(configuredUrgentNotifier(agent)()).toBe(false);
+    expect(queued).toEqual([]);
+    const db = openTomoDb(DB, { readOnly: true });
+    try {
+      expect(db.all("SELECT notified_at, times_listed, last_listed_day FROM memory_checks")).toEqual(
+        Array(3).fill({ notified_at: null, times_listed: 0, last_listed_day: null }),
+      );
+    } finally { db.close(); }
   });
 });

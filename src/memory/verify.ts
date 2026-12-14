@@ -480,6 +480,14 @@ export interface MemoryVerifySchedulerDeps {
   run: (signal: AbortSignal) => Promise<Pick<MemoryVerifyResult, "retryFinish"> | void>;
   /** Record stale runs interrupted and retire ineligible rows (tidyVerifyRows), each tick before the due check. */
   tidy?: () => void;
+  /**
+   * Stage 3 (memory/close.ts notifyUrgentFindings): queue the owner's note
+   * for urgent findings no note covers yet. Each tick that is not mid-run,
+   * whether or not a check is due, and after each run; it reads state, so
+   * whatever a stop interrupted is picked up next time. Does nothing in
+   * shadow (it asks memory.verify.act itself).
+   */
+  notify?: () => void;
   /** How long stop() waits for an aborted run to save what it has (default VERIFY_SETTLE_MS). */
   settleMs?: number;
   intervalMs?: number;
@@ -537,6 +545,7 @@ export class MemoryVerifyScheduler {
     } catch (err) {
       log.warn({ err: errorText(err) }, "Memory check: stale runs and ineligible rows could not be tidied");
     }
+    this.notify();
     let due: boolean;
     try {
       due = this.deps.enabled() && this.deps.due();
@@ -548,8 +557,19 @@ export class MemoryVerifyScheduler {
     const run = this.deps.run(this.abort.signal)
       .then((r) => { if (r?.retryFinish) this.unfinished = r.retryFinish; })
       .catch((err) => log.warn({ err: errorText(err) }, "Memory check failed"))
-      .finally(() => { this.running = null; });
+      .finally(() => {
+        this.running = null;
+        if (!this.abort.signal.aborted) this.notify();
+      });
     this.running = run;
     return run;
+  }
+
+  private notify(): void {
+    try {
+      this.deps.notify?.();
+    } catch (err) {
+      log.warn({ err: errorText(err) }, "Memory check: the urgent findings note could not be queued");
+    }
   }
 }

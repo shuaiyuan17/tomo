@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { config } from "../config.js";
 import { openTomoDb } from "../db/index.js";
 import { isEnoent } from "../fs-utils.js";
-import { readOpenMemoryChecks, type MemoryCheckRow } from "../memory/checks.js";
+import { readAllMemoryChecks, readUnresolvedMemoryChecks, type MemoryCheckRow } from "../memory/checks.js";
 import { memoryLedgerMissedPath } from "../memory/ledger.js";
 import { memoryStatusReport } from "../memory/status.js";
 import { TOMO_SESSION_KEY_ENV } from "../restart-reason.js";
@@ -46,6 +46,7 @@ memoryCommand
       dbPath: config.dbPath,
       memoryDir: join(config.workspaceDir, "memory"),
       missedPath: memoryLedgerMissedPath(config.tomoHome),
+      act: config.memory.verify.act,
     }));
   });
 
@@ -55,15 +56,29 @@ function localTime(ms: number): string {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
 }
 
-/** The open findings, in full: what `tomo memory checks` prints. */
-export function formatMemoryChecks(rows: readonly MemoryCheckRow[]): string {
-  if (rows.length === 0) return "No open findings.";
+/** How a finding stands, for `tomo memory checks`. */
+function standing(r: MemoryCheckRow): string {
+  const listed = `shown on ${r.timesListed} day${r.timesListed === 1 ? "" : "s"}`;
+  const closed = r.resolvedAt !== undefined ? ` ${localTime(r.resolvedAt)}` : "";
+  return `${r.status}${closed}, ${listed}`;
+}
+
+/**
+ * The findings, in full: what `tomo memory checks` prints. Without `all`, the
+ * ones still to be handled (open, parked, waiting for the owner); with it,
+ * every one, closed ones with how they were closed.
+ */
+export function formatMemoryChecks(rows: readonly MemoryCheckRow[], opts: { all?: boolean } = {}): string {
+  if (rows.length === 0) return opts.all ? "No findings recorded." : "No open findings.";
   const indent = (text: string) => text.split("\n").map((l) => `    ${l}`).join("\n");
+  const what = opts.all ? "finding" : "open finding";
   return [
-    `${rows.length} open finding${rows.length === 1 ? "" : "s"}, oldest first:`,
+    `${rows.length} ${what}${rows.length === 1 ? "" : "s"}, oldest first${opts.all ? "" : " (open, parked or waiting for the owner; --all adds the closed ones)"}:`,
     ...rows.map((r) => [
       "",
       `#${r.id}  ${r.lens} ${r.verdict.toUpperCase()}  ${r.path}  (changes ${r.writeIds.join(", ")}; found ${localTime(r.createdAt)}${r.runId !== null ? `, run ${r.runId}` : ""})`,
+      `  Status: ${standing(r)}`,
+      ...(r.resolution ? [`  Note: ${r.resolution}`] : []),
       `  Reason: ${r.reason || "(no longer kept)"}`,
       ...(r.evidence ? [`  Evidence: ${r.evidence}`] : []),
       ...(r.lines ? ["  Lines:", indent(r.lines)] : []),
@@ -73,8 +88,9 @@ export function formatMemoryChecks(rows: readonly MemoryCheckRow[]): string {
 
 memoryCommand
   .command("checks")
-  .description("Print the nightly check's open findings in full. They quote private memory: it refuses in a group's shell, like status")
-  .action(() => {
+  .description("Print the nightly check's findings still to be handled (open, parked, waiting for the owner) in full, with their status and how often the daily pass listed them; --all adds the closed ones and how they were closed. They quote private memory: it refuses in a group's shell, like status")
+  .option("--all", "Every finding, closed ones (fixed, dismissed) included, with the note they were closed with")
+  .action((opts: { all?: boolean }) => {
     refuseFromGroup("tomo memory checks");
     try { statSync(config.dbPath); } catch (err) {
       if (isEnoent(err)) {
@@ -86,7 +102,9 @@ memoryCommand
     const db = openTomoDb(config.dbPath, { readOnly: true, allowNewerSchema: true });
     try {
       const has = Number(db.get<{ n: number }>("SELECT count(*) AS n FROM sqlite_master WHERE type = 'table' AND name = 'memory_checks'")?.n ?? 0) === 1;
-      console.log(has ? formatMemoryChecks(db.snapshot(() => readOpenMemoryChecks(db))) : "The nightly check is not in the database yet: it starts once Tomo runs this version (restart it).");
+      console.log(has
+        ? formatMemoryChecks(db.snapshot(() => (opts.all ? readAllMemoryChecks(db) : readUnresolvedMemoryChecks(db))), { all: opts.all === true })
+        : "The nightly check is not in the database yet: it starts once Tomo runs this version (restart it).");
     } finally {
       db.close();
     }

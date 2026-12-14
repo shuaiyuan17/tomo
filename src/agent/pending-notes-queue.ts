@@ -1,5 +1,5 @@
 import { log } from "../logger.js";
-import { formatTomoEvent, isOwnerAudienceNote } from "../tomo-event.js";
+import { formatTomoEvent, isFullPromptNote, isOwnerAudienceNote } from "../tomo-event.js";
 
 export interface DurablePendingNotesStore {
   getPendingNotes(key: string): string[];
@@ -59,7 +59,9 @@ function isPinnedNote(note: string): boolean {
     // An inbound message the channel gave up on: nothing else says it existed.
     || note.includes('<tomo-event type="skipped-message"')
     // The days a forced compaction took: nothing else asks for their memory pass.
-    || note.includes('<tomo-event type="force-compacted" name="memory-pass"');
+    || note.includes('<tomo-event type="force-compacted" name="memory-pass"')
+    // The nightly check's urgent findings: nothing else brings them up before the next daily pass.
+    || note.includes('<tomo-event type="memory-check"');
 }
 
 /** Drop oldest unpinned notes until `arr` fits the cap (pinned ones always stay). */
@@ -248,12 +250,15 @@ export class PendingNotesQueue {
    * in the durable store until {@link settle} (or {@link restore}) is called
    * with the same prefix.
    */
-  drain(sessionKey: string, opts: { holdOwnerAudience?: boolean } = {}): string {
+  drain(sessionKey: string, opts: { holdOwnerAudience?: boolean; holdFullPrompt?: boolean } = {}): string {
     const notes = this.queued(sessionKey);
     // A turn that is not the owner's own (a summoned group on the owner's
     // session) gets no owner-only note: those stay queued for the next one.
-    const held = opts.holdOwnerAudience ? notes.filter(isOwnerAudienceNote) : [];
-    const drained = held.length > 0 ? notes.filter((n) => !isOwnerAudienceNote(n)) : [...notes];
+    // A turn that does not run on the full prompt gets no note marked for it
+    // (markOwnerPrivate), the owner's own included.
+    const hold = (n: string) => (opts.holdOwnerAudience === true && isOwnerAudienceNote(n)) || (opts.holdFullPrompt === true && isFullPromptNote(n));
+    const held = notes.filter(hold);
+    const drained = held.length > 0 ? notes.filter((n) => !hold(n)) : [...notes];
     this.notes.set(sessionKey, held);
 
     const errorNotes = this.errorNotes.get(sessionKey) ?? [];

@@ -31,7 +31,7 @@ function noDatabase(dbPath: string): CliOut | undefined {
 function settingsLines(): string[] {
   const v = config.memory.verify;
   return [
-    `Nightly check: ${v.enabled ? "on" : "off"} (memory.verify.enabled), model ${v.model}`,
+    `Nightly check: ${v.enabled ? "on" : "off"} (memory.verify.enabled), model ${v.model}; ${v.act ? "act: findings go to the owner's DM (memory.verify.act)" : "shadow: findings are only recorded (memory.verify.act off)"}`,
     `Owner: ${verifyOwnerKey() ?? "none configured (the check would be skipped)"}${config.auth.error ? `; auth: ${config.auth.error}` : ""}`,
   ];
 }

@@ -217,6 +217,27 @@ export const TOMO_DB_MIGRATIONS: readonly Migration[] = [
       `);
     },
   },
+  {
+    version: 7,
+    up(db) {
+      db.exec(`
+        -- How a finding was handled (stage 3 of the memory loop,
+        -- src/memory/checks.ts): status becomes fixed | dismissed |
+        -- waiting-owner, or parked once memory_check_list has shown it on
+        -- three days and it is still open. resolved_at: when
+        -- memory_check_resolve took it; resolution: the note it was given
+        -- (private text like the rest: dropped with lines, reason and
+        -- evidence). last_listed_day: the local day (YYYY-MM-DD)
+        -- memory_check_list last showed it, so times_listed counts days.
+        -- notified_at: when the urgent note covering it was queued (or one
+        -- was found already pending); NULL means no note yet.
+        ALTER TABLE memory_checks ADD COLUMN resolved_at INTEGER;
+        ALTER TABLE memory_checks ADD COLUMN resolution TEXT;
+        ALTER TABLE memory_checks ADD COLUMN last_listed_day TEXT;
+        ALTER TABLE memory_checks ADD COLUMN notified_at INTEGER;
+      `);
+    },
+  },
 ];
 
 /** Tables `tomo db dump` may print, with the column order rows are sorted by. */

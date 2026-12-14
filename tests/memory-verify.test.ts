@@ -23,7 +23,7 @@ const { buildVerifyTools, VERIFY_TOOL_NAMES, VERIFY_MEMORY_ACCESS } = await impo
 const { VerifyReport } = await import("../src/memory/verify-report.js");
 const { chunkVerifyRows, selectVerifyRows, applicableLenses, VERIFY_MAX_AGE_DAYS, VERIFY_CHUNK_MAX_ROWS } = await import("../src/memory/verify-input.js");
 const { VERIFY_SYSTEM_PROMPT, verifyChunkPrompt, renderVerifyRow } = await import("../src/memory/verify-prompt.js");
-const { pruneMemoryCheckText, readOpenMemoryChecks } = await import("../src/memory/checks.js");
+const { pruneMemoryCheckText, readUnresolvedMemoryChecks } = await import("../src/memory/checks.js");
 const { memoryStatusReport } = await import("../src/memory/status.js");
 const { formatMemoryChecks, memoryStatusRefusal } = await import("../src/cli/memory.js");
 const { MEMORY_WRITE_TOOL_NAMES } = await import("../src/mcp/memory-tools.js");
@@ -874,7 +874,7 @@ describe("tomo memory status and tomo memory checks", () => {
     const out = memoryStatusReport({ dbPath, memoryDir: mem, missedPath: join(dir, "data", "missed.jsonl"), now: new Date(now + 2 * DAY) });
     expect(out).toMatch(/^2026-12-15\s+.*\s4\s+2 passed, 1 failed, 1 held$/m);
     expect(out).toMatch(/Nightly check \(shadow: findings are recorded, nothing is sent\): 12-15 done, checked 4, found 2/);
-    expect(out).toContain("Open findings: 2 (oldest 2 days); tomo memory checks lists them");
+    expect(out).toContain("Open findings: 2 (oldest 2 days); parked (shown on 3 days, still open): 0; waiting for the owner: 0; closed: 0 fixed, 0 dismissed; tomo memory checks lists them");
     expect(out).toContain("without evidence and temporal (their conversation is out of reach): 1");
     expect(out).not.toContain("secret line b");
     expect(out).not.toContain("Lost the date");
@@ -887,8 +887,9 @@ describe("tomo memory status and tomo memory checks", () => {
     }));
     const db = openTomoDb(dbPath, { readOnly: true });
     let text: string;
-    try { text = formatMemoryChecks(readOpenMemoryChecks(db)); } finally { db.close(); }
-    expect(text).toMatch(/^1 open finding, oldest first:/);
+    try { text = formatMemoryChecks(readUnresolvedMemoryChecks(db)); } finally { db.close(); }
+    expect(text).toMatch(/^1 open finding, oldest first \(open, parked or waiting for the owner; --all adds the closed ones\):/);
+    expect(text).toContain("  Status: open, shown on 0 days");
     expect(text).toMatch(/#1 {2}placement FAIL {2}a\.md {2}\(changes \d+; found 2026-12-15 03:10, run \d+\)/);
     expect(text).toContain("Reason: Card number stored.");
     expect(text).toContain("Evidence: a.md:4");

@@ -109,7 +109,7 @@ import { redactionReady } from "./credentials/redactor.js";
 import { createOrderedBlockTranscript, SHUTDOWN_NOT_PROCESSED } from "./agent/block-transcript.js";
 import { LiveSessionManager, type LiveSessionManagerDeps, type PromptVariantNeed } from "./agent/live-session-manager.js";
 import { ProactiveSendService, type ProactiveSendDeps, type SendResult, type SessionCatalog } from "./agent/proactive-send.js";
-import { appendToTomoEventBody, formatTomoEvent, markOwnerAudience } from "./tomo-event.js";
+import { appendToTomoEventBody, formatTomoEvent, markOwnerAudience, markOwnerPrivate } from "./tomo-event.js";
 import { forceSummaryLedgerRow, UsageLedger, triggerSnippet, type UsageLedgerRow, type UsageSource } from "./usage/ledger.js";
 import { usageDataDir } from "./usage/dir.js";
 import { QuotaGateReader } from "./usage/limits-log.js";
@@ -3586,7 +3586,56 @@ export class Agent {
 
   /** Drain notes queued for this session and return them as a prefix. */
   private drainPendingNotes(sessionKey: string): string {
-    return this.pendingNotesQueue.drain(sessionKey, { holdOwnerAudience: !this.isOwnAudienceTurn(sessionKey) });
+    return this.pendingNotesQueue.drain(sessionKey, {
+      holdOwnerAudience: !this.isOwnAudienceTurn(sessionKey),
+      holdFullPrompt: !this.turnRunsOnFullPrompt(sessionKey),
+    });
+  }
+
+  /**
+   * Will the turn about to run on this session get the owner's FULL prompt?
+   * Asked when its notes are drained, before the session is handed over (and
+   * before any reload for the variant): the owner's own turn with no group
+   * summoned in, on a live session already on the full prompt. One still on
+   * the shared prompt counts as shared even though this turn may reload it
+   * (it may also run on it as it is, when it cannot be closed): a note held
+   * here waits one turn. With no live session the turn builds one on the
+   * variant it wants, the full one. Never for a group or a task session.
+   */
+  private turnRunsOnFullPrompt(sessionKey: string): boolean {
+    if (!isDmSessionKey(sessionKey)) return false;
+    if (this.promptVariantFor(sessionKey).shared) return false;
+    return this.liveSessionManager.hasSharedPrompt(sessionKey) !== true;
+  }
+
+  /**
+   * Queue the nightly memory check's urgent note (fixed text and a count:
+   * memory/close.ts notifyUrgentFindings) for the owner's DM, held for the
+   * owner's own turn on the full prompt (markOwnerPrivate): never a group's,
+   * a mixed or a shared-variant turn. False without an owner, or when it
+   * could not be persisted.
+   */
+  queueMemoryCheckNote(body: string): boolean {
+    const owner = this.router.ownerSessionKey();
+    if (!owner || !body) return false;
+    return this.queuePendingNote(owner, markOwnerPrivate(formatTomoEvent("memory-check", body, { name: "urgent" })));
+  }
+
+  /** Is a memory check note already waiting for the owner's DM? (At most one is ever queued.) */
+  hasMemoryCheckNote(): boolean {
+    const owner = this.router.ownerSessionKey();
+    if (!owner) return false;
+    return this.pendingNotesQueue.hasNote(owner, (note) => note.includes('<tomo-event type="memory-check"'));
+  }
+
+  /**
+   * May the turn in flight on this session read or close memory check
+   * findings (memory_check_list, memory_check_resolve)? The owner's own turn
+   * on their DM session on the full prompt: the same reading as a
+   * `scope: "all"` recall.
+   */
+  canResolveMemoryChecks(sessionKey: string): boolean {
+    return this.canRecallGroupChats(sessionKey);
   }
 
   /** Read-only: a background shell's full command, by its tool_use id (web task view). */

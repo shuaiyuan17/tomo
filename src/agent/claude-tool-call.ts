@@ -76,18 +76,24 @@ export function claudeToolCall(toolName: string, toolInput: unknown, caller?: To
  * - `agentType` whenever `agent_type` is not null or undefined, an empty
  *   string included (`agent_type ?? RESERVED` keeps it). It can be there
  *   without an id: the main thread of an `--agent` session.
- * The SDK types both as strings. A value of another type is written as the
- * string JavaScript would use for it as a profile key, so a lookup by type
- * finds the same profile it finds today.
+ * The SDK types both as strings (sdk.d.ts). A payload with any other kind of
+ * value there is not one the guards were written for: it throws, and the
+ * hook entry (`onFailure: "block"`) refuses the call.
  */
 export function claudeHookCall(input: ClaudeHookCallInput): ToolCall {
-  const agentId = input.agent_id ? String(input.agent_id) : undefined;
-  const agentType = input.agent_type === undefined || input.agent_type === null ? undefined : String(input.agent_type);
+  const agentId = agentField("agent_id", input.agent_id) || undefined;
+  const agentType = agentField("agent_type", input.agent_type);
   if (agentId === undefined && agentType === undefined) return claudeToolCall(input.tool_name, input.tool_input);
   return claudeToolCall(input.tool_name, input.tool_input, {
     ...(agentId !== undefined ? { agentId } : {}),
     ...(agentType !== undefined ? { agentType } : {}),
   });
+}
+
+function agentField(name: string, value: unknown): string | undefined {
+  if (value === undefined || value === null) return undefined;
+  if (typeof value !== "string") throw new TypeError(`PreToolUse payload: ${name} is not a string`);
+  return value;
 }
 
 /**

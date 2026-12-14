@@ -244,13 +244,14 @@ describe("claudeHookCall: the caller", () => {
     expect(claudeHookCall({ ...base, agent_id: "a1", agent_type: "" }).caller).toEqual({ agentId: "a1", agentType: "" });
   });
 
-  it("a value of another type names the same profile key it would name as a raw lookup", () => {
-    const profiles: Record<string, string> = { 9: "nine", true: "yes" };
-    for (const raw of [9, true] as unknown[]) {
-      const caller = claudeHookCall({ ...base, agent_id: 7, agent_type: raw }).caller!;
-      expect(caller.agentId).toBe("7");
-      expect(profiles[caller.agentType!]).toBe(profiles[raw as string]);
+  it("refuses a payload whose agent fields are not strings, through the hook entry's onFailure", async () => {
+    for (const bad of [7, 0, true, [], {}, { toString: null }] as unknown[]) {
+      expect(() => claudeHookCall({ ...base, agent_id: bad })).toThrow(TypeError);
+      expect(() => claudeHookCall({ ...base, agent_type: bad })).toThrow(TypeError);
     }
+    const entry = asPreToolUseHook(() => ALLOW).PreToolUse[0];
+    expect(entry.onFailure).toBe("block");
+    await expect(entry.hooks[0]({ ...base, agent_id: 7 })).rejects.toThrow(TypeError);
   });
 
   it("passes the tool call through unchanged", () => {

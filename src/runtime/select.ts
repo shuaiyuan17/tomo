@@ -14,7 +14,8 @@ export interface RuntimeChoiceInput {
   ownerKey: string | undefined;
   /** For a `task:` key: the session that started it, and whether its work is scoped to a group.
    *  Without it a task key is not the owner's key, so it runs on Claude. */
-  task?: { parentKey: string; groupScope: boolean };
+  /** `ownerEquivalent`: the parent is a `groupFullAccess` group, the owner's equal (permissions/full-access.ts). */
+  task?: { parentKey: string; groupScope: boolean; ownerEquivalent?: boolean };
 }
 
 export type RuntimeChoice =
@@ -42,7 +43,7 @@ export function chooseRuntime(input: RuntimeChoiceInput): RuntimeChoice {
   if (!isListedProviderModel(model, opencode)) return refuse(`"${model}" is not listed in runtimes.opencode.models`);
   if (ownerKey === undefined) return refuse("no owner is configured");
   if (task && isTaskSessionKey(key)) {
-    if (task.parentKey !== ownerKey) return refuse("the task was not started from the owner's conversation");
+    if (task.parentKey !== ownerKey && task.ownerEquivalent !== true) return refuse("the task was not started from the owner's conversation");
     if (task.groupScope) return refuse("the task works for a group");
   } else if (key !== ownerKey && !(opencode.groups === true && isGroupSessionKey(key))) {
     return refuse("only the owner's conversation can run on this model");

@@ -171,6 +171,12 @@ const REWIND_SHUTDOWN_TIMEOUT_MS = 3_000;
 /** How long shutdown waits for the OpenCode host to close (its sessions are closed before). */
 const OPENCODE_SHUTDOWN_TIMEOUT_MS = 3_000;
 
+/** A task's owning scope for the runtime selector: a `groupFullAccess` group's counts as the owner's (permissions/full-access.ts). */
+function taskParentScope(parentKey: string): { parentKey: string; groupScope: boolean; ownerEquivalent?: true } {
+  const full = isGroupSessionKey(parentKey) && hasGroupFullAccess(parentKey, config.groupFullAccess);
+  return { parentKey, groupScope: isGroupSessionKey(parentKey) && !full, ...(full ? { ownerEquivalent: true as const } : {}) };
+}
+
 /**
  * How long after start the full legacy-transcript migration status is logged
  * again.
@@ -1355,7 +1361,7 @@ export class Agent {
     // With the switch off the selector answers from the switch alone: nothing is read.
     if (!isTaskSessionKey(key) || !config.runtimes.opencode.enabled) return input;
     const parentKey = this.subsessions?.parentKeyOf(key);
-    return parentKey === undefined ? input : { ...input, task: { parentKey, groupScope: isGroupSessionKey(parentKey) && !hasGroupFullAccess(parentKey, config.groupFullAccess) } };
+    return parentKey === undefined ? input : { ...input, task: taskParentScope(parentKey) };
   }
 
   /**
@@ -1367,13 +1373,13 @@ export class Agent {
     enabled: () => config.runtimes.opencode.enabled,
     runsTask: ({ sessionKey, parentKey, model }) => chooseRuntime({
       key: sessionKey, model, opencode: config.runtimes.opencode, ownerKey: this.router.ownerSessionKey(),
-      task: { parentKey, groupScope: isGroupSessionKey(parentKey) && !hasGroupFullAccess(parentKey, config.groupFullAccess) },
+      task: taskParentScope(parentKey),
     }).runtime === "opencode",
     spawnRefusal: (parentKey, model) => {
       // The new task has no id yet; the selector only needs a task key to judge it as one.
       const choice = chooseRuntime({
         key: taskSessionKey("new"), model, opencode: config.runtimes.opencode, ownerKey: this.router.ownerSessionKey(),
-        task: { parentKey, groupScope: isGroupSessionKey(parentKey) && !hasGroupFullAccess(parentKey, config.groupFullAccess) },
+        task: taskParentScope(parentKey),
       });
       if (choice.runtime !== "opencode") return { reason: choice.refused ?? "it is not a model the OpenCode runtime serves", claude: true };
       // Each of these makes every turn of its session fail (buildOpencodeRequest, OpencodeHostService.runtime).
@@ -2963,6 +2969,11 @@ export class Agent {
         audiences,
         origins: items.map((it) => ({ channelName: it.channel.name, chatId: it.message.chatId })),
         ...(isDm ? { ownerMessages: items.filter((it) => !isGroupItem(it)).map((it) => ownerTurnMessage(it.channel, it.message)) } : {}),
+        // A `groupFullAccess` group's chat is the owner's equal: the owner's own
+        // messages there count as their words (task_message attach_owner_message).
+        ...(!isDm && hasGroupFullAccess(key, config.groupFullAccess)
+          ? { ownerMessages: items.filter((it) => this.router.isOwnerSender(it.channel.name, it.message.senderId)).map((it) => ownerTurnMessage(it.channel, it.message)) }
+          : {}),
         ...(isDm && summonTargets.length > 0 ? { ownerItems: items.filter((it) => !isGroupItem(it)) } : {}),
         suppressErrors: isPassiveGroup,
         ...(isPassiveGroup ? { ownerNotice: this.ownerNoticeTarget(key, ownerT("notices")("suppressed.turn.message"), `${last.channel.name}:${last.message.chatId}`) } : {}),

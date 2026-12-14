@@ -95,6 +95,12 @@ describe("chooseRuntime", () => {
     expect(chooseRuntime({ ...base, key: "task:abc", task: ownerTask })).toEqual({ runtime: "opencode", model: { providerID: "openai", modelID: "gpt-6.1-sol" } });
   });
 
+  it("chooses OpenCode for a task a groupFullAccess group started (the owner's equal), and only for one", () => {
+    expect(chooseRuntime({ ...base, key: "task:abc", task: { parentKey: "telegram:-1001", groupScope: false, ownerEquivalent: true } }))
+      .toEqual({ runtime: "opencode", model: { providerID: "openai", modelID: "gpt-6.1-sol" } });
+    expect(chooseRuntime({ ...base, key: "task:abc", task: { parentKey: "telegram:-1001", groupScope: false } }).runtime).toBe("claude");
+  });
+
   it.each<[string, Partial<RuntimeChoiceInput>, string]>([
     ["a group key", { key: "telegram:-1001" }, "only the owner's conversation can run on this model"],
     ["another person's dm key", { key: "dm:blake" }, "only the owner's conversation can run on this model"],

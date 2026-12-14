@@ -23,6 +23,7 @@ import type { McpConnectionStatusRecord } from "../mcp/connection-status-file.js
 import type { OAuthTokenStoreSummary } from "../mcp/oauth-token-summary.js";
 import type { PluginResolution } from "../agent/plugins.js";
 import type { CustomSkillsCheck } from "../workspace/skill-check.js";
+import { opencodeEnabledInRawConfig, opencodeRuntimeStatus, type OpencodeRuntimeStatus } from "../runtime/opencode/install.js";
 
 /** `info`: something doctor cannot check by itself; not counted as a problem. */
 export type CheckStatus = "ok" | "info" | "warn" | "fail";
@@ -98,6 +99,8 @@ export interface DoctorEnv {
   plugins?: () => PluginResolution[];
   /** The owner's own skills in <workspace>/.claude/skills/. */
   customSkills?: () => CustomSkillsCheck;
+  /** The installed OpenCode runtime. Set only when config.json has `runtimes.opencode.enabled: true`. */
+  opencodeRuntime?: () => OpencodeRuntimeStatus;
 }
 
 
@@ -255,6 +258,8 @@ export async function runDoctorChecks(env: DoctorEnv): Promise<CheckResult[]> {
   if (plugins) add(plugins);
   const skills = skillsCheck(env);
   if (skills) add(skills);
+  const opencode = opencodeRuntimeCheck(env);
+  if (opencode) add(opencode);
 
   if (!env.telegramToken && !env.imessageEnabled && !env.webEnabled) {
     add({ name: "Channels", status: "fail", detail: "no channel, and the web UI is off", fix: "Run `tomo init`, or turn a channel on in `tomo config` → Channels" });
@@ -393,6 +398,36 @@ export function skillsCheck(env: DoctorEnv): CheckResult | null {
   };
 }
 
+/** The OpenCode runtime: installed, and the version this Tomo runs on. Null unless the owner turned it on. */
+export function opencodeRuntimeCheck(env: DoctorEnv): CheckResult | null {
+  const status = env.opencodeRuntime?.();
+  if (!status) return null;
+  const name = "OpenCode runtime";
+  const fix = "Run `tomo runtime install opencode`, then `tomo restart`";
+  switch (status.state) {
+    case "installed": return { name, status: "ok", detail: `@opencode/sdk ${status.version}` };
+    case "missing": return { name, status: "warn", detail: "runtimes.opencode is on, but the runtime is not installed", fix };
+    case "outdated": return { name, status: "warn", detail: `@opencode/sdk ${status.version} is installed, and this Tomo needs ${status.pinned}`, fix };
+    case "broken": return { name, status: "warn", detail: `the install is not usable (${status.detail})`, fix };
+  }
+}
+
+/**
+ * What `tomo doctor` reads for the OpenCode line, from config.json as written
+ * (the key may be one this build's config does not know yet). Undefined, so
+ * no line at all, unless `runtimes.opencode.enabled` is literally true; a
+ * config that cannot be read is the Config line's to report.
+ */
+export function opencodeRuntimeProbe(readConfig: () => string, status: () => OpencodeRuntimeStatus): (() => OpencodeRuntimeStatus) | undefined {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(readConfig());
+  } catch {
+    return undefined;
+  }
+  return opencodeEnabledInRawConfig(raw) ? status : undefined;
+}
+
 function describeSeen(state: string): string {
   return state === "failed" ? "failing to connect" : state === "needs-auth" ? "waiting for sign-in" : state === "pending" ? "connecting" : state === "disabled" ? "turned off" : "connected";
 }
@@ -494,6 +529,8 @@ async function realDoctorEnv(): Promise<DoctorEnv> {
   const { mcpOAuthTokenStorePath } = await import("../mcp/oauth.js");
   const { inspectPlugins } = await import("../agent/plugins.js");
   const { inspectCustomSkills } = await import("../workspace/skill-check.js");
+  const { readFileSync } = await import("node:fs");
+  const opencodeRuntime = opencodeRuntimeProbe(() => readFileSync(join(config.tomoHome, "config.json"), "utf-8"), () => opencodeRuntimeStatus(config.tomoHome));
   // Read the pid file without the lock or stale-file cleanup `tomo status` does: doctor writes nothing.
   const pidRecord = readPidFileRecord();
   const daemonPid = pidRecord && isRecordedProcessLive(pidRecord) ? pidRecord.pid : null;
@@ -541,6 +578,7 @@ async function realDoctorEnv(): Promise<DoctorEnv> {
     // The same arguments as the session start (sdk-options.ts), so doctor shows what a session would load.
     plugins: () => inspectPlugins(config.plugins ?? [], undefined, config.tomoHome || undefined),
     customSkills: () => inspectCustomSkills(join(config.workspaceDir, ".claude", "skills")),
+    ...(opencodeRuntime ? { opencodeRuntime } : {}),
   };
 }
 

@@ -33,6 +33,9 @@ tomo db check          # integrity_check of ~/.tomo/data/tomo.db, schema version
 tomo db dump [table]   # Print a table's rows (--json); no table lists them
 tomo db export <store> # Move a store back to its pre-SQLite file for a rollback (pending-notes; Tomo stopped)
 tomo db repair         # Copy a damaged tomo.db aside and start a fresh one (Tomo stopped)
+tomo runtime install opencode  # Download the optional OpenCode runtime (pinned versions, about 360 MB) into ~/.tomo/data/opencode/runtime; does nothing when it is already there (--force: install again)
+tomo runtime status    # Say whether it is installed, and which version
+tomo runtime remove opencode   # Delete the installed packages
 tomo update            # Update Tomo to the latest version and restart
 tomo uninstall         # Stop Tomo and remove the login item (keeps your data)
 ```

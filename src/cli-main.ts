@@ -20,6 +20,7 @@ import { autostartCommand } from "./cli/autostart.js";
 import { webCommand } from "./cli/web.js";
 import { loginCommand } from "./cli/login.js";
 import { doctorCommand } from "./cli/doctor.js";
+import { runtimeCommand } from "./cli/runtime.js";
 import { welcomeText } from "./cli/welcome.js";
 import { defaultRuntimePaths } from "./runtime-paths.js";
 
@@ -55,6 +56,7 @@ program.addCommand(updateCommand);
 program.addCommand(todoCommand);
 program.addCommand(dbCommand);
 program.addCommand(autostartCommand);
+program.addCommand(runtimeCommand);
 // Dispatched in cli.ts before this file loads; listed here for --help.
 program
   .command("task-bridge")

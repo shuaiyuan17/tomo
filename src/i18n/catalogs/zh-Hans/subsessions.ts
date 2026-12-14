@@ -17,6 +17,7 @@ export const subsessions = {
   withUnanswered_other: "{{notice}}\n\n它还有 {{count}} 条消息没回（主对话里有完整内容）：\n{{list}}",
   selfRestart: "[{{id}} · {{title}}] Tomo 按这个任务自己的要求重启了，所以先暂停。准备好了让它继续（/s {{id}} …）。",
   failedInterrupted: "[{{id}} · {{title}}] 放弃了：连续 {{restarts}} 次被重启打断。还需要的话再说一次。",
+  failedAcpScope: "[{{id}} · {{title}}] 已停止：这是 agent CLI 任务，启动它的群已不在完全授权（groupFullAccess）里。",
   failedNoSession: "[{{id}} · {{title}}] 放弃了：找不到它的 session，重新开始可能会重复已经做过的事。还需要的话再说一次。",
   failedOpencodeOff: "[{{id}} · {{title}}] 放弃了：它的对话在 OpenCode 上，而 runtimes.opencode 已关闭，只能重新开始，可能会重复已经做过的事。还需要的话再说一次。",
   registryHold: "⚠️ 读不了 session 列表（~/.tomo/data/sessions/_sessions.json），子会话先暂停：现在跑会丢掉它们之前的上下文。能读了就自动继续，什么都没取消。",

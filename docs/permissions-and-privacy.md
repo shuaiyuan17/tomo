@@ -137,6 +137,8 @@ Only the group's own turns get this. These turns get the ordinary group limits:
 
 Another group cannot delegate a turn into a listed group: `send_message` in delegate mode is refused, though direct mode works. Your own DM can delegate there.
 
+Taking a group off the list (and restarting) puts it back under the usual group rules from its next turn: its prompt is rebuilt without private memory, and its agent CLI tasks stop. What its conversation already saw stays in that conversation; send `/new` in the group to start it fresh.
+
 `groupFullAccess` is a separate list. A group that is only `unsandboxed`, or in the older `groupShellAllowlist`, is unchanged by it.
 
 ## Credential broker

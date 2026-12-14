@@ -16,6 +16,7 @@ export const subsessions = {
   withUnanswered_other: "{{notice}}\n\nIt never answered {{count}} messages (the main conversation has them all, in full):\n{{list}}",
   selfRestart: "[{{id}} · {{title}}] Tomo restarted at this task's own request, so it is paused. Tell it to go on when you're ready (/s {{id}} …).",
   failedInterrupted: "[{{id}} · {{title}}] Gave up: restarts cut it short {{restarts}} times in a row. Ask again if it is still needed.",
+  failedAcpScope: "[{{id}} · {{title}}] Stopped: it is an agent CLI task, and the group that started it no longer has full access (groupFullAccess).",
   failedNoSession: "[{{id}} · {{title}}] Gave up: its conversation could not be found, and starting over could repeat what it already did. Ask again if it is still needed.",
   failedOpencodeOff: "[{{id}} · {{title}}] Gave up: its conversation is on OpenCode, and runtimes.opencode is off, so it cannot continue without starting over, which could repeat what it already did. Ask again if it is still needed.",
   registryHold: "⚠️ Tomo can't read its session list (~/.tomo/data/sessions/_sessions.json), so sub-sessions are on hold: running them now would start them without their history. They continue once it can be read again; nothing was cancelled.",

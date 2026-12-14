@@ -41,7 +41,8 @@ import { isEnoent } from "../fs-utils.js";
  * keychain and everything else the owner's account can. It is now an
  * allowlist: system directories read-only, the temp dirs and the workspace
  * read-write, plus whatever the group's entry adds, with the permanent denies
- * of `./group-fs-policy.ts` emitted LAST so no allow can reach past them.
+ * of `./group-fs-policy.ts` emitted LAST so no allow can reach past them —
+ * other groups' memory folders among them, as one rule over `memory/groups/`.
  * The same policy decides the file tools, so the two cannot disagree. The
  * write half of every deny is not decoration: with reads denied alone, `mv
  * memory/private /tmp/p && cat /tmp/p/note.txt` walks the files OUT of the
@@ -112,6 +113,10 @@ export interface ResolvedSandboxPolicy {
   /** Read + write denies of every path starting with one of these. */
   denyPrefixes: readonly string[];
   writeDenyDirs: readonly string[];
+  /** Every group's memory folder but the turn's own: `groupsDir` and all
+   *  under it, read + write, except the subpath `ownDir` (absent: none
+   *  excepted). Both as the kernel sees them. */
+  otherGroups?: { groupsDir: string; ownDir?: string };
 }
 
 /**
@@ -163,6 +168,12 @@ export function sandboxProfileText(policy: ResolvedSandboxPolicy): string {
       `(deny file-write* (prefix ${sandboxLiteral(prefix)}))`,
     ]),
     ...policy.writeDenyDirs.map((dir) => `(deny file-write* ${sub(dir)})`),
+    // Other groups' memory: ONE rule over memory/groups/ with the own folder
+    // carved out INSIDE the deny (`require-not`), never an allow of the own
+    // folder — an allow here would come after the denies above and re-open
+    // whatever they cover beneath it. A folder created after this profile was
+    // built is inside the rule; one listed by name would not be.
+    ...(policy.otherGroups ? otherGroupsDeny(policy.otherGroups, sub) : []),
     // The ANCESTORS of every denied path may not themselves be written —
     // renamed, removed, re-moded — or `mv memory moved && cat moved/private/x`
     // walks the denied tree out from under its path. `literal`, so creating
@@ -173,9 +184,24 @@ export function sandboxProfileText(policy: ResolvedSandboxPolicy): string {
   ].join("\n");
 }
 
+/** The read, write and link denies of {@link ResolvedSandboxPolicy.otherGroups}. */
+function otherGroupsDeny(
+  groups: NonNullable<ResolvedSandboxPolicy["otherGroups"]>,
+  sub: (dir: string) => string,
+): string[] {
+  const filter = groups.ownDir === undefined
+    ? sub(groups.groupsDir)
+    : `(require-all ${sub(groups.groupsDir)} (require-not ${sub(groups.ownDir)}))`;
+  // `file-link` too: a hard link to another group's file, made in an allowed
+  // place, would be the same file under a path the rule does not name. The
+  // read and write halves already make `link(2)` of such a file fail
+  // (measured); this says so where it is meant, not by side effect.
+  return [`(deny file-read* ${filter})`, `(deny file-write* ${filter})`, `(deny file-link ${filter})`];
+}
+
 /** Every directory above a denied path (prefixes: above their directory, and
  *  that directory itself), deduplicated, `/` included. */
-export function denyAncestors(policy: Pick<ResolvedSandboxPolicy, "denyDirs" | "denyPrefixes" | "writeDenyDirs">): string[] {
+export function denyAncestors(policy: Pick<ResolvedSandboxPolicy, "denyDirs" | "denyPrefixes" | "writeDenyDirs" | "otherGroups">): string[] {
   const out = new Set<string>();
   const climb = (start: string) => {
     let cur = start;
@@ -191,6 +217,12 @@ export function denyAncestors(policy: Pick<ResolvedSandboxPolicy, "denyDirs" | "
     if (parent !== dir) climb(parent);
   }
   for (const prefix of policy.denyPrefixes) climb(dirname(prefix));
+  // memory/groups/ itself is inside its own deny; what is above it may not be
+  // renamed either, or `mv memory m && cat m/groups/<other>/x` walks out.
+  if (policy.otherGroups) {
+    const parent = dirname(policy.otherGroups.groupsDir);
+    if (parent !== policy.otherGroups.groupsDir) climb(parent);
+  }
   return [...out];
 }
 
@@ -511,6 +543,24 @@ export function sandboxedBashCommand(
     if (resolved === null) return warnOnce(`cannot resolve the real path of ${dir}, so writes under it cannot be denied`);
     writeDenyDirs.push(resolved);
   }
+  // Other groups' memory. groups/ is resolved like every deny; the own folder
+  // is NOT resolved on its own: it is joined to the resolved groups/ by the
+  // name it is spelled with. Resolving it would follow `groups/<own>` if it
+  // were a link to `groups/<other>`, and carve the OTHER folder out of the
+  // deny. Spelled, a link there resolves into groups/ and is denied.
+  let otherGroups: ResolvedSandboxPolicy["otherGroups"];
+  const og = policy.otherGroupMemory;
+  if (og) {
+    if (og.unresolvable) return warnOnce(og.unresolvable);
+    const groupsDir = kernelRealPath(og.groupsDir);
+    if (groupsDir === null) return warnOnce(`cannot resolve the real path of ${og.groupsDir}, so other groups' memory cannot be denied`);
+    otherGroups = { groupsDir, ...(og.ownDir !== undefined ? { ownDir: join(groupsDir, basename(og.ownDir)) } : {}) };
+    for (const target of og.linkTargets) {
+      const resolved = kernelRealPath(target);
+      if (resolved === null) return warnOnce(`cannot resolve the real path of ${target}, so its subpath cannot be denied`);
+      denyDirs.push(resolved);
+    }
+  }
   const allow = (dirs: readonly string[]) => dirs.flatMap((dir) => {
     const resolved = kernelRealPath(dir);
     return resolved === null ? [] : [resolved];
@@ -523,6 +573,7 @@ export function sandboxedBashCommand(
       denyDirs,
       denyPrefixes,
       writeDenyDirs,
+      ...(otherGroups ? { otherGroups } : {}),
     }));
   } catch {
     return warnOnce("could not build the sandboxed command");

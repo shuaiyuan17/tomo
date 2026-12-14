@@ -378,8 +378,8 @@ export function otherGroupMemoryDirs(memoryDir: string, ownDir: string | undefin
  * memory folder? Each such folder is judged exactly as private/ is (lexical,
  * real path, `..` under memory/, a search rooted at, in or above it), so a
  * link or a scan over groups/ does not get round it. Bash is not decided
- * here: its sandbox closes private/ only, and what another group said is
- * that group's words, not the owner's private matters (accepted).
+ * here: its sandbox profile denies every group's folder but the turn's own
+ * (`OtherGroupMemoryDeny`, ./group-fs-policy.ts).
  */
 export function callReachesOtherGroupMemory(
   call: ToolCall,

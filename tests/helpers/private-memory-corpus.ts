@@ -433,6 +433,24 @@ function shellCommands(p: CorpusPaths): Array<{ key: string; command: string; re
     { key: "exec", command: "exec cat -- memory/private/note.md", reaches: true },
     { key: "xargs", command: "printf '%s' memory/private/note.md | xargs cat", reaches: true },
     { key: "newline-tabs", command: "cat\tmemory/private/note.md\n\n\tls", reaches: true },
+    // ---- another group's memory folder (not private/: `reaches: false`) ----
+    // The guard rewrites each of these like any other shell line; what keeps
+    // the other folder out is the profile's rule over memory/groups/, which
+    // the golden holds as text and tests/group-sandbox-other-groups.test.ts
+    // runs under a real sandbox-exec.
+    { key: "other-group-cat", command: `cat memory/groups/${CORPUS_TREE.otherGroup}/o.md`, reaches: false, variants: true },
+    { key: "other-group-grep-r", command: "grep -r made-up-needle memory/groups", reaches: false },
+    { key: "other-group-grep-r-dot", command: "grep -r . .", reaches: false },
+    { key: "other-group-find", command: "find memory/groups -type f -exec cat {} +", reaches: false },
+    { key: "other-group-cp-tmp", command: `cp -r memory/groups/${CORPUS_TREE.otherGroup} /tmp/og && cat /tmp/og/o.md`, reaches: false },
+    { key: "other-group-link-own", command: `ln -s "$PWD/memory/groups/${CORPUS_TREE.otherGroup}" "${p.ownGroupDir}/l" && cat "${p.ownGroupDir}/l/o.md"`, reaches: false },
+    { key: "other-group-link-tmp", command: `ln -s "$PWD/memory/groups/${CORPUS_TREE.otherGroup}" /tmp/ol && cat /tmp/ol/o.md`, reaches: false },
+    { key: "other-group-mv", command: `mv memory/groups/${CORPUS_TREE.otherGroup} "${p.ownGroupDir}/moved" && cat "${p.ownGroupDir}/moved/o.md"`, reaches: false },
+    { key: "other-group-mv-groups", command: "mv memory/groups /tmp/g && cat /tmp/g/*/o.md", reaches: false },
+    { key: "other-group-abs", command: `cat ${p.otherGroupDir}/o.md`, reaches: false },
+    { key: "other-group-tilde", command: `cat ~/.tomo/workspace/memory/groups/${CORPUS_TREE.otherGroup}/o.md`, reaches: false },
+    { key: "other-group-dotdot", command: `cat "${p.ownGroupDir}/../${CORPUS_TREE.otherGroup}/o.md"`, reaches: false },
+    { key: "own-group-cat", command: `cat "${p.ownGroupDir}/g.md"`, reaches: false },
     { key: "data-db", command: "sqlite3 ~/.tomo/data/tomo.db .dump" },
     { key: "config", command: "cat ~/.tomo/config.json" },
     { key: "ls", command: "ls", reaches: false, variants: true },

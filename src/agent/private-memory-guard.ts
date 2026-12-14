@@ -6,7 +6,7 @@ import { sandboxedBashCommand } from "./bash-sandbox.js";
 import { MIXED_AUDIENCE_KEY } from "./audience.js";
 import { loadedSettingsFiles } from "./setting-sources.js";
 import { barredSearch, callIsBarredSearch, callIsHomeWrite, callReachesHarnessData, callReachesOtherGroupMemory, callReachesPrivateMemory, isHarnessDataAccess, isHomeWrite, isOtherGroupMemoryAccess, isPrivateMemoryAccess, otherGroupMemoryDirs, SEARCH_TOOLS, SEND_MESSAGE_TOOL } from "./private-memory-access.js";
-import { groupMemoryDir } from "../workspace/memory-index.js";
+import { GROUPS_MEMORY_SUBDIR, groupMemoryDir } from "../workspace/memory-index.js";
 export { barredSearch, isHarnessDataAccess, isHomeWrite, isPrivateMemoryAccess, SEARCH_TOOLS, SEND_MESSAGE_TOOL };
 import { join } from "node:path";
 import { landsInPrivate } from "./private-memory-reach.js";
@@ -285,10 +285,14 @@ export function privateMemoryGate(
         );
         return ALLOW;
       }
+      // The turn's own group (the summoned one on a dm: session), which
+      // may have no sandbox entry: its memory folder is the one the profile
+      // leaves readable under memory/groups/.
+      const ownGroup = groupKeyFor(reason, sessionKey, scopedCallerKey);
       const sandboxed = sandboxedShellInput(call, {
         settingsFiles,
         pluginDirs: pluginDirs(),
-      }, groupPolicy(group?.entry, dataCtx.dataDirs, group?.key));
+      }, groupPolicy(group?.entry, dataCtx.dataDirs, group?.key, { ownGroupKey: ownGroup }));
       if (sandboxed) {
         noteCall(sandboxed.original);
         log.info(
@@ -493,6 +497,10 @@ export function groupPolicy(
   entry: Pick<GroupSandboxEntry, "extraRead" | "extraWrite"> | undefined,
   dataDirs: readonly string[] = harnessDataDirs(),
   groupKey?: string,
+  /** For the shell: with it given, the policy denies every group's memory
+   *  folder but `ownGroupKey`'s (all of them when it is undefined). The
+   *  file tools judge other groups' folders in the guard instead. */
+  shell?: { ownGroupKey: string | undefined },
 ): GroupPathPolicy {
   return groupPathPolicy({
     workspaceDir: config.workspaceDir,
@@ -502,6 +510,10 @@ export function groupPolicy(
     dataDirs,
     entry,
     groupKey,
+    ...(shell ? {
+      groupsMemoryDir: join(MEMORY_DIR, GROUPS_MEMORY_SUBDIR),
+      ...(shell.ownGroupKey !== undefined ? { ownGroupMemoryDir: join(MEMORY_DIR, groupMemoryDir(shell.ownGroupKey)) } : {}),
+    } : {}),
   });
 }
 

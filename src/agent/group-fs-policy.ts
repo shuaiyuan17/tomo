@@ -130,6 +130,62 @@ export interface GroupPathPolicy {
   /** Set when a protected entry is a symlink whose target cannot be
    *  established: the turn gets no shell and no file tools (fail closed). */
   unresolvable?: string;
+  /** Every other group's memory, for the SHELL only; see {@link OtherGroupMemoryDeny}. */
+  otherGroupMemory?: OtherGroupMemoryDeny;
+}
+
+/**
+ * Read + write denies of every group's memory folder but the turn's own: all
+ * of `memory/groups/` (the directory itself, so it cannot be listed, and a
+ * file lying directly in it, which is no group's) except `ownDir`.
+ *
+ * WHY THE SHELL NEEDS ITS OWN. The file tools refuse another group's folder
+ * in the guard (`callReachesOtherGroupMemory`), by name and by real path.
+ * The shell had only this profile, which denied private/ and Tomo's state
+ * but not `memory/groups/<other>/`: `cat`, `grep -r .` or `cp` from a
+ * group's shell returned what another group chat had saved.
+ *
+ * ONE RULE OVER THE DIRECTORY, NEVER A LIST OF ITS FOLDERS. A deny per folder
+ * that exists now misses a group whose folder is created later, by the
+ * memory tools in the harness, while a command started by this turn is still
+ * running. So the rule is "all of groups/ but the own folder", which covers a
+ * folder made at any time. With no single group behind the turn (several
+ * audiences on a summoned turn) `ownDir` is absent and every folder is denied.
+ *
+ * ALIASES. The rule denies paths, so a second name for another group's file
+ * in an allowed place (a hard link, a symlink nested in that folder pointing
+ * out of it) reads through. A group shell cannot make one: memory/ is not
+ * writable from it, and `link(2)` of a file under another group's folder is
+ * denied three times over (the read half, the write half, and an explicit
+ * `file-link` deny, measured). A symlink it makes elsewhere that points into
+ * another group's folder resolves into it and is denied there. Aliases made
+ * by the owner, by an `unsandboxed` group's shell or by any process outside
+ * the sandbox are OUT OF SCOPE, for the same reason an unsandboxed group's
+ * shell is: the owner chose them. A nested symlink that points at an allowed
+ * file shows only what was allowed anyway. Links directly in groups/ are
+ * still followed and their targets denied ({@link linkTargets}), except a
+ * target that is, holds or lies in the turn's own folder: denying it would
+ * take the own folder away, and what lies there is the turn's to read.
+ *
+ * Kept apart from the deny lists above because the file tools judge other
+ * groups' folders in the guard, with their own rules for spelling and case;
+ * this field is read by the sandbox profile alone.
+ */
+export interface OtherGroupMemoryDeny {
+  /** `memory/groups/`, as spelled. */
+  groupsDir: string;
+  /** The turn's own folder in it, as spelled; absent: no folder is the turn's. */
+  ownDir?: string;
+  /** The real targets of the entries in `groupsDir` (the own one excepted)
+   *  that are symlinks: `groups/<other>` opened through a link lands at its
+   *  target, outside the subpath the rule names, so the target is denied by
+   *  its own path. A target overlapping the own folder is left out. A second
+   *  lock: only the owner can make such a link. */
+  linkTargets: string[];
+  /** An entry that is a link whose target cannot be established, a groups/
+   *  that cannot be listed, or an entry that cannot be lstat'd (other than
+   *  ENOENT): the shell is withheld (fail closed). */
+  unresolvable?: string;
 }
 
 export interface GroupPathPolicyInput {
@@ -146,6 +202,11 @@ export interface GroupPathPolicyInput {
   /** Overridable for tests. */
   userHome?: string;
   tempDirs?: readonly string[];
+  /** `memory/groups/`: when given, the policy carries {@link OtherGroupMemoryDeny}. */
+  groupsMemoryDir?: string;
+  /** The turn's own folder under `groupsMemoryDir` (`groupMemoryDir` of its
+   *  group); absent when the turn has no single group. */
+  ownGroupMemoryDir?: string;
 }
 
 /** `/private/tmp` and the per-user temp dir, as the kernel sees them. */
@@ -230,6 +291,68 @@ export function protectedLinkTargets(tomoHome: string | undefined): { targets: s
   return { targets };
 }
 
+/**
+ * {@link OtherGroupMemoryDeny} for `groupsDir`, with the real targets of the
+ * entries that are links. Listing groups/ here is not how the rule is scoped
+ * (that is the one rule over the directory); it only finds links, as
+ * {@link protectedLinkTargets} does for Tomo's home. A missing groups/ has
+ * no entries yet.
+ */
+export function otherGroupMemoryDeny(groupsDir: string, ownDir: string | undefined): OtherGroupMemoryDeny {
+  // An own folder that is not one name directly in groups/ carves nothing
+  // out: every folder is denied, the safe reading of a key we did not expect.
+  const ownName = ownDir === undefined ? undefined : basename(ownDir);
+  const ownOk = ownDir !== undefined && dirname(ownDir) === groupsDir && ownName !== "." && ownName !== ".." && ownName !== "";
+  const deny: OtherGroupMemoryDeny = { groupsDir, ...(ownOk ? { ownDir } : {}), linkTargets: [] };
+  let names: string[];
+  try {
+    names = readdirSync(groupsDir);
+  } catch (err) {
+    if (isEnoent(err)) return deny;
+    return { ...deny, unresolvable: `${groupsDir} cannot be listed` };
+  }
+  const own = ownOk ? ownName : undefined;
+  // The own folder as the kernel sees it, to leave out a link target that
+  // overlaps it. Spelled under the resolved groups/, as the profile names it.
+  let ownReal: string | undefined;
+  if (own !== undefined) {
+    try {
+      ownReal = join(realpathSync.native(groupsDir), own);
+    } catch {
+      return { ...deny, unresolvable: `${groupsDir} cannot be resolved` };
+    }
+  }
+  for (const name of names) {
+    // The own folder as a link is left alone: a link to another group's
+    // folder resolves inside groups/ and is denied there; one elsewhere
+    // opens what the rest of the profile allows there.
+    if (name === own) continue;
+    const entry = join(groupsDir, name);
+    let link: boolean;
+    try {
+      link = lstatSync(entry).isSymbolicLink();
+    } catch (err) {
+      // Only ENOENT means it went away since readdir; anything else means
+      // we cannot say what it is (fail closed).
+      if (isEnoent(err)) continue;
+      return { ...deny, unresolvable: `${entry} cannot be examined` };
+    }
+    if (!link) continue;
+    let target: string;
+    try {
+      target = realpathSync.native(entry);
+    } catch {
+      return { ...deny, unresolvable: `${entry} is a symlink whose target cannot be resolved` };
+    }
+    // Another group's entry that is, holds or lies in the own folder: not
+    // denied, or the turn would lose its own folder. What else such a
+    // target holds under groups/ is still inside the rule.
+    if (ownReal !== undefined && (isInsideExact(target, ownReal) || isInsideExact(ownReal, target))) continue;
+    deny.linkTargets.push(target);
+  }
+  return deny;
+}
+
 /** Group + extra pairs already warned about: the policy is rebuilt on every
  *  guarded call, so the warning goes out once per process. */
 const warnedInvalidExtras = new Set<string>();
@@ -288,6 +411,7 @@ export function groupPathPolicy(input: GroupPathPolicyInput): GroupPathPolicy {
     // would put its words into the shared core, which goes into the owner's prompt.
     writeDenyDirs: [dirname(input.privateDir), input.homeSceneDir, join(input.workspaceDir, ".claude")],
     ...(links.unresolvable ? { unresolvable: links.unresolvable } : {}),
+    ...(input.groupsMemoryDir !== undefined ? { otherGroupMemory: otherGroupMemoryDeny(input.groupsMemoryDir, input.ownGroupMemoryDir) } : {}),
   };
 }
 

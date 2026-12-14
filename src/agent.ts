@@ -2545,9 +2545,7 @@ export class Agent {
    * memory FILES on it.
    */
   isOwnAudienceTurn(sessionKey: string): boolean {
-    // A `groupFullAccess` group summoned in counts as the owner (full-access.ts).
-    return this.turnAudiences.isOwnAudienceTurn(sessionKey)
-      || (isDmSessionKey(sessionKey) && this.fullAccessGroup(sessionKey) !== undefined);
+    return this.turnAudiences.isOwnAudienceTurn(sessionKey);
   }
 
   /**

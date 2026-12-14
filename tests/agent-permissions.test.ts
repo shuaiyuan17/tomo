@@ -293,15 +293,18 @@ describe("groupFullAccess through the Agent", () => {
     expect(agent.fullAccessGroup(GROUP_KEY)).toBe(GROUP_KEY);
   });
 
-  it("summoned into the owner's DM it counts as the owner; a mixed batch and an unlisted group do not", async () => {
-    const { agent } = listed();
+  it("summoned into the owner's DM it has the owner's reach; a mixed batch and an unlisted group do not", async () => {
+    const { agent, tools } = listed();
     const summoned = registry(agent).begin(OWNER_KEY, [GROUP_KEY]);
     expect(agent.fullAccessGroup(OWNER_KEY)).toBe(GROUP_KEY);
-    expect(agent.isOwnAudienceTurn(OWNER_KEY)).toBe(true);
     expect(agent.isPrivateMemoryBarred(OWNER_KEY)).toBe(false);
+    // Its tools see the owner's reach: the owner's tasks, private memory.
+    const dmTools = tools(OWNER_KEY);
+    expect((await tool(dmTools, "memory_write")!.handler({ path: "private/summoned.md", content: topic, if_version: "new" })).isError).toBeUndefined();
+    // The turn is still not the owner's for what is about the owner's own chat (their notes, the shared prompt).
+    expect(agent.isOwnAudienceTurn(OWNER_KEY)).toBe(false);
     const mixed = registry(agent).begin(OWNER_KEY, ["dm"]);
     expect(agent.fullAccessGroup(OWNER_KEY)).toBeUndefined();
-    expect(agent.isOwnAudienceTurn(OWNER_KEY)).toBe(false);
     expect(agent.isPrivateMemoryBarred(OWNER_KEY)).toBe(true);
     registry(agent).end(OWNER_KEY, mixed);
     registry(agent).end(OWNER_KEY, summoned);
@@ -317,6 +320,24 @@ describe("groupFullAccess through the Agent", () => {
     await drainQueue(agent);
     const listedPrompt = mockSdk.promptsBySession.find((p) => p.sessionKey === GROUP_KEY)!.systemPrompt;
     expect(listedPrompt).not.toContain(GROUP_PROMPT_MARK);
+  });
+
+  it("the session's own tool guard (built by the Claude runtime) lets a listed group read private memory, and still stops an unlisted one", async () => {
+    type Hook = (input: unknown, id: string | undefined, ctx: { signal: AbortSignal }) => Promise<{ hookSpecificOutput?: { permissionDecision?: string } }>;
+    const decisionFor = async (sessionKey: string) => {
+      const options = mockSdk.optionsBySession.find((o) => o.sessionKey === sessionKey)!.options as { hooks: { PreToolUse: Array<{ hooks: Hook[] }> } };
+      // The guard's private dir as the workspace mock names it.
+      const input = { hook_event_name: "PreToolUse", tool_name: "Read", tool_input: { file_path: "/tmp/tomo-mock/workspace/memory/private/x.md" } };
+      const out: Array<string | undefined> = [];
+      for (const m of options.hooks.PreToolUse) for (const h of m.hooks) out.push((await h(input, "t1", { signal: new AbortController().signal }))?.hookSpecificOutput?.permissionDecision);
+      return out.includes("deny") ? "deny" : "allow";
+    };
+    const { agent, im } = listed();
+    await im.simulateMessage(makeMsg({ chatId: GROUP_CHAT, isGroup: true, senderId: MEMBER, text: "hello" }));
+    await drainQueue(agent);
+    expect(await decisionFor(GROUP_KEY)).toBe("allow");
+    mockConfig.groupFullAccess = [OTHER_GROUP_KEY];
+    expect(await decisionFor(GROUP_KEY)).toBe("deny");
   });
 
   it("an unlisted group's session keeps the group prompt", async () => {

@@ -121,8 +121,9 @@ A listed group's turns are handled as yours. This applies to its own chat, and t
 
 - **No guards.** Nothing is sandboxed. The shell, the file tools and the memory tools reach everything they reach in your DM: `memory/private/`, `data/`, other groups' memory folders, `MEMORY.md`. Attachments are not filtered.
 - **No permission requests.** No request is ever posted, because nothing is held back.
-- **Your tools.** The sub-session tools (`task_spawn`, `task_status`, `task_message`, `task_cancel`, `task_compact` …) work in the group. Tasks started there belong to the group and report back to it. Cloud and agent-CLI tasks start too, where they are on. Also available: Tomo's home, private people records, and the claude.ai connectors. In your DM, a summoned listed group gets the full prompt rather than the shared one.
-- **Your prompt.** The group's session is built with the DM prompt, private memory included, plus the group's own block (title, participants).
+- **Your tools.** The sub-session tools (`task_spawn`, `task_status`, `task_message`, `task_cancel`, `task_compact` …) work in the group's chat, where the tasks started there belong to the group and report back to it. Cloud and agent-CLI tasks start too, where they are on. Also available there: Tomo's home and the claude.ai connectors. Summoned into your DM, the group uses your tasks and your private people records, the way your own turns do.
+- **Your prompt.** The group's own session is built with the DM prompt, private memory included, plus the group's own block (title, participants). Summoned into your DM, it gets the same prompt your own turns get while a summon is on: the shared one. The tools still reach everything.
+- **Your own chat stays yours.** Notes meant for you alone, and your web steering, still wait for a turn of your own.
 
 What does not change:
 
@@ -135,6 +136,8 @@ Only the group's own turns get this. These turns get the ordinary group limits:
 - a turn another group started in the listed group's chat.
 
 Another group cannot delegate a turn into a listed group: `send_message` in delegate mode is refused, though direct mode works. Your own DM can delegate there.
+
+On OpenCode (`runtimes.opencode.groups`), a listed group's file tools still stay inside the workspace, and instruction files are still left out.
 
 `groupFullAccess` is a separate list. A group that is only `unsandboxed`, or in the older `groupShellAllowlist`, is unchanged by it.
 

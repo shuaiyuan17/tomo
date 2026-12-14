@@ -68,13 +68,16 @@ export function buildTomoInternalTools(agent: Agent, callerSessionKey: string): 
   const identityHint = config.owner
     ? `The owner's DM: target "${config.owner.name}" (or "owner").`
     : `No owner is configured — use a session key form instead.`;
+  /** The turn in flight belongs to a `groupFullAccess` group (Agent.fullAccessGroup): nothing is barred, and it counts as the owner's own below. */
+  const fullAccessTurn = (): boolean => agent.fullAccessGroup(callerSessionKey) !== undefined;
   /**
    * Is the turn in flight this session's own? Resolved per tool call — the
    * server is built once per live session (live-session-manager.ts), but a
    * dm: session's audience changes turn to turn while a group is summoned
-   * into it. False for a summoned-group turn and for a mixed batch.
+   * into it. False for a summoned-group turn (unless the group is in
+   * `groupFullAccess`) and for a mixed batch.
    */
-  const isOwnAudience = (): boolean => agent.isOwnAudienceTurn(callerSessionKey);
+  const isOwnAudience = (): boolean => agent.isOwnAudienceTurn(callerSessionKey) || fullAccessTurn();
   /** The owner's own DM session: the only one that gets Tomo's home. */
   const ownerSession = !!config.owner && callerSessionKey === ownerSessionKey(config.owner);
   /**
@@ -83,8 +86,6 @@ export function buildTomoInternalTools(agent: Agent, callerSessionKey: string): 
    * Decided once, like `ownerSession`: the config is read at start.
    */
   const fullAccessSession = isGroupSessionKey(callerSessionKey) && hasGroupFullAccess(callerSessionKey, config.groupFullAccess);
-  /** The turn in flight belongs to a `groupFullAccess` group (Agent.fullAccessGroup): nothing is barred. */
-  const fullAccessTurn = (): boolean => agent.fullAccessGroup(callerSessionKey) !== undefined;
   const barFor = () => privateMemoryBarFor(isGroupSessionKey(callerSessionKey), isOwnAudience, fullAccessTurn);
   /**
    * The one group a barred turn belongs to (as for request_permission), or

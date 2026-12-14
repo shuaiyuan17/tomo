@@ -51,6 +51,39 @@ jobs:
           name: coverage
           path: coverage/
 
+  # The OpenCode runtime is not a dependency of tomo-ai: it is installed on
+  # demand from the pin in contrib/opencode-runtime (tomo runtime install
+  # opencode). This job installs that pin the same way and runs the contract
+  # test against the real package, so a bump of the pin says here whether what
+  # Tomo relies on is still there. In the `test` job the same file is skipped.
+  opencode-contract:
+    name: opencode contract
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v7
+
+      # The download cache (~/.npm) covers both lockfiles. node_modules is not
+      # cached: `npm ci` always runs, so the test sees what the pin installs today.
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            contrib/opencode-runtime/package-lock.json
+
+      - run: npm ci
+
+      - name: Install the pinned OpenCode runtime
+        working-directory: contrib/opencode-runtime
+        run: npm ci --omit=dev --ignore-scripts --no-audit --no-fund
+
+      - name: Contract test
+        run: npx vitest run tests/opencode-contract.test.ts
+        env:
+          TOMO_OPENCODE_CONTRACT: required
+
   # The browser tests run beside the unit tests, split over runners. Each
   # group runs its files one at a time (vitest.e2e.config.ts), and the Home
   # files' software WebGL gets a runner of its own instead of starving the

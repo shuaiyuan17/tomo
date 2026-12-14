@@ -1,7 +1,10 @@
 // Per-agent permission scoping, config `agentProfiles` (moved from permissions.ts).
 import { config, RESERVED_AGENT_TYPE, type AgentProfile } from "../config.js";
 import { log } from "../logger.js";
-import { FILE_WRITE_TOOLS, filePathOf, pathCandidates } from "./permission-paths.js";
+import type { ToolCall, ToolGate } from "../runtime/tool-gate.js";
+import { ALLOW, deny } from "../runtime/tool-gate.js";
+import { asPreToolUseHook, claudeToolCall } from "./claude-tool-call.js";
+import { pathCandidates } from "./permission-paths.js";
 import { writeVerbIn, writeTargets, segmentSpans, segmentWords, isCutOf, segmentCwd, HARMLESS_REDIRECT_TARGET, redirectTargets, isAbsoluteish, pathishTokens, landsIn, landsInWriteRoot } from "./bash-write-targets.js";
 import { MONITOR_TOOL } from "./private-memory-guard.js";
 
@@ -69,106 +72,134 @@ const PATH_BEARING_INPUTS = ["file_path", "notebook_path", "path", "pattern", "g
  *  heredocs. */
 const BASH_AUDIT_CHARS = 120;
 
-/** The shape of the PreToolUse payload this guard reads. `agent_id` is the
- *  documented way to tell a subagent call from a main-thread one — it is
- *  ABSENT on the main thread even in `--agent` sessions, while `agent_type` is
- *  present in both — so the main-thread test keys off `agent_id` alone. */
-interface AgentHookInput {
-  tool_name: string;
-  tool_input: unknown;
-  agent_id?: string;
-  agent_type?: string;
-}
-
 /**
- * PreToolUse hook that applies the calling subagent's `agentProfiles` entry.
+ * The gate that applies the calling subagent's `agentProfiles` entry.
  *
  * Three populations, three outcomes:
- *  - MAIN THREAD (no `agent_id`) — returns `{}` before anything else runs. The
- *    owner's own turn is not scoped by this and never has been.
+ *  - THE SESSION'S OWN THREAD (no `caller.agentId`) — allowed before anything
+ *    else runs. The owner's own turn is not scoped by this and never has been.
+ *    The id is the test, not the type: the main thread of an `--agent` session
+ *    has a type and no id.
  *  - A SUBAGENT WITH NO PROFILE — fail-OPEN, plus one `log.warn` per
- *    (session, agent_type) naming the tool. The set lives in this closure and
+ *    (session, agent type) naming the tool. The set lives in this closure and
  *    the closure is built once per live session, so "once per session per type"
  *    is structural rather than a counter someone has to maintain. The point of
  *    the warning is measurement: nobody knows the real tool surface of
  *    `general-purpose` / `Explore` / ad-hoc delegations, and fail-closed would
  *    break all of them on turn one. Flip the default once the logs say what it
  *    would cost.
- *  - A SUBAGENT WITH A PROFILE — {@link agentProfileDenial} decides.
+ *  - A SUBAGENT WITH A PROFILE — {@link agentProfileCallDenial} decides.
  *
- * Every subagent Bash call is logged at info regardless of the decision, so the
+ * Every subagent shell call is logged at info regardless of the decision, so the
  * audit trail covers the fail-open population too — that is where the surface
  * being measured actually lives.
  *
  * `lookup` is a FUNCTION, not the map: it is resolved per tool call, so a
  * profile change does not have to wait for every live session to be recycled.
  */
-export function agentProfileGuardHooks(
+export function agentProfileGate(
   sessionKey: string | undefined,
   lookup: (agentType: string) => AgentProfile | undefined,
-) {
+): ToolGate {
   const cwd = config.workspaceDir;
   const warnedTypes = new Set<string>();
-  return {
-    PreToolUse: [{
-      // Fail CLOSED: by default a callback that throws lets the tool call through
-      // (and under bypassPermissions nothing else stops it). A security guard
-      // must deny instead, so a crash here blocks the call.
-      onFailure: "block" as const,
-      hooks: [async (input: AgentHookInput) => {
-        if (!input.agent_id) return {};
-        const agentType = input.agent_type ?? RESERVED_AGENT_TYPE;
+  return (call) => {
+    const agentId = call.caller?.agentId;
+    if (agentId === undefined) return ALLOW;
+    const agentType = call.caller?.agentType ?? RESERVED_AGENT_TYPE;
 
-        if (input.tool_name === "Bash" || input.tool_name === MONITOR_TOOL) {
-          const command = (input.tool_input as { command?: unknown } | null | undefined)?.command;
-          log.info(
-            {
-              key: sessionKey,
-              agentType,
-              agentId: input.agent_id,
-              command: typeof command === "string" ? command.slice(0, BASH_AUDIT_CHARS) : undefined,
-            },
-            "Subagent Bash call",
-          );
-        }
+    if (runsShellCommand(call)) {
+      const command = shellCommandOf(call);
+      log.info(
+        {
+          key: sessionKey,
+          agentType,
+          agentId,
+          command: command?.slice(0, BASH_AUDIT_CHARS),
+        },
+        "Subagent Bash call",
+      );
+    }
 
-        const profile = lookup(agentType);
-        if (!profile) {
-          if (!warnedTypes.has(agentType)) {
-            warnedTypes.add(agentType);
-            log.warn(
-              { key: sessionKey, agentType, tool: input.tool_name },
-              "Subagent has no agentProfiles entry — allowing unscoped (fail-open)",
-            );
-          }
-          return {};
-        }
-
-        const reason = agentProfileDenial(profile, input.tool_name, input.tool_input, cwd);
-        if (!reason) return {};
+    const profile = lookup(agentType);
+    if (!profile) {
+      if (!warnedTypes.has(agentType)) {
+        warnedTypes.add(agentType);
         log.warn(
-          { key: sessionKey, agentType, tool: input.tool_name, reason },
-          "Blocked by agent permission profile",
+          { key: sessionKey, agentType, tool: call.name },
+          "Subagent has no agentProfiles entry — allowing unscoped (fail-open)",
         );
-        return {
-          hookSpecificOutput: {
-            hookEventName: "PreToolUse" as const,
-            permissionDecision: "deny" as const,
-            permissionDecisionReason:
-              `Blocked by the "${agentType}" agent permission profile: ${reason}`,
-          },
-        };
-      }],
-    }],
+      }
+      return ALLOW;
+    }
+
+    const reason = agentProfileCallDenial(profile, call, cwd);
+    if (!reason) return ALLOW;
+    log.warn(
+      { key: sessionKey, agentType, tool: call.name, reason },
+      "Blocked by agent permission profile",
+    );
+    return deny(`Blocked by the "${agentType}" agent permission profile: ${reason}`);
   };
 }
 
 /**
- * Why this tool call is refused under `profile` — or null when it is allowed.
- * Exported for testing.
+ * {@link agentProfileGate} as the Claude PreToolUse hook. One entry that fails
+ * CLOSED: by default a callback that throws lets the tool call through (and
+ * under bypassPermissions nothing else stops it), so a crash here blocks the
+ * call.
+ */
+export function agentProfileGuardHooks(
+  sessionKey: string | undefined,
+  lookup: (agentType: string) => AgentProfile | undefined,
+) {
+  return asPreToolUseHook(agentProfileGate(sessionKey, lookup));
+}
+
+/**
+ * Does the call hand a command line to a shell? A `shell` call, and Monitor.
+ * Monitor is matched BY NAME: it is kind `other` on purpose, because as a
+ * `shell` call every other guard would start judging its command too.
+ */
+function runsShellCommand(call: ToolCall): boolean {
+  return call.kind === "shell" || call.name === MONITOR_TOOL;
+}
+
+/** The command of a call {@link runsShellCommand} accepts, when it is a string. */
+function shellCommandOf(call: ToolCall): string | undefined {
+  if (call.kind === "shell") return call.command;
+  // Monitor has no normalized field (see above): its `command` is read off the raw input.
+  const command = (call.input as { command?: unknown } | null | undefined)?.command;
+  return typeof command === "string" ? command : undefined;
+}
+
+/**
+ * Why this call is refused under `profile` — or null when it is allowed.
  *
- * `denyReadPaths` is checked for EVERY tool, including Read/Grep/Glob.
- * Everything else is a write rule and only the write tools and Bash reach it.
+ * `denyReadPaths` is checked for EVERY tool, including the read and search
+ * ones. Everything else is a write rule and only the write tools and the
+ * shell reach it.
+ */
+export function agentProfileCallDenial(profile: AgentProfile, call: ToolCall, cwd: string): string | null {
+  const secret = secretMentionDenial(profile, call, cwd);
+  if (secret) return secret;
+
+  if (call.kind === "write") {
+    return call.path === undefined ? null : writeDenial(profile, call.path, cwd, call.name);
+  }
+  // Monitor's `command` is a shell command like Bash's: a `readonly` profile
+  // that refused `Bash { command: "rm …" }` must refuse the same command
+  // handed to Monitor.
+  if (runsShellCommand(call)) {
+    const cmd = shellCommandOf(call);
+    return cmd === undefined ? null : bashDenial(profile, cmd, cwd);
+  }
+  return null;
+}
+
+/**
+ * {@link agentProfileCallDenial} for a Claude tool name and input. Exported
+ * for testing.
  */
 export function agentProfileDenial(
   profile: AgentProfile,
@@ -176,26 +207,40 @@ export function agentProfileDenial(
   toolInput: unknown,
   cwd: string,
 ): string | null {
-  if (!toolInput || typeof toolInput !== "object") return null;
-  const ti = toolInput as Record<string, unknown>;
+  return agentProfileCallDenial(profile, claudeToolCall(toolName, toolInput), cwd);
+}
 
-  const secret = secretMentionDenial(profile, toolName, ti, cwd);
-  if (secret) return secret;
+/** A string a call names a path in: where it was found, and whether it is a command line. */
+interface PathMention { field: string; value: string; command: boolean }
 
-  if (FILE_WRITE_TOOLS.has(toolName)) {
-    const p = filePathOf(toolName, ti);
-    if (typeof p !== "string") return null;
-    return writeDenial(profile, p, cwd, toolName);
+/**
+ * Every string of the call that can name a path.
+ *
+ * First the raw input, BY FIELD NAME, whatever the tool: the secrets list
+ * applies to tools no kind describes (an MCP tool with a `path`, Monitor's
+ * `command`), so this cannot be read off the normalized fields alone. Then
+ * the normalized fields, for a runtime whose input spells them another way;
+ * a value already listed is not listed twice, so for a Claude call (whose
+ * normalized fields are all among the six) the second half adds nothing.
+ */
+function pathMentions(call: ToolCall): PathMention[] {
+  const out: PathMention[] = [];
+  const add = (field: string, value: unknown, command: boolean): void => {
+    if (typeof value !== "string" || value.length === 0) return;
+    if (out.some((m) => m.value === value && m.command === command)) return;
+    out.push({ field, value, command });
+  };
+  if (call.input && typeof call.input === "object") {
+    const ti = call.input as Record<string, unknown>;
+    for (const field of PATH_BEARING_INPUTS) add(field, ti[field], field === "command");
   }
-  // Monitor's `command` is a shell command like Bash's: a `readonly` profile
-  // that refused `Bash { command: "rm …" }` must refuse the same command
-  // handed to Monitor.
-  if (toolName === "Bash" || toolName === MONITOR_TOOL) {
-    const cmd = ti.command;
-    if (typeof cmd !== "string") return null;
-    return bashDenial(profile, cmd, cwd);
+  switch (call.kind) {
+    case "shell": add("command", call.command, true); break;
+    case "read": case "write": case "list": add("path", call.path, false); break;
+    case "glob": add("pattern", call.pattern, false); add("path", call.path, false); break;
+    case "grep": add("path", call.path, false); add("glob", call.glob, false); break;
   }
-  return null;
+  return out;
 }
 
 /**
@@ -208,21 +253,14 @@ export function agentProfileDenial(
  * a symlink into the private memory tree, `memory/private/x` relative to the
  * workspace the subagent inherited its cwd from.
  */
-function secretMentionDenial(
-  profile: AgentProfile,
-  toolName: string,
-  ti: Record<string, unknown>,
-  cwd: string,
-): string | null {
+function secretMentionDenial(profile: AgentProfile, call: ToolCall, cwd: string): string | null {
   if (profile.denyReadPaths.length === 0) return null;
-  for (const field of PATH_BEARING_INPUTS) {
-    const value = ti[field];
-    if (typeof value !== "string" || value.length === 0) continue;
+  for (const { field, value, command } of pathMentions(call)) {
     const spelled = profile.denyReadPaths.find((deny) => value.includes(deny));
     if (spelled) {
-      return `\`${spelled}\` is on this agent's denyReadPaths, and ${toolName}'s \`${field}\` names it.`;
+      return `\`${spelled}\` is on this agent's denyReadPaths, and ${call.name}'s \`${field}\` names it.`;
     }
-    const candidates = field === "command" ? pathishTokens(value) : [value];
+    const candidates = command ? pathishTokens(value) : [value];
     const hit = candidates.find((c) => landsIn(c, profile.denyReadPaths, cwd, false));
     if (hit !== undefined) return `\`${hit}\` is on this agent's denyReadPaths (not readable by this agent).`;
   }

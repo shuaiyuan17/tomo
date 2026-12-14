@@ -2,7 +2,10 @@
 import { statSync } from "node:fs";
 import { isAbsolute, join, relative, resolve as pathResolve } from "node:path";
 import { log } from "../logger.js";
-import { abs, bashTokens, FILE_WRITE_TOOLS, filePathOf, foldPath, isInside, pathCandidates, realResolve } from "./permission-paths.js";
+import type { ToolCall, ToolGate } from "../runtime/tool-gate.js";
+import { ALLOW, deny } from "../runtime/tool-gate.js";
+import { asPreToolUseHook, claudeToolCall } from "./claude-tool-call.js";
+import { abs, bashTokens, foldPath, isInside, pathCandidates, realResolve } from "./permission-paths.js";
 import { argumentWords, commandSegments, commandWordIndex, expandTilde, redirectTargets } from "./bash-write-targets.js";
 
 /**
@@ -114,18 +117,19 @@ function isMemoryTree(p: string, ctx: Ctx): string | undefined {
 }
 
 /**
- * The memory path this call would write directly, or null. Exported for tests.
- * An input this cannot read is not a write.
+ * The memory path this call would write directly, or null: a write tool's
+ * `path`, or a shell `command` that writes one. A call with neither (another
+ * kind, or a field the runtime did not send as a string) is not a write.
  */
+export function memoryStoreCallTarget(call: ToolCall, ctx: Ctx): string | null {
+  if (call.kind === "write") return call.path === undefined ? null : (isMemoryNote(call.path, ctx) ?? null);
+  if (call.kind === "shell" && call.command !== undefined) return bashMemoryWrite(call.command, ctx);
+  return null;
+}
+
+/** {@link memoryStoreCallTarget} for a Claude tool name and input. Exported for tests. */
 export function memoryStoreWriteTarget(toolName: string, toolInput: unknown, ctx: Ctx): string | null {
-  if (!toolInput || typeof toolInput !== "object") return null;
-  const ti = toolInput as Record<string, unknown>;
-  if (FILE_WRITE_TOOLS.has(toolName)) {
-    const p = filePathOf(toolName, ti);
-    return typeof p === "string" ? (isMemoryNote(p, ctx) ?? null) : null;
-  }
-  if (toolName !== "Bash" || typeof ti.command !== "string") return null;
-  return bashMemoryWrite(ti.command, ctx);
+  return memoryStoreCallTarget(claudeToolCall(toolName, toolInput), ctx);
 }
 
 /**
@@ -231,22 +235,54 @@ function writerAt(tokens: string[], at: number): string | null {
  * When the judgement itself throws, a call whose input names a memory `.md`
  * counts as one, everything else goes through.
  */
-export function memoryGuardTarget(toolName: string, toolInput: unknown, ctx: Ctx, judge = memoryStoreWriteTarget): string | null {
+export function memoryGuardCallTarget(call: ToolCall, ctx: Ctx, judge: (call: ToolCall, ctx: Ctx) => string | null = memoryStoreCallTarget): string | null {
   try {
-    return judge(toolName, toolInput, ctx);
+    return judge(call, ctx);
   } catch (err) {
+    // The raw input, not the normalized fields: whatever made the judgement
+    // throw may be in a field no kind carries, and the search is over all of it.
     let text: string;
-    try { text = JSON.stringify(toolInput) ?? ""; } catch { text = String(toolInput); }
+    try { text = JSON.stringify(call.input) ?? ""; } catch { text = String(call.input); }
     const hits = (text.includes(ctx.memoryDir) || /(^|[^\w-])memory\//.test(text)) && /\.md\b/i.test(text);
-    log.warn({ err, tool: toolName, denied: hits }, "Memory-store guard failed to judge a tool call");
+    log.warn({ err, tool: call.name, denied: hits }, "Memory-store guard failed to judge a tool call");
     return hits ? "(unreadable call naming memory/)" : null;
   }
 }
 
+/** {@link memoryGuardCallTarget} for a Claude tool name and input, with a judge of the same shape. */
+export function memoryGuardTarget(toolName: string, toolInput: unknown, ctx: Ctx, judge = memoryStoreWriteTarget): string | null {
+  return memoryGuardCallTarget(claudeToolCall(toolName, toolInput), ctx, (call, c) => judge(call.name, call.input, c));
+}
+
 /**
- * The PreToolUse hook. `mode`, `memoryDir` and `barred` are read per call;
- * `barred` (the turn is private-memory-barred) makes it `enforce` whatever the mode.
+ * The gate. `mode`, `memoryDir` and `barred` are read per call; `barred` (the
+ * turn is private-memory-barred) makes it `enforce` whatever the mode.
  */
+export function memoryStoreGate(
+  sessionKey: string | undefined,
+  cwd: string,
+  workspaceDir: () => string,
+  mode: () => MemoryStoreGuardMode,
+  barred: () => boolean = () => false,
+): ToolGate {
+  return (call) => {
+    const m = barred() ? "enforce" : mode();
+    if (m === "off") return ALLOW;
+    const target = memoryGuardCallTarget(call, { cwd, memoryDir: join(workspaceDir(), "memory") });
+    if (target === null) return ALLOW;
+    // The type can be there without an id: the session's own thread in a session that runs as an agent.
+    const { agentType, agentId } = call.caller ?? {};
+    const who = { key: sessionKey, tool: call.name, path: target, ...(agentType ? { agentType } : {}), ...(agentId ? { agentId } : {}) };
+    if (m === "warn") {
+      log.warn(who, "Direct write to memory (memory.storeGuard: warn, allowed)");
+      return ALLOW;
+    }
+    log.warn(who, "Blocked a direct write to memory");
+    return deny(MEMORY_STORE_WRITE_DENIAL);
+  };
+}
+
+/** {@link memoryStoreGate} as the Claude PreToolUse hook: one entry that fails closed. */
 export function memoryStoreGuardHooks(
   sessionKey: string | undefined,
   cwd: string,
@@ -254,28 +290,5 @@ export function memoryStoreGuardHooks(
   mode: () => MemoryStoreGuardMode,
   barred: () => boolean = () => false,
 ) {
-  return {
-    PreToolUse: [{
-      onFailure: "block" as const,
-      hooks: [async (input: { tool_name: string; tool_input: unknown; agent_id?: string; agent_type?: string }) => {
-        const m = barred() ? "enforce" : mode();
-        if (m === "off") return {};
-        const target = memoryGuardTarget(input.tool_name, input.tool_input, { cwd, memoryDir: join(workspaceDir(), "memory") });
-        if (target === null) return {};
-        const who = { key: sessionKey, tool: input.tool_name, path: target, ...(input.agent_type ? { agentType: input.agent_type } : {}), ...(input.agent_id ? { agentId: input.agent_id } : {}) };
-        if (m === "warn") {
-          log.warn(who, "Direct write to memory (memory.storeGuard: warn, allowed)");
-          return {};
-        }
-        log.warn(who, "Blocked a direct write to memory");
-        return {
-          hookSpecificOutput: {
-            hookEventName: "PreToolUse" as const,
-            permissionDecision: "deny" as const,
-            permissionDecisionReason: MEMORY_STORE_WRITE_DENIAL,
-          },
-        };
-      }],
-    }],
-  };
+  return asPreToolUseHook(memoryStoreGate(sessionKey, cwd, workspaceDir, mode, barred));
 }

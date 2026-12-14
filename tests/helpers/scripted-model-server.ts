@@ -1,0 +1,89 @@
+// A model server that says what a test tells it to: enough of Ollama's API
+// (`/api/tags`, `/api/show`) for OpenCode to list one model, and an
+// OpenAI-style streaming `/v1/chat/completions` that answers each request
+// with the next scripted reply. It lets the contract test drive real tool
+// calls through the real OpenCode with no model, the same on every run.
+import { createServer, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
+
+export type ScriptedReply =
+  | { text: string }
+  | { calls: Array<{ name: string; input: unknown }> };
+
+export interface ChatRequest {
+  model: string;
+  messages: Array<{ role: string; content: unknown; tool_calls?: unknown; tool_call_id?: string }>;
+  tools?: Array<{ function: { name: string; description: string; parameters: any } }>;
+}
+
+export const SCRIPTED_MODEL = "scripted:latest";
+/** A second name for the same script. OpenCode gives a model whose id has "gpt-" in it (4 aside) `patch` in place of `edit` and `write`. */
+export const SCRIPTED_PATCH_MODEL = "gpt-5-scripted:latest";
+
+export class ScriptedModelServer {
+  /** Every chat request received, in order. */
+  readonly requests: ChatRequest[] = [];
+  private readonly script: ScriptedReply[] = [];
+  private server: Server | undefined;
+  private nextCall = 1;
+
+  /** Queue the replies of the next model calls. A request with nothing queued gets the text "(nothing scripted)". */
+  reply(...replies: ScriptedReply[]): void {
+    this.script.push(...replies);
+  }
+
+  /** The system messages of request `index`, and the names of the tools it offered. */
+  offered(index: number): { system: string[]; tools: string[] } {
+    const request = this.requests[index]!;
+    return {
+      system: request.messages.filter((message) => message.role === "system").map((message) => String(message.content)),
+      tools: (request.tools ?? []).map((tool) => tool.function.name).sort(),
+    };
+  }
+
+  /** The tool results the model was sent in request `index`, as text. */
+  toolResults(index: number): string[] {
+    return this.requests[index]!.messages.filter((message) => message.role === "tool").map((message) => (typeof message.content === "string" ? message.content : JSON.stringify(message.content)));
+  }
+
+  async start(): Promise<string> {
+    this.server = createServer((req, res) => {
+      const chunks: Buffer[] = [];
+      req.on("data", (chunk: Buffer) => chunks.push(chunk));
+      req.on("end", () => {
+        const json = (body: unknown) => { res.writeHead(200, { "content-type": "application/json" }); res.end(JSON.stringify(body)); };
+        const details = { parent_model: "", format: "gguf", family: "scripted", families: ["scripted"], parameter_size: "1B", quantization_level: "Q4" };
+        if (req.url === "/api/tags") return json({ models: [SCRIPTED_MODEL, SCRIPTED_PATCH_MODEL].map((name) => ({ name, model: name, modified_at: "2026-01-01T00:00:00Z", size: 1, digest: "0".repeat(64), details })) });
+        if (req.url === "/api/show") return json({ details, capabilities: ["completion", "tools"], model_info: { "general.architecture": "scripted", "scripted.context_length": 32_768 }, modified_at: "2026-01-01T00:00:00Z" });
+        if (req.url !== "/v1/chat/completions") { res.writeHead(404); res.end(); return; }
+
+        this.requests.push(JSON.parse(Buffer.concat(chunks).toString("utf-8")) as ChatRequest);
+        const reply = this.script.shift() ?? { text: "(nothing scripted)" };
+        res.writeHead(200, { "content-type": "text/event-stream" });
+        const chunk = (delta: Record<string, unknown>, finish: string | null = null) => {
+          res.write(`data: ${JSON.stringify({ id: "chatcmpl-scripted", object: "chat.completion.chunk", created: 0, model: SCRIPTED_MODEL, choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`);
+        };
+        if ("text" in reply) {
+          chunk({ role: "assistant", content: reply.text });
+          chunk({}, "stop");
+        } else {
+          chunk({
+            role: "assistant",
+            content: "",
+            tool_calls: reply.calls.map((call, index) => ({ index, id: `call_${this.nextCall++}`, type: "function", function: { name: call.name, arguments: JSON.stringify(call.input) } })),
+          });
+          chunk({}, "tool_calls");
+        }
+        res.write(`data: ${JSON.stringify({ id: "chatcmpl-scripted", object: "chat.completion.chunk", created: 0, model: SCRIPTED_MODEL, choices: [], usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 } })}\n\n`);
+        res.end("data: [DONE]\n\n");
+      });
+    });
+    await new Promise<void>((resolve) => this.server!.listen(0, "127.0.0.1", resolve));
+    return `http://127.0.0.1:${(this.server.address() as AddressInfo).port}`;
+  }
+
+  async stop(): Promise<void> {
+    this.server?.closeAllConnections();
+    await new Promise<void>((resolve) => (this.server ? this.server.close(() => resolve()) : resolve()));
+  }
+}

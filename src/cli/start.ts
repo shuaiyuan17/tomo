@@ -539,7 +539,7 @@ async function startForeground(): Promise<void> {
         recallGroup: (key, opts) => agent.recallGroupTranscript(key, opts),
       } : undefined);
       try {
-        return await runMemoryVerify(deps, signal);
+        return await runMemoryVerify({ ...deps, scheduled: true }, signal);
       } finally {
         await ledger.idle();
       }

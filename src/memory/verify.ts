@@ -60,6 +60,8 @@ export const VERIFY_CLAIM_LOST = "another check took over (this one's heartbeat 
 export const VERIFY_HEARTBEAT_MS = 60 * 1000;
 /** Another check (the daemon's or a CLI run) holds the running row: nothing is recorded or spent. */
 export const VERIFY_ALREADY_RUNNING = "another check is running";
+/** A scheduled run found, under the claim, that the day is no longer due: nothing is recorded or spent. */
+export const VERIFY_NOT_DUE = "not due any more (another run took the day meanwhile)";
 /** Today's run row could not be written: no session is started without it. */
 export const VERIFY_NOT_RECORDED = "the run could not be recorded";
 /** A run stopped by shutdown or Ctrl-C: recorded `interrupted`, which does not use up the day, once (memoryVerifyDue). */
@@ -79,6 +81,12 @@ export interface MemoryVerifyDeps {
   /** Why Claude cannot be used now (e.g. auth not configured), or undefined. */
   unavailable?: () => string | undefined;
   now?: () => number;
+  /**
+   * The daemon's scheduled run: the due rule is checked again inside the
+   * claim. A manual run (`tomo memory verify`) leaves it unset: refused only
+   * while another run is live.
+   */
+  scheduled?: boolean;
   /** How often a session in progress touches the heartbeat (default VERIFY_HEARTBEAT_MS). */
   heartbeatMs?: number;
   nightMaxBytes?: number;
@@ -195,12 +203,18 @@ export interface VerifyClaim {
  * or waited too long (only here or in tidyVerifyRows, never under a live
  * run), and then either record a skip (nothing eligible is left, or
  * `unavailable` says why no check can run) or insert this run's `running`
- * row with its first heartbeat. Undefined when the database could not be written.
+ * row with its first heartbeat. `scheduled` (the daemon's tick): the whole
+ * due rule is evaluated again in this transaction, and "not-due" (nothing
+ * written) when it no longer holds. Undefined when the database could not be written.
  */
-export function claimVerifyRun(db: TomoDb, period: string, now: number, unavailable?: string): VerifyClaim | "busy" | undefined {
+export function claimVerifyRun(db: TomoDb, period: string, now: number, unavailable?: string, scheduled = false): VerifyClaim | "busy" | "not-due" | undefined {
   try {
     return db.transaction(() => {
       if (memoryVerifyRunning(db, now)) return "busy" as const;
+      // A scheduled run re-checks the whole due rule here, under the write
+      // lock: a CLI run may have started and been interrupted since the
+      // tick's own check. A manual run is refused only while one is live.
+      if (scheduled && !memoryVerifyDue(db, now)) return "not-due" as const;
       closeStaleVerifyRuns(db, now);
       const retired = { gaveUp: giveUpUnverified(db), agedOut: ageOutUnverified(db, now) };
       const skip = selectVerifyRows(db, now, 1).rows.length === 0 ? VERIFY_NOTHING_TO_CHECK : unavailable;
@@ -257,8 +271,9 @@ export async function runMemoryVerify(deps: MemoryVerifyDeps, signal: AbortSigna
   // model call without that row.
   const unavailable = deps.recall === undefined ? VERIFY_NO_OWNER : deps.unavailable?.();
   let claim: ReturnType<typeof claimVerifyRun>;
-  try { claim = claimVerifyRun(db(), period, started, unavailable); } catch { claim = undefined; }
+  try { claim = claimVerifyRun(db(), period, started, unavailable, deps.scheduled === true); } catch { claim = undefined; }
   if (claim === "busy") return { ...empty, outcome: "skipped", reason: VERIFY_ALREADY_RUNNING };
+  if (claim === "not-due") return { ...empty, outcome: "skipped", reason: VERIFY_NOT_DUE };
   if (claim === undefined) return { ...empty, outcome: "failed", reason: VERIFY_NOT_RECORDED };
   const { gaveUp: claimGaveUp, agedOut } = claim;
   let gaveUp = claimGaveUp;

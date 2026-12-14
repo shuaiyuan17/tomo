@@ -17,7 +17,7 @@ const { MemoryLedger } = await import("../src/memory/ledger.js");
 const { MemoryRuns, readMemoryRuns } = await import("../src/memory/runs.js");
 const { localDateTag } = await import("../src/lcm/blocks.js");
 const { openTomoDb, closeSharedTomoDbs } = await import("../src/db/index.js");
-const { runMemoryVerify, memoryVerifyDue, memoryVerifyRunning, MemoryVerifyScheduler, storeRecallSource, VERIFY_NOTHING_TO_CHECK, VERIFY_NO_OWNER, VERIFY_ALREADY_RUNNING, VERIFY_NOT_RECORDED, VERIFY_STOPPED, VERIFY_LIVE_MS, VERIFY_FOUND_STALE, VERIFY_REPEATED_ERRORS, VERIFY_CLAIM_LOST, tidyVerifyRows } = await import("../src/memory/verify.js");
+const { runMemoryVerify, memoryVerifyDue, memoryVerifyRunning, MemoryVerifyScheduler, storeRecallSource, VERIFY_NOTHING_TO_CHECK, VERIFY_NO_OWNER, VERIFY_ALREADY_RUNNING, VERIFY_NOT_RECORDED, VERIFY_STOPPED, VERIFY_LIVE_MS, VERIFY_FOUND_STALE, VERIFY_REPEATED_ERRORS, VERIFY_CLAIM_LOST, VERIFY_NOT_DUE, tidyVerifyRows } = await import("../src/memory/verify.js");
 const { VerifyUnavailableError, VerifySessionError, VERIFY_SESSION_REASONS } = await import("../src/memory/verify-session.js");
 const { buildVerifyTools, VERIFY_TOOL_NAMES, VERIFY_MEMORY_ACCESS } = await import("../src/mcp/verify-tools.js");
 const { VerifyReport } = await import("../src/memory/verify-report.js");
@@ -463,6 +463,28 @@ describe("the nightly check run", () => {
       expect(db.all("SELECT outcome FROM memory_runs WHERE job = 'verify'")).toEqual([{ outcome: "interrupted" }]);
       expect(memoryVerifyDue(db, now + 60_000)).toBe(true);
     } finally { db.close(); }
+  });
+
+  it("a scheduled run re-checks the whole due rule inside its claim; a manual run is refused only while one is live", async () => {
+    writer().writeFile(OWNER, "a.md", topic("- a\n"), "new");
+    const ro = () => openTomoDb(dbPath, { readOnly: true });
+    let db = ro();
+    try { expect(memoryVerifyDue(db, now)).toBe(true); } finally { db.close(); }
+    // The tick saw it due; meanwhile two runs (one a CLI run) were interrupted.
+    const conn = openTomoDb(dbPath);
+    try {
+      conn.transaction(() => {
+        for (let i = 0; i < 2; i++) conn.run("INSERT INTO memory_runs (job, period, started_at, ended_at, outcome, reason) VALUES ('verify', '2026-12-15', ?, ?, 'interrupted', ?)", now, now, VERIFY_STOPPED);
+      });
+    } finally { conn.close(); }
+    const session = vi.fn(async (input: SessionInput) => { await call(input.tools, "report_checks", { entries: ids(input.prompt).map((id) => ({ ids: [id], ...allPass })) }); });
+    expect(await runMemoryVerify(deps(session, { scheduled: true }))).toMatchObject({ outcome: "skipped", reason: VERIFY_NOT_DUE });
+    expect(session).not.toHaveBeenCalled();
+    db = ro();
+    try { expect(db.get("SELECT count(*) AS n FROM memory_runs WHERE job = 'verify'")).toEqual({ n: 2 }); } finally { db.close(); }
+    expect(attempts()).toEqual([0]);
+    // By hand it runs: explicit.
+    expect(await runMemoryVerify(deps(session))).toMatchObject({ outcome: "done", checked: 1 });
   });
 
   it("a run that lost its claim between sessions saves nothing from the one that ended", async () => {

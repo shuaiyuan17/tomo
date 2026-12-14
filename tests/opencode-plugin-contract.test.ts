@@ -71,6 +71,7 @@ describe.skipIf(!installed)("Tomo's plugin on the pinned @opencode/sdk", () => {
   let refuse: ((call: ToolCall) => string | undefined | Promise<string | undefined>) | undefined;
   let unrouted: string[] = [];
   let regressTimeout: number | undefined;
+  let afterTool: ((event: { tool?: unknown }) => void) | undefined;
 
   const tags: Array<string | undefined> = [];
   const note = (session: string) => defineTool("note_add", "Save a note.", { text: z.string(), tag: z.string().optional() }, async (args) => {
@@ -156,6 +157,8 @@ describe.skipIf(!installed)("Tomo's plugin on the pinned @opencode/sdk", () => {
           const cleanup = await plugin.setup(context);
           // For the tripwire test only: a later hook that undoes what Tomo's shell hook did to the timeout.
           await context.shell.hook("create.before", (event: { timeout: number }) => { if (regressTimeout !== undefined) event.timeout = regressTimeout; });
+          // When a tool has run, after Tomo's own hook of the event and before the next model call.
+          await context.tool.hook("execute.after", (event: { tool?: unknown }) => { afterTool?.(event); });
           return cleanup;
         },
       },
@@ -460,22 +463,44 @@ describe.skipIf(!installed)("Tomo's plugin on the pinned @opencode/sdk", () => {
     }, 120_000);
 
     it("they are asked about BEFORE the read, not only when the model call is put together", async () => {
-      // This binding has every loaded file dropped from the model call without asking the gates then,
-      // so every question below was asked by the gate hook, before the tool ran.
-      const session = await open("no-instructions", { stripInstructions: () => true });
+      // What the gates had been asked when the read ended, before the next
+      // model call (where the context hook asks again): only the gate hook's questions.
+      const session = await open("owner");
       judged.length = 0;
       const loaded: string[] = [];
-      for (const path of ["ins/sub/deep/g.txt", "ins/link/f.txt"]) {
-        model.reply({ calls: [{ name: "read", input: { path } }] }, { text: "ok" });
-        await turn(session, `read ${path}`, (item) => {
-          const paths = item.kind === "event" && item.event.type === "session.synthetic" ? (item.event.data?.metadata as { instruction?: { paths?: string[] } } | undefined)?.instruction?.paths : undefined;
-          if (paths) loaded.push(...paths);
-        });
+      const askedWhenRead: Array<Set<string>> = [];
+      afterTool = (event) => { if (event.tool === "read") askedWhenRead.push(asked()); };
+      try {
+        for (const path of ["ins/sub/deep/g.txt", "ins/link/f.txt"]) {
+          model.reply({ calls: [{ name: "read", input: { path } }] }, { text: "ok" });
+          await turn(session, `read ${path}`, (item) => {
+            const paths = item.kind === "event" && item.event.type === "session.synthetic" ? (item.event.data?.metadata as { instruction?: { paths?: string[] } } | undefined)?.instruction?.paths : undefined;
+            if (paths) loaded.push(...paths);
+          });
+        }
+      } finally {
+        afterTool = undefined;
       }
-      expect(loaded.sort()).toEqual([join(ins, "AGENTS.md"), join(ins, "link", "AGENTS.md"), join(ins, "sub", "AGENTS.md")].sort());
-      const paths = asked();
+      expect(new Set(loaded)).toEqual(new Set([join(ins, "AGENTS.md"), join(ins, "link", "AGENTS.md"), join(ins, "sub", "AGENTS.md")]));
+      expect(askedWhenRead).toHaveLength(2);
+      const paths = askedWhenRead.at(-1)!;
       for (const path of loaded) expect(paths.has(path), `${path} was loaded and no gate had been asked`).toBe(true);
       expect(paths.has(outside)).toBe(true);
+    }, 60_000);
+
+    it("a binding that drops them before every model call is not asked about them at all, and a read is not refused for one", async () => {
+      const session = await open("no-instructions", { stripInstructions: () => true });
+      const from = model.requests.length;
+      judged.length = 0;
+      refuse = (call) => ((call as { path?: string }).path === outside ? "REFUSED-INSTRUCTIONS" : undefined);
+      try {
+        model.reply({ calls: [{ name: "read", input: { path: "ins/link/f.txt" } }] }, { text: "ok" });
+        expect((await turn(session, "read ins/link/f.txt")).tools).toMatchObject([{ name: "read", ok: true }]);
+      } finally {
+        refuse = undefined;
+      }
+      expect([...asked()]).toEqual([join(ins, "link", "f.txt")]);
+      expect(JSON.stringify(model.requests.slice(from))).not.toContain("INS-OUTSIDE");
     }, 60_000);
 
     it("a refusal of one of them refuses the read, and nothing of it reaches the model", async () => {

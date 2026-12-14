@@ -85,7 +85,10 @@
  * the gates allow a read of every one of its paths (and of what a link points
  * at now). What is left open is a link turned after OpenCode read through it
  * and before the next model call. A binding may also ask for all of those
- * messages to be dropped (`stripInstructions`).
+ * messages to be dropped (`stripInstructions`), which closes that too: a
+ * group's session does, and a `dm:` session on a turn that is not its own
+ * audience. Such a binding is not asked about the files before the read
+ * either, since nothing loaded reaches a model call.
  *
  * SHELL TIMEOUT. OpenCode's `shell` tool does not stop a foreground command
  * at its `timeout` (two minutes when the call names none): it moves it to the
@@ -110,6 +113,7 @@ import { composeGates, type NamedGate, type ToolCall, type ToolGate } from "../t
 import type { RuntimeTool, RuntimeToolContent } from "../types.js";
 import { INSTRUCTION_FILES, sessionPermissions, type PermissionRule } from "./host.js";
 import { OPENCODE_HOME_ENV } from "./load.js";
+import { droppedRead, readAsOnDisk } from "./read-target.js";
 import { OUTPUT_WITHHELD, redactKnownCredentials, type OutputRedactor } from "./redact.js";
 import { HOST_TOOL_SERVER, opencodeToolCalls } from "./tool-call.js";
 
@@ -316,13 +320,16 @@ const refuse = (reason: string): Verdict => ({ refuse: reason });
  *   folder, which is not the one the gates would judge);
  * - the call asks to run in the background;
  * - the binding has no gates (an empty list would allow everything);
- * - any gate refuses any of the calls it translates to, or, for a `read`,
- *   the read of an instruction file OpenCode would load after it
- *   (`instructionFiles`);
+ * - any gate refuses any of the calls it translates to (for a `read`, the
+ *   half that matches what is on disk: `readAsOnDisk`, refused in the
+ *   read half's words), or, for a `read`
+ *   of a binding that keeps instruction files, the read of one OpenCode
+ *   would load after it (`instructionFiles`);
  * - it is a `read` of a path that does not exist (`missingRead`);
  * - a gate rewrites a call that is judged as several (a patch of several
- *   files; a `read`, which is a read and a listing), or rewrites it into
- *   something the adapter would refuse or a background call.
+ *   files; a `read` of a path that could not be looked at, which is a read
+ *   and a listing), or rewrites it into something the adapter would refuse
+ *   or a background call.
  * A throw anywhere in here is a refusal too (`gateHook`).
  */
 async function judge(binding: SessionBinding | undefined, event: { tool?: unknown; input?: unknown; codemode?: unknown }): Promise<Verdict> {
@@ -344,16 +351,29 @@ async function judge(binding: SessionBinding | undefined, event: { tool?: unknow
   if (gates.length === 0) return refuse("This call was refused: the session has no checks to judge it.");
   const gate = composeGates(gates, { onGateError: (name, err) => log.warn({ err, gate: name, tool }, "OpenCode: a tool gate failed and refused the call") });
 
+  // A `read` is asked as what it will be on disk: a listing or a read (read-target.ts).
+  const judged = tool === "read" ? readAsOnDisk(translated.calls, binding.workspaceDir) : translated.calls;
   // Every call is judged, even after one was refused: a gate may keep a record of what it was asked.
   let refusal: string | undefined;
   let rewrite: unknown;
-  for (const call of translated.calls) {
+  for (const call of judged) {
     const decision = await gate(call);
     if (!decision.allow) refusal ??= decision.reason;
     else if (decision.rewrite !== undefined) rewrite = decision.rewrite;
   }
-  // What OpenCode will load into the conversation after this read is read too.
-  if (tool === "read") refusal ??= await readsRefused(gate, instructionFiles(translated.calls, binding.workspaceDir), binding.workspaceDir);
+  // A refused listing of a folder answers with the read's reason, as a file or a missing path would (read-target.ts).
+  const unasked = refusal === undefined ? undefined : droppedRead(translated.calls, judged);
+  if (unasked !== undefined) {
+    const decision = await gate(unasked);
+    if (!decision.allow) refusal = decision.reason;
+  }
+  // What OpenCode will load into the conversation after this read is read
+  // too, unless the binding drops every such file before any model call
+  // (`stripInstructions`): then what is loaded is never sent, and a file the
+  // session may not read must not refuse the read of one it may.
+  if (tool === "read" && binding.stripInstructions?.() !== true) {
+    refusal ??= await readsRefused(gate, instructionFiles(translated.calls, binding.workspaceDir), binding.workspaceDir);
+  }
   if (refusal !== undefined) return refuse(refusal);
   // After the gates, so that a path they refuse is never answered with whether it exists.
   const missing = missingRead(tool, translated.calls, binding.workspaceDir);
@@ -361,7 +381,7 @@ async function judge(binding: SessionBinding | undefined, event: { tool?: unknow
   if (rewrite === undefined) return {};
 
   // A rewrite is one whole input; of several judgements each may have meant another.
-  if (translated.calls.length > 1) return refuse("This call was refused: a check needed to change it, and a call that is judged as several cannot be changed. For a patch, make one call per file.");
+  if (judged.length > 1) return refuse("This call was refused: a check needed to change it, and a call that is judged as several cannot be changed. For a patch, make one call per file.");
   // What runs is the rewrite, so it must still be a call this session may make.
   // It is not put to the gates again: every gate judges the call the model
   // made (composeGates, rule 1), as on the Claude path, and a rewrite is a
@@ -497,14 +517,19 @@ const NOT_SET_UP = "This call was refused: Tomo's checks are not in place here."
 
 const SHELL_NOTE = " In this session a command always runs in the foreground until it exits: there is no `timeout` and no `background`.";
 
-/** The `context` callback: the binding's system prompt in place of OpenCode's, only the binding's tools, and no instruction file the gates would not let the session read. */
+/**
+ * The `context` callback: the binding's system prompt in place of OpenCode's,
+ * only the binding's tools (none on a barred turn, whose every call the gate
+ * refuses: offered, the model would only spend calls on refusals), and no
+ * instruction file the gates would not let the session read.
+ */
 function contextHook(bindings: SessionBindings): (event: any) => Promise<void> {
   return async (event) => {
     const binding = bindings.get(event?.sessionID);
     if (!binding) throw new Error(NOT_TOMO_SESSION);
     event.system = binding.systemPrompt().map((text) => ({ type: "text", text }));
 
-    const offered: Record<string, { description: string; input: unknown }> = event.tools ?? {};
+    const offered: Record<string, { description: string; input: unknown }> = binding.barred() ? {} : event.tools ?? {};
     const builtin = new Set(binding.builtinTools());
     const own = new Map(binding.hostTools().map((tool) => [`${HOST_PREFIX}${tool.name}`, tool]));
     for (const name of Object.keys(offered)) {

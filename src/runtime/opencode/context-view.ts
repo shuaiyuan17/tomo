@@ -25,6 +25,26 @@
  * id, and its end takes the `tool` messages right after it along: a call and
  * its result are never on two sides of a mark.
  *
+ * INSTRUCTION FILES. An `AGENTS.md` OpenCode loads after a `read` is stored
+ * as a message of its own (`metadata.instruction`), and OpenCode injects each
+ * file once per session: it looks for it in the stored history, not in the
+ * view. So a block never takes one in: the view carries it, as it is, right
+ * after the block whose stretch holds it, or the session would lose the file
+ * for good. Carried files cannot be compacted, so they are bounded: of those
+ * under blocks, the newest are carried up to `INSTRUCTION_CARRY_CHARS` in
+ * all, and the first one that does not fit and every older one are left out
+ * of the view (the caller is told, `renderView`'s `onDropped`). So a session
+ * that read many folders cannot pile up more of them than a summary can make
+ * room for. The budget is a number of characters, not of the model's
+ * tokens, so it is no promise for a small window: an overflow recovery that
+ * is still over its safe line after summarizing leaves every carried file out
+ * for the rest of the conversation (context.ts, `carryChars` 0), as before
+ * they were carried. And a
+ * summary call never reads one (`summaryInput`): a turn that
+ * strips them (a group's, a summoned one's; the plugin's context hook drops
+ * them from every model call) never sent it, and a summary would carry it
+ * into every later call, past that strip.
+ *
  * FAILS CLOSED. A block or mark naming an id that is not among the messages,
  * blocks out of order or overlapping: the history is not the one the record
  * was written for, and `renderView` throws rather than guess what to leave
@@ -169,11 +189,12 @@ function pruned(message: unknown, index: number, marks: readonly PlacedMark[], c
  * The messages the model is sent. Throws `ContextViewError` when the record
  * does not fit `messages` (see FAILS CLOSED). `messages` is not changed.
  */
-export function renderView(messages: readonly unknown[], state: ContextState): unknown[] {
+export function renderView(messages: readonly unknown[], state: ContextState, onDropped?: (dropped: DroppedInstructions) => void, carryChars = INSTRUCTION_CARRY_CHARS): unknown[] {
   if (state.blocks.length === 0 && !state.pruned?.length) return [...messages];
   const at = positions(messages);
   const spans = blockSpans(messages, state, at);
   const marks = placeMarks(messages, state.pruned ?? [], at);
+  const carried = carriedInstructions(messages, spans, carryChars, onDropped);
   const out: unknown[] = [];
   let next = 0;
   const keep = (until: number): void => {
@@ -182,10 +203,55 @@ export function renderView(messages: readonly unknown[], state: ContextState): u
   for (const span of spans) {
     keep(span.from);
     out.push(blockMessage(span.block));
+    // Instruction files are carried past the block as they are (see INSTRUCTION FILES).
+    for (let i = span.from; i <= span.to; i++) if (carried.has(i)) out.push(messages[i]);
     next = span.to + 1;
   }
   keep(messages.length);
   return out;
+}
+
+/** How many characters of instruction files under blocks the view carries at most (see INSTRUCTION FILES). */
+export const INSTRUCTION_CARRY_CHARS = 32_000;
+
+/** The instruction files under blocks that the view leaves out: how many, and their size. */
+export interface DroppedInstructions {
+  count: number;
+  chars: number;
+}
+
+/**
+ * The indexes of the instruction files under `spans` that the view carries:
+ * the newest, while they fit in `budget` together (a
+ * message's size is its JSON's length). The first one that does not fit and
+ * every older one are left out, and `onDropped` is told how many.
+ */
+function carriedInstructions(messages: readonly unknown[], spans: readonly BlockSpan[], budget: number, onDropped?: (dropped: DroppedInstructions) => void): Set<number> {
+  const covered: number[] = [];
+  for (const span of spans) for (let i = span.from; i <= span.to; i++) if (isInstruction(messages[i])) covered.push(i);
+  const carried = new Set<number>();
+  let chars = 0;
+  let full = false;
+  const dropped: DroppedInstructions = { count: 0, chars: 0 };
+  for (let k = covered.length - 1; k >= 0; k--) {
+    const index = covered[k]!;
+    const size = JSON.stringify(messages[index]).length;
+    if (!full && chars + size <= budget) {
+      carried.add(index);
+      chars += size;
+      continue;
+    }
+    full = true;
+    dropped.count += 1;
+    dropped.chars += size;
+  }
+  if (dropped.count > 0) onDropped?.(dropped);
+  return carried;
+}
+
+/** An instruction file OpenCode loaded after a `read` and stored as a message of its own. */
+export function isInstruction(message: unknown): boolean {
+  return (message as { metadata?: { instruction?: unknown } } | null)?.metadata?.instruction !== undefined;
 }
 
 /**
@@ -362,8 +428,12 @@ const clip = (text: string, max: number): string => (text.length <= max ? text :
 const TOOL_RESULT_CHARS = 1_500;
 const TOOL_INPUT_CHARS = 300;
 
-/** One message as a summary call reads it (as `renderEventForSummary` renders an SDK record). */
+/**
+ * One message as a summary call reads it (as `renderEventForSummary` renders an SDK record).
+ * An instruction file is not read at all (see INSTRUCTION FILES).
+ */
 function renderMessage(message: unknown, stamp: string): string {
+  if (isInstruction(message)) return "";
   const role = roleOf(message);
   const content = (message as HookMessage | null)?.content;
   const parts: string[] = [];

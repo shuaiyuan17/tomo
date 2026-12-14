@@ -427,9 +427,45 @@ describe("a read of a path that is not there", () => {
     await gate(call("read", { path: "folder" }));
   });
 
+  it("asks the gates about the half of a read that matches the disk: a listing of a folder, a read of a file, both for a path that is not there", async () => {
+    // As the other-group rule does with a group's own folder: refuses it as a file, allows it as a listing.
+    gates({ name: "no-folder-reads", gate: (judged) => { binding.judged.push(judged); return judged.kind === "read" && (judged as { path?: string }).path === "folder" ? deny("not a file") : ALLOW; } });
+    const kinds = () => binding.judged.map((judged) => `${judged.kind} ${(judged as { path?: string }).path}`);
+    await gate(call("read", { path: "folder" }));
+    expect(kinds()).toEqual(["list folder"]);
+    binding.judged.length = 0;
+    await gate(call("read", { path: "a.txt" }));
+    expect(kinds()).toEqual(["read a.txt"]);
+    binding.judged.length = 0;
+    await expect(gate(call("read", { path: "missing.txt" }))).rejects.toThrow("File not found");
+    expect(kinds()).toEqual(["read missing.txt", "list missing.txt"]);
+    // Through a link, as OpenCode's read follows it.
+    symlinkSync(join(WORKSPACE, "folder"), join(WORKSPACE, "folder-link"));
+    try {
+      binding.judged.length = 0;
+      await gate(call("read", { path: "folder-link" }));
+      expect(kinds()).toEqual(["list folder-link"]);
+    } finally {
+      rmSync(join(WORKSPACE, "folder-link"));
+    }
+  });
+
   it("answers with the gates' refusal first, so a refused path is not told apart by whether it exists", async () => {
     gates({ name: "no", gate: () => deny("private") });
     await expect(gate(call("read", { path: "missing.txt" }))).rejects.toThrow("private");
+  });
+
+  it("refuses a folder, a file and a missing path in the same words, so a refusal does not tell what is on disk", async () => {
+    // As the private-memory rule does: a reason that names the kind of call.
+    gates({ name: "private", gate: (judged) => (judged.kind === "list" ? deny("may not list it") : deny("may not read it")) });
+    for (const path of ["folder", "a.txt", "missing.txt"]) {
+      await expect(gate(call("read", { path })), path).rejects.toThrow("may not read it");
+    }
+  });
+
+  it("keeps a listing's own refusal when the read half of a folder is allowed", async () => {
+    gates({ name: "no-listing", gate: (judged) => (judged.kind === "list" ? deny("may not list it") : ALLOW) });
+    await expect(gate(call("read", { path: "folder" }))).rejects.toThrow("may not list it");
   });
 
   it("does not look for the file of any other tool", async () => {
@@ -483,8 +519,20 @@ describe("the instruction files OpenCode loads after a read", () => {
     await gate(call("read", { path: "tree/sub/deep/g.txt" }));
     expect(asked()).toEqual(["tree/sub/deep/g.txt", join(TREE, "sub", "AGENTS.md"), join(TREE, "AGENTS.md")]);
     binding.judged.length = 0;
+    // A directory is asked as a listing (read-target.ts); its files are still read.
     await gate(call("read", { path: "tree/linked" }));
-    expect(asked()).toEqual(["tree/linked", join(TREE, "linked", "AGENTS.md"), join(OUTSIDE, "secret.md"), join(TREE, "AGENTS.md")]);
+    expect(asked()).toEqual([join(TREE, "linked", "AGENTS.md"), join(OUTSIDE, "secret.md"), join(TREE, "AGENTS.md")]);
+    expect(binding.judged.filter((judged) => judged.kind === "list").map((judged) => (judged as { path?: string }).path)).toEqual(["tree/linked"]);
+  });
+
+  it("asks about none for a binding that drops them before every model call, so one it may not read does not refuse the read", async () => {
+    gates({ name: "private", gate: (judged) => { binding.judged.push(judged); return (judged as { path?: string }).path === join(OUTSIDE, "secret.md") ? deny("that file is private") : ALLOW; } });
+    (binding as SessionBinding).stripInstructions = () => true;
+    await gate(call("read", { path: "tree/linked/f.txt" }));
+    expect(asked()).toEqual(["tree/linked/f.txt"]);
+    // Read per call: the same binding on a turn that keeps them asks again.
+    (binding as SessionBinding).stripInstructions = () => false;
+    await expect(gate(call("read", { path: "tree/linked/f.txt" }))).rejects.toThrow("that file is private");
   });
 
   it("refuses the whole read when the read of one of them is refused", async () => {
@@ -542,6 +590,13 @@ describe("the context hook", () => {
     binding.set.hostTools = () => [todoAdd("owner")];
     const event = await harness.fire("session context", context());
     expect(Object.keys(event.tools as object).sort()).toEqual(["read", "shell", "tomo-internal_todo_add"]);
+  });
+
+  it("offers no tool at all on a barred turn, and the binding's again once it is not", async () => {
+    binding.set.barred = () => true;
+    expect((await harness.fire("session context", context())).tools).toEqual({});
+    binding.set.barred = () => false;
+    expect(Object.keys((await harness.fire("session context", context())).tools as object)).toContain("read");
   });
 
   it("describes the session's own tools from the binding, not from the catalog", async () => {

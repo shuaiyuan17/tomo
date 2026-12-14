@@ -384,6 +384,40 @@ export function pruneMemoryCheckText(db: TomoDb, now: number, days = MEMORY_LEDG
   ));
 }
 
+/** A `key: value` line ("City: Boston"). */
+const KEY_VALUE = /^[A-Za-z_][\w -]*:\s+\S/;
+
+/**
+ * The lines correction attribution matches by: like meaningfulLines (no
+ * headings, whitespace collapsed, a list marker dropped, shorter than
+ * OVERLAP_MIN_CHARS left out), except that a body `key: value` line is kept
+ * whatever its length, and only a block the text itself shows as frontmatter
+ * (opening and closing `---`) is dropped. Not what `fixed` is checked by.
+ */
+export function correctionLines(text: string): string[] {
+  let lines = text.split("\n").map((l) => l.replace(/\s+/g, " ").trim());
+  const start = lines.findIndex((l) => l !== "");
+  if (start !== -1 && lines[start] === "---") {
+    const close = lines.findIndex((l, k) => k > start && l === "---");
+    if (close !== -1) lines = [...lines.slice(0, start), ...lines.slice(close + 1)];
+  }
+  return lines
+    .filter((l) => l !== "" && l !== "---" && !/^#{1,6}( |$)/.test(l))
+    .map((l) => l.replace(/^[-*+] /, ""))
+    .filter((l) => l.length >= OVERLAP_MIN_CHARS || KEY_VALUE.test(l));
+}
+
+/**
+ * Does a correction line of `a` contain, or lie inside, one of `b`? A short
+ * line (a short `key: value`) must be equal: "Age: 4" is not inside "Age: 42".
+ */
+function correctionOverlap(a: string, b: string): boolean {
+  const left = correctionLines(a);
+  const right = correctionLines(b);
+  const short = (l: string) => l.length < OVERLAP_MIN_CHARS;
+  return left.some((x) => right.some((y) => (short(x) || short(y) ? x === y : x.includes(y) || y.includes(x))));
+}
+
 /**
  * The check passed write `id` (evidence) and saw it as the owner correcting
  * a value memory held: mark it, and find the write that added the corrected
@@ -396,7 +430,7 @@ export function attributeCorrection(db: TomoDb, id: number): number | undefined 
   const c = db.get<{ path: string; to_path: string | null; removed: string | null }>("SELECT path, to_path, removed FROM memory_writes WHERE id = ?", id);
   if (!c) return undefined;
   let source: number | undefined;
-  if (c.removed && meaningfulLines(String(c.removed)).length > 0) {
+  if (c.removed && correctionLines(String(c.removed)).length > 0) {
     const paths = new Set([String(c.to_path ?? c.path)]);
     const earlier = db.all<{ id: number; origin: string; tool: string; path: string; to_path: string | null; added: string | null }>(
       "SELECT id, origin, tool, path, to_path, added FROM memory_writes WHERE id < ? ORDER BY id DESC", id,
@@ -407,7 +441,7 @@ export function attributeCorrection(db: TomoDb, id: number): number | undefined 
         continue;
       }
       if (!paths.has(String(w.path)) || w.added === null || w.origin === OUTSIDE_ORIGIN) continue;
-      if (linesOverlap(String(c.removed), String(w.added))) {
+      if (correctionOverlap(String(c.removed), String(w.added))) {
         source = Number(w.id);
         break;
       }
@@ -451,7 +485,7 @@ export function correctionSummary(db: TomoDb, since: number): CorrectionSummary 
     )?.n ?? 0) > 0;
     const rechecked = c.removed !== null && db.all<{ lines: string | null }>(
       "SELECT lines FROM memory_checks WHERE kind = 'recheck' AND path = ? AND created_at < ? AND lines IS NOT NULL", String(c.to_path ?? c.path), Number(c.at),
-    ).some((f) => linesOverlap(String(f.lines), String(c.removed)));
+    ).some((f) => correctionOverlap(String(f.lines), String(c.removed)));
     if (onSource || rechecked) out.flagged++;
     else if (s?.verified === "verified") out.passed++;
     else out.neverSeen++;

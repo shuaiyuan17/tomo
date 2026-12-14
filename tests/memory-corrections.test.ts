@@ -191,6 +191,16 @@ describe("the evidence lens marks a correction", () => {
     now += MIN;
     const r = await check((list) => list.map((id) => ({ ids: [id], evidence: { verdict: "pass", correction: true }, temporal: pass, preservation: pass, placement: pass })));
     expect(r.corrections).toBe(1);
+    // Attributed to the passed write that added "City: Boston", not "never seen / not in the ledger".
+    expect(db().get<{ corrects_write: number | null }>("SELECT corrects_write FROM memory_writes WHERE id = 2")!.corrects_write).toBe(1);
+    expect(correctionSummary(db(), 0)).toEqual({ total: 1, passed: 1, flagged: 0, neverSeen: 0, byOrigin: { turn: 1 } });
+    // A short key: value line matches only itself: "Age: 4" is not the "Age: 42" an earlier write added.
+    s.writeFile(OWNER, "c.md", topic("Age: 4\n"), "new");
+    const source = Number(db().get<{ id: number }>("SELECT max(id) AS id FROM memory_writes")!.id);
+    s.append(OWNER, "c.md", "- Age: 42");
+    s.strReplace(OWNER, "c.md", "Age: 4\n", "Age: 5\n");
+    const last = Number(db().get<{ id: number }>("SELECT max(id) AS id FROM memory_writes")!.id);
+    expect(attributeCorrection(db(), last)).toBe(source);
   });
 
   it("follows the corrected line back through a move; a re-check finding that quoted it first counts as flagged", async () => {

@@ -27,7 +27,12 @@ export function hasGroupFullAccess(groupKey: string | undefined, list: readonly 
 }
 
 export type AskOwnerRequest = { tool: string; summary: string; detail?: string };
-export type AskOwner = (request: AskOwnerRequest, run: () => Promise<string>) => Promise<ToolText | undefined>;
+/**
+ * `run` makes the held call and returns its text, for the result turn of an
+ * allowed request. `direct`, when given, makes the same call and returns the
+ * tool's own result (its error flag kept): what a full-access group gets.
+ */
+export type AskOwner = (request: AskOwnerRequest, run: () => Promise<string>, direct?: () => Promise<ToolText>) => Promise<ToolText | undefined>;
 
 /**
  * The `askOwner` a session's tools get: for a full-access group the held call
@@ -40,10 +45,10 @@ export function askOwnerUnlessFullAccess(deps: {
   fullAccess: (groupKey: string) => boolean;
   ask: (groupKey: string, request: AskOwnerRequest, run: () => Promise<string>) => Promise<ToolText>;
 }): AskOwner {
-  return async (request, run) => {
+  return async (request, run, direct) => {
     const groupKey = deps.group();
     if (!groupKey) return undefined;
-    if (deps.fullAccess(groupKey)) return { content: [{ type: "text", text: await run() }] };
+    if (deps.fullAccess(groupKey)) return direct ? direct() : { content: [{ type: "text", text: await run() }] };
     return deps.ask(groupKey, request, run);
   };
 }

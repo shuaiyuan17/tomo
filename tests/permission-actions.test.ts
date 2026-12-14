@@ -507,6 +507,16 @@ describe("a full-access group", () => {
     expect(h.chat.sent).toHaveLength(1);
   });
 
+  it("returns the call's own result when the caller gives one, its error flag kept", async () => {
+    const h = harness();
+    const run = vi.fn(async () => "task_spawn failed: off");
+    const direct = vi.fn(async () => ({ content: [{ type: "text" as const, text: "task_spawn failed: off" }], isError: true }));
+    expect(await askOwner(h.broker, GROUP, [GROUP])({ tool: "task_spawn", summary: "x" }, run, direct))
+      .toEqual({ content: [{ type: "text", text: "task_spawn failed: off" }], isError: true });
+    expect(run).not.toHaveBeenCalled();
+    expect(h.chat.sent).toEqual([]);
+  });
+
   it("a turn no single group can be held to gets nothing from it", async () => {
     const h = harness();
     const run = vi.fn(async () => "ran");
@@ -543,6 +553,20 @@ describe("a full-access group", () => {
       expect((await call("memory_move", { from: "travel.md", to: `${OWN}/travel.md` })).error).toBe(false);
       expect(h.chat.sent).toEqual([]);
       expect(h.cards).toEqual([]);
+    });
+
+    it("a write outside the folder reaching askOwner without the access flag still runs at once, as the tool's own result", async () => {
+      const h = harness();
+      const store = new MemoryStore({ memoryDir: tree.mem, historyDir: join(tree.data, "memory-history") });
+      const list = buildMemoryTools({ store: () => store, access: () => ({ ...FULL_ACCESS, outsideGroupAllowed: undefined }), askOwner: askOwner(h.broker, GROUP, [GROUP]) }) as unknown as
+        Array<{ name: string; handler: (a: Record<string, unknown>, e: unknown) => Promise<{ content: Array<{ text: string }>; isError?: boolean }> }>;
+      const write = list.find((t) => t.name === "memory_write")!;
+      const r = await write.handler({ path: "projects/x.md", content: topic("x"), if_version: "new" }, {});
+      expect(r.isError).toBeUndefined();
+      expect(readFileSync(join(tree.mem, "projects", "x.md"), "utf8")).toBe(topic("x"));
+      const again = await write.handler({ path: "projects/x.md", content: topic("y"), if_version: "new" }, {});
+      expect(again.isError).toBe(true);
+      expect(h.chat.sent).toEqual([]);
     });
 
     it("private/, MEMORY.md and another group's folder stay refused, and are never asked about", async () => {

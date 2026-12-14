@@ -1763,7 +1763,7 @@ function buildConfig(): TomoConfig {
     plugins: parsePlugins(file.plugins),
     agentProfiles: parseAgentProfiles(file.agentProfiles),
     groupShellAllowlist: validated("groupShellAllowlist", z.array(z.string()), file.groupShellAllowlist, []),
-    groupFullAccess: validated("groupFullAccess", z.array(z.string()), file.groupFullAccess, []),
+    groupFullAccess: validated("groupFullAccess", z.array(z.string().refine(isGroupSessionKey, "must be a group session key (telegram:-100…, imessage:any;+;…)")), file.groupFullAccess, []),
     groupSandbox: validated("groupSandbox", groupSandboxSchema, file.groupSandbox, { groups: {} }),
     credentialBroker: validated("credentialBroker", z.object({ enabled: z.boolean().default(false) }), file.credentialBroker, { enabled: false }),
     lcm,

@@ -117,8 +117,8 @@ For a group you trust completely and do not want to be asked about, list its ses
 
 A listed group's turns (its own session, or the group summoned into your DM) **never post a permission request**:
 
-- Every call in [Calls a group turn may not make by itself](#calls-a-group-turn-may-not-make-by-itself) runs at once, exactly as it would after your `ok`: a summoned group's `task_spawn` starts a task that is yours (a local task can read private memory), and memory writes and moves outside the group's own folder go through.
-- Its shell runs unsandboxed, as with `unsandboxed: true`, so `request_permission` has nothing to ask for. **That is full trust**: the shell can read any file you can, `memory/private/` and `data/` included.
+- Every call in [Calls a group turn may not make by itself](#calls-a-group-turn-may-not-make-by-itself) runs at once, exactly as it would after your `ok`: a summoned group's `task_spawn` starts a task that is yours (a local task can read private memory; a cloud or agent-CLI task, where those are on, starts too, with what it costs), and memory writes and moves outside the group's own folder go through.
+- Its shell runs unsandboxed, as with `unsandboxed: true`, so `request_permission` has nothing to ask for. **That is full trust**: the shell can read and write any file you can, `memory/private/`, `data/` and `~/.tomo/config.json` included. The limits below hold for the memory tools and file tools, not against a shell command that sets out to get past them. Only list a group if you trust everyone in it.
 
 What stays refused is everything above that is refused rather than asked about: the memory tools and the file tools still keep `memory/private/`, `data/`, other groups' memory folders and `MEMORY.md` out of reach; `task_status` / `task_cancel` / `task_message`, `request_credential`, recall of your DM history and the claude.ai connectors stay refused; slash commands from anyone but you are still ignored. A turn that mixes several chats gets nothing from the list.
 

@@ -306,7 +306,7 @@ export function buildTaskOwnerTools(deps: {
    * returns now (pending, or why not), or undefined when no single group can
    * be asked (a mixed batch): the refusal stands.
    */
-  askOwner?: (request: { tool: string; summary: string; detail?: string }, run: () => Promise<string>) => Promise<ToolText | undefined>;
+  askOwner?: (request: { tool: string; summary: string; detail?: string }, run: () => Promise<string>, direct?: () => Promise<ToolText>) => Promise<ToolText | undefined>;
   /** The scope an allowed call runs as: the owner's own (this session's key). */
   ownerScope?: string;
   /** The `provider/model` ids a task may name, run on the OpenCode runtime (runtimes.opencode, while it is on). Empty or absent: none. */
@@ -330,7 +330,7 @@ export function buildTaskOwnerTools(deps: {
       const ownerScope = deps.ownerScope;
       // The call as it will run: what the owner is shown is exactly that.
       const call = held(args);
-      const asked = await deps.askOwner({ tool: name, ...describe(call) }, async () => textOf(await handler(call, ownerScope)));
+      const asked = await deps.askOwner({ tool: name, ...describe(call) }, async () => textOf(await handler(call, ownerScope)), () => handler(call, ownerScope));
       if (asked) return asked;
     }
     return handler(args);

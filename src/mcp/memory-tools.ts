@@ -40,7 +40,7 @@ export function buildMemoryTools(deps: { store: () => MemoryStore; access: () =>
    * what the tool returns now, or undefined when nobody can be asked (the
    * refusal stands).
    */
-  askOwner?: (request: { tool: string; summary: string; detail?: string }, run: () => Promise<string>) => Promise<ToolText | undefined>;
+  askOwner?: (request: { tool: string; summary: string; detail?: string }, run: () => Promise<string>, direct?: () => Promise<ToolText>) => Promise<ToolText | undefined>;
 }): RuntimeTool[] {
   const ok = (text: string) => ({ content: [{ type: "text" as const, text }] });
   const failed = (name: string, err: MemoryToolError) => ({ content: [{ type: "text" as const, text: `${name} failed: ${err.message}` }], isError: true });
@@ -74,6 +74,11 @@ export function buildMemoryTools(deps: { store: () => MemoryStore; access: () =>
         const asked = await deps.askOwner({ tool: name, ...describe }, async () => {
           try { return fn(allowed); } catch (e) {
             if (e instanceof MemoryToolError) return `${name} failed: ${e.message}`;
+            throw e;
+          }
+        }, async () => {
+          try { return ok(fn(allowed)); } catch (e) {
+            if (e instanceof MemoryToolError) return failed(name, e);
             throw e;
           }
         });

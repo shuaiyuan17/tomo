@@ -1,4 +1,5 @@
-import { tool } from "@anthropic-ai/claude-agent-sdk";
+import { defineTool } from "./define-tool.js";
+import type { RuntimeTool } from "../runtime/types.js";
 import { z } from "zod";
 import { compactSessionChecked } from "../lcm/chain-check.js";
 import { compactionArchivePath } from "../sessions/transcript-names.js";
@@ -52,7 +53,7 @@ const PERIOD_HINT: Record<BlockLevel, string> = {
  * source events exactly as the CLI does, and leaves the same trigger file
  * the CLI leaves, so the live session reloads on the same path afterwards.
  */
-export function buildLcmTools(deps: LcmToolDeps) {
+export function buildLcmTools(deps: LcmToolDeps): RuntimeTool[] {
   const fail = (error: string) => ({
     content: [{ type: "text" as const, text: JSON.stringify({ status: "error", error }) }],
     isError: true,
@@ -69,7 +70,7 @@ export function buildLcmTools(deps: LcmToolDeps) {
   };
 
   return [
-    tool(
+    defineTool(
       "lcm_rollup",
       [
         "Roll a period of this session's history up into one summary block (same as `tomo lcm <level>`).",
@@ -153,7 +154,7 @@ export function buildLcmTools(deps: LcmToolDeps) {
       },
       { alwaysLoad: true, searchHint: "lcm rollup compact summarize period daily weekly monthly yearly block no shell" },
     ),
-    tool(
+    defineTool(
       "lcm_prune",
       [
         "Replace bulky tool results and images in this session's history with short stubs (same as `tomo lcm prune-tools`). Frees context without a summary; the conversation itself stays.",

@@ -1,4 +1,5 @@
-import { tool } from "@anthropic-ai/claude-agent-sdk";
+import { defineTool } from "./define-tool.js";
+import type { RuntimeTool } from "../runtime/types.js";
 import { z } from "zod";
 import { CronStore, CronStoreReadError } from "../cron/store.js";
 import { parseCreatableSchedule, parseStaleAfter, staleWindowMs, unschedulableReason } from "../cron/schedule.js";
@@ -49,7 +50,7 @@ import { errorMessage } from "../error-text.js";
 export function buildCronTools(
   storePath?: string,
   caller?: string | (() => string | undefined),
-) {
+): RuntimeTool[] {
   /** Resolved per call: a summoned-group turn changes the answer mid-session. */
   const callerKey = (): string | undefined => (typeof caller === "function" ? caller() : caller);
   const manageable = (job: Pick<CronJob, "sessionKey">): boolean => canManageJob(job, callerKey());
@@ -64,7 +65,7 @@ export function buildCronTools(
   /** Every refusal names the way round it, so the model can tell the user. */
   const ELSEWHERE = "this session can only manage scheduled tasks that fire into this conversation — use `tomo cron` on the Mac to see or change the rest.";
   return [
-    tool(
+    defineTool(
       "schedule_create",
       [
         "Create a scheduled task that fires a message back into a session at a future time, on an interval, or on a cron pattern.",
@@ -207,7 +208,7 @@ export function buildCronTools(
         searchHint: "schedule task reminder cron recurring one-shot future fire trigger ping",
       },
     ),
-    tool(
+    defineTool(
       "schedule_list",
       [
         "List every scheduled task in the store. Use to audit what reminders/recurring jobs exist before adding more, or to find a job's id for removal.",
@@ -246,7 +247,7 @@ export function buildCronTools(
         searchHint: "list scheduled tasks reminders crons jobs audit",
       },
     ),
-    tool(
+    defineTool(
       "schedule_enable",
       [
         "Enable or disable a scheduled task without deleting it.",
@@ -309,7 +310,7 @@ export function buildCronTools(
         searchHint: "enable disable resume pause reactivate scheduled task reminder cron job interrupted",
       },
     ),
-    tool(
+    defineTool(
       "schedule_remove",
       [
         "Remove a scheduled task by id. Use when a reminder is no longer needed, or to clean up a one-shot left disabled by an older code path.",

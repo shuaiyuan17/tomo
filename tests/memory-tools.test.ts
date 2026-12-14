@@ -72,10 +72,10 @@ describe("memory tools: the set", () => {
   it("are all loaded with the prompt, never deferred behind tool search, and keep their search hints", () => {
     const store = new MemoryStore({ memoryDir: mem, historyDir: hist });
     for (const readOnly of [false, true]) {
-      const list = buildMemoryTools({ store: () => store, access: () => OWNER, readOnly }) as unknown as Array<{ name: string; _meta?: Record<string, unknown> }>;
+      const list = buildMemoryTools({ store: () => store, access: () => OWNER, readOnly });
       for (const t of list) {
-        expect(t._meta?.["anthropic/alwaysLoad"], t.name).toBe(true);
-        expect(t._meta?.["anthropic/searchHint"], t.name).toEqual(expect.any(String));
+        expect(t.alwaysLoad, t.name).toBe(true);
+        expect(t.searchHint, t.name).toEqual(expect.any(String));
       }
     }
   });

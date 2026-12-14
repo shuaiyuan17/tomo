@@ -10,7 +10,7 @@ import { z } from "zod";
 import type { BetaManagedAgentsCustomToolParams } from "@anthropic-ai/sdk/resources/beta/agents/agents";
 import { errorMessage } from "../../error-text.js";
 
-/** What a task tool object exposes (the Agent SDK's SdkMcpToolDefinition, loosely typed). */
+/** What a task tool object exposes (a `RuntimeTool`, loosely typed). */
 export interface TaskToolDefinition {
   name: string;
   description: string;

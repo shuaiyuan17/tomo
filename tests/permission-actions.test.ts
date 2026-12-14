@@ -204,7 +204,7 @@ describe("an action request", () => {
     const detail = "x".repeat(599) + "😀" + "y".repeat(10);
     await h.broker.requestAction({ sessionKey: GROUP, groupKey: GROUP, tool: "t", summary: "s", detail, run: vi.fn(async () => "x") });
     expect(h.chat.sent[0].text).toContain(`${"x".repeat(599)}😀… (truncated`);
-    expect(h.chat.sent[0].text.isWellFormed()).toBe(true);
+    expect(h.chat.sent[0].text).not.toMatch(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/);
   });
 
   it("a cut call is allowed by the owner's real reply; a member's reply, an edited parent, or no reply still allow nothing", async () => {

@@ -12,8 +12,12 @@ import { memoryRunOrigin } from "./origin.js";
 /** `verify` is stage 2's nightly check; the column takes it already. */
 export type MemoryRunJobName = "pass" | "upkeep" | "verify";
 /**
- * `ran`: the turn with the memory step completed but its rollup did not land
- * (the step may have written); `failed`: the turn itself did not complete.
+ * `done`: the turn that carried the memory step completed and its rollup
+ * landed. Not "the step was done in full": the nudge lets the model cut the
+ * step short (a memory tool that keeps failing) and the harness cannot see
+ * that; the run's `writes` is the evidence of what it did. `ran`: that turn
+ * completed but its rollup did not land (the step may have written).
+ * `failed`: the turn itself did not complete.
  */
 export type MemoryRunOutcome = "running" | "done" | "ran" | "skipped" | "failed";
 
@@ -112,16 +116,24 @@ export class MemoryRuns {
     });
   }
 
+  /** The highest run id so far (0 for none), or undefined when it can't be read. */
+  lastRunId(): number | undefined {
+    return this.guarded<number | undefined>("read the last run id", undefined, (db) => Number(db.get<{ id: number | null }>("SELECT max(id) AS id FROM memory_runs")?.id ?? 0));
+  }
+
   /**
    * Runs left `running` by a process that stopped mid-turn: failed, with
-   * why. Only runs started before `before` (this process's start), so a late
-   * call never closes a run this process began. Returns how many it closed,
-   * or undefined when the database could not be written (call again later).
+   * why. Told apart by id, not by time (a clock step would misjudge them):
+   * only rows with id at or below `upToId` (the last id when this process
+   * started, or when it could first read it), and never the ids in
+   * `exclude` (the runs this process began). Returns how many it closed, or
+   * undefined when the database could not be written (call again later).
    */
-  closeInterrupted(before: number): number | undefined {
+  closeInterrupted(upToId: number, exclude: readonly number[] = []): number | undefined {
     return this.guarded<number | undefined>("close interrupted", undefined, (db) => db.run(
-      "UPDATE memory_runs SET outcome = 'failed', reason = 'Tomo stopped before it finished', ended_at = ? WHERE outcome = 'running' AND started_at < ?",
-      this.now(), before,
+      `UPDATE memory_runs SET outcome = 'failed', reason = 'Tomo stopped before it finished', ended_at = ?
+       WHERE outcome = 'running' AND id <= ?${exclude.length > 0 ? ` AND id NOT IN (${exclude.map(() => "?").join(", ")})` : ""}`,
+      this.now(), upToId, ...exclude,
     ));
   }
 }

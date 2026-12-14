@@ -115,6 +115,7 @@ function ledgerLines(opts: MemoryStatusOptions, now: Date): string[] {
       const origins = byOrigin.length > 0 ? byOrigin.map((r) => `${r.kind} ${Number(r.n)}`).join(", ") : "none";
       return [
         `Last ${MEMORY_STATUS_DAYS} days (a day's pass runs with its rollup, the next day or later):`,
+        "\"done\": the turn carrying the pass completed and its rollup landed, not a check that the pass was thorough; its writes are the evidence.",
         ...table,
         "",
         `Weekly upkeep: ${upkeepLine}`,

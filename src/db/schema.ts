@@ -148,8 +148,11 @@ export const TOMO_DB_MIGRATIONS: readonly Migration[] = [
         -- the daily memory pass (job 'pass', period YYYY-MM-DD) and the weekly
         -- upkeep ('upkeep', YYYY-Www); 'verify' comes later. outcome: running |
         -- done | ran (the rollup did not land) | skipped | failed, with a
-        -- reason for the last three. writes:
-        -- counted from memory_writes by the run's origin when it ends.
+        -- reason for the last three. done means the turn that carried the
+        -- step completed and its rollup landed, not that the step was done in
+        -- full (the model may cut it short; the harness cannot see that):
+        -- writes is the evidence. writes: counted from memory_writes by the
+        -- run's origin when it ends.
         -- checked / found: the verify job's (NULL for the others).
         CREATE TABLE memory_runs (
           id INTEGER PRIMARY KEY,

@@ -292,19 +292,25 @@ export class RollupRunner {
    */
   private memoryStepFailed = new Set<string>();
   /** Where each memory step's outcome is recorded (`memory_runs`, `tomo memory status`). */
-  private runs: Pick<MemoryRuns, "begin" | "finish" | "skipped" | "closeInterrupted">;
+  private runs: Pick<MemoryRuns, "begin" | "finish" | "skipped" | "closeInterrupted" | "lastRunId">;
   /**
    * Outcomes whose `finish` could not be written: run id → what to write.
    * Tried again at the start of the next check (the next timer, never a
    * loop), so a row is not left `running` until a restart fails it.
    */
-  /** When this runner was built: runs begun before it belong to an earlier process. */
-  private readonly startedAt = Date.now();
+  /**
+   * The last run id an earlier process can own: read at start (or, if the
+   * database could not be read then, on the first retry that can, with this
+   * process's own runs left out by id). Undefined until read.
+   */
+  private priorLastRunId: number | undefined;
+  /** The runs this process began: never closed as an earlier process's. */
+  private ownRuns = new Set<number>();
   /** The earlier process's unfinished runs have been closed (see closeInterrupted). */
   private interruptedClosed = false;
   private unfinished = new Map<number, { outcome: Parameters<MemoryRuns["finish"]>[1]; reason?: string; endedAt: number }>();
 
-  constructor(agent: Agent, cooldowns?: NudgeCooldownStore, memory?: Partial<MemoryPassDeps>, runs?: Pick<MemoryRuns, "begin" | "finish" | "skipped" | "closeInterrupted">) {
+  constructor(agent: Agent, cooldowns?: NudgeCooldownStore, memory?: Partial<MemoryPassDeps>, runs?: Pick<MemoryRuns, "begin" | "finish" | "skipped" | "closeInterrupted" | "lastRunId">) {
     this.agent = agent;
     this.runs = runs ?? new MemoryRuns({ dbPath: config.dbPath });
     this.memory = {
@@ -337,12 +343,16 @@ export class RollupRunner {
   /**
    * Close the runs the last process left `running` (it stopped mid-turn):
    * at start, and at the start of each later check until it has succeeded
-   * once (the database may be busy at start). Only runs begun before this
-   * runner was built, so a late retry never closes one of this process's.
+   * once (the database may be busy at start). Told apart by row id, never by
+   * time: only ids up to the last one read before this process began a run
+   * (at start, or on the first retry that can read it), and never an id this
+   * process began, so a late retry or a clock step never closes a live run.
    */
   private closeInterrupted(): void {
     if (this.interruptedClosed) return;
-    const closed = this.runs.closeInterrupted(this.startedAt);
+    this.priorLastRunId ??= this.runs.lastRunId();
+    if (this.priorLastRunId === undefined) return;
+    const closed = this.runs.closeInterrupted(this.priorLastRunId, [...this.ownRuns]);
     if (closed === undefined) return;
     this.interruptedClosed = true;
     if (closed > 0) log.info({ closed }, "Memory runs left running by the last process recorded as failed");
@@ -511,6 +521,7 @@ export class RollupRunner {
           this.runs.skipped(memoryJob, next.period, memoryPass?.skip ?? "the memory step could not be built");
         } else if (memoryJob && hasStep) {
           runId = this.runs.begin(memoryJob, next.period);
+          if (runId !== undefined) this.ownRuns.add(runId);
         }
         this.lastNudged.set(cooldownKey, now);
         // The nudge waits its place in the session's queue. A group summoned

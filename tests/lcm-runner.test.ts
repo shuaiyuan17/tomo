@@ -48,7 +48,7 @@ interface Nudge { text: string; sessionKey: string; options: { suppressDelivery?
 /** What the runner records in `memory_runs`, in order. */
 type RunEvent = { begin: string } | { finish: number; outcome: string; reason?: string; failed?: true } | { skipped: string; reason: string };
 /** Each call that closes the last process's runs: the cutoff it was given, and whether it failed. */
-type CloseEvent = { before: number; failed?: true };
+type CloseEvent = { upToId: number; exclude: number[]; failed?: true };
 
 interface RunnerOptions {
   summoned?: () => boolean;
@@ -59,9 +59,11 @@ interface RunnerOptions {
   finishOk?: () => boolean;
   /** Does closing the last process's runs succeed (default yes)? */
   closeOk?: () => boolean;
+  /** The highest run id in the record, or undefined when it can't be read (default 7). */
+  lastRunId?: () => number | undefined;
 }
 
-function runnerFor(sessionKey: string, { summoned = () => false, memory, turnOk = () => true, hasBackgroundWork = () => false, finishOk = () => true, closeOk = () => true }: RunnerOptions = {}): {
+function runnerFor(sessionKey: string, { summoned = () => false, memory, turnOk = () => true, hasBackgroundWork = () => false, finishOk = () => true, closeOk = () => true, lastRunId = () => 7 }: RunnerOptions = {}): {
   runner: InstanceType<typeof RollupRunner>;
   nudges: Nudge[];
   cooldowns: InstanceType<typeof NudgeCooldownStore>;
@@ -81,9 +83,10 @@ function runnerFor(sessionKey: string, { summoned = () => false, memory, turnOk 
       return ok;
     },
     skipped: (job: string, period: string, reason: string) => { runs.push({ skipped: `${job}:${period}`, reason }); },
-    closeInterrupted: (before: number) => {
+    lastRunId: () => lastRunId(),
+    closeInterrupted: (upToId: number, exclude: readonly number[] = []) => {
       const ok = closeOk();
-      closes.push({ before, ...(ok ? {} : { failed: true as const }) });
+      closes.push({ upToId, exclude: [...exclude], ...(ok ? {} : { failed: true as const }) });
       return ok ? 0 : undefined;
     },
   };
@@ -482,29 +485,41 @@ describe("the memory step's run record (memory_runs) and the ledger origin", () 
     expect(monthly.runs).toEqual([]);
   });
 
-  it("start() closes the runs the last process left running, only those begun before this runner", () => {
-    const built = Date.now();
+  it("start() closes the runs the last process left running, by the last id read at start", () => {
     const { runner, closes } = runnerFor("dm:owner");
     runner.start();
     runner.stop();
-    expect(closes).toEqual([{ before: built }]);
+    expect(closes).toEqual([{ upToId: 7, exclude: [] }]);
   });
 
-  it("when that fails at start it is tried at the start of each check until it succeeds, still with the start time", async () => {
-    const built = Date.now();
+  it("when that fails at start it is tried at each check until it succeeds once, with the start's id", async () => {
     let ok = false;
     const { runner, closes } = runnerFor("dm:owner", { closeOk: () => ok });
     runner.start();
     runner.stop();
     vi.setSystemTime(new Date("2026-08-28T13:00:00"));
     await checkAll(runner);
-    expect(closes).toEqual([{ before: built, failed: true }, { before: built, failed: true }]);
     ok = true;
     vi.setSystemTime(new Date("2026-08-28T14:00:00"));
     await checkAll(runner);
     vi.setSystemTime(new Date("2026-08-28T15:00:00"));
     await checkAll(runner);
-    // Closed once, at the third check; never asked again.
-    expect(closes).toEqual([{ before: built, failed: true }, { before: built, failed: true }, { before: built }]);
+    // The run begun at 13:00 (id 1 in this recorder) is this process's: left out.
+    expect(closes).toEqual([{ upToId: 7, exclude: [], failed: true }, { upToId: 7, exclude: [], failed: true }, { upToId: 7, exclude: [1] }]);
+  });
+
+  it("when the last id can't be read at start, it is read on a later check, leaving out the runs this process began", async () => {
+    let readable = false;
+    const { runner, closes, runs } = runnerFor("dm:owner", { lastRunId: () => (readable ? 42 : undefined) });
+    runner.start();
+    runner.stop();
+    vi.setSystemTime(new Date("2026-08-28T13:00:00"));
+    await checkAll(runner);
+    expect(closes).toEqual([]);
+    expect(runs[0]).toEqual({ begin: "pass:2026-08-27" });
+    readable = true;
+    vi.setSystemTime(new Date("2026-08-28T14:00:00"));
+    await checkAll(runner);
+    expect(closes).toEqual([{ upToId: 42, exclude: [1] }]);
   });
 });

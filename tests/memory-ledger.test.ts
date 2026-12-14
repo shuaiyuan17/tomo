@@ -212,14 +212,19 @@ describe("memory_runs", () => {
     } finally { db.close(); }
   });
 
-  it("runs left running before this process started are failed, never one it began; a database that fails is logged, never thrown", () => {
+  it("runs left running by an earlier process are failed by id, never one this process began, whatever the clock says; a database that fails is logged, never thrown", () => {
     const runs = new MemoryRuns({ dbPath, now: () => now });
+    expect(runs.lastRunId()).toBe(0);
     runs.begin("pass", "2026-12-12");
-    const processStart = now + 1;
-    now += 10;
-    runs.begin("pass", "2026-12-13");
-    expect(runs.closeInterrupted(processStart)).toBe(1);
-    expect(runs.closeInterrupted(processStart)).toBe(0);
+    const prior = runs.lastRunId()!;
+    // The clock stepped back: this process's run looks older than the earlier one's.
+    now -= 60_000;
+    const mine = runs.begin("pass", "2026-12-13")!;
+    const late = runs.begin("pass", "2026-12-14")!;
+    expect(runs.closeInterrupted(prior)).toBe(1);
+    expect(runs.closeInterrupted(prior)).toBe(0);
+    // A cutoff read late (it covers this process's runs too): those are left out by id.
+    expect(runs.closeInterrupted(late, [mine, late])).toBe(0);
     const db = openTomoDb(dbPath, { readOnly: true });
     try {
       expect(readMemoryRuns(db, "pass", ["2026-12-12"])).toMatchObject([{ outcome: "failed", reason: "Tomo stopped before it finished" }]);
@@ -231,7 +236,8 @@ describe("memory_runs", () => {
     expect(broken.finish(1, "done")).toBe(false);
     expect(() => broken.skipped("pass", "2026-12-12", "x")).not.toThrow();
     // Undefined, not 0: the caller tries again on its next check.
-    expect(broken.closeInterrupted(now)).toBeUndefined();
+    expect(broken.closeInterrupted(1)).toBeUndefined();
+    expect(broken.lastRunId()).toBeUndefined();
   });
 
   it("the run that speaks for a period: done first, then the latest attempt that carried the step, a skip only alone", () => {

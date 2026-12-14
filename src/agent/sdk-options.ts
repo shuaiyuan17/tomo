@@ -191,7 +191,10 @@ export function sdkOptions(
   // The shared variant is normally a resume of the full one, so it opts out:
   // `snapshot: false` sends this prompt and leaves the record alone, which is
   // what the next full session resumes with.
-  const systemPrompt = sessionPrompt.sharedVariant
+  // A `groupFullAccess` group's prompt holds private memory: never recorded,
+  // so once the group is taken off the list, a resume cannot bring it back
+  // (what may still be on record is the group prompt from before it was listed).
+  const systemPrompt = sessionPrompt.sharedVariant || fullAccessSession(sessionContext?.sessionKey)
     ? { type: "custom" as const, prompt: promptBlocks, snapshot: false }
     : promptBlocks;
 

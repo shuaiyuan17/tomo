@@ -250,20 +250,23 @@ export class PendingNotesQueue {
    * in the durable store until {@link settle} (or {@link restore}) is called
    * with the same prefix.
    */
-  drain(sessionKey: string, opts: { holdOwnerAudience?: boolean; holdFullPrompt?: boolean; drop?: (note: string) => boolean } = {}): string {
+  drain(sessionKey: string, opts: { holdOwnerAudience?: boolean; holdFullPrompt?: boolean; drop?: (note: string) => boolean; onDrop?: () => void } = {}): string {
     let notes = this.queued(sessionKey);
     // Notes no longer wanted (the memory check's urgent note once its loop
-    // stopped acting) are dropped, never delivered.
-    if (opts.drop && notes.some(opts.drop)) {
-      notes = notes.filter((n) => !opts.drop!(n));
-      this.notes.set(sessionKey, notes);
-      this.persist(sessionKey);
+    // stopped acting) are dropped, never delivered. `onDrop` is written in
+    // the same transaction as their removal; when that write fails they stay
+    // queued, and are held from this turn all the same.
+    const drop = opts.drop;
+    let keepHeld: (n: string) => boolean = () => false;
+    if (drop && notes.some(drop)) {
+      if (this.dropNotes(sessionKey, notes.filter((n) => !drop(n)), opts.onDrop)) notes = this.queued(sessionKey);
+      else keepHeld = drop;
     }
     // A turn that is not the owner's own (a summoned group on the owner's
     // session) gets no owner-only note: those stay queued for the next one.
     // A turn that does not run on the full prompt gets no note marked for it
     // (markOwnerPrivate), the owner's own included.
-    const hold = (n: string) => (opts.holdOwnerAudience === true && isOwnerAudienceNote(n)) || (opts.holdFullPrompt === true && isFullPromptNote(n));
+    const hold = (n: string) => keepHeld(n) || (opts.holdOwnerAudience === true && isOwnerAudienceNote(n)) || (opts.holdFullPrompt === true && isFullPromptNote(n));
     const held = notes.filter(hold);
     const drained = held.length > 0 ? notes.filter((n) => !hold(n)) : [...notes];
     this.notes.set(sessionKey, held);
@@ -290,6 +293,29 @@ export class PendingNotesQueue {
     // On disk they now read as interrupted: true from here unless settle runs.
     if (drained.length > 0) this.persist(sessionKey);
     return prefix;
+  }
+
+  /**
+   * Replace the queued notes with `kept` (some dropped), with `also` in the
+   * same write when given (and the store can). False, with nothing changed,
+   * when that write fails.
+   */
+  private dropNotes(sessionKey: string, kept: string[], also?: () => void): boolean {
+    if (!also) {
+      this.notes.set(sessionKey, kept);
+      this.persist(sessionKey);
+      return true;
+    }
+    if (!this.store.setPendingNotesWith || (this.unloaded.has(sessionKey) && !this.retryLoad(sessionKey))) return false;
+    const all = [...(this.inflight.get(sessionKey) ?? []).flatMap((b) => b.notes.map(markInterrupted)), ...kept];
+    try {
+      this.store.setPendingNotesWith(sessionKey, all, also);
+    } catch (err) {
+      log.warn({ err, sessionKey }, "Could not drop a pending note with its companion write; kept for now");
+      return false;
+    }
+    this.notes.set(sessionKey, kept);
+    return true;
   }
 
   /** Take the in-flight batch drained as `prefix` off the session's list. */

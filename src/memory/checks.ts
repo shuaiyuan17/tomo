@@ -205,6 +205,16 @@ export function markUrgentMemoryChecksNotified(db: TomoDb, now: number): number 
   return db.run("UPDATE memory_checks SET notified_at = ? WHERE status = 'open' AND lens = 'placement' AND verdict = 'fail' AND notified_at IS NULL", now);
 }
 
+/**
+ * The urgent note covering the open urgent findings was dropped (the loop
+ * stopped acting while it waited): none of them is covered any more, so the
+ * next tick with the loop on queues a new one. Inside the caller's
+ * transaction (the note's removal). Returns how many it cleared.
+ */
+export function clearUrgentMemoryChecksNotified(db: TomoDb): number {
+  return db.run("UPDATE memory_checks SET notified_at = NULL WHERE status = 'open' AND lens = 'placement' AND verdict = 'fail' AND notified_at IS NOT NULL");
+}
+
 /** Findings by status (every status present, zero when none). */
 export function memoryCheckStatusCounts(db: TomoDb): Record<MemoryCheckStatus, number> {
   const out: Record<MemoryCheckStatus, number> = { open: 0, parked: 0, "waiting-owner": 0, fixed: 0, dismissed: 0 };

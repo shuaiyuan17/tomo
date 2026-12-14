@@ -10,7 +10,15 @@
 //   each is closed with `memory_check_resolve`. A finding the list returned
 //   on MEMORY_CHECK_PARK_AFTER days and still open is parked
 //   (memoryCheckListAnswer: only the findings it rendered count, once a
-//   day, after rendering).
+//   day, after rendering). ACCEPTED LIMIT: a showing counts when the tool
+//   returns its answer; a later hook that replaces the result before the
+//   model reads it (the credential redactor being unavailable) still counts
+//   it. Parked findings stay resolvable, and status and the weekly health
+//   line count them.
+// - With `act` turned off, a waiting urgent note is dropped on the owner's
+//   next turn and the open urgent findings lose notified_at in the same write
+//   (Agent drain, clearUrgentMemoryChecksNotified), so turning it back on
+//   notes them again.
 // - URGENT findings (placement fails) are not left for the next pass: on the
 //   check scheduler's tick, open ones no note covers yet get ONE fixed-text
 //   note (notifyUrgentFindings), held for the owner's own turn on the full
@@ -29,6 +37,9 @@
 // notes persist in pending_notes). The two tools' own calls are withheld
 // wherever tool calls are observed (agent/tool-summary.ts isMemoryCheckTool:
 // the daemon log, the watch bus and activity log, the web UI's views).
+// ACCEPTED LIMIT: in the owner's own web chat an unpaired resolve result (its
+// call outside the page read) can show its "Finding #N …" line: an id and an
+// outcome, not private text, in the owner's own view.
 import { existsSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { config } from "../config.js";

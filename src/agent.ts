@@ -131,7 +131,7 @@ import { oauthLabel, type McpOAuthLabel } from "./mcp/status-merge.js";
 import { McpAuthPrompts } from "./agent/mcp-auth-prompts.js";
 import { memoryHistoryDir, sweepMemoryHistory } from "./memory/history.js";
 import { pruneMemoryLedgerText } from "./memory/ledger.js";
-import { pruneMemoryCheckText } from "./memory/checks.js";
+import { clearUrgentMemoryChecksNotified, pruneMemoryCheckText } from "./memory/checks.js";
 import { MemoryRuns, SKIP_FORCED_COMPACTION } from "./memory/runs.js";
 import { sharedTomoDb } from "./db/index.js";
 import { archiveImageStripStatePath } from "./sessions/archive-image-strip.js";
@@ -3590,7 +3590,9 @@ export class Agent {
       holdOwnerAudience: !this.isOwnAudienceTurn(sessionKey),
       holdFullPrompt: !this.turnRunsOnFullPrompt(sessionKey),
       // With the memory loop no longer acting, its urgent note is dropped, not delivered.
-      ...(config.memory?.verify?.act === true ? {} : { drop: isMemoryCheckNote }),
+      // Its findings are then no longer noted (same write), so turning act
+      // back on queues a new note at the next tick.
+      ...(config.memory?.verify?.act === true ? {} : { drop: isMemoryCheckNote, onDrop: () => { clearUrgentMemoryChecksNotified(sharedTomoDb(config.dbPath)); } }),
     });
   }
 

@@ -307,6 +307,13 @@ describe("the urgent note's coverage, on the real notes queue", () => {
     expect(turns("AFTER-OFF")[0].text).not.toContain("memory_check_list");
     expect(peekPendingNotes(agent, OWNER).some((n) => n.includes('type="memory-check"'))).toBe(false);
     expect(JSON.stringify(sharedTomoDb(config.dbPath).all("SELECT * FROM pending_notes"))).not.toContain("memory-check");
+    // The findings it covered are no longer noted: act back on, the next tick queues a note again.
+    expect(sharedTomoDb(config.dbPath).all("SELECT notified_at FROM memory_checks WHERE lens = 'placement'")).toEqual([{ notified_at: null }]);
+    (config.memory.verify as { act: boolean }).act = true;
+    expect(configuredUrgentNotifier(agent)()).toBe(true);
+    await tg.simulateMessage(ownerMsg("AFTER-ON"));
+    await drainQueue(agent);
+    expect(turns("AFTER-ON")[0].text).toContain(urgentNoteText(1));
   });
 });
 

@@ -725,6 +725,36 @@ describe("the urgent note", () => {
     expect(q.hasNote("dm:alex", isMemoryCheckNote)).toBe(false);
   });
 
+  it("a drop whose companion write fails keeps the note queued, held from the turn, and changes nothing else", () => {
+    const stored: Record<string, string[]> = {};
+    let fail = true;
+    const also = vi.fn();
+    const q = new PendingNotesQueue({
+      getPendingNotes: (k) => [...(stored[k] ?? [])],
+      setPendingNotes: (k, n) => { stored[k] = [...n]; },
+      setPendingNotesWith: (k, n, fn) => { if (fail) throw new Error("disk full"); stored[k] = [...n]; fn(); },
+    });
+    q.queueNote("dm:alex", markOwnerPrivate(formatTomoEvent("memory-check", close.urgentNoteText(1), { name: "urgent" })));
+    const first = q.drain("dm:alex", { drop: isMemoryCheckNote, onDrop: also });
+    expect(first).not.toContain("memory_check_list");
+    expect(also).not.toHaveBeenCalled();
+    expect(q.hasQueuedDurableNote("dm:alex", isMemoryCheckNote)).toBe(true);
+    fail = false;
+    expect(q.drain("dm:alex", { drop: isMemoryCheckNote, onDrop: also })).not.toContain("memory_check_list");
+    expect(also).toHaveBeenCalledTimes(1);
+    expect(stored["dm:alex"]).toEqual([]);
+  });
+
+  it("clearing the drop's findings: only open placement fails lose notified_at", () => {
+    const open = finding("a.md", "placement");
+    const closed = finding("b.md", "placement");
+    const other = finding("c.md", "evidence");
+    db().run("UPDATE memory_checks SET notified_at = 1");
+    db().run("UPDATE memory_checks SET status = 'fixed' WHERE id = ?", closed);
+    expect(checks.clearUrgentMemoryChecksNotified(db())).toBe(1);
+    expect([row(open).notified_at, row(closed).notified_at, row(other).notified_at]).toEqual([null, 1, 1]);
+  });
+
   it("the scheduler asks for it on every tick, due or not, and after a run", async () => {
     const notify = vi.fn();
     let due = false;

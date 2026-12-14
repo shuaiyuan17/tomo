@@ -16,10 +16,6 @@ import { shortErrorMessage } from "../error-text.js";
 import { watchBus } from "../watch/bus.js";
 import { clip, TOOL_DETAIL_LIMIT } from "../watch/protocol.js";
 import type { sdkOptions } from "./sdk-options.js";
-import {
-  markFabricatedText,
-  recordFabricatedMarkers,
-} from "./inbound-markers.js";
 import { silentTurnSteerNote } from "../continuity-defaults.js";
 import type { UsageBaseline } from "../sessions/types.js";
 import { USAGE_LEDGER_VERSION, type UsageAttribution, type UsageRecorder } from "../usage/ledger.js";
@@ -35,7 +31,7 @@ import {
 import { DELIVERY_TIMEOUT_MS, formatTimeout, normalizeTimeoutMs, queryTimeoutError, withDeliveryTimeout } from "./turn-timeouts.js";
 import { McpAuthRefresher, type McpAuthRefreshOutcome } from "./mcp-auth-refresh.js";
 import { isAgentErrorResponse } from "./delivery-pipeline.js";
-import { renderBlock, renderResponseBlocks, type ResponseBlock } from "./block-render.js";
+import { prepareReplyBlock, renderResponseBlocks, type ResponseBlock } from "./block-render.js";
 import { summarizeToolInput, summarizeToolResult } from "./tool-summary.js";
 import { buildContentBlocks, isTextBlock, isThinkingBlock, isToolUseBlock } from "./content-blocks.js";
 import { isTaskSystemMessage, TaskTracker, type TaskChange, type TaskSystemMessage } from "./task-tracker.js";
@@ -979,7 +975,7 @@ export class LiveSession implements RuntimeSession {
       }
       return;
     }
-    const rendered = this.prepareBlock(block);
+    const rendered = prepareReplyBlock(block, { showThinking: this.showThinking, sessionKey: this.sessionKey });
     if (!rendered) return;
     const outgoing = rendered.outgoing;
 
@@ -1020,40 +1016,6 @@ export class LiveSession implements RuntimeSession {
       shippedTo?.push({ req: joined, text: rendered.text, outgoing, seq: joinedSeq });
       await this.deliverCompletedBlock(joined, rendered.text, outgoing);
     }
-  }
-
-  /**
-   * What one block would put on the wire, or null when it ships nothing:
-   * `text` the model's words as rendered (renderBlock), `outgoing` the same
-   * with the fabricated-marker advisory when one is due. The outlet rules
-   * every model-text outlet runs (src/agent/CLAUDE.md "Markers").
-   */
-  private prepareBlock(block: ResponseBlock): { text: string; outgoing: string } | null {
-    if (block.type === "thinking" && !this.showThinking) return null;
-    // A scaffold leak is reported once per turn at `result`, over the same
-    // per-block filter — not logged again here.
-    const rendered = renderBlock(block, this.showThinking);
-    if (rendered.kind !== "ship") return null;
-
-    // MARK, DON'T TRUNCATE. The model wrote a line shaped like a fresh inbound
-    // message (`[imessage · …]`, `[group "X"] Sender:`, `<tomo-event …>`,
-    // `System: …`) and, left alone, tends to answer it as if a person had.
-    // The surrounding words are usually a real reply, so the block ships whole
-    // with an advisory on top. Applied HERE and not in renderBlock because
-    // renderBlock also builds the transcript, which must stay verbatim.
-    //
-    // COUNTED AT DETECTION, WHICH IS WHY IT IS RECORDED HERE. This block may
-    // still never reach anybody: there may be no delivery sink (the unowned
-    // -turn drop below), the sink may refuse it as agent-error/silent/NO_REPLY
-    // text, or a suppressed turn may throw it away. The question the counter
-    // answers is "how often does the model fabricate a marker", not "how often
-    // did a marked message land", so it fires on the model's output and the
-    // log line says "detected", not "delivered".
-    recordFabricatedMarkers(this.sessionKey, rendered.fabricatedMarkers);
-    const outgoing = rendered.fabricatedMarkers.length > 0
-      ? markFabricatedText(rendered.text)
-      : rendered.text;
-    return { text: rendered.text, outgoing };
   }
 
   /** This turn's record of the main-thread message `uuid` (turnMessages), started if new. */
@@ -1457,7 +1419,7 @@ export class LiveSession implements RuntimeSession {
       // Without a TurnRunner request behind it (an autonomous turn), it ships here.
       // Prepared only on the hand-off path: shipBlock prepares its own, and
       // preparing twice counts a fabricated marker twice.
-      const prepared = failure && this.currentRequest?.onBlock && turnId ? this.prepareBlock(held.block) : undefined;
+      const prepared = failure && this.currentRequest?.onBlock && turnId ? prepareReplyBlock(held.block, { showThinking: this.showThinking, sessionKey: this.sessionKey }) : undefined;
       if (prepared === null) {
         // Nothing to put on the wire (renderBlock refused it): nothing to hand over either.
       } else if (failure && prepared && turnId) {

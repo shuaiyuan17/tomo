@@ -1018,20 +1018,19 @@ export class Agent {
 
   /**
    * The `groupFullAccess` group the turn in flight on `sessionKey` belongs to,
-   * or undefined. Judged by the turn's AUDIENCE (scopedCallerKey), not by the
-   * session: a listed group's own turn, or the listed group summoned into the
-   * owner's DM. A turn another chat started on a listed group's session (a
-   * delegate from another group) or a mixed batch gets nothing from the list.
+   * or undefined. Judged by the turn's AUDIENCE, not by the session: every
+   * turn live on the session must be the listed group's own (its members'
+   * messages, or the group summoned into the owner's DM). Fail closed
+   * otherwise: a turn another chat started here (a delegate, the owner's
+   * included), a mixed batch, and work no live turn can be attributed to (a
+   * scheduled job, a background agent that outlived its turn) get the
+   * ordinary group limits.
    */
   fullAccessGroup(sessionKey: string): string | undefined {
     const scoped = this.scopedCallerKey(sessionKey);
     if (!hasGroupFullAccess(scoped, config.groupFullAccess)) return undefined;
-    // On a group's own session scopedCallerKey is the session key whoever
-    // started the turn, so look at the live audiences too: another chat's
-    // (a delegate from a different group) takes the list away. The owner's
-    // ("dm") does not: their request into the group is not a stranger's.
-    const live = this.turnAudiences.liveAudiences(sessionKey) ?? [];
-    return live.every((a) => a === scoped || a === "dm") ? scoped : undefined;
+    const live = this.turnAudiences.liveAudiences(sessionKey);
+    return live !== undefined && live.length > 0 && live.every((a) => a === scoped) ? scoped : undefined;
   }
 
   /** Is `path` already reachable for the group, never grantable, or worth asking the owner about? */

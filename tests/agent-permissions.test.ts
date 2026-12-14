@@ -247,6 +247,7 @@ describe("groupFullAccess through the Agent", () => {
 
   it("a listed group's own turn: unsandboxed, request_permission already allowed, shared memory written, nothing posted", async () => {
     const { agent, im, tools, call } = listed();
+    registry(agent).begin(GROUP_KEY, [GROUP_KEY]);
     expect(agent.fullAccessGroup(GROUP_KEY)).toBe(GROUP_KEY);
     expect(agent.groupSandboxFor(GROUP_KEY).groups[GROUP_KEY]?.unsandboxed).toBe(true);
     const asked = await call(GROUP_KEY, { path: EXTERNAL, access: "write", reason: "x" });
@@ -286,14 +287,20 @@ describe("groupFullAccess through the Agent", () => {
     }
   });
 
-  it("its own messages, or the owner's delegate into it, keep it", async () => {
+  it("only while every live turn is the group's own: not with another audience beside it, nor with none", async () => {
     const { agent } = listed();
+    // No live turn (a scheduled job, a background agent that outlived its turn): fail closed.
+    expect(agent.fullAccessGroup(GROUP_KEY)).toBeUndefined();
+    expect(agent.groupSandboxFor(GROUP_KEY).groups[GROUP_KEY]).toBeUndefined();
     const own = registry(agent).begin(GROUP_KEY, [GROUP_KEY]);
+    expect(agent.fullAccessGroup(GROUP_KEY)).toBe(GROUP_KEY);
     const owners = registry(agent).begin(GROUP_KEY, ["dm"]);
+    expect(agent.fullAccessGroup(GROUP_KEY)).toBeUndefined();
+    registry(agent).end(GROUP_KEY, owners);
     expect(agent.fullAccessGroup(GROUP_KEY)).toBe(GROUP_KEY);
     const stranger = registry(agent).begin(GROUP_KEY, [OTHER_GROUP_KEY]);
     expect(agent.fullAccessGroup(GROUP_KEY)).toBeUndefined();
-    for (const id of [own, owners, stranger]) registry(agent).end(GROUP_KEY, id);
+    for (const id of [own, stranger]) registry(agent).end(GROUP_KEY, id);
   });
 
   it("the listed group summoned into the owner's DM has it; a mixed batch does not", async () => {

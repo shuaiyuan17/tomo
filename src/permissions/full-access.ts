@@ -19,8 +19,9 @@ import type { ToolText } from "../mcp/subsession-tools.js";
  * tools' private-memory guards, credentials, non-owner slash commands. A turn
  * no single group can be held to (a batch spanning several chats) gets
  * nothing from it, and neither does a turn another chat started on the
- * listed group's session (a delegate): `Agent.fullAccessGroup` judges the
- * turn's audience, not the session key.
+ * listed group's session (a delegate) or work no live turn of the group's
+ * is behind: `Agent.fullAccessGroup` judges the turn's audience, not the
+ * session key, and fails closed.
  */
 
 /** Is `groupKey` listed in `groupFullAccess`? */

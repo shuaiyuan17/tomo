@@ -34,6 +34,10 @@
 // records what it sees. An existing install's files are never reported as
 // outside edits all at once.
 //
+// KNOWN LIMIT: a file present but unreadable (version unknown), deleted by
+// hand and then made again by a memory tool before the next scan, is not
+// reported: nothing is known to compare the tool's before-state with.
+//
 // PRIVATE: paths and versions only, in tomo.db; the log gets counts.
 import { lstatSync, readdirSync, realpathSync } from "node:fs";
 import { join } from "node:path";
@@ -311,7 +315,9 @@ export function planOutsideEdits(db: TomoDb, scan: MemoryScan): OutsidePlan | un
       // stands; the next scan looks again.
       if (wantVersion !== null) snapshot.set(key, { path: want!.path, version: wantVersion });
       // Present but unreadable, and not known before: remembered as present.
-      else if (seen !== undefined) snapshot.set(key, { path: seen.path, version: UNKNOWN_VERSION });
+      // Not for a path a tool changed during the walk: there the ledger's
+      // final state wins, absence included (the walk's sight of it is stale).
+      else if (seen !== undefined && !inFlight.has(key)) snapshot.set(key, { path: seen.path, version: UNKNOWN_VERSION });
       continue;
     }
     if (seen === undefined) {

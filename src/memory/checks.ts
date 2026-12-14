@@ -256,13 +256,20 @@ export function meaningfulLines(text: string): string[] {
 
 /**
  * Did a write remove anything a correction could be about: a non-blank line
- * that is not frontmatter (its `---` fences or `key: value` lines)? Short
- * lines count ("- Mar 4"): unlike matching, flagging needs no length.
+ * outside a frontmatter block? Only a block the removed text itself shows as
+ * frontmatter (it opens with a `---` line and closes with another) is left
+ * out; a `key: value` line on its own ("City: Boston") counts, since the
+ * removed lines alone cannot tell it from frontmatter. Short lines count
+ * ("- Mar 4"): unlike matching, flagging needs no length.
  */
 export function removedSomething(removed: string | null | undefined): boolean {
-  return (removed ?? "").split("\n")
-    .map((l) => l.trim())
-    .some((l) => l !== "" && l !== "---" && !/^[A-Za-z_][\w-]*:( |$)/.test(l));
+  const lines = (removed ?? "").split("\n").map((l) => l.trim());
+  let start = lines.findIndex((l) => l !== "");
+  if (start !== -1 && lines[start] === "---") {
+    const close = lines.findIndex((l, k) => k > start && l === "---");
+    if (close !== -1) start = close + 1;
+  }
+  return start !== -1 && lines.slice(start).some((l) => l !== "");
 }
 
 /** Does a meaningful line of `quoted` contain, or lie inside, a meaningful line of `diff`? */

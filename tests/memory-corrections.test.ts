@@ -21,7 +21,7 @@ const { runMemoryVerify } = await import("../src/memory/verify.js");
 const { buildVerifyTools } = await import("../src/mcp/verify-tools.js");
 const { VerifyReport } = await import("../src/memory/verify-report.js");
 const { VERIFY_SYSTEM_PROMPT } = await import("../src/memory/verify-prompt.js");
-const { attributeCorrection, correctionSummary, insertMemoryChecks } = await import("../src/memory/checks.js");
+const { attributeCorrection, correctionSummary, insertMemoryChecks, removedSomething } = await import("../src/memory/checks.js");
 const { memoryStatusReport } = await import("../src/memory/status.js");
 const { log } = await import("../src/logger.js");
 
@@ -176,6 +176,21 @@ describe("the evidence lens marks a correction", () => {
     const r = await check((list) => list.map((id) => ({ ids: [id], evidence: { verdict: "pass", correction: true }, temporal: pass, preservation: pass, placement: pass })));
     expect(r.corrections).toBe(1);
     expect(correctionSummary(db(), 0)).toMatchObject({ total: 1, neverSeen: 1 });
+  });
+
+  it("a `key: value` line in the body is something to correct; only a block the removed text shows as frontmatter is left out", async () => {
+    expect(removedSomething("City: Boston")).toBe(true);
+    expect(removedSomething("---\ndescription: Where things are.\n---")).toBe(false);
+    expect(removedSomething("---\ndescription: x\n---\nCity: Boston")).toBe(true);
+    expect(removedSomething("  \n")).toBe(false);
+    const s = writer();
+    s.writeFile(OWNER, "a.md", topic("City: Boston\n"), "new");
+    now += MIN;
+    await check(allPass);
+    s.strReplace(OWNER, "a.md", "City: Boston", "City: Austin");
+    now += MIN;
+    const r = await check((list) => list.map((id) => ({ ids: [id], evidence: { verdict: "pass", correction: true }, temporal: pass, preservation: pass, placement: pass })));
+    expect(r.corrections).toBe(1);
   });
 
   it("follows the corrected line back through a move; a re-check finding that quoted it first counts as flagged", async () => {

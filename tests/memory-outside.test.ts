@@ -390,3 +390,20 @@ describe("review round 2", () => {
     expect((await busy({ wallMs: 10_000 })).complete).toBe(false);
   });
 });
+
+describe("review round 3", () => {
+  it("a file the walk read and a tool then deleted or moved before the commit: the ledger's absence wins, no false deletion next scan", () => {
+    const s = writer();
+    s.writeFile(OWNER, "a.md", topic("- a\n"), "new");
+    s.writeFile(OWNER, "b.md", topic("- b\n"), "new");
+    scanNow();
+    now += MIN;
+    const scan = scanMemoryFiles(mem, now);
+    s.delete(OWNER, "a.md", memoryVersion(topic("- a\n")));
+    s.move(OWNER, "b.md", "c.md");
+    expect(recordOutsideEdits(db(), scan, now).recorded).toBe(0);
+    expect(db().all<{ path: string }>("SELECT path FROM memory_file_versions ORDER BY path").map((r) => r.path)).toEqual(["c.md"]);
+    expect(scanNow().recorded).toBe(0);
+    expect(outsideRows()).toEqual([]);
+  });
+});

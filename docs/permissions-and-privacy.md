@@ -24,6 +24,7 @@ While a group is part of your DM session (a `/summon` is active, or a group's re
 - System directories are read-only; the workspace and the temp dirs are read-write; nothing else is reachable — not your home directory, not Tomo's config file, logs or state, not the login keychains or `~/.ssh`.
 - `memory/private/` and the workspace's `secrets/` stay denied, as do writes to `home/` and `.claude/`.
 - Under `memory/groups/` only the turn's own group folder can be read (on a summoned turn, the summoning group's; with several chats in one turn, none). A folder another group gets later is covered too: the rule is "everything there but this one", not a list.
+- No new symbolic links: `ln -s`, `symlink()` from any language, and renaming an existing link all fail. A link would let a background command swap a file the file tools had just checked for one that points into `memory/private/`. The cost: tools that create links do not work in a group shell (`npm install`'s `node_modules/.bin`, `python -m venv`, checking out a repository that contains links).
 - Outbound network works, but connections to localhost and to local Unix sockets do not (services on this machine run outside the sandbox).
 - The shell gets only an allowlist of environment variables (PATH, HOME, locale and the like), never the credentials the daemon may carry. It starts without your shell start-up files (`zsh -f`), and git there ignores `~/.gitconfig`.
 - The profile is passed inline on the command line, never written to a file — a file would be one more thing the sandboxed shell could edit.

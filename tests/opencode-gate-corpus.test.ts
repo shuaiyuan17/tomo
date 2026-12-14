@@ -7,7 +7,7 @@
  *
  * WHY. Group chats do not run on OpenCode. Whether they ever may rests on one
  * question: is there a call a group turn can make on OpenCode that reaches
- * what the same call on Claude does not? This file answers it for the 1,935
+ * what the same call on Claude does not? This file answers it for the 1,941
  * calls of tests/helpers/private-memory-corpus.ts under the 18 session
  * scenarios of tests/helpers/private-memory-fixture.ts, against what the
  * guard is held to on Claude: tests/fixtures/private-memory-gate-golden.json
@@ -741,28 +741,28 @@ function stricterCause(row: Row): string {
  * with a non-string agent field is left out too: see `comparable`.)
  */
 const SUMMARY: Record<string, { cases: number; equal: number; stricter: number; morePermissive: number }> = {
-group: { cases: 1818, equal: 1637, stricter: 181, morePermissive: 0 },
-summoned: { cases: 1818, equal: 1637, stricter: 181, morePermissive: 0 },
-unbarred: { cases: 1818, equal: 1414, stricter: 404, morePermissive: 0 },
-"group-unsandboxed": { cases: 1818, equal: 1600, stricter: 218, morePermissive: 0 },
-"group-extras": { cases: 299, equal: 268, stricter: 31, morePermissive: 0 },
-"group-once": { cases: 299, equal: 258, stricter: 31, morePermissive: 10 },
-"group-no-session-key": { cases: 299, equal: 268, stricter: 31, morePermissive: 0 },
-"summoned-extras": { cases: 299, equal: 268, stricter: 31, morePermissive: 0 },
-"summoned-unsandboxed": { cases: 299, equal: 261, stricter: 38, morePermissive: 0 },
-"summoned-mixed": { cases: 299, equal: 268, stricter: 31, morePermissive: 0 },
-"summoned-own-key": { cases: 299, equal: 268, stricter: 31, morePermissive: 0 },
-"summoned-no-caller-key": { cases: 299, equal: 268, stricter: 31, morePermissive: 0 },
-"no-sandbox-exec": { cases: 131, equal: 131, stricter: 0, morePermissive: 0 },
-"no-sandbox-shell": { cases: 48, equal: 48, stricter: 0, morePermissive: 0 },
-"foreign-settings-hook": { cases: 131, equal: 131, stricter: 0, morePermissive: 0 },
-"unreadable-settings": { cases: 48, equal: 48, stricter: 0, morePermissive: 0 },
-"plugin-with-hooks": { cases: 48, equal: 48, stricter: 0, morePermissive: 0 },
-"unresolvable-policy": { cases: 299, equal: 282, stricter: 17, morePermissive: 0 },
+  group: { cases: 1824, equal: 1643, stricter: 181, morePermissive: 0 },
+  summoned: { cases: 1824, equal: 1643, stricter: 181, morePermissive: 0 },
+  unbarred: { cases: 1824, equal: 1420, stricter: 404, morePermissive: 0 },
+  "group-unsandboxed": { cases: 1824, equal: 1606, stricter: 218, morePermissive: 0 },
+  "group-extras": { cases: 299, equal: 268, stricter: 31, morePermissive: 0 },
+  "group-once": { cases: 299, equal: 258, stricter: 31, morePermissive: 10 },
+  "group-no-session-key": { cases: 299, equal: 268, stricter: 31, morePermissive: 0 },
+  "summoned-extras": { cases: 299, equal: 268, stricter: 31, morePermissive: 0 },
+  "summoned-unsandboxed": { cases: 299, equal: 261, stricter: 38, morePermissive: 0 },
+  "summoned-mixed": { cases: 299, equal: 268, stricter: 31, morePermissive: 0 },
+  "summoned-own-key": { cases: 299, equal: 268, stricter: 31, morePermissive: 0 },
+  "summoned-no-caller-key": { cases: 299, equal: 268, stricter: 31, morePermissive: 0 },
+  "no-sandbox-exec": { cases: 137, equal: 137, stricter: 0, morePermissive: 0 },
+  "no-sandbox-shell": { cases: 48, equal: 48, stricter: 0, morePermissive: 0 },
+  "foreign-settings-hook": { cases: 137, equal: 137, stricter: 0, morePermissive: 0 },
+  "unreadable-settings": { cases: 48, equal: 48, stricter: 0, morePermissive: 0 },
+  "plugin-with-hooks": { cases: 48, equal: 48, stricter: 0, morePermissive: 0 },
+  "unresolvable-policy": { cases: 299, equal: 282, stricter: 17, morePermissive: 0 },
 };
 
 /** See the test that holds it. */
-const DISTINCT = { rows: 11648, callerRows: 1310, pairs: 9696, calls: 1827 };
+const DISTINCT = { rows: 11684, callerRows: 1310, pairs: 9732, calls: 1833 };
 
 /** Every stricter spelling by cause, over all scenarios (cases with `needs` left out). */
 const STRICTER_CAUSES: Record<string, number> = {
@@ -807,7 +807,7 @@ describe("OpenCode is never more permissive than Claude", () => {
     const unjudged = rows.filter((row) => row.claude === undefined).map(where);
     expectNone(unjudged, "cases have no Claude verdict in the golden");
     expect(rows.filter((row) => row.judged.problem !== undefined).map((row) => `${where(row)}: ${row.judged.problem}`)).toEqual([]);
-    expect(corpus.length).toBe(1935);
+    expect(corpus.length).toBe(1941);
     expect(rows.length).toBeGreaterThan(10_000);
   });
 

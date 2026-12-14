@@ -12,7 +12,7 @@ const MEM = join(WS, "memory");
 mkdirSync(join(MEM, "private"), { recursive: true });
 
 vi.mock("../src/config.js", () => ({
-  config: { workspaceDir: WS, tomoHome: ROOT, sessionsDir: join(ROOT, "data", "sessions"), sdkSessionsDir: join(ROOT, "sdk"), subsessions: {} },
+  config: { workspaceDir: WS, tomoHome: ROOT, dbPath: join(ROOT, "data", "tomo.db"), sessionsDir: join(ROOT, "data", "sessions"), sdkSessionsDir: join(ROOT, "sdk"), subsessions: {} },
   TOMO_HOME: ROOT,
 }));
 
@@ -20,6 +20,15 @@ vi.mock("@anthropic-ai/claude-agent-sdk", async () => (await import("./helpers/a
 
 const { createTomoInternalMcpServer } = await import("../src/mcp/internal-server.js");
 const { MIXED_AUDIENCE_KEY } = await import("../src/agent/audience.js");
+const { openTomoDb } = await import("../src/db/index.js");
+
+/** The ledger's rows (origin, tool, path), oldest first. */
+function ledger(): Array<{ origin: string; tool: string; path: string }> {
+  const db = openTomoDb(join(ROOT, "data", "tomo.db"), { readOnly: true });
+  try { return db.all<{ origin: string; tool: string; path: string }>("SELECT origin, tool, path FROM memory_writes ORDER BY id"); } finally { db.close(); }
+}
+/** What `Agent.memoryOriginFor` answers in these tests: the memory job a test says is running. */
+let memoryRun: string | undefined;
 
 type ToolResult = { content: Array<{ text: string }>; isError?: boolean };
 type ToolHandle = { name: string; handler: (args: Record<string, unknown>) => Promise<ToolResult> };
@@ -30,6 +39,7 @@ function server(key: string, barred: () => boolean, steering?: () => string, par
     isOwnAudienceTurn: () => !barred(),
     scopedCallerKey: (k: string) => steering?.() ?? k,
     turnOwnerMessages: () => [],
+    memoryOriginFor: () => memoryRun,
     sdkSessionIdFor: () => undefined,
     subsessions: parentKey === undefined ? undefined : { parentKeyOf: () => parentKey },
     credentialBroker: undefined,
@@ -145,5 +155,32 @@ describe("memory tools on the tomo-internal server", () => {
     const version = /gone\.md — G\. \(version ([0-9a-f]{12})\)/.exec(listed)![1];
     expect((await s.call("memory_delete", { path: "gone.md", if_version: version })).isError).toBeUndefined();
     expect(existsSync(join(ROOT, "data", "memory-history", "gone.md"))).toBe(true);
+  });
+
+  it("records each write in the ledger with its origin, resolved per call", async () => {
+    const before = ledger().length;
+    const owner = server("dm:alex", () => false);
+    await owner.call("memory_write", { path: "origin-turn.md", content: "---\ndescription: O.\n---\nx\n", if_version: "new" });
+    memoryRun = "pass:2026-12-13";
+    await owner.call("memory_append", { path: "origin-turn.md", content: "- from the pass" });
+    memoryRun = undefined;
+    let summoned = true;
+    const dm = server("dm:alex", () => summoned, () => "telegram:-100555");
+    // A summoned group's turn is the group's, even with a memory job marked live.
+    memoryRun = "pass:2026-12-13";
+    await dm.call("memory_write", { path: "groups/telegram_-100555/origin.md", content: "---\ndescription: O.\n---\nx\n", if_version: "new" });
+    memoryRun = undefined;
+    summoned = false;
+    await dm.call("memory_append", { path: "origin-turn.md", content: "- owner again" });
+    await server("telegram:-100777", () => true).call("memory_write", { path: "groups/telegram_-100777/origin.md", content: "---\ndescription: O.\n---\nx\n", if_version: "new" });
+    await server("task:s12", () => false, undefined, "dm:alex").call("memory_write", { path: "projects/origin.md", content: "---\ndescription: O.\n---\nx\n", if_version: "new" });
+    expect(ledger().slice(before)).toEqual([
+      { origin: "turn", tool: "write", path: "origin-turn.md" },
+      { origin: "pass:2026-12-13", tool: "append", path: "origin-turn.md" },
+      { origin: "group:telegram:-100555", tool: "write", path: "groups/telegram_-100555/origin.md" },
+      { origin: "turn", tool: "append", path: "origin-turn.md" },
+      { origin: "group:telegram:-100777", tool: "write", path: "groups/telegram_-100777/origin.md" },
+      { origin: "task:s12", tool: "write", path: "projects/origin.md" },
+    ]);
   });
 });

@@ -33,31 +33,69 @@ const fixture = vi.hoisted(() => ({
   due: [] as Array<{ level: "daily" | "weekly" | "monthly" | "yearly"; period: string; childCount: number }>,
   dueCalls: 0,
   rollupLands: true,
+  /** Throw from findDuePromotions from this call on (1-based); 0: never. */
+  dueThrowsFrom: 0,
 }));
 vi.mock("../src/agent/sdk-options.js", () => ({ usesLcmCompact: (key: string) => fixture.lcm(key) }));
 vi.mock("../src/lcm/blocks.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../src/lcm/blocks.js")>()),
-  findDuePromotions: () => { fixture.dueCalls++; return fixture.due; },
+  findDuePromotions: () => {
+    fixture.dueCalls++;
+    if (fixture.dueThrowsFrom > 0 && fixture.dueCalls >= fixture.dueThrowsFrom) throw new Error("EIO");
+    return fixture.due;
+  },
 }));
 
 const { RollupRunner } = await import("../src/lcm/runner.js");
 const { NudgeCooldownStore } = await import("../src/lcm/nudge-cooldown-store.js");
 
-interface Nudge { text: string; sessionKey: string; options: { suppressDelivery?: boolean; dropIf?: () => boolean } }
+interface Nudge { text: string; sessionKey: string; options: { suppressDelivery?: boolean; dropIf?: () => boolean; memoryOrigin?: string } }
+
+/** What the runner records in `memory_runs`, in order. */
+type RunEvent = { begin: string } | { finish: number; outcome: string; reason?: string; failed?: true } | { skipped: string; reason: string };
+/** Each call that closes the last process's runs: the cutoff it was given, and whether it failed. */
+type CloseEvent = { upToId: number; exclude: number[]; failed?: true };
 
 interface RunnerOptions {
   summoned?: () => boolean;
   memory?: ConstructorParameters<typeof RollupRunner>[2];
   turnOk?: () => boolean;
   hasBackgroundWork?: () => boolean;
+  /** Does the run record's finish write succeed (default yes)? */
+  finishOk?: () => boolean;
+  /** Does closing the last process's runs succeed (default yes)? */
+  closeOk?: () => boolean;
+  /** The highest run id in the record, or undefined when it can't be read (default 7). */
+  lastRunId?: () => number | undefined;
 }
 
-function runnerFor(sessionKey: string, { summoned = () => false, memory, turnOk = () => true, hasBackgroundWork = () => false }: RunnerOptions = {}): {
+function runnerFor(sessionKey: string, { summoned = () => false, memory, turnOk = () => true, hasBackgroundWork = () => false, finishOk = () => true, closeOk = () => true, lastRunId = () => 7 }: RunnerOptions = {}): {
   runner: InstanceType<typeof RollupRunner>;
   nudges: Nudge[];
   cooldowns: InstanceType<typeof NudgeCooldownStore>;
+  runs: RunEvent[];
+  closes: CloseEvent[];
 } {
   const nudges: Nudge[] = [];
+  const runs: RunEvent[] = [];
+  const closes: CloseEvent[] = [];
+  let nextRun = 1;
+  const recorder = {
+    begin: (job: string, period: string) => { runs.push({ begin: `${job}:${period}` }); return nextRun++; },
+    finish: (id: number | undefined, outcome: string, reason?: string) => {
+      if (id === undefined) return true;
+      const ok = finishOk();
+      runs.push({ finish: id, outcome, ...(reason ? { reason } : {}), ...(ok ? {} : { failed: true as const }) });
+      return ok;
+    },
+    skipped: (job: string, period: string, reason: string) => { runs.push({ skipped: `${job}:${period}`, reason }); },
+    lastRunId: () => lastRunId(),
+    closeInterrupted: (upToId: number, exclude: readonly number[] = []) => {
+      const ok = closeOk();
+      closes.push({ upToId, exclude: [...exclude], ...(ok ? {} : { failed: true as const }) });
+      return ok ? 0 : undefined;
+    },
+  };
   const agent = {
     listActiveSessions: () => [[sessionKey, "sdk-session-1"]] as Array<[string, string]>,
     hasBackgroundWork: (_key: string) => hasBackgroundWork(),
@@ -78,7 +116,7 @@ function runnerFor(sessionKey: string, { summoned = () => false, memory, turnOk 
   // In-memory cooldown (null path): these cases nudge the same period, and
   // a shared file would let the first one's cooldown suppress the second.
   const cooldowns = new NudgeCooldownStore(null);
-  return { runner: new RollupRunner(agent as never, cooldowns, { memoryDir: () => "/nonexistent-memory-root", ...memory }), nudges, cooldowns };
+  return { runner: new RollupRunner(agent as never, cooldowns, { memoryDir: () => "/nonexistent-memory-root", ...memory }, recorder as never), nudges, cooldowns, runs, closes };
 }
 
 /** `checkAll` is private; the scheduler is the only production caller. */
@@ -94,6 +132,7 @@ beforeEach(() => {
   fixture.due = [{ level: "daily", period: "2026-08-27", childCount: 5 }];
   fixture.dueCalls = 0;
   fixture.rollupLands = true;
+  fixture.dueThrowsFrom = 0;
 });
 afterEach(() => { vi.useRealTimers(); });
 
@@ -368,5 +407,142 @@ describe("the memory step never costs the rollup (§4.2)", () => {
     expect(nudges).toHaveLength(1);
     expect(nudges[0].text).not.toContain("memory upkeep");
     expect(nudges[0].text).not.toContain("No calls before 9.");
+  });
+});
+
+describe("the memory step's run record (memory_runs) and the ledger origin", () => {
+  it("a DM daily nudge with the step runs under pass:<day> and is recorded as begun, then done", async () => {
+    const { runner, nudges, runs } = runnerFor("dm:owner");
+    await checkAll(runner);
+    expect(nudges[0].options.memoryOrigin).toBe("pass:2026-08-27");
+    expect(runs).toEqual([{ begin: "pass:2026-08-27" }, { finish: 1, outcome: "done" }]);
+  });
+
+  it("a weekly nudge runs under upkeep:<week>", async () => {
+    fixture.due = [{ level: "weekly", period: "2026-W34", childCount: 7 }];
+    const { runner, nudges, runs } = runnerFor("dm:owner");
+    await checkAll(runner);
+    expect(nudges[0].options.memoryOrigin).toBe("upkeep:2026-W34");
+    expect(runs).toEqual([{ begin: "upkeep:2026-W34" }, { finish: 1, outcome: "done" }]);
+  });
+
+  it("a step skipped for a full context is recorded as skipped with that reason, and the nudge carries no origin", async () => {
+    const { runner, nudges, runs } = runnerFor("dm:owner", { memory: { contextUsage: () => ({ used: 180_000, max: 200_000 }), forceCompactAtPct: () => 95 } });
+    await checkAll(runner);
+    expect(nudges[0].options.memoryOrigin).toBeUndefined();
+    expect(runs).toEqual([{ skipped: "pass:2026-08-27", reason: "the context is too full" }]);
+  });
+
+  it("a turn that fails is recorded as failed, and the rollup-only retry records nothing: the day keeps that attempt", async () => {
+    let ok = false;
+    const { runner, runs, nudges } = runnerFor("dm:owner", { turnOk: () => ok });
+    await checkAll(runner);
+    expect(runs).toEqual([{ begin: "pass:2026-08-27" }, { finish: 1, outcome: "failed", reason: "the turn did not complete" }]);
+    ok = true;
+    vi.setSystemTime(new Date("2026-08-28T13:00:00"));
+    await checkAll(runner);
+    expect(nudges).toHaveLength(2);
+    expect(nudges[1].options.memoryOrigin).toBeUndefined();
+    expect(runs).toHaveLength(2);
+  });
+
+  it("a turn that completed without the rollup is `ran`, told apart from a turn that did not complete", async () => {
+    fixture.rollupLands = false;
+    const { runner, runs } = runnerFor("dm:owner");
+    await checkAll(runner);
+    expect(runs).toEqual([{ begin: "pass:2026-08-27" }, { finish: 1, outcome: "ran", reason: "the rollup did not land" }]);
+  });
+
+  it("when what is due can't be re-read after the turn, the run is `ran` (not confirmed), while the nudge still treats it as landed", async () => {
+    fixture.rollupLands = false;
+    // The first read picks the nudge; the re-read after the turn fails.
+    fixture.dueThrowsFrom = 2;
+    const { runner, runs, nudges, cooldowns } = runnerFor("dm:owner");
+    await checkAll(runner);
+    expect(runs).toEqual([{ begin: "pass:2026-08-27" }, { finish: 1, outcome: "ran", reason: "could not confirm the rollup landed" }]);
+    // Unchanged nudge behaviour: the cooldown holds, and the next ask still carries the step (no rollup-only retry).
+    expect(cooldowns.get("dm:owner:daily:2026-08-27", Date.now())).toBeDefined();
+    fixture.dueThrowsFrom = 0;
+    vi.setSystemTime(new Date("2026-08-28T19:00:00"));
+    await checkAll(runner);
+    expect(nudges).toHaveLength(2);
+    expect(nudges[1].options.memoryOrigin).toBe("pass:2026-08-27");
+  });
+
+  it("a finish that could not be written is kept and written on the next check, once per check", async () => {
+    let ok = false;
+    const { runner, runs } = runnerFor("dm:owner", { finishOk: () => ok });
+    await checkAll(runner);
+    expect(runs).toEqual([{ begin: "pass:2026-08-27" }, { finish: 1, outcome: "done", failed: true }]);
+    // The next tick, outside the rollup hours too: tried once more, still failing.
+    vi.setSystemTime(new Date("2026-08-28T23:00:00"));
+    await checkAll(runner);
+    expect(runs.slice(2)).toEqual([{ finish: 1, outcome: "done", failed: true }]);
+    ok = true;
+    vi.setSystemTime(new Date("2026-08-29T00:00:00"));
+    await checkAll(runner);
+    vi.setSystemTime(new Date("2026-08-29T01:00:00"));
+    await checkAll(runner);
+    expect(runs.slice(3)).toEqual([{ finish: 1, outcome: "done" }]);
+  });
+
+  it("a nudge dropped because a group was summoned in is recorded as skipped", async () => {
+    let summoned = false;
+    const { runner, runs } = runnerFor("dm:owner", { summoned: () => summoned });
+    const agentRunner = runner as unknown as { agent: { handleCronMessage: (t: string, k: string, o: Nudge["options"]) => Promise<boolean> } };
+    const real = agentRunner.agent.handleCronMessage;
+    agentRunner.agent.handleCronMessage = (t, k, o) => { summoned = true; return real(t, k, o); };
+    await checkAll(runner);
+    expect(runs).toEqual([{ begin: "pass:2026-08-27" }, { finish: 1, outcome: "skipped", reason: "a group was summoned in before it ran" }]);
+  });
+
+  it("a group's nudge and a monthly one record nothing and carry no origin", async () => {
+    const group = runnerFor("telegram:-1001234567");
+    await checkAll(group.runner);
+    expect(group.nudges[0].options.memoryOrigin).toBeUndefined();
+    expect(group.runs).toEqual([]);
+    fixture.due = [{ level: "monthly", period: "2026-07", childCount: 4 }];
+    const monthly = runnerFor("dm:owner");
+    await checkAll(monthly.runner);
+    expect(monthly.nudges[0].options.memoryOrigin).toBeUndefined();
+    expect(monthly.runs).toEqual([]);
+  });
+
+  it("start() closes the runs the last process left running, by the last id read at start", () => {
+    const { runner, closes } = runnerFor("dm:owner");
+    runner.start();
+    runner.stop();
+    expect(closes).toEqual([{ upToId: 7, exclude: [] }]);
+  });
+
+  it("when that fails at start it is tried at each check until it succeeds once, with the start's id", async () => {
+    let ok = false;
+    const { runner, closes } = runnerFor("dm:owner", { closeOk: () => ok });
+    runner.start();
+    runner.stop();
+    vi.setSystemTime(new Date("2026-08-28T13:00:00"));
+    await checkAll(runner);
+    ok = true;
+    vi.setSystemTime(new Date("2026-08-28T14:00:00"));
+    await checkAll(runner);
+    vi.setSystemTime(new Date("2026-08-28T15:00:00"));
+    await checkAll(runner);
+    // The run begun at 13:00 (id 1 in this recorder) is this process's: left out.
+    expect(closes).toEqual([{ upToId: 7, exclude: [], failed: true }, { upToId: 7, exclude: [], failed: true }, { upToId: 7, exclude: [1] }]);
+  });
+
+  it("when the last id can't be read at start, it is read on a later check, leaving out the runs this process began", async () => {
+    let readable = false;
+    const { runner, closes, runs } = runnerFor("dm:owner", { lastRunId: () => (readable ? 42 : undefined) });
+    runner.start();
+    runner.stop();
+    vi.setSystemTime(new Date("2026-08-28T13:00:00"));
+    await checkAll(runner);
+    expect(closes).toEqual([]);
+    expect(runs[0]).toEqual({ begin: "pass:2026-08-27" });
+    readable = true;
+    vi.setSystemTime(new Date("2026-08-28T14:00:00"));
+    await checkAll(runner);
+    expect(closes).toEqual([{ upToId: 42, exclude: [1] }]);
   });
 });

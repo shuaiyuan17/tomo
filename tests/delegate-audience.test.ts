@@ -396,3 +396,39 @@ describe("originAudienceFor", () => {
     expect(r.originAudience(OWNER)).toEqual(["dm"]);
   });
 });
+
+describe("a memory job's turn (the rollup nudge carrying the pass)", () => {
+  it("is the job's for the memory tools while it runs, and only then; a turn or background work beside it makes it the owner's", async () => {
+    ownerConfig();
+    const agent = new Agent();
+    const tg = new MockChannel("telegram");
+    agent.addChannel(tg);
+    await tg.simulateMessage(makeMsg({ chatId: "12345", text: "hi" }));
+    await drainQueue(agent);
+
+    const seen: Array<string | undefined> = [];
+    mockSdk.responseFn = async (text: string) => {
+      if (text.includes("rollup with the pass")) {
+        seen.push(agent.memoryOriginFor(OWNER));
+        // An inbound turn live beside it (a steered message): no longer attributable to the job.
+        const inbound = registry(agent).begin(OWNER, ["dm"]);
+        seen.push(agent.memoryOriginFor(OWNER));
+        registry(agent).end(OWNER, inbound);
+        // Background work running in the session (a subagent writes through the same tools): the owner's turn.
+        const real = agent.hasBackgroundWork.bind(agent);
+        agent.hasBackgroundWork = () => true;
+        seen.push(agent.memoryOriginFor(OWNER));
+        agent.hasBackgroundWork = real;
+      }
+      if (text.includes("plain job")) seen.push(agent.memoryOriginFor(OWNER));
+      return "NO_REPLY";
+    };
+    await agent.handleCronMessage("rollup with the pass", OWNER, { suppressDelivery: true, memoryOrigin: "pass:2026-12-13" });
+    await agent.handleCronMessage("plain job", OWNER);
+    await drainQueue(agent);
+
+    expect(seen).toEqual(["pass:2026-12-13", undefined, undefined, undefined]);
+    expect(agent.memoryOriginFor(OWNER)).toBeUndefined();
+    await agent.stop();
+  });
+});

@@ -130,6 +130,9 @@ import { OwnerNotices } from "./agent/owner-notices.js";
 import { oauthLabel, type McpOAuthLabel } from "./mcp/status-merge.js";
 import { McpAuthPrompts } from "./agent/mcp-auth-prompts.js";
 import { memoryHistoryDir, sweepMemoryHistory } from "./memory/history.js";
+import { pruneMemoryLedgerText } from "./memory/ledger.js";
+import { MemoryRuns, SKIP_FORCED_COMPACTION } from "./memory/runs.js";
+import { sharedTomoDb } from "./db/index.js";
 import { archiveImageStripStatePath } from "./sessions/archive-image-strip.js";
 import { startArchiveImageStripSweep, type ArchiveImageStripSweep } from "./sessions/archive-image-strip-sweep.js";
 import { diskPressure } from "./disk-guard.js";
@@ -691,6 +694,10 @@ export class Agent {
       notifyOwner: (text) => this.notifyOwner(text),
       groupTitle: (key) => this.sessions.getEntry(key)?.chatTitle,
       reportInterrupted: (key, records) => this.interruptedNotices.reportForceInterrupted(key, records),
+      memoryPassSkipped: (days) => {
+        const runs = new MemoryRuns({ dbPath: config.dbPath });
+        for (const day of days) runs.skipped("pass", day, SKIP_FORCED_COMPACTION);
+      },
     } satisfies AllDeps<ForceCompactorDeps, "now">);
     this.proactive = new ProactiveSendService({
       isPermissionPrompt: (channel, chatId, id) => this.permissionBroker.isPermissionPrompt(channel, chatId, id),
@@ -2509,6 +2516,20 @@ export class Agent {
   }
 
   /**
+   * The memory job the turn in flight on this session runs (`pass:<day>`,
+   * `upkeep:<week>`), for the write ledger's origin; undefined for any other
+   * turn, while an inbound turn runs beside it, and while the session has
+   * background work running (a background subagent writes through the same
+   * tools and registers no turn: its writes are the owner's turn's, not the
+   * job's). Resolved per tool call.
+   */
+  memoryOriginFor(sessionKey: string): string | undefined {
+    const origin = this.turnAudiences.memoryRunOrigin(sessionKey);
+    if (origin === undefined || this.hasBackgroundWork(sessionKey)) return undefined;
+    return origin;
+  }
+
+  /**
    * The chat the turn in flight on this session came in on, for a request that
    * must be answered where the owner is typing (`request_credential`). Null
    * for a cron, heartbeat or other background turn, and for a batch or
@@ -3099,6 +3120,8 @@ export class Agent {
         // Summoned turns retain the private-output safety model. Group-facing
         // output must use the explicit direct-send path named in the reminder.
         deliveryTarget: undefined,
+        // A group's turn is never one of the owner's memory jobs.
+        memoryOrigin: undefined,
         // The turn now runs on the OWNER's session key while its prompt and
         // its reply audience are the group's. Register the group so its
         // session-scoped tools stay group-scoped instead of inheriting the
@@ -3175,6 +3198,8 @@ export class Agent {
     // narrows them to that group and which `scopedCallerKey` logs at debug.
     const turnId = options.audiences ? this.turnAudiences.begin(key, options.audiences) : undefined;
     if (turnId !== undefined) options.onTurnBegin?.(turnId);
+    // A memory job's turn: its writes go into the ledger under the job (memoryOriginFor).
+    const memoryRunId = options.memoryOrigin ? this.turnAudiences.beginMemoryRun(key, options.memoryOrigin) : undefined;
     const groupRefusal = this.backgroundRefusal(key, options.audiences, options.usageSource === "delegate",
       `${options.usageSource === "delegate" ? "a delegated request" : options.jobName ? `the scheduled job "${options.jobName}"` : "a scheduled job"}: ${triggerSnippet(message) ?? "no text"}`);
     try {
@@ -3241,6 +3266,7 @@ export class Agent {
       });
     } finally {
       if (turnId !== undefined) this.turnAudiences.end(key, turnId);
+      if (memoryRunId !== undefined) this.turnAudiences.endMemoryRun(key, memoryRunId);
     }
   }
 
@@ -3928,7 +3954,9 @@ export class Agent {
 
   /**
    * Old versions the memory tools keep (data/memory-history/) last
-   * MEMORY_HISTORY_DAYS days: swept at start and then once a day.
+   * MEMORY_HISTORY_DAYS days: swept at start and then once a day. The write
+   * ledger's text (memory_writes.removed / added) is dropped after
+   * MEMORY_LEDGER_TEXT_DAYS in the same sweep; its metadata stays.
    */
   private startMemoryHistorySweep(): void {
     const dir = memoryHistoryDir(config.tomoHome);
@@ -3938,6 +3966,12 @@ export class Agent {
         if (removed > 0) log.info({ removed }, "Removed expired memory versions");
       } catch (err) {
         log.warn({ err }, "Memory history sweep failed");
+      }
+      try {
+        const emptied = pruneMemoryLedgerText(sharedTomoDb(config.dbPath), Date.now());
+        if (emptied > 0) log.info({ emptied }, "Dropped the text of old memory ledger rows");
+      } catch (err) {
+        log.warn({ err }, "Memory ledger text prune failed");
       }
     };
     sweep();

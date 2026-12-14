@@ -11,6 +11,7 @@ description: Check system status, debug issues, view session stats, manage sessi
 tomo status                    # Is daemon running? PID, uptime
 tomo logs -n 20                # Recent log entries
 tomo logs -n 50 | grep ERROR   # Recent errors
+tomo memory status             # Memory upkeep: last 14 days of the daily pass (done / skipped / failed) and writes, weekly upkeep, core sizes, files without a description
 ```
 
 ## Sessions

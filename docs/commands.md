@@ -27,6 +27,7 @@ tomo sessions strip-images [--dry-run] [--days N]  # Blank image bytes in old co
 tomo cron              # Manage scheduled tasks (add / list / edit / enable / disable / remove / run <id>)
 tomo todo due          # Print todos past their review date (max 3; prints nothing when none are due)
 tomo todo list         # Print every open todo
+tomo memory status     # Last 14 days of the daily memory pass (done / skipped and why / failed) and memory writes, the weekly upkeep, writes missing from the ledger, core sizes against budget, topic files without a description (read-only)
 tomo continuity        # Manually trigger a continuity heartbeat
 tomo lcm               # Context tools (stats / blocks / compact / search / prune-tools / daily · weekly · monthly · yearly rollups)
 tomo backup            # Back up all Tomo data (create / list / restore <date>)

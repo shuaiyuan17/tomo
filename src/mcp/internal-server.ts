@@ -15,6 +15,8 @@ import { buildMemoryTools } from "./memory-tools.js";
 import { MemoryStore } from "../memory/store.js";
 import { groupMemoryDir } from "../workspace/memory-index.js";
 import { memoryHistoryDir } from "../memory/history.js";
+import { MemoryLedger, memoryLedgerMissedPath } from "../memory/ledger.js";
+import { groupOrigin, taskOrigin, TURN_ORIGIN } from "../memory/origin.js";
 import { join } from "node:path";
 import { isDmSessionKey, isGroupSessionKey, isTaskSessionKey, taskIdFromSessionKey, taskSessionKey } from "../sessions/keys.js";
 import { contentFileRules } from "../memory/content-file.js";
@@ -29,12 +31,13 @@ import type { RuntimeTool } from "../runtime/types.js";
 export const TOMO_INTERNAL_MCP_NAME = "tomo-internal";
 const TOMO_INTERNAL_MCP_VERSION = "0.1.0";
 
-/** The memory tools' store, on the configured workspace and data dirs. */
+/** The memory tools' store, on the configured workspace and data dirs, recording its writes in the ledger (tomo.db). */
 function memoryStore(): MemoryStore {
   return new MemoryStore({
     memoryDir: join(config.workspaceDir, "memory"),
     historyDir: memoryHistoryDir(config.tomoHome),
     contentFileRules: () => contentFileRules({ workspaceDir: config.workspaceDir, tomoHome: config.tomoHome, extraRoots: config.memory?.contentFileRoots ?? [] }),
+    ledger: new MemoryLedger({ dbPath: config.dbPath, missedPath: memoryLedgerMissedPath(config.tomoHome) }),
   });
 }
 
@@ -362,14 +365,18 @@ export function buildTomoInternalTools(agent: Agent, callerSessionKey: string): 
     // decided by the same rule as the private-memory guard.
     ...buildMemoryTools({
       store: memoryStore,
+      // The ledger's origin is resolved with the rest: the owner's own turn,
+      // unless the turn in flight is a memory job's (the rollup runner marks
+      // it when it dispatches the nudge, Agent.memoryOriginFor); a group's
+      // turn is the group's, whatever runs beside it.
       access: () => {
         const bar = privateMemoryBarFor(isGroupSessionKey(callerSessionKey), isOwnAudience);
-        if (!bar) return { privateBarred: false, canWrite: true, canWriteCore: true, contentFiles: true };
+        if (!bar) return { privateBarred: false, canWrite: true, canWriteCore: true, contentFiles: true, origin: agent.memoryOriginFor(callerSessionKey) ?? TURN_ORIGIN };
         // The one group the turn belongs to (as for request_permission):
         // its folder under groups/ is the only place it writes. None for a
         // batch spanning several chats.
         const groupKey = groupKeyFor(bar, callerSessionKey, () => agent.scopedCallerKey(callerSessionKey));
-        return { privateBarred: true, canWrite: true, canWriteCore: false, ...(groupKey ? { groupDir: groupMemoryDir(groupKey) } : {}) };
+        return { privateBarred: true, canWrite: true, canWriteCore: false, origin: groupOrigin(groupKey), ...(groupKey ? { groupDir: groupMemoryDir(groupKey) } : {}) };
       },
       askOwner,
     }),
@@ -512,7 +519,7 @@ function buildSubsessionTools(agent: Agent, taskKey: string, catalog?: { ownerSc
         if (!groupScope()) {
           const id = taskIdFromSessionKey(taskKey);
           return id
-            ? { privateBarred: false, canWrite: true, canWriteCore: false, contentFiles: true, subsession: id }
+            ? { privateBarred: false, canWrite: true, canWriteCore: false, contentFiles: true, subsession: id, origin: taskOrigin(id) }
             : { privateBarred: false, canWrite: false, canWriteCore: false };
         }
         // A group-scoped task sees its own group's folder, no other's.

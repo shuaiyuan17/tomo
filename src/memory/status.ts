@@ -1,0 +1,188 @@
+// `tomo memory status` (§6 of the memory-loop design, stage 1): the memory
+// jobs' last 14 days from `memory_runs` and `memory_writes`, how many writes
+// the ledger is missing, both cores' sizes against their budget, and how many
+// listed topic files have no description. Read-only: the database is opened
+// read-only (works while the daemon runs), memory files are read the way the
+// memory tools read them. Counts and sizes only: no memory text is printed.
+//
+// Unreadable is not empty: a part that cannot be read says so instead of
+// showing zero.
+import { realpathSync, statSync } from "node:fs";
+import { join } from "node:path";
+import { openTomoDb, type TomoDb } from "../db/index.js";
+import { isEnoent } from "../fs-utils.js";
+import { isoWeekTag, localDateTag } from "../lcm/blocks.js";
+import {
+  collectMemoryFiles,
+  coreSize,
+  MEMORY_SOFT_KB,
+  MEMORY_SOFT_LINES,
+  readMemoryFile,
+} from "../workspace/memory-index.js";
+import { countMissedWrites } from "./ledger.js";
+import { memoryRunOrigin } from "./origin.js";
+import { decisiveRun, readMemoryRuns, type MemoryRunRow } from "./runs.js";
+
+export const MEMORY_STATUS_DAYS = 14;
+const MEMORY_STATUS_WEEKS = 3;
+/** Enough of a file's top for its frontmatter (the prompt's list reads the same). */
+const DESCRIPTION_HEAD_BYTES = 16 * 1024;
+const DESCRIPTION_SCAN_BUDGET_MS = 5_000;
+/** A core is read up to here; past it, it is reported as over. */
+const CORE_READ_MAX_BYTES = 256 * 1024;
+
+export interface MemoryStatusOptions {
+  dbPath: string;
+  memoryDir: string;
+  missedPath: string;
+  now?: Date;
+}
+
+function errorText(err: unknown): string {
+  return (err as NodeJS.ErrnoException)?.code ?? (err as Error)?.message ?? String(err);
+}
+
+/** Local midnight of `d` plus `days`. */
+function dayStart(d: Date, days = 0): Date {
+  return new Date(d.getFullYear(), d.getMonth(), d.getDate() + days);
+}
+
+function runText(run: MemoryRunRow | undefined, attempts: number): string {
+  if (!run) return "none recorded";
+  const more = attempts > 1 ? `, ${attempts} attempts` : "";
+  const why = run.reason ? ` (${run.reason})` : "";
+  return `${run.outcome}${why}${more}`;
+}
+
+function hasLedgerTables(db: TomoDb): boolean {
+  const n = db.get<{ n: number }>("SELECT count(*) AS n FROM sqlite_master WHERE type = 'table' AND name IN ('memory_writes', 'memory_runs')")?.n ?? 0;
+  return Number(n) === 2;
+}
+
+/** The runs and writes part, or why it is not there. */
+function ledgerLines(opts: MemoryStatusOptions, now: Date): string[] {
+  // Only "no such file" is no database; any other stat failure is a database that can't be read.
+  try { statSync(opts.dbPath); } catch (err) {
+    if (isEnoent(err)) return ["No database yet: nothing has been recorded."];
+    return [`The database could not be read (${errorText(err)}): runs and writes unknown.`];
+  }
+  let db: TomoDb;
+  try {
+    db = openTomoDb(opts.dbPath, { readOnly: true, allowNewerSchema: true });
+  } catch (err) {
+    return [`The database could not be opened (${errorText(err)}): runs and writes unknown.`];
+  }
+  try {
+    return db.snapshot(() => {
+      if (!hasLedgerTables(db)) return ["The ledger is not in the database yet: it starts once Tomo runs this version (restart it)."];
+      const today = dayStart(now);
+      const days: Date[] = [];
+      for (let i = 0; i < MEMORY_STATUS_DAYS; i++) days.push(dayStart(today, -i));
+      const tags = days.map(localDateTag);
+      const passes = readMemoryRuns(db, "pass", tags);
+      const rows: string[][] = [["Day", "Daily pass", "Pass writes", "All writes"]];
+      for (const day of days) {
+        const tag = localDateTag(day);
+        const all = Number(db.get<{ n: number }>("SELECT count(*) AS n FROM memory_writes WHERE at >= ? AND at < ?", day.getTime(), dayStart(day, 1).getTime())?.n ?? 0);
+        const runs = passes.filter((r) => r.period === tag);
+        const passWrites = Number(db.get<{ n: number }>("SELECT count(*) AS n FROM memory_writes WHERE origin = ?", memoryRunOrigin("pass", tag))?.n ?? 0);
+        const pass = day.getTime() === today.getTime() && runs.length === 0 ? "not due yet" : runText(decisiveRun(runs), runs.length);
+        rows.push([tag, pass, String(passWrites), String(all)]);
+      }
+      const widths = rows[0].map((_, c) => Math.max(...rows.map((r) => r[c].length)));
+      const table = rows.map((r) => r.map((cell, c) => (c === r.length - 1 ? cell : cell.padEnd(widths[c]))).join("  ").trimEnd());
+
+      const weeks: string[] = [];
+      for (let i = 0; i < MEMORY_STATUS_WEEKS; i++) {
+        const tag = isoWeekTag(dayStart(today, -7 * i));
+        if (!weeks.includes(tag)) weeks.push(tag);
+      }
+      const upkeeps = readMemoryRuns(db, "upkeep", weeks);
+      const upkeepLine = weeks.map((w) => {
+        const runs = upkeeps.filter((r) => r.period === w);
+        const writes = Number(db.get<{ n: number }>("SELECT count(*) AS n FROM memory_writes WHERE origin = ?", memoryRunOrigin("upkeep", w))?.n ?? 0);
+        const current = w === isoWeekTag(today) && runs.length === 0;
+        return `${w} ${current ? "not due yet" : runText(decisiveRun(runs), runs.length)}${writes > 0 ? `, ${writes} writes` : ""}`;
+      }).join("; ");
+
+      const byOrigin = db.all<{ kind: string; n: number }>(
+        `SELECT CASE WHEN instr(origin, ':') > 0 THEN substr(origin, 1, instr(origin, ':') - 1) ELSE origin END AS kind, count(*) AS n
+         FROM memory_writes WHERE at >= ? GROUP BY kind ORDER BY kind`,
+        days.at(-1)!.getTime(),
+      );
+      const origins = byOrigin.length > 0 ? byOrigin.map((r) => `${r.kind} ${Number(r.n)}`).join(", ") : "none";
+      return [
+        `Last ${MEMORY_STATUS_DAYS} days (a day's pass runs with its rollup, the next day or later):`,
+        "\"done\": the turn carrying the pass completed and its rollup landed, not a check that the pass was thorough; its writes are the evidence.",
+        ...table,
+        "",
+        `Weekly upkeep: ${upkeepLine}`,
+        `Writes in the last ${MEMORY_STATUS_DAYS} days by origin: ${origins}`,
+      ];
+    });
+  } catch (err) {
+    return [`The ledger could not be read (${errorText(err)}): runs and writes unknown.`];
+  } finally {
+    db.close();
+  }
+}
+
+function missedLine(opts: MemoryStatusOptions): string {
+  try {
+    const n = countMissedWrites(opts.missedPath);
+    return `Writes not in the ledger: ${n}${n > 0 ? ` (listed in ${opts.missedPath})` : ""}`;
+  } catch (err) {
+    return `Writes not in the ledger: unknown (${opts.missedPath} could not be read: ${errorText(err)})`;
+  }
+}
+
+function coreLine(root: string | null, rel: string): string {
+  const budget = `budget ${MEMORY_SOFT_LINES} lines / ${MEMORY_SOFT_KB} KB`;
+  if (root === null) return `${rel}: unknown (memory folder unreadable)`;
+  let read: ReturnType<typeof readMemoryFile>;
+  try { read = readMemoryFile(join(root, rel), root, false, undefined, CORE_READ_MAX_BYTES); } catch (err) {
+    return `${rel}: unreadable (${errorText(err)})`;
+  }
+  if (read === null) return `${rel}: missing`;
+  if ("refused" in read) return `${rel}: not read (${read.refused})`;
+  if (read.partial) return `${rel}: over ${CORE_READ_MAX_BYTES / 1024} KB (${budget}) OVER BUDGET`;
+  const s = coreSize(read.bytes.toString("utf8"));
+  const over = s.lines > MEMORY_SOFT_LINES || s.bytes > MEMORY_SOFT_KB * 1024;
+  return `${rel}: ${s.lines} lines / ${(s.bytes / 1024).toFixed(1)} KB (${budget})${over ? " OVER BUDGET" : ""}`;
+}
+
+function descriptionLine(root: string | null): string {
+  if (root === null) return "Topic files without a description: unknown (memory folder unreadable)";
+  const { entries, truncated, unreadableDirs } = collectMemoryFiles({
+    memoryDir: root, excludePrivate: false, reportUnreadable: true, headBytes: DESCRIPTION_HEAD_BYTES,
+    maxFiles: Number.POSITIVE_INFINITY, budgetMs: DESCRIPTION_SCAN_BUDGET_MS,
+  });
+  const listed = entries.filter((e) => e.listed);
+  const unreadable = listed.filter((e) => e.unreadable).length;
+  const missing = listed.filter((e) => !e.unreadable && e.description === undefined).length;
+  const notes = [
+    ...(unreadable > 0 ? [`${unreadable} unreadable`] : []),
+    ...(unreadableDirs.length > 0 ? [`${unreadableDirs.length} folders unreadable`] : []),
+    ...(truncated ? ["scan stopped early, so at least this many"] : []),
+  ];
+  return `Topic files without a description: ${missing} of ${listed.length} listed${notes.length > 0 ? ` (${notes.join("; ")})` : ""}`;
+}
+
+/** The whole report, as printed. */
+export function memoryStatusReport(opts: MemoryStatusOptions): string {
+  const now = opts.now ?? new Date();
+  let root: string | null = null;
+  let noFolder = false;
+  try { root = realpathSync(opts.memoryDir); } catch (err) { noFolder = isEnoent(err); }
+  return [
+    ...ledgerLines(opts, now),
+    missedLine(opts),
+    "",
+    ...(noFolder ? [`No memory folder at ${opts.memoryDir} yet.`] : [
+      "Cores:",
+      `  ${coreLine(root, "MEMORY.md")}`,
+      `  ${coreLine(root, "private/MEMORY.md")}`,
+      descriptionLine(root),
+    ]),
+  ].join("\n");
+}

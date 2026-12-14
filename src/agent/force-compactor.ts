@@ -63,7 +63,7 @@ export interface ForceCompactorDeps {
   groupTitle(key: string): string | undefined;
   /** Tell the session about the interrupted work and queue the turn that resumes it (after the hold is released). */
   reportInterrupted(key: string, records: RunningTaskRecord[]): void;
-  /** Record that these local days (YYYY-MM-DD) lost their daily memory pass to the compaction (`memory_runs`). Owner's DM only. */
+  /** Record that these local days (YYYY-MM-DD, all before today) lost their daily memory pass to the compaction (`memory_runs`, one row per day however often). Owner's DM only. */
   memoryPassSkipped?(days: string[]): void;
   now?: () => number;
 }
@@ -202,9 +202,12 @@ export class ForceCompactor {
       } catch (err) {
         log.warn({ err, key }, "Could not queue the forced-compaction memory-pass note");
       }
-      // Those days' passes, as the run record sees them: skipped, the compaction took them.
+      // Those days' passes, as the run record sees them: skipped, the compaction
+      // took them. Only days before today: today's pass is not due yet (and
+      // what is left of today still comes due for its rollup).
       try {
-        const days = report && sessionKind(key) === "owner-dm" ? compactedDays(report) : [];
+        const today = localDateTag(new Date(this.now()));
+        const days = report && sessionKind(key) === "owner-dm" ? compactedDays(report).filter((d) => d < today) : [];
         if (days.length > 0) this.deps.memoryPassSkipped?.(days);
       } catch (err) {
         log.warn({ err, key }, "Could not record the memory passes a forced compaction took");

@@ -21,6 +21,7 @@ const { memoryVersion } = await import("../src/workspace/memory-index.js");
 const { TurnAudienceRegistry } = await import("../src/agent/audience.js");
 const { compactedDays } = await import("../src/agent/force-compactor.js");
 const { log } = await import("../src/logger.js");
+const { MEMORY_HISTORY_DAYS } = await import("../src/memory/history.js");
 
 const OWNER = { privateBarred: false, canWrite: true, canWriteCore: true, origin: "turn" };
 const DAY = 24 * 60 * 60 * 1000;
@@ -154,7 +155,12 @@ describe("a ledger failure never fails the write", () => {
 });
 
 describe("text retention", () => {
-  it("drops removed / added after 90 days and keeps the metadata", () => {
+  it("is the old versions' retention, the one the owner is promised (30 days)", () => {
+    expect(MEMORY_LEDGER_TEXT_DAYS).toBe(MEMORY_HISTORY_DAYS);
+    expect(MEMORY_LEDGER_TEXT_DAYS).toBe(30);
+  });
+
+  it("drops removed / added after the retention and keeps the metadata", () => {
     const s = store();
     s.writeFile(OWNER, "old.md", topic("- old\n"), "new");
     now += (MEMORY_LEDGER_TEXT_DAYS - 1) * DAY;
@@ -216,16 +222,45 @@ describe("memory_runs", () => {
     } finally { db.close(); }
     const broken = new MemoryRuns({ dbPath, db: () => { throw new Error("damaged"); } });
     expect(broken.begin("pass", "2026-12-12")).toBeUndefined();
-    expect(() => broken.finish(1, "done")).not.toThrow();
+    // A finish that could not be written says so, for the caller to try again.
+    expect(broken.finish(1, "done")).toBe(false);
     expect(() => broken.skipped("pass", "2026-12-12", "x")).not.toThrow();
     expect(broken.closeInterrupted()).toBe(0);
   });
 
-  it("the run that speaks for a period: the latest done one, else the latest attempt", () => {
-    const run = (id: number, outcome: "done" | "failed" | "skipped") => ({ id, job: "pass" as const, period: "p", startedAt: id, endedAt: id, outcome, reason: null, writes: 0 });
-    expect(decisiveRun([run(1, "done"), run(2, "skipped")])?.id).toBe(1);
-    expect(decisiveRun([run(1, "failed"), run(2, "skipped")])?.id).toBe(2);
+  it("the run that speaks for a period: done first, then the latest attempt that carried the step, a skip only alone", () => {
+    const run = (id: number, outcome: "done" | "failed" | "ran" | "skipped") => ({ id, job: "pass" as const, period: "p", startedAt: id, endedAt: id, outcome, reason: null, writes: 0 });
+    expect(decisiveRun([run(1, "done"), run(2, "skipped"), run(3, "failed")])?.id).toBe(1);
+    expect(decisiveRun([run(1, "failed"), run(2, "skipped")])?.id).toBe(1);
+    expect(decisiveRun([run(1, "ran"), run(2, "failed"), run(3, "skipped")])?.id).toBe(2);
+    expect(decisiveRun([run(1, "skipped"), run(2, "skipped")])?.id).toBe(2);
     expect(decisiveRun([])).toBeUndefined();
+  });
+
+  it("a skip is one row per job, period and reason, however often it is recorded", () => {
+    const runs = new MemoryRuns({ dbPath, now: () => now });
+    for (let i = 0; i < 3; i++) { runs.skipped("pass", "2026-12-12", "the context is too full"); now += 3_600_000; }
+    runs.skipped("pass", "2026-12-12", SKIP_FORCED_COMPACTION);
+    runs.skipped("pass", "2026-12-12", SKIP_FORCED_COMPACTION);
+    runs.skipped("pass", "2026-12-11", SKIP_FORCED_COMPACTION);
+    runs.skipped("upkeep", "2026-12-12", "the context is too full");
+    const db = openTomoDb(dbPath, { readOnly: true });
+    try {
+      expect(readMemoryRuns(db, "pass", ["2026-12-12"]).map((r) => r.reason)).toEqual(["the context is too full", SKIP_FORCED_COMPACTION]);
+      expect(readMemoryRuns(db, "pass", ["2026-12-11"])).toHaveLength(1);
+      expect(readMemoryRuns(db, "upkeep", ["2026-12-12"])).toHaveLength(1);
+    } finally { db.close(); }
+  });
+
+  it("finish takes the time the run ended, for a retry", () => {
+    const runs = new MemoryRuns({ dbPath, now: () => now });
+    const id = runs.begin("pass", "2026-12-13");
+    expect(runs.finish(id, "ran", "the rollup did not land", now + 5)).toBe(true);
+    now += 1000;
+    const db = openTomoDb(dbPath, { readOnly: true });
+    try {
+      expect(readMemoryRuns(db, "pass", ["2026-12-13"])).toMatchObject([{ outcome: "ran", endedAt: now - 1000 + 5 }]);
+    } finally { db.close(); }
   });
 
   it("forced compaction: every local day a step touched", () => {
@@ -274,6 +309,8 @@ describe("tomo memory status", () => {
     runs.skipped("pass", "2026-12-11", SKIP_FORCED_COMPACTION);
     const failed = runs.begin("pass", "2026-12-10");
     runs.finish(failed, "failed", "the turn did not complete");
+    const ran = runs.begin("pass", "2026-12-09");
+    runs.finish(ran, "ran", "the rollup did not land");
     s.writeFile(OWNER, "t.md", topic("x\n"), "new");
     mkdirSync(join(dir, "data"), { recursive: true });
     writeFileSync(missedPath, `${JSON.stringify({ at: now })}\n`);
@@ -286,6 +323,7 @@ describe("tomo memory status", () => {
     expect(dayRows[2]).toMatch(/^2026-12-12\s+skipped \(the context is too full\)\s+0\s+0$/);
     expect(dayRows[3]).toContain("skipped (forced compaction took the day)");
     expect(dayRows[4]).toContain("failed (the turn did not complete)");
+    expect(dayRows[5]).toMatch(/^2026-12-09\s+ran, rollup not landed\s+0\s+0$/);
     expect(dayRows[13]).toMatch(/^2026-12-01\s+none recorded/);
     expect(out).toContain("Weekly upkeep: 2026-W51 not due yet; 2026-W50 none recorded; 2026-W49 none recorded");
     expect(out).toContain("by origin: pass 1, turn 1");
@@ -300,6 +338,11 @@ describe("tomo memory status", () => {
 
   it("says what it could not read instead of showing zero", () => {
     expect(report()).toContain("No database yet");
+    // Not "no such file": a database that can't be looked at is unknown, not absent.
+    writeFileSync(join(dir, "a-file"), "x");
+    const notADir = memoryStatusReport({ dbPath: join(dir, "a-file", "tomo.db"), memoryDir: mem, missedPath, now: new Date(now) });
+    expect(notADir).not.toContain("No database yet");
+    expect(notADir).toMatch(/The database could not be read \(ENOTDIR\)/);
     mkdirSync(join(dir, "data"), { recursive: true });
     openTomoDb(dbPath, { migrations: [{ version: 1, up: (db) => db.exec("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT") }] }).close();
     expect(report()).toContain("The ledger is not in the database yet");

@@ -147,7 +147,8 @@ export const TOMO_DB_MIGRATIONS: readonly Migration[] = [
         -- The memory jobs' runs (src/memory/runs.ts): one row per attempt at
         -- the daily memory pass (job 'pass', period YYYY-MM-DD) and the weekly
         -- upkeep ('upkeep', YYYY-Www); 'verify' comes later. outcome: running |
-        -- done | skipped | failed, with a reason for the last two. writes:
+        -- done | ran (the rollup did not land) | skipped | failed, with a
+        -- reason for the last three. writes:
         -- counted from memory_writes by the run's origin when it ends.
         -- checked / found: the verify job's (NULL for the others).
         CREATE TABLE memory_runs (

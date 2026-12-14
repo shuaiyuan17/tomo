@@ -398,7 +398,7 @@ describe("originAudienceFor", () => {
 });
 
 describe("a memory job's turn (the rollup nudge carrying the pass)", () => {
-  it("is the job's for the memory tools while it runs, and only then; a turn beside it makes it the owner's", async () => {
+  it("is the job's for the memory tools while it runs, and only then; a turn or background work beside it makes it the owner's", async () => {
     ownerConfig();
     const agent = new Agent();
     const tg = new MockChannel("telegram");
@@ -414,6 +414,11 @@ describe("a memory job's turn (the rollup nudge carrying the pass)", () => {
         const inbound = registry(agent).begin(OWNER, ["dm"]);
         seen.push(agent.memoryOriginFor(OWNER));
         registry(agent).end(OWNER, inbound);
+        // Background work running in the session (a subagent writes through the same tools): the owner's turn.
+        const real = agent.hasBackgroundWork.bind(agent);
+        agent.hasBackgroundWork = () => true;
+        seen.push(agent.memoryOriginFor(OWNER));
+        agent.hasBackgroundWork = real;
       }
       if (text.includes("plain job")) seen.push(agent.memoryOriginFor(OWNER));
       return "NO_REPLY";
@@ -422,7 +427,7 @@ describe("a memory job's turn (the rollup nudge carrying the pass)", () => {
     await agent.handleCronMessage("plain job", OWNER);
     await drainQueue(agent);
 
-    expect(seen).toEqual(["pass:2026-12-13", undefined, undefined]);
+    expect(seen).toEqual(["pass:2026-12-13", undefined, undefined, undefined]);
     expect(agent.memoryOriginFor(OWNER)).toBeUndefined();
     await agent.stop();
   });

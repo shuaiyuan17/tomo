@@ -261,6 +261,9 @@ function memoryPassFor(p: DuePromotion, sessionKey: string, deps: MemoryPassDeps
   }
 }
 
+/** The skip a rollup-only retry carries in its nudge (not recorded: it is no attempt at the step). */
+const RETRY_WITHOUT_STEP = "the last attempt at this rollup did not finish";
+
 /** Same level and period. */
 function samePromotion(a: DuePromotion, b: DuePromotion): boolean {
   return a.level === b.level && a.period === b.period;
@@ -290,6 +293,12 @@ export class RollupRunner {
   private memoryStepFailed = new Set<string>();
   /** Where each memory step's outcome is recorded (`memory_runs`, `tomo memory status`). */
   private runs: Pick<MemoryRuns, "begin" | "finish" | "skipped" | "closeInterrupted">;
+  /**
+   * Outcomes whose `finish` could not be written: run id → what to write.
+   * Tried again at the start of the next check (the next timer, never a
+   * loop), so a row is not left `running` until a restart fails it.
+   */
+  private unfinished = new Map<number, { outcome: Parameters<MemoryRuns["finish"]>[1]; reason?: string; endedAt: number }>();
 
   constructor(agent: Agent, cooldowns?: NudgeCooldownStore, memory?: Partial<MemoryPassDeps>, runs?: Pick<MemoryRuns, "begin" | "finish" | "skipped" | "closeInterrupted">) {
     this.agent = agent;
@@ -348,7 +357,23 @@ export class RollupRunner {
     this.checkAll().catch((err) => log.warn({ err }, "Rollup check failed"));
   }
 
+  /** End a run: written now, or kept for the next check when the write fails. */
+  private finishRun(id: number | undefined, outcome: Parameters<MemoryRuns["finish"]>[1], reason?: string): void {
+    if (id === undefined) return;
+    const endedAt = Date.now();
+    if (!this.runs.finish(id, outcome, reason, endedAt)) this.unfinished.set(id, { outcome, ...(reason !== undefined ? { reason } : {}), endedAt });
+  }
+
+  /** Write the outcomes an earlier check could not, once each per check. */
+  private retryUnfinished(): void {
+    for (const [id, run] of [...this.unfinished]) {
+      if (this.runs.finish(id, run.outcome, run.reason, run.endedAt)) this.unfinished.delete(id);
+    }
+  }
+
   private async checkAll(): Promise<void> {
+    // Before the daytime gate: a finish that failed is not held to the rollup hours.
+    this.retryUnfinished();
     if (!isDaytime()) {
       log.debug("Rollup check deferred (outside daytime hours)");
       return;
@@ -455,17 +480,19 @@ export class RollupRunner {
         // limit, an error, a window gone full), the rollup is not held
         // behind it twice. A rollup-only retry that succeeds clears the mark.
         const retryWithoutStep = this.memoryStepFailed.has(cooldownKey);
-        const memoryPass = retryWithoutStep
-          ? (isMemoryStepLevel(next) && sessionKind(sessionKey) === "owner-dm" ? { skip: "the last attempt at this rollup did not finish" } : undefined)
+        const memoryPass: MemoryPass | undefined = retryWithoutStep
+          ? (isMemoryStepLevel(next) && sessionKind(sessionKey) === "owner-dm" ? { skip: RETRY_WITHOUT_STEP } : undefined)
           : buildMemoryPass(next, sessionKey, this.memory);
         const hasStep = memoryPass !== undefined && memoryPass.skip === undefined;
         // The memory step's record (`memory_runs`): the owner's DM, daily and weekly only.
         const memoryJob = sessionKind(sessionKey) === "owner-dm" && isMemoryStepLevel(next)
           ? (next.level === "daily" ? "pass" as const : "upkeep" as const)
           : undefined;
-        if (memoryJob && !hasStep) {
+        // A rollup-only retry is not an attempt at the step: the period keeps
+        // the earlier attempt's record. A skip is recorded once per reason.
+        if (memoryJob && !hasStep && !retryWithoutStep) {
           this.runs.skipped(memoryJob, next.period, memoryPass?.skip ?? "the memory step could not be built");
-        } else if (memoryJob) {
+        } else if (memoryJob && hasStep) {
           runId = this.runs.begin(memoryJob, next.period);
         }
         this.lastNudged.set(cooldownKey, now);
@@ -492,9 +519,11 @@ export class RollupRunner {
         // the retry only has the rollup left to do.
         const landed = delivered && !(hasStep && this.stillDue(sessionKey, sdkSessionId, next));
         if (hasStep) {
-          if (landed) this.runs.finish(runId, "done");
-          else if (droppedForSummon) this.runs.finish(runId, "skipped", "a group was summoned in before it ran");
-          else this.runs.finish(runId, "failed", delivered ? "the turn ended without the rollup" : "the turn did not complete");
+          // `ran`: the step's turn completed (it may have written) but the rollup did not land.
+          if (landed) this.finishRun(runId, "done");
+          else if (droppedForSummon) this.finishRun(runId, "skipped", "a group was summoned in before it ran");
+          else if (delivered) this.finishRun(runId, "ran", "the rollup did not land");
+          else this.finishRun(runId, "failed", "the turn did not complete");
           runId = undefined;
         }
         if (landed) {
@@ -526,7 +555,7 @@ export class RollupRunner {
         // implementation (a terminal `.catch(() => false)`) — this loop should
         // not silently depend on that.
         if (cooldownKey) this.lastNudged.clear(cooldownKey);
-        this.runs.finish(runId, "failed", "the rollup check failed");
+        this.finishRun(runId, "failed", "the rollup check failed");
         log.warn({ err, sessionKey }, "Rollup check failed");
       }
     }

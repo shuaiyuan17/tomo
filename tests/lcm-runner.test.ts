@@ -46,16 +46,18 @@ const { NudgeCooldownStore } = await import("../src/lcm/nudge-cooldown-store.js"
 interface Nudge { text: string; sessionKey: string; options: { suppressDelivery?: boolean; dropIf?: () => boolean; memoryOrigin?: string } }
 
 /** What the runner records in `memory_runs`, in order. */
-type RunEvent = { begin: string } | { finish: number; outcome: string; reason?: string } | { skipped: string; reason: string } | { closeInterrupted: true };
+type RunEvent = { begin: string } | { finish: number; outcome: string; reason?: string; failed?: true } | { skipped: string; reason: string } | { closeInterrupted: true };
 
 interface RunnerOptions {
   summoned?: () => boolean;
   memory?: ConstructorParameters<typeof RollupRunner>[2];
   turnOk?: () => boolean;
   hasBackgroundWork?: () => boolean;
+  /** Does the run record's finish write succeed (default yes)? */
+  finishOk?: () => boolean;
 }
 
-function runnerFor(sessionKey: string, { summoned = () => false, memory, turnOk = () => true, hasBackgroundWork = () => false }: RunnerOptions = {}): {
+function runnerFor(sessionKey: string, { summoned = () => false, memory, turnOk = () => true, hasBackgroundWork = () => false, finishOk = () => true }: RunnerOptions = {}): {
   runner: InstanceType<typeof RollupRunner>;
   nudges: Nudge[];
   cooldowns: InstanceType<typeof NudgeCooldownStore>;
@@ -66,7 +68,12 @@ function runnerFor(sessionKey: string, { summoned = () => false, memory, turnOk 
   let nextRun = 1;
   const recorder = {
     begin: (job: string, period: string) => { runs.push({ begin: `${job}:${period}` }); return nextRun++; },
-    finish: (id: number | undefined, outcome: string, reason?: string) => { if (id !== undefined) runs.push({ finish: id, outcome, ...(reason ? { reason } : {}) }); },
+    finish: (id: number | undefined, outcome: string, reason?: string) => {
+      if (id === undefined) return true;
+      const ok = finishOk();
+      runs.push({ finish: id, outcome, ...(reason ? { reason } : {}), ...(ok ? {} : { failed: true as const }) });
+      return ok;
+    },
     skipped: (job: string, period: string, reason: string) => { runs.push({ skipped: `${job}:${period}`, reason }); },
     closeInterrupted: () => { runs.push({ closeInterrupted: true }); return 0; },
   };
@@ -406,22 +413,41 @@ describe("the memory step's run record (memory_runs) and the ledger origin", () 
     expect(runs).toEqual([{ skipped: "pass:2026-08-27", reason: "the context is too full" }]);
   });
 
-  it("a turn that fails is recorded as failed, and the retry without the step as skipped (the last attempt did not finish)", async () => {
+  it("a turn that fails is recorded as failed, and the rollup-only retry records nothing: the day keeps that attempt", async () => {
     let ok = false;
-    const { runner, runs } = runnerFor("dm:owner", { turnOk: () => ok });
+    const { runner, runs, nudges } = runnerFor("dm:owner", { turnOk: () => ok });
     await checkAll(runner);
     expect(runs).toEqual([{ begin: "pass:2026-08-27" }, { finish: 1, outcome: "failed", reason: "the turn did not complete" }]);
     ok = true;
     vi.setSystemTime(new Date("2026-08-28T13:00:00"));
     await checkAll(runner);
-    expect(runs.at(-1)).toEqual({ skipped: "pass:2026-08-27", reason: "the last attempt at this rollup did not finish" });
+    expect(nudges).toHaveLength(2);
+    expect(nudges[1].options.memoryOrigin).toBeUndefined();
+    expect(runs).toHaveLength(2);
   });
 
-  it("a turn that completed without the rollup is a failed run", async () => {
+  it("a turn that completed without the rollup is `ran`, told apart from a turn that did not complete", async () => {
     fixture.rollupLands = false;
     const { runner, runs } = runnerFor("dm:owner");
     await checkAll(runner);
-    expect(runs).toEqual([{ begin: "pass:2026-08-27" }, { finish: 1, outcome: "failed", reason: "the turn ended without the rollup" }]);
+    expect(runs).toEqual([{ begin: "pass:2026-08-27" }, { finish: 1, outcome: "ran", reason: "the rollup did not land" }]);
+  });
+
+  it("a finish that could not be written is kept and written on the next check, once per check", async () => {
+    let ok = false;
+    const { runner, runs } = runnerFor("dm:owner", { finishOk: () => ok });
+    await checkAll(runner);
+    expect(runs).toEqual([{ begin: "pass:2026-08-27" }, { finish: 1, outcome: "done", failed: true }]);
+    // The next tick, outside the rollup hours too: tried once more, still failing.
+    vi.setSystemTime(new Date("2026-08-28T23:00:00"));
+    await checkAll(runner);
+    expect(runs.slice(2)).toEqual([{ finish: 1, outcome: "done", failed: true }]);
+    ok = true;
+    vi.setSystemTime(new Date("2026-08-29T00:00:00"));
+    await checkAll(runner);
+    vi.setSystemTime(new Date("2026-08-29T01:00:00"));
+    await checkAll(runner);
+    expect(runs.slice(3)).toEqual([{ finish: 1, outcome: "done" }]);
   });
 
   it("a nudge dropped because a group was summoned in is recorded as skipped", async () => {

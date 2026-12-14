@@ -11,7 +11,11 @@ import { memoryRunOrigin } from "./origin.js";
 
 /** `verify` is stage 2's nightly check; the column takes it already. */
 export type MemoryRunJobName = "pass" | "upkeep" | "verify";
-export type MemoryRunOutcome = "running" | "done" | "skipped" | "failed";
+/**
+ * `ran`: the turn with the memory step completed but its rollup did not land
+ * (the step may have written); `failed`: the turn itself did not complete.
+ */
+export type MemoryRunOutcome = "running" | "done" | "ran" | "skipped" | "failed";
 
 export interface MemoryRunRow {
   id: number;
@@ -67,26 +71,39 @@ export class MemoryRuns {
    * End a run begun with {@link begin}: its outcome, and its writes counted
    * from the ledger (rows with its origin made since it started). Writes are
    * counted for a failed or skipped run too: what it changed before it stopped.
+   * `endedAt`: when it ended, for a retry of a finish that failed (default now).
+   * Returns false when the row could not be updated: the caller keeps the
+   * outcome and tries again later (never in a loop).
    */
-  finish(id: number | undefined, outcome: Exclude<MemoryRunOutcome, "running">, reason?: string): void {
-    if (id === undefined) return;
-    this.guarded("finish", undefined, (db) => {
+  finish(id: number | undefined, outcome: Exclude<MemoryRunOutcome, "running">, reason?: string, endedAt?: number): boolean {
+    if (id === undefined) return true;
+    return this.guarded("finish", false, (db) => {
       const row = db.get<{ job: string; period: string; started_at: number }>("SELECT job, period, started_at FROM memory_runs WHERE id = ?", id);
-      if (!row) return;
-      const ended = this.now();
+      if (!row) return true;
+      const ended = endedAt ?? this.now();
       const writes = row.job === "pass" || row.job === "upkeep"
         ? Number(db.get<{ n: number }>("SELECT count(*) AS n FROM memory_writes WHERE origin = ? AND at >= ? AND at <= ?",
           memoryRunOrigin(row.job, row.period), row.started_at, ended)?.n ?? 0)
         : null;
       db.run("UPDATE memory_runs SET ended_at = ?, outcome = ?, reason = ?, writes = ? WHERE id = ?", ended, outcome, reason ?? null, writes, id);
+      return true;
     });
   }
 
-  /** A run that did not happen, with why: one finished row. */
+  /**
+   * A run that did not happen, with why: one finished row, once per job,
+   * period and reason (a nudge asked again every hour, or a day two forced
+   * compactions took, is still one skip).
+   */
   skipped(job: "pass" | "upkeep", period: string, reason: string): void {
     this.guarded("skip", undefined, (db) => {
       const at = this.now();
-      db.run("INSERT INTO memory_runs (job, period, started_at, ended_at, outcome, reason, writes) VALUES (?, ?, ?, ?, 'skipped', ?, 0)", job, period, at, at, reason);
+      db.run(
+        `INSERT INTO memory_runs (job, period, started_at, ended_at, outcome, reason, writes)
+         SELECT ?, ?, ?, ?, 'skipped', ?, 0
+         WHERE NOT EXISTS (SELECT 1 FROM memory_runs WHERE job = ? AND period = ? AND outcome = 'skipped' AND reason = ?)`,
+        job, period, at, at, reason, job, period, reason,
+      );
     });
   }
 
@@ -123,10 +140,13 @@ export function readMemoryRuns(db: TomoDb, job: MemoryRunJobName, periods: reado
 }
 
 /**
- * The run that speaks for a period: the latest `done` one if any (a later
- * skip or failure does not undo a pass that ran), else the latest attempt.
+ * The run that speaks for a period: the latest `done` one; else the latest
+ * attempt that carried the step (running, ran, failed); a skip only when
+ * there is nothing else. A later skip does not hide a pass that ran.
  */
 export function decisiveRun(runs: readonly MemoryRunRow[]): MemoryRunRow | undefined {
   const done = runs.filter((r) => r.outcome === "done");
-  return (done.length > 0 ? done : runs).at(-1);
+  if (done.length > 0) return done.at(-1);
+  const attempts = runs.filter((r) => r.outcome !== "skipped");
+  return (attempts.length > 0 ? attempts : runs).at(-1);
 }

@@ -7,7 +7,7 @@
 //
 // Unreadable is not empty: a part that cannot be read says so instead of
 // showing zero.
-import { existsSync, realpathSync } from "node:fs";
+import { realpathSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { openTomoDb, type TomoDb } from "../db/index.js";
 import { isEnoent } from "../fs-utils.js";
@@ -49,8 +49,10 @@ function dayStart(d: Date, days = 0): Date {
 
 function runText(run: MemoryRunRow | undefined, attempts: number): string {
   if (!run) return "none recorded";
-  const why = run.reason ? ` (${run.reason})` : "";
   const more = attempts > 1 ? `, ${attempts} attempts` : "";
+  // The step's turn ran (it may have written) and the rollup it came with did not land.
+  if (run.outcome === "ran") return `ran, rollup not landed${more}`;
+  const why = run.reason ? ` (${run.reason})` : "";
   return `${run.outcome}${why}${more}`;
 }
 
@@ -61,7 +63,11 @@ function hasLedgerTables(db: TomoDb): boolean {
 
 /** The runs and writes part, or why it is not there. */
 function ledgerLines(opts: MemoryStatusOptions, now: Date): string[] {
-  if (!existsSync(opts.dbPath)) return ["No database yet: nothing has been recorded."];
+  // Only "no such file" is no database; any other stat failure is a database that can't be read.
+  try { statSync(opts.dbPath); } catch (err) {
+    if (isEnoent(err)) return ["No database yet: nothing has been recorded."];
+    return [`The database could not be read (${errorText(err)}): runs and writes unknown.`];
+  }
   let db: TomoDb;
   try {
     db = openTomoDb(opts.dbPath, { readOnly: true, allowNewerSchema: true });

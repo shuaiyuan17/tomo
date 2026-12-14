@@ -19,6 +19,7 @@ import { dirname, join } from "node:path";
 import { log } from "../logger.js";
 import { sharedTomoDb, type TomoDb } from "../db/index.js";
 import { isJournalMemoryPath } from "../workspace/memory-index.js";
+import { MEMORY_HISTORY_DAYS } from "./history.js";
 
 /** The write tools, by the operation the store ran. */
 export type MemoryWriteTool = "write" | "str_replace" | "append" | "move" | "delete";
@@ -28,8 +29,12 @@ export type MemoryWriteVerified = "unverified" | "verified" | "not-checked";
 
 /** Each of `removed` and `added` is kept up to this many bytes (UTF-8). */
 export const MEMORY_LEDGER_TEXT_MAX_BYTES = 16 * 1024;
-/** After this many days a row's `removed` / `added` text is dropped; its metadata stays. */
-export const MEMORY_LEDGER_TEXT_DAYS = 90;
+/**
+ * After this many days a row's `removed` / `added` text is dropped; its
+ * metadata stays. The same as the old versions' (MEMORY_HISTORY_DAYS): the
+ * owner is told replaced and deleted content is kept that long, not longer.
+ */
+export const MEMORY_LEDGER_TEXT_DAYS = MEMORY_HISTORY_DAYS;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 /** The file that counts writes the ledger could not record: `<tomoHome>/data/memory-ledger-missed.jsonl`. */

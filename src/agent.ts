@@ -2518,10 +2518,15 @@ export class Agent {
   /**
    * The memory job the turn in flight on this session runs (`pass:<day>`,
    * `upkeep:<week>`), for the write ledger's origin; undefined for any other
-   * turn, and while an inbound turn runs beside it. Resolved per tool call.
+   * turn, while an inbound turn runs beside it, and while the session has
+   * background work running (a background subagent writes through the same
+   * tools and registers no turn: its writes are the owner's turn's, not the
+   * job's). Resolved per tool call.
    */
   memoryOriginFor(sessionKey: string): string | undefined {
-    return this.turnAudiences.memoryRunOrigin(sessionKey);
+    const origin = this.turnAudiences.memoryRunOrigin(sessionKey);
+    if (origin === undefined || this.hasBackgroundWork(sessionKey)) return undefined;
+    return origin;
   }
 
   /**

@@ -74,6 +74,26 @@ describe("Cost report: day boundaries", () => {
 });
 
 describe("Cost report: breakdowns", () => {
+  it("shows a turn that ran on OpenCode under its provider/model id, beside the Claude rows as they were", () => {
+    const tokens = (costUsd: number) => ({ input: 100, output: 20, cacheRead: 10, cacheCreated: 0, costUsd });
+    const claude = [row("2026-11-14T09:00:00-08:00", 2, { models: { "claude-opus-5-5": tokens(2) } })];
+    write("2026-11.ndjson", claude);
+    const before = report({ from: "2026-11-14", to: "2026-11-14" });
+    write("2026-11.ndjson", [
+      ...claude,
+      // What OpencodeSession writes: the runtime, OpenCode's own session id, the model as provider/model, no cost on a subscription.
+      row("2026-11-14T10:00:00-08:00", 0, { runtime: "opencode", sdkSessionId: "ses_abc", models: { "openai/gpt-6.1-sol": tokens(0) }, tokens: { input: 100, output: 20, cacheRead: 10, cacheCreated: 0 } }),
+    ]);
+    const r = report({ from: "2026-11-14", to: "2026-11-14" });
+    expect(r.models.map((m) => [m.model, m.costUsd, m.turns, m.tokens.input])).toEqual([
+      ["claude-opus-5-5", 2, 1, 100],
+      ["openai/gpt-6.1-sol", 0, 1, 100],
+    ]);
+    expect(r.models[0]).toEqual(before.models[0]);
+    expect(r.totals.costUsd).toBe(before.totals.costUsd);
+    expect(r.sessions.map((s) => [s.label, s.costUsd])).toEqual([["dm:owner", 2]]);
+  });
+
   it("merges a natively 1M model's [1m]-tagged id into its untagged row, counting a turn once", () => {
     const opus = (costUsd: number) => ({ input: 1, output: 1, cacheRead: 10, cacheCreated: 0, costUsd });
     write("2026-11.ndjson", [

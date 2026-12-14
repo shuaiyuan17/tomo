@@ -31,6 +31,9 @@ import type { GroupSandboxConfig } from "./group-fs-policy.js";
 import { usesLcmCompact, type SessionContext } from "./sdk-options.js";
 import { ClaudeRuntime, type ClaudeSessionRuntime } from "./claude-runtime.js";
 import type { RuntimeId } from "../runtime/ids.js";
+import type { ModelRef } from "../runtime/model-ref.js";
+import type { RuntimeChoice } from "../runtime/select.js";
+import type { OpencodeOpenRequest, OpencodePrepareRequest, OpencodeSessionRuntime, PreparedOpencodeSession } from "../runtime/opencode/index.js";
 import type { RuntimeSession, ToolServersUpdate } from "../runtime/session.js";
 import type { RunWithRetryRequest } from "./turn-runner.js";
 import { flattenSystemPrompt } from "../workspace/system-prompt-blocks.js";
@@ -201,6 +204,63 @@ export interface PromptContextTicket {
   readonly prefix: string;
 }
 
+/** What the gates and the prompt of an OpenCode session read from the manager, per call. */
+export interface OpencodeSessionHooks {
+  /** The lines the prompt was built from (as `SessionContext.onPromptContext`). */
+  onPromptContext(context: PromptContextLines): void;
+  isOwnAudienceTurn(): boolean;
+  scopedCallerKey(): string;
+  groupSandbox?: (opts: { once: boolean }) => GroupSandboxConfig;
+  noteSandboxedCall?: (text: string) => void;
+  backgroundLaunchDenial(): string | null;
+  spawnDenial(): string | null;
+  resumeGate?: (taskId: string) => string | null;
+}
+
+/** One OpenCode session to build: what `prepare()` and `open()` take, less what the manager itself adds. */
+export interface OpencodeSessionRequest {
+  prepare: Omit<OpencodePrepareRequest, "resumeId">;
+  open: Omit<OpencodeOpenRequest, "prepared" | "onToolResult" | "recordUsage">;
+}
+
+/**
+ * What the manager needs to run a key's session on OpenCode. With the switch
+ * off (`enabled()` false) the only thing asked is `getSessionLink`, for a
+ * key that has no Claude conversation to resume or whose resume failed: a
+ * key left on OpenCode keeps its conversations when the switch is turned off.
+ * With it on, `chooseRuntime` is asked for every session built, and the rest
+ * is used after it answered "opencode" or for a key linked on OpenCode.
+ */
+export interface OpencodeSessionDeps {
+  /** `runtimes.opencode.enabled`, read each time. */
+  enabled(): boolean;
+  /**
+   * Retire the key's Claude conversation and keep the links parked on its
+   * entry with the key, in one registry write (the store's
+   * `retireSdkSessionId`). Throws when the write fails, with nothing changed.
+   */
+  retireKeepingParked(key: string): void;
+  /** Which runtime a new session for `key` runs on, and on which model (runtime/select.ts), from the model chosen for the key. */
+  chooseRuntime(key: string): RuntimeChoice;
+  /**
+   * The OpenCode runtime, loaded on first use. Rejects, with a message the
+   * owner is shown, when it is not installed or does not load: the turn
+   * fails with it and nothing runs.
+   */
+  runtime(): Promise<OpencodeSessionRuntime>;
+  buildRequest(key: string, model: ModelRef, hooks: OpencodeSessionHooks): OpencodeSessionRequest;
+  /** The key's active registry link and its runtime. */
+  getSessionLink(key: string): { runtime: RuntimeId; id: string } | undefined;
+  /** The OpenCode conversation the key resumes: its active link when that is an OpenCode one, else the one set aside. */
+  resumeId(key: string): string | undefined;
+  /**
+   * Make `to` the runtime of the key's active link, setting the other
+   * runtime's link aside (SessionStore.switchRuntimeLink). Returns the id now
+   * active for `to`, if any. `startId`: the session `to` starts on.
+   */
+  switchRuntimeLink(key: string, to: RuntimeId, startId?: string): { id: string | undefined };
+}
+
 /**
  * The narrow surface the session lifecycle needs from the Agent: the durable
  * SDK-session registry, per-session option assembly (MCP wiring, group
@@ -228,8 +288,11 @@ export interface LiveSessionManagerDeps {
    */
   promptContextSnapshot?(key: string, opts: { strict: boolean }): PromptContextLines;
   getSdkSessionId(key: string): string | undefined;
-  /** `replaces`: the id stored before the conversation's first turn, when the SDK ran it under another (corrected in place). */
-  setSdkSessionId(key: string, sessionId: string, replaces?: string): void;
+  /**
+   * `replaces`: the id stored before the conversation's first turn, when the SDK ran it under another (corrected in place).
+   * `runtime`: passed for a session that is not a Claude one, and only then.
+   */
+  setSdkSessionId(key: string, sessionId: string, replaces?: string, runtime?: RuntimeId): void;
   clearSdkSessionId(key: string): void;
   /**
    * The persisted SDK usage baseline for the session `key` links to — what a
@@ -247,6 +310,12 @@ export interface LiveSessionManagerDeps {
   getSessionMessages(key: string): SessionMessage[];
   /** Per-session model override, if any. */
   getModelOverride(key: string): string | undefined;
+  /**
+   * The second runtime (see OpencodeSessionDeps). Absent: every session is a
+   * Claude one, built exactly as before there was a second runtime, and
+   * nothing of OpenCode is read, loaded or called.
+   */
+  opencode?: OpencodeSessionDeps;
   /** Per-session internal MCP server bound to the caller's session key. */
   createInternalMcpServer(key: string): McpSdkServerConfigWithInstance;
   /** The resume cap's SendMessage gate for a session (see sdk-options resumeGate). Undefined ⇒ not installed. */
@@ -349,9 +418,7 @@ export class LiveSessionManager {
   private unpersistedLinks = new Set<string>();
   /** The id each session started as a NEW conversation was given (sdkOptions newSdkSessionId). */
   private readonly plannedIds = new WeakMap<RuntimeSession, string>();
-  /** The runtime each published session runs on. Every session is a Claude
-   *  one until a second runtime opens sessions here. Only written so far: the
-   *  first reader is the branch that opens sessions on another runtime. */
+  /** The runtime each published session runs on. */
   private readonly runtimeOf = new WeakMap<RuntimeSession, RuntimeId>();
   private externalMcpServersBySession = new Map<string, ReadonlySet<string>>();
   private mcpServerConfigsBySession = new Map<string, Record<string, McpServerConfig>>();
@@ -1257,11 +1324,15 @@ export class LiveSessionManager {
     if (session?.isAlive()) return session;
 
     const generation = this.generations.get(key) ?? 0;
+    // Decided before anything of the Claude runtime is prepared. Without the
+    // dep, or with the switch off, there is no choice to make and nothing is asked.
+    const choice = this.deps.opencode?.enabled() ? this.deps.opencode.chooseRuntime(key) : undefined;
+    if (choice?.runtime === "opencode") return this.createOpencodeSession(key, generation, choice.model);
     // Read before the first await, with the registry as the turn that asked
     // for this session left it. A turn dispatched later checks again
     // (sessionForTurn): what it needs may differ by then.
     const sharedPrompt = this.deps.promptVariant?.(key).shared === true;
-    const resumeId = this.deps.getSdkSessionId(key);
+    const resumeId = this.deps.getSdkSessionId(key) ?? this.backToClaudeLink(key);
     if (resumeId) {
       // This session reads the rewritten file: no reload is due any more.
       this.consumeReloadTrigger(key, resumeId);
@@ -1273,7 +1344,8 @@ export class LiveSessionManager {
     // when its first turn starts, not only once that turn's result is in
     // (linkAtInit).
     const plannedId = resumeId ? undefined : randomUUID();
-    const model = this.deps.getModelOverride(key);
+    // The selector's answer when there is one: a `provider/model` id it turned down is not handed to Claude.
+    const model = choice ? choice.model : this.deps.getModelOverride(key);
     // What the CLI about to start will find in the skills folder; a later
     // change is reloaded between turns (preTurnSkills).
     const skillsDir = this.skillsDir();
@@ -1366,13 +1438,198 @@ export class LiveSessionManager {
   }
 
   /**
+   * The key's last session ran on OpenCode and this one is a Claude one: the
+   * Claude conversation set aside then becomes the active link again, and the
+   * OpenCode one is set aside in its turn (a later switch back resumes it).
+   * Undefined, with nothing written, for every other key. Without this the
+   * first Claude link written would retire the OpenCode one with the entry.
+   *
+   * With no Claude conversation set aside the entry is left without an id
+   * until this session's first turn stores one (linkAtInit): a new
+   * conversation's id is not stored before its file exists.
+   *
+   * A switch that cannot be written THROWS, and the build fails with it: a
+   * Claude session started regardless would begin a new conversation, and its
+   * first link would retire the entry with both conversations on it.
+   */
+  private backToClaudeLink(key: string): string | undefined {
+    const opencode = this.deps.opencode;
+    if (!opencode || opencode.getSessionLink(key)?.runtime !== "opencode") return undefined;
+    return opencode.switchRuntimeLink(key, "claude").id;
+  }
+
+  /**
+   * Build the key's session on OpenCode (`chooseRuntime` said so: the owner's
+   * own conversation, on a listed model). The same shape as the Claude branch:
+   * everything asynchronous first (`prepare`: the host, the model, the
+   * conversation created or found), then `open()` and the re-checks of
+   * `publishOrDiscard` with no yield in between.
+   *
+   * NOTHING HERE FALLS BACK TO CLAUDE. A runtime that is not installed or
+   * does not load, a model the host does not list, a host that does not
+   * start: the build rejects and the turn fails with that message. A
+   * `provider/model` id means nothing to Claude, and a turn quietly answered
+   * by another model than the owner chose is worse than one that says why it
+   * did not run.
+   *
+   * The prompt is the owner's FULL one, always: there is no shared variant
+   * on this runtime, which is why a turn that is not the owner's own is
+   * refused before it reaches such a session (`refuseForeignTurn`).
+   *
+   * A CONVERSATION OPENCODE NO LONGER HAS ("No conversation found") starts a
+   * new one here, once, and its id replaces the dead one in place when the
+   * session is published. Not `clearSdkSessionId` as for Claude: that retires
+   * the key's whole entry, and with it the Claude conversation set aside on
+   * it (or, when the dead id was the one set aside, the active Claude link).
+   */
+  private async createOpencodeSession(key: string, generation: number, model: ModelRef): Promise<RuntimeSession> {
+    const opencode = this.deps.opencode!;
+    const linkedId = opencode.resumeId(key);
+    const runtime = await opencode.runtime();
+    let promptContext: PromptContextLines | undefined;
+    const request = opencode.buildRequest(key, model, {
+      onPromptContext: (context) => { promptContext = context; },
+      isOwnAudienceTurn: () => this.deps.isOwnAudienceTurn(key),
+      scopedCallerKey: () => this.deps.scopedCallerKey(key),
+      ...(this.deps.groupSandbox ? { groupSandbox: (opts: { once: boolean }) => this.deps.groupSandbox!(key, opts) } : {}),
+      ...(this.deps.noteSandboxedCall ? { noteSandboxedCall: (text: string) => this.deps.noteSandboxedCall!(key, text) } : {}),
+      backgroundLaunchDenial: () => this.compactReservations.launchDenial(key),
+      spawnDenial: () => spawnDenial(this.spawnGateReading(key), config.lcm.blockSpawnAtPct, usesLcmCompact(key)),
+      ...(this.deps.resumeGate ? { resumeGate: (taskId: string) => this.deps.resumeGate!(key, taskId) } : {}),
+    });
+    let prepared: PreparedOpencodeSession;
+    try {
+      prepared = await runtime.prepare({ ...request.prepare, resumeId: linkedId });
+    } catch (err) {
+      if (linkedId === undefined || !errorMessage(err).includes("No conversation found")) throw err;
+      log.warn({ err, key, sessionId: linkedId }, "OpenCode no longer has this conversation; starting a new one in its place");
+      prepared = await runtime.prepare({ ...request.prepare, resumeId: undefined });
+    }
+    // SYNCHRONOUS from here to the end of publishOrDiscard, as on the Claude
+    // branch. A prepared session that is not opened is given back.
+    let session: RuntimeSession;
+    try {
+      session = runtime.open({
+        ...request.open,
+        prepared,
+        onToolResult: (toolName, content, isError, turn) => {
+          this.deps.handleToolResult?.(key, toolName, content, isError, turn);
+        },
+        ...(this.deps.recordUsage
+          ? { recordUsage: (build: () => UsageLedgerRow | undefined, onWritten: () => void) => this.deps.recordUsage?.(key, build, onWritten) }
+          : {}),
+      });
+    } catch (err) {
+      prepared.discard();
+      throw err;
+    }
+    // A session that is discarded is closed, which also takes its binding away.
+    const published = this.publishOrDiscard(key, session, generation, linkedId, () => {
+      this.runtimeOf.set(session, "opencode");
+      if (promptContext) this.promptContext.set(session, promptContext);
+      // What the key's last Claude session had mounted is not this session's.
+      this.externalMcpServersBySession.delete(key);
+      this.mcpServerConfigsBySession.delete(key);
+      this.armIdleReaper();
+      // The conversation exists already (prepare made or found it), so its
+      // link is stored now, not at the first turn's end.
+      try {
+        this.setOpencodeLink(key, prepared.sessionID);
+        this.unpersistedLinks.delete(key);
+      } catch (err) {
+        this.unpersistedLinks.add(key);
+        log.error({ err, sessionId: prepared.sessionID, key }, "Could not persist the OpenCode session link; will retry after the next turn");
+      }
+    }, () => opencode.resumeId(key));
+    if (!published) return session;
+    log.info({ key, resume: prepared.resumed, runtime: "opencode", model: `${model.providerID}/${model.modelID}` }, "Live session created");
+    return session;
+  }
+
+  /**
+   * A KEY LINKED ON OPENCODE NEVER HAS ITS LINK CLEARED FOR A MISSING
+   * CONVERSATION: `clearSdkSessionId` retires the entry, and the Claude
+   * conversation parked on it would go with it. The key's next build finds
+   * out itself whether the conversation is gone and replaces the id in place
+   * (createOpencodeSession). Asked of the registry, not of the session that
+   * failed: the error can come from a build, before there is a session.
+   */
+  private keepsLinkOnMissingConversation(key: string): boolean {
+    return this.deps.opencode?.getSessionLink(key)?.runtime === "opencode";
+  }
+
+  /**
+   * Clear the link of a Claude conversation that is gone. The mirror of the
+   * rule above: an OpenCode conversation parked on the entry would be
+   * retired with it by `clearSdkSessionId`. For such a key the Claude id is
+   * retired and the parked conversation moved to the key's new entry in ONE
+   * registry write (`retireKeepingParked`): a write that fails throws, as a
+   * failed clear does, with nothing changed. The Claude session built next
+   * links its new conversation on that entry, and a later switch finds the
+   * OpenCode one. Every other key is cleared as it always was.
+   */
+  private clearLinkKeepingOpencode(key: string): void {
+    const opencode = this.deps.opencode;
+    if (opencode?.getSessionLink(key)?.runtime === "claude" && opencode.resumeId(key) !== undefined) {
+      opencode.retireKeepingParked(key);
+      log.info({ key }, "The Claude conversation is gone; the OpenCode conversation set aside on its entry stays with the key");
+      return;
+    }
+    this.deps.clearSdkSessionId(key);
+  }
+
+  /**
+   * Store an OpenCode session's id as the key's link. The switch first: it
+   * sets the key's Claude link aside instead of retiring it, and gives back
+   * the OpenCode id the key holds, which is replaced in place when it is
+   * another one (a conversation OpenCode no longer had).
+   */
+  private setOpencodeLink(key: string, sid: string): void {
+    const held = this.deps.opencode!.switchRuntimeLink(key, "opencode", sid).id;
+    if (held !== sid) this.deps.setSdkSessionId(key, sid, held, "opencode");
+  }
+
+  /**
+   * A TURN THAT IS NOT THE OWNER'S OWN NEVER RUNS ON AN OPENCODE SESSION.
+   * Such a session has the owner's full prompt (private memory index, private
+   * people) and no shared variant to reload as, so a turn a summoned group is
+   * steering, or a mixed batch, is refused here with no model call: a steer
+   * is declined (it runs as its own turn, and is refused then), anything else
+   * gets SharedPromptUnavailableError, which the turn runner answers with one
+   * fixed line to the group and a notice to the owner. `/summon` is refused
+   * up front while the owner's conversation is on OpenCode, so this is the
+   * backstop (a summon that was active before the model was switched in the
+   * config file, a race). The tool gate bars such a turn as well
+   * (`barred` in the session's binding).
+   *
+   * The owner's own turn while a group is summoned runs: nothing private is
+   * shown to anyone but the owner, as on a Claude session that could not be
+   * reloaded. Nothing for a Claude session.
+   */
+  private foreignTurnOnOpencode(key: string, session: RuntimeSession): boolean {
+    return this.runtimeOf.get(session) === "opencode" && !this.deps.isOwnAudienceTurn(key);
+  }
+
+  /** See foreignTurnOnOpencode's rule above: throws for such a turn, nothing for any other. */
+  private refuseForeignTurn(key: string, session: RuntimeSession, steer: boolean): void {
+    if (!this.foreignTurnOnOpencode(key, session)) return;
+    if (steer) throw new SteerDeclinedError();
+    log.warn({ key }, "Turn refused: it is not the owner's own, and the session runs on OpenCode with the owner's full prompt");
+    throw new SharedPromptUnavailableError("it runs on a model that has no prompt without the owner's private context");
+  }
+
+  /**
    * The last step of building a session, whatever runtime it is on: discard it
    * if the key moved on while it was being built, else put it in the map and
    * run `publish` (what only its runtime's branch keeps about it). Returns
    * whether it was published. SYNCHRONOUS: the caller comes here straight from
    * `open()`, with no yield in between.
    */
-  private publishOrDiscard(key: string, session: RuntimeSession, generation: number, resumeId: string | undefined, publish: () => void): boolean {
+  private publishOrDiscard(
+    key: string, session: RuntimeSession, generation: number, resumeId: string | undefined, publish: () => void,
+    /** The id the key resumes now, on the session's runtime. */
+    linkedId: () => string | undefined = () => this.deps.getSdkSessionId(key),
+  ): boolean {
     // RE-CHECKED AFTER THE AWAIT, NOT ONLY BEFORE IT. `buildExternalMcpServers`
     // yields — it can spend real time on OAuth — and stop() may have run its
     // one-time sweep of `liveSessions` while we were in there. Publishing now
@@ -1398,7 +1655,7 @@ export class LiveSessionManager {
     // the rewind's wait budget), or anything else relinked the key (/new, a
     // timeout retirement): this session resumes a conversation the key no
     // longer points at.
-    if ((this.generations.get(key) ?? 0) !== generation || (this.deps.getSdkSessionId(key) ?? null) !== (resumeId ?? null)) {
+    if ((this.generations.get(key) ?? 0) !== generation || (linkedId() ?? null) !== (resumeId ?? null)) {
       session.close();
       log.info({ key }, "Discarding a live session built for a conversation the key no longer points at");
       return false;
@@ -1833,6 +2090,8 @@ export class LiveSessionManager {
         // Both checked again with NO await before the prompt is handed over: a
         // compact may have rewritten the file, and a group's turn may have
         // registered on the key, during the waits above.
+        // With the two below: checked with no await before the prompt is handed over.
+        this.refuseForeignTurn(key, session, steer);
         if (this.reloadDueBeforeTurn(key, session)) continue; // getOrCreateLiveSession reloads it
         if (!this.lacksRequiredSharedPrompt(key, session)) break;
         if (steer) throw new SteerDeclinedError();
@@ -1932,9 +2191,9 @@ export class LiveSessionManager {
         // id. "Session is closed"-style errors just mean the child process
         // went away; the JSONL history is intact and MUST be kept so the
         // retry resumes it instead of discarding the conversation.
-        if (errMsg.includes("No conversation found")) {
+        if (errMsg.includes("No conversation found") && !this.keepsLinkOnMissingConversation(key)) {
           this.closeLiveSession(key);
-          this.deps.clearSdkSessionId(key);
+          this.clearLinkKeepingOpencode(key);
         } else if (session) {
           this.closeToResume(key, session);
         }
@@ -1951,7 +2210,7 @@ export class LiveSessionManager {
         // for a group's turn: no retry then. The ORIGINAL error, not a
         // refusal: the first attempt may already have reached the model, and
         // a refusal says nothing ran (and would queue its messages again).
-        if (this.lacksRequiredSharedPrompt(key, retrySession)) {
+        if (this.lacksRequiredSharedPrompt(key, retrySession) || this.foreignTurnOnOpencode(key, retrySession)) {
           log.warn({ key }, "Not retrying a group's turn: the replacement session has the full prompt");
           throw err;
         }
@@ -2023,6 +2282,10 @@ export class LiveSessionManager {
       // session: the caller comes back here for as long as a group's turn has
       // the full prompt, and handing that session back unchanged would spin.
       if (!this.deps.promptVariant || token.interrupted || !session.isAlive()) return session;
+      // One prompt only on OpenCode: nothing to reload it as, and closing it
+      // to try would never end. Whether this turn may run on it at all is
+      // decided where the prompt is handed over (refuseForeignTurn).
+      if (this.runtimeOf.get(session) === "opencode") return session;
       const need = this.deps.promptVariant(key);
       if (need.shared === this.sharedPrompt.has(session)) return session;
       const mustSwitch = need.shared && need.required;
@@ -2245,12 +2508,17 @@ export class LiveSessionManager {
   private storeLink(key: string, session: RuntimeSession, due: "owed" | "differs", onFailure: (err: unknown) => void): "not-due" | "stored" | "failed" {
     const sid = session.getSessionId();
     if (!sid) return "not-due";
-    const owed = due === "owed"
-      ? this.linkOwed(key, session, sid)
-      : this.unpersistedLinks.has(key) || this.deps.getSdkSessionId(key) !== sid;
+    // An OpenCode session's link is stored when it is published; this is the retry of a write that failed.
+    const opencode = this.runtimeOf.get(session) === "opencode";
+    const owed = opencode
+      ? this.unpersistedLinks.has(key) || this.deps.opencode?.resumeId(key) !== sid
+      : due === "owed"
+        ? this.linkOwed(key, session, sid)
+        : this.unpersistedLinks.has(key) || this.deps.getSdkSessionId(key) !== sid;
     if (!owed) return "not-due";
     try {
-      this.setLink(key, session, sid);
+      if (opencode) this.setOpencodeLink(key, sid);
+      else this.setLink(key, session, sid);
     } catch (err) {
       onFailure(err);
       return "failed";
@@ -2326,6 +2594,10 @@ export class LiveSessionManager {
       // provides a fresh reading for both escalation and reset.
       return;
     }
+
+    // Both checks below drive Tomo's compaction of the Claude SDK's own file.
+    // A session on another runtime has none: OpenCode compacts by itself.
+    if (this.runtimeOf.get(session) === "opencode") return;
 
     // Past lcm.forceCompactAtPct the harness compacts the session itself;
     // the nudge would only ask a model that has no room left.

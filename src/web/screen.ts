@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process";
+import { inheritedEnv } from "../child-env.js";
 
 /** Frame rates a viewer may ask for (frames per second). */
 export const SCREEN_RATES = [0.5, 1, 2] as const;
@@ -167,7 +168,7 @@ export function macScreenSource(options: { timeoutMs?: number; osascript?: strin
   return {
     shoot: () => new Promise((resolve, reject) => {
       execFile(options.osascript ?? "/usr/bin/osascript", ["-l", "JavaScript", "-e", CAPTURE_SCRIPT],
-        { timeout: options.timeoutMs ?? 5_000, maxBuffer: 4 * 1024 * 1024, killSignal: "SIGKILL" }, (error, stdout) => {
+        { timeout: options.timeoutMs ?? 5_000, maxBuffer: 4 * 1024 * 1024, killSignal: "SIGKILL", env: inheritedEnv() }, (error, stdout) => {
           if (error) { reject(new UnconfirmedScreenError("screen helper failed")); return; }
           try { resolve(parseShot(stdout)); } catch (err) { reject(err); }
         });

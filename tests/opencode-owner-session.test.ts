@@ -1,0 +1,556 @@
+// The owner's conversation on OpenCode, through the Agent's own wiring: a
+// message in on a channel, the reply out on it. The OpenCode runtime is the
+// real one; only the host it starts is the fake (`opencodeHostStarter` is
+// replaced), and whether the runtime is installed is a knob. The manager's
+// branches one by one are in tests/opencode-manager.test.ts.
+import { readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { describe, expect, it, vi } from "vitest";
+
+vi.mock("../src/config.js", async () => (await import("./helpers/agent-mocks.js")).configModuleMock());
+vi.mock("../src/workspace/index.js", async () => (await import("./helpers/agent-mocks.js")).workspaceModuleMock());
+vi.mock("@anthropic-ai/claude-agent-sdk", async () => (await import("./helpers/agent-mocks.js")).sdkModuleMock());
+vi.mock("../src/logger.js", async () => (await import("./helpers/agent-mocks.js")).loggerModuleMock());
+
+const oc = vi.hoisted(() => ({
+  /** How often the runtime's modules were imported (the mock's factory runs on the first import). */
+  moduleLoads: 0,
+  hostStarts: 0,
+  warmLoads: 0,
+  installed: true,
+  statusAsked: 0,
+  host: undefined as unknown,
+  harness: undefined as unknown,
+  /** Every input the selector was asked with. */
+  choices: [] as Array<{ key: string; task?: unknown }>,
+}));
+
+vi.mock("../src/runtime/select.js", async (importOriginal) => {
+  const real = await importOriginal<typeof import("../src/runtime/select.js")>();
+  return { ...real, chooseRuntime: (input: Parameters<typeof real.chooseRuntime>[0]) => { oc.choices.push(input); return real.chooseRuntime(input); } };
+});
+
+vi.mock("../src/runtime/opencode/index.js", async (importOriginal) => {
+  oc.moduleLoads++;
+  const real = await importOriginal<typeof import("../src/runtime/opencode/index.js")>();
+  const { runPluginSetup } = await import("./helpers/fake-opencode-host.js");
+  return {
+    ...real,
+    opencodeHostStarter: () => async (plugin: Parameters<typeof runPluginSetup>[0], directory: string) => {
+      oc.hostStarts++;
+      oc.harness = await runPluginSetup(plugin, { directory });
+      return oc.host;
+    },
+    loadOpencode: async () => { oc.warmLoads++; return {}; },
+  };
+});
+vi.mock("../src/runtime/opencode/install.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../src/runtime/opencode/install.js")>()),
+  opencodeRuntimeStatus: () => {
+    oc.statusAsked++;
+    return oc.installed
+      ? { state: "installed", dir: "/nowhere/runtime", pinned: "2.5.1", version: "2.5.1" }
+      : { state: "missing", dir: "/nowhere/runtime", pinned: "2.5.1" };
+  },
+}));
+
+import { Agent, MockChannel, agentEnv, drainQueue, installAgentTestHooks, makeMsg, mockConfig, mockSdk, resetConfig, waitFor } from "./helpers/agent-harness.js";
+import { FakeOpencodeHost, type PluginHarness } from "./helpers/fake-opencode-host.js";
+import { OpencodeHostService, opencodeDataDir, opencodeShellEnv, opencodeStateDir, OWNER_BUILTIN_TOOLS } from "../src/agent/opencode-wiring.js";
+import { buildSdkEnv } from "../src/agent/sdk-options.js";
+import { describeSessionModel } from "../src/agent/model-switch.js";
+import { parkedLink } from "../src/sessions/store-support.js";
+import type { SessionStore } from "../src/sessions/store.js";
+import { LEDGER_FILE_RE } from "../src/usage/ledger.js";
+
+installAgentTestHooks();
+
+const OWNER_CHAT = "12345";
+const GROUP_CHAT = "-100270";
+const OWNER = "dm:owner";
+const GROUP = `telegram:${GROUP_CHAT}`;
+const GPT = "openai/gpt-6.1-sol";
+const IDENTITY = { identities: [{ name: "owner", channels: { telegram: OWNER_CHAT }, replyPolicy: "last-active" as const }] };
+const ON = { opencode: { enabled: true, models: [GPT] } };
+
+type AgentInstance = InstanceType<typeof Agent>;
+interface Internals {
+  sessions: SessionStore;
+  modelOverrides: Map<string, string>;
+  router: { summonGroup(channel: string, chatId: string): void; getSummonedIdentity(channel: string, chatId: string): string | undefined };
+  opencodeHost: OpencodeHostService;
+}
+const internals = (agent: AgentInstance) => agent as unknown as Internals;
+const host = () => oc.host as FakeOpencodeHost;
+const harness = () => oc.harness as PluginHarness;
+const prompts = () => host().calls.filter(([name]) => name === "sessions.prompt").map(([, input]) => input as { sessionID: string; text: string });
+const claudeModels = () => mockSdk.optionsBySession.map((opened) => opened.options.model);
+
+/**
+ * An agent as it is once the daemon has started: `start()` loads OpenCode
+ * when the switch is on (`warm`), and nothing loads it later. `installed`
+ * and `warmed` say what that start found and did.
+ */
+function setup(config: Record<string, unknown> = {}, start: { installed?: boolean; warmed?: boolean } = {}): { agent: AgentInstance; tg: MockChannel } {
+  Object.assign(oc, { moduleLoads: oc.moduleLoads, hostStarts: 0, warmLoads: 0, installed: start.installed ?? true, statusAsked: 0, harness: undefined });
+  const fake = new FakeOpencodeHost();
+  fake.models = [{ providerID: "openai", id: "gpt-6.1-sol" }];
+  oc.host = fake;
+  resetConfig({ ...IDENTITY, passiveGroups: { telegram: [GROUP_CHAT] }, ...config });
+  writeFileSync(agentEnv.configFilePath, "{}\n");
+  const agent = new Agent();
+  const tg = new MockChannel("telegram");
+  agent.addChannel(tg);
+  // Not awaited: the first turn waits for it, as start() does before any channel runs.
+  if (start.warmed !== false) void internals(agent).opencodeHost.warm();
+  return { agent, tg };
+}
+
+let seq = 0;
+const ownerMsg = (text: string) => makeMsg({ id: `o${++seq}`, chatId: OWNER_CHAT, text });
+const groupMsg = (text: string) => makeMsg({ id: `g${++seq}`, chatId: GROUP_CHAT, isGroup: true, isMentioned: true, senderName: "Alice", chatTitle: "Book club", text });
+
+/** Answer the turn OpenCode was prompted for (the `n`th prompt) with these text blocks. */
+async function answer(n: number, ...blocks: string[]): Promise<void> {
+  await waitFor(() => expect(prompts()).toHaveLength(n));
+  const sessionID = prompts()[n - 1]!.sessionID;
+  host().emit("session.execution.started", { sessionID });
+  await harness().fire("session context", { sessionID, system: [], tools: {} });
+  host().emit("session.step.started", { sessionID, model: { providerID: "openai", id: "gpt-6.1-sol", variant: "default" } });
+  for (const text of blocks) host().emit("session.text.ended", { sessionID, text });
+  host().emit("session.step.ended", { sessionID, tokens: { input: 10, output: 5, reasoning: 0, cache: { read: 0, write: 0 } }, cost: 0 });
+  host().emit("session.execution.succeeded", { sessionID });
+}
+
+async function ownerTurnOnOpencode(agent: AgentInstance, tg: MockChannel, n: number, ...blocks: string[]): Promise<void> {
+  await tg.simulateMessage(ownerMsg("Hi"));
+  await answer(n, ...blocks);
+  await drainQueue(agent);
+}
+
+describe("the owner's conversation on a listed OpenCode model", () => {
+  it("runs the turn on OpenCode, ships its blocks to the owner's chat, links the session with its runtime, and never asks Claude", async () => {
+    const { agent, tg } = setup({ sessionModelOverrides: { [OWNER]: GPT }, runtimes: ON });
+    const before = mockSdk.optionsBySession.length;
+    await ownerTurnOnOpencode(agent, tg, 1, "First.", "Second.");
+    expect(tg.delivered.map((d) => [d.chatId, d.text])).toEqual([[OWNER_CHAT, "First."], [OWNER_CHAT, "Second."]]);
+    expect(mockSdk.optionsBySession.slice(before)).toEqual([]);
+    expect(oc.hostStarts).toBe(1);
+    const sessionID = prompts()[0]!.sessionID;
+    expect(internals(agent).sessions.getSessionLink(OWNER)).toEqual({ runtime: "opencode", id: sessionID });
+    // What the session was created with: Tomo's own tools for the owner, and OpenCode's own that the gates know.
+    const created = host().calls.find(([name]) => name === "sessions.create")![1] as { permissions: Array<{ action: string; effect: string }> };
+    const allowed = created.permissions.filter((rule) => rule.effect !== "deny").map((rule) => rule.action);
+    expect(allowed).toEqual(expect.arrayContaining(["shell", "read", "edit", "glob", "grep", "webfetch", "websearch", "tomo-internal_*", "external_directory"]));
+    expect(allowed).not.toEqual(expect.arrayContaining(["subagent"]));
+    expect(allowed).not.toEqual(expect.arrayContaining(["skill"]));
+    // The usage ledger's row names the runtime and the model.
+    await agent.stop();
+    const usageDir = join(agentEnv.tmpDir, "data", "usage");
+    const rows = readdirSync(usageDir).filter((file) => LEDGER_FILE_RE.test(file))
+      .flatMap((file) => readFileSync(join(usageDir, file), "utf-8").trim().split("\n").map((line) => JSON.parse(line) as Record<string, unknown>));
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ sessionKey: OWNER, runtime: "opencode", sdkSessionId: sessionID, costUsd: 0, models: { [GPT]: { input: 10, output: 5 } } });
+  });
+
+  it("is reached with /model, keeps the Claude conversation set aside, and goes back to it with /model", async () => {
+    const { agent, tg } = setup({ runtimes: ON });
+    mockSdk.responseFn = () => "from claude";
+    await tg.simulateMessage(ownerMsg("Hi"));
+    await drainQueue(agent);
+    const claudeId = internals(agent).sessions.getSdkSessionId(OWNER)!;
+    expect(claudeId).toBeTruthy();
+
+    await tg.simulateCommand("model", OWNER_CHAT, "Owner", GPT, OWNER_CHAT);
+    expect(tg.delivered.at(-1)!.text).toContain(GPT);
+    expect(internals(agent).modelOverrides.get(OWNER)).toBe(GPT);
+    tg.clearDelivered();
+    await ownerTurnOnOpencode(agent, tg, 1, "from opencode");
+    expect(tg.delivered.map((d) => d.text)).toEqual(["from opencode"]);
+    const sessionID = prompts()[0]!.sessionID;
+    expect(internals(agent).sessions.getSessionLink(OWNER)).toEqual({ runtime: "opencode", id: sessionID });
+    expect(parkedLink(internals(agent).sessions.getEntry(OWNER)!, "claude")?.id).toBe(claudeId);
+
+    await tg.simulateCommand("model", OWNER_CHAT, "Owner", "sonnet", OWNER_CHAT);
+    tg.clearDelivered();
+    await tg.simulateMessage(ownerMsg("Back"));
+    await drainQueue(agent);
+    expect(tg.delivered.map((d) => d.text)).toEqual(["from claude"]);
+    expect(mockSdk.optionsBySession.at(-1)!.options.resume).toBe(claudeId);
+    expect(internals(agent).sessions.getSessionLink(OWNER)).toEqual({ runtime: "claude", id: claudeId });
+    expect(parkedLink(internals(agent).sessions.getEntry(OWNER)!, "opencode")?.id).toBe(sessionID);
+    // Claude was never handed the provider/model id.
+    expect(claudeModels()).not.toContain(GPT);
+    await agent.stop();
+  });
+
+  it("bars every tool of the session while the turn in flight is not the owner's own", async () => {
+    const { agent, tg } = setup({ sessionModelOverrides: { [OWNER]: GPT }, runtimes: ON });
+    await ownerTurnOnOpencode(agent, tg, 1, "Hello.");
+    const sessionID = prompts()[0]!.sessionID;
+    // A second owner turn, left running.
+    await tg.simulateMessage(ownerMsg("Again"));
+    await waitFor(() => expect(prompts()).toHaveLength(2));
+    host().emit("session.execution.started", { sessionID });
+    await harness().fire("session context", { sessionID, system: [], tools: {} });
+    let calls = 0;
+    const call = () => harness().fire("tool execute.before", { sessionID, messageID: "msg_1", id: `call_${++calls}`, tool: "tomo-internal_list_sessions", input: {}, codemode: false });
+    await expect(call()).resolves.toBeDefined();
+    // A group's turn registers on the key meanwhile (as a steered message does).
+    const audiences = (agent as unknown as { turnAudiences: { begin(key: string, audiences: string[]): number; end(key: string, id: number): void } }).turnAudiences;
+    const turnId = audiences.begin(OWNER, [GROUP]);
+    await expect(call()).rejects.toThrow();
+    audiences.end(OWNER, turnId);
+    await expect(call()).resolves.toBeDefined();
+    host().emit("session.execution.succeeded", { sessionID });
+    await drainQueue(agent);
+    await agent.stop();
+  });
+
+  it("closes the host when the daemon stops", async () => {
+    const { agent, tg } = setup({ sessionModelOverrides: { [OWNER]: GPT }, runtimes: ON });
+    await ownerTurnOnOpencode(agent, tg, 1, "Hello.");
+    expect(host().closed).toBe(false);
+    await agent.stop();
+    expect(host().closed).toBe(true);
+  });
+
+  it("tells the owner why the turn did not run when the runtime is not installed, and runs nothing on Claude", async () => {
+    const { agent, tg } = setup({ sessionModelOverrides: { [OWNER]: GPT }, runtimes: ON }, { installed: false });
+    const before = mockSdk.optionsBySession.length;
+    await tg.simulateMessage(ownerMsg("Hi"));
+    await drainQueue(agent);
+    expect(tg.delivered).toHaveLength(1);
+    expect(tg.delivered[0]!.text).toContain("the OpenCode runtime is not installed");
+    expect(tg.delivered[0]!.text).toContain("tomo runtime install opencode");
+    expect(tg.delivered[0]!.text).toContain("/model");
+    expect(mockSdk.optionsBySession.slice(before)).toEqual([]);
+    expect(oc.hostStarts).toBe(0);
+    expect(internals(agent).sessions.getSessionLink(OWNER)).toBeUndefined();
+    expect(tg.delivered[0]!.text).toContain("tomo restart");
+    // Installed since: OpenCode is still not loaded into a running daemon, and the turn says a restart is needed.
+    oc.installed = true;
+    tg.clearDelivered();
+    await tg.simulateMessage(ownerMsg("Hi again"));
+    await drainQueue(agent);
+    expect(tg.delivered).toHaveLength(1);
+    expect(tg.delivered[0]!.text).toContain("was not loaded when Tomo started");
+    expect(tg.delivered[0]!.text).toContain("tomo restart");
+    expect(mockSdk.optionsBySession.slice(before)).toEqual([]);
+    expect({ starts: oc.hostStarts, warm: oc.warmLoads }).toEqual({ starts: 0, warm: 0 });
+    await agent.stop();
+  });
+
+  it("loads OpenCode when the daemon starts, before its channels, and never during a turn", async () => {
+    const { agent, tg } = setup({ sessionModelOverrides: { [OWNER]: GPT }, runtimes: ON }, { warmed: false });
+    let loadedWhenChannelStarted = -1;
+    const startChannel = tg.start.bind(tg);
+    tg.start = async () => { loadedWhenChannelStarted = oc.warmLoads; return startChannel(); };
+    await agent.start();
+    expect(loadedWhenChannelStarted).toBe(1);
+    await ownerTurnOnOpencode(agent, tg, 1, "Hello.");
+    expect(oc.warmLoads).toBe(1);
+    await agent.stop();
+  });
+
+  it("does not load OpenCode for a turn when the daemon started without it", async () => {
+    // What a switch turned on after the start looks like: the start loaded nothing.
+    const { agent, tg } = setup({ sessionModelOverrides: { [OWNER]: GPT }, runtimes: ON }, { warmed: false });
+    const before = mockSdk.optionsBySession.length;
+    await tg.simulateMessage(ownerMsg("Hi"));
+    await drainQueue(agent);
+    expect(tg.delivered).toHaveLength(1);
+    expect(tg.delivered[0]!.text).toContain("was not loaded when Tomo started");
+    expect({ starts: oc.hostStarts, warm: oc.warmLoads }).toEqual({ starts: 0, warm: 0 });
+    expect(mockSdk.optionsBySession.slice(before)).toEqual([]);
+    await agent.stop();
+  });
+});
+
+describe("everything else stays on Claude", () => {
+  it("hands the selector no task record: a sub-session of the owner, on a listed model, is a Claude session without that model", async () => {
+    const { agent } = setup({ runtimes: ON });
+    // Whatever the agent could ask about the task says it is the owner's own, outside any group.
+    const ownerTask = { parentKey: OWNER, groupScope: false, model: GPT };
+    Object.assign(agent, { subsessions: new Proxy({}, { get: (_target, name) => (name === "modelFor" ? () => GPT : () => ownerTask) }) });
+    oc.choices.length = 0;
+    const deps = (agent as unknown as { liveSessionManager: { deps: { opencode: { chooseRuntime(key: string): unknown }; getModelOverride(key: string): string | undefined } } }).liveSessionManager.deps;
+    expect(deps.getModelOverride("task:s1")).toBe(GPT);
+    expect(deps.opencode.chooseRuntime("task:s1")).toEqual({ runtime: "claude", model: undefined, refused: "only the owner's conversation can run on this model" });
+    expect(oc.choices.map((input) => [input.key, "task" in input])).toEqual([["task:s1", false]]);
+    // The same question about the owner's own key is the one that says OpenCode.
+    internals(agent).modelOverrides.set(OWNER, GPT);
+    expect(deps.opencode.chooseRuntime(OWNER)).toMatchObject({ runtime: "opencode" });
+    await agent.stop();
+  });
+
+  it("with the switch off nothing of OpenCode is loaded, asked or started, whatever the override says", async () => {
+    const loadsBefore = oc.moduleLoads;
+    const { agent, tg } = setup({ sessionModelOverrides: { [OWNER]: GPT }, runtimes: { opencode: { enabled: false, models: [GPT] } } });
+    mockSdk.responseFn = () => "from claude";
+    await agent.start();
+    await tg.simulateMessage(ownerMsg("Hi"));
+    await drainQueue(agent);
+    await agent.stop();
+    expect(tg.delivered.map((d) => d.text)).toEqual(["from claude"]);
+    // As before there was a second runtime: the override is handed on as it is.
+    expect(claudeModels().at(-1)).toBe(GPT);
+    expect(oc.moduleLoads).toBe(loadsBefore);
+    expect({ starts: oc.hostStarts, warm: oc.warmLoads, status: oc.statusAsked }).toEqual({ starts: 0, warm: 0, status: 0 });
+    expect(host().calls).toEqual([]);
+  });
+
+  it("a group's session never runs on OpenCode, and Claude is not handed the provider/model id", async () => {
+    // Config parsing drops such an override; a file edited by hand, or a later bug, must not matter.
+    const { agent, tg } = setup({ sessionModelOverrides: { [GROUP]: GPT }, runtimes: ON, channelAllowlists: { telegram: [GROUP_CHAT] } });
+    mockSdk.responseFn = () => "from claude";
+    await tg.simulateMessage(groupMsg("hello"));
+    await drainQueue(agent);
+    const opened = mockSdk.optionsBySession.filter((o) => o.sessionKey === GROUP);
+    expect(opened).toHaveLength(1);
+    expect(opened[0]!.options.model).toBe(mockConfig.model);
+    expect(oc.hostStarts).toBe(0);
+    expect(host().calls).toEqual([]);
+    await agent.stop();
+  });
+
+  it("an unlisted provider/model id on the owner's key runs on the default Claude model", async () => {
+    const { agent, tg } = setup({ sessionModelOverrides: { [OWNER]: "openai/other" }, runtimes: ON });
+    mockSdk.responseFn = () => "from claude";
+    await tg.simulateMessage(ownerMsg("Hi"));
+    await drainQueue(agent);
+    expect(claudeModels().at(-1)).toBe(mockConfig.model);
+    expect(oc.hostStarts).toBe(0);
+    await agent.stop();
+  });
+});
+
+describe("/model and provider/model ids", () => {
+  const modelReply = async (tg: MockChannel, chatId: string, arg?: string) => {
+    tg.clearDelivered();
+    await tg.simulateCommand("model", chatId, "Owner", arg, OWNER_CHAT);
+    return tg.delivered.at(-1)!.text;
+  };
+
+  it("accepts a listed id only for the owner's own conversation with the switch on", async () => {
+    const off = setup({ runtimes: { opencode: { enabled: false, models: [GPT] } } });
+    expect(await modelReply(off.tg, OWNER_CHAT, GPT)).toContain("Unknown model");
+    expect(internals(off.agent).modelOverrides.has(OWNER)).toBe(false);
+    await off.agent.stop();
+
+    const on = setup({ runtimes: ON, channelAllowlists: { telegram: [GROUP_CHAT] } });
+    expect(await modelReply(on.tg, OWNER_CHAT, "openai/other")).toContain("Unknown model");
+    // The owner, in a group: that is the group's session.
+    expect(await modelReply(on.tg, GROUP_CHAT, GPT)).toContain("Unknown model");
+    expect(internals(on.agent).modelOverrides.size).toBe(0);
+    expect(await modelReply(on.tg, OWNER_CHAT, GPT)).toContain(`Switched to ${GPT}`);
+    expect(internals(on.agent).modelOverrides.get(OWNER)).toBe(GPT);
+    expect(JSON.parse(readFileSync(agentEnv.configFilePath, "utf-8"))).toMatchObject({ sessionModelOverrides: { [OWNER]: GPT } });
+    await on.agent.stop();
+  });
+
+  it("lists the ids the conversation may be put on, for the owner's own conversation only", async () => {
+    const { agent, tg } = setup({ runtimes: ON, channelAllowlists: { telegram: [GROUP_CHAT] } });
+    expect(await modelReply(tg, OWNER_CHAT)).toContain(`  ${GPT}`);
+    expect(await modelReply(tg, GROUP_CHAT)).not.toContain(GPT);
+    await modelReply(tg, OWNER_CHAT, GPT);
+    expect(await modelReply(tg, OWNER_CHAT)).toContain(`  ${GPT} (active)`);
+    // The web Study's picker offers the same.
+    expect(agent.webModelView(OWNER).options.map((option) => option.id)).toContain(GPT);
+    expect(agent.webModelView(OWNER).model).toEqual({ id: GPT, label: GPT });
+    expect(agent.webModelView(GROUP).options.map((option) => option.id)).not.toContain(GPT);
+    await agent.stop();
+
+    const off = setup({ runtimes: { opencode: { enabled: false, models: [GPT] } } });
+    expect(await modelReply(off.tg, OWNER_CHAT)).not.toContain(GPT);
+    expect(off.agent.webModelView(OWNER).options.map((option) => option.id)).not.toContain(GPT);
+    // Claude models only, as before: the picker's list is unchanged without the extra argument.
+    expect(off.agent.webModelView(OWNER).options).toEqual(describeSessionModel(new Map(), OWNER, false).options);
+    await off.agent.stop();
+  });
+
+  it("the web switch follows the same rules", async () => {
+    const { agent } = setup({ runtimes: ON });
+    expect(agent.switchModelFromWeb(GROUP, GPT, mockConfig.model)).toMatchObject({ ok: false, reason: "unknown_model" });
+    expect(agent.switchModelFromWeb(OWNER, "openai/other", mockConfig.model)).toMatchObject({ ok: false, reason: "unknown_model" });
+    expect(agent.switchModelFromWeb(OWNER, GPT, mockConfig.model)).toMatchObject({ ok: true, model: GPT, changed: true });
+    await agent.stop();
+  });
+});
+
+describe("/summon and a conversation on OpenCode", () => {
+  it("refuses /summon while the owner's conversation is set to an OpenCode model", async () => {
+    const { agent, tg } = setup({ sessionModelOverrides: { [OWNER]: GPT }, runtimes: ON, channelAllowlists: { telegram: [GROUP_CHAT] } });
+    await tg.simulateCommand("summon", GROUP_CHAT, "Owner", undefined, OWNER_CHAT);
+    expect(tg.delivered.at(-1)).toMatchObject({ chatId: GROUP_CHAT });
+    expect(tg.delivered.at(-1)!.text).toContain("Switch to a Claude model first");
+    expect(internals(agent).router.getSummonedIdentity("telegram", GROUP_CHAT)).toBeUndefined();
+    await agent.stop();
+  });
+
+  it("allows /summon on a Claude model, with the switch on or off", async () => {
+    for (const runtimes of [ON, { opencode: { enabled: false, models: [GPT] } }]) {
+      const { agent, tg } = setup({ runtimes, channelAllowlists: { telegram: [GROUP_CHAT] } });
+      await tg.simulateCommand("summon", GROUP_CHAT, "Owner", undefined, OWNER_CHAT);
+      expect(internals(agent).router.getSummonedIdentity("telegram", GROUP_CHAT)).toBe("owner");
+      await agent.stop();
+    }
+  });
+
+  it("refuses a switch to an OpenCode model while a group is summoned in, from /model and from the web, and changes nothing", async () => {
+    const { agent, tg } = setup({ runtimes: ON, channelAllowlists: { telegram: [GROUP_CHAT] } });
+    await tg.simulateCommand("summon", GROUP_CHAT, "Owner", undefined, OWNER_CHAT);
+    tg.clearDelivered();
+    await tg.simulateCommand("model", OWNER_CHAT, "Owner", GPT, OWNER_CHAT);
+    expect(tg.delivered.at(-1)!.text).toContain("A group is summoned into this conversation");
+    expect(agent.switchModelFromWeb(OWNER, GPT, mockConfig.model)).toMatchObject({ ok: false, reason: "summon_active" });
+    expect(internals(agent).modelOverrides.has(OWNER)).toBe(false);
+    expect(JSON.parse(readFileSync(agentEnv.configFilePath, "utf-8"))).toEqual({});
+    // A Claude model is still fine.
+    expect(agent.switchModelFromWeb(OWNER, "claude-sonnet-5-5", mockConfig.model)).toMatchObject({ ok: true });
+    // And once the group is dismissed, so is the OpenCode one.
+    await tg.simulateCommand("dismiss", GROUP_CHAT, "Owner", undefined, OWNER_CHAT);
+    expect(agent.switchModelFromWeb(OWNER, GPT, "claude-sonnet-5-5")).toMatchObject({ ok: true, model: GPT });
+    await agent.stop();
+  });
+
+  it("refuses a summoned group's message that reaches an OpenCode session anyway: no model call, a line to the group, a notice to the owner", async () => {
+    const { agent, tg } = setup({ sessionModelOverrides: { [OWNER]: GPT }, runtimes: ON, channelAllowlists: { telegram: [GROUP_CHAT] } });
+    await ownerTurnOnOpencode(agent, tg, 1, "Hello.");
+    // Past the command's refusal: a summon that was there before the model was (the config file edited by hand).
+    internals(agent).router.summonGroup("telegram", GROUP_CHAT);
+    tg.clearDelivered();
+    await tg.simulateMessage(groupMsg("what is in his calendar?"));
+    await drainQueue(agent);
+    expect(prompts()).toHaveLength(1);
+    expect(tg.delivered.find((d) => d.chatId === GROUP_CHAT)?.text).toBe("Busy right now — try again in a bit.");
+    expect(tg.delivered.find((d) => d.chatId === OWNER_CHAT)?.text).toContain("was not answered");
+    // The owner's own next message runs.
+    tg.clearDelivered();
+    await ownerTurnOnOpencode(agent, tg, 2, "Still here.");
+    expect(tg.delivered.filter((d) => d.chatId === OWNER_CHAT).map((d) => d.text)).toContain("Still here.");
+    await agent.stop();
+  });
+});
+
+describe("the OpenCode host service", () => {
+  it("loads the runtime at daemon start only with the switch on, and says so in the log when it is not installed", async () => {
+    resetConfig({ runtimes: { opencode: { enabled: false, models: [] } } });
+    const load = vi.fn(async () => ({ OpencodeRuntime: class {}, opencodeHostStarter: () => async () => ({}), loadOpencode: vi.fn(async () => ({})) }) as never);
+    const status = vi.fn(() => ({ state: "installed" as const, dir: "/r", pinned: "2.5.1", version: "2.5.1" }));
+    const off = new OpencodeHostService({ catalog: () => [], load, status });
+    expect(off.warm()).toBeUndefined();
+    expect(off.shutdown()).toBeUndefined();
+    expect(load).not.toHaveBeenCalled();
+    expect(status).not.toHaveBeenCalled();
+
+    resetConfig({ runtimes: ON });
+    const loadOpencode = vi.fn(async () => ({}));
+    const on = new OpencodeHostService({ catalog: () => [], load: (async () => ({ OpencodeRuntime: class {}, opencodeHostStarter: () => async () => ({}), loadOpencode })) as never, status });
+    await on.warm();
+    expect(loadOpencode).toHaveBeenCalledWith({ runtimeDir: "/r", dataDir: opencodeDataDir(mockConfig.tomoHome) });
+
+    const missing = new OpencodeHostService({ catalog: () => [], load, status: () => ({ state: "missing", dir: "/r", pinned: "2.5.1" }) });
+    await missing.warm();
+    expect(load).not.toHaveBeenCalled();
+    await expect(missing.runtime()).rejects.toThrow("the OpenCode runtime is not installed");
+    const outdated = new OpencodeHostService({ catalog: () => [], load, status: () => ({ state: "outdated", dir: "/r", pinned: "2.5.1", version: "2.4.0" }) });
+    await expect(outdated.runtime()).rejects.toThrow("is version 2.4.0, and this Tomo needs 2.5.1");
+    const broken = new OpencodeHostService({ catalog: () => [], load, status: () => ({ state: "broken", dir: "/r", pinned: "2.5.1", detail: "the install did not finish" }) });
+    await expect(broken.runtime()).rejects.toThrow("not usable (the install did not finish)");
+    expect(load).not.toHaveBeenCalled();
+  });
+
+  it("says why when the load at start failed, and does not try again", async () => {
+    resetConfig({ runtimes: ON });
+    const loadOpencode = vi.fn(async () => { throw new Error("bad module"); });
+    const service = new OpencodeHostService({
+      catalog: () => [],
+      load: (async () => ({ OpencodeRuntime: class {}, opencodeHostStarter: () => async () => ({}), loadOpencode })) as never,
+      status: () => ({ state: "installed", dir: "/r", pinned: "2.5.1", version: "2.5.1" }),
+    });
+    await service.warm();
+    await expect(service.runtime()).rejects.toThrow("was not loaded when Tomo started (it did not load: bad module)");
+    await service.warm();
+    expect(loadOpencode).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps what the load does to the environment from every child, from the load on and not before", async () => {
+    const { childEnv, inheritedEnv, OPENCODE_HOME_ENV_NAME, resetChildEnvForTests } = await import("../src/child-env.js");
+    resetChildEnvForTests();
+    vi.stubEnv(OPENCODE_HOME_ENV_NAME, "/the/owner/set/this");
+    vi.stubEnv("XDG_CONFIG_HOME", "/the/owner/config");
+    const status = () => ({ state: "installed" as const, dir: "/r", pinned: "2.5.1", version: "2.5.1" });
+    let duringImport: Array<NodeJS.ProcessEnv | undefined> = [];
+    const loadOpencode = vi.fn(async () => {
+      // As the loader: the folders for the length of the import, the home for good.
+      process.env.XDG_CONFIG_HOME = "/tomo/data/opencode/xdg/config";
+      process.env[OPENCODE_HOME_ENV_NAME] = "/tomo/data/opencode/home";
+      await Promise.resolve();
+      duringImport = [childEnv(), inheritedEnv()];
+      process.env.XDG_CONFIG_HOME = "/the/owner/config";
+      return {};
+    });
+    const load = (async () => ({ OpencodeRuntime: class {}, opencodeHostStarter: () => async () => ({}), loadOpencode })) as never;
+
+    resetConfig({ runtimes: { opencode: { enabled: false, models: [] } } });
+    new OpencodeHostService({ catalog: () => [], load, status }).warm();
+    expect(childEnv()[OPENCODE_HOME_ENV_NAME]).toBe("/the/owner/set/this");
+    expect(inheritedEnv()).toBeUndefined();
+
+    resetConfig({ runtimes: ON });
+    await new OpencodeHostService({ catalog: () => [], load, status }).warm();
+    expect(duringImport.map((env) => [env?.XDG_CONFIG_HOME, env?.[OPENCODE_HOME_ENV_NAME]])).toEqual([["/the/owner/config", "/the/owner/set/this"], ["/the/owner/config", "/the/owner/set/this"]]);
+    expect(process.env[OPENCODE_HOME_ENV_NAME]).toBe("/tomo/data/opencode/home");
+    expect(childEnv()[OPENCODE_HOME_ENV_NAME]).toBe("/the/owner/set/this");
+    // The import has ended: only the home variable is still the daemon's own.
+    process.env.XDG_CONFIG_HOME = "/changed/later";
+    expect(inheritedEnv()!.XDG_CONFIG_HOME).toBe("/changed/later");
+    resetChildEnvForTests();
+    vi.unstubAllEnvs();
+  });
+
+  it("keeps OpenCode's folders under Tomo's home", () => {
+    expect(opencodeDataDir("/home/tomo")).toBe("/home/tomo/data/opencode");
+    expect(opencodeStateDir("/home/tomo")).toBe("/home/tomo/data/opencode/state");
+  });
+
+  it("refuses after shutdown", async () => {
+    resetConfig({ runtimes: ON });
+    const service = new OpencodeHostService({ catalog: () => [], status: () => ({ state: "installed", dir: "/r", pinned: "2.5.1", version: "2.5.1" }) });
+    service.shutdown();
+    await expect(service.runtime()).rejects.toThrow("Session is closed");
+  });
+});
+
+describe("the shell environment of a session on OpenCode", () => {
+  it.each([
+    ["subscription sign-in", { method: "oauth" }],
+    ["an API key", { method: "api-key", apiKey: "sk-config" }],
+  ])("holds nothing the owner's Claude shell does not, and the same values (%s)", (_name, auth) => {
+    resetConfig({ auth } as never);
+    vi.stubEnv("ANTHROPIC_BASE_URL", "https://proxy.example");
+    vi.stubEnv("ANTHROPIC_API_KEY", "sk-inherited");
+    vi.stubEnv("TOMO_LOG_FILE", "/tmp/prod.log");
+    vi.stubEnv("TOMO_TEST_PASSTHROUGH", "yes");
+    try {
+      const shell = opencodeShellEnv(OWNER);
+      const claude = buildSdkEnv({ disableAutoCompact: false, model: mockConfig.model, sessionKey: OWNER });
+      for (const [name, value] of Object.entries(shell)) expect(claude[name], name).toBe(value);
+      expect(shell).not.toHaveProperty("ANTHROPIC_BASE_URL");
+      expect(shell).not.toHaveProperty("TOMO_LOG_FILE");
+      expect(shell.ANTHROPIC_API_KEY).toBe(auth.method === "api-key" ? "sk-config" : undefined);
+      expect(shell.TOMO_SESSION_KEY).toBe(OWNER);
+      expect(shell.TOMO_TEST_PASSTHROUGH).toBe("yes");
+      // What is left out is only what configures the Claude CLI itself.
+      const missing = Object.keys(claude).filter((name) => !(name in shell));
+      expect(missing.every((name) => name.startsWith("CLAUDE_CODE_") || name === "ENABLE_PROMPT_CACHING_1H"), missing.join(", ")).toBe(true);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("offers OpenCode's own tools the gates can judge, and none of the rest", () => {
+    expect([...OWNER_BUILTIN_TOOLS].sort()).toEqual(["edit", "glob", "grep", "patch", "read", "shell", "webfetch", "websearch", "write"]);
+  });
+});

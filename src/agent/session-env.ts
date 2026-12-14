@@ -7,6 +7,7 @@
  */
 
 import { TOMO_DAEMON_PID_ENV, TOMO_SESSION_KEY_ENV } from "../restart-reason.js";
+import { withoutDaemonOwnedEnv } from "../child-env.js";
 
 /**
  * Variables that describe THIS daemon process and must not reach a session's
@@ -21,7 +22,8 @@ export const DAEMON_ONLY_ENV = ["TOMO_LOG_FILE"] as const;
 
 export function withoutDaemonOnlyEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   for (const name of DAEMON_ONLY_ENV) delete env[name];
-  return env;
+  // The daemon's own once the OpenCode runtime is loaded (child-env.ts); untouched until then.
+  return withoutDaemonOwnedEnv(env);
 }
 
 /** Write the session's identity into `env` (in place); nothing without a key. */

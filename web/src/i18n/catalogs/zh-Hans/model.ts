@@ -4,6 +4,7 @@ import type { model as en } from "../en/model.js";
 export const model = {
   error: {
     turn_in_flight: "{{agent}} 正在回复中。等回复结束再试，什么都没改。",
+    summon_active: "有群召唤了这个对话，而这个模型不能处理群消息。请先在群里 /dismiss，什么都没改。",
     model_changed: "页面加载后模型已经变了。页面已刷新，看一下再试。",
     unknown_model: "{{agent}} 不认识这个模型名。请用列表里的别名或完整的模型 id。",
     owner_dm_only: "只有你自己的对话能在浏览器里切换。",

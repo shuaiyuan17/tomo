@@ -121,7 +121,7 @@ export interface WebModelAccess {
 /** HTTP status of each refused model switch; the reason is the error code. */
 const MODEL_REFUSAL_STATUS: Record<ModelSwitchRefusal, number> = {
   unknown_model: 422,
-  model_changed: 409, turn_in_flight: 409, persist_failed: 503,
+  model_changed: 409, turn_in_flight: 409, persist_failed: 503, summon_active: 409,
 };
 /** HTTP status of each refused voice language change; the reason is the error code. */
 const VOICE_REFUSAL_STATUS: Record<Exclude<VoiceSettingsChange, { ok: true }>["reason"], number> = {

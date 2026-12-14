@@ -15,7 +15,7 @@ import { writeRestartReasonFile } from "../restart-reason.js";
 import { DEFAULT_MODEL, MODEL_ALIASES, sameModel } from "../models.js";
 import { errorDetail } from "../i18n/error-detail.js";
 import { formatDateTime, formatLocale, formatNumber, joinText, ownerT, raw, type OwnerT, type OwnerText } from "../i18n/index.js";
-import { switchSessionModel, type ModelSwitchRefusal } from "./model-switch.js";
+import { switchSessionModel, type ModelSwitchRefusal, type ProviderModelRules } from "./model-switch.js";
 import { buildSessionCostReport } from "../costs.js";
 import { usageDataDir } from "../usage/dir.js";
 import { log } from "../logger.js";
@@ -33,6 +33,7 @@ import { formatTaskList, startOfLocalDay } from "./tasks-command.js";
 import { parseTodoArgs, runTodoCommand, todoUnavailable, todoUsage } from "./todo-command.js";
 import { TodoStore } from "../todos/store.js";
 import { RELAUNCH_ON_EXIT_ENV } from "../startup-errors.js";
+import { inheritedEnv } from "../child-env.js";
 
 /** Back up ~/.tomo/config.json before a programmatic rewrite. */
 export { backupConfigFile } from "./model-switch.js";
@@ -45,6 +46,7 @@ function modelRefusalText(t: OwnerT<"commands">, reason: ModelSwitchRefusal, arg
     // Only reachable with options /model does not pass.
     case "turn_in_flight": return t("model.turnInFlight");
     case "model_changed": return t("model.modelChanged");
+    case "summon_active": return t("model.summonActive", { model: arg });
   }
 }
 
@@ -57,6 +59,8 @@ export interface ChatCommandDeps {
   pauses: PauseStore;
   /** Shared with the Agent — per-session model overrides read at session create time. */
   modelOverrides: Map<string, string>;
+  /** `provider/model` ids and what they mean for `/model` and `/summon` (model-switch.ts). Absent: none is accepted. */
+  providerModels?: ProviderModelRules;
   closeForNewSession(key: string): void;
   /** Close a session whose conversation goes on in the next one (LiveSessionManager.closeToResume). */
   closeToResume(key: string): void;
@@ -228,6 +232,10 @@ export class ChatCommandHandler {
         for (const [shortName, fullName] of Object.entries(MODEL_ALIASES)) {
           lines.push(sameModel(fullName, current) ? t("model.aliasActive", { alias: shortName, model: fullName }) : t("model.alias", { alias: shortName, model: fullName }));
         }
+        // The models of the other runtime this conversation may be put on (none unless it is the owner's and the runtime is on).
+        for (const model of this.deps.providerModels?.listed(key) ?? []) {
+          lines.push(sameModel(model, current) ? t("model.listedActive", { model }) : t("model.listed", { model }));
+        }
         lines.push(t("model.directIds", { example: DEFAULT_MODEL }));
         await this.reply(channel, chatId, joinText(lines));
         return;
@@ -235,7 +243,8 @@ export class ChatCommandHandler {
 
       // No turn-in-flight check here: /model has always switched at once.
       const outcome = switchSessionModel({ modelOverrides: this.deps.modelOverrides,
-        closeToResume: (sessionKey) => this.deps.closeToResume(sessionKey) }, key, arg);
+        closeToResume: (sessionKey) => this.deps.closeToResume(sessionKey),
+        ...(this.deps.providerModels ? { providerModels: this.deps.providerModels } : {}) }, key, arg);
       if (!outcome.ok) {
         await this.reply(channel, chatId, modelRefusalText(t, outcome.reason, arg));
         return;
@@ -531,6 +540,15 @@ export class ChatCommandHandler {
       return;
     }
 
+    // A session on OpenCode has the owner's full prompt and no other: a
+    // group's turn would be refused there (LiveSessionManager.refuseForeignTurn),
+    // so the summon is refused here, where the owner can do something about it.
+    if (this.deps.providerModels?.sessionOn(dmSessionKeyForIdentity(identity.name))) {
+      log.info({ channel: channel.name, chatId, identity: identity.name }, "/summon refused (the owner's conversation runs on OpenCode)");
+      await this.reply(channel, chatId, t("summon.otherRuntime"));
+      return;
+    }
+
     this.deps.router.summonGroup(channel.name, chatId);
     const expiryNote = config.summonExpiryMinutes > 0
       ? ` or after ${config.summonExpiryMinutes} minutes of group inactivity`
@@ -752,6 +770,7 @@ export class ChatCommandHandler {
       const child = spawn(process.execPath, [cli, "restart"], {
         detached: true,
         stdio: "ignore",
+        env: inheritedEnv(),
       });
       child.unref();
     }, 100);

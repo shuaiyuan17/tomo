@@ -154,29 +154,6 @@ export function sdkOptions(
   const sessionPrompt = buildSessionPrompt(sessionContext);
   const { isGroup } = sessionPrompt;
 
-  // Why `memory/private/` is closed for the turn in flight — or null when it is
-  // open. INSTALLED FOR EVERY SESSION, and resolved per tool call rather than
-  // here: these options, and the hooks built from them, are assembled once when
-  // the live session is created (live-session-manager.ts), while a dm:
-  // session's entitlement changes turn to turn. The old
-  // `guardPrivateMemory: isGroup` decided it once, at creation, from the
-  // session key alone — and `isGroupSessionKey("dm:owner")` is false for
-  // exactly the turns a SUMMONED group is steering, so the guard was not
-  // installed at all for them.
-  //
-  // The rule itself lives in `privateMemoryBarFor` so the outbound side
-  // (delivery-pipeline.ts, which drops private MEDIA: attachments on a barred
-  // turn) decides it from the same function rather than a second copy.
-  const ownAudienceTurn = sessionContext?.isOwnAudienceTurn;
-  const privateMemoryBar = (): PrivateMemoryBar | null => privateMemoryBarFor(isGroup, ownAudienceTurn);
-
-  // Per-subagent-type permission scoping. Read from config PER TOOL CALL, not
-  // snapshotted here, for the same reason `privateMemoryBar` is a getter: these
-  // options are assembled once when the live session is created and live as
-  // long as the session does. The main thread is unaffected — the guard returns
-  // early when the SDK reports no `agent_id`.
-  const agentProfile = (agentType: string): AgentProfile | undefined => config.agentProfiles[agentType];
-
   const configuredMcpServers = Object.fromEntries(
     Object.entries(config.mcpServers ?? {}).map(([name, entry]) => [name, entry.server]),
   ) as Record<string, McpServerConfig>;
@@ -348,34 +325,10 @@ export function sdkOptions(
     // model ends it, or goes silent past the live-session timeout; a task
     // that keeps going is stopped between turns (the active-hours cap, the
     // quota gate, the no-progress / failed-turn pauses).
-    ...buildHooksOption({
-      sessionKey: sessionContext?.sessionKey,
-      privateMemoryBar,
-      agentProfile,
-      undeliveredReply: sessionContext?.undeliveredReply,
-      backgroundLaunchDenial: sessionContext?.backgroundLaunchDenial,
-      spawnDenial: sessionContext?.spawnDenial,
-      onCompacted: sessionContext?.onCompacted,
-      resumeGate: sessionContext?.resumeGate,
-      // Resolved at spawn (above) and handed to the guard as a getter, so the
-      // barred-turn Bash arm can spot a plugin that ships PreToolUse hooks
-      // without re-resolving install paths on every tool call.
-      pluginDirs: () => plugins.map((entry) => entry.path),
-      // Read from config per call, not snapshotted: a config reload mid-session
-      // takes effect on the next tool call rather than the next session.
-      // The legacy `groupShellAllowlist` is folded in on read (unsandboxed).
-      groupSandbox: sessionContext?.groupSandbox ?? (() => effectiveGroupSandbox(config.groupSandbox, config.groupShellAllowlist)),
-      noteCall: sessionContext?.noteSandboxedCall,
-      // Which group is steering a summoned turn, so the group's entry is judged
-      // against that group's key rather than the owner's dm: key.
-      scopedCallerKey: sessionContext?.scopedCallerKey,
-      credentialBroker: config.credentialBroker?.enabled === true,
-      todosDir: () => todosDir(),
-      dbPath: () => config.dbPath,
-      subsessionMemoryGuard: subsession !== undefined,
-      subagentTaskToolGuard: unattended,
-      memoryStoreGuard: () => config.memory?.storeGuard ?? "enforce",
-    }),
+    // Resolved at spawn (above) and handed to the guard as a getter, so the
+    // barred-turn Bash arm can spot a plugin that ships PreToolUse hooks
+    // without re-resolving install paths on every tool call.
+    ...buildHooksOption(sessionHookArgs(sessionContext, { isGroup, pluginDirs: () => plugins.map((entry) => entry.path) })),
     ...(resumeSessionId ? { resume: resumeSessionId } : sessionContext?.newSdkSessionId ? { sessionId: sessionContext.newSdkSessionId } : {}),
     env: sdkEnv,
     // Steering needs the CLI to re-emit consumed user messages as
@@ -491,6 +444,69 @@ export function buildSdkEnv(args: {
     env.ENABLE_PROMPT_CACHING_1H = "1";
   }
   return env;
+}
+
+/**
+ * What a session's hooks are built from (`installedHooks`): the one place
+ * that turns a `SessionContext` into `BuildHooksArgs`, for `sdkOptions` here
+ * and for a runtime that takes the same gates as a list (`sessionToolGates`,
+ * tool-gates.ts). `isGroup`: `isGroupSession(sessionContext)`.
+ */
+export function sessionHookArgs(
+  sessionContext: SessionContext | undefined,
+  session: { isGroup: boolean; pluginDirs: () => readonly string[] },
+): BuildHooksArgs {
+  const { isGroup } = session;
+  const subsession = sessionContext?.subsession;
+  const unattended = subsession !== undefined || (sessionContext !== undefined && isTaskSessionKey(sessionContext.sessionKey));
+  // Why `memory/private/` is closed for the turn in flight — or null when it is
+  // open. INSTALLED FOR EVERY SESSION, and resolved per tool call rather than
+  // here: these options, and the hooks built from them, are assembled once when
+  // the live session is created (live-session-manager.ts), while a dm:
+  // session's entitlement changes turn to turn. The old
+  // `guardPrivateMemory: isGroup` decided it once, at creation, from the
+  // session key alone — and `isGroupSessionKey("dm:owner")` is false for
+  // exactly the turns a SUMMONED group is steering, so the guard was not
+  // installed at all for them.
+  //
+  // The rule itself lives in `privateMemoryBarFor` so the outbound side
+  // (delivery-pipeline.ts, which drops private MEDIA: attachments on a barred
+  // turn) decides it from the same function rather than a second copy.
+  const ownAudienceTurn = sessionContext?.isOwnAudienceTurn;
+  const privateMemoryBar = (): PrivateMemoryBar | null => privateMemoryBarFor(isGroup, ownAudienceTurn);
+
+  // Per-subagent-type permission scoping. Read from config PER TOOL CALL, not
+  // snapshotted here, for the same reason `privateMemoryBar` is a getter: these
+  // options are assembled once when the live session is created and live as
+  // long as the session does. The main thread is unaffected — the guard returns
+  // early when the SDK reports no `agent_id`.
+  const agentProfile = (agentType: string): AgentProfile | undefined => config.agentProfiles[agentType];
+
+  return {
+    sessionKey: sessionContext?.sessionKey,
+    privateMemoryBar,
+    agentProfile,
+    undeliveredReply: sessionContext?.undeliveredReply,
+    backgroundLaunchDenial: sessionContext?.backgroundLaunchDenial,
+    spawnDenial: sessionContext?.spawnDenial,
+    onCompacted: sessionContext?.onCompacted,
+    resumeGate: sessionContext?.resumeGate,
+    pluginDirs: session.pluginDirs,
+    // Read from config per call, not snapshotted: a config reload mid-session
+    // takes effect on the next tool call rather than the next session.
+    // The legacy `groupShellAllowlist` is folded in on read (unsandboxed).
+    groupSandbox: sessionContext?.groupSandbox ?? (() => effectiveGroupSandbox(config.groupSandbox, config.groupShellAllowlist)),
+    noteCall: sessionContext?.noteSandboxedCall,
+    // Which group is steering a summoned turn, so the group's entry is judged
+    // against that group's key rather than the owner's dm: key.
+    scopedCallerKey: sessionContext?.scopedCallerKey,
+    credentialBroker: config.credentialBroker?.enabled === true,
+    todosDir: () => todosDir(),
+    dbPath: () => config.dbPath,
+    subsessionMemoryGuard: subsession !== undefined,
+    subagentTaskToolGuard: unattended,
+    memoryStoreGuard: () => config.memory?.storeGuard ?? "enforce",
+  };
 }
 
 /** Combine the session's hooks (the undelivered-reply nudge, the credential

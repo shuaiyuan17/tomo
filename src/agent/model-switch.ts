@@ -6,6 +6,7 @@ import { backupFileIfExistsSync, writeJsonAtomicSync } from "../fs-utils.js";
 import { log } from "../logger.js";
 import { MODEL_ALIASES, canonicalModelId, modelLabel, resolveModelName, sameModel } from "../models.js";
 import type { WebModelView } from "../web/protocol.js";
+import { isProviderModelId } from "../runtime/model-ref.js";
 import { effectiveEffort } from "./effort.js";
 
 /**
@@ -30,7 +31,9 @@ export type ModelSwitchRefusal =
   /** `hasTurnInFlight` was given and says a turn is running on the session. */
   | "turn_in_flight"
   /** config.json could not be read or written; the model is unchanged. */
-  | "persist_failed";
+  | "persist_failed"
+  /** A `provider/model` id was asked for while a group is summoned into the conversation. */
+  | "summon_active";
 
 export type ModelSwitchOutcome =
   | { ok: true; model: string; previous: string; changed: boolean }
@@ -47,6 +50,20 @@ export interface ModelSwitchDeps {
    * command does not pass it: `/model` keeps its long-standing behaviour.
    */
   hasTurnInFlight?(key: string): boolean;
+  /** `provider/model` ids (a model of another runtime). Absent: none is accepted, as before there was a second runtime. */
+  providerModels?: ProviderModelRules;
+}
+
+/** What a model picker asks about `provider/model` ids, per session key (Agent.providerModels). */
+export interface ProviderModelRules {
+  /** May `key` be put on `model`? Only the owner's own conversation, on a listed model, with the runtime switched on. */
+  accept(key: string, model: string): boolean;
+  /** The ids `key` may be put on: what a picker lists. */
+  listed(key: string): readonly string[];
+  /** A group is summoned into `key`'s conversation right now. */
+  summonActive(key: string): boolean;
+  /** `key`'s conversation is set to run on such a model now. */
+  sessionOn(key: string): boolean;
 }
 
 export interface ModelSwitchOptions {
@@ -69,7 +86,8 @@ export function validateModelChoice(input: string, acceptProviderModel?: (model:
 }
 
 export function switchSessionModel(deps: ModelSwitchDeps, key: string, input: string, options: ModelSwitchOptions = {}): ModelSwitchOutcome {
-  const target = validateModelChoice(input);
+  const rules = deps.providerModels;
+  const target = validateModelChoice(input, rules && ((model) => rules.accept(key, model)));
   if (!target.ok) return target;
   const previous = currentSessionModel(deps.modelOverrides, key);
   if (options.expectedCurrent !== undefined && !sameModel(previous, options.expectedCurrent)) {
@@ -78,6 +96,10 @@ export function switchSessionModel(deps: ModelSwitchDeps, key: string, input: st
   if (options.unchangedIsNoop && sameModel(previous, target.model)) {
     return { ok: true, model: target.model, previous, changed: false };
   }
+  // A session on a `provider/model` id has the owner's full prompt only, and
+  // a summoned group's turn may not run on that (see `/summon`, refused the
+  // other way round). Only reachable with `rules`: no such id validates without them.
+  if (rules && isProviderModelId(target.model) && rules.summonActive(key)) return { ok: false, reason: "summon_active", model: target.model };
   // Checked last, right before the synchronous write and close: no turn can
   // start in between on this (single) event loop.
   if (deps.hasTurnInFlight?.(key)) return { ok: false, reason: "turn_in_flight", model: target.model };
@@ -101,7 +123,7 @@ export function modelChoices(): Array<{ id: string; label: string; aliases: stri
 }
 
 /** What the web Study's Model page shows for a session key (no browser session id or write access: the caller adds those). */
-export function describeSessionModel(overrides: ReadonlyMap<string, string>, key: string, busy: boolean): Omit<WebModelView, "sessionId" | "writable"> {
+export function describeSessionModel(overrides: ReadonlyMap<string, string>, key: string, busy: boolean, providerModels: readonly string[] = []): Omit<WebModelView, "sessionId" | "writable"> {
   // A stored alias or an older config's `claude-opus-5-5[1m]` is shown as the
   // full id the options use, so the picker marks it current.
   const current = canonicalModelId(currentSessionModel(overrides, key));
@@ -112,7 +134,8 @@ export function describeSessionModel(overrides: ReadonlyMap<string, string>, key
     overridden: overrides.has(key),
     effort: effectiveEffort(config, key),
     busy,
-    options: modelChoices(),
+    // After the Claude models: the `provider/model` ids this conversation may be put on (none unless the caller lists them).
+    options: [...modelChoices(), ...providerModels.map((id) => ({ id, label: modelLabel(id), aliases: [] }))],
   };
 }
 

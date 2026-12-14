@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { writeJsonAtomicSync } from "../fs-utils.js";
 import { isCredentialName, KEYCHAIN_SERVICE } from "./names.js";
+import { inheritedEnv } from "../child-env.js";
 
 export interface CredentialBackend {
   /** Stores the value, replacing any existing one. */
@@ -57,7 +58,7 @@ export class KeychainBackend implements CredentialBackend {
 
   private run(args: string[], stdin?: string): Promise<{ code: number | null; stdout: string }> {
     return new Promise((resolve, reject) => {
-      const child = spawn(this.securityPath, args, { stdio: [stdin === undefined ? "ignore" : "pipe", "pipe", "ignore"] });
+      const child = spawn(this.securityPath, args, { stdio: [stdin === undefined ? "ignore" : "pipe", "pipe", "ignore"], env: inheritedEnv() });
       const chunks: Buffer[] = [];
       child.stdout?.on("data", (chunk: Buffer) => chunks.push(chunk));
       const timer = setTimeout(() => {

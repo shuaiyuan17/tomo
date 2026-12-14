@@ -8,6 +8,7 @@ registerNamespace("model", enModel, zhModel);
 /** What the Study's Model page says when a switch is refused, by error code. */
 const MODEL_ERRORS: Record<string, `model:error.${string}`> = {
   turn_in_flight: "model:error.turn_in_flight",
+  summon_active: "model:error.summon_active",
   model_changed: "model:error.model_changed",
   unknown_model: "model:error.unknown_model",
   owner_dm_only: "model:error.owner_dm_only",

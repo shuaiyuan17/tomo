@@ -24,6 +24,7 @@ import { createHash, type Hash } from "node:crypto";
 import { z } from "zod";
 import { log } from "../../logger.js";
 import { normalizeTimeoutMs } from "../turn-timeouts.js";
+import { childEnv } from "../../child-env.js";
 
 export const ACP_PROTOCOL_VERSION = 1;
 /** A line longer than this from the agent ends the connection (a runaway or a wrong program). */
@@ -203,7 +204,7 @@ export class AcpConnection {
   static start(spec: AcpSpawnSpec, handlers: AcpHandlers, promptIdleMs?: number): AcpConnection {
     const child = spawn(spec.command, spec.args, {
       cwd: spec.cwd,
-      env: { ...process.env, ...spec.env },
+      env: { ...childEnv(), ...spec.env },
       stdio: ["pipe", "pipe", "pipe"],
       detached: true,
     });

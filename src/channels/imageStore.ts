@@ -13,6 +13,7 @@ import {
   shortGuid,
   writeWithoutOverwrite,
 } from "./attachment-write.js";
+import { inheritedEnv } from "../child-env.js";
 
 /** Largest image read into memory. Above a document's cap: RAW photos and long
  *  screenshots run to tens of megabytes. */
@@ -313,7 +314,7 @@ export async function normalizeJpegBuffer(buffer: Buffer, mimeType: string): Pro
     // child cannot be killed, which is the part that actually protects the
     // FIFO. Either way the catch below returns the original bytes.
     await Promise.race([
-      execFileP("sips", [...sipsArgs, tmpPath], { timeout: SIPS_TIMEOUT_MS, killSignal: "SIGKILL" }),
+      execFileP("sips", [...sipsArgs, tmpPath], { timeout: SIPS_TIMEOUT_MS, killSignal: "SIGKILL", env: inheritedEnv() }),
       new Promise<never>((_, reject) => {
         deadline = setTimeout(
           () => reject(new Error(`sips orientation normalize did not exit within ${SIPS_TIMEOUT_MS + 5_000}ms`)),

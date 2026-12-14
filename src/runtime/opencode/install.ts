@@ -27,6 +27,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { acquireMaintenanceLock } from "../../db/lock.js";
 import { isEnoent } from "../../fs-utils.js";
+import { parseBoolLike } from "../../bool-like.js";
 
 export const OPENCODE_SDK_PACKAGE = "@opencode/sdk";
 /** The version this build of Tomo runs on. Equal to the pin in contrib/opencode-runtime/package.json (tests/opencode-install.test.ts). */
@@ -235,12 +236,13 @@ function ownFolder(path: string): void {
 
 /**
  * Whether the owner turned the OpenCode runtime on, read from config.json as
- * written. Deliberately not through the validated config: anything but a
- * literal `runtimes.opencode.enabled: true` is "off".
+ * written, with the reading the daemon's config gives the same value
+ * (`parseBoolLike`: `true`, or "yes"/"on"/"true"/"1"). Anything the config
+ * would refuse and fall back from is "off", as the default is.
  */
 export function opencodeEnabledInRawConfig(raw: unknown): boolean {
   const runtimes = field(raw, "runtimes");
-  return field(field(runtimes, "opencode"), "enabled") === true;
+  return parseBoolLike(field(field(runtimes, "opencode"), "enabled")) === true;
 }
 
 function field(value: unknown, key: string): unknown {

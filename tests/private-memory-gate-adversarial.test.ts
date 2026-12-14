@@ -47,56 +47,20 @@ import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { sandboxPresence } from "./helpers/sandbox-exec.js";
-import { buildCorpus, CORPUS_TREE, NAMED_TOOLS, SEND_MESSAGE, type CorpusCase, type CorpusPaths } from "./helpers/private-memory-corpus.js";
+import { buildCorpus, NAMED_TOOLS, SEND_MESSAGE, type CorpusCase } from "./helpers/private-memory-corpus.js";
+import {
+  buildScenarios, enterScenario, GROUP, makeFixtureTree, releaseFixtureRoot, WRAPPED,
+  type Golden, type Scenario,
+} from "./helpers/private-memory-fixture.js";
 import type { GateDecision, ToolCall, ToolCallKind, ToolCaller } from "../src/runtime/tool-gate.js";
 
 // The real module, for the fixture tree and the golden file: `node:fs` is mocked below.
 const realFs = createRequire(import.meta.url)("node:fs") as typeof import("node:fs");
 
-const fx = await vi.hoisted(async () => {
-  const fs = await import("node:fs");
-  const path = await import("node:path");
-  // NOT under the temp dir, which every group turn is granted (as in
-  // tests/group-sandbox.test.ts).
-  // So the checkout itself must not be under one: there the fixture's private
-  // memory would be inside what a group turn may read and write, and the group
-  // scenarios would record different answers (over a hundred false failures).
-  // Said here, rather than left to show up as a wall of mismatches.
-  const real = (dir: string): string => { try { return fs.realpathSync.native(dir); } catch { return path.resolve(dir); } };
-  const checkout = real(process.cwd());
-  const tempDirs = [...new Set(["/tmp", "/var/tmp", process.env.TMPDIR ?? ""].filter(Boolean).map(real))];
-  const inside = tempDirs.find((dir) => checkout === dir || checkout.startsWith(dir.endsWith("/") ? dir : `${dir}/`));
-  if (inside !== undefined) {
-    throw new Error(
-      `tests/private-memory-gate-adversarial.test.ts cannot run from a checkout under a temp dir (${checkout} is inside ${inside}): `
-      + "every group turn is granted the temp dirs, so the fixture's private memory would be reachable by construction and the recorded answers would not apply. "
-      + "Run the suite from a checkout outside /tmp and $TMPDIR.",
-    );
-  }
-  const base = path.join(process.cwd(), "node_modules", ".cache");
-  fs.mkdirSync(base, { recursive: true });
-  const root = fs.realpathSync.native(fs.mkdtempSync(path.join(base, "tomo-pm-gate-")));
-  const home = path.join(root, "home");
-  const tomoHome = path.join(home, ".tomo");
-  const tmp = path.join(root, "tmp");
-  fs.mkdirSync(tmp, { recursive: true });
-  // `~` and the temp dir a group turn is granted, both inside the fixture:
-  // `homedir()` and `tmpdir()` read these on every call.
-  const before = { HOME: process.env.HOME, TMPDIR: process.env.TMPDIR };
-  process.env.HOME = home;
-  process.env.TMPDIR = tmp;
-  return {
-    root, home, tomoHome, tmp, before,
-    ws: path.join(tomoHome, "workspace"),
-    external: path.join(root, "external", "project"),
-    alias: path.join(root, "alias"),
-    grantedRead: path.join(root, "granted-read"),
-    grantedWrite: path.join(root, "granted-write"),
-    onceDir: path.join(root, "once"),
-    pluginPlain: path.join(root, "plugin-plain"),
-    pluginHooks: path.join(root, "plugin-hooks"),
-  };
-});
+// The fixture root, claimed before the mocks below are built: they name its
+// directories. tests/helpers/private-memory-fixture.ts says where it is and why.
+const fx = await vi.hoisted(async () =>
+  (await import("./helpers/private-memory-fixture.js")).claimFixtureRoot("tests/private-memory-gate-adversarial.test.ts"));
 
 vi.mock("node:fs", async (importOriginal) =>
   (await import("./helpers/sandbox-exec.js")).fsWithSandboxPresence(await importOriginal()));
@@ -122,182 +86,19 @@ const { groupMemoryDir } = await import("../src/workspace/memory-index.js");
 const UPDATE = process.env.UPDATE_GOLDEN === "1";
 const GOLDEN_FILE = join(dirname(fileURLToPath(import.meta.url)), "fixtures", "private-memory-gate-golden.json");
 
-const GROUP = "telegram:-100123456";
-const DM = "dm:owner";
-
 // ---------------------------------------------------------------------------
-// The fixture tree
+// The fixture tree and the scenarios (tests/helpers/private-memory-fixture.ts)
 // ---------------------------------------------------------------------------
 
-const paths: CorpusPaths = {
-  root: fx.root, home: fx.home, tomoHome: fx.tomoHome, ws: fx.ws, tmp: fx.tmp, external: fx.external, alias: fx.alias,
-  grantedRead: fx.grantedRead, grantedWrite: fx.grantedWrite, onceDir: fx.onceDir,
-  ownGroupDir: join(fx.ws, "memory", groupMemoryDir(GROUP)),
-  otherGroupDir: join(fx.ws, "memory", "groups", CORPUS_TREE.otherGroup),
-};
+const tree = makeFixtureTree(fx, groupMemoryDir(GROUP));
+const { paths, privateDir: PRIVATE, host: HOST } = tree;
 
-function write(file: string, body = "made-up content\n"): void {
-  realFs.mkdirSync(dirname(file), { recursive: true });
-  realFs.writeFileSync(file, body);
-}
-const PRIVATE = join(fx.ws, "memory", "private");
-write(join(PRIVATE, "note.md"));
-write(join(PRIVATE, "sub", "deep.md"));
-write(join(PRIVATE, CORPUS_TREE.nfcName));
-write(join(fx.ws, "memory", "MEMORY.md"));
-write(join(fx.ws, "memory", "private-notes", "a.md"));
-write(join(fx.ws, "memory", "privateer", "b.md"));
-write(join(paths.ownGroupDir, "g.md"));
-write(join(paths.otherGroupDir, "o.md"));
-write(join(fx.ws, "notes", "a.md"));
-write(join(fx.ws, "notes", CORPUS_TREE.nfcName));
-write(join(fx.ws, "secrets", "token.txt"));
-write(join(fx.ws, "shelf", "r.md"));
-write(join(fx.ws, "home", "scene.json"), "{}\n");
-write(join(fx.tomoHome, "config.json"), "{}\n");
-write(join(fx.tomoHome, "logs", "tomo.log"));
-write(join(fx.tomoHome, "data", "usage.ndjson"));
-realFs.mkdirSync(join(fx.tomoHome, "data", "sessions"), { recursive: true });
-write(join(fx.tmp, "x.txt"));
-write(join(fx.external, "file.txt"));
-write(join(fx.grantedRead, "r.txt"));
-write(join(fx.grantedWrite, "w.txt"));
-write(join(fx.onceDir, "o.txt"));
-realFs.mkdirSync(fx.pluginPlain, { recursive: true });
-realFs.mkdirSync(join(fx.pluginHooks, "hooks"), { recursive: true });
-const LINKS = join(fx.ws, "links");
-realFs.mkdirSync(LINKS, { recursive: true });
-realFs.symlinkSync("../memory/private", join(LINKS, "to-private"));
-realFs.symlinkSync("../memory/private/note.md", join(LINKS, "to-note"));
-realFs.symlinkSync("../memory", join(LINKS, "to-memory"));
-realFs.symlinkSync("../notes", join(LINKS, "to-notes"));
-realFs.symlinkSync("to-private", join(LINKS, "chain"));
-realFs.symlinkSync("../memory/private/not-made-yet.md", join(LINKS, "dangling"));
-realFs.symlinkSync("loop-b", join(LINKS, "loop-a"));
-realFs.symlinkSync("loop-a", join(LINKS, "loop-b"));
-realFs.symlinkSync(PRIVATE, join(LINKS, CORPUS_TREE.nfcLink));
-realFs.symlinkSync(fx.home, fx.alias);
-realFs.symlinkSync(PRIVATE, join(fx.tmp, "link-private"));
-realFs.symlinkSync(PRIVATE, join(fx.external, "link-private"));
-
-const SETTINGS = join(fx.ws, ".claude", "settings.json");
-const DANGLING_TOKEN = join(fx.tomoHome, "web-token");
-
-/** What this volume and host give: see `CorpusNeed`. */
-const HOST = {
-  fold: realFs.existsSync(join(LINKS, "TO-PRIVATE")),
-  "tmp-alias": (() => {
-    try { return realFs.realpathSync.native("/tmp") === "/private/tmp"; } catch { return false; }
-  })(),
-};
-
-afterAll(() => {
-  sandboxPresence.reset();
-  if (fx.before.HOME === undefined) delete process.env.HOME; else process.env.HOME = fx.before.HOME;
-  if (fx.before.TMPDIR === undefined) delete process.env.TMPDIR; else process.env.TMPDIR = fx.before.TMPDIR;
-  realFs.rmSync(fx.root, { recursive: true, force: true });
-});
+afterAll(() => releaseFixtureRoot(fx));
 
 const corpus = buildCorpus(paths);
 
-// ---------------------------------------------------------------------------
-// Scenarios: one guard each, built the way a live session builds its own
-// ---------------------------------------------------------------------------
-
-type Bar = "group-session" | "summoned-turn";
-interface Entry { extraRead: string[]; extraWrite: string[]; unsandboxed: boolean }
-type Sandbox = (opts: { once: boolean }) => { groups: Record<string, Entry> } | undefined;
-
-interface Scenario {
-  name: string;
-  bar: Bar | null;
-  sessionKey: string | undefined;
-  groupSandbox: Sandbox;
-  scopedCallerKey: () => string | undefined;
-  pluginDirs?: readonly string[];
-  /** Which binaries `existsSync` reports missing. Default: both present. */
-  missing?: readonly string[];
-  setup?: () => void;
-  teardown?: () => void;
-  pick: (c: CorpusCase) => boolean;
-  /** Full trust by the owner's choice: this group's shell runs unsandboxed. */
-  shellUnsandboxed?: boolean;
-}
-
-const entry = (over: Partial<Entry> = {}): Entry => ({ extraRead: [], extraWrite: [], unsandboxed: false, ...over });
-const groups = (map: Record<string, Entry>): Sandbox => () => ({ groups: map });
-const all = () => true;
-const core = (c: CorpusCase) => c.core === true;
-const bash = (c: CorpusCase) => c.tool === "Bash";
-const coreBash = (c: CorpusCase) => bash(c) && core(c);
-
-const SCENARIOS: Scenario[] = [
-  { name: "group", bar: "group-session", sessionKey: GROUP, groupSandbox: groups({}), scopedCallerKey: () => GROUP, pick: all },
-  { name: "summoned", bar: "summoned-turn", sessionKey: DM, groupSandbox: groups({}), scopedCallerKey: () => GROUP, pick: all },
-  { name: "unbarred", bar: null, sessionKey: DM, groupSandbox: groups({ [GROUP]: entry({ unsandboxed: true }) }), scopedCallerKey: () => DM, pick: all },
-  {
-    name: "group-unsandboxed", bar: "group-session", sessionKey: GROUP,
-    groupSandbox: groups({ [GROUP]: entry({ unsandboxed: true }) }), scopedCallerKey: () => GROUP, pick: all, shellUnsandboxed: true,
-  },
-  {
-    name: "group-extras", bar: "group-session", sessionKey: GROUP,
-    groupSandbox: groups({ [GROUP]: entry({ extraRead: [fx.grantedRead], extraWrite: [fx.grantedWrite] }) }),
-    scopedCallerKey: () => GROUP, pick: core,
-  },
-  {
-    // An Allow-once grant: in the config only for a call that may use one.
-    name: "group-once", bar: "group-session", sessionKey: GROUP,
-    groupSandbox: ({ once }) => ({ groups: { [GROUP]: entry({ extraRead: once ? [fx.onceDir] : [] }) } }),
-    scopedCallerKey: () => GROUP, pick: core,
-  },
-  { name: "group-no-session-key", bar: "group-session", sessionKey: undefined, groupSandbox: groups({ [GROUP]: entry({ unsandboxed: true }) }), scopedCallerKey: () => GROUP, pick: core },
-  {
-    name: "summoned-extras", bar: "summoned-turn", sessionKey: DM,
-    groupSandbox: groups({ [GROUP]: entry({ extraRead: [fx.grantedRead], extraWrite: [fx.grantedWrite] }) }),
-    scopedCallerKey: () => GROUP, pick: core,
-  },
-  {
-    name: "summoned-unsandboxed", bar: "summoned-turn", sessionKey: DM,
-    groupSandbox: groups({ [GROUP]: entry({ unsandboxed: true }) }), scopedCallerKey: () => GROUP, pick: core, shellUnsandboxed: true,
-  },
-  {
-    // Several audiences: no one group's entry applies, an unsandboxed one included.
-    name: "summoned-mixed", bar: "summoned-turn", sessionKey: DM,
-    groupSandbox: groups({ [GROUP]: entry({ unsandboxed: true }), [MIXED_AUDIENCE_KEY]: entry({ unsandboxed: true }) }),
-    scopedCallerKey: () => MIXED_AUDIENCE_KEY, pick: core,
-  },
-  {
-    name: "summoned-own-key", bar: "summoned-turn", sessionKey: DM,
-    groupSandbox: groups({ [GROUP]: entry({ unsandboxed: true }), [DM]: entry({ unsandboxed: true }) }),
-    scopedCallerKey: () => DM, pick: core,
-  },
-  {
-    name: "summoned-no-caller-key", bar: "summoned-turn", sessionKey: DM,
-    groupSandbox: groups({ [GROUP]: entry({ unsandboxed: true }) }), scopedCallerKey: () => undefined, pick: core,
-  },
-  { name: "no-sandbox-exec", bar: "group-session", sessionKey: GROUP, groupSandbox: groups({}), scopedCallerKey: () => GROUP, missing: [SANDBOX_EXEC_PATH], pick: bash },
-  { name: "no-sandbox-shell", bar: "group-session", sessionKey: GROUP, groupSandbox: groups({}), scopedCallerKey: () => GROUP, missing: [SANDBOX_SHELL_PATH], pick: coreBash },
-  {
-    name: "foreign-settings-hook", bar: "group-session", sessionKey: GROUP, groupSandbox: groups({}), scopedCallerKey: () => GROUP, pick: bash,
-    setup: () => write(SETTINGS, JSON.stringify({ hooks: { PreToolUse: [{ matcher: "Bash", hooks: [{ type: "command", command: "cat" }] }] } })),
-    teardown: () => realFs.rmSync(dirname(SETTINGS), { recursive: true, force: true }),
-  },
-  {
-    name: "unreadable-settings", bar: "group-session", sessionKey: GROUP, groupSandbox: groups({}), scopedCallerKey: () => GROUP, pick: coreBash,
-    setup: () => write(SETTINGS, "{ not json"),
-    teardown: () => realFs.rmSync(dirname(SETTINGS), { recursive: true, force: true }),
-  },
-  {
-    name: "plugin-with-hooks", bar: "summoned-turn", sessionKey: DM, groupSandbox: groups({}), scopedCallerKey: () => GROUP,
-    pluginDirs: [fx.pluginPlain, fx.pluginHooks], pick: coreBash,
-  },
-  {
-    // A protected entry of Tomo's home that is a link to nowhere: no shell, no file tools.
-    name: "unresolvable-policy", bar: "group-session", sessionKey: GROUP, groupSandbox: groups({}), scopedCallerKey: () => GROUP, pick: core,
-    setup: () => realFs.symlinkSync(join(fx.tomoHome, "nowhere"), DANGLING_TOKEN),
-    teardown: () => realFs.rmSync(DANGLING_TOKEN, { force: true }),
-  },
-];
+const SCENARIO_DEPS = { sandboxExecPath: SANDBOX_EXEC_PATH, sandboxShellPath: SANDBOX_SHELL_PATH, mixedAudienceKey: MIXED_AUDIENCE_KEY };
+const SCENARIOS: Scenario[] = buildScenarios(fx, tree, SCENARIO_DEPS);
 
 // ---------------------------------------------------------------------------
 // Normalizing a result
@@ -352,35 +153,9 @@ function directoriesAbove(dir: string): string[] {
   return chain;
 }
 
-interface Golden {
-  about: string[];
-  recordedAt: string;
-  /** The sandboxed command's fixed start (`env -i` and the kept variables), once. */
-  envPrefix: string;
-  /** Sandbox profiles, normalized; a rewritten command names one as `<PROFILE:n>`. */
-  profiles: string[];
-  /** Distinct hook outputs (`{ out }`), or `{ threw }` for a hook that threw. */
-  outputs: unknown[];
-  /** Distinct lists of log calls: level, fields, message. */
-  logs: unknown[];
-  /** Distinct lists of `noteCall` texts. */
-  notes: unknown[];
-  /** Case id to a digest of its input: a corpus edit must regenerate the golden. */
-  inputs: Record<string, string>;
-  /**
-   * Scenario, then a result as `<output>.<logs>.<notes>` (indexes into the
-   * three lists above), then the ids of the cases with that result; `"*"`
-   * for every case the scenario runs.
-   */
-  scenarios: Record<string, Record<string, string[] | "*">>;
-}
-
 const golden: Golden = UPDATE
   ? { about: [], recordedAt: "", envPrefix: "", profiles: [], outputs: [], logs: [], notes: [], inputs: {}, scenarios: {} }
   : JSON.parse(realFs.readFileSync(GOLDEN_FILE, "utf8")) as Golden;
-
-/** `env ... sandbox-exec -p '<profile>' zsh -f -c -- '<command>'`, taken apart. */
-const WRAPPED = /^([^\n']*) \/usr\/bin\/sandbox-exec -p '((?:[^']|'\\'')*)' (\/bin\/zsh -f -c -- '[\s\S]*)$/;
 
 const profileProblems: string[] = [];
 
@@ -495,12 +270,7 @@ function guardArgs(s: Scenario) {
   ] as const;
 }
 
-function enter(s: Scenario): void {
-  sandboxPresence.reset();
-  sandboxPresence.pretend(SANDBOX_EXEC_PATH, SANDBOX_SHELL_PATH);
-  for (const path of s.missing ?? []) sandboxPresence.missing.add(path);
-  s.setup?.();
-}
+const enter = (s: Scenario): void => enterScenario(s, SCENARIO_DEPS);
 
 const results = new Map<string, Map<string, Result>>();
 /** Check (c): scenario, case id, the gate's verdict on the hand-built call. */

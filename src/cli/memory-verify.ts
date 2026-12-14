@@ -96,6 +96,11 @@ export async function memoryVerifyNow(): Promise<CliOut> {
       `Sessions run: ${r.chunks}; findings recorded: ${r.found}${r.found > 0 ? " (tomo memory checks lists them)" : ""}`,
       `Tool calls: ${Object.entries(r.toolCalls).map(([n, c]) => `${n} ${c}`).join(", ") || "none"}`,
     ];
+    // One more try (the CLI has no later tick); else the row stays `running`
+    // until the daemon's next start fails it.
+    if (r.retryFinish && !r.retryFinish()) {
+      lines.push("The run's outcome could not be recorded: it shows as running until Tomo next starts, which records it as failed.");
+    }
     return { text: lines.join("\n"), exitCode: r.outcome === "failed" ? 1 : 0 };
   } finally {
     process.off("SIGINT", onSigint);

@@ -340,6 +340,47 @@ describe("when it runs", () => {
     expect(run).toHaveBeenCalledTimes(1);
     scheduler.stop();
   });
+
+  it("an outcome its row could not take is written at a later tick, as it ended, whatever enabled and due say", async () => {
+    writer().writeFile(OWNER, "a.md", topic("- x\n"), "new");
+    const real = openTomoDb(dbPath);
+    let failFinish = true;
+    const flaky = new Proxy(real, {
+      get(target, prop) {
+        const v = Reflect.get(target, prop, target) as unknown;
+        if (prop === "run") {
+          return (sql: string, ...args: unknown[]) => {
+            if (failFinish && sql.startsWith("UPDATE memory_runs SET ended_at")) throw new Error("database is locked");
+            return (v as (s: string, ...a: unknown[]) => unknown).call(target, sql, ...args);
+          };
+        }
+        return typeof v === "function" ? (v as (...a: unknown[]) => unknown).bind(target) : v;
+      },
+    });
+    try {
+      const endedAt = now;
+      const result = await runMemoryVerify(deps(async (input) => {
+        await call(input.tools, "report_checks", { entries: [{ ids: ids(input.prompt), ...allPass }] });
+      }, { db: () => flaky }));
+      expect(result.outcome).toBe("done");
+      expect(result.retryFinish).toBeTypeOf("function");
+      const row = () => real.get<{ outcome: string; ended_at: number | null; checked: number | null }>("SELECT outcome, ended_at, checked FROM memory_runs WHERE job = 'verify'");
+      expect(row()?.outcome).toBe("running");
+
+      // The scheduler takes the failed finish from the run it started.
+      let enabled = true;
+      const scheduler = new MemoryVerifyScheduler({ enabled: () => enabled, due: () => enabled, run: async () => result, initialDelayMs: 1e9, intervalMs: 1e9 });
+      await scheduler.tick();
+      enabled = false;
+      scheduler.tick(); // still failing: kept
+      expect(row()?.outcome).toBe("running");
+      failFinish = false;
+      now += 3600_000;
+      scheduler.tick(); // off and not due: the finish is written all the same
+      expect(row()).toEqual({ outcome: "done", ended_at: endedAt, checked: 1 });
+      scheduler.stop();
+    } finally { real.close(); }
+  });
 });
 
 describe("shadow mode and privacy", () => {

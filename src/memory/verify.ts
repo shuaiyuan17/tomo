@@ -40,7 +40,13 @@ import { VerifyUnavailableError, type VerifySession } from "./verify-session.js"
 
 /** The check is due from this local hour. */
 export const VERIFY_HOUR = 3;
-/** A `running` verify row younger than this is a check still going (in this process or another). */
+/**
+ * A `running` verify row younger than this is a check still going (in this
+ * process or another). An older one was cut off: the daemon's start fails it
+ * (the rollup runner's closeInterrupted, by row id: a check the CLI began
+ * after the daemon started is left alone; one begun before a restart is
+ * failed), and until then this grace keeps it from blocking the next night.
+ */
 const RUNNING_GRACE_MS = 3 * 60 * 60 * 1000;
 export const VERIFY_NOTHING_TO_CHECK = "nothing to check";
 export const VERIFY_NO_OWNER = "no owner is configured, so there is no conversation to check against";
@@ -76,6 +82,13 @@ export interface MemoryVerifyResult {
   agedOut: number;
   /** How often the sessions called each tool (names and counts only). */
   toolCalls: Record<string, number>;
+  /**
+   * Set when the run's outcome could not be written (its row is still
+   * `running`): writes it as it ended (same outcome, end time and counts);
+   * true once written. The daemon's scheduler calls it at its next ticks;
+   * a row never written is failed by the next daemon start (closeInterrupted).
+   */
+  retryFinish?: () => boolean;
 }
 
 /** Is a check due now? From VERIFY_HOUR, when no check of today is recorded and none is running. */
@@ -187,8 +200,13 @@ export async function runMemoryVerify(deps: MemoryVerifyDeps, signal: AbortSigna
       break;
     }
   }
-  runs.finish(runId, outcome, reason, undefined, { checked, found });
-  const result: MemoryVerifyResult = { outcome, ...(reason ? { reason } : {}), rows, chunks: ran, checked, found, left, agedOut, toolCalls };
+  const endedAt = now();
+  const counts = { checked, found };
+  const finish = () => runs.finish(runId, outcome, reason, endedAt, counts);
+  const result: MemoryVerifyResult = {
+    outcome, ...(reason ? { reason } : {}), rows, chunks: ran, checked, found, left, agedOut, toolCalls,
+    ...(finish() ? {} : { retryFinish: finish }),
+  };
   // Counts only: never a path, a line or a finding's text.
   log.info({ outcome, rows, chunks: chunks.length, ran, checked, found, left, agedOut, toolCalls, ...(reason ? { reason } : {}) },
     "Memory check ran (shadow: findings recorded, nothing sent)");
@@ -210,7 +228,8 @@ export interface MemoryVerifySchedulerDeps {
   enabled: () => boolean;
   /** Is a check due now (memoryVerifyDue on the daemon's database)? */
   due: () => boolean;
-  run: (signal: AbortSignal) => Promise<unknown>;
+  /** One check (runMemoryVerify); a result with `retryFinish` is retried at the next ticks. */
+  run: (signal: AbortSignal) => Promise<Pick<MemoryVerifyResult, "retryFinish"> | void>;
   intervalMs?: number;
   initialDelayMs?: number;
 }
@@ -221,6 +240,8 @@ export class MemoryVerifyScheduler {
   private initial: ReturnType<typeof setTimeout> | null = null;
   private running: Promise<unknown> | null = null;
   private readonly abort = new AbortController();
+  /** A run's outcome its row could not take yet: written at the next ticks, once per tick (never a loop). */
+  private unfinished: (() => boolean) | undefined;
 
   constructor(private readonly deps: MemoryVerifySchedulerDeps) {}
 
@@ -240,6 +261,8 @@ export class MemoryVerifyScheduler {
   /** One tick: run the check when it is on, due and not already running. Returns the run, if one started. */
   tick(): Promise<unknown> | undefined {
     if (this.running || this.abort.signal.aborted) return undefined;
+    // Before the enabled and due checks: a finish that failed is written whatever they say.
+    if (this.unfinished?.()) this.unfinished = undefined;
     let due: boolean;
     try {
       due = this.deps.enabled() && this.deps.due();
@@ -249,6 +272,7 @@ export class MemoryVerifyScheduler {
     }
     if (!due) return undefined;
     const run = this.deps.run(this.abort.signal)
+      .then((r) => { if (r?.retryFinish) this.unfinished = r.retryFinish; })
       .catch((err) => log.warn({ err: errorText(err) }, "Memory check failed"))
       .finally(() => { this.running = null; });
     this.running = run;

@@ -517,7 +517,9 @@ async function startForeground(): Promise<void> {
   // The nightly memory check (src/memory/verify.ts), in shadow: once a day
   // from 03:00, an isolated read-only session judges the day's memory writes
   // and records what it finds in tomo.db; nothing is sent. Started after the
-  // rollup runner, which closes runs a stopped process left running, and
+  // rollup runner, which fails the runs a stopped process left running (by
+  // row id, read at its start: never a check this daemon or a later CLI run
+  // begins), and
   // started (below) only once the agent is up: its recall reads through it.
   const { MemoryVerifyScheduler, memoryVerifyDue, runMemoryVerify } = await import("../memory/verify.js");
   const { configuredVerifyDeps, verifyOwnerKey } = await import("../memory/verify-wiring.js");

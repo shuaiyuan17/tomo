@@ -126,18 +126,36 @@ export function claudeHookOutput(decision: GateDecision) {
   };
 }
 
+/** The gate (and matcher) each hooks object of {@link asPreToolUseHook} was made from. */
+const gatesBehind = new WeakMap<object, { gate: ToolGate; matcher?: string }>();
+
 /**
  * A gate as one PreToolUse entry with one hook, the shape `mergeHooks`
  * (sdk-options.ts) concatenates. `onFailure: "block"`: by default a hook that
  * throws lets the call through, so the gate's error is left to propagate and
  * the entry refuses the call.
+ *
+ * The gate is remembered beside the returned object, not on it (the object is
+ * what the SDK gets and stays as it was), so another runtime can be handed
+ * the very same gate: {@link gateBehind}.
  */
 export function asPreToolUseHook(gate: ToolGate, options: { matcher?: string } = {}) {
-  return {
+  const hooks = {
     PreToolUse: [{
       onFailure: "block" as const,
       ...(options.matcher ? { matcher: options.matcher } : {}),
       hooks: [async (input: ClaudeHookCallInput) => claudeHookOutput(await gate(claudeHookCall(input)))],
     }],
   };
+  gatesBehind.set(hooks, { gate, ...(options.matcher ? { matcher: options.matcher } : {}) });
+  return hooks;
+}
+
+/**
+ * The gate a hooks object was made from, with the matcher of its entry (the
+ * one Claude tool it is run for), or undefined for an object
+ * {@link asPreToolUseHook} did not return: a copy of one included.
+ */
+export function gateBehind(hooks: unknown): { gate: ToolGate; matcher?: string } | undefined {
+  return hooks !== null && typeof hooks === "object" ? gatesBehind.get(hooks) : undefined;
 }

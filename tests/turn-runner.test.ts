@@ -16,6 +16,7 @@ import {
   type TurnSpec,
 } from "../src/agent/turn-runner.js";
 import type { PromptContextTicket } from "../src/agent/live-session-manager.js";
+import type { SDKMessageOrigin } from "@anthropic-ai/claude-agent-sdk";
 import { SteerDeclinedError } from "../src/agent/sdk-result.js";
 import { watchBus } from "../src/watch/bus.js";
 import type { WatchEvent } from "../src/watch/protocol.js";
@@ -359,6 +360,11 @@ describe("originForSource", () => {
     expect(originForSource("user")).toEqual({ kind: "human" });
     expect(originForSource("cron")).toEqual({ kind: "unclassified" });
     expect(originForSource("continuity")).toEqual({ kind: "unclassified" });
+  });
+
+  it("returns tomo's MessageOrigin, which the Claude SDK takes as its own origin type (checked by typecheck:tests)", () => {
+    const origin: SDKMessageOrigin = originForSource("user");
+    expect(origin.kind).toBe("human");
   });
 });
 

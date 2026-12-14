@@ -42,6 +42,7 @@ import { isTaskSystemMessage, TaskTracker, type TaskChange, type TaskSystemMessa
 import { sdkSignalOf, type SdkErrorKind, type SdkSignal } from "./sdk-signals.js";
 import { logInformational } from "./sdk-informational.js";
 import { ReadReceiptTracker } from "./read-receipts.js";
+import type { RuntimeSession, SessionBackgroundTasks, SessionTooling } from "../runtime/session.js";
 
 // Re-exported so existing `./live-session.js` imports keep working.
 export {
@@ -323,7 +324,11 @@ function childExited(child: CliChild): Promise<void> {
   });
 }
 
-export class LiveSession {
+/** The Claude runtime's session (see runtime/session.ts for what the manager is owed, claude-runtime.ts for how one is opened). */
+export class LiveSession implements RuntimeSession {
+  /** RuntimeSession's capability groups: this session has both, as its own methods. */
+  get tasks(): SessionBackgroundTasks { return this; }
+  get tooling(): SessionTooling { return this; }
   private q: Query;
   // Input messages waiting for the SDK to pull them through messageGenerator.
   // The SDK pumps this eagerly (writes to the CLI as soon as we yield), which

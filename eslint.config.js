@@ -3,6 +3,30 @@ import tseslint from "typescript-eslint";
 import i18next from "eslint-plugin-i18next";
 import reactHooks from "eslint-plugin-react-hooks";
 
+// The seam to the agent runtime (src/runtime/session.ts): only the Claude
+// runtime's own modules import the Claude Agent SDK. Everything else under
+// src/ reaches a session through RuntimeSession.
+const CLAUDE_SDK = "@anthropic-ai/claude-agent-sdk";
+const CLAUDE_SDK_MESSAGE = "The Claude Agent SDK is imported only by the Claude runtime's own modules (see src/runtime/session.ts). Add to the allowlist in eslint.config.js only for a Claude-specific module.";
+const CLAUDE_SDK_ALLOWLIST = [
+  "src/agent/claude-runtime.ts",
+  "src/agent/live-session.ts",
+  "src/agent/sdk-options.ts",
+  "src/agent/sdk-informational.ts",
+  "src/agent/session-rewind.ts",
+  "src/agent/mcp-auth-prompts.ts",
+  "src/lcm/chain-check.ts",
+  "src/lcm/force-summarizer.ts",
+  "src/mcp/**",
+  "src/workspace/system-prompt-blocks.ts",
+];
+// Types only (MCP configs and elicitation in its deps): no SDK value.
+const CLAUDE_SDK_TYPES_ONLY = ["src/agent/live-session-manager.ts"];
+const restrictClaudeSdk = (allowTypeImports) => ["error", {
+  paths: [{ name: CLAUDE_SDK, message: CLAUDE_SDK_MESSAGE, allowTypeImports }],
+  patterns: [{ group: [`${CLAUDE_SDK}/*`], message: CLAUDE_SDK_MESSAGE, allowTypeImports }],
+}];
+
 export default tseslint.config(
   eslint.configs.recommended,
   ...tseslint.configs.recommended,
@@ -14,6 +38,15 @@ export default tseslint.config(
       "@typescript-eslint/no-unused-vars": ["error", { argsIgnorePattern: "^_" }],
       "@typescript-eslint/no-explicit-any": "off",
     },
+  },
+  {
+    files: ["src/**/*.ts"],
+    ignores: [...CLAUDE_SDK_ALLOWLIST, ...CLAUDE_SDK_TYPES_ONLY],
+    rules: { "@typescript-eslint/no-restricted-imports": restrictClaudeSdk(false) },
+  },
+  {
+    files: CLAUDE_SDK_TYPES_ONLY,
+    rules: { "@typescript-eslint/no-restricted-imports": restrictClaudeSdk(true) },
   },
   // The two classic hook rules only. The plugin's v7 React Compiler rules
   // (refs, set-state-in-effect, purity, ...) are left off: the web UI does not

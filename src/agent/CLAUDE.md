@@ -15,6 +15,10 @@ Collaborators are held by `agent.ts` with their deps injected (owner-adoption, c
 - **A cut-off reply** (the SDK's `aborted`, an interrupt or a broken stream, possibly mid-word) is held, not shipped: a later frame or a clean end ships it with the cut-off mark (`withCutOffMark`), and a failed end hands it to the error (`SdkResultError.partialReply`), which TurnRunner sends as one message with the error under it. **`supersedes`** drops the named messages' blocks from `parts` and takes back what was shipped (`onBlockRetract`: the web view only; iMessage and Telegram keep it). Main-thread frames only.
 - Only numeric API errors and the known safeguard prefix count as error text. A safeguard error is delivered once with recovery guidance and is not queued back into the model's context.
 
+## The runtime seam
+
+`src/runtime/session.ts` is what a live session owes the manager, with no SDK import: `RuntimeSession` (the required core), two optional capability groups (`tasks`: background work; `tooling`: live MCP and skills), `AgentRuntime` and `MessageOrigin`. `LiveSessionManager` holds only `RuntimeSession`s and asks for a capability at each call site (`session.tasks?.…`, `session.tooling?.…`) with its fallback written there, so a session without one must still behave. `ClaudeRuntime` (`claude-runtime.ts`) is the one runtime: it repairs the SDK's JSONL before a resume, builds `sdkOptions` and opens the `LiveSession`; the manager still decides when a session is built, published or discarded, and owns the `session` variable the late-bound callbacks read. `eslint.config.js` restricts `@anthropic-ai/claude-agent-sdk` under `src/` to an allowlist of Claude-specific modules (the manager: types only); add to it only for a Claude-specific module.
+
 ## Durable inbox (`durable-inbox.ts`; tests run with `inbox: false` unless they opt in)
 
 - A message is committed AFTER admission (what the allowlist, /pause, a pasted OAuth callback or the group secret takes never reaches disk) and BEFORE custody goes back to the channel. A refused message also returns custody, so the iMessage cursor moves on (logged once per chat per hour).

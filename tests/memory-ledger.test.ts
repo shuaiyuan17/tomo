@@ -344,6 +344,8 @@ describe("tomo memory status", () => {
     runs.finish(failed, "failed", "the turn did not complete");
     const ran = runs.begin("pass", "2026-12-09");
     runs.finish(ran, "ran", "the rollup did not land");
+    const unconfirmed = runs.begin("pass", "2026-12-08");
+    runs.finish(unconfirmed, "ran", "could not confirm the rollup landed");
     s.writeFile(OWNER, "t.md", topic("x\n"), "new");
     mkdirSync(join(dir, "data"), { recursive: true });
     writeFileSync(missedPath, `${JSON.stringify({ at: now })}\n`);
@@ -356,7 +358,8 @@ describe("tomo memory status", () => {
     expect(dayRows[2]).toMatch(/^2026-12-12\s+skipped \(the context is too full\)\s+0\s+0$/);
     expect(dayRows[3]).toContain("skipped (forced compaction took part or all of the day)");
     expect(dayRows[4]).toContain("failed (the turn did not complete)");
-    expect(dayRows[5]).toMatch(/^2026-12-09\s+ran, rollup not landed\s+0\s+0$/);
+    expect(dayRows[5]).toMatch(/^2026-12-09\s+ran \(the rollup did not land\)\s+0\s+0$/);
+    expect(dayRows[6]).toMatch(/^2026-12-08\s+ran \(could not confirm the rollup landed\)\s+0\s+0$/);
     expect(dayRows[13]).toMatch(/^2026-12-01\s+none recorded/);
     expect(out).toContain("Weekly upkeep: 2026-W51 not due yet; 2026-W50 none recorded; 2026-W49 none recorded");
     expect(out).toContain("by origin: pass 1, turn 1");

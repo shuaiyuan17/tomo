@@ -50,8 +50,6 @@ function dayStart(d: Date, days = 0): Date {
 function runText(run: MemoryRunRow | undefined, attempts: number): string {
   if (!run) return "none recorded";
   const more = attempts > 1 ? `, ${attempts} attempts` : "";
-  // The step's turn ran (it may have written) and the rollup it came with did not land.
-  if (run.outcome === "ran") return `ran, rollup not landed${more}`;
   const why = run.reason ? ` (${run.reason})` : "";
   return `${run.outcome}${why}${more}`;
 }

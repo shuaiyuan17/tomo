@@ -28,7 +28,7 @@ import {
 } from "./prompt.js";
 import type { OwnerTurnMessage } from "../audience.js";
 import { classifyFailure, failureDetail } from "./failure.js";
-import { INPUT_FULL_CAUSE, MESSAGE_NOTE_MARKER, NO_SESSION_CAUSE, askNoteName, isReportNote, formatMessageNote, parseIdleNoteName, formatNoticeNote, messageNoteName, messageNoteNameOf, noticeNoteName, parseMessageNoteName, type NoticeCause, type SpeakKind } from "./notes.js";
+import { ACP_SCOPE_CAUSE, INPUT_FULL_CAUSE, MESSAGE_NOTE_MARKER, NO_SESSION_CAUSE, askNoteName, isReportNote, formatMessageNote, parseIdleNoteName, formatNoticeNote, messageNoteName, messageNoteNameOf, noticeNoteName, parseMessageNoteName, type NoticeCause, type SpeakKind } from "./notes.js";
 import { COMPACTIONS_KEEP, type SubsessionCompaction, MAIN_RELEASABLE_PAUSES, type PauseKind, OPEN_STATUSES, OWNER_ACTION_MAX, PENDING_INPUT_MAX, PENDING_INPUT_OWNER_RESERVE, needsOwner, reportNumber, CHECKPOINT_MAX, PLAN_MAX_STEPS, PLAN_STEP_MAX, PROGRESS_TEXT_MAX, STEP_RESULT_MAX, TERMINAL_STATUSES, joinedLine, oneLine, type SubsessionPlanStep, activeTotalMs, appendInput, HARNESS, type InputOrigin, lastInputSeq, type SubsessionConversationEntry, type SubsessionInput, type SubsessionRecord, type SubsessionTable } from "./types.js";
 
 /** A cloud-hosted task's backend while none is set up. */
@@ -547,7 +547,8 @@ export class SubsessionService {
     if (input.backend === "acp") {
       if (!this.deps.acpBackend?.() || !this.deps.acpPlace) return { ok: false, error: "Agent CLI tasks are off: they need acp.enabled in the config." };
       // Outside every hook Tomo has on a Claude session (memory guard, group privacy): the owner's own tasks only.
-      if (!isDmSessionKey(parentKey)) return { ok: false, error: "An agent CLI task can only be started from the owner's own conversation." };
+      // A `groupFullAccess` group has the owner's reach (permissions/full-access.ts).
+      if (!isDmSessionKey(parentKey) && !this.deps.ownerEquivalentScope?.(parentKey)) return { ok: false, error: "An agent CLI task can only be started from the owner's own conversation." };
       if (!input.agent) return { ok: false, error: "An agent CLI task needs `agent` (one of acp.agents)." };
       // The brief goes to the agent's vendor, and stays in its history.
       const problem = this.cloudTextProblem([input.title, input.brief, ...(input.quote ?? [])]);
@@ -2199,6 +2200,13 @@ export class SubsessionService {
    * every driver turn) asks here first.
    */
   private mayRun(record: SubsessionRecord): "run" | "held" | "failed" {
+    // An agent CLI task runs outside Tomo's hooks: only while its scope may
+    // start one. A group taken off `groupFullAccess` since loses its tasks.
+    if (record.backend === "acp" && !isDmSessionKey(record.parentKey) && !this.deps.ownerEquivalentScope?.(record.parentKey)) {
+      const failed = this.transition(record.id, "fail", { reason: ACP_SCOPE_CAUSE.reason });
+      if (failed.ok) this.reportFailure(failed.record, ownerT("subsessions")("failedAcpScope", { id: record.id, title: record.title }), ACP_SCOPE_CAUSE);
+      return "failed";
+    }
     const backend = this.backendFor(record);
     if (backend.hasLiveSession?.(record) === true) return "run";
     if (!this.deps.registryReadable()) {

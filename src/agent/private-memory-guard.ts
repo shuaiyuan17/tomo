@@ -50,7 +50,11 @@ export type PrivateMemoryBar = "group-session" | "summoned-turn";
 export function privateMemoryBarFor(
   isGroup: boolean,
   isOwnAudienceTurn?: () => boolean,
+  /** The turn belongs to a `groupFullAccess` group (`Agent.fullAccessGroup`):
+   *  no bar at all, as on the owner's own turn (permissions/full-access.ts). */
+  fullAccess?: () => boolean,
 ): PrivateMemoryBar | null {
+  if (fullAccess?.()) return null;
   if (isGroup) return "group-session";
   if (isOwnAudienceTurn && !isOwnAudienceTurn()) return "summoned-turn";
   return null;

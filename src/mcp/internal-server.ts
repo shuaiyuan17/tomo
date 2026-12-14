@@ -25,6 +25,7 @@ import { isDmSessionKey, isGroupSessionKey, isTaskSessionKey, taskIdFromSessionK
 import { contentFileRules } from "../memory/content-file.js";
 import { buildTaskOwnerTools, buildTaskSelfTools } from "./subsession-tools.js";
 import { ownerSessionKey } from "../owner.js";
+import { hasGroupFullAccess } from "../permissions/full-access.js";
 import { homeService } from "../home/service.js";
 import { watchBus } from "../watch/bus.js";
 import { defineTool } from "./define-tool.js";
@@ -70,21 +71,33 @@ export function buildTomoInternalTools(agent: Agent, callerSessionKey: string): 
   const identityHint = config.owner
     ? `The owner's DM: target "${config.owner.name}" (or "owner").`
     : `No owner is configured — use a session key form instead.`;
+  /** The turn in flight belongs to a `groupFullAccess` group (Agent.fullAccessGroup): nothing is barred, and it counts as the owner's own below. */
+  const fullAccessTurn = (): boolean => agent.fullAccessGroup(callerSessionKey) !== undefined;
   /**
    * Is the turn in flight this session's own? Resolved per tool call — the
    * server is built once per live session (live-session-manager.ts), but a
    * dm: session's audience changes turn to turn while a group is summoned
-   * into it. False for a summoned-group turn and for a mixed batch.
+   * into it. False for a summoned-group turn (unless the group is in
+   * `groupFullAccess`) and for a mixed batch.
    */
-  const isOwnAudience = (): boolean => agent.isOwnAudienceTurn(callerSessionKey);
+  const isOwnAudience = (): boolean => agent.isOwnAudienceTurn(callerSessionKey) || fullAccessTurn();
+  /** The key the schedule and todo tools work under: the turn's scope, or this session's own for a full-access turn. */
+  const scheduleScope = (): string => (fullAccessTurn() ? callerSessionKey : agent.scopedCallerKey(callerSessionKey));
   /** The owner's own DM session: the only one that gets Tomo's home. */
   const ownerSession = !!config.owner && callerSessionKey === ownerSessionKey(config.owner);
+  /**
+   * A `groupFullAccess` group's own session (permissions/full-access.ts): it
+   * gets the owner's tools, which its turns use while `fullAccessTurn` holds.
+   * Decided once, like `ownerSession`: the config is read at start.
+   */
+  const fullAccessSession = isGroupSessionKey(callerSessionKey) && hasGroupFullAccess(callerSessionKey, config.groupFullAccess);
+  const barFor = () => privateMemoryBarFor(isGroupSessionKey(callerSessionKey), isOwnAudience, fullAccessTurn);
   /**
    * The one group a barred turn belongs to (as for request_permission), or
    * undefined: the owner's own turn, or a batch spanning several chats.
    */
   const askingGroup = (): string | undefined => {
-    const bar = privateMemoryBarFor(isGroupSessionKey(callerSessionKey), isOwnAudience);
+    const bar = barFor();
     return bar ? groupKeyFor(bar, callerSessionKey, () => agent.scopedCallerKey(callerSessionKey)) : undefined;
   };
   /**
@@ -361,8 +374,10 @@ export function buildTomoInternalTools(agent: Agent, callerSessionKey: string): 
     // DM jobs.
     // A getter, not the key: a summoned group's turns run on the owner's
     // dm: session, so the key alone would give the group the owner's scope.
-    ...buildCronTools(undefined, () => agent.scopedCallerKey(callerSessionKey)),
-    ...buildTodoTools({ caller: () => agent.scopedCallerKey(callerSessionKey) }),
+    // A `groupFullAccess` group summoned in works with the owner's own jobs
+    // and todos, as the owner's turn does; in its own chat, with the group's.
+    ...buildCronTools(undefined, () => scheduleScope()),
+    ...buildTodoTools({ caller: () => scheduleScope() }),
     // Per call, like the people tools below: a summoned group's turn on the
     // owner's dm: session gets the group's reach (no private/, no MEMORY.md),
     // decided by the same rule as the private-memory guard.
@@ -373,8 +388,12 @@ export function buildTomoInternalTools(agent: Agent, callerSessionKey: string): 
       // it when it dispatches the nudge, Agent.memoryOriginFor); a group's
       // turn is the group's, whatever runs beside it.
       access: () => {
-        const bar = privateMemoryBarFor(isGroupSessionKey(callerSessionKey), isOwnAudience);
-        if (!bar) return { privateBarred: false, canWrite: true, canWriteCore: true, contentFiles: true, origin: agent.memoryOriginFor(callerSessionKey) ?? TURN_ORIGIN };
+        const bar = barFor();
+        if (!bar) {
+          // A full-access group's turn has the owner's reach; its writes are still the group's in the ledger.
+          const fullGroup = agent.fullAccessGroup(callerSessionKey);
+          return { privateBarred: false, canWrite: true, canWriteCore: true, contentFiles: true, origin: fullGroup ? groupOrigin(fullGroup) : agent.memoryOriginFor(callerSessionKey) ?? TURN_ORIGIN };
+        }
         // The one group the turn belongs to (as for request_permission):
         // its folder under groups/ is the only place it writes. None for a
         // batch spanning several chats.
@@ -399,10 +418,11 @@ export function buildTomoInternalTools(agent: Agent, callerSessionKey: string): 
     // owner's own once allowed. The others stay refused: their answers
     // would show the owner's tasks to the group. Group-scoped spawning (a
     // group's own session) is future work: the records already carry their
-    // owning scope (parentKey).
-    ...(ownerSession && agent.subsessions ? buildTaskOwnerTools({
+    // owning scope (parentKey). A `groupFullAccess` group's own session gets
+    // them too, scoped to the group: its tasks report back to it.
+    ...((ownerSession || fullAccessSession) && agent.subsessions ? buildTaskOwnerTools({
       service: () => agent.subsessions,
-      scope: () => (isOwnAudience() ? callerSessionKey : undefined),
+      scope: () => ((ownerSession ? isOwnAudience() : fullAccessTurn()) ? callerSessionKey : undefined),
       ownerMessages: () => agent.turnOwnerMessages(callerSessionKey),
       managedReady: () => agent.managedReady(),
       managedRepo: (repo, branch) => agent.managedRepo(repo, branch),
@@ -430,7 +450,7 @@ export function buildTomoInternalTools(agent: Agent, callerSessionKey: string): 
     // that group's messages run on the owner's dm: session. `isOwnAudience`
     // resolves the turn's real audience and fails closed on a mixed batch.
     ...buildPeopleTools({
-      includePrivate: () => isOwnAudience() && !isGroupSessionKey(callerSessionKey),
+      includePrivate: () => (isOwnAudience() && !isGroupSessionKey(callerSessionKey)) || fullAccessTurn(),
     }),
     // Bound to the calling session's key: recall can only read the caller's
     // own transcript, so group sessions cannot search DM history.
@@ -463,9 +483,9 @@ export function buildTomoInternalTools(agent: Agent, callerSessionKey: string): 
     }),
     // Tomo's home: the owner's DM session only (a group never gets the
     // tool), and even there refused while a summoned group steers the turn.
-    ...(ownerSession ? buildHomeTools({
+    ...(ownerSession || fullAccessSession ? buildHomeTools({
       workspaceDir: config.workspaceDir,
-      allowed: isOwnAudience,
+      allowed: ownerSession ? isOwnAudience : fullAccessTurn,
       service: homeService,
     }) : []),
     // Absent while the broker is off. On a group session they are listed and
@@ -474,7 +494,9 @@ export function buildTomoInternalTools(agent: Agent, callerSessionKey: string): 
       ? buildCredentialTools({
         broker: agent.credentialBroker,
         sessionKey: callerSessionKey,
-        canUse: () => isOwnAudience() && isDmSessionKey(callerSessionKey),
+        // Never a group's, full access or not: the value is typed as the next
+        // message in the chat the turn came from, which for a group is the group.
+        canUse: () => isOwnAudience() && isDmSessionKey(callerSessionKey) && !fullAccessTurn(),
         origin: () => agent.turnOrigin(callerSessionKey),
       })
       : []),
@@ -485,7 +507,7 @@ export function buildTomoInternalTools(agent: Agent, callerSessionKey: string): 
       broker: agent.permissionBroker,
       sessionKey: callerSessionKey,
       scope: () => {
-        const bar = privateMemoryBarFor(isGroupSessionKey(callerSessionKey), isOwnAudience);
+        const bar = barFor();
         if (!bar) return { refusal: PERMISSION_NOT_SANDBOXED };
         const groupKey = groupKeyFor(bar, callerSessionKey, () => agent.scopedCallerKey(callerSessionKey));
         return groupKey ? { groupKey } : { refusal: PERMISSION_NO_GROUP };

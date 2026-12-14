@@ -285,6 +285,15 @@ describe("sdkOptions system prompt recording", () => {
     expect(Array.isArray(promptOf({ sessionKey: "dm:shuai" }))).toBe(true);
     expect(Array.isArray(promptOf({ sessionKey: "telegram:-100123", sharedPrompt: true }))).toBe(true);
   });
+
+  it("never records a groupFullAccess group's prompt, which holds private memory", () => {
+    resetConfig({ groupFullAccess: ["telegram:-100123"] });
+    const promptOf = (key: string) => sdkOptions(internalServer, "sdk-1", undefined, { sessionKey: key }).systemPrompt;
+    expect(promptOf("telegram:-100123")).toMatchObject({ type: "custom", snapshot: false });
+    // An unlisted group is unchanged.
+    expect(Array.isArray(promptOf("telegram:-100456"))).toBe(true);
+    resetConfig();
+  });
 });
 
 describe("sdkOptions claude.ai connectors", () => {
@@ -294,6 +303,13 @@ describe("sdkOptions claude.ai connectors", () => {
       const opts = sdkOptions(internalServer, undefined, undefined, { sessionKey: key });
       expect((opts.settings as { disableClaudeAiConnectors?: boolean }).disableClaudeAiConnectors).toBe(true);
     }
+  });
+
+  it("keeps them for a groupFullAccess group's own session, and only for a listed one", () => {
+    resetConfig({ groupFullAccess: ["telegram:-100123"] });
+    expect(sdkOptions(internalServer, undefined, undefined, { sessionKey: "telegram:-100123" }).settings).not.toHaveProperty("disableClaudeAiConnectors");
+    expect((sdkOptions(internalServer, undefined, undefined, { sessionKey: "telegram:-100456" }).settings as { disableClaudeAiConnectors?: boolean }).disableClaudeAiConnectors).toBe(true);
+    resetConfig();
   });
 
   it("keeps claude.ai connectors for the owner's DM and keyless (cron) sessions", () => {

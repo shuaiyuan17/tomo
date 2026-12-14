@@ -68,6 +68,7 @@ export interface ClaudeOpenRequest {
   /** Receives the lines the prompt was built from. Not installed for a sub-session. */
   onPromptContext: NonNullable<SessionContext["onPromptContext"]>;
   isOwnAudienceTurn: NonNullable<SessionContext["isOwnAudienceTurn"]>;
+  fullAccess?: SessionContext["fullAccess"];
   scopedCallerKey: NonNullable<SessionContext["scopedCallerKey"]>;
   groupSandbox?: SessionContext["groupSandbox"];
   noteSandboxedCall?: SessionContext["noteSandboxedCall"];
@@ -133,6 +134,7 @@ export class ClaudeRuntime implements ClaudeSessionRuntime {
       ...(sharedPrompt && !subsession ? { sharedPrompt: true } : {}),
       group: request.group,
       isOwnAudienceTurn: request.isOwnAudienceTurn,
+      ...(request.fullAccess ? { fullAccess: request.fullAccess } : {}),
       scopedCallerKey: request.scopedCallerKey,
       ...(request.groupSandbox ? { groupSandbox: request.groupSandbox } : {}),
       ...(request.noteSandboxedCall ? { noteSandboxedCall: request.noteSandboxedCall } : {}),

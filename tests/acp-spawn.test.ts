@@ -26,18 +26,18 @@ interface H {
   store: SubsessionStore;
   acpTurns: string[];
   localTurns: string[];
-  on: { acp: boolean; secretsKnown: boolean };
+  on: { acp: boolean; secretsKnown: boolean; listed: boolean; session: boolean };
 }
 
 function harness(quotaPercent = 0): H {
   const store = new SubsessionStore(join(dir, "subsessions.json"), { strictTransitions: true });
-  const h = { store, acpTurns: [] as string[], localTurns: [] as string[], on: { acp: true, secretsKnown: true } } as H;
+  const h = { store, acpTurns: [] as string[], localTurns: [] as string[], on: { acp: true, secretsKnown: true, listed: true, session: false } } as H;
   const fake: TaskBackend = {
     kind: "acp",
     traits: ACP_TRAITS,
     runTurn: async (record) => { h.acpTurns.push(record.sessionKey); h.service.finish(record.sessionKey, "done"); return { ok: true }; },
     stop: async () => {},
-    hasSession: () => false,
+    hasSession: () => h.on.session,
     ensureSession: () => {},
     unlinkSession: () => {},
     contextUsage: () => undefined,
@@ -66,6 +66,7 @@ function harness(quotaPercent = 0): H {
     quotaReading: () => ({ window: "five_hour", percent: quotaPercent }),
     managedSecretsKnown: () => h.on.secretsKnown,
     acpBackend: () => (h.on.acp ? fake : undefined),
+    ownerEquivalentScope: (key) => h.on.listed && key === "telegram:-100999",
     acpPlace: (agent, cwd) => acpPlace({ agents: { codex: { command: "codex-acp", args: [], env: {}, label: "Codex", sessionOptions: { mode: "workspace-write" } } }, roots: [join(dir, "root")] }, join(dir, "ws"), agent, cwd),
   });
   h.service.recoverAtStartup();
@@ -108,6 +109,29 @@ describe("service.spawn backend acp", () => {
     expect(h.service.spawn("dm:owner", { title: "t", brief: "b", backend: "acp", agent: "codex" })).toMatchObject({ ok: false });
     expect(h.service.spawn("dm:owner", { title: "t", brief: "b", agent: "codex" })).toMatchObject({ ok: false, error: expect.stringContaining("only for an agent CLI task") });
     expect(h.store.list()).toEqual([]);
+  });
+
+  it("is started from a groupFullAccess group, which has the owner's reach", () => {
+    const h = harness();
+    const out = h.service.spawn("telegram:-100999", { title: "t", brief: "b", backend: "acp", agent: "codex" });
+    expect(out.ok).toBe(true);
+    expect(h.store.list().map((t) => t.parentKey)).toEqual(["telegram:-100999"]);
+  });
+
+  it("stops a group's acp task once the group is taken off groupFullAccess", async () => {
+    const h = harness();
+    const out = h.service.spawn("telegram:-100999", { title: "t", brief: "b", backend: "acp", agent: "codex" });
+    if (!out.ok) throw new Error(out.error);
+    h.on.session = true; // its conversation is there to resume
+    await until(() => h.acpTurns.length > 0 && h.store.get(out.record.id)?.status !== "active");
+    expect(h.acpTurns).toHaveLength(1);
+    h.on.listed = false;
+    h.service.ownerMessage("telegram:-100999", out.record.id, "go on");
+    await until(() => h.store.get(out.record.id)?.status === "failed");
+    const ended = h.store.get(out.record.id)!;
+    expect(ended.status).toBe("failed");
+    expect(ended.transitions?.at(-1)?.reason).toContain("no longer listed");
+    expect(h.acpTurns).toHaveLength(1);
   });
 
   it("keeps a secret out of a message to an acp task", () => {

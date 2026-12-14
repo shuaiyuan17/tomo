@@ -376,6 +376,11 @@ export interface TomoConfig {
    *  for every key not already in `groupSandbox` (see effectiveGroupSandbox).
    *  Group session keys whose Bash calls skip the `sandbox-exec` wrapper. */
   groupShellAllowlist: string[];
+  /** Group session keys with full access (`src/permissions/full-access.ts`):
+   *  the group's turns are handled as the owner's own (private memory, data/,
+   *  every tool, an unsandboxed shell, no permission requests). Only slash
+   *  commands stay the owner's. Empty by default. */
+  groupFullAccess: string[];
   /** Per-group path policy for group turns (`src/agent/group-fs-policy.ts`):
    *  extra read / write directories, or `unsandboxed` for full trust. A group
    *  with no entry gets the default: the workspace, minus the permanent denies. */
@@ -1767,6 +1772,7 @@ function buildConfig(): TomoConfig {
     plugins: parsePlugins(file.plugins),
     agentProfiles: parseAgentProfiles(file.agentProfiles),
     groupShellAllowlist: validated("groupShellAllowlist", z.array(z.string()), file.groupShellAllowlist, []),
+    groupFullAccess: validated("groupFullAccess", z.array(z.string().refine(isGroupSessionKey, "must be a group session key (telegram:-100…, imessage:any;+;…)")), file.groupFullAccess, []),
     groupSandbox: validated("groupSandbox", groupSandboxSchema, file.groupSandbox, { groups: {} }),
     credentialBroker: validated("credentialBroker", z.object({ enabled: z.boolean().default(false) }), file.credentialBroker, { enabled: false }),
     lcm,

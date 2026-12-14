@@ -1053,3 +1053,15 @@ describe("protected entries whose name differs only in case", () => {
     expect(r.out).toContain("PLAIN");
   });
 });
+
+describe("privateMemoryBarFor with groupFullAccess", async () => {
+  const { privateMemoryBarFor } = await import("../src/agent/private-memory-guard.js");
+  it("a full-access turn is never barred; without it the bar is unchanged", () => {
+    expect(privateMemoryBarFor(true, () => true, () => true)).toBeNull();
+    expect(privateMemoryBarFor(false, () => false, () => true)).toBeNull();
+    expect(privateMemoryBarFor(true, () => true, () => false)).toBe("group-session");
+    expect(privateMemoryBarFor(true, () => true)).toBe("group-session");
+    expect(privateMemoryBarFor(false, () => false, () => false)).toBe("summoned-turn");
+    expect(privateMemoryBarFor(false, () => true, () => false)).toBeNull();
+  });
+});

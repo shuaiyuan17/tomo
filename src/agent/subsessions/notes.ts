@@ -93,6 +93,7 @@ export interface NoticeCause {
 }
 
 export const NO_SESSION_CAUSE: NoticeCause = { kind: "conversation_lost", reason: "its conversation could not be found, and starting over could repeat what it already did", ended: true };
+export const ACP_SCOPE_CAUSE: NoticeCause = { kind: "scope_revoked", reason: "an agent CLI task runs only for the owner's own conversation or a groupFullAccess group, and its group is no longer listed", ended: true };
 export const INPUT_FULL_CAUSE: NoticeCause = { kind: "input_full", reason: "a scheduled check-back was dropped: too many messages are already waiting for it" };
 
 /**

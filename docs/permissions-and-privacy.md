@@ -5,6 +5,7 @@ Tomo runs the Claude Agent SDK with permissions bypassed, so in your own DM the 
 - [Private memory and group turns](#private-memory-and-group-turns)
 - [Per-group sandbox settings](#per-group-sandbox-settings)
 - [Permission requests from groups](#permission-requests-from-groups)
+- [Full access for a group (`groupFullAccess`)](#full-access-for-a-group-groupfullaccess)
 - [Credential broker](#credential-broker)
 - [Per-agent permission scoping (`agentProfiles`)](#per-agent-permission-scoping-agentprofiles)
 - [Agent CLI tasks](#agent-cli-tasks)
@@ -107,6 +108,40 @@ These stay refused, without asking. They would bring private things into a group
 - `MEMORY.md` (it is in every conversation's prompt), `~/.tomo/config.json` and the sandbox config, `.claude/` settings and hooks, and the Bash sandbox itself.
 
 A turn that mixes several chats (a batch spanning two groups, or you and a group) cannot be asked about in one group, so its refusals stand.
+
+## Full access for a group (`groupFullAccess`)
+
+`groupFullAccess` lists groups that get **the same access as your own DM, private memory included**:
+
+```json
+{ "groupFullAccess": ["telegram:-1001234567890"] }
+```
+
+It is meant for an instance that keeps nothing private (a work assistant), or for a group whose members you trust with everything you keep. Nothing is listed by default.
+
+A listed group's turns are handled as yours. This applies to its own chat, and to the group when it is summoned into your DM.
+
+- **No guards.** Nothing is sandboxed. The shell, the file tools and the memory tools reach everything they reach in your DM: `memory/private/`, `data/`, other groups' memory folders, `MEMORY.md`. Attachments are not filtered.
+- **No permission requests.** No request is ever posted, because nothing is held back.
+- **Your tools.** The sub-session tools (`task_spawn`, `task_status`, `task_message`, `task_cancel`, `task_compact` …) work in the group's chat, where the tasks started there belong to the group and report back to it. Cloud and agent-CLI tasks start too, where they are on. Also available there: Tomo's home and the claude.ai connectors. Summoned into your DM, the group uses your tasks, schedules, todos and private people records, the way your own turns do; in its own chat, schedules and todos are the group's, as each chat's are.
+- **Your prompt.** The group's own session is built with the DM prompt, private memory included, plus the group's own block (title, participants). Summoned into your DM, it gets the same prompt your own turns get while a summon is on: the shared one. The tools still reach everything.
+- **Your own chat stays yours.** Notes meant for you alone, and your web steering, still wait for a turn of your own.
+
+What does not change:
+
+- Slash commands from anyone but you are still ignored. That rule is about who you are, not about access.
+- `request_credential` stays in your own DM. The value is typed as the next message in the chat the request came from, which in a group would be the group.
+
+Only the group's own turns get this. These turns get the ordinary group limits:
+
+- a turn that mixes several chats;
+- a turn another group started in the listed group's chat.
+
+Another group cannot delegate a turn into a listed group: `send_message` in delegate mode is refused, though direct mode works. Your own DM can delegate there.
+
+Taking a group off the list (and restarting) puts it back under the usual group rules from its next turn: its prompt is rebuilt without private memory (a listed group's prompt is never recorded in its conversation, so a resume cannot bring it back), and its agent CLI tasks stop. What its conversation already saw stays in that conversation; send `/new` in the group to start it fresh.
+
+`groupFullAccess` is a separate list. A group that is only `unsandboxed`, or in the older `groupShellAllowlist`, is unchanged by it.
 
 ## Credential broker
 

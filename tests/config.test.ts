@@ -582,6 +582,17 @@ describe("groupSandbox", () => {
     expect(effectiveGroupSandbox(config.groupSandbox, config.groupShellAllowlist).groups["group:test-1"])
       .toEqual({ extraRead: [], extraWrite: [], unsandboxed: true });
   });
+
+  it("reads groupFullAccess as a list of group keys, empty by default, never widened from groupShellAllowlist", async () => {
+    expect((await load({ groupShellAllowlist: ["group:test-1"] })).config.groupFullAccess).toEqual([]);
+    const { config } = await load({ groupFullAccess: ["telegram:-100222", "imessage:any;+;chat1"] });
+    expect(config.groupFullAccess).toEqual(["telegram:-100222", "imessage:any;+;chat1"]);
+    for (const raw of ["telegram:-100222", ["dm:owner"], ["telegram:-100222", "telegram:12345"]]) {
+      const bad = await load({ groupFullAccess: raw });
+      expect(bad.config.groupFullAccess, JSON.stringify(raw)).toEqual([]);
+      expect(bad.configIssues.join("\n"), JSON.stringify(raw)).toContain("groupFullAccess");
+    }
+  });
 });
 
 // One `describe` per config section that has its own parser and defaults.

@@ -17,6 +17,7 @@ import { STARTER_SCENE } from "../../src/home/starter.js";
 import { homeSnapshotSchema, HOME_SNAPSHOT_MAX_BYTES, type WebHome } from "../../src/web/protocol.js";
 import type { HomeScene } from "../../src/home/scene.js";
 import type { HomeStatus } from "../../src/home/status.js";
+import { boxValue } from "../helpers/e2e-box.js";
 
 /**
  * The Home page against the real web channel: `/api/v1/home`, its assets and
@@ -400,7 +401,7 @@ it("the conversation opens beside the room: same stream as the Conversation page
   await input.fill("Hello from Home"); await input.press("Enter");
   await browserExpect(panel.getByText("Seen from the room.", { exact: true })).toBeVisible();
   // The room gives up the panel's width and re-fits its drawing buffer (no stretching).
-  await browserExpect.poll(async () => (await canvas.boundingBox())!.width).toBeLessThan(before - 300);
+  await browserExpect.poll(() => boxValue(canvas, "width")).toBeLessThan(before - 300);
   const box = (await panel.boundingBox())!;
   expect(box.width).toBeGreaterThanOrEqual(380); expect(box.width).toBeLessThanOrEqual(440);
   await browserExpect.poll(() => canvas.evaluate((c: HTMLCanvasElement) => Math.abs(c.width / c.clientWidth - c.height / c.clientHeight))).toBeLessThan(0.02);

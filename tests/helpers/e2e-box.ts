@@ -1,0 +1,37 @@
+/**
+ * Measuring an element in the e2e tests.
+ *
+ * `locator.boundingBox()` is null while the element is not laid out: just
+ * after a page opens (the chat's history is measured as null on the first read
+ * after `open()` in most runs), while it is detached by a re-render, or hidden.
+ * A test that reads `(await x.boundingBox())!.y` straight away then fails with
+ * `Cannot read properties of null`, and only on a slow or loaded runner.
+ *
+ * Playwright's `expect.poll` does not retry a callback that THROWS (only a
+ * matcher that fails), so `poll(async () => (await x.boundingBox())!.y)` has
+ * the same flaw: use {@link boxValue}, which reads a missing box as NaN, a
+ * value every numeric matcher rejects, so the poll goes on.
+ */
+import { expect as browserExpect, type Locator } from "@playwright/test";
+
+export interface Box { x: number; y: number; width: number; height: number }
+
+const same = (a: Box, b: Box): boolean => a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height;
+
+/** The element's box once it is laid out and has stopped moving: two readings in a row the same. */
+export async function settledBox(locator: Locator, timeout = 10_000): Promise<Box> {
+  let last: Box | null = null;
+  let settled: Box | null = null;
+  await browserExpect.poll(async () => {
+    const box = await locator.boundingBox();
+    if (box && last && same(box, last)) settled = box;
+    last = box;
+    return settled !== null;
+  }, { timeout, intervals: [50] }).toBe(true);
+  return settled!;
+}
+
+/** One side of the element's box for `expect.poll`; NaN while there is no box. */
+export async function boxValue(locator: Locator, key: keyof Box): Promise<number> {
+  return (await locator.boundingBox())?.[key] ?? Number.NaN;
+}

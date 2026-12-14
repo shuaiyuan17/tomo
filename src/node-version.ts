@@ -6,11 +6,10 @@
  * No imports, and nothing newer than the syntax every Node since 16 parses:
  * this module runs first, on whatever Node the person has.
  */
-export const SUPPORTED_NODE = "22.16 or newer in the 22 line, or 24 and newer";
+export const SUPPORTED_NODE = "24 or newer";
 
 export function nodeSupported(version: string): boolean {
-  const [major, minor] = version.replace(/^v/, "").split(".").map(Number);
-  if (major === 22) return minor >= 16;
+  const major = Number(version.replace(/^v/, "").split(".")[0]);
   return major >= 24;
 }
 

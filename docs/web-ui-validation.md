@@ -12,7 +12,7 @@ Validated on 2026-09-16 with macOS 26.6.2 (arm64), Node 24.11.1, and Chromium 15
 - `npm pack` followed by installation into a disposable directory — installed web process returned HTTP 200 for its page, JavaScript, and CSS without source-checkout dependencies; unauthenticated bootstrap returned 401, token bootstrap returned 200, and react-dom/react-markdown/remark-gfm were absent from the production installation.
 - `git diff --check` — passed.
 
-CI runs the existing Node 22.12 / 24 / 26 matrix and browser tests on Node 24. Consult the pull request's checks for remote results; the evidence above records local validation.
+CI runs the Node 24 / 26 matrix and browser tests on Node 24. Consult the pull request's checks for remote results; the evidence above records local validation.
 
 ## Browser acceptance
 

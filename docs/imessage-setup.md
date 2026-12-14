@@ -47,7 +47,7 @@ If you install it somewhere else, set its full path in `tomo config` → Channel
 Messages keeps its database in a protected folder; only a program with Full Disk Access may read it. The permission goes to **the program that starts Tomo**, not to imsg:
 
 - **You run `tomo start` in a terminal:** give it to that terminal app (Terminal, iTerm, …).
-- **Tomo starts at login (the LaunchAgent `tomo init` offers):** give it to the `node` program Tomo runs on. When the permission is missing, `tomo status` names the program and its path; with Homebrew it is usually `/opt/homebrew/opt/node@22/bin/node`.
+- **Tomo starts at login (the LaunchAgent `tomo init` offers):** give it to the `node` program Tomo runs on. When the permission is missing, `tomo status` names the program and its path; with Homebrew it is usually `/opt/homebrew/opt/node@24/bin/node`.
 
 System Settings → Privacy & Security → Full Disk Access → **+**. For `node`, press ⌘⇧G in the file picker and paste the path. Then `tomo restart`.
 

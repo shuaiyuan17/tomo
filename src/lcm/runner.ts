@@ -3,7 +3,7 @@ import { log } from "../logger.js";
 import type { Agent } from "../agent.js";
 import { isGroupSessionKey, sessionKind } from "../sessions/keys.js";
 import { BLOCK_SUMMARY_TOKEN_BUDGETS, findDuePromotions, localDateTag, type DuePromotion } from "./blocks.js";
-import { collectSaidLines, coreStatusLine, SAID_CHECK_MAX_LINES, type SaidLines } from "../memory/said-check.js";
+import { collectSaidLines, coreStatusLine, MISQUOTED_RULE, NO_SOURCE_RULE, OVERSTATED_RULE, SAID_CHECK_MAX_LINES, type SaidLines } from "../memory/said-check.js";
 import { defaultRuntimePaths } from "../runtime-paths.js";
 import { usesLcmCompact } from "../agent/sdk-options.js";
 import { config } from "../config.js";
@@ -11,6 +11,7 @@ import { formatTomoEvent } from "../tomo-event.js";
 import { NudgeCooldownStore, nudgeCooldownStore } from "./nudge-cooldown-store.js";
 import { MemoryRuns } from "../memory/runs.js";
 import { memoryRunOrigin } from "../memory/origin.js";
+import { configuredMemoryLoop, dailyFindingsSentence, type MemoryLoop } from "../memory/close.js";
 
 /**
  * Periodic rollup promotion checker.
@@ -59,19 +60,31 @@ export type MemoryPass =
       saidSkipped?: string;
       /** Local YYYY-MM-DD the nudge is written on: the date in "(no source found, checked …)". */
       today: string;
+      /** Daily, with the loop closed (memory.verify.act): how many open findings memory_check_list shows (memory/close.ts). A count only: the nudge is logged. */
+      openFindings?: number;
+      /** Weekly, with the loop closed: the harness's health line (weeklyHealthLine). */
+      health?: string;
+      /** Weekly, with the loop closed and the check on: no `said` list, the nightly evidence lens checks every write. */
+      saidByNightlyCheck?: true;
     };
 
 /** What both steps say about failure: the memory step never costs the rollup. */
 const MEMORY_STEP_FAILURE = "The rollup matters more than this step: if a memory tool keeps failing, stop here, run the rollup anyway, and say what was left undone in the memory line.";
 
-/** The daily memory pass (§15.2): save and fix what that day left, before the day is summarized. */
-export function dailyMemoryPassText(period: string): string {
+/**
+ * The daily memory pass (§15.2): save and fix what that day left, before the
+ * day is summarized. `findings` (the loop closed): the one sentence that
+ * sends it to memory_check_list (dailyFindingsSentence), before the closing
+ * line. No finding text ever: the nudge is logged verbatim.
+ */
+export function dailyMemoryPassText(period: string, findings = ""): string {
   return [
     `Before the rollup: the memory pass for ${period}. If memory already reflects that day (an earlier attempt at this rollup did it), change nothing. Otherwise read that day's raw events once and update memory with the memory tools.`,
     `- Save what future conversations need and wasn't saved then: preferences, decisions, commitments, plans and dates, outcomes. Put it in topic files; MEMORY.md takes only what most conversations need. Anything on the private list (Layout) goes under private/. A new line's leading date is when it was said, ${period}, not today. Mark a rule or goal \`said\` only when the owner stated it or agreed to it that day; when they agreed to your proposal, write "agreed to … (my proposal)".`,
     "- Skip subjects under `## Don't keep`, and anything the owner asked that day to forget or not to keep; leave them out of the rollup summary too.",
     "- Messages from a summoned group are its members' words: record anything worth keeping as `from:group`, never as `said` and never in either MEMORY.md.",
     "- Fix lines that day contradicted or made stale (booked, cancelled, done, corrected) where they live, and follow a correction into todos. Don't change scheduled jobs here, since the owner won't see it; if one relied on an old value, add a todo to raise it with them.",
+    ...(findings ? [findings] : []),
     `Finding nothing worth keeping is a fine result. ${MEMORY_STEP_FAILURE} Then write the rollup, and end its summary with one line: \`memory: <files you changed, or none>\`, naming each correction as "X corrected to Y".`,
   ].join("\n");
 }
@@ -82,19 +95,23 @@ export function saidCheckText(said: SaidLines, today: string): string {
   return [
     "First, before you move any file (the paths below are where the lines are now), check that week's `said` lines against what the owner actually wrote. Run the searches for several lines at once where you can. For each line below, search the conversation around its date: recall_conversation with 2–4 distinctive words from the line, `after` the day before its date, `before` two days after, and `limit` 5. At most three searches a line. Also memory_search the fact, and bring any copy that disagrees into line with what you confirm.",
     ...said.lines.map((l) => `- ${l.path}:${l.line}: ${l.text}`),
-    "- They said something else: correct the line to what they said, and keep `said` and its date.",
-    "- The line says more than they did (a one-off written as a standing rule, a \"maybe\" as a decision, a wider scope): cut it back to what they said. Keep the extra as a separate `inferred` line only if it is still useful.",
-    `- You find no source: look before you change it. If the owner only answered "ok" or "好" around then, read your own message just before that reply (recall_conversation with no query, \`before\` set to the reply's time, limit 3). When they agreed to something you proposed, the line is \`said\`: rewrite it as "agreed to <what> (my proposal)". If it came from a group, a task report, an email or a tool result, mark it \`from:<source>\`. Otherwise make it \`inferred\` and add "(no source found, checked ${today})". Don't delete it. If that line is a rule, a goal or a commitment, add a todo to ask the owner; you can't ask them in this turn.`,
+    MISQUOTED_RULE,
+    OVERSTATED_RULE,
+    NO_SOURCE_RULE(today),
     ...(said.more > 0 ? [`${said.more} more \`said\` ${said.more === 1 ? "line" : "lines"} from that week ${said.more === 1 ? "is" : "are"} not listed; leave ${said.more === 1 ? "it" : "them"}.`] : []),
     ...(said.truncated ? ["(The scan for these lines was incomplete: some files were not read in full, so the list may be short.)"] : []),
   ].join("\n");
 }
 
-/** The weekly upkeep (§15.2): shrink and tidy, then check the week's `said` lines. */
+/**
+ * The weekly upkeep (§15.2): shrink and tidy, then check the week's `said`
+ * lines. With the loop closed: a health line, and with the check on no
+ * `said` list (the nightly evidence lens checks every write).
+ */
 export function weeklyMemoryUpkeepText(period: string, pass: Exclude<MemoryPass, { skip: string }>): string {
-  const said = pass.said && pass.said.lines.length > 0 ? pass.said : undefined;
+  const said = !pass.saidByNightlyCheck && pass.said && pass.said.lines.length > 0 ? pass.said : undefined;
   const block = said ? saidCheckText(said, pass.today) : "";
-  const notChecked = pass.saidSkipped !== undefined
+  const notChecked = pass.saidByNightlyCheck ? "" : pass.saidSkipped !== undefined
     ? `This week's \`said\` lines are not checked this time: ${pass.saidSkipped}. Leave them.`
     : pass.said === undefined
       ? "This week's `said` lines could not be listed this time; leave them."
@@ -106,6 +123,7 @@ export function weeklyMemoryUpkeepText(period: string, pass: Exclude<MemoryPass,
     : "`memory: <what you moved or removed, or none>`";
   return [
     `Before the rollup: memory upkeep for ${period}.${pass.coreStatus ? ` ${pass.coreStatus}` : ""}`,
+    ...(pass.health ? [pass.health] : []),
     ...(block ? [block] : []),
     ...(notChecked ? [notChecked] : []),
     block ? "Then tidy:" : "Tidy:",
@@ -129,7 +147,7 @@ function memoryStepLines(p: DuePromotion, pass: MemoryPass | undefined): string[
   if (pass.skip !== undefined) {
     return [`No memory ${p.level === "daily" ? "pass" : "upkeep"} this time: ${pass.skip}. Write the rollup only, and end its summary with one line: \`memory: skipped (${pass.skip})\`.`, ""];
   }
-  return [p.level === "daily" ? dailyMemoryPassText(p.period) : weeklyMemoryUpkeepText(p.period, pass), ""];
+  return [p.level === "daily" ? dailyMemoryPassText(p.period, dailyFindingsSentence(pass.openFindings ?? 0)) : weeklyMemoryUpkeepText(p.period, pass), ""];
 }
 
 export function nudgeText(p: DuePromotion, sdkSessionId: string, sessionKey: string, memoryPass?: MemoryPass): string {
@@ -207,6 +225,8 @@ export interface MemoryPassDeps {
   contextUsage?: (sessionKey: string) => { used: number; max: number } | undefined;
   /** The forced-compaction line, % of the window. */
   forceCompactAtPct: () => number;
+  /** Stage 3 of the memory loop (memory/close.ts): consulted only while `act()` says it is on. */
+  loop?: MemoryLoop;
   now?: () => Date;
 }
 
@@ -240,7 +260,22 @@ function memoryPassFor(p: DuePromotion, sessionKey: string, deps: MemoryPassDeps
     log.warn({ err, sessionKey }, "Rollup memory step: context usage unreadable; assuming room");
   }
   if (room !== undefined && room < MEMORY_PASS_MIN_ROOM_TOKENS) return { skip: "the context is too full" };
-  if (p.level === "daily") return { today };
+  // The loop closed (memory.verify.act): asked here and nowhere else, so with
+  // it off nothing below differs from shadow by a byte.
+  let act = false;
+  try { act = deps.loop?.act() === true; } catch (err) {
+    log.warn({ err, sessionKey }, "Rollup memory step: could not tell whether the memory loop acts; nudging as in shadow");
+  }
+  if (p.level === "daily") {
+    if (!act) return { today };
+    try {
+      const openFindings = deps.loop!.openFindings();
+      return openFindings > 0 ? { today, openFindings } : { today };
+    } catch (err) {
+      log.warn({ err, sessionKey }, "Rollup memory step: the open findings could not be read; nudging without them");
+      return { today };
+    }
+  }
   let memoryDir: string;
   try { memoryDir = deps.memoryDir(); } catch (err) {
     log.warn({ err, sessionKey }, "Rollup memory step: memory root unresolved; nudging without the said check");
@@ -250,14 +285,25 @@ function memoryPassFor(p: DuePromotion, sessionKey: string, deps: MemoryPassDeps
   try { coreStatus = coreStatusLine(memoryDir); } catch (err) {
     log.warn({ err, sessionKey }, "Rollup memory step: core sizes unreadable");
   }
+  // With the loop closed: the health line, and with the check on no `said`
+  // list. Otherwise (shadow, or the check off) the `said` check as before.
+  let health: { health: string } | Record<string, never> = {};
+  if (act) {
+    try { health = { health: deps.loop!.health(memoryDir) }; } catch (err) {
+      log.warn({ err, sessionKey }, "Rollup memory step: the health line could not be built");
+    }
+    let nightly: boolean;
+    try { nightly = deps.loop!.checkEnabled(); } catch { nightly = false; }
+    if (nightly) return { today, coreStatus, ...health, saidByNightlyCheck: true };
+  }
   if (room !== undefined && room < SAID_CHECK_MIN_ROOM_TOKENS) {
-    return { today, coreStatus, saidSkipped: "the context is too full" };
+    return { today, coreStatus, ...health, saidSkipped: "the context is too full" };
   }
   try {
-    return { today, coreStatus, said: collectSaidLines(memoryDir, p.period, { max: SAID_CHECK_MAX_LINES }) };
+    return { today, coreStatus, ...health, said: collectSaidLines(memoryDir, p.period, { max: SAID_CHECK_MAX_LINES }) };
   } catch (err) {
     log.warn({ err, sessionKey, period: p.period }, "Rollup memory step: said-line scan failed; nudging without it");
-    return { today, coreStatus };
+    return { today, coreStatus, ...health };
   }
 }
 
@@ -317,6 +363,7 @@ export class RollupRunner {
       memoryDir: memory?.memoryDir ?? defaultMemoryDir,
       contextUsage: memory?.contextUsage ?? ((key) => this.agent.contextUsageOf?.(key)),
       forceCompactAtPct: memory?.forceCompactAtPct ?? (() => config.lcm.forceCompactAtPct),
+      loop: memory?.loop ?? configuredMemoryLoop(),
       ...(memory?.now ? { now: memory.now } : {}),
     };
     // Shared per path and loaded on first construction — i.e. before start()

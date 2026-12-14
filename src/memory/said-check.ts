@@ -17,6 +17,17 @@ import {
   readMemoryFile,
 } from "../workspace/memory-index.js";
 
+/**
+ * How a line the owner's words do not back is settled: the weekly `said`
+ * check's rules (lcm/runner.ts saidCheckText), and with the loop closed the
+ * daily pass's for an evidence finding (memory/close.ts). One wording for both.
+ */
+export const MISQUOTED_RULE = "- They said something else: correct the line to what they said, and keep `said` and its date.";
+export const OVERSTATED_RULE = "- The line says more than they did (a one-off written as a standing rule, a \"maybe\" as a decision, a wider scope): cut it back to what they said. Keep the extra as a separate `inferred` line only if it is still useful.";
+/** `today`: the date in "(no source found, checked …)". */
+export const NO_SOURCE_RULE = (today: string): string =>
+  `- You find no source: look before you change it. If the owner only answered "ok" or "好" around then, read your own message just before that reply (recall_conversation with no query, \`before\` set to the reply's time, limit 3). When they agreed to something you proposed, the line is \`said\`: rewrite it as "agreed to <what> (my proposal)". If it came from a group, a task report, an email or a tool result, mark it \`from:<source>\`. Otherwise make it \`inferred\` and add "(no source found, checked ${today})". Don't delete it. If that line is a rule, a goal or a commitment, add a todo to ask the owner; you can't ask them in this turn.`;
+
 /** At most this many lines are listed for one week; the rest are counted, not carried over. */
 export const SAID_CHECK_MAX_LINES = 20;
 /**

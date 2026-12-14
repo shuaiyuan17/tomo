@@ -7,11 +7,16 @@ import { fileURLToPath } from "node:url";
 // hold private memory text (the lines every write removed and added,
 // private/ included, and the findings that quote them). The boundary (§3, §9
 // of the memory-loop design): they live in tomo.db under data/, which a
-// group's turn cannot reach; nothing under src/web or web/ reads them; and no
-// prompt of a live session (DM, group, task) is built from them: the only
-// model that reads them is the nightly check's own isolated session. This
-// file states that boundary so a change that crosses it has to change a test
-// that says why it exists.
+// group's turn cannot reach; nothing under src/web or web/ reads them; and
+// the only models that read them are the nightly check's own isolated
+// session and, once the loop acts (memory.verify.act, stage 3), the owner's
+// own full-prompt DM turn through memory_check_list (memory/close.ts,
+// mcp/memory-check-tools.ts; tests/memory-close*.test.ts hold that it
+// answers no group, mixed, shared-variant or task turn, and that nudges,
+// notes and the log carry counts only). No group or task
+// session's prompt or tools are built from them. This file states that
+// boundary so a change that crosses it has to change a test that says why
+// it exists.
 const tree = vi.hoisted(() => ({ home: "/made-up-tomo-ledger/.tomo" }));
 vi.mock("../src/config.js", () => ({
   config: { tomoHome: tree.home, sessionsDir: `${tree.home}/data/sessions`, dbPath: `${tree.home}/data/tomo.db`, workspaceDir: `${tree.home}/workspace` },
@@ -29,7 +34,7 @@ const files = (dir: string): string[] => (readdirSync(join(REPO, dir), { recursi
 /** Source that queries a ledger table (SQL naming it; a comment may mention one). */
 const NAMES_TABLE = /\b(?:FROM|INTO|UPDATE|TABLE|JOIN|INDEX \w+ ON)\s+memory_(?:writes|runs|checks)\b/i;
 /** The modules reading or writing them, the check's input, report and session included. */
-const LEDGER_MODULES = "ledger|runs|status|checks|verify|verify-input|verify-report|verify-prompt|verify-session|verify-wiring";
+const LEDGER_MODULES = "ledger|runs|status|checks|close|verify|verify-input|verify-report|verify-prompt|verify-session|verify-wiring";
 /** Source that imports one of them. */
 const IMPORTS_LEDGER = new RegExp(`from\\s+["'][./]*(?:memory\\/)?(${LEDGER_MODULES})\\.js["']`);
 const IMPORTS_LEDGER_FROM_OUTSIDE = new RegExp(`(?:from\\s+|import\\(\\s*)["'][^"']*memory\\/(${LEDGER_MODULES})\\.js["']`);
@@ -40,6 +45,7 @@ describe("the memory ledger's privacy boundary", () => {
     expect(naming.sort()).toEqual([
       "src/db/schema.ts",
       "src/memory/checks.ts",
+      "src/memory/close.ts",
       "src/memory/ledger.ts",
       "src/memory/runs.ts",
       "src/memory/status.ts",
@@ -60,8 +66,10 @@ describe("the memory ledger's privacy boundary", () => {
       "src/cli/start.ts",
       "src/lcm/runner.ts",
       "src/mcp/internal-server.ts",
+      "src/mcp/memory-check-tools.ts",
       "src/mcp/verify-tools.ts",
       "src/memory/checks.ts",
+      "src/memory/close.ts",
       "src/memory/status.ts",
       "src/memory/store.ts",
       "src/memory/verify-input.ts",
@@ -81,9 +89,14 @@ describe("the memory ledger's privacy boundary", () => {
     // itself; no live session (DM, group, task) is handed it.
     const users = files("src").filter((f) => /from\s+["'][^"']*verify-tools\.js["']/.test(readFileSync(join(REPO, f), "utf8")));
     expect(users.sort()).toEqual(["src/memory/verify-wiring.ts", "src/memory/verify.ts"]);
-    // memory_checks is read by the CLI's owner-only commands and status, never by the web process.
+    // memory_checks is read by the CLI's owner-only commands and status, the
+    // owner DM's memory_check_list and memory_check_resolve and the loop (memory/close.ts), never by the web process.
     const checksReaders = files("src").filter((f) => /from\s+["'][^"']*memory\/checks\.js["']/.test(readFileSync(join(REPO, f), "utf8")));
-    expect(checksReaders.sort()).toEqual(["src/agent.ts", "src/cli/memory.ts"]);
+    expect(checksReaders.sort()).toEqual(["src/agent.ts", "src/cli/memory.ts", "src/mcp/memory-check-tools.ts"]);
+    // The loop (memory/close.ts) serves the rollup runner (a count), the
+    // owner DM's tools (the only finding text) and the daemon's urgent note (a count).
+    const closeUsers = files("src").filter((f) => /(?:from\s+|import\(\s*)["'][^"']*memory\/close\.js["']/.test(readFileSync(join(REPO, f), "utf8")));
+    expect(closeUsers.sort()).toEqual(["src/cli/start.ts", "src/lcm/runner.ts", "src/mcp/internal-server.ts", "src/mcp/memory-check-tools.ts"]);
   });
 
   it("memory_checks is a table of tomo.db, like the ledger: the same closure holds for it", async () => {

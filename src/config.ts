@@ -398,7 +398,9 @@ export interface TomoConfig {
    *  folders, besides the workspace's `tmp/`, that memory_write's
    *  `content_file` may read from (absolute or `~/`, src/memory/content-file.ts).
    *  `verify`: the nightly memory check (src/memory/verify.ts): `enabled`
-   *  (default true), `model` (default "sonnet"). */
+   *  (default true), `model` (default "sonnet"), `act` (default false:
+   *  shadow; true puts its findings in front of the owner's DM,
+   *  src/memory/close.ts). */
   memory: { storeGuard: "enforce" | "warn" | "off"; contentFileRoots: string[]; verify: MemoryVerifyConfig };
   /** Voice messages (src/voice/). `language`: the BCP-47 locale inbound voice
    *  messages are transcribed in (Apple SpeechTranscriber, on this Mac).
@@ -1071,9 +1073,15 @@ function parseIdleCompact(raw: unknown): IdleCompactConfig {
   };
 }
 
-export interface MemoryVerifyConfig { enabled: boolean; model: string }
+/**
+ * `act`: false (shadow) records the findings and nothing else; true closes
+ * the loop: the daily memory pass lists them, `memory_check_resolve` closes
+ * them, an urgent one is noted at once, and the weekly upkeep gets a health
+ * line instead of its `said` list (src/memory/close.ts).
+ */
+export interface MemoryVerifyConfig { enabled: boolean; model: string; act: boolean }
 
-export const DEFAULT_MEMORY_VERIFY: MemoryVerifyConfig = { enabled: true, model: "sonnet" };
+export const DEFAULT_MEMORY_VERIFY: MemoryVerifyConfig = { enabled: true, model: "sonnet", act: false };
 
 function parseMemoryVerifyConfig(raw: unknown): MemoryVerifyConfig {
   const entry = validated("memory.verify", z.looseObject({}), raw, {}) as Record<string, unknown>;
@@ -1082,6 +1090,7 @@ function parseMemoryVerifyConfig(raw: unknown): MemoryVerifyConfig {
   return {
     enabled: validated("memory.verify.enabled", boolLike, entry.enabled, DEFAULT_MEMORY_VERIFY.enabled),
     model: isRetiredGatewayModel(model) ? DEFAULT_MEMORY_VERIFY.model : model,
+    act: validated("memory.verify.act", boolLike, entry.act, DEFAULT_MEMORY_VERIFY.act),
   };
 }
 

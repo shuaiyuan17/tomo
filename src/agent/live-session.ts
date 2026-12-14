@@ -1682,7 +1682,7 @@ export class LiveSession implements RuntimeSession {
           this.pendingToolStarts.delete(tr.tool_use_id);
           this.subagentTypeById.delete(tr.tool_use_id);
         }
-        const summary = summarizeToolResult(tr.content);
+        const summary = summarizeToolResult(tr.content, name);
         log.info(
           { tool: name ?? "?", ...(tr.is_error ? { is_error: true } : {}), ...(agent ? { agent } : {}) },
           `${tr.is_error ? "[ERR] " : ""}${name ?? "?"} result: ${summary}`,

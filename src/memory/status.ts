@@ -1,7 +1,8 @@
-// `tomo memory status` (§6 of the memory-loop design, stages 1 and 2): the
+// `tomo memory status` (§6 of the memory-loop design, stages 1 to 3): the
 // memory jobs' last 14 days from `memory_runs` and `memory_writes`, what the
-// nightly check made of each day's writes (`memory_checks`), its open
-// findings, backlog and the writes it gave up on, how many writes the ledger
+// nightly check made of each day's writes (`memory_checks`), whether the
+// loop is in shadow or acts, its findings by status (open, parked, waiting
+// for the owner, closed), backlog and the writes it gave up on, how many writes the ledger
 // is missing, both cores' sizes against their budget, and how many listed
 // topic files have no description. Read-only: the database is opened
 // read-only (works while the daemon runs), memory files are read the way the
@@ -21,7 +22,7 @@ import {
   MEMORY_SOFT_LINES,
   readMemoryFile,
 } from "../workspace/memory-index.js";
-import { openMemoryCheckSummary, readMemoryChecksSince } from "./checks.js";
+import { MEMORY_CHECK_PARK_AFTER, memoryCheckStatusCounts, openMemoryCheckSummary, readMemoryChecksSince } from "./checks.js";
 import { countMissedWrites } from "./ledger.js";
 import { agedOut, gaveUp, isOwnerConversationOrigin, verifyRowBytes, VERIFY_MAX_AGE_DAYS, VERIFY_MAX_ATTEMPTS } from "./verify-input.js";
 import { memoryRunOrigin } from "./origin.js";
@@ -39,6 +40,8 @@ export interface MemoryStatusOptions {
   dbPath: string;
   memoryDir: string;
   missedPath: string;
+  /** config memory.verify.act: the loop is closed (true) or in shadow (false, the default). */
+  act?: boolean;
   now?: Date;
 }
 
@@ -115,7 +118,7 @@ function dayChecks(db: TomoDb, days: readonly Date[], withChecks: boolean): Map<
 }
 
 /** The nightly check's lines: its recent runs, open findings, backlog, rows given up on. */
-function checkLines(db: TomoDb, today: Date, now: Date, withChecks: boolean): string[] {
+function checkLines(db: TomoDb, today: Date, now: Date, withChecks: boolean, act: boolean): string[] {
   const tags: string[] = [];
   for (let i = 0; i < 7; i++) tags.push(localDateTag(dayStart(today, -i)));
   const runs = readMemoryRuns(db, "verify", tags);
@@ -141,10 +144,15 @@ function checkLines(db: TomoDb, today: Date, now: Date, withChecks: boolean): st
   let open = "Open findings: unknown (the findings table is not in the database yet: restart Tomo)";
   if (withChecks) {
     const s = openMemoryCheckSummary(db);
-    open = `Open findings: ${s.open}${s.oldestAt !== null ? ` (oldest ${days(s.oldestAt)} days)` : ""}${s.open > 0 ? "; tomo memory checks lists them" : ""}`;
+    const c = memoryCheckStatusCounts(db);
+    const waiting = s.open + c.parked + c["waiting-owner"];
+    open = `Open findings: ${s.open}${s.oldestAt !== null ? ` (oldest ${days(s.oldestAt)} days)` : ""}; parked (shown on ${MEMORY_CHECK_PARK_AFTER} days, still open): ${c.parked}; waiting for the owner: ${c["waiting-owner"]}; closed: ${c.fixed} fixed, ${c.dismissed} dismissed${waiting > 0 ? "; tomo memory checks lists them" : ""}`;
   }
+  const mode = act
+    ? "act: the daily memory pass settles open findings, urgent ones get a note at once"
+    : "shadow: findings are recorded, nothing is sent";
   return [
-    `Nightly check (shadow: findings are recorded, nothing is sent): ${runLine.length > 0 ? runLine.join("; ") : `no run in the last 7 days`}`,
+    `Nightly check (${mode}): ${runLine.length > 0 ? runLine.join("; ") : `no run in the last 7 days`}`,
     open,
     `Check backlog: ${unverified.length} change${unverified.length === 1 ? "" : "s"} waiting (${(backlogBytes / 1024).toFixed(1)} KB)${oldestWaiting !== null ? `, oldest ${days(oldestWaiting)} days` : ""}; not checked (waited over ${VERIFY_MAX_AGE_DAYS} days): ${given}; given up (${VERIFY_MAX_ATTEMPTS} sessions left them without every verdict): ${gaveUpOn}`,
     `Group and task writes checked in the last ${MEMORY_STATUS_DAYS} days without evidence and temporal (their conversation is out of reach): ${notOwner}`,
@@ -217,7 +225,7 @@ function ledgerLines(opts: MemoryStatusOptions, now: Date): string[] {
         "",
         `Weekly upkeep: ${upkeepLine}`,
         `Writes in the last ${MEMORY_STATUS_DAYS} days by origin: ${origins}`,
-        ...checkLines(db, today, now, withChecks),
+        ...checkLines(db, today, now, withChecks, opts.act === true),
       ];
     });
   } catch (err) {
@@ -251,21 +259,41 @@ function coreLine(root: string | null, rel: string): string {
   return `${rel}: ${s.lines} lines / ${(s.bytes / 1024).toFixed(1)} KB (${budget})${over ? " OVER BUDGET" : ""}`;
 }
 
-function descriptionLine(root: string | null): string {
-  if (root === null) return "Topic files without a description: unknown (memory folder unreadable)";
+/** The listed topic files without a description (the memory files list's own reading of the frontmatter). */
+export interface DescriptionScan {
+  /** Paths of the listed files with no description, sorted. */
+  missing: string[];
+  listed: number;
+  unreadable: number;
+  unreadableDirs: number;
+  truncated: boolean;
+}
+
+/** Scan the listed topic files for a description (status, and the weekly health line of memory/close.ts). */
+export function scanDescriptions(root: string, budgetMs = DESCRIPTION_SCAN_BUDGET_MS): DescriptionScan {
   const { entries, truncated, unreadableDirs } = collectMemoryFiles({
     memoryDir: root, excludePrivate: false, reportUnreadable: true, headBytes: DESCRIPTION_HEAD_BYTES,
-    maxFiles: Number.POSITIVE_INFINITY, budgetMs: DESCRIPTION_SCAN_BUDGET_MS,
+    maxFiles: Number.POSITIVE_INFINITY, budgetMs,
   });
   const listed = entries.filter((e) => e.listed);
-  const unreadable = listed.filter((e) => e.unreadable).length;
-  const missing = listed.filter((e) => !e.unreadable && e.description === undefined).length;
+  return {
+    missing: listed.filter((e) => !e.unreadable && e.description === undefined).map((e) => e.path),
+    listed: listed.length,
+    unreadable: listed.filter((e) => e.unreadable).length,
+    unreadableDirs: unreadableDirs.length,
+    truncated,
+  };
+}
+
+function descriptionLine(root: string | null): string {
+  if (root === null) return "Topic files without a description: unknown (memory folder unreadable)";
+  const scan = scanDescriptions(root);
   const notes = [
-    ...(unreadable > 0 ? [`${unreadable} unreadable`] : []),
-    ...(unreadableDirs.length > 0 ? [`${unreadableDirs.length} folders unreadable`] : []),
-    ...(truncated ? ["scan stopped early, so at least this many"] : []),
+    ...(scan.unreadable > 0 ? [`${scan.unreadable} unreadable`] : []),
+    ...(scan.unreadableDirs > 0 ? [`${scan.unreadableDirs} folders unreadable`] : []),
+    ...(scan.truncated ? ["scan stopped early, so at least this many"] : []),
   ];
-  return `Topic files without a description: ${missing} of ${listed.length} listed${notes.length > 0 ? ` (${notes.join("; ")})` : ""}`;
+  return `Topic files without a description: ${scan.missing.length} of ${scan.listed} listed${notes.length > 0 ? ` (${notes.join("; ")})` : ""}`;
 }
 
 /** The whole report, as printed. */

@@ -425,7 +425,7 @@ What a task gets: the brief, your quoted words, the `task_*` tools (through `tom
 
 ## Other agent runtimes (`runtimes`)
 
-Off by default. With it on, your own DM session (and only that one) can run on a model of another provider through OpenCode, an optional runtime you install with `tomo runtime install opencode`. Every other session stays on Claude.
+Off by default. With it on, your own DM session (and only that one), and the sub-sessions you start from it, can run on a model of another provider through OpenCode, an optional runtime you install with `tomo runtime install opencode`. Every other session stays on Claude.
 
 ```json
 { "runtimes": { "opencode": { "enabled": false, "models": [] } } }
@@ -439,6 +439,8 @@ With it on, a listed id is kept in two places: as `sessionModelOverrides` for th
 Your own DM session runs on OpenCode while its model is a listed id: set it with `/model <provider/model>` in your private DM (or the model picker of the web UI), and go back with `/model <a Claude model>`. Each side keeps its own conversation: switching back resumes the Claude conversation where you left it, and switching again resumes the OpenCode one. Tomo's replies, memory tools and file guards are the same on both.
 
 What an OpenCode session does not have in this version: skills, plugins, external MCP servers and connectors, subagents and background tasks, steering a running turn (a message sent meanwhile waits for the next turn), `/rewind`, and the live tool activity of the web UI. OpenCode compacts its own context; Tomo's compaction (LCM) does not run on it. `/summon` is refused while your session is on an OpenCode model, and switching to one is refused while a summon is active: switch to a Claude model first.
+
+A sub-session you start from your own DM runs on OpenCode when its model is a listed id (`task_spawn` with that `model`, or `subsessions.defaultModel`). It has the same tools, prompt and file guards as one on Claude, with what an OpenCode session lacks (above); it is not held by the Claude quota pause, and `task_compact` does not apply to it (OpenCode compacts it). A group's sub-session cannot be started on such a model; one whose model resolves to one anyway (`subsessions.defaultModel`) runs on Claude on the default `model`. A sub-session is not started on such a model (named, or through `subsessions.defaultModel`) when the runtime was not loaded when Tomo started, nor on an id with a `#variant`. If you turn the runtime off, a sub-session that never finished a turn runs on the default `model`; one whose turns ran on OpenCode cannot carry its conversation to Claude and ends as failed at the next start, as any sub-session whose conversation is gone does. Likewise, a sub-session whose OpenCode conversation is no longer in OpenCode's database after it finished a turn ends as failed; it is not started over without its history.
 
 If the runtime is not installed (or does not start), a turn on such a model is answered with an error that says so, and nothing runs: Tomo does not fall back to Claude on its own. Install it and restart Tomo (`tomo restart`: the runtime is loaded only when Tomo starts, so the same goes for turning `enabled` on), or switch back with `/model`. Its packages are in `~/.tomo/data/opencode/runtime`, and its own data (conversations, sign-ins) in `~/.tomo/data/opencode/state`; sign-in to a provider is not set up by Tomo yet.
 

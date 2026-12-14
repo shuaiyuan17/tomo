@@ -200,6 +200,46 @@ export interface SubsessionServiceDeps {
    * when the deletion failed. Busy or failed: the sweep tries again.
    */
   acpRemoveScratch?(record: SubsessionRecord): "removed" | "absent" | "skipped" | "busy";
+  /**
+   * The second runtime (runtime/select.ts), for a local task whose model is a
+   * `provider/model` id. Absent, or with the switch off: every local task is
+   * a Claude one, and such an id is refused at spawn as an unknown model.
+   */
+  opencode?: TaskOpencodeDeps;
+}
+
+/** What the service asks about the OpenCode runtime (see SubsessionServiceDeps.opencode). */
+export interface TaskOpencodeDeps {
+  /** `runtimes.opencode.enabled`, read each time. Nothing else here is asked while it is off. */
+  enabled(): boolean;
+  /**
+   * Does the session manager build this task's session on OpenCode
+   * (`chooseRuntime` with the task's parent and model)? The task's traits
+   * follow the answer, so they always match the runtime its turns run on.
+   */
+  runsTask(task: { sessionKey: string; parentKey: string; model: string | undefined }): boolean;
+  /**
+   * May a new task of `parentKey` be started on `model`, a `provider/model`
+   * id? Null when it may. Otherwise why not, in words for the model that
+   * asked, and `claude`: the selector turns the id down (not listed, not the
+   * owner's own conversation), so a session would run on Claude's default
+   * model; false when the selector would put it on OpenCode and it cannot run
+   * there (the runtime not loaded when Tomo started, a `#variant`).
+   */
+  spawnRefusal(parentKey: string, model: string): { reason: string; claude: boolean } | null;
+  /**
+   * Does the task's key hold an OpenCode conversation its next turn resumes
+   * (its active link, or the one set aside)? Asked, in place of
+   * `hasSdkSession`, only for a task whose session runs on OpenCode:
+   * `hasSdkSession` counts Claude links alone.
+   */
+  hasSession(key: string): boolean;
+  /**
+   * With the switch off: does the key's conversation live on OpenCode, so
+   * Claude cannot resume it? Asked only when a task is failed for a missing
+   * conversation, to say why.
+   */
+  strandedWhileOff(key: string): boolean;
 }
 
 export type SpawnResult = { ok: true; record: SubsessionRecord } | { ok: false; error: string };

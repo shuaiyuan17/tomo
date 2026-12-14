@@ -245,10 +245,17 @@ export interface OpencodeSessionDeps {
   /**
    * The OpenCode runtime, loaded on first use. Rejects, with a message the
    * owner is shown, when it is not installed or does not load: the turn
-   * fails with it and nothing runs.
+   * fails with it and nothing runs. `key`: the session it is for (the message
+   * says how to switch that one back).
    */
-  runtime(): Promise<OpencodeSessionRuntime>;
+  runtime(key: string): Promise<OpencodeSessionRuntime>;
   buildRequest(key: string, model: ModelRef, hooks: OpencodeSessionHooks): OpencodeSessionRequest;
+  /**
+   * OpenCode no longer has `sessionId`, the key's conversation: may a new one
+   * take its place? Absent: yes. No for a task that has finished a turn: it
+   * would go on without its history and could repeat what it did.
+   */
+  mayStartOver?(key: string, sessionId: string): boolean;
   /** The key's active registry link and its runtime. */
   getSessionLink(key: string): { runtime: RuntimeId; id: string } | undefined;
   /** The OpenCode conversation the key resumes: its active link when that is an OpenCode one, else the one set aside. */
@@ -1485,7 +1492,7 @@ export class LiveSessionManager {
   private async createOpencodeSession(key: string, generation: number, model: ModelRef): Promise<RuntimeSession> {
     const opencode = this.deps.opencode!;
     const linkedId = opencode.resumeId(key);
-    const runtime = await opencode.runtime();
+    const runtime = await opencode.runtime(key);
     let promptContext: PromptContextLines | undefined;
     const request = opencode.buildRequest(key, model, {
       onPromptContext: (context) => { promptContext = context; },
@@ -1502,6 +1509,11 @@ export class LiveSessionManager {
       prepared = await runtime.prepare({ ...request.prepare, resumeId: linkedId });
     } catch (err) {
       if (linkedId === undefined || !errorMessage(err).includes("No conversation found")) throw err;
+      if (opencode.mayStartOver?.(key, linkedId) === false) {
+        log.error({ err, key, sessionId: linkedId }, "OpenCode no longer has this conversation, and it is not replaced by a new one");
+        // Not "No conversation found": nothing here is retried on a new conversation.
+        throw new Error(`OpenCode no longer has this conversation (${linkedId}), and it is not started over without its history.`, { cause: err });
+      }
       log.warn({ err, key, sessionId: linkedId }, "OpenCode no longer has this conversation; starting a new one in its place");
       prepared = await runtime.prepare({ ...request.prepare, resumeId: undefined });
     }

@@ -17,6 +17,8 @@ A long task runs in its own SDK session under `task:<id>`. What it keeps true, r
 
 A record with `backend: "managed"` runs on Claude Managed Agents behind the same `TaskBackend` (`backend.ts`). The service finds a record's backend in one table (`backends`, keyed by `record.backend`), and asks a backend's `traits` (Claude quota, `/compact`, local files), never its name, for anything another backend could share. Only cloud matters (spend cap, repository, secrets check, the remote session) are keyed to `managed`. `task_*` calls run here, deduped by event id.
 
+A local task whose model the OpenCode runtime serves (the owner's own task, `runtimes.opencode` on) keeps `backend` unset: `backendFor` gives it the local backend with `OPENCODE_TRAITS`, from the same selector the session manager builds its session with (`deps.opencode`), so its traits always match the runtime its turns run on. Whether it has a conversation to resume is its OpenCode link (`deps.opencode.hasSession`): the registry's `hasSessionLink` counts Claude links only.
+
 - **The API key is passed explicitly, never through `process.env`**: every local session would bill to it.
 - **The read-write GitHub PAT stays on this machine**, used only by `push_branch` / `open_pr` on the task's own branch (`tomo/<id>-<slug>`). The remote session gets the read-only one, as a session resource.
 - The brief and every later message are checked for secrets before they leave (`secrets.ts`).

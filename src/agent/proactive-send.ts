@@ -10,7 +10,7 @@ import {
   isGroupSessionKey,
   dmIdentityFromSessionKey,
 } from "../sessions/keys.js";
-import { extractAttachments } from "./text-utils.js";
+import { anchorAttachmentPath, extractAttachments } from "./text-utils.js";
 import { isPrivateAttachmentPath } from "./permissions.js";
 import { DELIVERY_FAILED_MARKER } from "./block-transcript.js";
 import { groupParts, provablyNoPartSent, type DeliverySegment } from "./delivery-pipeline.js";
@@ -152,7 +152,13 @@ export class ProactiveSendService {
 
     /** Per-piece outcome in model order, set only when something failed. */
     let segments: DeliverySegment[] | undefined;
-    const { cleanText, mediaPaths, stickerIds } = extractAttachments(text);
+    const { cleanText, mediaPaths: mediaAsWritten, stickerIds } = extractAttachments(text);
+    // A relative MEDIA path means the workspace, and is anchored there before
+    // anything judges, checks or opens it: the guard below, existsSync, the
+    // channel and the web mirror all get this one string (groupParts anchors
+    // the same way). A sticker value stays as written: a Telegram file_id is
+    // not a path, and iMessage refuses a relative one.
+    const mediaPaths = mediaAsWritten.map((p) => anchorAttachmentPath(p, config.workspaceDir));
     // What a non-web send delivered is filed for the web view under this ref,
     // which the transcript record carries (see Channel.mirrorMedia).
     const mediaRef = randomUUID();
@@ -248,7 +254,8 @@ export class ProactiveSendService {
       const attachments: Array<{ label: string; segment: DeliverySegment }> = [];
       const missing = new Set(mediaPaths.filter((p) => !existsSync(p)));
       for (const [index, path] of mediaPaths.entries()) {
-        const segment: DeliverySegment = { text: `MEDIA:"${path}"`, delivered: false };
+        // The transcript keeps the tag's path as the model wrote it.
+        const segment: DeliverySegment = { text: `MEDIA:"${mediaAsWritten[index]}"`, delivered: false };
         attachments.push({ label: path, segment });
         if (groupedFiles.has(index)) {
           segment.delivered = true;

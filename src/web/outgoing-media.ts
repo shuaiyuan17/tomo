@@ -3,7 +3,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { sniffImageType } from "./image-type.js";
-import { MEDIA_RE, STICKER_RE } from "../agent/text-utils.js";
+import { anchorAttachmentPath, MEDIA_RE, STICKER_RE } from "../agent/text-utils.js";
 import { MAX_FILE_BYTES, sanitizeAttachmentFilename } from "../channels/fileStore.js";
 
 /**
@@ -48,7 +48,8 @@ export function outgoingImagesDir(workspaceDir: string): string { return join(wo
 
 interface Entry { id: string; type: string; sessionKey: string; keys: string[]; at: number; name?: string; size?: number }
 const keyOf = (sessionKey: string, turn: string, path: string) => createHash("sha256").update(`${sessionKey}\0${turn}\0${path}`).digest("hex");
-const expand = (path: string) => (path === "~" || path.startsWith("~/") ? join(homedir(), path.slice(1)) : path);
+/** A leading `~` as the home directory. Concatenated, not `join`ed: `..` stays for the kernel-order resolve below. */
+const expand = (path: string) => (path === "~" || path.startsWith("~/") ? `${homedir().replace(/\/+$/, "")}${path.slice(1)}` : path);
 
 export class OutgoingMediaError extends Error {
   constructor(readonly code: "private" | "missing" | "too_large") { super(code); }
@@ -56,7 +57,12 @@ export class OutgoingMediaError extends Error {
 
 export class OutgoingMediaStore {
   private cache?: { stamp: string; entries: Entry[] };
-  constructor(private readonly dir: string | undefined, private readonly options: { isPrivate?: (path: string) => boolean } = {}) {}
+  /**
+   * `workspaceDir`: what a relative `MEDIA:` path in a recorded message means.
+   * The senders anchor it there before they file it (anchorAttachmentPath), so
+   * `rewrite` looks the tag up under the same string. Unset: found only as written.
+   */
+  constructor(private readonly dir: string | undefined, private readonly options: { isPrivate?: (path: string) => boolean; workspaceDir?: string } = {}) {}
 
   /**
    * Daemon side: copy `path` into the store for this turn. `turns`: the ids
@@ -73,7 +79,9 @@ export class OutgoingMediaStore {
     const isPrivate = opts.harnessMade ? undefined : this.options.isPrivate;
     if (isPrivate?.(wanted)) throw new OutgoingMediaError("private");
     let real: string;
-    try { real = realpathSync(wanted); } catch { throw new OutgoingMediaError("missing"); }
+    // `.native`: kernel order, as the guards resolve. Node's own folds `..`
+    // before following links, and would open a different file from the one judged.
+    try { real = realpathSync.native(wanted); } catch { throw new OutgoingMediaError("missing"); }
     if (isPrivate?.(real)) throw new OutgoingMediaError("private");
     let fd: number;
     try { fd = openSync(real, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK); } catch { throw new OutgoingMediaError("missing"); }
@@ -142,12 +150,15 @@ export class OutgoingMediaStore {
   rewrite(sessionKey: string, turns: readonly (string | undefined)[], content: string): { content: string; ids: string[] } {
     if (!/MEDIA:|STICKER:/i.test(content)) return { content, ids: [] };
     const ids: string[] = [];
-    const swap = (_whole: string, quoted?: string, bare?: string) => {
-      const filed = this.lookup(sessionKey, turns, String(quoted ?? bare ?? ""));
+    const swapAs = (filedAs: (path: string) => string) => (_whole: string, quoted?: string, bare?: string) => {
+      const filed = this.lookup(sessionKey, turns, filedAs(String(quoted ?? bare ?? "").trim()));
       if (filed) ids.push(filed.id);
       return filed ? tokenFor(filed) : `${WEB_MEDIA_TOKEN}gone`;
     };
-    return { content: content.replace(MEDIA_RE, swap).replace(STICKER_RE, swap), ids };
+    // A MEDIA path was filed under its anchored form; a sticker value is never anchored by the senders.
+    const ws = this.options.workspaceDir;
+    const media = swapAs((path) => (ws ? anchorAttachmentPath(path, ws) : path));
+    return { content: content.replace(MEDIA_RE, media).replace(STICKER_RE, swapAs((path) => path)), ids };
   }
 
   /**

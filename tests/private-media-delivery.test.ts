@@ -31,10 +31,8 @@ writeFileSync(join(MEMORY, "cat.png"), "public", "utf-8");
 // anything else a text rule could match, and it opens the diary.
 symlinkSync(join(PRIVATE, "diary.png"), join(MEMORY, "notes.png"));
 
-/** Absolute, because the pipeline's own `existsSync` resolves a relative path
- *  against the PROCESS cwd while the guard resolves it against the workspace.
- *  Every case that must actually SEND therefore names its file absolutely; the
- *  drop cases don't care, since a dropped path is never opened. */
+/** Named absolutely. A relative path is anchored at the workspace before it is
+ *  judged or opened (tests/attachment-relative-path.test.ts). */
 const PRIVATE_PIC = join(PRIVATE, "diary.png");
 const PUBLIC_PIC = join(MEMORY, "cat.png");
 const LINK_TO_PRIVATE = join(MEMORY, "notes.png");

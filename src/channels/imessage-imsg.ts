@@ -1,7 +1,7 @@
 import { IMESSAGE_SETUP_URL } from "../docs-links.js";
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename } from "node:path";
+import { basename, isAbsolute } from "node:path";
 import type { AdmissionPredicate, Channel, GroupMessage, OwnerNotify, IncomingMessage, OutgoingMessage, SendResult, MessageHandler, CommandHandler, MessageReaction, RecentChatMessage, StopTyping } from "./types.js";
 import { AttachmentUnreadableError, GROUP_MAX_PARTS, PartialSendError, isNothingSent, markNothingSent, markPartsSent } from "./types.js";
 import { RecentMessageRing } from "./recent-messages.js";
@@ -1239,7 +1239,10 @@ export class ImsgChannel implements Channel {
     caption?: string,
     replyTo?: string,
   ): Promise<SendResult | void> {
-    if (!existsSync(filePath)) {
+    // A relative path would be opened against the daemon's cwd, which is not
+    // what any guard judged: the senders anchor one at the workspace before it
+    // gets here, so one that still arrives relative is refused, never opened.
+    if (!isAbsolute(filePath) || !existsSync(filePath)) {
       // A DEFINITE pre-flight failure, thrown rather than swallowed. This used
       // to log and return normally, which told the caller "delivered" about a
       // picture that never left the machine — and took the caption with it,
@@ -1346,7 +1349,8 @@ export class ImsgChannel implements Channel {
     if (parts.length === 0 || parts.length > GROUP_MAX_PARTS) refuse(`${parts.length} parts (1 to ${GROUP_MAX_PARTS})`);
     for (const part of parts) {
       if ("file" in part) {
-        if (!existsSync(part.file)) throw markNothingSent(new AttachmentUnreadableError(part.file));
+        // Absolute only, as in sendAttachment: never a path read against the daemon's cwd.
+        if (!isAbsolute(part.file) || !existsSync(part.file)) throw markNothingSent(new AttachmentUnreadableError(part.file));
       } else if (!part.text.trim() || part.text.length > TEXT_CHUNK_LIMIT) {
         refuse("a text part is empty or too long for one part");
       }
@@ -1453,7 +1457,9 @@ export class ImsgChannel implements Channel {
     // the fallback plain `send` may not, and our own existence check below
     // certainly doesn't.
     const filePath = sticker.replace(/^~(?=$|\/)/, homedir());
-    if (!existsSync(filePath)) {
+    // Absolute from here on (`~user/…` is not expanded and is not): imsg must
+    // never be handed a path it would resolve against its own cwd.
+    if (!isAbsolute(filePath) || !existsSync(filePath)) {
       log.warn({ path: filePath, chatId: chatGuid }, "Sticker file not found");
       throw new AttachmentUnreadableError(filePath);
     }

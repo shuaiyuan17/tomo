@@ -609,6 +609,18 @@ describe("a `~` path on a private-memory-barred turn", () => {
         expect(denied(await hook(entry)({ tool_name: "Grep", tool_input: { pattern: "x", path: tilde(join(fx.ws, "memory")) } }))).toBe(true);
       });
 
+      // `..` after a link: the kernel steps to the parent of where the link
+      // LANDS. Expanding `~` must not collapse it away first.
+      it("a `~` path that climbs out of a link into private memory is denied, as a file and as an attachment", async () => {
+        mkdirSync(join(fx.ws, "memory", "private", "sub"), { recursive: true });
+        const link = join(fx.root, "tilde-sub-link");
+        if (!existsSync(link)) symlinkSync(join(fx.ws, "memory", "private", "sub"), link);
+        const climbing = `${tilde(link)}/../note.txt`;
+        expect(denied(await hook(entry)({ tool_name: "Read", tool_input: { file_path: climbing } }))).toBe(true);
+        expect(denied(await hook(entry)({ tool_name: "Write", tool_input: { file_path: climbing, content: "x" } }))).toBe(true);
+        expect(denied(await hook(entry)({ tool_name: "mcp__tomo-internal__send_message", tool_input: { target: "owner", message: `here MEDIA:${climbing}` } }))).toBe(true);
+      });
+
       it("an attachment spelled with `~` into private memory is refused", async () => {
         expect(denied(await hook(entry)({ tool_name: "mcp__tomo-internal__send_message", tool_input: { target: "owner", message: `here MEDIA:${tilde(PRIVATE)}` } }))).toBe(true);
       });
@@ -627,6 +639,16 @@ describe("a `~` path on a private-memory-barred turn", () => {
     expect(isPrivateMemoryAccess("Grep", { pattern: "x", path: tilde(ctx.memoryDir), glob: "private/*.txt" }, ctx)).toBe(true);
     expect(isPrivateMemoryAccess("Read", { file_path: tilde(PUBLIC) }, ctx)).toBe(false);
     expect(isPrivateMemoryAccess("Glob", { pattern: "*.md", path: tilde(join(fx.ws, "notes")) }, ctx)).toBe(false);
+  });
+
+  it("the outbound attachment check follows a `~` path that climbs out of a link", () => {
+    mkdirSync(join(fx.ws, "memory", "private", "sub"), { recursive: true });
+    const link = join(fx.root, "tilde-sub-link");
+    if (!existsSync(link)) symlinkSync(join(fx.ws, "memory", "private", "sub"), link);
+    const barred = (path: string) => attachmentBarredFor(path, "group-session", GROUP, () => undefined, () => ({ groups: { [GROUP]: { extraRead: [], extraWrite: [], unsandboxed: true } } }));
+    expect(barred(`${tilde(link)}/../note.txt`)).toBe(true);
+    expect(barred(tilde(PRIVATE))).toBe(true);
+    expect(barred(tilde(EXTERNAL))).toBe(false);
   });
 
   it("an unsandboxed group still reads and writes ordinary files spelled with `~`", async () => {

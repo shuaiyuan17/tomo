@@ -428,6 +428,13 @@ describe("expandTilde", () => {
     expect(expandTilde("~/")).toBe(homedir());
   });
 
+  // Not through `path.join`: a `..` is the kernel's to resolve, after any
+  // symlink before it has been followed.
+  it("keeps the rest as spelled, `..` included", () => {
+    expect(expandTilde("~/link/../secret.png")).toBe(`${homedir()}/link/../secret.png`);
+    expect(expandTilde("~/a//b/./c")).toBe(`${homedir()}/a//b/./c`);
+  });
+
   it.each(["/etc/hosts", "notes.md", "a/~/b", "a~", "./~", "~user/x", "~user", ""])(
     "leaves %j alone",
     (p) => {

@@ -8,7 +8,7 @@ import { watchBus } from "../watch/bus.js";
 import type { TurnSource } from "../watch/protocol.js";
 import { triggerSnippet, type UsageAttribution, type UsageSource } from "../usage/ledger.js";
 import { isGroupSessionKey, isTaskSessionKey } from "../sessions/keys.js";
-import type { SDKMessageOrigin } from "@anthropic-ai/claude-agent-sdk";
+import type { MessageOrigin } from "../runtime/session.js";
 import { EMPTY_REPLY, STEER_MERGED, TurnInterruptedError } from "./live-session.js";
 import { SdkResultError, SharedPromptUnavailableError, SteerDeclinedError } from "./sdk-result.js";
 import { defuseAttachmentTags, endsWithTrailingNoReply, extractAttachments, hasAttachmentTag, stripTrailingNoReply } from "./text-utils.js";
@@ -52,7 +52,7 @@ export interface RunWithRetryRequest {
    *  ReplyTurnDelivery.steerAudience). */
   steerAudience?: string[];
   /** Provenance stamped on the SDK user message (see `originForSource`). */
-  origin?: SDKMessageOrigin;
+  origin?: MessageOrigin;
   /**
    * This turn's own reply text will never reach the chat (`suppressDelivery`).
    * Carried down to the LiveSession so a user message steered INTO this turn
@@ -511,7 +511,7 @@ export interface TurnRunnerDeps {
  * `coordinator` are session-to-session traffic) describes them, so they go
  * out `unclassified`.
  */
-export function originForSource(source: TurnSource): SDKMessageOrigin {
+export function originForSource(source: TurnSource): MessageOrigin {
   return source === "user" ? { kind: "human" } : { kind: "unclassified" };
 }
 

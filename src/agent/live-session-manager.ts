@@ -6,7 +6,6 @@ import type {
   ElicitationResult,
   McpSdkServerConfigWithInstance,
   McpServerConfig,
-  McpSetServersResult,
 } from "@anthropic-ai/claude-agent-sdk";
 import { config } from "../config.js";
 import { log } from "../logger.js";
@@ -16,22 +15,22 @@ import { McpHealthMonitor, MCP_PRE_TURN_WAIT_MS } from "./mcp-health.js";
 import { InformationalNotices } from "./sdk-informational.js";
 import { checkAndClearCompactTrigger } from "../lcm/index.js";
 import { getCompactTriggerPath, pendingTriggerIsCompact } from "../lcm/compact.js";
-import { relinkCompactOrphans } from "../lcm/relink.js";
 import { existsSync } from "node:fs";
 import { CompactReservations, type BackgroundState, type ReserveResult } from "./compact-reservations.js";
 import { TOMO_INTERNAL_MCP_NAME } from "../mcp/internal-server.js";
-import { repairSdkSessionForResume } from "../sessions/repair.js";
 import { getSdkSessionPath } from "../sessions/store.js";
 import type { SessionMessage, UsageBaseline } from "../sessions/types.js";
 import { isDmSessionKey, isTaskSessionKey } from "../sessions/keys.js";
 import { skillsDirSignature, workspaceSkillsDir, type SkillList } from "../workspace/skills-dir.js";
 import type { UsageLedgerRow } from "../usage/ledger.js";
 import { SHUTDOWN_NOT_PROCESSED } from "./block-transcript.js";
-import { DELIVERY_TIMEOUT_MS, LiveSession, QUERY_TIMEOUT_ERROR_PREFIX, STEER_MERGED, SdkResultError, TurnInterruptedError, type McpAuthRefreshOutcome, type QueryResult, type ReplyContext, type TurnRequest } from "./live-session.js";
+import { DELIVERY_TIMEOUT_MS, QUERY_TIMEOUT_ERROR_PREFIX, STEER_MERGED, SdkResultError, TurnInterruptedError, type McpAuthRefreshOutcome, type QueryResult, type ReplyContext, type TurnRequest } from "./live-session.js";
 import { SharedPromptUnavailableError, SteerDeclinedError } from "./sdk-result.js";
 import { spawnDenial } from "./spawn-gate.js";
 import type { GroupSandboxConfig } from "./group-fs-policy.js";
-import { sdkOptions, usesLcmCompact, type SessionContext } from "./sdk-options.js";
+import { usesLcmCompact, type SessionContext } from "./sdk-options.js";
+import { ClaudeRuntime, type ClaudeSessionRuntime } from "./claude-runtime.js";
+import type { RuntimeSession, ToolServersUpdate } from "../runtime/session.js";
 import type { RunWithRetryRequest } from "./turn-runner.js";
 import { flattenSystemPrompt } from "../workspace/system-prompt-blocks.js";
 import { classifyPromptContextChange, rereadNote, type PromptContextLines } from "../workspace/prompt-context-diff.js";
@@ -194,7 +193,7 @@ export { SHUTDOWN_NOT_PROCESSED } from "./block-transcript.js";
 
 /** One change note in flight (see LiveSessionManager.takePromptContextNote). */
 export interface PromptContextTicket {
-  readonly session: LiveSession;
+  readonly session: RuntimeSession;
   /** The snapshot before the note: restored if its turn did not complete. */
   readonly before: PromptContextLines;
   /** What goes ahead of the turn's prompt: the note and a blank line. */
@@ -334,7 +333,7 @@ export const MCP_MANUAL_RECONNECT_WAIT_MS = 20_000;
  * concurrency-sensitive core moved verbatim out of Agent.
  */
 export class LiveSessionManager {
-  private liveSessions = new Map<string, LiveSession>();
+  private liveSessions = new Map<string, RuntimeSession>();
   /** Sessions with a compact approved and not yet reloaded (rollup gate). */
   private compactReservations = new CompactReservations((key, sdkSessionId) => {
     if (!existsSync(getCompactTriggerPath(sdkSessionId, config.sdkSessionsDir))) return false;
@@ -348,7 +347,7 @@ export class LiveSessionManager {
   /** Keys whose current SDK session id could not be written to the registry; retried on the next turn completion. */
   private unpersistedLinks = new Set<string>();
   /** The id each session started as a NEW conversation was given (sdkOptions newSdkSessionId). */
-  private readonly plannedIds = new WeakMap<LiveSession, string>();
+  private readonly plannedIds = new WeakMap<RuntimeSession, string>();
   private externalMcpServersBySession = new Map<string, ReadonlySet<string>>();
   private mcpServerConfigsBySession = new Map<string, Record<string, McpServerConfig>>();
   private hotMountQueue: Promise<void> = Promise.resolve();
@@ -356,23 +355,23 @@ export class LiveSessionManager {
   // were built). They STAY in liveSessions so in-flight conversations keep
   // their steering target; each is retired at its next idle boundary instead
   // of all at once — see sweepPromptChanges().
-  private promptStale = new Set<LiveSession>();
+  private promptStale = new Set<RuntimeSession>();
   /** The memory index and roster each live session was built with (or last told about). */
-  private promptContext = new WeakMap<LiveSession, PromptContextLines>();
+  private promptContext = new WeakMap<RuntimeSession, PromptContextLines>();
   /** The change note in flight for a session, at most one: put back (its
    *  `before` restored) if the turn carrying it did not complete, so the
    *  change is told again. Keyed by the session, so a replacement session
    *  never inherits it. */
-  private promptContextUntold = new WeakMap<LiveSession, PromptContextTicket>();
+  private promptContextUntold = new WeakMap<RuntimeSession, PromptContextTicket>();
   /** Live sessions built with the SHARED prompt variant (dm: keys only). Absent: the full prompt. */
-  private sharedPrompt = new WeakSet<LiveSession>();
+  private sharedPrompt = new WeakSet<RuntimeSession>();
   /** What a dm: conversation's full prompt showed (or was last told) when its
    *  session was closed for the shared variant. The full session that resumes
    *  the same conversation sends the SDK's record of that prompt, not the
    *  files as they are by then, so it is compared against this. Dropped when
    *  the conversation is compacted: the record goes with it. */
   private fullPromptContext = new Map<string, { sdkSessionId: string; lines: PromptContextLines }>();
-  private liveSessionCreates = new Map<string, Promise<LiveSession>>();
+  private liveSessionCreates = new Map<string, Promise<RuntimeSession>>();
   private lastPromptHash: string = "";
   private stopping = false;
   /**
@@ -415,7 +414,7 @@ export class LiveSessionManager {
    * still finds the entry and handles it (see `closingWait`); this marks
    * which dead entry is closing and holds the promise its removal rides on.
    */
-  private closing = new WeakMap<LiveSession, Promise<void>>();
+  private closing = new WeakMap<RuntimeSession, Promise<void>>();
 
   /** SDK-reported MCP health: lifecycle logs, pre-turn reconnect, owner notice. */
   private readonly mcpHealth: McpHealthMonitor;
@@ -423,12 +422,17 @@ export class LiveSessionManager {
   private readonly informationalNotices: InformationalNotices;
   /** Keys held by an explicit MCP reconnect: a turn waits (bounded) for it to finish. */
   /** The skills-folder fingerprint each live session last loaded (preTurnSkills). */
-  private readonly skillsLoaded = new WeakMap<LiveSession, string | null>();
+  private readonly skillsLoaded = new WeakMap<RuntimeSession, string | null>();
   /** A reload still out (it outlived SKILLS_RELOAD_WAIT_MS): no second one meanwhile. */
-  private readonly skillsReloading = new WeakMap<LiveSession, Promise<void>>();
+  private readonly skillsReloading = new WeakMap<RuntimeSession, Promise<void>>();
   private mcpReservations = new Map<string, Promise<unknown>>();
 
-  constructor(private readonly deps: LiveSessionManagerDeps) {
+  /**
+   * `runtime`: what opens a session (runtime/session.ts). The Claude runtime
+   * is the only one; a test passes its own to hand the manager a session of
+   * another shape.
+   */
+  constructor(private readonly deps: LiveSessionManagerDeps, private readonly runtime: ClaudeSessionRuntime = new ClaudeRuntime()) {
     this.mcpHealth = new McpHealthMonitor({
       notifyOwner: async (text) => (await this.deps.notifyOwner?.(text)) === true,
       ...(deps.recordMcpServerStates ? { onServerStates: (servers: Record<string, McpServerSeen>) => deps.recordMcpServerStates?.(servers) === true } : {}),
@@ -486,8 +490,9 @@ export class LiveSessionManager {
     const backgroundingInFlight = this.backgroundingInFlight.get(key) ?? 0;
     if (!live?.isAlive()) return { activeBackgroundTasks: 0, awaitingTaskReport: false, backgroundingInFlight };
     return {
-      activeBackgroundTasks: live.activeBackgroundTaskCount(),
-      awaitingTaskReport: live.isAwaitingTaskReportWithin(TASK_REPORT_WAIT_MS),
+      // A runtime with no background tasks has none running and no report due.
+      activeBackgroundTasks: live.tasks?.activeBackgroundTaskCount() ?? 0,
+      awaitingTaskReport: live.tasks?.isAwaitingTaskReportWithin(TASK_REPORT_WAIT_MS) ?? false,
       backgroundingInFlight,
     };
   }
@@ -533,7 +538,8 @@ export class LiveSessionManager {
   /** Stop one task of the key's live session (never creates one). */
   async stopTask(key: string, taskId: string): Promise<boolean> {
     const live = this.liveSessions.get(key);
-    return live?.isAlive() ? live.stopTask(taskId) : false;
+    // No tasks on this runtime: nothing could be asked to stop.
+    return live?.isAlive() ? (live.tasks?.stopTask(taskId) ?? false) : false;
   }
 
   /** Move the foreground task a tool call started to the background (never creates a session). */
@@ -542,12 +548,16 @@ export class LiveSessionManager {
     if (this.compactReservations.isPending(key)) return false;
     const live = this.liveSessions.get(key);
     if (!live?.isAlive()) return false;
+    // No tasks on this runtime: no foreground task to move. Before the
+    // in-flight count, which exists only for a move the runtime was asked for.
+    const tasks = live.tasks;
+    if (!tasks) return false;
     // In flight from here until the SDK answers: a reservation arriving in
     // between is refused (backgroundState), and a successful move starts the
     // settle window that covers the lag before the SDK reports the task.
     this.backgroundingInFlight.set(key, (this.backgroundingInFlight.get(key) ?? 0) + 1);
     try {
-      const moved = await live.backgroundTask(toolUseId);
+      const moved = await tasks.backgroundTask(toolUseId);
       if (moved) this.compactReservations.noteLaunch(key);
       return moved;
     } finally {
@@ -560,12 +570,12 @@ export class LiveSessionManager {
   /** A shell/Monitor task's output tail from the key's live session; never creates one. */
   async taskOutput(key: string, taskId: string): Promise<{ output: string; size: number } | undefined> {
     const live = this.liveSessions.get(key);
-    return live?.isAlive() ? live.getTaskOutput(taskId) : undefined;
+    return live?.isAlive() ? live.tasks?.getTaskOutput(taskId) : undefined;
   }
 
   /** A Bash tool call's full command from the key's live session (never creates one). */
   toolCommand(key: string, toolUseId: string): string | undefined {
-    return this.liveSessions.get(key)?.getToolCommand(toolUseId);
+    return this.liveSessions.get(key)?.tasks?.getToolCommand(toolUseId);
   }
 
   isAlive(key: string): boolean {
@@ -580,7 +590,8 @@ export class LiveSessionManager {
   async readMcpStatuses(): Promise<Array<{ key: string; connections: McpConnection[] | null }>> {
     const sessions = [...this.liveSessions].filter(([, session]) => session.isAlive()).slice(0, 32);
     return Promise.all(sessions.map(async ([key, session]) => {
-      const connections = await session.readMcpStatus();
+      // No tooling: the state is unknown, as for a session that did not answer.
+      const connections = await (session.tooling?.readMcpStatus() ?? null);
       this.observeMcpStatus(key, session, connections, "status-read");
       return { key, connections };
     }));
@@ -593,7 +604,7 @@ export class LiveSessionManager {
   async readMcpStatus(key: string): Promise<McpConnection[] | null | undefined> {
     const session = this.liveSessions.get(key);
     if (!session?.isAlive()) return undefined;
-    const connections = await session.readMcpStatus();
+    const connections = await (session.tooling?.readMcpStatus() ?? null);
     this.observeMcpStatus(key, session, connections, "status-read");
     return connections;
   }
@@ -603,7 +614,7 @@ export class LiveSessionManager {
    * is still the key's live session: a stale answer must not speak for its
    * replacement.
    */
-  private observeMcpStatus(key: string, session: LiveSession, connections: McpConnection[] | null, trigger: string): void {
+  private observeMcpStatus(key: string, session: RuntimeSession, connections: McpConnection[] | null, trigger: string): void {
     if (this.liveSessions.get(key) !== session || !session.isAlive()) return;
     this.mcpHealth.observe(key, connections, trigger);
   }
@@ -617,6 +628,9 @@ export class LiveSessionManager {
   async reconnectMcpServer(key: string, server: string): Promise<"reconnected" | "failed" | "busy" | "no-live-session"> {
     const session = this.liveSessions.get(key);
     if (!session?.isAlive()) return "no-live-session";
+    // No tooling: this session can reconnect nothing, so it is not reserved
+    // for an attempt that could only fail ("busy" would say: try again).
+    if (!session.tooling) return "failed";
     if (this.hasTurnInFlight(key) || this.mcpReservations.has(key)) return "busy";
     // Re-checked after waiting on another reconnect of the server: the session
     // must still be ours (reserved, idle, current), or we give up. Only
@@ -633,9 +647,12 @@ export class LiveSessionManager {
   }
 
   /** Reconnect `server` on exactly `session`, if it is still the key's live session. */
-  private async reconnectOn(key: string, session: LiveSession, server: string): Promise<void> {
+  private async reconnectOn(key: string, session: RuntimeSession, server: string): Promise<void> {
     if (this.liveSessions.get(key) !== session || !session.isAlive()) throw new Error("session replaced");
-    await session.reconnectMcpServer(server);
+    // As LiveSession on an SDK without the call: the reconnect fails.
+    const tooling = session.tooling;
+    if (!tooling) throw new Error("this session cannot reconnect an MCP server");
+    await tooling.reconnectMcpServer(server);
   }
 
   /**
@@ -645,7 +662,7 @@ export class LiveSessionManager {
    * Skipped on a session's first turn (its CLI may still be starting; the
    * read would only time out). Never throws.
    */
-  private async preTurnMcp(key: string, session: LiveSession): Promise<void> {
+  private async preTurnMcp(key: string, session: RuntimeSession): Promise<void> {
     try {
       const reservation = this.mcpReservations.get(key);
       if (reservation && !await withTimeout(reservation, MCP_PRE_TURN_WAIT_MS)) {
@@ -654,8 +671,10 @@ export class LiveSessionManager {
         if (this.mcpReservations.get(key) === reservation) this.mcpReservations.delete(key);
         log.warn({ key }, "Explicit MCP reconnect still running; starting the turn anyway");
       }
-      if (session.lastResult === null || this.liveSessions.get(key) !== session || !session.isAlive()) return;
-      const connections = await session.readMcpStatus();
+      // No tooling: there is no state to read and nothing to reconnect.
+      const tooling = session.tooling;
+      if (!tooling || session.lastResult === null || this.liveSessions.get(key) !== session || !session.isAlive()) return;
+      const connections = await tooling.readMcpStatus();
       if (this.liveSessions.get(key) !== session || !session.isAlive()) return;
       await this.mcpHealth.beforeTurn(key, connections, (server) => this.reconnectOn(key, session, server));
     } catch (err) {
@@ -682,14 +701,16 @@ export class LiveSessionManager {
    * ahead (a hung SDK call must not hold the conversation); no second one
    * starts while it is out. Never throws.
    */
-  private async preTurnSkills(key: string, session: LiveSession): Promise<void> {
+  private async preTurnSkills(key: string, session: RuntimeSession): Promise<void> {
     try {
       const dir = this.skillsDir();
-      if (!dir || session.lastResult === null || !this.skillsLoaded.has(session) || this.skillsReloading.has(session)) return;
+      // No tooling: the runtime cannot reload skills, so a change is not looked for.
+      const tooling = session.tooling;
+      if (!tooling || !dir || session.lastResult === null || !this.skillsLoaded.has(session) || this.skillsReloading.has(session)) return;
       const current = skillsDirSignature(dir);
       if (current === null || current === this.skillsLoaded.get(session)) return;
       if (this.liveSessions.get(key) !== session || !session.isAlive() || session.isBusy()) return;
-      const reload = session.reloadSkills().then((done) => {
+      const reload = tooling.reloadSkills().then((done) => {
         this.skillsLoaded.set(session, current);
         if (done) log.info({ key }, "Skills folder changed; reloaded the session's skills");
       }, (err: unknown) => {
@@ -710,7 +731,8 @@ export class LiveSessionManager {
   async readSkills(key: string): Promise<SkillList | null | undefined> {
     const session = this.liveSessions.get(key);
     if (!session?.isAlive()) return undefined;
-    return session.readSkills();
+    // No tooling: unknown, as for a session that did not answer.
+    return session.tooling?.readSkills() ?? null;
   }
 
   isInteractiveTurn(key: string): boolean {
@@ -771,7 +793,7 @@ export class LiveSessionManager {
    * this return the dead session instead of building again — for a turn that
    * was itself stopped by the rewind.
    */
-  async getOrCreateLiveSession(key: string, abandon?: () => boolean): Promise<LiveSession> {
+  async getOrCreateLiveSession(key: string, abandon?: () => boolean): Promise<RuntimeSession> {
     for (;;) {
       // A rewind holds this key (wait, then use the rewound conversation), or
       // a reaped session is still exiting (resume only once it is gone).
@@ -821,7 +843,7 @@ export class LiveSessionManager {
     return session && !session.isAlive() ? this.closing.get(session) : undefined;
   }
 
-  private async startCreate(key: string): Promise<LiveSession> {
+  private async startCreate(key: string): Promise<RuntimeSession> {
     const create = this.createLiveSession(key);
     this.liveSessionCreates.set(key, create);
     try {
@@ -1042,7 +1064,7 @@ export class LiveSessionManager {
   }
 
   /** Retire `session` at its next idle boundary (now, if it is idle). */
-  private markPromptStale(key: string, session: LiveSession): void {
+  private markPromptStale(key: string, session: RuntimeSession): void {
     this.promptStale.add(session);
     void this.retireWhenIdle(key, session);
   }
@@ -1128,7 +1150,7 @@ export class LiveSessionManager {
    * shows text it does not: strip it. The ticket travels with the request
    * (`RunWithRetryRequest.contextNote`), so this never matches notes by text.
    */
-  private promptForSession(key: string, ticket: PromptContextTicket | undefined, session: LiveSession, prompt: string): string {
+  private promptForSession(key: string, ticket: PromptContextTicket | undefined, session: RuntimeSession, prompt: string): string {
     if (!ticket || ticket.session === session || !prompt.startsWith(ticket.prefix)) return prompt;
     log.info({ key }, "Dropping a memory change note written for a session that was replaced");
     return prompt.slice(ticket.prefix.length);
@@ -1171,7 +1193,7 @@ export class LiveSessionManager {
    * and skip the store, so the next session could resume another
    * conversation than this one, next to a child still writing.
    */
-  private async retireWhenIdle(key: string, session: LiveSession): Promise<void> {
+  private async retireWhenIdle(key: string, session: RuntimeSession): Promise<void> {
     // waitForIdle resolves when no turn is in flight, but a queued send()
     // woken by the same turn-completion can start a new turn before this
     // continuation runs — re-check so a live conversation is never cut.
@@ -1189,8 +1211,10 @@ export class LiveSessionManager {
     let backgroundCapHit = false;
     // Every exit from a wait re-checks isBusy(): a new turn can start while
     // we wait on background work, and retiring then would reject it.
+    // A runtime with no background tasks is never waited on: idle is idle.
+    const tasks = session.tasks;
     const waitingOnBackground = () =>
-      session.hasActiveBackgroundTasks() || session.isAwaitingTaskReport();
+      !!tasks && (tasks.hasActiveBackgroundTasks() || tasks.isAwaitingTaskReport());
     while (session.isAlive() && (session.isBusy() || (waitingOnBackground() && !backgroundCapHit))) {
       if (session.isBusy()) {
         await session.waitForIdle();
@@ -1200,9 +1224,9 @@ export class LiveSessionManager {
       const remaining = backgroundDeadline - Date.now();
       if (remaining <= 0) {
         backgroundCapHit = true;
-      } else if (session.hasActiveBackgroundTasks()) {
+      } else if (tasks?.hasActiveBackgroundTasks()) {
         log.info({ key }, "Prompt-stale session has live background tasks; deferring retirement");
-        if (!(await session.waitForBackgroundIdle(remaining))) backgroundCapHit = true;
+        if (!(await tasks.waitForBackgroundIdle(remaining))) backgroundCapHit = true;
       } else {
         // Drained: wait for the follow-up turn that reports the task's
         // result. Bounded separately, since the result may instead have been
@@ -1223,7 +1247,7 @@ export class LiveSessionManager {
     log.info({ key }, "Prompt-stale session retired at idle boundary");
   }
 
-  private async createLiveSession(key: string): Promise<LiveSession> {
+  private async createLiveSession(key: string): Promise<RuntimeSession> {
     let session = this.liveSessions.get(key);
     if (session?.isAlive()) return session;
 
@@ -1236,15 +1260,9 @@ export class LiveSessionManager {
     if (resumeId) {
       // This session reads the rewritten file: no reload is due any more.
       this.consumeReloadTrigger(key, resumeId);
-      relinkCompactOrphans(resumeId, config.sdkSessionsDir);
-      const repair = repairSdkSessionForResume(
-        resumeId,
-        this.deps.getSessionMessages(key),
-        config.sdkSessionsDir,
-      );
-      if (repair.error) {
-        log.warn({ key, sessionId: resumeId, error: repair.error }, "Could not repair SDK session before resume");
-      }
+      // The runtime's own record of the conversation, made loadable before
+      // the awaits below (the Claude runtime: relink, then repair).
+      this.runtime.prepareResume({ key, resumeId, getSessionMessages: () => this.deps.getSessionMessages(key) });
     }
     // A new conversation gets its id from us, so its link can be stored
     // when its first turn starts, not only once that turn's result is in
@@ -1264,13 +1282,24 @@ export class LiveSessionManager {
     // read could see other files than the prompt did.
     let promptContext: PromptContextLines | undefined;
     const subsession = this.deps.subsessionContext?.(key);
-    const opts = sdkOptions(internalMcpServer, resumeId ?? undefined, model, {
-      sessionKey: key,
-      ...(subsession ? { subsession } : { onPromptContext: (context: PromptContextLines) => { promptContext = context; } }),
-      sdkSessionId: resumeId ?? undefined,
-      ...(plannedId ? { newSdkSessionId: plannedId } : {}),
-      ...(sharedPrompt && !subsession ? { sharedPrompt: true } : {}),
-      group: this.deps.buildGroupContext(key),
+    const group = this.deps.buildGroupContext(key);
+    // The model the runtime's options name, for the log line below.
+    let builtModel: string | undefined;
+    // SYNCHRONOUS, and `session` stays this method's variable: the late-bound
+    // callbacks below read it, and it is assigned from open()'s return with no
+    // yield before the re-checks that follow.
+    session = this.runtime.open({
+      key,
+      resumeId,
+      plannedId,
+      model,
+      externalMcpServers,
+      internalMcpServer,
+      resumeBaseline,
+      subsession,
+      sharedPrompt,
+      group,
+      onPromptContext: (context: PromptContextLines) => { promptContext = context; },
       isOwnAudienceTurn: () => this.deps.isOwnAudienceTurn(key),
       scopedCallerKey: () => this.deps.scopedCallerKey(key),
       ...(this.deps.groupSandbox ? { groupSandbox: (opts: { once: boolean }) => this.deps.groupSandbox!(key, opts) } : {}),
@@ -1285,11 +1314,7 @@ export class LiveSessionManager {
       spawnDenial: () => spawnDenial(this.spawnGateReading(key), config.lcm.blockSpawnAtPct, usesLcmCompact(key)),
       onCompacted: () => { if (session) session.compactedSinceLastResult = true; },
       ...(this.deps.resumeGate ? { resumeGate: (taskId: string) => this.deps.resumeGate!(key, taskId) } : {}),
-    }, externalMcpServers);
-
-    session = new LiveSession(opts, key, () => this.deps.createUnownedTurnRequest(key), {
-      timeoutMs: config.liveSessionTimeoutMs,
-      showThinking: config.showThinking,
+      unownedTurnRequest: () => this.deps.createUnownedTurnRequest(key),
       onMcpAuthError: (serverName) => this.deps.refreshExternalMcpToken(serverName),
       onInit: () => { if (session) this.linkAtInit(key, session); },
       onMcpStatus: (connections) => {
@@ -1300,10 +1325,10 @@ export class LiveSessionManager {
       onToolResult: (toolName, content, isError, turn) => {
         this.deps.handleToolResult?.(key, toolName, content, isError, turn);
       },
-      ...(resumeId ? { resumeFrom: { sdkSessionId: resumeId, baseline: resumeBaseline } } : {}),
       ...(this.deps.recordUsage
         ? { recordUsage: (build: () => UsageLedgerRow | undefined, onWritten: () => void) => this.deps.recordUsage?.(key, build, onWritten) }
         : {}),
+      onModel: (resolved) => { builtModel = resolved; },
     });
     if (skillsDir) this.skillsLoaded.set(session, skillsAtStart);
     // RE-CHECKED AFTER THE AWAIT, NOT ONLY BEFORE IT. `buildExternalMcpServers`
@@ -1357,7 +1382,7 @@ export class LiveSessionManager {
         key,
         resume: !!resumeId,
         ...(sharedPrompt && !subsession ? { prompt: "shared" } : {}),
-        model: opts.model,
+        model: builtModel,
       },
       "Live session created",
     );
@@ -1435,7 +1460,7 @@ export class LiveSessionManager {
    * messages) lands here; only the first finds the session still the key's
    * open entry. The conversation stays linked: nothing here unlinks it.
    */
-  private closeTimedOut(key: string, session: LiveSession | undefined): void {
+  private closeTimedOut(key: string, session: RuntimeSession | undefined): void {
     if (!session) return;
     // The live session may hold the only usable id (a link the registry
     // refused after an earlier turn). Persist it before the session goes;
@@ -1454,7 +1479,7 @@ export class LiveSessionManager {
    * path clears it here, through one of the two strategies below (stop()
    * drops every session).
    */
-  private forgetSessionState(key: string, session: LiveSession): void {
+  private forgetSessionState(key: string, session: RuntimeSession): void {
     this.promptStale.delete(session);
     this.externalMcpServersBySession.delete(key);
     this.mcpServerConfigsBySession.delete(key);
@@ -1468,7 +1493,7 @@ export class LiveSessionManager {
    * ends the conversation (/new, a lost conversation), and shutdown. The
    * caller ends the session (close() or interrupt()).
    */
-  private dropSession(key: string, session: LiveSession): void {
+  private dropSession(key: string, session: RuntimeSession): void {
     this.liveSessions.delete(key);
     this.forgetSessionState(key, session);
   }
@@ -1481,7 +1506,7 @@ export class LiveSessionManager {
    * writing (#591). The idle reaper, a timeout, closeToResume and the
    * prompt-variant switch.
    */
-  private closeUntilExit(key: string, session: LiveSession): void {
+  private closeUntilExit(key: string, session: RuntimeSession): void {
     session.close();
     this.forgetSessionState(key, session);
     const gone: Promise<void> = withTimeout(session.whenClosed(), IDLE_REAP_CLOSE_WAIT_MS).then((exited) => {
@@ -1614,10 +1639,11 @@ export class LiveSessionManager {
    */
   private async pushMcpServers(
     key: string,
-    session: LiveSession,
+    session: RuntimeSession,
     desired: Record<string, McpServerConfig>,
-  ): Promise<McpSetServersResult | "unsupported" | "replaced"> {
-    const result = await session.setMcpServers(desired);
+  ): Promise<ToolServersUpdate | "unsupported" | "replaced"> {
+    // No tooling is "unsupported" below, as an SDK without live MCP updates.
+    const result = await (session.tooling?.setMcpServers(desired) ?? null);
     if (this.liveSessions.get(key) !== session || !session.isAlive()) return "replaced";
     if (!result) return "unsupported";
 
@@ -1762,7 +1788,7 @@ export class LiveSessionManager {
     let handedOff = false;
     const onPromptHandedOff = () => { handedOff = true; req.onPromptHandedOff?.(); };
 
-    let session: LiveSession | undefined;
+    let session: RuntimeSession | undefined;
     try {
       for (;;) {
         session = await this.sessionForTurn(key, steer, token);
@@ -1939,7 +1965,7 @@ export class LiveSessionManager {
   }
 
   /** A live session with the full prompt, on a key whose turn in flight may only run on the shared one. */
-  private lacksRequiredSharedPrompt(key: string, session: LiveSession): boolean {
+  private lacksRequiredSharedPrompt(key: string, session: RuntimeSession): boolean {
     if (!this.deps.promptVariant || !session.isAlive() || this.sharedPrompt.has(session)) return false;
     const need = this.deps.promptVariant(key);
     return need.shared && need.required;
@@ -1967,7 +1993,7 @@ export class LiveSessionManager {
    *   meant to join. One that must have the shared prompt is declined
    *   (SteerDeclinedError: back to the queue as its own turn); any other joins.
    */
-  private async sessionForTurn(key: string, steer: boolean, token: { interrupted: boolean }): Promise<LiveSession> {
+  private async sessionForTurn(key: string, steer: boolean, token: { interrupted: boolean }): Promise<RuntimeSession> {
     let deadline: number | undefined;
     for (;;) {
       const session = await this.getOrCreateLiveSession(key, () => token.interrupted);
@@ -2006,7 +2032,7 @@ export class LiveSessionManager {
     }
   }
 
-  private sdkIdOf(key: string, session: LiveSession): string | null {
+  private sdkIdOf(key: string, session: RuntimeSession): string | null {
     return session.getSessionId() ?? this.deps.getSdkSessionId(key) ?? null;
   }
 
@@ -2018,7 +2044,7 @@ export class LiveSessionManager {
    * parented on uuids the compact removed (#665). A busy session is left to
    * the end of its turn (recordTurnCompletion).
    */
-  private reloadDueBeforeTurn(key: string, session: LiveSession): boolean {
+  private reloadDueBeforeTurn(key: string, session: RuntimeSession): boolean {
     if (this.stopping || this.liveSessions.get(key) !== session || !session.isAlive() || session.isBusy()) return false;
     const sid = this.sdkIdOf(key, session);
     return !!sid && existsSync(getCompactTriggerPath(sid, config.sdkSessionsDir));
@@ -2034,7 +2060,7 @@ export class LiveSessionManager {
   }
 
   /** See `fullPromptContext`. A note in flight is dropped by the switch (promptForSession), so it counts as untold. */
-  private keepFullPromptContext(key: string, session: LiveSession): void {
+  private keepFullPromptContext(key: string, session: RuntimeSession): void {
     const lines = this.promptContextUntold.get(session)?.before ?? this.promptContext.get(session);
     const sdkSessionId = session.getSessionId() ?? this.deps.getSdkSessionId(key);
     if (lines && sdkSessionId) this.fullPromptContext.set(key, { sdkSessionId, lines });
@@ -2053,7 +2079,7 @@ export class LiveSessionManager {
    * one stores it now (also when the registry holds another id) and is
    * blocked only if that write fails.
    */
-  private variantSwitchBlocker(key: string, session: LiveSession, own: { interrupted: boolean }): string | undefined {
+  private variantSwitchBlocker(key: string, session: RuntimeSession, own: { interrupted: boolean }): string | undefined {
     if (session.isBusy()) return "a turn is running";
     // No prompt-stale check: only a dm: session switches variants, and it is
     // compacted by LCM, so the identity sweep never retires it.
@@ -2076,10 +2102,11 @@ export class LiveSessionManager {
    * due (bounded: a result folded into a running turn never clears the
    * flag), a task moving to the background, a compact waiting on its reload.
    */
-  private workBlocker(key: string, session: LiveSession): string | undefined {
+  private workBlocker(key: string, session: RuntimeSession): string | undefined {
     if (this.mcpReservations.has(key)) return "an MCP reconnect is running";
-    if (session.hasAnyLiveTasks()) return "background tasks are running";
-    if (session.isAwaitingTaskReportWithin(TASK_REPORT_WAIT_MS)) return "a background task's report is due";
+    // A runtime with no background tasks has none to cut and no report due.
+    if (session.tasks?.hasAnyLiveTasks()) return "background tasks are running";
+    if (session.tasks?.isAwaitingTaskReportWithin(TASK_REPORT_WAIT_MS)) return "a background task's report is due";
     if ((this.backgroundingInFlight.get(key) ?? 0) > 0) return "a task is moving to the background";
     if (this.isCompactPending(key)) return "a compact is waiting on its reload";
     return undefined;
@@ -2097,7 +2124,7 @@ export class LiveSessionManager {
    */
   private async runTurnOnSession(
     key: string,
-    session: LiveSession,
+    session: RuntimeSession,
     steer: boolean,
     attempt: () => Promise<string>,
   ): Promise<string> {
@@ -2135,7 +2162,7 @@ export class LiveSessionManager {
    * A registry that cannot be written must not fail the turn: the result's
    * capture (recordTurnCompletion) is still there.
    */
-  private linkAtInit(key: string, session: LiveSession): void {
+  private linkAtInit(key: string, session: RuntimeSession): void {
     const planned = this.plannedIds.get(session);
     if (!planned || this.liveSessions.get(key) !== session) return;
     try {
@@ -2153,7 +2180,7 @@ export class LiveSessionManager {
    * was given (stored at its first turn's start) and the SDK ran it under
    * another, that entry is corrected in place.
    */
-  private setLink(key: string, session: LiveSession, sid: string): void {
+  private setLink(key: string, session: RuntimeSession, sid: string): void {
     const planned = this.plannedIds.get(session);
     if (planned !== undefined && planned !== sid && this.deps.getSdkSessionId(key) === planned) {
       log.warn({ key, planned, sessionId: sid }, "The SDK ran a new conversation under another id than the one it was given; storing the SDK's");
@@ -2169,7 +2196,7 @@ export class LiveSessionManager {
    * start and the SDK ran the conversation under another (the SDK's is the
    * one that can be resumed).
    */
-  private linkOwed(key: string, session: LiveSession, sid: string): boolean {
+  private linkOwed(key: string, session: RuntimeSession, sid: string): boolean {
     if (this.unpersistedLinks.has(key)) return true;
     const linked = this.deps.getSdkSessionId(key);
     if (!linked) return true;
@@ -2194,7 +2221,7 @@ export class LiveSessionManager {
    *   this id. For a path whose next step reads the registry's id (the
    *   compaction's file, the session that resumes the other prompt variant).
    */
-  private storeLink(key: string, session: LiveSession, due: "owed" | "differs", onFailure: (err: unknown) => void): "not-due" | "stored" | "failed" {
+  private storeLink(key: string, session: RuntimeSession, due: "owed" | "differs", onFailure: (err: unknown) => void): "not-due" | "stored" | "failed" {
     const sid = session.getSessionId();
     if (!sid) return "not-due";
     const owed = due === "owed"
@@ -2216,7 +2243,7 @@ export class LiveSessionManager {
    * session-error retry: capture a new SDK session id, persist stats,
    * reload after an external compact, and run the context-pressure check.
    */
-  private recordTurnCompletion(key: string, session: LiveSession, outcome: "threshold" | "prompt-too-long" | "turn-failed" = "threshold"): void {
+  private recordTurnCompletion(key: string, session: RuntimeSession, outcome: "threshold" | "prompt-too-long" | "turn-failed" = "threshold"): void {
     // Capture session ID if new — or if an earlier capture could not be
     // persisted. The registry may refuse a link change while its file is
     // unreadable (SessionRegistryReadError); by the time we are here the model
@@ -2250,7 +2277,7 @@ export class LiveSessionManager {
       // The reload still has to happen now: the in-memory
       // session holds the pre-compact chain, and any turn it runs would
       // append events parented on uuids the compact removed.
-      if (session.hasActiveBackgroundTasks()) {
+      if (session.tasks?.hasActiveBackgroundTasks()) {
         log.warn({ key }, "Compact reload closes a session with background tasks still running");
       }
       if (session.isBusy()) {

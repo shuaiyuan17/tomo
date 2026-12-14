@@ -30,6 +30,9 @@ const { mockState } = vi.hoisted(() => ({
 
 vi.mock("../src/agent/live-session.js", () => {
   class FakeLiveSession implements FakeSession {
+    // RuntimeSession's capability groups, as the real LiveSession: its own methods.
+    get tasks() { return this; }
+    get tooling() { return this; }
     closed = false;
     busy = false;
     lastResult: unknown = null;

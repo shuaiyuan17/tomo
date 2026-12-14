@@ -70,7 +70,7 @@ const MAX_OPEN_DETAIL_BYTES = 160_000;
 function detailBytes(detail: string | undefined): number {
   return detail ? Buffer.byteLength(JSON.stringify(detail), "utf8") : 0;
 }
-/** How much of an action's detail the group message quotes. */
+/** How much of an action's detail the group message quotes, in characters. */
 const GROUP_EXCERPT_LENGTH = 600;
 /** How recent a sandboxed call must be to be shown as the request's trigger. */
 const TRIGGER_WINDOW_MS = 10 * 60_000;
@@ -317,9 +317,10 @@ function promptDiff(expected: string, received: string) {
   return { offset: start, expected: escaped(left), received: escaped(right) };
 }
 
-/** Is the call longer than the group message quotes? Then the message is cut and says so; a reply can still allow it. */
-function isTruncated(view: PermissionRequestView): boolean {
-  return !!view.action && (view.command?.length ?? 0) > GROUP_EXCERPT_LENGTH;
+/** The start of the call the group message quotes, cut between characters (never inside a surrogate pair), or undefined when it fits whole. */
+function excerptOf(command: string): string | undefined {
+  const chars = Array.from(command);
+  return chars.length > GROUP_EXCERPT_LENGTH ? chars.slice(0, GROUP_EXCERPT_LENGTH).join("") : undefined;
 }
 
 /** The message posted in the group for a request, in the owner's language (default: config `locale`). */
@@ -327,7 +328,8 @@ export function permissionGroupText(view: PermissionRequestView, minutes: number
   const t = ownerT("permissions", locale);
   if (view.action) {
     // The call itself, as far as a chat line can show it; the web card has it in full.
-    const excerpt = view.command ? `\n${isTruncated(view) ? `${view.command.slice(0, GROUP_EXCERPT_LENGTH)}… ${t("truncated")}` : view.command}` : "";
+    const cut = view.command ? excerptOf(view.command) : undefined;
+    const excerpt = view.command ? `\n${cut !== undefined ? `${cut}… ${t("truncated")}` : view.command}` : "";
     return t("groupAction", { summary: view.action.summary, excerpt, minutes });
   }
   return t("group", { access: accessWords(t, view.access), path: view.path, reason: view.reason, minutes });

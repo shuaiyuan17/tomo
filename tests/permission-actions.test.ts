@@ -199,6 +199,14 @@ describe("an action request", () => {
     expect(run).toHaveBeenCalledOnce();
   });
 
+  it("cuts between characters, never inside an emoji", async () => {
+    const h = harness();
+    const detail = "x".repeat(599) + "😀" + "y".repeat(10);
+    await h.broker.requestAction({ sessionKey: GROUP, groupKey: GROUP, tool: "t", summary: "s", detail, run: vi.fn(async () => "x") });
+    expect(h.chat.sent[0].text).toContain(`${"x".repeat(599)}😀… (truncated`);
+    expect(h.chat.sent[0].text.isWellFormed()).toBe(true);
+  });
+
   it("a cut call is allowed by the owner's real reply; a member's reply, an edited parent, or no reply still allow nothing", async () => {
     const h = harness();
     const run = vi.fn(async () => "done");

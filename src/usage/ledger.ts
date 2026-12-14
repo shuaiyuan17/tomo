@@ -139,6 +139,12 @@ export interface UsageLedgerRow {
   /** The SDK session the result belongs to. */
   sdkSessionId?: string;
   /**
+   * The runtime that ran the turn, when it was not Claude: `sdkSessionId` is
+   * then that runtime's own id, `costUsd` is what it reported (0 on a
+   * subscription) and there is no `snapshot`. Absent on every Claude row.
+   */
+  runtime?: "opencode";
+  /**
    * The SDK's cumulative counters at the end of this turn (totals and per
    * model): THE baseline a resume of `sdkSessionId` starts from (see
    * UsageLedger.lastSnapshot). Absent when they cannot be trusted as one (the

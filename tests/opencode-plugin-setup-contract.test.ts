@@ -139,6 +139,7 @@ describe.skipIf(!installed)("a location where Tomo's plugin is not in place", ()
       barred: () => false,
       shellEnv: () => ({ PATH: process.env.PATH ?? "" }),
       backgroundShell: () => {},
+      redactOutput: () => false,
     };
     const session = await host.sessions.create({ location: { directory: workspace }, title: name, agent: "tomo", model: MODEL, permissions: bindingPermissions(binding) });
     bindings.bind(session.id, binding);

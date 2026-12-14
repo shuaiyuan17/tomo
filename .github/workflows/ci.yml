@@ -80,7 +80,7 @@ jobs:
         run: npm ci --omit=dev --ignore-scripts --no-audit --no-fund
 
       - name: Contract test
-        run: npx vitest run tests/opencode-contract.test.ts tests/opencode-plugin-contract.test.ts tests/opencode-plugin-setup-contract.test.ts
+        run: npx vitest run tests/opencode-contract.test.ts tests/opencode-plugin-contract.test.ts tests/opencode-plugin-setup-contract.test.ts tests/opencode-session-contract.test.ts
         env:
           TOMO_OPENCODE_CONTRACT: required
 

@@ -7,8 +7,11 @@ import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 
 export type ScriptedReply =
-  | { text: string }
-  | { calls: Array<{ name: string; input: unknown }> };
+  | { text: string; reasoning?: string }
+  /** Tool calls, after `text` when given: one model call that says something and then calls. With `cut`, the connection drops once the calls are written, before the stream's end. */
+  | { calls: Array<{ name: string; input: unknown }>; text?: string; cut?: true }
+  /** Say `partial`, then drop the connection in the middle of the stream. */
+  | { drop: string; reasoning?: string };
 
 export interface ChatRequest {
   model: string;
@@ -54,7 +57,7 @@ export class ScriptedModelServer {
         const json = (body: unknown) => { res.writeHead(200, { "content-type": "application/json" }); res.end(JSON.stringify(body)); };
         const details = { parent_model: "", format: "gguf", family: "scripted", families: ["scripted"], parameter_size: "1B", quantization_level: "Q4" };
         if (req.url === "/api/tags") return json({ models: [SCRIPTED_MODEL, SCRIPTED_PATCH_MODEL].map((name) => ({ name, model: name, modified_at: "2026-01-01T00:00:00Z", size: 1, digest: "0".repeat(64), details })) });
-        if (req.url === "/api/show") return json({ details, capabilities: ["completion", "tools"], model_info: { "general.architecture": "scripted", "scripted.context_length": 32_768 }, modified_at: "2026-01-01T00:00:00Z" });
+        if (req.url === "/api/show") return json({ details, capabilities: ["completion", "tools", "thinking"], model_info: { "general.architecture": "scripted", "scripted.context_length": 32_768 }, modified_at: "2026-01-01T00:00:00Z" });
         if (req.url !== "/v1/chat/completions") { res.writeHead(404); res.end(); return; }
 
         this.requests.push(JSON.parse(Buffer.concat(chunks).toString("utf-8")) as ChatRequest);
@@ -63,15 +66,25 @@ export class ScriptedModelServer {
         const chunk = (delta: Record<string, unknown>, finish: string | null = null) => {
           res.write(`data: ${JSON.stringify({ id: "chatcmpl-scripted", object: "chat.completion.chunk", created: 0, model: SCRIPTED_MODEL, choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`);
         };
-        if ("text" in reply) {
+        if ("reasoning" in reply && reply.reasoning) chunk({ role: "assistant", reasoning_content: reply.reasoning, reasoning: reply.reasoning });
+        if ("drop" in reply) {
+          chunk({ role: "assistant", content: reply.drop });
+          setTimeout(() => req.socket.destroy(), 50);
+          return;
+        }
+        if (!("calls" in reply)) {
           chunk({ role: "assistant", content: reply.text });
           chunk({}, "stop");
         } else {
           chunk({
             role: "assistant",
-            content: "",
+            content: reply.text ?? "",
             tool_calls: reply.calls.map((call, index) => ({ index, id: `call_${this.nextCall++}`, type: "function", function: { name: call.name, arguments: JSON.stringify(call.input) } })),
           });
+          if (reply.cut) {
+            setTimeout(() => req.socket.destroy(), 50);
+            return;
+          }
           chunk({}, "tool_calls");
         }
         res.write(`data: ${JSON.stringify({ id: "chatcmpl-scripted", object: "chat.completion.chunk", created: 0, model: SCRIPTED_MODEL, choices: [], usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 } })}\n\n`);

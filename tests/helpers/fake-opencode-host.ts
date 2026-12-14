@@ -4,7 +4,7 @@
 // tests/opencode-plugin-contract.test.ts holds the two against the real
 // package (every call the fake has, the real host has; every hook the harness
 // records, the real context declares).
-import type { HostJob, OpencodeHost, PermissionRule, RawEvent } from "../../src/runtime/opencode/host.js";
+import { SESSION_NOT_FOUND, type HostJob, type OpencodeHost, type PermissionRule, type RawEvent } from "../../src/runtime/opencode/host.js";
 import type { OpencodePluginContext, TomoPlugin } from "../../src/runtime/opencode/plugin.js";
 
 type StreamItem = { event: RawEvent } | { end: true } | { fail: Error };
@@ -49,6 +49,17 @@ export class FakeOpencodeHost implements OpencodeHost {
   jobs: HostJob[] = [];
   models: Array<{ id: string; providerID: string }> = [];
   closed = false;
+  /** What `sessions.get` adds to the id of a known session. */
+  readonly info = new Map<string, { model?: { providerID: string; id: string }; location?: { directory?: string } }>();
+  /** What `experimental.session.contextUsage` answers; undefined makes it reject. */
+  contextWindow: { measured: number; limit: number } | undefined = { measured: 1_000, limit: 200_000 };
+  /** When set, the call of that name rejects with it. */
+  getError: Error | undefined;
+  promptError: Error | undefined;
+  interruptError: Error | undefined;
+  environmentError: Error | undefined;
+  /** When set, `sessions.prompt` does not settle before it does. */
+  promptGate: Promise<void> | undefined;
   /** When set, `events.subscribe` throws it once. */
   subscribeError: Error | undefined;
   private nextSession = 1;
@@ -59,23 +70,37 @@ export class FakeOpencodeHost implements OpencodeHost {
       const id = `ses_fake${this.nextSession++}`;
       this.known.add(id);
       this.permissions.set(id, input.permissions);
+      this.info.set(id, { ...(input.model ? { model: { providerID: input.model.providerID, id: input.model.id } } : {}), location: input.location });
       return { id };
     },
     get: async (input: { sessionID: string }) => {
       this.calls.push(["sessions.get", input]);
-      if (!this.known.has(input.sessionID)) throw new Error(`Session not found: ${input.sessionID}`);
-      return { id: input.sessionID };
+      if (this.getError) throw this.getError;
+      if (!this.known.has(input.sessionID)) throw Object.assign(new Error(`Session not found: ${input.sessionID}`), { name: SESSION_NOT_FOUND });
+      return { id: input.sessionID, ...this.info.get(input.sessionID) };
+    },
+    update: async (input: { sessionID: string; permissions: PermissionRule[] }) => {
+      this.calls.push(["sessions.update", input]);
+      this.permissions.set(input.sessionID, input.permissions);
+    },
+    switchModel: async (input: { sessionID: string; model: { providerID: string; id: string } }) => {
+      this.calls.push(["sessions.switchModel", input]);
+      this.info.set(input.sessionID, { ...this.info.get(input.sessionID), model: input.model });
     },
     prompt: async (input: { sessionID: string; text: string }) => {
       this.calls.push(["sessions.prompt", input]);
+      await this.promptGate;
+      if (this.promptError) throw this.promptError;
       return {};
     },
     interrupt: async (input: { sessionID: string }) => {
       this.calls.push(["sessions.interrupt", input]);
+      if (this.interruptError) throw this.interruptError;
       return {};
     },
     environment: async (input: { sessionID: string; variables: Record<string, string> }) => {
       this.calls.push(["sessions.environment", input]);
+      if (this.environmentError) throw this.environmentError;
       this.environments.set(input.sessionID, { ...input.variables });
     },
   };
@@ -131,6 +156,13 @@ export class FakeOpencodeHost implements OpencodeHost {
   };
 
   experimental = {
+    session: {
+      contextUsage: async (input: { sessionID: string }) => {
+        this.calls.push(["experimental.session.contextUsage", input]);
+        if (!this.contextWindow) throw new Error("no context reading");
+        return { window: this.contextWindow };
+      },
+    },
     job: {
       list: async (input: { sessionID?: string }) => {
         this.calls.push(["experimental.job.list", input]);

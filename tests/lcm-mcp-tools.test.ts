@@ -175,7 +175,7 @@ describe("lcm tools", () => {
   });
 
   it("both are always loaded, so a nudge turn needs no schema lookup", () => {
-    for (const name of ["lcm_rollup", "lcm_prune"]) expect(tool({ name })).toMatchObject({ _meta: { "anthropic/alwaysLoad": true } });
+    for (const name of ["lcm_rollup", "lcm_prune"]) expect(tool({ name })).toMatchObject({ alwaysLoad: true });
   });
 
   describe("lcm_prune", () => {

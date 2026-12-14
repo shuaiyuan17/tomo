@@ -1,4 +1,5 @@
-import { tool } from "@anthropic-ai/claude-agent-sdk";
+import { defineTool } from "./define-tool.js";
+import type { RuntimeTool } from "../runtime/types.js";
 import { z } from "zod";
 import type { CredentialBroker, CredentialOrigin } from "../credentials/broker.js";
 import { keychainReadCommand } from "../credentials/names.js";
@@ -25,9 +26,9 @@ const text = (body: string, isError = false) => ({
   ...(isError ? { isError: true } : {}),
 });
 
-export function buildCredentialTools({ broker, sessionKey, canUse, origin }: CredentialToolDeps) {
+export function buildCredentialTools({ broker, sessionKey, canUse, origin }: CredentialToolDeps): RuntimeTool[] {
   return [
-    tool(
+    defineTool(
       "request_credential",
       [
         "Ask the owner for a credential (API key, password, token). NEVER ask for one in chat: a credential typed as an ordinary message reaches the transcript and the model.",

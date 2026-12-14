@@ -1,4 +1,5 @@
-import { tool } from "@anthropic-ai/claude-agent-sdk";
+import { defineTool } from "./define-tool.js";
+import type { RuntimeTool } from "../runtime/types.js";
 import { z } from "zod";
 import { PetStore, PetUnreadableError, type PetState } from "./pet-store.js";
 
@@ -30,9 +31,9 @@ function loadPet(store: PetStore): PetLoad {
  * Decay also runs on PetScheduler's timer (started in startForeground), so it
  * does not wait for a tool call.
  */
-export function buildPetTools(petPath?: string) {
+export function buildPetTools(petPath?: string): RuntimeTool[] {
   return [
-    tool(
+    defineTool(
       "pet_status",
       [
         "Check on your virtual companion's current state.",
@@ -97,7 +98,7 @@ export function buildPetTools(petPath?: string) {
       },
     ),
 
-    tool(
+    defineTool(
       "pet_hatch",
       [
         "Bring a new pet companion into the world.",
@@ -128,7 +129,7 @@ export function buildPetTools(petPath?: string) {
       },
     ),
 
-    tool(
+    defineTool(
       "pet_feed",
       [
         "Feed your companion.",
@@ -235,7 +236,7 @@ export function buildPetTools(petPath?: string) {
       },
     ),
 
-    tool(
+    defineTool(
       "pet_play",
       [
         "Play with your companion.",
@@ -336,7 +337,7 @@ export function buildPetTools(petPath?: string) {
       },
     ),
 
-    tool(
+    defineTool(
       "pet_sleep",
       [
         "Put your companion to sleep or wake them up.",

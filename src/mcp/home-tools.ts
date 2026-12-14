@@ -1,4 +1,5 @@
-import { tool } from "@anthropic-ai/claude-agent-sdk";
+import { defineTool } from "./define-tool.js";
+import type { RuntimeTool } from "../runtime/types.js";
 import { z } from "zod";
 import { isAbsolute, normalize } from "node:path";
 import { checkHomeSceneText } from "../home/check.js";
@@ -50,9 +51,9 @@ export function resolveHomeFile(input: string | undefined, workspaceDir: string)
   return { name: rest };
 }
 
-export function buildHomeTools(deps: HomeToolDeps) {
+export function buildHomeTools(deps: HomeToolDeps): RuntimeTool[] {
   return [
-    tool(
+    defineTool(
       "home_check",
       [
         "Check your home (the 3D room the owner sees in the web UI) and look at it.",

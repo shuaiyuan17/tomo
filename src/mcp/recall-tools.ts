@@ -1,4 +1,5 @@
-import { tool } from "@anthropic-ai/claude-agent-sdk";
+import { defineTool } from "./define-tool.js";
+import type { RuntimeTool } from "../runtime/types.js";
 import { z } from "zod";
 import type { SessionMessage } from "../sessions/types.js";
 import { RECALL_SCAN_BUDGET, type RecallScanBudget, type TranscriptRecall, type TranscriptRecallHit } from "../sessions/store.js";
@@ -454,9 +455,9 @@ function phrasingsOf(queries: string[] | undefined, query: string | undefined): 
  * archives — so this is how the agent reaches conversation history that is
  * no longer in its context window.
  */
-export function buildRecallTools(deps: RecallToolDeps) {
+export function buildRecallTools(deps: RecallToolDeps): RuntimeTool[] {
   return [
-    tool(
+    defineTool(
       "recall_conversation",
       [
         "Search this conversation's full message history, including what was compacted out of your context and months archived out of the active transcript.",

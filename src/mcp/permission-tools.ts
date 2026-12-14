@@ -1,4 +1,5 @@
-import { tool } from "@anthropic-ai/claude-agent-sdk";
+import { defineTool } from "./define-tool.js";
+import type { RuntimeTool } from "../runtime/types.js";
 import { z } from "zod";
 import { MAX_REASON_LENGTH, type PermissionBroker } from "../permissions/broker.js";
 
@@ -33,9 +34,9 @@ const text = (body: string, isError = false) => ({
   ...(isError ? { isError: true } : {}),
 });
 
-export function buildPermissionTools({ broker, sessionKey, scope }: PermissionToolDeps) {
+export function buildPermissionTools({ broker, sessionKey, scope }: PermissionToolDeps): RuntimeTool[] {
   return [
-    tool(
+    defineTool(
       "request_permission",
       [
         "Ask the owner to let this group reach a path its sandbox does not cover. On a group turn, Bash and the file tools can read the workspace (except memory/private/ and secrets/), write it (except memory/, which the memory tools write, and secrets/), use the temp dirs, and read the system directories; anything else fails with EPERM / \"Not available on this turn\".",

@@ -1,4 +1,5 @@
-import { tool } from "@anthropic-ai/claude-agent-sdk";
+import { defineTool } from "./define-tool.js";
+import type { RuntimeTool } from "../runtime/types.js";
 import { z } from "zod";
 import { loadPeople, personTimeZone, upsertPerson, type PeopleDirs, type PersonRecord } from "../people.js";
 import { shortErrorMessage } from "../error-text.js";
@@ -45,12 +46,12 @@ function timezoneFields(person: PersonRecord): Record<string, string> {
  * updates ("kw is Kevin's nickname") keep the frontmatter well-formed and are
  * matched against existing records instead of creating near-duplicates.
  */
-export function buildPeopleTools(deps: PeopleToolDeps) {
+export function buildPeopleTools(deps: PeopleToolDeps): RuntimeTool[] {
   /** Resolved per call: a summoned-group turn changes the answer mid-session. */
   const includePrivate = (): boolean =>
     typeof deps.includePrivate === "function" ? deps.includePrivate() : deps.includePrivate;
   return [
-    tool(
+    defineTool(
       "list_people",
       [
         "List the people registry: everyone recorded in memory/people/ with their canonical name, aliases/nicknames, bound channel handles, time zone (when set), and a notes excerpt. A record whose stored time zone is not a usable IANA identifier reports it as `timezone_invalid` — the harness ignores such a value everywhere else, so fix it with upsert_person.",
@@ -80,7 +81,7 @@ export function buildPeopleTools(deps: PeopleToolDeps) {
         searchHint: "list people registry contacts friends aliases nicknames handles who is",
       },
     ),
-    tool(
+    defineTool(
       "upsert_person",
       [
         "Create or update a person record in the people registry. Matches an existing record by `match` (or by `name` when `match` is omitted) against canonical names AND aliases, so updating by nickname works.",

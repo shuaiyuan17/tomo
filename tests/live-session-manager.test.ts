@@ -3410,3 +3410,32 @@ describe("a session without the optional capabilities (no background tasks, no t
     await expect(manager.runWithRetry({ key: "telegram:-5", prompt: "late" })).resolves.toBe(SHUTDOWN_NOT_PROCESSED);
   });
 });
+
+describe("LiveSessionManager: the runtime of a published session", () => {
+  const runtimeOf = (manager: LiveSessionManager) => (manager as unknown as { runtimeOf: WeakMap<object, string> }).runtimeOf;
+
+  it("is Claude for every session it publishes, and the link is stored as before", async () => {
+    const deps = makeDeps();
+    const manager = new LiveSessionManager(deps);
+    await manager.runWithRetry({ key: "telegram:1", prompt: "hi" });
+    await manager.runWithRetry({ key: "dm:owner", prompt: "hi" });
+    expect(mockState.instances).toHaveLength(2);
+    for (const session of mockState.instances) expect(runtimeOf(manager).get(session)).toBe("claude");
+    // No runtime argument: the registry writes a Claude link exactly as it did.
+    expect(vi.mocked(deps.setSdkSessionId).mock.calls.map(([key, id]) => [key, id])).toEqual([["telegram:1", "sdk-1"], ["dm:owner", "sdk-1"]]);
+    expect(vi.mocked(deps.setSdkSessionId).mock.calls.every((call) => call.length <= 3)).toBe(true);
+    await manager.stop();
+  });
+
+  it("is not recorded for a session discarded instead of published", async () => {
+    const deps = makeDeps();
+    const manager = new LiveSessionManager(deps);
+    // Shutdown begins while the session is being built.
+    deps.buildExternalMcpServers = vi.fn(async () => { (manager as unknown as { stopping: boolean }).stopping = true; return {}; });
+    await expect(manager.runWithRetry({ key: "telegram:1", prompt: "hi" })).resolves.toBe(SHUTDOWN_NOT_PROCESSED);
+    expect(mockState.instances).toHaveLength(1);
+    expect(mockState.instances[0].isAlive()).toBe(false);
+    expect(runtimeOf(manager).has(mockState.instances[0])).toBe(false);
+    expect(manager.hasLiveSession("telegram:1")).toBe(false);
+  });
+});

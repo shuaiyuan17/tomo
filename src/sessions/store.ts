@@ -1,8 +1,9 @@
 import { mkdirSync, appendFileSync, readFileSync, writeFileSync, existsSync, unlinkSync, renameSync, statSync, readdirSync, openSync, closeSync, linkSync, copyFileSync, type BigIntStats } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { basename, join } from "node:path";
-import type { Session, SessionMessage, SessionEntry, SessionRegistry, SessionStats, ReplyTarget, UsageBaseline, UsageDelta } from "./types.js";
+import type { ParkedLink, Session, SessionMessage, SessionEntry, SessionLink, SessionRegistry, SessionStats, ReplyTarget, UsageBaseline, UsageDelta } from "./types.js";
 import { isDmSessionKey } from "./keys.js";
+import { isRecord } from "../is-record.js";
 import { log } from "../logger.js";
 import {
   parseJsonl, readJsonlTailSync, readFirstJsonlRecordSync, iterateJsonlBackwardsSync,
@@ -25,12 +26,12 @@ import { PendingNotesStore } from "./pending-notes-store.js";
 import { LegacyStemLedger } from "./legacy-stem-ledger.js";
 import { LegacyTranscriptMigration, type LegacyTranscriptHost } from "./legacy-transcripts.js";
 import { defaultRuntimePaths } from "../runtime-paths.js";
-import { DEFAULT_RUNTIME, type RuntimeId } from "../runtime/ids.js";
+import { DEFAULT_RUNTIME, SESSION_RUNTIMES, type RuntimeId } from "../runtime/ids.js";
 import { usableSeq, usableTimestamp, sortByRecordTime } from "./transcript-order.js";
 import * as transcriptSearch from "./transcript-search.js";
 import type { RecallScanBudget, TranscriptRecall } from "./transcript-search.js";
 import {
-  entryRuntime, renameIfPresent, setEntryRuntime, stubMetadata, sameFileOnDisk, unlinkIfPresent, warnOnce,
+  claudeSessionId, claudeSessionIdsOf, entryRuntime, hasParkedLinks, holdsUnrunnableLink, parkedLink, renameIfPresent, setEntryRuntime, stubMetadata, sameFileOnDisk, unlinkIfPresent, warnOnce,
   type TranscriptReadFile,
 } from "./store-support.js";
 
@@ -114,14 +115,28 @@ function isRestorableEntry(e: unknown): boolean {
     && typeof r.sdkSessionId === "string"
     && numOrNull(r.unlinkedAt) && numOrNull(r.expiresAt)
     && optNum(r.createdAt) && optNum(r.lastActiveAt)
+    // Parked links are links: every slot must name a session, or the backup
+    // is not restored (reading a damaged slot as "nothing parked" would drop it).
+    && (r.parked === undefined || (isRecord(r.parked)
+      && Object.values(r.parked).every((slot) => isRecord(slot) && typeof slot.id === "string" && slot.id !== "")))
     && (r.stats === undefined || (r.stats !== null && typeof r.stats === "object" && !Array.isArray(r.stats)));
+}
+
+/** An entry with something to lose: a session id, linked or parked. */
+function holdsLink(e: SessionEntry): boolean {
+  return !!e.sdkSessionId || hasParkedLinks(e);
 }
 
 /** What the backup must agree with the registry on: which session holds
  *  which runtime session, and whether it is unlinked. Stats and titles may lag. */
 function registryLinkSignature(entries: SessionEntry[]): string {
   return JSON.stringify(entries
-    .map((e) => [e.channelKey, e.sdkSessionId, e.unlinkedAt, e.expiresAt, e.migratedFrom ?? null, e.runtime === undefined ? null : [e.runtime as unknown]])
+    .map((e) => [e.channelKey, e.sdkSessionId, e.unlinkedAt, e.expiresAt, e.migratedFrom ?? null, e.runtime === undefined ? null : [e.runtime as unknown],
+      // Appended only when present, so an entry that never switched signs as
+      // before. With the seq: it is where the parked session is told from.
+      ...(hasParkedLinks(e)
+        ? [Object.entries(e.parked as Record<string, { id?: unknown; seenSeq?: unknown }>).map(([runtime, link]) => [runtime, link?.id ?? null, link?.seenSeq ?? null]).sort()]
+        : [])])
     .sort((a, b) => JSON.stringify(a) < JSON.stringify(b) ? -1 : 1));
 }
 
@@ -529,13 +544,40 @@ export class SessionStore {
 
   // --- SDK Session Registry ---
 
-  /** Get the active SDK session ID for a channel key */
+  /**
+   * The active CLAUDE session id for a channel key. Its callers open the
+   * Claude SDK's files under this id, so a key linked on another runtime
+   * answers undefined here; `getSessionLink` is the question "which session,
+   * on which runtime", and `hasSessionLink` is "is there a conversation".
+   */
   getSdkSessionId(key: string): string | undefined {
     // Re-read from disk to pick up external changes (e.g. `tomo sessions clear`)
     this.loadRegistry();
     this.noteStaleRead("getSdkSessionId");
     const entry = this.registry.find((e) => e.channelKey === key && e.unlinkedAt === null);
-    return entry && this.resumable(entry) ? entry.sdkSessionId || undefined : undefined;
+    return entry && this.resumable(entry) ? claudeSessionId(entry) || undefined : undefined;
+  }
+
+  /** The session a key resumes and the runtime it belongs to; undefined when
+   *  the key has no link, or one on a runtime this build does not know. */
+  getSessionLink(key: string): SessionLink | undefined {
+    this.loadRegistry();
+    this.noteStaleRead("getSessionLink");
+    const entry = this.registry.find((e) => e.channelKey === key && e.unlinkedAt === null);
+    if (!entry || !this.resumable(entry) || !entry.sdkSessionId) return undefined;
+    return { runtime: entryRuntime(entry)!, id: entry.sdkSessionId };
+  }
+
+  /**
+   * Whether the key has a conversation the next turn resumes: a link on a
+   * runtime this build opens sessions on (SESSION_RUNTIMES). A link on a
+   * runtime it only knows by name (written by a later build) is not one: the
+   * next turn starts a new session, and everyone who asks "is there a
+   * conversation" has to agree with that.
+   */
+  hasSessionLink(key: string): boolean {
+    const link = this.getSessionLink(key);
+    return link !== undefined && SESSION_RUNTIMES.includes(link.runtime);
   }
 
   /**
@@ -610,6 +652,37 @@ export class SessionStore {
         return;
       }
 
+      // The same runtime's conversation under a new id, on a key that has
+      // links parked for other runtimes: they stay with the key, not with the
+      // retired id. Retiring and relinking are ONE write here: with the two
+      // saves of the path below, a crash in between would leave the parked
+      // links on the retired entry, where no switch finds them.
+      const superseded = this.registry.find((e) => e.channelKey === key && e.unlinkedAt === null && e.sdkSessionId);
+      if (superseded && hasParkedLinks(superseded) && entryRuntime(superseded) === runtime) {
+        const now = Date.now();
+        const relinked: SessionEntry = {
+          sdkSessionId: sessionId,
+          channelKey: key,
+          createdAt: now,
+          lastActiveAt: now,
+          unlinkedAt: null,
+          expiresAt: null,
+          usageBaseline: this.takeLinkBaseline(key, sessionId),
+          stats: emptyStats(),
+          parked: superseded.parked,
+        };
+        setEntryRuntime(relinked, runtime);
+        const retired: SessionEntry = { ...superseded, unlinkedAt: now, expiresAt: now + UNLINKED_TTL_MS };
+        delete retired.parked;
+        delete retired.usageBaseline;
+        this.saveRegistryAs([...this.registry.map((e) => e === superseded ? retired : e), relinked]);
+        log.info(
+          { key, sessionId: retired.sdkSessionId, expiresAt: new Date(now + UNLINKED_TTL_MS).toISOString() },
+          "Session unlinked, will be deleted in 30 days",
+        );
+        return;
+      }
+
       // Unlink any existing session for this key. Nested inside our lock (which
       // is re-entrant within one process) and nothing of ours is mutated yet,
       // so its own save publishes a consistent state for us to build on.
@@ -651,6 +724,8 @@ export class SessionStore {
       setEntryRuntime(replacement, replacementId ? runtime : DEFAULT_RUNTIME);
       const retired = { ...entry, unlinkedAt: now, expiresAt: now + UNLINKED_TTL_MS };
       delete retired.usageBaseline;
+      // Parked links go on with the key (the clone above holds them).
+      delete retired.parked;
       const previous = this.registry;
       this.registry = [...previous.map((e) => e === entry ? retired : e), replacement];
       try {
@@ -660,6 +735,103 @@ export class SessionStore {
         throw err;
       }
     });
+  }
+
+  /**
+   * Move a key's conversation onto runtime `to`, keeping what it leaves: the
+   * active link is parked (with `seenSeq`, the last transcript seq its session
+   * has seen, and its usage baseline) and the link parked for `to` becomes the
+   * active one. With none parked for `to` the entry is left as a stub, which
+   * the new runtime's first `setSdkSessionId` fills in place. Title,
+   * participants, reply target and stats stay on the entry either way: it is
+   * the same conversation.
+   *
+   * Returns the link now active for `to` (and the seq its session had seen
+   * when it was parked), or `id: undefined` when nothing is linked for `to`
+   * and the caller's `setSdkSessionId` has to do it. Nothing is written when
+   * nothing moves: no entry, already on `to`, or an entry linked on a runtime
+   * this build does not know (kept as it is; the key reads as unlinked, as
+   * everywhere else).
+   *
+   * `startId`: the id of the session `to` starts on, when the caller already
+   * has one. Used only when the key has an entry with nothing parked for
+   * `to`: it is linked in the same write, so the entry is never a stub
+   * holding a parked link. Pass it when you can:
+   * a build from before parked links takes such a stub for an empty one and
+   * links a new session over it (see below).
+   *
+   * An active link found beside a parked one of its OWN runtime is that older
+   * build's doing. The active one is the conversation the key ran on last, so
+   * it is the one parked; the other is retired like any replaced link (its
+   * own unlinked entry, 30 days), never dropped: its file must still expire.
+   *
+   * A caller that links a session of another runtime without calling this
+   * first gets `setSdkSessionId`'s usual replacement: the old link retired
+   * with its entry, not parked.
+   */
+  switchRuntimeLink(key: string, to: RuntimeId, seenSeq: number, startId?: string): { runtime: RuntimeId; id: string | undefined; seenSeq: number | undefined } {
+    return this.mutateRegistry("switchRuntimeLink", "link", () => {
+      const fresh = { runtime: to, id: undefined, seenSeq: undefined };
+      const entry = this.registry.find((e) => e.channelKey === key && e.unlinkedAt === null);
+      if (!entry) return fresh;
+      const from = entryRuntime(entry);
+      if (from === undefined) return fresh;
+      const activeId = entry.sdkSessionId;
+      if (activeId && from === to) return { runtime: to, id: activeId, seenSeq: undefined };
+      const target = parkedLink(entry, to);
+      if (!activeId && !target && !startId) return fresh;
+
+      // Slots of runtimes this build does not know are carried as they are.
+      const parked: Record<string, ParkedLink> = hasParkedLinks(entry) ? { ...(entry.parked as Record<string, ParkedLink>) } : {};
+      const added: SessionEntry[] = [];
+      if (activeId) {
+        const replaced = parkedLink(entry, from);
+        if (replaced && replaced.id !== activeId) {
+          const now = Date.now();
+          const retired: SessionEntry = {
+            sdkSessionId: replaced.id, channelKey: key, createdAt: now, lastActiveAt: now,
+            unlinkedAt: now, expiresAt: now + UNLINKED_TTL_MS, stats: emptyStats(),
+          };
+          setEntryRuntime(retired, from);
+          added.push(retired);
+          log.warn({ key, runtime: from, retired: replaced.id, parked: activeId }, "Two sessions of one runtime on a key (an older build linked over a parked one); the parked one is retired");
+        }
+        const baseline = entry.usageBaseline;
+        parked[from] = { id: activeId, seenSeq, ...(baseline && baseline.sdkSessionId === activeId ? { usageBaseline: baseline } : {}) };
+      }
+      delete parked[to];
+      const nextId = target?.id ?? startId ?? "";
+      // A copy, swapped in whole: see saveRegistryAs.
+      const moved: SessionEntry = { ...entry, sdkSessionId: nextId };
+      // A stub carries no runtime (see SessionEntry.runtime).
+      setEntryRuntime(moved, nextId ? to : DEFAULT_RUNTIME);
+      if (target?.usageBaseline) moved.usageBaseline = target.usageBaseline;
+      else if (nextId && !target) moved.usageBaseline = this.takeLinkBaseline(key, nextId);
+      else delete moved.usageBaseline;
+      if (Object.keys(parked).length > 0) moved.parked = parked;
+      else delete moved.parked;
+      this.saveRegistryAs([...this.registry.map((e) => e === entry ? moved : e), ...added]);
+      log.info({ key, from, to, parkedId: activeId || undefined, resumedId: target?.id, startedId: target ? undefined : startId }, "Session moved to another runtime");
+      return { runtime: to, id: nextId || undefined, seenSeq: target?.seenSeq };
+    })!;
+  }
+
+  /**
+   * Save `next` as the registry, or leave memory as it was. For a link change
+   * built as a new list: when its save fails the caller is told so, and the
+   * change must not stay in memory, where a later save would publish it.
+   * (`mutateRegistry` drops a failed link change by re-reading, but not while
+   * an unsaved bookkeeping change is being held for the next save.)
+   */
+  private saveRegistryAs(next: SessionEntry[]): void {
+    const previous = this.registry;
+    this.registry = next;
+    try {
+      this.saveRegistry();
+    } catch (err) {
+      this.registry = previous;
+      throw err;
+    }
   }
 
   /**
@@ -801,7 +973,13 @@ export class SessionStore {
     });
   }
 
-  /** List all SDK session entries */
+  /**
+   * The active Claude sessions, as [key, Claude session id]. Callers run
+   * rollups and compaction on these files and nudge the key's live session
+   * about them, so a key linked on another runtime is not listed, and neither
+   * is a parked Claude session: nothing is running on it. What keeps a parked
+   * session's files from being cleaned up is `claudeSessionIdsOf`.
+   */
   listSdkSessionIds(): [string, string][] {
     // Reload so long-lived daemon paths (continuity, notifications, session
     // catalog, router DM lookup) see external changes like `tomo sessions clear`.
@@ -810,7 +988,7 @@ export class SessionStore {
     this.loadRegistry();
     this.noteStaleRead("listSdkSessionIds");
     return this.registry
-      .filter((e) => e.unlinkedAt === null && e.sdkSessionId && this.resumable(e))
+      .filter((e) => e.unlinkedAt === null && e.sdkSessionId && this.resumable(e) && claudeSessionId(e))
       .map((e) => [e.channelKey, e.sdkSessionId]);
   }
 
@@ -847,7 +1025,7 @@ export class SessionStore {
        *  either: an expiring stub is the same forgetting, 30 days later. */
       let deferredStub = false;
       this.registry = this.registry.filter((entry) => {
-        if (entry.channelKey === key && entry.unlinkedAt === null && !entry.sdkSessionId) {
+        if (entry.channelKey === key && entry.unlinkedAt === null && !entry.sdkSessionId && !hasParkedLinks(entry)) {
           // Removed outright, not TTL'd — so record the legacy-stem ownership
           // BEFORE the entry goes (see LegacyStemLedgerFile). If that cannot be
           // persisted the stub STAYS: dropping it is what makes a shared legacy
@@ -869,7 +1047,7 @@ export class SessionStore {
       });
       for (const entry of this.registry) {
         if (entry.channelKey === key && entry.unlinkedAt === null) {
-          if (deferredStub && !entry.sdkSessionId) continue;
+          if (deferredStub && !entry.sdkSessionId && !hasParkedLinks(entry)) continue;
           entry.unlinkedAt = now;
           entry.expiresAt = now + UNLINKED_TTL_MS;
           delete entry.usageBaseline;
@@ -899,6 +1077,10 @@ export class SessionStore {
       entry.unlinkedAt = now;
       entry.expiresAt = now + UNLINKED_TTL_MS;
       delete entry.usageBaseline;
+      // Another runtime's parked session is not the chain being retired: it
+      // stays with the key.
+      const parked = hasParkedLinks(entry) ? entry.parked : undefined;
+      delete entry.parked;
 
       this.registry.push({
         sdkSessionId: "",
@@ -916,6 +1098,7 @@ export class SessionStore {
         // copy expires, this stub is all that remembers the raw key an
         // identity's removal must restore cron jobs to.
         ...(entry.migratedFrom ? { migratedFrom: entry.migratedFrom } : {}),
+        ...(parked ? { parked } : {}),
       });
 
       this.saveRegistry();
@@ -942,38 +1125,52 @@ export class SessionStore {
     const sdkDir = this.sdkSessionsDir;
     // An entry on a runtime this build does not know is not ours to expire:
     // neither its registry row nor a file that happens to carry its id.
-    const expired = this.registry.filter((e) => e.expiresAt !== null && e.expiresAt <= now && entryRuntime(e) !== undefined);
+    //
+    // Nor is one that holds a session of a runtime this build runs nothing
+    // on, linked or parked (OpenCode, or a parked slot of a runtime it does
+    // not know): nothing here can delete that session from the runtime's own
+    // store, so forgetting the entry would leave it with nothing naming it. Such
+    // an entry is written by a later build (this one is then the build rolled
+    // back to) and stays, with its parked Claude session's file, until a build
+    // that runs OpenCode retires it. That build's "delete the OpenCode
+    // sessions of expired entries" belongs here; note that one parked id can
+    // be on more than one entry (an older build's rewind clones the entry it
+    // retires), so it must check the survivors as stillReferenced does below.
+    const expired = this.registry.filter((e) => e.expiresAt !== null && e.expiresAt <= now && entryRuntime(e) !== undefined && !holdsUnrunnableLink(e));
     const deletedFiles = new Set<string>();
 
-    for (const entry of expired) {
-      // Metadata-only stubs have no SDK file (and an empty id would alias
-      // every other stub in the stillReferenced check below)
-      if (!entry.sdkSessionId) continue;
-
-      // Skip deletion if any surviving entry still references this sdkSessionId
-      // (e.g. shared after migrateSessionKey, unlinked but not yet expired, or
-      // kept because it is on a runtime this build does not know)
+    // The Claude SDK files an expired entry leaves behind: its own session's
+    // and a parked Claude session's. An id of another runtime names no file
+    // here. Metadata-only stubs have none (and an empty id would alias every
+    // other stub in the stillReferenced check below).
+    const leftBehind = expired.flatMap((entry) => claudeSessionIdsOf(entry).map((sessionId) => ({ entry, sessionId })));
+    for (const { entry, sessionId } of leftBehind) {
+      // Skip deletion if any surviving entry still references this session id
+      // (e.g. shared after migrateSessionKey, unlinked but not yet expired,
+      // parked under another entry, or kept because it is on a runtime this
+      // build does not know)
       const stillReferenced = this.registry.some(
-        (e) => e.sdkSessionId === entry.sdkSessionId && (e.expiresAt === null || e.expiresAt > now || !expired.includes(e)),
+        (e) => (e.sdkSessionId === sessionId || parkedLink(e, "claude")?.id === sessionId)
+          && (e.expiresAt === null || e.expiresAt > now || !expired.includes(e)),
       );
       if (stillReferenced) {
         log.info(
-          { sessionId: entry.sdkSessionId, channelKey: entry.channelKey },
+          { sessionId, channelKey: entry.channelKey },
           "Expired entry removed, SDK file preserved: sdkSessionId still referenced by another entry",
         );
         continue;
       }
 
-      if (deletedFiles.has(entry.sdkSessionId)) continue;
-      deletedFiles.add(entry.sdkSessionId);
+      if (deletedFiles.has(sessionId)) continue;
+      deletedFiles.add(sessionId);
 
-      const sdkFile = join(sdkDir, `${entry.sdkSessionId}.jsonl`);
+      const sdkFile = join(sdkDir, `${sessionId}.jsonl`);
       if (existsSync(sdkFile)) {
         try {
           unlinkSync(sdkFile);
-          log.info({ sessionId: entry.sdkSessionId }, "Deleted expired SDK session file");
+          log.info({ sessionId }, "Deleted expired SDK session file");
         } catch {
-          log.warn({ sessionId: entry.sdkSessionId }, "Failed to delete expired SDK session file");
+          log.warn({ sessionId }, "Failed to delete expired SDK session file");
         }
       }
     }
@@ -1169,7 +1366,7 @@ export class SessionStore {
     // never overwritten.
     const existingIdx = this.registry.findIndex((e) => e.channelKey === newKey && e.unlinkedAt === null);
     const existing = existingIdx === -1 ? undefined : this.registry[existingIdx];
-    if (existing?.sdkSessionId) {
+    if (existing && (existing.sdkSessionId || hasParkedLinks(existing))) {
       throw new Error(`cannot re-key session ${oldKey} to ${newKey}: ${newKey} already has a linked session`);
     }
 
@@ -1661,7 +1858,7 @@ export class SessionStore {
    *  lose. A backup that differs only in stats/titles is left alone. */
   private seedRegistryBackup(): void {
     try {
-      if (this.registryLoadError !== null || !this.registry.some((e) => e.sdkSessionId)) return;
+      if (this.registryLoadError !== null || !this.registry.some(holdsLink)) return;
       if (this.registryBackupHoldsLinks()) return;
       // Behind from here until a backup write succeeds: if this attempt fails
       // (or cannot take the lock), the next save of any kind retries it.
@@ -1672,7 +1869,7 @@ export class SessionStore {
         // than the backup and rewriting from it cannot lose a link.
         this.registryStat = null;
         this.loadRegistry();
-        if (this.registryLoadError !== null || !this.registry.some((e) => e.sdkSessionId)) return;
+        if (this.registryLoadError !== null || !this.registry.some(holdsLink)) return;
         if (this.registryBackupHoldsLinks()) { this.registryBackupStale = false; return; }
         this.writeRegistryBackup("seed");
       }, this.registryLockOptions);

@@ -4,7 +4,8 @@ import { modelLabel, MODELS } from "./shared.js";
 
 const CUSTOM_MODEL = "__custom_model__";
 
-export async function promptForModel(message: string, current?: string): Promise<string | null> {
+/** `acceptProviderModel`: see resolveModelName. Without it only Claude models are taken. */
+export async function promptForModel(message: string, current?: string, acceptProviderModel?: (model: string) => boolean): Promise<string | null> {
   const seenModelValues = new Set<string>();
 
   const options = [
@@ -34,9 +35,9 @@ export async function promptForModel(message: string, current?: string): Promise
   const custom = await p.text({
     message: "Model ID",
     placeholder: "claude-sonnet-5-5",
-    validate: (value) => (resolveModelName(String(value ?? "")) ? undefined : "Use a Claude alias or model ID."),
+    validate: (value) => (resolveModelName(String(value ?? ""), acceptProviderModel) ? undefined : "Use a Claude alias or model ID."),
   });
 
   if (p.isCancel(custom)) return null;
-  return resolveModelName(custom as string);
+  return resolveModelName(custom as string, acceptProviderModel);
 }

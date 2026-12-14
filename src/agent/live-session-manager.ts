@@ -30,6 +30,7 @@ import { spawnDenial } from "./spawn-gate.js";
 import type { GroupSandboxConfig } from "./group-fs-policy.js";
 import { usesLcmCompact, type SessionContext } from "./sdk-options.js";
 import { ClaudeRuntime, type ClaudeSessionRuntime } from "./claude-runtime.js";
+import type { RuntimeId } from "../runtime/ids.js";
 import type { RuntimeSession, ToolServersUpdate } from "../runtime/session.js";
 import type { RunWithRetryRequest } from "./turn-runner.js";
 import { flattenSystemPrompt } from "../workspace/system-prompt-blocks.js";
@@ -348,6 +349,10 @@ export class LiveSessionManager {
   private unpersistedLinks = new Set<string>();
   /** The id each session started as a NEW conversation was given (sdkOptions newSdkSessionId). */
   private readonly plannedIds = new WeakMap<RuntimeSession, string>();
+  /** The runtime each published session runs on. Every session is a Claude
+   *  one until a second runtime opens sessions here. Only written so far: the
+   *  first reader is the branch that opens sessions on another runtime. */
+  private readonly runtimeOf = new WeakMap<RuntimeSession, RuntimeId>();
   private externalMcpServersBySession = new Map<string, ReadonlySet<string>>();
   private mcpServerConfigsBySession = new Map<string, Record<string, McpServerConfig>>();
   private hotMountQueue: Promise<void> = Promise.resolve();
@@ -1331,6 +1336,43 @@ export class LiveSessionManager {
       onModel: (resolved) => { builtModel = resolved; },
     });
     if (skillsDir) this.skillsLoaded.set(session, skillsAtStart);
+    const published = this.publishOrDiscard(key, session, generation, resumeId, () => {
+      this.runtimeOf.set(session, "claude");
+      if (sharedPrompt && !subsession) this.sharedPrompt.add(session);
+      if (plannedId) this.plannedIds.set(session, plannedId);
+      if (promptContext) {
+        const kept = sharedPrompt ? undefined : this.fullPromptContext.get(key);
+        if (!sharedPrompt) this.fullPromptContext.delete(key);
+        this.promptContext.set(session, kept && kept.sdkSessionId === resumeId ? kept.lines : promptContext);
+      }
+      this.armIdleReaper();
+      this.externalMcpServersBySession.set(key, new Set(Object.keys(externalMcpServers)));
+      this.mcpServerConfigsBySession.set(key, {
+        ...externalMcpServers,
+        [TOMO_INTERNAL_MCP_NAME]: internalMcpServer,
+      });
+    });
+    if (!published) return session;
+    log.info(
+      {
+        key,
+        resume: !!resumeId,
+        ...(sharedPrompt && !subsession ? { prompt: "shared" } : {}),
+        model: builtModel,
+      },
+      "Live session created",
+    );
+    return session;
+  }
+
+  /**
+   * The last step of building a session, whatever runtime it is on: discard it
+   * if the key moved on while it was being built, else put it in the map and
+   * run `publish` (what only its runtime's branch keeps about it). Returns
+   * whether it was published. SYNCHRONOUS: the caller comes here straight from
+   * `open()`, with no yield in between.
+   */
+  private publishOrDiscard(key: string, session: RuntimeSession, generation: number, resumeId: string | undefined, publish: () => void): boolean {
     // RE-CHECKED AFTER THE AWAIT, NOT ONLY BEFORE IT. `buildExternalMcpServers`
     // yields — it can spend real time on OAuth — and stop() may have run its
     // one-time sweep of `liveSessions` while we were in there. Publishing now
@@ -1342,7 +1384,7 @@ export class LiveSessionManager {
     if (this.stopping) {
       session.close();
       log.info({ key }, "Discarding a live session that finished building after shutdown began");
-      return session;
+      return false;
     }
     // Same for a /rewind that began while we were building: this session
     // resumes the conversation being rewound. getOrCreateLiveSession builds
@@ -1350,7 +1392,7 @@ export class LiveSessionManager {
     if (this.sessionHolds.has(key)) {
       session.close();
       log.info({ key }, "Discarding a live session that finished building after a rewind began");
-      return session;
+      return false;
     }
     // ...or that began AND finished while this build was parked (it outlived
     // the rewind's wait budget), or anything else relinked the key (/new, a
@@ -1359,34 +1401,13 @@ export class LiveSessionManager {
     if ((this.generations.get(key) ?? 0) !== generation || (this.deps.getSdkSessionId(key) ?? null) !== (resumeId ?? null)) {
       session.close();
       log.info({ key }, "Discarding a live session built for a conversation the key no longer points at");
-      return session;
+      return false;
     }
     // A dead predecessor's connections went with it.
     if (this.liveSessions.has(key)) this.mcpHealth.sessionClosed(key);
     this.liveSessions.set(key, session);
-    if (sharedPrompt && !subsession) this.sharedPrompt.add(session);
-    if (plannedId) this.plannedIds.set(session, plannedId);
-    if (promptContext) {
-      const kept = sharedPrompt ? undefined : this.fullPromptContext.get(key);
-      if (!sharedPrompt) this.fullPromptContext.delete(key);
-      this.promptContext.set(session, kept && kept.sdkSessionId === resumeId ? kept.lines : promptContext);
-    }
-    this.armIdleReaper();
-    this.externalMcpServersBySession.set(key, new Set(Object.keys(externalMcpServers)));
-    this.mcpServerConfigsBySession.set(key, {
-      ...externalMcpServers,
-      [TOMO_INTERNAL_MCP_NAME]: internalMcpServer,
-    });
-    log.info(
-      {
-        key,
-        resume: !!resumeId,
-        ...(sharedPrompt && !subsession ? { prompt: "shared" } : {}),
-        model: builtModel,
-      },
-      "Live session created",
-    );
-    return session;
+    publish();
+    return true;
   }
 
   /**

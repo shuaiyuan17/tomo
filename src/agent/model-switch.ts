@@ -61,9 +61,9 @@ export function currentSessionModel(overrides: ReadonlyMap<string, string>, key:
   return overrides.get(key) ?? config.model;
 }
 
-/** Resolve and validate a model name, without changing anything. */
-export function validateModelChoice(input: string): { ok: true; model: string } | { ok: false; reason: "unknown_model"; model?: string } {
-  const resolved = resolveModelName(input);
+/** Resolve and validate a model name, without changing anything. `acceptProviderModel`: see resolveModelName. */
+export function validateModelChoice(input: string, acceptProviderModel?: (model: string) => boolean): { ok: true; model: string } | { ok: false; reason: "unknown_model"; model?: string } {
+  const resolved = resolveModelName(input, acceptProviderModel);
   if (!resolved) return { ok: false, reason: "unknown_model" };
   return { ok: true, model: resolved };
 }

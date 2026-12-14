@@ -454,6 +454,7 @@ export const mockConfig = {
   /** Sub-sessions on, as by default (src/config.ts DEFAULT_SUBSESSIONS), so
    *  every agent test runs with them; tests/subsessions-agent.test.ts also turns them off. */
   subsessions: { enabled: true, maxRunning: 2, maxOpen: 5, maxContextTokens: null as number | null, defaultModel: null as string | null, mirror: "turn" as "turn" | "note", maxActiveHours: 24 },
+  runtimes: { opencode: { enabled: false, models: [] as string[] } },
   lcm: {
     nudgeAtPct: 70,
     nudgeResetPct: 60,

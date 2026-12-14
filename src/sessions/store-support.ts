@@ -1,7 +1,8 @@
 import { renameSync, statSync, unlinkSync } from "node:fs";
-import type { SessionEntry } from "./types.js";
-import { DEFAULT_RUNTIME, parseRuntimeId, type RuntimeId } from "../runtime/ids.js";
+import type { ParkedLink, SessionEntry, UsageBaseline } from "./types.js";
+import { DEFAULT_RUNTIME, parseRuntimeId, SESSION_RUNTIMES, type RuntimeId } from "../runtime/ids.js";
 import { isEnoent } from "../fs-utils.js";
+import { isRecord } from "../is-record.js";
 
 /**
  * Shared private types and small filesystem helpers for SessionStore (store.ts).
@@ -125,6 +126,53 @@ export function entryRuntime(entry: SessionEntry): RuntimeId | undefined {
  */
 export function claudeSessionId(entry: SessionEntry): string {
   return entryRuntime(entry) === "claude" ? entry.sdkSessionId : "";
+}
+
+/**
+ * The link of `runtime` the entry has set aside, when it holds a usable one.
+ * The field comes from a file, so its shape is checked here: a slot without a
+ * session id is no link.
+ */
+export function parkedLink(entry: SessionEntry, runtime: RuntimeId): ParkedLink | undefined {
+  const all: unknown = entry.parked;
+  const slot: unknown = isRecord(all) ? all[runtime] : undefined;
+  if (!isRecord(slot) || typeof slot.id !== "string" || slot.id === "") return undefined;
+  const baseline = slot.usageBaseline as UsageBaseline | undefined;
+  return {
+    id: slot.id,
+    seenSeq: typeof slot.seenSeq === "number" && Number.isFinite(slot.seenSeq) ? slot.seenSeq : 0,
+    ...(isRecord(baseline) && baseline.sdkSessionId === slot.id ? { usageBaseline: baseline } : {}),
+  };
+}
+
+/** Whether the entry holds anything under `parked`, a runtime this build does
+ *  not know included: such an entry is not a metadata-only stub. */
+export function hasParkedLinks(entry: SessionEntry): boolean {
+  const all: unknown = entry.parked;
+  return isRecord(all) && Object.keys(all).length > 0;
+}
+
+/**
+ * Whether the entry holds a session of a runtime this build runs no session
+ * on (OpenCode, or one it does not know), as its link or parked. Nothing here
+ * can end such a session in that runtime's own store, so the entry is not
+ * this build's to forget, and what it names stays in use.
+ */
+export function holdsUnrunnableLink(entry: { sdkSessionId: string; runtime?: unknown; parked?: unknown }): boolean {
+  const runnable = (runtime: unknown): boolean => (SESSION_RUNTIMES as readonly unknown[]).includes(runtime);
+  if (entry.sdkSessionId !== "" && !runnable(entry.runtime === undefined ? DEFAULT_RUNTIME : entry.runtime)) return true;
+  return isRecord(entry.parked) && Object.keys(entry.parked).some((runtime) => !runnable(runtime));
+}
+
+/**
+ * Every Claude session id the entry holds, linked or set aside. For whoever
+ * decides that a Claude SDK file is no longer needed: a parked session is
+ * resumed on the next switch back, so its files are in use.
+ */
+export function claudeSessionIdsOf(entry: SessionEntry): string[] {
+  const linked = claudeSessionId(entry);
+  const parked = parkedLink(entry, "claude")?.id;
+  return [...(linked ? [linked] : []), ...(parked && parked !== linked ? [parked] : [])];
 }
 
 /** Record the runtime of a link being set or replaced. The default is never

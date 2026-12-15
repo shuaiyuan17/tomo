@@ -42,6 +42,7 @@ import { buildFilePath, formatFileMarker } from "../../src/channels/fileStore.js
 import { buildDocumentPath, formatDocumentMarker } from "../../src/channels/documentStore.js";
 import { uploadsDir } from "../../src/web/uploads.js";
 import type { WebPermissionRequest, WebSubsession } from "../../src/web/protocol.js";
+import { machineFixture } from "../helpers/machine-fixture.js";
 import { mcpEntryFingerprints } from "../../src/mcp/external-config.js";
 
 const OUT = resolve(process.env.GALLERY_DIR || "test-results/gallery");
@@ -969,6 +970,16 @@ async function chromeSteps(page: Page, vp: Viewport, theme: Theme): Promise<void
       await snap();
     });
   }
+  // The machine's own figures are stood in for: the real ones would differ in every run. Tall enough for the whole page.
+  await s("study", "machine", async (snap) => {
+    await page.route("**/api/v1/machine", (route) => route.fulfill({ json: machineFixture(BASE) }));
+    await page.setViewportSize({ width: VIEWPORTS[vp].width, height: phone ? 1560 : 1180 });
+    try {
+      await page.goto(`${url}/#study/machine`);
+      await page.getByTestId("machine-tomo").waitFor();
+      await snap();
+    } finally { await page.unroute("**/api/v1/machine"); await page.setViewportSize(VIEWPORTS[vp]); }
+  });
   await s("study", "mcp-tools", async (snap) => {
     await page.goto(`${url}/#study/mcp`);
     await page.getByText("3 tools").filter({ visible: true }).first().click();

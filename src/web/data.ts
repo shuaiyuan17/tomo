@@ -36,7 +36,7 @@ import { addDays, daysBetween, isCalendarDate, localParts, systemTimeZone } from
 import { usageDataDir } from "../usage/dir.js";
 import { readLatestLimitSample } from "../usage/limits-log.js";
 import { findPersonByName, loadPeople, personTimeZone } from "../people.js";
-import type { WebCost, WebSkillsLive, WebSkillsView } from "./protocol.js";
+import type { WebCost, WebMachineSession, WebSkillsLive, WebSkillsView } from "./protocol.js";
 import { readSkillsFromDisk, workspaceSkillsDir } from "../workspace/skills-dir.js";
 
 /** `path` with the home folder shown as `~`. */
@@ -61,6 +61,8 @@ export interface WebDataOptions {
   locale?: Locale | null;
   /** The scheduler's cron store file, passed by the daemon (the web process never derives it). */
   cronDbPath?: string;
+  /** `backup.dir` from config, when set: its disk is listed on the Machine page. */
+  backupDir?: string;
   /** The todo limits in force (config `todos`), passed by the daemon; absent: the defaults. */
   todoLimits?: Pick<TodoConfig, "maxOpen" | "maxSnoozes">;
 }
@@ -382,6 +384,28 @@ export class WebData {
       ownerKey: owner ? ownerSessionKey(owner) : undefined,
       groupTitle: (key) => titles.get(key) || "Group conversation",
     });
+  }
+
+  /**
+   * What the Machine page calls the conversations with these SDK session ids:
+   * the titles the sidebar and the Cost page already show. Unreadable: none.
+   */
+  machineSessions(ids: ReadonlySet<string>): Map<string, WebMachineSession> {
+    const found = new Map<string, WebMachineSession>();
+    const { owner, sessionsDir, sdkSessionsDir, cronDbPath, tomoHome } = this.options;
+    try {
+      const entries = SessionStore.readSnapshot(sessionsDir, sdkSessionsDir);
+      const ownerKey = selectOwnerSessionKey(owner, entries.map((entry) => entry.channelKey));
+      let titles: Map<string, string> | undefined;
+      for (const { sdkSessionId, channelKey, chatTitle } of entries) {
+        if (!sdkSessionId || !ids.has(sdkSessionId)) continue;
+        const taskId = taskIdFromSessionKey(channelKey) ?? null;
+        if (taskId && tomoHome) titles ??= readSubsessionTitles(cronDbPath ?? join(tomoHome, "data", "tomo.db"));
+        found.set(sdkSessionId, taskId ? { kind: "task", taskId, title: titles?.get(taskId) ?? null }
+          : { kind: channelKey === ownerKey ? "owner" : isGroupSessionKey(channelKey) ? "group" : "other", taskId: null, title: channelKey === ownerKey ? null : chatTitle || null });
+      }
+    } catch { /* The page shows the processes without their conversations. */ }
+    return found;
   }
 
   /** What the UI calls the agent (re-read per call; IDENTITY.md is cached by mtime). */

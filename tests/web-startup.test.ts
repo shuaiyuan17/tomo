@@ -1,3 +1,4 @@
+import type { WebMachine } from "../src/web/protocol.js";
 import { afterAll, afterEach, beforeEach, expect, it, vi } from "vitest";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import type { Channel } from "../src/channels/types.js";
@@ -30,6 +31,7 @@ vi.mock("../src/config.js", () => ({
     sdkSessionsDir: `${fixture.root}/sdk`, logsDir: `${fixture.root}/logs`, telegramToken: "synthetic-token",
     metrics: { enabled: false }, continuity: true,
     logs: { maxSizeMB: 50, keep: 5 }, diskGuard: { enabled: false, lowFreeGB: 8, criticalFreeGB: 3, checkMinutes: 5, path: null },
+    backup: { dir: `${fixture.root}/unmounted-disk/backups`, error: null },
   },
   assertSetUp: () => {}, configFileUnreadable: () => false, assertConfigValid: () => {}, assertAuthConfigured: () => {}, assertChannelsConfigured: assertChannels,
   ignoredEnvOverrideNames: [], ignoredEnvOverridesNotice: () => "",
@@ -142,6 +144,9 @@ it("imports the old jobs file at start, and hands the web process the scheduler'
   const boot = await fetch(`${url.origin}/api/v1/bootstrap${url.search}`, { headers });
   expect(boot.status).toBe(200);
   const cookie = boot.headers.getSetCookie()[0].split(";")[0];
+  // The web process can only know of this folder from the daemon: it is not there, so its disk is listed as unread.
+  const machine = await (await fetch(`${url.origin}/api/v1/machine`, { headers: { ...headers, cookie } })).json() as WebMachine;
+  expect(machine.volumes).toContainEqual({ name: null, roles: ["backup"], totalBytes: null, usedBytes: null, freeBytes: null });
   const cron = await fetch(`${url.origin}/api/v1/cron`, { headers: { ...headers, cookie } });
   expect(cron.status).toBe(200);
   expect((await cron.json() as { jobs: Array<{ name: string }> }).jobs.map((job) => job.name)).toEqual(["Startup chain job"]);

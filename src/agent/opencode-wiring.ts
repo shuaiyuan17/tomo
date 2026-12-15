@@ -204,6 +204,8 @@ export function buildOpencodeRequest(key: string, model: ModelRef, hooks: Openco
     spawnDenial: hooks.spawnDenial,
     ...(hooks.resumeGate ? { resumeGate: hooks.resumeGate } : {}),
     ...(parts.subsession ? { subsession: parts.subsession } : {}),
+    // A group's Group Chat Context block (title, participants, memory folder, listen mode).
+    ...(hooks.group ? { group: hooks.group } : {}),
   };
   const prompt = buildSessionPrompt(context);
   const blocks = opencodeBlocks(prompt, modelId);

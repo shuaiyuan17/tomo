@@ -1087,6 +1087,27 @@ describe("what a session on OpenCode is built from", () => {
     expect(w.host.permissions.get(sessionID)!.at(-1)).toEqual({ action: "external_directory", resource: "*", effect: "ask" });
   });
 
+  it("gives a group's session the Group Chat Context block the Claude path gives it: title, memory folder, the passive listen rule", async () => {
+    const GROUP = "imessage:chat-family";
+    const asked: string[] = [];
+    const w = world({
+      opencodeDeps: { groups: () => true, chooseRuntime: () => ({ runtime: "opencode", model: { providerID: "openai", modelID: "gpt-test" } }) },
+      deps: { buildGroupContext: (key) => { asked.push(key); return key === GROUP ? { chatTitle: "Family", isPassive: true } : undefined; } },
+    });
+    // A group session's own turn is its own audience (audience.ts).
+    await ownerTurn(w, GROUP);
+    expect(asked).toContain(GROUP);
+    expect(w.hooks.at(-1)!.group).toEqual({ chatTitle: "Family", isPassive: true });
+    const sessionID = w.prompts()[0]!.sessionID;
+    const context = await w.harness().fire("session context", { sessionID, system: [], tools: {} });
+    const text = (context.system as Array<{ text: string }>).map((part) => part.text).join("\n");
+    expect(text).toContain("## Group Chat Context");
+    expect(text).toContain('- Group title: "Family"');
+    expect(text).toContain("- Memory folder: ");
+    expect(text).toContain("**Listen mode: passive.**");
+    expect(text).toContain("NO_REPLY");
+  });
+
   it("is told of a memory change like any session: the prompt's lines are kept with the session", async () => {
     const snapshot = vi.fn(() => ({ memory: ["- [Travel](travel.md)"], people: [] }));
     const w = world({ deps: { promptContextSnapshot: snapshot } });
@@ -1182,6 +1203,17 @@ describe("buildOpencodeRequest", () => {
       audience.own = true;
       expect(prepare.barred()).toBe(false);
       expect(prepare.stripInstructions?.()).toBe(true);
+    });
+
+    it("a group's session gets its Group Chat Context block from the hooks, and a session without one gets none", () => {
+      const withGroup = buildOpencodeRequest(GROUP, { providerID: "openai", modelID: "gpt-test" }, { ...turnHooks(GROUP), group: { chatTitle: "Book club", participants: ["Ann", "Bo"], isPassive: true } }, { tools: [note], barred: barredBy(GROUP) }).prepare;
+      expect(text(withGroup)).toContain("## Group Chat Context");
+      expect(text(withGroup)).toContain('- Group title: "Book club"');
+      expect(text(withGroup)).toContain("- Known participants: Ann, Bo");
+      expect(text(withGroup)).toContain("Reply only when directly addressed or genuinely useful; otherwise reply `NO_REPLY`.");
+      const mention = buildOpencodeRequest(GROUP, { providerID: "openai", modelID: "gpt-test" }, { ...turnHooks(GROUP), group: { isPassive: false } }, { tools: [note], barred: barredBy(GROUP) }).prepare;
+      expect(text(mention)).toContain("**Listen mode: mention-required.**");
+      expect(text(request(OWNER))).not.toContain("## Group Chat Context");
     });
 
     it("a groupFullAccess group's session: the owner's prompt, instruction files and files outside the workspace", () => {

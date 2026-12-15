@@ -53,8 +53,8 @@ export const Text = memo(function Text({ children, breaks = false }: { children:
 /**
  * Memory's own marks, as small labels: the source tags the memory rules
  * write (`[said]`, `[inferred]`, `[from:…]`) and ISO dates, in monospace.
- * Only plain text is touched (never code or a link's target), and nothing is
- * added or dropped: the words stay as written.
+ * Only plain text is touched (never code or a link's target); a tag shows
+ * without its brackets (the label is the bracket), every word as written.
  */
 const MEMORY_MARK = /\[(said|inferred|from:[^\]\n]{1,60})\]|\b(\d{4}-\d{2}-\d{2})\b/g;
 function markText(node: MdText): MdText[] {

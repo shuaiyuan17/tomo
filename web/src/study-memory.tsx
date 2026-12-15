@@ -9,7 +9,7 @@ import { cn } from "@/lib/utils";
 import { useAgentName } from "./agent-name.js";
 import { MemoryText } from "./markdown.js";
 import { formatWhen, memoryFileHash, memoryPathFromFocus, useResource } from "./study-data.js";
-import { formatDate, formatNumber } from "./i18n/format.js";
+import { formatDate, formatList, formatNumber } from "./i18n/format.js";
 import { useTranslation } from "./i18n/index.js";
 import { card, Empty, meta, Status } from "./study-ui.js";
 
@@ -74,44 +74,113 @@ function scrollPanel(element: HTMLElement | null): HTMLElement | null {
   return element?.closest<HTMLElement>('[role="tabpanel"]') ?? null;
 }
 
-/** `focus`: a file a link opened (`#study/memory/<path>`). */
+/**
+ * Every place on the page is a hash, so the browser's Back and Forward walk
+ * it: `#study/memory` (home), `#study/memory/<file path>` (a file: it ends in
+ * `.md`), `#study/memory/~people` (a section's whole list), `~tree`, and
+ * `~d<folder path>` (a folder). Nothing that is not a `.md` path can be
+ * mistaken for a file.
+ */
+type Place = View | { kind: "file"; path: string };
+const SECTION_ITEMS = ["people", "groups", "topics", "folders"] as const;
+export function placeOf(focus: string | null): Place {
+  const item = memoryPathFromFocus(focus);
+  if (!item) return { kind: "home" };
+  if (/\.md$/i.test(item)) return { kind: "file", path: item };
+  if (item === "~tree") return { kind: "tree" };
+  if (item === "~long") return longFile ? { kind: "file", path: longFile } : { kind: "home" };
+  const section = SECTION_ITEMS.find((s) => item === `~${s}`);
+  if (section) return { kind: "section", section };
+  if (item.startsWith("~d") && item.length > 2) return { kind: "folder", path: item.slice(2), section: folderSection(item.slice(2)) };
+  return { kind: "home" };
+}
+function folderSection(path: string): Section {
+  if (/^groups\//i.test(path)) return "groups";
+  return path.split("/").some((part) => lower(part) === "journal") ? "journals" : "folders";
+}
+/** A file whose path is too long for a link (`memoryFileHash`): held here, its place `~long`. */
+let longFile: string | null = null;
+export function placeHash(place: Place): string {
+  if (place.kind === "file") {
+    const hash = memoryFileHash(place.path);
+    if (hash !== "#study/memory" || /^private(?:\/|$)/i.test(place.path)) return hash;
+    longFile = place.path;
+    return "#study/memory/~long";
+  }
+  if (place.kind === "home") return "#study/memory";
+  const item = place.kind === "tree" ? "~tree" : place.kind === "section" ? `~${place.section}` : `~d${place.path}`;
+  const encoded = encodeURIComponent(item);
+  return encoded.length <= 600 ? `#study/memory/${encoded}` : "#study/memory";
+}
+/** Where a place goes back to when there is no page behind it in this tab: its section, else home. */
+function parentPlace(place: Place, section: Section): Place {
+  if (place.kind === "file") return section === "you" || section === "other" ? { kind: "home" } : section === "people" || section === "topics" ? { kind: "section", section } : { kind: "folder", path: parentOf(place.path), section };
+  if (place.kind === "folder") {
+    const up = parentOf(place.path);
+    if (up && !/^groups$/i.test(up)) return { kind: "folder", path: up, section: place.section };
+    return place.section === "folders" || place.section === "groups" ? { kind: "section", section: place.section } : { kind: "home" };
+  }
+  return { kind: "home" };
+}
+/** The hashes this tab went through on the page, so the back arrow can step back to the last one (in-page, never out of it). */
+const trail: string[] = [];
+
+/** `focus`: the place the hash names (`#study/memory/<…>`). */
 export function Memory({ reload, focus }: { reload: number; focus: string | null }) {
   const { t } = useTranslation(["study", "common"]);
   const [overview] = useResource<WebMemoryOverview>("/memory/overview", reload);
   const value = overview.state === "ready" ? overview.value : undefined;
-  const linked = memoryPathFromFocus(focus);
-  const [view, setView] = useState<View>({ kind: "home" });
+  const place = placeOf(focus);
+  const key = placeHash(place);
   const [draft, setDraft] = useState("");
   const [query, setQuery] = useState("");
   const anchor = useRef<HTMLDivElement>(null);
   const saved = useRef<Map<string, number>>(new Map());
-  const opened = useRef(false);
-  const viewKey = view.kind === "home" ? "home" : view.kind === "tree" ? "tree" : view.kind === "section" ? `s:${view.section}` : `f:${view.path}`;
-  const remember = () => { const panel = scrollPanel(anchor.current); if (panel) saved.current.set(viewKey, panel.scrollTop); };
-  const open = (path: string) => {
-    remember();
-    opened.current = true;
-    window.location.hash = memoryFileHash(path);
-  };
-  const go = (next: View) => {
-    remember();
-    if (linked) window.location.hash = "#study/memory";
-    setView(next);
-  };
-  const back = () => {
-    if (opened.current && window.history.length > 1) { opened.current = false; window.history.back(); return; }
-    window.location.hash = "#study/memory";
-  };
-  // Back from a file (or into another view) lands where that view was scrolled to; a new view opens at its top.
+  const here = useRef(key);
+  // Leaving a place keeps its scroll; arriving at one restores it once its content is tall enough (a folder loads
+  // after it mounts), else opens at the top. The trail remembers where the page came from.
   useLayoutEffect(() => {
     const panel = scrollPanel(anchor.current);
-    if (!panel || linked) return;
-    panel.scrollTop = saved.current.get(viewKey) ?? 0;
-  }, [viewKey, linked, overview.state]);
+    if (here.current !== key) {
+      if (trail.at(-1) !== here.current) trail.push(here.current);
+      if (trail.at(-2) === key) trail.splice(-2);
+      here.current = key;
+    }
+    if (!panel) return;
+    const target = saved.current.get(key) ?? 0;
+    panel.scrollTop = target;
+    if (target === 0) return;
+    let frames = 0; let id = 0;
+    const settle = () => {
+      if (panel.scrollTop >= target - 1 || ++frames > 90) return;
+      panel.scrollTop = target;
+      id = requestAnimationFrame(settle);
+    };
+    id = requestAnimationFrame(settle);
+    return () => cancelAnimationFrame(id);
+  }, [key]);
+  useEffect(() => {
+    const panel = scrollPanel(anchor.current);
+    if (!panel) return;
+    const keep = () => { saved.current.set(here.current, panel.scrollTop); };
+    panel.addEventListener("scroll", keep, { passive: true });
+    return () => panel.removeEventListener("scroll", keep);
+  }, []);
+  const to = (next: Place) => { window.location.hash = placeHash(next); };
+  const open = (path: string) => to({ kind: "file", path });
+  const go = (next: View) => to(next);
+  /** The back arrow: the place the page came from, else this place's section. */
+  const back = (section: Section) => {
+    const previous = trail.at(-1);
+    if (previous && previous !== key) { window.location.hash = previous; return; }
+    to(parentPlace(place, section));
+  };
   const submit = (event: FormEvent) => { event.preventDefault(); setQuery(draft.trim()); };
 
   if (value?.missing) return <Empty icon={<FileText strokeWidth={1.75} />}>{t("memory.missing")}</Empty>;
-  if (linked) return <div ref={anchor}><Reader path={linked} reload={reload} overview={value} onOpen={open} onBack={back} onSection={(section) => { opened.current = false; setView(section === "you" || section === "other" ? { kind: "home" } : { kind: "section", section }); window.location.hash = "#study/memory"; }} /></div>;
+  if (place.kind === "file") return <div ref={anchor}><Reader path={place.path} reload={reload} overview={value} onOpen={open} onBack={back}
+    onSection={(section) => go(section === "people" || section === "topics" || section === "folders" || section === "groups" ? { kind: "section", section } : { kind: "home" })} /></div>;
+  const view: View = place;
   return <div ref={anchor} className="min-w-0" data-memory-view={view.kind}>
     {view.kind === "home" && <form onSubmit={submit} role="search" className="mb-3">
       <label htmlFor="memory-search" className="sr-only">{t("memory.search")}</label>
@@ -132,9 +201,9 @@ export function Memory({ reload, focus }: { reload: number; focus: string | null
         <Crumbs items={[{ label: t("memory.home"), onClick: () => go({ kind: "home" }) },
           ...(view.kind === "folder" ? [{ label: t(SECTION_KEYS[view.section]), onClick: view.section === "folders" || view.section === "groups" ? () => go({ kind: "section", section: view.section }) : undefined }] : []),
           { label: view.kind === "section" ? t(SECTION_KEYS[view.section]) : view.kind === "tree" ? t("memory.section.tree") : folderLabel(view.path, value), mono: view.kind === "folder" }]}
-          onBack={() => go({ kind: "home" })} />
+          onBack={() => back(view.kind === "folder" ? view.section : "other")} />
         {view.kind === "section" && <Status resource={overview}>{value && <SectionAll section={view.section} overview={value} onOpen={open} onGo={go} />}</Status>}
-        {view.kind === "folder" && <FolderView path={view.path} reload={reload} overview={value} onOpen={open} onFolder={(path) => go({ kind: "folder", path, section: view.section })} />}
+        {view.kind === "folder" && <FolderView key={view.path} path={view.path} reload={reload} overview={value} onOpen={open} onFolder={(path) => go({ kind: "folder", path, section: view.section })} />}
         {view.kind === "tree" && <TreeView reload={reload} onOpen={open} />}
       </>}
   </div>;
@@ -168,7 +237,7 @@ function SectionHead({ title, note, onAll, allLabel }: { title: string; note?: s
   return <div className="mb-2.5 flex items-baseline gap-2">
     <h2 className="m-0 font-serif text-[20px] leading-tight font-normal tracking-[-0.2px]">{title}</h2>
     {note && <span className={meta}>{note}</span>}
-    {onAll && <button type="button" onClick={onAll} className="ml-auto inline-flex items-center gap-0.5 text-[12px] text-primary hover:underline">{allLabel ?? t("memory.all")}<ChevronRight className="size-3" aria-hidden="true" /></button>}
+    {onAll && <button type="button" onClick={onAll} aria-label={t("memory.allOf", { section: title })} className="ml-auto inline-flex items-center gap-0.5 text-[12px] text-primary hover:underline">{allLabel ?? t("memory.all")}<ChevronRight className="size-3" aria-hidden="true" /></button>}
   </div>;
 }
 
@@ -207,7 +276,7 @@ function Home({ overview, onOpen, onGo }: { overview: WebMemoryOverview; onOpen:
     </section>}
     {o.journals.map((journal) => <section key={journal.path} data-memory-section="journals">
       <SectionHead title={t("memory.section.journals")} allLabel={t("memory.journal.byMonth")}
-        note={`${journal.path}/ · ${t("memory.journal.summary", { count: journal.files, date: journal.latest ? dateOf(journal.latest) : "—" })}`}
+        note={journal.latest ? t("memory.journal.summary", { count: journal.files, path: `${journal.path}/`, date: dateOf(journal.latest) }) : `${journal.path}/`}
         onAll={() => onGo({ kind: "folder", path: journal.path, section: "journals" })} />
       <div className={cn(card, "flex flex-wrap gap-1.5 px-4 py-3")}>
         {journal.recent.map((path) => <button key={path} type="button" data-press="control" onClick={() => onOpen(path)}
@@ -222,10 +291,8 @@ function Home({ overview, onOpen, onGo }: { overview: WebMemoryOverview; onOpen:
         <li><button type="button" data-press="row" className={row} onClick={() => onGo({ kind: "tree" })}>
           <FolderTree className={icon} strokeWidth={1.75} aria-hidden="true" />
           <span className="min-w-0 flex-1"><span className="block text-[14px] font-medium">{t("memory.other.tree")}</span>
-            <span className="block truncate text-[13px] text-muted-foreground">{[
-              o.other.folders.length ? o.other.folders.map((f) => `${f}/`).join(" · ") : t("memory.other.treeNote"),
-              o.other.files ? t("memory.other.loose", { count: o.other.files }) : "",
-            ].filter(Boolean).join(" · ")}</span></span>
+            <span className="block truncate text-[13px] text-muted-foreground">{o.other.folders.length ? formatList(o.other.folders.map((f) => `${f}/`)) : t("memory.other.treeNote")}</span>
+            {o.other.files > 0 && <span className="block truncate text-[12px] text-muted-foreground">{t("memory.other.loose", { count: o.other.files })}</span>}</span>
           <ChevronRight className={icon} aria-hidden="true" /></button></li>
         {o.other.archived > 0 && <li><button type="button" data-press="row" className={row} onClick={() => onGo({ kind: "tree" })}>
           <Archive className={icon} strokeWidth={1.75} aria-hidden="true" />
@@ -257,17 +324,18 @@ function plainLine(line: string): string {
 function CoreCard({ core, onOpen }: { core: NonNullable<WebMemoryOverview["you"]["core"]>; onOpen: (path: string) => void }) {
   const { t } = useTranslation("study");
   const agent = useAgentName();
-  const share = Math.min(1, core.lines / Math.max(1, core.softLines));
+  // Lines or size, whichever is nearer its budget (the prompt holds the core to both).
+  const share = Math.min(1, Math.max(core.lines / Math.max(1, core.softLines), core.bytes / Math.max(1, core.softBytes)));
   const kb = (bytes: number) => formatNumber(bytes / 1024, { maximumFractionDigits: 1 });
   return <button type="button" data-press="card" onClick={() => onOpen(core.path)} data-memory-core
     className={cn(card, "block w-full min-w-0 px-5 py-4 text-left hover:bg-foreground/[0.03]")}>
-    <h3 className="m-0 font-serif text-[22px] leading-tight font-normal tracking-[-0.3px]">{t("memory.you.title", { agent })}</h3>
+    <span className="block font-serif text-[22px] leading-tight font-normal tracking-[-0.3px]">{t("memory.you.title", { agent })}</span>
     {core.preview.length > 0 && <p className="mt-1.5 mb-3 line-clamp-2 text-[13px] text-muted-foreground">{core.preview.map(plainLine).join(" ")}</p>}
     <div role="meter" aria-label={t("memory.you.budget")} aria-valuemin={0} aria-valuemax={core.softLines} aria-valuenow={core.lines}
       className="mt-3 h-1 overflow-hidden rounded-full bg-secondary"><div className={cn("h-full rounded-full", share >= 1 ? "bg-warn" : "bg-primary")} style={{ width: `${share * 100}%` }} /></div>
     <div className={cn(meta, "mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-0.5")}>
       <span className="font-mono">{core.path}</span>
-      <span>{t("memory.you.lines", { lines: core.lines, soft: core.softLines, size: `${kb(core.bytes)} KB`, softSize: `${kb(core.softBytes)} KB` })}</span>
+      <span>{t("memory.you.lines", { lines: core.lines, soft: core.softLines, size: kb(core.bytes), softSize: kb(core.softBytes) })}</span>
       <span className="ml-auto inline-flex items-center gap-1"><Lock className="size-3" aria-hidden="true" />{t("memory.you.private")}</span>
     </div>
   </button>;
@@ -301,8 +369,9 @@ function PersonCard({ person, own, onOpen }: { person: WebMemoryPerson; own?: bo
     className={cn(card, "block w-full min-w-0 px-4 py-3.5 text-left hover:bg-foreground/[0.03]")}>
     <span className="flex min-w-0 items-center gap-2.5"><Avatar name={person.name} />
       <span className="min-w-0 flex-1"><span className="block truncate text-[14px] font-semibold">{person.name}</span>
-        <span className={cn(meta, "block truncate")}>{[person.aliases.join(" · "), own ? t("memory.you.ownCard") : ""].filter(Boolean).join("　") || "—"}</span></span></span>
-    {!own && <span className="my-2 block truncate text-[13px] text-muted-foreground">{person.excerpt ?? "—"}</span>}
+        <span className={cn(meta, "flex min-w-0 gap-3")}>{person.aliases.length > 0 && <span className="truncate">{person.aliases.join(" · ")}</span>}
+          {own && <span className="shrink-0">{t("memory.you.ownCard")}</span>}</span></span></span>
+    {!own && <span className="my-2 block min-h-[1lh] truncate text-[13px] text-muted-foreground">{person.excerpt}</span>}
     <span className={cn("flex flex-wrap items-center gap-1.5", own && "mt-3")}><LocalTime person={person} /><Channels person={person} /></span>
   </button>;
 }
@@ -357,7 +426,7 @@ function GroupList({ groups, onGo, when }: { groups: WebMemoryGroup[]; onGo: (vi
       <MessageCircle className={icon} strokeWidth={1.75} aria-hidden="true" />
       <span className="min-w-0 flex-1">
         <span className={cn("text-[14px] font-medium", !group.title && "text-muted-foreground")}>{group.title ?? t("memory.group.noConversation")}</span>{" "}
-        <span className={meta}>{[group.channel === "telegram" || group.channel === "imessage" ? t(`memory.channel.${group.channel}`) : group.channel, t("memory.files", { count: group.files })].filter(Boolean).join(" · ")}</span>
+        <span className={meta}>{group.channel ? t("memory.group.meta", { channel: group.channel === "telegram" || group.channel === "imessage" ? t(`memory.channel.${group.channel}`) : group.channel, files: t("memory.files", { count: group.files }) }) : t("memory.files", { count: group.files })}</span>
         <span className="block truncate font-mono text-[11px] text-muted-foreground" title={`groups/${group.dir}`}>groups/{shortDir(group.dir)}</span></span>
       <Marks><span className={meta}>{when(group.modifiedAt)}</span></Marks>
     </button></li>)}
@@ -377,17 +446,24 @@ function SectionAll({ section, overview, onOpen, onGo }: { section: Section; ove
   return <FileList files={overview.topics} onOpen={onOpen} when={when} />;
 }
 
+/** The pages each folder last showed, by path (a few). */
+const folderPages = new Map<string, WebMemoryFolderPage[]>();
+
 /** One folder, a page at a time: its README's description, its files (by month when dated) and its subfolders. */
 function FolderView({ path, reload, overview, onOpen, onFolder }: { path: string; reload: number; overview?: WebMemoryOverview; onOpen: (path: string) => void; onFolder: (path: string) => void }) {
   const { t } = useTranslation("study");
   const agent = useAgentName();
   const when = useShortWhen();
+  // The pages already shown come back with the folder (Back from a file on page 2 lands on page 2); page 1 is read again.
   const [cursor, setCursor] = useState<string | null>(null);
-  const [pages, setPages] = useState<WebMemoryFolderPage[]>([]);
-  useEffect(() => { setCursor(null); setPages([]); }, [path, reload]);
+  const [pages, setPages] = useState<WebMemoryFolderPage[]>(() => folderPages.get(path) ?? []);
+  useEffect(() => {
+    folderPages.delete(path); folderPages.set(path, pages);
+    while (folderPages.size > 20) folderPages.delete(folderPages.keys().next().value!);
+  }, [path, pages]);
   const [page] = useResource<WebMemoryFolderPage>(`/memory/folder?path=${encodeURIComponent(path)}${cursor ? `&cursor=${cursor}` : ""}`, reload);
   useEffect(() => {
-    if (page.state === "ready" && page.value.path === path) setPages((old) => old.some((p) => p === page.value) ? old : cursor ? [...old, page.value] : [page.value]);
+    if (page.state === "ready" && page.value.path === path) setPages((old) => old.includes(page.value) ? old : cursor ? [...old, page.value] : [page.value, ...old.slice(1)]);
   }, [page, cursor, path]);
   const first = pages[0];
   const files = pages.flatMap((p) => p.files);
@@ -478,7 +554,7 @@ function SearchResults({ query, reload, overview, onOpen }: { query: string; rel
 }
 
 /** The rest of a file's section beside it: compact rows, the open one marked. */
-function SideList({ files, onOpen, when, current }: { files: WebMemoryFileCard[]; onOpen: (path: string) => void; when: (ms: number) => string; current: string }) {
+function SideList({ files, onOpen, when, current, more }: { files: WebMemoryFileCard[]; onOpen: (path: string) => void; when: (ms: number) => string; current: string; more?: () => void }) {
   const { t } = useTranslation("study");
   return <ul className={cn(card, "m-0 list-none space-y-0.5 p-1.5")}>
     {files.map((file) => <li key={file.path}><button type="button" data-press="row" onClick={() => onOpen(file.path)} aria-current={current === file.path ? "true" : undefined}
@@ -487,21 +563,35 @@ function SideList({ files, onOpen, when, current }: { files: WebMemoryFileCard[]
         <span className={cn(meta, "shrink-0")}>{when(file.modifiedAt)}</span></span>
       <span className={cn("mt-0.5 line-clamp-2 block text-[12px] leading-[1.45] text-muted-foreground", !file.description && "italic")}>{file.description ?? t("memory.noDescriptionShort")}</span>
     </button></li>)}
+    {more && <li><button type="button" onClick={more} className="block w-full rounded-lg px-2.5 py-1.5 text-left text-[12px] text-primary hover:bg-foreground/[0.06]">{t("memory.all")}</button></li>}
   </ul>;
 }
 
 /** The text below a file's frontmatter, and how many lines that block took. */
-export function bodyOf(content: string): { body: string; offset: number } {
+export function bodyOf(content: string): { body: string; offset: number; fields: string[] } {
   const lines = content.split("\n");
-  if (lines[0]?.replace(/^\uFEFF/, "").trim() !== "---") return { body: content, offset: 0 };
+  if (lines[0]?.replace(/^\uFEFF/, "").trim() !== "---") return { body: content, offset: 0, fields: [] };
   const close = lines.findIndex((line, i) => i > 0 && line.trim() === "---");
-  if (close < 0) return { body: content, offset: 0 };
-  return { body: lines.slice(close + 1).join("\n"), offset: close + 1 };
+  if (close < 0) return { body: content, offset: 0, fields: [] };
+  return { body: lines.slice(close + 1).join("\n"), offset: close + 1, fields: lines.slice(1, close) };
+}
+
+/** Frontmatter lines the reader does not show otherwise: not the description (shown above), not a people record's own fields (handles never). */
+function otherFields(fields: string[], person: boolean): string[] {
+  const shown = new Set(["description", ...(person ? ["name", "aliases", "timezone", "telegram", "imessage"] : [])]);
+  const out: string[] = []; let skipping = false;
+  for (const line of fields) {
+    const key = /^([A-Za-z][\w-]*)\s*:/.exec(line)?.[1]?.toLowerCase();
+    if (key !== undefined) skipping = shown.has(key);
+    else if (!/^\s/.test(line)) skipping = false;
+    if (!skipping && line.trim()) out.push(line);
+  }
+  return out;
 }
 
 /** A file: crumbs, the rest of its section beside it on a wide screen, then the file. */
 function Reader({ path, reload, overview, onOpen, onBack, onSection }: { path: string; reload: number; overview?: WebMemoryOverview;
-  onOpen: (path: string) => void; onBack: () => void; onSection: (section: Section) => void }) {
+  onOpen: (path: string) => void; onBack: (section: Section) => void; onSection: (section: Section) => void }) {
   const { t } = useTranslation("study");
   const when = useShortWhen();
   const [file] = useResource<WebMemoryFile>(`/memory/file?path=${encodeURIComponent(path)}`, reload);
@@ -516,10 +606,16 @@ function Reader({ path, reload, overview, onOpen, onBack, onSection }: { path: s
   let side: ReactNode = null;
   if (section === "topics" && overview) side = <SideList files={overview.topics} onOpen={onOpen} when={when} current={path} />;
   else if (section === "people" && overview) side = <ul className="m-0 list-none space-y-2 p-0">{overview.people.map((p) => <li key={p.path}><PersonCard person={p} onOpen={onOpen} /></li>)}</ul>;
-  else if (listsFolder && siblings.state === "ready") side = <SideList files={siblings.value.files} onOpen={onOpen} when={when} current={path} />;
-  const crumbs = [{ label: t("memory.home"), onClick: onBack }, { label: t(SECTION_KEYS[section]), onClick: () => onSection(section) }, { label: basename(path), mono: true }];
+  else if (listsFolder && siblings.state === "ready") side = <SideList files={siblings.value.files} onOpen={onOpen} when={when} current={path}
+    more={siblings.value.nextCursor ? () => { window.location.hash = placeHash({ kind: "folder", path: parent, section }); } : undefined} />;
+  const toFolder = () => { window.location.hash = placeHash({ kind: "folder", path: parent, section }); };
+  const crumbs = [{ label: t("memory.home"), onClick: () => { window.location.hash = "#study/memory"; } },
+    section === "journals" ? { label: t(SECTION_KEYS[section]), onClick: toFolder }
+      : { label: t(SECTION_KEYS[section]), onClick: () => onSection(section) },
+    ...(listsFolder && section !== "journals" ? [{ label: folderLabel(parent, overview), onClick: toFolder, mono: true }] : []),
+    { label: basename(path), mono: true }];
   return <div>
-    <Crumbs items={crumbs} onBack={onBack} />
+    <Crumbs items={crumbs} onBack={() => onBack(section)} />
     <div className={cn("grid items-start gap-5", side ? "grid-cols-[260px_minmax(0,1fr)] max-[900px]:grid-cols-1" : "grid-cols-1")}>
       {side && <aside className="max-h-[calc(100dvh-220px)] overflow-y-auto rounded-xl [scrollbar-width:thin] max-[900px]:hidden" data-memory-side>{side}</aside>}
       <Status resource={shown ? { state: "ready", value: shown } : file}>
@@ -531,8 +627,9 @@ function Reader({ path, reload, overview, onOpen, onBack, onSection }: { path: s
 
 function FileBody({ file, dim }: { file: WebMemoryFile; dim: boolean }) {
   const { t } = useTranslation("study");
-  const { body } = bodyOf(file.content);
+  const { body, fields } = bodyOf(file.content);
   const person = file.person;
+  const extra = otherFields(fields, !!person || file.category === "person");
   return <article className={cn(card, "min-w-0 px-7 py-6 transition-opacity duration-150 max-phone:px-5", dim && "opacity-60")} aria-label={file.path} aria-busy={dim || undefined} data-memory-file={file.path}>
     <div className="mb-3.5 flex flex-wrap items-baseline gap-x-3 gap-y-1 border-b pb-3">
       <h2 className="m-0 font-mono text-[13px] font-medium [overflow-wrap:anywhere]">{file.path}</h2>
@@ -544,6 +641,10 @@ function FileBody({ file, dim }: { file: WebMemoryFile; dim: boolean }) {
       {person.timezone && <><dt className="text-muted-foreground">{t("memory.person.timezone")}</dt><dd className="m-0 flex flex-wrap items-center gap-1.5"><span className="font-mono text-[12px]">{person.timezone}</span><LocalTime person={person} /></dd></>}
       <dt className="text-muted-foreground">{t("memory.person.channels")}</dt><dd className="m-0 flex flex-wrap items-center gap-1.5"><Channels person={person} /></dd>
     </dl>}
+    {extra.length > 0 && <details className="mt-0 mb-3 text-[12px]" data-memory-fields>
+      <summary className="cursor-pointer text-muted-foreground">{t("memory.otherFields", { count: extra.length })}</summary>
+      <pre className="mt-1.5 mb-0 overflow-x-auto rounded-lg bg-muted px-3 py-2 font-mono text-[12px] leading-[1.6]">{extra.join("\n")}</pre>
+    </details>}
     {file.hiddenLines > 0 && <p className={cn(meta, "mt-0 mb-3 flex items-center gap-1.5")}><Lock className="size-3" />{t("memory.hiddenLines", { count: file.hiddenLines })}</p>}
     <div className="markdown"><MemoryText>{body}</MemoryText></div>
   </article>;

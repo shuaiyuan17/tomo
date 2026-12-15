@@ -28,6 +28,7 @@ export const study = {
     updated: "更新于 {{when}}",
     hiddenLines_other: "有 {{count}} 行链接到私密记忆，未显示。",
     searchHint: "搜索记忆（不搜日记）",
+    allOf: "全部{{section}}",
     home: "记忆", back: "返回", all: "全部", showMore: "显示更多", yesterday: "昨天",
     partial: "记忆太多，这里只显示了一部分。",
     section: {
@@ -39,19 +40,20 @@ export const study = {
       topics_other: "{{count}} 个文件 · 按最近改动排",
     },
     you: {
-      title: "{{agent}} 记得的你", lines: "{{lines}} / {{soft}} 行 · {{size}} / {{softSize}}",
+      title: "{{agent}} 记得的你", lines: "{{lines}} / {{soft}} 行 · {{size}} / {{softSize}} KB",
       private: "私密部分不在网页显示", ownCard: "这是你自己的人物卡", budget: "核心记忆已用的行数",
     },
     person: {
       noChannels: "未绑定账号", badTimezone: "时区写错了",
       name: "名字", aliases: "别名", timezone: "时区", channels: "聊天渠道",
     },
-    group: { noConversation: "找不到这个群的会话" },
+    group: { noConversation: "找不到这个群的会话", meta: "{{channel}} · {{files}}" },
     files_other: "{{count}} 个文件",
     noDescription: "还没有说明：{{agent}} 不知道什么时候该读它", noDescriptionShort: "没写说明",
-    journal: { summary_other: "{{count}} 篇 · 最近 {{date}}", earlier_other: "更早 {{count}} 篇…", byMonth: "按月看" },
+    journal: { summary_other: "{{path}} · {{count}} 篇 · 最近 {{date}}", earlier_other: "更早 {{count}} 篇…", byMonth: "按月看" },
     other: { tree: "文件树", treeNote: "全部公开文件，按文件夹排", archive: "归档", archived_other: "{{count}} 个不再用的文件", loose_other: "{{count}} 个文件认不出分类" },
     subfolders: "子文件夹",
+    otherFields_other: "另外 {{count}} 个字段",
     channel: { telegram: "Telegram", imessage: "iMessage" },
   },
   mcp: {

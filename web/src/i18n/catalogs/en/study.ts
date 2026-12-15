@@ -26,6 +26,7 @@ export const study = {
     updated: "Updated {{when}}",
     hiddenLines_one: "{{count}} line links to private memory and is not shown.", hiddenLines_other: "{{count}} lines link to private memory and are not shown.",
     searchHint: "Search memory (journals are not searched)",
+    allOf: "All: {{section}}",
     home: "Memory", back: "Back", all: "All", showMore: "Show more", yesterday: "Yesterday",
     partial: "Memory is large: part of it is not shown here.",
     section: {
@@ -37,19 +38,20 @@ export const study = {
       topics_one: "{{count}} file · newest first", topics_other: "{{count}} files · newest first",
     },
     you: {
-      title: "What {{agent}} remembers about you", lines: "{{lines}} / {{soft}} lines · {{size}} / {{softSize}}",
+      title: "What {{agent}} remembers about you", lines: "{{lines}} / {{soft}} lines · {{size}} / {{softSize}} KB",
       private: "Private memory is not shown on the web", ownCard: "Your own people record", budget: "Lines used of the core's budget",
     },
     person: {
       noChannels: "No chat account bound", badTimezone: "Time zone is not valid",
       name: "Name", aliases: "Also called", timezone: "Time zone", channels: "Chats",
     },
-    group: { noConversation: "No conversation found for this group" },
+    group: { noConversation: "No conversation found for this group", meta: "{{channel}} · {{files}}" },
     files_one: "{{count}} file", files_other: "{{count}} files",
     noDescription: "No description yet: {{agent}} doesn't know when to read it", noDescriptionShort: "No description",
-    journal: { summary_one: "{{count}} entry · latest {{date}}", summary_other: "{{count}} entries · latest {{date}}", earlier_one: "{{count}} earlier…", earlier_other: "{{count}} earlier…", byMonth: "By month" },
+    journal: { summary_one: "{{path}} · {{count}} entry · latest {{date}}", summary_other: "{{path}} · {{count}} entries · latest {{date}}", earlier_one: "{{count}} earlier…", earlier_other: "{{count}} earlier…", byMonth: "By month" },
     other: { tree: "File tree", treeNote: "Every public file, as folders", archive: "Archive", archived_one: "{{count}} file no longer in use", archived_other: "{{count}} files no longer in use", loose_one: "{{count}} file fits no section", loose_other: "{{count}} files fit no section" },
     subfolders: "Folders",
+    otherFields_one: "{{count}} more field", otherFields_other: "{{count}} more fields",
     channel: { telegram: "Telegram", imessage: "iMessage" },
   },
   mcp: {

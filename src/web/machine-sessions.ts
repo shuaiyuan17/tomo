@@ -5,6 +5,8 @@ import type { WebMachineSession } from "./protocol.js";
 
 /** A found label is kept this long: titles rarely change, and the registry and the task table are not for reading every few seconds. */
 const KEEP_MS = 60_000;
+/** And that a process has none, this long: a new conversation is registered soon after its process starts. */
+const KEEP_MISS_MS = 15_000;
 const MAX_RECORD_BYTES = 16 * 1024;
 
 /**
@@ -17,7 +19,7 @@ const MAX_RECORD_BYTES = 16 * 1024;
  */
 export class MachineSessions {
   private readonly dir: string;
-  private readonly kept = new Map<number, { sessionId: string; at: number; session: WebMachineSession }>();
+  private readonly kept = new Map<number, { sessionId: string; at: number; session: WebMachineSession | null }>();
   /** `sdkSessionsDir`: `<config folder>/projects/<workspace>`. `describe`: the labels of these SDK session ids. */
   constructor(sdkSessionsDir: string, private readonly describe: (ids: ReadonlySet<string>) => Map<string, WebMachineSession>,
     private readonly now: () => number = Date.now) {
@@ -28,17 +30,16 @@ export class MachineSessions {
     const ids = new Map((await Promise.all(pids.map(async (pid) => [pid, await this.sessionId(pid)] as const)))
       .flatMap(([pid, id]) => id ? [[pid, id] as const] : []));
     for (const pid of this.kept.keys()) if (!ids.has(pid)) this.kept.delete(pid);
-    const fresh = (pid: number, id: string) => { const kept = this.kept.get(pid); return kept?.sessionId === id && Math.abs(this.now() - kept.at) < KEEP_MS; };
+    const fresh = (pid: number, id: string) => { const kept = this.kept.get(pid); return kept?.sessionId === id && Math.abs(this.now() - kept.at) < (kept.session ? KEEP_MS : KEEP_MISS_MS); };
     const stale = new Set([...ids].filter(([pid, id]) => !fresh(pid, id)).map(([, id]) => id));
     if (stale.size) {
       const found = this.describe(stale);
       for (const [pid, sessionId] of ids) {
         if (!stale.has(sessionId)) continue;
-        const session = found.get(sessionId);
-        if (session) this.kept.set(pid, { sessionId, at: this.now(), session }); else this.kept.delete(pid);
+        this.kept.set(pid, { sessionId, at: this.now(), session: found.get(sessionId) ?? null });
       }
     }
-    return new Map([...this.kept].map(([pid, { session }]) => [pid, session]));
+    return new Map([...this.kept].flatMap(([pid, { session }]) => session ? [[pid, session] as const] : []));
   }
 
   private async sessionId(pid: number): Promise<string | null> {

@@ -7,7 +7,7 @@ export const machine = {
     noLoad: "Load not available",
   },
   memory: {
-    title: "Memory", swap: "Swap {{used}} of {{total}}", noSwap: "No swap", swapUnknown: "Swap not available",
+    title: "Memory", swap: "Swap {{used}} of {{total}}", noSwap: "No swap in use", swapUnknown: "Swap not available",
     pressure: { normal: "Pressure normal", warning: "Pressure high", critical: "Pressure critical", unknown: "Pressure not available" },
   },
   history: {

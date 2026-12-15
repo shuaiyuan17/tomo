@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { BASELINE_MAX_MS, classify, MachineMonitor, SHARE_MS, SPAN_MS, STEP_MS, TOP_PROCESSES, WARMUP_MS, type MachineMonitorOptions } from "../src/machine/monitor.js";
 import type { ProcessSample } from "../src/machine/parse.js";
-import { Deadline, systemSource, type MachineSource } from "../src/machine/source.js";
+import { Deadline, READ_TIMEOUT_MS, systemSource, type MachineSource } from "../src/machine/source.js";
 
 const DAEMON = 100, WEB = 101;
 const proc = (pid: number, ppid: number, name: string, cpuMs = 0, rssBytes = 1000): ProcessSample => ({ pid, ppid, name, cpuMs, rssBytes });
@@ -14,12 +14,12 @@ function setup(over: Partial<MachineSource> = {}, options: Partial<MachineMonito
   const state = { time: 1_000_000, /** The wall clock's lead over the steady one. */ wall: 0, busy: 0, total: 0, processes: [] as ProcessSample[] | null, processReads: 0, memoryReads: 0, waits: [] as number[] };
   const source: MachineSource = {
     platform: "macos",
-    cpuTimes: () => ({ busy: state.busy, total: state.total, cores: 4 }),
+    cpuTimes: async () => ({ busy: state.busy, total: state.total, cores: 4 }),
     load: () => [1, 2, 3], uptimeSeconds: () => 60,
     memory: async () => { state.memoryReads++; return { totalBytes: 1000, usedBytes: 250 }; },
     strain: async () => ({ swap: { totalBytes: 10, usedBytes: 5 }, pressure: "normal" }),
     processes: async () => { state.processReads++; return state.processes; },
-    volume: async () => ({ device: 1, mountName: "", totalBytes: 100, usedBytes: 40, freeBytes: 60 }),
+    volume: async () => ({ device: "1", mountName: "", totalBytes: 100, usedBytes: 40, freeBytes: 60 }),
     ...over,
   };
   const advance = (ms: number, busyShare = 0) => { state.time += ms; state.total += ms * 4; state.busy += ms * 4 * busyShare; };
@@ -51,9 +51,9 @@ describe("MachineMonitor.view", () => {
     const { monitor, advance } = setup({ processes: async () => list }, { wait: async () => {} });
     await monitor.view(); // Baseline; no time has passed, so nothing can be said of processes yet.
     advance(5_000);
-    list = [proc(1, 0, "init"), { ...proc(50, 1, "new", 2_000), startedAt: "b" }, proc(51, 1, "fresh", 1_000)];
+    list = [proc(1, 0, "init"), { ...proc(50, 1, "new", 62_000), startedAt: "b" }, proc(51, 1, "fresh", 1_000)];
     const rows = (await monitor.view()).processes!;
-    expect(rows.map((row) => [row.name, row.cpuPercent])).toEqual([["new", 10], ["fresh", 5], ["init", 0]]);
+    expect(rows.map((row) => [row.name, row.cpuPercent])).toEqual([["new", 100], ["fresh", 5], ["init", 0]]);
   });
 
   it("shares one reading between viewers, at once or a moment apart", async () => {
@@ -71,7 +71,7 @@ describe("MachineMonitor.view", () => {
 
   it("leaves out only what cannot be read", async () => {
     const fail = async () => { throw new Error("gone"); };
-    const { monitor } = setup({ cpuTimes: () => null, load: () => null, uptimeSeconds: () => null, memory: fail, strain: fail, processes: fail, volume: fail },
+    const { monitor } = setup({ cpuTimes: async () => null, load: () => null, uptimeSeconds: () => null, memory: fail, strain: fail, processes: fail, volume: fail },
       { paths: [{ role: "backup", path: "/Volumes/Gone/backups" }], sessions: fail });
     expect(await monitor.view()).toMatchObject({
       cpu: { percent: null, cores: null }, memory: { totalBytes: null, usedBytes: null, pressure: null }, swap: null, load: null, uptimeSeconds: null,
@@ -80,9 +80,30 @@ describe("MachineMonitor.view", () => {
     });
   });
 
+  it("after a process list that could not be read, compares the next with the last good one", async () => {
+    let list: ProcessSample[] | null = [proc(1, 0, "init")];
+    const { monitor, advance } = setup({ processes: async () => list }, { wait: async () => {} });
+    await monitor.view();
+    advance(5_000); list = null;
+    expect((await monitor.view()).processes).toBeNull();
+    advance(5_000); list = [proc(1, 0, "init", 10_000)];
+    expect((await monitor.view()).processes).toMatchObject([{ pid: 1, cpuPercent: 25 }]);
+  });
+
+  it("adds up Tomo's small shares before rounding them", async () => {
+    const tree = (cpuMs: number) => [proc(DAEMON, 1, "node"), ...Array.from({ length: 40 }, (_, i) => proc(200 + i, DAEMON, "sh", cpuMs))];
+    let list = tree(0);
+    const { monitor, advance } = setup({ processes: async () => list }, { wait: async () => {} });
+    await monitor.view();
+    advance(10_000); list = tree(16); // 0.04% of the machine each.
+    const view = await monitor.view();
+    expect(view.processes!.every((row) => row.cpuPercent === 0)).toBe(true);
+    expect(view.tomo!.cpuPercent).toBe(1.6);
+  });
+
   it("lists each volume once, with everything kept on it", async () => {
-    const { monitor } = setup({ volume: async (path) => path.startsWith("/ext") ? { device: 2, mountName: "Archive", totalBytes: 9, usedBytes: 4, freeBytes: 5 }
-      : { device: 1, mountName: "", totalBytes: 100, usedBytes: 40, freeBytes: 60 } },
+    const { monitor } = setup({ volume: async (path) => path.startsWith("/ext") ? { device: "2", mountName: "Archive", totalBytes: 9, usedBytes: 4, freeBytes: 5 }
+      : { device: "1", mountName: "", totalBytes: 100, usedBytes: 40, freeBytes: 60 } },
     { paths: [{ role: "data", path: "/home/.tomo" }, { role: "workspace", path: "/ext/ws" }, { role: "backup", path: "/ext/backups" }] });
     expect((await monitor.view()).volumes.map(({ name, roles }) => ({ name, roles }))).toEqual([
       { name: null, roles: ["system", "data"] }, { name: "Archive", roles: ["workspace", "backup"] }]);
@@ -161,6 +182,21 @@ describe("Deadline", () => {
     expect(await deadline.run("disk", hang)).toBeNull();
     expect(calls).toBe(1);
     expect(await deadline.run("other", async () => 1)).toBe(1);
+    expect(await deadline.run("other", async () => 2)).toBe(2);
+  });
+  it("gives two askers at once the same answer", async () => {
+    const deadline = new Deadline(1_000);
+    expect(await Promise.all([deadline.run("x", async () => 1), deadline.run("x", async () => 2)])).toEqual([1, 1]);
+  });
+  it("shows the figures without names when the conversations cannot be looked up in time", async () => {
+    vi.useFakeTimers();
+    try {
+      const list = [proc(DAEMON, 1, "node"), proc(110, DAEMON, "claude")];
+      const { monitor, advance } = setup({ processes: async () => list }, { wait: async () => { advance(1_000); }, sessions: () => new Promise(() => {}) });
+      const view = monitor.view();
+      await vi.advanceTimersByTimeAsync(READ_TIMEOUT_MS);
+      expect((await view).processes).toMatchObject([{ session: null }, { session: null }]);
+    } finally { vi.useRealTimers(); }
   });
 });
 
@@ -169,7 +205,7 @@ describe("systemSource", () => {
   it.runIf(process.platform === "darwin" || process.platform === "linux")("reads this machine", async () => {
     const source = systemSource();
     const [memory, processes, volume] = await Promise.all([source.memory(), source.processes(), source.volume(tmpdir())]);
-    expect(source.cpuTimes()!.cores).toBeGreaterThan(0);
+    expect((await source.cpuTimes())!.cores).toBeGreaterThan(0);
     expect(memory!.usedBytes).toBeGreaterThan(0);
     expect(memory!.usedBytes).toBeLessThanOrEqual(memory!.totalBytes);
     const self = processes!.find((sample) => sample.pid === process.pid)!;

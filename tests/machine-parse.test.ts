@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cleanName, parseCpuTime, parseMeminfo, parsePageSize, parsePs, parseProcStat, parsePsi, parseSysctl, parseVmStat } from "../src/machine/parse.js";
+import { btrfsSource, cleanName, parseCpuTime, parseMeminfo, parsePageSize, parsePs, parseProcStat, parsePsi, parseStat, parseSysctl, parseVmStat } from "../src/machine/parse.js";
 
 describe("macOS readers", () => {
   it("reads ps, names with spaces included, and skips what is not a row", () => {
@@ -42,6 +42,14 @@ describe("Linux readers", () => {
     expect(parseProcStat(stat("a) R 1 (b"), 4096)).toMatchObject({ ppid: 7, name: "a) R 1 (b" });
     expect(parseProcStat("42 (cut", 4096)).toBeNull();
   });
+  it("counts waiting for a disk as idle, and guests once", () => {
+    expect(parseStat("cpu  10 0 5 50 800 1 2 2 10 0\ncpu0 5 0 2 25 400 0 1 1 5 0\ncpu1 5 0 3 25 400 1 1 1 5 0\nintr 1\n")).toEqual({ busy: 20, total: 870, cores: 2 });
+    expect(parseStat("intr 1")).toBeNull();
+  });
+  it("knows two btrfs subvolumes for one disk, and leaves other file systems alone", () => {
+    const info = ["22 1 0:30 /root / rw - btrfs /dev/sda2 rw", "23 22 0:30 /home /home rw shared:1 - btrfs /dev/sda2 rw", "24 22 8:1 / /mnt/my\\040disk rw - ext4 /dev/sdb1 rw"].join("\n");
+    expect([btrfsSource(info, "/"), btrfsSource(info, "/home/a"), btrfsSource(info, "/homestead"), btrfsSource(info, "/mnt/my disk/x")]).toEqual(["/dev/sda2", "/dev/sda2", "/dev/sda2", null]);
+  });
   it("reads meminfo, pressure and the page size", () => {
     expect(parseMeminfo("MemTotal:       1000 kB\nMemFree: 10 kB\nMemAvailable:    400 kB\nSwapTotal:       0 kB\nSwapFree:        0 kB\n"))
       .toEqual({ memory: { totalBytes: 1000 * 1024, usedBytes: 600 * 1024 }, swap: { totalBytes: 0, usedBytes: 0 } });
@@ -56,6 +64,8 @@ describe("Linux readers", () => {
 it("keeps a name to one clean line, without a path", () => {
   expect(cleanName("/Users/someone/private/tool")).toBe("tool");
   expect(cleanName("kworker/0:1")).toBe("kworker/0:1");
+  expect(["private/key", "--token=secret", "tool --key abc", "TOKEN=abc", "ksoftirqd/3", "kworker/u8:2-events", "swift-frontend", "Code - Insiders"].map(cleanName))
+    .toEqual(["key", "?", "tool", "?", "ksoftirqd/3", "kworker/u8:2-events", "swift-frontend", "Code - Insiders"]);
   expect(cleanName("a\u0000b‮c")).toBe("a b c");
   expect(cleanName("x".repeat(500))).toHaveLength(64);
 });

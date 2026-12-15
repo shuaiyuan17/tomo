@@ -1,7 +1,7 @@
 import { performance } from "node:perf_hooks";
 import type { WebMachine, WebMachinePoint, WebMachineProcess, WebMachineSession, WebMachineVolume, WebMachineVolumeRole } from "../web/protocol.js";
-import type { ProcessSample } from "./parse.js";
-import type { MachineSource, VolumeSample } from "./source.js";
+import type { CpuTimes, ProcessSample } from "./parse.js";
+import { Deadline, type MachineSource, type VolumeSample } from "./source.js";
 
 /**
  * What `GET /api/v1/machine` answers: the CPU, memory, disks and busiest
@@ -14,7 +14,7 @@ import type { MachineSource, VolumeSample } from "./source.js";
  *   reads the process list, swap and the disks. Nobody asking means none of
  *   that runs; several viewers share one reading (SHARE_MS).
  * - ALWAYS, once a minute (STEP_MS), the two figures of the hour's curve: CPU
- *   (a system call) and memory (one `vm_stat`, or one file of /proc). The
+ *   (a system call, or a line of /proc) and memory (one `vm_stat`, or one file of /proc). The
  *   curve is for "why was it slow ten minutes ago", which a curve that starts
  *   when the page opens cannot answer, and this costs a few ms a minute.
  *   Kept in memory only.
@@ -46,8 +46,8 @@ export interface MachineMonitorOptions {
   wait?: (ms: number) => Promise<void>;
 }
 
-type CpuTimes = NonNullable<ReturnType<MachineSource["cpuTimes"]>>;
-interface Reading { at: number; cpu: CpuTimes | null; processes: ProcessSample[] | null; processesAt: number }
+interface ProcessReading { at: number; list: ProcessSample[] }
+interface Reading { at: number; cpu: CpuTimes | null; processes: ProcessReading | null }
 
 const clampPercent = (value: number) => Math.min(100, Math.max(0, Math.round(value * 10) / 10));
 function cpuPercent(before: CpuTimes | null, after: CpuTimes | null): number | null {
@@ -95,6 +95,7 @@ export class MachineMonitor {
   private shared?: { at: number; value: WebMachine };
   private reading?: Promise<WebMachine>;
   private recording = false;
+  private readonly labels = new Deadline();
 
   constructor(private readonly options: MachineMonitorOptions) {
     this.now = options.now ?? Date.now;
@@ -104,18 +105,20 @@ export class MachineMonitor {
   /** Begin the hour's curve. */
   start(): void {
     if (this.timer) return;
-    this.minute = this.options.source.cpuTimes();
+    void this.cpu().then((cpu) => { this.minute ??= cpu; });
     this.timer = setInterval(() => { void this.record(); }, STEP_MS);
     this.timer.unref();
   }
   stop(): void { clearInterval(this.timer); this.timer = undefined; }
+
+  private cpu(): Promise<CpuTimes | null> { return this.options.source.cpuTimes().catch(() => null); }
 
   /** One point of the curve: CPU over the whole step, memory as it is now. */
   async record(): Promise<void> {
     if (this.recording) return;
     this.recording = true;
     try {
-      const at = this.now(), cpu = this.options.source.cpuTimes();
+      const at = this.now(), cpu = await this.cpu();
       const point: WebMachinePoint = { at, cpuPercent: cpuPercent(this.minute, cpu), memoryPercent: null };
       this.minute = cpu;
       const memory = await this.options.source.memory().catch(() => null);
@@ -133,9 +136,9 @@ export class MachineMonitor {
   }
 
   private async sample(): Promise<Reading> {
-    const at = this.monotonic(), cpu = this.options.source.cpuTimes();
-    const processes = await this.options.source.processes().catch(() => null);
-    return { at, cpu, processes, processesAt: this.monotonic() };
+    const at = this.monotonic(), cpu = await this.cpu();
+    const list = await this.options.source.processes().catch(() => null);
+    return { at, cpu, processes: list && { at: this.monotonic(), list } };
   }
 
   private async read(): Promise<WebMachine> {
@@ -148,9 +151,10 @@ export class MachineMonitor {
     const [after, memory, strain, volumes] = await Promise.all([
       this.sample(), source.memory().catch(() => null), source.strain().catch(() => ({ swap: null, pressure: null })), this.volumes(),
     ]);
-    this.last = after;
+    // A list that could not be read this time leaves the last good one to compare the next with.
+    this.last = { ...after, cpu: after.cpu ?? before.cpu, processes: after.processes ?? before.processes };
     const cores = after.cpu?.cores ?? null;
-    const { processes, tomo } = await this.processes(before, after, cores ?? 1);
+    const { processes, tomo } = await this.processes(before.processes, after.processes, cores ?? 1);
     const sampledAt = this.now();
     return {
       sampledAt, platform: source.platform,
@@ -162,26 +166,28 @@ export class MachineMonitor {
     };
   }
 
-  private async processes(before: Reading, after: Reading, cores: number): Promise<Pick<WebMachine, "processes" | "tomo">> {
-    const elapsed = after.processesAt - before.processesAt;
+  private async processes(before: ProcessReading | null, after: ProcessReading | null, cores: number): Promise<Pick<WebMachine, "processes" | "tomo">> {
     // Use is a difference: with either list missing there is none, and calling everything idle would be wrong.
-    if (!before.processes || !after.processes || elapsed <= 0) return { processes: null, tomo: null };
-    const earlier = new Map(before.processes.map((sample) => [sample.pid, sample]));
+    if (!before || !after || after.at <= before.at) return { processes: null, tomo: null };
+    const elapsed = after.at - before.at;
+    const earlier = new Map(before.list.map((sample) => [sample.pid, sample]));
     const { daemonPid, webPid } = this.options;
-    const rows = after.processes.filter((sample) => !(sample.ppid === webPid && OWN_TOOLS.has(sample.name))).map((sample) => {
+    const rows = after.list.filter((sample) => !(sample.ppid === webPid && OWN_TOOLS.has(sample.name))).map((sample) => {
       const old = earlier.get(sample.pid);
       // A pid the earlier list did not have, or one that has been reused, has done all its work since.
       const same = old && old.startedAt === sample.startedAt && old.cpuMs <= sample.cpuMs;
-      return { sample, percent: clampPercent(((sample.cpuMs - (same ? old.cpuMs : 0)) / (elapsed * cores)) * 100) };
-    });
-    const { kinds, agentOf } = classify(after.processes, daemonPid, webPid);
+      return { sample, raw: ((sample.cpuMs - (same ? old.cpuMs : 0)) / (elapsed * cores)) * 100 };
+    }).map(({ sample, raw }) => ({ sample, raw, percent: clampPercent(raw) }));
+    const { kinds, agentOf } = classify(after.list, daemonPid, webPid);
     const agents = [...new Set(agentOf.values())].filter((pid) => pid !== webPid);
-    const sessions = await this.options.sessions?.(agents).catch(() => undefined);
+    const { sessions: lookUp } = this.options;
+    const sessions = lookUp && await this.labels.run("sessions", () => lookUp(agents));
     const byCpu = [...rows].sort((a, b) => b.percent - a.percent || b.sample.rssBytes - a.sample.rssBytes);
     const byMemory = [...rows].sort((a, b) => b.sample.rssBytes - a.sample.rssBytes);
     const kept = new Set([...byCpu.slice(0, TOP_PROCESSES), ...byMemory.slice(0, TOP_PROCESSES)]);
     const tomo = { cpuPercent: 0, memoryBytes: 0, count: 0 };
-    for (const { sample, percent } of rows) if (kinds.has(sample.pid)) { tomo.cpuPercent += percent; tomo.memoryBytes += sample.rssBytes; tomo.count++; }
+    // Added up before rounding: many small shares would each round to nothing.
+    for (const { sample, raw } of rows) if (kinds.has(sample.pid)) { tomo.cpuPercent += raw; tomo.memoryBytes += sample.rssBytes; tomo.count++; }
     return {
       tomo: tomo.count ? { ...tomo, cpuPercent: clampPercent(tomo.cpuPercent) } : null,
       processes: byCpu.filter((row) => kept.has(row)).map(({ sample, percent }) => ({

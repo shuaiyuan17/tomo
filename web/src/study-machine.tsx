@@ -24,6 +24,8 @@ registerNamespace("machine", enMachine, zhMachine);
 
 /** How often an open page asks again. */
 const POLL_MS = 5_000;
+/** Longer than the server takes at its slowest (two readings, each step with its own limit). */
+const REQUEST_MS = 15_000;
 /** With no new reading for this long, the page says its figures are old. */
 const STALE_MS = 20_000;
 
@@ -40,7 +42,7 @@ const figure = "m-0 font-serif text-[28px] leading-tight tracking-[-0.5px] tabul
  */
 export function Machine({ reload }: { reload: number }) {
   const { t } = useTranslation("machine");
-  const [resource, refetch] = useResource<WebMachine>("/machine", reload, { keepLast: true });
+  const [resource, refetch] = useResource<WebMachine>("/machine", reload, { keepLast: true, timeoutMs: REQUEST_MS });
   useEffect(() => {
     const ask = () => { if (!document.hidden) refetch(); };
     const timer = setInterval(ask, POLL_MS);
@@ -68,8 +70,15 @@ function Freshness({ value }: { value: WebMachine }) {
   const { t } = useTranslation("machine");
   const got = useRef({ value, at: Date.now() });
   if (got.current.value !== value) got.current = { value, at: Date.now() };
+  // A hidden tab does not ask, so coming back starts the wait over.
+  const [shownAt, setShownAt] = useState(0);
+  useEffect(() => {
+    const note = () => { if (!document.hidden) setShownAt(Date.now()); };
+    document.addEventListener("visibilitychange", note);
+    return () => document.removeEventListener("visibilitychange", note);
+  }, []);
   const now = useNow(true);
-  if (now - got.current.at < STALE_MS) return null;
+  if (now - Math.max(got.current.at, shownAt) < STALE_MS) return null;
   return <Badge variant="outline" role="status" className={WARN}>{t("stale", { time: clock(got.current.at) })}</Badge>;
 }
 
@@ -131,10 +140,11 @@ function Hour({ view, field, color, label }: { view: WebMachine; field: "cpuPerc
     if (box.width) setPicked(start + ((event.clientX - box.left) / box.width) * view.history.spanMs);
   };
   const step = (event: KeyboardEvent) => {
-    if (event.key !== "ArrowLeft" && event.key !== "ArrowRight" || !points.length) return;
-    event.preventDefault();
     const index = active ? points.indexOf(active) : points.length - 1;
-    setPicked(points[Math.min(points.length - 1, Math.max(0, index + (event.key === "ArrowLeft" ? -1 : 1)))]!.at);
+    const next = { ArrowLeft: index - 1, ArrowRight: index + 1, Home: 0, End: points.length - 1 }[event.key];
+    if (next === undefined || !points.length) return;
+    event.preventDefault();
+    setPicked(points[Math.min(points.length - 1, Math.max(0, next))]!.at);
   };
   const say = (point: TracePoint) => t("history.point", { time: clock(point.at), value: percent(Math.round(point.value)) });
   const dot = active ?? last;

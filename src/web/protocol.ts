@@ -869,7 +869,7 @@ export interface WebMachine {
   cpu: { percent: number | null; cores: number | null };
   /** `usedBytes`: what cannot simply be given back (file caches are not counted). */
   memory: { totalBytes: number | null; usedBytes: number | null; pressure: "normal" | "warning" | "critical" | null };
-  /** `totalBytes` 0: the machine has no swap. */
+  /** `totalBytes` 0: none set up (Linux), or none in use right now (macOS makes it as needed). */
   swap: { totalBytes: number; usedBytes: number } | null;
   /** 1, 5 and 15 minute load averages. */
   load: [number, number, number] | null;

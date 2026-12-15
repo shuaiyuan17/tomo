@@ -9,7 +9,7 @@ export const machine = {
     noLoad: "负载拿不到",
   },
   memory: {
-    title: "内存", swap: "Swap {{used}} / {{total}}", noSwap: "没有 Swap", swapUnknown: "Swap 拿不到",
+    title: "内存", swap: "Swap {{used}} / {{total}}", noSwap: "没用到 Swap", swapUnknown: "Swap 拿不到",
     pressure: { normal: "压力正常", warning: "压力偏高", critical: "压力很高", unknown: "压力拿不到" },
   },
   history: {

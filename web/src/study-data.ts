@@ -84,8 +84,10 @@ const LOADING = { state: "loading" } as const;
  * good answer instead of the error (unmounting would lose what the owner was
  * typing), and a refetch while one is still under way runs once after it
  * rather than cancelling it (a slow answer would otherwise never land).
+ * `timeoutMs` fails a request that never settles (a suspended phone drops its
+ * connections without a word), which would otherwise hold up every later one.
  */
-export function useResource<T>(path: string | null, reload = 0, { keepLast = false }: { keepLast?: boolean } = {}): [Resource<T>, () => void] {
+export function useResource<T>(path: string | null, reload = 0, { keepLast = false, timeoutMs }: { keepLast?: boolean; timeoutMs?: number } = {}): [Resource<T>, () => void] {
   const [entry, setEntry] = useState<{ path: string | null; resource: Resource<T> }>({ path, resource: LOADING });
   const [local, setLocal] = useState(0);
   const inFlight = useRef(false);
@@ -100,7 +102,11 @@ export function useResource<T>(path: string | null, reload = 0, { keepLast = fal
     const settled = () => { inFlight.current = false; if (again.current) { again.current = false; setLocal((value) => value + 1); } };
     setEntry((old) => old.path === path && old.resource.state === "ready" ? old : { path, resource: LOADING });
     const run = (attempt: number) => {
-      api<T>(path, { signal: controller.signal }).then((value) => {
+      const request = new AbortController();
+      const end = () => request.abort();
+      controller.signal.addEventListener("abort", end);
+      const deadline = timeoutMs === undefined ? undefined : setTimeout(end, timeoutMs);
+      api<T>(path, { signal: request.signal }).finally(() => { clearTimeout(deadline); controller.signal.removeEventListener("abort", end); }).then((value) => {
         if (!controller.signal.aborted) { settled(); setEntry({ path, resource: { state: "ready", value } }); }
       }, (error: unknown) => {
         if (controller.signal.aborted) return;
@@ -112,7 +118,7 @@ export function useResource<T>(path: string | null, reload = 0, { keepLast = fal
     };
     run(0);
     return () => { controller.abort(); clearTimeout(timer); };
-  }, [path, reload, local, keepLast]);
+  }, [path, reload, local, keepLast, timeoutMs]);
   const refetch = useCallback(() => {
     if (keepLast && inFlight.current) again.current = true;
     else setLocal((value) => value + 1);

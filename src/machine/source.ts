@@ -3,18 +3,18 @@ import { readdir, readFile, realpath, stat, statfs } from "node:fs/promises";
 import { cpus, loadavg, totalmem, uptime } from "node:os";
 import { basename, dirname } from "node:path";
 import { inheritedEnv } from "../child-env.js";
-import { parseMeminfo, parsePageSize, parsePs, parseProcStat, parsePsi, parseSysctl, parseVmStat, type MemorySample, type Pressure, type ProcessSample, type SwapSample } from "./parse.js";
+import { btrfsSource, parseMeminfo, parsePageSize, parsePs, parseProcStat, parsePsi, parseStat, parseSysctl, parseVmStat, type CpuTimes, type MemorySample, type Pressure, type ProcessSample, type SwapSample } from "./parse.js";
 
 /**
- * Where the machine's figures come from. CPU, load and uptime are a system
- * call in this process; the rest is a small system tool on macOS (`ps`,
+ * Where the machine's figures come from. Load, uptime and (macOS) CPU are a
+ * system call in this process; the rest is a small system tool on macOS (`ps`,
  * `vm_stat`, `sysctl`: a few ms each) and a read of /proc on Linux.
  * Everything asynchronous resolves to null when it cannot be had in time.
  */
 export interface MachineSource {
   platform: "macos" | "linux" | "other";
   /** Time every core has spent working and idle since boot, added up. */
-  cpuTimes(): { busy: number; total: number; cores: number } | null;
+  cpuTimes(): Promise<CpuTimes | null>;
   load(): [number, number, number] | null;
   uptimeSeconds(): number | null;
   memory(): Promise<MemorySample | null>;
@@ -23,7 +23,7 @@ export interface MachineSource {
   processes(): Promise<ProcessSample[] | null>;
   volume(path: string): Promise<VolumeSample | null>;
 }
-export interface VolumeSample { device: number; mountName: string; totalBytes: number; usedBytes: number; freeBytes: number }
+export interface VolumeSample { /** The same for every folder on one volume. */ device: string; mountName: string; totalBytes: number; usedBytes: number; freeBytes: number }
 
 /** How long any one reading may take: a stuck tool or a network disk that went away costs that one figure, not the page. */
 export const READ_TIMEOUT_MS = 3_000;
@@ -43,25 +43,29 @@ function run(file: string, args: string[]): Promise<string | null> {
 const read = (path: string) => readFile(path, "utf8").catch(() => null);
 
 /**
- * `work`, or null after READ_TIMEOUT_MS. While an earlier call under the same
- * key has not come back (a file system call cannot be cancelled), further
- * ones are null at once, so a dead disk holds one thread, not all of them.
+ * `work`, or null after READ_TIMEOUT_MS. A file system call cannot be
+ * cancelled, and a tool stuck in the kernel outlives even SIGKILL, so a call
+ * under a key that has not come back yet is joined, not repeated: at once
+ * null when its time is already up. A dead disk holds one thread, not all.
  */
 export class Deadline {
-  private readonly pending = new Set<string>();
+  private readonly pending = new Map<string, Promise<unknown>>();
   constructor(private readonly ms = READ_TIMEOUT_MS) {}
   run<T>(key: string, work: () => Promise<T | null>): Promise<T | null> {
-    if (this.pending.has(key)) return Promise.resolve(null);
-    this.pending.add(key);
-    return new Promise((resolve) => {
+    const running = this.pending.get(key);
+    if (running) return running as Promise<T | null>;
+    const result = new Promise<T | null>((resolve) => {
       const timer = setTimeout(() => resolve(null), this.ms);
       const settle = (value: T | null) => { clearTimeout(timer); this.pending.delete(key); resolve(value); };
-      work().then(settle, () => settle(null));
+      // Started after `pending` holds it, however soon it settles.
+      void Promise.resolve().then(work).then(settle, () => settle(null));
     });
+    this.pending.set(key, result);
+    return result;
   }
 }
 
-async function readVolume(given: string): Promise<VolumeSample> {
+async function readVolume(given: string, mountinfo: string | null): Promise<VolumeSample> {
   const path = await realpath(given);
   const { dev } = await stat(path);
   const fs = await statfs(path);
@@ -71,7 +75,7 @@ async function readVolume(given: string): Promise<VolumeSample> {
     if ((await stat(parent)).dev !== dev) break;
     mount = parent;
   }
-  return { device: dev, mountName: basename(mount), totalBytes: fs.blocks * fs.bsize, usedBytes: (fs.blocks - fs.bfree) * fs.bsize, freeBytes: fs.bavail * fs.bsize };
+  return { device: (mountinfo && btrfsSource(mountinfo, path)) ?? String(dev), mountName: basename(mount), totalBytes: fs.blocks * fs.bsize, usedBytes: (fs.blocks - fs.bfree) * fs.bsize, freeBytes: fs.bavail * fs.bsize };
 }
 
 /** Files of /proc read at once: they are short, and hundreds at a time would only queue. */
@@ -91,10 +95,12 @@ async function readProc(root: string, pageSize: number): Promise<ProcessSample[]
 export function systemSource(platform: NodeJS.Platform = process.platform, proc = "/proc"): MachineSource {
   const deadline = new Deadline();
   const mac = platform === "darwin", linux = platform === "linux";
+  const tool = (file: string, args: string[]) => deadline.run(file, () => run(file, args));
   let pageSize: number | undefined;
   return {
     platform: mac ? "macos" : linux ? "linux" : "other",
-    cpuTimes() {
+    async cpuTimes() {
+      if (linux) { const text = await read(`${proc}/stat`); return text ? parseStat(text) : null; }
       const cores = cpus();
       if (!cores.length) return null;
       let busy = 0, total = 0;
@@ -108,12 +114,12 @@ export function systemSource(platform: NodeJS.Platform = process.platform, proc 
     load() { const [a, b, c] = loadavg(); return platform === "win32" ? null : [a!, b!, c!]; },
     uptimeSeconds() { try { return uptime(); } catch { return null; } },
     async memory() {
-      if (mac) { const text = await run("/usr/bin/vm_stat", []); return text ? parseVmStat(text, totalmem()) : null; }
+      if (mac) { const text = await tool("/usr/bin/vm_stat", []); return text ? parseVmStat(text, totalmem()) : null; }
       if (linux) { const text = await read(`${proc}/meminfo`); return text ? parseMeminfo(text).memory : null; }
       return null;
     },
     async strain() {
-      if (mac) return parseSysctl(await run("/usr/sbin/sysctl", ["vm.swapusage", "kern.memorystatus_vm_pressure_level"]) ?? "");
+      if (mac) return parseSysctl(await tool("/usr/sbin/sysctl", ["vm.swapusage", "kern.memorystatus_vm_pressure_level"]) ?? "");
       if (linux) {
         const [meminfo, psi] = await Promise.all([read(`${proc}/meminfo`), read(`${proc}/pressure/memory`)]);
         return { swap: meminfo ? parseMeminfo(meminfo).swap : null, pressure: psi ? parsePsi(psi) : null };
@@ -122,13 +128,13 @@ export function systemSource(platform: NodeJS.Platform = process.platform, proc 
     },
     async processes() {
       // `ucomm` is the executable's name as the kernel has it: no path, no arguments, nothing a process wrote over argv.
-      if (mac) { const text = await run("/bin/ps", ["-axo", "pid=,ppid=,time=,rss=,ucomm="]); const list = parsePs(text ?? ""); return list.length ? list : null; }
+      if (mac) { const text = await tool("/bin/ps", ["-axo", "pid=,ppid=,time=,rss=,ucomm="]); const list = parsePs(text ?? ""); return list.length ? list : null; }
       if (!linux) return null;
       return deadline.run("proc", async () => {
         pageSize ??= parsePageSize(await read(`${proc}/self/smaps`) ?? "");
         return readProc(proc, pageSize);
       });
     },
-    volume: (path) => deadline.run(path, () => readVolume(path)),
+    volume: (path) => deadline.run(`volume:${path}`, async () => readVolume(path, linux ? await read(`${proc}/self/mountinfo`) : null)),
   };
 }

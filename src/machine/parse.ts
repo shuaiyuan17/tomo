@@ -13,12 +13,16 @@ export interface SwapSample { totalBytes: number; usedBytes: number }
 export type Pressure = "normal" | "warning" | "critical";
 
 const MAX_NAME = 64;
-/** A process may name itself anything: one clean line, its last path part, bounded. */
+/**
+ * A process may name itself anything (Linux), so what reads as a path keeps
+ * only its last part, and anything from what reads as an option or an
+ * assignment on is dropped. One clean, bounded line; "?" when nothing is left.
+ */
 export function cleanName(raw: string): string {
-  const text = raw.replace(/[\p{Cc}\p{Cf}]+/gu, " ").trim();
-  // Only a whole path is cut: "kworker/0:1" is a name.
-  const name = /^\.{0,2}\//.test(text) ? text.slice(text.lastIndexOf("/") + 1) : text;
-  return [...name].slice(0, MAX_NAME).join("");
+  const text = raw.replace(/[\p{Cc}\p{Cf}]+/gu, " ").replace(/(?:^|\s)-{1,2}\w.*$|\S*=.*$/su, "").trim();
+  // The kernel's own threads have a slash that is no path: "kworker/0:1", "ksoftirqd/3".
+  const name = /^\w+\/u?\d[\w:+-]*$/.test(text) ? text : text.slice(text.lastIndexOf("/") + 1).trim();
+  return [...name].slice(0, MAX_NAME).join("") || "?";
 }
 
 /** `ps`'s TIME: `[dd-][hh:]mm:ss[.cc]`, in ms. */
@@ -55,6 +59,40 @@ export function parseProcStat(text: string, pageSize: number): ProcessSample | n
   if (![pid, ppid, utime, stime, rss].every((value) => Number.isFinite(value))) return null;
   return { pid, ppid: ppid!, name: cleanName(text.slice(open + 1, close)), cpuMs: ((utime! + stime!) * 1000) / USER_HZ,
     rssBytes: Math.max(0, rss!) * pageSize, startedAt: rest[19] };
+}
+
+/** Time the cores spent working and in all since boot, in one unit of any size. */
+export interface CpuTimes { busy: number; total: number; cores: number }
+/**
+ * `/proc/stat`. Not `os.cpus()`, which leaves out the time spent waiting for
+ * a disk: its total would be short, and a machine copying files look busy.
+ * Guest time is already within user and nice.
+ */
+export function parseStat(text: string): CpuTimes | null {
+  const all = /^cpu +(.+)$/m.exec(text)?.[1]?.split(/\s+/).map(Number);
+  const cores = text.match(/^cpu\d+ /gm)?.length ?? 0;
+  if (!all || !cores || all.length < 4 || all.some((value) => !Number.isFinite(value))) return null;
+  const [user, nice, system, idle, iowait = 0, irq = 0, softirq = 0, steal = 0] = all;
+  const busy = user! + nice! + system! + irq + softirq + steal;
+  return { busy, total: busy + idle! + iowait, cores };
+}
+
+/**
+ * The btrfs file system holding `path`, from `/proc/self/mountinfo`, or null
+ * on another kind. Each btrfs subvolume has a device number of its own, so
+ * `/` and `/home` on one disk would otherwise read as two.
+ */
+export function btrfsSource(mountinfo: string, path: string): string | null {
+  let best: { mount: string; type: string; source: string } | undefined;
+  for (const line of mountinfo.split("\n")) {
+    const [before, after] = line.split(" - ");
+    const mount = before?.split(" ")[4]?.replace(/\\([0-7]{3})/g, (_, code: string) => String.fromCharCode(Number.parseInt(code, 8)));
+    const [type, source] = after?.split(" ") ?? [];
+    if (!mount || !type || !source || !(path === mount || path.startsWith(mount === "/" ? "/" : `${mount}/`))) continue;
+    // A later mount over the same folder is the one in force.
+    if (!best || mount.length >= best.mount.length) best = { mount, type, source };
+  }
+  return best?.type === "btrfs" ? best.source : null;
 }
 
 /** The page size, from the first mapping in `/proc/self/smaps` (4 KB when it does not say). */

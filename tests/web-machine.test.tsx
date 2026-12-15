@@ -11,11 +11,11 @@ import { WebData } from "../src/web/data.js";
 import { SessionStore } from "../src/sessions/store.js";
 import { machineFixture } from "./helpers/machine-fixture.js";
 
-let answer: () => Promise<WebMachine>;
+let answer: (signal?: AbortSignal) => Promise<WebMachine>;
 let asked = 0;
 vi.mock("../web/src/api.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../web/src/api.js")>()),
-  api: () => { asked++; return answer(); },
+  api: (_path: string, init?: { signal?: AbortSignal }) => { asked++; return answer(init?.signal); },
 }));
 const { Machine } = await import("../web/src/study-machine.js");
 const { bytes, duration, sortProcesses, traces, volumePercent } = await import("../web/src/machine.js");
@@ -68,6 +68,26 @@ describe("the Machine page", () => {
     expect(host.textContent).toContain("42%");
     expect(host.textContent).toContain("Not updating");
   });
+
+  it("gives up on a request that never comes back, and goes on asking", async () => {
+    await show(machineFixture(NOW));
+    answer = (signal) => new Promise((_, reject) => { signal!.addEventListener("abort", () => reject(new Error("aborted"))); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+    expect(asked).toBe(2);
+    answer = async () => ({ ...machineFixture(NOW), cpu: { percent: 7, cores: 10 } });
+    await act(async () => { await vi.advanceTimersByTimeAsync(20_000); });
+    expect(host.querySelector('[data-testid="machine-cpu"]')!.textContent).toBe("7%");
+  });
+
+  it("does not call the figures old the moment a hidden tab comes back", async () => {
+    await show(machineFixture(NOW));
+    Object.defineProperty(document, "hidden", { configurable: true, value: true });
+    await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+    answer = () => new Promise(() => {});
+    Object.defineProperty(document, "hidden", { configurable: true, value: false });
+    await act(async () => { document.dispatchEvent(new Event("visibilitychange")); await vi.advanceTimersByTimeAsync(2_000); });
+    expect(host.textContent).not.toContain("Not updating");
+  });
 });
 
 describe("the page's figures", () => {
@@ -107,7 +127,6 @@ describe("which conversation a claude process runs", () => {
     const sessions = new MachineSessions(join(root, "projects", "ws"), (ids) => { asks.push([...ids]); return new Map(ids.has("a") ? [["a", task]] : []); }, () => now);
     expect([...await sessions.of([1, 2, 3, 4, 5])]).toEqual([[1, task]]);
     expect(asks).toEqual([["a", "unknown"]]);
-    record(4, "{");
     await sessions.of([1, 4]);
     expect(asks).toHaveLength(1);
     now += 60_000;

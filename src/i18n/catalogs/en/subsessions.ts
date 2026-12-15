@@ -9,6 +9,8 @@ export const subsessions = {
   budgetCap: "[{{id}} · {{title}}] Paused: this cloud task reached its spend cap (${{spent}} of ${{cap}}, list price, billed to the API account). Write to it yourself (/s {{id}} …) or tell me, in your own words, that it should go on: that raises the cap by ${{step}} (anything sent before this stop doesn't count; it is kept). Or /s {{id}} stop.",
   quotaHighResumes: "[{{id}} · {{title}}] Paused: {{percent}}% of the 5-hour usage window is used, so it stops to leave room for our conversation. It goes on by itself when that window resets. To let it go on sooner, tell me or write to it yourself (/s {{id}} …).",
   releasedByMain: "Pause lifted by the main session; it goes on.",
+  askAnswered: "You replied, so it no longer needs you.",
+  askPutBack: "Needs you again: {{action}}",
   resumedAfterQuotaReset: "The usage window that paused it reset; it goes on.",
   quotaHighWeeklyResumes: "[{{id}} · {{title}}] Paused: {{percent}}% of this week's usage (all models) is used, so it stops to leave room for our conversation. It goes on by itself when that window resets. To let it go on sooner, tell me or write to it yourself (/s {{id}} …).",
   quotaHighWeekly: "[{{id}} · {{title}}] Paused: {{percent}}% of this week's usage (all models) is used, so it stops to leave room for our conversation. Tell me when it should go on, or write to it yourself (/s {{id}} …); it then keeps going until that usage window resets.",

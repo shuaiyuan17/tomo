@@ -25,17 +25,25 @@
  * from the host (`sessions.context`), for the periods a rollup is about.
  *
  * A BROKEN RECORD. The record holds summaries of the owner's own
- * conversation; it guards nothing. So a record that cannot be read or does
- * not fit the conversation (corrupt, unknown format, another conversation's,
- * an id the history does not have, a read error) does not stop the session,
- * and is not taken for an empty one without a word: the error is logged with
- * the file, the file is set aside as `<name>.broken-<ms>` when it can be
- * moved, the owner is told once (`onBroken`), and that call is sent the plain
- * stored history. The next overflow compacts it again. A record that cannot
- * be moved keeps failing quietly (plain history every call, one notice), and
- * nothing is written over it until it is readable or gone: a forced
- * compaction refuses (`stuck`), and a rollup or prune fails on the record
- * itself, saying why.
+ * conversation; it guards nothing. So a record that does not fit the
+ * conversation (corrupt, unknown format, another conversation's, an id the
+ * history does not have) does not stop the session, and is not taken for an
+ * empty one without a word: the error is logged with the file, the file is
+ * set aside as `<name>.broken-<ms>` when it can be moved, the owner is told
+ * once (`onBroken`), and that call is sent the plain stored history. The next
+ * overflow compacts it again. A record that cannot be moved keeps failing
+ * quietly (plain history every call, one notice), and nothing is written
+ * over it until it is readable or gone: a forced compaction refuses
+ * (`stuck`), and a rollup or prune fails on the record itself, saying why.
+ *
+ * AN UNREADABLE RECORD is not a broken one (unreadable is not empty): a file
+ * that could not be opened or read (EMFILE, EIO, EACCES) was never seen, so
+ * it is left where it is and nothing is written over it. The call is sent
+ * the view over the last good state this process read or wrote
+ * (`OpencodeContextStore.lastGood`), or the plain history when there is none;
+ * a forced compaction refuses, and a rollup or prune fails on the record. The
+ * owner is told once (`unreadable` on the notice), and again only after it
+ * was readable in between.
  */
 import { config } from "../../config.js";
 import { log } from "../../logger.js";
@@ -74,9 +82,11 @@ export interface OpencodeContextDeps {
 export interface BrokenRecord {
   key: string;
   path: string;
-  /** Where it was moved; undefined when it could not be. */
+  /** Where it was moved; undefined when it could not be, or was not (`unreadable`). */
   movedTo: string | undefined;
   reason: string;
+  /** It could not be read at all, so it was left where it is (AN UNREADABLE RECORD). */
+  unreadable?: boolean;
 }
 
 export type RollupOutcome =
@@ -130,6 +140,8 @@ export class OpencodeContext {
   private droppedTold = 0;
   /** A record that could not be used nor moved aside is in place: no forced compaction writes over it (see A BROKEN RECORD). */
   private stuck = false;
+  /** The owner was told the record cannot be read, and it has not been readable since (AN UNREADABLE RECORD). */
+  private unreadableTold = false;
 
   constructor(private readonly deps: OpencodeContextDeps) {}
 
@@ -158,9 +170,9 @@ export class OpencodeContext {
       this.toldDropped(dropped);
       this.brokenTold = false;
       this.stuck = false;
+      this.unreadableTold = false;
     } catch (err) {
-      this.broken(err);
-      rendered = [...messages];
+      rendered = isUnreadable(err) ? this.unreadable(err, messages) : (this.broken(err), [...messages]);
     }
     this.seen = messages;
     this.request = request;
@@ -185,6 +197,29 @@ export class OpencodeContext {
   /** What `turnStarted` was last told. */
   get turnPromptId(): string | undefined {
     return this.promptId;
+  }
+
+  /**
+   * See AN UNREADABLE RECORD: the file stays as it is. The view over the last
+   * good state when there is one (and it fits these messages), else the plain
+   * messages.
+   */
+  private unreadable(err: ContextStoreError, messages: readonly unknown[]): unknown[] {
+    const path = this.deps.store.path(this.deps.key, this.deps.sessionID);
+    const lastGood = this.deps.store.lastGood(this.deps.key, this.deps.sessionID);
+    let rendered: unknown[] | undefined;
+    if (lastGood) {
+      try { rendered = renderView(messages, lastGood, undefined, this.carryChars); } catch { rendered = undefined; }
+    }
+    if (this.unreadableTold) return rendered ?? [...messages];
+    this.unreadableTold = true;
+    log.error({ err, key: this.deps.key, path, lastGood: rendered !== undefined }, "OpenCode context: the record cannot be read; it is left as it is, and this call is sent the last good state or the plain history");
+    try {
+      this.deps.onBroken?.({ key: this.deps.key, path, movedTo: undefined, reason: err.reason, unreadable: true });
+    } catch (notifyErr) {
+      log.warn({ err: notifyErr, key: this.deps.key }, "OpenCode context: could not tell the owner about the unreadable record");
+    }
+    return rendered ?? [...messages];
   }
 
   /** See A BROKEN RECORD. */
@@ -333,6 +368,11 @@ export class OpencodeContext {
       state = this.state();
       renderView(messages, state);
     } catch (err) {
+      if (isUnreadable(err)) {
+        // Not known to be damaged: nothing is written over it (AN UNREADABLE RECORD).
+        log.error({ err, key: this.deps.key }, "OpenCode context: the record cannot be read; no forced compaction over it");
+        return null;
+      }
       // The model was sent the plain history (see A BROKEN RECORD): compact that.
       this.broken(err);
       state = EMPTY_CONTEXT;
@@ -428,6 +468,11 @@ export class OpencodeContext {
     log.warn({ key: this.deps.key, before: outcome.beforeTokens, after: outcome.afterTokens, window, summarized: outcome.summarized.length, archived: outcome.archived.length, pruned: outcome.pruned?.results ?? 0 }, "OpenCode context: forced compaction");
     return outcome;
   }
+}
+
+/** A record that could not be opened or read: not a damaged one (context-store.ts). */
+function isUnreadable(err: unknown): err is ContextStoreError {
+  return err instanceof ContextStoreError && err.unreadable;
 }
 
 function archivedPlaceholder(stretch: { events: number; from: string; to: string }): string {

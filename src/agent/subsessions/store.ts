@@ -625,6 +625,7 @@ function parseRecord(raw: unknown, index: number): SubsessionRecord {
       : { earlierReports: undefined }),
     ...(r.handedBack === true ? { handedBack: true } : { handedBack: undefined }),
     ...(typeof r.ownerAction === "string" && r.ownerAction.trim() ? { ownerAction: r.ownerAction } : { ownerAction: undefined }),
+    ...(isTimestamp(r.ownerActionAt) ? { ownerActionAt: r.ownerActionAt } : { ownerActionAt: undefined }),
     ...(Array.isArray(r.plan) ? { plan: parsePlan(r.plan) } : { plan: undefined }),
     ...(typeof r.stepsDone === "number" && Number.isSafeInteger(r.stepsDone) && r.stepsDone >= 0 ? { stepsDone: r.stepsDone } : { stepsDone: undefined }),
     ...(Array.isArray(r.doneSteps) ? { doneSteps: parseDoneSteps(r.doneSteps) } : { doneSteps: undefined }),

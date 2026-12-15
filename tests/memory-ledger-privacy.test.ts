@@ -14,7 +14,11 @@ import { fileURLToPath } from "node:url";
 // mcp/memory-check-tools.ts; tests/memory-close*.test.ts hold that it
 // answers no group, mixed, shared-variant or task turn, and that nudges,
 // notes and the log carry counts only). No group or task
-// session's prompt or tools are built from them. This file states that
+// session's prompt or tools are built from them. The web's Memory page sees
+// the loop only through memory/public-marks.ts: line numbers in text it already
+// returns, times, kinds of turn, lenses and statuses, over public files only;
+// never the tables' text, never private/ (tests/memory-public-marks.test.ts).
+// This file states that
 // boundary so a change that crosses it has to change a test that says why
 // it exists.
 const tree = vi.hoisted(() => ({ home: "/made-up-tomo-ledger/.tomo" }));
@@ -48,6 +52,7 @@ describe("the memory ledger's privacy boundary", () => {
       "src/memory/close.ts",
       "src/memory/ledger.ts",
       "src/memory/outside.ts",
+      "src/memory/public-marks.ts",
       "src/memory/recheck.ts",
       "src/memory/runs.ts",
       "src/memory/status.ts",
@@ -81,10 +86,21 @@ describe("the memory ledger's privacy boundary", () => {
       "src/memory/verify-wiring.ts",
       "src/memory/verify.ts",
     ]);
+    // (A route, `/api/v1/memory/checks` or the page's `"/memory/checks"`, is not a module: it is served from public-marks.)
     for (const f of [...files("src/web"), ...files("web"), ...files("src/workspace")]) {
       const text = readFileSync(join(REPO, f), "utf8");
-      expect(/\bmemory_(?:writes|runs|checks|rechecks|file_versions|outside_scan)\b/.test(text) || new RegExp(`memory/(${LEDGER_MODULES})(\\.js)?["']`).test(text), f).toBe(false);
+      expect(/\bmemory_(?:writes|runs|checks|rechecks|file_versions|outside_scan)\b/.test(text) || new RegExp(`(?<!(?:api/v1|["'])/)memory/(${LEDGER_MODULES})(\\.js)?["']`).test(text), f).toBe(false);
     }
+  });
+
+  it("the web reaches the loop's tables only through memory/public-marks.ts, which reads no text it could pass on", () => {
+    const users = files("src").filter((f) => /(?:from\s+|import\(\s*)["'][^"']*memory\/public-marks\.js["']/.test(readFileSync(join(REPO, f), "utf8")));
+    expect(users.sort()).toEqual(["src/web/data.ts", "src/web/memory-view.ts"]);
+    const source = readFileSync(join(REPO, "src/memory/public-marks.ts"), "utf8");
+    // It selects the text only a match needs (what a write added, the lines a finding quotes), never why or what was removed.
+    for (const sql of source.match(/SELECT[\s\S]*?FROM \w+/g) ?? []) expect(sql).not.toMatch(/\b(?:reason|evidence|resolution|removed|kept|write_ids|\*)\b|\*/);
+    // And no ledger module: public-marks is not a way to them.
+    expect(IMPORTS_LEDGER.test(source) || IMPORTS_LEDGER_FROM_OUTSIDE.test(source)).toBe(false);
   });
 
   it("what the check imports from mcp/internal-server.ts is nothing: its tools are built apart, never on a live session's server", () => {

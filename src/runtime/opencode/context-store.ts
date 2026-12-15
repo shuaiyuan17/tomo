@@ -14,15 +14,23 @@
  * interleave.
  *
  * A record that cannot be read is an error, never an empty record: only a
- * missing file (ENOENT, from the read itself) means "no record". What to do
- * with the error is the caller's (context.ts): the record holds summaries of
- * the owner's own conversation and guards nothing, so the conversation goes
- * on without it, the owner is told, and the file is set aside
- * (`setAside`) rather than read as empty or left to fail every call.
+ * missing file (ENOENT, from the read itself) means "no record". Two kinds,
+ * told apart by `ContextStoreError.unreadable`:
+ * - UNREADABLE: the file could not be opened or read (EMFILE, EIO, EACCES,
+ *   ...). Its content was never seen, so nothing is known to be wrong with
+ *   it: the caller keeps it where it is and writes nothing over it, and the
+ *   last good state read or written in this process stays available
+ *   (`lastGood`).
+ * - DAMAGED: it was read and is not a record of this conversation (not JSON,
+ *   an unknown format, another conversation's, invalid). The record holds
+ *   summaries of the owner's own conversation and guards nothing, so the
+ *   conversation goes on without it, the owner is told, and the file is set
+ *   aside (`setAside`) rather than read as empty or left to fail every call
+ *   (context.ts).
  *
  * The cache serves a record only while the file is the one it was read
  * from or written as (same inode, size and mtime, checked on the opened
- * file); any error drops it.
+ * file); a damaged file drops it, an unreadable one keeps it as `lastGood`.
  */
 import { createHash } from "node:crypto";
 import { closeSync, fstatSync, mkdirSync, openSync, readFileSync, renameSync, statSync, type Stats } from "node:fs";
@@ -81,17 +89,20 @@ const FORMAT = 1;
 export class ContextStoreError extends Error {
   /** What is wrong, without the path: what the owner is told (the path is told beside it once). */
   readonly reason: string;
+  /** The file is there but could not be opened or read: its content is unknown, not damaged (see the module header). */
+  readonly unreadable: boolean;
 
-  constructor(message: string, options?: { cause?: unknown; reason?: string }) {
+  constructor(message: string, options?: { cause?: unknown; reason?: string; unreadable?: boolean }) {
     super(message, options);
     this.name = "ContextStoreError";
     this.reason = options?.reason ?? message;
+    this.unreadable = options?.unreadable === true;
   }
 }
 
 /** A record error naming its file in the message and not in the reason. */
-function recordError(path: string, reason: string, cause?: unknown): ContextStoreError {
-  return new ContextStoreError(`Tomo's context record ${path} ${reason}`, { reason: `the record ${reason}`, ...(cause !== undefined ? { cause } : {}) });
+function recordError(path: string, reason: string, cause?: unknown, unreadable = false): ContextStoreError {
+  return new ContextStoreError(`Tomo's context record ${path} ${reason}`, { reason: `the record ${reason}`, ...(cause !== undefined ? { cause } : {}), ...(unreadable ? { unreadable } : {}) });
 }
 
 const codeOf = (err: unknown): string => {
@@ -119,15 +130,25 @@ export class OpencodeContextStore {
       else this.cache.set(path, { state: read.state, stamp: read.stamp });
       return read.state;
     } catch (err) {
-      this.cache.delete(path);
+      // A file that could not be read is not known to be damaged: what was last read or written of it is kept.
+      if (!(err instanceof ContextStoreError && err.unreadable)) this.cache.delete(path);
       throw err;
     }
+  }
+
+  /**
+   * The state last read from or written to the record in this process, while
+   * the file cannot be read (UNREADABLE in the header). Undefined when there
+   * is none, or the last read found the file damaged or gone.
+   */
+  lastGood(key: string, sessionID: string): ContextState | undefined {
+    return this.cache.get(this.path(key, sessionID))?.state;
   }
 
   /** Replace the record. Creates the directory on first use. */
   write(key: string, sessionID: string, state: ContextState): void {
     const path = this.path(key, sessionID);
-    this.cache.delete(path);
+    // A write that fails leaves the cache as it is: it is served only for the file it was read from, or as `lastGood`.
     validState(state, path);
     mkdirSync(this.dir, { recursive: true, mode: 0o700 });
     const frozen = freeze(state);
@@ -173,18 +194,24 @@ function readContextFile(path: string, key: string, sessionID: string, cached?: 
     fd = openSync(path, "r");
   } catch (err) {
     if (isMissing(err)) return { state: EMPTY_CONTEXT };
-    throw recordError(path, `cannot be read${codeOf(err)}`, err);
+    throw recordError(path, `cannot be read${codeOf(err)}`, err, true);
   }
-  let raw: unknown;
+  let text: string;
   let stamp: string;
   try {
     stamp = stampOf(fstatSync(fd));
     if (cached && cached.stamp === stamp) return cached;
-    raw = JSON.parse(readFileSync(fd, "utf-8"));
+    text = readFileSync(fd, "utf-8");
   } catch (err) {
-    throw recordError(path, `cannot be read${codeOf(err)}`, err);
+    throw recordError(path, `cannot be read${codeOf(err)}`, err, true);
   } finally {
     closeSync(fd);
+  }
+  let raw: unknown;
+  try {
+    raw = JSON.parse(text);
+  } catch (err) {
+    throw recordError(path, "is not valid JSON", err);
   }
   const record = raw as { v?: unknown; key?: unknown; sessionID?: unknown; blocks?: unknown; pruned?: unknown } | null;
   if (record === null || typeof record !== "object" || record.v !== FORMAT) throw recordError(path, "is not in a format this Tomo knows");

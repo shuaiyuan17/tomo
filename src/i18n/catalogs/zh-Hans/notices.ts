@@ -32,6 +32,8 @@ export const notices = {
     kept: "⚠️ Tomo 无法使用你的 OpenCode 对话的摘要记录：{{reason}}。它也没能把文件（{{file}}）移开，所以现在用完整的对话继续，并且在文件恢复可读或被删除之前不会写入它；在那之前，上下文满了也无法压缩。",
     setAsideTask: "⚠️ Tomo 无法使用任务 {{task}} 的 OpenCode 对话的摘要记录：{{reason}}。它已把文件移到 {{moved}}，任务会用完整的对话继续，所以上下文满了时会重新压缩较早的内容。",
     keptTask: "⚠️ Tomo 无法使用任务 {{task}} 的 OpenCode 对话的摘要记录：{{reason}}。它也没能把文件（{{file}}）移开，所以任务会用完整的对话继续，并且在文件恢复可读或被删除之前不会写入它；在那之前，上下文满了也无法压缩。",
+    unreadable: "⚠️ Tomo 读不了你的 OpenCode 对话的摘要记录：{{reason}}。文件（{{file}}）原样保留，现在先用上次读到的摘要（或完整的对话）继续，在文件恢复可读之前不会写入它；在那之前，上下文满了也无法压缩。",
+    unreadableTask: "⚠️ Tomo 读不了任务 {{task}} 的 OpenCode 对话的摘要记录：{{reason}}。文件（{{file}}）原样保留，任务先用上次读到的摘要（或完整的对话）继续，在文件恢复可读之前不会写入它；在那之前，上下文满了也无法压缩。",
   },
   diskCritical: "⚠️ 放 Tomo 数据的那块盘快满了：只剩 {{free}} GB（低于 {{critical}} GB 就会提醒）。写满之后 Tomo 会卡住不回，直到腾出空间。备份和归档整理已经先停了，等空间回来再继续。值得先看的大目录：~/.tomo/workspace/tmp、~/.tomo/workspace/memory/incoming-images、~/.claude/projects、~/Library/Caches。",
   databaseDamaged: "⚠️ Tomo 的数据库（{{file}}）没通过启动自检。Tomo 没有动它，待处理笔记暂时只存在内存里，修好之前重启就会丢，子会话也先关着。修复：`tomo stop`，然后 `tomo db repair`（把坏库原样拷到一边、新建一个，并告诉你怎么把旧笔记读出来），再 `tomo start`。",

@@ -254,7 +254,7 @@ function NoteCard({ row, state, raw }: CardProps & { row: ToolRow & { activity: 
   </Card>;
 }
 
-function CancelCard({ row, state, raw }: CardProps & { row: ToolRow & { activity: Extract<ToolActivity, { kind: "task_cancel" | "task_done" }> } }) {
+function CancelCard({ row, state, raw }: CardProps & { row: ToolRow & { activity: Extract<ToolActivity, { kind: "task_cancel" | "task_done" | "task_needs_owner" }> } }) {
   const { t } = useTranslation("activity");
   const activity = row.activity;
   const task = useSubsessionById(activity.id);

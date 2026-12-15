@@ -43,7 +43,8 @@ const TELEGRAM_CAPTION_LIMIT = 1024;
 /** grammY types its signal after the abort-controller package; it takes a native one. */
 type GrammySignal = Parameters<Bot["api"]["getFile"]>[1];
 /** For one inbound file, lookup and body together. Updates are handled in
- *  order, so a stalled download holds back every message after it. */
+ *  order, so a stalled photo or document download holds back every message
+ *  after it (a voice message's does not: DETACHED in `ingest`). */
 const DOWNLOAD_TIMEOUT_MS = 60_000;
 const NOT_DOWNLOADED = "[It could not be downloaded, so its contents are not here. Ask for it again if you need it.]";
 
@@ -186,6 +187,11 @@ export class TelegramChannel implements Channel {
    * thing that lets `quiesce()` give them somewhere to land.
    */
   private inFlightUpdates = new Set<Promise<void>>();
+  /**
+   * Per chat, the end of the work of its last update (see DETACHED in
+   * `ingest`). Present only while that work is pending.
+   */
+  private readonly chatTails = new Map<string, Promise<void>>();
 
   constructor(token: string, options: TelegramChannelOptions = {}) {
     this.bot = new Bot(token);
@@ -327,6 +333,8 @@ export class TelegramChannel implements Channel {
     // path-only file store like any other file, and transcribed on this Mac
     // (src/voice/inbound.ts). Only a voice message marks the message `voice`
     // (answered with a voice reply too); an audio file is just transcribed.
+    // Detached (see `ingest`): a download plus a transcription (on first use
+    // a helper build or a model download) must not hold up other chats' updates.
     this.bot.on(["message:voice", "message:audio"], (ctx) => this.ingest(String(ctx.chat.id), String(ctx.message.message_id), async () => {
       const isVoice = Boolean(ctx.message.voice);
       const media = ctx.message.voice ?? ctx.message.audio!;
@@ -355,7 +363,7 @@ export class TelegramChannel implements Channel {
         attachmentCount: 1,
         ...(isVoice ? { voice: true } : {}),
       });
-    }));
+    }, { detach: true }));
 
     // Sticker messages. We do not download sticker artwork here; the file_id
     // is enough for Tomo to understand and resend it later via STICKER:<id>.
@@ -429,17 +437,39 @@ export class TelegramChannel implements Channel {
    * delivered, so abandoning it half-parsed loses it for good. It runs to
    * completion instead, and `quiesce()` is what holds the shutdown open long
    * enough for it to reach the batcher.
+   *
+   * DETACHED. grammY's polling handles updates one at a time and waits for
+   * the promise returned here, so a slow update holds up every chat (and every
+   * command, /status or /pause included). A voice message can take a download
+   * plus up to `VOICE_MESSAGE_BUDGET_MS` of transcription, so its work runs
+   * off that loop (`detach`), and the loop goes on to other updates at once.
+   * Order within a chat is kept: while a chat has detached work pending,
+   * every later update of that chat (messages, commands, reactions) runs
+   * after it, off the loop too, so a text sent after a voice message still
+   * reaches the agent after it. Other chats' updates are not ordered against
+   * it: they are other conversations (a summoned group's voice message may
+   * reach the owner's session after the owner's own later text). The work is
+   * in `inFlightUpdates` all along, so `quiesce()` waits for it as before.
+   * The cost: Telegram counts the update as delivered at the next poll, not
+   * when its work ends, so a crash (not a stop) in that window loses it, as a
+   * stop already would without `quiesce()`.
    */
-  private ingest(chatId: string, updateId: string, work: () => Promise<void>): Promise<void> {
+  private ingest(chatId: string, updateId: string, work: () => Promise<void>, options: { detach?: boolean } = {}): Promise<void> {
     if (this.stopping) {
       log.warn({ chatId, messageId: updateId }, "Telegram update refused: ingestion closed");
       return Promise.resolve();
     }
-    const done = work()
+    // `before` never rejects: each link catches its own error.
+    const before = this.chatTails.get(chatId);
+    const done: Promise<void> = (before ? before.then(work) : work())
       .catch((err) => log.error({ err: this.redactToken(err), chatId }, "Telegram update handling failed"))
-      .finally(() => { this.inFlightUpdates.delete(done); });
+      .finally(() => {
+        this.inFlightUpdates.delete(done);
+        if (this.chatTails.get(chatId) === done) this.chatTails.delete(chatId);
+      });
     this.inFlightUpdates.add(done);
-    return done;
+    this.chatTails.set(chatId, done);
+    return options.detach || before ? Promise.resolve() : done;
   }
 
   private getSenderName(ctx: Context): string {

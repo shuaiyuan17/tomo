@@ -125,7 +125,7 @@ describe("Study HTTP", () => {
   // header, Origin, CSRF, JSON, epoch) are tested once for every route in
   // web-http.test.ts; these tests check the routes themselves.
   it("answers every Study read to the owner", async () => {
-    for (const path of ["/todos", "/memory/tree", "/memory/file?path=TODO.md", "/memory/search?q=test", "/cron", "/config", "/mcp", "/skills", `/sessions/${boot.ownerId}/context`]) {
+    for (const path of ["/todos", "/memory/tree", "/memory/file?path=TODO.md", "/memory/search?q=test", "/memory/overview", "/memory/folder?path=topics", "/memory/checks", "/cron", "/config", "/mcp", "/skills", `/sessions/${boot.ownerId}/context`]) {
       expect((await call(path)).status, path).toBe(200);
     }
   });
@@ -231,7 +231,7 @@ describe("Study HTTP", () => {
     // One at a time (the server serialises disk inspections), each a real 200
     // with content, so "no private text" is not vacuously true of an error.
     const responses = [];
-    for (const path of ["/memory/tree", "/memory/search?q=NEEDLE", "/config", "/mcp"]) {
+    for (const path of ["/memory/tree", "/memory/search?q=NEEDLE", "/config", "/mcp", "/memory/overview", "/memory/folder?path=topics"]) {
       const response = await call(path);
       expect(response.status, path).toBe(200);
       responses.push(response.value);
@@ -242,7 +242,9 @@ describe("Study HTTP", () => {
     expect(everything).not.toContain("PRIVATE-NEEDLE");
     expect(everything).not.toContain("private/note.md");
     expect(everything).not.toContain("sk-synthetic-secret-value-01");
+    expect(responses[4].folders).toEqual([expect.objectContaining({ path: "topics", files: 1 })]);
     expect(await call("/memory/file?path=private%2Fnote.md")).toMatchObject({ status: 404, value: { error: "memory_not_found" } });
+    expect(await call("/memory/folder?path=private")).toMatchObject({ status: 404, value: { error: "memory_not_found" } });
     expect((await call("/memory/file?path=..%2Fconfig.json")).status).toBe(400);
     expect((await call("/mcp")).value.live).toEqual({ available: true, sessions: [{ sessionId: boot.ownerId, connections: [{ name: "search", status: "connected" }] }],
       oauth: [{ name: "search", oauth: "login-required" }] });

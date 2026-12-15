@@ -629,6 +629,21 @@ export class LiveSessionManager {
     return live?.isAlive() ? this.sharedPrompt.has(live) : undefined;
   }
 
+  /**
+   * Could a group's turn run on the owner's session `key` now, on the shared
+   * prompt? For the turns waiting until it can (deferred-group-turns.ts).
+   * Advice only: the turn itself is checked again where it is dispatched.
+   * `never`: the live session is on a runtime that has no shared prompt.
+   */
+  sharedTurnReadiness(key: string): "ready" | "busy" | "never" {
+    const live = this.liveSessions.get(key);
+    if (!live?.isAlive() || this.sharedPrompt.has(live)) return "ready";
+    if (this.runtimeOf.get(live) === "opencode") {
+      return this.deps.opencode?.groups?.() === true && isDmSessionKey(key) ? "ready" : "never";
+    }
+    return this.variantSwitchBlocker(key, live, { interrupted: false }) === undefined ? "ready" : "busy";
+  }
+
   /** Is a live turn currently in flight on this session? (steering target check) */
   isBusy(key: string): boolean {
     const live = this.liveSessions.get(key);
@@ -1917,8 +1932,8 @@ export class LiveSessionManager {
    * people) and no shared variant to reload as, so a turn a summoned group is
    * steering, or a mixed batch, is refused here with no model call: a steer
    * is declined (it runs as its own turn, and is refused then), anything else
-   * gets SharedPromptUnavailableError, which the turn runner answers with one
-   * fixed line to the group and a notice to the owner. `/summon` is refused
+   * gets SharedPromptUnavailableError, and the caller keeps the turn until the
+   * session can run it (deferred-group-turns.ts), telling only the owner. `/summon` is refused
    * up front while the owner's conversation is on OpenCode, so this is the
    * backstop (a summon that was active before the model was switched in the
    * config file, a race). The tool gate bars such a turn as well
@@ -2619,7 +2634,8 @@ export class LiveSessionManager {
    * - the owner's own turn (`required` false) runs on the live session as it
    *   is. Nothing private is shown to anyone but the owner.
    * - a turn a group is steering waits, up to PROMPT_VARIANT_SWITCH_WAIT_MS,
-   *   and is then refused (SharedPromptUnavailableError). Background work is
+   *   and is then refused (SharedPromptUnavailableError; the caller keeps it
+   *   for later, deferred-group-turns.ts). Background work is
    *   never stopped to make room for it.
    * - a steer is never the one to close a session: it would cut the turn it
    *   meant to join. One that must have the shared prompt is declined

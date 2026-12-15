@@ -326,7 +326,7 @@ export class CronScheduler {
       // as the in-flight guard: a daemon killed at any point from here on
       // leaves an unacknowledged run token, which recovery reads on the next
       // start, and settles it as interrupted (never re-run automatically).
-      const runId = this.store.markStarted(jobId, Date.now());
+      let runId = this.store.markStarted(jobId, Date.now());
       if (runId === undefined) {
         // Removed, disabled or moved to a later slot between the due-scan and
         // dispatch (a concurrent CLI, web or tool call): nothing to run.
@@ -351,6 +351,7 @@ export class CronScheduler {
       let shutdown: "refused" | "interrupted" | undefined;
       let empty = false;
       let stopped = false;
+      let gone = false;
       try {
         // handleCronMessage never rejects — it reports the turn's outcome so
         // real agent failures land in lastStatus instead of reading as "ok".
@@ -361,6 +362,29 @@ export class CronScheduler {
           jobId,
           jobName: name,
           onShutdown: (kind) => { shutdown = kind; },
+          // Waiting for the owner's session, the run has not started: on disk
+          // the job is due (a crash then runs it, not parks it), and this
+          // process keeps it out of the scan through `inFlight`.
+          whileWaiting: {
+            release: () => {
+              try {
+                this.store.rollbackStarted(jobId, runId!, prior);
+              } catch (err) {
+                log.error({ err, jobId, runId }, "Could not give back the claim of a waiting cron run; after a crash it reads as interrupted");
+              }
+            },
+            claim: () => {
+              try {
+                const again = this.store.markStarted(jobId, Date.now());
+                gone = again === undefined;
+                if (again !== undefined) runId = again;
+              } catch (err) {
+                log.error({ err, jobId }, "Could not claim a waiting cron run; it stays due");
+                gone = true;
+              }
+              return !gone;
+            },
+          },
           onEmpty: () => { empty = true; },
           onStopped: () => { stopped = true; },
         });
@@ -368,6 +392,10 @@ export class CronScheduler {
         // Unreachable by contract; a broken contract must not read as success.
         log.error({ err, jobId, runId }, "Cron turn rejected");
         ok = false;
+      }
+      if (gone) {
+        log.info({ jobId, name }, "Cron run dropped while it waited: the job is no longer due, or could not be claimed");
+        return;
       }
       // GRACEFUL SHUTDOWN IS NOT AN OUTCOME (audit P0-6). Before this, a run
       // cut short by `tomo restart`/`update`/`stop` resolved as a successful

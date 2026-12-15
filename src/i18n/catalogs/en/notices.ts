@@ -142,8 +142,8 @@ export const notices = {
   group: {
     activated: "Tomo activated in this group.",
     summonExpired: "Summon expired after inactivity — handed back to this group's own Tomo session.",
-    summonBusy: "Busy right now — try again in a bit.",
-    summonBusyOwnerBackground: "A background turn for {{group}} (a scheduled job, a delegated request or a restart notice) did not run: this session was busy (background work or a running turn) and could not be reloaded without your private context in time.",
-    summonBusyOwner: "A message from {{group}} was not answered: this session was busy (background work or a running turn) and could not be reloaded without your private context in time. Nothing was run; the message is in the transcript.",
+    waitingOwner: "{{group}}: {{count}} requests from the group are waiting. This conversation has work running, so it cannot be reloaded without your private context. They run by themselves, in order, once it can; nothing was posted in the group.",
+    waitingOwnerModel: "{{group}}: {{count}} requests from the group are waiting. This conversation is on a model that always carries your private context, so they cannot run on it. They run once you switch to a Claude model; nothing was posted in the group.",
+    gaveUpOwner: "{{group}}: {{count}} requests from the group were given up after waiting too long (this conversation could not be reloaded without your private context, or Tomo was down). None of them ran, and nothing was posted in the group; messages from the group are in the transcript.",
   },
 } as const;

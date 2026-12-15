@@ -54,7 +54,7 @@ function isPinnedNote(note: string): boolean {
     || note.includes('<tomo-event type="subsession-message"')
     // A failed task's unanswered messages: the record is forgotten once this is on disk.
     || note.includes('<tomo-event type="subsession-handback"')
-    // A group's turn refused for the shared prompt: its inbox record is closed once this is on disk.
+    // Group turns that waited too long for the shared prompt: their inbox records are closed once this is on disk.
     || note.includes('<tomo-event type="summon-busy"')
     // An inbound message the channel gave up on: nothing else says it existed.
     || note.includes('<tomo-event type="skipped-message"')

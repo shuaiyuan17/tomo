@@ -387,3 +387,62 @@ describe("a cron run the owner stopped is not recorded as finished", () => {
     await agent.stop();
   });
 });
+
+describe("a scheduled group job waiting for the owner's session has not started (#1005)", () => {
+  type Options = { whileWaiting: { release(): void; claim(): boolean }; onStopped(): void };
+  /** A scheduler whose agent keeps the run waiting until the test settles it. */
+  async function waitingRun(schedule: "once" | "hourly" = "once") {
+    const { path, store, addDue } = await setup();
+    const job = addDue("digest", schedule);
+    let options!: Options;
+    let settle!: (ok: boolean) => void;
+    const agent = {
+      notifyOwner: vi.fn(async () => true),
+      handleCronMessage: vi.fn((_m: string, _k: string, o: Options) => { options = o; return new Promise<boolean>((r) => { settle = r; }); }),
+    };
+    const scheduler = new CronScheduler(agent as never, store);
+    void tick(scheduler);
+    await waitFor(() => expect(agent.handleCronMessage).toHaveBeenCalledTimes(1));
+    options.whileWaiting.release();
+    return { path, job, agent, scheduler, options, settle };
+  }
+
+  it("a crash while it waits leaves it due: the next start runs it, and nobody is asked about it", async () => {
+    const { path, job, agent, scheduler } = await waitingRun();
+    // This process keeps it to one run meanwhile.
+    void tick(scheduler);
+    await new Promise((r) => setImmediate(r));
+    expect(agent.handleCronMessage).toHaveBeenCalledTimes(1);
+    const next = await restartWith(path);
+    expect(next.turns).toHaveLength(1);
+    expect(next.turns[0]).toContain('"digest"');
+    expect(next.notices).toEqual([]);
+    expect(new CronStore(path).get(job.id)).toBeUndefined();
+  });
+
+  it("claimed for its attempt, it is an ordinary started run: a crash then never runs it again", async () => {
+    const { path, options } = await waitingRun();
+    expect(options.whileWaiting.claim()).toBe(true);
+    const next = await restartWith(path);
+    expect(next.turns).toEqual([]);
+    expect(next.notices[0]).toContain("Should I run it again?");
+  });
+
+  it("removed while it waited: the claim fails and nothing is recorded", async () => {
+    const { path, job, options, settle } = await waitingRun();
+    new CronStore(path).remove(job.id);
+    expect(options.whileWaiting.claim()).toBe(false);
+    settle(false);
+    await new Promise((r) => setImmediate(r));
+    expect(new CronStore(path).get(job.id)).toBeUndefined();
+  });
+
+  it("given up: a one-shot is parked for the owner to decide, not retried as a failed one", async () => {
+    const { path, job, options, settle } = await waitingRun();
+    options.whileWaiting.claim();
+    options.onStopped();
+    settle(false);
+    await interruptedOnDisk(path, job.id);
+    expect(new CronStore(path).get(job.id)!.enabled).toBe(false);
+  });
+});

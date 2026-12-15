@@ -87,7 +87,7 @@ describe("AppleSpeechEngine", () => {
     const exec = fakeExec(() => busy
       ? { code: null, stdout: "", stderr: `spawn ${errno}`, timedOut: false, spawnError: errno }
       : ok('{"text":"hi","locale":"en-US"}'));
-    const engine = new AppleSpeechEngine({ tomoHome: home, platform: "darwin", source, exec, ffmpeg: null });
+    const engine = new AppleSpeechEngine({ tomoHome: home, platform: "darwin", developerTools: hasTools, source, exec, ffmpeg: null });
     expect(await engine.transcribe("/a.caf", "en-US")).toMatchObject({ ok: true });
     const bin = exec.calls.find((c) => c.args[0] === "transcribe")!.file;
     busy = true;

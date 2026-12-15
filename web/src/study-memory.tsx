@@ -78,38 +78,41 @@ function scrollPanel(element: HTMLElement | null): HTMLElement | null {
  * Every place on the page is a hash, so the browser's Back and Forward walk
  * it: `#study/memory` (home), `#study/memory/<file path>` (a file: it ends in
  * `.md`), `#study/memory/~people` (a section's whole list), `~tree`, and
- * `~d<folder path>` (a folder). Nothing that is not a `.md` path can be
- * mistaken for a file.
+ * `~d<folder path>/` (a folder: it ends in `/`, so a folder named `x.md` is
+ * still a folder) and `~long<n>` (a file whose path is too long for a link).
  */
 type Place = View | { kind: "file"; path: string };
 const SECTION_ITEMS = ["people", "groups", "topics", "folders"] as const;
 export function placeOf(focus: string | null): Place {
   const item = memoryPathFromFocus(focus);
   if (!item) return { kind: "home" };
+  if (item.startsWith("~d") && item.endsWith("/") && item.length > 3) return { kind: "folder", path: item.slice(2, -1), section: folderSection(item.slice(2, -1)) };
   if (/\.md$/i.test(item)) return { kind: "file", path: item };
   if (item === "~tree") return { kind: "tree" };
-  if (item === "~long") return longFile ? { kind: "file", path: longFile } : { kind: "home" };
+  const long = /^~long(\d+)$/.exec(item);
+  if (long) { const path = longFiles.get(Number(long[1])); return path ? { kind: "file", path } : { kind: "home" }; }
   const section = SECTION_ITEMS.find((s) => item === `~${s}`);
   if (section) return { kind: "section", section };
-  if (item.startsWith("~d") && item.length > 2) return { kind: "folder", path: item.slice(2), section: folderSection(item.slice(2)) };
   return { kind: "home" };
 }
 function folderSection(path: string): Section {
   if (/^groups\//i.test(path)) return "groups";
   return path.split("/").some((part) => lower(part) === "journal") ? "journals" : "folders";
 }
-/** A file whose path is too long for a link (`memoryFileHash`): held here, its place `~long`. */
-let longFile: string | null = null;
+/** Files whose paths are too long for a link (`memoryFileHash`), by number: their places are `~long<n>` (this tab only). */
+const longFiles = new Map<number, string>();
 export function placeHash(place: Place): string {
   if (place.kind === "file") {
     const hash = memoryFileHash(place.path);
     if (hash !== "#study/memory" || /^private(?:\/|$)/i.test(place.path)) return hash;
-    longFile = place.path;
-    return "#study/memory/~long";
+    let n = [...longFiles].find(([, path]) => path === place.path)?.[0];
+    if (n === undefined) { n = longFiles.size + 1; longFiles.set(n, place.path); }
+    return `#study/memory/~long${n}`;
   }
   if (place.kind === "home") return "#study/memory";
-  const item = place.kind === "tree" ? "~tree" : place.kind === "section" ? `~${place.section}` : `~d${place.path}`;
-  const encoded = encodeURIComponent(item);
+  const item = place.kind === "tree" ? "~tree" : place.kind === "section" ? `~${place.section}` : `~d${place.path}/`;
+  let encoded: string;
+  try { encoded = encodeURIComponent(item); } catch { return "#study/memory"; }
   return encoded.length <= 600 ? `#study/memory/${encoded}` : "#study/memory";
 }
 /** Where a place goes back to when there is no page behind it in this tab: its section, else home. */
@@ -122,6 +125,7 @@ function parentPlace(place: Place, section: Section): Place {
   }
   return { kind: "home" };
 }
+const USER_SCROLL = ["wheel", "touchstart", "keydown", "pointerdown"] as const;
 /** The hashes this tab went through on the page, so the back arrow can step back to the last one (in-page, never out of it). */
 const trail: string[] = [];
 
@@ -150,14 +154,18 @@ export function Memory({ reload, focus }: { reload: number; focus: string | null
     const target = saved.current.get(key) ?? 0;
     panel.scrollTop = target;
     if (target === 0) return;
-    let frames = 0; let id = 0;
+    // Content can arrive late (a busy server retries), so keep trying until it is tall enough, for up to 15 s, unless
+    // the owner scrolls first.
+    const until = Date.now() + 15_000; let id = 0;
+    const stop = () => { cancelAnimationFrame(id); for (const type of USER_SCROLL) panel.removeEventListener(type, stop); };
     const settle = () => {
-      if (panel.scrollTop >= target - 1 || ++frames > 90) return;
+      if (panel.scrollTop >= target - 1 || Date.now() > until) { stop(); return; }
       panel.scrollTop = target;
       id = requestAnimationFrame(settle);
     };
+    for (const type of USER_SCROLL) panel.addEventListener(type, stop, { passive: true });
     id = requestAnimationFrame(settle);
-    return () => cancelAnimationFrame(id);
+    return stop;
   }, [key]);
   useEffect(() => {
     const panel = scrollPanel(anchor.current);
@@ -449,6 +457,10 @@ function SectionAll({ section, overview, onOpen, onGo }: { section: Section; ove
 /** The pages each folder last showed, by path (a few). */
 const folderPages = new Map<string, WebMemoryFolderPage[]>();
 
+function sameFiles(a: WebMemoryFolderPage, b: WebMemoryFolderPage): boolean {
+  return a.nextCursor === b.nextCursor && a.total === b.total && a.files.length === b.files.length && a.files.every((f, i) => f.path === b.files[i]?.path);
+}
+
 /** One folder, a page at a time: its README's description, its files (by month when dated) and its subfolders. */
 function FolderView({ path, reload, overview, onOpen, onFolder }: { path: string; reload: number; overview?: WebMemoryOverview; onOpen: (path: string) => void; onFolder: (path: string) => void }) {
   const { t } = useTranslation("study");
@@ -462,8 +474,19 @@ function FolderView({ path, reload, overview, onOpen, onFolder }: { path: string
     while (folderPages.size > 20) folderPages.delete(folderPages.keys().next().value!);
   }, [path, pages]);
   const [page] = useResource<WebMemoryFolderPage>(`/memory/folder?path=${encodeURIComponent(path)}${cursor ? `&cursor=${cursor}` : ""}`, reload);
+  // A reload reads page 1 again. A page takes the place of the page it follows, dropping any after it; page 1 keeps the
+  // pages after it only while it still ends where it did (nothing added or removed before the boundary).
+  const seen = useRef(reload);
+  if (seen.current !== reload) { seen.current = reload; if (cursor) setCursor(null); }
   useEffect(() => {
-    if (page.state === "ready" && page.value.path === path) setPages((old) => old.includes(page.value) ? old : cursor ? [...old, page.value] : [page.value, ...old.slice(1)]);
+    if (page.state !== "ready" || page.value.path !== path) return;
+    const fresh = page.value;
+    setPages((old) => {
+      if (old.includes(fresh)) return old;
+      if (!cursor) return old[0] && sameFiles(old[0], fresh) ? [fresh, ...old.slice(1)] : [fresh];
+      const after = old.findIndex((p) => p.nextCursor === cursor);
+      return after < 0 ? old : [...old.slice(0, after + 1), fresh];
+    });
   }, [page, cursor, path]);
   const first = pages[0];
   const files = pages.flatMap((p) => p.files);
@@ -577,11 +600,12 @@ export function bodyOf(content: string): { body: string; offset: number; fields:
 }
 
 /** Frontmatter lines the reader does not show otherwise: not the description (shown above), not a people record's own fields (handles never). */
-function otherFields(fields: string[], person: boolean): string[] {
+export function otherFields(fields: string[], person: boolean): string[] {
   const shown = new Set(["description", ...(person ? ["name", "aliases", "timezone", "telegram", "imessage"] : [])]);
   const out: string[] = []; let skipping = false;
   for (const line of fields) {
-    const key = /^([A-Za-z][\w-]*)\s*:/.exec(line)?.[1]?.toLowerCase();
+    // Keys are read as the people parser reads them (trimmed), so an indented handle is still a handle.
+    const key = /^([A-Za-z][\w-]*)\s*:/.exec(line.trim())?.[1]?.toLowerCase();
     if (key !== undefined) skipping = shown.has(key);
     else if (!/^\s/.test(line)) skipping = false;
     if (!skipping && line.trim()) out.push(line);

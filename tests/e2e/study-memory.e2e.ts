@@ -137,14 +137,14 @@ it("sorts memory into sections, opens a file beside its section, and Back return
   await page.locator('[data-memory-section="folders"]').getByRole("button", { name: /projects\// }).click();
   await browserExpect(page.locator('[data-memory-folder="projects"]')).toContainText("garden.md");
   // Every place is a hash: the browser's Back walks the page, the back arrow too.
-  expect(page.url()).toContain("#study/memory/~dprojects");
+  expect(page.url()).toContain("#study/memory/~dprojects%2F");
   await page.getByRole("button", { name: /garden\.md/ }).click();
   await page.locator('[data-memory-file="projects/garden.md"]').waitFor();
   await page.getByRole("button", { name: "返回" }).click();
   await page.locator('[data-memory-folder="projects"]').waitFor();
   await page.goBack();
   await page.locator('[data-memory-file="projects/garden.md"]').waitFor();
-  await page.goto(page.url().replace(/#.*$/, "#study/memory/~dprojects"));
+  await page.goto(page.url().replace(/#.*$/, "#study/memory/~dprojects%2F"));
   await page.goBack();
   await page.locator('[data-memory-file="projects/garden.md"]').waitFor();
 });

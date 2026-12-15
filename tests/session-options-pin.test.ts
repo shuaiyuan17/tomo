@@ -39,10 +39,12 @@ vi.mock("../src/logger.js", async () => (await import("./helpers/agent-mocks.js"
 
 import type { McpSdkServerConfigWithInstance } from "@anthropic-ai/claude-agent-sdk";
 import { agentEnv, installAgentTestHooks, mockConfig, mockWorkspace, resetConfig } from "./helpers/agent-harness.js";
+import { useMachineTempDir } from "./helpers/machine-temp-dir.js";
 import { buildSdkEnv, sdkOptions, type SessionContext } from "../src/agent/sdk-options.js";
 import { todosDir } from "../src/todos/store.js";
 
 installAgentTestHooks();
+useMachineTempDir();
 
 const internalServer = { type: "sdk", name: "tomo-internal", instance: {} } as unknown as McpSdkServerConfigWithInstance;
 

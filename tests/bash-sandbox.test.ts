@@ -1,4 +1,4 @@
-import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { execFileSync } from "node:child_process";
 import {
   existsSync,
@@ -13,6 +13,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { OUTER_TMPDIR_ENV } from "./setup/run-temp-root.js";
 
 // ---------------------------------------------------------------------------
 // The `sandbox-exec` wrap that lets a private-memory-barred turn keep its
@@ -83,9 +84,15 @@ function resolvedProfile(over: Partial<{ readDirs: string[]; readFiles: string[]
   return { readDirs: [], readFiles: [], writeDirs: [], denyDirs: [], denyPrefixes: [], writeDenyDirs: [], ...over };
 }
 
+// The sandbox is granted the machine's temp dir, as for the daemon (see
+// OUTER_TMPDIR_ENV); the scratch dirs stay in the run's own, which is below it.
+const runTemp = tmpdir();
+beforeAll(() => { vi.stubEnv("TMPDIR", process.env[OUTER_TMPDIR_ENV]); });
+afterAll(() => { vi.unstubAllEnvs(); });
+
 const scratch: string[] = [];
 function scratchDir(prefix: string): string {
-  const dir = realpathSync(mkdtempSync(join(tmpdir(), prefix)));
+  const dir = realpathSync(mkdtempSync(join(runTemp, prefix)));
   scratch.push(dir);
   return dir;
 }

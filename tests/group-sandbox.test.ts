@@ -3,6 +3,7 @@ import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
+import { OUTER_TMPDIR_ENV } from "./setup/run-temp-root.js";
 
 // ---------------------------------------------------------------------------
 // The group path policy (src/agent/group-fs-policy.ts), end to end: the Bash
@@ -93,6 +94,10 @@ mkdirSync(join(fx.ws, "home"), { recursive: true });
 mkdirSync(join(fx.ws, "notes"), { recursive: true });
 
 afterAll(() => rmSync(fx.root, { recursive: true, force: true }));
+
+// The machine's temp dir, as for the daemon: see OUTER_TMPDIR_ENV. Nothing here writes to it.
+beforeAll(() => { vi.stubEnv("TMPDIR", process.env[OUTER_TMPDIR_ENV]); });
+afterAll(() => { vi.unstubAllEnvs(); });
 
 /** The policy a group turn gets in this fixture, optionally with extras. */
 function policy(entry?: { extraRead?: string[]; extraWrite?: string[] }) {

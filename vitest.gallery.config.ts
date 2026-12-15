@@ -13,5 +13,7 @@ export default defineConfig({ test: {
   fileParallelism: false,
   // A temp HOME per file (and for every process it starts): see tests/setup/isolate-home.ts.
   setupFiles: ["./tests/setup/isolate-home.ts"],
+  // A temp dir for the whole run, removed when it ends: see tests/setup/run-temp-root.ts.
+  globalSetup: ["./tests/setup/run-temp-root.ts"],
   env: { TOMO_LOG_INLINE: "1", TOMO_LOG_FILE: "" },
 } });

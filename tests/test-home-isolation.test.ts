@@ -7,6 +7,7 @@ import { basename, dirname, isAbsolute, join, relative } from "node:path";
 // the case the setup file has to win — it runs before this import is evaluated.
 import { defaultRuntimePaths } from "../src/runtime-paths.js";
 import { restartHelperDisabled } from "../src/restart-request.js";
+import { OUTER_TMPDIR_ENV } from "./setup/run-temp-root.js";
 
 // The guard for tests/setup/isolate-home.ts. If the setup file is dropped from
 // vitest.config.ts, every one of these fails: the defaults resolve to the
@@ -36,7 +37,9 @@ describe("tests never see the real home", () => {
   it("homedir() is a throwaway directory, not the account's home", () => {
     expect(homedir()).not.toBe(realHome);
     expect(inside(fileURLToPath(new URL("../node_modules/.cache", import.meta.url)), homedir())).toBe(true);
-    expect(inside(tmpdir(), homedir()), "a group sandbox can read the temp dir").toBe(false);
+    for (const temp of [tmpdir(), process.env[OUTER_TMPDIR_ENV]!]) {
+      expect(inside(temp, homedir()), "a group sandbox can read the temp dir").toBe(false);
+    }
     expect(resolved(homedir())).not.toBe(resolved(realHome));
   });
 

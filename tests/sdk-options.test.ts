@@ -10,6 +10,7 @@ vi.mock("../src/logger.js", async () => (await import("./helpers/agent-mocks.js"
 
 import type { McpSdkServerConfigWithInstance } from "@anthropic-ai/claude-agent-sdk";
 import { installAgentTestHooks, mockConfig, mockWorkspace, resetConfig } from "./helpers/agent-harness.js";
+import { useMachineTempDir } from "./helpers/machine-temp-dir.js";
 import { buildSdkEnv, installedHooks, PRIVATE_MEMORY_GATE, sdkOptions, sessionHookArgs, usesLcmCompact } from "../src/agent/sdk-options.js";
 import { MEMORY_DIR } from "../src/workspace/index.js";
 import { TOMO_SESSION_KEY_ENV } from "../src/restart-reason.js";
@@ -581,6 +582,7 @@ describe("sdkOptions: a sub-session gets no silent-turn reminder", () => {
 });
 
 describe("sessionHookArgs: a task's own group folder", () => {
+  useMachineTempDir();
   const session = { isGroup: true, pluginDirs: () => [] };
   it("a group-scoped task's guard is told its parent group, not its task key", () => {
     resetConfig();

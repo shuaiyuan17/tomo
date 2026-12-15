@@ -40,6 +40,8 @@ const MOVE_HOPS = 64;
 const ROWS_MAX = 5000;
 /** A finding's quoted lines are read up to this many characters (to number them); a longer quote on the core is left out. */
 const QUOTE_MAX = 8192;
+/** At most this many of the newest moves are read; rows older than the oldest of them are then left out. */
+const MOVES_MAX = 20_000;
 /** A web request never waits long on a lock the daemon holds. */
 const BUSY_MS = 200;
 
@@ -52,7 +54,7 @@ const LENSES = new Set(["evidence", "temporal", "preservation", "placement"]);
 
 export interface PublicChange { from: number; to: number; at: number; origin: PublicWriteOrigin }
 export interface PublicCheck { id: number; lens: string; verdict: "fail" | "hold"; status: PublicCheckStatus; createdAt: number; from?: number; to?: number }
-export interface PublicFileMarks { changed: PublicChange[]; checks: PublicCheck[] }
+export interface PublicFileMarks { changed: PublicChange[]; checks: PublicCheck[]; truncated?: true }
 export interface PublicPathMarks { changedAt?: number; openChecks: number }
 export interface PublicCheckListItem { id: number; path: string; lens: string; verdict: "fail" | "hold"; status: PublicCheckStatus; createdAt: number }
 export interface PublicLoopSummary {
@@ -64,6 +66,8 @@ export interface PublicLoopSummary {
   open: number; parked: number; waitingOwner: number;
   /** Public files changed since local midnight, and public files changed outside the memory tools in the last 7 days. */
   changedToday: number; outside: number;
+  /** The tables held more than one read takes: the numbers may be low. */
+  truncated?: true;
 }
 /**
  * The file on disk now that a path (as the ledger spells it, resolved through
@@ -130,23 +134,34 @@ export class PublicMemoryMarks {
 
   /** The tables' metadata (no write's text; a finding's quote, bounded, kept in this module). */
   private snapshot(db: TomoDb, tables: Set<string>, onDisk?: OnDisk): Snapshot {
-    // Every move, in order: a path is where its file went after it. Moves are matched case-folded,
-    // so on any disk a file is followed into private/ (a wrong match can only hide marks, never show them).
-    const moves = new Map<string, Array<{ id: number; at: number; to: string }>>();
-    for (const m of db.all<{ id: number; at: number; path: string; to_path: string }>("SELECT id, at, path, to_path FROM memory_writes WHERE to_path IS NOT NULL ORDER BY at, id")) {
+    // The newest moves, in order: a path is where its file went after them. A row older than the oldest
+    // move read might have moved since without our knowing: when the history was cut, such rows are left out.
+    const moveRows = db.all<{ id: number; at: number; path: string; to_path: string }>(
+      "SELECT id, at, path, to_path FROM memory_writes WHERE to_path IS NOT NULL ORDER BY at DESC, id DESC LIMIT ?", MOVES_MAX + 1);
+    const movesCut = moveRows.length > MOVES_MAX;
+    const knownSince = movesCut ? Number(moveRows[MOVES_MAX - 1].at) : -Infinity;
+    // Matched case-folded (a disk may ignore case), each remembering its exact source.
+    const moves = new Map<string, Array<{ id: number; at: number; from: string; to: string }>>();
+    for (const m of moveRows.slice(0, MOVES_MAX).reverse()) {
       const key = foldPath(String(m.path));
       const list = moves.get(key) ?? [];
-      list.push({ id: Number(m.id), at: Number(m.at), to: String(m.to_path) });
+      list.push({ id: Number(m.id), at: Number(m.at), from: String(m.path), to: String(m.to_path) });
       moves.set(key, list);
     }
     const after = (a: { at: number; id: number }, b: { at: number; id: number }) => a.at > b.at || (a.at === b.at && a.id > b.id);
-    /** Where a file named `path` just after row (at, id) is now; undefined: private, gone, or a chain too long to trust. */
+    /**
+     * Where a file named `path` just after row (at, id) is now. Undefined (never shown): private, gone, a chain too
+     * long to trust, older than the moves read, or a later move of a name differing only in case (another file on a
+     * disk that tells case apart, or this one on a disk that does not: either way it cannot be told, so nothing is shown).
+     */
     const resolve = (path: string, at: number, id: number): string | undefined => {
+      if (at < knownSince) return undefined;
       let here = path; let from = { at, id };
       for (let hop = 0; hop <= MOVE_HOPS; hop++) {
         if (!here || isPrivateMemoryPath(here)) return undefined;
         const next = moves.get(foldPath(here))?.find((m) => after(m, from));
         if (!next) return onDisk ? onDisk(here) : here;
+        if (next.from !== here) return undefined;
         here = next.to; from = next;
       }
       return undefined;
@@ -171,8 +186,9 @@ export class PublicMemoryMarks {
       );
       for (const c of checkRows.slice(0, ROWS_MAX)) {
         const status = statusOf(String(c.status));
-        // A finding is on the file as it was when it was made: followed through the moves made since.
-        const path = status ? resolve(String(c.path), Number(c.created_at), Number.MAX_SAFE_INTEGER) : undefined;
+        // A finding is on the file as it was when it was made: followed through the moves made since, and through
+        // any made in the same millisecond (the two tables' ids cannot order them; following one can only hide it).
+        const path = status ? resolve(String(c.path), Number(c.created_at), -1) : undefined;
         if (!status || !path) continue;
         const quote = c.quote === null ? null : String(c.quote);
         // The core withholds its lines into private/: a finding on one (or one that cannot be told) is not shown.
@@ -185,7 +201,7 @@ export class PublicMemoryMarks {
       const run = db.get<{ ended_at: number | null }>("SELECT ended_at FROM memory_runs WHERE job = 'verify' AND outcome = 'done' AND ended_at IS NOT NULL ORDER BY ended_at DESC LIMIT 1");
       if (run?.ended_at) lastRunAt = Number(run.ended_at);
     }
-    return { writes, checks, ...(lastRunAt !== undefined ? { lastRunAt } : {}), truncated: writeRows.length > ROWS_MAX || checkRows.length > ROWS_MAX };
+    return { writes, checks, ...(lastRunAt !== undefined ? { lastRunAt } : {}), truncated: movesCut || writeRows.length > ROWS_MAX || checkRows.length > ROWS_MAX };
   }
 
   /**
@@ -225,7 +241,7 @@ export class PublicMemoryMarks {
         const span = c.lines ? spanOf(c.lines, lines) : undefined;
         return { id: c.id, lens: lensOf(c.lens), verdict: verdictOf(c.verdict), status: c.status, createdAt: c.createdAt, ...(span ?? {}) };
       });
-      return { changed, checks };
+      return { changed, checks, ...(data.truncated ? { truncated: true as const } : {}) };
     });
   }
 
@@ -266,7 +282,7 @@ function pathsOf(data: Snapshot): Map<string, PublicPathMarks> {
 
 function loopOf(data: Snapshot, now: Date): PublicLoopSummary {
   const midnight = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
-  const out: PublicLoopSummary = { ...(data.lastRunAt !== undefined ? { lastRunAt: data.lastRunAt } : {}), checked: 0, waiting: 0, open: 0, parked: 0, waitingOwner: 0, changedToday: 0, outside: 0 };
+  const out: PublicLoopSummary = { ...(data.lastRunAt !== undefined ? { lastRunAt: data.lastRunAt } : {}), ...(data.truncated ? { truncated: true as const } : {}), checked: 0, waiting: 0, open: 0, parked: 0, waitingOwner: 0, changedToday: 0, outside: 0 };
   const today = new Set<string>(); const outside = new Set<string>();
   for (const w of data.writes) {
     if (w.at >= midnight) today.add(w.path);

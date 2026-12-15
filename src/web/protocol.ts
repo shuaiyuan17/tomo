@@ -736,6 +736,8 @@ export type WebMemoryCheckStatus = "open" | "parked" | "waiting-owner";
 export interface WebMemoryFileMarks {
   changed: Array<{ from: number; to: number; at: number; origin: WebMemoryWriteOrigin }>;
   checks: Array<{ id: number; lens: string; verdict: "fail" | "hold"; status: WebMemoryCheckStatus; createdAt: number; from?: number; to?: number }>;
+  /** The loop's tables held more than one read takes: some marks may be missing. */
+  truncated?: true;
 }
 /** On a list item: its last change in the last 7 days, and how many findings on it are still to be handled. */
 export interface WebMemoryMarks { changedAt?: number; openChecks: number }
@@ -747,6 +749,8 @@ export interface WebMemoryLoop {
   open: number; parked: number; waitingOwner: number;
   /** Files changed today; files changed outside the memory tools in the last 7 days; topics without a usable description. */
   changedToday: number; outside: number; noDescription: number;
+  /** The loop's tables held more than one read takes: the numbers may be low. */
+  truncated?: true;
 }
 /** `GET /api/v1/memory/checks`: the findings still to be handled on public files, newest first. What, never why. */
 export interface WebMemoryChecks {

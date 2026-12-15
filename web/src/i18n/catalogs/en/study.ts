@@ -63,7 +63,7 @@ export const study = {
       lastRun: "last check {{when}}", noRun: "no check run yet", publicOnly: "Private files not included",
       findings: "Findings", allFindings: "All findings", noFindings: "No findings to handle.",
       findingsNote: "What the nightly check found on each file and where it stands. The reasons and evidence are only in your private chat.",
-      truncated: "Showing the newest findings only.",
+      truncated: "Showing the newest findings only.", partial: "partly counted: the records are large",
     },
     mark: {
       changed: "Changed", changedLines_one: "Changed {{count}} line", changedLines_other: "Changed {{count}} lines",

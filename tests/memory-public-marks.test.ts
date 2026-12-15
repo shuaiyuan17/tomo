@@ -167,6 +167,17 @@ describe("PublicMemoryMarks", () => {
     expect(marks().overview()!.paths.get("a.md")).toEqual({ changedAt: NOW.getTime() - HOUR, openChecks: 0 });
   });
 
+  it("leaves out what a same-millisecond move, or a move of a name differing only in case, makes uncertain", () => {
+    // A finding and a move into private/ in the same millisecond, then a new public file at the old name.
+    db.run(`INSERT INTO memory_checks (created_at, write_ids, first_write_at, path, lines, lens, verdict, reason, status) VALUES (?, '[]', ?, 'a.md', '- x', 'temporal', 'fail', 'r', 'open')`, NOW.getTime() - HOUR, NOW.getTime() - HOUR);
+    db.run("INSERT INTO memory_writes (at, origin, tool, path, to_path) VALUES (?, 'turn', 'memory_move', 'a.md', 'private/a.md')", NOW.getTime() - HOUR);
+    expect(marks().checks(onDiskOf(["a.md"]))!.checks).toEqual([]);
+    // On a disk that tells case apart: notes.md moved to other.md says nothing about Notes.md, so Notes.md's finding is not moved there.
+    check("Notes.md", "- y");
+    db.run("INSERT INTO memory_writes (at, origin, tool, path, to_path) VALUES (?, 'turn', 'memory_move', 'notes.md', 'other.md')", NOW.getTime() - HOUR / 2);
+    expect(marks().checks(onDiskOf(["Notes.md", "other.md"]))!.checks).toEqual([]);
+  });
+
   it("reduces an origin to its kind", () => {
     expect(["turn", "outside", "pass:2026-12-13", "upkeep:2026-W50", "group:imessage_any_x", "task:s9", "weird"].map(originKind))
       .toEqual(["turn", "outside", "pass", "upkeep", "group", "task", "other"]);

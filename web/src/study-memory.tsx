@@ -444,6 +444,7 @@ function LoopStrip({ loop, onFindings }: { loop: WebMemoryLoop; onFindings: () =
       ...(loop.outside > 0 ? [t("memory.loop.outside", { count: loop.outside })] : []),
       loop.lastRunAt ? t("memory.loop.lastRun", { when: formatWhen(loop.lastRunAt) }) : t("memory.loop.noRun"),
       t("memory.loop.publicOnly"),
+      ...(loop.truncated ? [t("memory.loop.partial")] : []),
     ].join(" · ")}</span>
     <button type="button" onClick={onFindings} className="ml-auto inline-flex items-center gap-0.5 text-[12px] text-primary hover:underline">
       {t("memory.loop.allFindings")}<ChevronRight className="size-3" aria-hidden="true" /></button>
@@ -813,7 +814,8 @@ function FileBody({ file, dim }: { file: WebMemoryFile; dim: boolean }) {
     </details>}
     {file.hiddenLines > 0 && <p className={cn(meta, "mt-0 mb-3 flex items-center gap-1.5")}><Lock className="size-3" />{t("memory.hiddenLines", { count: file.hiddenLines })}</p>}
     <div className="markdown"><MemoryText lines={lines} offset={offset}>{body}</MemoryText></div>
-    {lines.length > 0 && <div className={cn(meta, "mt-5 flex flex-wrap items-center gap-x-4 gap-y-1 border-t pt-3")} data-memory-legend>
+    {(lines.length > 0 || file.marks?.truncated) && <div className={cn(meta, "mt-5 flex flex-wrap items-center gap-x-4 gap-y-1 border-t pt-3")} data-memory-legend>
+      {file.marks?.truncated && <span>{t("memory.loop.partial")}</span>}
       {lines.some((l) => l.kind === "changed") && <span className="inline-flex items-center gap-1.5"><span className="size-2.5 rounded-[3px] bg-changed/[0.3]" aria-hidden="true" />{t("memory.mark.legendChanged")}</span>}
       {lines.some((l) => l.kind === "check") && <span className="inline-flex items-center gap-1.5"><span className="size-2.5 rounded-[3px] bg-warn/[0.3]" aria-hidden="true" />{t("memory.mark.legendCheck")}</span>}
     </div>}

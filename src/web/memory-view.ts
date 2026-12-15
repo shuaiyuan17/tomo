@@ -1,3 +1,4 @@
+import { stat } from "node:fs/promises";
 import { MemoryReadError, type MemoryReader, type MemoryScan } from "../workspace/memory-reader.js";
 import {
   coreSize, descriptionProblem, isArchiveMemoryPath, isCoreMemoryPath, isIncomingMemoryPath, isJournalMemoryPath, isPeopleMemoryPath,
@@ -166,7 +167,7 @@ export class MemoryView {
     if (scan.missing) return out;
     const budget = new ReadBudget(this.limits);
     // Marks only for files on disk now (a finding on a file since deleted or moved is not shown, or counted).
-    const loopData = this.marks?.overview(onDiskOf(scan.files.map((f) => f.path)));
+    const loopData = this.marks?.overview(onDiskOf(scan.files.map((f) => f.path), !scan.truncated && await this.ignoresCase()));
     const markOf = (path: string) => loopData?.paths.get(path);
     // The core first: it is the one card the page always leads with.
     const core = scan.files.find((f) => f.path === "MEMORY.md") ?? scan.files.find((f) => isCoreMemoryPath(f.path) && !f.path.includes("/"));
@@ -296,7 +297,7 @@ export class MemoryView {
     if (readme) description = parseDescription((await this.reader.head(readme.path).catch(() => undefined))?.content ?? "");
     const page = own.slice(offset, offset + FOLDER_PAGE);
     const files: WebMemoryFileCard[] = [];
-    const marked = this.marks?.paths(onDiskOf(own.map((f) => f.path)));
+    const marked = this.marks?.paths(onDiskOf(own.map((f) => f.path), !scan.truncated && await this.ignoresCase()));
     for (const file of page) {
       let error: MemoryReadError | undefined;
       const read = await this.reader.head(file.path).catch((caught: unknown) => {
@@ -353,17 +354,38 @@ export class MemoryView {
     if (this.marks) {
       const dir = path.split("/").slice(0, -1).join("/");
       const siblings = await this.reader.scan(dir, { entries: 5000, ms: 300, depth: 0 }).catch(() => undefined);
-      marks = this.marks.file(path, file.content, onDiskOf([...(siblings?.files.map((f) => f.path) ?? []).filter((p) => p !== path), path]));
+      const complete = !!siblings && !siblings.truncated;
+      marks = this.marks.file(path, file.content, onDiskOf([...(siblings?.files.map((f) => f.path) ?? []).filter((p) => p !== path), path], complete && await this.ignoresCase()));
     }
     return { ...file, ...(description ? { description } : {}), category, ...(person ? { person } : {}), ...(marks ? { marks } : {}) };
   }
+
+  /**
+   * Whether the memory folder's disk ignores case (`memory` and `MEMORY` are the same folder): only then may a
+   * ledger path name a listed file spelled in another case. Asked once; unknown counts as no.
+   */
+  private async ignoresCase(): Promise<boolean> {
+    this.caseless ??= (async () => {
+      try {
+        const root = this.reader.root;
+        const swapped = root.replace(/[^/]+$/, (name) => name === name.toUpperCase() ? name.toLowerCase() : name.toUpperCase());
+        if (swapped === root) return false;
+        const [a, b] = await Promise.all([stat(root), stat(swapped)]);
+        return a.dev === b.dev && a.ino === b.ino;
+      } catch { return false; }
+    })();
+    return this.caseless;
+  }
+  private caseless?: Promise<boolean>;
 
   /** `/memory/checks`: the findings still to be handled on public files; none when there is no loop data. */
   async checks(): Promise<WebMemoryChecks> {
     if (!this.marks) return { checks: [], truncated: false };
     // Only files on disk now: a finding on one since deleted or moved away is not listed.
     const scan = await this.reader.scan();
-    return this.marks.checks(onDiskOf(scan.files.map((f) => f.path))) ?? { checks: [], truncated: false };
+    const list = this.marks.checks(onDiskOf(scan.files.map((f) => f.path), !scan.truncated && await this.ignoresCase())) ?? { checks: [], truncated: false };
+    // A partial scan may have missed the file a finding is on: the list says it may be incomplete.
+    return scan.truncated ? { ...list, truncated: true } : list;
   }
 }
 

@@ -127,7 +127,7 @@ describe("PublicMemoryMarks", () => {
     write(NOW.getTime() - HOUR, "turn", "Notes.md", "- x");
     check("deleted.md", "- y");
     // A disk that ignores case has notes.md only: the ledger's Notes.md is it.
-    const disk = onDiskOf(["notes.md"]);
+    const disk = onDiskOf(["notes.md"], true);
     const o = marks().overview(disk)!;
     expect([...o.paths.keys()]).toEqual(["notes.md"]);
     expect(o.loop.open).toBe(0);
@@ -135,9 +135,22 @@ describe("PublicMemoryMarks", () => {
     expect(marks().file("notes.md", "- x\n", disk)!.changed).toHaveLength(1);
   });
 
+  it("never hands a deleted file's marks to one differing only in case, on a disk that tells case apart", () => {
+    check("Notes.md", "- y");
+    expect(marks().checks(onDiskOf(["notes.md"], false))!.checks).toEqual([]);
+  });
+
+  it("says its numbers are partial only when a public row was left out, never for private ones", () => {
+    db.transaction(() => { for (let i = 0; i < 5001; i++) check(`private/p${i}.md`, null); });
+    expect(marks().overview()!.loop.truncated).toBeUndefined();
+    expect(marks().checks()!.truncated).toBe(false);
+    db.run("UPDATE memory_checks SET path = 'public' || id || '.md'");
+    expect(marks().overview()!.loop.truncated).toBe(true);
+  });
+
   it("keeps two files that differ only in case apart on a disk that tells them apart", () => {
     write(NOW.getTime() - HOUR, "turn", "Notes.md", "- same line");
-    const disk = onDiskOf(["Notes.md", "notes.md"]);
+    const disk = onDiskOf(["Notes.md", "notes.md"], false);
     expect([...marks().overview(disk)!.paths.keys()]).toEqual(["Notes.md"]);
     expect(marks().file("notes.md", "- same line\n", disk)!.changed).toEqual([]);
     expect(marks().file("Notes.md", "- same line\n", disk)!.changed).toHaveLength(1);
@@ -148,7 +161,7 @@ describe("PublicMemoryMarks", () => {
     db.run("INSERT INTO memory_writes (at, origin, tool, path, to_path) VALUES (?, 'turn', 'memory_move', 'Notes.md', 'notes.md')", NOW.getTime() - HOUR / 2);
     db.run("INSERT INTO memory_writes (at, origin, tool, path, to_path) VALUES (?, 'turn', 'memory_move', 'notes.md', 'private/notes.md')", NOW.getTime() - HOUR / 3);
     // A new public notes.md exists now.
-    const disk = onDiskOf(["notes.md"]);
+    const disk = onDiskOf(["notes.md"], false);
     expect(marks().checks(disk)!.checks).toEqual([]);
     expect(marks().overview(disk)!.loop.open).toBe(0);
   });
@@ -171,11 +184,11 @@ describe("PublicMemoryMarks", () => {
     // A finding and a move into private/ in the same millisecond, then a new public file at the old name.
     db.run(`INSERT INTO memory_checks (created_at, write_ids, first_write_at, path, lines, lens, verdict, reason, status) VALUES (?, '[]', ?, 'a.md', '- x', 'temporal', 'fail', 'r', 'open')`, NOW.getTime() - HOUR, NOW.getTime() - HOUR);
     db.run("INSERT INTO memory_writes (at, origin, tool, path, to_path) VALUES (?, 'turn', 'memory_move', 'a.md', 'private/a.md')", NOW.getTime() - HOUR);
-    expect(marks().checks(onDiskOf(["a.md"]))!.checks).toEqual([]);
+    expect(marks().checks(onDiskOf(["a.md"], false))!.checks).toEqual([]);
     // On a disk that tells case apart: notes.md moved to other.md says nothing about Notes.md, so Notes.md's finding is not moved there.
     check("Notes.md", "- y");
     db.run("INSERT INTO memory_writes (at, origin, tool, path, to_path) VALUES (?, 'turn', 'memory_move', 'notes.md', 'other.md')", NOW.getTime() - HOUR / 2);
-    expect(marks().checks(onDiskOf(["Notes.md", "other.md"]))!.checks).toEqual([]);
+    expect(marks().checks(onDiskOf(["Notes.md", "other.md"], false))!.checks).toEqual([]);
   });
 
   it("reduces an origin to its kind", () => {

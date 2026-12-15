@@ -140,6 +140,9 @@ export class PublicMemoryMarks {
       "SELECT id, at, path, to_path FROM memory_writes WHERE to_path IS NOT NULL ORDER BY at DESC, id DESC LIMIT ?", MOVES_MAX + 1);
     const movesCut = moveRows.length > MOVES_MAX;
     const knownSince = movesCut ? Number(moveRows[MOVES_MAX - 1].at) : -Infinity;
+    // Whether a public row was left out by a limit: the page says its numbers are partial. Never set by a private
+    // row (that would tell the page private files are busy); a row moved into private/ since may still count, as a bare flag.
+    let publicCut = false;
     // Matched case-folded (a disk may ignore case), each remembering its exact source.
     const moves = new Map<string, Array<{ id: number; at: number; from: string; to: string }>>();
     for (const m of moveRows.slice(0, MOVES_MAX).reverse()) {
@@ -155,7 +158,8 @@ export class PublicMemoryMarks {
      * disk that tells case apart, or this one on a disk that does not: either way it cannot be told, so nothing is shown).
      */
     const resolve = (path: string, at: number, id: number): string | undefined => {
-      if (at < knownSince) return undefined;
+      // At the oldest move read or before it, a move not read could apply (even one in that same millisecond).
+      if (at <= knownSince) { if (!isPrivateMemoryPath(path)) publicCut = true; return undefined; }
       let here = path; let from = { at, id };
       for (let hop = 0; hop <= MOVE_HOPS; hop++) {
         if (!here || isPrivateMemoryPath(here)) return undefined;
@@ -201,7 +205,10 @@ export class PublicMemoryMarks {
       const run = db.get<{ ended_at: number | null }>("SELECT ended_at FROM memory_runs WHERE job = 'verify' AND outcome = 'done' AND ended_at IS NOT NULL ORDER BY ended_at DESC LIMIT 1");
       if (run?.ended_at) lastRunAt = Number(run.ended_at);
     }
-    return { writes, checks, ...(lastRunAt !== undefined ? { lastRunAt } : {}), truncated: movesCut || writeRows.length > ROWS_MAX || checkRows.length > ROWS_MAX };
+    const left = writeRows[ROWS_MAX]; const leftCheck = checkRows[ROWS_MAX];
+    if (left && !isPrivateMemoryPath(String(left.path)) && !isPrivateMemoryPath(String(left.to_path ?? left.path))) publicCut = true;
+    if (leftCheck && !isPrivateMemoryPath(String(leftCheck.path))) publicCut = true;
+    return { writes, checks, ...(lastRunAt !== undefined ? { lastRunAt } : {}), truncated: publicCut };
   }
 
   /**
@@ -302,11 +309,12 @@ function loopOf(data: Snapshot, now: Date): PublicLoopSummary {
 
 /**
  * An {@link OnDisk} over the files a scan listed: a path is itself when listed;
- * else, when exactly one listed file differs from it only in case (a disk that
- * ignores case), that one; else none.
+ * else, on a disk that ignores case (and a complete scan: the caller says),
+ * the one listed file that differs from it only in case; else none.
  */
-export function onDiskOf(paths: readonly string[]): OnDisk {
+export function onDiskOf(paths: readonly string[], ignoresCase: boolean): OnDisk {
   const exact = new Set(paths);
+  if (!ignoresCase) return (path) => (exact.has(path) ? path : undefined);
   const folded = new Map<string, string[]>();
   for (const p of paths) { const k = foldPath(p); folded.set(k, [...(folded.get(k) ?? []), p]); }
   return (path) => {

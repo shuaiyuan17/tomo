@@ -20,7 +20,6 @@ import { TOMO_SESSION_KEY_ENV } from "../src/restart-reason.js";
 // How hooks are merged is tests/sdk-options-hooks-merge.test.ts.
 
 installAgentTestHooks();
-useMachineTempDir();
 
 const internalServer = { type: "sdk", name: "tomo-internal", instance: {} } as unknown as McpSdkServerConfigWithInstance;
 
@@ -583,6 +582,7 @@ describe("sdkOptions: a sub-session gets no silent-turn reminder", () => {
 });
 
 describe("sessionHookArgs: a task's own group folder", () => {
+  useMachineTempDir();
   const session = { isGroup: true, pluginDirs: () => [] };
   it("a group-scoped task's guard is told its parent group, not its task key", () => {
     resetConfig();

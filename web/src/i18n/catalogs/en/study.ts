@@ -27,7 +27,7 @@ export const study = {
     hiddenLines_one: "{{count}} line links to private memory and is not shown.", hiddenLines_other: "{{count}} lines link to private memory and are not shown.",
     searchHint: "Search memory (journals are not searched)",
     allOf: "All: {{section}}",
-    home: "Memory", back: "Back", all: "All", showMore: "Show more", yesterday: "Yesterday",
+    home: "Memory", back: "Back", all: "All", showMore: "Show more", yesterday: "Yesterday", staleFolder: "Part of this folder could not be read.", retry: "Try again",
     partial: "Memory is large: part of it is not shown here.",
     section: {
       you: "You", people: "People", groups: "Groups", topics: "Topics", folders: "Folders", journals: "Journal", other: "Other", tree: "All files",

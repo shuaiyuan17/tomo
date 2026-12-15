@@ -29,7 +29,7 @@ export const study = {
     hiddenLines_other: "有 {{count}} 行链接到私密记忆，未显示。",
     searchHint: "搜索记忆（不搜日记）",
     allOf: "全部{{section}}",
-    home: "记忆", back: "返回", all: "全部", showMore: "显示更多", yesterday: "昨天",
+    home: "记忆", back: "返回", all: "全部", showMore: "显示更多", yesterday: "昨天", staleFolder: "这个文件夹有一部分没能读取。", retry: "重试",
     partial: "记忆太多，这里只显示了一部分。",
     section: {
       you: "你", people: "人物", groups: "群", topics: "主题", folders: "文件夹", journals: "日记", other: "其他", tree: "全部文件",

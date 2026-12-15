@@ -52,6 +52,9 @@ describe("memory page places", () => {
   it("never shows a person's handles among the other fields, indented or not", () => {
     const fields = ["name: Sam", "  telegram: @sam", "imessage: sam@example.com", "role: friend", "description: d"];
     expect(otherFields(fields, true)).toEqual(["role: friend"]);
-    expect(otherFields(fields, false)).toEqual(["name: Sam", "  telegram: @sam", "imessage: sam@example.com", "role: friend"]);
+    // Not read as a person (no name the server accepts): its handles are still never shown.
+    expect(otherFields(fields, false)).toEqual(["name: Sam", "role: friend"]);
+    // An indented description is not the one shown above, so it stays among the fields.
+    expect(otherFields(["  description: d", "description: e"], false)).toEqual(["  description: d"]);
   });
 });

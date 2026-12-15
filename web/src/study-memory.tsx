@@ -475,13 +475,15 @@ function FolderView({ path, reload, overview, onOpen, onFolder }: { path: string
   const [pages, setPages] = useState<WebMemoryFolderPage[]>(() => folderPages.get(path) ?? []);
   const want = useRef(Math.max(1, pages.length));
   const building = useRef<WebMemoryFolderPage[]>([]);
+  // Reading the pages shown again: Show more waits until that is done.
+  const [syncing, setSyncing] = useState(pages.length > 0);
   useEffect(() => {
     folderPages.delete(path); folderPages.set(path, pages);
     while (folderPages.size > 20) folderPages.delete(folderPages.keys().next().value!);
   }, [path, pages]);
   const [page, retry] = useResource<WebMemoryFolderPage>(`/memory/folder?path=${encodeURIComponent(path)}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`, reload);
   const seen = useRef(reload);
-  if (seen.current !== reload) { seen.current = reload; want.current = Math.max(1, pages.length); building.current = []; if (cursor) setCursor(null); }
+  if (seen.current !== reload) { seen.current = reload; want.current = Math.max(1, pages.length); building.current = []; setSyncing(pages.length > 0); if (cursor) setCursor(null); }
   useEffect(() => {
     if (page.state !== "ready" || page.value.path !== path) return;
     const fresh = page.value; const built = building.current;
@@ -490,10 +492,11 @@ function FolderView({ path, reload, overview, onOpen, onFolder }: { path: string
     else if (built.at(-1)?.nextCursor === cursor) building.current = [...built, fresh];
     else return;
     if (building.current.length < want.current && fresh.nextCursor) setCursor(fresh.nextCursor);
-    else { want.current = building.current.length; setPages(building.current); }
+    else { want.current = building.current.length; setPages(building.current); setSyncing(false); }
   }, [page, cursor, path]);
+  const failed = page.state === "error" && pages.length > 0;
   const more = () => {
-    if (page.state === "error") { retry(); return; }
+    if (syncing) return;
     const next = pages.at(-1)?.nextCursor;
     if (!next) return;
     want.current = pages.length + 1; building.current = pages;
@@ -533,7 +536,9 @@ function FolderView({ path, reload, overview, onOpen, onFolder }: { path: string
         {m.month && <h3 className={cn(meta, "mt-2 mb-1.5 font-mono")}>{m.month}</h3>}
         {m.files.length > 0 && <FileList files={m.files} onOpen={onOpen} when={when} />}
       </div>)}
-      {last?.nextCursor && <button type="button" data-press="control" onClick={more} disabled={page.state === "loading"}
+      {failed && <p className={cn(meta, "m-0 flex items-center gap-2")} role="status">{t("memory.staleFolder")}
+        <button type="button" data-press="control" onClick={retry} className="text-primary hover:underline">{t("memory.retry")}</button></p>}
+      {last?.nextCursor && !failed && <button type="button" data-press="control" onClick={more} disabled={page.state === "loading" || syncing}
         className="mx-auto block rounded-lg px-3 py-1.5 text-[13px] text-primary hover:bg-foreground/[0.06]">{t("memory.showMore")}</button>}
     </div>}
   </Status>;
@@ -612,12 +617,14 @@ export function bodyOf(content: string): { body: string; offset: number; fields:
 
 /** Frontmatter lines the reader does not show otherwise: not the description (shown above), not a people record's own fields (handles never). */
 export function otherFields(fields: string[], person: boolean): string[] {
-  const shown = new Set(["description", ...(person ? ["name", "aliases", "timezone", "telegram", "imessage"] : [])]);
+  // Handles never, in any file; a people record's own fields are on its card.
+  const shown = new Set(["telegram", "imessage", ...(person ? ["name", "aliases", "timezone"] : [])]);
   const out: string[] = []; let skipping = false;
   for (const line of fields) {
     // Keys are read as the people parser reads them (trimmed), so an indented handle is still a handle.
     const key = /^([A-Za-z][\w-]*)\s*:/.exec(line.trim())?.[1]?.toLowerCase();
-    if (key !== undefined) skipping = shown.has(key);
+    // The description is shown above only when it starts a line (as the server reads it).
+    if (key !== undefined) skipping = shown.has(key) || (key === "description" && !/^\s/.test(line));
     else if (!/^\s/.test(line)) skipping = false;
     if (!skipping && line.trim()) out.push(line);
   }

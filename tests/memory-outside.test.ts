@@ -324,6 +324,12 @@ describe("review round 1", () => {
     let t = 0;
     const slow = await scanMemoryFilesAsync(mem, now, { yieldMs: 0, budgetMs: 5, clock: () => (t += 1) });
     expect(slow.complete).toBe(false);
+    // A shutdown ends it too, incomplete.
+    const stop = new AbortController();
+    setImmediate(() => stop.abort());
+    const stopped = await scanMemoryFilesAsync(mem, now, { yieldMs: 0, signal: stop.signal });
+    expect(stopped.complete).toBe(false);
+    expect(stopped.files.length).toBeLessThan(30);
   });
 });
 

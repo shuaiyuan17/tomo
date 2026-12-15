@@ -21,7 +21,7 @@ const MAX_NAME = 64;
 export function cleanName(raw: string): string {
   const text = raw.replace(/[\p{Cc}\p{Cf}]+/gu, " ").replace(/(?:^|\s)-{1,2}\w.*$|\S*=.*$/su, "").trim();
   // The kernel's own threads have a slash that is no path: "kworker/0:1", "ksoftirqd/3".
-  const name = /^\w+\/u?\d[\w:+-]*$/.test(text) ? text : text.slice(text.lastIndexOf("/") + 1).trim();
+  const name = /^(?:kworker|ksoftirqd|migration|cpuhp|idle_inject|irq|jbd2)\/[\w:+-]+$/.test(text) ? text : text.slice(text.lastIndexOf("/") + 1).trim();
   return [...name].slice(0, MAX_NAME).join("") || "?";
 }
 

@@ -96,11 +96,12 @@ export function systemSource(platform: NodeJS.Platform = process.platform, proc 
   const deadline = new Deadline();
   const mac = platform === "darwin", linux = platform === "linux";
   const tool = (file: string, args: string[]) => deadline.run(file, () => run(file, args));
+  const procFile = (name: string) => deadline.run(`${proc}/${name}`, () => read(`${proc}/${name}`));
   let pageSize: number | undefined;
   return {
     platform: mac ? "macos" : linux ? "linux" : "other",
     async cpuTimes() {
-      if (linux) { const text = await read(`${proc}/stat`); return text ? parseStat(text) : null; }
+      if (linux) { const text = await procFile("stat"); return text ? parseStat(text) : null; }
       const cores = cpus();
       if (!cores.length) return null;
       let busy = 0, total = 0;
@@ -115,13 +116,13 @@ export function systemSource(platform: NodeJS.Platform = process.platform, proc 
     uptimeSeconds() { try { return uptime(); } catch { return null; } },
     async memory() {
       if (mac) { const text = await tool("/usr/bin/vm_stat", []); return text ? parseVmStat(text, totalmem()) : null; }
-      if (linux) { const text = await read(`${proc}/meminfo`); return text ? parseMeminfo(text).memory : null; }
+      if (linux) { const text = await procFile("meminfo"); return text ? parseMeminfo(text).memory : null; }
       return null;
     },
     async strain() {
       if (mac) return parseSysctl(await tool("/usr/sbin/sysctl", ["vm.swapusage", "kern.memorystatus_vm_pressure_level"]) ?? "");
       if (linux) {
-        const [meminfo, psi] = await Promise.all([read(`${proc}/meminfo`), read(`${proc}/pressure/memory`)]);
+        const [meminfo, psi] = await Promise.all([procFile("meminfo"), procFile("pressure/memory")]);
         return { swap: meminfo ? parseMeminfo(meminfo).swap : null, pressure: psi ? parsePsi(psi) : null };
       }
       return { swap: null, pressure: null };
@@ -131,10 +132,10 @@ export function systemSource(platform: NodeJS.Platform = process.platform, proc 
       if (mac) { const text = await tool("/bin/ps", ["-axo", "pid=,ppid=,time=,rss=,ucomm="]); const list = parsePs(text ?? ""); return list.length ? list : null; }
       if (!linux) return null;
       return deadline.run("proc", async () => {
-        pageSize ??= parsePageSize(await read(`${proc}/self/smaps`) ?? "");
+        pageSize ??= parsePageSize(await procFile("self/smaps") ?? "");
         return readProc(proc, pageSize);
       });
     },
-    volume: (path) => deadline.run(`volume:${path}`, async () => readVolume(path, linux ? await read(`${proc}/self/mountinfo`) : null)),
+    volume: (path) => deadline.run(`volume:${path}`, async () => readVolume(path, linux ? await procFile("self/mountinfo") : null)),
   };
 }

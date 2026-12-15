@@ -64,8 +64,8 @@ describe("Linux readers", () => {
 it("keeps a name to one clean line, without a path", () => {
   expect(cleanName("/Users/someone/private/tool")).toBe("tool");
   expect(cleanName("kworker/0:1")).toBe("kworker/0:1");
-  expect(["private/key", "--token=secret", "tool --key abc", "TOKEN=abc", "ksoftirqd/3", "kworker/u8:2-events", "swift-frontend", "Code - Insiders"].map(cleanName))
-    .toEqual(["key", "?", "tool", "?", "ksoftirqd/3", "kworker/u8:2-events", "swift-frontend", "Code - Insiders"]);
+  expect(["private/key", "private/123", "--token=secret", "tool --key abc", "TOKEN=abc", "ksoftirqd/3", "kworker/u8:2-events", "swift-frontend", "Code - Insiders"].map(cleanName))
+    .toEqual(["key", "123", "?", "tool", "?", "ksoftirqd/3", "kworker/u8:2-events", "swift-frontend", "Code - Insiders"]);
   expect(cleanName("a\u0000b‮c")).toBe("a b c");
   expect(cleanName("x".repeat(500))).toHaveLength(64);
 });

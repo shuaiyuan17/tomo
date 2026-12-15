@@ -18,7 +18,11 @@
 // out of time, makes the scan incomplete, and an incomplete scan records
 // nothing; a file that cannot be read safely (a link, a hard link, one moved
 // while read, an I/O error) and everything under a linked folder keeps its
-// last known version.
+// last known version. So does a file larger than OUTSIDE_SCAN_MAX_FILE_BYTES:
+// it is not read at all (one synchronous read and hash of a huge file would
+// hold the event loop however the walk yields), so its edits go unreported
+// until it is back under the cap, and one that was never seen under it is
+// taken without a record once it is.
 //
 // The ledger itself shows edits too: a tool write whose before-version is not
 // the version the file was known to have means something else changed it in
@@ -54,11 +58,22 @@ export const OUTSIDE_SCAN_WALL_MS = 2 * 60 * 1000;
 /** The daemon's walk hands the event loop back at least this often. */
 export const OUTSIDE_SCAN_YIELD_MS = 10;
 
+/**
+ * A file larger than this is not read by the scan: it keeps its last known
+ * version, like a file that cannot be read safely (never recorded as changed
+ * or deleted for it). 16 times what the memory tools let a file grow to
+ * (MEMORY_FILE_HARD_KB), so only something dropped in by hand meets it; one
+ * read and hash of this much stays within about one yield interval.
+ */
+export const OUTSIDE_SCAN_MAX_FILE_BYTES = 1024 * 1024;
+
 /** One memory file as the scan saw it. `version` undefined: it exists but could not be read safely. */
 export interface ScannedFile {
   path: string;
   version?: string;
   bytes: number;
+  /** Over OUTSIDE_SCAN_MAX_FILE_BYTES: not read (no version). */
+  tooLarge?: true;
 }
 
 export interface MemoryScan {
@@ -117,17 +132,29 @@ function* walkSteps(root: string, overBudget: () => boolean, out: MemoryScan): G
         continue;
       }
       if (!scanCovers(rel)) continue;
+      if (st.size > OUTSIDE_SCAN_MAX_FILE_BYTES) {
+        // Present, not read: keeps its last version (never "deleted").
+        out.files.push({ path: rel, bytes: st.size, tooLarge: true });
+        yield;
+        continue;
+      }
       let version: string | undefined;
       let bytes = st.size;
+      let tooLarge = false;
       try {
-        const read = readMemoryFile(join(root, rel), root, false);
+        // Bounded even if the file grew since the lstat: one byte past the
+        // cap says it is over.
+        const read = readMemoryFile(join(root, rel), root, false, undefined, OUTSIDE_SCAN_MAX_FILE_BYTES + 1);
         if (read === null) continue;
-        if (!("refused" in read)) {
+        if ("refused" in read) { /* not known: keeps its last version */ } else if (read.partial) {
+          tooLarge = true;
+          bytes = Math.max(st.size, read.bytes.length);
+        } else {
           version = memoryVersion(read.bytes);
           bytes = read.bytes.length;
         }
       } catch { /* not known: keeps its last version */ }
-      out.files.push({ path: rel, bytes, ...(version !== undefined ? { version } : {}) });
+      out.files.push({ path: rel, bytes, ...(version !== undefined ? { version } : {}), ...(tooLarge ? { tooLarge: true as const } : {}) });
       yield;
     }
   };

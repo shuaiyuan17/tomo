@@ -377,6 +377,11 @@ export function openMemoryCheckSummary(db: TomoDb): { open: number; oldestAt: nu
  * past the ledger's text retention: they quote that write, and the ledger
  * drops its text then (pruneMemoryLedgerText), so the finding does too, not
  * a retention later. Returns how many rows it emptied. Throws on a database error.
+ *
+ * The text predicate is written exactly as the WHERE of the partial index
+ * memory_checks_text (migration 9): SQLite uses a partial index only when
+ * the query implies its WHERE, so a reworded predicate falls back to a full
+ * scan (tests/memory-checks-sql.test.ts holds the plan).
  */
 export function pruneMemoryCheckText(db: TomoDb, now: number, days = MEMORY_LEDGER_TEXT_DAYS): number {
   const cutoff = now - days * DAY_MS;
@@ -431,26 +436,53 @@ function correctionOverlap(a: string, b: string): boolean {
 export function attributeCorrection(db: TomoDb, id: number): number | undefined {
   const c = db.get<{ path: string; to_path: string | null; removed: string | null }>("SELECT path, to_path, removed FROM memory_writes WHERE id = ?", id);
   if (!c) return undefined;
-  let source: number | undefined;
-  if (c.removed && correctionLines(String(c.removed)).length > 0) {
-    const paths = new Set([String(c.to_path ?? c.path)]);
-    const earlier = db.all<{ id: number; origin: string; tool: string; path: string; to_path: string | null; added: string | null }>(
-      "SELECT id, origin, tool, path, to_path, added FROM memory_writes WHERE id < ? ORDER BY id DESC", id,
-    );
-    for (const w of earlier) {
-      if (w.tool === "move") {
-        if (w.to_path !== null && paths.has(String(w.to_path))) paths.add(String(w.path));
-        continue;
-      }
-      if (!paths.has(String(w.path)) || w.added === null || w.origin === OUTSIDE_ORIGIN) continue;
-      if (correctionOverlap(String(c.removed), String(w.added))) {
-        source = Number(w.id);
-        break;
-      }
-    }
-  }
+  const source = c.removed && correctionLines(String(c.removed)).length > 0
+    ? correctedSource(db, id, String(c.to_path ?? c.path), String(c.removed))
+    : undefined;
   db.run("UPDATE memory_writes SET correction = 1, corrects_write = ? WHERE id = ?", source ?? null, id);
   return source;
+}
+
+/** How many candidate rows one {@link correctedSource} query reads at a time. */
+const ATTRIBUTION_PAGE = 50;
+
+/**
+ * The latest write before `before` to `path` (followed back through moves)
+ * whose added lines overlap `removed`. Newest first, a page at a time, and
+ * only the rows that can matter: a move into a path being followed (it adds
+ * the move's source from there back), or a tools write to one of them that
+ * still has its text. Stops at the first overlap. Indexed by
+ * memory_writes_path and memory_writes_to_path (migration 9), so the cost
+ * is the followed files' history, not the ledger's.
+ */
+function correctedSource(db: TomoDb, before: number, path: string, removed: string): number | undefined {
+  const paths = [path];
+  let upper = before;
+  for (;;) {
+    const marks = paths.map(() => "?").join(", ");
+    const page = db.all<{ id: number; origin: string; tool: string; path: string; to_path: string | null; added: string | null }>(
+      `SELECT id, origin, tool, path, to_path, added FROM memory_writes
+       WHERE id < ? AND ((tool = 'move' AND to_path IN (${marks})) OR (tool != 'move' AND path IN (${marks}) AND added IS NOT NULL AND origin != ?))
+       ORDER BY id DESC LIMIT ${ATTRIBUTION_PAGE}`,
+      upper, ...paths, ...paths, OUTSIDE_ORIGIN,
+    );
+    let grew = false;
+    for (const w of page) {
+      upper = Number(w.id);
+      if (w.tool === "move") {
+        // The file was moved here from w.path: from this point back, follow
+        // that path too (the rest of this page was read without it).
+        if (!paths.includes(String(w.path))) {
+          paths.push(String(w.path));
+          grew = true;
+          break;
+        }
+        continue;
+      }
+      if (correctionOverlap(removed, String(w.added))) return Number(w.id);
+    }
+    if (!grew && page.length < ATTRIBUTION_PAGE) return undefined;
+  }
 }
 
 /** The owner's corrections since a time, by what the nightly check had made of the lines they corrected. */
@@ -475,16 +507,26 @@ export function correctionSummary(db: TomoDb, since: number): CorrectionSummary 
   const rows = db.all<{ id: number; at: number; path: string; to_path: string | null; removed: string | null; corrects_write: number | null }>(
     "SELECT id, at, path, to_path, removed, corrects_write FROM memory_writes WHERE correction = 1 AND at >= ? ORDER BY id", since,
   );
+  if (rows.length === 0) return out;
+  const sources = new Map<number, { id: number; origin: string; verified: string }>();
+  for (const c of rows) {
+    if (c.corrects_write === null || sources.has(Number(c.corrects_write))) continue;
+    const s = db.get<{ id: number; origin: string; verified: string }>("SELECT id, origin, verified FROM memory_writes WHERE id = ?", Number(c.corrects_write));
+    if (s) sources.set(Number(c.corrects_write), s);
+  }
+  // Which sources have a finding: one pass over the findings' write ids for
+  // all of them, not one per correction.
+  const withFinding = new Set(sources.size === 0 ? [] : db.all<{ id: number }>(
+    "SELECT DISTINCT w.value AS id FROM memory_checks, json_each(memory_checks.write_ids) AS w WHERE w.value IN (SELECT value FROM json_each(?))",
+    JSON.stringify([...sources.keys()]),
+  ).map((r) => Number(r.id)));
   for (const c of rows) {
     out.total++;
-    const s = c.corrects_write === null ? undefined : db.get<{ id: number; origin: string; verified: string }>(
-      "SELECT id, origin, verified FROM memory_writes WHERE id = ?", Number(c.corrects_write),
-    );
+    const s = c.corrects_write === null ? undefined : sources.get(Number(c.corrects_write));
     const kind = s ? String(s.origin).split(":")[0] : "unknown";
     out.byOrigin[kind] = (out.byOrigin[kind] ?? 0) + 1;
-    const onSource = s !== undefined && Number(db.get<{ n: number }>(
-      "SELECT count(*) AS n FROM memory_checks, json_each(memory_checks.write_ids) AS w WHERE w.value = ?", Number(s.id),
-    )?.n ?? 0) > 0;
+    const onSource = s !== undefined && withFinding.has(Number(s.id));
+    // Indexed by memory_checks_recheck (migration 9).
     const rechecked = c.removed !== null && db.all<{ lines: string | null }>(
       "SELECT lines FROM memory_checks WHERE kind = 'recheck' AND path = ? AND created_at < ? AND lines IS NOT NULL", String(c.to_path ?? c.path), Number(c.at),
     ).some((f) => correctionOverlap(String(f.lines), String(c.removed)));

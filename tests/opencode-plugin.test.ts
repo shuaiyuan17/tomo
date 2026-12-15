@@ -19,6 +19,7 @@ import {
   OPENCODE_SHELL,
   sessionShellVariables,
   tomoPlugin,
+  toolJsonSchema,
   type SessionBinding,
   type TomoPlugin,
 } from "../src/runtime/opencode/plugin.js";
@@ -603,6 +604,34 @@ describe("the context hook", () => {
     const tools = (await harness.fire("session context", context())).tools as Record<string, { description: string; input: any }>;
     expect(tools["tomo-internal_todo_add"]!.description).toBe("Add a todo (owner).");
     expect(tools["tomo-internal_todo_add"]!.input.required).toEqual(["title"]);
+  });
+
+  it("converts a tool's schema once, and hands every model call its own copy", async () => {
+    // Counts the conversions: z.object reads the shape's keys once per conversion.
+    let reads = 0;
+    const shape = new Proxy({ title: z.string(), priority: z.number().default(3) }, { ownKeys: (t) => { reads++; return Reflect.ownKeys(t); } });
+    const stable = defineTool("todo_add", "Add a todo (stable).", shape, async () => ({ content: [{ type: "text", text: "ok" }] }));
+    binding.set.hostTools = () => [stable];
+    const fresh = z.toJSONSchema(z.object({ title: z.string(), priority: z.number().default(3) }), { io: "input", unrepresentable: "any" });
+    const first = (await harness.fire("session context", context())).tools as Record<string, { input: any }>;
+    const afterFirst = reads;
+    expect(afterFirst).toBeGreaterThan(0);
+    expect(first["tomo-internal_todo_add"]!.input).toEqual(fresh);
+    // What OpenCode does with its copy does not reach the next call's.
+    first["tomo-internal_todo_add"]!.input.required.push("priority");
+    for (let i = 0; i < 3; i++) {
+      const next = (await harness.fire("session context", context())).tools as Record<string, { input: any }>;
+      expect(next["tomo-internal_todo_add"]!.input).toEqual(fresh);
+    }
+    expect(reads).toBe(afterFirst);
+    // A shape replaced on the same tool object is converted again.
+    (stable as { inputSchema: Record<string, z.ZodType> }).inputSchema = { title: z.string() };
+    expect(toolJsonSchema(stable)).toEqual(z.toJSONSchema(z.object({ title: z.string() }), { io: "input", unrepresentable: "any" }));
+  });
+
+  it("registers a tool with the validator zod puts beside its schema, which a copy would lose", () => {
+    // OpenCode checks a registered tool's arguments with `~standard` when it is there: defaults, trimming, unknown keys.
+    expect("~standard" in (harness.tools.get("tomo-internal_todo_add")!.input as object)).toBe(true);
   });
 
   it("takes `timeout` and `background` out of what the model is told about `shell`, and nothing out of another tool", async () => {

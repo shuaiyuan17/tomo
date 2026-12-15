@@ -16,7 +16,7 @@ afterAll(() => rmSync(ROOT, { recursive: true, force: true }));
 const { MemoryStore } = await import("../src/memory/store.js");
 const { MemoryLedger } = await import("../src/memory/ledger.js");
 const { openTomoDb, closeSharedTomoDbs, sharedTomoDb } = await import("../src/db/index.js");
-const { scanMemoryFiles, scanMemoryFilesAsync, recordOutsideEdits, planOutsideEdits, outsideScanBasis } = await import("../src/memory/outside.js");
+const { scanMemoryFiles, scanMemoryFilesAsync, recordOutsideEdits, planOutsideEdits, outsideScanBasis, OUTSIDE_SCAN_MAX_FILE_BYTES } = await import("../src/memory/outside.js");
 const { runMemoryVerify } = await import("../src/memory/verify.js");
 const { selectVerifyRows, agedOut } = await import("../src/memory/verify-input.js");
 const { fixMissing, insertMemoryChecks } = await import("../src/memory/checks.js");
@@ -411,5 +411,54 @@ describe("review round 3", () => {
     expect(db().all<{ path: string }>("SELECT path FROM memory_file_versions ORDER BY path").map((r) => r.path)).toEqual(["c.md"]);
     expect(scanNow().recorded).toBe(0);
     expect(outsideRows()).toEqual([]);
+  });
+});
+
+describe("a file too large to scan", () => {
+  const huge = () => topic(`${"- a line of an export dropped in by hand\n".repeat(Math.ceil(OUTSIDE_SCAN_MAX_FILE_BYTES / 40) + 10)}`);
+
+  it("is not read: it keeps its last version, never recorded as changed or deleted, and is not offered for the re-check", () => {
+    hand("a.md", topic("- a\n"));
+    hand("notes.md", topic("- small at first\n"));
+    scanNow();
+    const known = memoryVersion(topic("- small at first\n"));
+    // Grown past the cap by hand: not read, so not judged changed.
+    hand("notes.md", huge());
+    const scan = scanMemoryFiles(mem, now + MIN);
+    const big = scan.files.find((f) => f.path === "notes.md")!;
+    expect(big).toMatchObject({ tooLarge: true });
+    expect(big.version).toBeUndefined();
+    expect(big.bytes).toBeGreaterThan(OUTSIDE_SCAN_MAX_FILE_BYTES);
+    expect(scan.complete).toBe(true);
+    expect(scanNow()).toEqual({ baseline: false, recorded: 0, partial: false });
+    expect(outsideRows()).toEqual([]);
+    expect(db().get<{ version: string }>("SELECT version FROM memory_file_versions WHERE path = 'notes.md'")!.version).toBe(known);
+    // Still not read the next night: still nothing.
+    expect(scanNow().recorded).toBe(0);
+    // Back under the cap: the change since the last version read is recorded once.
+    hand("notes.md", topic("- trimmed by hand\n"));
+    expect(scanNow().recorded).toBe(1);
+    expect(outsideRows()).toMatchObject([{ path: "notes.md", tool: "write", before_version: known, after_version: memoryVersion(topic("- trimmed by hand\n")) }]);
+  });
+
+  it("present at the first baseline: remembered as present (version unknown), not reported when it shrinks", () => {
+    hand("big.md", huge());
+    expect(scanNow()).toEqual({ baseline: true, recorded: 0, partial: false });
+    expect(db().get<{ version: string }>("SELECT version FROM memory_file_versions WHERE path = 'big.md'")!.version).toBe("");
+    hand("big.md", topic("- small now\n"));
+    expect(scanNow().recorded).toBe(0);
+  });
+
+  it("the nightly run logs the count only; the dry run says how many were not read", async () => {
+    hand("a.md", topic("- a\n"));
+    scanNow();
+    hand("big.md", huge());
+    closeSharedTomoDbs();
+    expect(memoryVerifyDryRun({ dbPath, now: now + MIN, memoryDir: mem }).text).toContain(`1 file over ${OUTSIDE_SCAN_MAX_FILE_BYTES / 1024} KB not read (kept at their last known version)`);
+    now += MIN;
+    await runMemoryVerify({ dbPath, memoryDir: mem, memoryStore: reader, recall: { search: () => [], recall: () => ({ hits: [], matched: 0, scanned: 0 }), groups: () => [], recallGroup: () => ({ hits: [], matched: 0, scanned: 0 }) }, now: () => now, session: async () => {} });
+    const call = vi.mocked(log.info).mock.calls.find((c) => String(c[1]).includes("too large to scan"));
+    expect(call?.[0]).toEqual({ files: 1, maxBytes: OUTSIDE_SCAN_MAX_FILE_BYTES });
+    expect(JSON.stringify(vi.mocked(log.info).mock.calls)).not.toContain("big.md");
   });
 });

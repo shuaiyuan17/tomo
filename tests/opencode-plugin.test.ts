@@ -629,6 +629,11 @@ describe("the context hook", () => {
     expect(toolJsonSchema(stable)).toEqual(z.toJSONSchema(z.object({ title: z.string() }), { io: "input", unrepresentable: "any" }));
   });
 
+  it("registers a tool with the validator zod puts beside its schema, which a copy would lose", () => {
+    // OpenCode checks a registered tool's arguments with `~standard` when it is there: defaults, trimming, unknown keys.
+    expect("~standard" in (harness.tools.get("tomo-internal_todo_add")!.input as object)).toBe(true);
+  });
+
   it("takes `timeout` and `background` out of what the model is told about `shell`, and nothing out of another tool", async () => {
     const tools = (await harness.fire("session context", context())).tools as Record<string, { description: string; input: any }>;
     expect(Object.keys(tools.shell!.input.properties)).toEqual(["command"]);

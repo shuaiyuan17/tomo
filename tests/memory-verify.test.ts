@@ -17,7 +17,7 @@ const { MemoryLedger } = await import("../src/memory/ledger.js");
 const { MemoryRuns, readMemoryRuns } = await import("../src/memory/runs.js");
 const { localDateTag } = await import("../src/lcm/blocks.js");
 const { openTomoDb, closeSharedTomoDbs } = await import("../src/db/index.js");
-const { runMemoryVerify, memoryVerifyDue, memoryVerifyRunning, MemoryVerifyScheduler, storeRecallSource, VERIFY_NOTHING_TO_CHECK, VERIFY_NO_OWNER, VERIFY_ALREADY_RUNNING, VERIFY_NOT_RECORDED, VERIFY_STOPPED, VERIFY_LIVE_MS, VERIFY_FOUND_STALE, VERIFY_REPEATED_ERRORS, VERIFY_CLAIM_LOST, VERIFY_NOT_DUE, tidyVerifyRows } = await import("../src/memory/verify.js");
+const { runMemoryVerify, claimVerifyRun, memoryVerifyDue, memoryVerifyRunning, MemoryVerifyScheduler, storeRecallSource, VERIFY_NOTHING_TO_CHECK, VERIFY_NO_OWNER, VERIFY_ALREADY_RUNNING, VERIFY_NOT_RECORDED, VERIFY_STOPPED, VERIFY_LIVE_MS, VERIFY_FOUND_STALE, VERIFY_REPEATED_ERRORS, VERIFY_CLAIM_LOST, VERIFY_NOT_DUE, tidyVerifyRows } = await import("../src/memory/verify.js");
 const { VerifyUnavailableError, VerifySessionError, VERIFY_SESSION_REASONS } = await import("../src/memory/verify-session.js");
 const { buildVerifyTools, VERIFY_TOOL_NAMES, VERIFY_MEMORY_ACCESS } = await import("../src/mcp/verify-tools.js");
 const { VerifyReport } = await import("../src/memory/verify-report.js");
@@ -968,6 +968,20 @@ describe("input assembly", () => {
       expect(hasVerifyRows(db, now)).toBe(false);
       same(now);
     } finally { db.close(); }
+  });
+
+  it("the claim asks only whether there is a row: no change's text is read under the write lock", () => {
+    writer().writeFile(OWNER, "a.md", topic("- a\n"), "new");
+    const db = openTomoDb(dbPath);
+    const sqls: string[] = [];
+    const all = vi.spyOn(db, "all");
+    const get = vi.spyOn(db, "get");
+    try {
+      expect(claimVerifyRun(db, "2026-12-15", now)).toMatchObject({ runId: expect.any(Number) });
+      sqls.push(...[...all.mock.calls, ...get.mock.calls].map(([sql]) => String(sql)));
+    } finally { db.close(); }
+    expect(sqls.some((sql) => /FROM memory_writes/.test(sql))).toBe(true);
+    expect(sqls.filter((sql) => /\b(added|removed)\b/.test(sql))).toEqual([]);
   });
 
   it("the CLI's recall source reads a session store bound to the owner's key; a non-group key reads nothing for a group", () => {

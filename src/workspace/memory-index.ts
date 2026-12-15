@@ -225,8 +225,13 @@ export function readMemoryFile(abs: string, memoryDir: string, excludePrivate: b
     if (headBytes !== undefined) {
       // The first part only (the frontmatter is at the top): one bounded read,
       // whatever the size was at fstat (the file may be growing).
-      const head = Buffer.alloc(headBytes);
-      const n = readSync(fd, head, 0, headBytes, 0);
+      // The buffer is sized by the file, not the bound, unless it grew since.
+      let head = Buffer.alloc(Math.min(headBytes, st.size + 1));
+      let n = readSync(fd, head, 0, head.length, 0);
+      if (n === head.length && n < headBytes) {
+        head = Buffer.alloc(headBytes);
+        n = readSync(fd, head, 0, headBytes, 0);
+      }
       return n === headBytes ? { bytes: head.subarray(0, n), partial: true } : { bytes: head.subarray(0, n) };
     }
     return { bytes: readFileSync(fd) };

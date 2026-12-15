@@ -21,7 +21,8 @@
 // last known version. So does a file larger than OUTSIDE_SCAN_MAX_FILE_BYTES:
 // it is not read at all (one synchronous read and hash of a huge file would
 // hold the event loop however the walk yields), so its edits go unreported
-// until it is back under the cap.
+// until it is back under the cap, and one that was never seen under it is
+// taken without a record once it is.
 //
 // The ledger itself shows edits too: a tool write whose before-version is not
 // the version the file was known to have means something else changed it in

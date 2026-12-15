@@ -741,16 +741,25 @@ const jsonSchemas = new WeakMap<RuntimeTool, { shape: RuntimeTool["inputSchema"]
 
 /**
  * A tool's arguments as the JSON Schema OpenCode registers: the input side,
- * so an argument with a default is optional. The context hook asks for every
- * host tool before every model call, so the conversion is done once per tool
- * object (and again only if its shape is replaced); each caller gets its own
- * copy, since OpenCode owns what it is handed and the cached one must stay as
- * converted.
+ * so an argument with a default is optional. What zod returns also carries a
+ * hidden `~standard` validator, which OpenCode checks a registered tool's
+ * arguments with: a copy would lose it, so registration takes this one.
+ */
+function convertedSchema(tool: RuntimeTool): unknown {
+  return z.toJSONSchema(z.object(tool.inputSchema), { io: "input", unrepresentable: "any" });
+}
+
+/**
+ * {@link convertedSchema} as plain JSON, for what the model is shown. The
+ * context hook asks for every host tool before every model call, so the
+ * conversion is done once per tool object (and again only if its shape is
+ * replaced); each caller gets its own copy, since OpenCode owns what it is
+ * handed and the cached one must stay as converted.
  */
 export function toolJsonSchema(tool: RuntimeTool): unknown {
   const cached = jsonSchemas.get(tool);
   if (cached && cached.shape === tool.inputSchema) return structuredClone(cached.schema);
-  const schema = z.toJSONSchema(z.object(tool.inputSchema), { io: "input", unrepresentable: "any" });
+  const schema = convertedSchema(tool);
   jsonSchemas.set(tool, { shape: tool.inputSchema, schema });
   return structuredClone(schema);
 }
@@ -850,7 +859,7 @@ export function tomoPlugin(bindings: SessionBindings, options: TomoPluginOptions
               editor.add({
                 name: tool.name,
                 description: tool.description,
-                input: toolJsonSchema(tool),
+                input: convertedSchema(tool),
                 // A tool of its own in the model's list, never one behind Code Mode's `execute`.
                 options: { namespace: HOST_NAMESPACE, codemode: false },
                 execute: (input: unknown, context: { sessionID?: unknown } | undefined) => runHostTool(bindings, tool.name, input, context?.sessionID),

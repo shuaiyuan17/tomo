@@ -133,6 +133,8 @@ export class MemoryReader {
           directory = [];
           const handle = await opendir(join(this.root, relative));
           for await (const item of handle) {
+            // private/ by its spelled name is not even counted: the scan's limits must not tell it is there.
+            if (!relative && item.name.toLowerCase() === PRIVATE_MEMORY_SUBDIR) continue;
             directory.push(item);
             if (files.length + dirs.length + directory.length > max || Date.now() > deadline) { truncated = true; break; }
           }
@@ -159,11 +161,13 @@ export class MemoryReader {
         const after = await this.ancestors(chain);
         if (before.some((item, i) => item.dev !== after[i].dev || item.ino !== after[i].ino)) throw new MemoryReadError("invalid_path");
         files.push(...found.files.sort((x, y) => x.path.localeCompare(y.path)));
-        for (const sub of found.dirs.sort((x, y) => x.localeCompare(y))) {
+        // Every subfolder listed is named, even when there is no time left to go into it.
+        const subs = found.dirs.sort((x, y) => x.localeCompare(y));
+        dirs.push(...subs);
+        for (const sub of subs) {
+          if (depth >= maxDepth) { if (limits.depth === undefined) truncated = true; continue; }
           if (files.length + dirs.length >= max || Date.now() > deadline) { truncated = true; return; }
-          dirs.push(sub);
-          if (depth < maxDepth) await walk(sub, depth + 1);
-          else if (limits.depth === undefined) truncated = true;
+          await walk(sub, depth + 1);
         }
       };
       await walk(base.join("/"), 0);

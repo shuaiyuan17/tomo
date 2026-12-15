@@ -402,8 +402,13 @@ async function judge(binding: SessionBinding | undefined, event: { tool?: unknow
  * guards (a path under `~` was refused before this).
  *
  * This is a look before the read, not a lock: a file removed by somebody else
- * between the two still falls through to the sibling. Guards over single
- * files (group sessions, not this stage) cannot rest on it alone.
+ * between the two still falls through to the sibling. Group sessions run here
+ * too (`runtimes.opencode.groups`), and most of their guards are over whole
+ * directories, which that does not affect. The exception is the deny prefixes
+ * in Tomo's home (`TOMO_HOME_DENY_PREFIXES`, agent/group-fs-policy.ts), single
+ * files by name: a group turn can create or remove a file beside them only
+ * when the workspace is Tomo's home (or contains it), and in that setup the
+ * window between this look and the read is a known gap, not closed here.
  */
 function missingRead(tool: string, calls: readonly ToolCall[], workspaceDir: string): string | undefined {
   if (tool !== "read") return undefined;

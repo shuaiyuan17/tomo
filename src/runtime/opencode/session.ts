@@ -191,10 +191,12 @@ export interface OpencodeSessionDeps {
   onToolResult?: (toolName: string, content: unknown, isError: boolean, turn?: ReplyContext) => void;
   /** One row per execution for the usage ledger. */
   recordUsage?: UsageRecorder;
-  /** Force-compact the context after the provider refused a request as too long (`window`: its size, when known). See OVERFLOW. */
   /** The turn's prompt was stored, under `id` when the host said (`sessions.prompt`'s answer); undefined first, as the prompt is sent. */
   onPromptStored?: (id: string | undefined) => void;
-  /** `onRound`: a stretch was written (the inactivity clock restarts). */
+  /**
+   * Force-compact the context after the provider refused a request as too long (`window`: its size, when known). See OVERFLOW.
+   * `onRound`: a stretch was written (the inactivity clock restarts).
+   */
   recoverOverflow?: (window: number | undefined, signal: AbortSignal, onRound: () => void) => Promise<ForceCompactOutcome | null>;
 }
 
@@ -403,15 +405,12 @@ export class OpencodeSession implements RuntimeSession {
       turn.promptSent = true;
       // The last turn's prompt id is not this turn's boundary: until this one's is known, the context's fallback rule applies.
       this.deps.onPromptStored?.(undefined);
-      const admitted = Promise.resolve().then(() => this.deps.host.sessions.prompt({ sessionID: this.deps.sessionID, text: turn.options.text, ...(files.length > 0 ? { files } : {}) }));
-      trackOwnPrompt(turn, admitted);
+      const admitted = this.sendPrompt(turn, turn.options.text, files);
       // The id the prompt is stored under: where the turn in flight starts, for a forced compaction (context.ts).
       void admitted.then((stored) => {
         const id = (stored as { id?: unknown } | null)?.id;
         if (this.current === turn) this.deps.onPromptStored?.(typeof id === "string" ? id : undefined);
       }, () => {});
-      const out: Promise<void> = admitted.then(() => {}, () => {}).then(() => { if (this.promptOut === out) this.promptOut = undefined; });
-      this.promptOut = out;
       await admitted;
       // A Stop that came before the host had the prompt interrupted nothing: now there is something to interrupt.
       if (this.current === turn && turn.stopRequested) void this.fireInterrupt();
@@ -424,10 +423,6 @@ export class OpencodeSession implements RuntimeSession {
         if (turn.stopRequested) void this.fireInterrupt();
         return;
       }
-      // The host says it did not take the prompt. It may have started it all the same, with the event still on its
-      // way: so the message is not one to send again (handed over, an error result), and the session goes (closing
-      // interrupts), so no later turn of it can read that execution's events. The host's words are an entry of their
-      // own, after Tomo's: whatever they say, the result is not one the manager reads as a resume that found nothing.
       this.promptNotTaken(err);
       return;
     }
@@ -737,10 +732,7 @@ export class OpencodeSession implements RuntimeSession {
     const changed = !!outcome && (outcome.pruned !== null || outcome.summarized.length > 0 || outcome.archived.length > 0);
     if (!changed) return false;
     this.executing = true;
-    const admitted = Promise.resolve().then(() => this.deps.host.sessions.prompt({ sessionID: this.deps.sessionID, text: overflowNote(outcome!, !isTaskSessionKey(this.deps.key)) }));
-    trackOwnPrompt(turn, admitted);
-    const out: Promise<void> = admitted.then(() => {}, () => {}).then(() => { if (this.promptOut === out) this.promptOut = undefined; });
-    this.promptOut = out;
+    const admitted = this.sendPrompt(turn, overflowNote(outcome!, !isTaskSessionKey(this.deps.key)));
     try {
       await admitted;
     } catch (err) {
@@ -752,6 +744,19 @@ export class OpencodeSession implements RuntimeSession {
     }
     if (this.current === turn && turn.stopRequested) void this.fireInterrupt();
     return true;
+  }
+
+  /**
+   * One prompt call of `turn`: its inbox id is kept as the turn's own
+   * (`trackOwnPrompt`), and the call is `promptOut` until it settles. The
+   * call's own promise, for the caller to read its answer or failure.
+   */
+  private sendPrompt(turn: Turn, text: string, files: PromptFile[] = []): Promise<unknown> {
+    const admitted = Promise.resolve().then(() => this.deps.host.sessions.prompt({ sessionID: this.deps.sessionID, text, ...(files.length > 0 ? { files } : {}) }));
+    trackOwnPrompt(turn, admitted);
+    const out: Promise<void> = admitted.then(() => {}, () => {}).then(() => { if (this.promptOut === out) this.promptOut = undefined; });
+    this.promptOut = out;
+    return admitted;
   }
 
   /**
@@ -1340,7 +1345,6 @@ function isExecutionEnd(type: string): boolean {
   return type === "session.execution.succeeded" || type === "session.execution.failed" || type === "session.execution.interrupted";
 }
 
-/** A step's tokens and cost into the turn's totals. `output` and `reasoning` are separate counts in OpenCode; both are output. */
 /** The running step's calls are tool calls of the turn: each is counted once. */
 function countCalls(turn: Pick<Turn, "tools" | "pendingCalls" | "countedCalls">): void {
   for (const id of turn.pendingCalls) {
@@ -1350,6 +1354,7 @@ function countCalls(turn: Pick<Turn, "tools" | "pendingCalls" | "countedCalls">)
   turn.pendingCalls.clear();
 }
 
+/** A step's tokens and cost into the turn's totals. `output` and `reasoning` are separate counts in OpenCode; both are output. */
 function addStep(turn: Turn, data: Record<string, unknown>): void {
   const count = (value: unknown): number => (typeof value === "number" && Number.isFinite(value) && value > 0 ? value : 0);
   const tokens = (data.tokens ?? {}) as { input?: unknown; output?: unknown; reasoning?: unknown; cache?: { read?: unknown; write?: unknown } };

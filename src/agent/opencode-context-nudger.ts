@@ -4,12 +4,8 @@ import type { OpencodeContext } from "../runtime/opencode/index.js";
 import { isTaskSessionKey } from "../sessions/keys.js";
 import { formatTomoEvent } from "../tomo-event.js";
 import type { CronTurnOptions } from "./agent-turn-types.js";
-import { decideContextNudge, type ContextNudgeLatch } from "./context-nudge.js";
+import { COMPACT_NUDGE_PCT, decideContextNudge, PRUNE_NUDGE_MIN_FRAC, type ContextNudgeLatch } from "./context-nudge.js";
 import type { QueryResult } from "./live-session.js";
-
-// The same rungs as the Claude session's ladder (context-nudger.ts).
-const COMPACT_NUDGE_PCT = 80;
-const PRUNE_NUDGE_MIN_FRAC = 0.10;
 
 /**
  * The context nudges of a session on OpenCode: the ladder of the Claude

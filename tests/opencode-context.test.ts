@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { config } from "../src/config.js";
 import { log } from "../src/logger.js";
-import { OpencodeContextStore, readOpencodeSummaryBlocks, coveredThrough, EMPTY_CONTEXT, ContextStoreError, type ContextBlock, type ContextState } from "../src/runtime/opencode/context-store.js";
+import { OpencodeContextStore, EMPTY_CONTEXT, ContextStoreError, type ContextBlock, type ContextState } from "../src/runtime/opencode/context-store.js";
 import { renderView, prunedPlaceholder, blockText, ContextViewError, conversationView, withBlock, prunable, selectForcedStretch, summaryInput, INSTRUCTION_CARRY_CHARS } from "../src/runtime/opencode/context-view.js";
 import { OpencodeContext, OpencodeContexts, ContextUnavailableError, type BrokenRecord } from "../src/runtime/opencode/context.js";
 import { FORCE_COMPACT_MAX_ROUNDS } from "../src/lcm/force-compact.js";
@@ -248,9 +248,7 @@ describe("OpencodeContextStore", () => {
     const state: ContextState = { blocks: [block({ tag: "daily 2026-12-01", level: "daily", period: "2026-12-01" })], pruned: [{ through: "m5", minChars: 500, images: false }] };
     new OpencodeContextStore(sub).write("chat:1", "ses_2", state);
     expect(new OpencodeContextStore(sub).read("chat:1", "ses_2")).toEqual(state);
-    expect(coveredThrough(state)).toBe("m3");
-    expect(readOpencodeSummaryBlocks(sub, "chat:1", "ses_2")).toEqual(state.blocks);
-    expect(readOpencodeSummaryBlocks(sub, "chat:1", "ses_none")).toEqual([]);
+    expect(new OpencodeContextStore(sub).read("chat:1", "ses_none")).toEqual(EMPTY_CONTEXT);
     // The chat id is not in the file name.
     expect(new OpencodeContextStore(sub).path("chat:1", "ses_2")).not.toContain("chat");
   });
@@ -295,7 +293,6 @@ describe("OpencodeContextStore", () => {
     chmodSync(sub, 0o000);
     try {
       expect(() => store.read("k", "ses_e")).toThrow(/cannot be read/);
-      expect(() => readOpencodeSummaryBlocks(sub, "k", "ses_e")).toThrow(ContextStoreError);
     } finally {
       chmodSync(sub, 0o700);
     }

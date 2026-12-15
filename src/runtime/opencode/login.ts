@@ -27,7 +27,7 @@ import { lstatSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { loadNodeSqlite, type SqliteModule } from "../../db/sqlite.js";
 import { isEnoent } from "../../fs-utils.js";
-import { hostCreateOptions } from "./host.js";
+import { hostCreateOptions, missingCalls } from "./host.js";
 import { loadOpencode } from "./load.js";
 
 export const OPENAI_INTEGRATION = "openai";
@@ -106,7 +106,7 @@ export async function openLoginHost(options: OpenLoginHostOptions): Promise<{ ho
     // The catalog is not needed to sign in.
     fetchModels: false,
   }));
-  const missing = missingLoginCalls(raw);
+  const missing = missingCalls(raw, LOGIN_HOST_CALLS);
   if (missing.length > 0) {
     await (raw as { close?: () => Promise<void> } | null)?.close?.().catch(() => {});
     throw new Error(`The OpenCode host lacks ${missing.join(", ")}: this is not the runtime Tomo was built for`);
@@ -127,14 +127,6 @@ export async function openLoginHost(options: OpenLoginHostOptions): Promise<{ ho
       close: () => host.close(),
     },
   };
-}
-
-/** Which of `LOGIN_HOST_CALLS` `host` does not have as a function. */
-export function missingLoginCalls(host: unknown): string[] {
-  return LOGIN_HOST_CALLS.filter((path) => {
-    const value = path.split(".").reduce<unknown>((at, key) => (at !== null && (typeof at === "object" || typeof at === "function") ? (at as Record<string, unknown>)[key] : undefined), host);
-    return typeof value !== "function";
-  });
 }
 
 export interface LoginIo {

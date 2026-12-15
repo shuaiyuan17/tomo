@@ -25,12 +25,13 @@ export interface ReportedVerdict {
 /** One entry of `report_checks`: one change, or several changes to one file judged together. */
 export type ReportedEntry = { ids: number[] } & Partial<Record<MemoryCheckLens, ReportedVerdict>>;
 
-/** Stored text is cut to these many characters (a runaway quote cannot fill the table). */
-const REASON_MAX = 1000;
-const EVIDENCE_MAX = 1000;
-const LINES_MAX = 4000;
+/** Stored text is cut to these many characters (a runaway quote cannot fill the table). Shared with the re-check (recheck.ts). */
+export const REASON_MAX = 1000;
+export const EVIDENCE_MAX = 1000;
+export const LINES_MAX = 4000;
 
-function clip(text: string | undefined, max: number): string | undefined {
+/** `text` trimmed and cut to `max` characters (marked with …); undefined when empty. */
+export function clip(text: string | undefined, max: number): string | undefined {
   const t = text?.trim();
   if (!t) return undefined;
   const chars = Array.from(t);

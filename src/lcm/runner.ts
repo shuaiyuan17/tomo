@@ -340,11 +340,6 @@ export class RollupRunner {
   /** Where each memory step's outcome is recorded (`memory_runs`, `tomo memory status`). */
   private runs: Pick<MemoryRuns, "begin" | "finish" | "skipped" | "closeInterrupted" | "lastRunId">;
   /**
-   * Outcomes whose `finish` could not be written: run id → what to write.
-   * Tried again at the start of the next check (the next timer, never a
-   * loop), so a row is not left `running` until a restart fails it.
-   */
-  /**
    * The last run id an earlier process can own: read at start (or, if the
    * database could not be read then, on the first retry that can, with this
    * process's own runs left out by id). Undefined until read.
@@ -354,6 +349,11 @@ export class RollupRunner {
   private ownRuns = new Set<number>();
   /** The earlier process's unfinished runs have been closed (see closeInterrupted). */
   private interruptedClosed = false;
+  /**
+   * Outcomes whose `finish` could not be written: run id → what to write.
+   * Tried again at the start of the next check (the next timer, never a
+   * loop), so a row is not left `running` until a restart fails it.
+   */
   private unfinished = new Map<number, { outcome: Parameters<MemoryRuns["finish"]>[1]; reason?: string; endedAt: number }>();
 
   constructor(agent: Agent, cooldowns?: NudgeCooldownStore, memory?: Partial<MemoryPassDeps>, runs?: Pick<MemoryRuns, "begin" | "finish" | "skipped" | "closeInterrupted" | "lastRunId">) {

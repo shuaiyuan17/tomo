@@ -91,7 +91,7 @@ export class MemoryRuns {
    * Returns false when the row could not be updated: the caller keeps the
    * outcome and tries again later (never in a loop).
    */
-  finish(id: number | undefined, outcome: Exclude<MemoryRunOutcome, "running">, reason?: string, endedAt?: number, counts?: { checked: number; found: number }): boolean {
+  finish(id: number | undefined, outcome: Exclude<MemoryRunOutcome, "running">, reason?: string, endedAt?: number): boolean {
     if (id === undefined) return true;
     return this.guarded("finish", false, (db) => {
       const row = db.get<{ job: string; period: string; started_at: number }>("SELECT job, period, started_at FROM memory_runs WHERE id = ?", id);
@@ -101,8 +101,8 @@ export class MemoryRuns {
         ? Number(db.get<{ n: number }>("SELECT count(*) AS n FROM memory_writes WHERE origin = ? AND at >= ? AND at <= ?",
           memoryRunOrigin(row.job, row.period), row.started_at, ended)?.n ?? 0)
         : null;
-      db.run("UPDATE memory_runs SET ended_at = ?, outcome = ?, reason = ?, writes = ?, checked = ?, found = ? WHERE id = ?",
-        ended, outcome, reason ?? null, writes, counts?.checked ?? null, counts?.found ?? null, id);
+      db.run("UPDATE memory_runs SET ended_at = ?, outcome = ?, reason = ?, writes = ? WHERE id = ?",
+        ended, outcome, reason ?? null, writes, id);
       return true;
     });
   }
@@ -110,16 +110,17 @@ export class MemoryRuns {
   /**
    * A run that did not happen, with why: one finished row, once per job,
    * period and reason (a nudge asked again every hour, or a day two forced
-   * compactions took, is still one skip).
+   * compactions took, is still one skip). Not for `verify`: the nightly
+   * check records its own skips when it claims a run (memory/verify.ts).
    */
-  skipped(job: MemoryRunJobName, period: string, reason: string): void {
+  skipped(job: Exclude<MemoryRunJobName, "verify">, period: string, reason: string): void {
     this.guarded("skip", undefined, (db) => {
       const at = this.now();
       db.run(
         `INSERT INTO memory_runs (job, period, started_at, ended_at, outcome, reason, writes)
          SELECT ?, ?, ?, ?, 'skipped', ?, ?
          WHERE NOT EXISTS (SELECT 1 FROM memory_runs WHERE job = ? AND period = ? AND outcome = 'skipped' AND reason = ?)`,
-        job, period, at, at, reason, job === "verify" ? null : 0, job, period, reason,
+        job, period, at, at, reason, 0, job, period, reason,
       );
     });
   }

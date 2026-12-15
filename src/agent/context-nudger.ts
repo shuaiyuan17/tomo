@@ -5,20 +5,10 @@ import { isGroupSessionKey } from "../sessions/keys.js";
 import { resolveBlockRange } from "../lcm/blocks.js";
 import { pruneTools } from "../lcm/index.js";
 import { formatTomoEvent } from "../tomo-event.js";
-import { decideContextNudge, type ContextNudgeLatch } from "./context-nudge.js";
+import { COMPACT_NUDGE_PCT, decideContextNudge, PRUNE_NUDGE_MIN_FRAC, type ContextNudgeLatch } from "./context-nudge.js";
 import type { QueryResult } from "./live-session.js";
 import { usesLcmCompact } from "./sdk-options.js";
 import type { CronTurnOptions } from "./agent-turn-types.js";
-
-// Context-usage percentage at which the nudge escalates from a daily rollup
-// (config.lcm.nudgeAtPct) to a full lcm compact.
-const COMPACT_NUDGE_PCT = 80;
-
-// Prune-first only when the dry run shows enough reclaimable volume to
-// plausibly drop usage below the reset threshold; otherwise skip straight to
-// the daily rollup rung. chars/4 is fine here because tool output is mostly
-// ASCII (JSON, logs, file contents).
-const PRUNE_NUDGE_MIN_FRAC = 0.10;
 
 /** How an owner-requested compact ended, as far as the harness can tell. */
 export type CompactOutcome = "done" | "unverified" | "failed";

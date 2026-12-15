@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { openTomoDb, type TomoDb } from "../src/db/index.js";
-import { originKind, PublicMemoryMarks } from "../src/memory/public-marks.js";
+import { onDiskOf, originKind, PublicMemoryMarks } from "../src/memory/public-marks.js";
 
 // The web's only way to the memory loop's tables: line numbers, times, kinds
 // of turn, lenses and statuses, never the text the tables hold, never a
@@ -123,14 +123,34 @@ describe("PublicMemoryMarks", () => {
     expect(marks().overview()!.paths.get("health-notes.md")).toEqual({ changedAt: NOW.getTime() - HOUR / 4, openChecks: 0 });
   });
 
-  it("drops paths the caller says are gone, and matches paths as the disk does (case-folded)", () => {
+  it("drops paths no longer on disk, and names a file as the disk spells it", () => {
     write(NOW.getTime() - HOUR, "turn", "Notes.md", "- x");
     check("deleted.md", "- y");
-    const o = marks().overview((path) => path !== "deleted.md")!;
+    // A disk that ignores case has notes.md only: the ledger's Notes.md is it.
+    const disk = onDiskOf(["notes.md"]);
+    const o = marks().overview(disk)!;
     expect([...o.paths.keys()]).toEqual(["notes.md"]);
     expect(o.loop.open).toBe(0);
-    expect(marks().checks((path) => path !== "deleted.md")!.checks).toEqual([]);
-    expect(marks().file("notes.md", "- x\n")!.changed).toHaveLength(1);
+    expect(marks().checks(disk)!.checks).toEqual([]);
+    expect(marks().file("notes.md", "- x\n", disk)!.changed).toHaveLength(1);
+  });
+
+  it("keeps two files that differ only in case apart on a disk that tells them apart", () => {
+    write(NOW.getTime() - HOUR, "turn", "Notes.md", "- same line");
+    const disk = onDiskOf(["Notes.md", "notes.md"]);
+    expect([...marks().overview(disk)!.paths.keys()]).toEqual(["Notes.md"]);
+    expect(marks().file("notes.md", "- same line\n", disk)!.changed).toEqual([]);
+    expect(marks().file("Notes.md", "- same line\n", disk)!.changed).toHaveLength(1);
+  });
+
+  it("follows a rename that only changes case, then a move into private/: the old finding never comes back", () => {
+    check("Notes.md", "- a");
+    db.run("INSERT INTO memory_writes (at, origin, tool, path, to_path) VALUES (?, 'turn', 'memory_move', 'Notes.md', 'notes.md')", NOW.getTime() - HOUR / 2);
+    db.run("INSERT INTO memory_writes (at, origin, tool, path, to_path) VALUES (?, 'turn', 'memory_move', 'notes.md', 'private/notes.md')", NOW.getTime() - HOUR / 3);
+    // A new public notes.md exists now.
+    const disk = onDiskOf(["notes.md"]);
+    expect(marks().checks(disk)!.checks).toEqual([]);
+    expect(marks().overview(disk)!.loop.open).toBe(0);
   });
 
   it("on the core, leaves out a finding on a line it withholds (a link into private/), or one whose lines retention dropped", () => {

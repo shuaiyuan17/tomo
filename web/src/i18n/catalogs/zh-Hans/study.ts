@@ -74,10 +74,11 @@ export const study = {
       bannerMeta: "{{when}}，{{status}}", bannerNote: "{{agent}} 下次整理时会处理；原因和证据只在私聊里看。",
       noLine: "指向的行后来改过了",
       legendChanged: "最近 7 天改过的行", legendCheck: "核对发现指向的行",
-      note: "{{when}} · {{origin}}",
+      note: "{{when}} · {{origin}}", verdictStatus: "{{verdict}}，{{status}}",
     },
     lens: { evidence: "证据", temporal: "时间", preservation: "保留", placement: "位置", other: "其他" },
     status: { open: "待处理", parked: "先搁着", "waiting-owner": "等你定" },
+    verdict: { fail: "没通过", hold: "存疑" },
     origin: { turn: "当轮写入", pass: "每日整理", upkeep: "每周整理", group: "群里写入", task: "子任务写入", outside: "工具外改动", other: "写入" },
   },
   mcp: {

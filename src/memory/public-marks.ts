@@ -18,8 +18,11 @@
 // trailing space, and only a line found exactly once counts).
 //
 // The database is opened read-only, once per request, with a short busy
-// timeout; a database without these tables (an older one, or none yet) has no
-// marks.
+// timeout, and reads at most a bounded number of rows; a write's text is read
+// only for the one file a request opens. A database without these tables (an
+// older one, or none yet) has no marks. A path names a file on disk through
+// the caller's `OnDisk` (exact, or the one spelling a case-ignoring disk has),
+// so two files differing only in case keep their own marks.
 import { existsSync } from "node:fs";
 import { openTomoDb, type TomoDb } from "../db/index.js";
 import { foldPath } from "../agent/permission-paths.js";
@@ -31,8 +34,12 @@ export const PUBLIC_MARKS_CHANGED_DAYS = 7;
 const DAY_MS = 24 * 60 * 60 * 1000;
 /** At most this many findings are listed. */
 const CHECK_LIST_MAX = 500;
-/** A move chain is followed this far. */
-const MOVE_HOPS = 32;
+/** A move chain is followed this far; a longer one is treated as gone (never shown). */
+const MOVE_HOPS = 64;
+/** At most this many recent writes and unresolved findings are read per request (newest first). */
+const ROWS_MAX = 5000;
+/** A finding's quoted lines are read up to this many characters (to number them); a longer quote on the core is left out. */
+const QUOTE_MAX = 8192;
 /** A web request never waits long on a lock the daemon holds. */
 const BUSY_MS = 200;
 
@@ -58,8 +65,13 @@ export interface PublicLoopSummary {
   /** Public files changed since local midnight, and public files changed outside the memory tools in the last 7 days. */
   changedToday: number; outside: number;
 }
-/** Whether a path (as the ledger spells it, resolved through moves) is on disk now; absent: not asked. */
-export type PathExists = (path: string) => boolean;
+/**
+ * The file on disk now that a path (as the ledger spells it, resolved through
+ * moves) names: itself, or on a disk that ignores case the one spelling it
+ * there; undefined when there is none (deleted, moved away). Absent: paths are
+ * taken as they are.
+ */
+export type OnDisk = (path: string) => string | undefined;
 
 export function originKind(origin: string): PublicWriteOrigin {
   if (origin === "turn" || origin === "outside") return origin;
@@ -91,15 +103,15 @@ function spanOf(quoted: string, lines: Map<string, number>): { from: number; to:
   return { from: at[0], to: at.at(-1)! };
 }
 
-interface Write { at: number; origin: string; path: string; added: string | null; verified: string }
+interface Write { id: number; at: number; origin: string; path: string; verified: string; move: boolean }
 interface Check { id: number; createdAt: number; path: string; lines: string | null; lens: string; verdict: string; status: PublicCheckStatus }
-/** What one read of the tables holds: paths already followed through their moves, private ones and the core's withheld findings dropped. */
-interface Snapshot { writes: Write[]; checks: Check[]; lastRunAt?: number }
+/** What one read of the tables holds: paths already followed through their moves and mapped to disk, private ones and the core's withheld findings dropped. */
+interface Snapshot { writes: Write[]; checks: Check[]; lastRunAt?: number; truncated: boolean }
 
 export class PublicMemoryMarks {
   constructor(private readonly dbPath: string, private readonly now: () => Date = () => new Date()) {}
 
-  private snapshot(): Snapshot | undefined {
+  private read<T>(fn: (db: TomoDb, tables: Set<string>) => T): T | undefined {
     if (!existsSync(this.dbPath)) return undefined;
     let db: TomoDb | undefined;
     try {
@@ -108,54 +120,7 @@ export class PublicMemoryMarks {
         "SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('memory_writes', 'memory_checks', 'memory_runs')",
       ).map((r) => r.name));
       if (!tables.has("memory_writes")) return undefined;
-      // Every move, oldest first: a path is where its file went after it.
-      const moves = new Map<string, Array<{ at: number; to: string }>>();
-      for (const m of db.all<{ at: number; path: string; to_path: string }>("SELECT at, path, to_path FROM memory_writes WHERE to_path IS NOT NULL ORDER BY at, id")) {
-        const key = foldPath(String(m.path));
-        const list = moves.get(key) ?? [];
-        list.push({ at: Number(m.at), to: String(m.to_path) });
-        moves.set(key, list);
-      }
-      /** Where a file named `path` at `at` is now, or undefined when it went into private/ (or was never public). */
-      const resolve = (path: string, at: number): string | undefined => {
-        let here = path; let when = at;
-        for (let hop = 0; hop < MOVE_HOPS; hop++) {
-          if (!here || isPrivateMemoryPath(here)) return undefined;
-          const next = moves.get(foldPath(here))?.find((m) => m.at >= when);
-          if (!next) return here;
-          here = next.to; when = next.at;
-        }
-        return isPrivateMemoryPath(here) ? undefined : here;
-      };
-      const since = this.now().getTime() - PUBLIC_MARKS_CHANGED_DAYS * DAY_MS;
-      const writes: Write[] = [];
-      for (const w of db.all<{ at: number; origin: string; path: string; to_path: string | null; added: string | null; verified: string }>(
-        "SELECT at, origin, path, to_path, added, verified FROM memory_writes WHERE at >= ? ORDER BY at DESC, id DESC", since,
-      )) {
-        // A move out of private/ says nothing about its old place, and is shown on its new one only as a change, never its text.
-        if (isPrivateMemoryPath(String(w.path))) continue;
-        const path = resolve(String(w.to_path ?? w.path), Number(w.at));
-        if (path) writes.push({ at: Number(w.at), origin: String(w.origin), path, added: w.to_path === null ? w.added : null, verified: String(w.verified) });
-      }
-      const checks: Check[] = [];
-      if (tables.has("memory_checks")) {
-        for (const c of db.all<{ id: number; created_at: number; path: string; lines: string | null; lens: string; verdict: string; status: string }>(
-          "SELECT id, created_at, path, lines, lens, verdict, status FROM memory_checks WHERE status IN ('open', 'parked', 'waiting-owner') ORDER BY created_at DESC, id DESC",
-        )) {
-          const status = statusOf(String(c.status));
-          const path = status ? resolve(String(c.path), Number(c.created_at)) : undefined;
-          if (!status || !path) continue;
-          // The core withholds its lines into private/: a finding on one (or one that can no longer be told) is not shown.
-          if (isCoreMemoryPath(path) && (c.lines === null || String(c.lines).split("\n").some(isPrivateIndexLine))) continue;
-          checks.push({ id: Number(c.id), createdAt: Number(c.created_at), path, lines: c.lines === null ? null : String(c.lines), lens: String(c.lens), verdict: String(c.verdict), status });
-        }
-      }
-      let lastRunAt: number | undefined;
-      if (tables.has("memory_runs")) {
-        const run = db.get<{ ended_at: number | null }>("SELECT ended_at FROM memory_runs WHERE job = 'verify' AND outcome = 'done' AND ended_at IS NOT NULL ORDER BY ended_at DESC LIMIT 1");
-        if (run?.ended_at) lastRunAt = Number(run.ended_at);
-      }
-      return { writes, checks, ...(lastRunAt !== undefined ? { lastRunAt } : {}) };
+      return fn(db, tables);
     } catch {
       return undefined;
     } finally {
@@ -163,99 +128,174 @@ export class PublicMemoryMarks {
     }
   }
 
+  /** The tables' metadata (no write's text; a finding's quote, bounded, kept in this module). */
+  private snapshot(db: TomoDb, tables: Set<string>, onDisk?: OnDisk): Snapshot {
+    // Every move, in order: a path is where its file went after it. Moves are matched case-folded,
+    // so on any disk a file is followed into private/ (a wrong match can only hide marks, never show them).
+    const moves = new Map<string, Array<{ id: number; at: number; to: string }>>();
+    for (const m of db.all<{ id: number; at: number; path: string; to_path: string }>("SELECT id, at, path, to_path FROM memory_writes WHERE to_path IS NOT NULL ORDER BY at, id")) {
+      const key = foldPath(String(m.path));
+      const list = moves.get(key) ?? [];
+      list.push({ id: Number(m.id), at: Number(m.at), to: String(m.to_path) });
+      moves.set(key, list);
+    }
+    const after = (a: { at: number; id: number }, b: { at: number; id: number }) => a.at > b.at || (a.at === b.at && a.id > b.id);
+    /** Where a file named `path` just after row (at, id) is now; undefined: private, gone, or a chain too long to trust. */
+    const resolve = (path: string, at: number, id: number): string | undefined => {
+      let here = path; let from = { at, id };
+      for (let hop = 0; hop <= MOVE_HOPS; hop++) {
+        if (!here || isPrivateMemoryPath(here)) return undefined;
+        const next = moves.get(foldPath(here))?.find((m) => after(m, from));
+        if (!next) return onDisk ? onDisk(here) : here;
+        here = next.to; from = next;
+      }
+      return undefined;
+    };
+    const since = this.now().getTime() - PUBLIC_MARKS_CHANGED_DAYS * DAY_MS;
+    const writes: Write[] = [];
+    const writeRows = db.all<{ id: number; at: number; origin: string; path: string; to_path: string | null; verified: string }>(
+      "SELECT id, at, origin, path, to_path, verified FROM memory_writes WHERE at >= ? ORDER BY at DESC, id DESC LIMIT ?", since, ROWS_MAX + 1,
+    );
+    for (const w of writeRows.slice(0, ROWS_MAX)) {
+      // A move out of private/ says nothing about its old place; on its new one it is a change, with no lines.
+      if (isPrivateMemoryPath(String(w.path))) continue;
+      const path = resolve(String(w.to_path ?? w.path), Number(w.at), Number(w.id));
+      if (path) writes.push({ id: Number(w.id), at: Number(w.at), origin: String(w.origin), path, verified: String(w.verified), move: w.to_path !== null });
+    }
+    const checks: Check[] = [];
+    let checkRows: Array<{ id: number; created_at: number; path: string; quote: string | null; quote_length: number | null; lens: string; verdict: string; status: string }> = [];
+    if (tables.has("memory_checks")) {
+      checkRows = db.all(
+        `SELECT id, created_at, path, substr(lines, 1, ?) AS quote, length(lines) AS quote_length, lens, verdict, status FROM memory_checks
+         WHERE status IN ('open', 'parked', 'waiting-owner') ORDER BY created_at DESC, id DESC LIMIT ?`, QUOTE_MAX, ROWS_MAX + 1,
+      );
+      for (const c of checkRows.slice(0, ROWS_MAX)) {
+        const status = statusOf(String(c.status));
+        // A finding is on the file as it was when it was made: followed through the moves made since.
+        const path = status ? resolve(String(c.path), Number(c.created_at), Number.MAX_SAFE_INTEGER) : undefined;
+        if (!status || !path) continue;
+        const quote = c.quote === null ? null : String(c.quote);
+        // The core withholds its lines into private/: a finding on one (or one that cannot be told) is not shown.
+        if (isCoreMemoryPath(path) && (quote === null || Number(c.quote_length) > QUOTE_MAX || quote.split("\n").some(isPrivateIndexLine))) continue;
+        checks.push({ id: Number(c.id), createdAt: Number(c.created_at), path, lines: quote, lens: String(c.lens), verdict: String(c.verdict), status });
+      }
+    }
+    let lastRunAt: number | undefined;
+    if (tables.has("memory_runs")) {
+      const run = db.get<{ ended_at: number | null }>("SELECT ended_at FROM memory_runs WHERE job = 'verify' AND outcome = 'done' AND ended_at IS NOT NULL ORDER BY ended_at DESC LIMIT 1");
+      if (run?.ended_at) lastRunAt = Number(run.ended_at);
+    }
+    return { writes, checks, ...(lastRunAt !== undefined ? { lastRunAt } : {}), truncated: writeRows.length > ROWS_MAX || checkRows.length > ROWS_MAX };
+  }
+
   /**
    * One public file's marks against `content`, the text the web returns for
    * it. Each line takes the newest change that added it; a finding's lines
    * are numbered when found. Undefined: no loop data, or a private path.
    */
-  file(path: string, content: string): PublicFileMarks | undefined {
+  file(path: string, content: string, onDisk?: OnDisk): PublicFileMarks | undefined {
     if (isPrivateMemoryPath(path)) return undefined;
-    const data = this.snapshot();
-    if (!data) return undefined;
-    const key = foldPath(path);
-    const lines = uniqueLines(content);
-    const marked = new Set<number>();
-    const changed: PublicChange[] = [];
-    for (const w of data.writes) {
-      if (foldPath(w.path) !== key) continue;
-      const numbers = (w.added ?? "").split("\n").map((l) => lines.get(lineKey(l)) ?? -1).filter((n) => n > 0 && !marked.has(n)).sort((a, b) => a - b);
-      const origin = originKind(w.origin);
-      for (const n of numbers) {
-        marked.add(n);
-        // Adjacent lines of one write make one span.
-        const last = changed.at(-1);
-        if (last && last.at === w.at && last.to === n - 1 && last.origin === origin) last.to = n;
-        else changed.push({ from: n, to: n, at: w.at, origin });
+    return this.read((db, tables) => {
+      const data = this.snapshot(db, tables, onDisk);
+      const lines = uniqueLines(content);
+      const mine = data.writes.filter((w) => w.path === path && !w.move);
+      // Only this file's writes' text, read by id, to number their lines.
+      const added = new Map<number, string>();
+      for (let i = 0; i < mine.length; i += 500) {
+        const ids = mine.slice(i, i + 500).map((w) => w.id);
+        for (const r of db.all<{ id: number; added: string | null }>(`SELECT id, added FROM memory_writes WHERE id IN (${ids.map(() => "?").join(", ")})`, ...ids)) {
+          if (r.added !== null) added.set(Number(r.id), String(r.added));
+        }
       }
-    }
-    changed.sort((a, b) => a.from - b.from);
-    const checks: PublicCheck[] = data.checks.filter((c) => foldPath(c.path) === key).reverse().map((c) => {
-      const span = c.lines ? spanOf(c.lines, lines) : undefined;
-      return { id: c.id, lens: lensOf(c.lens), verdict: verdictOf(c.verdict), status: c.status, createdAt: c.createdAt, ...(span ?? {}) };
+      const marked = new Set<number>();
+      const changed: PublicChange[] = [];
+      for (const w of mine) {
+        const numbers = (added.get(w.id) ?? "").split("\n").map((l) => lines.get(lineKey(l)) ?? -1).filter((n) => n > 0 && !marked.has(n)).sort((a, b) => a - b);
+        const origin = originKind(w.origin);
+        for (const n of numbers) {
+          marked.add(n);
+          // Adjacent lines of one write make one span.
+          const last = changed.at(-1);
+          if (last && last.at === w.at && last.to === n - 1 && last.origin === origin) last.to = n;
+          else changed.push({ from: n, to: n, at: w.at, origin });
+        }
+      }
+      changed.sort((a, b) => a.from - b.from);
+      const checks: PublicCheck[] = data.checks.filter((c) => c.path === path).reverse().map((c) => {
+        const span = c.lines ? spanOf(c.lines, lines) : undefined;
+        return { id: c.id, lens: lensOf(c.lens), verdict: verdictOf(c.verdict), status: c.status, createdAt: c.createdAt, ...(span ?? {}) };
+      });
+      return { changed, checks };
     });
-    return { changed, checks };
   }
 
-  /** Every public path with a change in the last 7 days or a finding to handle (by folded path, see `key`), and the loop's numbers; one read. */
-  overview(exists?: PathExists): { paths: Map<string, PublicPathMarks>; loop: PublicLoopSummary } | undefined {
-    const data = this.snapshot();
-    return data ? { paths: pathsOf(data, exists), loop: loopOf(data, this.now(), exists) } : undefined;
+  /** Every public file with a change in the last 7 days or a finding to handle, by its path on disk, and the loop's numbers; one read. */
+  overview(onDisk?: OnDisk): { paths: Map<string, PublicPathMarks>; loop: PublicLoopSummary } | undefined {
+    return this.read((db, tables) => {
+      const data = this.snapshot(db, tables, onDisk);
+      return { paths: pathsOf(data), loop: loopOf(data, this.now()) };
+    });
   }
 
   /** Just the marks by path (a folder's page). */
-  paths(exists?: PathExists): Map<string, PublicPathMarks> | undefined {
-    const data = this.snapshot();
-    return data ? pathsOf(data, exists) : undefined;
+  paths(onDisk?: OnDisk): Map<string, PublicPathMarks> | undefined {
+    return this.read((db, tables) => pathsOf(this.snapshot(db, tables, onDisk)));
   }
 
   /** The findings still to be handled on public files, newest first: what, never why. */
-  checks(exists?: PathExists): { checks: PublicCheckListItem[]; truncated: boolean } | undefined {
-    const data = this.snapshot();
-    if (!data) return undefined;
-    const checks = data.checks.filter((c) => !exists || exists(c.path))
-      .map((c) => ({ id: c.id, path: c.path, lens: lensOf(c.lens), verdict: verdictOf(c.verdict), status: c.status, createdAt: c.createdAt }));
-    return { checks: checks.slice(0, CHECK_LIST_MAX), truncated: checks.length > CHECK_LIST_MAX };
+  checks(onDisk?: OnDisk): { checks: PublicCheckListItem[]; truncated: boolean } | undefined {
+    return this.read((db, tables) => {
+      const data = this.snapshot(db, tables, onDisk);
+      const checks = data.checks.map((c) => ({ id: c.id, path: c.path, lens: lensOf(c.lens), verdict: verdictOf(c.verdict), status: c.status, createdAt: c.createdAt }));
+      return { checks: checks.slice(0, CHECK_LIST_MAX), truncated: data.truncated || checks.length > CHECK_LIST_MAX };
+    });
   }
-
-  /** The key the marks of {@link overview} and {@link paths} are filed under: a path compared the way the disk may (case and Unicode folded). */
-  static key(path: string): string { return foldPath(path); }
 }
 
-function pathsOf(data: Snapshot, exists?: PathExists): Map<string, PublicPathMarks> {
+function pathsOf(data: Snapshot): Map<string, PublicPathMarks> {
   const out = new Map<string, PublicPathMarks>();
   const mark = (path: string) => {
-    const key = foldPath(path);
-    let m = out.get(key);
-    if (!m) { m = { openChecks: 0 }; out.set(key, m); }
+    let m = out.get(path);
+    if (!m) { m = { openChecks: 0 }; out.set(path, m); }
     return m;
   };
-  for (const w of data.writes) {
-    if (exists && !exists(w.path)) continue;
-    const m = mark(w.path);
-    m.changedAt = Math.max(m.changedAt ?? 0, w.at);
-  }
-  for (const c of data.checks) if (!exists || exists(c.path)) mark(c.path).openChecks++;
+  for (const w of data.writes) { const m = mark(w.path); m.changedAt = Math.max(m.changedAt ?? 0, w.at); }
+  for (const c of data.checks) mark(c.path).openChecks++;
   return out;
 }
 
-function loopOf(data: Snapshot, now: Date, exists?: PathExists): PublicLoopSummary {
+function loopOf(data: Snapshot, now: Date): PublicLoopSummary {
   const midnight = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
   const out: PublicLoopSummary = { ...(data.lastRunAt !== undefined ? { lastRunAt: data.lastRunAt } : {}), checked: 0, waiting: 0, open: 0, parked: 0, waitingOwner: 0, changedToday: 0, outside: 0 };
   const today = new Set<string>(); const outside = new Set<string>();
   for (const w of data.writes) {
-    if (exists && !exists(w.path)) continue;
-    const key = foldPath(w.path);
-    if (w.at >= midnight) today.add(key);
-    if (w.origin === "outside") { outside.add(key); continue; }
+    if (w.at >= midnight) today.add(w.path);
+    if (w.origin === "outside") { outside.add(w.path); continue; }
+    if (w.move) continue;
     if (w.verified === "verified") out.checked++;
     else if (w.verified === "unverified") out.waiting++;
   }
   out.changedToday = today.size; out.outside = outside.size;
   for (const c of data.checks) {
-    if (exists && !exists(c.path)) continue;
     if (c.status === "open") out.open++;
     else if (c.status === "parked") out.parked++;
     else out.waitingOwner++;
   }
   return out;
+}
+
+/**
+ * An {@link OnDisk} over the files a scan listed: a path is itself when listed;
+ * else, when exactly one listed file differs from it only in case (a disk that
+ * ignores case), that one; else none.
+ */
+export function onDiskOf(paths: readonly string[]): OnDisk {
+  const exact = new Set(paths);
+  const folded = new Map<string, string[]>();
+  for (const p of paths) { const k = foldPath(p); folded.set(k, [...(folded.get(k) ?? []), p]); }
+  return (path) => {
+    if (exact.has(path)) return path;
+    const same = folded.get(foldPath(path));
+    return same?.length === 1 ? same[0] : undefined;
+  };
 }

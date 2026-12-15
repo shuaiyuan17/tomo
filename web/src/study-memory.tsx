@@ -19,6 +19,7 @@ import { card, Empty, meta, Status } from "./study-ui.js";
 // i18n-dynamic: study:memory.lens.*
 // i18n-dynamic: study:memory.status.*
 // i18n-dynamic: study:memory.origin.*
+// i18n-dynamic: study:memory.verdict.*
 
 /**
  * The Study's Memory page (`docs/web-ui.md`, Memory): one page in sections —
@@ -470,7 +471,7 @@ function ChecksView({ reload, onOpen }: { reload: number; onOpen: (path: string,
         <ul className="m-0 mt-1.5 list-none space-y-1 p-0">{checks.map((c) => <li key={c.id}>
           <button type="button" data-press="row" onClick={() => onOpen(c.path, c.id)} className="flex w-full items-center gap-2 rounded-md px-1.5 py-1 text-left text-[13px] hover:bg-foreground/[0.06]">
             <Badge variant="outline" className={checkTint}><TriangleAlert className="size-3" aria-hidden="true" />{t("memory.mark.checkLens", { lens: t(`memory.lens.${lensKey(c.lens)}`) })}</Badge>
-            <span>{t(`memory.status.${c.status}`)}</span>
+            <span>{t(`memory.verdict.${c.verdict}`)} · {t(`memory.status.${c.status}`)}</span>
             <span className={cn(meta, "ml-auto")}>{formatWhen(c.createdAt)}</span>
             <ChevronRight className="size-3.5 text-muted-foreground" aria-hidden="true" />
           </button></li>)}</ul>
@@ -763,7 +764,7 @@ function CheckBanner({ checks }: { checks: WebMemoryFileMarks["checks"] }) {
   const agent = useAgentName();
   const lenses = [...new Set(checks.map((c) => t(`memory.lens.${lensKey(c.lens)}`)))].join(" · ");
   const latest = checks.reduce((a, b) => (b.createdAt > a.createdAt ? b : a));
-  const statuses = [...new Set(checks.map((c) => t(`memory.status.${c.status}`)))].join(" · ");
+  const statuses = [...new Set(checks.map((c) => t("memory.mark.verdictStatus", { verdict: t(`memory.verdict.${c.verdict}`), status: t(`memory.status.${c.status}`) })))].join(" · ");
   const unplaced = checks.filter((c) => c.from === undefined).length;
   return <div role="note" className="mb-4 flex gap-2.5 rounded-xl bg-warn/[0.1] px-4 py-3 text-[13px]" data-memory-banner>
     <TriangleAlert className="mt-0.5 size-4 shrink-0 text-warn" strokeWidth={1.75} aria-hidden="true" />

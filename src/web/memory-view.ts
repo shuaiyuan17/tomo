@@ -5,7 +5,7 @@ import {
 } from "../workspace/memory-index.js";
 import { findPersonByName, parsePersonFile, type PersonRecord } from "../people.js";
 import { isValidTimeZone } from "../timezone.js";
-import { PublicMemoryMarks, type PublicPathMarks } from "../memory/public-marks.js";
+import { onDiskOf, type PublicMemoryMarks, type PublicPathMarks } from "../memory/public-marks.js";
 import type {
   WebMemoryCategory, WebMemoryChecks, WebMemoryFile, WebMemoryFileCard, WebMemoryFolder, WebMemoryFolderPage, WebMemoryGroup, WebMemoryMarks, WebMemoryOverview, WebMemoryPerson,
 } from "./protocol.js";
@@ -166,9 +166,8 @@ export class MemoryView {
     if (scan.missing) return out;
     const budget = new ReadBudget(this.limits);
     // Marks only for files on disk now (a finding on a file since deleted or moved is not shown, or counted).
-    const onDisk = new Set(scan.files.map((f) => PublicMemoryMarks.key(f.path)));
-    const loopData = this.marks?.overview((path) => onDisk.has(PublicMemoryMarks.key(path)));
-    const markOf = (path: string) => loopData?.paths.get(PublicMemoryMarks.key(path));
+    const loopData = this.marks?.overview(onDiskOf(scan.files.map((f) => f.path)));
+    const markOf = (path: string) => loopData?.paths.get(path);
     // The core first: it is the one card the page always leads with.
     const core = scan.files.find((f) => f.path === "MEMORY.md") ?? scan.files.find((f) => isCoreMemoryPath(f.path) && !f.path.includes("/"));
     if (core) {
@@ -297,7 +296,7 @@ export class MemoryView {
     if (readme) description = parseDescription((await this.reader.head(readme.path).catch(() => undefined))?.content ?? "");
     const page = own.slice(offset, offset + FOLDER_PAGE);
     const files: WebMemoryFileCard[] = [];
-    const marked = this.marks?.paths();
+    const marked = this.marks?.paths(onDiskOf(own.map((f) => f.path)));
     for (const file of page) {
       let error: MemoryReadError | undefined;
       const read = await this.reader.head(file.path).catch((caught: unknown) => {
@@ -307,7 +306,7 @@ export class MemoryView {
       // A file too large to describe is still listed; one that will not open as listed is not.
       if (!read && error?.code !== "limit") { truncated = true; continue; }
       const card = fileCard(file, read);
-      addMarks(card, marked?.get(PublicMemoryMarks.key(file.path)));
+      addMarks(card, marked?.get(file.path));
       files.push(card);
     }
     // Each subfolder counted on its own, within what is left of one budget.
@@ -349,7 +348,13 @@ export class MemoryView {
       category = categoryOf(path, { person: !!record, ownerPath });
     } else category = categoryOf(path);
     // Line numbers are found in the content returned here (withheld lines already left out).
-    const marks = this.marks?.file(path, file.content);
+    // Ledger paths name this file when they are its spelling, or (a disk that ignores case) the only one its folder has.
+    let marks: WebMemoryFile["marks"];
+    if (this.marks) {
+      const dir = path.split("/").slice(0, -1).join("/");
+      const siblings = await this.reader.scan(dir, { entries: 5000, ms: 300, depth: 0 }).catch(() => undefined);
+      marks = this.marks.file(path, file.content, onDiskOf([...(siblings?.files.map((f) => f.path) ?? []).filter((p) => p !== path), path]));
+    }
     return { ...file, ...(description ? { description } : {}), category, ...(person ? { person } : {}), ...(marks ? { marks } : {}) };
   }
 
@@ -358,8 +363,7 @@ export class MemoryView {
     if (!this.marks) return { checks: [], truncated: false };
     // Only files on disk now: a finding on one since deleted or moved away is not listed.
     const scan = await this.reader.scan();
-    const onDisk = new Set(scan.files.map((f) => PublicMemoryMarks.key(f.path)));
-    return this.marks.checks((path) => onDisk.has(PublicMemoryMarks.key(path))) ?? { checks: [], truncated: false };
+    return this.marks.checks(onDiskOf(scan.files.map((f) => f.path))) ?? { checks: [], truncated: false };
   }
 }
 

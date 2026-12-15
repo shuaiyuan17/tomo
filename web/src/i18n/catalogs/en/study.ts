@@ -72,10 +72,11 @@ export const study = {
       bannerMeta: "{{when}}, {{status}}", bannerNote: "{{agent}} handles it at its next tidy-up; the reason and evidence are only in your private chat.",
       noLine: "the lines it points at have changed since",
       legendChanged: "Lines changed in the last 7 days", legendCheck: "Lines a finding points at",
-      note: "{{when}} · {{origin}}",
+      note: "{{when}} · {{origin}}", verdictStatus: "{{verdict}}, {{status}}",
     },
     lens: { evidence: "evidence", temporal: "time", preservation: "kept", placement: "placement", other: "other" },
     status: { open: "to handle", parked: "set aside", "waiting-owner": "waiting for you" },
+    verdict: { fail: "failed", hold: "unsure" },
     origin: { turn: "written in a conversation", pass: "daily tidy-up", upkeep: "weekly upkeep", group: "written in a group", task: "written by a task", outside: "changed outside the tools", other: "written" },
   },
   mcp: {

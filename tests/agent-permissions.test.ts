@@ -225,7 +225,7 @@ describe("groupSandbox edited in config.json while Tomo runs", () => {
     const { agent } = setup();
     write({ ...full, model: "x" });
     expect(entry(agent)).toMatchObject({ unsandboxed: true });
-    for (const bad of ["", '{"groupSandbox": {"gro', "[]", { groupSandbox: { groups: { [GROUP_KEY]: { unsandboxed: "no" } } } },
+    for (const bad of ["", '{"groupSandbox": {"gro', "[]", { groupSandbox: null }, { ...full, groupShellAllowlist: null }, { groupSandbox: { groups: { [GROUP_KEY]: { unsandboxed: "no" } } } },
       { groupSandbox: { groups: { "imessage:any;+;group2": { extraRead: ["/"] } } } }, { groupShellAllowlist: "imessage:any;+;group2" }]) {
       write(bad);
       expect(agent.groupSandboxFor(GROUP_KEY).groups, JSON.stringify(bad)).toEqual({ [GROUP_KEY]: expect.objectContaining({ unsandboxed: true }) });

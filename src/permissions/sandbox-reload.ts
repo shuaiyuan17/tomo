@@ -43,8 +43,9 @@ export class GroupSandboxReload {
       log.warn("config.json changed but is not an object; the group sandbox settings in force stay");
       return;
     }
-    const sandbox = groupSandboxSchema.safeParse(file.groupSandbox ?? {});
-    const allowlist = groupShellAllowlistSchema.safeParse(file.groupShellAllowlist ?? []);
+    // Only a setting that is not there is a default; an explicit null is a mistake, and changes nothing.
+    const sandbox = groupSandboxSchema.safeParse(file.groupSandbox === undefined ? {} : file.groupSandbox);
+    const allowlist = groupShellAllowlistSchema.safeParse(file.groupShellAllowlist === undefined ? [] : file.groupShellAllowlist);
     if (!sandbox.success || !allowlist.success) {
       log.warn({ issues: [...(sandbox.error?.issues ?? []), ...(allowlist.error?.issues ?? [])].map((i) => `${i.path.join(".")}: ${i.message}`) },
         "config.json changed but its groupSandbox or groupShellAllowlist is not valid; the settings in force stay");

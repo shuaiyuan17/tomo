@@ -124,13 +124,13 @@ export class MemoryView {
   constructor(private readonly reader: MemoryReader, private readonly context: () => MemoryViewContext, private readonly limits = OVERVIEW_LIMITS) {}
 
   /** The public people records (`people/*.md` with a name), each by its path. */
-  private async people(files: MemoryScan["files"], budget: ReadBudget): Promise<Map<string, { record: PersonRecord; modifiedAt: number }>> {
+  private async people(files: MemoryScan["files"], budget: ReadBudget, report?: ReadBudget): Promise<Map<string, { record: PersonRecord; modifiedAt: number }>> {
     const people = new Map<string, { record: PersonRecord; modifiedAt: number }>();
     for (const file of files) {
       if (file.path.split("/").length !== 2 || !isPeopleMemoryPath(file.path)) continue;
       // A people record is at most 64 KB where the registry reads it (people.ts); its frontmatter comes first.
       const read = await budget.head(this.reader, file.path, PERSON_BYTES);
-      if (!read) { budget.missed = true; continue; }
+      if (!read) { budget.missed = true; if (report) report.missed = true; continue; }
       const record = parsePersonFile(read.content, file.path, false);
       if (record) people.set(file.path, { record, modifiedAt: read.modifiedAt });
     }
@@ -164,7 +164,8 @@ export class MemoryView {
         };
       }
     }
-    const people = await this.people(scan.files, budget);
+    // People on a budget of their own, as /file reads them: both name the same owner.
+    const people = await this.people(scan.files, new ReadBudget(this.limits), budget);
     const ownerPath = this.ownerPath(people);
     const groupNames = this.context().groups();
     const groups = new Map<string, WebMemoryGroup>();
@@ -304,7 +305,7 @@ export class MemoryView {
       if (record) {
         // The same people the overview reads (its own folder, as wide a scan), so both name the same owner.
         const scan = await this.reader.scan(parts[0], { entries: 5000, ms: 800, depth: 0 }).catch(() => undefined);
-        const people = scan ? await this.people(scan.files, new ReadBudget(this.limits)) : new Map();
+        const people = scan ? await this.people(scan.files, new ReadBudget(this.limits), undefined) : new Map();
         ownerPath = this.ownerPath(people);
         // Asked for in another case than the listing spells it: the same record on a
         // case-insensitive disk, unless the listing has this spelling too (then it is another file).

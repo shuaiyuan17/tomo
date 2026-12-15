@@ -142,8 +142,10 @@ export class MemoryReader {
           throw error;
         }
         const found: { files: MemoryScan["files"]; dirs: string[] } = { files: [], dirs: [] };
+        // What was listed is judged whole (it is already bounded by the entry limit), so a listing that ran
+        // out of time still yields what it saw.
         for (const item of directory) {
-          if (files.length + dirs.length + found.files.length + found.dirs.length >= max || Date.now() > deadline) { truncated = true; break; }
+          if (files.length + dirs.length + found.files.length + found.dirs.length >= max) { truncated = true; break; }
           const path = relative ? `${relative}/${item.name}` : item.name;
           if (item.isSymbolicLink()) continue;
           if (item.isDirectory()) { if (!this.isPrivate(path)) found.dirs.push(path); continue; }

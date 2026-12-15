@@ -54,7 +54,7 @@ export const activity = {
     memoryList: "列了记忆文件", memoryListIn: "列了 {{prefix}} 下的记忆文件", memorySearch: "在记忆里搜了“{{query}}”",
     taskSpawn: "开了一个任务 · {{title}}", taskSpawnId: "开了 {{id}} · {{title}}",
     taskMessage: "给 {{id}} 带了话", taskMessageHeld: "给 {{id}} 的话先留着",
-    taskCancel: "取消了 {{id}}", taskDone: "把 {{id}} 标成已处理",
+    taskCancel: "取消了 {{id}}", taskDone: "把 {{id}} 标成已处理", taskNeedsOwner: "把 {{id}} 重新标成需要你处理",
     taskStatusOne: "看了一下 {{id}}", taskStatusAll: "看了一下任务",
     sendYou: "给你发了消息", sendTo: "给 {{name}} 发了消息", delegateYou: "请你的对话给你写一条", delegateTo: "请 {{name}} 那边写一条",
     react: "回应了 {{emoji}}", unreact: "撤回了一个回应", edit: "改了一条消息", unsend: "撤回了一条消息", rename: "把群名改成了“{{title}}”",

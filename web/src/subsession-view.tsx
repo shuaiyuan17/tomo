@@ -83,7 +83,7 @@ export function SubsessionView({ summary, revision, onBack, send, done, work }: 
       });
     return () => { controller.abort(); clearTimeout(timer); };
   }, [id, revision, reload]);
-  // The task as Done returned it, while the list still shows the ask it cleared: the list can lag (coalesced),
+  // The task as Done (or a message to it, which answers the ask too) returned it, while the list still shows the ask it cleared: the list can lag (coalesced),
   // or no longer carry the task at all (an old one leaves it once it no longer needs the owner), and the rail
   // then keeps the summary it was opened with. A list showing anything else wins: a newer report, or the same
   // one asking again (the main conversation put it back, which is newer activity than Done answered with).
@@ -102,7 +102,9 @@ export function SubsessionView({ summary, revision, onBack, send, done, work }: 
   const deliver = (message: PendingSubsessionMessage) => {
     if (!send) return;
     setPending((old) => [...old.filter((m) => m.requestId !== message.requestId), { ...message, state: "sending", error: undefined }]);
+    const asked = summary.ownerAction !== undefined ? summary.reportSeq : undefined;
     void send(id, message.requestId, message.text).then((task) => {
+      if (asked !== undefined && task.ownerAction === undefined) setMarked({ task, report: asked });
       // Kept (as sent) until a read of the conversation has it, so it never blinks out in between.
       setPending((old) => old.map((m) => m.requestId === message.requestId ? { ...m, state: "sent", revision: task.revision } : m));
       setReload((n) => n + 1);

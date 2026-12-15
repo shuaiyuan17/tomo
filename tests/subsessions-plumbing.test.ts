@@ -384,6 +384,13 @@ describe("sub-session tools", () => {
     expect((await call(group, "task_needs_owner", { id: "s1", action: "Merge PR #4" })).isError).toBe(true);
     expect((await call(owner, "task_needs_owner", { id: "s1", action: "Merge PR #4" })).isError).toBeUndefined();
     expect(svc.get("s1")).toMatchObject({ status: "finished", ownerAction: "Merge PR #4" });
+    // Said too when the relay interrupts a turn of the finished task.
+    const relay = svc.relay.bind(svc);
+    svc.relay = (...a) => ({ ...relay(...a), interrupted: true });
+    const cut = await call(owner, "task_message", { id: "s1", text: "they ask", attach_owner_message: true, interrupt: true });
+    expect(cut.content[0].text).toContain("was asked to stop");
+    expect(cut.content[0].text).toContain('out of "Needs you"');
+    expect((await call(owner, "task_needs_owner", { id: "s1", action: "Merge PR #4" })).isError).toBeUndefined();
     expect((await call(owner, "task_needs_owner", { id: "s1", action: "Merge PR #5" })).content[0].text).toContain("already needs the owner to: Merge PR #4");
   });
 

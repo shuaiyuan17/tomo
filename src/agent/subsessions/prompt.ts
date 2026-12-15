@@ -37,7 +37,7 @@ Silent; the owner sees these when they look.
 - task_update: each choice you make, finding that changes the plan, scope change, or block, with its reason in the same line. Not for finishing a step.
 - task_checkpoint: side effects so far and anything you ruled out. Survives compaction and restarts.
 - task_status: your own record.
-- task_reopen: after you finished, the owner asks for more work, or says they did what your report asked (then task_finish again, with no owner_action).
+- task_reopen: after you finished, the owner asks for more work, or still has something to do after their message (it took the task out of "Needs you"): task_finish again, with that owner_action. If they only say they did what your report asked, there is nothing to reopen for.
 
 ## How to work
 - Do the whole task, not the first step. Stop only to wait for the owner, to wait on something external, or because you are done.
@@ -83,7 +83,7 @@ Silent; the owner sees these when they look.
 - task_update: each choice you make, finding that changes the plan, scope change, or block, with its reason in the same line. Not for finishing a step.
 - task_checkpoint: side effects so far and anything you ruled out.
 - task_status: your own record.
-- task_reopen: after you finished, the owner asks for more work, or says they did what your report asked (then task_finish again, with no owner_action).
+- task_reopen: after you finished, the owner asks for more work, or still has something to do after their message (it took the task out of "Needs you"): task_finish again, with that owner_action. If they only say they did what your report asked, there is nothing to reopen for.
 
 ## How to work
 - Do the whole task, not the first step. Stop only to wait for the owner, or because you are done.
@@ -125,7 +125,7 @@ Silent; the owner sees these when they look.
 - task_update: each choice you make, finding that changes the plan, scope change, or block, with its reason in the same line. Not for finishing a step.
 - task_checkpoint: side effects so far and anything you ruled out.
 - task_status: your own record.
-- task_reopen: after you finished, the owner asks for more work.
+- task_reopen: after you finished, the owner asks for more work, or still has something to do after their message (it took the task out of "Needs you"): task_finish again, with that owner_action.
 
 ## How to work
 - Do the whole task, not the first step. Stop only to wait for the owner, or because you are done.
@@ -293,10 +293,15 @@ function quoteLines(text: string, mark: string): string {
   return text.split(/\r\n|\r|\n/).map((line) => `${mark}${line}`).join("\n");
 }
 
+/** With one full stop at its end, whether it was written with one or not. */
+function sentence(text: string): string {
+  return `${text.replace(/[.。]+$/, "")}.`;
+}
+
 /** Told to a finished task with the owner's message that took it out of "Needs you": only it can tell whether what it asked is settled. */
 function askAnsweredLines(ask: string | undefined): string[] {
   return ask === undefined ? [] : [
-    `Your report asked the owner to: ${ask}. They have now written to you, so the task no longer shows as "Needs you". If what they wrote settles it, there is nothing more to do about it. If something is still theirs to do once you have handled their message, task_reopen, then task_finish again with owner_action.`,
+    `Your report asked the owner to: ${sentence(ask)} They have now written to you, so the task no longer shows as "Needs you". If what they wrote settles it, there is nothing more to do about it. If something is still theirs to do once you have handled their message, task_reopen, then task_finish again with owner_action.`,
   ];
 }
 
@@ -375,7 +380,7 @@ export function formatMirrorNote(tasks: Array<{ record: SubsessionRecord; entrie
       const who = entry.from === "owner" ? "owner" : `${record.id} (${entry.kind === "fallback" ? "its own text, sent for it" : entry.kind})`;
       const files = entry.files ? ` [${entry.files} file${entry.files === 1 ? "" : "s"} attached]` : "";
       lines.push(`- ${who}: ${mirrorText(entry.text)}${files}`);
-      if (entry.answeredAsk) lines.push(`  (The harness: this took the task out of "Needs you", where its report asked them to: ${entry.answeredAsk}. If that is plainly still theirs to do and the task has not asked again, put it back with task_needs_owner.)`);
+      if (entry.answeredAsk) lines.push(`  (The harness: this took the task out of "Needs you", where its report asked them to: ${sentence(entry.answeredAsk)} If that is plainly still theirs to do and the task has not asked again, put it back with task_needs_owner.)`);
     }
   }
   return formatTomoEvent("subsession-activity", lines.join("\n"), { name: "mirror" });

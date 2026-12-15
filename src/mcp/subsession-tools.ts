@@ -253,7 +253,7 @@ export function buildTaskSelfTools(deps: { service: () => SubsessionService | un
     ),
     defineTool(
       "task_reopen",
-      "Reopen this task after task_finish, when the owner asks for more work on it, or tells you they did what your report asked (then task_finish again with a short report and no owner_action). Their message already took the task out of \"Needs you\": if something is still theirs to do, reopen and finish again with owner_action.",
+      "Reopen this task after task_finish, when the owner asks for more work on it, or still has something to do after their message to you. That message took the task out of \"Needs you\": for something still theirs, reopen and task_finish again with owner_action; if they only say they did what your report asked, there is nothing to reopen for.",
       {},
       async () => {
         const r = service("task_reopen");
@@ -482,11 +482,11 @@ export function buildTaskOwnerTools(deps: {
         if (outcome.held === "paused") return ok(`${record.id} waits for the owner's own word (they stopped it, or it restarted Tomo; task_status ${record.id} says why), so your note alone does not wake it; it is kept and goes to it with their word. If the owner told you in this turn that it should go on, call task_message again with attach_owner_message: that passes their message and wakes it. Otherwise ask them.`);
         const withOwner = attached.length > 0 ? ` with the owner's ${attached.length === 1 ? "message" : `${attached.length} messages`}` : "";
         if (outcome.record.status === "queued") return ok(`${record.id} is queued; it gets the message${withOwner} with its first turn.`);
-        if (outcome.interrupted) return ok(`Passed to ${record.id}${withOwner}; its current turn was asked to stop, and it reads the message as soon as that turn ends.`);
         // The owner's words answered what its report asked (the record read before the relay still had the ask).
         const asked = attached.length > 0 && !needsOwner(outcome.record) ? needsOwner(record) : undefined;
-        if (asked) return ok(`Passed to ${record.id}${withOwner}. That took it out of "Needs you" (it asked them to: ${asked}); if that is still theirs to do, put it back with task_needs_owner.`);
-        return ok(`Passed to ${record.id}${withOwner}.${interrupt ? " It had no turn running to interrupt; it reads the message with its next turn." : ""}`);
+        const cleared = asked ? ` That took it out of "Needs you" (it asked them to: ${asked}); if that is still theirs to do, put it back with task_needs_owner.` : "";
+        if (outcome.interrupted) return ok(`Passed to ${record.id}${withOwner}; its current turn was asked to stop, and it reads the message as soon as that turn ends.${cleared}`);
+        return ok(`Passed to ${record.id}${withOwner}.${cleared}${interrupt ? " It had no turn running to interrupt; it reads the message with its next turn." : ""}`);
       },
       { searchHint: "sub-session message relay answer task" },
     ),

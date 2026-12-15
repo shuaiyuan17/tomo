@@ -844,7 +844,9 @@ function formatMergedMcpStatus(t: OwnerT<"commands">, row: MergedMcpStatus): Own
     else parts.push(t("mcp.loginRequired"));
   } else if (row.configured) parts.push(t("mcp.noOAuth"));
   else parts.push(t("mcp.sessionProvided"));
-  if (row.action === "login") parts.push(row.configured ? t("mcp.loginCommand", { name: row.name }) : t("mcp.signInRequired"));
+  const failure = row.oauth?.state === "auth-failed" ? row.oauth.lastError : undefined;
+  if (row.action === "login" && failure) parts.push(mcpOAuthNextStep(failure, row.name));
+  else if (row.action === "login") parts.push(row.configured ? t("mcp.loginCommand", { name: row.name }) : t("mcp.signInRequired"));
   if (row.action === "reconnect") parts.push(t("mcp.reconnectCommand", { name: row.name }));
   return t("mcp.row", { name: row.name, parts: joinText(parts, " · ") });
 }

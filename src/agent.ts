@@ -1753,7 +1753,7 @@ export class Agent {
       return true;
     }
     if (result.status === "failed") {
-      log.warn({ server: result.serverName, reason: result.error.kind }, "MCP sign-in pasted in chat failed");
+      log.warn({ server: result.serverName, reason: result.error.message }, "MCP sign-in pasted in chat failed");
       await channel.send({
         chatId: message.chatId,
         text: joinText([
@@ -3985,8 +3985,8 @@ export class Agent {
   /** The address a browser on another device ended on after signing in (see `startMcpLoginFromWeb`). */
   async completeMcpLoginFromWeb(redirect: string): Promise<{ status: "completed" | "already-completed" | "not-matched" | "unknown-state" | "ambiguous" | "failed"; server?: string }> {
     const result = await this.mcpOAuthManager.completeAuthorizationFromChat(redirect);
-    // The kind only; the page sends the owner to the log for it.
-    if (result.status === "failed") log.warn({ server: result.serverName, reason: result.error.kind }, "MCP sign-in pasted on the web failed");
+    // Our own classified reason (src/mcp/oauth-errors.ts); the page sends the owner to the log for it.
+    if (result.status === "failed") log.warn({ server: result.serverName, reason: result.error.message }, "MCP sign-in pasted on the web failed");
     return { status: result.status, ...("serverName" in result ? { server: result.serverName } : {}) };
   }
 

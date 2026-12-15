@@ -124,9 +124,9 @@ function isOutage(status: number): boolean {
  * its word.
  */
 function tokenEndpointFailure(status: number, code: string | undefined): McpOAuthFailure {
-  if (code !== undefined) return failureFromProviderCode(code);
-  if (status === 401) return "invalid_client";
-  return isOutage(status) ? "unavailable" : "other";
+  if (code === undefined && status === 401) return "invalid_client";
+  const kind = code === undefined ? "other" : failureFromProviderCode(code);
+  return kind === "other" && isOutage(status) ? "unavailable" : kind;
 }
 
 interface TokenStoreFile {
@@ -227,6 +227,8 @@ interface PendingCallback {
   tokenStoreKey: string;
   startedAt: number;
   complete(code: string, state: string): boolean;
+  /** The provider sent the browser back with an error instead of a code. */
+  fail(error: string): boolean;
 }
 
 export class McpOAuthManager {
@@ -375,7 +377,8 @@ export class McpOAuthManager {
 
     const pending = this.pendingCallbacks.get(state);
     if (!pending) return { status: "unknown-state" };
-    if (!pending.complete(parsed.code, state)) {
+    const taken = "error" in parsed ? pending.fail(parsed.error) : pending.complete(parsed.code, state);
+    if (!taken) {
       return { status: "already-completed", serverName: pending.serverName };
     }
     this.completedCallbackStates.set(state, { serverName: pending.serverName, completedAt: this.now() });
@@ -429,9 +432,9 @@ export class McpOAuthManager {
         build.resolveAuthorizeUrl(url);
         try {
           await sendAuthorizeUrl(name, url);
-        } catch {
+        } catch (err) {
           // Not the channel's own error: it may quote the message, and so the link.
-          throw new McpOAuthError("link_not_sent");
+          throw new McpOAuthError("link_not_sent", { code: systemErrorCode(err) });
         }
       },
       forceInteractive,
@@ -820,6 +823,7 @@ export class McpOAuthManager {
         tokenStoreKey: oauth.tokenStoreKey,
         startedAt: this.now(),
         complete: (code, callbackState) => callback.complete(code, callbackState),
+        fail: (error) => callback.fail(error),
       });
       await sendAuthorizeUrl(serverName, authUrl.toString());
       const callbackResult = await callback.waitForCallback(state);
@@ -933,15 +937,19 @@ export class McpOAuthManager {
 
   private async fetchAuthorizationServerMetadata(issuer: string): Promise<AuthorizationServerMetadata> {
     const urls = authorizationServerMetadataUrls(issuer);
+    let outage: number | undefined;
     for (const url of urls) {
       const res = await this.request(url, { method: "GET", headers: { Accept: "application/json" } });
-      if (!res.ok) continue;
+      if (!res.ok) {
+        if (isOutage(res.status)) outage = res.status;
+        continue;
+      }
       const metadata = await readJsonObject(res) as Partial<AuthorizationServerMetadata>;
       if (metadata.authorization_endpoint && metadata.token_endpoint) {
         return metadata as AuthorizationServerMetadata;
       }
     }
-    throw new McpOAuthError("discovery_failed");
+    throw new McpOAuthError(outage === undefined ? "discovery_failed" : "unavailable", { status: outage });
   }
 
   private async resolveClient(
@@ -1004,7 +1012,9 @@ export class McpOAuthManager {
     try {
       return await this.fetchImpl(url, init);
     } catch (err) {
-      throw new McpOAuthError("unavailable", { code: systemErrorCode(err) });
+      const code = systemErrorCode(err);
+      // An address of the provider's that is none is not an outage.
+      throw new McpOAuthError(code === "ERR_INVALID_URL" ? "discovery_failed" : "unavailable", { code });
     }
   }
 
@@ -1078,7 +1088,7 @@ export class McpOAuthManager {
     if (current.clientId !== clientId || current.clientRejectedAt) return;
     store.mcpOAuth![key] = { ...current, clientRejectedAt: this.now(), revision: revisionOf(current) + 1 };
     writeFileAtomicSync(this.tokenStorePath, JSON.stringify(store, null, 2) + "\n", { mode: 0o600, fsync: true });
-    log.warn({ storeKey: key, clientId }, "MCP OAuth client rejected by issuer; next login registers a new client");
+    log.warn({ storeKey: key }, "MCP OAuth client rejected by issuer; next login registers a new client");
   }
 
   private writeToken(key: string, token: OAuthTokenRecord): void {
@@ -1099,14 +1109,17 @@ export class McpOAuthManager {
   }
 }
 
-function parsePastedCallback(text: string): { code: string; state?: string } | null {
+function parsePastedCallback(text: string): { code: string; state?: string } | { error: string; state: string } | null {
   const trimmed = text.trim();
   let params: URLSearchParams;
   let urlForm = false;
+  let loopback = false;
   try {
     if (/^https?:\/\//i.test(trimmed)) {
       urlForm = true;
-      params = new URL(trimmed).searchParams;
+      const url = new URL(trimmed);
+      loopback = url.hostname === "127.0.0.1" || url.hostname === "localhost";
+      params = url.searchParams;
     } else if (/^\??code=/i.test(trimmed)) {
       params = new URLSearchParams(trimmed.replace(/^\?/, ""));
     } else {
@@ -1116,8 +1129,13 @@ function parsePastedCallback(text: string): { code: string; state?: string } | n
     return null;
   }
   const code = params.get("code");
-  if (!code) return null;
   const state = params.get("state") ?? undefined;
+  if (!code) {
+    // A refused sign-in comes back with the provider's error text in the
+    // address. Only to our own loopback redirect: elsewhere it is a link.
+    const error = params.get("error");
+    return loopback && error && state ? { error, state } : null;
+  }
   // A random link with ?code= is ordinary chat content. Only a full OAuth
   // redirect carrying its routing state is callback-shaped; the state-less
   // convenience form is deliberately limited to an explicit bare `code=`.
@@ -1287,8 +1305,8 @@ function parseCallbackTarget(target: string | undefined): URL | null {
 
 /** Exported for tests — nothing outside this module starts one. */
 export async function startCallbackServer(configuredRedirectUri?: string) {
-  const configured = configuredRedirectUri ? new URL(configuredRedirectUri) : undefined;
-  if (configured && configured.hostname !== "127.0.0.1" && configured.hostname !== "localhost") {
+  const configured = configuredRedirectUri ? URL.parse(configuredRedirectUri) : undefined;
+  if (configured === null || configured && configured.hostname !== "127.0.0.1" && configured.hostname !== "localhost") {
     // Only loopback: Tomo captures the callback itself.
     throw new McpOAuthError("callback_listener");
   }
@@ -1335,10 +1353,7 @@ export async function startCallbackServer(configuredRedirectUri?: string) {
     if (error) {
       res.writeHead(400);
       res.end("OAuth failed. You can close this tab.");
-      if (!callbackSettled) {
-        callbackSettled = true;
-        rejectCallback?.(new McpOAuthError(failureFromProviderCode(error)));
-      }
+      fail(error);
       return;
     }
     const code = url.searchParams.get("code");
@@ -1354,6 +1369,13 @@ export async function startCallbackServer(configuredRedirectUri?: string) {
     res.writeHead(200, { "Content-Type": "text/plain" });
     res.end("Tomo received the OAuth login. You can close this tab.");
     complete(code, url.searchParams.get("state"));
+  };
+
+  const fail = (error: string): boolean => {
+    if (callbackSettled) return false;
+    callbackSettled = true;
+    rejectCallback?.(new McpOAuthError(failureFromProviderCode(error)));
+    return true;
   };
 
   const complete = (code: string, state: string | null): boolean => {
@@ -1385,6 +1407,7 @@ export async function startCallbackServer(configuredRedirectUri?: string) {
       return result;
     },
     complete: (code: string, state: string) => complete(code, state),
+    fail,
     close: () => new Promise<void>((resolve) => server.close(() => resolve())),
   };
 }

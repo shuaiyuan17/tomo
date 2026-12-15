@@ -71,7 +71,7 @@ export const errors = {
   },
   mcpOAuthNext: {
     login: "To sign in again, send /mcp login {{server}}.",
-    client: "Send /mcp login {{server}} to sign in again. If it fails the same way, check this server's oauth.clientId in config.json.",
+    client: "Send /mcp login {{server}} to sign in again. If it fails the same way, check this server's oauth.clientId in config.json and restart Tomo.",
     later: "Wait a little, then send /mcp login {{server}}.",
     settings: "Check this server's oauth settings in config.json, restart Tomo, then send /mcp login {{server}}.",
     tokenStore: "Check that Tomo can read and write secrets/mcp-oauth.json in its workspace, then send /mcp login {{server}}.",

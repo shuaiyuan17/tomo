@@ -94,7 +94,7 @@ export function failureFromProviderCode(code: string): McpOAuthFailure {
 export function systemErrorCode(err: unknown): string | undefined {
   for (const value of [err, err instanceof Error ? err.cause : undefined]) {
     const code = value instanceof Error ? (value as NodeJS.ErrnoException).code : undefined;
-    if (typeof code === "string" && /^(?:E[A-Z0-9]+|UND_ERR_[A-Z_]+|ERR_[A-Z_]+|[A-Z]+_[A-Z_]*CERT[A-Z_]*)$/.test(code)) return code;
+    if (typeof code === "string" && /^[A-Z][A-Z0-9_]{2,60}$/.test(code)) return code;
   }
   return undefined;
 }

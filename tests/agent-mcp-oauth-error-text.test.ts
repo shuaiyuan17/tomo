@@ -32,7 +32,7 @@ const realFetch = globalThis.fetch;
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
 /** The provider's answers; a test replaces the ones it is about. */
-let provider: { token: () => Response; resource: () => Response; metadata: () => Response };
+let provider: { token: () => Response; resource: () => Response; metadata: () => Response; register: () => Response };
 
 let agent: InstanceType<typeof Agent>;
 let tg: MockChannel;
@@ -42,7 +42,8 @@ beforeEach(async () => {
   provider = {
     token: () => json({ access_token: "a", token_type: "Bearer", expires_in: 3600 }),
     resource: () => json({ authorization_servers: ["https://auth.example"] }),
-    metadata: () => json({ authorization_endpoint: "https://auth.example/authorize", token_endpoint: TOKEN_ENDPOINT }),
+    metadata: () => json({ authorization_endpoint: "https://auth.example/authorize", token_endpoint: TOKEN_ENDPOINT, registration_endpoint: "https://auth.example/register" }),
+    register: () => json({ client_id: "registered" }),
   };
   vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
     const url = String(input);
@@ -50,6 +51,7 @@ beforeEach(async () => {
     if (url.includes("oauth-protected-resource")) return provider.resource();
     if (url.startsWith("https://auth.example/.well-known/")) return provider.metadata();
     if (url === TOKEN_ENDPOINT) return provider.token();
+    if (url === "https://auth.example/register") return provider.register();
     throw new Error(`unexpected fetch ${url}`);
   }));
   resetConfig({ identities: [ownerIdentity("Owner", { telegram: "12345" })] });
@@ -81,6 +83,11 @@ async function startLogin(): Promise<URL> {
   return back;
 }
 
+const AGAIN = "To sign in again, send /mcp login docs.";
+const LATER = "Wait a little, then send /mcp login docs.";
+const SETTINGS = "Check this server's oauth settings in config.json, restart Tomo, then send /mcp login docs.";
+const CLIENT = "check this server's oauth.clientId in config.json";
+
 /** Nothing of the provider's anywhere, and the owner is told what it was and what to do. */
 function expectClassified(reason: string, next: string): void {
   expect(logText()).not.toContain(MARK);
@@ -101,35 +108,57 @@ describe("an OAuth provider's error text", () => {
     expect(page.status).toBe(400);
     expect(await page.text()).not.toContain(MARK);
     await waitFor(() => expect(tg.sent).toHaveLength(1));
-    expectClassified(reason, "/mcp login docs");
+    expectClassified(reason, AGAIN);
     expect(logText()).toContain("External MCP server omitted after OAuth failure");
     expect(logText()).toContain(reason);
 
     tg.clearDelivered();
     await mcp();
-    expectClassified(`auth failed: ${reason}`, "/mcp login docs");
+    expectClassified(`auth failed: ${reason}`, AGAIN);
+  });
+
+  // A refused sign-in on another device: the address the owner pastes holds the error instead of a code.
+  it("in a pasted address is classified, and never becomes a message to the agent", async () => {
+    const paste = (text: string) => tg.simulateMessage({ id: `m-${text.length}`, chatId: "12345", senderName: "Owner", senderId: "12345", text, timestamp: Date.now() });
+    const back = await startLogin();
+    back.searchParams.set("error", "access_denied");
+    back.searchParams.set("error_description", RAW);
+    await paste(String(back));
+    expect(tg.sent).toHaveLength(1);
+    expectClassified("access denied at the provider", AGAIN);
+    tg.clearDelivered();
+    await paste(String(back));
+    expect(chatText()).toContain("already completed");
+
+    const web = await startLogin();
+    web.searchParams.set("error", RAW);
+    expect(await agent.completeMcpLoginFromWeb(String(web))).toEqual({ status: "failed", server: "docs" });
+    // Not our redirect: an ordinary link.
+    expect(await agent.completeMcpLoginFromWeb("https://example.com/?error=x&state=y")).toEqual({ status: "not-matched" });
+    expect(logText()).not.toContain(MARK);
   });
 
   it.each([
-    { name: "an error code of its own", token: () => json({ error: RAW, error_description: RAW }, 400), reason: "another error" },
-    { name: "a known code with a description", token: () => json({ error: "invalid_client", error_description: RAW }, 401), reason: "invalid client" },
-    { name: "an answer that is not JSON", token: () => new Response(MARK), reason: "an answer Tomo could not use" },
-    { name: "a failed request", token: () => { throw new TypeError(`Failed to parse ${MARK}`, { cause: new Error(RAW) }); }, reason: "could not be reached" },
-  ])("from the token exchange is classified: $name", async ({ token, reason }) => {
+    { name: "an error code of its own", token: () => json({ error: RAW, error_description: RAW }, 400), reason: "another error", next: AGAIN },
+    { name: "an unknown code during an outage", token: () => json({ error: RAW }, 429), reason: "having trouble", next: LATER },
+    { name: "a known code with a description", token: () => json({ error: "invalid_client", error_description: RAW }, 401), reason: "invalid client", next: CLIENT },
+    { name: "an answer that is not JSON", token: () => new Response(MARK), reason: "an answer Tomo could not use", next: AGAIN },
+    { name: "a failed request", token: () => { throw new TypeError(`Failed to parse ${MARK}`, { cause: new Error(RAW) }); }, reason: "could not be reached", next: LATER },
+  ])("from the token exchange is classified: $name", async ({ token, reason, next }) => {
     provider.token = token;
     // The localhost callback.
     const back = await startLogin();
     back.searchParams.set("code", "the-code");
     expect(await (await realFetch(back)).text()).not.toContain(MARK);
     await waitFor(() => expect(tg.sent).toHaveLength(1));
-    expectClassified(reason, "/mcp login docs");
+    expectClassified(reason, next);
 
     // The address pasted into the chat.
     const pasted = await startLogin();
     pasted.searchParams.set("code", "the-code");
     await tg.simulateMessage({ id: "m1", chatId: "12345", senderName: "Owner", senderId: "12345", text: String(pasted), timestamp: Date.now() });
     await waitFor(() => expect(tg.sent).toHaveLength(1));
-    expectClassified(reason, "/mcp login docs");
+    expectClassified(reason, next);
     expect(logText()).toContain("MCP sign-in pasted in chat failed");
 
     // The address pasted on the web page: its log line is what the page points to.
@@ -137,18 +166,21 @@ describe("an OAuth provider's error text", () => {
     web.searchParams.set("code", "the-code");
     expect(await agent.completeMcpLoginFromWeb(String(web))).toEqual({ status: "failed", server: "docs" });
     expect(logText()).not.toContain(MARK);
-    expect(logText()).toMatch(/"reason":"\w+".*MCP sign-in pasted on the web failed/);
+    expect(logText()).toMatch(/"reason":"MCP OAuth: .*MCP sign-in pasted on the web failed/);
   });
 
   it.each([
-    { name: "an issuer that is no address", set: () => { provider.resource = () => json({ authorization_servers: [MARK] }); }, reason: "OAuth settings could not be found" },
-    { name: "an issuer without metadata", set: () => { provider.resource = () => json({ authorization_servers: [`https://auth.example/${MARK}`] }); provider.metadata = () => json({}, 404); }, reason: "OAuth settings could not be found" },
-    { name: "an authorize address that is none", set: () => { provider.metadata = () => json({ authorization_endpoint: MARK, token_endpoint: TOKEN_ENDPOINT }); }, reason: "OAuth settings could not be found" },
-    { name: "metadata that is not JSON", set: () => { provider.metadata = () => new Response(MARK); }, reason: "an answer Tomo could not use" },
-  ])("from discovery is classified: $name", async ({ set, reason }) => {
+    { name: "an issuer that is no address", set: () => { provider.resource = () => json({ authorization_servers: [MARK] }); }, reason: "OAuth settings could not be found", next: SETTINGS },
+    { name: "an issuer without metadata", set: () => { provider.resource = () => json({ authorization_servers: [`https://auth.example/${MARK}`] }); provider.metadata = () => json({}, 404); }, reason: "OAuth settings could not be found", next: SETTINGS },
+    { name: "an authorize address that is none", set: () => { provider.metadata = () => json({ authorization_endpoint: MARK, token_endpoint: TOKEN_ENDPOINT }); }, reason: "OAuth settings could not be found", next: SETTINGS },
+    { name: "metadata that is not JSON", set: () => { provider.metadata = () => new Response(MARK); }, reason: "an answer Tomo could not use", next: AGAIN },
+    { name: "metadata behind an outage", set: () => { provider.metadata = () => new Response(MARK, { status: 503 }); }, reason: "having trouble", next: LATER },
+    { name: "a refused client registration", set: () => { delete mockConfig.mcpServers!.docs.oauth!.clientId; provider.register = () => json({ error: RAW }, 400); }, reason: "could not register", next: SETTINGS },
+    { name: "a registration answer that is not JSON", set: () => { delete mockConfig.mcpServers!.docs.oauth!.clientId; provider.register = () => new Response(MARK); }, reason: "an answer Tomo could not use", next: AGAIN },
+  ])("from discovery is classified: $name", async ({ set, reason, next }) => {
     set();
     await mcp("login docs");
-    expectClassified(reason, "/mcp login docs");
+    expectClassified(reason, next);
     expect(await agent.startMcpLoginFromWeb("docs")).toEqual({ error: "failed" });
     expect(logText()).not.toContain(MARK);
   });
@@ -161,7 +193,7 @@ describe("an OAuth provider's error text", () => {
     await agent.start();
     await waitFor(() => expect(logText()).toContain("MCP OAuth token refresh failed"));
     await mcp();
-    expectClassified("auth failed: another error", "/mcp login docs");
+    expectClassified("auth failed: another error", AGAIN);
     expect(logText()).toContain("HTTP 400");
   });
 });

@@ -66,7 +66,7 @@ export const errors = {
   },
   mcpOAuthNext: {
     login: "要重新登录，请发送 /mcp login {{server}}。",
-    client: "请发送 /mcp login {{server}} 重新登录。如果还是同样的错误，请检查 config.json 里这个服务器的 oauth.clientId。",
+    client: "请发送 /mcp login {{server}} 重新登录。如果还是同样的错误，请检查 config.json 里这个服务器的 oauth.clientId，再重启 Tomo。",
     later: "请稍等一会儿，再发送 /mcp login {{server}}。",
     settings: "请检查 config.json 里这个服务器的 oauth 设置，重启 Tomo，再发送 /mcp login {{server}}。",
     tokenStore: "请确认 Tomo 能读写 workspace 里的 secrets/mcp-oauth.json，再发送 /mcp login {{server}}。",

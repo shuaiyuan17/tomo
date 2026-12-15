@@ -339,4 +339,13 @@ it("Done on a task that needs the owner clears what its report asked, as `/s <id
   await browserExpect.poll(() => agent.subsessions!.get("s1")!.ownerAction).toBeUndefined();
   await browserExpect(rail().getByRole("button", { name: "Done", exact: true })).toHaveCount(0);
   await browserExpect(rail().getByTestId("subsession-state")).not.toContainText("Needs you");
+  // Put back by the main conversation under the same report, while the task is still open in the rail: shown again.
+  expect(agent.subsessions!.putBackAsk("dm:owner", "s1", "Merge PR #3 today").ok).toBe(true);
+  await browserExpect(rail().getByTestId("subsession-state")).toContainText("Merge PR #3 today");
+  await browserExpect(rail().getByRole("button", { name: "Done", exact: true })).toBeVisible();
+  // Writing to it is an answer too.
+  await rail().getByRole("textbox").fill("merged it");
+  await rail().getByRole("textbox").press("Enter");
+  await browserExpect.poll(() => agent.subsessions!.get("s1")!.ownerAction).toBeUndefined();
+  await browserExpect(rail().getByRole("button", { name: "Done", exact: true })).toHaveCount(0);
 });

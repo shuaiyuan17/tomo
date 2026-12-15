@@ -21,6 +21,21 @@ export function idleStatus(record: SubsessionRecord): string {
   return ask ? `finished; needs the owner to: ${truncate(ask, 200)}` : record.status;
 }
 
+/**
+ * The owner wrote to a finished task whose report asks something of them:
+ * the ask is answered, as by task_done, and is returned. Not by words they
+ * wrote before it was asked (a relay can carry older ones).
+ */
+export function takeAnsweredAsk(r: SubsessionRecord, saidAt: number | undefined): string | undefined {
+  const ask = needsOwner(r);
+  if (!ask) return undefined;
+  const askedAt = r.ownerActionAt ?? r.endedAt;
+  if (saidAt !== undefined && askedAt !== undefined && saidAt < askedAt) return undefined;
+  delete r.ownerAction;
+  delete r.ownerActionAt;
+  return ask;
+}
+
 export function pushConversation(record: SubsessionRecord, entry: Omit<SubsessionConversationEntry, "seq">): void {
   record.conversationSeq += 1;
   record.conversation.push({ seq: record.conversationSeq, ...entry });

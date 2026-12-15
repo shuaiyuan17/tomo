@@ -35,7 +35,7 @@ import { COMPACTIONS_KEEP, type SubsessionCompaction, MAIN_RELEASABLE_PAUSES, ty
 export { MESSAGE_NOTE_MARKER, messageNoteNameOf };
 import type { FinishOutcome, MainRelease, MirrorNote, OwnerMessageResult, PlanOutcome, SpawnResult, SpeakResult, SubsessionServiceDeps, TaskTurnOutcome } from "./service-types.js";
 export type { FinishOutcome, MainRelease, MirrorNote, OwnerMessageResult, PlanOutcome, SpawnResult, SpeakResult, SubsessionServiceDeps, TaskTurnOutcome } from "./service-types.js";
-import { NOT_RELEASABLE, grantQuotaPass, hasNewOwnerInput, hasPendingInput, holdInput, inputQueueFull, isOwnerInput, isOwnerMessageInput, mainMayRelease, newOwnerInputPending, ownerWords, planNeedsReason, pushConversation, sameQuestion, taskNumber, truncate, withoutTimes } from "./record-helpers.js";
+import { NOT_RELEASABLE, grantQuotaPass, hasNewOwnerInput, hasPendingInput, holdInput, inputQueueFull, isOwnerInput, isOwnerMessageInput, mainMayRelease, newOwnerInputPending, ownerWords, planNeedsReason, pushConversation, sameQuestion, taskNumber, truncate, withoutTimes, takeAnsweredAsk } from "./record-helpers.js";
 export { planNeedsReason } from "./record-helpers.js";
 import { REPORT_NOTE_EXCERPT, ReportDelivery } from "./report-delivery.js";
 export { REPORT_RETRY_MAX, REPORT_RETRY_MS } from "./report-delivery.js";
@@ -671,11 +671,41 @@ export class SubsessionService {
       if (r.status !== "finished" || !r.ownerAction) return;
       if (reportNumber(r) !== seq) { newer = true; return; }
       delete r.ownerAction;
+      delete r.ownerActionAt;
       cleared = true;
     });
     if (updated && newer) return { ok: false, reason: "newer", record: updated };
     if (!updated || !cleared) return { ok: false, reason: "nothing" };
     log.info({ id }, "Sub-session marked done by the owner");
+    return { ok: true, record: updated };
+  }
+
+  /**
+   * The owning session puts a finished task back under "Needs you"
+   * (task_needs_owner): the owner's message took it out, but what its report
+   * asked is not done, or something else is now theirs to do. Its latest
+   * report keeps its number. Refused while an ask stands (`asks`).
+   */
+  putBackAsk(scope: string, id: string, action: string): { ok: true; record: SubsessionRecord } | { ok: false; reason: "unknown" | "unreadable" | "empty" } | { ok: false; reason: "status" | "asks"; record: SubsessionRecord } {
+    if (!this.available()) return { ok: false, reason: "unreadable" };
+    const record = this.store.get(id);
+    if (!record || record.parentKey !== scope) return { ok: false, reason: "unknown" };
+    const ask = oneLine(action, OWNER_ACTION_MAX);
+    if (!ask) return { ok: false, reason: "empty" };
+    let refused: "status" | "asks" | undefined;
+    const updated = this.store.update(id, (r) => {
+      refused = r.status !== "finished" ? "status" : needsOwner(r) ? "asks" : undefined;
+      if (refused) return;
+      const now = this.now();
+      r.ownerAction = ask;
+      r.ownerActionAt = now;
+      // Newer than any copy of the task a client holds from its Done.
+      r.lastActivityAt = now;
+      (r.updates ??= []).push({ at: now, text: oneLine(ownerT("subsessions")("askPutBack", { action: ask }), PROGRESS_TEXT_MAX), kind: "release" });
+    });
+    if (!updated) return { ok: false, reason: "unknown" };
+    if (refused) return { ok: false, reason: refused, record: updated };
+    log.info({ id }, "The main session put a sub-session back under Needs you");
     return { ok: true, record: updated };
   }
 
@@ -780,7 +810,7 @@ export class SubsessionService {
     // (an old record's question sent straight to the owner too). A note
     // with none of the owner's words is the session's own (autonomous) work:
     // it queues a task waiting on something external, never past the cap.
-    const outcome = this.deliverInput(id, ownerMessages.length > 0 ? "relay" : "note", (r) => formatRelayEvent(text, r.askViaMain?.text, ownerMessages), origin);
+    const outcome = this.deliverInput(id, ownerMessages.length > 0 ? "relay" : "note", (r, answeredAsk) => formatRelayEvent(text, r.askViaMain?.text, ownerMessages, answeredAsk), origin);
     if (!outcome.ok || !opts.interrupt) return outcome;
     return { ...outcome, interrupted: inFlight !== undefined && this.interruptTurn(id, inFlight) };
   }
@@ -887,10 +917,11 @@ export class SubsessionService {
     if (problem) return { ok: false, reason: problem.reason };
     let outcome: TransitionOutcome;
     try {
-      outcome = this.deliverInput(id, "owner_message", formatOwnerMessageEvent(text, opts.files),
-        { from: "owner", words: ownerWords(text, opts.files), ...(opts.source ? { source: opts.source } : {}), saidAt: opts.saidAt ?? this.now() }, (r) => {
+      outcome = this.deliverInput(id, "owner_message", (_r, answeredAsk) => formatOwnerMessageEvent(text, opts.files, answeredAsk),
+        { from: "owner", words: ownerWords(text, opts.files), ...(opts.source ? { source: opts.source } : {}), saidAt: opts.saidAt ?? this.now() }, (r, answeredAsk) => {
         if (opts.messageId) r.ownerMessageIds.push(opts.messageId);
         pushConversation(r, { at: this.now(), from: "owner", kind: "message", text: truncate(text.trim(), CONVERSATION_TEXT_MAX),
+          ...(answeredAsk ? { answeredAsk } : {}),
           ...(opts.files && opts.files.length > 0 ? { files: opts.files.length } : {}) });
         // In the task's own write (one database transaction): the caller's
         // companion write (the inbox closing the message's record) commits
@@ -1422,8 +1453,8 @@ export class SubsessionService {
         r.report = forced ? withUnreadAtFinish(report.trim(), unread) : report.trim();
         r.reportDelivered = false;
         // Each report says afresh what it asks of the owner: none, and the last one's ask is gone too.
-        if (action) r.ownerAction = action;
-        else delete r.ownerAction;
+        if (action) { r.ownerAction = action; r.ownerActionAt = this.now(); }
+        else { delete r.ownerAction; delete r.ownerActionAt; }
         delete r.restored;
       },
     });
@@ -2257,9 +2288,9 @@ export class SubsessionService {
   private deliverInput(
     id: string,
     event: Extract<SubsessionEvent, "relay" | "note" | "owner_message">,
-    prompt: string | ((record: SubsessionRecord) => string),
+    prompt: (record: SubsessionRecord, answeredAsk: string | undefined) => string,
     origin: InputOrigin,
-    extra?: (record: SubsessionRecord) => void,
+    extra?: (record: SubsessionRecord, answeredAsk: string | undefined) => void,
   ): TransitionOutcome {
     const now = this.now();
     const outcome = this.transition(id, event, {
@@ -2268,7 +2299,11 @@ export class SubsessionService {
       // limit: only it wakes the task, which then works the queue down.
       guard: (r) => (origin.from === "owner" && r.status === "waiting" && r.waitingOn === "owner" ? undefined : inputQueueFull(r)),
       patch: (r) => {
-        appendInput(r, typeof prompt === "string" ? prompt : prompt(r), origin);
+        // Their word to a finished task answers what its report asked of them:
+        // out of "Needs you", unless the task or the owning session asks again.
+        const answeredAsk = origin.from === "owner" ? takeAnsweredAsk(r, origin.saidAt) : undefined;
+        if (answeredAsk) (r.updates ??= []).push({ at: now, text: ownerT("subsessions")("askAnswered"), kind: "release" });
+        appendInput(r, prompt(r, answeredAsk), origin);
         // The owner's word: the wall-clock cap counts from here again. A note
         // the main session wrote itself is not their word.
         if (origin.from === "owner") {
@@ -2276,7 +2311,7 @@ export class SubsessionService {
           // Their go-ahead after a usage pause holds past this one turn (see `quotaPass`).
           grantQuotaPass(r, now);
         }
-        extra?.(r);
+        extra?.(r, answeredAsk);
       },
     });
     if (!outcome.ok) return outcome;

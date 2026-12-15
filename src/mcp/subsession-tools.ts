@@ -15,7 +15,7 @@ import { scrubDeep } from "../credentials/redactor.js";
 /** The task_* tools a sub-session reports through (its own session only). */
 export const SUBSESSION_SELF_TOOL_NAMES = ["task_reply", "task_ask", "task_plan", "task_update", "task_checkpoint", "task_finish", "task_reopen", "task_status"] as const;
 /** The owning session's tools (the owner's DM only, for now). */
-export const SUBSESSION_OWNER_TOOL_NAMES = ["task_spawn", "task_status", "task_cancel", "task_message", "task_done", "task_compact"] as const;
+export const SUBSESSION_OWNER_TOOL_NAMES = ["task_spawn", "task_status", "task_cancel", "task_message", "task_done", "task_needs_owner", "task_compact"] as const;
 /** Every task tool name, once: for the SDK's allowedTools. */
 export const SUBSESSION_TASK_TOOL_NAMES = [...new Set([...SUBSESSION_SELF_TOOL_NAMES, ...SUBSESSION_OWNER_TOOL_NAMES])];
 
@@ -253,7 +253,7 @@ export function buildTaskSelfTools(deps: { service: () => SubsessionService | un
     ),
     defineTool(
       "task_reopen",
-      "Reopen this task after task_finish, when the owner asks for more work on it, or tells you they did what your report asked (then task_finish again with a short report and no owner_action).",
+      "Reopen this task after task_finish, when the owner asks for more work on it, or tells you they did what your report asked (then task_finish again with a short report and no owner_action). Their message already took the task out of \"Needs you\": if something is still theirs to do, reopen and finish again with owner_action.",
       {},
       async () => {
         const r = service("task_reopen");
@@ -483,6 +483,9 @@ export function buildTaskOwnerTools(deps: {
         const withOwner = attached.length > 0 ? ` with the owner's ${attached.length === 1 ? "message" : `${attached.length} messages`}` : "";
         if (outcome.record.status === "queued") return ok(`${record.id} is queued; it gets the message${withOwner} with its first turn.`);
         if (outcome.interrupted) return ok(`Passed to ${record.id}${withOwner}; its current turn was asked to stop, and it reads the message as soon as that turn ends.`);
+        // The owner's words answered what its report asked (the record read before the relay still had the ask).
+        const asked = attached.length > 0 && !needsOwner(outcome.record) ? needsOwner(record) : undefined;
+        if (asked) return ok(`Passed to ${record.id}${withOwner}. That took it out of "Needs you" (it asked them to: ${asked}); if that is still theirs to do, put it back with task_needs_owner.`);
         return ok(`Passed to ${record.id}${withOwner}.${interrupt ? " It had no turn running to interrupt; it reads the message with its next turn." : ""}`);
       },
       { searchHint: "sub-session message relay answer task" },
@@ -519,6 +522,25 @@ export function buildTaskOwnerTools(deps: {
         return fail("task_done", result.reason === "unknown" ? `no task ${id} in this conversation.` : "the task table can't be read right now; try again later.");
       },
       { searchHint: "sub-session done owner action resolved merged needs you" },
+    ),
+    defineTool(
+      "task_needs_owner",
+      "Put a finished sub-session back under \"Needs you\". The owner's own message to a finished task (or one you passed on with attach_owner_message) takes it out, as task_done does; use this when what they had to do is still not done (they only asked something, or said later). `action` is what they have to do, one line, in their language. It sends nothing to the owner or the task.",
+      { id: z.string().min(1), action: z.string().min(1).describe(`One line: what the owner has to do (cut at ${OWNER_ACTION_MAX} characters).`) },
+      async ({ id, action }) => {
+        const c = context("task_needs_owner");
+        if (!c.ok) return c.error;
+        const result = c.s.putBackAsk(c.scope, id, action);
+        if (result.ok) return ok(`${result.record.id} shows as needing the owner again: ${needsOwner(result.record)} (report ${reportNumber(result.record)}).`);
+        switch (result.reason) {
+          case "unknown": return fail("task_needs_owner", `no task ${id} in this conversation.`);
+          case "empty": return fail("task_needs_owner", "say what the owner has to do.");
+          case "asks": return fail("task_needs_owner", `${result.record.id} already needs the owner to: ${needsOwner(result.record)}.`);
+          case "status": return fail("task_needs_owner", `${result.record.id} is ${result.record.status}; only a finished task can be put back.`);
+          case "unreadable": return fail("task_needs_owner", "the task table can't be read right now; try again later.");
+        }
+      },
+      { searchHint: "sub-session needs you owner action put back still not done" },
     ),
   ];
 }

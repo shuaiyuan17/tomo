@@ -209,6 +209,8 @@
   --color-input: var(--input);
   --color-ring: var(--ring);
   --color-warn: var(--warn);
+  /* The memory loop's "changed lately": the palette's green in both themes (the code strings' tone). */
+  --color-changed: var(--tok-str);
   --radius-sm: calc(var(--radius) - 4px);
   --radius-md: calc(var(--radius) - 2px);
   --radius-lg: var(--radius);
@@ -336,6 +338,16 @@ html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
   /* A memory file's source tags and dates (MemoryText). */
   .markdown .memory-source { @apply rounded px-1 py-px font-mono text-[11px] text-muted-foreground bg-foreground/[0.07]; }
   .markdown .memory-date { @apply font-mono text-[0.85em] text-muted-foreground; }
+  /* The memory loop's line marks: a light tint behind the block and a small label at its end, never a side bar. */
+  .markdown .memory-line { @apply relative isolate; }
+  .markdown .memory-line::before { content: ""; @apply absolute -inset-y-[3px] -right-2 -left-2 -z-10 rounded-lg; }
+  .markdown li.memory-line::before { @apply -left-[1.5em]; }
+  .markdown .memory-line-changed::before { @apply bg-changed/[0.11]; }
+  .markdown .memory-line-check::before { @apply bg-warn/[0.13]; }
+  .markdown .memory-line-badge { @apply ml-2 inline-block rounded-md px-1.5 align-[1px] text-[11px] leading-[18px] font-normal whitespace-nowrap; }
+  .markdown .memory-line-badge-changed { @apply bg-changed/[0.16] text-changed; }
+  .markdown .memory-line-badge-check { @apply bg-warn/[0.18] text-warn; }
+  .markdown .memory-line-note { @apply block text-[11.5px] text-muted-foreground; }
   .markdown a { @apply underline decoration-primary/40 decoration-1 underline-offset-[3px] transition-colors hover:decoration-primary; }
 }
 

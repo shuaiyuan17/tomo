@@ -357,7 +357,7 @@ describe("local HTTP boundary", () => {
       `/api/v1/sessions/${bootstrap.ownerId}/tasks/a1/transcript`, `/api/v1/sessions/${bootstrap.ownerId}/tasks/b1/output`, "/api/v1/usage", "/api/v1/cost",
       `/api/v1/uploads/${"a".repeat(32)}`,
       // The Study reads: their feature tests only check the routes behind this gate.
-      "/api/v1/todos", "/api/v1/memory/tree", "/api/v1/memory/file?path=TODO.md", "/api/v1/memory/search?q=test", "/api/v1/memory/overview",
+      "/api/v1/todos", "/api/v1/memory/tree", "/api/v1/memory/file?path=TODO.md", "/api/v1/memory/search?q=test", "/api/v1/memory/overview", "/api/v1/memory/checks",
       "/api/v1/memory/folder?path=topics", "/api/v1/cron",
       "/api/v1/config", "/api/v1/mcp", "/api/v1/skills", `/api/v1/sessions/${bootstrap.ownerId}/context`];
     for (const path of paths) {

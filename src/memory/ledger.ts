@@ -5,8 +5,10 @@
 //
 // PRIVATE. A row holds the lines a write removed and added, private memory
 // included. It lives in tomo.db under data/, which no group turn can reach
-// (file tools, the Bash sandbox), nothing under src/web reads it, and it
-// enters no prompt (tests/memory-ledger-privacy.test.ts holds that).
+// (file tools, the Bash sandbox), nothing under src/web reads it (the web's
+// Memory page gets only line numbers, times and kinds of turn for public
+// files, through memory/public-marks.ts), and it enters no prompt
+// (tests/memory-ledger-privacy.test.ts holds that).
 //
 // A LEDGER FAILURE NEVER FAILS THE WRITE. The memory write has landed by the
 // time the row is recorded; a row that cannot be written is logged and

@@ -675,7 +675,7 @@ function SideList({ files, onOpen, when, current, more }: { files: WebMemoryFile
     {files.map((file) => <li key={file.path}><button type="button" data-press="row" onClick={() => onOpen(file.path)} aria-current={current === file.path ? "true" : undefined}
       className={cn("block w-full rounded-lg px-2.5 py-2 text-left hover:bg-foreground/[0.06]", current === file.path && "bg-foreground/[0.08]")}>
       <span className="flex min-w-0 items-baseline gap-2"><span className="min-w-0 flex-1 truncate font-mono text-[13px] font-medium">{basename(file.path)}</span>
-        {file.marks && file.marks.openChecks > 0 && <Badge variant="outline" className={cn(checkTint, "px-1.5")} aria-label={t("memory.mark.checks", { count: file.marks.openChecks })}>{file.marks.openChecks}</Badge>}
+        {file.marks && file.marks.openChecks > 0 && <Badge variant="outline" className={cn(checkTint, "px-1.5")}><span aria-hidden="true">{file.marks.openChecks}</span><span className="sr-only">{t("memory.mark.checks", { count: file.marks.openChecks })}</span></Badge>}
         <span className={cn(meta, "shrink-0")}>{when(file.modifiedAt)}</span></span>
       <span className={cn("mt-0.5 line-clamp-2 block text-[12px] leading-[1.45] text-muted-foreground", !file.description && "italic")}>{file.description ?? t("memory.noDescriptionShort")}</span>
     </button></li>)}
@@ -779,7 +779,8 @@ function FileBody({ file, dim }: { file: WebMemoryFile; dim: boolean }) {
   const { t } = useTranslation("study");
   const { body, fields, offset } = bodyOf(file.content);
   const lines = useLineMarks(file.marks);
-  const changedLines = new Set((file.marks?.changed ?? []).flatMap((c) => Array.from({ length: c.to - c.from + 1 }, (_, i) => c.from + i))).size;
+  // Lines of the body only (the frontmatter is not drawn as text, so nothing there could show as marked).
+  const changedLines = new Set((file.marks?.changed ?? []).flatMap((c) => Array.from({ length: c.to - c.from + 1 }, (_, i) => c.from + i)).filter((n) => n > offset)).size;
   const checks = file.marks?.checks ?? [];
   const article = useRef<HTMLElement>(null);
   // Opened from the findings list: to the finding's lines, once they are drawn.

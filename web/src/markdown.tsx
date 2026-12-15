@@ -91,7 +91,7 @@ const MEMORY_PLUGINS = [remarkGfm, remarkMemoryMarks];
  */
 export interface MemoryLineMark { from: number; to: number; kind: "changed" | "check"; label: string; note?: string; checkId?: number }
 
-/** The block a line mark lands on: a list item's own text (not its nested list), a paragraph, a heading. */
+/** The block a line mark lands on: a list item's own text (not its nested list), a paragraph, a heading, a table. */
 function markLines(tree: Root, marks: readonly MemoryLineMark[], offset: number): void {
   const visit = (node: Nodes, inItem: boolean) => {
     if (!("children" in node)) return;
@@ -106,6 +106,8 @@ function markLines(tree: Root, marks: readonly MemoryLineMark[], offset: number)
         // A list item's own text is marked with the item.
         if (!inItem) apply(child, child);
       } else if (child.type === "heading") apply(child, child);
+      // A table is tinted whole, without a label (one would break its rows).
+      else if (child.type === "table") apply(child, undefined);
       else visit(child, child.type === "list" ? false : inItem);
     }
   };

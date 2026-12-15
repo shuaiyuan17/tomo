@@ -241,7 +241,7 @@ export async function startWebHttp(port: number, deps: HttpDependencies) {
         if (url.pathname === "/api/v1/todos") { json(res, 200, await deps.data.todos()); return; }
         if (url.pathname === "/api/v1/memory/tree") { json(res, 200, await required(deps.data.memory).tree()); return; }
         if (url.pathname === "/api/v1/memory/file") { json(res, 200, await required(deps.data.memoryView).file(url.searchParams.get("path") ?? "")); return; }
-        if (url.pathname === "/api/v1/memory/checks") { json(res, 200, required(deps.data.memoryView).checks()); return; }
+        if (url.pathname === "/api/v1/memory/checks") { json(res, 200, await required(deps.data.memoryView).checks()); return; }
         if (url.pathname === "/api/v1/memory/overview") { json(res, 200, await required(deps.data.memoryView).overview()); return; }
         if (url.pathname === "/api/v1/memory/folder") {
           json(res, 200, await required(deps.data.memoryView).folder(url.searchParams.get("path") ?? "", url.searchParams.get("cursor")));

@@ -271,17 +271,18 @@ describe("bounded reads", () => {
 describe("the memory loop's marks on the page", () => {
   const HOUR = 3_600_000;
   const NOW = Date.now();
+  const paths = () => new Map([
+    ["coffee.md", { changedAt: NOW - HOUR, openChecks: 1 }],
+    ["projects/a.md", { openChecks: 2 }],
+    ["projects/b.md", { changedAt: NOW - 2 * HOUR, openChecks: 0 }],
+    ["groups/team/notes.md", { changedAt: NOW - 3 * HOUR, openChecks: 1 }],
+    ["people/sam.md", { changedAt: NOW - HOUR, openChecks: 0 }],
+  ]);
   const fake = (asked: string[]) => ({
-    paths: () => new Map([
-      ["coffee.md", { changedAt: NOW - HOUR, openChecks: 1 }],
-      ["projects/a.md", { openChecks: 2 }],
-      ["projects/b.md", { changedAt: NOW - 2 * HOUR, openChecks: 0 }],
-      ["groups/team/notes.md", { changedAt: NOW - 3 * HOUR, openChecks: 1 }],
-      ["people/sam.md", { changedAt: NOW - HOUR, openChecks: 0 }],
-    ]),
-    loop: () => ({ lastRunAt: NOW - 10 * HOUR, checked: 3, waiting: 1, open: 2, parked: 1, waitingOwner: 1, changedToday: 2, outside: 0 }),
+    overview: () => ({ paths: paths(), loop: { lastRunAt: NOW - 10 * HOUR, checked: 3, waiting: 1, open: 2, parked: 1, waitingOwner: 1, changedToday: 2, outside: 0 } }),
+    paths: () => paths(),
     file: (path: string, content: string) => { asked.push(path, content); return { changed: [{ from: 2, to: 2, at: NOW - HOUR, origin: "turn" as const }], checks: [] }; },
-    checks: () => ({ checks: [{ id: 4, path: "coffee.md", lens: "temporal", verdict: "fail" as const, status: "open" as const, createdAt: NOW - HOUR }], truncated: false }),
+    checks: (exists?: (path: string) => boolean) => ({ checks: [{ id: 4, path: "coffee.md", lens: "temporal", verdict: "fail" as const, status: "open" as const, createdAt: NOW - HOUR }].filter((c) => !exists || exists(c.path)), truncated: false }),
   });
 
   it("puts each item's marks on it (a group's and a folder's over their files), the loop's numbers on the overview", async () => {
@@ -301,7 +302,7 @@ describe("the memory loop's marks on the page", () => {
     expect(o.loop).toEqual({ lastRunAt: NOW - 10 * HOUR, checked: 3, waiting: 1, open: 2, parked: 1, waitingOwner: 1, changedToday: 2, outside: 0, noDescription: 1 });
     const page = await marked.folder("projects", null);
     expect(page.files.map((f) => f.marks)).toEqual(expect.arrayContaining([{ openChecks: 2 }, { changedAt: NOW - 2 * HOUR, openChecks: 0 }]));
-    expect(marked.checks().checks).toHaveLength(1);
+    expect((await marked.checks()).checks).toHaveLength(1);
   });
 
   it("numbers a file's lines in the text it returns, private lines of the core left out", async () => {
@@ -320,7 +321,7 @@ describe("the memory loop's marks on the page", () => {
     expect(o.loop).toBeUndefined();
     expect(o.topics[0].marks).toBeUndefined();
     expect((await view.file("coffee.md")).marks).toBeUndefined();
-    expect(view.checks()).toEqual({ checks: [], truncated: false });
+    expect(await view.checks()).toEqual({ checks: [], truncated: false });
   });
 });
 
@@ -342,7 +343,7 @@ describe("the web's data layer and the loop's database", () => {
     const data = new WebData({ sessionsDir: join(root, "sessions"), sdkSessionsDir: join(root, "sdk"), workspaceDir: root, cronDbPath: dbPath });
     const overview = await data.memoryView!.overview();
     const file = await data.memoryView!.file("coffee.md");
-    const checks = data.memoryView!.checks();
+    const checks = await data.memoryView!.checks();
     expect(overview.topics[0].marks).toEqual({ changedAt: at, openChecks: 1 });
     expect(overview.loop).toMatchObject({ open: 1, changedToday: expect.any(Number) });
     expect(file.marks).toEqual({ changed: [{ from: 5, to: 5, at, origin: "group" }], checks: [{ id: 1, lens: "temporal", verdict: "fail", status: "open", createdAt: at, from: 5, to: 5 }] });

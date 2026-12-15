@@ -82,9 +82,9 @@ describe("PublicMemoryMarks", () => {
     check("private/health.md", "- private line");
     expect(marks().file("private/health.md", "- private line\n")).toBeUndefined();
     expect(marks().file("moved.md", "- moved\n")!.changed).toEqual([]);
-    expect([...marks().paths()!.keys()]).toEqual([]);
+    expect([...marks().overview()!.paths.keys()]).toEqual([]);
     expect(marks().checks()).toEqual({ checks: [], truncated: false });
-    expect(marks().loop()).toEqual({ checked: 0, waiting: 0, open: 0, parked: 0, waitingOwner: 0, changedToday: 0, outside: 0 });
+    expect(marks().overview()?.loop).toEqual({ checked: 0, waiting: 0, open: 0, parked: 0, waitingOwner: 0, changedToday: 0, outside: 0 });
   });
 
   it("marks paths and counts the loop over public files", () => {
@@ -94,16 +94,57 @@ describe("PublicMemoryMarks", () => {
     check("coffee.md", "- x");
     check("travel.md", null, "parked");
     db.run("INSERT INTO memory_runs (job, period, started_at, ended_at, outcome, checked) VALUES ('verify', '2026-12-14', ?, ?, 'done', 9)", NOW.getTime() - 12 * HOUR, NOW.getTime() - 11 * HOUR);
-    const paths = marks().paths()!;
+    const paths = marks().overview()!.paths;
     expect(paths.get("coffee.md")).toEqual({ changedAt: NOW.getTime() - HOUR, openChecks: 1 });
     expect(paths.get("travel.md")).toEqual({ changedAt: NOW.getTime() - 20 * HOUR, openChecks: 1 });
-    expect(marks().loop()).toEqual({ lastRunAt: NOW.getTime() - 11 * HOUR, checked: 1, waiting: 1, open: 1, parked: 1, waitingOwner: 0, changedToday: 2, outside: 1 });
+    expect(marks().overview()?.loop).toEqual({ lastRunAt: NOW.getTime() - 11 * HOUR, checked: 1, waiting: 1, open: 1, parked: 1, waitingOwner: 0, changedToday: 2, outside: 1 });
     expect(marks().checks()!.checks.map((c) => [c.path, c.status])).toEqual([["travel.md", "parked"], ["coffee.md", "open"]]);
   });
 
   it("has no marks without the database or its tables", () => {
     expect(new PublicMemoryMarks(join(dir, "none.db")).file("a.md", "x")).toBeUndefined();
-    expect(new PublicMemoryMarks(join(dir, "none.db")).loop()).toBeUndefined();
+    expect(new PublicMemoryMarks(join(dir, "none.db")).overview()).toBeUndefined();
+  });
+
+  it("follows a file through its moves: into private/ it is gone from every list and count, renamed it keeps its marks", () => {
+    write(NOW.getTime() - 3 * HOUR, "turn", "health-notes.md", "- a symptom", { verified: "verified" });
+    check("health-notes.md", "- a symptom");
+    db.run("INSERT INTO memory_writes (at, origin, tool, path, to_path, verified) VALUES (?, 'turn', 'memory_move', 'health-notes.md', 'Private/health.md', 'unverified')", NOW.getTime() - HOUR / 2);
+    write(NOW.getTime() - 3 * HOUR, "turn", "old-name.md", "- kept line");
+    db.run("INSERT INTO memory_writes (at, origin, tool, path, to_path, verified) VALUES (?, 'turn', 'memory_move', 'old-name.md', 'new-name.md', 'unverified')", NOW.getTime() - 2 * HOUR);
+    const o = marks().overview()!;
+    expect([...o.paths.keys()]).toEqual(["new-name.md"]);
+    expect(o.loop).toMatchObject({ checked: 0, open: 0 });
+    expect(marks().checks()!.checks).toEqual([]);
+    expect(marks().file("health-notes.md", "- a symptom\n")).toEqual({ changed: [], checks: [] });
+    expect(marks().file("new-name.md", "- kept line\n")!.changed).toEqual([{ from: 1, to: 1, at: NOW.getTime() - 3 * HOUR, origin: "turn" }]);
+    // A file recreated at the old name after the move is a new file: its own writes count.
+    write(NOW.getTime() - HOUR / 4, "turn", "health-notes.md", "- fresh");
+    expect(marks().overview()!.paths.get("health-notes.md")).toEqual({ changedAt: NOW.getTime() - HOUR / 4, openChecks: 0 });
+  });
+
+  it("drops paths the caller says are gone, and matches paths as the disk does (case-folded)", () => {
+    write(NOW.getTime() - HOUR, "turn", "Notes.md", "- x");
+    check("deleted.md", "- y");
+    const o = marks().overview((path) => path !== "deleted.md")!;
+    expect([...o.paths.keys()]).toEqual(["notes.md"]);
+    expect(o.loop.open).toBe(0);
+    expect(marks().checks((path) => path !== "deleted.md")!.checks).toEqual([]);
+    expect(marks().file("notes.md", "- x\n")!.changed).toHaveLength(1);
+  });
+
+  it("on the core, leaves out a finding on a line it withholds (a link into private/), or one whose lines retention dropped", () => {
+    check("MEMORY.md", "- [Health](private/health.md) diagnosis");
+    check("MEMORY.md", null);
+    check("MEMORY.md", "- likes tea");
+    write(NOW.getTime() - HOUR, "turn", "a.md", "");
+    db.run("UPDATE memory_writes SET added = NULL");
+    const out = marks().file("MEMORY.md", "# Core\n- likes tea\n")!;
+    expect(out.checks.map((c) => c.from)).toEqual([2]);
+    expect(marks().overview()!.loop.open).toBe(1);
+    // A write whose text retention dropped still marks its file, with no lines.
+    expect(marks().file("a.md", "x")!.changed).toEqual([]);
+    expect(marks().overview()!.paths.get("a.md")).toEqual({ changedAt: NOW.getTime() - HOUR, openChecks: 0 });
   });
 
   it("reduces an origin to its kind", () => {
@@ -117,7 +158,7 @@ describe("PublicMemoryMarks", () => {
     check("a.md", "- b");
     const strings: string[] = [];
     const walk = (v: unknown) => { if (typeof v === "string") strings.push(v); else if (v && typeof v === "object") Object.values(v).forEach(walk); };
-    walk([marks().file("a.md", content), [...marks().paths()!], marks().checks(), marks().loop()]);
+    walk([marks().file("a.md", content), [...marks().overview()!.paths], marks().checks(), marks().overview()?.loop]);
     for (const s of strings) expect(s).toMatch(/^(?:a\.md|temporal|evidence|preservation|placement|other|fail|hold|open|parked|waiting-owner|turn|pass|upkeep|group|task|outside)$/);
   });
 });

@@ -24,6 +24,7 @@ import { isGroupSessionKey, normalizeImessageHandle } from "./sessions/keys.js";
 import { ownerSessionKey, resolveOwner, type OwnerConfig, type OwnerNotice, type OwnerSource } from "./owner.js";
 import { isListedProviderModel, isProviderModelId, OPENCODE_RUNTIME_OFF, type OpencodeRuntimeConfig } from "./runtime/model-ref.js";
 import type { GroupSandboxConfig } from "./agent/group-fs-policy.js";
+import { extraPathSchema, groupSandboxSchema, groupShellAllowlistSchema } from "./config-group-sandbox.js";
 import { errorMessage } from "./error-text.js";
 import { zodIssueDetail } from "./zod-issues.js";
 import { CREDENTIAL_NAME_RE } from "./credentials/names.js";
@@ -839,32 +840,6 @@ const DEFAULT_LCM: LcmConfig = {
   forceCompactModel: "sonnet",
   archiveImageStripDays: 14,
 };
-
-/** An extra directory for a group: absolute or `~`-rooted, no `..` segment,
- *  and neither `/` nor the home directory itself. */
-const extraPathSchema = z.string().refine((p) => {
-  if (!p.startsWith("/") && p !== "~" && !p.startsWith("~/")) return false;
-  if (p.split("/").includes("..")) return false;
-  const trimmed = p.replace(/\/+$/, "");
-  return trimmed !== "" && trimmed !== "~";
-}, "must be an absolute (or ~/) path without `..`, and not / or ~ itself");
-
-const groupSandboxSchema = z.object({
-  groups: z.record(z.string(), z.object({
-    extraRead: z.array(extraPathSchema).default([]),
-    extraWrite: z.array(extraPathSchema).default([]),
-    unsandboxed: z.boolean().default(false),
-    // "Always allow" records (src/permissions/config-grants.ts), by grant id:
-    // what to revoke, and which request made it. The paths in extraRead /
-    // extraWrite are what the sandbox applies; this is their provenance.
-    grants: z.record(z.string(), z.object({
-      path: z.string(),
-      access: z.enum(["read", "write"]),
-      requestId: z.string().optional(),
-      at: z.string().optional(),
-    })).optional(),
-  })).default({}),
-});
 
 const lcmSchema = z.object({
   nudgeAtPct: z.coerce.number().positive().max(100, "expected a percentage in (0, 100]").default(DEFAULT_LCM.nudgeAtPct),
@@ -1771,7 +1746,7 @@ function buildConfig(): TomoConfig {
     mcpAllowedTools,
     plugins: parsePlugins(file.plugins),
     agentProfiles: parseAgentProfiles(file.agentProfiles),
-    groupShellAllowlist: validated("groupShellAllowlist", z.array(z.string()), file.groupShellAllowlist, []),
+    groupShellAllowlist: validated("groupShellAllowlist", groupShellAllowlistSchema, file.groupShellAllowlist, []),
     groupFullAccess: validated("groupFullAccess", z.array(z.string().refine(isGroupSessionKey, "must be a group session key (telegram:-100…, imessage:any;+;…)")), file.groupFullAccess, []),
     groupSandbox: validated("groupSandbox", groupSandboxSchema, file.groupSandbox, { groups: {} }),
     credentialBroker: validated("credentialBroker", z.object({ enabled: z.boolean().default(false) }), file.credentialBroker, { enabled: false }),

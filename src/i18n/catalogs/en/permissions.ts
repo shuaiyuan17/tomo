@@ -5,22 +5,36 @@
  */
 export const permissions = {
   access: { read: "read", write: "read and write" },
-  group: "🔐 Permission request: {{access}} {{path}}\nAgent's reason: {{reason}}\nReply to this message: ok to allow once, always to always allow, no to deny ({{minutes}} min).",
+  // The full request, in the owner's private chat only.
+  owner: "🔐 Permission request {{code}} from the group “{{group}}”: {{access}} {{path}}\nAgent's reason: {{reason}}\nReply to this message: ok to allow once, always to always allow, no to deny ({{minutes}} min).",
+  ownerAction: "🔐 Permission request {{code}} from the group “{{group}}”: {{summary}}{{excerpt}}\nReply to this message: ok to allow, no to deny ({{minutes}} min).",
+  // The one line the group sees: the kind of thing and the code, nothing of the request itself.
+  group: "🔐 {{what}} needs the owner's OK ({{code}}{{details}}). Owner: reply ok (once), always or no to this message within {{minutes}} min.",
+  groupAction: "🔐 {{what}} needs the owner's OK ({{code}}{{details}}). Owner: reply ok or no to this message within {{minutes}} min.",
+  detailsOnWeb: ", details on the web",
+  kind: {
+    read: "Reading a file or folder", write: "Changing a file or folder", memory: "Changing memory",
+    spawnTask: "Starting a background task", task: "Managing a background task", other: "A tool call",
+  },
   action: {
     spawnTask: "start a background task: “{{title}}”",
     memoryWrite: "change a memory file ({{tool}}): {{path}}", memoryMove: "move the memory file {{from}} to {{to}}",
   },
   unverified: "The original permission message could not be verified. Request denied.",
-  groupAction: "🔐 Permission request: {{summary}}{{excerpt}}\nReply to this message: ok to allow, no to deny ({{minutes}} min).",
   truncated: "(truncated, full text on the web)",
   allowedAction: "Allowed ({{code}}): {{summary}}. Running it now.",
   allowedOnce: "Allowed once ({{code}}): this group may {{access}} {{path}} for one turn, with file tools (not the shell).",
   allowedAlways: "Always allowed ({{code}}): this group may {{access}} {{path}}. Saved to its sandbox config as {{grant}}; send \"revoke {{grant}}\" in your private chat to take it back.",
   denied: "Denied ({{code}}).",
+  // The same receipts in the group: the code, not what was allowed.
+  groupAllowedOnce: "Allowed once ({{code}}).",
+  groupAllowedAction: "Allowed ({{code}}). Running it now.",
+  groupAllowedAlways: "Always allowed ({{code}}). Send \"revoke {{grant}}\" in your private chat to take it back.",
   revokeUnknown: "No \"always allow\" has the id {{grant}}, so nothing was revoked.",
   revoked: "Revoked {{grant}}: {{group}} can no longer reach {{path}}.",
   revokeFailed: "Could not revoke {{grant}}: the config file could not be written.",
   closedLate: "Permission request {{code}} is no longer open (it was answered or it expired). Nothing changed.",
+  unanswerable: "Permission request {{code}} is closed and nothing was done: a reply to it can't be matched here, and the web page is not available.",
   closed: "Permission request {{code}} is no longer open. Nothing changed.",
   alwaysUnwritable: "Could not save \"always allow\" for {{code}}: the config file could not be written. The request is still open; reply again, or allow once.",
 } as const;

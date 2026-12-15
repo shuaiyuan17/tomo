@@ -58,6 +58,7 @@ import { effectiveGroupSandbox, type GroupSandboxConfig } from "./agent/group-fs
 import { hasGroupFullAccess } from "./permissions/full-access.js";
 import { PermissionBroker, PermissionLedger, permissionLedgerPath, type PermissionAccess, type PermissionAssessment, type PermissionRequestView } from "./permissions/broker.js";
 import { findGrant, grantForRequest, newGrantId, persistGroupGrant, revokeGroupGrant } from "./permissions/config-grants.js";
+import { GroupSandboxReload } from "./permissions/sandbox-reload.js";
 import { OwnerRouter, type SessionResolution } from "./router.js";
 import { ignoredAllowlistDmEntries, isOwnerHandle, ownerSessionKey } from "./owner.js";
 import { BlockedInboundLog, redactChatIdForLog } from "./agent/blocked-inbound-log.js";
@@ -315,6 +316,7 @@ export class Agent {
     runRelayTurn: (prompt, key, turnKind) => this.processContinuity(prompt, key, undefined, turnKind, "task-relay").then(() => {}),
   });
   private readonly ownerNotices: OwnerNotices;
+  private readonly sandboxReload = new GroupSandboxReload(CONFIG_PATH, config);
   private readonly mcpAuthPrompts: McpAuthPrompts;
   private pendingNotesQueue: PendingNotesQueue;
   /**
@@ -1010,6 +1012,7 @@ export class Agent {
       workspaceDir: config.workspaceDir,
       assess: (groupKey, sessionKey, path, access) => this.assessPermission(groupKey, sessionKey, path, access),
       groupChat: (groupKey) => this.permissionGroupChat(groupKey),
+      ownerChat: () => this.ownerNotices.ownerPrivateChat(),
       card: () => {
         const web = this.getChannel("web") as (Channel & { permissionSurfaceReady?(): boolean; publishPermissionRequests?: (r: PermissionRequestView[]) => void }) | undefined;
         return web?.permissionSurfaceReady?.() && typeof web.publishPermissionRequests === "function"
@@ -1044,10 +1047,11 @@ export class Agent {
 
   /**
    * The group sandbox config the guard applies on `sessionKey` right now:
-   * config's `groupSandbox` (legacy allowlist folded in) plus the Allow-once
+   * config's `groupSandbox` (legacy allowlist folded in, followed in the file) plus the Allow-once
    * grants live on this session's turns.
    */
   groupSandboxFor(sessionKey: string, opts: { once: boolean } = { once: true }): GroupSandboxConfig {
+    this.sandboxReload.refresh();
     const base = effectiveGroupSandbox(config.groupSandbox, config.groupShellAllowlist);
     return opts.once ? this.permissionBroker.withOnceGrants(base, sessionKey) : base;
   }
@@ -1076,8 +1080,8 @@ export class Agent {
   }
 
   /**
-   * The group's own chat for a permission request (posted there, answered by
-   * the owner's reply to it): a group key whose channel is running.
+   * The group's own chat for a permission request's one line (the owner may
+   * answer by replying to it): a group key whose channel is running.
    */
   private permissionGroupChat(groupKey: string): { channel: Channel; chatId: string } | undefined {
     if (!isGroupSessionKey(groupKey)) return undefined;

@@ -54,7 +54,7 @@ vi.mock("../src/logger.js", () => ({ log: { info: vi.fn(), warn: vi.fn(), error:
 
 const { log } = await import("../src/logger.js");
 const { registerSecretValue, clearSecretValuesForTests } = await import("../src/credentials/redactor.js");
-const { PermissionBroker, PermissionLedger, permissionGroupText, parseApprovalWord } = await import("../src/permissions/broker.js");
+const { PermissionBroker, PermissionLedger, permissionGroupText, permissionOwnerText, parseApprovalWord } = await import("../src/permissions/broker.js");
 const { persistGroupGrant, revokeGroupGrant, newGrantId, findGrant, grantForRequest } = await import("../src/permissions/config-grants.js");
 const { buildPermissionTools, permissionToolSchema, PERMISSION_NOT_SANDBOXED } = await import("../src/mcp/permission-tools.js");
 const { assessGroupPermission, privateMemoryGuardHooks } = await import("../src/agent/private-memory-guard.js");
@@ -108,7 +108,7 @@ function chatChannel(name = "telegram", opts: { ids?: boolean } = {}) {
 
 interface Harness {
   broker: Broker;
-  /** The channel the group and the owner's DM are both on: the request goes to the group, `revoke` comes from the DM. */
+  /** The channel the group and the owner's DM are both on: the full request and `revoke` are in the DM, the one line in the group. */
   dm: ReturnType<typeof chatChannel>;
   turns: InstanceType<typeof TurnAudienceRegistry>;
   notes: { sessionKey: string; outcome: Outcome; body: string; onTurnBegin?: (turnId: number) => void }[];
@@ -118,7 +118,7 @@ interface Harness {
   now: { t: number };
 }
 
-function harness(opts: { timeoutMs?: number; chat?: boolean; ids?: boolean; card?: boolean } = {}): Harness {
+function harness(opts: { timeoutMs?: number; chat?: boolean; owner?: boolean; ownerOn?: { channel: ReturnType<typeof chatChannel>; chatId: string }; ids?: boolean; card?: boolean } = {}): Harness {
   const dm = chatChannel("telegram", { ids: opts.ids });
   const turns = new TurnAudienceRegistry();
   const notes: Harness["notes"] = [];
@@ -130,6 +130,7 @@ function harness(opts: { timeoutMs?: number; chat?: boolean; ids?: boolean; card
     workspaceDir: fx.ws,
     assess: (groupKey, sessionKey, path, access) => assessGroupPermission(sandboxFor(broker, sessionKey).groups[groupKey], path, access, groupKey),
     groupChat: (groupKey) => opts.chat === false ? undefined : { channel: dm as never, chatId: groupKey.slice("telegram:".length) },
+    ownerChat: () => opts.owner === false ? undefined : (opts.ownerOn ?? { channel: dm, chatId: OWNER_CHAT }) as never,
     card: () => opts.card === false ? undefined : { publish: (requests) => cards.push(requests) },
     isOwnerSender: (_channel, senderId) => senderId === OWNER_ID,
     persistAlways: (groupKey, access, path, grant) => persistGroupGrant(groupKey, access, path, target, grant),
@@ -190,14 +191,24 @@ function inGroup(text: string, extra: Record<string, unknown> = {}) {
   return { ...ownerDm(text), chatId: GROUP_CHAT, isGroup: true, ...extra };
 }
 
+/** What was posted in the group, and what the owner got privately. */
+const groupSent = (h: Harness) => h.dm.sent.filter((m) => m.chatId === GROUP_CHAT);
+const ownerSent = (h: Harness) => h.dm.sent.filter((m) => m.chatId === OWNER_CHAT);
+
 /** The provider id of the message posted in the group for the n-th request (1-based). */
 function posted(h: Harness, n = 1): string {
-  return h.dm.sent.filter((m) => m.chatId === GROUP_CHAT)[n - 1].id;
+  return groupSent(h)[n - 1].id;
 }
 
 /** The owner's real reply (the app's Reply) to request `n`'s message. */
 function reply(h: Harness, text: string, n = 1, extra: Record<string, unknown> = {}) {
   return h.broker.handleInbound(h.dm as never, inGroup(text, { replyToId: posted(h, n), replyToText: h.dm.sent.find((m) => m.id === posted(h, n))!.text, text: `[replying to: "…"] ${text}`, ...extra }) as never);
+}
+
+/** The owner's real reply, in their private chat, to the full request `n`. */
+function replyDm(h: Harness, text: string, n = 1, extra: Record<string, unknown> = {}) {
+  const full = ownerSent(h).filter((m) => m.text.includes("🔐"))[n - 1];
+  return h.broker.handleInbound(h.dm as never, ownerDm(text, { replyToId: full.id, replyToText: full.text, ...extra }) as never);
 }
 
 async function ask(h: Harness, path = fx.external, access: "read" | "write" = "read") {
@@ -383,25 +394,124 @@ describe("who an Allow once reaches", () => {
 });
 
 describe("asking the owner", () => {
-  it("posts the request in the group (not the owner's DM) and opens a card with the resolved path", async () => {
+  it("sends the owner the full request privately, and the group one line that says nothing of it", async () => {
     const h = harness();
     // The trigger: a file-tool call the policy refused (a sandboxed Bash command is noted the same way on macOS).
     await guard(h.broker)({ tool_name: "Read", tool_input: { file_path: EXTERNAL } });
     const pending = await ask(h);
     expect(pending.code).toMatch(/^[A-HJ-NP-Z][2-9][A-HJ-NP-Z]$/);
     expect(pending.note).toBeUndefined();
-    expect(h.dm.sent.map((m) => m.chatId)).toEqual([GROUP_CHAT]);
+    expect(h.dm.sent.map((m) => m.chatId)).toEqual([OWNER_CHAT, GROUP_CHAT]);
+    expect(h.dm.sent[1].text).toBe(`🔐 Reading a file or folder needs the owner's OK (${pending.code}). Owner: reply ok (once), always or no to this message within 5 min.`);
     const lines = h.dm.sent[0].text.split("\n");
     expect(lines).toHaveLength(3);
-    expect(lines[0]).toBe(`🔐 Permission request: read ${fx.external}`);
+    expect(lines[0]).toBe(`🔐 Permission request ${pending.code} from the group “Weekend project”: read ${fx.external}`);
     expect(lines[1]).toBe("Agent's reason: read the project's README for the build steps");
     expect(lines[2]).toBe("Reply to this message: ok to allow once, always to always allow, no to deny (5 min).");
     const view = h.broker.views()[0];
     expect(view).toMatchObject({ group: "Weekend project", path: fx.external, access: "read", command: `Read ${EXTERNAL}` });
     expect(h.cards.at(-1)).toEqual([view]);
     const ledger = readFileSync(LEDGER, "utf8").trim().split("\n").map((l) => JSON.parse(l));
-    expect(ledger.at(-2)).toMatchObject({ event: "requested", code: pending.code, path: fx.external, access: "read" });
-    expect(ledger.at(-1)).toMatchObject({ event: "posted", id: pending.id, channel: "telegram", chatId: GROUP_CHAT, ids: [h.dm.sent[0].id] });
+    expect(ledger.at(-3)).toMatchObject({ event: "requested", code: pending.code, path: fx.external, access: "read" });
+    expect(ledger.at(-2)).toMatchObject({ event: "posted", id: pending.id, channel: "telegram", chatId: OWNER_CHAT, ids: [h.dm.sent[0].id] });
+    expect(ledger.at(-1)).toMatchObject({ event: "posted", id: pending.id, channel: "telegram", chatId: GROUP_CHAT, ids: [h.dm.sent[1].id] });
+  });
+
+  it("nothing the request holds reaches the group, whatever is answered and wherever", async () => {
+    const secrets = ["README", fx.external, "Weekend project"];
+    for (const [word, where] of [["ok", "group"], ["always", "group"], ["no", "group"], ["ok", "private"], ["always", "private"], ["no", "private"]] as const) {
+      resetConfig();
+      const h = harness();
+      await ask(h, fx.external, "write");
+      expect(await (where === "group" ? reply(h, word) : replyDm(h, word)), `${word} ${where}`).toBe(true);
+      expect(h.broker.views()).toEqual([]);
+      // The receipt goes where the answer was given; the group never hears more than the code.
+      expect(h.dm.sent.at(-1)?.chatId).toBe(where === "group" ? GROUP_CHAT : OWNER_CHAT);
+      for (const { text } of groupSent(h)) {
+        expect(text.split("\n")).toHaveLength(1);
+        for (const secret of secrets) expect(text).not.toContain(secret);
+      }
+    }
+  });
+
+  it("the first answer counts and closes the other message", async () => {
+    const h = harness();
+    const { code } = await ask(h);
+    expect(await replyDm(h, "no")).toBe(true);
+    expect(await reply(h, "ok")).toBe(true);
+    expect(h.dm.sent.at(-1)).toMatchObject({ chatId: GROUP_CHAT, text: expect.stringContaining(`${code} is no longer open`) });
+    expect(h.notes.map((n) => n.outcome)).toEqual(["denied"]);
+
+    const other = harness();
+    await ask(other);
+    expect(await reply(other, "ok")).toBe(true);
+    expect(await replyDm(other, "always")).toBe(true);
+    expect(other.notes.map((n) => n.outcome)).toEqual(["allowed_once"]);
+    expect(live.config.groupSandbox.groups[GROUP]).toBeUndefined();
+  });
+
+  it("in the private chat too: only the owner, only a real reply, only to the unedited message", async () => {
+    const h = harness();
+    await ask(h);
+    expect(await replyDm(h, "ok", 1, { senderId: MEMBER_ID })).toBe(false);
+    expect(await h.broker.handleInbound(h.dm as never, ownerDm("ok") as never)).toBe(false);
+    // The private message's id, cited from the group, names nothing there.
+    expect(await h.broker.handleInbound(h.dm as never, inGroup("ok", { replyToId: ownerSent(h)[0].id, replyToText: ownerSent(h)[0].text }) as never)).toBe(false);
+    expect(h.broker.views()).toHaveLength(1);
+    expect(await replyDm(h, "ok", 1, { replyToEdited: true })).toBe(true);
+    expect(h.notes.at(-1)?.outcome).toBe("denied");
+    // Denied for both.
+    expect(await reply(h, "ok")).toBe(true);
+    expect(h.notes).toHaveLength(1);
+    expect(h.broker.isPermissionPrompt("telegram", OWNER_CHAT, ownerSent(h)[0].id)).toBe(true);
+  });
+
+  it("answered privately or on the card before the group's line goes out: no line", async () => {
+    const h = harness();
+    const send = h.dm.send.bind(h.dm);
+    h.dm.send = async (m) => { const out = await send(m); if (m.chatId === OWNER_CHAT) h.broker.decide(h.broker.views()[0].id, "deny", "web"); return out; };
+    const r = await h.broker.request({ sessionKey: GROUP, groupKey: GROUP, path: fx.external, access: "read", reason: "x" });
+    expect((r as { note?: string }).note).toContain("already ended");
+    expect(groupSent(h)).toEqual([]);
+  });
+
+  it("no private chat with the owner: the group's line goes out only when the web card has the request, and points there", async () => {
+    const h = harness({ owner: false });
+    const { code } = await ask(h);
+    expect(h.dm.sent.map((m) => m.chatId)).toEqual([GROUP_CHAT]);
+    expect(h.dm.sent[0].text).toContain(`(${code}, details on the web)`);
+    expect(h.dm.sent[0].text).not.toContain(fx.external);
+    expect(await reply(h, "ok")).toBe(true);
+    expect(h.notes.at(-1)?.outcome).toBe("allowed_once");
+
+    // Nowhere the owner could read it: nothing is posted, nothing is asked.
+    const nowhere = harness({ owner: false, card: false });
+    const refused = await nowhere.broker.request({ sessionKey: GROUP, groupKey: GROUP, path: fx.external, access: "read", reason: "x" });
+    expect(refused).toMatchObject({ status: "denied", reason: expect.stringContaining("could not be reached privately") });
+    expect(nowhere.dm.sent).toEqual([]);
+
+    // The same when the private message could not be sent.
+    const failing = harness({ card: false });
+    const send = failing.dm.send.bind(failing.dm);
+    failing.dm.send = async (m) => { if (m.chatId === OWNER_CHAT) throw new Error("blocked"); return send(m); };
+    expect((await failing.broker.request({ sessionKey: GROUP, groupKey: GROUP, path: fx.external, access: "read", reason: "x" })).status).toBe("denied");
+    expect(failing.dm.sent).toEqual([]);
+    expect(failing.broker.views()).toEqual([]);
+  });
+
+  it("iMessage: sent to the owner's handle, answered from the chat's GUID; the quoted row must be known unedited", async () => {
+    const im = chatChannel("imessage");
+    const h = harness({ ownerOn: { channel: im, chatId: "+1 (555) 555-0123" } });
+    const fromGuid = (extra: Record<string, unknown> = {}) => h.broker.handleInbound(im as never,
+      ownerDm("ok", { chatId: "any;-;+15555550123", replyToId: im.sent.at(-1)!.id, replyToText: im.sent.at(-1)!.text, replyToEdited: false, ...extra }) as never);
+    await ask(h);
+    expect(h.broker.isPermissionPrompt("imessage", "any;-;+15555550123", im.sent[0].id)).toBe(true);
+    expect(await fromGuid({ chatId: "any;-;+15555550999" })).toBe(false);
+    expect(await fromGuid()).toBe(true);
+    expect(h.notes.at(-1)?.outcome).toBe("allowed_once");
+    await ask(h, join(fx.root, "b"));
+    expect(await fromGuid({ replyToEdited: undefined })).toBe(true);
+    expect(h.notes.at(-1)?.outcome).toBe("denied");
   });
 
   it("allows up to three open requests per group, one per path", async () => {
@@ -433,11 +543,20 @@ describe("asking the owner", () => {
     const refused = await none.broker.request({ sessionKey: GROUP, groupKey: GROUP, path: fx.external, access: "read", reason: "x" });
     expect(refused).toMatchObject({ status: "denied" });
     expect(none.broker.views()).toEqual([]);
+    // What went out is closed in both chats, and the session is not told that nothing was posted.
+    expect((refused as { reason: string }).reason).not.toContain("not posted");
+    for (const sent of [ownerSent(none), groupSent(none)]) {
+      expect(sent).toHaveLength(2);
+      expect(sent[1].text).toContain("is closed and nothing was done");
+      expect(sent[1].text).not.toContain(fx.external);
+    }
     // Ended in the ledger: the next start does not report it as lost to a restart.
     expect(readFileSync(LEDGER, "utf8").trim().split("\n").map((l) => JSON.parse(l)).at(-1)).toMatchObject({ event: "decided", outcome: "denied", reason: "not_delivered" });
     expect(harness().broker.reconcileAfterRestart()).toBe(0);
-    const unreachable = harness({ chat: false, card: false });
-    expect((await unreachable.broker.request({ sessionKey: GROUP, groupKey: GROUP, path: fx.external, access: "read", reason: "x" })).status).toBe("denied");
+    // No group chat: the owner still gets it privately.
+    const noGroup = harness({ chat: false, card: false });
+    await ask(noGroup);
+    expect(await replyDm(noGroup, "ok")).toBe(true);
   });
 });
 
@@ -650,14 +769,14 @@ describe("revoking, and a restart", () => {
     const ledger = readFileSync(LEDGER, "utf8").trim().split("\n").map((l) => JSON.parse(l));
     expect(ledger.at(-1)).toMatchObject({ event: "decided", code, outcome: "denied", reason: "restart" });
     // The owner replies to the message the last run posted: told it is closed (the ledger kept its id).
-    expect(await after.broker.handleInbound(after.dm as never, inGroup("ok", { replyToId: before.dm.sent[0].id }) as never)).toBe(true);
+    expect(await after.broker.handleInbound(after.dm as never, inGroup("ok", { replyToId: groupSent(before)[0].id }) as never)).toBe(true);
     expect(after.dm.sent.at(-1)).toMatchObject({ chatId: GROUP_CHAT });
     expect(after.dm.sent.at(-1)?.text).toContain(`${code} is no longer open`);
     // Once is enough: a second start finds nothing left open …
     const again = harness();
     expect(again.broker.reconcileAfterRestart()).toBe(0);
     // … and still knows the message, so a reply to it is told, not passed on.
-    expect(await again.broker.handleInbound(again.dm as never, inGroup("ok", { replyToId: before.dm.sent[0].id }) as never)).toBe(true);
+    expect(await again.broker.handleInbound(again.dm as never, inGroup("ok", { replyToId: groupSent(before)[0].id }) as never)).toBe(true);
     expect(again.dm.sent.at(-1)?.text).toContain(`${code} is no longer open`);
     // And the group may ask again.
     expect((await after.broker.request({ sessionKey: GROUP, groupKey: GROUP, path: fx.external, access: "read", reason: "x" })).status).toBe("pending");
@@ -690,7 +809,7 @@ describe("who can answer", () => {
     expect(await h.broker.handleInbound(h.dm as never, inGroup("ok", { replyToId: "-100777/some-other-message" }) as never)).toBe(false);
     expect(h.broker.views().map((v) => v.id)).toEqual([id]);
     expect(h.notes).toEqual([]);
-    expect(h.dm.sent).toHaveLength(1);
+    expect(groupSent(h)).toHaveLength(1);
   });
 
   it("a group member's reply to the request does not count, and the harness says nothing", async () => {
@@ -703,7 +822,7 @@ describe("who can answer", () => {
     expect(await reply(h, "ok", 1, { senderId: undefined })).toBe(false);
     expect(h.broker.views().map((v) => v.id)).toEqual([id]);
     expect(h.notes).toEqual([]);
-    expect(h.dm.sent).toHaveLength(1);
+    expect(groupSent(h)).toHaveLength(1);
   });
 
   it("with two requests open, a reply answers only the one it threads onto", async () => {
@@ -760,7 +879,7 @@ describe("who can answer", () => {
     }), expect.any(String));
     expect(h.cards.at(-1)).toBe(card);
     expect(h.notes).toEqual([]);
-    expect(h.dm.sent).toHaveLength(1);
+    expect(groupSent(h)).toHaveLength(1);
     expect(h.broker.decide(id, "once", "web")).toMatchObject({ ok: true });
   });
 
@@ -769,8 +888,9 @@ describe("who can answer", () => {
     const send = h.dm.send.bind(h.dm);
     let release!: () => void;
     const gate = new Promise<void>((resolve) => { release = resolve; });
-    h.dm.send = async (m) => { const out = await send(m); await gate; return out; };
+    h.dm.send = async (m) => { const out = await send(m); if (m.chatId === GROUP_CHAT) await gate; return out; };
     const pending = ask(h);
+    await vi.waitFor(() => expect(groupSent(h)).toHaveLength(1));
     expect(await reply(h, "ok", 1, { senderId: "9999", replyToText: "different" })).toBe(false);
     release();
     await pending;
@@ -784,10 +904,10 @@ describe("who can answer", () => {
     await ask(h, path);
     const echo = " \t" + h.dm.sent[0].text.normalize("NFD")
       .replaceAll("\n", "\r\n").replace("  notes", "\t notes").replace("Permission", "Per\u0000mis\u200bsion") + "  ";
-    h.broker.observePrompt("telegram", GROUP_CHAT, posted(h), echo);
+    h.broker.observePrompt("telegram", OWNER_CHAT, ownerSent(h)[0].id, echo);
     expect(h.broker.views()[0].path).toBe(path);
     h.dm.sent[0].text = echo;
-    expect(await reply(h, "ok", 1, { replyToText: echo })).toBe(true);
+    expect(await replyDm(h, "ok", 1, { replyToText: echo })).toBe(true);
     expect(h.notes.at(-1)?.outcome).toBe("allowed_once");
     expect(h.notes.at(-1)?.body).toContain(path);
   });
@@ -799,7 +919,7 @@ describe("who can answer", () => {
     registerSecretValue(secret, "fixture");
     try {
       const changed = h.dm.sent[0].text.replace("README", "guide\r\n" + secret + "\u001b");
-      await reply(h, "ok", 1, { replyToText: changed });
+      await replyDm(h, "ok", 1, { replyToText: changed });
       expect(h.notes.at(-1)?.outcome).toBe("denied");
       expect(log.warn).toHaveBeenCalledWith(expect.objectContaining({
         source: "owner", diff: expect.objectContaining({ expected: '"README"', received: '"guide\\r\\n[REDACTED secret://fixture]\\u001b"' }),
@@ -825,7 +945,7 @@ describe("who can answer", () => {
   it("an observed change closes both surfaces and the id remains protected after restart", async () => {
     const h = harness();
     const { id } = await ask(h);
-    h.broker.observePrompt("telegram", GROUP_CHAT, posted(h), h.dm.sent[0].text);
+    h.broker.observePrompt("telegram", GROUP_CHAT, posted(h), groupSent(h)[0].text);
     expect(h.broker.views()).toHaveLength(1);
     h.broker.observePrompt("telegram", GROUP_CHAT, posted(h), "different text");
     expect(h.notes.at(-1)?.outcome).toBe("denied");
@@ -835,10 +955,12 @@ describe("who can answer", () => {
 
   it("a cached mismatch vetoes a card approval even without a live edit event", async () => {
     const h = harness();
-    const { id } = await ask(h);
-    h.dm.sent[0].text = "updated text";
-    expect(h.broker.decide(id, "once", "web")).toMatchObject({ ok: false, status: 410 });
-    expect(h.notes.at(-1)?.outcome).toBe("denied");
+    for (const message of [0, 1]) {
+      const { id } = await ask(h);
+      h.dm.sent.slice(-2)[message].text = "updated text";
+      expect(h.broker.decide(id, "once", "web")).toMatchObject({ ok: false, status: 410 });
+      expect(h.notes.at(-1)?.outcome).toBe("denied");
+    }
   });
 
   it("a reply that overtakes the send's own answer still finds its request", async () => {
@@ -846,9 +968,9 @@ describe("who can answer", () => {
     let release!: () => void;
     const gate = new Promise<void>((r) => { release = r; });
     const send = h.dm.send.bind(h.dm);
-    h.dm.send = async (m) => { const out = await send(m); await gate; return out; };
+    h.dm.send = async (m) => { const out = await send(m); if (m.chatId === GROUP_CHAT) await gate; return out; };
     const asking = h.broker.request({ sessionKey: GROUP, groupKey: GROUP, path: fx.external, access: "read", reason: "x" });
-    await vi.waitFor(() => expect(h.dm.sent).toHaveLength(1));
+    await vi.waitFor(() => expect(groupSent(h)).toHaveLength(1));
     const answering = reply(h, "ok");
     release();
     expect((await asking).status).toBe("pending");
@@ -881,16 +1003,22 @@ describe("who can answer", () => {
   describe("under config locale zh-Hans", () => {
     afterEach(() => { (live.config as { locale?: string | null }).locale = null; });
 
-    it("the group message and the confirmation are Chinese; the words are the same in any language", async () => {
+    it("the messages and the confirmation are Chinese; the words are the same in any language", async () => {
       (live.config as { locale?: string | null }).locale = "zh-Hans";
-      expect(permissionGroupText({ id: "x", code: "K7Q", group: "G", path: "/p", access: "write", reason: "r", expiresAt: 0 }, 5))
-        .toBe("🔐 权限请求：读写 /p\nagent 给的理由：r\n回复这条消息：ok 允许一次，always 总是允许，no 拒绝（5 分钟内有效）。");
-      expect(permissionGroupText({ id: "x", code: "K7Q", group: "G", path: "", access: "read", reason: "", expiresAt: 0,
-        action: { tool: "task_spawn", summary: "开一个后台任务：“修构建”" }, command: "y".repeat(601) }, 5))
-        .toBe(`🔐 权限请求：开一个后台任务：“修构建”\n${"y".repeat(600)}… （已截断，完整内容见网页）\n回复这条消息：ok 允许，no 拒绝（5 分钟内有效）。`);
+      expect(permissionGroupText({ code: "K7Q", access: "write" }, 5))
+        .toBe("🔐 想修改文件，等主人同意（K7Q）。主人回复这条消息：ok 允许一次，always 总是允许，no 拒绝（5 分钟内有效）。");
+      expect(permissionGroupText({ code: "K7Q", access: "read", tool: "task_spawn", onWeb: true }, 5))
+        .toBe("🔐 想开一个后台任务，等主人同意（K7Q，详情见网页）。主人回复这条消息：ok 允许，no 拒绝（5 分钟内有效）。");
+      expect(permissionOwnerText({ id: "x", code: "K7Q", group: "G", path: "/p", access: "write", reason: "r", expiresAt: 0 }, 5))
+        .toBe("🔐 群“G”的权限请求 K7Q：读写 /p\nagent 给的理由：r\n回复这条消息：ok 允许一次，always 总是允许，no 拒绝（5 分钟内有效）。");
+      const long = permissionOwnerText({ id: "x", code: "K7Q", group: "G", path: "", access: "read", reason: "", expiresAt: 0,
+        action: { tool: "task_spawn", summary: "开一个后台任务：“修构建”" }, command: "y".repeat(5_000) }, 5);
+      expect(long.startsWith("🔐 群“G”的权限请求 K7Q：开一个后台任务：“修构建”\nyyy")).toBe(true);
+      expect(long).toContain("y… （已截断，完整内容见网页）\n回复这条消息：ok 允许，no 拒绝（5 分钟内有效）。");
+      expect(long).toHaveLength(4_000);
       const h = harness();
       const { code } = await ask(h);
-      expect(h.dm.sent[0].text.startsWith("🔐 权限请求：")).toBe(true);
+      expect(h.dm.sent[0].text.startsWith("🔐 群“Weekend project”的权限请求")).toBe(true);
       expect(await reply(h, "no")).toBe(true);
       expect(h.dm.sent.at(-1)?.text).toBe(`已拒绝（${code}）。`);
       // What the requesting agent is told stays English: it is model-facing.

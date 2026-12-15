@@ -123,8 +123,9 @@ const SWIFTC_SHIM = "/usr/bin/swiftc";
  * may have been deleted since, so `swiftc` must be in it: the command line
  * tools' `usr/bin`, or Xcode's default toolchain.
  */
-export async function developerToolsInstalled(exec: ExecFn = execWithTimeout): Promise<boolean> {
-  const result = await exec("/usr/bin/xcode-select", ["-p"], 10_000);
+export async function developerToolsInstalled(run: ExecFn = execWithTimeout): Promise<boolean> {
+  // `execWithTimeout` gives the child its environment from child-env.ts.
+  const result = await run("/usr/bin/xcode-select", ["-p"], 10_000);
   const dir = result.code === 0 ? result.stdout.trim() : "";
   if (!dir) return false;
   return [join(dir, "usr", "bin", "swiftc"), join(dir, "Toolchains", "XcodeDefault.xctoolchain", "usr", "bin", "swiftc")].some((path) => existsSync(path));

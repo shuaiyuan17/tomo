@@ -17,6 +17,8 @@ export interface InboundItem {
   /** Durable-inbox record backing this item (see DurableInbox); absent when the
    *  inbox is off or the write failed and the item lives in memory only. */
   inboxId?: string;
+  /** A group's message that could not run on the owner's session yet: since when it waits (deferred-group-turns.ts). */
+  deferredSince?: number;
 }
 
 /**
@@ -114,6 +116,7 @@ export class InboundBatcher {
     message: IncomingMessage,
     resolution: SessionResolution,
     inboxId?: string,
+    userRecorded = false,
   ): boolean {
     // Past drainForShutdown nothing here will ever run again, so accepting an
     // item would be the same silent drop this class just closed. Ingestion is
@@ -128,7 +131,7 @@ export class InboundBatcher {
     }
 
     const receivedAt = Date.now();
-    const item: InboundItem = { channel, message, resolution, ...(inboxId ? { inboxId } : {}) };
+    const item: InboundItem = { channel, message, resolution, ...(inboxId ? { inboxId } : {}), ...(userRecorded ? { userRecorded } : {}) };
 
     const batch = this.pendingBatches.get(sessionKey) ?? [];
     batch.push(item);

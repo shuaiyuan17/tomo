@@ -28,6 +28,7 @@ import { fileTimestamp } from "../sessions/transcript-names.js";
  * channel. Its status moves one way:
  *
  *   received — accepted; the row carries everything needed to re-dispatch it
+ *              (a group's message waiting for the owner's session stays here)
  *   started  — a turn (or a steer into one) began consuming it
  *   done     — consumed, or deliberately dropped / recorded; kept (without the
  *              message) only so a redelivery is deduped, then pruned
@@ -87,6 +88,8 @@ export interface InboxRecord {
   message: PersistedMessage;
   /** When the agent took custody (not the provider timestamp). */
   receivedAt: number;
+  /** Its user entry is in the transcript already (it waited for the owner's session, see {@link DurableInbox.markRecorded}): a replay must not write it again. */
+  recorded?: boolean;
   status: InboxStatus;
   startedAt?: number;
   /**
@@ -119,7 +122,7 @@ export type AcceptResult =
   | { status: "unpersisted"; reason: "closed" | "failed" };
 
 /** A write the inbox makes, as named to the test fault seam. */
-export type InboxWrite = "accept" | "start" | "selfRestart" | "done";
+export type InboxWrite = "accept" | "recorded" | "start" | "selfRestart" | "done";
 
 export interface DurableInboxOptions {
   /** Tomo's database (`RuntimePaths.dbPath`). */
@@ -256,7 +259,7 @@ const ROW_COLUMNS = "id, status, received_at, started_at, done_at, self_restart,
 
 /** What a row's `record` column holds of a record (no status fields). */
 function storedPart(rec: StoredRecord): StoredRecord {
-  return { id: rec.id, channel: rec.channel, resolution: rec.resolution, message: rec.message, receivedAt: rec.receivedAt };
+  return { id: rec.id, channel: rec.channel, resolution: rec.resolution, message: rec.message, receivedAt: rec.receivedAt, ...(rec.recorded ? { recorded: true } : {}) };
 }
 
 function rowToRecord(row: Row): InboxRecord | undefined {
@@ -612,6 +615,22 @@ export class DurableInbox {
       "Durable inbox: could not record that a turn started; a crash before it ends could answer these messages twice",
     );
     return todo;
+  }
+
+  /**
+   * These waiting records' messages are in the transcript, and their turn is
+   * still to come (deferred-group-turns.ts). Best effort: lost, a restart in
+   * between writes the transcript entry twice.
+   */
+  markRecorded(ids: readonly string[]): void {
+    if (this.closed || ids.length === 0) return;
+    try {
+      this.write("recorded", ids, () => {
+        for (const id of ids) this.db.run("UPDATE inbox SET record = json_set(record, '$.recorded', json('true')) WHERE id = ? AND status = 'received'", id);
+      });
+    } catch (err) {
+      log.warn({ err, path: this.dbPath }, "Durable inbox: could not mark waiting messages as recorded");
+    }
   }
 
   /**

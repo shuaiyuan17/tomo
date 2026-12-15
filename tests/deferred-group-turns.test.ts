@@ -1,0 +1,400 @@
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { describe, expect, it, vi } from "vitest";
+
+vi.mock("../src/config.js", async () => (await import("./helpers/agent-mocks.js")).configModuleMock());
+vi.mock("../src/workspace/index.js", async () => (await import("./helpers/agent-mocks.js")).workspaceModuleMock());
+vi.mock("@anthropic-ai/claude-agent-sdk", async () => (await import("./helpers/agent-mocks.js")).sdkModuleMock());
+vi.mock("../src/logger.js", async () => (await import("./helpers/agent-mocks.js")).loggerModuleMock());
+
+import {
+  Agent,
+  MockChannel,
+  drainQueue,
+  installAgentTestHooks,
+  makeMsg,
+  mockConfig,
+  mockSdk,
+  peekPendingNotes,
+  resetConfig,
+  waitFor,
+} from "./helpers/agent-harness.js";
+import { SHARED_PROMPT_MARK } from "./helpers/agent-mocks.js";
+import { WAITING_NOTICE_MS, type DeferredTurn } from "../src/agent/deferred-group-turns.js";
+import { SharedPromptUnavailableError } from "../src/agent/sdk-result.js";
+import { sharedTomoDb } from "../src/db/index.js";
+import { transcriptFileStem } from "../src/sessions/store.js";
+
+installAgentTestHooks();
+
+// ===== A group's turn while the owner's session is busy (#1005) =====
+//
+// It may only run on the session once that was reloaded without the owner's
+// private context. Until then it waits: nothing is posted in the group, it
+// runs by itself in order, once, and a restart does not lose it.
+
+const OWNER = "dm:shuai";
+const OWNER_CHAT = "12345";
+const GROUP_CHAT = "-100270";
+const GROUP = `telegram:${GROUP_CHAT}`;
+type AgentInstance = InstanceType<typeof Agent>;
+
+interface Internals {
+  router: { summonGroup(channel: string, chatId: string): void };
+  liveSessionManager: { variantSwitchBlocker(...args: unknown[]): string | undefined };
+  runWithRetry(req: { key: string; prompt: string }): Promise<string>;
+  promptVariantFor(key: string): { required: boolean };
+  deferredTurns: { poll(): void; has(key: string): boolean; now: () => number; keys: Map<string, { turns: DeferredTurn[] }> };
+  pendingNotesQueue: { queueNote(key: string, note: string): boolean };
+}
+const internals = (agent: AgentInstance) => agent as unknown as Internals;
+
+const ownerMsg = (text: string) => makeMsg({ chatId: OWNER_CHAT, text });
+let nextId = 0;
+const groupMsg = (text: string) => makeMsg({
+  id: `g${++nextId}`, chatId: GROUP_CHAT, isGroup: true, isMentioned: true, senderName: "Alice", chatTitle: "Book club", text,
+});
+
+/** Model turns whose prompt holds `match`, with whether each ran on the shared prompt. */
+const ran = (match: string) => mockSdk.promptsBySession.filter((p) => p.text.includes(match))
+  .map((p) => ({ session: p.sessionKey, shared: p.systemPrompt.includes(SHARED_PROMPT_MARK) }));
+const order = (...marks: string[]) => mockSdk.promptsBySession.flatMap((p) => marks.filter((m) => p.text.includes(m)));
+const inGroup = (tg: MockChannel) => tg.delivered.filter((d) => d.chatId === GROUP_CHAT).map((d) => d.text);
+const toOwner = (tg: MockChannel) => tg.delivered.filter((d) => d.chatId === OWNER_CHAT).map((d) => d.text);
+const rows = () => sharedTomoDb(mockConfig.dbPath).all<{ turn: string }>("SELECT turn FROM deferred_turns ORDER BY id");
+const inboxStatus = (text: string) => sharedTomoDb(mockConfig.dbPath)
+  .all<{ status: string; record: string | null }>("SELECT status, record FROM inbox").find((r) => r.record?.includes(text))?.status;
+const transcript = () => {
+  const file = join(mockConfig.sessionsDir, `${transcriptFileStem(OWNER)}.jsonl`);
+  return existsSync(file) ? readFileSync(file, "utf8") : "";
+};
+const count = (text: string, part: string) => text.split(part).length - 1;
+
+/** Background work keeps the session from being reloaded while `state.busy`: a turn that needs the shared prompt is refused, as the manager does after its wait. */
+function busy(agent: AgentInstance): { busy: boolean } {
+  const state = { busy: true };
+  const it = internals(agent);
+  const real = it.runWithRetry.bind(agent);
+  it.runWithRetry = (req) => (state.busy && it.promptVariantFor(req.key).required
+    ? Promise.reject(new SharedPromptUnavailableError("background tasks are running"))
+    : real(req));
+  const blocker = it.liveSessionManager.variantSwitchBlocker.bind(it.liveSessionManager);
+  it.liveSessionManager.variantSwitchBlocker = (...args) => (state.busy ? "background tasks are running" : blocker(...args));
+  return state;
+}
+
+async function boot(overrides: Parameters<typeof resetConfig>[0] = {}): Promise<{ agent: AgentInstance; tg: MockChannel }> {
+  resetConfig({
+    identities: [{ name: "shuai", channels: { telegram: OWNER_CHAT }, replyPolicy: "last-active" }],
+    inbox: true, tomoHome: mockConfig.tomoHome, ...overrides,
+  });
+  const agent = new Agent();
+  const tg = new MockChannel("telegram");
+  agent.addChannel(tg);
+  await agent.start();
+  return { agent, tg };
+}
+
+/** The owner's session is live on the full prompt, then busy, with the group summoned in. */
+async function busyWithSummon(overrides: Parameters<typeof resetConfig>[0] = {}) {
+  const { agent, tg } = await boot(overrides);
+  await tg.simulateMessage(ownerMsg("seed hello"));
+  await drainQueue(agent);
+  internals(agent).router.summonGroup("telegram", GROUP_CHAT);
+  const state = busy(agent);
+  tg.clearDelivered();
+  return { agent, tg, state, poll: async () => { internals(agent).deferredTurns.poll(); await drainQueue(agent); } };
+}
+
+describe("a group's message while the owner's session is busy", () => {
+  it("says nothing in the group, waits, then runs by itself: in order, once, on the shared prompt", async () => {
+    const { agent, tg, state, poll } = await busyWithSummon();
+    for (const text of ["ASK-ONE", "ASK-TWO", "ASK-THREE"]) await tg.simulateMessage(groupMsg(`@tomo ${text}`));
+    await drainQueue(agent);
+    await poll();
+    expect(order("ASK-ONE", "ASK-TWO", "ASK-THREE")).toEqual([]);
+    expect(tg.delivered).toEqual([]);
+    expect(inboxStatus("ASK-ONE")).toBe("received");
+
+    state.busy = false;
+    await poll();
+    expect(order("ASK-ONE", "ASK-TWO", "ASK-THREE")).toEqual(["ASK-ONE", "ASK-TWO", "ASK-THREE"]);
+    expect(ran("ASK-")).toEqual(Array.from({ length: 3 }, () => ({ session: OWNER, shared: true })));
+    expect(inGroup(tg).join()).not.toMatch(/busy|waiting/i);
+    // Told of the audience switch when it runs, and recorded once.
+    expect(mockSdk.promptsBySession.find((p) => p.text.includes("ASK-ONE"))!.text).toContain("Audience switched");
+    expect(count(transcript(), "ASK-ONE")).toBe(1);
+    expect(inboxStatus("ASK-")).toBeUndefined();
+    await poll();
+    expect(ran("ASK-")).toHaveLength(3);
+    await agent.stop();
+  });
+
+  it("a later message joins the end of the line even when the session is free again", async () => {
+    const { agent, tg, state, poll } = await busyWithSummon();
+    await tg.simulateMessage(groupMsg("@tomo EARLY"));
+    await drainQueue(agent);
+    state.busy = false;
+    await tg.simulateMessage(groupMsg("@tomo LATER"));
+    await drainQueue(agent);
+    expect(order("EARLY", "LATER")).toEqual([]);
+    await poll();
+    expect(order("EARLY", "LATER")).toEqual(["EARLY", "LATER"]);
+    await agent.stop();
+  });
+
+  it("refused again when it is tried: it keeps its place and nothing runs twice", async () => {
+    const { agent, tg, state, poll } = await busyWithSummon();
+    for (const text of ["ASK-ONE", "ASK-TWO"]) await tg.simulateMessage(groupMsg(`@tomo ${text}`));
+    await drainQueue(agent);
+    // Looks free to the check, and is not when the turn is dispatched.
+    const manager = internals(agent).liveSessionManager;
+    const blocker = manager.variantSwitchBlocker;
+    manager.variantSwitchBlocker = () => undefined;
+    await poll();
+    manager.variantSwitchBlocker = blocker;
+    expect(order("ASK-ONE", "ASK-TWO")).toEqual([]);
+    expect(internals(agent).deferredTurns.has(OWNER)).toBe(true);
+    state.busy = false;
+    internals(agent).deferredTurns.now = () => Date.now() + 2 * 60_000;
+    await poll();
+    expect(order("ASK-ONE", "ASK-TWO")).toEqual(["ASK-ONE", "ASK-TWO"]);
+    expect(inGroup(tg)).toEqual([]);
+    await agent.stop();
+  });
+
+  it("the owner's own messages do not wait with them, also when both arrive in one batch", async () => {
+    const { agent, tg, state, poll } = await busyWithSummon({ steering: false, passiveGroups: { telegram: [GROUP_CHAT] } });
+    let release!: () => void;
+    const gate = new Promise<void>((r) => { release = r; });
+    mockSdk.responseFn = async (text) => { if (text.includes("FIRST")) { await gate; } return text.includes("MIXED-OWNER") ? "reply to the owner" : "NO_REPLY"; };
+    await tg.simulateMessage(ownerMsg("FIRST"));
+    await waitFor(() => expect(ran("FIRST")).toHaveLength(1));
+    await tg.simulateMessage(ownerMsg("MIXED-OWNER"));
+    await tg.simulateMessage(groupMsg("MIXED-GROUP"));
+    release();
+    await drainQueue(agent);
+    expect(ran("MIXED-GROUP")).toEqual([]);
+    expect(ran("MIXED-OWNER")).toHaveLength(1);
+    expect(toOwner(tg)).toContain("reply to the owner");
+    state.busy = false;
+    await poll();
+    expect(ran("MIXED-GROUP")).toEqual([{ session: OWNER, shared: true }]);
+    expect(count(transcript(), "MIXED-GROUP")).toBe(1);
+    expect(count(transcript(), "MIXED-OWNER")).toBe(1);
+    expect(inGroup(tg)).toEqual([]);
+    await agent.stop();
+  });
+
+  it("a passive group's messages that waited together are read together", async () => {
+    const { agent, tg, state, poll } = await busyWithSummon({ steering: true, passiveGroups: { telegram: [GROUP_CHAT] } });
+    for (const text of ["CHAT-ONE", "CHAT-TWO"]) { await tg.simulateMessage(groupMsg(text)); await drainQueue(agent); }
+    expect(internals(agent).deferredTurns.keys.get(OWNER)!.turns).toHaveLength(2);
+    state.busy = false;
+    await poll();
+    expect(ran("CHAT-ONE")).toEqual([{ session: OWNER, shared: true }]);
+    expect(mockSdk.promptsBySession.find((p) => p.text.includes("CHAT-ONE"))!.text).toContain("CHAT-TWO");
+    await agent.stop();
+  });
+
+  it("a new message does not steer past the ones put back on the queue", async () => {
+    const { agent, tg, state, poll } = await busyWithSummon({ steering: true, passiveGroups: { telegram: [GROUP_CHAT] } });
+    await tg.simulateMessage(groupMsg("CHAT-FIRST"));
+    await drainQueue(agent);
+    await agent.delegateToSession("shuai", "DELEGATED-SECOND", GROUP);
+    await drainQueue(agent);
+    let release!: () => void;
+    const gate = new Promise<void>((r) => { release = r; });
+    mockSdk.responseFn = async (text) => { if (text.includes("CHAT-FIRST")) await gate; return "NO_REPLY"; };
+    state.busy = false;
+    const polled = poll();
+    await waitFor(() => expect(ran("CHAT-FIRST")).toHaveLength(1));
+    await tg.simulateMessage(groupMsg("CHAT-NEW"));
+    await new Promise((r) => setTimeout(r, 50));
+    expect(ran("CHAT-NEW")).toEqual([]);
+    release();
+    await polled;
+    await drainQueue(agent);
+    expect(order("CHAT-FIRST", "DELEGATED-SECOND", "CHAT-NEW")).toEqual(["CHAT-FIRST", "DELEGATED-SECOND", "CHAT-NEW"]);
+    await agent.stop();
+  });
+
+  it("a restart while it waits: answered by the next start, recorded once, never run before it", async () => {
+    const first = await busyWithSummon();
+    await first.tg.simulateMessage(groupMsg("@tomo BEFORE-RESTART"));
+    await drainQueue(first.agent);
+    await first.agent.stop();
+    expect(ran("BEFORE-RESTART")).toEqual([]);
+    expect(inboxStatus("BEFORE-RESTART")).toBe("received");
+    expect(transcript()).not.toContain("not processed");
+
+    const second = await boot();
+    await waitFor(() => expect(ran("BEFORE-RESTART")).toEqual([{ session: OWNER, shared: true }]));
+    await drainQueue(second.agent);
+    expect(count(transcript(), "BEFORE-RESTART")).toBe(1);
+    expect(inGroup(first.tg).concat(inGroup(second.tg)).join()).not.toMatch(/busy/i);
+    await second.agent.stop();
+
+    const third = await boot();
+    await drainQueue(third.agent);
+    expect(ran("BEFORE-RESTART")).toHaveLength(1);
+    await third.agent.stop();
+  });
+
+  it("after a restart too long for the replay window, only the owner is told", async () => {
+    const first = await busyWithSummon();
+    await first.tg.simulateMessage(groupMsg("@tomo TOO-OLD"));
+    await drainQueue(first.agent);
+    await first.agent.stop();
+    sharedTomoDb(mockConfig.dbPath).run("UPDATE inbox SET received_at = received_at - ? WHERE status = 'received'", 7 * 3600_000);
+    const second = await boot();
+    await waitFor(() => expect(toOwner(second.tg).join("\n")).toContain("given up"));
+    expect(toOwner(second.tg).join("\n")).toContain("Book club");
+    expect(inGroup(second.tg)).toEqual([]);
+    expect(ran("TOO-OLD")).toEqual([]);
+    expect(count(transcript(), "TOO-OLD")).toBe(1);
+    await second.agent.stop();
+  });
+});
+
+describe("waiting too long", () => {
+  it("tells the owner once, privately; past the limit gives up and says so, with a note for the session", async () => {
+    const { agent, tg, state, poll } = await busyWithSummon();
+    await tg.simulateMessage(groupMsg("@tomo SLOW-ASK"));
+    await drainQueue(agent);
+    const deferred = internals(agent).deferredTurns;
+    deferred.now = () => Date.now() + WAITING_NOTICE_MS + 1;
+    await poll();
+    await waitFor(() => expect(toOwner(tg)).toHaveLength(1));
+    expect(toOwner(tg)[0]).toContain("Book club");
+    expect(toOwner(tg)[0]).toContain("are waiting");
+    expect(toOwner(tg)[0]).not.toContain("SLOW-ASK");
+    await poll();
+    expect(toOwner(tg)).toHaveLength(1);
+
+    deferred.now = () => Date.now() + 6 * 3600_000 + 1;
+    await poll();
+    await waitFor(() => expect(toOwner(tg)).toHaveLength(2));
+    expect(toOwner(tg)[1]).toContain("given up");
+    await waitFor(() => expect(peekPendingNotes(agent, OWNER).join()).toContain("The owner has been sent a notice about it."));
+    await waitFor(() => expect(inboxStatus("SLOW-ASK")).toBeUndefined());
+    state.busy = false;
+    await poll();
+    expect(ran("SLOW-ASK")).toEqual([]);
+    expect(inGroup(tg)).toEqual([]);
+    // The cap never drops the note: the message's inbox record is closed on its strength.
+    for (let i = 0; i < 40; i++) internals(agent).pendingNotesQueue.queueNote(OWNER, `<tomo-event type="audience">filler ${i}</tomo-event>`);
+    expect(peekPendingNotes(agent, OWNER).filter((n) => n.includes('type="summon-busy"'))).toHaveLength(1);
+    await agent.stop();
+  });
+
+  it("neither recorded nor told: the message stays in the inbox for the next start", async () => {
+    const { agent, tg, poll } = await busyWithSummon();
+    await tg.simulateMessage(groupMsg("@tomo UNTOLD"));
+    await drainQueue(agent);
+    internals(agent).pendingNotesQueue.queueNote = () => false;
+    tg.tornDown = true;
+    internals(agent).deferredTurns.now = () => Date.now() + 6 * 3600_000 + 1;
+    await poll();
+    expect(inboxStatus("UNTOLD")).toBe("received");
+    tg.tornDown = false;
+    await agent.stop();
+  });
+});
+
+describe("a group's background turn while the owner's session is busy", () => {
+  it("a delegate: nothing in the group, it waits in order with the group's messages, and runs once", async () => {
+    const { agent, tg, state, poll } = await busyWithSummon();
+    await agent.delegateToSession("shuai", "DELEGATED-ASK", GROUP);
+    await drainQueue(agent);
+    await tg.simulateMessage(groupMsg("@tomo AFTER-IT"));
+    await drainQueue(agent);
+    expect(rows()).toHaveLength(1);
+    state.busy = false;
+    await poll();
+    expect(order("DELEGATED-ASK", "AFTER-IT")).toEqual(["DELEGATED-ASK", "AFTER-IT"]);
+    expect(ran("DELEGATED-ASK")).toEqual([{ session: OWNER, shared: true }]);
+    expect(rows()).toEqual([]);
+    expect(inGroup(tg).join()).not.toMatch(/busy/i);
+    await agent.stop();
+  });
+
+  it("a delegate survives a restart, with the group still its audience, and is not run by a second one", async () => {
+    const first = await busyWithSummon();
+    await first.agent.delegateToSession("shuai", "DELEGATED-LATE", GROUP);
+    await drainQueue(first.agent);
+    await first.agent.stop();
+    expect(ran("DELEGATED-LATE")).toEqual([]);
+
+    const second = await boot();
+    let scope: string | undefined;
+    let rowsDuring: number | undefined;
+    mockSdk.responseFn = async (text) => { if (text.includes("DELEGATED-LATE")) { scope = second.agent.scopedCallerKey(OWNER); rowsDuring = rows().length; } return "NO_REPLY"; };
+    internals(second.agent).deferredTurns.poll();
+    await drainQueue(second.agent);
+    expect(ran("DELEGATED-LATE")).toEqual([{ session: OWNER, shared: true }]);
+    expect(scope).toBe(GROUP);
+    // Gone before the model acts on it: a crash from here on does not run it again.
+    expect(rowsDuring).toBe(0);
+    expect(rows()).toEqual([]);
+    await second.agent.stop();
+  });
+
+  it("a scheduled job is waited for: the scheduler gets the real outcome, and at shutdown hears it never started", async () => {
+    const { agent, tg, state, poll } = await busyWithSummon();
+    let outcome: boolean | undefined;
+    const run = agent.handleCronMessage("GROUP-CRON", GROUP, { waitForHandoff: true, jobId: "j1", jobName: "daily" }).then((ok) => { outcome = ok; });
+    await drainQueue(agent);
+    expect(outcome).toBeUndefined();
+    expect(rows()).toEqual([]);
+    state.busy = false;
+    await poll();
+    await run;
+    expect(outcome).toBe(true);
+    expect(ran("GROUP-CRON")).toHaveLength(1);
+
+    state.busy = true;
+    internals(agent).liveSessionManager.variantSwitchBlocker = () => "background tasks are running";
+    const onShutdown = vi.fn();
+    // The session is on the shared prompt now; refuse the way a full one would be.
+    const second = agent.handleCronMessage("GROUP-CRON-2", GROUP, { waitForHandoff: true, jobId: "j2", onShutdown });
+    await drainQueue(agent);
+    await agent.stop();
+    expect(await second).toBe(false);
+    expect(onShutdown).toHaveBeenCalledWith("refused");
+    expect(ran("GROUP-CRON-2")).toEqual([]);
+    expect(inGroup(tg)).toEqual([]);
+  });
+
+  it("a restart notice waits too", async () => {
+    const { agent, tg } = await boot();
+    await tg.simulateMessage(ownerMsg("seed hello"));
+    await tg.simulateMessage(groupMsg("@tomo the group's own session"));
+    await drainQueue(agent);
+    internals(agent).router.summonGroup("telegram", GROUP_CHAT);
+    const state = busy(agent);
+    tg.clearDelivered();
+    await agent.handleRestartForSession("RESTART-NOTICE", GROUP);
+    await drainQueue(agent);
+    expect(ran("RESTART-NOTICE")).toEqual([]);
+    expect(rows()).toHaveLength(1);
+    state.busy = false;
+    internals(agent).deferredTurns.poll();
+    await drainQueue(agent);
+    expect(ran("RESTART-NOTICE")).toEqual([{ session: OWNER, shared: true }]);
+    expect(rows()).toEqual([]);
+    expect(inGroup(tg)).toEqual([]);
+    await agent.stop();
+  });
+
+  it("the owner's own cron job keeps the ordinary error policy", async () => {
+    const { agent, tg } = await boot();
+    await tg.simulateMessage(ownerMsg("seed hello"));
+    await drainQueue(agent);
+    tg.clearDelivered();
+    internals(agent).runWithRetry = () => Promise.reject(new SharedPromptUnavailableError("x"));
+    expect(await agent.handleCronMessage("OWNER-CRON", OWNER)).toBe(false);
+    expect(tg.delivered.some((d) => d.text.includes("[error]"))).toBe(true);
+    await agent.stop();
+  });
+});

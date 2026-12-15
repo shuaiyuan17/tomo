@@ -2,7 +2,7 @@ import type { Channel, IncomingMessage } from "../channels/types.js";
 import { config } from "../config.js";
 import { log } from "../logger.js";
 import type { OwnerRouter, SessionResolution } from "../router.js";
-import { isTaskSessionKey, taskIdFromSessionKey } from "../sessions/keys.js";
+import { isDmSessionKey, isTaskSessionKey, taskIdFromSessionKey } from "../sessions/keys.js";
 import { formatTomoEvent, markOwnerAudience } from "../tomo-event.js";
 import { INBOX_STALE_NOT_PROCESSED, restoreMessage, type DurableInbox, type InboxRecord } from "./durable-inbox.js";
 import type { InboundItem } from "./inbound-batcher.js";
@@ -19,7 +19,9 @@ export interface InboxReplayDeps {
   /** Queue a note for a session's next turn; false when it could not be kept. */
   queuePendingNote(sessionKey: string, note: string): boolean;
   /** Hand a message on to the session it resolves to (Agent.dispatchInbound). */
-  dispatchInbound(channel: Channel, message: IncomingMessage, resolution: SessionResolution, inboxId: string | undefined): boolean;
+  dispatchInbound(channel: Channel, message: IncomingMessage, resolution: SessionResolution, inboxId: string | undefined, userRecorded?: boolean): boolean;
+  /** A group's messages to the owner's session that came back too old to run: tell the owner, privately. */
+  groupMessagesGivenUp(sessionKey: string, messages: readonly IncomingMessage[], channelName: string): void;
   /** Write messages to the transcript with a not-processed marker (Agent.recordInboundItems). */
   recordInboundItems(pending: Map<string, Array<Pick<InboundItem, "message" | "inboxId" | "userRecorded"> & { channel: Pick<Channel, "name"> }>>, marker: string): void;
 }
@@ -35,8 +37,8 @@ export class InboxReplay {
   private get pendingNotesQueue(): Pick<PendingNotesQueue, "queueNotesWith"> { return this.deps.pendingNotesQueue(); }
   private getChannel(name: string): Channel | undefined { return this.deps.getChannel(name); }
   private queuePendingNote(sessionKey: string, note: string): boolean { return this.deps.queuePendingNote(sessionKey, note); }
-  private dispatchInbound(channel: Channel, message: IncomingMessage, resolution: SessionResolution, inboxId: string | undefined): boolean {
-    return this.deps.dispatchInbound(channel, message, resolution, inboxId);
+  private dispatchInbound(channel: Channel, message: IncomingMessage, resolution: SessionResolution, inboxId: string | undefined, userRecorded?: boolean): boolean {
+    return this.deps.dispatchInbound(channel, message, resolution, inboxId, userRecorded);
   }
   private recordInboundItems(pending: Parameters<InboxReplayDeps["recordInboundItems"]>[0], marker: string): void {
     this.deps.recordInboundItems(pending, marker);
@@ -65,7 +67,7 @@ export class InboxReplay {
     // Per session, and apart: a turn cut short by the `tomo restart` it ran
     // itself gets its own wording (see selfRestartLead).
     const interrupted = new Map<string, { session: string; selfRestart: boolean; recs: InboxRecord[] }>();
-    const stale = new Map<string, Array<{ channel: Pick<Channel, "name">; message: IncomingMessage; inboxId: string }>>();
+    const stale = new Map<string, Array<{ channel: Pick<Channel, "name">; message: IncomingMessage; inboxId: string; userRecorded?: boolean }>>();
     const replay: Array<{ rec: InboxRecord; channel: Channel }> = [];
     for (const rec of records) {
       const key = rec.resolution.sessionKey;
@@ -112,7 +114,7 @@ export class InboxReplay {
             continue;
           }
         }
-        stale.set(recordAt, [...(stale.get(recordAt) ?? []), { channel: channel ?? { name: rec.channel }, message, inboxId: rec.id }]);
+        stale.set(recordAt, [...(stale.get(recordAt) ?? []), { channel: channel ?? { name: rec.channel }, message, inboxId: rec.id, ...(rec.recorded ? { userRecorded: true } : {}) }]);
         continue;
       }
       replay.push({ rec, channel });
@@ -151,6 +153,16 @@ export class InboxReplay {
       }
     }
 
+    // A group's message that was to run on the owner's session (it may have
+    // waited there before the restart): nobody answers it now, so the owner hears of it.
+    for (const [key, items] of stale) {
+      if (!isDmSessionKey(key)) continue;
+      const byChannel = new Map<string, IncomingMessage[]>();
+      for (const { channel, message } of items) {
+        if (message.isGroup) byChannel.set(channel.name, [...(byChannel.get(channel.name) ?? []), message]);
+      }
+      for (const [channelName, messages] of byChannel) this.deps.groupMessagesGivenUp(key, messages, channelName);
+    }
     if (stale.size > 0) this.recordInboundItems(stale, INBOX_STALE_NOT_PROCESSED);
 
     const perSession = new Map<string, number>();
@@ -164,7 +176,7 @@ export class InboxReplay {
       log.info({ sessionKey: key, count }, "Durable inbox: replaying messages received before the restart");
     }
     for (const { rec, channel } of replay) {
-      this.dispatchInbound(channel, restoreMessage(rec.message), rec.resolution, rec.id);
+      this.dispatchInbound(channel, restoreMessage(rec.message), rec.resolution, rec.id, rec.recorded);
     }
   }
 }

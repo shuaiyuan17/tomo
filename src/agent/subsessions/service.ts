@@ -684,7 +684,9 @@ export class SubsessionService {
    * The owning session puts a finished task back under "Needs you"
    * (task_needs_owner): the owner's message took it out, but what its report
    * asked is not done, or something else is now theirs to do. Its latest
-   * report keeps its number. Refused while an ask stands (`asks`).
+   * report keeps its number (its note and the kept earlier reports are matched
+   * by it), so a Done already on its way when this lands clears it: that is
+   * the owner saying it is handled. Refused while an ask stands (`asks`).
    */
   putBackAsk(scope: string, id: string, action: string): { ok: true; record: SubsessionRecord } | { ok: false; reason: "unknown" | "unreadable" | "empty" } | { ok: false; reason: "status" | "asks"; record: SubsessionRecord } {
     if (!this.available()) return { ok: false, reason: "unreadable" };
@@ -699,8 +701,8 @@ export class SubsessionService {
       const now = this.now();
       r.ownerAction = ask;
       r.ownerActionAt = now;
-      // Newer than any copy of the task a client holds from its Done.
-      r.lastActivityAt = now;
+      // Newer than any copy of the task a client holds from its Done, within the same millisecond too.
+      r.lastActivityAt = Math.max(now, r.lastActivityAt + 1);
       (r.updates ??= []).push({ at: now, text: oneLine(ownerT("subsessions")("askPutBack", { action: ask }), PROGRESS_TEXT_MAX), kind: "release" });
     });
     if (!updated) return { ok: false, reason: "unknown" };

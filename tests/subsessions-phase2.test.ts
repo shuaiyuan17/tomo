@@ -501,7 +501,10 @@ describe("a task is its own card", () => {
     h.service.ownerMessage("dm:owner", task.id, "later");
     expect(h.service.putBackAsk("telegram:-100", task.id, "Merge PR #12")).toEqual({ ok: false, reason: "unknown" });
     expect(h.service.putBackAsk("dm:owner", task.id, "  ")).toEqual({ ok: false, reason: "empty" });
+    const cleared = h.service.get(task.id)!.lastActivityAt;
     expect(h.service.putBackAsk("dm:owner", task.id, "Merge PR #12")).toMatchObject({ ok: true, record: { status: "finished", reportSeq: report } });
+    // Newer than the cleared copy a client may hold, also in the same millisecond (this clock stands still).
+    expect(h.service.get(task.id)!.lastActivityAt).toBeGreaterThan(cleared);
     expect(needsOwner(h.service.get(task.id)!)).toBe("Merge PR #12");
     expect(h.service.get(task.id)!.updates?.at(-1)?.text).toBe("Needs you again: Merge PR #12");
     expect(h.service.markDone("dm:owner", task.id, report).ok).toBe(true);

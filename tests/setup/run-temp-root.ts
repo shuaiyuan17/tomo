@@ -36,15 +36,15 @@ export default function setup(): () => void {
   process.env.TMPDIR = before?.endsWith(sep) ? root + sep : root;
   process.env[OUTER_TMPDIR_ENV] = outer;
 
-  // For a run that is killed (a tool's time limit, ^C): it gets no teardown, and
-  // its workers go on writing for a moment, so the removal has to come after
-  // them, from outside. Detached, or it would be killed along with the run.
+  // A worker can outlive the teardown and write once more, and a run that is
+  // killed (a tool's time limit, ^C) gets no teardown at all. So a small shell
+  // sweeps this dir again once the run is gone. Detached, or it would be killed
+  // along with the run.
   const cleaner = spawn("/bin/sh", ["-c", CLEAN_UP_AFTER, "sh", String(process.pid), root], { cwd: "/", detached: true, stdio: "ignore" });
   cleaner.on("error", () => { /* the teardown below still does its part */ });
   cleaner.unref();
 
   return () => {
-    cleaner.kill("SIGKILL");
     if (before === undefined) delete process.env.TMPDIR; else process.env.TMPDIR = before;
     remove(root);
     // Vitest fails the run on an error thrown here, so a leak is seen the day it starts.
@@ -52,7 +52,7 @@ export default function setup(): () => void {
   };
 }
 
-/** Waits for process $1 to be gone, then removes dir $2, again for as long as a worker still adds to it. */
+/** Waits for process $1 to be gone, then removes dir $2, for 5 seconds over: its last workers may still add to it. */
 const CLEAN_UP_AFTER = `
 while kill -0 "$1" 2>/dev/null; do sleep 1; done
 for _ in 1 2 3 4 5; do chmod -R u+rwx "$2"; rm -rf -- "$2"; sleep 1; done

@@ -18,7 +18,7 @@ const repo = fileURLToPath(new URL("..", import.meta.url));
 if (process.env[PROBE]) {
   it("leaves dirs behind and fails", async () => {
     mkdtempSync(join(tmpdir(), "tomo-left-behind-"));
-    if (process.env[PROBE] === "hang") await new Promise((resolve) => setTimeout(resolve, 60_000));
+    if (process.env[PROBE] === "hang") await new Promise((resolve) => setTimeout(resolve, 20_000));
     const locked = mkdtempSync(join(tmpdir(), "tomo-locked-"));
     mkdirSync(join(locked, "sub"));
     writeFileSync(join(locked, "sub", "file"), "");
@@ -42,7 +42,8 @@ if (process.env[PROBE]) {
     const args = ["node_modules/vitest/vitest.mjs", "run", "tests/run-temp-root.test.ts"];
     const options = (probe: "fail" | "hang") => {
       const env: NodeJS.ProcessEnv = { ...process.env, TMPDIR: `${temp}/`, [PROBE]: probe };
-      for (const name of Object.keys(env)) if (name.startsWith("VITEST")) delete env[name];
+      // Not this run's worker settings, nor CI's job summary, which would show the probe's failure.
+      for (const name of Object.keys(env)) if (/^(?:VITEST|GITHUB_)/.test(name)) delete env[name];
       return { cwd: repo, env };
     };
     const dirs = () => readdirSync(temp).filter((name) => name.startsWith("tomo-"));

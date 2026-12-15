@@ -1,5 +1,6 @@
 import type { McpConnection, McpConnectionState } from "./live-status.js";
 import type { ExternalMcpServerStatus } from "./oauth.js";
+import type { McpOAuthError } from "./oauth-errors.js";
 
 /**
  * One session's SDK-reported connections: a list when the live session
@@ -19,7 +20,7 @@ export interface MergedMcpStatus {
   /** In config.json (an external server) rather than only reported by the session (tomo-internal, plugins). */
   configured: boolean;
   live: McpLiveLabel;
-  oauth?: { state: McpOAuthLabel; expiresAt?: number; lastError?: string };
+  oauth?: { state: McpOAuthLabel; expiresAt?: number; lastError?: McpOAuthError };
   /** What would fix it: sign in again, or reconnect. */
   action?: "login" | "reconnect";
 }

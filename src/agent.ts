@@ -1,4 +1,5 @@
-import { formatDateTime, ownerT, type OwnerText } from "./i18n/index.js";
+import { formatDateTime, joinText, ownerT, type OwnerText } from "./i18n/index.js";
+import { errorDetail, mcpOAuthNextStep } from "./i18n/error-detail.js";
 import type { Channel, ChannelFaultNotice, IncomingMessage, MessageReaction, StopTyping, StopTypingOptions } from "./channels/types.js";
 import type { AllDeps } from "./all-deps.js";
 import type { CompactReservation } from "./lcm/background-gate.js";
@@ -1752,9 +1753,13 @@ export class Agent {
       return true;
     }
     if (result.status === "failed") {
+      log.warn({ server: result.serverName, reason: result.error.kind }, "MCP sign-in pasted in chat failed");
       await channel.send({
         chatId: message.chatId,
-        text: t("mcpOAuth.callbackFailed", { server: result.serverName, error: result.error }),
+        text: joinText([
+          t("mcpOAuth.callbackFailed", { server: result.serverName, error: errorDetail(result.error) }),
+          mcpOAuthNextStep(result.error, result.serverName),
+        ]),
       });
       return true;
     }
@@ -3980,8 +3985,8 @@ export class Agent {
   /** The address a browser on another device ended on after signing in (see `startMcpLoginFromWeb`). */
   async completeMcpLoginFromWeb(redirect: string): Promise<{ status: "completed" | "already-completed" | "not-matched" | "unknown-state" | "ambiguous" | "failed"; server?: string }> {
     const result = await this.mcpOAuthManager.completeAuthorizationFromChat(redirect);
-    // The provider's error text may echo the pasted code: log only that it failed.
-    if (result.status === "failed") log.warn({ server: result.serverName }, "MCP sign-in pasted on the web failed");
+    // The kind only; the page sends the owner to the log for it.
+    if (result.status === "failed") log.warn({ server: result.serverName, reason: result.error.kind }, "MCP sign-in pasted on the web failed");
     return { status: result.status, ...("serverName" in result ? { server: result.serverName } : {}) };
   }
 

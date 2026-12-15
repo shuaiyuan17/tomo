@@ -185,7 +185,7 @@ describe("McpOAuthManager", () => {
         args: ["server.js"],
       },
     });
-    expect(errors).toEqual([{ name: "broken", message: "network down" }]);
+    expect(errors).toEqual([{ name: "broken", message: "MCP OAuth: the provider could not be reached or is having trouble" }]);
     expect(manager.getServerStatuses({
       broken: {
         server: { type: "http", url: "https://broken.example/mcp" },
@@ -199,7 +199,7 @@ describe("McpOAuthManager", () => {
     })[0]).toMatchObject({
       state: "auth-failed",
       authRequired: true,
-      lastError: "network down",
+      lastError: { kind: "unavailable", server: "broken" },
     });
   });
 
@@ -289,7 +289,7 @@ describe("McpOAuthManager", () => {
     }, async () => {});
 
     expect(servers).toEqual({});
-    expect(errors).toEqual(["no OAuth token store exists"]);
+    expect(errors).toEqual(["MCP OAuth: the provider could not be reached or is having trouble"]);
     expect(existsSync(join(secretsDir, "mcp-oauth.json"))).toBe(false);
     expect(readFileSync(keychainPath, "utf-8")).toContain("\"entries\"");
   });
@@ -438,7 +438,7 @@ describe("McpOAuthManager", () => {
     expect(authorizeCalls).toBe(1);
 
     rejectAuthorize(new Error("login abandoned"));
-    await expect(authFailed).resolves.toEqual({ name: "cloudflare-api", message: "login abandoned" });
+    await expect(authFailed).resolves.toEqual({ name: "cloudflare-api", message: "MCP OAuth: the sign-in link could not be sent" });
   });
 
   it("completes a remote localhost callback pasted into chat and rejects replay", async () => {
@@ -743,7 +743,7 @@ describe("McpOAuthManager", () => {
       expect(manager.getServerStatuses(servers)).toMatchObject([{
         name: "cloudflare-api",
         state: "auth-failed",
-        lastError: expect.stringContaining("400"),
+        lastError: { kind: "other", status: 400 },
       }]);
     });
 

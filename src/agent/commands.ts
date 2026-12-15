@@ -13,7 +13,7 @@ import type { PauseStore } from "../sessions/pause-store.js";
 import { dmSessionKeyForIdentity, isGroupSessionKey } from "../sessions/keys.js";
 import { writeRestartReasonFile } from "../restart-reason.js";
 import { DEFAULT_MODEL, MODEL_ALIASES, sameModel } from "../models.js";
-import { errorDetail } from "../i18n/error-detail.js";
+import { errorDetail, mcpOAuthNextStep } from "../i18n/error-detail.js";
 import { formatDateTime, formatLocale, formatNumber, joinText, ownerT, raw, type OwnerT, type OwnerText } from "../i18n/index.js";
 import { switchSessionModel, type ModelSwitchRefusal, type ProviderModelRules } from "./model-switch.js";
 import { buildSessionCostReport } from "../costs.js";
@@ -23,6 +23,7 @@ import { formatTomoEvent } from "../tomo-event.js";
 import { PetStore, PetUnreadableError, type PetState } from "../mcp/pet-store.js";
 import { petMoodLabel, petStageLabel } from "../mcp/pet-labels.js";
 import type { ExternalMcpServerStatus, McpLoginStart } from "../mcp/oauth.js";
+import { McpOAuthError } from "../mcp/oauth-errors.js";
 import { mergeMcpStatus, type McpLiveRead, type MergedMcpStatus } from "../mcp/status-merge.js";
 import { ClaudeLoginManager } from "./claude-login.js";
 import { buildUsageReport } from "./usage.js";
@@ -750,7 +751,8 @@ export class ChatCommandHandler {
       ]));
     } catch (err) {
       log.warn({ err, serverName }, "External MCP login command failed");
-      await this.reply(channel, chatId, t("mcp.loginFailed", { error: errorDetail(err) }));
+      const failed = t("mcp.loginFailed", { error: errorDetail(err) });
+      await this.reply(channel, chatId, err instanceof McpOAuthError ? joinText([failed, mcpOAuthNextStep(err, serverName)]) : failed);
     }
   }
 
@@ -838,7 +840,7 @@ function formatMergedMcpStatus(t: OwnerT<"commands">, row: MergedMcpStatus): Own
     const expiry = row.oauth.expiresAt !== undefined ? formatDateTime(row.oauth.expiresAt) : undefined;
     if (row.oauth.state === "ready") parts.push(expiry ? t("mcp.tokenUntil", { at: expiry }) : t("mcp.tokenReady"));
     else if (row.oauth.state === "auth-pending") parts.push(t("mcp.signInPending"));
-    else if (row.oauth.state === "auth-failed") parts.push(row.oauth.lastError ? t("mcp.authFailedDetail", { error: row.oauth.lastError }) : t("mcp.authFailed"));
+    else if (row.oauth.state === "auth-failed") parts.push(row.oauth.lastError ? t("mcp.authFailedDetail", { error: errorDetail(row.oauth.lastError) }) : t("mcp.authFailed"));
     else parts.push(t("mcp.loginRequired"));
   } else if (row.configured) parts.push(t("mcp.noOAuth"));
   else parts.push(t("mcp.sessionProvided"));

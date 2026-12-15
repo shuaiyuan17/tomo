@@ -3,7 +3,8 @@ import type { Channel } from "../channels/types.js";
 import { log } from "../logger.js";
 import type { ReplyTarget } from "../sessions/types.js";
 import { joinText, ownerT, raw, type OwnerText } from "../i18n/index.js";
-import { errorDetail } from "../i18n/error-detail.js";
+import { errorDetail, mcpOAuthNextStep } from "../i18n/error-detail.js";
+import type { McpOAuthError } from "../mcp/oauth-errors.js";
 
 export interface McpAuthPromptsDeps {
   resolvePrivateReplyTarget(key: string): ReplyTarget | undefined;
@@ -45,8 +46,7 @@ export class McpAuthPrompts {
     await this.say(channel, target.chatId, joinText([t("mcpOAuth.authorize", { server: serverName }), raw(url), t("mcpOAuth.authorizeInstructions")]));
   }
 
-  async handleMcpAuthFailure(serverName: string, err: unknown): Promise<void> {
-    const detail = errorDetail(err);
+  async handleMcpAuthFailure(serverName: string, err: McpOAuthError): Promise<void> {
     log.warn({ serverName, err }, "External MCP server omitted after OAuth failure");
 
     const target = this.findPrivateReplyTarget();
@@ -54,7 +54,10 @@ export class McpAuthPrompts {
     const channel = this.getChannel(target.channelName);
     if (!channel) return;
 
-    await this.say(channel, target.chatId, ownerT("notices")("mcpOAuth.failed", { server: serverName, error: detail }));
+    await this.say(channel, target.chatId, joinText([
+      ownerT("notices")("mcpOAuth.failed", { server: serverName, error: errorDetail(err) }),
+      mcpOAuthNextStep(err, serverName),
+    ]));
   }
 
   async handleMcpElicitation(key: string, request: ElicitationRequest): Promise<ElicitationResult> {

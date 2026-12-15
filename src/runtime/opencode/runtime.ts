@@ -161,7 +161,14 @@ export interface OpencodeRuntimeOptions {
   catalog: () => readonly RuntimeTool[];
   /** Start the host with Tomo's plugin, for sessions in `workspaceDir` only. `opencodeHostStarter` for the real one. Called on the first `prepare()`; a failed start is tried again by the next. */
   startHost: (plugin: TomoPlugin, workspaceDir: string) => Promise<OpencodeHost>;
-  /** How long `prepare()` waits for the model to be listed and the plugin to be set up. */
+  /**
+   * How long `prepare()` waits, on one clock, for the host to start and its
+   * event stream to attach, the model to be listed and the plugin to be set
+   * up. (The host's calls on the conversation itself are not on this clock.)
+   * A host that is still coming up by then is left to: the next `prepare()`
+   * waits for the same one. One whose event stream does not attach is closed,
+   * and the next `prepare()` starts the host again.
+   */
   readyTimeoutMs?: number;
   /** Tomo's context management (see CONTEXT). Absent: OpenCode's messages are sent as it built them, and an overflow fails the turn. */
   contexts?: OpencodeContexts;
@@ -191,8 +198,31 @@ export function opencodeHostStarter(options: {
 }
 
 const DEFAULT_READY_TIMEOUT_MS = 30_000;
+
+/** `promise`, or a rejection with `message` once `deadline` (a `Date.now()` time) has passed. */
+function byDeadline<T>(promise: Promise<T>, deadline: number, message: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(message)), Math.max(0, deadline - Date.now()));
+    promise.then(
+      (value) => { clearTimeout(timer); resolve(value); },
+      (err: unknown) => { clearTimeout(timer); reject(err instanceof Error ? err : new Error(String(err))); },
+    );
+  });
+}
 const SUPERSEDED = "This OpenCode session was prepared again before it was opened";
 const MODEL_POLL_MS = 125;
+/** A host still not up after this many `readyTimeoutMs` is given up on: the next `prepare()` starts another. */
+const HOST_START_PATIENCE = 10;
+/** How long a failed start waits at most for its pump to stop and its host to close. */
+const CLOSE_LIMIT_MS = 5_000;
+
+/** A host being created, or created and not yet taken by a start, with the plugin it was given. */
+interface Creating {
+  since: number;
+  bindings: BindingRegistry;
+  plugin: TomoPlugin;
+  host: Promise<OpencodeHost>;
+}
 
 interface Started {
   host: OpencodeHost;
@@ -222,6 +252,8 @@ export class OpencodeRuntime implements OpencodeSessionRuntime {
   readonly name = "opencode";
 
   private started: Promise<Started> | undefined;
+  /** The host coming up: kept past a start that ran out of time, so that two hosts never come up on one state directory. */
+  private creating: Creating | undefined;
   /** The pump of the host being started or running: what `shutdown()` stops, attached yet or not. */
   private attaching: EventPump | undefined;
   private stopped = false;
@@ -251,10 +283,15 @@ export class OpencodeRuntime implements OpencodeSessionRuntime {
 
   private async prepareOne(request: OpencodePrepareRequest): Promise<PreparedOpencodeSession> {
     if (this.stopped) throw new Error(SESSION_CLOSED);
-    const started = await this.start();
+    // One clock for the whole wait, the host's start included. A start this
+    // prepare begins is bounded by the same budget itself (and says which
+    // step did not finish); one another prepare began is bounded here too.
+    const deadline = Date.now() + this.readyTimeoutMs();
+    const joining = this.started !== undefined;
+    const starting = this.start();
+    const started = await (joining ? byDeadline(starting, deadline, this.notStartedMessage()) : starting);
     const { host } = started;
     const { workspaceDir } = this.options;
-    const deadline = Date.now() + (this.options.readyTimeoutMs ?? DEFAULT_READY_TIMEOUT_MS);
 
     // Listing the models is also what makes OpenCode set its plugins up.
     await this.waitForModel(host, request.model, deadline);
@@ -342,7 +379,8 @@ export class OpencodeRuntime implements OpencodeSessionRuntime {
       if (state.used) throw new Error(SUPERSEDED);
       await host.sessions.environment({ sessionID, variables: sessionShellVariables(sessionID, binding) });
       // The stream does not replay: the session listens from here, with no await before the queue is open.
-      await started.pump.whenAttached();
+      // A stream that was lost and does not come back fails the build, by the same deadline.
+      await byDeadline(started.pump.whenAttached(), deadline, this.notAttachedMessage());
       if (this.stopped) throw new Error(SESSION_CLOSED);
       // Retired while it was being prepared (the conversation was prepared again): no queue, the later one has it.
       if (state.used) throw new Error(SUPERSEDED);
@@ -417,6 +455,8 @@ export class OpencodeRuntime implements OpencodeSessionRuntime {
     // A start still waiting for the event stream to attach would wait for ever: stopping its pump fails it, and it closes its host.
     await this.attaching?.stop().catch(() => {});
     const started = await this.started?.catch(() => undefined);
+    // One that a start ran out of time for, and no later one took.
+    if (this.creating) this.abandon(this.creating);
     if (!started) return;
     // Closing the host ends whatever still runs; nobody waits to see each execution end.
     await started.pump.stop();
@@ -509,13 +549,35 @@ export class OpencodeRuntime implements OpencodeSessionRuntime {
     });
   }
 
-  /** The host, its event pump attached, started once. A failed start is not remembered. */
+  private readyTimeoutMs(): number {
+    return this.options.readyTimeoutMs ?? DEFAULT_READY_TIMEOUT_MS;
+  }
+
+  private notStartedMessage(): string {
+    return `The OpenCode runtime did not start within ${Math.ceil(this.readyTimeoutMs() / 1000)} s. Nothing was run; the next message tries again.`;
+  }
+
+  private notAttachedMessage(): string {
+    return `The OpenCode runtime's event stream did not connect within ${Math.ceil(this.readyTimeoutMs() / 1000)} s. Nothing was run; the next message tries again.`;
+  }
+
+  /**
+   * The host, its event pump attached, started once. A failed start is not
+   * remembered, and neither is one that has not attached within
+   * `readyTimeoutMs`. If the host was not up yet, it goes on coming up and
+   * the next start takes it (`createHost`); if its event stream did not
+   * attach, its pump is stopped and it is closed, and the next start creates
+   * another.
+   */
   private start(): Promise<Started> {
     if (this.started) return this.started;
+    const deadline = Date.now() + this.readyTimeoutMs();
     const starting = (async (): Promise<Started> => {
-      const bindings = new BindingRegistry(this.options.catalog());
-      const plugin = tomoPlugin(bindings);
-      const host = await this.options.startHost(plugin, this.options.workspaceDir);
+      const creating = this.createHost();
+      const { bindings, plugin } = creating;
+      const host = await byDeadline(creating.host, deadline, this.notStartedMessage());
+      // Taken: from here on it is this start's to close.
+      if (this.creating === creating) this.creating = undefined;
       if (this.stopped) {
         await host.close().catch(() => {});
         throw new Error(SESSION_CLOSED);
@@ -530,10 +592,12 @@ export class OpencodeRuntime implements OpencodeSessionRuntime {
       this.attaching = pump;
       try {
         pump.start();
-        await pump.whenAttached();
+        await byDeadline(pump.whenAttached(), deadline, this.notAttachedMessage());
       } catch (err) {
-        await pump.stop().catch(() => {});
-        await host.close().catch(() => {});
+        // Bounded: a close that hangs must not keep this start, and every prepare after it, waiting.
+        await byDeadline(pump.stop().catch(() => {}).then(() => host.close()), Date.now() + CLOSE_LIMIT_MS, "the host did not close in time")
+          .catch((closeErr) => log.warn({ err: closeErr }, "OpenCode: a host whose event stream did not attach could not be closed"));
+        if (this.attaching === pump) this.attaching = undefined;
         throw err;
       }
       return { host, pump, bindings, plugin };
@@ -543,9 +607,39 @@ export class OpencodeRuntime implements OpencodeSessionRuntime {
     return starting;
   }
 
+  /**
+   * The host coming up, or a new one. A start that ran out of time leaves its
+   * host here: starting another beside it would begin from zero each time (a
+   * host slower than `readyTimeoutMs` would never be up) and put two on one
+   * state directory. Only one that is not up after `HOST_START_PATIENCE`
+   * times that long is given up on, and closed if it comes up after all.
+   */
+  private createHost(): Creating {
+    const earlier = this.creating;
+    if (earlier) {
+      if (Date.now() - earlier.since < this.readyTimeoutMs() * HOST_START_PATIENCE) return earlier;
+      log.error("OpenCode: the host did not come up for a long time; another is started");
+      this.abandon(earlier);
+    }
+    const bindings = new BindingRegistry(this.options.catalog());
+    const plugin = tomoPlugin(bindings);
+    const creating: Creating = { since: Date.now(), bindings, plugin, host: this.options.startHost(plugin, this.options.workspaceDir) };
+    this.creating = creating;
+    // A host that failed to start is not remembered.
+    creating.host.catch(() => { if (this.creating === creating) this.creating = undefined; });
+    return creating;
+  }
+
+  /** Nobody takes this host any more: it is closed when it comes up. */
+  private abandon(creating: Creating): void {
+    if (this.creating === creating) this.creating = undefined;
+    void creating.host.then((late) => late.close()).catch((err) => log.warn({ err }, "OpenCode: a host given up on could not be started or closed"));
+  }
+
   private async waitForModel(host: OpencodeHost, model: OpencodeModel, deadline: number): Promise<void> {
     for (;;) {
-      const listed = await host.model.list({ location: { directory: this.options.workspaceDir } });
+      const listed = await byDeadline(host.model.list({ location: { directory: this.options.workspaceDir } }), deadline,
+        `The OpenCode runtime did not list its models within ${Math.ceil(this.readyTimeoutMs() / 1000)} s. Nothing was run; the next message tries again.`);
       if (listed.data.some((entry) => entry.providerID === model.providerID && entry.id === model.id)) return;
       if (this.stopped) throw new Error(SESSION_CLOSED);
       if (Date.now() + MODEL_POLL_MS > deadline) throw new Error(`The model ${model.providerID}/${model.id} is not available on the OpenCode runtime`);

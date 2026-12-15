@@ -1197,15 +1197,17 @@ describe("TelegramChannel voice messages", () => {
     dirs.push(dir);
     const { channel, bot } = offlineTelegram({ config: { fileStoreBaseDir: store ? dir : undefined, transcribeVoice } });
     bot.api.getFile = async (fileId: string) => ({ file_id: fileId, file_unique_id: "u", file_path: "voice/file_3.oga" });
-    return { channel, bot, received: receivedBy(channel), dir };
+    // The voice handler runs off grammY's loop (DETACHED in ingest): wait for its work too.
+    const deliver = async (update: Parameters<typeof bot.handleUpdate>[0]) => { await bot.handleUpdate(update); await channel.quiesce(); };
+    return { channel, bot, deliver, received: receivedBy(channel), dir };
   }
   const voiceUpdate = { update_id: 9, message: { message_id: 11, date: 1_700_000_000, chat, from,
     voice: { file_id: "voice-1", file_unique_id: "v1", duration: 3, mime_type: "audio/ogg", file_size: 4 } } };
 
   it("keeps the voice message, transcribes it, and marks the message as voice", async () => {
     const seen: string[] = [];
-    const { bot, received } = makeChannel(async (path) => { seen.push(path); return { text: "remind me at five", locale: "en-US" }; });
-    await bot.handleUpdate(voiceUpdate);
+    const { deliver, received } = makeChannel(async (path) => { seen.push(path); return { text: "remind me at five", locale: "en-US" }; });
+    await deliver(voiceUpdate);
     expect(received).toHaveLength(1);
     expect(seen).toHaveLength(1);
     expect(received[0].text).toContain(`saved to ${seen[0]}`);
@@ -1214,8 +1216,8 @@ describe("TelegramChannel voice messages", () => {
   });
 
   it("delivers the file notice alone when the transcription fails", async () => {
-    const { bot, received } = makeChannel(async () => null);
-    await bot.handleUpdate(voiceUpdate);
+    const { deliver, received } = makeChannel(async () => null);
+    await deliver(voiceUpdate);
     expect(received[0].text).toMatch(/^\[Sent a file: voice-11\.ogg \(audio\/ogg, 4 B\) saved to \//);
     expect(received[0].text).not.toContain("Voice message");
     expect(received[0].voice).toBe(true);
@@ -1223,8 +1225,8 @@ describe("TelegramChannel voice messages", () => {
 
   it("transcribes from a temporary copy when files are not kept, and removes it", async () => {
     const seen: string[] = [];
-    const { bot, received } = makeChannel(async (path) => { seen.push(path); return { text: "hi", locale: "en-US" }; }, false);
-    await bot.handleUpdate(voiceUpdate);
+    const { deliver, received } = makeChannel(async (path) => { seen.push(path); return { text: "hi", locale: "en-US" }; }, false);
+    await deliver(voiceUpdate);
     expect(received[0].text).toContain("NOT saved — inbound attachment storage is disabled");
     expect(received[0].text).toContain('"hi"]');
     const { existsSync } = await import("node:fs");
@@ -1233,11 +1235,11 @@ describe("TelegramChannel voice messages", () => {
 
   it("still delivers the voice message when no temporary copy can be made", async () => {
     const transcribe = vi.fn(async () => ({ text: "hi", locale: "en-US" }));
-    const { bot, received } = makeChannel(transcribe, false);
+    const { deliver, received } = makeChannel(transcribe, false);
     const tmp = process.env.TMPDIR;
     process.env.TMPDIR = "/nonexistent-tomo-tmp/x";
     try {
-      await bot.handleUpdate(voiceUpdate);
+      await deliver(voiceUpdate);
       expect(received).toHaveLength(1);
       expect(received[0].text).toContain("NOT saved");
       expect(transcribe).not.toHaveBeenCalled();
@@ -1261,9 +1263,52 @@ describe("TelegramChannel voice messages", () => {
     expect(received[0].voice).toBe(true);
   });
 
+  it("does not hold up other chats while a voice message is transcribed, and keeps its own chat's later updates after it", async () => {
+    // From the review: grammY waits for each update's handler, so one voice message held every chat, commands included.
+    let finish!: (result: { text: string; locale: string }) => void;
+    const { channel, bot, received } = makeChannel(() => new Promise((resolve) => { finish = resolve; }));
+    const commands: string[] = [];
+    channel.onCommand(async (command, chatId) => { commands.push(`${command}@${chatId}`); });
+    const other = { id: 43, type: "private" as const, first_name: "Bob" };
+    const bob = { id: 8, is_bot: false, first_name: "Bob" };
+
+    // Handled at once, as far as grammY is concerned.
+    await bot.handleUpdate(voiceUpdate);
+    await vi.waitFor(() => expect(finish).toBeTypeOf("function"));
+    // Another chat: its message and its command go through while the transcription runs.
+    await bot.handleUpdate({ update_id: 10, message: { message_id: 1, date: 1_700_000_001, chat: other, from: bob, text: "hello from Bob" } });
+    await bot.handleUpdate({ update_id: 11, message: { message_id: 2, date: 1_700_000_001, chat: other, from: bob, text: "/status",
+      entities: [{ type: "bot_command", offset: 0, length: 7 }] } });
+    expect(received.map((msg) => msg.text)).toEqual(["hello from Bob"]);
+    expect(commands).toEqual(["status@43"]);
+    // The voice message's own chat: a later text waits for it.
+    await bot.handleUpdate({ update_id: 12, message: { message_id: 12, date: 1_700_000_002, chat, from, text: "and one more thing" } });
+    expect(received).toHaveLength(1);
+
+    finish({ text: "remind me at five", locale: "en-US" });
+    await channel.quiesce();
+    expect(received.map((msg) => msg.chatId)).toEqual(["43", "42", "42"]);
+    expect(received[1]!.text).toContain('"remind me at five"]');
+    expect(received[2]!.text).toBe("and one more thing");
+  });
+
+  it("quiesce waits for a voice message still being transcribed", async () => {
+    let finish!: (result: { text: string; locale: string }) => void;
+    const { channel, bot, received } = makeChannel(() => new Promise((resolve) => { finish = resolve; }));
+    await bot.handleUpdate(voiceUpdate);
+    await vi.waitFor(() => expect(finish).toBeTypeOf("function"));
+    let quiesced = false;
+    const quiescing = channel.quiesce().then(() => { quiesced = true; });
+    await new Promise((r) => setTimeout(r, 10));
+    expect(quiesced).toBe(false);
+    finish({ text: "x", locale: "en-US" });
+    await quiescing;
+    expect(received).toHaveLength(1);
+  });
+
   it("transcribes an audio file but does not mark it as voice", async () => {
-    const { bot, received } = makeChannel(async () => ({ text: "a song", locale: "en-US" }));
-    await bot.handleUpdate({ update_id: 10, message: { message_id: 12, date: 1_700_000_000, chat, from,
+    const { deliver, received } = makeChannel(async () => ({ text: "a song", locale: "en-US" }));
+    await deliver({ update_id: 10, message: { message_id: 12, date: 1_700_000_000, chat, from,
       audio: { file_id: "audio-1", file_unique_id: "a1", duration: 3, mime_type: "audio/mpeg", file_name: "track.mp3", file_size: 4 } } });
     expect(received[0].text).toContain("track.mp3");
     expect(received[0].text).toContain('"a song"]');

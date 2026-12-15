@@ -237,6 +237,12 @@ export interface OpencodeSessionHooks {
   backgroundLaunchDenial(): string | null;
   spawnDenial(): string | null;
   resumeGate?: (taskId: string) => string | null;
+  /**
+   * A group's title, participants and listen mode as the session is built
+   * (`buildGroupContext`, as the Claude path's `SessionContext.group`): the
+   * prompt's Group Chat Context block. Absent for a key that is not a group's.
+   */
+  group?: SessionContext["group"];
 }
 
 /** One OpenCode session to build: what `prepare()` and `open()` take, less what the manager itself adds. */
@@ -1794,6 +1800,7 @@ export class LiveSessionManager {
     const linkedId = opencode.resumeId(key);
     const runtime = await opencode.runtime(key);
     let promptContext: PromptContextLines | undefined;
+    const group = this.deps.buildGroupContext(key);
     const request = opencode.buildRequest(key, model, {
       onPromptContext: (context) => { promptContext = context; },
       isOwnAudienceTurn: () => this.deps.isOwnAudienceTurn(key),
@@ -1804,6 +1811,8 @@ export class LiveSessionManager {
       backgroundLaunchDenial: () => this.compactReservations.launchDenial(key),
       spawnDenial: () => spawnDenial(this.spawnGateReading(key), config.lcm.blockSpawnAtPct, usesLcmCompact(key)),
       ...(this.deps.resumeGate ? { resumeGate: (taskId: string) => this.deps.resumeGate!(key, taskId) } : {}),
+      // The same snapshot the Claude branch hands its runtime (createLiveSession).
+      ...(group ? { group } : {}),
     });
     let prepared: PreparedOpencodeSession;
     try {

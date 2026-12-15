@@ -34,6 +34,7 @@ export const permissions = {
   revoked: "Revoked {{grant}}: {{group}} can no longer reach {{path}}.",
   revokeFailed: "Could not revoke {{grant}}: the config file could not be written.",
   closedLate: "Permission request {{code}} is no longer open (it was answered or it expired). Nothing changed.",
+  unanswerable: "Permission request {{code}} is closed and nothing was done: a reply to it can't be matched here, and the web page is not available.",
   closed: "Permission request {{code}} is no longer open. Nothing changed.",
   alwaysUnwritable: "Could not save \"always allow\" for {{code}}: the config file could not be written. The request is still open; reply again, or allow once.",
 } as const;

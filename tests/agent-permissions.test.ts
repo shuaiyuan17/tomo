@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 vi.mock("../src/config.js", async () => (await import("./helpers/agent-mocks.js")).configModuleMock());
@@ -217,6 +217,17 @@ describe("groupSandbox edited in config.json while Tomo runs", () => {
     write({ groupShellAllowlist: [GROUP_KEY] });
     expect(entry(agent)).toMatchObject({ unsandboxed: true });
     write({ model: "x" });
+    expect(entry(agent)).toBeUndefined();
+  });
+
+  it("an edit made while Tomo was starting, or one that could not be read at first, is not lost", () => {
+    write(full);
+    const { agent } = setup(); // the config in memory is older: read before this edit
+    expect(entry(agent)).toMatchObject({ unsandboxed: true });
+    write({});
+    chmodSync(agentEnv.configFilePath, 0o000);
+    expect(entry(agent)).toMatchObject({ unsandboxed: true });
+    chmodSync(agentEnv.configFilePath, 0o600);
     expect(entry(agent)).toBeUndefined();
   });
 

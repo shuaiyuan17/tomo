@@ -17,26 +17,33 @@ import { log } from "../logger.js";
  * settings change together or not at all.
  */
 export class GroupSandboxReload {
+  /** The file as last read. Unset at first: it may have changed since the start read it. */
   private seen: string | undefined;
 
   constructor(
     private readonly configPath: string,
     private readonly live: { groupSandbox: GroupSandboxConfig; groupShellAllowlist: string[] },
-  ) {
-    // What is live now was read from the file as it stands.
-    this.seen = this.stamp();
-  }
+  ) {}
 
   /** Cheap when nothing changed (one stat): called on every guarded tool call. */
   refresh(): void {
     const stamp = this.stamp();
     if (stamp === undefined || stamp === this.seen) return;
     this.seen = stamp;
+    let text: string;
+    try {
+      text = readFileSync(this.configPath, "utf-8");
+    } catch (err) {
+      // May well be over by the next call: look again then.
+      this.seen = undefined;
+      log.warn({ err }, "config.json changed but cannot be read; the group sandbox settings in force stay for now");
+      return;
+    }
     let file: unknown;
     try {
-      file = JSON.parse(readFileSync(this.configPath, "utf-8"));
+      file = JSON.parse(text);
     } catch (err) {
-      log.warn({ err }, "config.json changed but cannot be read; the group sandbox settings in force stay");
+      log.warn({ err }, "config.json changed but is not valid JSON; the group sandbox settings in force stay");
       return;
     }
     if (!isRecord(file)) {

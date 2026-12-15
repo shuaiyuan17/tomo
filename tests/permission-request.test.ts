@@ -466,6 +466,15 @@ describe("asking the owner", () => {
     expect(h.broker.isPermissionPrompt("telegram", OWNER_CHAT, ownerSent(h)[0].id)).toBe(true);
   });
 
+  it("answered privately or on the card before the group's line goes out: no line", async () => {
+    const h = harness();
+    const send = h.dm.send.bind(h.dm);
+    h.dm.send = async (m) => { const out = await send(m); if (m.chatId === OWNER_CHAT) h.broker.decide(h.broker.views()[0].id, "deny", "web"); return out; };
+    const r = await h.broker.request({ sessionKey: GROUP, groupKey: GROUP, path: fx.external, access: "read", reason: "x" });
+    expect((r as { note?: string }).note).toContain("already ended");
+    expect(groupSent(h)).toEqual([]);
+  });
+
   it("no private chat with the owner: the group's line goes out only when the web card has the request, and points there", async () => {
     const h = harness({ owner: false });
     const { code } = await ask(h);
@@ -534,6 +543,13 @@ describe("asking the owner", () => {
     const refused = await none.broker.request({ sessionKey: GROUP, groupKey: GROUP, path: fx.external, access: "read", reason: "x" });
     expect(refused).toMatchObject({ status: "denied" });
     expect(none.broker.views()).toEqual([]);
+    // What went out is closed in both chats, and the session is not told that nothing was posted.
+    expect((refused as { reason: string }).reason).not.toContain("not posted");
+    for (const sent of [ownerSent(none), groupSent(none)]) {
+      expect(sent).toHaveLength(2);
+      expect(sent[1].text).toContain("is closed and nothing was done");
+      expect(sent[1].text).not.toContain(fx.external);
+    }
     // Ended in the ledger: the next start does not report it as lost to a restart.
     expect(readFileSync(LEDGER, "utf8").trim().split("\n").map((l) => JSON.parse(l)).at(-1)).toMatchObject({ event: "decided", outcome: "denied", reason: "not_delivered" });
     expect(harness().broker.reconcileAfterRestart()).toBe(0);

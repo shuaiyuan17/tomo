@@ -29,6 +29,7 @@ export const permissions = {
   revoked: "已撤销 {{grant}}：{{group}} 不能再访问 {{path}}。",
   revokeFailed: "无法撤销 {{grant}}：配置文件写入失败。",
   closedLate: "权限请求 {{code}} 已经结束（已回复或已过期），没有任何改动。",
+  unanswerable: "权限请求 {{code}} 已关闭，什么都没做：这里收不到对它的回复，网页也打不开。",
   closed: "权限请求 {{code}} 已经结束，没有任何改动。",
   alwaysUnwritable: "无法为 {{code}} 保存“总是允许”：配置文件写入失败。请求仍然有效，可以再回复一次，或者只允许一次。",
 } satisfies Translation<typeof en>;

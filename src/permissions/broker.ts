@@ -491,12 +491,12 @@ export class PermissionBroker {
     this.deps.ledger.append({ event: "requested", id: request.id, code: request.code, groupKey: request.groupKey,
       sessionKey: request.sessionKey, path, access: request.access, reason: request.reason, ...(request.action ? { action: request.action } : {}) });
     const onCard = this.publish() && !!card;
-    const undelivered = (): PermissionRequestResult => {
+    const undelivered = (reason: string): PermissionRequestResult => {
       this.close(request);
       // Ended in the ledger too, or the next start would report it as lost to a restart.
       this.deps.ledger.append({ event: "decided", id: request.id, code: request.code, groupKey: request.groupKey, path,
         access: request.access, outcome: "denied", reason: "not_delivered" });
-      return { status: "denied", ...(request.action ? {} : { path }), reason: UNREACHABLE };
+      return { status: "denied", ...(request.action ? {} : { path }), reason };
     };
 
     // First where the owner alone reads it. Only once they can read the whole
@@ -504,7 +504,7 @@ export class PermissionBroker {
     const minutes = Math.round(this.timeoutMs / 60_000);
     const owner = this.ownerChat();
     const inPrivate: PostResult = owner ? await this.post(owner, request, permissionOwnerText(viewOf(request), minutes)) : "failed";
-    if (inPrivate === "failed" && !onCard && this.pending.has(request.id)) return undelivered();
+    if (inPrivate === "failed" && !onCard && this.pending.has(request.id)) return undelivered(UNREACHABLE);
     const group = this.pending.has(request.id) ? this.deps.groupChat(request.groupKey) : undefined;
     const inGroup: PostResult = group && CHAT_CHANNELS.includes(group.channel.name)
       ? await this.post(group, request, permissionGroupText({ code: request.code, access: request.access,
@@ -514,7 +514,13 @@ export class PermissionBroker {
     let note: string | undefined;
     if (inPrivate !== "replyable" && inGroup !== "replyable") {
       // Nothing the owner could answer it through.
-      if (!onCard && this.pending.has(request.id)) return undelivered();
+      if (!onCard && this.pending.has(request.id)) {
+        const closed = undelivered("The owner was sent the request, but this channel gives no message id, so a reply to it could not be matched, and the web UI is down. It is closed and nothing was done.");
+        // What did go out asks for a reply nothing can match: say it is over.
+        if (owner) await this.say(owner.channel, owner.chatId, ownerT("permissions")("unanswerable", { code: request.code }));
+        if (group && inGroup === "sent") await this.say(group.channel, group.chatId, ownerT("permissions")("unanswerable", { code: request.code }));
+        return closed;
+      }
       note = "The request could not be posted as a message the owner can reply to; it is waiting in the web UI.";
     }
     // Ended (answered on the card, or timed out) while the post was going out: the outcome is already on its way.

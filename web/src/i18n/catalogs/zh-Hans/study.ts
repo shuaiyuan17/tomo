@@ -65,7 +65,7 @@ export const study = {
       lastRun: "上次核对 {{when}}", noRun: "还没核对过", publicOnly: "不含私密文件",
       findings: "核对发现", allFindings: "看全部发现", noFindings: "没有待处理的发现。",
       findingsNote: "每晚核对在各个文件上发现的问题和处理进度。原因和证据只在私聊里看。",
-      truncated: "只显示最新的一部分。", partial: "记录太多，只算了一部分",
+      truncated: "只显示最新的一部分。",
     },
     mark: {
       changed: "改过", changedLines_other: "改过 {{count}} 行",

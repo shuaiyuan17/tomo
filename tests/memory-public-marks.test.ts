@@ -140,12 +140,10 @@ describe("PublicMemoryMarks", () => {
     expect(marks().checks(onDiskOf(["notes.md"], false))!.checks).toEqual([]);
   });
 
-  it("says its numbers are partial only when a public row was left out, never for private ones", () => {
+  it("never says private rows fill its limits: no partial flag comes from the tables", () => {
     db.transaction(() => { for (let i = 0; i < 5001; i++) check(`private/p${i}.md`, null); });
-    expect(marks().overview()!.loop.truncated).toBeUndefined();
-    expect(marks().checks()!.truncated).toBe(false);
-    db.run("UPDATE memory_checks SET path = 'public' || id || '.md'");
-    expect(marks().overview()!.loop.truncated).toBe(true);
+    expect(marks().overview()!.loop).toEqual({ checked: 0, waiting: 0, open: 0, parked: 0, waitingOwner: 0, changedToday: 0, outside: 0 });
+    expect(marks().checks()).toEqual({ checks: [], truncated: false });
   });
 
   it("keeps two files that differ only in case apart on a disk that tells them apart", () => {
@@ -181,10 +179,12 @@ describe("PublicMemoryMarks", () => {
   });
 
   it("leaves out what a same-millisecond move, or a move of a name differing only in case, makes uncertain", () => {
-    // A finding and a move into private/ in the same millisecond, then a new public file at the old name.
+    // A finding and a move of its file in the same millisecond (into private/ here, then a new public file at the old name): which came first cannot be told.
     db.run(`INSERT INTO memory_checks (created_at, write_ids, first_write_at, path, lines, lens, verdict, reason, status) VALUES (?, '[]', ?, 'a.md', '- x', 'temporal', 'fail', 'r', 'open')`, NOW.getTime() - HOUR, NOW.getTime() - HOUR);
     db.run("INSERT INTO memory_writes (at, origin, tool, path, to_path) VALUES (?, 'turn', 'memory_move', 'a.md', 'private/a.md')", NOW.getTime() - HOUR);
     expect(marks().checks(onDiskOf(["a.md"], false))!.checks).toEqual([]);
+    db.run("UPDATE memory_writes SET to_path = 'archive.md' WHERE to_path = 'private/a.md'");
+    expect(marks().checks(onDiskOf(["a.md", "archive.md"], false))!.checks).toEqual([]);
     // On a disk that tells case apart: notes.md moved to other.md says nothing about Notes.md, so Notes.md's finding is not moved there.
     check("Notes.md", "- y");
     db.run("INSERT INTO memory_writes (at, origin, tool, path, to_path) VALUES (?, 'turn', 'memory_move', 'notes.md', 'other.md')", NOW.getTime() - HOUR / 2);

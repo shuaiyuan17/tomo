@@ -55,6 +55,6 @@ describe("memory page places", () => {
     // Not read as a person (no name the server accepts): its handles are still never shown.
     expect(otherFields(fields, false)).toEqual(["name: Sam", "role: friend"]);
     // An indented description is not the one shown above, so it stays among the fields.
-    expect(otherFields(["  description: d", "description: e"], false)).toEqual(["  description: d"]);
+    expect(otherFields(["  description: d", "Description: D", "description: e"], false)).toEqual(["  description: d", "Description: D"]);
   });
 });

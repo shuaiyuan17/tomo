@@ -623,8 +623,8 @@ export function otherFields(fields: string[], person: boolean): string[] {
   for (const line of fields) {
     // Keys are read as the people parser reads them (trimmed), so an indented handle is still a handle.
     const key = /^([A-Za-z][\w-]*)\s*:/.exec(line.trim())?.[1]?.toLowerCase();
-    // The description is shown above only when it starts a line (as the server reads it).
-    if (key !== undefined) skipping = shown.has(key) || (key === "description" && !/^\s/.test(line));
+    // The description is shown above only as the server reads it: lowercase, at the start of a line.
+    if (key !== undefined) skipping = shown.has(key) || /^description\s*:/.test(line);
     else if (!/^\s/.test(line)) skipping = false;
     if (!skipping && line.trim()) out.push(line);
   }

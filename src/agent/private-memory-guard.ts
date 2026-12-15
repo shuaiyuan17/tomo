@@ -490,11 +490,14 @@ export function attachmentBarredFor(
   return groupPathDenial("Read", { file_path: expandTilde(path) }, config.workspaceDir, groupPolicy(group?.entry, undefined, group?.key)) !== null;
 }
 
-/** Is `dir` (`rel` under memory/) itself there, reached through no link below memory/, or not made yet? */
-function reallyAt(dir: string, rel: string): boolean {
+/** Is `path` the folder `rel` under memory/, named as it is or by its real location, and no link itself (or not made yet)? */
+function isMemoryFolderItself(path: string, rel: string): boolean {
   try {
-    if (lstatSync(dir, { throwIfNoEntry: false }) === undefined) return true;
-    return realpathSync(dir) === join(realpathSync(MEMORY_DIR), rel);
+    const dir = join(MEMORY_DIR, rel);
+    const real = join(realpathSync(MEMORY_DIR), rel);
+    const named = resolve(config.workspaceDir, expandTilde(path));
+    if (named !== dir && named !== real) return false;
+    return lstatSync(dir, { throwIfNoEntry: false }) === undefined || realpathSync(dir) === real;
   } catch { return false; }
 }
 
@@ -514,8 +517,7 @@ export function assessGroupPermission(entry: GroupSandboxEntry | undefined, path
   const groupCtx = { cwd: config.workspaceDir, memoryDir: MEMORY_DIR, ownGroupDir, otherGroupDirs: otherGroupMemoryDirs(MEMORY_DIR, ownGroupDir) };
   // The own folder itself, where it really is (not a link to somewhere else),
   // is not another group's, though the guard refuses naming it whole.
-  const ownDir = ownGroupDir ? join(MEMORY_DIR, ownGroupDir) : undefined;
-  const isOwnDir = ownDir !== undefined && resolve(config.workspaceDir, expandTilde(path)) === ownDir && reallyAt(ownDir, ownGroupDir!);
+  const isOwnDir = ownGroupDir !== undefined && isMemoryFolderItself(path, ownGroupDir);
   if (!isOwnDir && isOtherGroupMemoryAccess(access === "write" ? "Write" : "Read", { file_path: path }, groupCtx)) {
     return { verdict: "never", reason: `${path} is another group chat's memory folder, which no group may be granted` };
   }

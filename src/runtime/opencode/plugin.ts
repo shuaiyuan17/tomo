@@ -736,9 +736,23 @@ function thrownText(thrown: unknown): string {
   }
 }
 
-/** A tool's arguments as the JSON Schema OpenCode registers: the input side, so an argument with a default is optional. */
-function toolJsonSchema(tool: RuntimeTool): unknown {
-  return z.toJSONSchema(z.object(tool.inputSchema), { io: "input", unrepresentable: "any" });
+/** Each tool's converted schema, kept with the shape it was converted from. */
+const jsonSchemas = new WeakMap<RuntimeTool, { shape: RuntimeTool["inputSchema"]; schema: unknown }>();
+
+/**
+ * A tool's arguments as the JSON Schema OpenCode registers: the input side,
+ * so an argument with a default is optional. The context hook asks for every
+ * host tool before every model call, so the conversion is done once per tool
+ * object (and again only if its shape is replaced); each caller gets its own
+ * copy, since OpenCode owns what it is handed and the cached one must stay as
+ * converted.
+ */
+export function toolJsonSchema(tool: RuntimeTool): unknown {
+  const cached = jsonSchemas.get(tool);
+  if (cached && cached.shape === tool.inputSchema) return structuredClone(cached.schema);
+  const schema = z.toJSONSchema(z.object(tool.inputSchema), { io: "input", unrepresentable: "any" });
+  jsonSchemas.set(tool, { shape: tool.inputSchema, schema });
+  return structuredClone(schema);
 }
 
 /** Run one of Tomo's tools for the calling session. Throws what the model should read. */

@@ -42,10 +42,10 @@ import { isGroupSessionKey } from "../sessions/keys.js";
 import { groupRecallSourcesOf } from "../mcp/recall-tools.js";
 import type { SessionStore } from "../sessions/store.js";
 import { attributeCorrection, insertMemoryChecks } from "./checks.js";
-import { hasOutsideSchema, outsideScanBasis, recordOutsideEdits, scanMemoryFilesAsync, type MemoryScan, type OutsideResult } from "./outside.js";
+import { hasOutsideSchema, OUTSIDE_SCAN_MAX_FILE_BYTES, outsideScanBasis, recordOutsideEdits, scanMemoryFilesAsync, type MemoryScan, type OutsideResult } from "./outside.js";
 import { dueRecheckFiles, pickRecheckFiles, markRecheckOffered, readRecheckItems, RECHECK_FILES_PER_NIGHT, RECHECK_MAX_BYTES, RECHECK_SYSTEM_PROMPT, RecheckReport, recheckPrompt, recordRechecks, type RecheckCandidate, type RecheckItem } from "./recheck.js";
 import type { MemoryStore } from "./store.js";
-import { ageOutUnverified, chunkVerifyRows, countVerifyAttempt, giveUpUnverified, refundVerifyAttempt, selectVerifyRows, VERIFY_CHUNK_MAX_BYTES, VERIFY_CHUNK_MAX_ROWS, VERIFY_NIGHT_MAX_BYTES, verifyRowFile, type VerifyChunk } from "./verify-input.js";
+import { ageOutUnverified, chunkVerifyRows, countVerifyAttempt, giveUpUnverified, hasVerifyRows, refundVerifyAttempt, selectVerifyRows, VERIFY_CHUNK_MAX_BYTES, VERIFY_CHUNK_MAX_ROWS, VERIFY_NIGHT_MAX_BYTES, verifyRowFile, type VerifyChunk } from "./verify-input.js";
 import { VERIFY_SYSTEM_PROMPT, verifyChunkPrompt } from "./verify-prompt.js";
 import { VerifyReport } from "./verify-report.js";
 import { VERIFY_SESSION_REASONS, VERIFY_SESSION_TIMEOUT_MS, VerifySessionError, type VerifySession, type VerifySessionFailure } from "./verify-session.js";
@@ -249,7 +249,7 @@ export function claimVerifyRun(db: TomoDb, period: string, now: number, unavaila
       closeStaleVerifyRuns(db, now);
       const retired = { gaveUp: giveUpUnverified(db), agedOut: ageOutUnverified(db, now) };
       // Nothing to check: no change waiting and no file due for the re-check.
-      const skip = selectVerifyRows(db, now, 1).rows.length === 0 && !rechecksDue ? VERIFY_NOTHING_TO_CHECK : unavailable;
+      const skip = !hasVerifyRows(db, now) && !rechecksDue ? VERIFY_NOTHING_TO_CHECK : unavailable;
       if (skip) {
         // Once per period and reason, as MemoryRuns.skipped.
         db.run(
@@ -311,6 +311,8 @@ async function scanBeforeClaim(deps: MemoryVerifyDeps, db: () => TomoDb, started
     else if (outside.partial) log.info("Memory check: the memory folder scan was incomplete; outside edits are looked for again next night");
     else if (outside.baseline) log.info({ files: scan.files.length }, "Memory check: took the first baseline of memory file versions");
     else if (outside.recorded > 0) log.info({ recorded: outside.recorded }, "Memory check: recorded edits made outside the memory tools");
+    const tooLarge = scan.files.filter((f) => f.tooLarge).length;
+    if (tooLarge > 0) log.info({ files: tooLarge, maxBytes: OUTSIDE_SCAN_MAX_FILE_BYTES }, "Memory check: memory files too large to scan keep their last known version");
   } catch (err) {
     log.warn({ err: errorText(err) }, "Memory check: edits made outside the memory tools could not be recorded");
   }

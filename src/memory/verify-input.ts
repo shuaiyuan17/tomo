@@ -165,14 +165,33 @@ export function countAgingOut(db: TomoDb, now: number, days = VERIFY_MAX_AGE_DAY
 }
 
 /**
+ * The rows a check may still take: unverified, not yet too old, not offered
+ * to every session yet. One predicate for {@link selectVerifyRows} and
+ * {@link hasVerifyRows}, so the claim's "anything to check?" cannot drift
+ * from what the run then selects.
+ */
+const ELIGIBLE_VERIFY_ROWS = "verified = 'unverified' AND at >= ? AND verify_attempts < ?";
+function eligibleVerifyParams(now: number): [number, number] {
+  return [verifyAgeCutoff(now), VERIFY_MAX_ATTEMPTS];
+}
+
+/**
+ * Is there any row {@link selectVerifyRows} would select? An existence
+ * check: no row text is read (the claim asks this under the write lock).
+ */
+export function hasVerifyRows(db: TomoDb, now: number): boolean {
+  return db.get(`SELECT 1 AS one FROM memory_writes WHERE ${ELIGIBLE_VERIFY_ROWS} LIMIT 1`, ...eligibleVerifyParams(now)) !== undefined;
+}
+
+/**
  * The unverified rows not yet too old, oldest first, up to `maxBytes`
  * (always at least one when there is any).
  */
 export function selectVerifyRows(db: TomoDb, now: number, maxBytes = VERIFY_NIGHT_MAX_BYTES): VerifySelection {
   const all = db.all<Record<string, unknown>>(
     `SELECT id, at, origin, tool, path, to_path, before_version, removed, added, truncated FROM memory_writes
-     WHERE verified = 'unverified' AND at >= ? AND verify_attempts < ? ORDER BY at, id`,
-    verifyAgeCutoff(now), VERIFY_MAX_ATTEMPTS,
+     WHERE ${ELIGIBLE_VERIFY_ROWS} ORDER BY at, id`,
+    ...eligibleVerifyParams(now),
   ).map(rowOf);
   const rows: VerifyRow[] = [];
   let bytes = 0;

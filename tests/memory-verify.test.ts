@@ -21,7 +21,7 @@ const { runMemoryVerify, memoryVerifyDue, memoryVerifyRunning, MemoryVerifySched
 const { VerifyUnavailableError, VerifySessionError, VERIFY_SESSION_REASONS } = await import("../src/memory/verify-session.js");
 const { buildVerifyTools, VERIFY_TOOL_NAMES, VERIFY_MEMORY_ACCESS } = await import("../src/mcp/verify-tools.js");
 const { VerifyReport } = await import("../src/memory/verify-report.js");
-const { chunkVerifyRows, selectVerifyRows, applicableLenses, VERIFY_MAX_AGE_DAYS, VERIFY_CHUNK_MAX_ROWS } = await import("../src/memory/verify-input.js");
+const { chunkVerifyRows, hasVerifyRows, selectVerifyRows, applicableLenses, VERIFY_MAX_AGE_DAYS, VERIFY_CHUNK_MAX_ROWS } = await import("../src/memory/verify-input.js");
 const { VERIFY_SYSTEM_PROMPT, verifyChunkPrompt, renderVerifyRow } = await import("../src/memory/verify-prompt.js");
 const { pruneMemoryCheckText, readUnresolvedMemoryChecks } = await import("../src/memory/checks.js");
 const { memoryStatusReport } = await import("../src/memory/status.js");
@@ -945,6 +945,28 @@ describe("input assembly", () => {
       const all = selectVerifyRows(db, now);
       expect(chunkVerifyRows(all.rows)).toHaveLength(1);
       expect(all.rows[0].created).toBe(true);
+    } finally { db.close(); }
+  });
+
+  it("hasVerifyRows answers exactly what selectVerifyRows finds: eligible rows only, without reading their text", () => {
+    const s = writer();
+    s.writeFile(OWNER, "a.md", topic("- a\n"), "new");
+    s.writeFile(OWNER, "b.md", topic("- b\n"), "new");
+    const db = openTomoDb(dbPath);
+    const same = (at: number) => expect(hasVerifyRows(db, at)).toBe(selectVerifyRows(db, at, 1).rows.length > 0);
+    try {
+      expect(hasVerifyRows(db, now)).toBe(true);
+      same(now);
+      // Too old for the check: neither selects it.
+      expect(hasVerifyRows(db, now + (VERIFY_MAX_AGE_DAYS + 1) * DAY)).toBe(false);
+      same(now + (VERIFY_MAX_AGE_DAYS + 1) * DAY);
+      // One offered to every session, one already verified: nothing left.
+      db.run("UPDATE memory_writes SET verify_attempts = 2 WHERE id = 1");
+      expect(hasVerifyRows(db, now)).toBe(true);
+      same(now);
+      db.run("UPDATE memory_writes SET verified = 'verified' WHERE id = 2");
+      expect(hasVerifyRows(db, now)).toBe(false);
+      same(now);
     } finally { db.close(); }
   });
 

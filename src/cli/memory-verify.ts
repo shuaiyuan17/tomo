@@ -11,7 +11,7 @@ import { memoryVerifyRunning, runMemoryVerify, storeRecallSource } from "../memo
 import { chunkVerifyRows, countAgingOut, countUnverified, hasVerifySchema, selectVerifyRows, VERIFY_NIGHT_MAX_BYTES, verifyRowCounts, verifyRowFile } from "../memory/verify-input.js";
 import { VERIFY_SYSTEM_PROMPT, verifyChunkPrompt } from "../memory/verify-prompt.js";
 import { configuredVerifyDeps, verifyOwnerKey } from "../memory/verify-wiring.js";
-import { hasOutsideSchema, planOutsideEdits, scanMemoryFiles } from "../memory/outside.js";
+import { hasOutsideSchema, OUTSIDE_SCAN_MAX_FILE_BYTES, planOutsideEdits, scanMemoryFiles } from "../memory/outside.js";
 import { dueRecheckFiles, pickRecheckFiles, RECHECK_MAX_BYTES, VERIFY_RECHECK_NOTE } from "../memory/recheck.js";
 import { SessionStore } from "../sessions/store.js";
 
@@ -91,11 +91,12 @@ function gapDryRunLines(db: ReturnType<typeof openTomoDb>, memoryDir: string, no
     : plan.baseline
       ? `Edits outside the memory tools: no baseline yet; this run would take one (${scan.files.length} files), recording nothing`
       : `Edits outside the memory tools: ${plan.edits.length} would be recorded (${plan.edits.filter((e) => e.kind === "created").length} created, ${plan.edits.filter((e) => e.kind === "changed").length} changed, ${plan.edits.filter((e) => e.kind === "deleted").length} deleted)`;
+  const tooLarge = scan.files.filter((f) => f.tooLarge).length;
   const due = dueRecheckFiles(db, scan, now).filter((f) => !changed.has(f.path));
   const budget = Math.min(RECHECK_MAX_BYTES, VERIFY_NIGHT_MAX_BYTES - usedBytes);
   const picked = left > 0 ? [] : pickRecheckFiles(due, budget);
   return [
-    outside,
+    tooLarge > 0 ? `${outside}; ${tooLarge} file${tooLarge === 1 ? "" : "s"} over ${OUTSIDE_SCAN_MAX_FILE_BYTES / 1024} KB not read (kept at their last known version)` : outside,
     `Re-check of old content: ${due.length} files due; tonight ${picked.length}${left > 0 ? " (none: the changes leave some for a later night)" : ""}. ${VERIFY_RECHECK_NOTE}`,
   ];
 }

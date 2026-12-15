@@ -30,7 +30,7 @@ import type { TomoDb } from "../db/index.js";
 import { isArchiveMemoryPath, isJournalMemoryPath, memoryVersion, readMemoryFile } from "../workspace/memory-index.js";
 import { linesOverlap, meaningfulLines, type MemoryCheckFinding, type MemoryCheckVerdict } from "./checks.js";
 import { capLines } from "./ledger.js";
-import type { MemoryScan } from "./outside.js";
+import { OUTSIDE_SCAN_MAX_FILE_BYTES, type MemoryScan } from "./outside.js";
 import { VERIFY_CHUNK_MAX_BYTES } from "./verify-input.js";
 
 /** About this many files are re-checked a night. */
@@ -132,8 +132,11 @@ export function readRecheckItems(memoryDir: string, files: readonly RecheckCandi
   const dropped: string[] = [];
   for (const f of files) {
     let read: ReturnType<typeof readMemoryFile>;
-    try { read = readMemoryFile(join(memoryRoot, ...f.path.split("/")), memoryRoot, false); } catch { dropped.push(f.path); continue; }
-    if (read === null || "refused" in read) { dropped.push(f.path); continue; }
+    // Bounded like the scan's read: the version and the line count need the
+    // whole file, and a file past the scan's cap (grown since the scan) is
+    // one the scan would not offer.
+    try { read = readMemoryFile(join(memoryRoot, ...f.path.split("/")), memoryRoot, false, undefined, OUTSIDE_SCAN_MAX_FILE_BYTES + 1); } catch { dropped.push(f.path); continue; }
+    if (read === null || "refused" in read || read.partial) { dropped.push(f.path); continue; }
     const whole = read.bytes.toString("utf8");
     if (!whole.trim()) { dropped.push(f.path); continue; }
     const all = whole.split("\n");

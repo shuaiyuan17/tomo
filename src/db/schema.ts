@@ -296,6 +296,33 @@ export const TOMO_DB_MIGRATIONS: readonly Migration[] = [
       `);
     },
   },
+  {
+    version: 9,
+    up(db) {
+      db.exec(`
+        -- Indexes for the memory loop's reads, which otherwise scan tables
+        -- that only grow (memory_writes and memory_checks keep their rows;
+        -- only the text goes).
+        --
+        -- Correction attribution (attributeCorrection) and fixMissing look up
+        -- one file's earlier writes, following moves back by their
+        -- destination.
+        CREATE INDEX memory_writes_path ON memory_writes (path);
+        CREATE INDEX memory_writes_to_path ON memory_writes (to_path) WHERE to_path IS NOT NULL;
+        -- correctionSummary's re-check findings on one file.
+        CREATE INDEX memory_checks_recheck ON memory_checks (path, created_at) WHERE kind = 'recheck';
+        -- memory_checks_first_write (WHERE reason IS NOT NULL) was never
+        -- usable by pruneMemoryCheckText, whose predicate is the OR of the
+        -- four text columns: a partial index serves a query only when the
+        -- query implies the index's WHERE. This one's WHERE is that same OR,
+        -- written exactly as the prune writes it, so the daily prune reads
+        -- only the rows that still hold text.
+        DROP INDEX IF EXISTS memory_checks_first_write;
+        CREATE INDEX memory_checks_text ON memory_checks (first_write_at)
+          WHERE lines IS NOT NULL OR reason IS NOT NULL OR evidence IS NOT NULL OR resolution IS NOT NULL;
+      `);
+    },
+  },
 ];
 
 /** Tables `tomo db dump` may print, with the column order rows are sorted by. */

@@ -974,6 +974,12 @@ export class TurnRunner {
     // is read with the block it marks. Nothing for a stopped turn, nor when a
     // send failed or withheld a piece (the voice would say what the chat
     // does not show).
+    // INSIDE THE TURN, ON PURPOSE: this holds the session queue while `say`
+    // and the upload run (seconds, usually), so a follow-up waits for it.
+    // Detached, the voice could land after the next turn's reply, its MEDIA
+    // record would follow the next turn's records in the transcript (which
+    // the web history and a runtime hand-off read in order), and a web
+    // turn's record and receipt are tied to the request still open here.
     if (reply?.voiceReply && spec.replyContext?.voice === true && this.deps.voiceReply && !spec.replyContext.stopped && !sink.deliveryFailed()) {
       const spoken = sink.handledAny() ? sink.shownText() : (fallbackDelivered ? deliverText : null);
       const audio = spoken ? await this.deps.voiceReply({ channel: reply.channel, chatId: reply.chatId, isGroup: reply.voiceReply.group }, spoken) : null;

@@ -21,7 +21,7 @@ const { VerifySessionError } = await import("../src/memory/verify-session.js");
 const { buildRecheckTools, RECHECK_TOOL_NAMES } = await import("../src/mcp/verify-tools.js");
 const { MEMORY_WRITE_TOOL_NAMES } = await import("../src/mcp/memory-tools.js");
 const { RecheckReport, RECHECK_SYSTEM_PROMPT, dueRecheckFiles, pickRecheckFiles, recheckFileBytes, RECHECK_AFTER_DAYS, renderRecheckItem, readRecheckItems } = await import("../src/memory/recheck.js");
-const { scanMemoryFiles } = await import("../src/memory/outside.js");
+const { scanMemoryFiles, OUTSIDE_SCAN_MAX_FILE_BYTES } = await import("../src/memory/outside.js");
 const { VERIFY_SYSTEM_PROMPT } = await import("../src/memory/verify-prompt.js");
 const checks = await import("../src/memory/checks.js");
 const { memoryCheckListAnswer, RECHECK_FINDING_NOTE } = await import("../src/memory/close.js");
@@ -427,5 +427,20 @@ describe("review round 1", () => {
     expect(r).toMatchObject({ outcome: "failed", reason: "the re-check: the memory folder could not be read", checked: 1 });
     const [run] = readMemoryRuns(db(), "verify", ["2026-12-15"]);
     expect(run.outcome).toBe("failed");
+  });
+});
+
+describe("a file too large for the scan", () => {
+  it("is never due, and one grown past the cap since the scan is dropped without being read whole", () => {
+    const huge = topic(`${"- an exported line, far too long for a note\n".repeat(Math.ceil(OUTSIDE_SCAN_MAX_FILE_BYTES / 40) + 10)}`);
+    hand("big.md", huge);
+    hand("small.md", topic("- small\n"));
+    const scan = scanMemoryFiles(mem, now);
+    expect(dueRecheckFiles(db(), scan, now).map((f) => f.path)).toEqual(["small.md"]);
+    // Picked while small, grown before the read.
+    hand("small.md", huge);
+    const { items, dropped } = readRecheckItems(mem, [{ path: "small.md", version: "v", bytes: 20 }]);
+    expect(items).toEqual([]);
+    expect(dropped).toEqual(["small.md"]);
   });
 });

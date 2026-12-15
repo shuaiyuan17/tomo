@@ -42,7 +42,10 @@
  * curly for a straight apostrophe; `alternatePath` in its read tool), and its
  * "file not found" answer lists similar names from that directory. The guards
  * are asked about the path as spelled. A guard over a whole directory is not
- * affected (the sibling is in the same one); a guard over one file is.
+ * affected (the sibling is in the same one); a guard over one file is. The
+ * plugin refuses a `read` of a missing path before it runs (`missingRead`,
+ * plugin.ts), which is what closes this for the sessions on OpenCode, group
+ * sessions included; what that look leaves open is written there.
  * It does not know the session either: OpenCode resolves a relative path
  * against the session's working directory, the guards against the one they
  * were built with. The caller keeps the two the same (`cd` is refused here,

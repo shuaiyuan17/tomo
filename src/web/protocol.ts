@@ -284,7 +284,7 @@ export interface TodoEntry { content: string; status: TodoStatus; activeForm?: s
 export type ToolActivity =
   | { kind: "task_spawn"; title: string; brief: string; briefTruncated?: true; model?: string; quoted?: true }
   | { kind: "task_message"; id: string; text: string; textTruncated?: true; withOwner?: true }
-  | { kind: "task_cancel" | "task_done"; id: string; reason?: string }
+  | { kind: "task_cancel" | "task_done" | "task_needs_owner"; id: string; reason?: string }
   | { kind: "task_status"; id?: string }
   /** `text`: the message without its MEDIA:/STICKER: tags (`media`: file names only; `stickers`: how many); `chars`: the whole message's length. */
   /** `toOwner`: to the owner's own conversation; `targetId`: the WebSession.id of the conversation it went to. */
@@ -715,7 +715,113 @@ export interface WebScreenFrame { status: "live" | "locked" | "away" | "unconfir
 // ---- The Study (read-only workspace inspection) ----
 export interface WebMemoryEntry { path: string; kind: "directory" | "file" }
 export interface WebMemoryTree { entries: WebMemoryEntry[]; truncated: boolean; missing: boolean }
-export interface WebMemoryFile { path: string; content: string; modifiedAt: number; hiddenLines: number }
+export interface WebMemoryFile {
+  path: string; content: string; modifiedAt: number; hiddenLines: number;
+  /** The frontmatter `description:`; absent when there is none (and on older daemons). */
+  description?: string;
+  /** Where the Memory page files it (`src/web/memory-view.ts`); absent on older daemons. */
+  category?: WebMemoryCategory;
+  /** The parsed people record, when `category` is `person` or the owner's own card. */
+  person?: WebMemoryPerson;
+  /**
+   * The memory loop on this file (`src/memory/public-marks.ts`): lines changed in the last 7 days (1-based, in
+   * `content`; the newest change per line, by kind of turn only) and the nightly check's findings still to be handled
+   * (lens, verdict, status, time and, when found in `content`, its lines). Never a finding's reason or quoted text.
+   * Absent: no loop data (or an older daemon).
+   */
+  marks?: WebMemoryFileMarks;
+}
+export type WebMemoryWriteOrigin = "turn" | "pass" | "upkeep" | "group" | "task" | "outside" | "other";
+export type WebMemoryCheckStatus = "open" | "parked" | "waiting-owner";
+export interface WebMemoryFileMarks {
+  changed: Array<{ from: number; to: number; at: number; origin: WebMemoryWriteOrigin }>;
+  checks: Array<{ id: number; lens: string; verdict: "fail" | "hold"; status: WebMemoryCheckStatus; createdAt: number; from?: number; to?: number }>;
+}
+/** On a list item: its last change in the last 7 days, and how many findings on it are still to be handled. */
+export interface WebMemoryMarks { changedAt?: number; openChecks: number }
+/** The loop's numbers, over public files only (lower than `tomo memory status` when private files have some). */
+export interface WebMemoryLoop {
+  lastRunAt?: number;
+  /** Changes in the last 7 days the check judged, and those still waiting. */
+  checked: number; waiting: number;
+  open: number; parked: number; waitingOwner: number;
+  /** Files changed today; files changed outside the memory tools in the last 7 days; topics without a usable description. */
+  changedToday: number; outside: number; noDescription: number;
+}
+/** `GET /api/v1/memory/checks`: the findings still to be handled on public files, newest first. What, never why. */
+export interface WebMemoryChecks {
+  checks: Array<{ id: number; path: string; lens: string; verdict: "fail" | "hold"; status: WebMemoryCheckStatus; createdAt: number }>;
+  truncated: boolean;
+}
+/** The Memory page's sections. A client meeting a value it does not know shows the file as `other`. */
+export type WebMemoryCategory = "you" | "person" | "group" | "topic" | "folder" | "journal" | "archive" | "other";
+/** One public memory file as a list shows it. Times are epoch milliseconds. No size: it would tell how long its withheld lines are. */
+export interface WebMemoryFileCard {
+  path: string; description?: string; descriptionProblem?: "missing" | "multi-line" | "too-long"; modifiedAt: number;
+  marks?: WebMemoryMarks;
+}
+/** A public people record (`people/*.md`). `channels`: which chat channels a handle is bound for, never the handle itself. */
+export interface WebMemoryPerson {
+  path: string; name: string; aliases: string[]; timezone?: string; timezoneInvalid?: true; channels: string[];
+  /** The first line of the notes, clipped. */
+  excerpt?: string; modifiedAt: number;
+  marks?: WebMemoryMarks;
+}
+export interface WebMemoryGroup {
+  /** The folder's name under groups/. */
+  dir: string;
+  /** The group's chat title and channel, from the conversation saving there; absent when none is found. */
+  title?: string; channel?: string;
+  /** The web id of that conversation. */
+  sessionId?: string;
+  files: number; modifiedAt: number;
+  /** Over its files. */
+  marks?: WebMemoryMarks;
+}
+export interface WebMemoryFolder {
+  /** A top-level folder, without a trailing slash. */
+  path: string;
+  /** Its `README.md`'s description; absent when it has none. */
+  description?: string;
+  files: number; modifiedAt: number;
+  /** Most of its files are named by date (`YYYY-MM-DD…`): newest first. */
+  dated: boolean;
+  /** Over its files. */
+  marks?: WebMemoryMarks;
+}
+/** `GET /api/v1/memory/overview`: public memory sorted into the page's sections. `private/` is never in it. */
+export interface WebMemoryOverview {
+  you: {
+    /** MEMORY.md: its lines (withheld ones counted) against the prompt's soft budget, and its first lines. */
+    core?: WebMemoryFileCard & { lines: number; softLines: number; softBytes: number; hiddenLines: number; preview: string[];
+      /** What is shown of it, in bytes (withheld lines left out). */
+      bytes: number };
+    /** The owner's own public people record. */
+    person?: WebMemoryPerson;
+  };
+  people: WebMemoryPerson[];
+  groups: WebMemoryGroup[];
+  topics: WebMemoryFileCard[];
+  folders: WebMemoryFolder[];
+  /** Each `journal/` folder: how many notes and the newest few (paths), newest first. */
+  journals: Array<{ path: string; files: number; latest?: string; recent: string[] }>;
+  /** What fits no section: how many files and under which top-level folders; how many are archived. */
+  other: { files: number; folders: string[]; archived: number };
+  /** The memory loop's numbers; absent when there is no loop data (or an older daemon). */
+  loop?: WebMemoryLoop;
+  truncated: boolean; missing: boolean;
+}
+/** `GET /api/v1/memory/folder?path=&cursor=`: one folder's own files (described) and its subfolders, a page at a time. */
+export interface WebMemoryFolderPage {
+  path: string; description?: string; dated: boolean;
+  /** How many files of its own it has, over every page. */
+  total: number;
+  files: WebMemoryFileCard[];
+  folders: Array<{ path: string; files: number; modifiedAt: number }>;
+  /** Pass as `cursor` for the next page of files; absent on the last. */
+  nextCursor?: string;
+  truncated: boolean;
+}
 /** One open todo of the todo store (`src/todos/`). Times are epoch milliseconds. */
 export interface WebTodoItem {
   /** `t-<n>`. */

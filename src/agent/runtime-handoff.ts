@@ -155,16 +155,6 @@ export function seenBoundary(messages: readonly SessionMessage[]): number {
   return 0;
 }
 
-/** The highest seq in `messages`, 0 for none. */
-export function lastSeq(messages: readonly SessionMessage[]): number {
-  let max = 0;
-  for (const m of messages) {
-    const seq = seqOf(m);
-    if (seq !== undefined && seq > max) max = seq;
-  }
-  return max;
-}
-
 /**
  * For a first switch (the target runtime never had this conversation): the
  * seq after which the last `turns` human turns up to `untilSeq` start, the

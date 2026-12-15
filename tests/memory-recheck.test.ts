@@ -16,7 +16,7 @@ afterAll(() => rmSync(ROOT, { recursive: true, force: true }));
 const { MemoryStore } = await import("../src/memory/store.js");
 const { MemoryLedger } = await import("../src/memory/ledger.js");
 const { closeSharedTomoDbs, sharedTomoDb } = await import("../src/db/index.js");
-const { runMemoryVerify } = await import("../src/memory/verify.js");
+const { memoryVerifyDue, runMemoryVerify } = await import("../src/memory/verify.js");
 const { VerifySessionError } = await import("../src/memory/verify-session.js");
 const { buildRecheckTools, RECHECK_TOOL_NAMES } = await import("../src/mcp/verify-tools.js");
 const { MEMORY_WRITE_TOOL_NAMES } = await import("../src/mcp/memory-tools.js");
@@ -277,6 +277,33 @@ describe("the nightly run", () => {
       { path: "a.md", version: expect.any(String), checked_at: now, offered_at: now },
       { path: "b.md", version: null, checked_at: null, offered_at: now },
     ]);
+  });
+
+  it("a shutdown before the claim (during the scan) claims nothing: no run row, the day not used up", async () => {
+    // From the review: the run was claimed anyway and, with only re-checks due, recorded as "skipped: nothing to check".
+    hand("a.md", topic("- a\n"));
+    const session = vi.fn(passAll);
+    const stop = new AbortController();
+    stop.abort();
+    const r = await runMemoryVerify(deps(session), stop.signal);
+    expect(r).toMatchObject({ outcome: "interrupted", reason: "the check was stopped", recheckOffered: 0 });
+    expect(session).not.toHaveBeenCalled();
+    expect(readMemoryRuns(db(), "verify", ["2026-12-15"])).toEqual([]);
+    expect(memoryVerifyDue(db(), now)).toBe(true);
+    // The next run that day does the re-check.
+    expect(await runMemoryVerify(deps(session))).toMatchObject({ outcome: "done", recheckOffered: 1, rechecked: 1 });
+  });
+
+  it("a shutdown after the claim, on a night with only re-checks due, is recorded interrupted, not 'nothing to check'", async () => {
+    hand("a.md", topic("- a\n"));
+    const session = vi.fn(passAll);
+    const stop = new AbortController();
+    // Asked right before the claim: the stop lands between the scan and the re-check.
+    const r = await runMemoryVerify(deps(session, { unavailable: () => { stop.abort(); return undefined; } }), stop.signal);
+    expect(r).toMatchObject({ outcome: "interrupted", reason: "the check was stopped", recheckOffered: 0 });
+    expect(session).not.toHaveBeenCalled();
+    expect(readMemoryRuns(db(), "verify", ["2026-12-15"])).toMatchObject([{ outcome: "interrupted" }]);
+    expect(memoryVerifyDue(db(), now)).toBe(true);
   });
 
   it("an incomplete re-check session fails the run like an incomplete changes session, keeping what it reported", async () => {

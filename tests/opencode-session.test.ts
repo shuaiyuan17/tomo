@@ -32,7 +32,7 @@ import {
   type OpencodeContexts,
 } from "../src/runtime/opencode/index.js";
 import { OPENCODE_SESSION_ENV } from "../src/runtime/opencode/plugin.js";
-import { CLOSE_SETTLE_MS, LATE_DELIVERY_MS, isOverflowError } from "../src/runtime/opencode/session.js";
+import { CLOSE_SETTLE_MS, LATE_DELIVERY_MS, isOverflowError, OpencodeSession as SessionClass } from "../src/runtime/opencode/session.js";
 import { FORCE_SUMMARY_SYSTEM_PROMPT } from "../src/lcm/force-summary-prompt.js";
 import type { UsageLedgerRow } from "../src/usage/ledger.js";
 import { FakeOpencodeHost, runPluginSetup, type PluginHarness } from "./helpers/fake-opencode-host.js";
@@ -248,6 +248,140 @@ describe("prepare", () => {
     expect(await preparing).toBeInstanceOf(Error);
     expect(host.closed).toBe(true);
     await expect(runtime.prepare(request())).rejects.toThrow("Session is closed");
+  });
+
+  it("fails a start whose event stream never connects within readyTimeoutMs, closes its host, and starts the host again on the next prepare", async () => {
+    // From the review: prepare() waited for ever on a stream that never attached, and every later build queued behind it.
+    const host = new FakeOpencodeHost();
+    host.models = [MODEL];
+    const subscribe = host.events.subscribe;
+    host.events.subscribe = () => ({ [Symbol.asyncIterator]: () => ({ next: () => new Promise<IteratorResult<never>>(() => {}) }) });
+    let starts = 0;
+    const runtime = new OpencodeRuntime({
+      workspaceDir: WORKSPACE, catalog: () => [note], readyTimeoutMs: 150,
+      startHost: async (plugin) => { starts += 1; await runPluginSetup(plugin, { directory: WORKSPACE }); return host; },
+    });
+    await expect(runtime.prepare(request())).rejects.toThrow("event stream did not connect within 1 s");
+    expect(host.closed).toBe(true);
+    host.closed = false;
+    host.events.subscribe = subscribe;
+    await expect(runtime.prepare(request())).resolves.toMatchObject({ resumed: false });
+    expect(starts).toBe(2);
+    await runtime.shutdown();
+  });
+
+  it("a host slower than readyTimeoutMs: the prepares fail in time, no second host is started beside it, and a later prepare takes it", async () => {
+    const host = new FakeOpencodeHost();
+    host.models = [MODEL];
+    let release: (() => void) | undefined;
+    let starts = 0;
+    const runtime = new OpencodeRuntime({
+      workspaceDir: WORKSPACE, catalog: () => [note], readyTimeoutMs: 150,
+      startHost: async (plugin) => {
+        starts += 1;
+        await new Promise<void>((resolve) => { release = resolve; });
+        await runPluginSetup(plugin, { directory: WORKSPACE });
+        return host;
+      },
+    });
+    // The second joins the first one's start: both are bounded.
+    const both = await Promise.allSettled([runtime.prepare(request()), runtime.prepare(request())]);
+    expect(both.map((result) => result.status === "rejected" && String(result.reason))).toEqual([expect.stringContaining("did not start within 1 s"), expect.stringContaining("did not start within 1 s")]);
+    await expect(runtime.prepare(request())).rejects.toThrow("did not start within 1 s");
+    expect(starts).toBe(1);
+    release!();
+    await tick();
+    expect(host.closed).toBe(false);
+    await expect(runtime.prepare(request())).resolves.toMatchObject({ resumed: false });
+    expect(starts).toBe(1);
+    await runtime.shutdown();
+    expect(host.closed).toBe(true);
+  });
+
+  it("a host that never comes up is given up on in the end: another is started, and the late one is closed when it does come up", async () => {
+    const late = new FakeOpencodeHost();
+    const host = new FakeOpencodeHost();
+    host.models = [MODEL];
+    let release: (() => void) | undefined;
+    let starts = 0;
+    const runtime = new OpencodeRuntime({
+      workspaceDir: WORKSPACE, catalog: () => [note], readyTimeoutMs: 50,
+      startHost: async (plugin) => {
+        starts += 1;
+        if (starts === 1) {
+          await new Promise<void>((resolve) => { release = resolve; });
+          return late;
+        }
+        await runPluginSetup(plugin, { directory: WORKSPACE });
+        return host;
+      },
+    });
+    await expect(runtime.prepare(request())).rejects.toThrow("did not start within 1 s");
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    await expect(runtime.prepare(request())).resolves.toMatchObject({ resumed: false });
+    expect(starts).toBe(2);
+    release!();
+    await tick();
+    expect(late.closed).toBe(true);
+    expect(host.closed).toBe(false);
+    await runtime.shutdown();
+  });
+
+  it("a host left coming up is closed when it arrives after a shutdown", async () => {
+    const late = new FakeOpencodeHost();
+    let release: (() => void) | undefined;
+    const runtime = new OpencodeRuntime({
+      workspaceDir: WORKSPACE, catalog: () => [note], readyTimeoutMs: 50,
+      startHost: async () => { await new Promise<void>((resolve) => { release = resolve; }); return late; },
+    });
+    await expect(runtime.prepare(request())).rejects.toThrow("did not start within 1 s");
+    await runtime.shutdown();
+    release!();
+    await tick();
+    expect(late.closed).toBe(true);
+  });
+
+  it("a host whose close hangs does not hold up a start that failed, nor the next one", async () => {
+    const stuck = new FakeOpencodeHost();
+    stuck.events.subscribe = () => ({ [Symbol.asyncIterator]: () => ({ next: () => new Promise<IteratorResult<never>>(() => {}) }) });
+    stuck.close = () => new Promise<void>(() => {});
+    const host = new FakeOpencodeHost();
+    host.models = [MODEL];
+    let starts = 0;
+    const runtime = new OpencodeRuntime({
+      workspaceDir: WORKSPACE, catalog: () => [note], readyTimeoutMs: 150,
+      startHost: async (plugin) => { starts += 1; await runPluginSetup(plugin, { directory: WORKSPACE }); return starts === 1 ? stuck : host; },
+    });
+    await expect(runtime.prepare(request())).rejects.toThrow("event stream did not connect within 1 s");
+    await expect(runtime.prepare(request())).resolves.toMatchObject({ resumed: false });
+    await runtime.shutdown();
+  }, 15_000);
+
+  it("fails a prepare by its deadline when the host never answers the model list", async () => {
+    const host = new FakeOpencodeHost();
+    host.model.list = () => new Promise(() => {});
+    const runtime = new OpencodeRuntime({
+      workspaceDir: WORKSPACE, catalog: () => [note], readyTimeoutMs: 150,
+      startHost: async (plugin) => { await runPluginSetup(plugin, { directory: WORKSPACE }); return host; },
+    });
+    await expect(runtime.prepare(request())).rejects.toThrow("did not list its models within 1 s");
+    await runtime.shutdown();
+  });
+
+  it("fails a prepare by its deadline while a lost event stream does not come back", async () => {
+    const host = new FakeOpencodeHost();
+    host.models = [MODEL];
+    const runtime = new OpencodeRuntime({
+      workspaceDir: WORKSPACE, catalog: () => [note], readyTimeoutMs: 300,
+      startHost: async (plugin) => { await runPluginSetup(plugin, { directory: WORKSPACE }); return host; },
+    });
+    (await runtime.prepare(request())).discard();
+    // The stream ends, and every subscription after it never connects.
+    host.events.subscribe = () => ({ [Symbol.asyncIterator]: () => ({ next: () => new Promise<IteratorResult<never>>(() => {}) }) });
+    host.endStream();
+    await tick();
+    await expect(runtime.prepare(request())).rejects.toThrow("event stream did not connect within 1 s");
+    await runtime.shutdown();
   });
 
   it("starts the host again after a start that failed", async () => {
@@ -1489,6 +1623,24 @@ describe("nothing runs without a turn of Tomo's", () => {
     await other.runtime.shutdown();
   });
 
+  it("a turn sent while the stream is down waits for it, however many tries to subscribe again fail: its prompt goes out once attached", async () => {
+    // From the review: every failed try says `lost` again, and that failed a turn nothing of which had been sent.
+    o.host.endStream();
+    await tick();
+    o.host.subscribeError = new Error("still down");
+    const done = o.session.send({ text: "hi" });
+    const outcome = done.then(() => "ended", (err: unknown) => String(err));
+    await vi.waitFor(() => expect(o.host.subscribeError).toBeUndefined(), { timeout: 5_000 });
+    await tick();
+    expect(o.session.isAlive()).toBe(true);
+    expect(o.host.calls.filter(([name]) => name === "sessions.prompt")).toHaveLength(0);
+    await vi.waitFor(() => expect(o.host.calls.filter(([name]) => name === "sessions.prompt")).toHaveLength(1), { timeout: 5_000 });
+    expect(o.session.isAlive()).toBe(true);
+    // Sent now: a loss from here on does fail it.
+    o.host.failStream(new Error("stream reset"));
+    expect(await outcome).toContain("event stream was lost");
+  }, 15_000);
+
   it("ends with the pump: a session whose events stopped is not alive", async () => {
     const t = await turn(o);
     await o.runtime.shutdown();
@@ -1813,6 +1965,59 @@ describe("a turn takes only its own execution (session.ts, A TURN TAKES ONLY ITS
     const t = await sent("hello");
     await ownExecution(undefined, "Mine.");
     await expect(t.done).resolves.toBe("Mine.");
+  });
+
+  // A turn is handed over only once the host has ITS prompt: an execution that starts before the prompt is sent,
+  // and turns out to be another's, hands over nothing, so a turn refused before anything was sent may run again.
+  it("an execution that is not the turn's, started before the turn's prompt was sent, does not hand the turn over", async () => {
+    const items: unknown[] = [];
+    let wake: (() => void) | undefined;
+    let closed = false;
+    const events = {
+      close() { closed = true; wake?.(); },
+      async *[Symbol.asyncIterator]() {
+        for (;;) {
+          if (items.length > 0) { yield items.shift() as never; continue; }
+          if (closed) return;
+          await new Promise<void>((resolve) => { wake = resolve; });
+          wake = undefined;
+        }
+      },
+    };
+    const push = (type: string, data: Record<string, unknown> = {}) => { items.push({ kind: "event", event: { type, data: { sessionID: "ses_x", ...data } } }); wake?.(); };
+    let attach!: () => void;
+    const attached = new Promise<void>((resolve) => { attach = resolve; });
+    let live = true;
+    const host = new FakeOpencodeHost();
+    const session = new SessionClass({
+      key: "dm:owner", sessionID: "ses_x", model: "openai/gpt-test", host, events, whenAttached: () => attached,
+      prepareBlock: prepareBlock(false), timeoutMs: 60_000, showThinking: false, live: () => live,
+      plugin: { arm() {}, consulted: () => 0 }, unbind() {},
+    });
+    try {
+      // Taken by the host while no turn was in flight: not a prompt of Tomo's.
+      push("session.inbox.enqueued", { inboxID: "msg_other", item: { type: "user" } });
+      await tick();
+      let handedOff = false;
+      const done = session.send({ text: "hello", onPromptHandedOff: () => { handedOff = true; } }).catch((err: unknown) => err);
+      await tick();
+      // Dispatch still waits for the stream; meanwhile the other item's execution starts and delivers it.
+      push("session.execution.started");
+      push("session.inbox.delivered", { inboxID: "msg_other" });
+      await tick();
+      expect(handedOff).toBe(false);
+      // Then the plugin is found gone: nothing was sent, so the turn is not handed over and may run again.
+      live = false;
+      attach();
+      const failed = await done;
+      expect(failed).toBeInstanceOf(Error);
+      expect(failed).not.toBeInstanceOf(SdkResultError);
+      expect((failed as Error).message).toBe("Session is closed");
+      expect(handedOff).toBe(false);
+      expect(host.calls.filter(([name]) => name === "sessions.prompt")).toEqual([]);
+    } finally {
+      session.close();
+    }
   });
 });
 

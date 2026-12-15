@@ -5,12 +5,12 @@
  * opencode-context-contract.test.ts.
  */
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { config } from "../src/config.js";
 import { log } from "../src/logger.js";
-import { OpencodeContextStore, readOpencodeSummaryBlocks, coveredThrough, EMPTY_CONTEXT, ContextStoreError, type ContextBlock, type ContextState } from "../src/runtime/opencode/context-store.js";
+import { OpencodeContextStore, EMPTY_CONTEXT, ContextStoreError, type ContextBlock, type ContextState } from "../src/runtime/opencode/context-store.js";
 import { renderView, prunedPlaceholder, blockText, ContextViewError, conversationView, withBlock, prunable, selectForcedStretch, summaryInput, INSTRUCTION_CARRY_CHARS } from "../src/runtime/opencode/context-view.js";
 import { OpencodeContext, OpencodeContexts, ContextUnavailableError, type BrokenRecord } from "../src/runtime/opencode/context.js";
 import { FORCE_COMPACT_MAX_ROUNDS } from "../src/lcm/force-compact.js";
@@ -248,9 +248,7 @@ describe("OpencodeContextStore", () => {
     const state: ContextState = { blocks: [block({ tag: "daily 2026-12-01", level: "daily", period: "2026-12-01" })], pruned: [{ through: "m5", minChars: 500, images: false }] };
     new OpencodeContextStore(sub).write("chat:1", "ses_2", state);
     expect(new OpencodeContextStore(sub).read("chat:1", "ses_2")).toEqual(state);
-    expect(coveredThrough(state)).toBe("m3");
-    expect(readOpencodeSummaryBlocks(sub, "chat:1", "ses_2")).toEqual(state.blocks);
-    expect(readOpencodeSummaryBlocks(sub, "chat:1", "ses_none")).toEqual([]);
+    expect(new OpencodeContextStore(sub).read("chat:1", "ses_none")).toEqual(EMPTY_CONTEXT);
     // The chat id is not in the file name.
     expect(new OpencodeContextStore(sub).path("chat:1", "ses_2")).not.toContain("chat");
   });
@@ -281,9 +279,11 @@ describe("OpencodeContextStore", () => {
     expect(store.read("k", "ses_d").blocks[0]!.text).toBe("SECOND, LONGER");
     rmSync(store.path("k", "ses_d"));
     expect(store.read("k", "ses_d")).toEqual(EMPTY_CONTEXT);
-    // An error drops the cache: the next good file is read, not the record from before.
+    // A damaged file drops the cache: the next good file is read, not the record from before.
     writeFileSync(store.path("k", "ses_d"), "{");
     expect(() => store.read("k", "ses_d")).toThrow(ContextStoreError);
+    expect(() => store.read("k", "ses_d")).toThrow(expect.objectContaining({ unreadable: false, reason: "the record is not valid JSON" }));
+    expect(store.lastGood("k", "ses_d")).toBeUndefined();
     new OpencodeContextStore(sub).write("k", "ses_d", { blocks: [block({ text: "THIRD" })] });
     expect(store.read("k", "ses_d").blocks[0]!.text).toBe("THIRD");
   });
@@ -295,7 +295,24 @@ describe("OpencodeContextStore", () => {
     chmodSync(sub, 0o000);
     try {
       expect(() => store.read("k", "ses_e")).toThrow(/cannot be read/);
-      expect(() => readOpencodeSummaryBlocks(sub, "k", "ses_e")).toThrow(ContextStoreError);
+    } finally {
+      chmodSync(sub, 0o700);
+    }
+  });
+
+  it("keeps the last good state of a record that cannot be read", () => {
+    const sub = join(dir, "eacces-last-good");
+    const store = new OpencodeContextStore(sub);
+    store.write("k", "ses_e", { blocks: [block()] });
+    chmodSync(sub, 0o000);
+    try {
+      // Unreadable, not damaged: what was last written is kept as the last good state.
+      const err = (() => { try { store.read("k", "ses_e"); } catch (e) { return e as ContextStoreError; } return undefined; })();
+      expect(err?.unreadable).toBe(true);
+      expect(store.lastGood("k", "ses_e")?.blocks).toHaveLength(1);
+      // Nor does a write that fails lose it.
+      expect(() => store.write("k", "ses_e", { blocks: [] })).toThrow();
+      expect(store.lastGood("k", "ses_e")?.blocks).toHaveLength(1);
     } finally {
       chmodSync(sub, 0o700);
     }
@@ -417,22 +434,35 @@ describe("OpencodeContext", () => {
     expect(notices).toHaveLength(1);
   });
 
-  it("an unreadable record that cannot be moved: plain history every call, one notice, never taken for an empty one; usable again once removed", async () => {
+  it("an unreadable record is left as it is: the last good state (or the plain history), one notice, nothing written over it; used again once readable", async () => {
+    // From the review: a read error (EMFILE, EACCES) set the record aside, and a forced compaction rebuilt it from empty.
     config.lcm.dailyFreshTail = 2;
     const { store, context, notices } = make("eacces");
     store.write("k", "ses_c", { blocks: [block()] });
+    const path = store.path("k", "ses_c");
+    // A store that has read nothing of it yet has no last good state.
+    const freshNotices: BrokenRecord[] = [];
+    const fresh = new OpencodeContext({ store: new OpencodeContextStore(store.dir), key: "k", sessionID: "ses_c", storedMessages: async () => [], onBroken: (b) => { freshNotices.push(b); } });
     chmodSync(store.dir, 0o000);
     try {
-      expect(context.view(conversation())).toEqual(conversation());
-      expect(context.view(conversation())).toEqual(conversation());
+      expect(JSON.stringify(context.view(conversation()))).toContain("SUMMARY");
+      expect(JSON.stringify(context.view(conversation()))).toContain("SUMMARY");
+      expect(fresh.view(conversation())).toEqual(conversation());
       expect(notices).toHaveLength(1);
-      expect(notices[0]!.movedTo).toBeUndefined();
+      expect(notices[0]).toMatchObject({ unreadable: true, movedTo: undefined, path });
       expect(notices[0]!.reason).toMatch(/^the record cannot be read \(EACCES\)$/);
-      // Not an empty record: an operation on it fails rather than write over it.
+      expect(freshNotices).toHaveLength(1);
+      // Not an empty record: an operation on it fails rather than write over it, and no forced compaction runs.
       expect(() => context.prune()).toThrow(ContextStoreError);
+      expect(await context.forceCompact(undefined)).toBeNull();
+      expect(await fresh.forceCompact(undefined)).toBeNull();
     } finally {
       chmodSync(store.dir, 0o700);
     }
+    // Left where it was, as it was: not set aside, not rewritten.
+    expect(readdirSync(store.dir).filter((name) => name.includes(".broken-"))).toEqual([]);
+    expect(new OpencodeContextStore(store.dir).read("k", "ses_c").blocks.map((b) => b.text)).toEqual([block().text]);
+    expect(JSON.stringify(fresh.view(conversation()))).toContain("SUMMARY");
     // Readable again: the record is used again, with no restart.
     expect(JSON.stringify(context.view(conversation()))).toContain("SUMMARY");
     // Broken again (corrupt), and this time the owner deletes it before it could be moved.

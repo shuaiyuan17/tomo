@@ -6,7 +6,7 @@
 //
 // - The DAILY memory pass carries one fixed sentence with the number of open
 //   findings (dailyFindingsSentence). The findings themselves come only from
-//   `memory_check_list` (mcp/memory-check-tools.ts, renderFindingsList), and
+//   `memory_check_list` (mcp/memory-check-tools.ts, memoryCheckListAnswer and renderFindingsWithin), and
 //   each is closed with `memory_check_resolve`. A finding the list returned
 //   on MEMORY_CHECK_PARK_AFTER days and still open is parked
 //   (memoryCheckListAnswer: only the findings it rendered count, once a
@@ -112,12 +112,6 @@ export interface ListedFinding {
   row: MemoryCheckRow;
   kept: string[];
   shownOn: number;
-}
-
-/** What memory_check_list shows: the findings rendered, and how many more are open. */
-export interface FindingsList {
-  findings: ListedFinding[];
-  more: number;
 }
 
 /** The old versions kept before the finding's writes, oldest first, that are still on disk. */
@@ -261,11 +255,6 @@ export function renderFindingsWithin(findings: readonly ListedFinding[], open: n
     ...(more > 0 ? [`${plural(more, "more open finding")} ${more === 1 ? "is" : "are"} waiting: settle these, then call ${MEMORY_CHECK_LIST_TOOL} again.`] : []),
   ].join("\n").trimEnd();
   return { text, rendered: findings.slice(0, n) };
-}
-
-/** memory_check_list's text for a list already chosen (every finding in it rendered). */
-export function renderFindingsList(list: FindingsList, today: string): string {
-  return renderFindingsWithin(list.findings, list.findings.length + list.more, today, Number.MAX_SAFE_INTEGER).text;
 }
 
 /** What the weekly health line counts. */

@@ -1,8 +1,10 @@
 /**
- * What the Agent hands the session manager to run the owner's conversation,
- * and the owner's own sub-sessions, on OpenCode
- * (`LiveSessionManagerDeps.opencode`): the runtime, started on first use, and
- * the request one session is built from.
+ * What the Agent hands the session manager to run a session on OpenCode
+ * (`LiveSessionManagerDeps.opencode`): the owner's conversation, the owner's
+ * own sub-sessions (and those of a `groupFullAccess` group), and, with
+ * `runtimes.opencode.groups` on, a group's own session (see BARRED TURNS
+ * below). It holds the runtime, started on first use, and the request one
+ * session is built from.
  *
  * NOTHING HERE RUNS WHILE THE SWITCH IS OFF. The runtime's modules are
  * imported by `runtime()` only, which the manager calls only after
@@ -204,6 +206,8 @@ export function buildOpencodeRequest(key: string, model: ModelRef, hooks: Openco
     spawnDenial: hooks.spawnDenial,
     ...(hooks.resumeGate ? { resumeGate: hooks.resumeGate } : {}),
     ...(parts.subsession ? { subsession: parts.subsession } : {}),
+    // A group's Group Chat Context block (title, participants, memory folder, listen mode).
+    ...(hooks.group ? { group: hooks.group } : {}),
   };
   const prompt = buildSessionPrompt(context);
   const blocks = opencodeBlocks(prompt, modelId);
@@ -388,6 +392,11 @@ export class OpencodeHostService {
 export function opencodeContextNotice(broken: BrokenRecord): OwnerText {
   const t = ownerT("notices");
   const task = taskIdFromSessionKey(broken.key);
+  if (broken.unreadable) {
+    return task !== undefined
+      ? t("opencodeContext.unreadableTask", { task, file: broken.path, reason: broken.reason })
+      : t("opencodeContext.unreadable", { file: broken.path, reason: broken.reason });
+  }
   if (task !== undefined) {
     return broken.movedTo
       ? t("opencodeContext.setAsideTask", { task, reason: broken.reason, moved: broken.movedTo })

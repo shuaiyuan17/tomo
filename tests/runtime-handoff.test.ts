@@ -2,7 +2,7 @@
 // another runtime (src/agent/runtime-handoff.ts). When it is handed one is
 // the manager's: tests/opencode-manager.test.ts.
 import { describe, expect, it } from "vitest";
-import { buildHandoff, lastSeq, recentTurnsSince, seenBoundary } from "../src/agent/runtime-handoff.js";
+import { buildHandoff, recentTurnsSince, seenBoundary } from "../src/agent/runtime-handoff.js";
 import type { SessionMessage } from "../src/sessions/types.js";
 import { parseTomoEvent } from "../src/tomo-event.js";
 
@@ -105,11 +105,10 @@ describe("buildHandoff", () => {
 });
 
 describe("the seqs a switch is decided on", () => {
-  it("seenBoundary is the last record before the trailing human ones; lastSeq the highest", () => {
+  it("seenBoundary is the last record before the trailing human ones", () => {
     expect(seenBoundary([rec(1, "user", "a"), rec(2, "assistant", "b"), rec(3, "user", "c")])).toBe(2);
     expect(seenBoundary([rec(1, "user", "a")])).toBe(0);
     expect(seenBoundary([])).toBe(0);
-    expect(lastSeq([rec(1, "user", "a"), rec(3, "user", "c"), rec(2, "assistant", "b")])).toBe(3);
   });
 
   it("recentTurnsSince starts the last N human turns up to the seq, the switching turn's left out, and never at or before where the conversation began", () => {

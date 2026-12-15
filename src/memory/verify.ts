@@ -113,6 +113,7 @@ export interface MemoryVerifyDeps {
   nightMaxBytes?: number;
   chunkMaxBytes?: number;
   chunkMaxRows?: number;
+  /** Names the zone in the sessions' time line only: the local time and weekday are the process's (`currentTimeLine`, verify-prompt.ts). */
   timeZone?: string;
 }
 
@@ -289,7 +290,7 @@ export const RECHECK_SKIPPED = {
 } as const;
 
 /** The outside-edit scan and the files due for the re-check, before the claim. Never throws. */
-async function scanBeforeClaim(deps: MemoryVerifyDeps, db: () => TomoDb, started: number): Promise<{ scan?: MemoryScan; outside?: OutsideResult; due: RecheckCandidate[] }> {
+async function scanBeforeClaim(deps: MemoryVerifyDeps, db: () => TomoDb, started: number, signal: AbortSignal): Promise<{ scan?: MemoryScan; outside?: OutsideResult; due: RecheckCandidate[] }> {
   if (!deps.memoryDir) return { due: [] };
   let scan: MemoryScan;
   let basis: number;
@@ -298,7 +299,8 @@ async function scanBeforeClaim(deps: MemoryVerifyDeps, db: () => TomoDb, started
     if (!hasOutsideSchema(conn)) return { due: [] };
     basis = outsideScanBasis(conn);
     // In the daemon: a walk that hands the event loop back, so chat handling goes on meanwhile.
-    scan = await scanMemoryFilesAsync(deps.memoryDir, started, deps.scanYieldMs !== undefined ? { yieldMs: deps.scanYieldMs } : {});
+    // A shutdown ends it early (an incomplete scan, looked at again next night).
+    scan = await scanMemoryFilesAsync(deps.memoryDir, started, { signal, ...(deps.scanYieldMs !== undefined ? { yieldMs: deps.scanYieldMs } : {}) });
   } catch (err) {
     log.warn({ err: errorText(err) }, "Memory check: the memory folder could not be scanned (no outside-edit scan, no re-check tonight)");
     return { due: [] };
@@ -343,8 +345,12 @@ export async function runMemoryVerify(deps: MemoryVerifyDeps, signal: AbortSigna
   // Before the input is built: edits made outside the memory tools go into
   // the ledger (never checked: recorded not-checked), and the files due for
   // the re-check are known, so a night with no change but files due runs.
-  const { scan, outside, due } = await scanBeforeClaim(deps, db, started);
+  const { scan, outside, due } = await scanBeforeClaim(deps, db, started, signal);
   const withOutside = outside ? { outside } : {};
+  // Stopped during the scan: no claim, so no row, and the day is not used up
+  // (a row claimed now would end as "nothing to check" or spend an
+  // interrupted allowance with no work done).
+  if (signal.aborted) return { ...empty, ...withOutside, outcome: "interrupted", reason: VERIFY_STOPPED };
 
   // One write transaction decides it all (claimVerifyRun): another check
   // live → nothing recorded; else nothing eligible, or no check possible
@@ -527,7 +533,12 @@ export async function runMemoryVerify(deps: MemoryVerifyDeps, signal: AbortSigna
   const recheckBudget = Math.min(deps.recheckMaxBytes ?? RECHECK_MAX_BYTES, nightMax - usedBytes);
   let recheckSkip: string | undefined;
   if (!scan || due.length === 0) recheckSkip = RECHECK_SKIPPED.none;
-  else if (ended || lost || incomplete.length > 0 || signal.aborted) recheckSkip = RECHECK_SKIPPED.incomplete;
+  else if (ended || lost || incomplete.length > 0 || signal.aborted) {
+    recheckSkip = RECHECK_SKIPPED.incomplete;
+    // Only the stop kept the due re-check from running: the night is
+    // interrupted, not done, nor "nothing to check" (which would use up the day).
+    if (signal.aborted && !ended && !lost && incomplete.length === 0) stop("interrupted", VERIFY_STOPPED);
+  }
   else if (left > 0) recheckSkip = RECHECK_SKIPPED.backlog;
   const picked = recheckSkip ? [] : pickRecheckFiles(due.filter((f) => !changedFiles.has(f.path)), recheckBudget, deps.recheckMaxFiles ?? RECHECK_FILES_PER_NIGHT);
   if (!recheckSkip && picked.length === 0) recheckSkip = due.some((f) => !changedFiles.has(f.path)) ? RECHECK_SKIPPED.budget : RECHECK_SKIPPED.none;

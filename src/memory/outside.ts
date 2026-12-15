@@ -180,9 +180,10 @@ export function scanMemoryFiles(memoryDir: string, now: number, budgetMs = OUTSI
  * whenever it has run `yieldMs` since the last pause. The budget counts the
  * walk's own time only, not the time others had the event loop (a busy
  * daemon does not make the scan partial); a wall-clock ceiling
- * (OUTSIDE_SCAN_WALL_MS) still ends it. Rejects when the folder cannot be resolved.
+ * (OUTSIDE_SCAN_WALL_MS) still ends it, and so does `signal` (a shutdown):
+ * either leaves the scan incomplete. Rejects when the folder cannot be resolved.
  */
-export async function scanMemoryFilesAsync(memoryDir: string, now: number, opts: { budgetMs?: number; wallMs?: number; yieldMs?: number; clock?: () => number } = {}): Promise<MemoryScan> {
+export async function scanMemoryFilesAsync(memoryDir: string, now: number, opts: { budgetMs?: number; wallMs?: number; yieldMs?: number; clock?: () => number; signal?: AbortSignal } = {}): Promise<MemoryScan> {
   const clock = opts.clock ?? Date.now;
   const { root, out } = startScan(memoryDir, now);
   const yieldMs = opts.yieldMs ?? OUTSIDE_SCAN_YIELD_MS;
@@ -192,7 +193,7 @@ export async function scanMemoryFilesAsync(memoryDir: string, now: number, opts:
   /** The walk's own time before the current stretch, and when that stretch began. */
   let spent = 0;
   let last = wallStart;
-  const steps = walkSteps(root, () => spent + (clock() - last) > budgetMs || clock() - wallStart > wallMs, out);
+  const steps = walkSteps(root, () => opts.signal?.aborted === true || spent + (clock() - last) > budgetMs || clock() - wallStart > wallMs, out);
   while (!steps.next().done) {
     if (clock() - last >= yieldMs) {
       spent += clock() - last;

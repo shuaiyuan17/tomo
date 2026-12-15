@@ -822,9 +822,16 @@ describe("voice", () => {
 
   it("turns spoken replies off with voice.reply false, and reports a non-boolean", async () => {
     expect((await load({ voice: { reply: false } })).config.voice.reply).toBe(false);
-    const { config, configIssues } = await load({ voice: { reply: "no" } });
+    const { config, configIssues } = await load({ voice: { reply: "maybe" } });
     expect(config.voice.reply).toBe(true);
     expect(configIssues.join("\n")).toContain("voice.reply");
+  });
+
+  // Like every other toggle: a boolean-like string is not a startup blocker.
+  it.each(["false", "off", "no", "0"])("takes voice.reply %j as false, with no config issue", async (value) => {
+    const { config, configIssues } = await load({ voice: { reply: value } });
+    expect(config.voice.reply).toBe(false);
+    expect(configIssues.join("\n")).not.toContain("voice.reply");
   });
 });
 

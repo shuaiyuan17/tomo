@@ -79,14 +79,17 @@ describe("Memory, moving from one file to the next", () => {
   const file = (path: string, content: string) => ({ path, content, modifiedAt: 1, hiddenLines: 0 });
 
   it("keeps the last file on the page, dimmed, until the next one arrives (not a skeleton between)", async () => {
-    await act(async () => root.render(createElement(Study, { page: "memory", onPage: () => {}, reload: 0, mutator: {} as never })));
-    await answer(/\/memory\/tree/, { entries: [{ path: "MEMORY.md", kind: "file" }, { path: "notes.md", kind: "file" }], missing: false, truncated: false });
+    const overview = { you: {}, people: [], groups: [], topics: [{ path: "MEMORY.md", modifiedAt: 1 }, { path: "notes.md", modifiedAt: 1 }], folders: [], journals: [],
+      other: { files: 0, folders: [], archived: 0 }, truncated: false, missing: false };
+    const show = (focus: string) => act(async () => root.render(createElement(Study, { page: "memory", onPage: () => {}, reload: 0, mutator: {} as never, focus })));
+    await show("MEMORY.md");
+    await answer(/\/memory\/overview/, overview);
     await answer(/path=MEMORY\.md/, file("MEMORY.md", "The index"));
     const article = () => host.querySelector<HTMLElement>("article");
     expect(article()?.getAttribute("aria-label")).toBe("MEMORY.md");
     expect(article()?.getAttribute("aria-busy")).toBeNull();
-    const notes = [...host.querySelectorAll("button")].find((b) => b.textContent === "notes.md")!;
-    await act(async () => notes.click());
+    // A link to the next file (the side list and the activity cards open one by its hash).
+    await show("notes.md");
     expect(article()?.getAttribute("aria-label")).toBe("MEMORY.md");
     expect(article()?.getAttribute("aria-busy")).toBe("true");
     expect(article()?.className).toContain("opacity-60");

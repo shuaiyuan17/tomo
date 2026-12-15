@@ -30,7 +30,9 @@ const { MEMORY_WRITE_TOOL_NAMES } = await import("../src/mcp/memory-tools.js");
 const { PRIVATE_MEMORY_SUBJECTS, NEVER_STORE_ITEMS, PROVENANCE_SAID, PROVENANCE_INFERRED, PROVENANCE_FROM } = await import("../src/workspace/memory-rules.js");
 const { memoryVerifyLedgerRow } = await import("../src/usage/ledger.js");
 const { log } = await import("../src/logger.js");
-const { memoryVerifyDryRun } = await import("../src/cli/memory-verify.js");
+const { config } = await import("../src/config.js");
+const { memoryVerifyDryRun, memoryVerifyNow, verifyDbNotReady } = await import("../src/cli/memory-verify.js");
+const { TOMO_DB_MIGRATIONS } = await import("../src/db/schema.js");
 
 type RuntimeTool = ReturnType<typeof buildVerifyTools>[number];
 type VerifyRecallSource = Parameters<typeof buildVerifyTools>[0]["recall"];
@@ -616,7 +618,7 @@ describe("when it runs", () => {
     try {
       expect(memoryVerifyRunning(ro, now)).toBe(true);
       expect(memoryVerifyDue(ro, now)).toBe(false);
-      runs.finish(id, "done", undefined, now, { checked: 1, found: 0 });
+      runs.finish(id, "done", undefined, now);
       expect(memoryVerifyRunning(ro, now)).toBe(false);
       expect(memoryVerifyDue(ro, now + 3600_000)).toBe(false);
       expect(memoryVerifyDue(ro, new Date(2026, 11, 16, 3, 0).getTime())).toBe(true);
@@ -929,6 +931,47 @@ describe("tomo memory verify --dry-run", () => {
     try { db.transaction(() => { db.run("ALTER TABLE memory_writes DROP COLUMN verify_attempts"); db.run("ALTER TABLE memory_runs DROP COLUMN heartbeat_at"); }); } finally { db.close(); }
     const out = memoryVerifyDryRun({ dbPath, now });
     expect(out).toEqual({ text: "The nightly check is not in the database yet: it starts once Tomo runs this version (restart it).", exitCode: 0 });
+  });
+});
+
+describe("tomo memory verify: the database it runs on", () => {
+  const latest = TOMO_DB_MIGRATIONS.reduce((max, m) => Math.max(max, m.version), 0);
+  const setVersion = (version: number) => {
+    const db = openTomoDb(dbPath);
+    try { db.exec(`PRAGMA user_version = ${version}`); } finally { db.close(); }
+    closeSharedTomoDbs();
+  };
+  const version = () => { const db = openTomoDb(dbPath, { readOnly: true, allowNewerSchema: true }); try { return db.schemaVersion(); } finally { db.close(); } };
+
+  it("runs on a current database", () => {
+    writer().writeFile(OWNER, "a.md", topic("- a\n"), "new");
+    expect(verifyDbNotReady(dbPath)).toBeUndefined();
+  });
+
+  it("does not migrate an older one under a daemon that may still run the old version: it says to restart", () => {
+    writer().writeFile(OWNER, "a.md", topic("- a\n"), "new");
+    setVersion(latest - 1);
+    expect(verifyDbNotReady(dbPath)).toEqual({ text: "The nightly check is not in the database yet: it starts once Tomo runs this version (restart it).", exitCode: 0 });
+    expect(version()).toBe(latest - 1);
+  });
+
+  it("the command itself asks first: an older database is left at its version", async () => {
+    writer().writeFile(OWNER, "a.md", topic("- a\n"), "new");
+    setVersion(latest - 1);
+    const saved = config.dbPath;
+    config.dbPath = dbPath;
+    try {
+      expect((await memoryVerifyNow()).text).toContain("restart it");
+    } finally { config.dbPath = saved; }
+    expect(version()).toBe(latest - 1);
+  });
+
+  it("refuses a newer one with a clear message, no throw", () => {
+    writer().writeFile(OWNER, "a.md", topic("- a\n"), "new");
+    setVersion(latest + 1);
+    const out = verifyDbNotReady(dbPath);
+    expect(out?.exitCode).toBe(1);
+    expect(out?.text).toMatch(/newer/i);
   });
 });
 

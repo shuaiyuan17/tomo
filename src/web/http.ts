@@ -5,6 +5,7 @@ import { constants } from "node:fs";
 import { open, realpath } from "node:fs/promises";
 import { resolve, sep } from "node:path";
 import type { WebData } from "./data.js";
+import type { MachineMonitor } from "../machine/monitor.js";
 import { SCREEN_RATES, type ScreenLoop, type ScreenRate } from "./screen.js";
 import { MemoryReadError } from "../workspace/memory-reader.js";
 import { checkRequest, CsrfTokens, securityHeaders } from "./security.js";
@@ -62,6 +63,8 @@ export interface HttpDependencies {
   /** One RPC to the daemon; `timeoutMs`: its deadline (default rpcTimeoutMs(method)). */
   rpc(value: Rpc, timeoutMs?: number): Promise<unknown>;
   subscribe(fn: (event: EventEnvelope) => void): () => void;
+  /** The figures of the machine Tomo runs on (src/machine/); absent: unavailable. */
+  machine?: Pick<MachineMonitor, "view">;
   /** The shared desktop capture loop; absent where the screen cannot be captured. */
   screen?: ScreenLoop;
   /** Where uploads wait to be sent (uploads.ts); absent: uploads are unavailable. */
@@ -253,6 +256,7 @@ export async function startWebHttp(port: number, deps: HttpDependencies) {
           json(res, 200, deps.data.cost({ from: url.searchParams.get("from"), to: url.searchParams.get("to"), top: url.searchParams.get("top") }, deps.now?.() ?? Date.now()));
           return;
         }
+        if (url.pathname === "/api/v1/machine") { json(res, 200, await required(deps.machine).view()); return; }
         if (url.pathname === "/api/v1/config") { json(res, 200, await required(deps.data.config).view()); return; }
         if (url.pathname === "/api/v1/mcp") {
           const saved = await required(deps.data.config).mcp();

@@ -130,6 +130,18 @@ describe("Study HTTP", () => {
     }
   });
 
+  it("gives the machine's figures only with a login", async () => {
+    const machine = { view: async () => ({ sampledAt: 1 }) as never };
+    const service = await startWebService({ assetsDir: root, data: new WebData({ sessionsDir: root, sdkSessionsDir: root }), machine,
+      rpc: channelRpc(channel) });
+    try {
+      expect((await service.get("/api/v1/machine")).json()).toEqual({ sampledAt: 1 });
+      expect((await service.get("/api/v1/machine", { cookie: undefined })).status).toBe(401);
+    } finally { await service.close(); }
+    // A server without the monitor says so.
+    expect((await call("/machine")).status).toBe(503);
+  });
+
   it("reconnects only a well-formed MCP server name", async () => {
     expect((await reconnect({ server: "../etc" })).value).toEqual({ error: "invalid_mcp_reconnect" });
     expect((await reconnect({ server: "search", extra: 1 })).value).toEqual({ error: "invalid_mcp_reconnect" });

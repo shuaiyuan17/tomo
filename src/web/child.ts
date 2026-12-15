@@ -1,6 +1,9 @@
 import { WebData, type WebDataOptions } from "./data.js";
 import { sweepUploads, uploadsDir } from "./uploads.js";
 import { startWebHttp } from "./http.js";
+import { MachineMonitor } from "../machine/monitor.js";
+import { systemSource } from "../machine/source.js";
+import { MachineSessions } from "./machine-sessions.js";
 import { macScreenSource, ScreenLoop } from "./screen.js";
 import { rpcTimeoutMs, WebError, type EventEnvelope, type Rpc } from "./protocol.js";
 import { loadWebToken, writeWebAccessLinks } from "./token-store.js";
@@ -58,6 +61,15 @@ process.on("message", (value: Message) => {
     // Read the usage ledger into the Cost page's cache once the server is up,
     // so even the first visit only reads rows appended since.
     setTimeout(() => data.warmCost(), 2_000).unref();
+    const { tomoHome, workspaceDir, backupDir, sdkSessionsDir } = value.options;
+    const machineSessions = new MachineSessions(sdkSessionsDir, (ids) => data.machineSessions(ids));
+    const machine = new MachineMonitor({
+      source: systemSource(), daemonPid: process.ppid, webPid: process.pid,
+      paths: [{ role: "data", path: tomoHome }, ...(workspaceDir ? [{ role: "workspace" as const, path: workspaceDir }] : []),
+        ...(backupDir ? [{ role: "backup" as const, path: backupDir }] : [])],
+      sessions: (pids) => machineSessions.of(pids),
+    });
+    machine.start();
     return startWebHttp(value.options.port, {
     accessToken,
     externalOrigin: value.options.externalOrigin,
@@ -68,7 +80,7 @@ process.on("message", (value: Message) => {
       const clean = login === undefined ? undefined : cleanLogin(login);
       if (pairRefusals.fresh(JSON.stringify([reason, cause, clean]), performance.now())) send({ type: "tailnet_pair_refused", reason, login: clean, cause });
     },
-    data,
+    data, machine,
     ...(value.options.uploadsEnabled !== false || value.options.fileUploadsEnabled === true ? { uploadsDir: uploadsDir(value.options.tomoHome),
       uploadKinds: { images: value.options.uploadsEnabled !== false, files: value.options.fileUploadsEnabled === true } } : {}),
     // Captured here, in the web process, so frames never cross the daemon IPC

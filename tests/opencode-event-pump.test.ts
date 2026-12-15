@@ -194,6 +194,25 @@ describe("EventPump", () => {
     expect(types(await take(idle, 3))).toEqual(["lost: The OpenCode event stream ended", "session.execution.started", "lost: The OpenCode event stream ended"]);
   });
 
+  it("tells a reader of every loss it has not heard of yet: one it already took does not hide the next", async () => {
+    // From the review: an idle session took the first `lost` and ignored it; a
+    // second loss, after a turn was prompted, was dropped and the turn hung.
+    const host = new FakeOpencodeHost();
+    const started = start(host);
+    await started.whenAttached();
+    const queue = started.open("ses_reader");
+    const first = take(queue, 1);
+    host.endStream();
+    expect(types(await first)).toEqual(["lost: The OpenCode event stream ended"]);
+    await started.whenAttached();
+    const second = take(queue, 1);
+    host.endStream();
+    await settle();
+    // Closed so that a missing item ends the read instead of leaving it waiting.
+    queue.close();
+    expect(types(await second)).toEqual(["lost: The OpenCode event stream ended"]);
+  });
+
   it("refuses to open a queue while it is not attached: before it started, and between two subscriptions", async () => {
     // From the review: a queue opened in the pause after a loss heard nothing of it, and a turn prompted then lost its end.
     const host = new FakeOpencodeHost();

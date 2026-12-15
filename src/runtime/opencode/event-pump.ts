@@ -11,8 +11,8 @@
  * told `lost`, never left with a silent gap.
  *
  * When the stream ends or fails, events were lost and cannot be asked for
- * again. Every open queue is told (`lost`, once until something else
- * arrives), in order with its events, and the pump subscribes again after a
+ * again. Every open queue is told (`lost`; not a second time while one is
+ * still unread at its tail), in order with its events, and the pump subscribes again after a
  * pause that grows while the stream keeps failing or ending early. What a
  * session does about it is the session's: one with a turn in flight fails
  * that turn, one without has nothing to fail. A queue can only be opened
@@ -71,15 +71,15 @@ class Queue implements SessionEvents {
   private readonly items: PumpItem[] = [];
   private waiter: ((result: IteratorResult<PumpItem>) => void) | undefined;
   private closed = false;
-  /** The last item pushed was `lost`: another one right behind it says nothing new. */
-  private lastLost = false;
 
   constructor(private readonly maxQueued: number, private readonly onClose: () => void) {}
 
   push(item: PumpItem): void {
     if (this.closed) return;
-    if (item.kind === "lost" && this.lastLost) return;
-    this.lastLost = item.kind === "lost";
+    // A `lost` right behind one still unread says nothing new. One the reader
+    // has already taken does not count: a loss after it may cut a turn
+    // started since, and the reader must hear of it.
+    if (item.kind === "lost" && this.items.at(-1)?.kind === "lost") return;
     const waiter = this.waiter;
     if (waiter) {
       this.waiter = undefined;
@@ -89,7 +89,6 @@ class Queue implements SessionEvents {
     if (this.items.length >= this.maxQueued) {
       // Nobody reads this fast enough. The backlog goes, and the reader finds out that it did.
       this.items.length = 0;
-      this.lastLost = true;
       this.items.push({ kind: "lost", error: new Error(`More than ${this.maxQueued} events of this session were waiting to be read; they were dropped`) });
       return;
     }

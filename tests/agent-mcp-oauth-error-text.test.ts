@@ -133,7 +133,13 @@ describe("an OAuth provider's error text", () => {
     const web = await startLogin();
     web.searchParams.set("error", RAW);
     expect(await agent.completeMcpLoginFromWeb(String(web))).toEqual({ status: "failed", server: "docs" });
-    // Not our redirect: an ordinary link.
+    // A provider that leaves the state out, while one sign-in is waiting.
+    const stateless = await startLogin();
+    stateless.searchParams.set("error", RAW);
+    stateless.searchParams.delete("state");
+    expect(await agent.completeMcpLoginFromWeb(String(stateless))).toEqual({ status: "failed", server: "docs" });
+    // With none waiting, and on another site: ordinary links.
+    expect(await agent.completeMcpLoginFromWeb("http://localhost:3000/?error=x")).toEqual({ status: "not-matched" });
     expect(await agent.completeMcpLoginFromWeb("https://example.com/?error=x&state=y")).toEqual({ status: "not-matched" });
     expect(logText()).not.toContain(MARK);
   });

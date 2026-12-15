@@ -367,6 +367,8 @@ export class McpOAuthManager {
     let state = parsed.state;
     if (!state) {
       if (this.pendingCallbacks.size !== 1) {
+        // An error on some local address, with nothing to say it is a sign-in's.
+        if ("error" in parsed && this.pendingCallbacks.size === 0) return { status: "not-matched" };
         return this.pendingCallbacks.size > 1 ? { status: "ambiguous" } : { status: "unknown-state" };
       }
       state = this.pendingCallbacks.keys().next().value as string;
@@ -1109,7 +1111,7 @@ export class McpOAuthManager {
   }
 }
 
-function parsePastedCallback(text: string): { code: string; state?: string } | { error: string; state: string } | null {
+function parsePastedCallback(text: string): { code: string; state?: string } | { error: string; state?: string } | null {
   const trimmed = text.trim();
   let params: URLSearchParams;
   let urlForm = false;
@@ -1134,7 +1136,7 @@ function parsePastedCallback(text: string): { code: string; state?: string } | {
     // A refused sign-in comes back with the provider's error text in the
     // address. Only to our own loopback redirect: elsewhere it is a link.
     const error = params.get("error");
-    return loopback && error && state ? { error, state } : null;
+    return loopback && error ? { error, state } : null;
   }
   // A random link with ?code= is ordinary chat content. Only a full OAuth
   // redirect carrying its routing state is callback-shaped; the state-less
@@ -1320,6 +1322,10 @@ export async function startCallbackServer(configuredRedirectUri?: string) {
     resolveCallback = resolve;
     rejectCallback = reject;
   });
+  // It can be rejected before waitForCallback looks at it (the link is still
+  // being sent), and never be looked at (the link could not be sent): that
+  // must not become an unhandled rejection.
+  callbackPromise.catch(() => {});
 
   const server = createServer((req: IncomingMessage, res: ServerResponse) => {
     // NOTHING inside here may throw: an exception in a 'request' listener is

@@ -137,11 +137,11 @@ export class MemoryReader {
         }
         const found: { files: MemoryScan["files"]; dirs: string[] } = { files: [], dirs: [] };
         for (const item of directory) {
+          if (files.length + dirs.length + found.files.length + found.dirs.length >= max || Date.now() > deadline) { truncated = true; break; }
           const path = relative ? `${relative}/${item.name}` : item.name;
           if (item.isSymbolicLink()) continue;
           if (item.isDirectory()) { if (!this.isPrivate(path)) found.dirs.push(path); continue; }
           if (!item.isFile() || !/\.md$/i.test(item.name)) continue;
-          if (files.length + found.files.length + dirs.length >= max || Date.now() > deadline) { truncated = true; break; }
           let stat;
           try { stat = await lstat(join(this.root, path)); } catch (error) { if (isEnoent(error)) continue; throw error; }
           // nlink: a second name for a private file's bytes. Judged after lstat, by where the entry really is.

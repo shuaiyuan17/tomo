@@ -726,9 +726,9 @@ export interface WebMemoryFile {
 }
 /** The Memory page's sections. A client meeting a value it does not know shows the file as `other`. */
 export type WebMemoryCategory = "you" | "person" | "group" | "topic" | "folder" | "journal" | "archive" | "other";
-/** One public memory file as a list shows it. Times are epoch milliseconds. */
+/** One public memory file as a list shows it. Times are epoch milliseconds. No size: it would tell how long its withheld lines are. */
 export interface WebMemoryFileCard {
-  path: string; description?: string; descriptionProblem?: "missing" | "multi-line" | "too-long"; modifiedAt: number; bytes: number;
+  path: string; description?: string; descriptionProblem?: "missing" | "multi-line" | "too-long"; modifiedAt: number;
 }
 /** A public people record (`people/*.md`). `channels`: which chat channels a handle is bound for, never the handle itself. */
 export interface WebMemoryPerson {
@@ -758,7 +758,9 @@ export interface WebMemoryFolder {
 export interface WebMemoryOverview {
   you: {
     /** MEMORY.md: its lines (withheld ones counted) against the prompt's soft budget, and its first lines. */
-    core?: WebMemoryFileCard & { lines: number; softLines: number; softBytes: number; hiddenLines: number; preview: string[] };
+    core?: WebMemoryFileCard & { lines: number; softLines: number; softBytes: number; hiddenLines: number; preview: string[];
+      /** What is shown of it, in bytes (withheld lines left out). */
+      bytes: number };
     /** The owner's own public people record. */
     person?: WebMemoryPerson;
   };

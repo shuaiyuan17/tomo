@@ -58,8 +58,7 @@ function isReservedTop(name: string): boolean {
 export function categoryOf(path: string, opts: { person?: boolean; ownerPath?: string } = {}): WebMemoryCategory {
   const parts = path.split("/");
   if (isCoreMemoryPath(path) && parts.length === 1) return "you";
-  // Folded: on a case-insensitive disk `People/Alex.md` opens the same record.
-  if (opts.ownerPath !== undefined && lower(path) === lower(opts.ownerPath)) return "you";
+  if (opts.ownerPath !== undefined && path === opts.ownerPath) return "you";
   if (parts.length >= 3 && lower(parts[0]) === "groups") return "group";
   if (parts.length === 2 && isPeopleMemoryPath(path) && opts.person) return "person";
   if (isJournalMemoryPath(path)) return "journal";
@@ -74,8 +73,11 @@ function personCard(record: PersonRecord, path: string, modifiedAt: number): Web
   // The first line of prose: headings skipped, a list marker dropped, and
   // never a line that repeats one of the record's handles (the card says only
   // which channels it is bound on).
-  const handles = Object.values(record.handles).flatMap((value) => [lower(value.trim()), digits(value)]).filter((h) => h.length >= 3);
-  const holdsHandle = (line: string) => handles.some((h) => lower(line).includes(h) || (/^\d+$/.test(h) && digits(line).includes(h)));
+  const handles = Object.values(record.handles).flatMap((value) => [lower(value.trim()), digits(value)]).filter(Boolean);
+  // A short handle (`telegram: 99`) only as a word of its own, or every line with a "9" would go.
+  const holdsHandle = (line: string) => handles.some((h) => h.length < 3
+    ? new RegExp(`(?:^|[^\\p{L}\\p{N}])${h.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?:$|[^\\p{L}\\p{N}])`, "u").test(lower(line))
+    : lower(line).includes(h) || (/^\d+$/.test(h) && digits(line).includes(h)));
   const excerpt = record.notes.split("\n").filter((line) => !/^\s*#/.test(line) && !holdsHandle(line))
     .map((line) => line.replace(/^\s*(?:[-*+]|\d+\.)\s+/, "").trim()).find(Boolean);
   return {
@@ -89,21 +91,15 @@ function personCard(record: PersonRecord, path: string, modifiedAt: number): Web
 }
 
 /**
- * A file as a list shows it. `read`: its head, when it could be read; a file
- * with lines into private/ withheld is sized by what is shown (its size on
- * disk would tell how long the withheld lines are), so one cut short is read
- * whole for that, through the same reader.
+ * A file as a list shows it, described by its head when that could be read.
+ * No size: a file's size on disk would tell how long the lines into private/
+ * it withholds are.
  */
-async function fileCard(reader: MemoryReader, file: MemoryScan["files"][number], read: { content: string; hiddenLines: number; cut: boolean } | undefined, describe = true): Promise<WebMemoryFileCard> {
-  let bytes = file.bytes;
-  if (read && read.hiddenLines > 0) {
-    const whole = read.cut ? await reader.file(file.path).catch(() => undefined) : read;
-    bytes = Buffer.byteLength((whole ?? read).content);
-  }
-  if (!read || !describe) return { path: file.path, modifiedAt: file.modifiedAt, bytes };
+function fileCard(file: MemoryScan["files"][number], read: { content: string } | undefined): WebMemoryFileCard {
+  if (!read) return { path: file.path, modifiedAt: file.modifiedAt };
   const description = parseDescription(read.content);
   const problem = descriptionProblem(read.content);
-  return { path: file.path, ...(description ? { description: clip(description) } : {}), ...(problem ? { descriptionProblem: problem } : {}), modifiedAt: file.modifiedAt, bytes };
+  return { path: file.path, ...(description ? { description: clip(description) } : {}), ...(problem ? { descriptionProblem: problem } : {}), modifiedAt: file.modifiedAt };
 }
 
 /** Its first lines worth showing: past the frontmatter, not headings, not blank. */
@@ -226,7 +222,7 @@ export class MemoryView {
       const read = await budget.head(this.reader, file.path);
       // Unreadable (a race with a link, a hard link made since the scan): not listed, and the answer is partial.
       if (!read) { if (budget.lastError !== "limit") continue; }
-      out.topics.push(await fileCard(this.reader, file, read));
+      out.topics.push(fileCard(file, read));
     }
     for (const folder of folders.values()) {
       if (folder.readme) {
@@ -277,7 +273,7 @@ export class MemoryView {
       });
       // A file too large to describe is still listed; one that will not open as listed is not.
       if (!read && error?.code !== "limit") { truncated = true; continue; }
-      files.push(await fileCard(this.reader, file, read));
+      files.push(fileCard(file, read));
     }
     // Each subfolder counted on its own, within what is left of one budget.
     const deadline = Date.now() + 500;
@@ -309,6 +305,9 @@ export class MemoryView {
         const scan = await this.reader.scan(parts[0], { entries: 600, ms: 300 }).catch(() => undefined);
         const people = scan ? await this.people(scan.files, new ReadBudget(this.limits)) : new Map();
         ownerPath = this.ownerPath(people);
+        // Asked for in another case than the listing spells it: the same record on a
+        // case-insensitive disk, unless the listing has this spelling too (then it is another file).
+        if (ownerPath && ownerPath !== path && lower(ownerPath) === lower(path) && !scan?.files.some((f) => f.path === path)) ownerPath = path;
         person = personCard(record, path, file.modifiedAt);
       }
       category = categoryOf(path, { person: !!record, ownerPath });

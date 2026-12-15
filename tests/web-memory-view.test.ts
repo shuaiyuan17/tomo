@@ -132,11 +132,17 @@ describe("the overview", () => {
     expect(json(o)).not.toMatch(/555|mika_t/i);
   });
 
+  it("keeps a short handle off the card too, without hiding every line with its digits", async () => {
+    put("people/kai.md", person("name: Kai\ntelegram: 99", "Telegram: 99\nBorn in 1999, likes tea."));
+    expect((await view.overview()).people[0].excerpt).toBe("Born in 1999, likes tea.");
+  });
+
   it("files a top-level incoming-* note as other, and the owner's record in another case as theirs", async () => {
     put("incoming-notes.md", "x");
     put("people/alex.md", person("name: Alex Chen"));
     expect((await view.overview()).other.files).toBe(1);
-    expect(categoryOf("People/ALEX.md", { person: true, ownerPath: "people/alex.md" })).toBe("you");
+    expect(categoryOf("people/alex.md", { person: true, ownerPath: "people/alex.md" })).toBe("you");
+    expect(categoryOf("people/Alex.md", { person: true, ownerPath: "people/alex.md" })).toBe("person");
   });
 
   it("is empty and missing when there is no memory folder", async () => {
@@ -245,18 +251,18 @@ describe("bounded reads", () => {
     expect(await view.overview()).toMatchObject({ truncated: false });
   });
 
-  it("sizes a topic with withheld lines by what is shown, even past its head", async () => {
-    const body = "x".repeat(10 * 1024);
-    put("t.md", `${topic("T")}- [s](private/s.md)\n${body}`);
-    const o = await view.overview();
-    expect(o.topics[0].bytes).toBe(Buffer.byteLength(`${topic("T")}${body}`));
+  it("gives no size for a listed file (it would tell how long its withheld lines are)", async () => {
+    put("t.md", `${topic("T")}${"x".repeat(10 * 1024)}\n- [s](private/s.md)\n`);
+    put("projects/a.md", `${topic("A")}- [s](private/s.md)\n`);
+    expect((await view.overview()).topics[0]).not.toHaveProperty("bytes");
+    expect((await view.folder("projects", null)).files[0]).not.toHaveProperty("bytes");
   });
+
 
   it("describes a topic past the file size the reader serves whole, from its head", async () => {
     put("big.md", topic("Big one", "x".repeat(300 * 1024)));
     const o = await view.overview();
-    expect(o.topics).toEqual([expect.objectContaining({ path: "big.md", description: "Big one", bytes: expect.any(Number) })]);
-    expect(o.topics[0].bytes).toBeGreaterThan(300 * 1024);
+    expect(o.topics).toEqual([expect.objectContaining({ path: "big.md", description: "Big one" })]);
     await expect(view.file("big.md")).rejects.toMatchObject({ code: "limit" });
   });
 });

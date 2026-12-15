@@ -38,7 +38,7 @@ const CHECK_LIST_MAX = 500;
 const MOVE_HOPS = 64;
 /** At most this many recent writes and unresolved findings are read per request (newest first). */
 const ROWS_MAX = 20_000;
-/** A finding's quoted lines are read up to this many characters (to number them); a longer quote on the core is left out. */
+/** A finding's quoted lines are read up to this many characters (to number them); a longer one gets no number (on the core, the finding is left out). */
 const QUOTE_MAX = 8192;
 /** At most this many of the newest moves are read; rows from the oldest of them back are then left out. */
 const MOVES_MAX = 50_000;
@@ -192,7 +192,7 @@ export class PublicMemoryMarks {
         const quote = c.quote === null ? null : String(c.quote);
         // The core withholds its lines into private/: a finding on one (or one that cannot be told) is not shown.
         if (isCoreMemoryPath(path) && (quote === null || Number(c.quote_length) > QUOTE_MAX || quote.split("\n").some(isPrivateIndexLine))) continue;
-        checks.push({ id: Number(c.id), createdAt: Number(c.created_at), path, lines: quote, lens: String(c.lens), verdict: String(c.verdict), status });
+        checks.push({ id: Number(c.id), createdAt: Number(c.created_at), path, lines: Number(c.quote_length) > QUOTE_MAX ? null : quote, lens: String(c.lens), verdict: String(c.verdict), status });
       }
     }
     let lastRunAt: number | undefined;

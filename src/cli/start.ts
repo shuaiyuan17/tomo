@@ -628,6 +628,7 @@ async function startForeground(): Promise<void> {
     diskGuard.stop();
     continuity.stop();
     petScheduler.stop();
+    voiceSynth.stopSweeping();
     scheduler.stop();
     // `agent.stop()` bounds and swallows its own steps, but a throw escaping it
     // must still not strand the process: the daemon would sit there with a

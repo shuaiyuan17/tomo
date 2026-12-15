@@ -457,7 +457,9 @@ export class PermissionBroker {
     }
     const summary = oneLine(shownSummary, MAX_SUMMARY_LENGTH);
     const open = [...this.pending.values()].filter((r) => r.groupKey === input.groupKey);
-    const same = open.find((r) => r.action?.tool === input.tool && r.action.summary === summary);
+    // The same call: tool, summary AND what it would do. Two writes to one
+    // path (the summary names only the path) are two requests.
+    const same = open.find((r) => r.action?.tool === input.tool && r.action.summary === summary && r.command === detail);
     if (same) return { status: "denied", reason: `This exact request is already open (${same.code}). Wait for its answer before asking again.` };
     if (open.length >= MAX_OPEN_PER_GROUP) return { status: "denied", reason: `This group already has ${open.length} requests open. Wait for an answer before asking again.` };
     const held = [...this.pending.values()].reduce((sum, r) => sum + (r.action ? detailBytes(r.command) : 0), 0);

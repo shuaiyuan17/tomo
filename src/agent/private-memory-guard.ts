@@ -246,6 +246,12 @@ export function privateMemoryGate(
    *  policy refuses: the card of a later `request_permission` shows it as the
    *  trigger. Observational only; it decides nothing. */
   noteCall: (text: string) => void = () => {},
+  /** On a sub-session: the group whose memory folder is the task's own (its
+   *  parent group; undefined: none). A task key names no group, so on a
+   *  group-scoped task's turn this, not the session key, decides the own
+   *  folder. The sandbox entry is still looked up under the session key: a
+   *  group's extras and `unsandboxed` do not pass to its tasks. */
+  taskGroup?: { key: string | undefined },
 ): ToolGate {
   const ctx = { cwd: config.workspaceDir, memoryDir: MEMORY_DIR, privateDir: PRIVATE_MEMORY_DIR };
   const homeCtx = { cwd: config.workspaceDir, homeDir: HOME_SCENE_DIR };
@@ -256,6 +262,8 @@ export function privateMemoryGate(
   // Derived from the same constant the query option uses (setting-sources.ts) —
   // the list must not be able to drift.
   const settingsFiles = loadedSettingsFiles(config.workspaceDir);
+  const ownGroupFor = (reason: PrivateMemoryBar): string | undefined =>
+    reason === "group-session" && taskGroup ? taskGroup.key : groupKeyFor(reason, sessionKey, scopedCallerKey);
   // A gate that throws refuses the call (the adapter's entry says
   // `onFailure: "block"`): nothing here is caught and turned into an allow.
   return (call: ToolCall): GateDecision => {
@@ -292,7 +300,7 @@ export function privateMemoryGate(
       // The turn's own group (the summoned one on a dm: session), which
       // may have no sandbox entry: its memory folder is the one the profile
       // leaves readable under memory/groups/.
-      const ownGroup = groupKeyFor(reason, sessionKey, scopedCallerKey);
+      const ownGroup = ownGroupFor(reason);
       const sandboxed = sandboxedShellInput(call, {
         settingsFiles,
         pluginDirs: pluginDirs(),
@@ -315,7 +323,7 @@ export function privateMemoryGate(
       }
       // Other groups' memory folders, reads and writes: what one group
       // saved is not another's to read.
-      const ownGroup = groupKeyFor(reason, sessionKey, scopedCallerKey);
+      const ownGroup = ownGroupFor(reason);
       const ownGroupDir = ownGroup ? groupMemoryDir(ownGroup) : undefined;
       const groupCtx = { cwd: config.workspaceDir, memoryDir: MEMORY_DIR, ownGroupDir, otherGroupDirs: otherGroupMemoryDirs(MEMORY_DIR, ownGroupDir) };
       if (callReachesOtherGroupMemory(call, groupCtx)) {
@@ -366,8 +374,9 @@ export function privateMemoryGuardHooks(
   groupSandbox: (opts: { once: boolean }) => GroupSandboxConfig | undefined = () => undefined,
   scopedCallerKey: () => string | undefined = () => undefined,
   noteCall: (text: string) => void = () => {},
+  taskGroup?: { key: string | undefined },
 ) {
-  return asPreToolUseHook(privateMemoryGate(sessionKey, bar, pluginDirs, groupSandbox, scopedCallerKey, noteCall));
+  return asPreToolUseHook(privateMemoryGate(sessionKey, bar, pluginDirs, groupSandbox, scopedCallerKey, noteCall, taskGroup));
 }
 
 /**
@@ -488,6 +497,15 @@ export function attachmentBarredFor(
  * would not.
  */
 export function assessGroupPermission(entry: GroupSandboxEntry | undefined, path: string, access: "read" | "write", groupKey?: string): PermissionAssessment {
+  // Another group's memory folder, before anything else: the file tools
+  // refuse it whatever the group's entry (the guard's other-group check runs
+  // before its unsandboxed one), a sandboxed shell's profile denies it, and
+  // no grant changes either. Without a group key no folder is the turn's own.
+  const ownGroupDir = groupKey ? groupMemoryDir(groupKey) : undefined;
+  const groupCtx = { cwd: config.workspaceDir, memoryDir: MEMORY_DIR, ownGroupDir, otherGroupDirs: otherGroupMemoryDirs(MEMORY_DIR, ownGroupDir) };
+  if (isOtherGroupMemoryAccess(access === "write" ? "Write" : "Read", { file_path: path }, groupCtx)) {
+    return { verdict: "never", reason: `${path} is another group chat's memory folder, which no group may be granted` };
+  }
   if (entry?.unsandboxed) return { verdict: "allowed" };
   const policy = groupPolicy(entry, undefined, groupKey);
   const never = permanentGrantDenial(path, access, policy, { workspaceDir: config.workspaceDir, tomoHome: config.tomoHome });

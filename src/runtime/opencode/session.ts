@@ -437,7 +437,8 @@ export class OpencodeSession implements RuntimeSession {
   /**
    * Tell the caller the host has the prompt: from then on the message may
    * run, so it must never be sent again. Said when `sessions.prompt` returns,
-   * at the first event of the execution, and when the turn is given up on
+   * at the start of an execution known to be the turn's (or any once its
+   * prompt was sent), and when the turn is given up on
    * while that call is still out (its outcome is not known then, and saying
    * "not handed over" for a prompt that was would run the message twice).
    */
@@ -576,13 +577,16 @@ export class OpencodeSession implements RuntimeSession {
       turn.executionSeen = true;
       // Whose it is, the item it delivers first says; with no inbox reported, it is the turn's, as it always was.
       turn.identifying = this.inboxSeen;
-      this.handOff(turn);
+      // Handed over now only if it is the turn's, or the host may have the turn's prompt: one that turns out to be
+      // another's, started before the prompt was sent, must leave a turn refused before sending free to run again.
+      if (!turn.identifying || turn.promptSent) this.handOff(turn);
     }
     if (turn.identifying && event.type === "session.inbox.delivered") {
       turn.identifying = false;
       const own = await this.isOwnItem(turn, event.data?.inboxID);
       if (!this.alive) return;
       if (own && this.current === turn) {
+        this.handOff(turn);
         this.ownExecutionRunning(turn);
         return;
       }
@@ -599,6 +603,7 @@ export class OpencodeSession implements RuntimeSession {
     }
     if (turn.identifying && EXECUTION_CONTENT.test(event.type)) {
       turn.identifying = false;
+      this.handOff(turn);
       this.ownExecutionRunning(turn);
     }
     if (event.type === "session.step.started") {

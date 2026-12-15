@@ -856,12 +856,17 @@ export class Agent {
   private subsessionContext(key: string): SessionContext["subsession"] {
     if (!isTaskSessionKey(key)) return undefined;
     const effort = this.subsessions?.effortFor(key);
+    const groupScope = this.taskScopeIsGroup(key);
+    // The group whose memory folder is the task's own: its parent, when that
+    // is a group session (an unknown scope has none).
+    const parent = groupScope ? this.subsessions?.parentKeyOf(key) : undefined;
     return {
       staticPrompt: buildSubsessionPrompt({
         agentName: config.agentName ?? "Tomo",
         ownerName: config.owner?.displayName ?? config.owner?.name ?? "the owner",
       }),
-      groupScope: this.taskScopeIsGroup(key),
+      groupScope,
+      ...(parent !== undefined && isGroupSessionKey(parent) ? { groupKey: parent } : {}),
       ...(effort && (EFFORT_LEVELS as readonly string[]).includes(effort) ? { effort: effort as EffortLevel } : {}),
     };
   }

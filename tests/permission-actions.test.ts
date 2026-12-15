@@ -176,6 +176,18 @@ describe("an action request", () => {
     expect(never).not.toHaveBeenCalled();
   });
 
+  it("the same call asked again is refused while open; a different call with the same summary is its own request", async () => {
+    const h = harness();
+    const run = vi.fn(async () => "done");
+    const write = (detail: string) => h.broker.requestAction({ sessionKey: GROUP, groupKey: GROUP, tool: "memory_write", summary: "change a memory file (memory_write): notes/x.md", detail, run });
+    expect((await write("content A")).status).toBe("pending");
+    const again = await write("content A");
+    expect(again).toMatchObject({ status: "denied", reason: expect.stringContaining("already open") });
+    // The model corrected itself: the new content is put to the owner too.
+    expect((await write("content B")).status).toBe("pending");
+    expect(h.broker.views().map((v) => v.command)).toEqual(["content A", "content B"]);
+  });
+
   it("the web card's Always allow also runs it once", async () => {
     const h = harness();
     const run = vi.fn(async () => "done");

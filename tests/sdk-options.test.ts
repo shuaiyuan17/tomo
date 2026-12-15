@@ -10,7 +10,7 @@ vi.mock("../src/logger.js", async () => (await import("./helpers/agent-mocks.js"
 
 import type { McpSdkServerConfigWithInstance } from "@anthropic-ai/claude-agent-sdk";
 import { installAgentTestHooks, mockConfig, mockWorkspace, resetConfig } from "./helpers/agent-harness.js";
-import { buildSdkEnv, sdkOptions, usesLcmCompact } from "../src/agent/sdk-options.js";
+import { buildSdkEnv, sdkOptions, sessionHookArgs, usesLcmCompact } from "../src/agent/sdk-options.js";
 import { TOMO_SESSION_KEY_ENV } from "../src/restart-reason.js";
 
 // What sdkOptions() builds for a session: env, tools and connectors, the
@@ -576,5 +576,21 @@ describe("sdkOptions: a sub-session gets no silent-turn reminder", () => {
     expect(buildSdkEnv({ disableAutoCompact: false, model: mockConfig.model, sessionKey: "task:s2" }).CLAUDE_CODE_SILENT_TURN_REMINDER).toBe("0");
     expect(sdkOptions(internalServer, undefined, undefined, { sessionKey: "dm:shuai" }).env).not.toHaveProperty("CLAUDE_CODE_SILENT_TURN_REMINDER");
     expect(sdkOptions(internalServer, undefined, undefined, { sessionKey: "telegram:-100123" }).env).not.toHaveProperty("CLAUDE_CODE_SILENT_TURN_REMINDER");
+  });
+});
+
+describe("sessionHookArgs: a task's own group folder", () => {
+  const session = { isGroup: true, pluginDirs: () => [] };
+  it("a group-scoped task's guard is told its parent group, not its task key", () => {
+    resetConfig();
+    const args = sessionHookArgs({ sessionKey: "task:s1", subsession: { staticPrompt: "task prompt", groupScope: true, groupKey: "telegram:-100123" } }, session);
+    expect(args.taskGroup).toEqual({ key: "telegram:-100123" });
+  });
+
+  it("a task with no group session behind it has no own folder; a session that is not a task is not given one", () => {
+    resetConfig();
+    expect(sessionHookArgs({ sessionKey: "task:s1", subsession: { staticPrompt: "task prompt", groupScope: true } }, session).taskGroup).toEqual({ key: undefined });
+    expect(sessionHookArgs({ sessionKey: "task:s1", subsession: { staticPrompt: "task prompt", groupScope: false, groupKey: "telegram:-100123" } }, session).taskGroup).toEqual({ key: undefined });
+    expect(sessionHookArgs({ sessionKey: "telegram:-100123" }, session).taskGroup).toBeUndefined();
   });
 });

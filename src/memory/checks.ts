@@ -9,7 +9,9 @@
 //
 // PRIVATE, like the ledger: `lines`, `reason`, `evidence` and `resolution`
 // quote private memory and the owner's conversation. The table is in tomo.db
-// under data/, nothing under src/web reads it, its text enters only the
+// under data/, nothing under src/web reads it (the web's Memory page gets a
+// finding's id, path, lens, verdict, status, time and line numbers, for public
+// files only, through memory/public-marks.ts), its text enters only the
 // result of memory_check_list on the owner's own full-prompt DM turn (never a
 // nudge, a note or the log: memory/close.ts), and it is dropped after
 // the ledger's retention (tests/memory-ledger-privacy.test.ts).

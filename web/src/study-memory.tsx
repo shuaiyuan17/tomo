@@ -1,13 +1,13 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { Archive, ChevronLeft, ChevronRight, Clock, FileText, Folder, FolderTree, Lock, MessageCircle, Search, X } from "lucide-react";
-import type { WebMemoryCategory, WebMemoryFile, WebMemoryFileCard, WebMemoryFolderPage, WebMemoryGroup, WebMemoryOverview, WebMemoryPerson,
-  WebMemorySearch, WebMemoryTree } from "../../src/web/protocol.js";
+import { Archive, ChevronLeft, ChevronRight, Clock, FileText, Folder, FolderTree, Lock, MessageCircle, Search, ShieldCheck, TriangleAlert, X } from "lucide-react";
+import type { WebMemoryCategory, WebMemoryChecks, WebMemoryFile, WebMemoryFileCard, WebMemoryFileMarks, WebMemoryFolderPage, WebMemoryGroup, WebMemoryLoop,
+  WebMemoryMarks, WebMemoryOverview, WebMemoryPerson, WebMemorySearch, WebMemoryTree } from "../../src/web/protocol.js";
 import { Badge } from "@/components/ui/badge";
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "@/components/ui/input-group";
 import { Tip } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import { useAgentName } from "./agent-name.js";
-import { MemoryText } from "./markdown.js";
+import { MemoryText, type MemoryLineMark } from "./markdown.js";
 import { formatWhen, memoryFileHash, memoryPathFromFocus, useResource } from "./study-data.js";
 import { formatDate, formatList, formatNumber } from "./i18n/format.js";
 import { useTranslation } from "./i18n/index.js";
@@ -16,6 +16,10 @@ import { card, Empty, meta, Status } from "./study-ui.js";
 /** Keys this file picks at runtime, from a literal map (tests/i18n-catalogs.test.ts). */
 // i18n-dynamic: study:memory.section.*
 // i18n-dynamic: study:memory.channel.*
+// i18n-dynamic: study:memory.lens.*
+// i18n-dynamic: study:memory.status.*
+// i18n-dynamic: study:memory.origin.*
+// i18n-dynamic: study:memory.verdict.*
 
 /**
  * The Study's Memory page (`docs/web-ui.md`, Memory): one page in sections —
@@ -27,7 +31,7 @@ import { card, Empty, meta, Status } from "./study-ui.js";
  */
 
 type Section = "you" | "people" | "groups" | "topics" | "folders" | "journals" | "other" | "tree";
-type View = { kind: "home" } | { kind: "section"; section: Section } | { kind: "folder"; path: string; section: Section } | { kind: "tree" };
+type View = { kind: "home" } | { kind: "section"; section: Section } | { kind: "folder"; path: string; section: Section } | { kind: "tree" } | { kind: "checks" };
 const SECTION_KEYS = {
   you: "memory.section.you", people: "memory.section.people", groups: "memory.section.groups", topics: "memory.section.topics",
   folders: "memory.section.folders", journals: "memory.section.journals", other: "memory.section.other", tree: "memory.section.tree",
@@ -89,6 +93,7 @@ export function placeOf(focus: string | null): Place {
   if (item.startsWith("~d") && item.endsWith("/") && item.length > 3) return { kind: "folder", path: item.slice(2, -1), section: folderSection(item.slice(2, -1)) };
   if (/\.md$/i.test(item)) return { kind: "file", path: item };
   if (item === "~tree") return { kind: "tree" };
+  if (item === "~checks") return { kind: "checks" };
   const long = /^~long(\d+)$/.exec(item);
   if (long) return longPlaces.get(Number(long[1])) ?? { kind: "home" };
   const section = SECTION_ITEMS.find((s) => item === `~${s}`);
@@ -113,7 +118,7 @@ export function placeHash(place: Place): string {
     return longHash(place);
   }
   if (place.kind === "home") return "#study/memory";
-  const item = place.kind === "tree" ? "~tree" : place.kind === "section" ? `~${place.section}` : `~d${place.path}/`;
+  const item = place.kind === "tree" ? "~tree" : place.kind === "checks" ? "~checks" : place.kind === "section" ? `~${place.section}` : `~d${place.path}/`;
   let encoded: string;
   try { encoded = encodeURIComponent(item); } catch { return place.kind === "folder" ? longHash(place) : "#study/memory"; }
   if (encoded.length <= 600) return `#study/memory/${encoded}`;
@@ -214,11 +219,12 @@ export function Memory({ reload, focus }: { reload: number; focus: string | null
       : <>
         <Crumbs items={[{ label: t("memory.home"), onClick: () => go({ kind: "home" }) },
           ...(view.kind === "folder" ? [{ label: t(SECTION_KEYS[view.section]), onClick: view.section === "folders" || view.section === "groups" ? () => go({ kind: "section", section: view.section }) : undefined }] : []),
-          { label: view.kind === "section" ? t(SECTION_KEYS[view.section]) : view.kind === "tree" ? t("memory.section.tree") : folderLabel(view.path, value), mono: view.kind === "folder" }]}
+          { label: view.kind === "section" ? t(SECTION_KEYS[view.section]) : view.kind === "tree" ? t("memory.section.tree") : view.kind === "checks" ? t("memory.loop.findings") : folderLabel(view.path, value), mono: view.kind === "folder" }]}
           onBack={() => back(view.kind === "folder" ? view.section : "other")} />
         {view.kind === "section" && <Status resource={overview}>{value && <SectionAll section={view.section} overview={value} onOpen={open} onGo={go} />}</Status>}
         {view.kind === "folder" && <FolderView key={view.path} path={view.path} reload={reload} overview={value} onOpen={open} onFolder={(path) => go({ kind: "folder", path, section: view.section })} />}
         {view.kind === "tree" && <TreeView reload={reload} onOpen={open} />}
+        {view.kind === "checks" && <ChecksView reload={reload} onOpen={(path, id) => { pendingCheck = id; open(path); }} />}
       </>}
   </div>;
 }
@@ -261,6 +267,7 @@ function Home({ overview, onOpen, onGo }: { overview: WebMemoryOverview; onOpen:
   const o = overview;
   return <div data-memory-home className="[&>section+section]:mt-7 [&>section:first-of-type]:mt-1">
     {o.truncated && <p className={cn(meta, "mb-2")}>{t("memory.partial")}</p>}
+    {o.loop && <LoopStrip loop={o.loop} onFindings={() => onGo({ kind: "checks" })} />}
     {(o.you.core || o.you.person) && <section data-memory-section="you">
       <SectionHead title={t("memory.section.you")} note={t("memory.sectionNote.you")} />
       <div className="grid grid-cols-[1.3fr_1fr] gap-3 max-phone:grid-cols-1">
@@ -343,7 +350,8 @@ function CoreCard({ core, onOpen }: { core: NonNullable<WebMemoryOverview["you"]
   const kb = (bytes: number) => formatNumber(bytes / 1024, { maximumFractionDigits: 1 });
   return <button type="button" data-press="card" onClick={() => onOpen(core.path)} data-memory-core
     className={cn(card, "block w-full min-w-0 px-5 py-4 text-left hover:bg-foreground/[0.03]")}>
-    <span className="block font-serif text-[22px] leading-tight font-normal tracking-[-0.3px]">{t("memory.you.title", { agent })}</span>
+    <span className="flex items-start gap-2"><span className="flex-1 font-serif text-[22px] leading-tight font-normal tracking-[-0.3px]">{t("memory.you.title", { agent })}</span>
+      <span className="flex shrink-0 items-center gap-1 pt-1"><LoopBadges marks={core.marks} /></span></span>
     {core.preview.length > 0 && <p className="mt-1.5 mb-3 line-clamp-2 text-[13px] text-muted-foreground">{core.preview.map(plainLine).join(" ")}</p>}
     <div role="meter" aria-label={t("memory.you.budget")} aria-valuemin={0} aria-valuemax={core.softLines} aria-valuenow={core.lines}
       className="mt-3 h-1 overflow-hidden rounded-full bg-secondary"><div className={cn("h-full rounded-full", share >= 1 ? "bg-warn" : "bg-primary")} style={{ width: `${share * 100}%` }} /></div>
@@ -382,7 +390,8 @@ function PersonCard({ person, own, onOpen }: { person: WebMemoryPerson; own?: bo
   return <button type="button" data-press="card" data-memory-person={person.path} onClick={() => onOpen(person.path)}
     className={cn(card, "block w-full min-w-0 px-4 py-3.5 text-left hover:bg-foreground/[0.03]")}>
     <span className="flex min-w-0 items-center gap-2.5"><Avatar name={person.name} />
-      <span className="min-w-0 flex-1"><span className="block truncate text-[14px] font-semibold">{person.name}</span>
+      <span className="min-w-0 flex-1"><span className="flex min-w-0 items-center gap-1.5"><span className="truncate text-[14px] font-semibold">{person.name}</span>
+        <span className="ml-auto flex shrink-0 items-center gap-1"><LoopBadges marks={person.marks} /></span></span>
         <span className={cn(meta, "flex min-w-0 gap-3")}>{person.aliases.length > 0 && <span className="truncate">{person.aliases.join(" · ")}</span>}
           {own && <span className="shrink-0">{t("memory.you.ownCard")}</span>}</span></span></span>
     {!own && <span className="my-2 block min-h-[1lh] truncate text-[13px] text-muted-foreground">{person.excerpt}</span>}
@@ -398,13 +407,81 @@ function PeopleGrid({ people, onOpen, scroll }: { people: WebMemoryPerson[]; onO
   </div>;
 }
 
-function Marks({ problem, children }: { problem?: boolean; children?: ReactNode }) {
+function Marks({ problem, marks, children }: { problem?: boolean; marks?: WebMemoryMarks; children?: ReactNode }) {
   const { t } = useTranslation("study");
   return <span className="flex shrink-0 items-center gap-1.5 max-phone:flex-col max-phone:items-end">
-    {problem && <Badge variant="outline" className="rounded-md font-normal">{t("memory.noDescriptionShort")}</Badge>}
+    <span className="flex items-center gap-1.5"><LoopBadges marks={marks} />
+      {problem && <Badge variant="outline" className="rounded-md font-normal">{t("memory.noDescriptionShort")}</Badge>}</span>
     {children}
   </span>;
 }
+
+const changedTint = "rounded-md border-transparent bg-changed/[0.14] font-normal text-changed";
+const checkTint = "rounded-md border-transparent bg-warn/[0.16] font-normal text-warn";
+
+/** The loop's marks on a list item: findings still to handle, and a change in the last 7 days. */
+function LoopBadges({ marks }: { marks?: WebMemoryMarks }) {
+  const { t } = useTranslation("study");
+  if (!marks) return null;
+  return <>
+    {marks.openChecks > 0 && <Badge variant="outline" className={checkTint} data-memory-mark="check">
+      <TriangleAlert className="size-3" aria-hidden="true" />{t("memory.mark.checks", { count: marks.openChecks })}</Badge>}
+    {marks.changedAt !== undefined && <Badge variant="outline" className={changedTint} data-memory-mark="changed">{t("memory.mark.changed")}</Badge>}
+  </>;
+}
+
+/** The loop at a glance, over public files only; findings open the list. */
+function LoopStrip({ loop, onFindings }: { loop: WebMemoryLoop; onFindings: () => void }) {
+  const { t } = useTranslation("study");
+  const toHandle = loop.open + loop.waitingOwner;
+  return <div className={cn(card, "mb-6 flex flex-wrap items-center gap-x-4 gap-y-1.5 px-4 py-2.5 text-[13px]")} data-memory-loop>
+    <span className="inline-flex items-center gap-1.5 font-medium text-primary"><ShieldCheck className="size-4" strokeWidth={1.75} aria-hidden="true" />{t("memory.loop.title")}</span>
+    <span>{t("memory.loop.checked", { count: loop.checked })}{loop.waiting > 0 && <span className={meta}> · {t("memory.loop.waiting", { count: loop.waiting })}</span>}</span>
+    {toHandle > 0 && <span className="font-medium text-warn">{t("memory.loop.open", { count: toHandle })}</span>}
+    <span>{t("memory.loop.changedToday", { count: loop.changedToday })}</span>
+    <span className={meta}>{[
+      ...(loop.noDescription > 0 ? [t("memory.loop.noDescription", { count: loop.noDescription })] : []),
+      ...(loop.outside > 0 ? [t("memory.loop.outside", { count: loop.outside })] : []),
+      loop.lastRunAt ? t("memory.loop.lastRun", { when: formatWhen(loop.lastRunAt) }) : t("memory.loop.noRun"),
+      t("memory.loop.publicOnly"),
+    ].join(" · ")}</span>
+    <button type="button" onClick={onFindings} className="ml-auto inline-flex items-center gap-0.5 text-[12px] text-primary hover:underline">
+      {t("memory.loop.allFindings")}<ChevronRight className="size-3" aria-hidden="true" /></button>
+  </div>;
+}
+
+/** Set when a finding is opened from the list: the reader scrolls to its lines. */
+let pendingCheck: number | null = null;
+
+/** Every finding still to handle, by file: lens, status, when. Never why. */
+function ChecksView({ reload, onOpen }: { reload: number; onOpen: (path: string, id: number) => void }) {
+  const { t } = useTranslation("study");
+  const [list] = useResource<WebMemoryChecks>("/memory/checks", reload);
+  const byFile = useMemo(() => {
+    const out = new Map<string, WebMemoryChecks["checks"]>();
+    if (list.state === "ready") for (const c of list.value.checks) out.set(c.path, [...(out.get(c.path) ?? []), c]);
+    return [...out];
+  }, [list]);
+  return <Status resource={list} empty={list.state === "ready" && byFile.length === 0 ? <Empty icon={<ShieldCheck strokeWidth={1.75} />}>{t("memory.loop.noFindings")}</Empty> : undefined}>
+    <p className={cn(meta, "mt-0 mb-3")}>{t("memory.loop.findingsNote")} {t("memory.loop.publicOnly")}</p>
+    {list.state === "ready" && list.value.truncated && <p className={cn(meta, "mt-0 mb-2")}>{t("memory.loop.truncated")}</p>}
+    <ul className={cn(card, "m-0 list-none divide-y overflow-hidden p-0")} data-memory-checks>
+      {byFile.map(([path, checks]) => <li key={path} className="px-4 py-3">
+        <span className="block truncate font-mono text-[13px] font-medium" title={path}>{path}</span>
+        <ul className="m-0 mt-1.5 list-none space-y-1 p-0">{checks.map((c) => <li key={c.id}>
+          <button type="button" data-press="row" onClick={() => onOpen(c.path, c.id)} className="flex w-full items-center gap-2 rounded-md px-1.5 py-1 text-left text-[13px] hover:bg-foreground/[0.06]">
+            <Badge variant="outline" className={checkTint}><TriangleAlert className="size-3" aria-hidden="true" />{t("memory.mark.checkLens", { lens: t(`memory.lens.${lensKey(c.lens)}`) })}</Badge>
+            <span>{t(`memory.verdict.${c.verdict}`)} · {t(`memory.status.${c.status}`)}</span>
+            <span className={cn(meta, "ml-auto")}>{formatWhen(c.createdAt)}</span>
+            <ChevronRight className="size-3.5 text-muted-foreground" aria-hidden="true" />
+          </button></li>)}</ul>
+      </li>)}
+    </ul>
+  </Status>;
+}
+const LENSES = ["evidence", "temporal", "preservation", "placement"] as const;
+/** A lens this page has words for, else "other" (a later daemon may add one). */
+const lensKey = (lens: string): (typeof LENSES)[number] | "other" => (LENSES as readonly string[]).includes(lens) ? lens as (typeof LENSES)[number] : "other";
 
 function FileList({ files, onOpen, when, current }: { files: WebMemoryFileCard[]; onOpen: (path: string) => void; when: (ms: number) => string; current?: string }) {
   const { t } = useTranslation("study");
@@ -415,7 +492,7 @@ function FileList({ files, onOpen, when, current }: { files: WebMemoryFileCard[]
       <FileText className={icon} strokeWidth={1.75} aria-hidden="true" />
       <span className="min-w-0 flex-1"><span className="block truncate font-mono text-[13px]">{basename(file.path)}</span>
         <span className={cn("line-clamp-2 block text-[13px] text-muted-foreground", !file.description && "italic")}>{file.description ?? t("memory.noDescription", { agent })}</span></span>
-      <Marks problem={!file.description}><span className={meta}>{when(file.modifiedAt)}</span></Marks>
+      <Marks problem={!file.description} marks={file.marks}><span className={meta}>{when(file.modifiedAt)}</span></Marks>
     </button></li>)}
   </ul>;
 }
@@ -428,7 +505,7 @@ function FolderList({ folders, onGo, when }: { folders: WebMemoryOverview["folde
       <Folder className={icon} strokeWidth={1.75} aria-hidden="true" />
       <span className="min-w-0 flex-1"><span className="font-mono text-[13px]">{folder.path}/</span> <span className={meta}>{t("memory.files", { count: folder.files })}</span>
         <span className={cn("line-clamp-2 block text-[13px] text-muted-foreground", !folder.description && "italic")}>{folder.description ?? t("memory.noDescription", { agent })}</span></span>
-      <Marks problem={!folder.description}><span className={meta}>{when(folder.modifiedAt)}</span></Marks>
+      <Marks problem={!folder.description} marks={folder.marks}><span className={meta}>{when(folder.modifiedAt)}</span></Marks>
     </button></li>)}
   </ul>;
 }
@@ -442,7 +519,7 @@ function GroupList({ groups, onGo, when }: { groups: WebMemoryGroup[]; onGo: (vi
         <span className={cn("text-[14px] font-medium", !group.title && "text-muted-foreground")}>{group.title ?? t("memory.group.noConversation")}</span>{" "}
         <span className={meta}>{group.channel ? t("memory.group.meta", { channel: group.channel === "telegram" || group.channel === "imessage" ? t(`memory.channel.${group.channel}`) : group.channel, files: t("memory.files", { count: group.files }) }) : t("memory.files", { count: group.files })}</span>
         <span className="block truncate font-mono text-[11px] text-muted-foreground" title={`groups/${group.dir}`}>groups/{shortDir(group.dir)}</span></span>
-      <Marks><span className={meta}>{when(group.modifiedAt)}</span></Marks>
+      <Marks marks={group.marks}><span className={meta}>{when(group.modifiedAt)}</span></Marks>
     </button></li>)}
   </ul>;
 }
@@ -599,6 +676,7 @@ function SideList({ files, onOpen, when, current, more }: { files: WebMemoryFile
     {files.map((file) => <li key={file.path}><button type="button" data-press="row" onClick={() => onOpen(file.path)} aria-current={current === file.path ? "true" : undefined}
       className={cn("block w-full rounded-lg px-2.5 py-2 text-left hover:bg-foreground/[0.06]", current === file.path && "bg-foreground/[0.08]")}>
       <span className="flex min-w-0 items-baseline gap-2"><span className="min-w-0 flex-1 truncate font-mono text-[13px] font-medium">{basename(file.path)}</span>
+        {file.marks && file.marks.openChecks > 0 && <Badge variant="outline" className={cn(checkTint, "px-1.5")}><span aria-hidden="true">{file.marks.openChecks}</span><span className="sr-only">{t("memory.mark.checks", { count: file.marks.openChecks })}</span></Badge>}
         <span className={cn(meta, "shrink-0")}>{when(file.modifiedAt)}</span></span>
       <span className={cn("mt-0.5 line-clamp-2 block text-[12px] leading-[1.45] text-muted-foreground", !file.description && "italic")}>{file.description ?? t("memory.noDescriptionShort")}</span>
     </button></li>)}
@@ -667,16 +745,62 @@ function Reader({ path, reload, overview, onOpen, onBack, onSection }: { path: s
   </div>;
 }
 
+/** The loop's marks on a file's lines, for the renderer: a finding's lines over a change's. */
+function useLineMarks(marks: WebMemoryFileMarks | undefined): MemoryLineMark[] {
+  const { t } = useTranslation("study");
+  return useMemo(() => !marks ? [] : [
+    ...marks.changed.map((c): MemoryLineMark => ({ from: c.from, to: c.to, kind: "changed", label: t("memory.mark.changed"),
+      note: t("memory.mark.note", { when: formatWhen(c.at), origin: t(`memory.origin.${originKey(c.origin)}`) }) })),
+    ...marks.checks.flatMap((c): MemoryLineMark[] => c.from !== undefined && c.to !== undefined
+      ? [{ from: c.from, to: c.to, kind: "check", label: t("memory.mark.checkLens", { lens: t(`memory.lens.${lensKey(c.lens)}`) }), checkId: c.id }] : []),
+  ], [marks, t]);
+}
+const ORIGINS = ["turn", "pass", "upkeep", "group", "task", "outside"] as const;
+const originKey = (origin: string): (typeof ORIGINS)[number] | "other" => (ORIGINS as readonly string[]).includes(origin) ? origin as (typeof ORIGINS)[number] : "other";
+
+/** What the nightly check found on this file: how many, which lenses, when, where it stands. Never why. */
+function CheckBanner({ checks }: { checks: WebMemoryFileMarks["checks"] }) {
+  const { t } = useTranslation("study");
+  const agent = useAgentName();
+  const lenses = [...new Set(checks.map((c) => t(`memory.lens.${lensKey(c.lens)}`)))].join(" · ");
+  const latest = checks.reduce((a, b) => (b.createdAt > a.createdAt ? b : a));
+  const statuses = [...new Set(checks.map((c) => t("memory.mark.verdictStatus", { verdict: t(`memory.verdict.${c.verdict}`), status: t(`memory.status.${c.status}`) })))].join(" · ");
+  const unplaced = checks.filter((c) => c.from === undefined).length;
+  return <div role="note" className="mb-4 flex gap-2.5 rounded-xl bg-warn/[0.1] px-4 py-3 text-[13px]" data-memory-banner>
+    <TriangleAlert className="mt-0.5 size-4 shrink-0 text-warn" strokeWidth={1.75} aria-hidden="true" />
+    <div className="min-w-0">
+      <p className="m-0"><span className="font-medium">{t("memory.mark.banner", { count: checks.length, lenses })}</span>{" "}
+        <span className="text-muted-foreground">{t("memory.mark.bannerMeta", { when: formatWhen(latest.createdAt), status: statuses })}</span></p>
+      <p className="m-0 mt-0.5 text-muted-foreground">{t("memory.mark.bannerNote", { agent })}{unplaced > 0 && <> {t("memory.mark.noLine")}</>}</p>
+    </div>
+  </div>;
+}
+
 function FileBody({ file, dim }: { file: WebMemoryFile; dim: boolean }) {
   const { t } = useTranslation("study");
-  const { body, fields } = bodyOf(file.content);
+  const { body, fields, offset } = bodyOf(file.content);
+  const lines = useLineMarks(file.marks);
+  // Lines of the body only (the frontmatter is not drawn as text, so nothing there could show as marked).
+  const changedLines = new Set((file.marks?.changed ?? []).flatMap((c) => Array.from({ length: c.to - c.from + 1 }, (_, i) => c.from + i)).filter((n) => n > offset)).size;
+  const checks = file.marks?.checks ?? [];
+  const article = useRef<HTMLElement>(null);
+  // Opened from the findings list: to the finding's lines, once they are drawn.
+  useEffect(() => {
+    if (pendingCheck === null || dim) return;
+    const id = pendingCheck; pendingCheck = null;
+    const target = article.current?.querySelector(`[data-memory-checks~="${id}"]`) ?? article.current?.querySelector("[data-memory-banner]");
+    target?.scrollIntoView({ block: "center" });
+  }, [file, dim]);
   const person = file.person;
   const extra = otherFields(fields, !!person || file.category === "person");
-  return <article className={cn(card, "min-w-0 px-7 py-6 transition-opacity duration-150 max-phone:px-5", dim && "opacity-60")} aria-label={file.path} aria-busy={dim || undefined} data-memory-file={file.path}>
+  return <article ref={article} className={cn(card, "min-w-0 px-7 py-6 transition-opacity duration-150 max-phone:px-5", dim && "opacity-60")} aria-label={file.path} aria-busy={dim || undefined} data-memory-file={file.path}>
     <div className="mb-3.5 flex flex-wrap items-baseline gap-x-3 gap-y-1 border-b pb-3">
       <h2 className="m-0 font-mono text-[13px] font-medium [overflow-wrap:anywhere]">{file.path}</h2>
+      {changedLines > 0 && <Badge variant="outline" className={changedTint}>{t("memory.mark.changedLines", { count: changedLines })}</Badge>}
+      {checks.length > 0 && <Badge variant="outline" className={checkTint}><TriangleAlert className="size-3" aria-hidden="true" />{t("memory.mark.checks", { count: checks.length })}</Badge>}
       <span className={cn(meta, "ml-auto")}>{t("memory.updated", { when: formatWhen(file.modifiedAt) })}</span></div>
     {file.description && <p className="mt-0 mb-3.5 text-[13px] text-muted-foreground">{file.description}</p>}
+    {checks.length > 0 && <CheckBanner checks={checks} />}
     {person && <dl className="mt-0 mb-4 grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1.5 text-[13px]" data-memory-person-fields>
       <dt className="text-muted-foreground">{t("memory.person.name")}</dt><dd className="m-0 font-medium">{person.name}</dd>
       {person.aliases.length > 0 && <><dt className="text-muted-foreground">{t("memory.person.aliases")}</dt><dd className="m-0">{person.aliases.join(" · ")}</dd></>}
@@ -688,6 +812,10 @@ function FileBody({ file, dim }: { file: WebMemoryFile; dim: boolean }) {
       <pre className="mt-1.5 mb-0 overflow-x-auto rounded-lg bg-muted px-3 py-2 font-mono text-[12px] leading-[1.6]">{extra.join("\n")}</pre>
     </details>}
     {file.hiddenLines > 0 && <p className={cn(meta, "mt-0 mb-3 flex items-center gap-1.5")}><Lock className="size-3" />{t("memory.hiddenLines", { count: file.hiddenLines })}</p>}
-    <div className="markdown"><MemoryText>{body}</MemoryText></div>
+    <div className="markdown"><MemoryText lines={lines} offset={offset}>{body}</MemoryText></div>
+    {lines.length > 0 && <div className={cn(meta, "mt-5 flex flex-wrap items-center gap-x-4 gap-y-1 border-t pt-3")} data-memory-legend>
+      {lines.some((l) => l.kind === "changed") && <span className="inline-flex items-center gap-1.5"><span className="size-2.5 rounded-[3px] bg-changed/[0.3]" aria-hidden="true" />{t("memory.mark.legendChanged")}</span>}
+      {lines.some((l) => l.kind === "check") && <span className="inline-flex items-center gap-1.5"><span className="size-2.5 rounded-[3px] bg-warn/[0.3]" aria-hidden="true" />{t("memory.mark.legendCheck")}</span>}
+    </div>}
   </article>;
 }

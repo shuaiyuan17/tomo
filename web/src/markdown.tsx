@@ -81,8 +81,60 @@ function markTree(node: Nodes): void {
 function remarkMemoryMarks() { return (tree: Root) => { markTree(tree); }; }
 const MEMORY_PLUGINS = [remarkGfm, remarkMemoryMarks];
 
-/** A memory file as markdown, like {@link Text}, with its source tags and dates as small labels. */
-export const MemoryText = memo(function MemoryText({ children }: { children: string }) {
+/**
+ * Lines of a memory file the memory loop marks (1-based, in the whole file:
+ * `offset` is how many lines came before the text rendered, its frontmatter).
+ * `changed`: changed in the last days; `check`: a finding of the nightly check
+ * points at it. The block holding such a line gets a light tint and a small
+ * label at its end (`label`), a change a small note under it (`note`). Never
+ * a side bar.
+ */
+export interface MemoryLineMark { from: number; to: number; kind: "changed" | "check"; label: string; note?: string; checkId?: number }
+
+/** The block a line mark lands on: a list item's own text (not its nested list), a paragraph, a heading, a table. */
+function markLines(tree: Root, marks: readonly MemoryLineMark[], offset: number): void {
+  const visit = (node: Nodes, inItem: boolean) => {
+    if (!("children" in node)) return;
+    for (const child of (node as Parent).children as Nodes[]) {
+      if (child.type === "listItem") {
+        const nested = child.children.some((c) => c.type === "list");
+        const own = child.children[0];
+        if (!nested) apply(child, own?.type === "paragraph" ? own : undefined);
+        else if (own?.type === "paragraph") apply(own, own);
+        visit(child, true);
+      } else if (child.type === "paragraph") {
+        // A list item's own text is marked with the item.
+        if (!inItem) apply(child, child);
+      } else if (child.type === "heading") apply(child, child);
+      // A table is tinted whole, without a label (one would break its rows).
+      else if (child.type === "table") apply(child, undefined);
+      else visit(child, child.type === "list" ? false : inItem);
+    }
+  };
+  const apply = (node: Nodes, text: Parent | undefined) => {
+    const start = node.position?.start.line, end = node.position?.end.line;
+    if (!start || !end) return;
+    const hits = marks.filter((m) => m.from <= end + offset && m.to >= start + offset);
+    if (!hits.length) return;
+    const check = hits.some((m) => m.kind === "check");
+    const ids = hits.flatMap((m) => m.checkId !== undefined ? [String(m.checkId)] : []);
+    node.data = { ...node.data, hProperties: { ...(node.data as { hProperties?: object } | undefined)?.hProperties,
+      className: ["memory-line", check ? "memory-line-check" : "memory-line-changed"], ...(ids.length ? { "data-memory-checks": ids.join(" ") } : {}) } };
+    if (!text) return;
+    const labels = [...new Set(hits.map((m) => `${m.kind}\u0000${m.label}`))];
+    for (const label of labels) {
+      const [kind, value] = label.split("\u0000");
+      (text.children as Nodes[]).push({ type: "text", value, data: { hName: "span", hProperties: { className: ["memory-line-badge", `memory-line-badge-${kind}`] } } } as MdText);
+    }
+    const note = hits.find((m) => m.note)?.note;
+    if (note) (text.children as Nodes[]).push({ type: "text", value: note, data: { hName: "span", hProperties: { className: ["memory-line-note"] } } } as MdText);
+  };
+  visit(tree, false);
+}
+
+/** A memory file as markdown, like {@link Text}, with its source tags and dates as small labels, and the loop's line marks. */
+export const MemoryText = memo(function MemoryText({ children, lines, offset = 0 }: { children: string; lines?: readonly MemoryLineMark[]; offset?: number }) {
   useTranslation();
-  return <Markdown remarkPlugins={MEMORY_PLUGINS} skipHtml components={markdownComponents}>{children}</Markdown>;
+  const plugins = lines?.length ? [...MEMORY_PLUGINS, () => (tree: Root) => { markLines(tree, lines, offset); }] : MEMORY_PLUGINS;
+  return <Markdown remarkPlugins={plugins} skipHtml components={markdownComponents}>{children}</Markdown>;
 });

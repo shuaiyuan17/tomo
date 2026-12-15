@@ -1,3 +1,4 @@
+import { stat } from "node:fs/promises";
 import { MemoryReadError, type MemoryReader, type MemoryScan } from "../workspace/memory-reader.js";
 import {
   coreSize, descriptionProblem, isArchiveMemoryPath, isCoreMemoryPath, isIncomingMemoryPath, isJournalMemoryPath, isPeopleMemoryPath,
@@ -5,9 +6,18 @@ import {
 } from "../workspace/memory-index.js";
 import { findPersonByName, parsePersonFile, type PersonRecord } from "../people.js";
 import { isValidTimeZone } from "../timezone.js";
+import { onDiskOf, type PublicMemoryMarks, type PublicPathMarks } from "../memory/public-marks.js";
 import type {
-  WebMemoryCategory, WebMemoryFile, WebMemoryFileCard, WebMemoryFolder, WebMemoryFolderPage, WebMemoryGroup, WebMemoryOverview, WebMemoryPerson,
+  WebMemoryCategory, WebMemoryChecks, WebMemoryFile, WebMemoryFileCard, WebMemoryFolder, WebMemoryFolderPage, WebMemoryGroup, WebMemoryMarks, WebMemoryOverview, WebMemoryPerson,
 } from "./protocol.js";
+
+/** Add one file's loop marks to an item's (a file's own, or a group's or folder's over its files). */
+function addMarks(into: { marks?: WebMemoryMarks } | undefined, marks: PublicPathMarks | undefined): void {
+  if (!into || !marks || (!marks.changedAt && marks.openChecks === 0)) return;
+  const m = into.marks ??= { openChecks: 0 };
+  m.openChecks += marks.openChecks;
+  if (marks.changedAt) m.changedAt = Math.max(m.changedAt ?? 0, marks.changedAt);
+}
 
 /**
  * The Study's Memory page, sorted into sections (`docs/web-ui.md`, Memory):
@@ -121,7 +131,12 @@ function isDated(names: string[]): boolean {
 const isReadme = (path: string) => lower(basename(path)) === "readme.md";
 
 export class MemoryView {
-  constructor(private readonly reader: MemoryReader, private readonly context: () => MemoryViewContext, private readonly limits = OVERVIEW_LIMITS) {}
+  /**
+   * `marks`: the memory loop as the page may see it (`src/memory/public-marks.ts`, the web's only way to the loop's
+   * tables): no text from them, nothing about private/. Without it the page has no marks.
+   */
+  constructor(private readonly reader: MemoryReader, private readonly context: () => MemoryViewContext, private readonly limits = OVERVIEW_LIMITS,
+    private readonly marks?: PublicMemoryMarks) {}
 
   /** The public people records (`people/*.md` with a name), each by its path. */
   private async people(files: MemoryScan["files"], budget: ReadBudget, report?: ReadBudget): Promise<Map<string, { record: PersonRecord; modifiedAt: number }>> {
@@ -151,6 +166,9 @@ export class MemoryView {
     const out: WebMemoryOverview = { you: {}, people: [], groups: [], topics: [], folders: [], journals: [], other: { files: 0, folders: [], archived: 0 }, truncated: scan.truncated, missing: scan.missing };
     if (scan.missing) return out;
     const budget = new ReadBudget(this.limits);
+    // Marks only for files on disk now (a finding on a file since deleted or moved is not shown, or counted).
+    const loopData = this.marks?.overview(onDiskOf(scan.files.map((f) => f.path), !scan.truncated && await this.ignoresCase()));
+    const markOf = (path: string) => loopData?.paths.get(path);
     // The core first: it is the one card the page always leads with.
     const core = scan.files.find((f) => f.path === "MEMORY.md") ?? scan.files.find((f) => isCoreMemoryPath(f.path) && !f.path.includes("/"));
     if (core) {
@@ -162,6 +180,7 @@ export class MemoryView {
           lines: size.lines + read.hiddenLines, softLines: MEMORY_SOFT_LINES, softBytes: MEMORY_SOFT_KB * 1024, hiddenLines: read.hiddenLines,
           preview: previewOf(read.content),
         };
+        addMarks(out.you.core, markOf(core.path));
       }
     }
     // People on a budget of their own, as /file reads them: both name the same owner.
@@ -184,15 +203,22 @@ export class MemoryView {
         case "you": {
           // A second core in another case (a case-sensitive disk) is a topic; the owner's record is its card.
           const p = people.get(file.path);
-          if (p) out.you.person = personCard(p.record, file.path, p.modifiedAt);
+          if (p) { out.you.person = personCard(p.record, file.path, p.modifiedAt); addMarks(out.you.person, markOf(file.path)); }
           else topics.push(file);
           break;
         }
-        case "person": { const p = people.get(file.path)!; out.people.push(personCard(p.record, file.path, p.modifiedAt)); break; }
+        case "person": {
+          const p = people.get(file.path)!;
+          const card = personCard(p.record, file.path, p.modifiedAt);
+          addMarks(card, markOf(file.path));
+          out.people.push(card);
+          break;
+        }
         case "group": {
           const dir = parts[1];
           const group = groups.get(dir) ?? { dir, ...conversationOf(groupNames, dir), files: 0, modifiedAt: 0 };
           group.files++; group.modifiedAt = Math.max(group.modifiedAt, file.modifiedAt);
+          addMarks(group, markOf(file.path));
           groups.set(dir, group);
           break;
         }
@@ -205,6 +231,7 @@ export class MemoryView {
           }
           if (!(parts.length === 2 && isReadme(file.path))) folder.files++;
           folder.modifiedAt = Math.max(folder.modifiedAt, file.modifiedAt);
+          addMarks(folder, markOf(file.path));
           folders.set(parts[0], folder);
           break;
         }
@@ -223,7 +250,9 @@ export class MemoryView {
       const read = await budget.head(this.reader, file.path);
       // Unreadable (a race with a link, a hard link made since the scan): not listed, and the answer is partial.
       if (!read) { if (budget.lastError !== "limit") continue; }
-      out.topics.push(fileCard(file, read));
+      const card = fileCard(file, read);
+      addMarks(card, markOf(file.path));
+      out.topics.push(card);
     }
     for (const folder of folders.values()) {
       if (folder.readme) {
@@ -238,13 +267,15 @@ export class MemoryView {
     out.topics.sort((a, b) => b.modifiedAt - a.modifiedAt);
     // A folder with no notes at all (pictures only) is not one the page lists.
     out.folders = [...folders.values()].filter((f) => f.files > 0 || f.description)
-      .map(({ path, description, files, modifiedAt, dated }) => ({ path, ...(description ? { description } : {}), files, modifiedAt, dated }))
+      .map(({ path, description, files, modifiedAt, dated, marks }) => ({ path, ...(description ? { description } : {}), files, modifiedAt, dated, ...(marks ? { marks } : {}) }))
       .sort((a, b) => b.modifiedAt - a.modifiedAt);
     out.journals = [...journals.entries()].map(([path, files]) => {
       const sorted = files.sort((a, b) => basename(b).localeCompare(basename(a)));
       return { path, files: files.length, ...(sorted[0] ? { latest: sorted[0] } : {}), recent: sorted.slice(0, JOURNAL_RECENT) };
     }).sort((a, b) => a.path.localeCompare(b.path));
     out.other.folders = [...otherFolders].sort();
+    const loop = loopData?.loop;
+    if (loop) out.loop = { ...loop, noDescription: out.topics.filter((t) => t.descriptionProblem).length };
     out.truncated ||= budget.exhausted || budget.missed;
     return out;
   }
@@ -266,6 +297,7 @@ export class MemoryView {
     if (readme) description = parseDescription((await this.reader.head(readme.path).catch(() => undefined))?.content ?? "");
     const page = own.slice(offset, offset + FOLDER_PAGE);
     const files: WebMemoryFileCard[] = [];
+    const marked = this.marks?.paths(onDiskOf(own.map((f) => f.path), !scan.truncated && await this.ignoresCase()));
     for (const file of page) {
       let error: MemoryReadError | undefined;
       const read = await this.reader.head(file.path).catch((caught: unknown) => {
@@ -274,7 +306,9 @@ export class MemoryView {
       });
       // A file too large to describe is still listed; one that will not open as listed is not.
       if (!read && error?.code !== "limit") { truncated = true; continue; }
-      files.push(fileCard(file, read));
+      const card = fileCard(file, read);
+      addMarks(card, marked?.get(file.path));
+      files.push(card);
     }
     // Each subfolder counted on its own, within what is left of one budget.
     const deadline = Date.now() + 500;
@@ -314,7 +348,44 @@ export class MemoryView {
       }
       category = categoryOf(path, { person: !!record, ownerPath });
     } else category = categoryOf(path);
-    return { ...file, ...(description ? { description } : {}), category, ...(person ? { person } : {}) };
+    // Line numbers are found in the content returned here (withheld lines already left out).
+    // Ledger paths name this file when they are its spelling, or (a disk that ignores case) the only one its folder has.
+    let marks: WebMemoryFile["marks"];
+    if (this.marks) {
+      const dir = path.split("/").slice(0, -1).join("/");
+      const siblings = await this.reader.scan(dir, { entries: 5000, ms: 300, depth: 0 }).catch(() => undefined);
+      const complete = !!siblings && !siblings.truncated;
+      marks = this.marks.file(path, file.content, onDiskOf([...(siblings?.files.map((f) => f.path) ?? []).filter((p) => p !== path), path], complete && await this.ignoresCase()));
+    }
+    return { ...file, ...(description ? { description } : {}), category, ...(person ? { person } : {}), ...(marks ? { marks } : {}) };
+  }
+
+  /**
+   * Whether the memory folder's disk ignores case (`memory` and `MEMORY` are the same folder): only then may a
+   * ledger path name a listed file spelled in another case. Asked once; unknown counts as no.
+   */
+  private async ignoresCase(): Promise<boolean> {
+    this.caseless ??= (async () => {
+      try {
+        const root = this.reader.root;
+        const swapped = root.replace(/[^/]+$/, (name) => name === name.toUpperCase() ? name.toLowerCase() : name.toUpperCase());
+        if (swapped === root) return false;
+        const [a, b] = await Promise.all([stat(root), stat(swapped)]);
+        return a.dev === b.dev && a.ino === b.ino;
+      } catch { return false; }
+    })();
+    return this.caseless;
+  }
+  private caseless?: Promise<boolean>;
+
+  /** `/memory/checks`: the findings still to be handled on public files; none when there is no loop data. */
+  async checks(): Promise<WebMemoryChecks> {
+    if (!this.marks) return { checks: [], truncated: false };
+    // Only files on disk now: a finding on one since deleted or moved away is not listed.
+    const scan = await this.reader.scan();
+    const list = this.marks.checks(onDiskOf(scan.files.map((f) => f.path), !scan.truncated && await this.ignoresCase())) ?? { checks: [], truncated: false };
+    // A partial scan may have missed the file a finding is on: the list says it may be incomplete.
+    return scan.truncated ? { ...list, truncated: true } : list;
   }
 }
 

@@ -14,6 +14,7 @@ import { WebSupervisor } from "../../src/web/supervisor.js";
 import { watchBus } from "../../src/watch/bus.js";
 import { SessionStore } from "../../src/sessions/store.js";
 import { groupMemoryDir } from "../../src/workspace/memory-index.js";
+import { openTomoDb } from "../../src/db/index.js";
 
 /**
  * The Memory page in sections (web/src/study-memory.tsx) over the real server. Set MEMORY_SHOTS
@@ -77,6 +78,24 @@ function seed() {
   }
   put("archive/old-plan.md", "# 旧计划\n", 90);
   put("rabbit-holes/fonts/notes.md", "# 字体\n", 40);
+  // The loop: two lines of coffee.md written today, a finding on another, one on a group's notes, and private ones that never show.
+  mkdirSync(dirname(mockConfig.dbPath), { recursive: true });
+  const db = openTomoDb(mockConfig.dbPath);
+  const now = Date.now();
+  const write = (at: number, origin: string, path: string, added: string, verified = "unverified") => db.run(
+    "INSERT INTO memory_writes (at, origin, tool, path, removed, added, verified) VALUES (?, ?, 'memory_write', ?, 'REMOVED-NEEDLE', ?, ?)", at, origin, path, added, verified);
+  const check = (path: string, lines: string, lens: string) => db.run(
+    `INSERT INTO memory_checks (created_at, write_ids, first_write_at, path, lines, lens, verdict, reason, evidence, status) VALUES (?, '[]', ?, ?, ?, ?, 'fail', 'REASON-NEEDLE', 'EVIDENCE-NEEDLE', 'open')`,
+    now - 10 * 3_600_000, now - 30 * 3_600_000, path, lines, lens);
+  write(now - 60_000, "turn", "coffee.md", "- 2026-12-14 [said] 新开一包埃塞水洗，烘焙日 12/05，养到 12/15 再开始冲。\n- 2026-12-14 [said] V60：15g 粉、240g 水、92°C，三段注水，总时间 2:30。");
+  write(now - DAY, "pass:2026-12-13", "travel.md", "# 出行", "verified");
+  write(now - 60_000, "group:imessage:any;+;hike-chat-0001", `${groupMemoryDir(hiking)}/notes.md`, "- 2026-12-13 [said] 下次去 Rattlesnake Ledge。");
+  write(now - 60_000, "turn", "private/notes.md", "PRIVATE-NEEDLE");
+  check("coffee.md", "- 2026-11-20 [inferred] 下周去店里试新到的瑰夏。", "temporal");
+  check(`${groupMemoryDir(hiking)}/notes.md`, "- 2026-12-13 [said] 下次去 Rattlesnake Ledge。", "placement");
+  check("private/notes.md", "PRIVATE-NEEDLE", "placement");
+  db.run("INSERT INTO memory_runs (job, period, started_at, ended_at, outcome, checked) VALUES ('verify', '2026-12-14', ?, ?, 'done', 3)", now - 11 * 3_600_000, now - 10 * 3_600_000);
+  db.close();
 }
 
 async function open(viewport: { width: number; height: number }, hash: string): Promise<{ page: Page; url: string }> {
@@ -117,7 +136,15 @@ it("sorts memory into sections, opens a file beside its section, and Back return
   await browserExpect(page.locator('[data-memory-section="groups"]')).toContainText("找不到这个群的会话");
   await browserExpect(page.locator('[data-memory-section="folders"]')).toContainText("technote/");
   await browserExpect(page.locator('[data-memory-section="journals"]')).toContainText("12 篇");
+  // The loop: its strip, and marks on the rows (a tint and a badge, never a side bar).
+  await browserExpect(page.locator("[data-memory-loop]")).toContainText("不含私密文件");
+  await browserExpect(page.locator("[data-memory-loop]")).toContainText("2 条待处理");
+  const coffeeRow = page.locator('[data-memory-section="topics"]').getByRole("button", { name: /coffee\.md/ });
+  await browserExpect(coffeeRow.locator('[data-memory-mark="check"]')).toHaveText("核对 1");
+  await browserExpect(coffeeRow.locator('[data-memory-mark="changed"]')).toHaveText("改过");
+  await browserExpect(page.locator('[data-memory-section="groups"] [data-memory-mark="check"]')).toHaveText("核对 1");
   const text = await page.locator("#study").textContent();
+  expect(text).not.toMatch(/REASON-NEEDLE|EVIDENCE-NEEDLE|REMOVED-NEEDLE/);
   expect(text).not.toContain("PRIVATE-NEEDLE");
   expect(text).not.toMatch(/1000001|alex@example\.com/);
   await shoot(page, "memory-wide", 1440);
@@ -129,6 +156,15 @@ it("sorts memory into sections, opens a file beside its section, and Back return
   await browserExpect(file.locator(".memory-source").first()).toHaveText("said");
   await browserExpect(page.locator("[data-memory-side]")).toContainText("travel.md");
   expect(page.url()).toContain("#study/memory/coffee.md");
+  // The lines: two changed today, one a finding points at; the banner says what and when, never why.
+  await browserExpect(file.locator("li.memory-line-changed")).toHaveCount(2);
+  await browserExpect(file.locator("li.memory-line-check")).toContainText("瑰夏");
+  await browserExpect(file.locator("li.memory-line-check .memory-line-badge")).toHaveText("核对 · 时间");
+  await browserExpect(file.locator("li.memory-line-changed .memory-line-note").first()).toContainText("当轮写入");
+  await browserExpect(file.locator("[data-memory-banner]")).toContainText("夜间核对发现 1 处 · 时间");
+  await browserExpect(file.locator("[data-memory-legend]")).toContainText("最近 7 天改过的行");
+  expect(await file.locator(".memory-line").evaluateAll((lines) => lines.map((line) => getComputedStyle(line).borderLeftWidth))).toEqual(["0px", "0px", "0px"]);
+  expect(await page.locator("#study").textContent()).not.toMatch(/REASON-NEEDLE|EVIDENCE-NEEDLE|REMOVED-NEEDLE|PRIVATE-NEEDLE/);
   await shoot(page, "memory-file-wide", 1440);
 
   await page.setViewportSize({ width: 1440, height: 900 });
@@ -147,6 +183,18 @@ it("sorts memory into sections, opens a file beside its section, and Back return
   await page.goto(page.url().replace(/#.*$/, "#study/memory/~dprojects%2F"));
   await page.goBack();
   await page.locator('[data-memory-file="projects/garden.md"]').waitFor();
+
+  // The findings: by file, what and where it stands; one opens its file at the lines.
+  await page.goto(page.url().replace(/#.*$/, "#study/memory"));
+  await page.locator("[data-memory-loop]").getByRole("button", { name: "看全部发现" }).click();
+  const checks = page.locator("[data-memory-checks]");
+  await browserExpect(checks).toContainText("coffee.md");
+  await browserExpect(checks).toContainText("核对 · 位置");
+  expect(await checks.textContent()).not.toMatch(/private|REASON-NEEDLE|EVIDENCE-NEEDLE/);
+  await shoot(page, "memory-checks-wide", 1440);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await checks.getByRole("button", { name: /时间/ }).click();
+  await page.locator('[data-memory-file="coffee.md"] li.memory-line-check').waitFor();
 });
 
 it("on a phone: one column, the reader without its section beside it", async () => {

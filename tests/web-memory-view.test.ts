@@ -168,7 +168,7 @@ describe("one folder", () => {
     put("projects/deep/a.md", "a");
     put("projects/deep/b.md", "b");
     const page = await view.folder("projects", null);
-    expect(page).toMatchObject({ path: "projects", description: "Design notes", dated: false, truncated: false });
+    expect(page).toMatchObject({ path: "projects", description: "Design notes", dated: false, total: 3, truncated: false });
     expect(page.files.map((f) => [f.path, f.description])).toEqual([["projects/README.md", "Design notes"], ["projects/new.md", "New one"], ["projects/old.md", "Old one"]]);
     expect(page.folders).toEqual([expect.objectContaining({ path: "projects/deep", files: 2 })]);
     expect(page.nextCursor).toBeUndefined();

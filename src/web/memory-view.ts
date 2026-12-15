@@ -285,7 +285,7 @@ export class MemoryView {
       folders.push({ path: dir, files: inside?.files.length ?? 0, modifiedAt: Math.max(0, ...(inside?.files ?? []).map((f) => f.modifiedAt)) });
     }
     return {
-      path, ...(description ? { description: clip(description) } : {}), dated, files, folders,
+      path, ...(description ? { description: clip(description) } : {}), dated, total: own.length, files, folders,
       ...(offset + FOLDER_PAGE < own.length ? { nextCursor: String(offset + FOLDER_PAGE) } : {}),
       truncated,
     };
@@ -302,7 +302,8 @@ export class MemoryView {
       const record = parsePersonFile(file.content, path, false);
       let ownerPath: string | undefined;
       if (record) {
-        const scan = await this.reader.scan(parts[0], { entries: 600, ms: 300 }).catch(() => undefined);
+        // The same people the overview reads (its own folder, as wide a scan), so both name the same owner.
+        const scan = await this.reader.scan(parts[0], { entries: 5000, ms: 800, depth: 0 }).catch(() => undefined);
         const people = scan ? await this.people(scan.files, new ReadBudget(this.limits)) : new Map();
         ownerPath = this.ownerPath(people);
         // Asked for in another case than the listing spells it: the same record on a
@@ -344,7 +345,8 @@ class ReadBudget {
     this.files++;
     try {
       const value = await read();
-      this.bytes += Buffer.byteLength(value.content);
+      // What was read, withheld lines included: not only what is shown.
+      this.bytes += "read" in value && typeof value.read === "number" ? value.read : Buffer.byteLength(value.content);
       return { cut: false, ...value };
     } catch (error) {
       if (error instanceof MemoryReadError) { this.missed = true; this.lastError = error.code; return undefined; }

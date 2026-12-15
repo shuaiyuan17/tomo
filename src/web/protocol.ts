@@ -777,6 +777,8 @@ export interface WebMemoryOverview {
 /** `GET /api/v1/memory/folder?path=&cursor=`: one folder's own files (described) and its subfolders, a page at a time. */
 export interface WebMemoryFolderPage {
   path: string; description?: string; dated: boolean;
+  /** How many files of its own it has, over every page. */
+  total: number;
   files: WebMemoryFileCard[];
   folders: Array<{ path: string; files: number; modifiedAt: number }>;
   /** Pass as `cursor` for the next page of files; absent on the last. */

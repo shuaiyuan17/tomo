@@ -1,6 +1,6 @@
 import { constants } from "node:fs";
 import type { Dirent } from "node:fs";
-import { lstat, open, readdir, realpath } from "node:fs/promises";
+import { lstat, open, opendir, readdir, realpath } from "node:fs/promises";
 import { isAbsolute, join, resolve } from "node:path";
 import { landsInPrivate } from "../agent/private-memory-reach.js";
 import { isPrivateIndexLine, PRIVATE_MEMORY_SUBDIR } from "./private-memory.js";
@@ -63,9 +63,9 @@ export class MemoryReader {
    * its size and time: enough for a frontmatter description, under the same
    * checks as {@link file}. A longer file is cut, never refused.
    */
-  async head(path: string, bytes = HEAD_BYTES): Promise<MemoryFile & { cut: boolean }> {
+  async head(path: string, bytes = HEAD_BYTES): Promise<MemoryFile & { cut: boolean; read: number }> {
     const read = await this.read(path, bytes, true);
-    return { path, content: read.content, modifiedAt: read.modifiedAt, hiddenLines: read.hiddenLines, cut: read.size > bytes };
+    return { path, content: read.content, modifiedAt: read.modifiedAt, hiddenLines: read.hiddenLines, cut: read.size > bytes, read: Math.min(read.size, bytes) };
   }
   private async read(path: string, max: number, cut: boolean): Promise<{ content: string; modifiedAt: number; hiddenLines: number; size: number }> {
     const parts = this.parts(path);
@@ -129,7 +129,13 @@ export class MemoryReader {
         let directory: Dirent[];
         try {
           before = await this.ancestors(chain);
-          directory = await readdir(join(this.root, relative), { withFileTypes: true });
+          // Read entry by entry, never more than the scan may still take: a folder of a million entries is not listed whole.
+          directory = [];
+          const handle = await opendir(join(this.root, relative));
+          for await (const item of handle) {
+            directory.push(item);
+            if (files.length + dirs.length + directory.length > max || Date.now() > deadline) { truncated = true; break; }
+          }
         } catch (error) {
           // A subfolder gone between its parent's listing and its own: left out, the answer partial.
           if (depth > 0 && isEnoent(error)) { truncated = true; return; }

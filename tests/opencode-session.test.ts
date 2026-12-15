@@ -250,6 +250,73 @@ describe("prepare", () => {
     await expect(runtime.prepare(request())).rejects.toThrow("Session is closed");
   });
 
+  it("fails a start whose event stream never connects within readyTimeoutMs, closes its host, and starts the host again on the next prepare", async () => {
+    // From the review: prepare() waited for ever on a stream that never attached, and every later build queued behind it.
+    const host = new FakeOpencodeHost();
+    host.models = [MODEL];
+    const subscribe = host.events.subscribe;
+    host.events.subscribe = () => ({ [Symbol.asyncIterator]: () => ({ next: () => new Promise<IteratorResult<never>>(() => {}) }) });
+    let starts = 0;
+    const runtime = new OpencodeRuntime({
+      workspaceDir: WORKSPACE, catalog: () => [note], readyTimeoutMs: 150,
+      startHost: async (plugin) => { starts += 1; await runPluginSetup(plugin, { directory: WORKSPACE }); return host; },
+    });
+    await expect(runtime.prepare(request())).rejects.toThrow("event stream did not connect within 1 s");
+    expect(host.closed).toBe(true);
+    host.closed = false;
+    host.events.subscribe = subscribe;
+    await expect(runtime.prepare(request())).resolves.toMatchObject({ resumed: false });
+    expect(starts).toBe(2);
+    await runtime.shutdown();
+  });
+
+  it("fails a prepare whose host never comes up within readyTimeoutMs, starts again on the next, and closes the late host when it does come up", async () => {
+    const late = new FakeOpencodeHost();
+    const host = new FakeOpencodeHost();
+    host.models = [MODEL];
+    let release: (() => void) | undefined;
+    let starts = 0;
+    const runtime = new OpencodeRuntime({
+      workspaceDir: WORKSPACE, catalog: () => [note], readyTimeoutMs: 150,
+      startHost: async (plugin) => {
+        starts += 1;
+        if (starts === 1) {
+          await new Promise<void>((resolve) => { release = resolve; });
+          return late;
+        }
+        await runPluginSetup(plugin, { directory: WORKSPACE });
+        return host;
+      },
+    });
+    // The second joins the first one's start: both are bounded.
+    const both = await Promise.allSettled([runtime.prepare(request()), runtime.prepare(request())]);
+    expect(both.map((result) => result.status === "rejected" && String(result.reason))).toEqual([expect.stringContaining("did not start within 1 s"), expect.stringContaining("did not start within 1 s")]);
+    expect(starts).toBe(1);
+    await expect(runtime.prepare(request())).resolves.toMatchObject({ resumed: false });
+    expect(starts).toBe(2);
+    release!();
+    await tick();
+    expect(late.closed).toBe(true);
+    expect(host.closed).toBe(false);
+    await runtime.shutdown();
+  });
+
+  it("fails a prepare by its deadline while a lost event stream does not come back", async () => {
+    const host = new FakeOpencodeHost();
+    host.models = [MODEL];
+    const runtime = new OpencodeRuntime({
+      workspaceDir: WORKSPACE, catalog: () => [note], readyTimeoutMs: 300,
+      startHost: async (plugin) => { await runPluginSetup(plugin, { directory: WORKSPACE }); return host; },
+    });
+    (await runtime.prepare(request())).discard();
+    // The stream ends, and every subscription after it never connects.
+    host.events.subscribe = () => ({ [Symbol.asyncIterator]: () => ({ next: () => new Promise<IteratorResult<never>>(() => {}) }) });
+    host.endStream();
+    await tick();
+    await expect(runtime.prepare(request())).rejects.toThrow("event stream did not connect within 1 s");
+    await runtime.shutdown();
+  });
+
   it("starts the host again after a start that failed", async () => {
     const host = new FakeOpencodeHost();
     host.models = [MODEL];

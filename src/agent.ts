@@ -3345,19 +3345,18 @@ export class Agent {
   }
 
   /**
-   * Queue a background turn on a dm: session. A group's goes on disk first
-   * (a scheduled job is the scheduler's, whose claim is given back until the
-   * job's turn comes): what is ahead of it in the queue can hold it for
-   * minutes, and a restart meanwhile must not lose it.
+   * Queue a background turn. What is ahead of it in the queue can hold it for
+   * minutes, and a restart meanwhile must not lose a group's: one for the
+   * owner's dm: session goes on disk first, and a group's scheduled job, on
+   * either session, gives its claim back until its turn comes.
    */
   private enqueueCronTurn(key: string, message: string, options: CronTurnOptions): Promise<TurnEnd> {
-    if (!isDmSessionKey(key) || !options.audiences?.some((a) => isGroupSessionKey(a))) {
-      return this.enqueueForSession(key, () => this.processCronMessage(message, key, options));
-    }
-    if (options.jobId) {
+    const onOwnerSession = isDmSessionKey(key) && (options.audiences?.some((a) => isGroupSessionKey(a)) ?? false);
+    if (options.jobId && (onOwnerSession || isGroupSessionKey(key))) {
       options.whileWaiting?.release();
       return this.enqueueForSession(key, async () => options.whileWaiting?.claim() === false ? false : this.processCronMessage(message, key, options));
     }
+    if (!onOwnerSession) return this.enqueueForSession(key, () => this.processCronMessage(message, key, options));
     const rowId = this.deferredTurns.reserve(key, this.cronBackgroundTurn(message, options));
     return this.enqueueForSession(key, () => this.processCronMessage(message, key, options, rowId !== undefined ? { rowId } : undefined));
   }

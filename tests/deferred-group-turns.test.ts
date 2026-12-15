@@ -472,9 +472,9 @@ describe("a group's background turn while the owner's session is busy", () => {
     const whileWaiting = { release: vi.fn(), claim: vi.fn(() => true) };
     const second = agent.handleCronMessage("GROUP-CRON-2", GROUP, { waitForHandoff: true, jobId: "j2", onShutdown, whileWaiting });
     await drainQueue(agent);
-    // Given back while queued, claimed for the attempt, given back again for the wait.
-    expect(whileWaiting.release).toHaveBeenCalledTimes(2);
-    expect(whileWaiting.claim).toHaveBeenCalledTimes(1);
+    // Given back while it is queued on either session and while it waits, claimed for each attempt.
+    expect(whileWaiting.release).toHaveBeenCalledTimes(3);
+    expect(whileWaiting.claim).toHaveBeenCalledTimes(2);
     await agent.stop();
     expect(await second).toBe(false);
     expect(onShutdown).toHaveBeenCalledWith("refused");

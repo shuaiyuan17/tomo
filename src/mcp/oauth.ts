@@ -226,6 +226,7 @@ interface PendingCallback {
   serverName: string;
   tokenStoreKey: string;
   startedAt: number;
+  redirectUri: string;
   complete(code: string, state: string): boolean;
   /** The provider sent the browser back with an error instead of a code. */
   fail(error: string): boolean;
@@ -365,10 +366,13 @@ export class McpOAuthManager {
     if (!parsed) return { status: "not-matched" };
 
     let state = parsed.state;
+    if (!state && "error" in parsed) {
+      // Nothing but the address says whose it is: some other local app's is an ordinary link.
+      state = [...this.pendingCallbacks].find(([, pending]) => addressOf(new URL(pending.redirectUri)) === parsed.address)?.[0];
+      if (!state) return { status: "not-matched" };
+    }
     if (!state) {
       if (this.pendingCallbacks.size !== 1) {
-        // An error on some local address, with nothing to say it is a sign-in's.
-        if ("error" in parsed && this.pendingCallbacks.size === 0) return { status: "not-matched" };
         return this.pendingCallbacks.size > 1 ? { status: "ambiguous" } : { status: "unknown-state" };
       }
       state = this.pendingCallbacks.keys().next().value as string;
@@ -824,6 +828,7 @@ export class McpOAuthManager {
         serverName,
         tokenStoreKey: oauth.tokenStoreKey,
         startedAt: this.now(),
+        redirectUri: callback.redirectUri,
         complete: (code, callbackState) => callback.complete(code, callbackState),
         fail: (error) => callback.fail(error),
       });
@@ -1111,16 +1116,21 @@ export class McpOAuthManager {
   }
 }
 
-function parsePastedCallback(text: string): { code: string; state?: string } | { error: string; state?: string } | null {
+/** An address without its query: what a callback shares with the redirect URI it answers. */
+function addressOf(url: URL): string {
+  return url.origin + url.pathname;
+}
+
+function parsePastedCallback(text: string): { code: string; state?: string } | { error: string; state?: string; address: string } | null {
   const trimmed = text.trim();
   let params: URLSearchParams;
   let urlForm = false;
-  let loopback = false;
+  let address: string | undefined;
   try {
     if (/^https?:\/\//i.test(trimmed)) {
       urlForm = true;
       const url = new URL(trimmed);
-      loopback = url.hostname === "127.0.0.1" || url.hostname === "localhost";
+      if (url.hostname === "127.0.0.1" || url.hostname === "localhost") address = addressOf(url);
       params = url.searchParams;
     } else if (/^\??code=/i.test(trimmed)) {
       params = new URLSearchParams(trimmed.replace(/^\?/, ""));
@@ -1136,7 +1146,7 @@ function parsePastedCallback(text: string): { code: string; state?: string } | {
     // A refused sign-in comes back with the provider's error text in the
     // address. Only to our own loopback redirect: elsewhere it is a link.
     const error = params.get("error");
-    return loopback && error ? { error, state } : null;
+    return address && error ? { error, state, address } : null;
   }
   // A random link with ?code= is ordinary chat content. Only a full OAuth
   // redirect carrying its routing state is callback-shaped; the state-less

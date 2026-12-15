@@ -1,4 +1,5 @@
 import { constants } from "node:fs";
+import type { Dirent } from "node:fs";
 import { lstat, open, readdir, realpath } from "node:fs/promises";
 import { isAbsolute, join, resolve } from "node:path";
 import { landsInPrivate } from "../agent/private-memory-reach.js";
@@ -62,9 +63,9 @@ export class MemoryReader {
    * its size and time: enough for a frontmatter description, under the same
    * checks as {@link file}. A longer file is cut, never refused.
    */
-  async head(path: string, bytes = HEAD_BYTES): Promise<MemoryFile & { bytes: number }> {
+  async head(path: string, bytes = HEAD_BYTES): Promise<MemoryFile & { cut: boolean }> {
     const read = await this.read(path, bytes, true);
-    return { path, content: read.content, modifiedAt: read.modifiedAt, hiddenLines: read.hiddenLines, bytes: read.size };
+    return { path, content: read.content, modifiedAt: read.modifiedAt, hiddenLines: read.hiddenLines, cut: read.size > bytes };
   }
   private async read(path: string, max: number, cut: boolean): Promise<{ content: string; modifiedAt: number; hiddenLines: number; size: number }> {
     const parts = this.parts(path);
@@ -104,37 +105,60 @@ export class MemoryReader {
   /**
    * Every public Markdown file under `dir` ("" for memory/ itself) with its
    * size and time, and every folder, bounded in entries, time and depth like
-   * {@link tree} but wider (a count needs the whole folder). Never reads a
-   * file. `dir` must be a real folder: a link, a file or a private path reads
-   * as {@link MemoryReadError}.
+   * {@link tree} but wider (a count needs the whole folder; `depth` 0 lists
+   * `dir` alone). Never reads a file. `dir` must be a real folder: a link, a
+   * file or a private path reads as {@link MemoryReadError}.
+   *
+   * As strict as {@link file} about what it names: a file with a second hard
+   * link is left out (it may be a private file's other name), each entry is
+   * judged by where it really is after it was looked at, and a folder whose
+   * chain of folders changed while it was being listed fails the scan, so a
+   * folder swapped for a link into private/ cannot lend its listing.
    */
-  async scan(dir = "", limits: { entries?: number; ms?: number } = {}): Promise<MemoryScan> {
+  async scan(dir = "", limits: { entries?: number; ms?: number; depth?: number } = {}): Promise<MemoryScan> {
     const files: MemoryScan["files"] = []; const dirs: string[] = []; let truncated = false;
-    const max = limits.entries ?? 5000; const deadline = Date.now() + (limits.ms ?? 800);
+    const max = limits.entries ?? 5000; const deadline = Date.now() + (limits.ms ?? 800); const maxDepth = limits.depth ?? 8;
     const base = dir ? this.parts(dir) : [];
     try {
       await this.canonicalize();
       if (dir && this.isPrivate(dir)) throw new MemoryReadError("not_found");
-      await this.ancestors([...base, "index.md"]);
       const walk = async (relative: string, depth: number): Promise<void> => {
-        if (depth > 8 || files.length + dirs.length >= max || Date.now() > deadline) { truncated = true; return; }
-        await this.ancestors([...relative.split("/").filter(Boolean), "index.md"]);
-        const directory = await readdir(join(this.root, relative), { withFileTypes: true });
-        directory.sort((a, b) => a.name.localeCompare(b.name));
+        if (files.length + dirs.length >= max || Date.now() > deadline) { truncated = true; return; }
+        const chain = [...relative.split("/").filter(Boolean), "index.md"];
+        let before: Awaited<ReturnType<typeof this.ancestors>>;
+        let directory: Dirent[];
+        try {
+          before = await this.ancestors(chain);
+          directory = await readdir(join(this.root, relative), { withFileTypes: true });
+        } catch (error) {
+          // A subfolder gone between its parent's listing and its own: left out, the answer partial.
+          if (depth > 0 && isEnoent(error)) { truncated = true; return; }
+          throw error;
+        }
+        const found: { files: MemoryScan["files"]; dirs: string[] } = { files: [], dirs: [] };
         for (const item of directory) {
-          if (files.length + dirs.length >= max || Date.now() > deadline) { truncated = true; return; }
           const path = relative ? `${relative}/${item.name}` : item.name;
-          if (item.isSymbolicLink() || this.isPrivate(path)) continue;
-          if (item.isDirectory()) { dirs.push(path); await walk(path, depth + 1); }
-          else if (item.isFile() && /\.md$/i.test(item.name)) {
-            try {
-              const stat = await lstat(join(this.root, path));
-              if (stat.isFile()) files.push({ path, modifiedAt: stat.mtimeMs, bytes: stat.size });
-            } catch (error) { if (!isEnoent(error)) throw error; }
-          }
+          if (item.isSymbolicLink()) continue;
+          if (item.isDirectory()) { if (!this.isPrivate(path)) found.dirs.push(path); continue; }
+          if (!item.isFile() || !/\.md$/i.test(item.name)) continue;
+          if (files.length + found.files.length + dirs.length >= max || Date.now() > deadline) { truncated = true; break; }
+          let stat;
+          try { stat = await lstat(join(this.root, path)); } catch (error) { if (isEnoent(error)) continue; throw error; }
+          // nlink: a second name for a private file's bytes. Judged after lstat, by where the entry really is.
+          if (!stat.isFile() || stat.nlink !== 1 || this.isPrivate(path)) continue;
+          found.files.push({ path, modifiedAt: stat.mtimeMs, bytes: stat.size });
+        }
+        const after = await this.ancestors(chain);
+        if (before.some((item, i) => item.dev !== after[i].dev || item.ino !== after[i].ino)) throw new MemoryReadError("invalid_path");
+        files.push(...found.files.sort((x, y) => x.path.localeCompare(y.path)));
+        for (const sub of found.dirs.sort((x, y) => x.localeCompare(y))) {
+          if (files.length + dirs.length >= max || Date.now() > deadline) { truncated = true; return; }
+          dirs.push(sub);
+          if (depth < maxDepth) await walk(sub, depth + 1);
+          else if (limits.depth === undefined) truncated = true;
         }
       };
-      await walk(base.join("/"), base.length);
+      await walk(base.join("/"), 0);
       return { files, dirs, truncated, missing: false };
     } catch (error) {
       if (isEnoent(error)) {

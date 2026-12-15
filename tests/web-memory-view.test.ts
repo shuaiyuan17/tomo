@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { linkSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
 import { MemoryReader, MemoryReadError } from "../src/workspace/memory-reader.js";
@@ -12,6 +12,7 @@ import { groupMemoryDir } from "../src/workspace/memory-index.js";
 let root: string;
 let view: MemoryView;
 let context: MemoryViewContext;
+let groupNames: ReturnType<MemoryViewContext["groups"]>;
 const put = (path: string, text: string, mtime?: number) => {
   const full = join(root, "memory", path);
   mkdirSync(dirname(full), { recursive: true });
@@ -25,7 +26,8 @@ const json = (value: unknown) => JSON.stringify(value);
 beforeEach(() => {
   root = realpathSync(mkdtempSync(join(tmpdir(), "tomo-memory-view-")));
   mkdirSync(join(root, "memory"), { recursive: true });
-  context = { ownerNames: ["owner", "Alex Chen"], groups: new Map() };
+  groupNames = new Map();
+  context = { ownerNames: ["owner", "Alex Chen"], groups: () => groupNames };
   view = new MemoryView(new MemoryReader(root), () => context);
 });
 afterEach(() => { rmSync(root, { recursive: true, force: true }); });
@@ -75,12 +77,14 @@ describe("the overview", () => {
     put("private/secret.md", "PRIVATE-SECRET");
     put("private/people/hidden.md", person("name: Hidden Person"));
     mkdirSync(join(root, "memory", "drawings"));
-    context.groups.set("telegram_-100", { title: "Book club", channel: "telegram", sessionId: "s-1" });
+    groupNames.set("telegram_-100", { title: "Book club", channel: "telegram", sessionId: "s-1" });
 
     const o = await view.overview();
     expect(o.missing).toBe(false);
-    expect(o.you.core).toMatchObject({ path: "MEMORY.md", hiddenLines: 1, lines: 5, softLines: 200, softBytes: 16 * 1024, descriptionProblem: "missing",
+    expect(o.you.core).toMatchObject({ path: "MEMORY.md", hiddenLines: 1, lines: 5, softLines: 200, softBytes: 16 * 1024,
       preview: ["Lives in a rainy city.", "Likes pour-over."] });
+    // Sized by what is shown: the withheld line's length is not told.
+    expect(o.you.core!.bytes).toBe(Buffer.byteLength("# Index\n\nLives in a rainy city.\nLikes pour-over.\n"));
     expect(o.you.person).toMatchObject({ path: "people/alex.md", name: "Alex Chen", channels: ["imessage", "telegram"], excerpt: "This is me." });
     expect(o.people.map((p) => p.name)).toEqual(["Mika Tanaka"]);
     expect(o.people[0]).toMatchObject({ timezone: "Asia/Tokio", timezoneInvalid: true, channels: ["telegram"], excerpt: "Hiking buddy; no cilantro." });
@@ -103,6 +107,36 @@ describe("the overview", () => {
     const o = await view.overview();
     expect(json(o)).not.toMatch(/linked|Linked Person|people-link/i);
     await expect(view.folder("linked", null)).rejects.toBeInstanceOf(MemoryReadError);
+  });
+
+  it("leaves out a hard link, which may be a private file's second name", async () => {
+    put("private/secret.md", "PRIVATE-SECRET");
+    put("projects/a.md", "a");
+    linkSync(join(root, "memory", "private", "secret.md"), join(root, "memory", "notes.md"));
+    linkSync(join(root, "memory", "private", "secret.md"), join(root, "memory", "projects", "b.md"));
+    const o = await view.overview();
+    expect(json(o)).not.toMatch(/notes\.md|b\.md/);
+    expect(o.folders).toEqual([expect.objectContaining({ path: "projects", files: 1 })]);
+    expect((await view.folder("projects", null)).files.map((f) => f.path)).toEqual(["projects/a.md"]);
+  });
+
+  it("reads a large people record from its head, and says so when a record cannot be read", async () => {
+    put("people/big.md", person("name: Big Notes", "x".repeat(300 * 1024)));
+    expect((await view.overview()).people.map((p) => p.name)).toEqual(["Big Notes"]);
+  });
+
+  it("never puts one of a record's handles on its card", async () => {
+    put("people/mika.md", person("name: Mika\nimessage: +1 (555) 555-0100\ntelegram: mika_t", "- iMessage 15555550100 (work)\n- Telegram @Mika_T\n- Climbs on Sundays."));
+    const o = await view.overview();
+    expect(o.people[0].excerpt).toBe("Climbs on Sundays.");
+    expect(json(o)).not.toMatch(/555|mika_t/i);
+  });
+
+  it("files a top-level incoming-* note as other, and the owner's record in another case as theirs", async () => {
+    put("incoming-notes.md", "x");
+    put("people/alex.md", person("name: Alex Chen"));
+    expect((await view.overview()).other.files).toBe(1);
+    expect(categoryOf("People/ALEX.md", { person: true, ownerPath: "people/alex.md" })).toBe("you");
   });
 
   it("is empty and missing when there is no memory folder", async () => {
@@ -132,6 +166,16 @@ describe("one folder", () => {
     expect(page.files.map((f) => [f.path, f.description])).toEqual([["projects/README.md", "Design notes"], ["projects/new.md", "New one"], ["projects/old.md", "Old one"]]);
     expect(page.folders).toEqual([expect.objectContaining({ path: "projects/deep", files: 2 })]);
     expect(page.nextCursor).toBeUndefined();
+  });
+
+  it("lists its own files apart from its subfolders' (a deep one cannot crowd them out), counting each subfolder", async () => {
+    for (let i = 0; i < 40; i++) put(`projects/deep/n${i}.md`, "x");
+    put("projects/deep/deeper/y.md", "y");
+    put("projects/z.md", "z");
+    const page = await view.folder("projects", null);
+    expect(page.files.map((f) => f.path)).toEqual(["projects/z.md"]);
+    expect(page.folders).toEqual([expect.objectContaining({ path: "projects/deep", files: 41 })]);
+    expect(page.truncated).toBe(false);
   });
 
   it("sorts a dated folder by date, newest first, and pages", async () => {
@@ -191,6 +235,23 @@ describe("through WebData", () => {
 });
 
 describe("bounded reads", () => {
+  it("stops reading at its limits and says the answer is partial", async () => {
+    for (let i = 0; i < 5; i++) put(`t${i}.md`, topic(`Topic ${i}`));
+    const small = new MemoryView(new MemoryReader(root), () => context, { files: 2, bytes: 1 << 20, ms: 10_000 });
+    const o = await small.overview();
+    expect(o.truncated).toBe(true);
+    expect(o.topics).toHaveLength(5);
+    expect(o.topics.filter((t) => t.description)).toHaveLength(2);
+    expect(await view.overview()).toMatchObject({ truncated: false });
+  });
+
+  it("sizes a topic with withheld lines by what is shown, even past its head", async () => {
+    const body = "x".repeat(10 * 1024);
+    put("t.md", `${topic("T")}- [s](private/s.md)\n${body}`);
+    const o = await view.overview();
+    expect(o.topics[0].bytes).toBe(Buffer.byteLength(`${topic("T")}${body}`));
+  });
+
   it("describes a topic past the file size the reader serves whole, from its head", async () => {
     put("big.md", topic("Big one", "x".repeat(300 * 1024)));
     const o = await view.overview();

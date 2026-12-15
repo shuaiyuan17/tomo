@@ -264,16 +264,21 @@ export class WebData {
    */
   private memoryContext(): MemoryViewContext {
     const owner = this.options.owner;
-    const groups: MemoryViewContext["groups"] = new Map();
-    let entries: ReturnType<typeof SessionStore.readSnapshot> = [];
-    try { entries = SessionStore.readSnapshot(this.options.sessionsDir, this.options.sdkSessionsDir); } catch { /* names only: the page shows folders without */ }
-    for (const entry of entries) {
-      if (!isGroupSessionKey(entry.channelKey)) continue;
-      const dir = groupMemoryDir(entry.channelKey).slice(GROUPS_MEMORY_SUBDIR.length + 1);
-      const channel = parseRawSessionKey(entry.channelKey)?.channelName ?? "";
-      groups.set(dir, { ...(entry.chatTitle ? { title: entry.chatTitle } : {}), channel, sessionId: webSessionId(entry.channelKey) });
-    }
-    return { ownerNames: owner ? [owner.name, ...(owner.displayName ? [owner.displayName] : [])] : [], groups };
+    return {
+      ownerNames: owner ? [owner.name, ...(owner.displayName ? [owner.displayName] : [])] : [],
+      groups: () => {
+        const groups: ReturnType<MemoryViewContext["groups"]> = new Map();
+        let entries: ReturnType<typeof SessionStore.readSnapshot> = [];
+        try { entries = SessionStore.readSnapshot(this.options.sessionsDir, this.options.sdkSessionsDir); } catch { /* names only: the page shows folders without */ }
+        for (const entry of entries) {
+          if (!isGroupSessionKey(entry.channelKey)) continue;
+          const dir = groupMemoryDir(entry.channelKey).slice(GROUPS_MEMORY_SUBDIR.length + 1);
+          const channel = parseRawSessionKey(entry.channelKey)?.channelName ?? "";
+          groups.set(dir, { ...(entry.chatTitle ? { title: entry.chatTitle } : {}), channel, sessionId: webSessionId(entry.channelKey) });
+        }
+        return groups;
+      },
+    };
   }
 
   /**

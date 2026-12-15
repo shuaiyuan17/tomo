@@ -719,7 +719,7 @@ export interface WebMemoryFile {
   path: string; content: string; modifiedAt: number; hiddenLines: number;
   /** The frontmatter `description:`; absent when there is none (and on older daemons). */
   description?: string;
-  /** Where the Memory page files it (`src/workspace/memory-overview.ts`); absent on older daemons. */
+  /** Where the Memory page files it (`src/web/memory-view.ts`); absent on older daemons. */
   category?: WebMemoryCategory;
   /** The parsed people record, when `category` is `person` or the owner's own card. */
   person?: WebMemoryPerson;

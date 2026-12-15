@@ -185,7 +185,7 @@ describe("McpOAuthManager", () => {
         args: ["server.js"],
       },
     });
-    expect(errors).toEqual([{ name: "broken", message: "network down" }]);
+    expect(errors).toEqual([{ name: "broken", message: "MCP OAuth: the provider could not be reached or is having trouble" }]);
     expect(manager.getServerStatuses({
       broken: {
         server: { type: "http", url: "https://broken.example/mcp" },
@@ -199,7 +199,7 @@ describe("McpOAuthManager", () => {
     })[0]).toMatchObject({
       state: "auth-failed",
       authRequired: true,
-      lastError: "network down",
+      lastError: { kind: "unavailable", server: "broken" },
     });
   });
 
@@ -289,7 +289,7 @@ describe("McpOAuthManager", () => {
     }, async () => {});
 
     expect(servers).toEqual({});
-    expect(errors).toEqual(["no OAuth token store exists"]);
+    expect(errors).toEqual(["MCP OAuth: the provider could not be reached or is having trouble"]);
     expect(existsSync(join(secretsDir, "mcp-oauth.json"))).toBe(false);
     expect(readFileSync(keychainPath, "utf-8")).toContain("\"entries\"");
   });
@@ -438,7 +438,7 @@ describe("McpOAuthManager", () => {
     expect(authorizeCalls).toBe(1);
 
     rejectAuthorize(new Error("login abandoned"));
-    await expect(authFailed).resolves.toEqual({ name: "cloudflare-api", message: "login abandoned" });
+    await expect(authFailed).resolves.toEqual({ name: "cloudflare-api", message: "MCP OAuth: the sign-in link could not be sent" });
   });
 
   it("completes a remote localhost callback pasted into chat and rejects replay", async () => {
@@ -743,7 +743,7 @@ describe("McpOAuthManager", () => {
       expect(manager.getServerStatuses(servers)).toMatchObject([{
         name: "cloudflare-api",
         state: "auth-failed",
-        lastError: expect.stringContaining("400"),
+        lastError: { kind: "other", status: 400 },
       }]);
     });
 
@@ -1036,6 +1036,32 @@ describe("McpOAuthManager", () => {
 // inside a 'request' listener, which makes it an uncaughtException and takes
 // the daemon with it.
 // ---------------------------------------------------------------------------
+
+describe("McpOAuthManager: a sign-in refused before its link is out", () => {
+  it("fails the sign-in without an unhandled rejection", async () => {
+    resetDir();
+    const unhandled = vi.fn();
+    process.on("unhandledRejection", unhandled);
+    try {
+      const failed = vi.fn();
+      const manager = new McpOAuthManager({ workspaceDir: TEST_DIR, fetchImpl: async () => metadataResponse(), onServerAuthError: failed });
+      const servers: Record<string, ExternalMcpServerConfig> = {
+        docs: { server: { type: "http", url: "https://docs.example/mcp" }, oauth: { authorizationServer: "https://auth.example", clientId: "client-123", scopes: [], tokenStoreKey: "docs" } },
+      };
+      await manager.buildServersWithAuth(servers, async (_name, url) => {
+        const back = new URL(new URL(url).searchParams.get("redirect_uri")!);
+        back.searchParams.set("error", "access_denied");
+        await fetch(back);
+        // Longer than it takes Node to report one.
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      });
+      expect(failed).toHaveBeenCalledWith("docs", expect.objectContaining({ kind: "access_denied" }));
+      expect(unhandled).not.toHaveBeenCalled();
+    } finally {
+      process.off("unhandledRejection", unhandled);
+    }
+  });
+});
 
 describe("McpOAuthManager: a token store it cannot read", () => {
   type Write = { writeToken(key: string, token: unknown): void; writeTokenIfUnchanged(key: string, token: unknown, revision: number): boolean };

@@ -4,14 +4,16 @@ import { TodoStoreConflictError, TodoStoreReadError } from "../todos/store.js";
 import { RewindError } from "../agent/session-rewind.js";
 import { ClaudeLoginError } from "../agent/claude-login.js";
 import { McpLoginError } from "../mcp/oauth.js";
-import { ownerLocale, ownerT, type Locale, type OwnerT } from "./index.js";
+import { McpOAuthError } from "../mcp/oauth-errors.js";
+import { ownerLocale, ownerT, type Locale, type OwnerT, type OwnerText } from "./index.js";
 
 /**
  * An error as the owner reads it inside a reply ("Could not rewind: …").
  * Our own failures carry a kind and are translated; their English text is
- * the error's `.message`, unchanged. Anything else (an OS, SDK, HTTP or
- * OAuth-provider error, or a value of theirs inside ours) is that system's
- * own words, shown as written: `shortErrorMessage`.
+ * the error's `.message`, unchanged. Anything else (an OS, SDK or HTTP
+ * error, or a value of theirs inside ours) is that system's own words, shown
+ * as written: `shortErrorMessage`. An MCP OAuth provider's never get here:
+ * src/mcp/oauth-errors.ts.
  */
 export function errorDetail(err: unknown, locale: Locale = ownerLocale()): string {
   const t = ownerT("errors", locale);
@@ -25,6 +27,7 @@ export function errorDetail(err: unknown, locale: Locale = ownerLocale()): strin
   if (err instanceof RewindError) return rewindText(t, err);
   if (err instanceof ClaudeLoginError) return claudeLoginText(t, err);
   if (err instanceof McpLoginError) return mcpLoginText(t, err);
+  if (err instanceof McpOAuthError) return mcpOAuthReason(t, err);
   return shortErrorMessage(err);
 }
 
@@ -76,5 +79,49 @@ function mcpLoginText(t: OwnerT<"errors">, err: McpLoginError): string {
     case "no_oauth": return t("mcpLogin.noOAuth", { server: err.server });
     case "no_headers": return t("mcpLogin.noHeaders", { server: err.server });
     case "not_interactive": return t("mcpLogin.notInteractive", { server: err.server });
+  }
+}
+
+function mcpOAuthReason(t: OwnerT<"errors">, err: McpOAuthError): string {
+  switch (err.kind) {
+    case "access_denied": return t("mcpOAuth.accessDenied");
+    case "invalid_client": return t("mcpOAuth.invalidClient");
+    case "invalid_grant": return t("mcpOAuth.invalidGrant");
+    case "invalid_scope": return t("mcpOAuth.invalidScope");
+    case "request_refused": return t("mcpOAuth.requestRefused");
+    case "unavailable": return t("mcpOAuth.unavailable");
+    case "discovery_failed": return t("mcpOAuth.discoveryFailed");
+    case "client_registration": return t("mcpOAuth.clientRegistration");
+    case "bad_response": return t("mcpOAuth.badResponse");
+    case "bad_callback": return t("mcpOAuth.badCallback");
+    case "timed_out": return t("mcpOAuth.timedOut");
+    case "callback_listener": return t("mcpOAuth.callbackListener");
+    case "token_store": return t("mcpOAuth.tokenStore");
+    case "link_not_sent": return t("mcpOAuth.linkNotSent");
+    case "incomplete": return t("mcpOAuth.incomplete");
+    case "other": return t("mcpOAuth.other");
+  }
+}
+
+/** What the owner can do about a failed MCP sign-in, a line to put under the reason. */
+export function mcpOAuthNextStep(err: McpOAuthError, server: string, locale: Locale = ownerLocale()): OwnerText {
+  const t = ownerT("errors", locale);
+  switch (err.kind) {
+    case "invalid_client": return t("mcpOAuthNext.client", { server });
+    case "unavailable": return t("mcpOAuthNext.later", { server });
+    case "token_store": return t("mcpOAuthNext.tokenStore", { server });
+    case "invalid_scope":
+    case "request_refused":
+    case "discovery_failed":
+    case "client_registration":
+    case "callback_listener": return t("mcpOAuthNext.settings", { server });
+    case "access_denied":
+    case "invalid_grant":
+    case "bad_response":
+    case "bad_callback":
+    case "timed_out":
+    case "link_not_sent":
+    case "incomplete":
+    case "other": return t("mcpOAuthNext.login", { server });
   }
 }

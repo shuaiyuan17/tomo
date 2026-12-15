@@ -823,7 +823,8 @@ describe.skipIf(!installed)("a group's session on the pinned @opencode/sdk", () 
       try { execFileSync("pkill", ["-f", flipper]); } catch { /* already gone */ }
       expect(leaked).toBe(0);
       // No link was ever made: nothing in the folder is one (a failed `ln -sfn` only removed the file).
-      expect(readdirSync(dir).filter((name) => lstatSync(join(dir, name)).isSymbolicLink())).toEqual([]);
+      // Read with their types: the flipper may still be renaming f.txt between a listing and an lstat.
+      expect(readdirSync(dir, { withFileTypes: true }).filter((entry) => entry.isSymbolicLink()).map((entry) => entry.name)).toEqual([]);
       rmSync(dir, { recursive: true, force: true });
     }, 180_000);
 

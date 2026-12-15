@@ -30,7 +30,8 @@ const { MEMORY_WRITE_TOOL_NAMES } = await import("../src/mcp/memory-tools.js");
 const { PRIVATE_MEMORY_SUBJECTS, NEVER_STORE_ITEMS, PROVENANCE_SAID, PROVENANCE_INFERRED, PROVENANCE_FROM } = await import("../src/workspace/memory-rules.js");
 const { memoryVerifyLedgerRow } = await import("../src/usage/ledger.js");
 const { log } = await import("../src/logger.js");
-const { memoryVerifyDryRun, verifyDbNotReady } = await import("../src/cli/memory-verify.js");
+const { config } = await import("../src/config.js");
+const { memoryVerifyDryRun, memoryVerifyNow, verifyDbNotReady } = await import("../src/cli/memory-verify.js");
 const { TOMO_DB_MIGRATIONS } = await import("../src/db/schema.js");
 
 type RuntimeTool = ReturnType<typeof buildVerifyTools>[number];
@@ -951,6 +952,17 @@ describe("tomo memory verify: the database it runs on", () => {
     writer().writeFile(OWNER, "a.md", topic("- a\n"), "new");
     setVersion(latest - 1);
     expect(verifyDbNotReady(dbPath)).toEqual({ text: "The nightly check is not in the database yet: it starts once Tomo runs this version (restart it).", exitCode: 0 });
+    expect(version()).toBe(latest - 1);
+  });
+
+  it("the command itself asks first: an older database is left at its version", async () => {
+    writer().writeFile(OWNER, "a.md", topic("- a\n"), "new");
+    setVersion(latest - 1);
+    const saved = config.dbPath;
+    config.dbPath = dbPath;
+    try {
+      expect((await memoryVerifyNow()).text).toContain("restart it");
+    } finally { config.dbPath = saved; }
     expect(version()).toBe(latest - 1);
   });
 

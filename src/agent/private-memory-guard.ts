@@ -8,7 +8,8 @@ import { loadedSettingsFiles } from "./setting-sources.js";
 import { barredSearch, callIsBarredSearch, callIsHomeWrite, callReachesHarnessData, callReachesOtherGroupMemory, callReachesPrivateMemory, isHarnessDataAccess, isHomeWrite, isOtherGroupMemoryAccess, isPrivateMemoryAccess, otherGroupMemoryDirs, SEARCH_TOOLS, SEND_MESSAGE_TOOL } from "./private-memory-access.js";
 import { GROUPS_MEMORY_SUBDIR, groupMemoryDir } from "../workspace/memory-index.js";
 export { barredSearch, isHarnessDataAccess, isHomeWrite, isPrivateMemoryAccess, SEARCH_TOOLS, SEND_MESSAGE_TOOL };
-import { join } from "node:path";
+import { lstatSync, realpathSync } from "node:fs";
+import { join, resolve } from "node:path";
 import { landsInPrivate } from "./private-memory-reach.js";
 import { expandTilde } from "./bash-write-targets.js";
 import { callGroupPathDenial, groupPathDenial, groupPathDenialReason, groupPathPolicy, permanentGrantDenial, type GroupPathPolicy, type GroupSandboxConfig, type GroupSandboxEntry } from "./group-fs-policy.js";
@@ -489,6 +490,14 @@ export function attachmentBarredFor(
   return groupPathDenial("Read", { file_path: expandTilde(path) }, config.workspaceDir, groupPolicy(group?.entry, undefined, group?.key)) !== null;
 }
 
+/** Is `dir` (`rel` under memory/) itself there, reached through no link below memory/, or not made yet? */
+function reallyAt(dir: string, rel: string): boolean {
+  try {
+    if (lstatSync(dir, { throwIfNoEntry: false }) === undefined) return true;
+    return realpathSync(dir) === join(realpathSync(MEMORY_DIR), rel);
+  } catch { return false; }
+}
+
 /**
  * For `request_permission`: is the (resolved) `path` already within the
  * group's reach for `access`, never grantable to any group, or worth asking
@@ -503,7 +512,11 @@ export function assessGroupPermission(entry: GroupSandboxEntry | undefined, path
   // no grant changes either. Without a group key no folder is the turn's own.
   const ownGroupDir = groupKey ? groupMemoryDir(groupKey) : undefined;
   const groupCtx = { cwd: config.workspaceDir, memoryDir: MEMORY_DIR, ownGroupDir, otherGroupDirs: otherGroupMemoryDirs(MEMORY_DIR, ownGroupDir) };
-  if (isOtherGroupMemoryAccess(access === "write" ? "Write" : "Read", { file_path: path }, groupCtx)) {
+  // The own folder itself, where it really is (not a link to somewhere else),
+  // is not another group's, though the guard refuses naming it whole.
+  const ownDir = ownGroupDir ? join(MEMORY_DIR, ownGroupDir) : undefined;
+  const isOwnDir = ownDir !== undefined && resolve(config.workspaceDir, expandTilde(path)) === ownDir && reallyAt(ownDir, ownGroupDir!);
+  if (!isOwnDir && isOtherGroupMemoryAccess(access === "write" ? "Write" : "Read", { file_path: path }, groupCtx)) {
     return { verdict: "never", reason: `${path} is another group chat's memory folder, which no group may be granted` };
   }
   if (entry?.unsandboxed) return { verdict: "allowed" };

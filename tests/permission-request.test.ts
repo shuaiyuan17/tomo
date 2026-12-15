@@ -1,6 +1,6 @@
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 
@@ -283,9 +283,21 @@ describe("the tool's input", () => {
       }
       expect(h.dm.sent).toEqual([]);
       // The group's own folder is within its reach.
-      const own = join(fx.ws, "memory", "groups", "telegram_-100777", "notes.md");
-      expect(await h.broker.request({ sessionKey: GROUP, groupKey: GROUP, path: own, access: "read", reason: "x" }))
+      const ownDir = join(fx.ws, "memory", "groups", "telegram_-100777");
+      // Before the group saved anything, too.
+      expect(await h.broker.request({ sessionKey: GROUP, groupKey: GROUP, path: ownDir, access: "read", reason: "x" }))
         .toMatchObject({ status: "already_allowed" });
+      mkdirSync(ownDir, { recursive: true });
+      for (const path of [join(ownDir, "notes.md"), ownDir]) {
+        expect(await h.broker.request({ sessionKey: GROUP, groupKey: GROUP, path, access: "read", reason: "x" }), path)
+          .toMatchObject({ status: "already_allowed" });
+      }
+      // Not when it is a link to another group's.
+      rmSync(ownDir, { recursive: true, force: true });
+      symlinkSync(other, ownDir);
+      expect(await h.broker.request({ sessionKey: GROUP, groupKey: GROUP, path: ownDir, access: "read", reason: "x" }))
+        .toMatchObject({ status: "denied" });
+      expect(assessGroupPermission({ unsandboxed: true, extraRead: [], extraWrite: [] }, ownDir, "read", GROUP).verdict).toBe("never");
     } finally {
       rmSync(join(fx.ws, "memory", "groups"), { recursive: true, force: true });
     }

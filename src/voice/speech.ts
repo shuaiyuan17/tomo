@@ -121,7 +121,6 @@ function isExecutableFile(path: string): boolean {
   }
 }
 
-/** The helper did not run at all: spawn refused it (ENOENT, EACCES, a bad binary). */
 /**
  * Spawn errors that say the system was short of a resource at that moment
  * (processes, file descriptors, memory), not that the helper is bad: this one

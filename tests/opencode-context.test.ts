@@ -298,9 +298,23 @@ describe("OpencodeContextStore", () => {
     try {
       expect(() => store.read("k", "ses_e")).toThrow(/cannot be read/);
       expect(() => readOpencodeSummaryBlocks(sub, "k", "ses_e")).toThrow(ContextStoreError);
+    } finally {
+      chmodSync(sub, 0o700);
+    }
+  });
+
+  it("keeps the last good state of a record that cannot be read", () => {
+    const sub = join(dir, "eacces-last-good");
+    const store = new OpencodeContextStore(sub);
+    store.write("k", "ses_e", { blocks: [block()] });
+    chmodSync(sub, 0o000);
+    try {
       // Unreadable, not damaged: what was last written is kept as the last good state.
       const err = (() => { try { store.read("k", "ses_e"); } catch (e) { return e as ContextStoreError; } return undefined; })();
       expect(err?.unreadable).toBe(true);
+      expect(store.lastGood("k", "ses_e")?.blocks).toHaveLength(1);
+      // Nor does a write that fails lose it.
+      expect(() => store.write("k", "ses_e", { blocks: [] })).toThrow();
       expect(store.lastGood("k", "ses_e")?.blocks).toHaveLength(1);
     } finally {
       chmodSync(sub, 0o700);

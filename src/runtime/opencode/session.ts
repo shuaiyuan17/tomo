@@ -514,6 +514,9 @@ export class OpencodeSession implements RuntimeSession {
   private async handle(item: PumpItem): Promise<void> {
     if (item.kind === "lost") {
       if (!this.alive || !this.current) return;
+      // Nothing of this turn is at the host: it waits for the stream to come back (`dispatch`), and the pump says `lost`
+      // again for every try that fails meanwhile.
+      if (!this.current.promptSent) return;
       log.error({ err: item.error, session: this.deps.key }, "OpenCode: the event stream was lost during a turn; the turn fails and the session closes");
       this.giveUp(new SdkResultError("I lost track of that turn (the event stream was lost), so I stopped it.", "error_during_execution", [item.error.message], this.current.steps));
       return;

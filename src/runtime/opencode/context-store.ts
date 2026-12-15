@@ -153,7 +153,7 @@ export class OpencodeContextStore {
   /** Replace the record. Creates the directory on first use. */
   write(key: string, sessionID: string, state: ContextState): void {
     const path = this.path(key, sessionID);
-    this.cache.delete(path);
+    // A write that fails leaves the cache as it is: it is served only for the file it was read from, or as `lastGood`.
     validState(state, path);
     mkdirSync(this.dir, { recursive: true, mode: 0o700 });
     const frozen = freeze(state);

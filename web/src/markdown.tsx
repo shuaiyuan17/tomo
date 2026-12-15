@@ -1,4 +1,5 @@
 import { memo } from "react";
+import type { Nodes, Parent, Root, Text as MdText } from "mdast";
 import Markdown, { type Components } from "react-markdown";
 import remarkBreaks from "remark-breaks";
 import { gfmFromMarkdown } from "mdast-util-gfm";
@@ -47,4 +48,41 @@ export const Text = memo(function Text({ children, breaks = false }: { children:
   // Subscribed, so a language switch re-words its image and checkbox labels and the code copy button.
   useTranslation();
   return <Markdown remarkPlugins={breaks ? PLUGINS_WITH_BREAKS : PLUGINS} skipHtml components={markdownComponents}>{children}</Markdown>;
+});
+
+/**
+ * Memory's own marks, as small labels: the source tags the memory rules
+ * write (`[said]`, `[inferred]`, `[from:…]`) and ISO dates, in monospace.
+ * Only plain text is touched (never code or a link's target); a tag shows
+ * without its brackets (the label is the bracket), every word as written.
+ */
+const MEMORY_MARK = /\[(said|inferred|from:[^\]\n]{1,60})\]|\b(\d{4}-\d{2}-\d{2})\b/g;
+function markText(node: MdText): MdText[] {
+  const out: MdText[] = [];
+  let at = 0;
+  for (const match of node.value.matchAll(MEMORY_MARK)) {
+    if (match.index > at) out.push({ type: "text", value: node.value.slice(at, match.index) });
+    out.push({ type: "text", value: match[1] ?? match[2], data: { hName: "span", hProperties: { className: match[1] ? ["memory-source"] : ["memory-date"] } } });
+    at = match.index + match[0].length;
+  }
+  if (!out.length) return [node];
+  if (at < node.value.length) out.push({ type: "text", value: node.value.slice(at) });
+  return out;
+}
+function markTree(node: Nodes): void {
+  if (!("children" in node)) return;
+  const parent = node as Parent;
+  parent.children = parent.children.flatMap((child): Parent["children"] => {
+    if (child.type === "text") return markText(child);
+    if (child.type !== "link" && child.type !== "linkReference") markTree(child);
+    return [child];
+  }) as Parent["children"];
+}
+function remarkMemoryMarks() { return (tree: Root) => { markTree(tree); }; }
+const MEMORY_PLUGINS = [remarkGfm, remarkMemoryMarks];
+
+/** A memory file as markdown, like {@link Text}, with its source tags and dates as small labels. */
+export const MemoryText = memo(function MemoryText({ children }: { children: string }) {
+  useTranslation();
+  return <Markdown remarkPlugins={MEMORY_PLUGINS} skipHtml components={markdownComponents}>{children}</Markdown>;
 });

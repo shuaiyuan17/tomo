@@ -23,8 +23,36 @@ export const study = {
   memory: {
     missing: "The workspace has no memory folder yet.", search: "Search memory", clearSearch: "Clear search", noMatches: "No matches.",
     searchTruncated: "Showing the first matches only.", treeTruncated: "The tree is large; only part of it is listed.",
-    choose: "Choose a file to read it.", updated: "Updated {{when}}",
+    updated: "Updated {{when}}",
     hiddenLines_one: "{{count}} line links to private memory and is not shown.", hiddenLines_other: "{{count}} lines link to private memory and are not shown.",
+    searchHint: "Search memory (journals are not searched)",
+    allOf: "All: {{section}}",
+    home: "Memory", back: "Back", all: "All", showMore: "Show more", yesterday: "Yesterday", staleFolder: "Part of this folder could not be read.", retry: "Try again",
+    partial: "Memory is large: part of it is not shown here.",
+    section: {
+      you: "You", people: "People", groups: "Groups", topics: "Topics", folders: "Folders", journals: "Journal", other: "Other", tree: "All files",
+    },
+    sectionNote: {
+      you: "What every conversation carries", groups: "What group chats saved, by group name", folders: "A folder's README says what it holds",
+      other: "What fits no section", people_one: "{{count}} person", people_other: "{{count}} people",
+      topics_one: "{{count}} file · newest first", topics_other: "{{count}} files · newest first",
+    },
+    you: {
+      title: "What {{agent}} remembers about you", lines: "{{lines}} / {{soft}} lines · {{size}} / {{softSize}} KB",
+      private: "Private memory is not shown on the web", ownCard: "Your own people record", budget: "Lines used of the core's budget",
+    },
+    person: {
+      noChannels: "No chat account bound", badTimezone: "Time zone is not valid",
+      name: "Name", aliases: "Also called", timezone: "Time zone", channels: "Chats",
+    },
+    group: { noConversation: "No conversation found for this group", meta: "{{channel}} · {{files}}" },
+    files_one: "{{count}} file", files_other: "{{count}} files",
+    noDescription: "No description yet: {{agent}} doesn't know when to read it", noDescriptionShort: "No description",
+    journal: { summary_one: "{{path}} · {{count}} entry · latest {{date}}", summary_other: "{{path}} · {{count}} entries · latest {{date}}", earlier_one: "{{count}} earlier…", earlier_other: "{{count}} earlier…", byMonth: "By month" },
+    other: { tree: "File tree", treeNote: "Every public file, as folders", archive: "Archive", archived_one: "{{count}} file no longer in use", archived_other: "{{count}} files no longer in use", loose_one: "{{count}} file fits no section", loose_other: "{{count}} files fit no section" },
+    subfolders: "Folders",
+    otherFields_one: "{{count}} more field", otherFields_other: "{{count}} more fields",
+    channel: { telegram: "Telegram", imessage: "iMessage" },
   },
   mcp: {
     status: { connected: "Connected", failed: "Failed", needsAuth: "Needs sign-in", pending: "Connecting", disabled: "Disabled", noAnswer: "Did not answer" },

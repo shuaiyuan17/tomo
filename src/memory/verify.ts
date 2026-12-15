@@ -113,6 +113,7 @@ export interface MemoryVerifyDeps {
   nightMaxBytes?: number;
   chunkMaxBytes?: number;
   chunkMaxRows?: number;
+  /** Names the zone in the sessions' time line only: the local time and weekday are the process's (`currentTimeLine`, verify-prompt.ts). */
   timeZone?: string;
 }
 

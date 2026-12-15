@@ -82,6 +82,23 @@ describe("AppleSpeechEngine", () => {
     expect(exec.calls.slice(before).map((c) => c.file.endsWith("swiftc") ? "build" : c.args[0])).toEqual(["transcribe", "build", "transcribe"]);
   });
 
+  it.each(["EAGAIN", "EMFILE", "ENFILE", "ENOMEM"])("a spawn that fails for want of a resource (%s) fails that one call: the helper is kept, not rebuilt", async (errno) => {
+    let busy = false;
+    const exec = fakeExec(() => busy
+      ? { code: null, stdout: "", stderr: `spawn ${errno}`, timedOut: false, spawnError: errno }
+      : ok('{"text":"hi","locale":"en-US"}'));
+    const engine = new AppleSpeechEngine({ tomoHome: home, platform: "darwin", developerTools: hasTools, source, exec, ffmpeg: null });
+    expect(await engine.transcribe("/a.caf", "en-US")).toMatchObject({ ok: true });
+    const bin = exec.calls.find((c) => c.args[0] === "transcribe")!.file;
+    busy = true;
+    expect(await engine.transcribe("/b.caf", "en-US")).toMatchObject({ ok: false });
+    expect(isExecutable(bin)).toBe(true);
+    busy = false;
+    // The next message runs the same helper at once: no rebuild, no ten-minute pause.
+    expect(await engine.transcribe("/c.caf", "en-US")).toMatchObject({ ok: true });
+    expect(exec.calls.filter((c) => c.file.endsWith("swiftc"))).toHaveLength(1);
+  });
+
   it("two runs that cannot launch the same helper share one rebuild; the later one does not delete it", async () => {
     let rebuilt!: () => void;
     const rebuiltOnce = new Promise<void>((resolve) => { rebuilt = resolve; });

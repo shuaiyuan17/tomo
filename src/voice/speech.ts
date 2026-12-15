@@ -154,9 +154,18 @@ function isExecutableFile(path: string): boolean {
   }
 }
 
-/** The helper did not run at all: spawn refused it (ENOENT, EACCES, a bad binary). */
+/**
+ * Spawn errors that say the system was short of a resource at that moment
+ * (processes, file descriptors, memory), not that the helper is bad: this one
+ * call fails, and the helper is neither deleted nor rebuilt (a rebuild under
+ * the same pressure would most likely fail too, and turn transcription off
+ * for COMPILE_RETRY_MS).
+ */
+const TRANSIENT_SPAWN_ERRORS: ReadonlySet<string> = new Set(["EAGAIN", "EMFILE", "ENFILE", "ENOMEM"]);
+
+/** The helper itself would not start (missing, not executable, refused by the system): worth one rebuild. */
 function launchFailed(result: ExecResult): boolean {
-  return result.spawnError !== undefined;
+  return result.spawnError !== undefined && !TRANSIENT_SPAWN_ERRORS.has(result.spawnError);
 }
 
 function parseJsonLine(stdout: string): Record<string, unknown> | null {

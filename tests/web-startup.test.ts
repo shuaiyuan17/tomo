@@ -74,6 +74,10 @@ vi.mock("../src/watch/server.js", () => ({ WatchServer: class extends fixture.pa
 vi.mock("../src/disk-guard.js", async (original) => ({ ...await original<typeof import("../src/disk-guard.js")>(), DiskGuard: class extends fixture.part("disk") {} }));
 vi.mock("../src/watch/snapshot.js", () => ({ buildWatchSnapshot: () => ({}) }));
 vi.mock("../src/restart-request.js", () => ({ sweepStaleRestartRequests: () => {} }));
+vi.mock("../src/voice/reply.js", async (original) => ({ ...await original<typeof import("../src/voice/reply.js")>(), SayVoiceSynthesizer: class {
+  startSweeping() { fixture.lifecycle.push("voice-sweep start"); }
+  stopSweeping() { fixture.lifecycle.push("voice-sweep stop"); }
+} }));
 
 import { startCommand } from "../src/cli/start.js";
 import { watchBus } from "../src/watch/bus.js";
@@ -110,7 +114,7 @@ it("starts every background part, and on SIGTERM stops each of them before the a
   const exit = vi.spyOn(process, "exit").mockImplementation((() => { fixture.lifecycle.push("exit"); }) as () => never);
   try {
     await startCommand.parseAsync(["--foreground"], { from: "user" });
-    const parts = ["continuity", "version", "rollup", "memory-verify", "disk", "cron", "pets", "watch"];
+    const parts = ["continuity", "version", "rollup", "memory-verify", "disk", "cron", "pets", "watch", "voice-sweep"];
     expect(fixture.lifecycle.filter((line) => line.endsWith(" start")).sort()).toEqual([...parts, "agent"].map((name) => `${name} start`).sort());
     // Jobs may fire the moment a scheduler starts, so the agent is up first.
     for (const name of ["cron", "pets", "memory-verify"]) expect(fixture.lifecycle.indexOf(`${name} start`)).toBeGreaterThan(fixture.lifecycle.indexOf("agent start"));

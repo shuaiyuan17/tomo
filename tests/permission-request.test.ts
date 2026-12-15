@@ -1,6 +1,6 @@
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 
@@ -128,7 +128,7 @@ function harness(opts: { timeoutMs?: number; chat?: boolean; ids?: boolean; card
   const broker: Broker = new PermissionBroker({
     ledger: new PermissionLedger(LEDGER),
     workspaceDir: fx.ws,
-    assess: (groupKey, sessionKey, path, access) => assessGroupPermission(sandboxFor(broker, sessionKey).groups[groupKey], path, access),
+    assess: (groupKey, sessionKey, path, access) => assessGroupPermission(sandboxFor(broker, sessionKey).groups[groupKey], path, access, groupKey),
     groupChat: (groupKey) => opts.chat === false ? undefined : { channel: dm as never, chatId: groupKey.slice("telegram:".length) },
     card: () => opts.card === false ? undefined : { publish: (requests) => cards.push(requests) },
     isOwnerSender: (_channel, senderId) => senderId === OWNER_ID,
@@ -266,6 +266,60 @@ describe("the tool's input", () => {
     const h = harness();
     expect(await h.broker.request({ sessionKey: GROUP, groupKey: GROUP, path: join(fx.ws, "notes"), access: "write", reason: "x" }))
       .toMatchObject({ status: "already_allowed" });
+  });
+
+  it("never grants another group's memory folder, which the guard refuses, and still reads the group's own", async () => {
+    const h = harness();
+    const other = join(fx.ws, "memory", "groups", "telegram_-100888");
+    mkdirSync(other, { recursive: true });
+    writeFileSync(join(other, "notes.md"), "OTHER GROUP\n");
+    try {
+      // The guard refuses the read itself...
+      expect(await readAllowed(h.broker, join(other, "notes.md"))).toBe(false);
+      // ...so request_permission must not say it is already allowed.
+      for (const path of [other, join(other, "notes.md"), join(fx.ws, "memory", "groups", "telegram_-100999", "x.md")]) {
+        const r = await h.broker.request({ sessionKey: GROUP, groupKey: GROUP, path, access: "read", reason: "x" });
+        expect(r.status, path).toBe("denied");
+      }
+      expect(h.dm.sent).toEqual([]);
+      // The group's own folder is within its reach.
+      const ownDir = join(fx.ws, "memory", "groups", "telegram_-100777");
+      // Before the group saved anything, too.
+      expect(await h.broker.request({ sessionKey: GROUP, groupKey: GROUP, path: ownDir, access: "read", reason: "x" }))
+        .toMatchObject({ status: "already_allowed" });
+      mkdirSync(ownDir, { recursive: true });
+      for (const path of [join(ownDir, "notes.md"), ownDir]) {
+        expect(await h.broker.request({ sessionKey: GROUP, groupKey: GROUP, path, access: "read", reason: "x" }), path)
+          .toMatchObject({ status: "already_allowed" });
+      }
+      // Not when it is a link to another group's.
+      rmSync(ownDir, { recursive: true, force: true });
+      symlinkSync(other, ownDir);
+      expect(await h.broker.request({ sessionKey: GROUP, groupKey: GROUP, path: ownDir, access: "read", reason: "x" }))
+        .toMatchObject({ status: "denied" });
+      expect(assessGroupPermission({ unsandboxed: true, extraRead: [], extraWrite: [] }, ownDir, "read", GROUP).verdict).toBe("never");
+      // Named by its real location (the broker resolves what it is asked), with memory/ reached through a link.
+      rmSync(ownDir);
+      mkdirSync(ownDir);
+      const memory = join(fx.ws, "memory");
+      const moved = join(fx.ws, "memory-moved");
+      renameSync(memory, moved);
+      symlinkSync(moved, memory);
+      try {
+        // Loaded afresh: where memory/ really is is looked up once per process.
+        vi.resetModules();
+        const { assessGroupPermission } = await import("../src/agent/private-memory-guard.js");
+        const full = { unsandboxed: true, extraRead: [], extraWrite: [] };
+        expect(assessGroupPermission(full, join(moved, "groups", "telegram_-100777"), "read", GROUP).verdict).toBe("allowed");
+        expect(assessGroupPermission(full, ownDir, "read", GROUP).verdict).toBe("allowed");
+        expect(assessGroupPermission(full, join(moved, "groups", "telegram_-100888"), "read", GROUP).verdict).toBe("never");
+      } finally {
+        rmSync(memory);
+        renameSync(moved, memory);
+      }
+    } finally {
+      rmSync(join(fx.ws, "memory", "groups"), { recursive: true, force: true });
+    }
   });
 });
 

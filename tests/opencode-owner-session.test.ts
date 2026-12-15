@@ -327,6 +327,23 @@ describe("the owner's conversation on a listed OpenCode model", () => {
   });
 });
 
+describe("a task's own group folder", () => {
+  it("the agent names a group-scoped task's parent group, and none for the owner's task or one with no record", async () => {
+    const { agent } = setup({ runtimes: ON });
+    let parent: string | undefined = GROUP;
+    Object.assign(agent, { subsessions: new Proxy({}, { get: (_target, name) => (name === "parentKeyOf" ? () => parent : () => undefined) }) });
+    const { deps } = (agent as unknown as { liveSessionManager: { deps: { subsessionContext(key: string): { groupScope: boolean; groupKey?: string } } } }).liveSessionManager;
+    expect(deps.subsessionContext("task:s1")).toMatchObject({ groupScope: true, groupKey: GROUP });
+    parent = OWNER;
+    expect(deps.subsessionContext("task:s1")).toMatchObject({ groupScope: false });
+    expect(deps.subsessionContext("task:s1")).not.toHaveProperty("groupKey");
+    parent = undefined;
+    expect(deps.subsessionContext("task:s1")).toMatchObject({ groupScope: true });
+    expect(deps.subsessionContext("task:s1")).not.toHaveProperty("groupKey");
+    await agent.stop();
+  });
+});
+
 describe("everything else stays on Claude", () => {
   it("hands the selector a task's parent and scope: the owner's task on a listed model is chosen for OpenCode, a group's is not", async () => {
     const { agent } = setup({ runtimes: ON });

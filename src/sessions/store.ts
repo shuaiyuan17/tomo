@@ -679,7 +679,7 @@ export class SessionStore {
 
   /**
    * Whether the key has a conversation the next turn resumes: a link on a
-   * runtime this build opens sessions on (SESSION_RUNTIMES). A link on a
+   * runtime the store treats as its own (SESSION_RUNTIMES). A link on a
    * runtime it only knows by name (written by a later build) is not one: the
    * next turn starts a new session, and everyone who asks "is there a
    * conversation" has to agree with that.

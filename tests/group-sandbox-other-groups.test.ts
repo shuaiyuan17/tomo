@@ -81,16 +81,20 @@ afterEach(() => sandboxPresence.reset());
 
 type Result = { hookSpecificOutput?: { permissionDecision?: string; updatedInput?: Record<string, unknown> } };
 type Hook = (input: { tool_name: string; tool_input: unknown }) => Promise<Result>;
-type Turn = "group" | "summoned" | "summoned-mixed";
+type Turn = "group" | "summoned" | "summoned-mixed" | "task" | "task-unscoped";
+const TASK = "task:t1";
 
-/** The guard as a live session builds it: a group's own turn, or a turn the
- *  group steers on the owner's dm: session (alone, or with another chat). */
+/** The guard as a live session builds it: a group's own turn, a turn the
+ *  group steers on the owner's dm: session (alone, or with another chat), or
+ *  a turn of a task the group spawned (its parent known, or not). */
 function hook(turn: Turn, entry?: { unsandboxed?: boolean }): Hook {
   const groups: Record<string, { extraRead: string[]; extraWrite: string[]; unsandboxed: boolean }> =
     entry ? { [GROUP]: { extraRead: [], extraWrite: [], unsandboxed: entry.unsandboxed ?? false } } : {};
   const hooks = (turn === "group"
     ? privateMemoryGuardHooks(GROUP, () => "group-session", () => [], () => ({ groups }), () => GROUP)
-    : privateMemoryGuardHooks(DM, () => "summoned-turn", () => [], () => ({ groups }), () => (turn === "summoned" ? GROUP : MIXED_AUDIENCE_KEY))
+    : turn === "task" || turn === "task-unscoped"
+      ? privateMemoryGuardHooks(TASK, () => "group-session", () => [], () => ({ groups }), () => TASK, undefined, { key: turn === "task" ? GROUP : undefined })
+      : privateMemoryGuardHooks(DM, () => "summoned-turn", () => [], () => ({ groups }), () => (turn === "summoned" ? GROUP : MIXED_AUDIENCE_KEY))
   ) as unknown as { PreToolUse: Array<{ hooks: Hook[] }> };
   return hooks.PreToolUse[0]!.hooks[0]!;
 }
@@ -120,7 +124,7 @@ const carved = (own: string) => `(require-all (subpath ${lit(GROUPS)}) (require-
 describe("the profile: every group's folder but the turn's own", () => {
   // REVERT-CATCHER for the whole change: without the rule these lines are
   // not in the profile.
-  it.each(["group", "summoned"] as const)("%s turn: read and write denied under memory/groups/ except the own folder, after every allow", async (turn) => {
+  it.each(["group", "summoned", "task"] as const)("%s turn: read and write denied under memory/groups/ except the own folder, after every allow", async (turn) => {
     const profile = profileOf(await rewrite(turn, "ls"));
     const read = profile.indexOf(`(deny file-read* ${carved(OWN_DIR)})`);
     const writeRule = profile.indexOf(`(deny file-write* ${carved(OWN_DIR)})`);
@@ -136,8 +140,8 @@ describe("the profile: every group's folder but the turn's own", () => {
     expect(profile.filter((line) => line.includes(OTHER_DIR))).toEqual([]);
   });
 
-  it("a turn with several chats behind it carves out no folder", async () => {
-    const profile = profileOf(await rewrite("summoned-mixed", "ls"));
+  it.each(["summoned-mixed", "task-unscoped"] as const)("a turn with no single group behind it carves out no folder: %s", async (turn) => {
+    const profile = profileOf(await rewrite(turn, "ls"));
     expect(profile).toContain(`(deny file-read* (subpath ${lit(GROUPS)}))`);
     expect(profile).toContain(`(deny file-write* (subpath ${lit(GROUPS)}))`);
     expect(profile).toContain(`(deny file-link (subpath ${lit(GROUPS)}))`);
@@ -149,6 +153,18 @@ describe("the profile: every group's folder but the turn's own", () => {
     const out = await hook(turn, { unsandboxed: true })({ tool_name: "Bash", tool_input: { command: `cat ${OTHER_FILE}` } });
     expect(out.hookSpecificOutput?.updatedInput).toBeUndefined();
     expect(out.hookSpecificOutput?.permissionDecision).toBeUndefined();
+  });
+
+  // A group's task runs on a task: key, which names no group: its own folder
+  // is its parent group's, as the memory tools give it.
+  it("a group's task reads its group's folder with the file tools, and no other group's", async () => {
+    const task = hook("task");
+    expect((await task({ tool_name: "Read", tool_input: { file_path: OWN_FILE } })).hookSpecificOutput?.permissionDecision).toBeUndefined();
+    expect((await task({ tool_name: "Read", tool_input: { file_path: OTHER_FILE } })).hookSpecificOutput?.permissionDecision).toBe("deny");
+    expect((await task({ tool_name: "Read", tool_input: { file_path: join(fx.ws, "memory", "private", "x.md") } })).hookSpecificOutput?.permissionDecision).toBe("deny");
+    // A task whose parent is not known has no own folder.
+    const unscoped = hook("task-unscoped");
+    expect((await unscoped({ tool_name: "Read", tool_input: { file_path: OWN_FILE } })).hookSpecificOutput?.permissionDecision).toBe("deny");
   });
 
   it("memory/groups/ and everything above it may not be renamed", () => {
@@ -275,7 +291,7 @@ describe.runIf(sandboxRuns)("another group's folder from a group shell, executed
     for (const what of ["cp", "link", "hard", "moved"]) rmSync(tmpName(what), { recursive: true, force: true });
   });
 
-  describe.each(["group", "summoned"] as const)("%s turn", (turn) => {
+  describe.each(["group", "summoned", "task"] as const)("%s turn", (turn) => {
     it("reads its own folder", async () => {
       const r = await exec(turn, `cat memory/groups/${ownName}/g.md && grep -r OWN memory/groups/${ownName}`);
       expect(r.code).toBe(0);

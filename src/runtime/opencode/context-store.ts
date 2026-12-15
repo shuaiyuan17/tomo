@@ -84,11 +84,6 @@ export interface ContextState {
 
 export const EMPTY_CONTEXT: ContextState = Object.freeze({ blocks: Object.freeze([]) as readonly ContextBlock[] });
 
-/** The end of the newest stretch a block covers: the "covered through" mark. Undefined with no block. */
-export function coveredThrough(state: ContextState): string | undefined {
-  return state.blocks.at(-1)?.lastId;
-}
-
 const FORMAT = 1;
 
 export class ContextStoreError extends Error {
@@ -177,15 +172,6 @@ export class OpencodeContextStore {
       return undefined;
     }
   }
-}
-
-/**
- * The summary blocks of a conversation, oldest first: what a hand-off to
- * another runtime can carry over (PR 3.6). Empty when there is no record.
- * Throws `ContextStoreError` for a record that cannot be read.
- */
-export function readOpencodeSummaryBlocks(dir: string, key: string, sessionID: string): ContextBlock[] {
-  return readContextFile(contextFilePath(dir, key, sessionID), key, sessionID).state.blocks.map((block) => ({ ...block }));
 }
 
 /** A file per key and conversation. The key is hashed: it holds a chat's id, which has no place in a file name. */

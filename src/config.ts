@@ -1122,7 +1122,7 @@ function parseVoiceConfig(raw: unknown): VoiceConfig {
   const entry = validated("voice", z.looseObject({}), raw, {}) as Record<string, unknown>;
   return {
     language: validated("voice.language", voiceLanguageSchema, entry.language, DEFAULT_VOICE_LANGUAGE) as string,
-    reply: validated("voice.reply", z.boolean(), entry.reply, true) as boolean,
+    reply: validated("voice.reply", boolLike, entry.reply, true) as boolean,
   };
 }
 

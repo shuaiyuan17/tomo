@@ -32,7 +32,7 @@ import {
   type OpencodeContexts,
 } from "../src/runtime/opencode/index.js";
 import { OPENCODE_SESSION_ENV } from "../src/runtime/opencode/plugin.js";
-import { CLOSE_SETTLE_MS, LATE_DELIVERY_MS, isOverflowError } from "../src/runtime/opencode/session.js";
+import { CLOSE_SETTLE_MS, LATE_DELIVERY_MS, isOverflowError, OpencodeSession as SessionClass } from "../src/runtime/opencode/session.js";
 import { FORCE_SUMMARY_SYSTEM_PROMPT } from "../src/lcm/force-summary-prompt.js";
 import type { UsageLedgerRow } from "../src/usage/ledger.js";
 import { FakeOpencodeHost, runPluginSetup, type PluginHarness } from "./helpers/fake-opencode-host.js";
@@ -1965,6 +1965,59 @@ describe("a turn takes only its own execution (session.ts, A TURN TAKES ONLY ITS
     const t = await sent("hello");
     await ownExecution(undefined, "Mine.");
     await expect(t.done).resolves.toBe("Mine.");
+  });
+
+  // A turn is handed over only once the host has ITS prompt: an execution that starts before the prompt is sent,
+  // and turns out to be another's, hands over nothing, so a turn refused before anything was sent may run again.
+  it("an execution that is not the turn's, started before the turn's prompt was sent, does not hand the turn over", async () => {
+    const items: unknown[] = [];
+    let wake: (() => void) | undefined;
+    let closed = false;
+    const events = {
+      close() { closed = true; wake?.(); },
+      async *[Symbol.asyncIterator]() {
+        for (;;) {
+          if (items.length > 0) { yield items.shift() as never; continue; }
+          if (closed) return;
+          await new Promise<void>((resolve) => { wake = resolve; });
+          wake = undefined;
+        }
+      },
+    };
+    const push = (type: string, data: Record<string, unknown> = {}) => { items.push({ kind: "event", event: { type, data: { sessionID: "ses_x", ...data } } }); wake?.(); };
+    let attach!: () => void;
+    const attached = new Promise<void>((resolve) => { attach = resolve; });
+    let live = true;
+    const host = new FakeOpencodeHost();
+    const session = new SessionClass({
+      key: "dm:owner", sessionID: "ses_x", model: "openai/gpt-test", host, events, whenAttached: () => attached,
+      prepareBlock: prepareBlock(false), timeoutMs: 60_000, showThinking: false, live: () => live,
+      plugin: { arm() {}, consulted: () => 0 }, unbind() {},
+    });
+    try {
+      // Taken by the host while no turn was in flight: not a prompt of Tomo's.
+      push("session.inbox.enqueued", { inboxID: "msg_other", item: { type: "user" } });
+      await tick();
+      let handedOff = false;
+      const done = session.send({ text: "hello", onPromptHandedOff: () => { handedOff = true; } }).catch((err: unknown) => err);
+      await tick();
+      // Dispatch still waits for the stream; meanwhile the other item's execution starts and delivers it.
+      push("session.execution.started");
+      push("session.inbox.delivered", { inboxID: "msg_other" });
+      await tick();
+      expect(handedOff).toBe(false);
+      // Then the plugin is found gone: nothing was sent, so the turn is not handed over and may run again.
+      live = false;
+      attach();
+      const failed = await done;
+      expect(failed).toBeInstanceOf(Error);
+      expect(failed).not.toBeInstanceOf(SdkResultError);
+      expect((failed as Error).message).toBe("Session is closed");
+      expect(handedOff).toBe(false);
+      expect(host.calls.filter(([name]) => name === "sessions.prompt")).toEqual([]);
+    } finally {
+      session.close();
+    }
   });
 });
 

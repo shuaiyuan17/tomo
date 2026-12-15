@@ -1,3 +1,16 @@
+// The ladder's rungs, shared by the Claude session's nudger (context-nudger.ts)
+// and the OpenCode one (opencode-context-nudger.ts).
+
+/** Context-usage percentage at which the nudge escalates from a daily rollup
+ *  (config.lcm.nudgeAtPct) to a full lcm compact. */
+export const COMPACT_NUDGE_PCT = 80;
+
+/** Prune-first only when the dry run shows enough reclaimable volume (this
+ *  fraction of the window) to plausibly drop usage below the reset threshold;
+ *  otherwise skip straight to the daily rollup rung. chars/4 is fine here
+ *  because tool output is mostly ASCII (JSON, logs, file contents). */
+export const PRUNE_NUDGE_MIN_FRAC = 0.10;
+
 export type ContextNudgeLatch = "prune" | "daily" | "compact";
 
 export type ContextNudgeDecision =

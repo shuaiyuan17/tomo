@@ -20,16 +20,19 @@
  * `OPENCODE_TEST_HOME` is what OpenCode takes for the home folder, and it
  * reads it EVERY TIME it asks (`~/.agents`, `~` in a path), not once: it
  * cannot be put back, and stays set for as long as the process lives. Only
- * OpenCode reads it, but every child the daemon starts inherits it, and an
- * `opencode` command run by one of them would take Tomo's folder for its
- * home. The plugin's shell hook drops it from a command's environment;
- * whoever first calls `loadOpencode` (the wiring, a later change) must drop
- * it from the environment of the other children it builds, the Claude
- * path's among them. Nothing calls this yet, so no child sees it today.
+ * OpenCode reads it, but a child that inherited it and ran an `opencode`
+ * command would take Tomo's folder for its home. The plugin's shell hook
+ * drops it from a command's environment.
  *
- * The other variables are process-wide while the import runs. The caller
- * loads at daemon start, before any channel ingests, so no child process is
- * spawned inside that window and inherits them.
+ * The other variables are process-wide while the import runs, and parts of
+ * the daemon are already running then (the continuity runner, the version
+ * check, recovered sub-sessions), so a child can start inside that window.
+ * What keeps all of these from every other child is `src/child-env.ts`: the
+ * daemon's caller (`OpencodeHostService` in agent/opencode-wiring.ts) calls
+ * `opencodeLoadStarts` right before the load, and every spawn passes
+ * `inheritedEnv()` or builds its environment from `childEnv()` (a session's
+ * through `withoutDaemonOnlyEnv`), which give the child those variables as
+ * the daemon was started with them.
  */
 import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";

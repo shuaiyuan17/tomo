@@ -148,6 +148,11 @@ export interface SessionContext {
     /** The owning scope is a group: the same bar as a group session (private
      *  memory closed, claude.ai connectors off). False for the owner's DM. */
     groupScope: boolean;
+    /** With `groupScope`: the group session that owns the task (its parent
+     *  key), whose memory folder is the task's own under `memory/groups/`.
+     *  Undefined when no group session owns it (an unknown scope): then no
+     *  group's folder is the task's. */
+    groupKey?: string;
     effort?: EffortLevel;
   };
 }
@@ -514,6 +519,9 @@ export function sessionHookArgs(
     // The legacy `groupShellAllowlist` is folded in on read (unsandboxed).
     groupSandbox: sessionContext?.groupSandbox ?? (() => effectiveGroupSandbox(config.groupSandbox, config.groupShellAllowlist)),
     noteCall: sessionContext?.noteSandboxedCall,
+    // A group-scoped task's own memory folder is its parent group's, never
+    // one named after the task key.
+    ...(subsession ? { taskGroup: { key: subsession.groupScope ? subsession.groupKey : undefined } } : {}),
     // Which group is steering a summoned turn, so the group's entry is judged
     // against that group's key rather than the owner's dm: key.
     scopedCallerKey: sessionContext?.scopedCallerKey,
@@ -590,6 +598,9 @@ export interface BuildHooksArgs {
   scopedCallerKey?: () => string;
   /** See SessionContext.noteSandboxedCall. */
   noteCall?: (text: string) => void;
+  /** On a sub-session only: the group whose memory folder is the task's own
+   *  (`SessionContext.subsession.groupKey`; undefined: none). */
+  taskGroup?: { key: string | undefined };
   /** Read-and-clear "the model's last message was dropped" flag. Undefined ⇒
    *  the nudge is not installed. */
   undeliveredReply?: () => boolean;
@@ -693,6 +704,7 @@ export function installedHooks(args: BuildHooksArgs): InstalledHooks[] {
       args.groupSandbox,
       args.scopedCallerKey,
       args.noteCall,
+      args.taskGroup,
     ));
   }
   assertPrivateMemoryGateLast(installed);

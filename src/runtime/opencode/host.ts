@@ -265,7 +265,7 @@ export function oneWorkspace(host: OpencodeHost, workspaceDir: string): Opencode
       generate: (input) => host.sessions.generate(input),
       remove: (input) => host.sessions.remove(input),
     },
-    events: { subscribe: (input, signal) => host.events.subscribe(input, signal) },
+    events: { subscribe: (input, options) => host.events.subscribe(input, options) },
     model: { list: async (input) => host.model.list(here(input)) },
     // Whatever is asked for, the answer is about the workspace: the default would be the daemon's own directory.
     permission: { request: { list: () => host.permission.request.list({ location: { directory: workspaceDir } }) }, reply: (input) => host.permission.reply(input) },
@@ -274,10 +274,15 @@ export function oneWorkspace(host: OpencodeHost, workspaceDir: string): Opencode
   };
 }
 
-/** Which of `OPENCODE_HOST_CALLS` `host` does not have as a function. */
-export function missingHostCalls(host: unknown): string[] {
-  return OPENCODE_HOST_CALLS.filter((path) => {
+/** Which of `paths` (dotted, as `OPENCODE_HOST_CALLS`) `host` does not have as a function. */
+export function missingCalls(host: unknown, paths: readonly string[]): string[] {
+  return paths.filter((path) => {
     const value = path.split(".").reduce<unknown>((at, key) => (at !== null && (typeof at === "object" || typeof at === "function") ? (at as Record<string, unknown>)[key] : undefined), host);
     return typeof value !== "function";
   });
+}
+
+/** Which of `OPENCODE_HOST_CALLS` `host` does not have as a function. */
+export function missingHostCalls(host: unknown): string[] {
+  return missingCalls(host, OPENCODE_HOST_CALLS);
 }

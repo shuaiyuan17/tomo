@@ -5,7 +5,8 @@
 // runs now and records like the nightly one.
 import { statSync } from "node:fs";
 import { config } from "../config.js";
-import { openTomoDb, sharedTomoDb } from "../db/index.js";
+import { DbSchemaTooNewError, openTomoDb, sharedTomoDb } from "../db/index.js";
+import { TOMO_DB_MIGRATIONS } from "../db/schema.js";
 import { isEnoent } from "../fs-utils.js";
 import { memoryVerifyRunning, runMemoryVerify, storeRecallSource } from "../memory/verify.js";
 import { chunkVerifyRows, countAgingOut, countUnverified, hasVerifySchema, selectVerifyRows, VERIFY_NIGHT_MAX_BYTES, verifyRowCounts, verifyRowFile } from "../memory/verify-input.js";
@@ -17,7 +18,7 @@ import { SessionStore } from "../sessions/store.js";
 
 export interface CliOut { text: string; exitCode: number }
 
-/** The database is older than this version's check (migration 6): Tomo has not been restarted since the update. */
+/** The database is older than this version (its check, migration 6, or a later step): Tomo has not been restarted since the update. */
 const NOT_MIGRATED = "The nightly check is not in the database yet: it starts once Tomo runs this version (restart it).";
 
 const kb = (bytes: number) => `${(bytes / 1024).toFixed(1)} KB`;
@@ -100,12 +101,35 @@ function gapDryRunLines(db: ReturnType<typeof openTomoDb>, memoryDir: string, no
   ];
 }
 
+/**
+ * Why the check cannot run on the database at `dbPath` now, judged read-only;
+ * undefined when it can. The CLI does not migrate the database: one older
+ * than this version is the daemon's to bring up when it restarts on this
+ * version (it may still be running the code from before the update), and one
+ * newer than this version needs this CLI updated.
+ */
+export function verifyDbNotReady(dbPath: string): CliOut | undefined {
+  let probe: ReturnType<typeof openTomoDb>;
+  try {
+    probe = openTomoDb(dbPath, { readOnly: true });
+  } catch (err) {
+    if (err instanceof DbSchemaTooNewError) return { text: err.message, exitCode: 1 };
+    return { text: `The database could not be read: ${(err as Error).message}`, exitCode: 1 };
+  }
+  try {
+    const latest = TOMO_DB_MIGRATIONS.reduce((max, m) => Math.max(max, m.version), 0);
+    return probe.schemaVersion() < latest || !hasVerifySchema(probe) ? { text: NOT_MIGRATED, exitCode: 0 } : undefined;
+  } finally {
+    probe.close();
+  }
+}
+
 /** Run one check now, as the nightly run does. */
 export async function memoryVerifyNow(): Promise<CliOut> {
-  const missing = noDatabase(config.dbPath);
+  const missing = noDatabase(config.dbPath) ?? verifyDbNotReady(config.dbPath);
   if (missing) return missing;
+  // Current already (checked above): this open migrates nothing.
   const db = sharedTomoDb(config.dbPath);
-  if (!hasVerifySchema(db)) return { text: NOT_MIGRATED, exitCode: 0 };
   if (memoryVerifyRunning(db, Date.now())) {
     return { text: "A memory check is already running (the daemon's, or another tomo memory verify). Try again when it has finished.", exitCode: 1 };
   }

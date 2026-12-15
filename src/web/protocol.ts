@@ -715,7 +715,72 @@ export interface WebScreenFrame { status: "live" | "locked" | "away" | "unconfir
 // ---- The Study (read-only workspace inspection) ----
 export interface WebMemoryEntry { path: string; kind: "directory" | "file" }
 export interface WebMemoryTree { entries: WebMemoryEntry[]; truncated: boolean; missing: boolean }
-export interface WebMemoryFile { path: string; content: string; modifiedAt: number; hiddenLines: number }
+export interface WebMemoryFile {
+  path: string; content: string; modifiedAt: number; hiddenLines: number;
+  /** The frontmatter `description:`; absent when there is none (and on older daemons). */
+  description?: string;
+  /** Where the Memory page files it (`src/workspace/memory-overview.ts`); absent on older daemons. */
+  category?: WebMemoryCategory;
+  /** The parsed people record, when `category` is `person` or the owner's own card. */
+  person?: WebMemoryPerson;
+}
+/** The Memory page's sections. A client meeting a value it does not know shows the file as `other`. */
+export type WebMemoryCategory = "you" | "person" | "group" | "topic" | "folder" | "journal" | "archive" | "other";
+/** One public memory file as a list shows it. Times are epoch milliseconds. */
+export interface WebMemoryFileCard {
+  path: string; description?: string; descriptionProblem?: "missing" | "multi-line" | "too-long"; modifiedAt: number; bytes: number;
+}
+/** A public people record (`people/*.md`). `channels`: which chat channels a handle is bound for, never the handle itself. */
+export interface WebMemoryPerson {
+  path: string; name: string; aliases: string[]; timezone?: string; timezoneInvalid?: true; channels: string[];
+  /** The first line of the notes, clipped. */
+  excerpt?: string; modifiedAt: number;
+}
+export interface WebMemoryGroup {
+  /** The folder's name under groups/. */
+  dir: string;
+  /** The group's chat title and channel, from the conversation saving there; absent when none is found. */
+  title?: string; channel?: string;
+  /** The web id of that conversation. */
+  sessionId?: string;
+  files: number; modifiedAt: number;
+}
+export interface WebMemoryFolder {
+  /** A top-level folder, without a trailing slash. */
+  path: string;
+  /** Its `README.md`'s description; absent when it has none. */
+  description?: string;
+  files: number; modifiedAt: number;
+  /** Most of its files are named by date (`YYYY-MM-DD…`): newest first. */
+  dated: boolean;
+}
+/** `GET /api/v1/memory/overview`: public memory sorted into the page's sections. `private/` is never in it. */
+export interface WebMemoryOverview {
+  you: {
+    /** MEMORY.md: its lines (withheld ones counted) against the prompt's soft budget, and its first lines. */
+    core?: WebMemoryFileCard & { lines: number; softLines: number; softBytes: number; hiddenLines: number; preview: string[] };
+    /** The owner's own public people record. */
+    person?: WebMemoryPerson;
+  };
+  people: WebMemoryPerson[];
+  groups: WebMemoryGroup[];
+  topics: WebMemoryFileCard[];
+  folders: WebMemoryFolder[];
+  /** Each `journal/` folder: how many notes and the newest few (paths), newest first. */
+  journals: Array<{ path: string; files: number; latest?: string; recent: string[] }>;
+  /** What fits no section: how many files and under which top-level folders; how many are archived. */
+  other: { files: number; folders: string[]; archived: number };
+  truncated: boolean; missing: boolean;
+}
+/** `GET /api/v1/memory/folder?path=&cursor=`: one folder's own files (described) and its subfolders, a page at a time. */
+export interface WebMemoryFolderPage {
+  path: string; description?: string; dated: boolean;
+  files: WebMemoryFileCard[];
+  folders: Array<{ path: string; files: number; modifiedAt: number }>;
+  /** Pass as `cursor` for the next page of files; absent on the last. */
+  nextCursor?: string;
+  truncated: boolean;
+}
 /** One open todo of the todo store (`src/todos/`). Times are epoch milliseconds. */
 export interface WebTodoItem {
   /** `t-<n>`. */

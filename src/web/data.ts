@@ -22,6 +22,8 @@ import type { TodoConfig } from "../todos/limits.js";
 import { readSessionContext, WebCron } from "./inspection.js";
 import { WebConfigReader } from "./config-view.js";
 import { MemoryReader } from "../workspace/memory-reader.js";
+import { groupMemoryDir, GROUPS_MEMORY_SUBDIR } from "../workspace/memory-index.js";
+import { MemoryView, type MemoryViewContext } from "./memory-view.js";
 import { AgentNameReader } from "../workspace/agent-name.js";
 import { readSubagentBrief, readSubagentModel, readSubagentPage, SubagentReadError } from "./subagent-reader.js";
 import { readSessionTools, SessionToolsError } from "./session-tools.js";
@@ -236,6 +238,8 @@ export function isAttachmentFiledFor(filename: string, sessionKeys: readonly str
 /** Runs in the web process. Never imports the live Agent or starts services. */
 export class WebData {
   readonly memory?: MemoryReader;
+  /** The Memory page's sections, over {@link memory}. */
+  readonly memoryView?: MemoryView;
   readonly cron: WebCron;
   readonly config?: WebConfigReader;
   private readonly outgoing: OutgoingMediaStore;
@@ -243,12 +247,34 @@ export class WebData {
   constructor(private readonly options: WebDataOptions) {
     this.outgoing = new OutgoingMediaStore(options.workspaceDir ? outgoingImagesDir(options.workspaceDir) : undefined, { workspaceDir: options.workspaceDir });
     this.agent = new AgentNameReader({ configured: options.agentName, workspaceDir: options.workspaceDir });
-    if (options.workspaceDir) this.memory = new MemoryReader(options.workspaceDir);
+    if (options.workspaceDir) {
+      this.memory = new MemoryReader(options.workspaceDir);
+      this.memoryView = new MemoryView(this.memory, () => this.memoryContext());
+    }
     if (options.tomoHome) this.config = new WebConfigReader(options.tomoHome);
     this.cron = new WebCron(options.cronDbPath);
   }
 
   private ledger?: LedgerReader;
+
+  /**
+   * Who the owner is and which group conversation saves into which folder
+   * under memory/groups/ (`groupMemoryDir`), for the Memory page. Every group
+   * the registry holds: the sidebar already lists them by these titles.
+   */
+  private memoryContext(): MemoryViewContext {
+    const owner = this.options.owner;
+    const groups: MemoryViewContext["groups"] = new Map();
+    let entries: ReturnType<typeof SessionStore.readSnapshot> = [];
+    try { entries = SessionStore.readSnapshot(this.options.sessionsDir, this.options.sdkSessionsDir); } catch { /* names only: the page shows folders without */ }
+    for (const entry of entries) {
+      if (!isGroupSessionKey(entry.channelKey)) continue;
+      const dir = groupMemoryDir(entry.channelKey).slice(GROUPS_MEMORY_SUBDIR.length + 1);
+      const channel = parseRawSessionKey(entry.channelKey)?.channelName ?? "";
+      groups.set(dir, { ...(entry.chatTitle ? { title: entry.chatTitle } : {}), channel, sessionId: webSessionId(entry.channelKey) });
+    }
+    return { ownerNames: owner ? [owner.name, ...(owner.displayName ? [owner.displayName] : [])] : [], groups };
+  }
 
   /**
    * The owner's clock, whose midnights split the Cost page's days: the

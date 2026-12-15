@@ -390,6 +390,11 @@ export class OpencodeHostService {
 export function opencodeContextNotice(broken: BrokenRecord): OwnerText {
   const t = ownerT("notices");
   const task = taskIdFromSessionKey(broken.key);
+  if (broken.unreadable) {
+    return task !== undefined
+      ? t("opencodeContext.unreadableTask", { task, file: broken.path, reason: broken.reason })
+      : t("opencodeContext.unreadable", { file: broken.path, reason: broken.reason });
+  }
   if (task !== undefined) {
     return broken.movedTo
       ? t("opencodeContext.setAsideTask", { task, reason: broken.reason, moved: broken.movedTo })

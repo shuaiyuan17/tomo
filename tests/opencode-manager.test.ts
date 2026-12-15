@@ -1133,6 +1133,16 @@ describe("opencodeContextNotice", () => {
     expect(owner).not.toContain("task");
     expect(owner.split(path)).toHaveLength(2);
   });
+
+  it("says an unreadable record was left as it is, not that it could not be moved", () => {
+    const owner = String(opencodeContextNotice({ key: OWNER, path, movedTo: undefined, reason: "the record cannot be read (EMFILE)", unreadable: true }));
+    expect(owner).toContain("could not read");
+    expect(owner).toContain(`left the file (${path}) as it is`);
+    expect(owner).not.toContain("move");
+    const task = String(opencodeContextNotice({ key: "task:s7", path, movedTo: undefined, reason: "the record cannot be read (EMFILE)", unreadable: true }));
+    expect(task).toContain("task s7");
+    expect(task.split(path)).toHaveLength(2);
+  });
 });
 
 describe("buildOpencodeRequest", () => {

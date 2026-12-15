@@ -33,6 +33,13 @@ describe("memory page places", () => {
     expect(placeOf("~long999")).toEqual({ kind: "home" });
   });
 
+  it("gives a folder too long for a link its own place", () => {
+    const path = `projects/${"深".repeat(300)}`;
+    const hash = placeHash({ kind: "folder", path, section: "folders" });
+    expect(hash).toMatch(/~long\d+$/);
+    expect(placeOf(focusOf(hash))).toEqual({ kind: "folder", path, section: "folders" });
+  });
+
   it("never links a private path", () => {
     expect(placeHash({ kind: "file", path: "private/x.md" })).toBe("#study/memory");
   });

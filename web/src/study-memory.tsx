@@ -90,7 +90,7 @@ export function placeOf(focus: string | null): Place {
   if (/\.md$/i.test(item)) return { kind: "file", path: item };
   if (item === "~tree") return { kind: "tree" };
   const long = /^~long(\d+)$/.exec(item);
-  if (long) { const path = longFiles.get(Number(long[1])); return path ? { kind: "file", path } : { kind: "home" }; }
+  if (long) return longPlaces.get(Number(long[1])) ?? { kind: "home" };
   const section = SECTION_ITEMS.find((s) => item === `~${s}`);
   if (section) return { kind: "section", section };
   return { kind: "home" };
@@ -99,21 +99,25 @@ function folderSection(path: string): Section {
   if (/^groups\//i.test(path)) return "groups";
   return path.split("/").some((part) => lower(part) === "journal") ? "journals" : "folders";
 }
-/** Files whose paths are too long for a link (`memoryFileHash`), by number: their places are `~long<n>` (this tab only). */
-const longFiles = new Map<number, string>();
+/** Files and folders whose paths are too long for a link, by number: their places are `~long<n>` (this tab only). */
+const longPlaces = new Map<number, Place>();
+function longHash(place: Place & { path: string }): string {
+  let n = [...longPlaces].find(([, p]) => p.kind === place.kind && "path" in p && p.path === place.path)?.[0];
+  if (n === undefined) { n = longPlaces.size + 1; longPlaces.set(n, place); }
+  return `#study/memory/~long${n}`;
+}
 export function placeHash(place: Place): string {
   if (place.kind === "file") {
     const hash = memoryFileHash(place.path);
     if (hash !== "#study/memory" || /^private(?:\/|$)/i.test(place.path)) return hash;
-    let n = [...longFiles].find(([, path]) => path === place.path)?.[0];
-    if (n === undefined) { n = longFiles.size + 1; longFiles.set(n, place.path); }
-    return `#study/memory/~long${n}`;
+    return longHash(place);
   }
   if (place.kind === "home") return "#study/memory";
   const item = place.kind === "tree" ? "~tree" : place.kind === "section" ? `~${place.section}` : `~d${place.path}/`;
   let encoded: string;
-  try { encoded = encodeURIComponent(item); } catch { return "#study/memory"; }
-  return encoded.length <= 600 ? `#study/memory/${encoded}` : "#study/memory";
+  try { encoded = encodeURIComponent(item); } catch { return place.kind === "folder" ? longHash(place) : "#study/memory"; }
+  if (encoded.length <= 600) return `#study/memory/${encoded}`;
+  return place.kind === "folder" ? longHash(place) : "#study/memory";
 }
 /** Where a place goes back to when there is no page behind it in this tab: its section, else home. */
 function parentPlace(place: Place, section: Section): Place {
@@ -174,6 +178,8 @@ export function Memory({ reload, focus }: { reload: number; focus: string | null
     panel.addEventListener("scroll", keep, { passive: true });
     return () => panel.removeEventListener("scroll", keep);
   }, []);
+  // The trail is this visit's: a link into Memory from elsewhere later starts a new one.
+  useEffect(() => () => { trail.length = 0; }, []);
   const to = (next: Place) => { window.location.hash = placeHash(next); };
   const open = (path: string) => to({ kind: "file", path });
   const go = (next: View) => to(next);
@@ -234,7 +240,7 @@ function Crumbs({ items, onBack }: { items: Array<{ label: string; onClick?: () 
     {items.map((item, i) => <span key={i} className={cn("flex min-w-0 items-center gap-1.5", i === items.length - 1 && "min-w-0 shrink")}>
       {i > 0 && <ChevronRight className="size-3 shrink-0" aria-hidden="true" />}
       {item.onClick && i < items.length - 1
-        ? <button type="button" onClick={item.onClick} className="shrink-0 rounded hover:text-foreground">{item.label}</button>
+        ? <button type="button" onClick={item.onClick} title={item.label} className={cn("min-w-0 truncate rounded hover:text-foreground", item.mono && "font-mono text-[12px]")}>{item.label}</button>
         : <span aria-current={i === items.length - 1 ? "page" : undefined} className={cn("truncate", i === items.length - 1 && "text-foreground", item.mono && "font-mono text-[12px]")}>{item.label}</span>}
     </span>)}
   </nav>;
@@ -457,37 +463,42 @@ function SectionAll({ section, overview, onOpen, onGo }: { section: Section; ove
 /** The pages each folder last showed, by path (a few). */
 const folderPages = new Map<string, WebMemoryFolderPage[]>();
 
-function sameFiles(a: WebMemoryFolderPage, b: WebMemoryFolderPage): boolean {
-  return a.nextCursor === b.nextCursor && a.total === b.total && a.files.length === b.files.length && a.files.every((f, i) => f.path === b.files[i]?.path);
-}
-
 /** One folder, a page at a time: its README's description, its files (by month when dated) and its subfolders. */
 function FolderView({ path, reload, overview, onOpen, onFolder }: { path: string; reload: number; overview?: WebMemoryOverview; onOpen: (path: string) => void; onFolder: (path: string) => void }) {
   const { t } = useTranslation("study");
   const agent = useAgentName();
   const when = useShortWhen();
-  // The pages already shown come back with the folder (Back from a file on page 2 lands on page 2); page 1 is read again.
+  // The pages already shown come back with the folder (Back from a file on page 2 lands on page 2), and they are all
+  // read again, page 1 first, each from the cursor the fresh page before it gives: the old pages stay on screen until
+  // as many fresh ones are in, so no file is shown twice or missed when the folder changed meanwhile. A reload does the same.
   const [cursor, setCursor] = useState<string | null>(null);
   const [pages, setPages] = useState<WebMemoryFolderPage[]>(() => folderPages.get(path) ?? []);
+  const want = useRef(Math.max(1, pages.length));
+  const building = useRef<WebMemoryFolderPage[]>([]);
   useEffect(() => {
     folderPages.delete(path); folderPages.set(path, pages);
     while (folderPages.size > 20) folderPages.delete(folderPages.keys().next().value!);
   }, [path, pages]);
-  const [page] = useResource<WebMemoryFolderPage>(`/memory/folder?path=${encodeURIComponent(path)}${cursor ? `&cursor=${cursor}` : ""}`, reload);
-  // A reload reads page 1 again. A page takes the place of the page it follows, dropping any after it; page 1 keeps the
-  // pages after it only while it still ends where it did (nothing added or removed before the boundary).
+  const [page, retry] = useResource<WebMemoryFolderPage>(`/memory/folder?path=${encodeURIComponent(path)}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`, reload);
   const seen = useRef(reload);
-  if (seen.current !== reload) { seen.current = reload; if (cursor) setCursor(null); }
+  if (seen.current !== reload) { seen.current = reload; want.current = Math.max(1, pages.length); building.current = []; if (cursor) setCursor(null); }
   useEffect(() => {
     if (page.state !== "ready" || page.value.path !== path) return;
-    const fresh = page.value;
-    setPages((old) => {
-      if (old.includes(fresh)) return old;
-      if (!cursor) return old[0] && sameFiles(old[0], fresh) ? [fresh, ...old.slice(1)] : [fresh];
-      const after = old.findIndex((p) => p.nextCursor === cursor);
-      return after < 0 ? old : [...old.slice(0, after + 1), fresh];
-    });
+    const fresh = page.value; const built = building.current;
+    if (built.includes(fresh)) return;
+    if (!cursor) building.current = [fresh];
+    else if (built.at(-1)?.nextCursor === cursor) building.current = [...built, fresh];
+    else return;
+    if (building.current.length < want.current && fresh.nextCursor) setCursor(fresh.nextCursor);
+    else { want.current = building.current.length; setPages(building.current); }
   }, [page, cursor, path]);
+  const more = () => {
+    if (page.state === "error") { retry(); return; }
+    const next = pages.at(-1)?.nextCursor;
+    if (!next) return;
+    want.current = pages.length + 1; building.current = pages;
+    setCursor(next);
+  };
   const first = pages[0];
   const files = pages.flatMap((p) => p.files);
   const last = pages.at(-1);
@@ -522,7 +533,7 @@ function FolderView({ path, reload, overview, onOpen, onFolder }: { path: string
         {m.month && <h3 className={cn(meta, "mt-2 mb-1.5 font-mono")}>{m.month}</h3>}
         {m.files.length > 0 && <FileList files={m.files} onOpen={onOpen} when={when} />}
       </div>)}
-      {last?.nextCursor && <button type="button" data-press="control" onClick={() => setCursor(last.nextCursor!)} disabled={page.state === "loading"}
+      {last?.nextCursor && <button type="button" data-press="control" onClick={more} disabled={page.state === "loading"}
         className="mx-auto block rounded-lg px-3 py-1.5 text-[13px] text-primary hover:bg-foreground/[0.06]">{t("memory.showMore")}</button>}
     </div>}
   </Status>;

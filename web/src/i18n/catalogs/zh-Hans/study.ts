@@ -25,8 +25,34 @@ export const study = {
   memory: {
     missing: "工作区里还没有 memory 文件夹。", search: "搜索记忆", clearSearch: "清除搜索", noMatches: "没有匹配结果。",
     searchTruncated: "只显示前面的匹配结果。", treeTruncated: "目录太大，只列出了一部分。",
-    choose: "选一个文件来阅读。", updated: "更新于 {{when}}",
+    updated: "更新于 {{when}}",
     hiddenLines_other: "有 {{count}} 行链接到私密记忆，未显示。",
+    searchHint: "搜索记忆（不搜日记）",
+    home: "记忆", back: "返回", all: "全部", showMore: "显示更多", yesterday: "昨天",
+    partial: "记忆太多，这里只显示了一部分。",
+    section: {
+      you: "你", people: "人物", groups: "群", topics: "主题", folders: "文件夹", journals: "日记", other: "其他", tree: "全部文件",
+    },
+    sectionNote: {
+      you: "每次对话都会带上的内容", groups: "群聊里存下的内容，按群名显示", folders: "文件夹的 README 说明里面放什么",
+      other: "认不出结构的", people_other: "{{count}} 位",
+      topics_other: "{{count}} 个文件 · 按最近改动排",
+    },
+    you: {
+      title: "{{agent}} 记得的你", lines: "{{lines}} / {{soft}} 行 · {{size}} / {{softSize}}",
+      private: "私密部分不在网页显示", ownCard: "这是你自己的人物卡", budget: "核心记忆已用的行数",
+    },
+    person: {
+      noChannels: "未绑定账号", badTimezone: "时区写错了",
+      name: "名字", aliases: "别名", timezone: "时区", channels: "聊天渠道",
+    },
+    group: { noConversation: "找不到这个群的会话" },
+    files_other: "{{count}} 个文件",
+    noDescription: "还没有说明：{{agent}} 不知道什么时候该读它", noDescriptionShort: "没写说明",
+    journal: { summary_other: "{{count}} 篇 · 最近 {{date}}", earlier_other: "更早 {{count}} 篇…", byMonth: "按月看" },
+    other: { tree: "文件树", treeNote: "全部公开文件，按文件夹排", archive: "归档", archived_other: "{{count}} 个不再用的文件", loose_other: "{{count}} 个文件认不出分类" },
+    subfolders: "子文件夹",
+    channel: { telegram: "Telegram", imessage: "iMessage" },
   },
   mcp: {
     status: { connected: "已连接", failed: "失败", needsAuth: "需要登录", pending: "连接中", disabled: "已停用", noAnswer: "没有响应" },

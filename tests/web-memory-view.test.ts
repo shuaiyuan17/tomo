@@ -21,7 +21,7 @@ const put = (path: string, text: string, mtime?: number) => {
 };
 const topic = (description: string, body = "") => `---\ndescription: ${description}\n---\n${body}`;
 const person = (fields: string, notes = "") => `---\n${fields}\n---\n${notes}`;
-const json = (value: unknown) => JSON.stringify(value);
+const json = (value: unknown, without: string[] = []) => JSON.stringify(value, (key, v: unknown) => (without.includes(key) ? undefined : v));
 
 beforeEach(() => {
   root = realpathSync(mkdtempSync(join(tmpdir(), "tomo-memory-view-")));
@@ -129,7 +129,8 @@ describe("the overview", () => {
     put("people/mika.md", person("name: Mika\nimessage: +1 (555) 555-0100\ntelegram: mika_t", "- iMessage 15555550100 (work)\n- Telegram @Mika_T\n- Climbs on Sundays."));
     const o = await view.overview();
     expect(o.people[0].excerpt).toBe("Climbs on Sundays.");
-    expect(json(o)).not.toMatch(/555|mika_t/i);
+    // Times left out: a timestamp may hold "555" by chance.
+    expect(json(o, ["modifiedAt"])).not.toMatch(/555|mika_t/i);
   });
 
   it("keeps a short handle off the card too, without hiding every line with its digits", async () => {

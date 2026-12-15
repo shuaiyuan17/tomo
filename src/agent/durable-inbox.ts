@@ -88,8 +88,8 @@ export interface InboxRecord {
   message: PersistedMessage;
   /** When the agent took custody (not the provider timestamp). */
   receivedAt: number;
-  /** Its user entry is in the transcript already (it waited for the owner's session, see {@link DurableInbox.markRecorded}): a replay must not write it again. */
-  recorded?: boolean;
+  /** A group's message waiting for the owner's session, since when ({@link DurableInbox.markWaiting}). Its user entry is in the transcript already: a replay must not write it again. */
+  waitingSince?: number;
   status: InboxStatus;
   startedAt?: number;
   /**
@@ -122,7 +122,7 @@ export type AcceptResult =
   | { status: "unpersisted"; reason: "closed" | "failed" };
 
 /** A write the inbox makes, as named to the test fault seam. */
-export type InboxWrite = "accept" | "recorded" | "start" | "selfRestart" | "done";
+export type InboxWrite = "accept" | "waiting" | "start" | "selfRestart" | "done";
 
 export interface DurableInboxOptions {
   /** Tomo's database (`RuntimePaths.dbPath`). */
@@ -259,7 +259,7 @@ const ROW_COLUMNS = "id, status, received_at, started_at, done_at, self_restart,
 
 /** What a row's `record` column holds of a record (no status fields). */
 function storedPart(rec: StoredRecord): StoredRecord {
-  return { id: rec.id, channel: rec.channel, resolution: rec.resolution, message: rec.message, receivedAt: rec.receivedAt, ...(rec.recorded ? { recorded: true } : {}) };
+  return { id: rec.id, channel: rec.channel, resolution: rec.resolution, message: rec.message, receivedAt: rec.receivedAt, ...(rec.waitingSince !== undefined ? { waitingSince: rec.waitingSince } : {}) };
 }
 
 function rowToRecord(row: Row): InboxRecord | undefined {
@@ -622,14 +622,14 @@ export class DurableInbox {
    * still to come (deferred-group-turns.ts). Best effort: lost, a restart in
    * between writes the transcript entry twice.
    */
-  markRecorded(ids: readonly string[]): void {
-    if (this.closed || ids.length === 0) return;
+  markWaiting(waiting: ReadonlyArray<{ id: string; since: number }>): void {
+    if (this.closed || waiting.length === 0) return;
     try {
-      this.write("recorded", ids, () => {
-        for (const id of ids) this.db.run("UPDATE inbox SET record = json_set(record, '$.recorded', json('true')) WHERE id = ? AND status = 'received'", id);
+      this.write("waiting", waiting.map((w) => w.id), () => {
+        for (const { id, since } of waiting) this.db.run("UPDATE inbox SET record = json_set(record, '$.waitingSince', ?) WHERE id = ? AND status = 'received'", since, id);
       });
     } catch (err) {
-      log.warn({ err, path: this.dbPath }, "Durable inbox: could not mark waiting messages as recorded");
+      log.warn({ err, path: this.dbPath }, "Durable inbox: could not mark messages as waiting");
     }
   }
 

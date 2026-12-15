@@ -91,6 +91,13 @@ export interface CronTurnOptions {
   /** Graceful shutdown ended the turn without a real outcome (see
    *  TurnSpec.onShutdown). Carried through every handoff. */
   onShutdown?: (kind: ShutdownTurnEnd) => void;
+  /**
+   * A scheduled group job that has to wait for the owner's session
+   * (agent/deferred-group-turns.ts): `release` when it starts to wait (nothing
+   * has run, so the job is due again on disk), `claim` before each attempt
+   * (false: the job is gone, stopped or moved, do not run it).
+   */
+  whileWaiting?: { release(): void; claim(): boolean };
   /** The turn ended with no reply text and not by the model's choice (see
    *  TurnSpec.onEmpty). Carried through every handoff. */
   onEmpty?: () => void;

@@ -327,10 +327,10 @@ export const TOMO_DB_MIGRATIONS: readonly Migration[] = [
     version: 10,
     up(db) {
       db.exec(`
-        -- A group's background turns (a delegate, a restart notice) waiting
-        -- for the owner's session to be reloadable without their private
-        -- context (src/agent/deferred-group-turns.ts). One row per turn, run
-        -- in id order; gone the moment the model has the prompt. turn: JSON.
+        -- A group's background turns (a delegate, a restart notice) queued or
+        -- waiting for the owner's session to be reloadable without their
+        -- private context (src/agent/deferred-group-turns.ts). One row per
+        -- turn, run in order of since; gone the moment the model has the prompt. turn: JSON.
         -- AUTOINCREMENT: a turn removes its row twice (prompt taken, turn
         -- over), and that id must not be another turn's by then.
         CREATE TABLE deferred_turns (

@@ -15,19 +15,20 @@ import type { InboundItem } from "./inbound-batcher.js";
  * that a turn MAY run: a turn taken off this list goes through the same
  * dispatch, with the same checks, and comes back if it is refused again.
  *
- * ORDER. One list per session key, oldest first. While anything waits on a
- * key, a later group turn on it joins the end instead of trying on its own
- * (the caller asks `has`), and until a list put back on the session's queue
- * has been worked off, no group message steers past it (`holdsSteers`): a
- * group's turns never overtake one another. The whole list goes back at once,
- * in order. The owner's own turns never wait here.
+ * ORDER. One list per session key, ordered by `since`, each turn's place in
+ * line. A turn another one is waiting ahead of joins the list instead of
+ * running (the caller asks `mustWait`); so does a new one that the session's
+ * queue reaches before a list put back behind it, and no group message steers
+ * past that list (`holdsSteers`). A group's turns never overtake one another.
+ * The owner's own turns never wait here.
  *
  * ONCE, AND ACROSS A RESTART. An inbound message keeps its durable-inbox row
- * `received` while it waits, so the next start replays it (and its row is
- * `started` the moment the model has it). A background turn (a delegate, a
- * restart notice) has no such row: it is written to `deferred_turns`, and the
- * row goes when the model has the prompt. A scheduled job is the scheduler's:
- * it is waited for, and at shutdown told it never started, so it stays due.
+ * `received` while it waits, marked with its place in line, so the next start
+ * puts it back there (and its row is `started` the moment the model has it). A background turn (a delegate, a
+ * restart notice) has no such row: it is written to `deferred_turns` as soon as
+ * it is queued for the owner's session (`reserve`), and the row goes when the model has the prompt. A scheduled job is the scheduler's:
+ * its claim on the run is given back while it waits here, so after a crash or
+ * a restart it is simply due, and it is claimed again for each attempt.
  *
  * TOO LONG. After WAITING_NOTICE_MS the owner is told once that something is
  * waiting; past `maxWaitMs` the turn is given up and the owner is told that.
@@ -63,8 +64,8 @@ export interface DeferredBackground {
   rowId?: number;
   /** Runs it again (with the caller's own callbacks). Absent for one read back from disk. */
   run?: (waiting: WaitingTurn) => Promise<TurnEnd>;
-  /** A scheduled job: the scheduler keeps it, so it is not written here. */
-  scheduled?: boolean;
+  /** A scheduled job: the scheduler keeps it, so it is not written here. Told each time it starts to wait, and when it is given up. */
+  scheduled?: { waiting(): void; givenUp(): void };
   /** Shutdown found it still waiting: it never started. */
   onShutdown?: () => void;
   /** The caller's answer, once the turn ran or was given up. */
@@ -75,7 +76,8 @@ export type DeferredTurn = DeferredInbound | DeferredBackground;
 
 /** What a background turn that waited carries into its next attempt. */
 export interface WaitingTurn {
-  since: number;
+  /** Its place in line; absent before the first attempt. */
+  since?: number;
   rowId?: number;
 }
 
@@ -87,8 +89,8 @@ export type SharedTurnReadiness = "ready" | "busy" | "never";
 
 export interface DeferredGroupTurnsDeps {
   readiness(sessionKey: string): SharedTurnReadiness;
-  /** Put waiting turns back on the session's queue, in order. Resolves when the queue is past them. */
-  requeue(sessionKey: string, turns: readonly DeferredTurn[]): Promise<void>;
+  /** Put waiting turns back on the session's queue, in order; `done` when the queue is past them. */
+  requeue(sessionKey: string, turns: readonly DeferredTurn[], done: () => void): void;
   /** Tell the owner, privately, that these are still waiting. False when they could not be told. */
   tellWaiting(sessionKey: string, turns: readonly DeferredTurn[], never: boolean): Promise<boolean>;
   /** These are given up: put it on record and tell the owner. False when neither was possible. */
@@ -114,6 +116,8 @@ interface Waiting {
   refusals: number;
   notBefore: number;
   told: boolean;
+  /** A notice that did not reach the owner is not tried again before this: it may have arrived after all. */
+  tellAfter: number;
   gaveUpAt: number;
   /** An owner notice is on its way. */
   telling: boolean;
@@ -126,6 +130,7 @@ export class DeferredGroupTurns {
   private timer: NodeJS.Timeout | undefined;
   private stopped = false;
   private readonly now: () => number;
+  private lastPlace = 0;
 
   constructor(private readonly deps: DeferredGroupTurnsDeps) {
     this.now = deps.now ?? Date.now;
@@ -135,9 +140,29 @@ export class DeferredGroupTurns {
     return (this.keys.get(sessionKey)?.turns.length ?? 0) > 0;
   }
 
+  /**
+   * Must a group's turn wait because others are ahead of it? `since`: its own
+   * place when it waited already; a new one is behind everything.
+   */
+  mustWait(sessionKey: string, since?: number): boolean {
+    if (since === undefined) return this.holdsSteers(sessionKey);
+    return this.keys.get(sessionKey)?.turns.some((t) => t.since < since) ?? false;
+  }
+
+  /** Put a background turn on disk before it is queued, so a restart from here on does not lose it. */
+  reserve(sessionKey: string, turn: BackgroundTurn): number | undefined {
+    return this.deps.store?.add(sessionKey, this.now(), turn);
+  }
+
   /** Must a group's message go through the queue rather than steer into a running turn? */
   holdsSteers(sessionKey: string): boolean {
     return this.has(sessionKey) || (this.keys.get(sessionKey)?.requeued ?? 0) > 0;
+  }
+
+  /** When a turn starts to wait: its place in line too, so no two are alike. */
+  place(): number {
+    this.lastPlace = Math.max(this.now(), this.lastPlace + 1);
+    return this.lastPlace;
   }
 
   /**
@@ -145,17 +170,22 @@ export class DeferredGroupTurns {
    * next try waits a little longer each time), not merely behind others.
    */
   add(sessionKey: string, turn: DeferredTurn, refused: boolean): void {
-    if (turn.kind === "background" && !turn.scheduled && turn.rowId === undefined) {
-      turn.rowId = this.deps.store?.add(sessionKey, turn.since, turn.turn);
+    if (turn.kind === "background" && !turn.scheduled) {
+      if (turn.rowId === undefined) turn.rowId = this.deps.store?.add(sessionKey, turn.since, turn.turn);
+      else this.deps.store?.setSince(turn.rowId, turn.since);
     }
+    if (turn.kind === "background") turn.scheduled?.waiting();
+    this.lastPlace = Math.max(this.lastPlace, turn.since);
     if (this.stopped) {
       if (turn.kind === "background") this.refuseForShutdown(turn);
       return;
     }
     const waiting = this.keys.get(sessionKey)
-      ?? { turns: [], refusals: 0, notBefore: 0, told: false, gaveUpAt: 0, telling: false, requeued: 0 };
+      ?? { turns: [], refusals: 0, notBefore: 0, told: false, tellAfter: 0, gaveUpAt: 0, telling: false, requeued: 0 };
     this.keys.set(sessionKey, waiting);
-    waiting.turns.push(turn);
+    // By place, not at the end: what a restart left comes back from two tables.
+    const behind = waiting.turns.findIndex((t) => t.since > turn.since);
+    waiting.turns.splice(behind < 0 ? waiting.turns.length : behind, 0, turn);
     if (refused) {
       waiting.refusals++;
       waiting.notBefore = this.now() + (waiting.refusals < 2 ? 0 : Math.min(MAX_BACKOFF_MS, RETRY_BACKOFF_MS * (waiting.refusals - 1)));
@@ -173,21 +203,25 @@ export class DeferredGroupTurns {
 
   /** The model has a waiting turn's prompt: it is not run again, and the owner may be told of the next wait. */
   ran(sessionKey: string, rowId?: number): void {
-    if (rowId !== undefined) this.deps.store?.remove(rowId);
+    this.drop(rowId);
     const waiting = this.keys.get(sessionKey);
     if (!waiting) return;
     waiting.refusals = 0;
     waiting.told = false;
+    waiting.tellAfter = 0;
   }
 
   /** A background turn ended for good without the model having it (an error its policy reported). */
   drop(rowId: number | undefined): void {
-    if (rowId !== undefined) this.deps.store?.remove(rowId);
+    if (rowId === undefined) return;
+    this.deps.store?.remove(rowId);
+    if (this.deps.store?.hasRemovals) this.schedule();
   }
 
   /** Shutdown: hand back every waiting inbound message, and answer the scheduler for its jobs. Rows stay for the next start. */
   drainForShutdown(): Map<string, InboundItem[]> {
     this.stopped = true;
+    this.deps.store?.retryRemovals();
     clearTimeout(this.timer);
     this.timer = undefined;
     const inbound = new Map<string, InboundItem[]>();
@@ -211,7 +245,7 @@ export class DeferredGroupTurns {
     this.timer = setTimeout(() => {
       this.timer = undefined;
       this.poll();
-      if ([...this.keys.values()].some((w) => w.turns.length > 0)) this.schedule();
+      if ([...this.keys.values()].some((w) => w.turns.length > 0) || this.deps.store?.hasRemovals) this.schedule();
     }, this.deps.pollMs ?? DEFERRED_POLL_MS);
     this.timer.unref();
   }
@@ -219,6 +253,7 @@ export class DeferredGroupTurns {
   /** One look at every key: give up, run, or tell. */
   poll(): void {
     if (this.stopped) return;
+    this.deps.store?.retryRemovals();
     const now = this.now();
     for (const [key, waiting] of this.keys) {
       if (waiting.turns.length === 0) continue;
@@ -231,14 +266,13 @@ export class DeferredGroupTurns {
           waiting.turns = [];
           waiting.requeued++;
           log.info({ sessionKey: key, count: turns.length }, "The owner's session can serve a group again; running the waiting turns in order");
-          void this.deps.requeue(key, turns)
-            .catch((err) => log.error({ err, sessionKey: key }, "Waiting group turns failed in the session's queue"))
-            .finally(() => { waiting.requeued--; });
+          this.deps.requeue(key, turns, () => { waiting.requeued--; });
           continue;
         }
         const never = readiness === "never";
-        if (!waiting.told && !waiting.telling && (never || now - waiting.turns[0].since >= WAITING_NOTICE_MS)) {
+        if (!waiting.told && !waiting.telling && now >= waiting.tellAfter && (never || now - waiting.turns[0].since >= WAITING_NOTICE_MS)) {
           waiting.telling = true;
+          waiting.tellAfter = now + WAITING_NOTICE_MS;
           void this.deps.tellWaiting(key, [...waiting.turns], never)
             .then((told) => { waiting.told = told; }, (err) => { log.warn({ err, sessionKey: key }, "Could not tell the owner about waiting group turns"); })
             .finally(() => { waiting.telling = false; });
@@ -262,6 +296,7 @@ export class DeferredGroupTurns {
         if (turn.kind !== "background") continue;
         // Neither recorded nor told: the row stays, and the next start says so.
         if (settled) this.drop(turn.rowId);
+        turn.scheduled?.givenUp();
         turn.settle(false);
       }
     }, (err) => log.error({ err, sessionKey: key }, "Could not give up group turns that waited too long"));
@@ -284,6 +319,9 @@ function mergePassive(turns: readonly DeferredTurn[]): DeferredTurn[] {
 
 /** The `deferred_turns` table: a group's background turns that outlive the process. Never throws. */
 export class DeferredTurnStore {
+  /** Rows of turns that ran whose delete failed: tried again, since a restart would run them twice. */
+  private readonly toRemove = new Set<number>();
+
   constructor(private readonly dbPath: string) {}
 
   add(sessionKey: string, since: number, turn: BackgroundTurn): number | undefined {
@@ -299,19 +337,41 @@ export class DeferredTurnStore {
     }
   }
 
-  remove(id: number): void {
+  /** Its place in line. Best effort: lost, a restart may run it out of order. */
+  setSince(id: number, since: number): void {
     try {
       const db = sharedTomoDb(this.dbPath);
-      db.transaction(() => { db.run("DELETE FROM deferred_turns WHERE id = ?", id); });
+      db.transaction(() => { db.run("UPDATE deferred_turns SET since = ? WHERE id = ? AND since <> ?", since, id, since); });
     } catch (err) {
-      log.error({ err, id }, "Could not remove a group turn that ran from the waiting ones; a restart could run it again");
+      log.warn({ err, id }, "Could not store a waiting group turn's place in line");
+    }
+  }
+
+  remove(id: number): void {
+    this.toRemove.add(id);
+    this.retryRemovals();
+  }
+
+  get hasRemovals(): boolean {
+    return this.toRemove.size > 0;
+  }
+
+  retryRemovals(): void {
+    for (const id of this.toRemove) {
+      try {
+        const db = sharedTomoDb(this.dbPath);
+        db.transaction(() => { db.run("DELETE FROM deferred_turns WHERE id = ?", id); });
+        this.toRemove.delete(id);
+      } catch (err) {
+        log.error({ err, id }, "Could not remove a group turn that ran from the waiting ones; trying again (a restart before that could run it twice)");
+      }
     }
   }
 
   list(): Array<{ id: number; sessionKey: string; since: number; turn: BackgroundTurn }> {
     try {
       return sharedTomoDb(this.dbPath)
-        .all<{ id: number; session_key: string; since: number; turn: string }>("SELECT id, session_key, since, turn FROM deferred_turns ORDER BY id")
+        .all<{ id: number; session_key: string; since: number; turn: string }>("SELECT id, session_key, since, turn FROM deferred_turns ORDER BY since, id")
         .map((row) => ({ id: row.id, sessionKey: row.session_key, since: row.since, turn: JSON.parse(row.turn) as BackgroundTurn }));
     } catch (err) {
       log.error({ err }, "Could not read the group turns left waiting; they stay stored for the next start");

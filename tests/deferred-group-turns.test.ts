@@ -246,13 +246,81 @@ describe("a group's message while the owner's session is busy", () => {
     await first.tg.simulateMessage(groupMsg("@tomo TOO-OLD"));
     await drainQueue(first.agent);
     await first.agent.stop();
-    sharedTomoDb(mockConfig.dbPath).run("UPDATE inbox SET received_at = received_at - ? WHERE status = 'received'", 7 * 3600_000);
+    sharedTomoDb(mockConfig.dbPath).run("UPDATE inbox SET record = json_set(record, '$.waitingSince', ?) WHERE status = 'received'", Date.now() - 7 * 3600_000);
     const second = await boot();
     await waitFor(() => expect(toOwner(second.tg).join("\n")).toContain("given up"));
     expect(toOwner(second.tg).join("\n")).toContain("Book club");
     expect(inGroup(second.tg)).toEqual([]);
     expect(ran("TOO-OLD")).toEqual([]);
     expect(count(transcript(), "TOO-OLD")).toBe(1);
+    await waitFor(() => expect(inboxStatus("TOO-OLD")).toBeUndefined());
+    await second.agent.stop();
+  });
+
+  it("with replay turned off (0), a message that was waiting still keeps its place and its own limit", async () => {
+    const first = await busyWithSummon({ inboxReplayMaxAgeMinutes: 0 });
+    await first.tg.simulateMessage(groupMsg("@tomo NO-REPLAY"));
+    await drainQueue(first.agent);
+    await first.agent.stop();
+    const second = await boot({ inboxReplayMaxAgeMinutes: 0 });
+    await waitFor(() => expect(ran("NO-REPLAY")).toEqual([{ session: OWNER, shared: true }]));
+    await second.agent.stop();
+  });
+
+  it("one too old that never got its turn: its record is closed only once the owner was told or it is on record", async () => {
+    const first = await busyWithSummon();
+    await first.tg.simulateMessage(groupMsg("@tomo NEVER-TRIED"));
+    await drainQueue(first.agent);
+    await first.agent.stop();
+    sharedTomoDb(mockConfig.dbPath).run("UPDATE inbox SET record = json_remove(record, '$.waitingSince'), received_at = received_at - ? WHERE status = 'received'", 7 * 3600_000);
+    const giveUp = vi.spyOn(Agent.prototype as unknown as { tellDeferredGivenUp(): Promise<boolean> }, "tellDeferredGivenUp").mockResolvedValue(false);
+    const second = await boot();
+    await drainQueue(second.agent);
+    expect(giveUp).toHaveBeenCalled();
+    expect(inboxStatus("NEVER-TRIED")).toBe("received");
+    await second.agent.stop();
+    giveUp.mockRestore();
+    const third = await boot();
+    await waitFor(() => expect(toOwner(third.tg).join()).toContain("given up"));
+    await waitFor(() => expect(inboxStatus("NEVER-TRIED")).toBeUndefined());
+    expect(ran("NEVER-TRIED")).toEqual([]);
+    await third.agent.stop();
+  });
+
+  it("a newer turn already on the queue when the waiting ones go back does not run before them", async () => {
+    const { agent, tg, state, poll } = await busyWithSummon({ steering: false });
+    await tg.simulateMessage(groupMsg("@tomo EARLY"));
+    await drainQueue(agent);
+    let release!: () => void;
+    const gate = new Promise<void>((r) => { release = r; });
+    mockSdk.responseFn = async (text) => { if (text.includes("OWNER-LONG")) await gate; return "NO_REPLY"; };
+    await tg.simulateMessage(ownerMsg("OWNER-LONG"));
+    await waitFor(() => expect(ran("OWNER-LONG")).toHaveLength(1));
+    await tg.simulateMessage(groupMsg("@tomo LATER"));
+    state.busy = false;
+    // Ready as far as the check knows, with LATER ahead of EARLY on the queue.
+    internals(agent).liveSessionManager.variantSwitchBlocker = () => undefined;
+    const polled = poll();
+    release();
+    await polled;
+    await drainQueue(agent);
+    await poll();
+    expect(order("EARLY", "LATER")).toEqual(["EARLY", "LATER"]);
+    await agent.stop();
+  });
+
+  it("after a restart, messages and delegates come back in the order they waited, with no note on the owner's next message", async () => {
+    const first = await busyWithSummon();
+    await first.tg.simulateMessage(groupMsg("@tomo MSG-A"));
+    await drainQueue(first.agent);
+    await first.agent.delegateToSession("shuai", "DELEGATE-B", GROUP);
+    await drainQueue(first.agent);
+    await first.tg.simulateMessage(groupMsg("@tomo MSG-C"));
+    await drainQueue(first.agent);
+    await first.agent.stop();
+    const second = await boot();
+    await waitFor(() => expect(order("MSG-A", "DELEGATE-B", "MSG-C")).toEqual(["MSG-A", "DELEGATE-B", "MSG-C"]));
+    expect(peekPendingNotes(second.agent, OWNER).join()).not.toContain("answered late");
     await second.agent.stop();
   });
 });
@@ -285,6 +353,21 @@ describe("waiting too long", () => {
     // The cap never drops the note: the message's inbox record is closed on its strength.
     for (let i = 0; i < 40; i++) internals(agent).pendingNotesQueue.queueNote(OWNER, `<tomo-event type="audience">filler ${i}</tomo-event>`);
     expect(peekPendingNotes(agent, OWNER).filter((n) => n.includes('type="summon-busy"'))).toHaveLength(1);
+    await agent.stop();
+  });
+
+  it("a notice that failed is not sent again at every look", async () => {
+    const { agent, tg, poll } = await busyWithSummon();
+    await tg.simulateMessage(groupMsg("@tomo SLOW-ASK"));
+    await drainQueue(agent);
+    const notify = vi.spyOn(agent as unknown as { notifyOwner(text: string): Promise<boolean> }, "notifyOwner").mockResolvedValue(false);
+    let at = Date.now() + WAITING_NOTICE_MS + 1;
+    internals(agent).deferredTurns.now = () => at;
+    for (let i = 0; i < 5; i++) await poll();
+    expect(notify).toHaveBeenCalledTimes(1);
+    at += WAITING_NOTICE_MS + 1;
+    await poll();
+    expect(notify).toHaveBeenCalledTimes(2);
     await agent.stop();
   });
 
@@ -340,6 +423,35 @@ describe("a group's background turn while the owner's session is busy", () => {
     await second.agent.stop();
   });
 
+  it("is on disk from the moment it is queued: a restart during its first attempt does not lose it", async () => {
+    const first = await busyWithSummon();
+    internals(first.agent).runWithRetry = () => new Promise(() => {});
+    await first.agent.delegateToSession("shuai", "FIRST-ATTEMPT", GROUP);
+    await first.agent.delegateToSession("shuai", "QUEUED-BEHIND", GROUP);
+    await waitFor(() => expect(rows().map((r) => JSON.parse(r.turn).prompt).join()).toMatch(/FIRST-ATTEMPT.*QUEUED-BEHIND/s));
+    // The process is gone without a word.
+    const second = await boot();
+    await waitFor(() => expect(order("FIRST-ATTEMPT", "QUEUED-BEHIND")).toEqual(["FIRST-ATTEMPT", "QUEUED-BEHIND"]));
+    await waitFor(() => expect(rows()).toEqual([]));
+    await second.agent.stop();
+  });
+
+  it("a row that could not be deleted when the turn ran is deleted later, not run again", async () => {
+    const { agent, state, poll } = await busyWithSummon();
+    await agent.delegateToSession("shuai", "DELETE-FAILS", GROUP);
+    await drainQueue(agent);
+    const db = sharedTomoDb(mockConfig.dbPath);
+    db.exec("CREATE TRIGGER stuck BEFORE DELETE ON deferred_turns BEGIN SELECT RAISE(ABORT, 'disk'); END");
+    state.busy = false;
+    await poll();
+    expect(ran("DELETE-FAILS")).toHaveLength(1);
+    expect(rows()).toHaveLength(1);
+    db.exec("DROP TRIGGER stuck");
+    await poll();
+    expect(rows()).toEqual([]);
+    await agent.stop();
+  });
+
   it("a scheduled job is waited for: the scheduler gets the real outcome, and at shutdown hears it never started", async () => {
     const { agent, tg, state, poll } = await busyWithSummon();
     let outcome: boolean | undefined;
@@ -357,8 +469,10 @@ describe("a group's background turn while the owner's session is busy", () => {
     internals(agent).liveSessionManager.variantSwitchBlocker = () => "background tasks are running";
     const onShutdown = vi.fn();
     // The session is on the shared prompt now; refuse the way a full one would be.
-    const second = agent.handleCronMessage("GROUP-CRON-2", GROUP, { waitForHandoff: true, jobId: "j2", onShutdown });
+    const whileWaiting = { release: vi.fn(), claim: vi.fn(() => true) };
+    const second = agent.handleCronMessage("GROUP-CRON-2", GROUP, { waitForHandoff: true, jobId: "j2", onShutdown, whileWaiting });
     await drainQueue(agent);
+    expect(whileWaiting.release).toHaveBeenCalledTimes(1);
     await agent.stop();
     expect(await second).toBe(false);
     expect(onShutdown).toHaveBeenCalledWith("refused");

@@ -101,8 +101,9 @@ export function buildTomoInternalTools(agent: Agent, callerSessionKey: string): 
     return bar ? groupKeyFor(bar, callerSessionKey, () => agent.scopedCallerKey(callerSessionKey)) : undefined;
   };
   /**
-   * A call a group turn may not make by itself, put to the owner in that
-   * group (PermissionBroker.requestAction). Undefined when no single group can
+   * A call a group turn may not make by itself, put to the owner (in full
+   * only privately, PermissionBroker.requestAction). Judged by the group the
+   * turn belongs to, also when it runs on the owner's dm: session. Undefined when no single group can
    * be asked: the caller's own refusal stands.
    */
   const askOwner = async (request: { tool: string; summary: string; detail?: string }, run: () => Promise<string>) => {
@@ -113,7 +114,7 @@ export function buildTomoInternalTools(agent: Agent, callerSessionKey: string): 
     const pending = result.status === "pending" ? result : undefined;
     return { content: [{ type: "text" as const, text: JSON.stringify({
       status: "pending_owner", id: pending?.id, code: pending?.code,
-      note: `A group turn cannot make this call by itself, so it was put to the owner as a permission request in this group${pending?.note ? ` (${pending.note})` : ""}. Nothing has been done yet. If they allow it, the harness makes the call exactly as you asked and a <tomo-event type="permission"> brings you the result; if not, that event says so. Do not call it again or wait: say you asked the owner, and end the turn.`,
+      note: `A group turn cannot make this call by itself, so it was put to the owner as a permission request${pending?.note ? ` (${pending.note})` : ""}. This turn belongs to a group, so the group's permissions apply, even if it runs in the owner's private session. The owner sees the whole call privately; the group sees only that something of this kind waits for them (request ${pending?.code}). Nothing has been done yet. If they allow it, the harness makes the call exactly as you asked and a <tomo-event type="permission"> brings you the result; if not, that event says so. Do not call it again or wait: say you asked the owner, without repeating what the call contains in the group, and end the turn.`,
     }) }] };
   };
 

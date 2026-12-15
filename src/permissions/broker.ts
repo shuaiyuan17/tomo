@@ -10,6 +10,7 @@ import type { GroupSandboxConfig, GroupSandboxEntry } from "../agent/group-fs-po
 import { scrubKnownSecrets } from "../credentials/redactor.js";
 import { isRecord } from "../is-record.js";
 import { scrubSecretValues } from "../redact.js";
+import { isGroupSessionKey, normalizeImessageHandle } from "../sessions/keys.js";
 
 /**
  * `request_permission`: a sandboxed group turn asks the owner for one more
@@ -19,13 +20,20 @@ import { scrubSecretValues } from "../redact.js";
  * once, the owner answers later, and the session is told how it ended with a
  * `<tomo-event type="permission">` turn. Nothing waits on the owner.
  *
- * WHERE IT IS ASKED. In the group the turn belongs to (the owner's call: the
- * group is trusted, and a request in their DM made them switch chats), plus
- * the web card.
+ * WHERE IT IS ASKED. In full (path, reason, the held call) only where the
+ * owner alone reads it: their private chat, and the web card. The group the
+ * turn belongs to gets ONE line naming the kind of thing that waits for the
+ * owner and the code, never a path, title, reason or text of the request
+ * ({@link permissionGroupText}; #1003): everyone there reads it. When neither
+ * the private chat nor the card can show the owner the request, nothing is
+ * posted and it is denied, so a group line never asks for an approval the
+ * owner could not read up on.
  *
  * WHERE THE ANSWER CAN COME FROM. Only the owner: the web card (owner-only
  * UI), or the owner's own message that is a real reply (the app's Reply, so
- * the provider names the message it threads onto) to the request's message,
+ * the provider names the message it threads onto) to one of the request's
+ * two messages (the private one or the group's line; the first answer counts,
+ * and closes the other),
  * matched by provider id and normalized, unedited provider parent text, saying one simple word
  * ({@link parseApprovalWord}: "ok", "可", "永久", "不"…). The same word not
  * threaded onto the request, a reply by anyone else, or a reply to another
@@ -57,6 +65,8 @@ export const PERMISSION_REQUEST_TIMEOUT_MS = 5 * 60_000;
 export const MAX_REASON_LENGTH = 300;
 /** Longer than this, an action is not put to the owner at all. (A chat message shows only its start; the web card has it whole.) */
 const MAX_SUMMARY_LENGTH = 2_500;
+/** Members choose the group's title: one line of it, no more. */
+const MAX_GROUP_TITLE = 80;
 /**
  * An action's detail: the held call in full (a brief, a file's content),
  * shown uncut on the web card. In UTF-8 bytes: every open request rides in
@@ -70,8 +80,8 @@ const MAX_OPEN_DETAIL_BYTES = 160_000;
 function detailBytes(detail: string | undefined): number {
   return detail ? Buffer.byteLength(JSON.stringify(detail), "utf8") : 0;
 }
-/** How much of an action's detail the group message quotes, in characters. */
-const GROUP_EXCERPT_LENGTH = 600;
+/** A reply to one chunk cannot authorize the rest, so a request is one message. Both providers accept this many code units. */
+const MAX_PROMPT_LENGTH = 4_000;
 /** How recent a sandboxed call must be to be shown as the request's trigger. */
 const TRIGGER_WINDOW_MS = 10 * 60_000;
 const MAX_TRIGGER_LENGTH = 2000;
@@ -107,7 +117,7 @@ export function parseApprovalWord(text: string): PermissionDecision | undefined 
   return undefined;
 }
 
-/** What the owner is shown about a request: the web card and the group message. */
+/** What the owner is shown about a request: the web card and the message in their private chat. Never the group. */
 export interface PermissionRequestView {
   id: string;
   code: string;
@@ -134,10 +144,28 @@ interface PendingRequest extends PermissionRequestView {
   sessionKey: string;
   /** An action request's call, run with the owner's leave when they allow it; its text is the result the session is told. */
   run?: () => Promise<string>;
-  /** Where the request was posted, and the provider ids of what went out: a reply must thread onto one of them. */
-  posted?: { channel: string; chatId: string; ids: string[] };
+  /** The messages it was posted as: the full one in the owner's private chat, the line in the group. A reply must thread onto one of them. */
+  posts: Post[];
+}
+
+interface Post {
+  channel: string;
+  chatId: string;
+  /** Provider ids of what went out; empty while it is being sent, and when the provider gave none. */
+  ids: string[];
   /** Exactly the text handed to the channel. Kept only while live, not in the ledger. */
   prompt?: string;
+  /** The channel it went out on, for its cached view of the message. Live requests only. */
+  via?: Channel;
+}
+
+/**
+ * One name for a chat however the provider spells it: a private iMessage chat
+ * is sent to by its handle and answered from its chat GUID. Groups stay exact.
+ */
+function chatKey(channelName: string, chatId: string): string {
+  const id = channelName === "imessage" && !isGroupSessionKey(`imessage:${chatId}`) ? normalizeImessageHandle(chatId) : chatId;
+  return `${channelName}\0${id}`;
 }
 
 /**
@@ -199,8 +227,10 @@ export interface PermissionBrokerDeps {
   ledger: PermissionLedger;
   workspaceDir: string;
   assess(groupKey: string, sessionKey: string, path: string, access: PermissionAccess): PermissionAssessment;
-  /** The group's own chat, where the request is posted; undefined when it cannot be reached. */
+  /** The group's own chat, which gets the one line; undefined when it cannot be reached. */
   groupChat(groupKey: string): { channel: Channel; chatId: string } | undefined;
+  /** The owner's own private chat, strictly (never a fallback to somebody else's), where the full request goes. */
+  ownerChat(): { channel: Channel; chatId: string } | undefined;
   /** The web card, when the web UI is up. */
   card(): { publish(requests: PermissionRequestView[]): void } | undefined;
   isOwnerSender(channelName: string, senderId: string | undefined): boolean;
@@ -317,27 +347,60 @@ function promptDiff(expected: string, received: string) {
   return { offset: start, expected: escaped(left), received: escaped(right) };
 }
 
-/** The start of the call the group message quotes, cut between characters (never inside a surrogate pair), or undefined when it fits whole. */
-function excerptOf(command: string): string | undefined {
-  const chars = Array.from(command);
-  return chars.length > GROUP_EXCERPT_LENGTH ? chars.slice(0, GROUP_EXCERPT_LENGTH).join("") : undefined;
+/** The first `max` code units of `text`, cut between characters (never inside a surrogate pair). */
+function cutTo(text: string, max: number): string {
+  let end = Math.max(0, max);
+  if (end < text.length && /[\uD800-\uDBFF]/.test(text[end - 1] ?? "")) end--;
+  return text.slice(0, end);
 }
 
-/** The message posted in the group for a request, in the owner's language (default: config `locale`). */
-export function permissionGroupText(view: PermissionRequestView, minutes: number, locale: Locale = ownerLocale()): OwnerText {
+/** The full request, for the owner's private chat, in their language (default: config `locale`). */
+export function permissionOwnerText(view: PermissionRequestView, minutes: number, locale: Locale = ownerLocale()): OwnerText {
   const t = ownerT("permissions", locale);
-  if (view.action) {
-    // The call itself, as far as a chat line can show it; the web card has it in full.
-    const cut = view.command ? excerptOf(view.command) : undefined;
-    const excerpt = view.command ? `\n${cut !== undefined ? `${cut}… ${t("truncated")}` : view.command}` : "";
-    return t("groupAction", { summary: view.action.summary, excerpt, minutes });
-  }
-  return t("group", { access: accessWords(t, view.access), path: view.path, reason: view.reason, minutes });
+  const group = oneLine(view.group, MAX_GROUP_TITLE);
+  if (!view.action) return t("owner", { code: view.code, group, access: accessWords(t, view.access), path: view.path, reason: view.reason, minutes });
+  const { summary } = view.action;
+  const text = (excerpt: string) => t("ownerAction", { code: view.code, group, summary, excerpt, minutes });
+  if (!view.command) return text("");
+  const whole = text(`\n${view.command}`);
+  if (whole.length <= MAX_PROMPT_LENGTH) return whole;
+  // As much of the call as one message holds; the web card has it whole.
+  const mark = `… ${t("truncated")}`;
+  const room = MAX_PROMPT_LENGTH - text(`\n${mark}`).length;
+  return text(`\n${cutTo(view.command, room)}${mark}`);
+}
+
+/** The kind of thing a held call does, in words that say nothing about this one. */
+function kindWords(t: OwnerT<"permissions">, tool: string): OwnerText {
+  if (tool === "task_spawn") return t("kind.spawnTask");
+  if (tool.startsWith("task_")) return t("kind.task");
+  if (tool.startsWith("memory_")) return t("kind.memory");
+  return t("kind.other");
+}
+
+/**
+ * The one line the group gets. It takes the kind and the code and nothing
+ * else of the request, so a path, title, reason or text cannot get in.
+ * `onWeb`: the owner has no private message about it, only the web card.
+ */
+export function permissionGroupText(request: { code: string; access: PermissionAccess; tool?: string; onWeb?: boolean }, minutes: number, locale: Locale = ownerLocale()): OwnerText {
+  const t = ownerT("permissions", locale);
+  const what = request.tool !== undefined ? kindWords(t, request.tool) : request.access === "write" ? t("kind.write") : t("kind.read");
+  const details = request.onWeb ? t("detailsOnWeb") : "";
+  return request.tool !== undefined
+    ? t("groupAction", { code: request.code, what, details, minutes })
+    : t("group", { code: request.code, what, details, minutes });
 }
 
 function oneLine(s: string, max: number): string {
   return s.replace(/\p{C}+/gu, " ").replace(/\s+/g, " ").trim().slice(0, max);
 }
+
+/** `replyable`: it went out, with an id a reply can thread onto; `sent`: it went out without one. */
+type PostResult = "replyable" | "sent" | "failed";
+
+/** Told to the session when the request was shown to nobody. */
+const UNREACHABLE = "The owner could not be reached privately (no private chat with them works right now, and the web UI is down), so nothing was asked. The request was not posted in the group either: its details are for the owner only.";
 
 export class PermissionBroker {
   private readonly pending = new Map<string, PendingRequest>(); // by request id
@@ -346,7 +409,7 @@ export class PermissionBroker {
   private grants: OnceGrant[] = [];
   private readonly lastCall = new Map<string, { text: string; at: number }>();
   /** Requests being posted, by channel and chat: a reply that overtakes its send's answer waits for them. */
-  private readonly posting = new Map<string, Set<Promise<boolean>>>();
+  private readonly posting = new Map<string, Set<Promise<PostResult>>>();
   // Longer-lived than the bounded late-reply buffer. No prompt bodies retained here.
   private readonly protectedIds = new Set<string>();
   /** Outgoing echoes can arrive before send() returns its id. Cleared after the last send in that chat. */
@@ -360,9 +423,9 @@ export class PermissionBroker {
     // Before any channel starts: a reply to a request the last run posted
     // (answered, expired or left open) is told it is closed, never passed on.
     const history = requestsFromLedger(deps.ledger.read());
-    for (const request of history) if (request.posted) this.protect(request.posted);
+    for (const request of history) for (const post of request.posts) this.protect(post);
     for (const request of history.slice(-MAX_CLOSED)) {
-      if (request.posted) this.closed.push(request);
+      if (request.posts.length > 0) this.closed.push(request);
     }
   }
 
@@ -392,9 +455,8 @@ export class PermissionBroker {
     const same = open.find((r) => r.path === path);
     if (same) return { status: "denied", path, reason: `This exact request is already open (${same.code}). Wait for its answer before asking again.` };
     if (open.length >= MAX_OPEN_PER_GROUP) return { status: "denied", path, reason: `This group already has ${open.length} requests open. Wait for an answer before asking again.` };
-    const chat = this.deps.groupChat(input.groupKey);
     const card = this.deps.card();
-    if (!chat && !card) return { status: "denied", path, reason: "The owner cannot be reached right now (the group chat and the web UI are both unavailable), so nothing was asked." };
+    if (!this.ownerChat() && !card) return { status: "denied", path, reason: UNREACHABLE };
 
     const trigger = this.lastCall.get(input.sessionKey);
     const request: PendingRequest = {
@@ -408,12 +470,19 @@ export class PermissionBroker {
       expiresAt: this.now() + this.timeoutMs,
       groupKey: input.groupKey,
       sessionKey: input.sessionKey,
+      posts: [],
     };
-    return this.open(request, chat, card);
+    return this.open(request, card);
   }
 
-  /** Opens `request`: the timer, the ledger, the card, and the message in the group. */
-  private async open(request: PendingRequest, chat: { channel: Channel; chatId: string } | undefined, card: unknown): Promise<PermissionRequestResult> {
+  /** The owner's private chat, when it is one they can reply in. */
+  private ownerChat(): { channel: Channel; chatId: string } | undefined {
+    const chat = this.deps.ownerChat();
+    return chat && CHAT_CHANNELS.includes(chat.channel.name) ? chat : undefined;
+  }
+
+  /** Opens `request`: the timer, the ledger, the card, the full message to the owner, and the line in the group. */
+  private async open(request: PendingRequest, card: unknown): Promise<PermissionRequestResult> {
     const path = request.path;
     this.pending.set(request.id, request);
     const timer = setTimeout(() => this.expire(request.id), this.timeoutMs);
@@ -421,19 +490,32 @@ export class PermissionBroker {
     this.timers.set(request.id, timer);
     this.deps.ledger.append({ event: "requested", id: request.id, code: request.code, groupKey: request.groupKey,
       sessionKey: request.sessionKey, path, access: request.access, reason: request.reason, ...(request.action ? { action: request.action } : {}) });
-    const published = this.publish();
+    const onCard = this.publish() && !!card;
+    const undelivered = (): PermissionRequestResult => {
+      this.close(request);
+      // Ended in the ledger too, or the next start would report it as lost to a restart.
+      this.deps.ledger.append({ event: "decided", id: request.id, code: request.code, groupKey: request.groupKey, path,
+        access: request.access, outcome: "denied", reason: "not_delivered" });
+      return { status: "denied", ...(request.action ? {} : { path }), reason: UNREACHABLE };
+    };
+
+    // First where the owner alone reads it. Only once they can read the whole
+    // request somewhere does the group's line go out.
+    const minutes = Math.round(this.timeoutMs / 60_000);
+    const owner = this.ownerChat();
+    const inPrivate: PostResult = owner ? await this.post(owner, request, permissionOwnerText(viewOf(request), minutes)) : "failed";
+    if (inPrivate === "failed" && !onCard && this.pending.has(request.id)) return undelivered();
+    const group = this.pending.has(request.id) ? this.deps.groupChat(request.groupKey) : undefined;
+    const inGroup: PostResult = group && CHAT_CHANNELS.includes(group.channel.name)
+      ? await this.post(group, request, permissionGroupText({ code: request.code, access: request.access,
+        ...(request.action ? { tool: request.action.tool } : {}), onWeb: inPrivate === "failed" }, minutes))
+      : "failed";
 
     let note: string | undefined;
-    const posted = chat && CHAT_CHANNELS.includes(chat.channel.name) ? await this.post(chat, request) : false;
-    if (!posted) {
-      if ((!card || !published) && this.pending.has(request.id)) {
-        this.close(request);
-        // Ended in the ledger too, or the next start would report it as lost to a restart.
-        this.deps.ledger.append({ event: "decided", id: request.id, code: request.code, groupKey: request.groupKey, path,
-          access: request.access, outcome: "denied", reason: "not_delivered" });
-        return { status: "denied", ...(request.action ? {} : { path }), reason: "The owner could not be reached (the request could not be posted in the group, and the web UI is down), so nothing was asked." };
-      }
-      note = "The request could not be posted in the group as a message the owner can reply to; it is waiting in the web UI.";
+    if (inPrivate !== "replyable" && inGroup !== "replyable") {
+      // Nothing the owner could answer it through.
+      if (!onCard && this.pending.has(request.id)) return undelivered();
+      note = "The request could not be posted as a message the owner can reply to; it is waiting in the web UI.";
     }
     // Ended (answered on the card, or timed out) while the post was going out: the outcome is already on its way.
     if (!this.pending.has(request.id)) note = "This request has already ended while it was being posted; how it ended arrives as a <tomo-event type=\"permission\">.";
@@ -442,13 +524,13 @@ export class PermissionBroker {
 
   /**
    * A group turn's tool call it may not make by itself (spawning a task, a
-   * memory write outside its folder…), held for the owner: posted in the
-   * group like a path request. Allowed (once; "always" counts as once), the
+   * memory write outside its folder…), held for the owner and
+   * put to them like a path request. Allowed (once; "always" counts as once), the
    * harness runs `run` and tells the session its result; denied or unanswered,
    * nothing runs.
    */
   async requestAction(input: PermissionActionInput): Promise<PermissionRequestResult> {
-    // What is shown (in the group and on the card) has known secrets masked first, and is measured as shown.
+    // What is shown (in the owner's private chat and on the card) has known secrets masked first, and is measured as shown.
     const shownSummary = scrubKnownSecrets(input.summary);
     const detail = input.detail ? scrubKnownSecrets(input.detail) : undefined;
     // Never cut what the owner approves: too long to show whole is not asked.
@@ -464,9 +546,8 @@ export class PermissionBroker {
     if (open.length >= MAX_OPEN_PER_GROUP) return { status: "denied", reason: `This group already has ${open.length} requests open. Wait for an answer before asking again.` };
     const held = [...this.pending.values()].reduce((sum, r) => sum + (r.action ? detailBytes(r.command) : 0), 0);
     if (held + detailBytes(detail) > MAX_OPEN_DETAIL_BYTES) return { status: "denied", reason: "Too many long calls are waiting for the owner right now. Wait for an answer before asking again." };
-    const chat = this.deps.groupChat(input.groupKey);
     const card = this.deps.card();
-    if (!chat && !card) return { status: "denied", reason: "The owner cannot be reached right now (the group chat and the web UI are both unavailable), so nothing was asked." };
+    if (!this.ownerChat() && !card) return { status: "denied", reason: UNREACHABLE };
     const request: PendingRequest = {
       id: randomUUID(),
       code: this.newCode(),
@@ -480,11 +561,12 @@ export class PermissionBroker {
       groupKey: input.groupKey,
       sessionKey: input.sessionKey,
       run: input.run,
+      posts: [],
     };
-    return this.open(request, chat, card);
+    return this.open(request, card);
   }
 
-  /** The owner's answer (the web card, or a verified group reply). */
+  /** The owner's answer (the web card, or a verified reply to one of its messages). */
   decide(id: string, decision: PermissionDecision, via: DecisionChannel): DecideResult {
     const request = this.pending.get(id);
     if (!request) {
@@ -494,14 +576,13 @@ export class PermissionBroker {
       this.expire(id);
       return { ok: false, status: 410, code: "permission_closed" };
     }
-    if (decision !== "deny" && request.posted) {
-      const { channel, chatId, ids } = request.posted;
-      const current = this.deps.groupChat(request.groupKey)?.channel;
-      // A cache hit can veto, never prove, the provider's current text.
-      const mismatch = current?.name === channel && current.recentMessages?.(chatId)
-        .find((m) => ids.includes(m.id) && !samePrompt(request.prompt, m.text));
-      if (mismatch) {
-        this.logMismatch(request, channel, "cache", mismatch.text);
+    if (decision !== "deny") {
+      for (const post of request.posts) {
+        // A cache hit can veto, never prove, the provider's current text.
+        const mismatch = post.via?.recentMessages?.(post.chatId)
+          .find((m) => post.ids.includes(m.id) && !samePrompt(post.prompt, m.text));
+        if (!mismatch) continue;
+        this.logMismatch(request, post, "cache", mismatch.text);
         this.decide(id, "deny", via);
         return { ok: false, status: 410, code: "permission_closed" };
       }
@@ -673,40 +754,41 @@ export class PermissionBroker {
     return count;
   }
 
-  private protect(post: NonNullable<PendingRequest["posted"]>): void {
-    for (const id of post.ids) this.protectedIds.add(post.channel + "\0" + post.chatId + "\0" + id);
+  private protect(post: Pick<Post, "channel" | "chatId" | "ids">): void {
+    for (const id of post.ids) this.protectedIds.add(chatKey(post.channel, post.chatId) + "\0" + id);
   }
 
   /** Both edit and unsend use this after resolving the exact target, including named matches. */
   isPermissionPrompt(channel: string, chatId: string, id: string): boolean {
-    const chat = channel + "\0" + chatId;
+    const chat = chatKey(channel, chatId);
     // A provider may already have put the message in recent history before we know its id.
     return this.posting.has(chat) || this.protectedIds.has(chat + "\0" + id);
   }
 
-  private logMismatch(request: PendingRequest, channel: string, source: "cache" | "provider" | "owner" | "non-owner", text?: string | null): void {
-    const diff = request.prompt && typeof text === "string" ? promptDiff(request.prompt, text) : undefined;
-    log.warn({ code: request.code, channel, source, diff }, "Permission prompt mismatch or edit; provider evidence not verified");
+  private logMismatch(request: PendingRequest, post: Post, source: "cache" | "provider" | "owner" | "non-owner", text?: string | null): void {
+    const diff = post.prompt && typeof text === "string" ? promptDiff(post.prompt, text) : undefined;
+    log.warn({ code: request.code, channel: post.channel, source, diff }, "Permission prompt mismatch or edit; provider evidence not verified");
   }
 
   /** Trusted own-message events only. Other participants' quotes never enter this invalidation path. */
   observePrompt(channel: string, chatId: string, id: string, text: string | null): void {
-    const request = this.repliedTo(channel, chatId, id);
-    if (!request) {
+    const found = this.repliedTo(channel, chatId, id);
+    if (!found) {
       // iMessage sometimes omits the send GUID but emits an own-row echo with it.
       // Reserve that id for mutation protection only, never to authorize a reply.
-      if (channel === "imessage" && text && [...this.pending.values(), ...this.closed].some((r) => samePrompt(r.prompt, text))) {
+      if (channel === "imessage" && text && [...this.pending.values(), ...this.closed].some((r) => r.posts.some((p) => samePrompt(p.prompt, text)))) {
         this.protect({ channel, chatId, ids: [id] });
       }
-      const chat = channel + "\0" + chatId;
+      const chat = chatKey(channel, chatId);
       if (!this.posting.has(chat)) return;
       const seen = this.observations.get(chat) ?? new Map<string, string | null>();
       seen.set(id, seen.has(id) && !samePrompt(seen.get(id), text) ? null : text);
       this.observations.set(chat, seen);
       return;
     }
-    if (this.isOpen(request) && !samePrompt(request.prompt, text)) {
-      this.logMismatch(request, channel, "provider", text);
+    const { request, post } = found;
+    if (this.isOpen(request) && !samePrompt(post.prompt, text)) {
+      this.logMismatch(request, post, "provider", text);
       this.decide(request.id, "deny", channel as DecisionChannel);
     }
   }
@@ -723,9 +805,9 @@ export class PermissionBroker {
     // Check authorship before touching pending requests or in-flight send observations.
     if (!this.deps.isOwnerSender(channel.name, message.senderId)) {
       if (message.replyToId && (message.replyToEdited || message.replyToText !== undefined)) {
-        const request = this.repliedTo(channel.name, message.chatId, message.replyToId);
-        if (request && this.isOpen(request) && (message.replyToEdited || !samePrompt(request.prompt, message.replyToText))) {
-          this.logMismatch(request, channel.name, "non-owner", message.replyToText);
+        const found = this.repliedTo(channel.name, message.chatId, message.replyToId);
+        if (found && this.isOpen(found.request) && (message.replyToEdited || !samePrompt(found.post.prompt, message.replyToText))) {
+          this.logMismatch(found.request, found.post, "non-owner", message.replyToText);
         }
       }
       return false;
@@ -749,19 +831,20 @@ export class PermissionBroker {
       return true;
     }
 
-    // A real reply (the app's Reply) to a request's own message, in the chat it was posted in.
+    // A real reply (the app's Reply) to one of a request's own messages, in the chat that one was posted in.
     if (!message.replyToId) return false;
     const decision = parseApprovalWord(text);
     if (!decision) return false;
-    let request = this.repliedTo(channel.name, message.chatId, message.replyToId);
+    let found = this.repliedTo(channel.name, message.chatId, message.replyToId);
     // The reply may have overtaken the send's own answer (its message ids): wait for the posts still going out to this chat.
-    const inflight = this.posting.get(`${channel.name}\0${message.chatId}`);
-    if (!request && inflight?.size) {
+    const inflight = this.posting.get(chatKey(channel.name, message.chatId));
+    if (!found && inflight?.size) {
       // Bounded: a stalled send must not hold the reply (or the channel's inbound chain) for long.
       await Promise.race([Promise.allSettled([...inflight]), new Promise((resolve) => setTimeout(resolve, POST_WAIT_MS).unref?.())]);
-      request = this.repliedTo(channel.name, message.chatId, message.replyToId);
+      found = this.repliedTo(channel.name, message.chatId, message.replyToId);
     }
-    if (!request) return false;
+    if (!found) return false;
+    const { request, post } = found;
 
     channel.forgetMessage?.(message.chatId, message.id);
     if (!this.isOpen(request)) {
@@ -771,8 +854,8 @@ export class PermissionBroker {
     // iMessage needs a positive unedited result from chat.db: missing rows, a busy
     // database or unsupported schemas must never turn unknown into unedited.
     const unedited = channel.name === "imessage" ? message.replyToEdited === false : !message.replyToEdited;
-    if (decision !== "deny" && (!unedited || !samePrompt(request.prompt, message.replyToText))) {
-      this.logMismatch(request, channel.name, "owner", message.replyToText);
+    if (decision !== "deny" && (!unedited || !samePrompt(post.prompt, message.replyToText))) {
+      this.logMismatch(request, post, "owner", message.replyToText);
       this.decide(request.id, "deny", channel.name as DecisionChannel);
       await this.say(channel, message.chatId, t("unverified"));
       return true;
@@ -784,22 +867,28 @@ export class PermissionBroker {
         : t("closed", { code: request.code }));
       return true;
     }
-    await this.say(channel, message.chatId, confirmationText(result.outcome, request, result.grantId));
+    await this.say(channel, message.chatId, message.isGroup
+      ? groupConfirmationText(result.outcome, request, result.grantId)
+      : confirmationText(result.outcome, request, result.grantId));
     return true;
   }
 
-  /** The request (open, or recently closed) whose posted message `replyToId` names, in this chat. */
-  private repliedTo(channelName: string, chatId: string, replyToId: string): PendingRequest | undefined {
-    return [...this.pending.values(), ...this.closed].find((r) => r.posted?.channel === channelName
-      && r.posted.chatId === chatId && r.posted.ids.includes(replyToId));
+  /** The request (open, or recently closed) and which of its messages `replyToId` names, in this chat. */
+  private repliedTo(channelName: string, chatId: string, replyToId: string): { request: PendingRequest; post: Post } | undefined {
+    const chat = chatKey(channelName, chatId);
+    for (const request of [...this.pending.values(), ...this.closed]) {
+      const post = request.posts.find((p) => p.ids.includes(replyToId) && chatKey(p.channel, p.chatId) === chat);
+      if (post) return { request, post };
+    }
+    return undefined;
   }
 
-  /** Posts the request in the group; true when it went out with an id a reply can thread onto. */
-  private async post(chat: { channel: Channel; chatId: string }, request: PendingRequest): Promise<boolean> {
-    const key = `${chat.channel.name}\0${chat.chatId}`;
-    const set = this.posting.get(key) ?? new Set<Promise<boolean>>();
+  /** Posts `text` for the request in one chat. */
+  private async post(chat: { channel: Channel; chatId: string }, request: PendingRequest, text: OwnerText): Promise<PostResult> {
+    const key = chatKey(chat.channel.name, chat.chatId);
+    const set = this.posting.get(key) ?? new Set<Promise<PostResult>>();
     this.posting.set(key, set);
-    const sending = this.send(chat, request);
+    const sending = this.send(chat, request, text);
     set.add(sending);
     try {
       return await sending;
@@ -812,30 +901,29 @@ export class PermissionBroker {
     }
   }
 
-  private async send(chat: { channel: Channel; chatId: string }, request: PendingRequest): Promise<boolean> {
+  private async send(chat: { channel: Channel; chatId: string }, request: PendingRequest, text: OwnerText): Promise<PostResult> {
     try {
-      const text = permissionGroupText(viewOf(request), Math.round(this.timeoutMs / 60_000));
-      // A reply to one chunk cannot authorize the rest. Both providers accept 4,000 code units.
-      if (text.length > 4_000) return false;
-      request.prompt = text;
+      if (text.length > MAX_PROMPT_LENGTH) return "failed";
+      const post: Post = { channel: chat.channel.name, chatId: chat.chatId, ids: [], prompt: text, via: chat.channel };
+      request.posts.push(post);
       const sent = await chat.channel.send({ chatId: chat.chatId, text, permissionPrompt: true });
       const ids = sent && Array.isArray(sent.messageIds) ? sent.messageIds.filter((id) => typeof id === "string" && id) : [];
       if (ids.length === 0) {
         log.warn({ code: request.code, channel: chat.channel.name }, "A permission request went out without a message id, so a reply to it cannot be matched");
-        return false;
+        return "sent";
       }
-      request.posted = { channel: chat.channel.name, chatId: chat.chatId, ids };
-      this.protect(request.posted);
-      const seen = this.observations.get(chat.channel.name + "\0" + chat.chatId);
+      post.ids = ids;
+      this.protect(post);
+      const seen = this.observations.get(chatKey(chat.channel.name, chat.chatId));
       for (const id of ids) {
         if (seen?.has(id)) this.observePrompt(chat.channel.name, chat.chatId, id, seen.get(id) ?? null);
       }
       // So a late reply after a restart is still recognised (and told it is closed).
       this.deps.ledger.append({ event: "posted", id: request.id, channel: chat.channel.name, chatId: chat.chatId, ids });
-      return true;
+      return "replyable";
     } catch (err) {
-      log.warn({ err, code: request.code }, "Could not post a permission request in the group");
-      return false;
+      log.warn({ err, code: request.code, channel: chat.channel.name }, "Could not post a permission request");
+      return "failed";
     }
   }
 
@@ -894,20 +982,20 @@ export class PermissionBroker {
 
 /** Every request the ledger records (oldest first), as closed requests, with where it was posted when the ledger has that. */
 function requestsFromLedger(records: Record<string, unknown>[]): PendingRequest[] {
-  const postedById = new Map<string, NonNullable<PendingRequest["posted"]>>();
+  const postedById = new Map<string, Post[]>();
   for (const r of records) {
     if (r.event !== "posted" || typeof r.id !== "string" || typeof r.channel !== "string" || typeof r.chatId !== "string" || !Array.isArray(r.ids)) continue;
-    postedById.set(r.id, { channel: r.channel, chatId: r.chatId, ids: r.ids.filter((id): id is string => typeof id === "string") });
+    const post: Post = { channel: r.channel, chatId: r.chatId, ids: r.ids.filter((id): id is string => typeof id === "string") };
+    postedById.set(r.id, [...(postedById.get(r.id) ?? []), post]);
   }
   const out: PendingRequest[] = [];
   for (const r of records) {
     if (r.event !== "requested" || typeof r.id !== "string") continue;
     if (typeof r.groupKey !== "string" || typeof r.sessionKey !== "string" || typeof r.path !== "string") continue;
-    const posted = postedById.get(r.id);
     const action = isRecord(r.action) && typeof r.action.tool === "string" && typeof r.action.summary === "string"
       ? { action: { tool: r.action.tool, summary: r.action.summary } } : {};
     out.push({ ...action, id: r.id, code: String(r.code ?? ""), group: r.groupKey, path: r.path, access: r.access === "write" ? "write" : "read",
-      reason: String(r.reason ?? ""), expiresAt: 0, groupKey: r.groupKey, sessionKey: r.sessionKey, ...(posted ? { posted } : {}) });
+      reason: String(r.reason ?? ""), expiresAt: 0, groupKey: r.groupKey, sessionKey: r.sessionKey, posts: postedById.get(r.id) ?? [] });
   }
   return out;
 }
@@ -941,6 +1029,14 @@ function outcomeText(outcome: PermissionOutcome, r: PendingRequest): string {
     case "timed_out":
       return `The request for ${what} (${r.code}) got no answer in time, so it is denied. Do not ask again right away; say it is not available for now.`;
   }
+}
+
+/** The answer's receipt in the group, where everyone reads it: the code, not what was allowed. */
+function groupConfirmationText(outcome: Exclude<PermissionOutcome, "timed_out">, r: PendingRequest, grantId?: string): OwnerText {
+  const t = ownerT("permissions");
+  if (outcome === "denied") return t("denied", { code: r.code });
+  if (outcome === "allowed_always") return t("groupAllowedAlways", { code: r.code, grant: grantId });
+  return r.action ? t("groupAllowedAction", { code: r.code }) : t("groupAllowedOnce", { code: r.code });
 }
 
 function confirmationText(outcome: Exclude<PermissionOutcome, "timed_out">, r: PendingRequest, grantId?: string): OwnerText {

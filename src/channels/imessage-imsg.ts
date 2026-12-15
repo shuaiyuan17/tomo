@@ -1021,7 +1021,8 @@ export class ImsgChannel implements Channel {
       ...(voice ? { voice: true } : {}),
       ...(threadOriginatorGuid ? {
         replyToId: threadOriginatorGuid,
-        ...(isGroup ? { replyToEdited: this.quotedEditStatus(threadOriginatorGuid) } : {}),
+        // In a private chat too: a permission request there is answered by a reply.
+        replyToEdited: this.quotedEditStatus(threadOriginatorGuid),
         // The marker and recent-message ring may be stale or abbreviated. Never use them as proof.
         ...(typeof data.reply_to_text === "string" ? { replyToText: data.reply_to_text } : {}),
       } : {}),

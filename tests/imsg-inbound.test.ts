@@ -98,7 +98,7 @@ describe("imsg inbound message mapping", () => {
     await channel.stop();
   });
 
-  it("reads date_edited from the quoted GUID on every group reply, including Apple-size integers", async () => {
+  it("reads date_edited from the quoted GUID on every reply, in a group or a private chat, including Apple-size integers", async () => {
     await withTempDir("tomo-parent-edit-", async (dir) => {
       const { DatabaseSync } = loadNodeSqlite();
       const dbPath = join(dir, "chat.db");
@@ -107,9 +107,9 @@ describe("imsg inbound message mapping", () => {
       const { channel, children, handler } = await startChannel({ config: {
         dbPath, openChatDb: (path) => new DatabaseSync(path, { readOnly: true }),
       } });
-      const deliver = async (id: number) => {
+      const deliver = async (id: number, chat: Record<string, unknown> = { chat_guid: GROUP_GUID, is_group: true }) => {
         children[0].notifyMessage(inboundMessage({
-          id, guid: "reply-" + id, chat_guid: GROUP_GUID, is_group: true, text: "ok",
+          id, guid: "reply-" + id, ...chat, text: "ok",
           thread_originator_guid: "parent", reply_to_text: "review", reply_to_guid: "previous-not-parent",
         }));
         await settle();
@@ -117,6 +117,7 @@ describe("imsg inbound message mapping", () => {
       };
       try {
         expect(await deliver(100)).toMatchObject({ replyToId: "parent", replyToEdited: false });
+        expect(await deliver(110, {})).toMatchObject({ isGroup: false, replyToId: "parent", replyToEdited: false });
         db.exec("UPDATE message SET date_edited = 800000000000000000");
         expect(await deliver(101)).toMatchObject({ replyToId: "parent", replyToEdited: true });
         db.exec("DELETE FROM message");

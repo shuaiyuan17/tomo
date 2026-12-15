@@ -10,6 +10,7 @@ vi.mock("../src/logger.js", async () => (await import("./helpers/agent-mocks.js"
 
 import type { McpSdkServerConfigWithInstance } from "@anthropic-ai/claude-agent-sdk";
 import { installAgentTestHooks, mockConfig, mockWorkspace, resetConfig } from "./helpers/agent-harness.js";
+import { useMachineTempDir } from "./helpers/machine-temp-dir.js";
 import { buildSdkEnv, installedHooks, PRIVATE_MEMORY_GATE, sdkOptions, sessionHookArgs, usesLcmCompact } from "../src/agent/sdk-options.js";
 import { MEMORY_DIR } from "../src/workspace/index.js";
 import { TOMO_SESSION_KEY_ENV } from "../src/restart-reason.js";
@@ -19,6 +20,7 @@ import { TOMO_SESSION_KEY_ENV } from "../src/restart-reason.js";
 // How hooks are merged is tests/sdk-options-hooks-merge.test.ts.
 
 installAgentTestHooks();
+useMachineTempDir();
 
 const internalServer = { type: "sdk", name: "tomo-internal", instance: {} } as unknown as McpSdkServerConfigWithInstance;
 

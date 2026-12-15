@@ -22,6 +22,7 @@ import {
   resetConfig,
   waitFor,
 } from "./helpers/agent-harness.js";
+import { useMachineTempDir } from "./helpers/machine-temp-dir.js";
 // The MOCKED constants (see workspaceModuleMock) — the same values the guard
 // hook captured when it was built, so the paths below really are inside the
 // private dir the hook is defending.
@@ -46,6 +47,7 @@ afterEach(async () => {
 });
 
 installAgentTestHooks();
+useMachineTempDir();
 
 // ---------------------------------------------------------------------------
 // `memory/private/` is guarded by a PreToolUse hook, which the SDK applies to

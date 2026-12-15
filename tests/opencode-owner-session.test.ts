@@ -496,7 +496,7 @@ describe("/summon and a conversation on OpenCode", () => {
     await agent.stop();
   });
 
-  it("refuses a summoned group's message that reaches an OpenCode session anyway: no model call, a line to the group, a notice to the owner", async () => {
+  it("refuses a summoned group's message that reaches an OpenCode session anyway: no model call, nothing in the group, a notice to the owner", async () => {
     const { agent, tg } = setup({ sessionModelOverrides: { [OWNER]: GPT }, runtimes: ON, channelAllowlists: { telegram: [GROUP_CHAT] } });
     await ownerTurnOnOpencode(agent, tg, 1, "Hello.");
     // Past the command's refusal: a summon that was there before the model was (the config file edited by hand).
@@ -505,8 +505,11 @@ describe("/summon and a conversation on OpenCode", () => {
     await tg.simulateMessage(groupMsg("what is in his calendar?"));
     await drainQueue(agent);
     expect(prompts()).toHaveLength(1);
-    expect(tg.delivered.find((d) => d.chatId === GROUP_CHAT)?.text).toBe("Busy right now — try again in a bit.");
-    expect(tg.delivered.find((d) => d.chatId === OWNER_CHAT)?.text).toContain("was not answered");
+    // It waits: told to the owner right away, since nothing but a model switch lets it run.
+    (agent as unknown as { deferredTurns: { poll(): void } }).deferredTurns.poll();
+    await waitFor(() => expect(tg.delivered.find((d) => d.chatId === OWNER_CHAT)?.text).toContain("once you switch to a Claude model"));
+    expect(tg.delivered.filter((d) => d.chatId === GROUP_CHAT)).toEqual([]);
+    expect(prompts()).toHaveLength(1);
     // The owner's own next message runs.
     tg.clearDelivered();
     await ownerTurnOnOpencode(agent, tg, 2, "Still here.");
@@ -592,7 +595,7 @@ describe("group chats on OpenCode (runtimes.opencode.groups)", () => {
     // The owner's session and conversation, on its shared prompt; no refusal line to the group.
     expect(summoned.sessionID).toBe(own.sessionID);
     expect(summoned.system).toContain(SHARED_PROMPT_MARK);
-    expect(tg.delivered.find((d) => d.chatId === GROUP_CHAT)?.text).not.toBe("Busy right now — try again in a bit.");
+    expect((agent as unknown as { deferredTurns: { has(key: string): boolean } }).deferredTurns.has(OWNER)).toBe(false);
     await agent.stop();
   });
 

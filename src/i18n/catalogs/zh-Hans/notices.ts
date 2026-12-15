@@ -129,8 +129,8 @@ export const notices = {
   group: {
     activated: "Tomo 已在这个群启用。",
     summonExpired: "召唤因长时间没有动静而结束，已交回给这个群自己的 Tomo session。",
-    summonBusy: "正忙，稍后再说。",
-    summonBusyOwnerBackground: "{{group}} 的一个后台回合（定时任务、转交的请求或重启通知）没有执行：这个 session 正忙（有后台任务或回合在跑），没能及时换成不带你私密内容的版本重新加载。",
-    summonBusyOwner: "{{group}} 的一条消息没有回复：这个 session 正忙（有后台任务或回合在跑），没能及时换成不带你私密内容的版本重新加载。什么都没有执行，消息留在记录里。",
+    waitingOwner: "{{group}} 有 {{count}} 个请求在排队：这个 session 还有事在跑，暂时换不成不带你私密内容的版本。能换时会按顺序自动执行，群里没有发任何提示。",
+    waitingOwnerModel: "{{group}} 有 {{count}} 个请求在排队：这个 session 现在用的模型总是带着你的私密内容，群里的请求不能在上面跑。换回 Claude 模型后会自动执行，群里没有发任何提示。",
+    gaveUpOwner: "{{group}} 有 {{count}} 个请求没有执行：等了太久（这个 session 一直没能换成不带你私密内容的版本，或者 Tomo 停着）。群里也没有发任何提示；群消息留在记录里。",
   },
 } satisfies Translation<typeof en>;

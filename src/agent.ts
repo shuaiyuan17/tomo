@@ -90,6 +90,7 @@ import { audienceOf, audienceSwitchNote, TurnAudienceRegistry, type OwnerTurnMes
 import { InboundBatcher, type InboundItem } from "./agent/inbound-batcher.js";
 import { RunningAgentsLedger } from "./agent/running-agents-ledger.js";
 import { InterruptedAgentNotices } from "./agent/interrupted-agent-notices.js";
+import { DeferredGroupTurns, DeferredTurnStore, type BackgroundTurn, type DeferredBackground, type DeferredTurn, type TurnEnd, type WaitingTurn } from "./agent/deferred-group-turns.js";
 import { DurableInbox, LEGACY_INBOX_FILENAME } from "./agent/durable-inbox.js";
 import { ChatCommandHandler, backupConfigFile, type ChatCommandDeps } from "./agent/commands.js";
 import { boundCommandHandoff, isDetachableCommand } from "./agent/command-handoff.js";
@@ -100,7 +101,7 @@ import { RewindError } from "./agent/session-rewind.js";
 import { SessionQueue } from "./agent/session-queue.js";
 import { PendingNotesQueue } from "./agent/pending-notes-queue.js";
 import { DeliveryPipeline, isAgentErrorResponse, deliveredEntry, failedDeliveryEntry } from "./agent/delivery-pipeline.js";
-import { TurnRunner, type OwnerNoticeTarget, type RunWithRetryRequest, type ShutdownTurnEnd, type TurnRunnerDeps } from "./agent/turn-runner.js";
+import { TurnRunner, type OwnerNoticeTarget, type RunWithRetryRequest, type ShutdownTurnEnd, type TurnRunnerDeps, type TurnSpec } from "./agent/turn-runner.js";
 import { OwnerErrorNotifier } from "./agent/owner-error-notice.js";
 import { formatGroupTag, stampSource } from "./agent/inbound-markers.js";
 import { CredentialBroker } from "./credentials/broker.js";
@@ -229,8 +230,21 @@ export class Agent {
     enqueueForSession: (key, task) => this.enqueueForSession(key, task),
     processInboundItems: (items, steer) => this.processInboundItems(items, steer),
     hasBusyLiveSession: (key) => this.liveSessionManager.isBusy(key),
-    canSteerIntoSession: (key, items) => !this.webRequestIds.has(key) && !this.steerNeedsSharedPrompt(key, items),
+    canSteerIntoSession: (key, items) => !this.webRequestIds.has(key) && !this.steerNeedsSharedPrompt(key, items)
+      // Behind the group turns already waiting on this session, never past them.
+      && !(this.deferredTurns.holdsSteers(key) && items.some((it) => it.message.isGroup ?? false)),
     enqueueInbound: (key, items) => this.enqueueInboundForSession(key, items),
+  });
+  /** Group turns waiting until the owner's session can be reloaded without their private context. */
+  private readonly deferredTurns = new DeferredGroupTurns({
+    readiness: (key) => this.liveSessionManager.sharedTurnReadiness(key),
+    requeue: (key, turns, done) => this.requeueDeferredTurns(key, turns, done),
+    tellWaiting: (_key, turns, never) => this.notifyOwner(never
+      ? ownerT("notices")("group.waitingOwnerModel", this.deferredTurnsLabel(turns))
+      : ownerT("notices")("group.waitingOwner", this.deferredTurnsLabel(turns))),
+    giveUp: (key, turns) => this.giveUpDeferredTurns(key, turns),
+    maxWaitMs: () => (config.inboxReplayMaxAgeMinutes || DEFAULT_DEFERRED_MAX_MINUTES) * 60_000,
+    store: new DeferredTurnStore(config.dbPath),
   });
   private commands: ChatCommandHandler;
   /** The web Tasks panel's board, read by /tasks (unset while the web UI is off). */
@@ -273,6 +287,14 @@ export class Agent {
     getChannel: (name) => this.getChannel(name),
     queuePendingNote: (sessionKey, note) => this.queuePendingNote(sessionKey, note),
     dispatchInbound: (channel, message, resolution, inboxId) => this.dispatchInbound(channel, message, resolution, inboxId),
+    keepWaiting: (channel, message, resolution, inboxId, since) => {
+      this.deferredTurns.add(resolution.sessionKey, {
+        kind: "inbound", since, items: [{ channel, message, resolution, inboxId, userRecorded: true, deferredSince: since }],
+        passive: this.isPassiveListenGroup(channel.name, message.chatId),
+      }, false);
+    },
+    groupMessagesGivenUp: (key, messages, channelName) =>
+      this.tellDeferredGivenUp(key, [...new Set(messages.map((m) => `${channelName}:${m.chatId}`))], messages.length, []),
     recordInboundItems: (pending, marker) => this.recordInboundItems(pending, marker),
   });
   private readonly interruptedNotices = new InterruptedAgentNotices({
@@ -281,7 +303,7 @@ export class Agent {
     pendingNotesQueue: () => this.pendingNotesQueue,
     queuePendingNote: (sessionKey, note) => this.queuePendingNote(sessionKey, note),
     enqueueForSession: (sessionKey, task) => this.enqueueForSession(sessionKey, task),
-    processContinuity: (prompt, key, audiences, turnKind, usageSource) => this.processContinuity(prompt, key, audiences, turnKind, usageSource),
+    processContinuity: (prompt, key, audiences, turnKind, usageSource) => this.processContinuity(prompt, key, audiences, turnKind, usageSource).then(() => {}),
     notifyOwner: (text) => this.notifyOwner(text),
   });
   private readonly wakes = new SubsessionWakes({
@@ -290,7 +312,7 @@ export class Agent {
     isStopping: () => this.stopping,
     isOwnAudienceTurn: (key) => this.isOwnAudienceTurn(key),
     listActiveEntries: () => this.sessions.listActiveEntries(),
-    runRelayTurn: (prompt, key, turnKind) => this.processContinuity(prompt, key, undefined, turnKind, "task-relay"),
+    runRelayTurn: (prompt, key, turnKind) => this.processContinuity(prompt, key, undefined, turnKind, "task-relay").then(() => {}),
   });
   private readonly ownerNotices: OwnerNotices;
   private readonly mcpAuthPrompts: McpAuthPrompts;
@@ -1784,11 +1806,11 @@ export class Agent {
     // have acted — and the next start tells the session instead, quoting the
     // messages (see replayInbox).
     const inboxIds = inboxIdsOf(routed);
-    const progress = { unconsumed: false, handedOff: false, cutShort: false, requeuedIds: [] as string[] };
+    const progress = { unconsumed: false, handedOff: false, cutShort: false, requeued: false };
     const hooks: InboxTurnHooks | undefined = inboxIds.length > 0
       ? {
         notConsumed: () => { progress.unconsumed = true; },
-        refused: (requeuedIds = []) => { progress.unconsumed = false; progress.requeuedIds = requeuedIds; },
+        requeued: () => { progress.requeued = true; },
         cutShort: (selfRestart) => {
           progress.cutShort = true;
           // Written now, while the inbox is still open (shutdown closes it
@@ -1820,7 +1842,7 @@ export class Agent {
       log.info({ sessionKey: routedKey, count: routed.length }, "Steer declined at injection; queued as its own turn");
       this.enqueueInboundForSession(routedKey, routed.map((item) => ({ ...item, userRecorded: true })));
     } finally {
-      if (inboxIds.length > 0 && !requeued) {
+      if (inboxIds.length > 0 && !requeued && !progress.requeued) {
         if (progress.unconsumed && !progress.handedOff) {
           // A turn was set up for these but the prompt never reached the model
           // (session build failed, refused for shutdown, a steer whose session
@@ -1844,8 +1866,7 @@ export class Agent {
           this.enqueueForSession(routedKey, async () => { this.inbox?.markDone(inboxIds); })
             .catch((err) => log.warn({ err, sessionKey: routedKey }, "Durable inbox: deferred done failed"));
         } else {
-          // A refused turn's requeued records are closed by the turn they are queued as.
-          this.inbox?.markDone(inboxIds.filter((id) => !progress.requeuedIds.includes(id)));
+          this.inbox?.markDone(inboxIds);
         }
       }
     }
@@ -2066,85 +2087,157 @@ export class Agent {
   }
 
   /**
-   * A turn a group is steering was refused: the session could not be reloaded
-   * with the shared prompt in time (TurnSpec.onSharedPromptUnavailable). No
-   * model call: each group in the turn gets one fixed line, and the owner is
-   * told which group went unanswered. The messages stay in the transcript.
-   *
-   * The owner's own messages in a mixed batch are not dropped with the
-   * group's: they go back to the queue as their own turn, which runs on the
-   * session as it is. The group's inbox records are closed once the refusal
-   * is on record (tellSharedPromptUnavailable); only when it could be neither
-   * recorded nor told do they stay open, and the next start answers them.
+   * A turn a group is steering cannot run on the owner's session yet: it was
+   * refused for the shared prompt (TurnSpec.onSharedPromptUnavailable), or
+   * others are waiting ahead of it (agent/deferred-group-turns.ts). Nothing
+   * is posted in the group. The group's messages wait with their inbox
+   * records open, already in the transcript. The owner's own messages in a
+   * mixed batch do not wait with them: they go back to the queue as their own
+   * turn, which runs on the session as it is.
    */
-  private async answerSharedPromptUnavailable(req: UserTurnRequest): Promise<void> {
-    const ownerItems = req.ownerItems ?? [];
-    if (ownerItems.length > 0) {
-      log.info({ sessionKey: req.key, count: ownerItems.length }, "Refused mixed batch: the owner's own messages are queued again as their own turn");
-      this.enqueueInboundForSession(req.key, ownerItems.map((item) => ({ ...item, userRecorded: true })));
+  private deferInbound(key: string, items: readonly InboundItem[], refused: boolean): void {
+    const recorded = items.map((item) => ({ ...item, userRecorded: true }));
+    const own = recorded.filter((item) => !(item.message.isGroup ?? false));
+    if (own.length > 0) {
+      log.info({ sessionKey: key, count: own.length }, "Group turn waits: the owner's own messages in its batch are queued as their own turn");
+      this.enqueueInboundForSession(key, own);
     }
-    const groups = [...new Set((req.audiences ?? []).filter((a) => isGroupSessionKey(a)))];
-    const settled = await this.tellSharedPromptUnavailable(req.key, groups, groups);
-    if (settled) req.inboxHooks?.refused(inboxIdsOf(ownerItems));
-    else log.warn({ sessionKey: req.key, groups }, "Refused group turn: it could be neither recorded nor told; its inbox records stay open for the next start");
+    const group = recorded.filter((item) => item.message.isGroup ?? false);
+    const waiting = group.map((item) => ({ ...item, deferredSince: item.deferredSince ?? this.deferredTurns.place() }));
+    this.inbox?.markWaiting(waiting.flatMap((item) => (item.inboxId ? [{ id: item.inboxId, since: item.deferredSince }] : [])));
+    if (this.inboundDrained) {
+      this.recordInboundItems(new Map([[key, waiting]]));
+      return;
+    }
+    waiting.forEach((item, i) => {
+      this.deferredTurns.add(key, {
+        kind: "inbound", since: item.deferredSince, items: [item],
+        passive: this.isPassiveListenGroup(item.channel.name, item.message.chatId),
+      }, refused && i === group.length - 1);
+    });
   }
 
   /**
-   * Tell people of a refusal and put it on record: the busy line to
-   * `tellGroups`, one owner notice naming `groups`, then a durable pending
-   * note for the session (owner-audience and pinned: only the owner's own
-   * turns read it, the cap never drops it, and it survives a restart, a
-   * disabled inbox and a channel that is down). The note says whether the
-   * owner was reached, so a turn that reads it knows whether telling them is
-   * still to do. `what`: the work that did not run, for a background turn.
-   * True when the note was stored, or failing that when the owner notice or
-   * every group line was delivered.
+   * Run a group's background turn on `key` (its cron job, its delegate, its
+   * restart notice, handed to the owner's session), or keep it until it can
+   * run. `waiting`: its row on disk, and its place in line when it already waited.
    */
-  private async tellSharedPromptUnavailable(sessionKey: string, groups: string[], tellGroups: string[], what?: string): Promise<boolean> {
-    const label = groups.map((g) => this.sessions.getEntry(g)?.chatTitle ?? g).join(", ") || "a group";
-    // Every group told counts; one of several does not speak for the rest.
-    let groupsTold = tellGroups.length > 0;
-    for (const groupKey of tellGroups) {
-      const parsed = parseRawSessionKey(groupKey);
-      const channel = parsed ? this.getChannel(parsed.channelName) : undefined;
-      if (!parsed || !channel) { groupsTold = false; continue; }
-      try {
-        await channel.send({ chatId: parsed.chatId, text: ownerT("notices")("group.summonBusy") });
-      } catch (err) {
-        groupsTold = false;
-        log.warn({ err, group: groupKey }, "Could not post the busy notice to the group");
+  private async runGroupBackgroundTurn(
+    key: string,
+    turn: BackgroundTurn,
+    live: Pick<DeferredBackground, "run" | "scheduled"> & { onShutdown?: (kind: ShutdownTurnEnd) => void },
+    waiting: WaitingTurn | undefined,
+    run: (hooks: Required<Pick<TurnSpec, "onSharedPromptUnavailable" | "onPromptHandedOff" | "onShutdown">>) => Promise<boolean>,
+  ): Promise<TurnEnd> {
+    const rowId = live.scheduled ? undefined : waiting?.rowId ?? this.deferredTurns.reserve(key, turn);
+    const defer = (refused: boolean): TurnEnd => {
+      let settle!: (ok: boolean) => void;
+      const deferred = new Promise<boolean>((resolve) => { settle = resolve; });
+      this.deferredTurns.add(key, {
+        kind: "background", turn, settle,
+        since: waiting?.since ?? this.deferredTurns.place(),
+        ...(rowId !== undefined ? { rowId } : {}),
+        ...(live.run ? { run: live.run } : {}),
+        ...(live.scheduled ? { scheduled: live.scheduled } : {}),
+        ...(live.onShutdown ? { onShutdown: () => live.onShutdown?.("refused") } : {}),
+      }, refused);
+      return { deferred };
+    };
+    if (this.deferredTurns.mustWait(key, waiting?.since)) return defer(false);
+    let refused = false;
+    let notStarted = false;
+    const ok = await run({
+      onSharedPromptUnavailable: () => { refused = true; },
+      onPromptHandedOff: () => this.deferredTurns.ran(key, rowId),
+      onShutdown: (kind) => {
+        if (kind === "refused") notStarted = true;
+        live.onShutdown?.(kind);
+      },
+    });
+    if (refused) return defer(true);
+    // Over, whatever came of it. Not when shutdown refused it: the next start runs it.
+    if (!notStarted) this.deferredTurns.drop(rowId);
+    return ok;
+  }
+
+  /** Put waiting turns back on the session's queue, in order; `done` once the queue is past them. */
+  private requeueDeferredTurns(key: string, turns: readonly DeferredTurn[], done: () => void): void {
+    for (const turn of turns) {
+      if (turn.kind === "inbound") {
+        this.enqueueInboundForSession(key, turn.items, false, "running a group turn that waited");
+        continue;
       }
+      const waiting: WaitingTurn = { since: turn.since, ...(turn.rowId !== undefined ? { rowId: turn.rowId } : {}) };
+      this.enqueueForSession(key, () => turn.run ? turn.run(waiting) : this.runStoredBackgroundTurn(key, turn.turn, waiting))
+        .then(turnOutcome)
+        .then(turn.settle, (err) => {
+          log.error({ err, sessionKey: key }, "A group's background turn that waited failed in queue");
+          turn.settle(false);
+        });
     }
+    void this.enqueueForSession(key, async () => done());
+  }
+
+  /** A background turn a previous run left waiting. */
+  private runStoredBackgroundTurn(key: string, turn: BackgroundTurn, waiting: WaitingTurn): Promise<TurnEnd> {
+    if (turn.via === "restart") {
+      return this.processContinuity(turn.prompt, key, turn.audiences, ownerT("notices")("suppressed.turn.restart"), "restart", undefined, waiting);
+    }
+    return this.processCronMessage(turn.prompt, key, {
+      audiences: turn.audiences,
+      ...(turn.usageSource ? { usageSource: turn.usageSource } : {}),
+      ...(turn.showTyping !== undefined ? { showTyping: turn.showTyping } : {}),
+      ...(turn.suppressDelivery !== undefined ? { suppressDelivery: turn.suppressDelivery } : {}),
+      ...(turn.deliveryTarget ? { deliveryTarget: turn.deliveryTarget } : {}),
+    }, waiting);
+  }
+
+  private deferredTurnGroups(turns: readonly DeferredTurn[]): string[] {
+    return [...new Set(turns.flatMap((turn) => turn.kind === "inbound"
+      ? turn.items.map((it) => `${it.channel.name}:${it.message.chatId}`)
+      : turn.turn.audiences.filter((a) => isGroupSessionKey(a))))];
+  }
+
+  private groupLabels(groups: readonly string[]): string {
+    return groups.map((g) => this.sessions.getEntry(g)?.chatTitle ?? g).join(", ");
+  }
+
+  private deferredTurnsLabel(turns: readonly DeferredTurn[]): { group: string; count: number } {
+    return { group: this.groupLabels(this.deferredTurnGroups(turns)), count: turns.length };
+  }
+
+  /** Group turns that waited too long: on record, the owner told, and their inbox records closed only then. */
+  private async giveUpDeferredTurns(key: string, turns: readonly DeferredTurn[]): Promise<boolean> {
+    const settled = await this.tellDeferredGivenUp(key, this.deferredTurnGroups(turns), turns.length,
+      turns.flatMap((turn) => (turn.kind === "background" ? [turn.turn.what] : [])));
+    if (settled) this.inbox?.markDone(turns.flatMap((turn) => (turn.kind === "inbound" ? inboxIdsOf(turn.items) : [])));
+    else log.warn({ sessionKey: key }, "Given-up group turns could be neither recorded nor told; their records stay open for the next start");
+    return settled;
+  }
+
+  /**
+   * One owner notice naming `groups`, then a durable pending note for the
+   * session (owner-audience and pinned: only the owner's own turns read it,
+   * the cap never drops it, and it survives a restart, a disabled inbox and a
+   * channel that is down). The note says whether the owner was reached, so a
+   * turn that reads it knows whether telling them is still to do. Never a
+   * word to the group. True when the note was stored or the owner told.
+   */
+  private async tellDeferredGivenUp(sessionKey: string, groups: readonly string[], count: number, background: readonly string[]): Promise<boolean> {
+    const label = this.groupLabels(groups);
     let ownerTold = false;
     try {
-      const notice = what !== undefined
-        ? ownerT("notices")("group.summonBusyOwnerBackground", { group: label })
-        : ownerT("notices")("group.summonBusyOwner", { group: label });
-      ownerTold = await this.notifyOwner(notice);
+      ownerTold = await this.notifyOwner(ownerT("notices")("group.gaveUpOwner", { group: label, count }));
     } catch (err) {
-      log.warn({ err }, "Could not tell the owner about a refused group turn");
+      log.warn({ err }, "Could not tell the owner about group turns that were given up");
     }
-    const subject = what !== undefined ? `A background turn for the group ${label} (${what})` : `A message from the group ${label}`;
     const noted = this.queuePendingNote(sessionKey, markOwnerAudience(formatTomoEvent(
       "summon-busy",
-      `${subject} was not run: this session was busy and could not be reloaded without the owner's private context in time. Nothing reached you for it${what !== undefined ? "" : "; the message itself is in the conversation history"}. ${ownerTold
+      `${count} turn(s) from the group ${label} waited too long for this session and were not run${background.length > 0 ? ` (${background.join("; ")})` : ""}. Nothing reached you for them; a message from the group is in the conversation history. The group was told nothing. ${ownerTold
         ? "The owner has been sent a notice about it."
         : "The owner could NOT be told (their chat was unreachable): tell them, with send_message if this turn's own reply is not delivered to them."}`,
     )));
-    return noted || ownerTold || groupsTold;
-  }
-
-  /**
-   * The same refusal for a group's BACKGROUND turn handed to the dm: session
-   * (its cron job, its delegate, its restart notice): the owner is told what
-   * did not run, and a group that asked for a delegate gets the busy line.
-   * Undefined for a turn no group is behind, which keeps the error policy.
-   */
-  private backgroundRefusal(sessionKey: string, audiences: readonly string[] | undefined, tellGroup: boolean, what: string): (() => Promise<boolean>) | undefined {
-    const groups = [...new Set((audiences ?? []).filter((a) => isGroupSessionKey(a)))];
-    if (groups.length === 0) return undefined;
-    // False (neither recorded nor told): the turn's ordinary error policy takes over.
-    return () => this.tellSharedPromptUnavailable(sessionKey, groups, tellGroup ? groups : [], what);
+    return noted || ownerTold;
   }
 
   private audienceLabel(audience: string): string {
@@ -2648,9 +2741,12 @@ export class Agent {
       },
       silentMatcher: isSilentReply,
       transcript: "always",
-      onSharedPromptUnavailable: () => this.answerSharedPromptUnavailable(req),
+      onSharedPromptUnavailable: req.onSharedPromptUnavailable,
+      onPromptHandedOff: () => {
+        req.inboxHooks?.onPromptHandedOff();
+        if (req.audiences?.some((a) => isGroupSessionKey(a))) this.deferredTurns.ran(req.key);
+      },
       ...(req.inboxHooks ? {
-        onPromptHandedOff: req.inboxHooks.onPromptHandedOff,
         onRewound: req.inboxHooks.rewound,
         onShutdown: (kind: ShutdownTurnEnd, selfRestart?: { reason?: string }) => { if (kind === "interrupted") req.inboxHooks?.cutShort(selfRestart); },
       } : {}),
@@ -2674,7 +2770,7 @@ export class Agent {
     userRecorded = false,
     inboxHooks?: InboxTurnHooks,
     /** The queued item, when there is one: the seq of its transcript entry is kept on it. */
-    item?: { recordedSeq?: number },
+    item?: Pick<InboundItem, "recordedSeq" | "inboxId" | "deferredSince">,
   ): Promise<void> {
     if (this.commands.isRestoring) {
       channel.settleMessage?.(message.id, "refused");
@@ -2753,7 +2849,8 @@ export class Agent {
     if (!destination) return;
     await this.runInboundTurn({
       key,
-      items: [{ channel, message, resolution, ...(item?.recordedSeq !== undefined ? { recordedSeq: item.recordedSeq } : {}) }],
+      items: [{ channel, message, resolution, ...(item?.recordedSeq !== undefined ? { recordedSeq: item.recordedSeq } : {}),
+        ...(item?.inboxId ? { inboxId: item.inboxId } : {}), ...(item?.deferredSince !== undefined ? { deferredSince: item.deferredSince } : {}) }],
       body: textForAgent,
       destination,
       people,
@@ -2938,6 +3035,12 @@ export class Agent {
     const summonTargets = isDm
       ? [...new Set(items.filter(isGroupItem).map((it) => `${it.channel.name}:${it.message.chatId}`))]
       : [];
+    // Other group turns wait on this session: this one goes behind them.
+    if (summonTargets.length > 0 && this.deferredTurns.mustWait(key, items.find(isGroupItem)?.deferredSince)) {
+      this.deferInbound(key, items, false);
+      inboxHooks?.requeued();
+      return;
+    }
     const reminder = summonTargets.length > 0
       ? `\n${this.summonReminder(summonTargets, { withOwnerDm: items.some((it) => !it.message.isGroup) })}`
       : "";
@@ -2979,7 +3082,12 @@ export class Agent {
         ...(!isDm && hasGroupFullAccess(key, config.groupFullAccess)
           ? { ownerMessages: items.filter((it) => this.router.isOwnerSender(it.channel.name, it.message.senderId)).map((it) => ownerTurnMessage(it.channel, it.message)) }
           : {}),
-        ...(isDm && summonTargets.length > 0 ? { ownerItems: items.filter((it) => !isGroupItem(it)) } : {}),
+        onSharedPromptUnavailable: () => {
+          // It runs later, and is told of the audience switch then.
+          this.forgetAudienceSwitch(key, audiences, audienceBefore);
+          this.deferInbound(key, items, true);
+          inboxHooks?.requeued();
+        },
         suppressErrors: isPassiveGroup,
         ...(isPassiveGroup ? { ownerNotice: this.ownerNoticeTarget(key, ownerT("notices")("suppressed.turn.message"), `${last.channel.name}:${last.message.chatId}`) } : {}),
         errorLogMessage: turn.errorLogMessage,
@@ -3120,7 +3228,8 @@ export class Agent {
     // A sub-session's check-back is a lifecycle event, not a turn of its own:
     // the service wakes the task through its scheduler (slots).
     if (isTaskSessionKey(sessionKey)) return this.subsessions?.onCronFire(sessionKey, message) ?? false;
-    return this.enqueueForSession(sessionKey, () => this.processCronMessage(message, sessionKey, options))
+    return this.enqueueCronTurn(sessionKey, message, options)
+      .then(turnOutcome)
       .catch((err) => {
         log.error({ err, sessionKey }, "Cron message failed in queue");
         return false;
@@ -3142,7 +3251,8 @@ export class Agent {
     return this.sessions.hasEverHadEntry(ownerKey) ? ownerKey : undefined;
   }
 
-  private async processCronMessage(message: string, sessionKey: string, options: CronTurnOptions): Promise<boolean> {
+  /** `waiting`: a group's turn that already waited for the owner's session (runGroupBackgroundTurn). */
+  private async processCronMessage(message: string, sessionKey: string, options: CronTurnOptions, waiting?: WaitingTurn): Promise<TurnEnd> {
     // Resolved at EXECUTION time, not dispatch: a job dispatched on the raw
     // owner key while an adoption was pending may run after a DM completed
     // that adoption. Running it on the raw key then would recreate a raw
@@ -3165,7 +3275,7 @@ export class Agent {
       const parsed = parseRawSessionKey(sessionKey)!;
       const prompt = `${message}\n${this.summonReminder([`${parsed.channelName}:${parsed.chatId}`])}`;
       log.info({ from: sessionKey, to: summonedKey }, "Group background turn handed to active summoned session");
-      const handoff = this.enqueueForSession(summonedKey, () => this.processCronMessage(prompt, summonedKey, {
+      const handoff = this.enqueueCronTurn(summonedKey, prompt, {
         ...options,
         // Summoned turns retain the private-output safety model. Group-facing
         // output must use the explicit direct-send path named in the reminder.
@@ -3185,7 +3295,7 @@ export class Agent {
           ...(options.audiences ?? []).filter((a) => a !== "dm"),
           `${parsed.channelName}:${parsed.chatId}`,
         ])],
-      }));
+      });
       // A caller that records completion (the cron scheduler advances or
       // deletes the job on the returned boolean) must wait for the handed-off
       // turn — otherwise the job is marked done, and a one-shot deleted,
@@ -3208,6 +3318,57 @@ export class Agent {
     }
 
     const key = sessionKey;
+    const groups = (options.audiences ?? []).filter((a) => isGroupSessionKey(a));
+    if (groups.length > 0) {
+      return this.runGroupBackgroundTurn(key, this.cronBackgroundTurn(message, options), {
+        run: async (again) => options.whileWaiting?.claim() === false ? false : this.processCronMessage(message, key, options, again),
+        ...(options.jobId ? { scheduled: {
+          waiting: () => options.whileWaiting?.release(),
+          // Parked or moved to its next slot like a run the owner stopped, not retried as a failed one.
+          givenUp: () => { if (options.whileWaiting?.claim()) options.onStopped?.(); },
+        } } : {}),
+        ...(options.onShutdown ? { onShutdown: options.onShutdown } : {}),
+      }, waiting, (hooks) => this.runCronTurn(message, key, options, hooks));
+    }
+    return this.runCronTurn(message, key, options);
+  }
+
+  private cronBackgroundTurn(message: string, options: CronTurnOptions): BackgroundTurn {
+    return {
+      via: "cron", prompt: message, audiences: options.audiences ?? [],
+      what: `${options.usageSource === "delegate" ? "a delegated request" : options.jobName ? `the scheduled job "${options.jobName}"` : "a background turn"}: ${triggerSnippet(message) ?? "no text"}`,
+      ...(options.usageSource ? { usageSource: options.usageSource } : {}),
+      ...(options.showTyping !== undefined ? { showTyping: options.showTyping } : {}),
+      ...(options.suppressDelivery !== undefined ? { suppressDelivery: options.suppressDelivery } : {}),
+      ...(options.deliveryTarget ? { deliveryTarget: options.deliveryTarget } : {}),
+    };
+  }
+
+  /**
+   * Queue a background turn. What is ahead of it in the queue can hold it for
+   * minutes, and a restart meanwhile must not lose a group's: one for the
+   * owner's dm: session goes on disk first, and a group's scheduled job, on
+   * either session, gives its claim back until its turn comes.
+   */
+  private enqueueCronTurn(key: string, message: string, options: CronTurnOptions): Promise<TurnEnd> {
+    const onOwnerSession = isDmSessionKey(key) && (options.audiences?.some((a) => isGroupSessionKey(a)) ?? false);
+    if (options.jobId && (onOwnerSession || isGroupSessionKey(key))) {
+      options.whileWaiting?.release();
+      return this.enqueueForSession(key, async () => options.whileWaiting?.claim() === false ? false : this.processCronMessage(message, key, options));
+    }
+    if (!onOwnerSession) return this.enqueueForSession(key, () => this.processCronMessage(message, key, options));
+    const rowId = this.deferredTurns.reserve(key, this.cronBackgroundTurn(message, options));
+    return this.enqueueForSession(key, () => this.processCronMessage(message, key, options, rowId !== undefined ? { rowId } : undefined));
+  }
+
+  /** The turn itself, on the session it ended up on (processCronMessage). */
+  private async runCronTurn(
+    message: string,
+    key: string,
+    options: CronTurnOptions,
+    groupHooks?: Pick<TurnSpec, "onSharedPromptUnavailable" | "onPromptHandedOff" | "onShutdown">,
+  ): Promise<boolean> {
+    const sessionKey = key;
     if (options.dropIf?.()) {
       log.info({ sessionKey }, "Background turn dropped at run time (its prompt no longer fits the session)");
       return false;
@@ -3250,8 +3411,6 @@ export class Agent {
     if (turnId !== undefined) options.onTurnBegin?.(turnId);
     // A memory job's turn: its writes go into the ledger under the job (memoryOriginFor).
     const memoryRunId = options.memoryOrigin ? this.turnAudiences.beginMemoryRun(key, options.memoryOrigin) : undefined;
-    const groupRefusal = this.backgroundRefusal(key, options.audiences, options.usageSource === "delegate",
-      `${options.usageSource === "delegate" ? "a delegated request" : options.jobName ? `the scheduled job "${options.jobName}"` : "a scheduled job"}: ${triggerSnippet(message) ?? "no text"}`);
     try {
       return await this.turnRunner.runTurn({
         key,
@@ -3285,9 +3444,8 @@ export class Agent {
           suppressedLog: "Cron output suppressed from chat delivery",
         },
         silentMatcher: isSilentReply,
-        // A group's turn refused for the shared prompt: reported, and false
-        // comes back, so a scheduler records a run that did not happen.
-        ...(groupRefusal ? { onSharedPromptUnavailable: groupRefusal } : {}),
+        // A group's turn refused for the shared prompt waits (runGroupBackgroundTurn).
+        ...(groupHooks ?? {}),
         silentLog: "Cron completed silently (no reply sent)",
         transcript: "on-delivery",
         errors: {
@@ -3337,6 +3495,7 @@ export class Agent {
     }
 
     return this.enqueueForSession(key, () => this.processContinuity(prompt, key, undefined, ownerT("notices")("suppressed.turn.heartbeat"), "heartbeat"))
+      .then(() => {})
       .catch((err) => {
         log.error({ err, sessionKey: key }, "Continuity failed in queue");
       });
@@ -3379,7 +3538,10 @@ export class Agent {
     // group is summoned, is the group's turn wherever it runs — same rule as
     // the cron handoff in processCronMessage.
     const audiences = summonedKey ? [sessionKey] : undefined;
-    return this.enqueueForSession(targetKey, () => this.processContinuity(routedPrompt, targetKey, audiences, ownerT("notices")("suppressed.turn.restart"), "restart"))
+    const rowId = audiences ? this.deferredTurns.reserve(targetKey, restartBackgroundTurn(routedPrompt, audiences)) : undefined;
+    return this.enqueueForSession(targetKey, () => this.processContinuity(routedPrompt, targetKey, audiences, ownerT("notices")("suppressed.turn.restart"), "restart",
+      undefined, rowId !== undefined ? { rowId } : undefined))
+      .then(() => {})
       .catch((err) => {
         log.error({ err, sessionKey: targetKey }, "Restart notice failed in queue");
       });
@@ -3393,13 +3555,32 @@ export class Agent {
     usageSource: UsageSource,
     /** `task-relay`: the one task the turn is for, when there is one. */
     taskId?: string,
-  ): Promise<void> {
+    /** A summoned group's restart notice that already waited for the owner's session. */
+    waiting?: WaitingTurn,
+  ): Promise<TurnEnd> {
+    if (audiences?.some((a) => isGroupSessionKey(a))) {
+      return this.runGroupBackgroundTurn(key, restartBackgroundTurn(prompt, audiences),
+        { run: (again) => this.processContinuity(prompt, key, audiences, turnKind, usageSource, taskId, again) },
+        waiting, (hooks) => this.runContinuity(prompt, key, audiences, turnKind, usageSource, taskId, hooks));
+    }
+    return this.runContinuity(prompt, key, audiences, turnKind, usageSource, taskId);
+  }
+
+  private async runContinuity(
+    prompt: string,
+    key: string,
+    audiences: string[] | undefined,
+    turnKind: OwnerText,
+    usageSource: UsageSource,
+    taskId: string | undefined,
+    groupHooks?: Pick<TurnSpec, "onSharedPromptUnavailable" | "onPromptHandedOff" | "onShutdown">,
+  ): Promise<boolean> {
     const turnId = audiences ? this.turnAudiences.begin(key, audiences) : undefined;
     try {
       // A summoned group's restart notice runs on the owner's dm: session;
       // its failure still belongs to (and is reported as) the group's.
       const groupKey = audiences?.find((a) => isGroupSessionKey(a));
-      await this.runContinuityTurn(prompt, key, turnKind, usageSource, groupKey, taskId);
+      return await this.runContinuityTurn(prompt, key, turnKind, usageSource, groupKey, taskId, groupHooks);
     } finally {
       if (turnId !== undefined) this.turnAudiences.end(key, turnId);
     }
@@ -3412,14 +3593,15 @@ export class Agent {
     usageSource: UsageSource,
     noticeGroupKey?: string,
     taskId?: string,
-  ): Promise<void> {
-    await this.turnRunner.runTurn({
+    groupHooks?: Pick<TurnSpec, "onSharedPromptUnavailable" | "onPromptHandedOff" | "onShutdown">,
+  ): Promise<boolean> {
+    return await this.turnRunner.runTurn({
       key,
       source: "continuity",
       usage: { source: usageSource, ...(taskId ? { taskId } : {}) },
       prompt,
-      // A summoned group's restart notice refused for the shared prompt.
-      ...(noticeGroupKey ? { onSharedPromptUnavailable: this.backgroundRefusal(key, [noticeGroupKey], false, `a restart notice: ${triggerSnippet(prompt) ?? "no text"}`) } : {}),
+      // A summoned group's restart notice refused for the shared prompt waits (runGroupBackgroundTurn).
+      ...(groupHooks ?? {}),
       // No timestamp stamp, no typing indicator — continuity turns are
       // invisible. A heartbeat speaks only through the explicit `send_message`
       // tool, never through its own text blocks (owner decision 2026-08-28,
@@ -3971,12 +4153,15 @@ export class Agent {
     // next start: answering it now could not be delivered. Interrupted ones
     // need no channel; they become notes.
     const replayNow = recovered.filter((rec) => !(rec.status === "received" && down.has(rec.channel)));
+    // Ahead of the inbox: a group message replayed there that never waited goes behind them.
+    this.deferredTurns.load();
     try {
       this.inboxReplay.replayInbox(replayNow);
     } catch (err) {
       // Replay is recovery, never a startup prerequisite.
       log.error({ err }, "Durable inbox replay failed");
     }
+    this.deferredTurns.poll();
     try {
       this.interruptedNotices.notifyInterruptedAgents();
     } catch (err) {
@@ -4326,12 +4511,16 @@ export class Agent {
     // about — `enqueueInboundForSession` records instead of parking.
     this.inboundDrained = true;
 
-    // Queued-inbound first: an item here is already waiting on a session task,
+    // Group messages waiting for the owner's session were accepted before
+    // anything still queued for it. Their inbox records are open, so the next
+    // start replays them; only one without a record is written off here.
+    const pending = this.deferredTurns.drainForShutdown();
+
+    // Then queued-inbound: an item here is already waiting on a session task,
     // so it was accepted before anything still parked in the batcher for the
     // same key (a dm: session summoned to a group holds both). Ordering only
     // decides how the transcript reads; every entry carries its own
     // provider timestamp either way.
-    const pending = new Map<string, InboundItem[]>();
     for (const [token, work] of this.queuedInbound) {
       pending.set(work.sessionKey, [...(pending.get(work.sessionKey) ?? []), ...work.items]);
       this.queuedInbound.delete(token);
@@ -4411,6 +4600,19 @@ export class Agent {
     }
   }
 
+}
+
+/** A summoned group's restart notice, as it is stored while it waits for the owner's session. */
+function restartBackgroundTurn(prompt: string, audiences: string[]): BackgroundTurn {
+  return { via: "restart", prompt, audiences, what: `a restart notice: ${triggerSnippet(prompt) ?? "no text"}` };
+}
+
+/** How long a group's turn waits for the owner's session when `inboxReplayMaxAgeMinutes` is 0 (which only turns off replay). */
+const DEFAULT_DEFERRED_MAX_MINUTES = 360;
+
+/** A background turn's final outcome: once it ran, if it had to wait. */
+function turnOutcome(end: TurnEnd): boolean | Promise<boolean> {
+  return typeof end === "boolean" ? end : end.deferred;
 }
 
 /** A channel's fault notice, worded for the owner. */

@@ -17,6 +17,8 @@ export interface InboundItem {
   /** Durable-inbox record backing this item (see DurableInbox); absent when the
    *  inbox is off or the write failed and the item lives in memory only. */
   inboxId?: string;
+  /** A group's message that could not run on the owner's session yet: its place in line (deferred-group-turns.ts). */
+  deferredSince?: number;
 }
 
 /**

@@ -54,7 +54,7 @@ export const activity = {
     memoryList: "Listed memory files", memoryListIn: "Listed memory files in {{prefix}}", memorySearch: "Searched memory for “{{query}}”",
     taskSpawn: "Started a task · {{title}}", taskSpawnId: "Started {{id}} · {{title}}",
     taskMessage: "Passed a note to {{id}}", taskMessageHeld: "Held a note for {{id}}",
-    taskCancel: "Cancelled {{id}}", taskDone: "Marked {{id}} as handled",
+    taskCancel: "Cancelled {{id}}", taskDone: "Marked {{id}} as handled", taskNeedsOwner: "Put {{id}} back under Needs you",
     taskStatusOne: "Checked on {{id}}", taskStatusAll: "Checked the tasks",
     sendYou: "Sent you a message", sendTo: "Sent a message to {{name}}", delegateYou: "Asked your conversation to write to you", delegateTo: "Asked {{name}} to write a message",
     react: "Reacted {{emoji}}", unreact: "Took back a reaction", edit: "Edited a message", unsend: "Unsent a message", rename: "Renamed a group to “{{title}}”",

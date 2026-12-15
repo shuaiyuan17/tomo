@@ -106,7 +106,7 @@ export function toolActivity(name: string, input: Record<string, unknown>): Tool
       if (!id || !text) return undefined;
       return { kind: tool, id, text: text.text, ...(text.truncated ? { textTruncated: true } : {}), ...(input.attach_owner_message === true ? { withOwner: true } : {}) };
     }
-    case "task_cancel": case "task_done": {
+    case "task_cancel": case "task_done": case "task_needs_owner": {
       const id = line(input.id);
       return id ? { kind: tool, id, ...optional("reason", line(input.reason)) } : undefined;
     }
@@ -306,6 +306,8 @@ export function toolOutcome(name: string, output: string): ToolOutcome | undefin
       return new RegExp(`^${TASK_ID} was already cancelled\\.`).test(text) ? noop() : undefined;
     case "task_done":
       return new RegExp(`^${TASK_ID} no longer needs the owner\\.`).test(text) ? {} : undefined;
+    case "task_needs_owner":
+      return new RegExp(`^${TASK_ID} shows as needing the owner again: `).test(text) ? {} : undefined;
     case "task_status":
       if (text === "No sub-sessions.") return count(0);
       if (((m = new RegExp(`^${TASK_ID}: .*\\nStatus: ([^\\n—]+)`).exec(text)))) return { status: m[1].trim() };

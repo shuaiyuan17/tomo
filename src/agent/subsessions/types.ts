@@ -51,6 +51,8 @@ export interface SubsessionConversationEntry {
   /** owner: "message"; task: the tool that said it, or "fallback". */
   kind: "message" | "notify" | "reply" | "ask" | "fallback";
   text: string;
+  /** The ask of the task's report this owner message answered (it took the task out of "Needs you"). */
+  answeredAsk?: string;
   /** Files the owner sent with it (count only: their paths stay out of the mirror). */
   files?: number;
   /**
@@ -164,7 +166,8 @@ export interface SubsessionDoneStep {
  * A decision or a change the owner should know about (task_update): scope,
  * approach, blocked or unblocked. `kind: "plan"`: the reason task_plan gave
  * for dropping, rewording or reordering steps. `kind: "release"`: the
- * harness's line that the owning session lifted a pause (not the task's).
+ * harness's own line, not the task's: a pause lifted, or an ask of its report
+ * answered by the owner or put back by the owning session.
  */
 export interface SubsessionUpdate {
   at: number;
@@ -275,12 +278,16 @@ export interface SubsessionRecord {
    * What the owner has to do with the report (task_finish `owner_action`:
    * review and merge a PR, make a choice), one line. A finished task with
    * one is the owner's ("Needs you") until they do it: `/s <id> done` or the
-   * owning session's task_done clears it (that report's ask only), and the
-   * next task_finish sets it afresh or not. A reopen leaves it (the ask
+   * owning session's task_done clears it (that report's ask only), so does the
+   * owner's own message to the task written after it (takeAnsweredAsk), and the
+   * next task_finish sets it afresh or not. The owning session can put one back
+   * (task_needs_owner). A reopen leaves it (the ask
    * stands until a new report says otherwise) but hides it: meaningful only
    * while the task is finished, read through `needsOwner`.
    */
   ownerAction?: string;
+  /** When `ownerAction` was asked (Unix ms): what the owner wrote before that does not answer it. Unset on an older record: `endedAt`. */
+  ownerActionAt?: number;
   /** Counts the task's reports (a finished task can be woken and finish again); its report note is named by it. Read through `reportNumber`. */
   reportSeq?: number;
   /**

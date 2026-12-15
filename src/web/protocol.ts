@@ -284,7 +284,7 @@ export interface TodoEntry { content: string; status: TodoStatus; activeForm?: s
 export type ToolActivity =
   | { kind: "task_spawn"; title: string; brief: string; briefTruncated?: true; model?: string; quoted?: true }
   | { kind: "task_message"; id: string; text: string; textTruncated?: true; withOwner?: true }
-  | { kind: "task_cancel" | "task_done"; id: string; reason?: string }
+  | { kind: "task_cancel" | "task_done" | "task_needs_owner"; id: string; reason?: string }
   | { kind: "task_status"; id?: string }
   /** `text`: the message without its MEDIA:/STICKER: tags (`media`: file names only; `stickers`: how many); `chars`: the whole message's length. */
   /** `toOwner`: to the owner's own conversation; `targetId`: the WebSession.id of the conversation it went to. */

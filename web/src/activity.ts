@@ -34,7 +34,7 @@ export type ActivityKind = "task" | "taskCheck" | "message" | "reaction" | "todo
 /** Per tool: its icon and what it counts as in a fold. */
 const KINDS: Record<ToolActivity["kind"], { icon: LucideIcon; kind: ActivityKind }> = {
   task_spawn: { icon: ListChecksIcon, kind: "task" }, task_message: { icon: CornerDownRightIcon, kind: "task" },
-  task_cancel: { icon: BanIcon, kind: "task" }, task_done: { icon: ListChecksIcon, kind: "task" }, task_status: { icon: ListChecksIcon, kind: "taskCheck" },
+  task_cancel: { icon: BanIcon, kind: "task" }, task_done: { icon: ListChecksIcon, kind: "task" }, task_needs_owner: { icon: ListChecksIcon, kind: "task" }, task_status: { icon: ListChecksIcon, kind: "taskCheck" },
   send_message: { icon: SendIcon, kind: "message" }, edit_message: { icon: SendIcon, kind: "message" }, unsend_message: { icon: SendIcon, kind: "message" },
   rename_group_chat: { icon: SendIcon, kind: "message" }, react_to_message: { icon: SmilePlusIcon, kind: "reaction" },
   list_sessions: { icon: ListIcon, kind: "lookup" }, list_people: { icon: UserRoundIcon, kind: "lookup" },
@@ -135,6 +135,7 @@ export function activityLine(row: Pick<ToolRow, "activity" | "result">): { title
     case "task_message": return say(outcome?.delivery === "held" ? t("activity:line.taskMessageHeld", { id: activity.id }) : t("activity:line.taskMessage", { id: activity.id }));
     case "task_cancel": return say(t("activity:line.taskCancel", { id: activity.id }));
     case "task_done": return say(t("activity:line.taskDone", { id: activity.id }));
+    case "task_needs_owner": return say(t("activity:line.taskNeedsOwner", { id: activity.id }));
     case "task_status": return activity.id ? say(t("activity:line.taskStatusOne", { id: activity.id }), outcome?.status)
       : say(t("activity:line.taskStatusAll"), count("activity:detail.tasks"));
     case "send_message": {

@@ -370,6 +370,30 @@ describe("sub-session tools", () => {
     expect(svc.get("s1")?.ownerAction).toBeUndefined();
   });
 
+  it("task_message with the owner's message takes a task out of needing them and says so; task_needs_owner puts it back", async () => {
+    const svc = service();
+    const owner = buildTaskOwnerTools({ service: () => svc, scope: () => "dm:owner", ownerMessages: () => [{ at: Date.now() + 1000, channel: "telegram", text: "which one?" }] });
+    const group = buildTaskOwnerTools({ service: () => svc, scope: () => "telegram:-100123" });
+    await call(owner, "task_spawn", { title: "Mine", brief: "b" });
+    expect((await call(owner, "task_needs_owner", { id: "s1", action: "Merge PR #4" })).content[0].text).toContain("only a finished task");
+    (svc as unknown as { store: { transition: (id: string, e: string) => unknown } }).store.transition("s1", "start");
+    svc.finish("task:s1", "PR #4 is open.", "Merge PR #4");
+    const out = await call(owner, "task_message", { id: "s1", text: "they ask", attach_owner_message: true });
+    expect(out.content[0].text).toContain('out of "Needs you" (it asked them to: Merge PR #4)');
+    expect(svc.get("s1")?.ownerAction).toBeUndefined();
+    expect((await call(group, "task_needs_owner", { id: "s1", action: "Merge PR #4" })).isError).toBe(true);
+    expect((await call(owner, "task_needs_owner", { id: "s1", action: "Merge PR #4" })).isError).toBeUndefined();
+    expect(svc.get("s1")).toMatchObject({ status: "finished", ownerAction: "Merge PR #4" });
+    // Said too when the relay interrupts a turn of the finished task.
+    const relay = svc.relay.bind(svc);
+    svc.relay = (...a) => ({ ...relay(...a), interrupted: true });
+    const cut = await call(owner, "task_message", { id: "s1", text: "they ask", attach_owner_message: true, interrupt: true });
+    expect(cut.content[0].text).toContain("was asked to stop");
+    expect(cut.content[0].text).toContain('out of "Needs you"');
+    expect((await call(owner, "task_needs_owner", { id: "s1", action: "Merge PR #4" })).isError).toBeUndefined();
+    expect((await call(owner, "task_needs_owner", { id: "s1", action: "Merge PR #5" })).content[0].text).toContain("already needs the owner to: Merge PR #4");
+  });
+
   it("the delegation note is in the owner's DM prompt only with sub-sessions on, never a group's (a task's: sdk-options.test)", () => {
     expect(buildSystemPrompt({ subsessions: true })).toContain(DELEGATION_NOTE);
     expect(buildIdentityPrompt({ subsessions: true })).toContain(DELEGATION_NOTE);

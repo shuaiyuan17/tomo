@@ -412,9 +412,11 @@ export function groupPathPolicy(input: GroupPathPolicyInput): GroupPathPolicy {
     // memory/ (the private dir's parent) is written by the memory tools, which
     // run in the harness, not in this shell. A group shell that could write it
     // would put its words into the shared core, which goes into the owner's prompt.
+    // .git: the CLI runs git in the workspace itself, outside the sandbox, and
+    // git what a repository's config names. (One in a folder is the group's.)
     // For a group with a policy, also what Tomo runs or loads from inside the
     // workspace: a server's script there, a folder a skill is linked to.
-    writeDenyDirs: [dirname(input.privateDir), input.homeSceneDir, join(input.workspaceDir, ".claude"),
+    writeDenyDirs: [dirname(input.privateDir), input.homeSceneDir, join(input.workspaceDir, ".claude"), join(input.workspaceDir, ".git"),
       ...(input.checked ? input.checked.runsLater.filter((dir) => pathWithin(dir, input.checked!.workspaceDir) && !pathWithin(input.checked!.workspaceDir, dir)) : [])],
     // The CLI starts the servers this file names, unsandboxed, with every
     // session in the workspace, the owner's included.
@@ -574,7 +576,7 @@ export function groupPathDenial(
 
 /** Denial text for a file-tool call the group policy refuses. */
 export function groupPathDenialReason(detail: string): string {
-  return `Not available on this turn: ${detail}. A group turn can read the workspace (except memory/private/, secrets/ and ${SHELF_DIR}/) and write it (except memory/, which the memory tools write, secrets/, ${SHELF_DIR}/, home/ and .claude/), read system directories, and use the temp dirs; anything else needs the owner to add it to this group's sandbox config. Do not retry with a different spelling of the path.`;
+  return `Not available on this turn: ${detail}. A group turn can read the workspace (except memory/private/, secrets/ and ${SHELF_DIR}/) and write it (except memory/, which the memory tools write, secrets/, ${SHELF_DIR}/, home/, .claude/, .git/ and .mcp.json), read system directories, and use the temp dirs; anything else needs the owner to add it to this group's sandbox config. Do not retry with a different spelling of the path.`;
 }
 
 /**

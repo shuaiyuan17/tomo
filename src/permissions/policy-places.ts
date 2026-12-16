@@ -70,7 +70,7 @@ export function policyPlaces(input: PolicyPlacesInput): PolicyPlaces {
   const at = (p: string) => real(p) ?? p;
   const home = at(input.home ?? homedir());
   const ws = input.workspaceDir;
-  const readOnly = [join(ws, "memory"), join(ws, "home"), join(ws, ".claude")];
+  const readOnly = [join(ws, "memory"), join(ws, "home"), join(ws, ".claude"), join(ws, ".git"), join(ws, ".mcp.json")];
   const closed = [
     join(ws, "memory", "private"), join(ws, "secrets"), join(ws, SHELF_DIR), ...input.dataDirs,
     ...signInPaths(input.home ?? homedir()),

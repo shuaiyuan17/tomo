@@ -230,7 +230,7 @@ describe("directories a group may not be given", () => {
   it("a directory above a sign-in may be read (the sign-in stays closed), and the workspace is written but for its fixed parts", () => {
     expect(read("~/.config")).toEqual([]);
     expect(write("~/.tomo/workspace/notes")).toEqual([]);
-    for (const path of ["memory", "home", ".claude"]) expect(write(`~/.tomo/workspace/${path}`), path).toEqual(["path_read_only"]);
+    for (const path of ["memory", "home", ".claude", ".git", ".mcp.json"]) expect(write(`~/.tomo/workspace/${path}`), path).toEqual(["path_read_only"]);
   });
 
   it("a deny names the real place, and not Tomo's memory", () => {

@@ -281,13 +281,48 @@ export async function storeLocalFile(source: string, mimeType: string | undefine
         return { status: "saved", savedPath, byteSize };
       } finally { await dropPart(part); }
     });
+  } catch (err) { return refused(err, { source, mimeType }); }
+}
+
+/** What a failed store answers; the reason is logged with `context`. */
+function refused(err: unknown, context: Record<string, unknown>): { status: RefusalReason } & RefusalDetail {
+  if (err instanceof StorageRefusal) {
+    log.warn({ ...context, reason: err.reason, ...err.detail }, "Inbound file not stored");
+    return { status: err.reason, ...err.detail };
+  }
+  log.error({ ...context, err }, "Failed to store inbound file");
+  return { status: "save-failed" };
+}
+
+/**
+ * The same for bytes still arriving (a download): written as they come.
+ * `atMostBytes` is the size the sender's service gives, or the most it can be:
+ * room and the day's share are held for that much before the first byte, so a
+ * source that sends more is cut off there. One that breaks off throws, with
+ * nothing left behind.
+ */
+export async function storeIncomingFile(source: AsyncIterable<Uint8Array>, atMostBytes: number, mimeType: string | undefined, meta: FileSaveMeta, baseDir: string, options: Pick<StoreFileOptions, "group" | "policy">): Promise<Exclude<StoreFileResult, { status: "needs-copy" }>> {
+  const policy = options.policy ?? DEFAULT_STORAGE_POLICY;
+  const limits = options.group ? policy.group : policy.owner;
+  const { dir, filename } = buildFilePath(baseDir, mimeType, meta);
+  let broken: { err: unknown } | undefined;
+  const watched = async function* () {
+    try { yield* source; } catch (err) { broken = { err }; throw err; }
+  };
+  try {
+    if (atMostBytes > limits.maxFileBytes) throw new StorageRefusal("too-large", { limitBytes: limits.maxFileBytes });
+    return await withinDayShare(dir, meta.sessionKey, atMostBytes, limits, async () => {
+      const part = await partialPath(partialsOf(dir));
+      try {
+        const byteSize = await streamToNewFile(part, watched(), { maxBytes: atMostBytes, checkRoom: roomChecker(dir, atMostBytes, limits, policy.disk) });
+        const savedPath = await moveIntoPlace(part, dir, filename);
+        log.info({ path: savedPath, bytes: byteSize, mimeType }, "Saved inbound file");
+        return { status: "saved", savedPath, byteSize };
+      } finally { await dropPart(part); }
+    });
   } catch (err) {
-    if (err instanceof StorageRefusal) {
-      log.warn({ source, mimeType, reason: err.reason, ...err.detail }, "Inbound file not stored");
-      return { status: err.reason, ...err.detail };
-    }
-    log.error({ err, source, mimeType }, "Failed to store inbound file");
-    return { status: "save-failed" };
+    if (broken) throw broken.err;
+    return refused(err, { mimeType, atMostBytes });
   }
 }
 

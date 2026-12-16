@@ -2,7 +2,7 @@ import { lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, s
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { assertRoom, clearPartialFiles, cloneFile, DEFAULT_STORAGE_POLICY, diskSpaceAt, SMALL_FILE_BYTES, storeLocalFile, streamToNewFile, type InboundStoragePolicy } from "../src/channels/inbound-storage.js";
+import { assertRoom, clearPartialFiles, cloneFile, DEFAULT_STORAGE_POLICY, diskSpaceAt, SMALL_FILE_BYTES, storeIncomingFile, storeLocalFile, streamToNewFile, type InboundStoragePolicy } from "../src/channels/inbound-storage.js";
 import { formatFileMarker } from "../src/channels/fileStore.js";
 
 const GIB = 1024 ** 3;
@@ -154,5 +154,16 @@ describe("formatFileMarker for a video", () => {
     expect(formatFileMarker([video], () => null)).toContain("ffmpeg is not installed on this machine");
     expect(formatFileMarker([{ ...video, mimeType: "application/zip" }], () => null)).not.toContain("ffmpeg");
     expect(formatFileMarker([{ ...video, savedPath: undefined, status: "downloading" }], () => null)).not.toContain("ffmpeg");
+  });
+});
+
+describe("storeIncomingFile", () => {
+  const chunks = async function* (n: number) { for (let i = 0; i < n; i++) yield Buffer.alloc(10); };
+  it("holds the day's share for the most a download may be, and cuts off one that is more", async () => {
+    const options = { group: true, policy: policy({ maxDayBytes: 50 }) };
+    const both = await Promise.all([30, 30].map((atMost) => storeIncomingFile(chunks(3), atMost, "video/mp4", meta, root, options)));
+    expect(both.map((result) => result.status).sort()).toEqual(["over-day-limit", "saved"]);
+    expect(await storeIncomingFile(chunks(3), 20, "video/mp4", meta, root, options)).toEqual({ status: "too-large", limitBytes: 20 });
+    expect(left()).toHaveLength(1);
   });
 });

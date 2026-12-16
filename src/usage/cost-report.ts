@@ -14,6 +14,8 @@ export const DEFAULT_TOP_TURNS = 10;
 export const MAX_TOP_TURNS = 50;
 /** Label of the scheduled turns that have no cron job. */
 export const OTHER_SCHEDULED = "Other scheduled";
+/** A row's cost minus its models' is this close to 0 when they agree: a sum of floats, not money. */
+const FLOAT_NOISE_USD = 1e-6;
 
 export interface SessionLabel { id?: string; label: string; kind: WebCostSession["kind"] }
 
@@ -95,6 +97,8 @@ export function buildCostReport(reader: LedgerReader, options: CostReportOptions
   };
   const totals = { costUsd: 0, turns: 0, byCategory: split(), overcountedCostUsd: 0 };
   let unsplitCostUsd = 0;
+  let unsplitTurns = 0;
+  const unsplitByCategory = split();
   const top = Math.min(Math.max(options.top ?? DEFAULT_TOP_TURNS, 0), MAX_TOP_TURNS);
   const topRows: { row: CostRow; date: string }[] = [];
 
@@ -165,6 +169,8 @@ export function buildCostReport(reader: LedgerReader, options: CostReportOptions
         if (jobKey !== "other" && row.jobName) cron.name = row.jobName;
       }
 
+      // What the row's models do not account for: all of it without a split, else nothing unless the two disagree.
+      let unsplit = row.costUsd;
       if (row.models) {
         // Older turns logged a natively 1M model with its `[1m]` tag
         // (`claude-opus-5-5[1m]`): one row per model, a turn counted once.
@@ -172,8 +178,10 @@ export function buildCostReport(reader: LedgerReader, options: CostReportOptions
         for (const [rawId, m] of Object.entries(row.models)) {
           const id = normalizeModelId(rawId);
           let model = models.get(id);
-          if (!model) models.set(id, model = { model: id, costUsd: 0, turns: 0, tokens: { input: 0, output: 0, cacheRead: 0, cacheCreated: 0 } });
+          if (!model) models.set(id, model = { model: id, costUsd: 0, turns: 0, byCategory: split(), tokens: { input: 0, output: 0, cacheRead: 0, cacheCreated: 0 } });
           model.costUsd += m.costUsd;
+          model.byCategory[row.category] += m.costUsd;
+          unsplit -= m.costUsd;
           if (!counted.has(id)) { counted.add(id); model.turns++; }
           model.tokens.input += m.input;
           model.tokens.output += m.output;
@@ -181,7 +189,11 @@ export function buildCostReport(reader: LedgerReader, options: CostReportOptions
           model.tokens.cacheCreated += m.cacheCreated;
         }
       } else {
-        unsplitCostUsd += row.costUsd;
+        unsplitTurns++;
+      }
+      if (Math.abs(unsplit) > FLOAT_NOISE_USD) {
+        unsplitCostUsd += unsplit;
+        unsplitByCategory[row.category] += unsplit;
       }
 
       if (top > 0 && (topRows.length < top || row.costUsd > topRows[topRows.length - 1].row.costUsd)) {
@@ -230,6 +242,8 @@ export function buildCostReport(reader: LedgerReader, options: CostReportOptions
     crons: [...crons.values()].sort(byCost),
     models: [...models.values()].sort(byCost),
     unsplitCostUsd,
+    unsplitTurns,
+    unsplitByCategory,
     cloud: { costUsd: [...cloud.values()].reduce((sum, c) => sum + c.costUsd, 0), list: [...cloud.values()].sort(byCost) },
     topTurns: topRows.map(({ row, date }) => turnOut(row, date, options.describeSession(row.sessionKey))),
     glance,

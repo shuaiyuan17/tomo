@@ -516,7 +516,10 @@ export interface WebCostCron {
 export interface WebCostModel {
   model: string;
   costUsd: number;
+  /** Turns the model worked in. A turn that used two models counts for both, so these can add up to more than totals.turns. */
   turns: number;
+  /** costUsd by who started the turn, as in totals.byCategory. */
+  byCategory: WebCostSplit;
   tokens: { input: number; output: number; cacheRead: number; cacheCreated: number };
 }
 export interface WebCostTurn {
@@ -586,9 +589,22 @@ export interface WebCost {
   /** The Tasks category, task by task. totals.byCategory.tasks = selfCostUsd + relayCostUsd + unattributedRelayCostUsd. */
   tasks: WebCostTasks;
   crons: WebCostCron[];
-  /** Per model, from rows that carry the split; `unsplitCostUsd` is the rest of the range's cost. */
+  /**
+   * Per model, from rows that carry the split; `unsplitCostUsd` is the rest of
+   * the range's cost, so the two add up to totals.costUsd, and category by
+   * category to totals.byCategory. The rest is negative where a row's models
+   * claim more than the row cost.
+   */
   models: WebCostModel[];
   unsplitCostUsd: number;
+  /**
+   * Turns whose row names no model (history from the activity log, a resume
+   * with no baseline, a turn that used nothing). Not tied to `unsplitCostUsd`
+   * being 0 or not: such a turn may be free, and a split may cover only part
+   * of a row.
+   */
+  unsplitTurns: number;
+  unsplitByCategory: WebCostSplit;
   /**
    * Cloud tasks in the range, costliest first: money billed to the API key.
    * In none of the other figures, which are estimates of subscription use.

@@ -592,11 +592,17 @@ export interface WebCost {
   /**
    * Per model, from rows that carry the split; `unsplitCostUsd` is the rest of
    * the range's cost, so the two add up to totals.costUsd, and category by
-   * category to totals.byCategory.
+   * category to totals.byCategory. The rest is negative where a row's models
+   * claim more than the row cost.
    */
   models: WebCostModel[];
   unsplitCostUsd: number;
-  /** Turns whose row names no model (history from the activity log, a resume with no baseline). */
+  /**
+   * Turns whose row names no model (history from the activity log, a resume
+   * with no baseline, a turn that used nothing). Not tied to `unsplitCostUsd`
+   * being 0 or not: such a turn may be free, and a split may cover only part
+   * of a row.
+   */
   unsplitTurns: number;
   unsplitByCategory: WebCostSplit;
   /**

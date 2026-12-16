@@ -108,6 +108,7 @@ describe("Cost report: breakdowns", () => {
       // An older model whose tag did change the context keeps its own row.
       ["claude-sonnet-5[1m]", 4, 1, 10],
     ]);
+    expect(r.models.map((m) => m.byCategory.you)).toEqual([6, 4]);
   });
 
   it("splits each model by who started the turn, and models plus the unsplit rest add up to every category", () => {
@@ -143,6 +144,17 @@ describe("Cost report: breakdowns", () => {
       expect(r.models.reduce((sum, x) => sum + x.byCategory[category], r.unsplitByCategory[category])).toBeCloseTo(r.totals.byCategory[category], 9);
     }
     expect(r.models.reduce((sum, x) => sum + x.costUsd, r.unsplitCostUsd)).toBeCloseTo(r.totals.costUsd, 9);
+  });
+
+  it("keeps the sum when a row's models claim more than the row: the unsplit rest goes negative", () => {
+    const m = (costUsd: number) => ({ input: 1, output: 1, cacheRead: 0, cacheCreated: 0, costUsd });
+    write("2026-11.ndjson", [
+      row("2026-11-14T09:00:00-08:00", 1, { models: { "claude-opus-5-5": m(3) } }),
+      row("2026-11-14T10:00:00-08:00", 2, { source: "heartbeat" }),
+    ]);
+    const r = report({ from: "2026-11-14", to: "2026-11-14" });
+    expect([r.totals.costUsd, r.models[0].costUsd, r.unsplitCostUsd]).toEqual([3, 3, 0]);
+    expect(r.unsplitByCategory).toEqual({ you: -2, background: 2, scheduled: 0, tasks: 0 });
   });
 
   it("splits by category, session, cron job and model, and ranks the costliest turns", () => {

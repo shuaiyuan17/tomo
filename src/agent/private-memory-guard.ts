@@ -320,9 +320,6 @@ export function privateMemoryGate(
         );
         return { allow: true, rewrite: sandboxed.input };
       }
-    } else if (callNamesAmbiguousPath(call, config.workspaceDir)) {
-      log.warn({ key: sessionKey, tool: call.name, bar: reason }, "Blocked a path that does not name one file on a private-memory-barred turn");
-      return deny(AMBIGUOUS_PATH_DENIAL);
     } else if (!callReachesPrivateMemory(call, ctx)) {
       // Searches, structurally: rooted at, inside or above any barred dir
       // is refused, whatever the pattern says (the predicates above judge
@@ -349,6 +346,11 @@ export function privateMemoryGate(
       if (callIsHomeWrite(call, homeCtx)) {
         log.warn({ key: sessionKey, tool: call.name, bar: reason }, "Blocked a write to the home on a private-memory-barred turn");
         return deny(homeWriteDenialReason(reason));
+      }
+      // What the checks above judged is not what would be opened.
+      if (callNamesAmbiguousPath(call, config.workspaceDir)) {
+        log.warn({ key: sessionKey, tool: call.name, bar: reason }, "Blocked a path that does not name one file on a private-memory-barred turn");
+        return deny(AMBIGUOUS_PATH_DENIAL);
       }
       // Everything else: the group path policy the shell sandbox enforces,
       // so the file tools cannot reach what the shell cannot (the config

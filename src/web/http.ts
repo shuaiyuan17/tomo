@@ -129,6 +129,10 @@ const ROUTE_TASK_ID = SUBAGENT_ID.source.slice(1, -1);
 const TASK_ACTION_PATH = new RegExp(`^/api/v1/sessions/([A-Za-z0-9_-]{43})/tasks/(${ROUTE_TASK_ID})/(stop|background)$`);
 const TASK_READ_PATH = new RegExp(`^/api/v1/sessions/([A-Za-z0-9_-]{43})/tasks/(${ROUTE_TASK_ID})/(transcript|output|command|brief)$`);
 
+/** Bundle files read at once; the rest wait (see `serveAsset`). */
+const MAX_ASSET_READS = 8;
+const MAX_ASSET_WAITING = 256;
+
 export async function startWebHttp(port: number, deps: HttpDependencies) {
   const csrf = new CsrfTokens(deps.now);
   // The `rev` of an mcpServers entry the page sees: keyed with a secret of
@@ -149,6 +153,23 @@ export async function startWebHttp(port: number, deps: HttpDependencies) {
   /** File downloads still being read, for the same reason. */
   let downloading = 0;
   let inspecting = false;
+  /**
+   * Bundle files being read, apart from `active`. A page asks for dozens at once, so past the limit they
+   * wait their turn instead of a 429: a refused script is not asked for again, and the page would go
+   * without it until a reload. Only a line longer than any page makes (MAX_ASSET_WAITING) is refused.
+   */
+  let serving = 0;
+  const waiting: Array<() => void> = [];
+  const serveAsset = async (serve: () => Promise<void>): Promise<void> => {
+    // A slot given up is handed straight to the next in line, so `serving` stays as it is.
+    if (serving >= MAX_ASSET_READS && waiting.length >= MAX_ASSET_WAITING) throw new WebError(429, "request_limit");
+    if (serving >= MAX_ASSET_READS) await new Promise<void>((resolve) => { waiting.push(resolve); });
+    else serving++;
+    try { await serve(); } finally {
+      const next = waiting.shift();
+      if (next) next(); else serving--;
+    }
+  };
   let boundPort = port;
   const compressed = new CompressedAssets();
   const homePage = new HomePageFile(deps.assetsDir);
@@ -243,6 +264,12 @@ export async function startWebHttp(port: number, deps: HttpDependencies) {
       await screen(url, req, res, origin, rpc);
       return;
     }
+    if (!api) {
+      if (req.method !== "GET") throw new WebError(405, "method_not_allowed");
+      // Nothing is read for a page that left while it waited.
+      await serveAsset(async () => { if (!res.destroyed) await asset(url.pathname, req, res); });
+      return;
+    }
     if (active >= 8) throw new WebError(429, "request_limit");
     // One bounded disk inspection (TODOs, memory, context) at a time across
     // clients; chat, SSE and the other reads stay available meanwhile.
@@ -252,11 +279,6 @@ export async function startWebHttp(port: number, deps: HttpDependencies) {
     if (inspection) inspecting = true;
     active++;
     try {
-      if (!api) {
-        if (req.method !== "GET") throw new WebError(405, "method_not_allowed");
-        await asset(url.pathname, req, res);
-        return;
-      }
       if (req.method === "GET") {
         if (url.pathname === "/api/v1/todos") { json(res, 200, await deps.data.todos()); return; }
         if (url.pathname === "/api/v1/memory/tree") { json(res, 200, await required(deps.data.memory).tree()); return; }

@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { log } from "../logger.js";
 import { inheritedEnv } from "../child-env.js";
+import { findFfmpeg } from "../ffmpeg.js";
 
 /**
  * ON-DEVICE SPEECH RECOGNITION (Apple SpeechAnalyzer + SpeechTranscriber).
@@ -100,17 +101,6 @@ export interface AppleSpeechEngineOptions {
   ffmpeg?: string | null;
   transcribeTimeoutMs?: number;
   now?: () => number;
-}
-
-/** First ffmpeg found in the usual places, or null. */
-export function findFfmpeg(): string | null {
-  for (const candidate of ["/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg", "/usr/bin/ffmpeg"]) {
-    if (existsSync(candidate)) return candidate;
-  }
-  for (const dir of (process.env.PATH ?? "").split(":")) {
-    if (dir && existsSync(join(dir, "ffmpeg"))) return join(dir, "ffmpeg");
-  }
-  return null;
 }
 
 /** The `xcrun` shim, which opens the install dialog when there are no developer tools. */

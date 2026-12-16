@@ -1,4 +1,4 @@
-import { readFile, stat, unlink } from "node:fs/promises";
+import { readFile, rm, stat, unlink } from "node:fs/promises";
 import { basename } from "node:path";
 import type { IncomingMessage, MessageHandler, ImageAttachment, DocumentAttachment } from "./types.js";
 import { formatImageMarker, formatStickerMarker, MAX_IMAGE_BYTES } from "./imageStore.js";
@@ -7,11 +7,10 @@ import { buildDocumentAttachment, buildImageAttachment } from "./attachments.js"
 import {
   FALLBACK_MIME,
   formatFileMarker,
-  MAX_FILE_BYTES,
   sanitizeAttachmentFilename,
-  saveInboundFile,
   type SavedFileNotice,
 } from "./fileStore.js";
+import { DEFAULT_STORAGE_POLICY, SMALL_FILE_BYTES, storeLocalFile, type CloneFile, type InboundStoragePolicy } from "./inbound-storage.js";
 import { log } from "../logger.js";
 import { isAudioAttachment } from "../voice/inbound.js";
 import {
@@ -48,6 +47,12 @@ export const MESSAGE_CONVERSION_BUDGET_MS = 60_000;
  */
 export const DEFERRED_ATTACHMENT_POLL_INTERVAL_MS = 5_000;
 export const DEFERRED_ATTACHMENT_TIMEOUT_MS = 180_000;
+/**
+ * The same for a message with a file among them (anything but an image or a
+ * PDF): a long video can take many minutes to download. Giving up on a file
+ * is told to the agent, which was promised a follow-up.
+ */
+export const DEFERRED_FILE_TIMEOUT_MS = 20 * 60_000;
 /**
  * Longest a follow-up hand-off may take (waiting for its FIFO turn plus each
  * handler's answer). Past it the handler counts as not-accepted for this poll
@@ -116,7 +121,7 @@ function isPluginPayloadAttachment(att: Record<string, unknown>): boolean {
 }
 
 /**
- * One inbound message whose image/document attachments were not on disk yet
+ * One inbound message with attachments that were not on disk yet
  * when it was delivered. `remaining` shrinks as files land; the watch ends
  * when it is empty or the deadline passes.
  */
@@ -136,6 +141,8 @@ interface DeferredAttachment {
  */
 interface DeferredFollowUp {
   atts: Array<Record<string, unknown>>;
+  /** Files already in the store, which only this message names. */
+  files: readonly SavedFileNotice[];
   message: IncomingMessage;
   acceptedBy: Set<MessageHandler>;
   inFlight: Map<MessageHandler, Promise<boolean>>;
@@ -186,6 +193,13 @@ export function shortOfDeclaredSize(onDisk: { att: Record<string, unknown>; path
   return typeof declared === "number" && declared > 0 && onDisk.size < declared;
 }
 
+/**
+ * How one file attachment (neither image nor document) came out. `waiting`:
+ * it is not complete on disk, or too big to copy while the chat waits; the
+ * background watch can still get it, and `notice` is what to say if it cannot.
+ */
+interface FileOutcome { notice: SavedFileNotice; waiting: boolean }
+
 /** What {@link ImsgAttachmentIntake} needs from the channel that owns it. */
 export interface ImsgAttachmentIntakeDeps {
   /** The channel's message handlers (the live array; follow-ups go to each). */
@@ -208,6 +222,9 @@ export class ImsgAttachmentIntake {
   private readonly conversionBudgetMs: number;
   private readonly deferredAttachmentPollIntervalMs: number;
   private readonly deferredAttachmentTimeoutMs: number;
+  private readonly deferredFileTimeoutMs: number;
+  private readonly storagePolicy: InboundStoragePolicy;
+  private readonly cloneFileFn: CloneFile | undefined;
   private readonly maxDeferredAttachmentWatches: number;
   private readonly deferredFollowUpDispatchTimeoutMs: number;
   private readonly deferredCheckStopWaitMs: number;
@@ -236,6 +253,9 @@ export class ImsgAttachmentIntake {
     this.conversionBudgetMs = config.conversionBudgetMs ?? MESSAGE_CONVERSION_BUDGET_MS;
     this.deferredAttachmentPollIntervalMs = config.deferredAttachmentPollIntervalMs ?? DEFERRED_ATTACHMENT_POLL_INTERVAL_MS;
     this.deferredAttachmentTimeoutMs = config.deferredAttachmentTimeoutMs ?? DEFERRED_ATTACHMENT_TIMEOUT_MS;
+    this.deferredFileTimeoutMs = config.deferredFileTimeoutMs ?? DEFERRED_FILE_TIMEOUT_MS;
+    this.storagePolicy = config.storagePolicy ?? DEFAULT_STORAGE_POLICY;
+    this.cloneFileFn = config.cloneFile;
     this.maxDeferredAttachmentWatches = config.maxDeferredAttachmentWatches ?? MAX_DEFERRED_ATTACHMENT_WATCHES;
     this.deferredFollowUpDispatchTimeoutMs = config.deferredFollowUpDispatchTimeoutMs ?? DEFERRED_FOLLOWUP_DISPATCH_TIMEOUT_MS;
     this.deferredCheckStopWaitMs = config.deferredCheckStopWaitMs ?? DEFERRED_CHECK_STOP_WAIT_MS;
@@ -246,8 +266,8 @@ export class ImsgAttachmentIntake {
 
   /**
    * The `[Sent …]` markers for one message's images, stickers and documents.
-   * `rawAttachments` is everything the row carried, less what was over the
-   * size cap (those have a file notice instead); `images`/`documents` are
+   * `rawAttachments` is everything the row carried, less what was too large to
+   * load (those have a file notice instead); `images`/`documents` are
    * what loaded; `deferred` is what was still downloading.
    */
   attachmentMarkers(
@@ -345,13 +365,15 @@ export class ImsgAttachmentIntake {
       deadlineTimer: null,
     };
     this.deferredWatches.set(key, watch);
+    const timeoutMs = watch.remaining.some((e) => this.isKeptByPath(e.att))
+      ? Math.max(this.deferredFileTimeoutMs, this.deferredAttachmentTimeoutMs) : this.deferredAttachmentTimeoutMs;
     log.info(
       {
         messageId: original.id,
         chatGuid: original.chatId,
         count: deferred.length,
         pollMs: this.deferredAttachmentPollIntervalMs,
-        timeoutMs: this.deferredAttachmentTimeoutMs,
+        timeoutMs,
       },
       "imsg attachment(s) not on disk yet (still downloading); delivered the message now, will re-check in the background",
     );
@@ -364,7 +386,7 @@ export class ImsgAttachmentIntake {
     }
     // The give-up runs on its own timer, so a re-check stuck in an await
     // (a hung handler, a slow conversion) cannot postpone it.
-    watch.deadlineTimer = setTimeout(() => this.giveUpDeferredWatch(watch), this.deferredAttachmentTimeoutMs);
+    watch.deadlineTimer = setTimeout(() => this.giveUpDeferredWatch(watch, timeoutMs), timeoutMs);
     watch.deadlineTimer.unref?.();
     this.scheduleDeferredCheck(watch);
   }
@@ -523,9 +545,13 @@ export class ImsgAttachmentIntake {
       const state = row?.transferState ?? null;
       if (state !== null) {
         if (state === TRANSFER_STATE_FAILED) transferFailed.push(pending);
-        else if (state === TRANSFER_STATE_COMPLETE && size !== null) ready.push(pending);
+        // Complete and empty: an empty file, if a file is what was sent.
+        else if (state === TRANSFER_STATE_COMPLETE && (size !== null || (onDisk && this.isFileAttachment(pending.att) && !shortOfDeclaredSize(onDisk)))) ready.push(pending);
       } else if (size !== null && size === pending.lastSize) {
-        ready.push(pending);
+        // Half a video or PDF holds its size while its download is paused, and
+        // unlike a preview image it looks like the whole thing: without chat.db's word
+        // a file short of its declared size is not taken.
+        if (this.attachmentMime(pending.att).startsWith("image/") || !onDisk || !shortOfDeclaredSize(onDisk)) ready.push(pending);
       }
       pending.lastSize = size;
     }
@@ -537,12 +563,19 @@ export class ImsgAttachmentIntake {
         { messageId: watch.messageId, chatGuid: watch.chatGuid, count: transferFailed.length },
         "imsg attachment transfer failed (chat.db transfer_state); no longer waiting for it",
       );
+      this.tellFilesLost(watch, transferFailed);
     }
 
     if (ready.length > 0) {
       const readyAtts = ready.map((p) => p.att);
-      const { images, documents, files, deferred, failed, oversized } = await this.loadAttachments(readyAtts, watch.chatGuid, { recheck: true });
-      if (!this.isLiveWatch(watch)) return;
+      const { images, documents, files, deferred, failed, oversized } = await this.loadAttachments(readyAtts, watch.chatGuid, {
+        recheck: true, isGroup: watch.origin.isGroup === true, cancelled: () => !this.isLiveWatch(watch),
+      });
+      if (!this.isLiveWatch(watch)) {
+        // Given up (and said so) while this was copying: nobody will ever name these.
+        for (const file of files) if (file.savedPath) await rm(file.savedPath, { force: true }).catch(() => undefined);
+        return;
+      }
       // Anything that vanished again or failed to read stays pending (and is
       // retried at the next poll) until the deadline — never counted as done.
       const retry = new Set([...deferred, ...failed]);
@@ -568,7 +601,7 @@ export class ImsgAttachmentIntake {
     this.scheduleDeferredCheck(watch);
   }
 
-  private giveUpDeferredWatch(watch: DeferredAttachmentWatch): void {
+  private giveUpDeferredWatch(watch: DeferredAttachmentWatch, timeoutMs: number): void {
     watch.deadlineTimer = null;
     if (this.deferredWatches.get(watch.key) !== watch) return;
     // A follow-up every handler accepted has been delivered (the check just
@@ -591,11 +624,54 @@ export class ImsgAttachmentIntake {
         neverArrived: watch.remaining.length,
         undelivered,
         handOffPending,
-        timeoutMs: this.deferredAttachmentTimeoutMs,
+        timeoutMs,
       },
       "imsg attachment(s) never finished downloading or could not be delivered; giving up — the agent was told they were still downloading and will not receive them",
     );
+    const lost = watch.remaining;
     this.finishDeferredWatch(watch);
+    // Stored files whose follow-up never reached a handler: they are on disk
+    // under a name nobody has been told, so it gets one last, unwatched try.
+    for (const followUp of unaccepted) {
+      if (followUp.inFlight.size === 0 && followUp.files.some((f) => f.savedPath)) {
+        this.sendOnce(watch, followUp.message, this.deps.handlers.filter((h) => !followUp.acceptedBy.has(h)));
+      }
+    }
+    this.tellFilesLost(watch, lost);
+  }
+
+  /**
+   * Tell the agent that files it was promised are not coming, and what can
+   * still be done. Files only: an image or a PDF small enough for the model is
+   * logged, as it always was.
+   */
+  private tellFilesLost(watch: DeferredAttachmentWatch, lost: readonly DeferredAttachment[]): void {
+    const files = lost.filter((e) => this.isKeptByPath(e.att));
+    if (files.length === 0 || this.deps.isStopping()) return;
+    const notices = files.map((e) => this.fileNotice(e.att, "source-missing"));
+    const quote = watch.excerpt ? ` ("${watch.excerpt}")` : "";
+    // The path is Messages' own, so it is only of use where the agent may read it.
+    const later = watch.origin.isGroup ? "" : " Messages may still finish it: look for its name under ~/Library/Messages/Attachments on this Mac.";
+    const message: IncomingMessage = {
+      ...watch.origin,
+      inboxKey: `attachments-lost:${files.map((e) => e.index).join(",")}`,
+      text: `[Attachments from an earlier message${quote} did not finish downloading; no longer waiting.${later} Otherwise ask the sender to send it again.] ${formatFileMarker(notices)}`,
+      timestamp: Date.now(),
+    };
+    this.sendOnce(watch, message, this.deps.handlers);
+  }
+
+  /** One attempt, queued on the inbound FIFO like any follow-up, for a watch that is over. */
+  private sendOnce(watch: DeferredAttachmentWatch, message: IncomingMessage, handlers: readonly MessageHandler[]): void {
+    if (this.deps.isStopping()) return;
+    const sent = this.deps.appendToWatchChain((tail) => tail.then(async () => {
+      if (this.deps.isStopping()) return;
+      const calls = handlers.map((handler) => Promise.resolve().then(() => handler(message))
+        .catch((err) => { log.error({ err, messageId: watch.messageId }, "Could not tell the agent how an attachment ended up"); }));
+      await this.withDeadline(Promise.all(calls), this.deferredFollowUpDispatchTimeoutMs);
+    }));
+    this.deferredChecksInFlight.add(sent);
+    void sent.finally(() => this.deferredChecksInFlight.delete(sent));
   }
 
   /**
@@ -624,6 +700,7 @@ export class ImsgAttachmentIntake {
     const indices = watch.entries.filter((e) => atts.includes(e.att)).map((e) => e.index);
     return {
       atts,
+      files,
       message: {
         ...watch.origin,
         inboxKey: `attachments:${indices.join(",")}`,
@@ -763,6 +840,19 @@ export class ImsgAttachmentIntake {
     return typeof mime === "string" ? mime : "";
   }
 
+  /** Neither an image nor a document the model reads: kept by path (see storeFileAttachment). */
+  private isFileAttachment(att: Record<string, unknown>): boolean {
+    const mime = this.attachmentMime(att);
+    return !mime.startsWith("image/") && !isSupportedDocumentMime(mime);
+  }
+
+  /** Ends up as a path in the file store: no type the model reads, or declared too large for it. */
+  private isKeptByPath(att: Record<string, unknown>): boolean {
+    if (this.isFileAttachment(att)) return true;
+    const declared = att.total_bytes ?? att.byte_size;
+    return typeof declared === "number" && declared > (this.attachmentMime(att).startsWith("image/") ? MAX_IMAGE_BYTES : MAX_DOCUMENT_BYTES);
+  }
+
   private attachmentPath(att: Record<string, unknown>): string {
     if (typeof att.converted_path === "string" && att.converted_path) return att.converted_path;
     // v0.12.x emits `original_path`; older docs call it `path`. Accept both.
@@ -774,26 +864,31 @@ export class ImsgAttachmentIntake {
   /**
    * `recheck` is the deferred-attachment watch re-loading files it has already
    * seen land and hold a stable size; imsg's stale `missing` flag is ignored
-   * then (the disk has been checked twice since).
+   * then (the disk has been checked twice since). Only then may a large file
+   * be copied byte by byte: the first pass holds up every chat's messages.
+   * `isGroup`: the storage limits that apply. `cancelled`: stop a copy.
    */
   async loadAttachments(
     attachments: Array<Record<string, unknown>>,
     chatGuid: string,
-    options: { recheck?: boolean } = {},
+    options: { recheck?: boolean; isGroup?: boolean; cancelled?: () => boolean } = {},
   ): Promise<{
     images: ImageAttachment[];
     documents: DocumentAttachment[];
     files: SavedFileNotice[];
-    /** Image/document attachments whose file is not on disk yet (still downloading). */
+    /** Attachments that are not on disk yet (still downloading). A file among them also has its notice in `waitingFiles`. */
     deferred: Array<Record<string, unknown>>;
+    /** What to say about each deferred file when nothing will follow up on it (see {@link waitingNotices}). */
+    waitingFiles: SavedFileNotice[];
     /** Image/document attachments whose read/store threw. */
     failed: Array<Record<string, unknown>>;
-    /** Image/document attachments over the size cap. Each has a notice in `files`. */
+    /** Image/document attachments too large to load. Each has a notice in `files`. */
     oversized: Array<Record<string, unknown>>;
   }> {
     const images: ImageAttachment[] = [];
     const documents: DocumentAttachment[] = [];
     const files: SavedFileNotice[] = [];
+    const waitingFiles: SavedFileNotice[] = [];
     const deferred: Array<Record<string, unknown>> = [];
     const failed: Array<Record<string, unknown>> = [];
     const oversized: Array<Record<string, unknown>> = [];
@@ -822,12 +917,16 @@ export class ImsgAttachmentIntake {
         // a .zip of SSH keys arrived on 2026-08-27 as a lone
         // object-replacement character with no text and no indication an
         // attachment existed at all. We don't attach these to the message (the
-        // model can't read a zip as an attachment, and a 32 MB binary must not
+        // model can't read a zip as an attachment, and a large binary must not
         // be uploaded), so persist the bytes and hand back a one-line notice
         // instead. Always a notice — never a silent drop, including when the
         // file is missing or has no local path, which is the same invisible
         // failure wearing a different hat.
-        files.push(await this.storeUnsupportedAttachment(att, mimeType, chatGuid, audioArrivalDeadline));
+        const { notice, waiting } = await this.storeFileAttachment(att, mimeType, chatGuid, audioArrivalDeadline, options);
+        if (waiting) {
+          deferred.push(att);
+          waitingFiles.push(notice);
+        } else files.push(notice);
         continue;
       }
 
@@ -861,9 +960,16 @@ export class ImsgAttachmentIntake {
         const actual = (await stat(filePath)).size;
         const byteSize = typeof declared === "number" ? Math.max(declared, actual) : actual;
         if (byteSize > limitBytes) {
-          log.warn({ path: filePath, byteSize, max: limitBytes }, "Inbound attachment over size cap; not loaded");
+          // Too large for the model, not too large to keep: filed by path like any other file.
           const name = (typeof att.transfer_name === "string" && att.transfer_name) || basename(filePath);
-          files.push({ filename: sanitizeAttachmentFilename(name, loadMime), mimeType: loadMime, byteSize, limitBytes, status: "too-large" });
+          const notice = { filename: sanitizeAttachmentFilename(name, loadMime), mimeType: loadMime, byteSize };
+          const stored = this.fileStoreBaseDir ? await this.keepFile(filePath, loadMime, name, chatGuid, this.fileStoreBaseDir, options) : null;
+          if (stored?.status === "needs-copy") {
+            deferred.push(att);
+            continue;
+          }
+          log.warn({ path: filePath, byteSize, max: limitBytes, stored: stored?.status }, "Inbound attachment over size cap; not loaded");
+          files.push({ ...notice, ...(stored ?? { limitBytes, status: "too-large" as const }) });
           oversized.push(att);
           continue;
         }
@@ -900,7 +1006,18 @@ export class ImsgAttachmentIntake {
       }
     }
 
-    return { images, documents, files, deferred, failed, oversized };
+    return { images, documents, files, deferred, waitingFiles, failed, oversized };
+  }
+
+  /** The notices for `waitingFiles`: "will follow" when a watch is on them, else why there is nothing. */
+  waitingNotices(waitingFiles: readonly SavedFileNotice[], followUp: boolean): SavedFileNotice[] {
+    return waitingFiles.map((notice) => (followUp ? { ...notice, status: "downloading" as const } : notice));
+  }
+
+  private keepFile(path: string, mimeType: string, filename: string, chatGuid: string, baseDir: string, options: { recheck?: boolean; isGroup?: boolean; cancelled?: () => boolean }) {
+    return storeLocalFile(path, mimeType, { sessionKey: `imessage_${chatGuid}`, filename }, baseDir, {
+      group: options.isGroup === true, policy: this.storagePolicy, clone: this.cloneFileFn, cancelled: options.cancelled, quickOnly: !options.recheck,
+    });
   }
 
   /**
@@ -953,12 +1070,44 @@ export class ImsgAttachmentIntake {
     return ["converted_path", "original_path", "path"].some((k) => typeof att[k] === "string" && att[k] !== "");
   }
 
+  /** What is known about a file attachment without touching its bytes, as a notice. */
+  private fileNotice<S extends SavedFileNotice["status"]>(att: Record<string, unknown>, status: S): SavedFileNotice & { status: S } {
+    const mimeType = this.attachmentMime(att);
+    // Declared size is the only size available when there are no bytes to
+    // stat; it still tells the agent whether a 2 KB key or a 2 GB video went
+    // missing.
+    const declared = [att.total_bytes, att.byte_size].find((size) => typeof size === "number");
+    return {
+      filename: sanitizeAttachmentFilename(this.fileName(att), mimeType),
+      // A MIME-less row that got past isPluginPayloadAttachment is a real file
+      // of a type macOS has no mapping for (.jsonl, .vue, .icon were all
+      // observed). Report the fallback type, flagged as unknown so the agent
+      // doesn't read "octet-stream" as a positive identification.
+      mimeType: mimeType || FALLBACK_MIME,
+      mimeUnknown: !mimeType,
+      byteSize: declared as number | undefined,
+      status,
+    };
+  }
+
+  /**
+   * transfer_name is the name the sender's device attached ("id_rsa.zip");
+   * filename/basename are the on-disk copy, which is far less informative.
+   */
+  private fileName(att: Record<string, unknown>): string {
+    const path = this.attachmentPath(att);
+    return (typeof att.transfer_name === "string" && att.transfer_name)
+      || (typeof att.filename === "string" && att.filename)
+      || (path ? basename(path) : "");
+  }
+
   /**
    * Persist an attachment whose MIME is neither an image nor a supported
-   * document, and describe it for the agent. The bytes are copied out of
-   * `~/Library/Messages/Attachments/…` into the workspace — Messages' own copy
-   * is not ours to rely on (it is pruned, and the directory is TCC-protected),
-   * and chat.db is never touched.
+   * document, and describe it for the agent. The file is cloned or copied out
+   * of `~/Library/Messages/Attachments/…` into the workspace (never through
+   * memory) — Messages' own copy is not ours to rely on (it is pruned, and the
+   * directory is TCC-protected, and a group's sandbox cannot read it) — and
+   * chat.db is never touched.
    *
    * ALWAYS returns a notice. There is no outcome — too large, write failed,
    * storage off, file missing, no local path at all — in which the right
@@ -966,89 +1115,61 @@ export class ImsgAttachmentIntake {
    * bug still alive in the failure path: nothing recorded that a file had been
    * *intended*, so an attachment-only message reached the ghost-row check with
    * no marker and was discarded, exactly as the .zip was.
+   *
+   * A file not complete on disk is `waiting`: the background watch takes it
+   * from there. A half-written one is never stored.
    */
-  private async storeUnsupportedAttachment(
+  private async storeFileAttachment(
     att: Record<string, unknown>,
     mimeType: string,
     chatGuid: string,
-    audioArrivalDeadline = Date.now() + this.audioArrivalWaitMs,
-  ): Promise<SavedFileNotice> {
+    audioArrivalDeadline: number,
+    options: { recheck?: boolean; isGroup?: boolean; cancelled?: () => boolean },
+  ): Promise<FileOutcome> {
     const filePath = this.attachmentPath(att);
-    // transfer_name is the name the sender's device attached ("id_rsa.zip");
-    // filename/basename are the on-disk copy, which is far less informative.
-    const originalName = (typeof att.transfer_name === "string" && att.transfer_name)
-      || (typeof att.filename === "string" && att.filename)
-      || (filePath ? basename(filePath) : "");
-    const displayName = sanitizeAttachmentFilename(originalName, mimeType);
-    // A MIME-less row that got past isPluginPayloadAttachment is a real file
-    // of a type macOS has no mapping for (.jsonl, .vue, .icon were all
-    // observed). Report the fallback type, flagged as unknown so the agent
-    // doesn't read "octet-stream" as a positive identification.
-    const mimeUnknown = !mimeType;
-    const effectiveMime = mimeType || FALLBACK_MIME;
-    // Declared size is the only size available when there are no bytes to
-    // stat; it still tells the agent whether a 2 KB key or a 2 GB video went
-    // missing.
-    const declaredSize = typeof att.total_bytes === "number"
-      ? att.total_bytes
-      : (typeof att.byte_size === "number" ? att.byte_size : undefined);
-    const unavailable = (status: "source-missing" | "source-unavailable"): SavedFileNotice => {
+    const limits = options.isGroup ? this.storagePolicy.group : this.storagePolicy.owner;
+    const announced = this.fileNotice(att, "source-missing");
+    if (this.fileStoreBaseDir && announced.byteSize !== undefined && announced.byteSize > limits.maxFileBytes) {
+      // Refused on its declared size: not worth waiting for, or copying.
+      log.warn({ path: filePath || undefined, declared: announced.byteSize, max: limits.maxFileBytes }, "Inbound file over size cap; not stored");
+      return { notice: { ...announced, status: "too-large", limitBytes: limits.maxFileBytes }, waiting: false };
+    }
+    const unavailable = (status: "source-missing" | "source-unavailable"): FileOutcome => {
       log.warn(
-        { path: filePath || undefined, mimeType: effectiveMime, name: displayName, status },
-        "Inbound file announced but no bytes available; reporting it anyway",
+        { path: filePath || undefined, mimeType: announced.mimeType, name: announced.filename, status },
+        "Inbound file announced but not complete on disk; reporting it anyway",
       );
-      return { filename: displayName, mimeType: effectiveMime, byteSize: declaredSize, mimeUnknown, status };
+      // With the store off there is nowhere to put it when it does land.
+      return { notice: { ...announced, status }, waiting: this.fileStoreBaseDir !== undefined };
     };
 
-    // imsg says the local copy is gone (Messages pruned it, or the transfer
-    // never completed). "The sender attached keys.zip but it never
-    // downloaded" is information the agent needs, not a reason to say nothing.
     // An Audio Message can reach us a moment before its file has landed
     // (imsg says `missing`, or the file is still short of its declared size).
-    // Files are not watched in the background like images, and a voice
-    // message read too early would never be transcribed, so its arrival is
-    // waited for here, briefly (AUDIO_ARRIVAL_WAIT_MS, on the inbound FIFO).
-    // One that has not landed in full by then is reported as not downloaded,
+    // It is transcribed with its message, so unlike any other file its arrival
+    // is waited for here, briefly (AUDIO_ARRIVAL_WAIT_MS, on the inbound FIFO).
+    // One that has not landed in full by then is left to the background watch,
     // never stored (or transcribed) half-written.
-    if (filePath && isAudioAttachment(mimeType, originalName)) {
+    const audio = !options.recheck && filePath !== "" && isAudioAttachment(mimeType, this.fileName(att));
+    if (audio) {
       if (!await this.waitForAudioFile(att, filePath, att.missing === true, audioArrivalDeadline)) return unavailable("source-missing");
-    } else if (att.missing === true) return unavailable("source-missing");
+    } else if (att.missing === true && !options.recheck) return unavailable("source-missing");
     if (!filePath) return unavailable("source-unavailable");
 
-    try {
-      const declared = att.total_bytes ?? att.byte_size;
-      const actual = (await stat(filePath)).size;
-      const byteSize = actual;
-      const base = { filename: displayName, mimeType: effectiveMime, byteSize, mimeUnknown } as const;
-
-      // Check the cap before reading: the whole point is never to pull an
-      // oversized blob into memory just to throw it away.
-      if (actual > MAX_FILE_BYTES || (typeof declared === "number" && declared > MAX_FILE_BYTES)) {
-        log.warn(
-          { path: filePath, mimeType: effectiveMime, actual, declared, max: MAX_FILE_BYTES },
-          "Inbound file over size cap; not stored",
-        );
-        return { ...base, status: "too-large" };
-      }
-
-      if (!this.fileStoreBaseDir) {
-        return { ...base, status: "storage-disabled", localPath: filePath };
-      }
-
-      const buffer = await readFile(filePath);
-      const savedPath = await saveInboundFile(
-        buffer,
-        effectiveMime,
-        { sessionKey: `imessage_${chatGuid}`, filename: originalName },
-        this.fileStoreBaseDir,
-      );
-      return savedPath
-        ? { ...base, savedPath, status: "saved" }
-        : { ...base, status: "save-failed" };
-    } catch (err) {
-      log.error({ err, path: filePath, mimeType: effectiveMime }, "Failed to store inbound file attachment");
-      return { filename: displayName, mimeType: effectiveMime, byteSize: declaredSize, mimeUnknown, status: "save-failed" };
+    const onDisk = await this.resolveOnDiskAttachment(att);
+    if (!onDisk) return unavailable("source-missing");
+    if (!options.recheck) {
+      // A large file with no declared size cannot be told from half of one here; the watch can.
+      // (Declared as 0 counts as undeclared.) An empty one is most likely created but not written yet.
+      const unsure = onDisk.empty || (!announced.byteSize && onDisk.size > SMALL_FILE_BYTES);
+      if (shortOfDeclaredSize(onDisk) || (unsure && this.fileStoreBaseDir)) return unavailable("source-missing");
     }
+
+    const base = { ...this.fileNotice(onDisk.att, "saved"), byteSize: onDisk.size };
+    // `localPath`: a voice message is still transcribed when its file is not kept.
+    if (!this.fileStoreBaseDir) return { notice: { ...base, status: "storage-disabled", localPath: onDisk.path }, waiting: false };
+    const stored = await this.keepFile(onDisk.path, base.mimeType, this.fileName(att), chatGuid, this.fileStoreBaseDir, options);
+    if (stored.status === "needs-copy") return { notice: { ...base, status: "save-failed" }, waiting: true };
+    return { notice: { ...base, ...stored, ...(stored.status === "saved" ? {} : { localPath: onDisk.path }) }, waiting: false };
   }
 
   /**

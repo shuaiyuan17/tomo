@@ -34,12 +34,21 @@ Needs a bot token from [@BotFather](https://t.me/BotFather).
 
 Uses the local [imsg CLI](https://github.com/openclaw/imsg) on a Mac signed in to iMessage, enabled with `channels.imessage.provider: "imsg"`. No external server: Tomo spawns two `imsg rpc` children, one for the inbound watch stream and one for sends and other mutations (so a blocked mutation lane, `-32004`, is cleared by restarting only the second), and the Tomo process needs **Full Disk Access** (advanced features additionally need `imsg launch`).
 
-- DM and group chat support, with image attachments
+- DM and group chat support, with image attachments; any other file, a long video included, is [kept by path](#files)
 - Contact name resolution from Mac contacts
 - Group chat observes all messages and only responds when relevant (replies `NO_REPLY` to stay silent)
 - Inbound tapbacks and built-in reply context; message editing is gated on a live macOS selector probe
 
 Only the bound handle's DMs are answered; iMessage groups need the group secret (or an explicit `allowlist` entry with the group's chat GUID). Setting it up, including which Apple ID to use: [imessage-setup.md](imessage-setup.md). Configuration: [configuration.md](configuration.md#imessage).
+
+## Files
+
+A file the model cannot take inline (a video, a zip, a PDF over 32 MB, a picture over 50 MB) is kept under `~/.tomo/workspace/memory/incoming-files/<date>/`, and Tomo is told its path, size and type. Off with `saveInboundFiles: false`.
+
+- **Size**: up to 2 GB from you, 512 MB from a group. One group chat can store at most 2 GB a day.
+- **Free space**: a file is refused, with the reason, when keeping it would leave less than 10 GB free (20 GB for a group), or 5% (10%) of the disk where that is less. Files of 32 MB or less only need a tenth of that.
+- **iMessage**: the file is cloned out of Messages' folder where the disk allows it (APFS, same volume: instant, no extra space), else copied. One still downloading is waited for in the background, up to 20 minutes, and follows in a message of its own; if it never arrives, Tomo is told so. A restart of Tomo ends the wait without a word, so ask for the file again if one is still missing after that.
+- Nothing here is deleted automatically.
 
 ## Web UI
 

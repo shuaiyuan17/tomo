@@ -3,7 +3,8 @@ import { mkdir, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { log } from "../logger.js";
 import { extractAttachments } from "../agent/text-utils.js";
-import { execWithTimeout, findFfmpeg, type ExecFn } from "./speech.js";
+import { findFfmpeg } from "../ffmpeg.js";
+import { execWithTimeout, type ExecFn } from "./speech.js";
 
 /**
  * VOICE IN, VOICE OUT. When the message a turn answers was spoken (a voice

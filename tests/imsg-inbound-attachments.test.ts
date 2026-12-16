@@ -1,7 +1,8 @@
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, truncateSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, truncateSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, it, expect, vi } from "vitest";
 import { ImsgChannel, type ImsgChannelConfig } from "../src/channels/imessage-imsg.js";
+import { SMALL_FILE_BYTES, type InboundStoragePolicy } from "../src/channels/inbound-storage.js";
 import { log } from "../src/logger.js";
 import {
   startChannel,
@@ -25,6 +26,13 @@ import {
 afterEach(() => {
   vi.useRealTimers();
   vi.restoreAllMocks();
+});
+
+/** Storage limits small enough to reach, on a disk with room unless told otherwise. */
+const policy = ({ ownerMax = 1 << 30, groupMax = 1 << 30, groupDay, free = 1e12 }: { ownerMax?: number; groupMax?: number; groupDay?: number; free?: number } = {}): InboundStoragePolicy => ({
+  owner: { maxFileBytes: ownerMax, reserveBytes: 1000, reserveShare: 1 },
+  group: { maxFileBytes: groupMax, maxDayBytes: groupDay, reserveBytes: 1000, reserveShare: 1 },
+  disk: async () => ({ freeBytes: free, totalBytes: 2e12 }),
 });
 
 // --- Inbound mapping ---------------------------------------------------------
@@ -1314,6 +1322,153 @@ describe("imsg inbound message mapping", () => {
       });
     });
 
+    describe("files (a video, a zip)", () => {
+      const stored = (dir: string) => (existsSync(join(dir, "memory", "incoming-files")) ? readdirSync(join(dir, "memory", "incoming-files"), { recursive: true, withFileTypes: true }).filter((e) => e.isFile()).map((e) => join(e.parentPath, e.name)) : []);
+      const video = (path: string, extra: Record<string, unknown> = {}) => ({ transfer_name: "IMG_0042.MOV", mime_type: "video/quicktime", original_path: path, total_bytes: 12, ...extra });
+
+      it.each([
+        ["imsg reports it missing", undefined, true],
+        ["only half of it has been written", "half", false],
+      ])("a video is watched for, not given up on or stored half, when %s — and later messages are not held", async (_why, partial, missing) => {
+        useFakeClock();
+        await withTempDir("tomo-imsg-video-", async (dir) => {
+          const path = join(dir, "IMG_0042.MOV");
+          if (partial) writeFileSync(path, partial);
+          const { channel, children, handler } = await setup({ fileStoreBaseDir: dir });
+          children[0].notifyMessage(inboundMessage({ guid: "video-1", text: "look at this", attachments: [video(path, { missing })] }));
+          children[0].notifyMessage(inboundMessage({ id: 2, guid: "after-video", text: "next" }));
+          await ioUntil(() => handler.mock.calls.length >= 2);
+          expect(handler.mock.calls[0][0].text).toContain("IMG_0042.MOV (video/quicktime, 12 B) NOT here yet — still downloading, it will follow in a separate message once received");
+          expect(handler.mock.calls[1][0].text).toBe("next");
+          expect(stored(dir)).toEqual([]);
+
+          // Past the limit images get: a long video takes longer than that.
+          for (let t = 0; t < 200_000; t += 5_000) await tick(5_000);
+          expect(handler).toHaveBeenCalledTimes(2);
+          expect(stored(dir)).toEqual([]);
+          writeFileSync(path, "whole video!");
+          await tick(5_000);
+          await tick(5_000);
+          const [follow] = followUps(handler);
+          expect(follow.text).toContain('("look at this") finished downloading]');
+          expect(follow.text).toContain(`saved to ${stored(dir)[0]}`);
+          expect(readFileSync(stored(dir)[0], "utf8")).toBe("whole video!");
+          expect(followUps(handler)).toHaveLength(1);
+          await channel.stop();
+        });
+      });
+
+      it("says so when a file never arrives, once, and where to look for it later (not in a group, which cannot read there)", async () => {
+        useFakeClock();
+        await withTempDir("tomo-imsg-video-", async (dir) => {
+          const { channel, children, handler } = await setup({ fileStoreBaseDir: dir, deferredFileTimeoutMs: 200_000 });
+          children[0].notifyMessage(inboundMessage({ guid: "video-2", text: "dm", attachments: [video(join(dir, "never"), { missing: true })] }));
+          children[0].notifyMessage(inboundMessage({ id: 2, guid: "video-3", text: "grp", chat_guid: GROUP_GUID, is_group: true, attachments: [video(join(dir, "never"), { missing: true })] }));
+          await ioUntil(() => handler.mock.calls.length >= 2);
+          for (let t = 0; t < 260_000; t += 5_000) await tick(5_000);
+          expect(handler).toHaveBeenCalledTimes(4);
+          const [dm, group] = handler.mock.calls.slice(2).map(([m]) => m);
+          expect(dm.text).toContain('("dm") did not finish downloading');
+          expect(dm.text).toContain("IMG_0042.MOV (video/quicktime, 12 B) NOT saved");
+          expect(dm.text).toContain("~/Library/Messages/Attachments");
+          expect(group.chatId).toBe(GROUP_GUID);
+          expect(group.text).toContain('("grp") did not finish downloading');
+          expect(group.text).not.toContain("Library/Messages");
+          await channel.stop();
+        });
+      });
+
+      it("an empty file is waited for, and taken as it is once chat.db says it is complete", async () => {
+        useFakeClock();
+        await withTempDir("tomo-imsg-video-", async (dir) => {
+          const path = join(dir, "empty.txt");
+          writeFileSync(path, "");
+          let state = 0;
+          const attachmentLookup = { attachmentsForMessage: () => [{ path, transferName: "empty.txt", mimeType: "text/x-log", transferState: state }], close: () => {} };
+          const { channel, children, handler } = await setup({ fileStoreBaseDir: dir, attachmentLookup });
+          children[0].notifyMessage(inboundMessage({ guid: "empty-1", text: "", attachments: [{ transfer_name: "empty.txt", mime_type: "text/x-log", original_path: path, total_bytes: 0 }] }));
+          await ioUntil(() => handler.mock.calls.length >= 1);
+          expect(handler.mock.calls[0][0].text).toContain("NOT here yet");
+          for (let t = 0; t < 30_000; t += 5_000) await tick(5_000);
+          expect(stored(dir)).toEqual([]);
+          state = 5;
+          await tick(5_000);
+          await tick(5_000);
+          expect(followUps(handler)).toHaveLength(1);
+          expect(statSync(stored(dir)[0]).size).toBe(0);
+          await channel.stop();
+        });
+      });
+
+      it("a PDF too large for the model gets the time and the notice of a file, and half of it is not taken", async () => {
+        useFakeClock();
+        await withTempDir("tomo-imsg-video-", async (dir) => {
+          const path = join(dir, "scan.pdf");
+          writeFileSync(path, "half of it");
+          const { channel, children, handler } = await setup({ fileStoreBaseDir: dir, deferredFileTimeoutMs: 260_000 });
+          children[0].notifyMessage(inboundMessage({ guid: "pdf-1", text: "scan", attachments: [{ transfer_name: "scan.pdf", mime_type: "application/pdf", original_path: path, total_bytes: SMALL_FILE_BYTES + 1, missing: true }] }));
+          await ioUntil(() => handler.mock.calls.length >= 1);
+          for (let t = 0; t < 240_000; t += 5_000) await tick(5_000);
+          expect(handler).toHaveBeenCalledTimes(1);
+          for (let t = 0; t < 40_000; t += 5_000) await tick(5_000);
+          expect(handler).toHaveBeenCalledTimes(2);
+          expect(handler.mock.calls[1][0].text).toContain('("scan") did not finish downloading');
+          expect(handler.mock.calls[1][0].text).toContain("scan.pdf");
+          expect(stored(dir)).toEqual([]);
+          await channel.stop();
+        });
+      });
+
+      it("a file already stored is still named when the watch gives up with its follow-up waiting", async () => {
+        useFakeClock();
+        await withTempDir("tomo-imsg-video-", async (dir) => {
+          const path = join(dir, "late.mov");
+          const { channel, children, handler } = await setup({ fileStoreBaseDir: dir, deferredAttachmentTimeoutMs: 12_000, deferredFileTimeoutMs: 12_000 });
+          let releaseSlow: () => void = () => {};
+          handler.mockImplementation(async (m) => {
+            if (m.text === "slow") await new Promise<void>((r) => { releaseSlow = r; });
+            return true;
+          });
+          children[0].notifyMessage(inboundMessage({ id: 400, guid: "late-video", attachments: [video(path, { missing: true })] }));
+          await ioUntil(() => handler.mock.calls.length >= 1);
+          writeFileSync(path, "whole video!");
+          await tick(5_000);
+          children[0].notifyMessage(inboundMessage({ id: 401, guid: "slow-row-2", text: "slow" }));
+          await ioUntil(() => handler.mock.calls.some(([m]) => m.text === "slow"));
+          await vi.advanceTimersByTimeAsync(5_000);
+          await ioUntil(followUpQueued("late-video"));
+          await tickBlocked(2_000);
+          releaseSlow();
+          await ioUntil(checksIdle);
+          await flushIo(20);
+          expect(followUps(handler)).toHaveLength(1);
+          expect(followUps(handler)[0].text).toContain(`saved to ${stored(dir)[0]}`);
+          await channel.stop();
+        });
+      });
+
+      it("a large file that cannot be cloned is copied off the inbound queue and follows", async () => {
+        useFakeClock();
+        await withTempDir("tomo-imsg-video-", async (dir) => {
+          const path = join(dir, "big.mov");
+          const size = SMALL_FILE_BYTES + 1;
+          writeFileSync(path, "");
+          truncateSync(path, size);
+          const cloneFile = vi.fn(async () => false);
+          const { channel, children, handler } = await setup({ fileStoreBaseDir: dir, storagePolicy: policy(), cloneFile });
+          children[0].notifyMessage(inboundMessage({ guid: "video-4", text: "", attachments: [video(path, { total_bytes: size })] }));
+          await ioUntil(() => handler.mock.calls.length >= 1);
+          expect(handler.mock.calls[0][0].text).toContain("NOT here yet");
+          expect(stored(dir)).toEqual([]);
+          await tick(5_000);
+          await tick(5_000);
+          expect(followUps(handler)).toHaveLength(1);
+          expect(statSync(stored(dir)[0]).size).toBe(size);
+          await channel.stop();
+        });
+      });
+    });
+
     it("clears pending re-checks on stop and warns which messages lost attachments", async () => {
       useFakeClock();
       await withTempDir("tomo-imsg-stop-", async (dir) => {
@@ -1559,8 +1714,9 @@ describe("imsg arbitrary file attachments", () => {
 
       expect(Date.now() - started).toBeLessThan(1_500);
       const msg = handler.mock.calls[0][0];
-      expect(msg.text).toContain("a.caf (audio/x-caf, 100 B) NOT saved — the sender attached it but it never downloaded");
-      expect(msg.text).toContain("b.caf (audio/x-caf, 100 B) NOT saved");
+      expect(msg.text).toContain("a.caf (audio/x-caf, 100 B) NOT here yet — still downloading");
+      expect(msg.text).toContain("b.caf (audio/x-caf, 100 B) NOT here yet");
+      expect(msg.voice).toBe(true);
       expect(transcribeVoice).not.toHaveBeenCalled();
       expect(storedFiles(dir)).toEqual([]);
       await channel.stop();
@@ -1619,14 +1775,14 @@ describe("imsg arbitrary file attachments", () => {
     await withTempDir("tomo-imsg-file-", async (dir) => {
       const bigPath = join(dir, "big.bin");
       writeFileSync(bigPath, "");
-      truncateSync(bigPath, 33 * 1024 * 1024); // sparse; 1 MB over the 32 MB cap
+      truncateSync(bigPath, 33 * 1024 * 1024); // sparse; 1 MB over this policy's cap
 
-      const { channel, children, handler } = await startChannel({ config: { imageStoreBaseDir: dir, fileStoreBaseDir: dir } });
+      const { channel, children, handler } = await startChannel({ config: { fileStoreBaseDir: dir, storagePolicy: policy({ ownerMax: 32 * 1024 * 1024 }) } });
 
       children[0].notifyMessage(inboundMessage({
         guid: "zip-guid-3",
         text: "",
-        attachments: [{ transfer_name: "huge.zip", mime_type: "application/zip", original_path: bigPath, missing: false }],
+        attachments: [{ transfer_name: "huge.zip", mime_type: "application/zip", original_path: bigPath, total_bytes: 33 * 1024 * 1024, missing: false }],
       }));
       await waitFor(() => expect(handler).toHaveBeenCalledTimes(1));
 
@@ -1634,7 +1790,7 @@ describe("imsg arbitrary file attachments", () => {
       expect(storedFiles(dir)).toHaveLength(0);
       expect(msg.text).toContain("huge.zip");
       expect(msg.text).toContain("33.0 MB");
-      expect(msg.text).toContain("NOT saved");
+      expect(msg.text).toContain("NOT saved — over the 32.0 MB limit");
       await channel.stop();
     });
   });
@@ -1666,6 +1822,67 @@ describe("imsg arbitrary file attachments", () => {
   // A hostile `transfer_name` and two same-named files in one message reach
   // saveInboundFile as they are (one at a time); fileStore.test.ts pins that
   // they stay in the day folder and never overwrite each other.
+
+  it.each([
+    ["image", "image/png", 51],
+    ["document", "application/pdf", 33],
+  ])("keeps an %s too large to load, by its path, when files are kept", async (_kind, mime, sizeMb) => {
+    await withTempDir("tomo-imsg-big-", async (dir) => {
+      const bigPath = join(dir, "big");
+      writeFileSync(bigPath, "");
+      truncateSync(bigPath, sizeMb * 1024 * 1024); // sparse
+      const cloneFile = async (from: string, to: string) => { writeFileSync(to, ""); truncateSync(to, statSync(from).size); return true; };
+      const { channel, children, handler } = await startChannel({ config: { fileStoreBaseDir: dir, storagePolicy: policy(), cloneFile } });
+
+      children[0].notifyMessage(inboundMessage({
+        guid: `kept-${mime}`,
+        text: "",
+        attachments: [{ transfer_name: "IMG_1", mime_type: mime, original_path: bigPath, missing: false }],
+      }));
+      await waitFor(() => expect(handler).toHaveBeenCalledTimes(1));
+
+      const msg = handler.mock.calls[0][0];
+      expect(msg.images ?? msg.documents).toBeUndefined();
+      const [saved] = storedFiles(dir);
+      expect(msg.text).toContain(`IMG_1 (${mime}, ${sizeMb}.0 MB) saved to ${saved}`);
+      expect(statSync(saved).size).toBe(sizeMb * 1024 * 1024);
+      await channel.stop();
+    });
+  });
+
+  it("a group gets the group's limits: smaller files, and a share per day", async () => {
+    await withTempDir("tomo-imsg-group-", async (dir) => {
+      const path = join(dir, "clip.mp4");
+      writeFileSync(path, "x".repeat(60));
+      const { channel, children, handler } = await startChannel({ config: { fileStoreBaseDir: dir, storagePolicy: policy({ ownerMax: 1000, groupMax: 80, groupDay: 100 }) } });
+      const send = async (id: number, chat: string, size = 60) => {
+        writeFileSync(path, "x".repeat(size));
+        children[0].notifyMessage(inboundMessage({ id, guid: `g-${id}`, text: "", chat_guid: chat, is_group: chat === GROUP_GUID, attachments: [{ transfer_name: "clip.mp4", mime_type: "video/mp4", original_path: path, total_bytes: size, missing: false }] }));
+        await waitFor(() => expect(handler).toHaveBeenCalledTimes(id));
+        return handler.mock.calls[id - 1][0].text as string;
+      };
+      expect(await send(1, GROUP_GUID, 90)).toContain("NOT saved — over the 80 B limit");
+      expect(await send(2, GROUP_GUID)).toContain("saved to ");
+      expect(await send(3, GROUP_GUID)).toContain("NOT saved — this chat has reached its 100 B a day of stored files");
+      expect(await send(4, DM_GUID, 90)).toContain("saved to ");
+      expect(await send(5, DM_GUID, 90)).toContain("saved to ");
+      expect(storedFiles(dir)).toHaveLength(3);
+      await channel.stop();
+    });
+  });
+
+  it("refuses a file that would fill the disk, and says why", async () => {
+    await withTempDir("tomo-imsg-full-", async (dir) => {
+      const path = join(dir, "clip.mp4");
+      writeFileSync(path, "x".repeat(60));
+      const { channel, children, handler } = await startChannel({ config: { fileStoreBaseDir: dir, storagePolicy: policy({ free: 50 }) } });
+      children[0].notifyMessage(inboundMessage({ guid: "full", text: "", attachments: [{ transfer_name: "clip.mp4", mime_type: "video/mp4", original_path: path, missing: false }] }));
+      await waitFor(() => expect(handler).toHaveBeenCalledTimes(1));
+      expect(handler.mock.calls[0][0].text).toContain("clip.mp4 (video/mp4, 60 B) NOT saved — too little free disk space on this machine (50 B left)");
+      expect(storedFiles(dir)).toEqual([]);
+      await channel.stop();
+    });
+  });
 
   it("leaves the image path untouched — a PNG still becomes an image attachment", async () => {
     await withTempDir("tomo-imsg-file-", async (dir) => {
@@ -1720,9 +1937,11 @@ describe("imsg arbitrary file attachments", () => {
 
   // --- Finding 2: a real file must never vanish silently ---------------------
 
+  // With the store off nothing follows up, so these two say why there is
+  // nothing; with it on, the file is watched for ("files still downloading").
   it("announces a file the channel could not resolve a local path for", async () => {
     await withTempDir("tomo-imsg-file-", async (dir) => {
-      const { channel, children, handler } = await startChannel({ config: { imageStoreBaseDir: dir, fileStoreBaseDir: dir } });
+      const { channel, children, handler } = await startChannel({ config: { imageStoreBaseDir: dir } });
 
       // imsg could not resolve the local file: no original_path, no path,
       // no converted_path. missing is explicitly false — imsg believes the
@@ -1753,7 +1972,7 @@ describe("imsg arbitrary file attachments", () => {
 
   it("announces a file flagged missing rather than dropping it", async () => {
     await withTempDir("tomo-imsg-file-", async (dir) => {
-      const { channel, children, handler } = await startChannel({ config: { imageStoreBaseDir: dir, fileStoreBaseDir: dir } });
+      const { channel, children, handler } = await startChannel({ config: { imageStoreBaseDir: dir } });
 
       children[0].notifyMessage(inboundMessage({
         guid: "zip-guid-missing",

@@ -915,16 +915,18 @@ export class ImsgChannel implements Channel {
     // advances as usual.
     const admitted = this.isAdmitted(chatGuid);
     const rawAttachments = admitted && Array.isArray(data.attachments) ? data.attachments as Array<Record<string, unknown>> : [];
-    // `deferred` = image/document attachments whose file is not on disk yet
-    // (still downloading). They are counted in the markers as pending and
-    // re-checked in the background once this row has been dispatched.
-    const { images, documents, files, deferred, oversized } = await this.intake.loadAttachments(rawAttachments, chatGuid);
+    // `deferred` = attachments whose file is not on disk yet (still
+    // downloading). They are announced as pending and re-checked in the
+    // background once this row has been dispatched.
+    const loaded = await this.intake.loadAttachments(rawAttachments, chatGuid, { isGroup });
+    const { images, documents, deferred, waitingFiles, oversized } = loaded;
     // An audio attachment (an Audio Message, a voice memo) is transcribed on
     // this Mac before the staleness check below, like the HEIC conversion
     // inside loadAttachments. Bounded for the whole message
     // (VOICE_MESSAGE_BUDGET_MS); a failure leaves the file notice alone.
-    const voice = files.some((file) => isAudioAttachment(file.mimeType, file.filename));
-    const voiceMarker = voice ? await voiceTranscriptMarkers(files, this.transcribeVoice, { signal: this.voiceAbort.signal }) : "";
+    const heard = [...loaded.files, ...waitingFiles];
+    const voice = heard.some((file) => isAudioAttachment(file.mimeType, file.filename));
+    const voiceMarker = voice ? await voiceTranscriptMarkers(loaded.files, this.transcribeVoice, { signal: this.voiceAbort.signal }) : "";
 
     // Attachment loading may have blocked long enough for a restart + replay to
     // supersede this row. Bail before any side effect (read, dispatch, cursor).
@@ -951,6 +953,7 @@ export class ImsgChannel implements Channel {
     const { stickerMarker, imageMarker, docMarker } = this.intake.attachmentMarkers(rawAttachments.filter((a) => !oversized.includes(a)), images, documents, pendingForMarkers);
     // Path-only marker: unlike the image/document markers this is the ONLY
     // representation of the file the agent gets — no bytes are attached.
+    const files = [...loaded.files, ...this.intake.waitingNotices(waitingFiles, pendingForMarkers.length > 0)];
     const fileMarker = formatFileMarker(files);
 
     // Satellite (iMessageLite) detection. imsg's JSON exposes no message

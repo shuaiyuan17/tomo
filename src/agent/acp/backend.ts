@@ -167,7 +167,10 @@ export class AcpBackend implements TaskBackend {
       if (live.violation) return fail(`${live.violation}; the agent was stopped`);
       // A real completion can race a cancel. Only a cancelled response (or
       // a closed pipe below) belongs to the stop, never a completed turn.
-      if (stopReason === "cancelled" && live.ended) return ended(live.ended);
+      // Antigravity answers "end_turn" when it is told to end mid-turn, so
+      // after a stop nothing it answers counts as done (it changes nothing:
+      // doing that turn again is safe).
+      if (live.ended && (stopReason === "cancelled" || kind === "antigravity")) return ended(live.ended);
       // The prompt went through: what it carried once is not carried again, and a resume needs no instructions.
       live.preface = [];
       delete live.refusedNote;

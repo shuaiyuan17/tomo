@@ -153,7 +153,9 @@ async function prompt(m) {
     const child = spawn("sleep", ["60"], { stdio: "ignore" });
     log({ sleeping: child.pid });
     update(sid, { sessionUpdate: "tool_call", toolCallId: "call-sleep", kind: "execute", title: "sleep 60", status: "in_progress" });
-    await new Promise((resolve) => { cancelTurn = resolve; });
+    // Antigravity, told to end, says the turn ended normally.
+    if (agy) process.on("SIGTERM", () => { done("end_turn"); setTimeout(() => process.exit(0), 50); });
+    await new Promise((resolve) => { cancelTurn = agy ? () => {} : resolve; });
     cancelTurn = null;
     if (text.includes("do:close-pipe")) return process.stdout.end();
     return done("cancelled");

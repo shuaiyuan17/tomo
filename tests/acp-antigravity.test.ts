@@ -150,6 +150,14 @@ describe("what Antigravity is started with", () => {
     expect(h.prompts().at(-1)).toContain("You can only read");
   });
 
+  it.each(["stop", "shutdown"] as const)("a turn cut short by a %s is not taken for a finished one", async (how) => {
+    const h = harness("holds");
+    const running = h.backend.runTurn(h.record, turn("do:sleep"));
+    while (!existsSync(join(dir, "agent.log")) || !h.log().some((e) => e.sleeping)) await new Promise((r) => setTimeout(r, 10));
+    await (how === "stop" ? h.backend.interruptTurn(h.record) : h.backend.shutdown());
+    expect(await running).toEqual(how === "stop" ? { ok: false, stopped: true } : { ok: false, shutdown: true });
+  });
+
   it("does not run a task that was not started read-only", async () => {
     const h = harness("holds", { acp: { readOnly: undefined } });
     expect(await h.backend.runTurn(h.record, turn("x"))).toMatchObject({ ok: false, failure: { detail: expect.stringContaining("read-only") } });

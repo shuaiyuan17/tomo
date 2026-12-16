@@ -213,6 +213,13 @@ describe("an edit of the file", () => {
     for (const id of turns) registry(agent).end(GROUP, id);
     expect((mockConfig.groupPolicies as Record<string, unknown>)[GROUP]).toEqual({ preset: "owner" });
     expect(toOwner(tg)).toEqual([]);
+    // Then limited: it keeps the owner's access until a restart, which is told.
+    save({ groupPolicies: { [OTHER]: {}, [GROUP]: { shell: "off" } } });
+    const again = [registry(agent).begin(GROUP, [GROUP]), registry(agent).begin(GROUP, ["telegram:-100273"])];
+    expect(await shell()).toBe("none");
+    for (const id of again) registry(agent).end(GROUP, id);
+    await waitFor(() => expect(toOwner(tg)).toHaveLength(1));
+    expect(toOwner(tg)[0]).toMatch(/restart/);
   });
 
   it("the same the other way: a group in force as the owner's equal stays so, but not on a turn another group steers", async () => {
@@ -297,6 +304,7 @@ describe("Always allow and its revoke", () => {
 
   it("one for another group does not swallow the restart notice", async () => {
     const { agent, tg } = await boot({ [GROUP]: {}, [OTHER]: { preset: "owner" } });
+    mockConfig.groupFullAccess = [OTHER]; // config.ts adds it at a start
     const { id } = await ask(agent, B);
     tg.sent.length = 0;
     save({ groupPolicies: { [GROUP]: {}, [OTHER]: { shell: "off" } } });

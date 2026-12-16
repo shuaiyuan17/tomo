@@ -114,13 +114,14 @@ export class GroupSandboxReload {
     this.live.groupSandbox = sandbox.data;
     this.live.groupShellAllowlist = allowlist.data;
     this.live.groupPolicies = policies.policies;
-    // Compared with the start, not with the last look: a grant may have loaded this file already.
-    const now = ownerPolicyGroups(policies.policies);
+    // Compared with who this run treats as the owner, not with the last look: a
+    // grant may have loaded this file already. The older list by itself says
+    // nothing here, as it never has.
+    const owners = ownerPolicyGroups(policies.policies);
     const listed = Array.isArray(file.groupFullAccess) ? file.groupFullAccess as unknown[] : [];
-    const moved = [
-      ...now.filter((key) => !this.startedAsOwner.includes(key) && !this.live.groupFullAccess?.includes(key)),
-      ...this.startedAsOwner.filter((key) => !now.includes(key) && !listed.includes(key)),
-    ];
+    const running = this.live.groupFullAccess ?? [];
+    const moved = [...new Set([...this.startedAsOwner, ...Object.keys(policies.policies)])]
+      .filter((key) => running.includes(key) !== (owners.includes(key) || listed.includes(key)));
     if (moved.length) this.tell({ kind: "restart", groups: moved });
     else this.told = "";
     if (same) return;

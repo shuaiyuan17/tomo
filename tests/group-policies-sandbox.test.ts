@@ -336,3 +336,20 @@ describe("localhost", () => {
     expect(may(entry, "Read", PRIVATE)).toBe(false);
   }, 20_000);
 });
+
+it.skipIf(!runs)("a folder a start-up file's link passes through is refused; were it allowed, the group could change what runs", () => {
+  const dot = join(fx.home, "dotfiles");
+  put(join(fx.home, "store", "zshrc"), "true\n");
+  mkdirSync(dot, { recursive: true });
+  symlinkSync(join(fx.home, "store", "zshrc"), join(dot, "zshrc"));
+  symlinkSync(join(dot, "zshrc"), join(fx.home, ".zshrc"));
+  try {
+    for (const write of [dot, join(fx.home, "store")]) expect(() => accessOf({ files: { write: [write] } }), write).toThrow(/run later/);
+    // The older setting makes no such promise and still allows it: the way is a real one.
+    const older = resolveGroupPolicy(GROUP, { groupSandbox: { groups: { [GROUP]: { extraRead: [], extraWrite: [dot], unsandboxed: false } } } }).barred;
+    spawnSync("/bin/bash", ["-c", command({}, `rm '${dot}/zshrc'; echo changed > '${dot}/zshrc'`, older)]);
+    expect(readFileSync(join(fx.home, ".zshrc"), "utf8")).toBe("changed\n");
+  } finally {
+    rmSync(join(fx.home, ".zshrc"), { force: true });
+  }
+});

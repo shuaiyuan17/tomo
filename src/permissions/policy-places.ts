@@ -6,6 +6,7 @@ import { kernelRealPath } from "../agent/bash-sandbox.js";
 import { kernelName } from "../agent/permission-paths.js";
 import { isEnoent } from "../fs-utils.js";
 import { isRecord } from "../is-record.js";
+import { log } from "../logger.js";
 import { SHELF_DIR } from "../shelf/files.js";
 import type { PolicyPlaces } from "./policy-config.js";
 
@@ -67,7 +68,8 @@ export function policyPlaces(input: PolicyPlacesInput): PolicyPlaces {
       ...signInPaths(input.home ?? homedir()),
     ].map(at),
     readOnly: [join(ws, "memory"), join(ws, "home"), join(ws, ".claude")].map(at),
-    runsLater: [input.installDir ?? INSTALL_DIR, ...(input.runs ?? []), ...linkedRunPlaces(home, at(input.tomoHome), input.deep === true)].map(at),
+    // Places as they lie, never resolved here: a link's own place is one of them.
+    runsLater: [at(input.installDir ?? INSTALL_DIR), ...(input.runs ?? []), ...linkedRunPlaces(home, at(input.tomoHome), input.deep === true)],
     real,
   };
 }
@@ -125,9 +127,16 @@ const NOT_LOOKED_INTO = new Set([".Trash", ".cache", ".npm", ".nvm", ".cargo", "
  */
 function linkedRunPlaces(home: string, tomoHome: string, deep: boolean): string[] {
   const out: string[] = [];
-  let budget = 20_000;
+  let budget = 200_000;
+  const seen = new Set<string>();
   const walk = (dir: string, depth: number, only: (name: string) => boolean = () => true): void => {
-    if (kernelRealPath(dir) === tomoHome) return;
+    const real = kernelRealPath(dir);
+    if (real === tomoHome) return;
+    if (dir !== home) {
+      const visit = `${real}:${depth}`;
+      if (seen.has(visit)) return;
+      seen.add(visit);
+    }
     let entries: Dirent[];
     try {
       entries = readdirSync(dir, { withFileTypes: true });
@@ -137,10 +146,16 @@ function linkedRunPlaces(home: string, tomoHome: string, deep: boolean): string[
       return;
     }
     for (const e of entries) {
-      if (!only(e.name) || budget-- <= 0) continue;
+      if (!only(e.name)) continue;
+      if (budget-- <= 0) {
+        if (budget === -1) log.warn({ home }, "Too many files in the home directory's hidden folders to look for every link to a start-up file; some folders a group may write could hold one");
+        return;
+      }
       const path = join(dir, e.name);
-      if (e.isSymbolicLink()) out.push(...placesOnTheWay(path));
-      else if (depth > 0 && e.isDirectory() && !NOT_LOOKED_INTO.has(e.name)) walk(path, depth - 1);
+      const link = e.isSymbolicLink();
+      if (link) out.push(...placesOnTheWay(path));
+      // A linked folder's own links lead on just the same.
+      if (depth > 0 && !NOT_LOOKED_INTO.has(e.name) && (e.isDirectory() || (link && isDir(path)))) walk(path, depth - 1);
     }
   };
   walk(home, deep ? 4 : 0, (name) => name.startsWith("."));
@@ -184,9 +199,17 @@ export function configuredPrograms(file: Record<string, unknown>, env: NodeJS.Pr
     else if (isRecord(value)) for (const v of Object.values(value)) each(v);
     if (typeof value !== "string") return;
     const text = value.replace(/\$(?:\{(\w+)(?::-[^}]*)?\}|(\w+))/g, (as, a?: string, b?: string) => (a ?? b) === "HOME" ? home : env[(a ?? b)!] ?? as).trim();
-    // A name may hold spaces: the whole of it when there is such a file, its parts otherwise.
-    if (/^(~\/|\/)/.test(text) && (!/\s/.test(text) || existsSync(text.replace(/^~/, home)))) add(text);
-    else for (const [, path] of text.matchAll(/(?:^|[\s=:;,'"(]|^-[A-Za-z])((?:~)?\/[^\s=:;,'"()]+)/g)) add(path!);
+    const there = (p: string) => existsSync(p.replace(/^~(?=\/|$)/, home));
+    if (/^~?\//.test(text) && there(text)) { add(text); return; }
+    // Each path in it: up to where a list or a quote ends. A name may hold
+    // spaces, so the longest reading that exists, or else the one without.
+    for (const m of text.matchAll(/(?:^-[A-Za-z]|^|[\s=:;,'"(])(?=~?\/)/g)) {
+      const from = text.slice(m.index + m[0].length);
+      const words = from.split(/[=:;,'"()]|&&|\|/, 1)[0]!.trim().split(/(?=\s)/);
+      let take = words.length;
+      while (take > 1 && !there(words.slice(0, take).join(""))) take--;
+      add(words.slice(0, take).join(""));
+    }
   };
   each(file.plugins);
   each(file.mcpServers);

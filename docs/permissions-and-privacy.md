@@ -65,8 +65,11 @@ What one group may do, in one place: a preset, single settings, or a preset with
 | `shell` | `"off"`, `"sandboxed"`, `"unsandboxed"` | `"sandboxed"` |
 | `localhost` | the group may connect to services on this machine, from the sandboxed shell and with web fetches (it cannot run one itself) | `false` |
 | `apps` | the shell may open apps, run AppleScript and capture the screen | `false` |
-| `privateMemory` | `"blocked"`; `"not-loaded"`: left out of the prompt and refused by the tools, but something else you allowed could read it; `"open"` | `"blocked"` |
+| `privateMemory` | `"blocked"`: no file tool, shell command, prompt or memory tool of the group reaches it. **MCP servers are not covered**, see below; `"not-loaded"`: left out of the prompt and refused by the tools, but something else you allowed could read it; `"open"` | `"blocked"` |
 | `outside` | a request for something the policy does not cover: `"ask"` you, or `"refuse"` it without asking | `"ask"` |
+
+> [!WARNING]
+> **`privateMemory: "blocked"` does not hold MCP servers.** Every server in your config is there in every group chat and runs outside the sandbox with your access. One that can read files can read private memory for the group, and one that reads mail or controls the screen does that for it too. No setting here turns them off for a group. Before you rely on "blocked", check which servers you have (`mcpServers`), and narrow them with `mcpAllowedTools` (for all chats) where you need to.
 
 | Preset | Same as | shell | localhost, apps | privateMemory |
 |---|---|---|---|---|
@@ -106,7 +109,7 @@ What one group may do, in one place: a preset, single settings, or a preset with
 
 **What a policy does not cover:**
 
-- **MCP servers.** The servers in your config are there in every group chat and run outside the sandbox. One that reads files, mail or the screen does so for the group whatever `apps` or `privateMemory` says. Keep such a server out of an instance with groups that should not have it, or narrow it with `mcpAllowedTools`.
+- **MCP servers**, as said above: `apps` and `files` do not hold them either.
 - **Code a group edits** in a repository runs with your access when you run it later, git hooks included. So does a script your start-up files or a scheduled job call from a directory you list: Tomo cannot see those.
 - **Web fetches** with `localhost` off are judged by the address before they start. On OpenCode, whose fetch follows redirects, the group fetches with `curl` in the sandboxed shell instead.
 - **The temp directories are shared.** Every group reads and writes `/tmp` and your temp folder. Whatever another program, or a background command of your own chat, leaves there can be read by a group, with `privateMemory` at `"blocked"` too.

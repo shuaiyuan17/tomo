@@ -110,6 +110,41 @@ describe("Cost report: breakdowns", () => {
     ]);
   });
 
+  it("splits each model by who started the turn, and models plus the unsplit rest add up to every category", () => {
+    const m = (costUsd: number) => ({ input: 1, output: 1, cacheRead: 10, cacheCreated: 2, costUsd });
+    // One turn of every source, $1, $2, $4, …: any source filed in the wrong category changes the sums.
+    const rows = USAGE_SOURCES.map((source, i) => row(`2026-11-14T${String(i + 1).padStart(2, "0")}:00:00-08:00`, 2 ** i, {
+      source, ...(source === "task" ? { sessionKey: "task:s1", taskId: "s1" } : {}),
+      // A quarter of each turn on the second model.
+      models: { "claude-opus-5-5": m(2 ** i * 0.75), "claude-haiku-5-5": m(2 ** i * 0.25) },
+    }));
+    write("2026-11.ndjson", [
+      ...rows,
+      // No split at all.
+      row("2026-11-14T20:00:00-08:00", 5, { source: "cron", jobId: "j1", jobName: "brief" }),
+      row("2026-11-14T21:00:00-08:00", 0, { noBaseline: true }),
+      // A split that covers only part of the row.
+      row("2026-11-14T22:00:00-08:00", 3, { source: "heartbeat", models: { "claude-opus-5-5": m(2) } }),
+      // Thirds: what floats leave over is not a cost.
+      row("2026-11-14T23:00:00-08:00", 0.3, { models: { "claude-opus-5-5": m(0.1), "claude-haiku-5-5": m(0.2) } }),
+    ]);
+    // The day's own report carries the same split.
+    const r = report({ from: "2026-11-14", to: "2026-11-14" });
+    const by = (source: string) => 2 ** USAGE_SOURCES.indexOf(source as never);
+    const whole = { you: by("owner") + by("group"), background: by("heartbeat") + by("restart") + by("background"),
+      scheduled: by("cron") + by("system") + by("delegate"), tasks: by("task") + by("task-relay") };
+    const [opus, haiku] = r.models;
+    expect([opus.model, haiku.model]).toEqual(["claude-opus-5-5", "claude-haiku-5-5"]);
+    expect(opus.byCategory).toEqual({ you: whole.you * 0.75 + 0.1, background: whole.background * 0.75 + 2, scheduled: whole.scheduled * 0.75, tasks: whole.tasks * 0.75 });
+    expect(haiku.byCategory).toEqual({ you: whole.you * 0.25 + 0.2, background: whole.background * 0.25, scheduled: whole.scheduled * 0.25, tasks: whole.tasks * 0.25 });
+    expect(r.unsplitByCategory).toEqual({ you: 0, background: 1, scheduled: 5, tasks: 0 });
+    expect([r.unsplitCostUsd, r.unsplitTurns]).toEqual([6, 2]);
+    for (const category of ["you", "background", "scheduled", "tasks"] as const) {
+      expect(r.models.reduce((sum, x) => sum + x.byCategory[category], r.unsplitByCategory[category])).toBeCloseTo(r.totals.byCategory[category], 9);
+    }
+    expect(r.models.reduce((sum, x) => sum + x.costUsd, r.unsplitCostUsd)).toBeCloseTo(r.totals.costUsd, 9);
+  });
+
   it("splits by category, session, cron job and model, and ranks the costliest turns", () => {
     write("2026-11.ndjson", [
       row("2026-11-14T09:00:00-08:00", 3, { trigger: "plan my trip", durationMs: 9000, tools: 4, numTurns: 5,

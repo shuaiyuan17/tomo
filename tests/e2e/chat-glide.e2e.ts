@@ -292,6 +292,38 @@ it("every message that comes while the page is looked at comes in the same way, 
   expect(await fadedIn(page, LAST)).toBe(0);
 });
 
+it("a message recorded above one still on its way, mid-glide: each row goes on from where it is, and none of them hops", async () => {
+  seed(30);
+  const page = await open();
+  await page.route("**/sessions/*/messages*", async (route) => {
+    const response = await route.fetch({ headers: { ...await route.request().allHeaders(), "sec-fetch-site": "same-origin" } }), body = await response.json() as { messages: Array<{ content: string }> };
+    await route.fulfill({ response, json: { ...body, messages: body.messages.filter((m) => !m.content.includes("Not recorded yet")) } });
+  });
+  hold();
+  await input(page).fill("Not recorded yet"); await input(page).press("Enter");
+  await browserExpect.poll(() => gliding(page)).toBeGreaterThan(1);
+  await clock(page, 60);
+  const places = async () => [await topOf(page, LAST), await topOf(page, "Not recorded yet")] as const;
+  const expectSame = (now: readonly [number, number], was: readonly [number, number]) => {
+    expect(Math.abs(now[0] - was[0]), `${was} → ${now}`).toBeLessThan(1.5);
+    expect(Math.abs(now[1] - was[1]), `${was} → ${now}`).toBeLessThan(1.5);
+  };
+  let was = await places();
+  inbound("From the phone, meanwhile.");
+  await browserExpect(page.getByText("From the phone, meanwhile.")).toBeAttached();
+  await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+  expectSame(await places(), was);
+  // Further on, the composer grows under both: again from where each is.
+  await clock(page, 60);
+  was = await places();
+  const height = await history(page).evaluate((el) => el.clientHeight);
+  await input(page).fill("One\nTwo\nThree");
+  await browserExpect.poll(() => history(page).evaluate((el) => el.clientHeight)).toBeLessThan(height - 20);
+  expectSame(await places(), was);
+  await clock(page);
+  expect(await toEnd(page)).toBeLessThan(2);
+});
+
 it("a message that comes just as the conversation has opened glides as any other", async () => {
   seed(30);
   const page = await open({}, true);

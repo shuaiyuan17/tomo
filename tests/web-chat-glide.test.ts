@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { glideAt, glideFrom, glideMs, glideSteps } from "../web/src/chat-glide.js";
+import { glideAt, glideFrom, glideMs, glideSteps, wayOf } from "../web/src/chat-glide.js";
 import { dropSentPreviews, keepSentPictures, sentPictures, thumbSize } from "../web/src/sent-pictures.js";
 
 /** The chat's glide (web/src/chat-glide.ts): the arithmetic. What it looks like on a page: tests/e2e/chat-glide.e2e.ts. */
@@ -35,6 +35,16 @@ describe("a glide", () => {
       const steps = glideSteps(glideFrom(x, at.v));
       for (const y of steps) expect(y * x).toBeGreaterThanOrEqual(0);
     }
+  });
+});
+
+describe("which way a row comes", () => {
+  it("as it was itself; new at the end, with the last one there was; from above the view, with the first; between two, none", () => {
+    // From the last row up, as the list is read.
+    const known = new Map([["mine", 0], ["b", 80], ["a", 80]]);
+    expect(wayOf(["newest", "mine", "between", "b", "a", "above"], known)).toEqual([0, 0, null, 80, 80, 80]);
+    expect(wayOf(["all", "new"], known)).toEqual([0, 0]);
+    expect(wayOf(["x"], new Map())).toEqual([null]);
   });
 });
 

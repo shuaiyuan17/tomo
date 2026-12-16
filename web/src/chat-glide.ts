@@ -58,10 +58,24 @@ const OPENING_MS = 600;
 const AT_END_PX = 32;
 /** The longest way a glide goes, in view heights: more than this (a very long reply, a reconnect's backlog) is a blur anyway. */
 const MAX_VIEWS = 2;
-/** How many of the last rows are remembered, to tell how far the list moved (a row can be replaced). */
-const MARKS = 3;
+/** At its place, not moving. */
+const REST: GlideState = { x: 0, v: 0 };
 
-interface Seen { main: number; width: number; height: number; pos: number; marks: Array<{ row: Element; at: number }> }
+interface Seen { main: number; width: number; height: number; pos: number; last: Element | undefined; /** The rows on screen at the end, from the last one up: where each is in the list. */ rows: Map<Element, number> }
+/** One row's way to its place. */
+interface Way { from: GlideState; steps: Keyframe[]; ms: number }
+interface Glide { clock: Animation; on: Map<Element, Way & { animation: Animation }>; /** The ways of the rows (and of what sits above the first), from the last row up: null for one that stays. */ ways: Map<Element, Way | null> }
+
+/**
+ * A row's entry in `known` (rows in order, from the last one up), or for a row that was not on screen before, its
+ * neighbour's: what goes in at the end comes up with the last one there was, what was above the view comes along with
+ * the first; what goes in between two has no place to come from (null: it fades in where it is).
+ */
+export function wayOf<Row, T>(rows: readonly Row[], known: ReadonlyMap<Row, T>): Array<T | null> {
+  const first = rows.findIndex((row) => known.has(row)), last = rows.reduce((at, row, i) => known.has(row) ? i : at, -1), ways = [...known.values()];
+  if (!ways.length) return rows.map(() => null);
+  return rows.map((row, i) => known.has(row) ? known.get(row)! : first < 0 || i < first ? ways[0]! : i > last ? ways.at(-1)! : null);
+}
 
 /**
  * Keeps the end in view while the reader is there, in the same frame as the
@@ -78,47 +92,66 @@ export function useChatGlide(view: RefObject<HTMLElement | null>, stage: RefObje
     const opened = performance.now();
     let seen: Seen | null = null;
     const fade = viewport.parentElement?.querySelector("[data-slot=chat-fade]");
-    let glide: { from: GlideState; steps: Keyframe[]; ms: number; clock: Animation; on: Map<Element, Animation>; /** Rows that stay where they are: something went in above them. */ stay: ReadonlySet<Element> } | null = null;
+    let glide: Glide | null = null;
 
-    const now = (): GlideState => glide ? glideAt(glide.from, Number(glide.clock.currentTime ?? 0) / 1000) : { x: 0, v: 0 };
+    /** Where a box is on its way now. */
+    const now = (el: Element | null | undefined): GlideState => {
+      const way = el && glide?.on.get(el);
+      return way ? glideAt(way.from, Number(glide!.clock.currentTime ?? 0) / 1000) : REST;
+    };
     const stop = () => {
       const old = glide;
       glide = null;
-      if (old) for (const animation of old.on.values()) animation.cancel();
+      if (old) for (const { animation } of old.on.values()) animation.cancel();
     };
-    /** The boxes on screen at some point of a glide from `x`. Only the rows near the end are looked at, however long the conversation is. */
-    const onScreen = (x: number): Element[] => {
-      const top = viewport.getBoundingClientRect().top - Math.max(x, 0), out: Element[] = [];
-      let row = list.lastElementChild;
-      for (; row; row = row.previousElementSibling) {
+    /** The rows on screen with the list `x` px lower, from the last one up, and what is above the first row once that is in view. Only the rows near the end are looked at, however long the conversation is. */
+    const onScreen = (x: number): { rows: Element[]; above: Element[] } => {
+      const top = viewport.getBoundingClientRect().top - x, rows: Element[] = [];
+      for (let row = list.lastElementChild; row; row = row.previousElementSibling) {
         if (!(row as HTMLElement).dataset.messageId) continue;
-        if (row.getBoundingClientRect().bottom < top) return out;
-        if (row.firstElementChild) out.push(row.firstElementChild);
+        if (row.getBoundingClientRect().bottom < top) return { rows, above: [] };
+        if (row.firstElementChild) rows.push(row);
       }
-      // The first row is in view: so is what sits above it.
-      for (const above of viewport.children) if (above !== box) out.push(above);
-      return out;
+      return { rows, above: [...viewport.children].filter((el) => el !== box) };
     };
-    const join = (el: Element) => {
+    const join = (el: Element | null | undefined, way: Way | null | undefined) => {
       // A file open for reading is a `position: fixed` overlay in its row: a transform would trap it.
-      if (!glide || glide.on.has(el) || glide.stay.has(el) || el.querySelector("[role=dialog]")) return;
-      const animation = el.animate(glide.steps, { duration: glide.ms });
-      if (!glide.on.size) glide.clock = animation;
-      else if (glide.clock.startTime !== null) animation.startTime = glide.clock.startTime;
-      else animation.currentTime = glide.clock.currentTime;
-      glide.on.set(el, animation);
+      if (!glide || !el || !way || glide.on.has(el) || el.querySelector("[role=dialog]")) return;
+      const animation = el.animate(way.steps, { duration: way.ms });
+      if (glide.clock) {
+        if (glide.clock.startTime !== null) animation.startTime = glide.clock.startTime;
+        else animation.currentTime = glide.clock.currentTime;
+      }
+      glide.on.set(el, { ...way, animation });
     };
-    /** `withFade`: the composer took room. The fade over the list's end comes up with the list, or it would dim its last line at once. */
-    const start = (by: number, withFade: boolean, stay: ReadonlySet<Element>) => {
-      const at = now(), far = viewport.clientHeight * MAX_VIEWS, x = Math.max(-far, Math.min(far, at.x + by));
+    /** Starts the animations of the rows on screen that have none yet. */
+    const joinShown = () => {
+      if (!glide) return;
+      const { rows, above } = onScreen(Math.max(0, ...[...glide.on.keys()].map((el) => now(el).x)));
+      const ways = wayOf(rows, glide.ways);
+      rows.forEach((row, i) => join(row.firstElementChild, ways[i]));
+      for (const el of above) join(el, ways.at(-1));
+    };
+    /** `froms`: where each row that was on screen starts. `withFade`: the composer took room. The fade over the list's end comes up with the list, or it would dim its last line at once. */
+    const start = (froms: ReadonlyMap<Element, GlideState>, withFade: boolean) => {
       const faded = withFade || (!!fade && !!glide?.on.has(fade));
       stop();
-      if (Math.abs(x) < 1 || typeof box.animate !== "function") return;
-      const from = glideFrom(x, at.v), steps = glideSteps(from);
-      const mine = glide = { from, steps: steps.map((y) => ({ transform: `translateY(${y.toFixed(2)}px)` })), ms: glideMs(steps), clock: null as unknown as Animation, on: new Map(), stay };
-      for (const el of onScreen(x)) join(el);
-      if (faded && fade) join(fade);
-      if (!mine.on.size) { glide = null; return; }
+      if (typeof box.animate !== "function") return;
+      const made = new Map<string, Way>(), ways = new Map<Element, Way | null>();
+      for (const [row, { x, v }] of froms) {
+        if (Math.abs(x) < 1) { ways.set(row, null); continue; }
+        const key = `${x.toFixed(1)} ${v.toFixed(0)}`, from = glideFrom(x, v);
+        if (!made.has(key)) { const steps = glideSteps(from); made.set(key, { from, steps: steps.map((y) => ({ transform: `translateY(${y.toFixed(2)}px)` })), ms: glideMs(steps) }); }
+        ways.set(row, made.get(key)!);
+      }
+      const longest = [...made.values()].sort((a, b) => b.ms - a.ms)[0];
+      if (!longest) return;
+      const mine: Glide = glide = { clock: undefined as unknown as Animation, on: new Map(), ways };
+      joinShown();
+      if (faded) join(fade, ways.values().next().value);
+      const clock = [...mine.on.values()].sort((a, b) => b.ms - a.ms)[0];
+      if (!clock) { glide = null; return; }
+      mine.clock = clock.animation;
       mine.clock.addEventListener("finish", () => { if (glide === mine) stop(); });
     };
     /** A disclosure opening or closing by its height: it is already moving what is under it, frame by frame. */
@@ -134,39 +167,35 @@ export function useChatGlide(view: RefObject<HTMLElement | null>, stage: RefObje
       if (following) viewport.scrollTop = end;
       // Where the view is when it is at the end (wherever the reader is now: a send takes them there first).
       const pos = Math.abs(viewport.scrollTop - end) <= 1 ? viewport.scrollTop : end, base = list.getBoundingClientRect().top;
-      const marks: Seen["marks"] = [];
-      for (let row = list.lastElementChild; row && marks.length < MARKS; row = row.previousElementSibling) {
-        if ((row as HTMLElement).dataset.messageId) marks.push({ row, at: row.getBoundingClientRect().top - base });
-      }
-      seen = { main: main?.clientHeight ?? 0, width: viewport.clientWidth, height: viewport.clientHeight, pos, marks };
+      const shown = onScreen(viewport.scrollTop - pos).rows, at = (row: Element) => row.getBoundingClientRect().top - base;
+      seen = { main: main?.clientHeight ?? 0, width: viewport.clientWidth, height: viewport.clientHeight, pos, last: shown[0], rows: new Map(shown.map((row) => [row, at(row)])) };
       // Filled: the conversation is taller than its view, so what is new comes up from the end; until then it rises in place (styles.css).
       box.toggleAttribute("data-filled", end > 0);
       if (!before || !following || stillMotion()) return;
       // The window, the on-screen keyboard or a panel beside the chat: everything is moving already.
       if (before.width !== seen.width || before.main !== seen.main) return;
-      if (performance.now() - opened < OPENING_MS && marks[0]?.row === before.marks[0]?.row) return;
+      if (performance.now() - opened < OPENING_MS && seen.last === before.last) return;
       if (!pos && !before.pos) return;
-      // How much further up the same rows now are, on screen: for the composer's height, and for what came in the list.
-      const moved = before.marks.filter(({ row }) => row.isConnected).map(({ row, at }) =>
-        ({ row, by: (pos - (marks.find((mark) => mark.row === row)?.at ?? row.getBoundingClientRect().top - base)) - (before.pos - at) }));
-      if (!moved.length) return;
-      // All the same, as a rule. A message that goes in above the last ones (the owner's own, not recorded yet) moves only
-      // what is above it: the rest stays, and so does the new one, which fades in where it is.
-      const apart = glide ? -1 : moved.findIndex(({ by }) => Math.abs(by - moved[0]!.by) >= 1);
-      const stay = new Set<Element>();
-      if (apart > 0) for (let row = list.lastElementChild; row && row !== moved[apart]!.row; row = row.previousElementSibling) if (row.firstElementChild) stay.add(row.firstElementChild);
-      const by = moved[Math.max(apart, 0)]!.by, byView = before.height - seen.height, byRows = by - byView;
-      const view = byView && unfolding(main, list) ? 0 : byView, rows = byRows && unfolding(list) ? 0 : byRows;
-      if (Math.abs(view + rows) < 1) return;
-      start(view + rows, view >= 1, stay);
+      // How much further up each row now is, on screen: for the composer's height, and for what came in the list. All the
+      // same, as a rule; but a message that goes in above the last ones (the owner's own, not recorded yet) moves only
+      // what is above it. Each goes on from where it is on its way already.
+      const byView = before.height - seen.height, view = byView && unfolding(main, list) ? 0 : byView, unfolds = unfolding(list);
+      const far = viewport.clientHeight * MAX_VIEWS, froms = new Map<Element, GlideState>();
+      let moved = false;
+      for (const [row, was] of before.rows) {
+        if (!row.isConnected) continue;
+        const by = view + (unfolds ? 0 : (pos - (seen.rows.get(row) ?? at(row))) - (before.pos - was) - byView), { x, v } = now(row.firstElementChild);
+        if (Math.abs(by) >= 1) moved = true;
+        froms.set(row, { x: Math.max(-far, Math.min(far, x + by)), v });
+      }
+      if (moved) start(froms, view >= 1);
     };
 
     const sizes = new ResizeObserver(update);
     sizes.observe(viewport);
     sizes.observe(list);
-    // A row that comes while the list moves (a streamed reply recorded: the same height, another element), or
+    // (joinShown:) a row that comes while the list moves (a streamed reply recorded: the same height, another element), or
     // that the reader scrolls to meanwhile, moves with it.
-    const joinShown = () => { if (glide) for (const el of onScreen(now().x)) join(el); };
     const rows = new MutationObserver(joinShown);
     rows.observe(list, { childList: true });
     viewport.addEventListener("scroll", joinShown, { passive: true });

@@ -26,16 +26,16 @@ export function holdFor(shown: HistoryPage, next: HistoryPage, cameAt: ReadonlyM
 export function useSettledHistory(history: HistoryPage, blocks: ReadonlyArray<{ id: string; requestId: string; turnId?: string }>): HistoryPage {
   const shown = useRef(history);
   const came = useRef({ ids: new Set<string>(), at: new Map<string, number>() });
-  const [, again] = useState(0);
+  const [tick, again] = useState(0);
   const wait = shown.current === history || document.hidden || stillMotion() ? 0 : holdFor(shown.current, history, came.current.at, performance.now());
   if (wait <= 0) shown.current = history;
   const held = wait > 0;
   useEffect(() => {
     if (!held) return;
-    const timer = setTimeout(() => again((n) => n + 1), wait);
+    const timer = setTimeout(() => again((n) => n + 1), Math.ceil(wait));
     return () => clearTimeout(timer);
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- `wait` shrinks with every render; the timer set first is the right one
-  }, [held, history]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `wait` shrinks with every render: the timer set first is the right one, and sets another if a block came since
+  }, [held, history, tick]);
   useEffect(() => {
     const { ids, at } = came.current, now = performance.now();
     for (const block of blocks) if (!ids.has(block.id)) at.set(blockKey(block), now);

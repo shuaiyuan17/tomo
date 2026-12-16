@@ -9,7 +9,7 @@ import { ChatRow, ChatScroller, type ChatScrollerHandle } from "./chat-scroller.
 import { awaitingOutput, chatRows, rowId } from "./chat-rows.js";
 import { Composer, type ComposerHandle } from "./composer.js";
 import { DayDivider, HistorySkeleton, LiveReply, parseHistory, PendingMessage, RecordedMessage, rowHidden, ThinkingDots, type RowActions, type SentAttachments } from "./conversation-rows.js";
-import { blockKey, interleave, messageKey, pendingKey, type ToolBlock } from "./inline-tools.js";
+import { blockKey, interleave, messageKey, NO_TOOLS, pendingKey, type ToolBlock } from "./inline-tools.js";
 import { trapTab } from "./layers.js";
 import { dayDividers, metaShown, previousShown, type MetaStamp } from "./message-meta.js";
 
@@ -241,7 +241,7 @@ export const Conversation = memo(function Conversation({ store, agent, session, 
   const appearedBlocks = useAppeared(blockIds, scope, settled);
   // The running turn's steps rise in as they come too (the first often takes over from the dots).
   const trailingIds = useMemo(() => timeline.trailing.map((block) => block.key), [timeline.trailing]);
-  const appearedSteps = useAppeared(trailingIds, scope, settled);
+  const appearedSteps = useAppeared(trailingIds, scope, settled && tools !== NO_TOOLS); // (They are read after the messages.)
   // A reply that was shown streaming in does not rise a second time when it is recorded (its blocks have
   // finished coming in by then: settled-history.ts). One recorded before any block of it was shown rises
   // as any new message does.

@@ -1,5 +1,6 @@
 import { useEffect, type ReactNode } from "react";
 import { LazyMotion, MotionConfig, MotionGlobalConfig } from "motion/react";
+import { chunk } from "./chunk.js";
 import { motionLoaded } from "./motion.js";
 
 /**
@@ -10,7 +11,7 @@ import { motionLoaded } from "./motion.js";
  * starts. Until it has, or if it cannot be fetched, an `m` element renders in
  * place, without animating (`entrance` in motion.ts).
  */
-const loadFeatures = () => import("./motion-features.js").then((m) => { motionLoaded(); return m.domLayout; });
+const loadFeatures = chunk(() => import("./motion-features.js").then((m) => { motionLoaded(); return m.domLayout; }));
 
 /** With `prefers-reduced-motion: reduce`, every Motion animation (springs, fades, exits, imperative `animate()`) completes at once, as CSS ones do. */
 export function syncReducedMotion(): () => void {

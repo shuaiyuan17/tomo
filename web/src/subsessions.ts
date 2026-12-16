@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import type { WebSubsession, WebSubsessionCompaction, WebSubsessionDetail, WebSubsessionList, WebSubsessionMilestone, WebSubsessionUpdate } from "../../src/web/protocol.js";
 import { api } from "./api.js";
 import { i18n } from "./i18n/index.js";
+import { holdReload } from "./safe-reload.js";
 
 /** Keys this file picks at runtime, from a literal map (tests/i18n-catalogs.test.ts). */
 // i18n-dynamic: tasks:subsession.state.*
@@ -209,6 +210,8 @@ export interface PendingSubsessionMessage { requestId: string; text: string; sta
  * failed or unconfirmed message (and its request id, which a retry reuses).
  */
 const pendingStore = new Map<string, PendingSubsessionMessage[]>();
+// In memory only: a reload would drop the text of one that has not arrived.
+holdReload(() => [...pendingStore.values()].some((messages) => messages.some((message) => message.state !== "sent")));
 const pendingListeners = new Map<string, Set<() => void>>();
 const EMPTY_PENDING: PendingSubsessionMessage[] = [];
 export function pendingFor(id: string): PendingSubsessionMessage[] { return pendingStore.get(id) ?? EMPTY_PENDING; }

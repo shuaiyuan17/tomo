@@ -222,7 +222,8 @@ it("a Study chunk that fails to load shows Reload in its place; the rest of the 
   const input = page.getByRole("textbox", { name: "Message Tomo" });
   await input.fill("a draft that must survive");
   await page.getByRole("button", { name: "The Study" }).first().click();
-  await browserExpect(page.getByText("The Study didn't load. Reload the page to try again.")).toBeVisible();
+  // Only after trying again and reloading once, the draft carried over (web/src/chunk.ts, safe-reload.ts).
+  await browserExpect(page.getByText("The Study didn't load. Reload the page to try again.")).toBeVisible({ timeout: 20_000 });
   await browserExpect(page.getByRole("button", { name: "Reload", exact: true })).toBeVisible();
   // Header, sidebar and the (hidden) chat are still mounted, the stream still live.
   await browserExpect(page.locator("header")).toBeVisible();
@@ -260,9 +261,11 @@ it("the Tasks and quick-jump chunks: fetched soon after load without being opene
   // The note floats (the chat keeps its height), and the shortcut puts it away again.
   const height = () => page.locator("#conversation").evaluate((el) => el.getBoundingClientRect().height);
   const before = await height();
+  // This tab has had its one automatic reload (web/src/safe-reload.ts): what is left is the note.
+  await page.evaluate(() => sessionStorage.setItem("tomo-chunk-reload", String(Date.now())));
   await page.keyboard.press("ControlOrMeta+k");
   const note = page.getByRole("note").filter({ hasText: "Reload the page to try again." });
-  await browserExpect(note).toBeVisible();
+  await browserExpect(note).toBeVisible({ timeout: 15_000 });
   expect(await height()).toBe(before);
   await page.keyboard.press("ControlOrMeta+k");
   await browserExpect(note).toBeHidden();
@@ -273,7 +276,7 @@ it("the Tasks and quick-jump chunks: fetched soon after load without being opene
   await page.reload();
   await page.getByRole("button", { name: /^Tasks/ }).click();
   const rail = page.locator("#tasks-rail");
-  await browserExpect(rail.getByRole("note")).toBeVisible();
+  await browserExpect(rail.getByRole("note")).toBeVisible({ timeout: 15_000 });
   await browserExpect(rail).toBeFocused();
   await page.keyboard.press("Tab");
   await browserExpect(rail.getByRole("button", { name: "Reload", exact: true })).toBeFocused();

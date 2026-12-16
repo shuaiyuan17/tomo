@@ -221,7 +221,8 @@ it("without WebGL, or when the room's code fails to load, still says what Tomo i
   const failing = await open({ viewport: { width: 1280, height: 800 } }, homeOf());
   await failing.page.route(/room-view-.*\.js$/, (route) => route.abort());
   await failing.page.evaluate(() => { window.location.hash = "home"; });
-  await browserExpect(failing.page.getByText("The room's drawing code didn't load.", { exact: false })).toBeVisible();
+  // Only after trying again and reloading once (web/src/chunk.ts, safe-reload.ts).
+  await browserExpect(failing.page.getByText("The room's drawing code didn't load.", { exact: false })).toBeVisible({ timeout: 20_000 });
   await browserExpect(caption(failing.page)).toHaveText(/^Idle for 20 min/);
 }, ROOM_TEST_TIMEOUT_MS);
 

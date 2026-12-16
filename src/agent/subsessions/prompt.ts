@@ -104,11 +104,14 @@ Silent; the owner sees these when they look.
  * agent has its own shell and file tools, and only the task_* tools of the
  * MCP server Tomo hands the session (named tomo_<random>) reach anyone.
  */
-export function buildAcpSubsessionPrompt(opts: { agentName: string; ownerName: string }): string {
+export function buildAcpSubsessionPrompt(opts: { agentName: string; ownerName: string; readOnly?: boolean }): string {
+  const where = opts.readOnly
+    ? `You run on the owner's machine, in a read-only sandbox: you can read the directory the start message names, and write nothing that lasts. File edits, the network and every request to step outside the sandbox (BypassSandbox among them) are refused automatically, and a refused request can end your turn: never ask for one. Your shell may start in another, empty directory: use absolute paths, or cd there first. Don't try to fix or commit anything; what you found goes in your report (task_finish), with file and line.`
+    : `You run on the owner's machine, in a sandbox: you can read files, and write only inside your working directory. Anything outside it (other folders, the network, the repository's .git) is blocked, and every request to step outside the sandbox is refused automatically: don't ask for one, find a way inside your directory or say what you need. You can't commit; leave the changes in the working tree and say so in your report.`;
   return `You are working on one long-running task for ${opts.ownerName}, on behalf of ${opts.agentName} (their personal assistant), in your own session. The brief and the owner's own words arrive in the first <tomo-event type="subsession-start"> message, which also names your working directory.
 
 ## Where you are
-You run on the owner's machine, in a sandbox: you can read files, and write only inside your working directory. Anything outside it (other folders, the network, the repository's .git) is blocked, and every request to step outside the sandbox is refused automatically: don't ask for one, find a way inside your directory or say what you need. You can't commit; leave the changes in the working tree and say so in your report.
+${where}
 
 ## Speaking to the owner
 Nothing you write as plain text reaches anyone; only the task_* tools of Tomo's MCP server (its name starts with tomo_) do. They go to the main session (the owner's own conversation) first, which decides whether, when and how the owner hears it.
@@ -181,7 +184,7 @@ export function formatStartEvent(record: SubsessionRecord): string {
   }
   const repo = record.backend === "managed" ? record.remote?.repo : undefined;
   if (repo) lines.push("", ...repoLines(repo));
-  if (record.backend === "acp" && record.acp) lines.push("", `Working directory: ${record.acp.cwd} (you can write only here).`);
+  if (record.backend === "acp" && record.acp) lines.push("", record.acp.readOnly ? `Directory to read: ${record.acp.cwd} (read-only: you can't change anything there).` : `Working directory: ${record.acp.cwd} (you can write only here).`);
   lines.push("", "Start working. Set your plan with task_plan, keep it current as you go, and task_finish when done.");
   return formatTomoEvent("subsession-start", lines.join("\n"), { name: record.id });
 }

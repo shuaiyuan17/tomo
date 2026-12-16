@@ -31,5 +31,6 @@ A record with `backend: "acp"` runs in another vendor's agent CLI over ACP (`acp
 
 - **Owner's own DM, off by default** (`acp.enabled`), or a `groupFullAccess` group (`ownerEquivalentScope`, `permissions/full-access.ts`): never any other group's task. `mayRun` checks the scope again before every turn, so a group taken off the list loses its running tasks. Starting one only when the owner asks is a convention (the tool description), not a check.
 - **Pinned `sessionOptions`, checked after every new or resumed session**; no prompt goes out on a session where one did not take.
+- **Antigravity** (`acp/antigravity.ts`): read-only; its session is never opened in the repository (it runs `.agents` hooks unsandboxed), its settings are Tomo's own, and a sandbox check passes before the task's first prompt of every process.
 - **Only calls to the bridge are approved**; every other permission request is refused (approval = outside the sandbox).
 - **Stop kills the process group** (a cancel leaves running commands alive). Preserve the cause: daemon shutdown is not an owner stop. A broken pipe, setup deadline or prompt inactivity timeout fails the turn; wait for the old process to exit before resuming.

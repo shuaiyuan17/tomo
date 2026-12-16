@@ -192,11 +192,13 @@ export interface SubsessionServiceDeps {
    * Where a new acp task on this agent works: the agent must be configured,
    * and a given cwd must resolve inside one of acp.roots; none given, the
    * task's own scratch directory (`scratch`: the id is appended).
+   * `readOnly`: asked for, or the agent is always so; an agent with no
+   * read-only mode Tomo knows refuses it.
    */
-  acpPlace?(agent: string, cwd?: string): { ok: true; agent: string; cwd: string; scratch?: boolean } | { ok: false; error: string };
+  acpPlace?(agent: string, cwd?: string, readOnly?: boolean): { ok: true; agent: string; cwd: string; scratch?: boolean; readOnly?: boolean } | { ok: false; error: string };
   /**
    * An acp task was archived or forgotten (only what mayCleanUp allows):
-   * delete the scratch directory Tomo made for it. Never an owner-given cwd.
+   * delete the scratch directory and the agent home Tomo made for it. Never an owner-given cwd.
    * `busy`: its agent (or the agent's processes) may still be running, so
    * nothing was deleted; `skipped`: not a directory Tomo made for it. Throws
    * when the deletion failed. Busy or failed: the sweep tries again.

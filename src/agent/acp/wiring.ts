@@ -6,7 +6,8 @@ import { lstatSync, realpathSync, rmSync, statSync } from "node:fs";
 import { join, sep } from "node:path";
 import type { SubsessionRecord } from "../subsessions/types.js";
 import { scratchIdentity } from "./scratch.js";
-import { config, type AcpConfig } from "../../config.js";
+import { acpAgentKind, config, type AcpConfig } from "../../config.js";
+import { grantProblem, removeAntigravityHome } from "./antigravity.js";
 import { buildAcpSubsessionPrompt } from "../subsessions/prompt.js";
 import type { SubsessionService } from "../subsessions/service.js";
 import type { SubsessionStore } from "../subsessions/store.js";
@@ -24,10 +25,12 @@ export function createAcpBackend(store: SubsessionStore, subsessions: () => Subs
     noteUpdate: (id, text) => { store.update(id, (r) => { (r.updates ??= []).push({ at: Date.now(), text }); }); },
     noteToolUse: (key) => subsessions()?.noteToolUse(key),
     openBridge: (key) => bridges.openFor(key),
-    systemPrompt: () => buildAcpSubsessionPrompt({
+    systemPrompt: (readOnly) => buildAcpSubsessionPrompt({
+      readOnly,
       agentName: config.agentName ?? "Tomo",
       ownerName: config.owner?.displayName ?? config.owner?.name ?? "the owner",
     }),
+    dataDir: join(config.tomoHome, "data"),
     clientVersion: getCurrentVersion(),
     promptIdleMs: config.liveSessionTimeoutMs,
   });
@@ -38,14 +41,19 @@ export function createAcpBackend(store: SubsessionStore, subsessions: () => Subs
  * A given `cwd` must be an existing directory whose real path is inside the
  * real path of one of `acp.roots`; none given, the task's own scratch
  * directory under the workspace's tmp/tasks/ (the id is appended at spawn).
+ * `readOnly`: the task only reads its directory; Antigravity's always do.
  */
-export function acpPlace(acp: Pick<AcpConfig, "agents" | "roots">, workspaceDir: string, agent: string, cwd?: string): { ok: true; agent: string; cwd: string; scratch?: boolean } | { ok: false; error: string } {
+export function acpPlace(acp: Pick<AcpConfig, "agents" | "roots">, workspaceDir: string, agent: string, cwd?: string, readOnly?: boolean): { ok: true; agent: string; cwd: string; scratch?: boolean; readOnly?: boolean } | { ok: false; error: string } {
   const name = agent.trim().toLowerCase();
   if (!Object.hasOwn(acp.agents, name)) {
     const known = Object.keys(acp.agents);
     return { ok: false, error: `No agent "${agent}" in acp.agents${known.length ? ` (configured: ${known.join(", ")})` : ""}.` };
   }
-  if (cwd === undefined || !cwd.trim()) return { ok: true, agent: name, cwd: join(workspaceDir, "tmp", "tasks"), scratch: true };
+  const kind = acpAgentKind(name, acp.agents[name]!);
+  if (readOnly && !kind) return { ok: false, error: `Tomo knows no read-only mode for the agent "${name}".` };
+  if (readOnly === false && kind === "antigravity") return { ok: false, error: "Antigravity runs only read-only tasks: leave read_only out, or use another agent for work that changes files." };
+  const only = readOnly || kind === "antigravity" ? { readOnly: true } : {};
+  if (cwd === undefined || !cwd.trim()) return { ok: true, agent: name, cwd: join(workspaceDir, "tmp", "tasks"), scratch: true, ...only };
   let real: string;
   try {
     real = realpathSync(cwd.trim());
@@ -69,12 +77,14 @@ export function acpPlace(acp: Pick<AcpConfig, "agents" | "roots">, workspaceDir:
       ? `${cwd} is not inside acp.roots (${acp.roots.join(", ")}).`
       : "acp.roots is empty, so an agent CLI task works only in its own scratch directory: leave cwd out." };
   }
-  return { ok: true, agent: name, cwd: real };
+  const problem = kind === "antigravity" ? grantProblem(real) : undefined;
+  if (problem) return { ok: false, error: `${problem}.` };
+  return { ok: true, agent: name, cwd: real, ...only };
 }
 
 /** acpPlace against the live config. */
-export function acpPlaceNow(agent: string, cwd?: string): ReturnType<typeof acpPlace> {
-  return acpPlace(config.acp, config.workspaceDir, agent, cwd);
+export function acpPlaceNow(agent: string, cwd?: string, readOnly?: boolean): ReturnType<typeof acpPlace> {
+  return acpPlace(config.acp, config.workspaceDir, agent, cwd, readOnly);
 }
 
 /** How removing a scratch directory went: `skipped`, not one Tomo made for this task (never touched). */
@@ -116,7 +126,14 @@ export function removeAcpScratch(workspaceDir: string, record: Pick<SubsessionRe
   return "removed";
 }
 
-/** removeAcpScratch against the live config. */
+/** removeAcpScratch, and the directory Tomo made for the task's agent (throws when either fails: the sweep tries again). */
+export function removeAcpTaskDirs(workspaceDir: string, dataDir: string, record: Pick<SubsessionRecord, "id" | "backend" | "acp">): ScratchRemoval {
+  const home = record.backend === "acp" && record.acp?.home ? removeAntigravityHome(dataDir, record.id) : "absent";
+  const scratch = removeAcpScratch(workspaceDir, record);
+  return home === "removed" ? "removed" : scratch;
+}
+
+/** removeAcpTaskDirs against the live config. */
 export function removeAcpScratchNow(record: Pick<SubsessionRecord, "id" | "backend" | "acp">): ScratchRemoval {
-  return removeAcpScratch(config.workspaceDir, record);
+  return removeAcpTaskDirs(config.workspaceDir, join(config.tomoHome, "data"), record);
 }

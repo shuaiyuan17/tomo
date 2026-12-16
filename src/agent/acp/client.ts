@@ -33,6 +33,8 @@ const LINE_MAX = 16 * 1024 * 1024;
 const STDERR_KEEP = 2000;
 /** Each setup RPC has a fixed deadline, even while a load replays history. */
 const SETUP_TIMEOUT_MS = 60_000;
+/** After a broken connection, how long the agent has to end itself and its commands. */
+const DISCONNECT_GRACE_MS = 2000;
 
 /** An error response from the agent. */
 export class AcpRpcError extends Error {
@@ -98,8 +100,10 @@ export type AcpSessionUpdate = z.infer<typeof updateSchema>["update"];
 export interface AcpSpawnSpec {
   command: string;
   args: string[];
-  /** Added to this process's environment. */
+  /** Added to the environment it inherits. */
   env: Record<string, string>;
+  /** What it inherits; all of this process's when left out. */
+  inherit?(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv;
   cwd: string;
 }
 
@@ -184,6 +188,8 @@ export class AcpConnection {
   private exited = false;
   /** The transport can fail before the child actually exits. */
   private closed?: string;
+  /** The process was sent SIGTERM: not sent again, a second one could cut its own clean-up short. */
+  private told = false;
   private readonly exitWaiters: Array<() => void> = [];
 
   private constructor(private readonly child: ChildProcess, private readonly handlers: AcpHandlers, private readonly promptIdleMs: number) {
@@ -204,7 +210,7 @@ export class AcpConnection {
   static start(spec: AcpSpawnSpec, handlers: AcpHandlers, promptIdleMs?: number): AcpConnection {
     const child = spawn(spec.command, spec.args, {
       cwd: spec.cwd,
-      env: { ...childEnv(), ...spec.env },
+      env: { ...(spec.inherit ? spec.inherit(childEnv()) : childEnv()), ...spec.env },
       stdio: ["pipe", "pipe", "pipe"],
       detached: true,
     });
@@ -287,13 +293,19 @@ export class AcpConnection {
       return;
     }
     const exited = new Promise<void>((resolve) => this.exitWaiters.push(resolve));
-    signal("SIGTERM");
+    this.tell();
     const timer = setTimeout(() => signal("SIGKILL"), graceMs);
     timer.unref?.();
     await exited;
     clearTimeout(timer);
     // The group may outlive its leader (a command the agent started): make sure.
     signal("SIGKILL");
+  }
+
+  private tell(): void {
+    if (this.told) return;
+    this.told = true;
+    this.signalGroup("SIGTERM");
   }
 
   /** Signal the agent's process group (its commands too); never throws. */
@@ -404,10 +416,19 @@ export class AcpConnection {
   // A broken pipe need not mean the agent exited. Fail every waiter now
   // and retire the entire group. kill() still waits for the real exit, so
   // the next turn cannot start a replacement alongside the old agent.
+  // SIGTERM first: Antigravity runs each command in a process group of its
+  // own, which only the agent itself can take down with it.
   private disconnect(detail: string): void {
     if (!this.alive) return;
     this.closed = detail;
-    this.signalGroup("SIGKILL");
+    if (this.exited) this.signalGroup("SIGKILL");
+    // A kill() under way has its own grace period; this one must not cut it short.
+    else if (!this.told) {
+      this.tell();
+      const timer = setTimeout(() => this.signalGroup("SIGKILL"), DISCONNECT_GRACE_MS);
+      timer.unref();
+      this.exitWaiters.push(() => { clearTimeout(timer); this.signalGroup("SIGKILL"); });
+    }
     for (const p of this.pending.values()) {
       clearTimeout(p.timer);
       p.reject(new AcpClosedError("the agent " + detail));

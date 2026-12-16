@@ -58,7 +58,7 @@ const { PermissionBroker, PermissionLedger, permissionGroupText, permissionOwner
 const { persistGroupGrant, revokeGroupGrant, newGrantId, findGrant, grantForRequest } = await import("../src/permissions/config-grants.js");
 const { buildPermissionTools, permissionToolSchema, PERMISSION_NOT_SANDBOXED } = await import("../src/mcp/permission-tools.js");
 const { assessGroupPermission, privateMemoryGuardHooks } = await import("../src/agent/private-memory-guard.js");
-const { effectiveGroupSandbox } = await import("../src/agent/group-fs-policy.js");
+const { resolveGroupPolicy } = await import("../src/permissions/group-policy.js");
 const { TurnAudienceRegistry } = await import("../src/agent/audience.js");
 const { SANDBOX_EXEC_PATH, SANDBOX_SHELL_PATH, shellSingleQuote } = await import("../src/agent/bash-sandbox.js");
 type Broker = InstanceType<typeof PermissionBroker>;
@@ -128,7 +128,7 @@ function harness(opts: { timeoutMs?: number; chat?: boolean; owner?: boolean; ow
   const broker: Broker = new PermissionBroker({
     ledger: new PermissionLedger(LEDGER),
     workspaceDir: fx.ws,
-    assess: (groupKey, sessionKey, path, access) => assessGroupPermission(sandboxFor(broker, sessionKey).groups[groupKey], path, access, groupKey),
+    assess: (groupKey, sessionKey, path, access) => assessGroupPermission(accessOn(broker, sessionKey, groupKey), path, access, groupKey),
     groupChat: (groupKey) => opts.chat === false ? undefined : { channel: dm as never, chatId: groupKey.slice("telegram:".length) },
     ownerChat: () => opts.owner === false ? undefined : (opts.ownerOn ?? { channel: dm, chatId: OWNER_CHAT }) as never,
     card: () => opts.card === false ? undefined : { publish: (requests) => cards.push(requests) },
@@ -157,11 +157,13 @@ function harness(opts: { timeoutMs?: number; chat?: boolean; owner?: boolean; ow
   return { broker, dm, turns, notes, cards, now, answerTurn };
 }
 
-/** What the guard applies on `sessionKey`: config (legacy folded in) plus live Allow-once grants when `once` — Agent.groupSandboxFor. */
-function sandboxFor(broker: Broker, sessionKey: string, opts: { once: boolean } = { once: true }) {
-  const base = effectiveGroupSandbox(live.config.groupSandbox, live.config.groupShellAllowlist);
-  return opts.once ? broker.withOnceGrants(base, sessionKey) : base;
+/** What the guard applies on `sessionKey`: config (legacy folded in) plus live Allow-once grants when `once` — Agent.barredGroupAccess. */
+function accessOn(broker: Broker, sessionKey: string, groupKey: string, opts: { once: boolean } = { once: true }) {
+  const access = resolveGroupPolicy(groupKey, live.config).barred;
+  return opts.once ? broker.withOnceGrants(access, groupKey, sessionKey) : access;
 }
+
+const unsandboxed = resolveGroupPolicy(GROUP, { groupShellAllowlist: [GROUP] }).barred;
 
 /** The `once` flag the guard asked the config with, per call (platform-neutral: no profile needed). */
 const onceAsked: { tool: string; once: boolean }[] = [];
@@ -169,7 +171,7 @@ const onceAsked: { tool: string; once: boolean }[] = [];
 /** The guard as a group session's live session installs it. */
 function guard(broker: Broker, sessionKey = GROUP) {
   let tool = "";
-  const hooks = privateMemoryGuardHooks(sessionKey, () => "group-session", () => [], (opts) => { onceAsked.push({ tool, once: opts.once }); return sandboxFor(broker, sessionKey, opts); }, () => sessionKey,
+  const hooks = privateMemoryGuardHooks(sessionKey, () => "group-session", () => [], (groupKey, opts) => { onceAsked.push({ tool, once: opts.once }); return accessOn(broker, sessionKey, groupKey, opts); }, () => sessionKey,
     (text) => broker.noteCall(sessionKey, text));
   const hook = hooks.PreToolUse[0].hooks[0] as (input: { tool_name: string; tool_input: unknown; agent_id?: string }) => Promise<{
     hookSpecificOutput?: { permissionDecision?: string; updatedInput?: { command?: string } };
@@ -308,7 +310,7 @@ describe("the tool's input", () => {
       symlinkSync(other, ownDir);
       expect(await h.broker.request({ sessionKey: GROUP, groupKey: GROUP, path: ownDir, access: "read", reason: "x" }))
         .toMatchObject({ status: "denied" });
-      expect(assessGroupPermission({ unsandboxed: true, extraRead: [], extraWrite: [] }, ownDir, "read", GROUP).verdict).toBe("never");
+      expect(assessGroupPermission(unsandboxed, ownDir, "read", GROUP).verdict).toBe("never");
       // Named by its real location (the broker resolves what it is asked), with memory/ reached through a link.
       rmSync(ownDir);
       mkdirSync(ownDir);
@@ -320,10 +322,9 @@ describe("the tool's input", () => {
         // Loaded afresh: where memory/ really is is looked up once per process.
         vi.resetModules();
         const { assessGroupPermission } = await import("../src/agent/private-memory-guard.js");
-        const full = { unsandboxed: true, extraRead: [], extraWrite: [] };
-        expect(assessGroupPermission(full, join(moved, "groups", "telegram_-100777"), "read", GROUP).verdict).toBe("allowed");
-        expect(assessGroupPermission(full, ownDir, "read", GROUP).verdict).toBe("allowed");
-        expect(assessGroupPermission(full, join(moved, "groups", "telegram_-100888"), "read", GROUP).verdict).toBe("never");
+        expect(assessGroupPermission(unsandboxed, join(moved, "groups", "telegram_-100777"), "read", GROUP).verdict).toBe("allowed");
+        expect(assessGroupPermission(unsandboxed, ownDir, "read", GROUP).verdict).toBe("allowed");
+        expect(assessGroupPermission(unsandboxed, join(moved, "groups", "telegram_-100888"), "read", GROUP).verdict).toBe("never");
       } finally {
         rmSync(memory);
         renameSync(moved, memory);
@@ -359,9 +360,9 @@ describe("who an Allow once reaches", () => {
     expect(bashAsked.length).toBeGreaterThan(0);
     expect(bashAsked.every((a) => a.once === false)).toBe(true);
     // What a once:false caller gets has no trace of the grant.
-    const shellView = sandboxFor(h.broker, GROUP, { once: false }).groups[GROUP];
-    expect([...(shellView?.extraRead ?? []), ...(shellView?.extraWrite ?? [])]).not.toContain(fx.external);
-    expect(sandboxFor(h.broker, GROUP, { once: true }).groups[GROUP].extraWrite).toContain(fx.external);
+    const shellView = accessOn(h.broker, GROUP, GROUP, { once: false });
+    expect([...shellView.files.read, ...shellView.files.write]).not.toContain(fx.external);
+    expect(accessOn(h.broker, GROUP, GROUP).files.write).toContain(fx.external);
     expect(await readAllowed(h.broker)).toBe(true);
     const write = await guard(h.broker)({ tool_name: "Write", tool_input: { file_path: join(fx.external, "new.txt"), content: "x" } });
     expect(write.hookSpecificOutput?.permissionDecision).not.toBe("deny");
@@ -386,7 +387,7 @@ describe("who an Allow once reaches", () => {
     const h = harness();
     const { id } = await ask(h);
     h.broker.decide(id, "always", "web");
-    expect(sandboxFor(h.broker, GROUP, { once: false }).groups[GROUP].extraRead).toContain(fx.external);
+    expect(accessOn(h.broker, GROUP, GROUP, { once: false }).files.read).toContain(fx.external);
     pretendSandbox();
     const bg = await guard(h.broker)({ tool_name: "Bash", tool_input: { command: "true", run_in_background: true }, agent_id: "agent-1" });
     expect(bg.hookSpecificOutput?.updatedInput?.command).toContain(`(subpath "${fx.external}")`);
@@ -622,7 +623,7 @@ describe("the three answers", () => {
     const { id } = await ask(h);
     h.broker.decide(id, "once", "web");
     const answer = h.answerTurn();
-    const otherGuard = privateMemoryGuardHooks(OTHER_GROUP, () => "group-session", () => [], (opts) => sandboxFor(h.broker, OTHER_GROUP, opts), () => OTHER_GROUP)
+    const otherGuard = privateMemoryGuardHooks(OTHER_GROUP, () => "group-session", () => [], (groupKey, opts) => accessOn(h.broker, OTHER_GROUP, groupKey, opts), () => OTHER_GROUP)
       .PreToolUse[0].hooks[0] as (input: { tool_name: string; tool_input: unknown }) => Promise<{ hookSpecificOutput?: { permissionDecision?: string } }>;
     expect((await otherGuard({ tool_name: "Read", tool_input: { file_path: EXTERNAL } })).hookSpecificOutput?.permissionDecision).toBe("deny");
     expect(await readAllowed(h.broker)).toBe(true);
@@ -641,7 +642,7 @@ describe("the three answers", () => {
       grants: { [decided.grantId]: { path: fx.external, access: "write", requestId: id } } });
     expect(readFileSync(BACKUP, "utf8")).toBe(before);
     expect(live.config.groupSandbox.groups[GROUP].extraWrite).toEqual([fx.external]);
-    expect(sandboxFor(h.broker, GROUP, { once: false }).groups[GROUP].extraWrite).toEqual([fx.external]);
+    expect(accessOn(h.broker, GROUP, GROUP, { once: false }).files.write).toEqual([fx.external]);
     pretendSandbox();
     const r = await guard(h.broker)({ tool_name: "Bash", tool_input: { command: "true" } });
     expect(r.hookSpecificOutput?.updatedInput?.command).toContain(`(allow file-read* file-write* (subpath "${fx.external}"))`);

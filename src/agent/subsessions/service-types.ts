@@ -186,7 +186,7 @@ export interface SubsessionServiceDeps {
    * `backend: "acp"`), or undefined while it is off (acp.enabled).
    */
   acpBackend?(): TaskBackend | undefined;
-  /** Is `parentKey` a group with the owner's reach (`groupFullAccess`, permissions/full-access.ts)? Absent: none is. */
+  /** Is `parentKey` a group with the owner's reach (`groupFullAccess`, permissions/group-policy.ts)? Absent: none is. */
   ownerEquivalentScope?(parentKey: string): boolean;
   /**
    * Where a new acp task on this agent works: the agent must be configured,

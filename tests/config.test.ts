@@ -578,9 +578,9 @@ describe("groupSandbox", () => {
   it("leaves a legacy groupShellAllowlist in place, read as unsandboxed by the guard", async () => {
     const { config } = await load({ groupShellAllowlist: ["group:test-1"] });
     expect(config.groupShellAllowlist).toEqual(["group:test-1"]);
-    const { effectiveGroupSandbox } = await import("../src/agent/group-fs-policy.js");
-    expect(effectiveGroupSandbox(config.groupSandbox, config.groupShellAllowlist).groups["group:test-1"])
-      .toEqual({ extraRead: [], extraWrite: [], unsandboxed: true });
+    const { resolveGroupPolicy } = await import("../src/permissions/group-policy.js");
+    expect(resolveGroupPolicy("group:test-1", config).barred)
+      .toMatchObject({ files: { everywhere: true, read: [], write: [] }, shell: "unsandboxed" });
   });
 
   it("reads groupFullAccess as a list of group keys, empty by default, never widened from groupShellAllowlist", async () => {

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { accessFrom } from "./helpers/group-access.js";
 import { appendFileSync } from "node:fs";
 import { buildHooksOption } from "../src/agent/sdk-options.js";
 
@@ -31,7 +32,7 @@ const CHAT: Args = {
   privateMemoryBar: () => "group-session",
   agentProfile: (type: string) => (type === "no-shell" ? { writeRoots: [], denyPaths: [], denyReadPaths: [], bash: "none" } : undefined),
   pluginDirs: () => [],
-  groupSandbox: ({ once }: { once: boolean }) => ({ groups: { [GROUP]: { extraRead: once ? [ONCE_DIR] : [], extraWrite: [], unsandboxed: false } } }),
+  groupAccess: accessFrom(({ once }) => ({ groups: { [GROUP]: { extraRead: once ? [ONCE_DIR] : [], extraWrite: [], unsandboxed: false } } })),
   scopedCallerKey: () => GROUP,
   noteCall: () => {},
   undeliveredReply: () => false,

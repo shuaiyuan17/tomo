@@ -27,7 +27,7 @@ import { SHUTDOWN_NOT_PROCESSED } from "./block-transcript.js";
 import { DELIVERY_TIMEOUT_MS, QUERY_TIMEOUT_ERROR_PREFIX, STEER_MERGED, SdkResultError, TurnInterruptedError, type McpAuthRefreshOutcome, type QueryResult, type ReplyContext, type TurnRequest } from "./live-session.js";
 import { SharedPromptUnavailableError, SteerDeclinedError } from "./sdk-result.js";
 import { spawnDenial } from "./spawn-gate.js";
-import type { GroupSandboxConfig } from "./group-fs-policy.js";
+import type { BarredGroupAccess, BarredGroupAccessFor } from "../permissions/group-policy.js";
 import { usesLcmCompact, type SessionContext } from "./sdk-options.js";
 import { ClaudeRuntime, type ClaudeSessionRuntime } from "./claude-runtime.js";
 import type { RuntimeId } from "../runtime/ids.js";
@@ -232,7 +232,7 @@ export interface OpencodeSessionHooks {
   isOwnAudienceTurn(): boolean;
   fullAccess?: () => boolean;
   scopedCallerKey(): string;
-  groupSandbox?: (opts: { once: boolean }) => GroupSandboxConfig;
+  groupAccess?: BarredGroupAccessFor;
   noteSandboxedCall?: (text: string) => void;
   backgroundLaunchDenial(): string | null;
   spawnDenial(): string | null;
@@ -416,12 +416,13 @@ export interface LiveSessionManagerDeps {
    * The key the turn in flight on `key` is scoped to (`Agent.scopedCallerKey`),
    * which is the steering group's key on a summoned turn. Read per tool call by
    * the private-memory guard so a summoned turn inherits its group's
-   * `groupSandbox` entry; a live query for the same reason as above.
+   * access; a live query for the same reason as above.
    */
   scopedCallerKey(key: string): string;
-  /** The group sandbox config the guard applies on `key`, per tool call
-   *  (config plus live Allow-once grants). Optional: absent ⇒ config alone. */
-  groupSandbox?(key: string, opts: { once: boolean }): GroupSandboxConfig;
+  /** What the guard holds a barred turn of `groupKey` on session `key` to, per
+   *  tool call (its policy plus live Allow-once grants). Optional: absent ⇒
+   *  the policy alone. */
+  groupAccess?(key: string, groupKey: string, opts: { once: boolean }): BarredGroupAccess;
   /** A sandboxed call on `key`, for a later permission card's trigger line. */
   noteSandboxedCall?(key: string, text: string): void;
   handleMcpElicitation(key: string, request: ElicitationRequest): Promise<ElicitationResult>;
@@ -1496,7 +1497,7 @@ export class LiveSessionManager {
       isOwnAudienceTurn: () => this.deps.isOwnAudienceTurn(key),
       ...(this.deps.fullAccess ? { fullAccess: () => this.deps.fullAccess!(key) } : {}),
       scopedCallerKey: () => this.deps.scopedCallerKey(key),
-      ...(this.deps.groupSandbox ? { groupSandbox: (opts: { once: boolean }) => this.deps.groupSandbox!(key, opts) } : {}),
+      ...(this.deps.groupAccess ? { groupAccess: (groupKey: string, opts: { once: boolean }) => this.deps.groupAccess!(key, groupKey, opts) } : {}),
       ...(this.deps.noteSandboxedCall ? { noteSandboxedCall: (text: string) => this.deps.noteSandboxedCall!(key, text) } : {}),
       onMcpElicitation: (request) => this.deps.handleMcpElicitation(key, request),
       // Late-bound on purpose: the options are built before the session that
@@ -1821,7 +1822,7 @@ export class LiveSessionManager {
       isOwnAudienceTurn: () => this.deps.isOwnAudienceTurn(key),
       ...(this.deps.fullAccess ? { fullAccess: () => this.deps.fullAccess!(key) } : {}),
       scopedCallerKey: () => this.deps.scopedCallerKey(key),
-      ...(this.deps.groupSandbox ? { groupSandbox: (opts: { once: boolean }) => this.deps.groupSandbox!(key, opts) } : {}),
+      ...(this.deps.groupAccess ? { groupAccess: (groupKey: string, opts: { once: boolean }) => this.deps.groupAccess!(key, groupKey, opts) } : {}),
       ...(this.deps.noteSandboxedCall ? { noteSandboxedCall: (text: string) => this.deps.noteSandboxedCall!(key, text) } : {}),
       backgroundLaunchDenial: () => this.compactReservations.launchDenial(key),
       spawnDenial: () => spawnDenial(this.spawnGateReading(key), config.lcm.blockSpawnAtPct, usesLcmCompact(key)),

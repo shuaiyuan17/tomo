@@ -217,6 +217,7 @@ async function startForeground(): Promise<void> {
     salvageInbound?.();
   } });
   const { TelegramChannel } = await import("../channels/index.js");
+  const { clearPartialFiles } = await import("../channels/inbound-storage.js");
   const { CronScheduler } = await import("../cron/scheduler.js");
   const { PetScheduler } = await import("../mcp/pet-scheduler.js");
 
@@ -313,6 +314,7 @@ async function startForeground(): Promise<void> {
   // `undefined` is load-bearing: it is what turns the store OFF in the channel,
   // which no longer re-derives the value from `imageStoreBaseDir`.
   const fileStoreBaseDir = config.saveInboundFiles ? config.workspaceDir : undefined;
+  await clearPartialFiles(config.workspaceDir);
 
   // Voice messages are transcribed on this Mac (src/voice/), in the language
   // `voice.language` names at the time. The helper is built in the

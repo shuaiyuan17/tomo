@@ -4,6 +4,7 @@ import type { AttachmentLookup } from "./imsg-attachment-lookup.js";
 import type { HeicTargetFormat } from "./heic.js";
 import type { ImsgCapabilities } from "./imsg-rpc.js";
 import type { VoiceTranscriber } from "../voice/inbound.js";
+import type { CloneFile, InboundStoragePolicy } from "./inbound-storage.js";
 
 export interface ImsgChannelConfig {
   /** Path to the imsg binary. Defaults to "imsg" (resolved via PATH). */
@@ -27,6 +28,12 @@ export interface ImsgChannelConfig {
   transcribeVoice?: VoiceTranscriber;
   /** Test seam: how long an audio attachment still landing is waited for. Default AUDIO_ARRIVAL_WAIT_MS. */
   audioArrivalWaitMs?: number;
+  /** Test seam: size, daily and free-space limits for stored files. Default DEFAULT_STORAGE_POLICY. */
+  storagePolicy?: InboundStoragePolicy;
+  /** Test seam: the copy-on-write copy. Default cloneFile (APFS). */
+  cloneFile?: CloneFile;
+  /** Override {@link DEFERRED_FILE_TIMEOUT_MS}. Tests only. */
+  deferredFileTimeoutMs?: number;
   /** Persistent cache for inbound message GUIDs. Null/undefined keeps it in memory only. */
   dedupeStorePath?: string | null;
   /** Persistent watch cursor (last seen chat.db rowid). Null/undefined keeps it in memory only. */

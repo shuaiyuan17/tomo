@@ -79,27 +79,22 @@ export function splitExt(filename: string): [string, string] {
 }
 
 /**
- * Create `dir` and write `buffer` into it under `filename`, never overwriting
- * an existing file: on collision the name becomes `stem-1.ext`, `stem-2.ext`,
- * … up to {@link MAX_COLLISION_ATTEMPTS}.
+ * Create `dir` and hand `take` one candidate path after another — `filename`,
+ * then `stem-1.ext`, `stem-2.ext`, … up to {@link MAX_COLLISION_ATTEMPTS} —
+ * until one is free. `take` must create the path and fail with EEXIST when it
+ * is taken (`wx`, `link`), so an existing file is never overwritten.
  *
- * @returns the absolute path actually written, or `null` if every candidate
- *          name was taken. Other filesystem errors propagate — the callers
- *          each have a `catch` that logs and degrades to "not saved".
+ * @returns what `take` returned, or `null` if every candidate name was taken.
+ *          Other filesystem errors propagate.
  */
-export async function writeWithoutOverwrite(
-  dir: string,
-  filename: string,
-  buffer: Buffer,
-): Promise<string | null> {
+export async function claimFreeName<T>(dir: string, filename: string, take: (path: string) => Promise<T>): Promise<T | null> {
   await mkdir(dir, { recursive: true });
   const [stem, ext] = splitExt(filename);
 
   for (let attempt = 0; attempt <= MAX_COLLISION_ATTEMPTS; attempt++) {
     const candidate = join(dir, attempt === 0 ? filename : `${stem}-${attempt}${ext}`);
     try {
-      await writeFile(candidate, buffer, { flag: "wx" });
-      return candidate;
+      return await take(candidate);
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code !== "EEXIST") throw err;
       // Ordinary, not exceptional: phones name things IMG_0001 and a message
@@ -110,4 +105,20 @@ export async function writeWithoutOverwrite(
   }
 
   return null;
+}
+
+/**
+ * Write `buffer` into `dir` under `filename` or the next free variant of it
+ * (see {@link claimFreeName}).
+ *
+ * @returns the absolute path actually written, or `null` if every candidate
+ *          name was taken. Other filesystem errors propagate — the callers
+ *          each have a `catch` that logs and degrades to "not saved".
+ */
+export async function writeWithoutOverwrite(
+  dir: string,
+  filename: string,
+  buffer: Buffer,
+): Promise<string | null> {
+  return claimFreeName(dir, filename, async (path) => { await writeFile(path, buffer, { flag: "wx" }); return path; });
 }

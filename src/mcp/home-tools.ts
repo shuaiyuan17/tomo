@@ -87,7 +87,7 @@ export function buildHomeTools(deps: HomeToolDeps): RuntimeTool[] {
         if (brief) {
           // The store decides what the home shows (it reads the file itself), so ask it rather than assume.
           const shown = live ? deps.service()?.store.refresh() : undefined;
-          lines.push("", !live ? `This is a draft, so the home does not show it; copy it over ${HOME_DIR}/scene.json for that.`
+          lines.push("", !live ? `This is a draft, so the home does not show it${result.ok ? `; copy it over ${HOME_DIR}/scene.json for that` : ""}.`
             : !shown ? "The home is not running in this daemon."
               : shown.problems ? `The home does not show this file; it keeps showing ${shown.starter ? "the starter room" : "the last good scene"}.`
                 : "The home shows this scene.");

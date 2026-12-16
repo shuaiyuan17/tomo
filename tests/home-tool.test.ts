@@ -122,7 +122,9 @@ describe("home_check", () => {
     const draft = await lean({ file: "draft.json" });
     expect(draft).toContain("1 warning.");
     expect(draft).toContain("- objects[0]: smooth does nothing on a box");
-    expect(draft).toContain("This is a draft, so the home does not show it");
+    expect(draft).toContain("This is a draft, so the home does not show it; copy it over home/scene.json for that.");
+    write("broken.json", { ...good, objects: [{ kind: "nope" }] });
+    expect(await lean({ file: "broken.json" })).toMatch(/This is a draft, so the home does not show it\.$/);
     write("scene.json", { ...good, objects: [{ kind: "nope" }] });
     const broken = await lean();
     expect(broken).toContain('kind "nope" is not defined');

@@ -23,8 +23,9 @@ export function isSmooth(shape: HomeShape, smooth = false): boolean {
 /**
  * How finely a round part is cut: steps per 45° of its curve, by the curve's
  * radius as it stands in the room (metres). The room is seen from several
- * metres away, so the largest (32 sides round a sphere) is off a true circle
- * by less than a pixel, and a dog's nose costs a quarter of a dog.
+ * metres away, so 32 sides round a sphere the size of furniture are off a
+ * true circle by about a pixel at most (one that fills the room shows its
+ * sides a little), and a dog's nose costs a quarter of a dog.
  */
 export function roundSteps(radius: number): number { return radius < 0.015 ? 1 : radius < 0.06 ? 2 : radius < 0.3 ? 3 : 4; }
 

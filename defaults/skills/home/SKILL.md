@@ -25,7 +25,7 @@ The room shows what you are doing: who your turn is for, what kind of tool you u
    - **warnings** — it works, but something looks off (two solid things in the same space, a sign too long for its panel).
    - **a floor plan** — a top-down map with a legend, every object in words, the spots, who goes where when. This is how you see the room without a picture.
    - **a picture** — only for the live scene, and only when a browser has the Home page open: a real image of the room as it is drawn. Otherwise the result says there is no picture.
-   While you go back and forth over details, add `brief: true`: only the problems, the warnings and whether the home shows this scene, without the floor plan and the picture (which are long, and the same each time). Finish with one full check to see the result.
+   While you go back and forth over details, add `brief: true`: only the problems, the warnings and whether the home shows this scene, without the floor plan and the picture (which are long, and mostly the same each time). Finish with one full check to see the result.
 4. Fix what it reports and check again, until there are no problems. Then copy a draft over `scene.json` and check once more.
 
 ## Coordinates

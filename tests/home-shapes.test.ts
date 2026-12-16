@@ -82,6 +82,25 @@ describe("the rounded box and the capsule", () => {
     expect(edgeRadius("capsule", [0.4, 1.2, 0.4])).toBeCloseTo(0.2);
     expect(edgeRadius("capsule", [0.5, 0.2, 0.5])).toBeCloseTo(0.1);
   });
+  it("in one scene, each proportion and each level of detail gets its own geometry, and all go with the scene", () => {
+    const r = resources();
+    let gone = 0;
+    const seen = new Set<BufferGeometry>();
+    for (const shape of ["rounded-box", "capsule"] as const) {
+      for (const size of [[0.2, 0.5, 0.2], [1, 0.2, 0.2], [0.2, 0.2, 1]] as Vec3[]) {
+        const { geometry, scale } = r.shape(shape, size);
+        expectFills(trianglesOf(geometry, scale), size);
+        seen.add(geometry);
+      }
+      const near = r.shape(shape, [0.2, 0.5, 0.2], false, 10).geometry;
+      expect(triangles(near)).toBeGreaterThan(triangles(r.shape(shape, [0.2, 0.5, 0.2]).geometry));
+      seen.add(near);
+    }
+    expect(seen.size).toBe(8);
+    for (const geometry of seen) geometry.addEventListener("dispose", () => { gone++; });
+    r.dispose();
+    expect(gone).toBe(8);
+  });
   it("a tall capsule ends in half-spheres, and one as high as it is wide is a ball", () => {
     for (const { points } of trianglesOf(softBox([0.4, 1.2, 0.4], 0.2, 3))) for (const p of points)
       if (p.y > 1.0 + 1e-6) expect(p.distanceTo(new Vector3(0, 1, 0))).toBeCloseTo(0.2, 5);
@@ -127,6 +146,9 @@ describe("smooth", () => {
     const r = fresh();
     expect([0.05, 0.3, 2].map((d) => triangles(r.shape("sphere", [d, d, d], true).geometry))).toEqual([192, 432, 768]);
     expect(r.shape("sphere", [0.05, 0.05, 0.05], true, 10).geometry).toBe(r.shape("sphere", [0.3, 0.3, 0.3], true).geometry);
+    // What rests on a scaled object is not scaled with it.
+    const carried = layoutScene(scene([{ id: "base", shape: "box", size: [0.1, 0.1, 0.1], scale: 10 }, { on: "base", shape: "sphere", smooth: true, size: [0.05, 0.05, 0.05] }]));
+    expect(meshes(buildNodes(carried.roots, r).root).map((m) => triangles(m.geometry))).toEqual([12, 192]);
     // The scale of everything above a part counts too.
     const { roots } = layoutScene(scene([{ scale: 4, parts: [{ scale: 3, parts: [{ shape: "sphere", smooth: true, size: [0.1, 0.1, 0.1] }] }] }]));
     expect(triangles(meshes(buildNodes(roots, r).root)[0].geometry)).toBe(768);
@@ -173,7 +195,7 @@ describe("the new shapes in a room", () => {
       const s = placed(shape), placement = placeScene(s);
       expect(placement.objects.map((o) => o.box)).toEqual(box.objects.map((o) => o.box));
       expect(placement.objects[1].frame.t[1]).toBeCloseTo(0.6);
-      expect([...buildNavGrid(s, placement, NAV_WALKER)!.region]).toEqual([...buildNavGrid(placed("box"), box, NAV_WALKER)!.region]);
+      expect([...buildNavGrid(s, { placement, walker: NAV_WALKER })!.region]).toEqual([...buildNavGrid(placed("box"), { placement: box, walker: NAV_WALKER })!.region]);
       const layout = layoutScene(s);
       expect(layout.roots[0].carried[0].at[1]).toBeCloseTo(0.6);
     }

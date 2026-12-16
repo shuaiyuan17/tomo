@@ -214,6 +214,30 @@ describe("what else task_status says of unread messages", () => {
     expect(w.read("a note")).toBe(1);
   });
 
+  it("an interrupt says it needs a slot after the stopped turn, unless that turn carried the owner's words", async () => {
+    for (const owner of [false, true]) {
+      const w = await world();
+      const ends: Array<() => void> = [];
+      w.h.onStopTurn = () => { ends.shift()?.(); return true; };
+      w.h.onTurn = (turn) => new Promise((r) => { if (turn.key === "task:s1") ends.push(() => r({ ok: false, stopped: true })); });
+      w.ownerSays("go ahead");
+      await w.send("first", owner ? { attach_owner_message: true } : {});
+      await flush();
+      // Another task starts past the cap, on the owner's word.
+      const other = spawnTask(w.h, { title: "busy" });
+      w.h.service.startTask(other.id, "the owner started it");
+      await flush();
+      const reply = await w.send("turn around", { interrupt: true });
+      await flush();
+      expect(reply).toContain("its current turn was asked to stop");
+      if (owner) expect(reply).toContain("it reads the message as soon as that turn ends.");
+      else expect(reply).toContain("every slot is taken (s2)");
+      expect(w.read("turn around")).toBe(owner ? 1 : 0);
+      rmSync(dir, { recursive: true, force: true });
+      dir = mkdtempSync(join(tmpdir(), "tomo-subwait-"));
+    }
+  });
+
   it("a retry with every slot taken names the slots too, and a turn whose result was not written may have been seen", async () => {
     const w = await world();
     // Its turn reads the note, then the result can't be written.

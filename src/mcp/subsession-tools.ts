@@ -492,6 +492,7 @@ export function buildTaskOwnerTools(deps: {
         // The owner's words answered what its report asked (the record read before the relay still had the ask).
         const asked = attached.length > 0 && !needsOwner(outcome.record) ? needsOwner(record) : undefined;
         const cleared = asked ? ` That took it out of "Needs you" (it asked them to: ${asked}); if that is still theirs to do, put it back with task_needs_owner.` : "";
+        if (outcome.interrupted && waits) return ok(`Passed to ${record.id}${withOwner}; its current turn was asked to stop.${cleared} ${waits}`);
         if (outcome.interrupted) return ok(`Passed to ${record.id}${withOwner}; its current turn was asked to stop, and it reads the message as soon as that turn ends.${cleared}`);
         return ok(`Passed to ${record.id}${withOwner}.${cleared}${waits ? ` ${waits}` : interrupt ? " It had no turn running to interrupt; it reads the message with its next turn." : ""}`);
       },

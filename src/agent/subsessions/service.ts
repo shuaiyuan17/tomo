@@ -2438,7 +2438,9 @@ export class SubsessionService {
     if (record.status === "finished" && lastInputSeq(record) <= Math.max(record.heldThrough ?? 0, through)) {
       return { on: record.remote?.budgetToldAt !== undefined ? "owner" : "message" };
     }
-    const ahead = this.slotHoldersAhead(record, through);
+    // An interrupted turn's inputs go out again with the new one: the owner's
+    // words among them still get it past the cap.
+    const ahead = this.slotHoldersAhead(record, turn?.interrupted ? 0 : through);
     const holders = ahead ? { holders: ahead } : {};
     if (turn?.interruptible) return { on: "turn", ...holders };
     if (turn || (this.driving.has(id) && this.compactRequested.has(id))) return { on: "compact", ...holders };

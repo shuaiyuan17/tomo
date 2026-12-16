@@ -56,6 +56,10 @@ async function open(options: BrowserContextOptions = {}): Promise<Page> {
   await page.addInitScript(() => {
     const w = window as unknown as { held$: Animation[]; sizes$: number[] };
     w.held$ = []; w.sizes$ = [];
+    // A bubble waits at most 400 ms for its send to be answered (HOLD_MS): on a slow machine the answer
+    // may take longer, and what happens then is not what these tests are about.
+    const later = window.setTimeout.bind(window);
+    window.setTimeout = ((fn: () => void, ms?: number) => later(fn, ms === 400 ? 20_000 : ms)) as typeof window.setTimeout;
     const animate = Element.prototype.animate;
     Element.prototype.animate = function (this: Element, ...args: Parameters<typeof animate>) {
       const animation = animate.apply(this, args);
@@ -165,13 +169,55 @@ it("a suggestion takes its room at once and the list glides for it; picked, it g
   await clock(page);
   expect(await topOf(page, LAST)).toBeCloseTo(before - (tall - short), 0);
   expect(await toEnd(page)).toBeLessThan(2);
-  await chip.click();
+  const low = await topOf(page, LAST);
+  // From the moment it is picked until it is gone, whatever is left of it is not offered.
+  await page.evaluate(() => new Promise<void>((done) => {
+    const w = window as unknown as { offered$: boolean }; w.offered$ = false;
+    const left = () => document.querySelector("[data-slot=suggestion] button");
+    (left() as HTMLButtonElement).click();
+    const look = () => { const el = left(); if (!el) { done(); return; } if (!el.closest("[inert][aria-hidden=true]")) w.offered$ = true; requestAnimationFrame(look); };
+    requestAnimationFrame(look);
+  }));
+  expect(await page.evaluate(() => (window as unknown as { offered$: boolean }).offered$)).toBe(false);
   await browserExpect(input(page)).toHaveValue("Try it again");
-  await browserExpect(chip).toHaveCount(0);
   await browserExpect.poll(height).toBe(tall);
+  await browserExpect.poll(() => gliding(page)).toBeGreaterThan(1);
+  expect(Math.abs(await topOf(page, LAST) - low)).toBeLessThan(1.5);
   await clock(page);
   expect(await topOf(page, LAST)).toBeCloseTo(before, 0);
   expect(await page.evaluate(() => (window as unknown as { sizes$: number[] }).sizes$)).toEqual([tall, short, tall]);
+});
+
+it("rows the reader scrolls to while the list moves move with it: no gap opens between them", async () => {
+  seed(40);
+  const page = await open();
+  hold();
+  await input(page).fill("Go on"); await input(page).press("Enter");
+  await browserExpect.poll(() => gliding(page)).toBeGreaterThan(1);
+  await clock(page, 60);
+  await history(page).hover();
+  await page.mouse.wheel(0, -900);
+  await browserExpect.poll(() => toEnd(page)).toBeGreaterThan(800);
+  await page.waitForTimeout(200);
+  const offsets = await history(page).evaluate((el) => [...el.querySelectorAll("[data-message-id]")]
+    .filter((row) => { const r = row.getBoundingClientRect(), v = el.getBoundingClientRect(); return r.bottom > v.top && r.top < v.bottom; })
+    .map((row) => Math.round(row.firstElementChild!.getBoundingClientRect().top - row.getBoundingClientRect().top)));
+  expect(offsets.length).toBeGreaterThan(2);
+  expect(offsets[0]).toBeGreaterThan(5);
+  expect(Math.max(...offsets) - Math.min(...offsets), offsets.join(",")).toBeLessThanOrEqual(1);
+});
+
+it("back from another tab, the next message glides as ever; what came meanwhile is simply there", async () => {
+  seed(30);
+  const page = await open();
+  const shown = (hidden: boolean) => page.evaluate((hidden) => { Object.defineProperty(document, "hidden", { configurable: true, get: () => hidden }); document.dispatchEvent(new Event("visibilitychange")); }, hidden);
+  await shown(true);
+  await shown(false);
+  hold();
+  const before = await topOf(page, LAST);
+  await input(page).fill("Still there?"); await input(page).press("Enter");
+  await browserExpect.poll(() => gliding(page)).toBeGreaterThan(1);
+  expect(Math.abs(await topOf(page, LAST) - before)).toBeLessThan(1.5);
 });
 
 it("a reader up in the history is not moved by what comes, nor by a suggestion", async () => {

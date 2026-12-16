@@ -371,9 +371,8 @@ html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
   /* A new bubble or block rises slightly into place. */
   .motion-enter { animation: motion-enter var(--motion-rise) var(--ease-enter) both; }
   /* In a chat taller than its view the list itself brings what is new up from the end (chat-glide.ts): it only
-     fades in there, so one thing moves it. Clipped while it does, or rows still below the end could be scrolled to. */
+     fades in there, so one thing moves it. */
   [data-slot="chat-stage"][data-filled] .motion-enter { --motion-enter-y: 0px; }
-  [data-slot="chat-stage"][data-gliding] { overflow-y: clip; }
   /* A quiet fade-in without vertical travel. */
   .motion-fade { animation: motion-fade var(--motion-enter) var(--ease-soft) both; }
   /* A new task card drops in. */

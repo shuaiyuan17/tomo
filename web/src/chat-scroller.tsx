@@ -121,7 +121,7 @@ function Frame({ keys, lastRowId, busy, top, handle, children, intro }: Paramete
       onScroll={(e) => { if (dragging.current) { dragging.current = false; e.currentTarget.dispatchEvent(new WheelEvent("wheel", { bubbles: true })); } }}>
       {top}
       {/* The gap under the last row is the stage's: what comes up from below the end is clipped at the view's own edge. */}
-      <div ref={stage} data-slot="chat-stage" className="pb-6"><MessageScrollerContent aria-busy={busy} className="min-h-0 gap-0"><Anchors.Provider value={opening.current ?? NONE}>{children}</Anchors.Provider></MessageScrollerContent></div>
+      <div ref={stage} data-slot="chat-stage" className="-mt-1 overflow-y-clip pt-1 pb-6"><MessageScrollerContent aria-busy={busy} className="min-h-0 gap-0"><Anchors.Provider value={opening.current ?? NONE}>{children}</Anchors.Provider></MessageScrollerContent></div>
     </MessageScrollerViewport>
     {/* The history softens into the composer: an overlay beside the viewport, never a mask on it (an
         ancestor's mask clips fixed descendants such as the image Lightbox). It leaves the scrollbar gutter alone. */}

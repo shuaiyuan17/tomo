@@ -118,12 +118,14 @@ export const Conversation = memo(function Conversation({ store, agent, session, 
   }, []);
   // The request this tab is sending: the stream can show it before the send is answered, and its bubble
   // waits (a moment at most) so that it comes in the same frame as the draft leaves the composer.
-  const [held, setHeld] = useState<string | null>(null);
-  useEffect(() => {
-    if (!held) return;
-    const timer = setTimeout(() => setHeld(null), HOLD_MS);
-    return () => clearTimeout(timer);
-  }, [held]);
+  // A ref: holding one changes nothing on screen (the whole conversation would render again for it); letting go does.
+  const held = useRef<{ id: string; timer: ReturnType<typeof setTimeout> } | null>(null);
+  const [letGo, setLetGo] = useState(0);
+  const onSending = useCallback((requestId: string | null) => {
+    if (held.current) { clearTimeout(held.current.timer); held.current = null; setLetGo((n) => n + 1); }
+    if (requestId) held.current = { id: requestId, timer: setTimeout(() => { held.current = null; setLetGo((n) => n + 1); }, HOLD_MS) };
+  }, []);
+  useEffect(() => () => clearTimeout(held.current?.timer), []);
 
   const [confirmDismiss, setConfirmDismiss] = useState<string | null>(null);
   // A quoted message briefly highlights when its reply's quote is clicked.
@@ -219,7 +221,8 @@ export const Conversation = memo(function Conversation({ store, agent, session, 
   }), [history.messages, parsed, pilled, requestById]);
   // Rows of the scroller (see chat-rows.ts); the running turn's calls and reply ride in the last one.
   const hasLiveTail = timeline.trailing.length > 0 || blocks.length > 0;
-  const rows = useMemo(() => chatRows(timeline.entries, pendingUsers, hasLiveTail).filter((row) => !held || row.id !== pendingKey({ requestId: held })), [timeline.entries, pendingUsers, hasLiveTail, held]);
+  const rows = useMemo(() => chatRows(timeline.entries, pendingUsers, hasLiveTail)
+    .filter((row) => !held.current || hasLiveTail || row.id !== pendingKey({ requestId: held.current.id })), [timeline.entries, pendingUsers, hasLiveTail, letGo]); // eslint-disable-line react-hooks/exhaustive-deps -- `letGo` stands in for the ref `held`
   // Until the running turn shows a step or a word, dots hold its place under the last message
   // (they ride in its row and never make one: an empty conversation keeps its greeting).
   const thinking = historyStatus !== "loading" && awaitingOutput(turnActive, timeline.trailing.length, blocks.length);
@@ -328,7 +331,7 @@ export const Conversation = memo(function Conversation({ store, agent, session, 
         <KeyRound aria-hidden="true" className="mb-4 size-12 text-muted-foreground" strokeWidth={1.25} />
         <h2 className="mt-2 mb-3 font-serif text-[28px] font-normal">{i18n.t("common:connection.locked")}</h2>
         <p className="m-0 text-sm leading-relaxed text-muted-foreground [&_code]:font-mono [&_code]:text-[0.92em] [&_code]:whitespace-nowrap [&_code]:text-foreground"><Trans ns="chat" i18nKey="notice.locked" components={{ code: <code /> }} /></p></div>}
-      {!locked && historyStatus === "ready" && history.messages.length === 0 && blocks.length === 0 && pendingUsers.length === 0 && <div className="m-auto flex h-full min-h-56 max-w-md flex-col items-center justify-center pb-12 text-center"><Mark className="mb-4 size-16 stroke-[1.3]" /><h2 className="mt-2 mb-3 font-serif text-[28px] font-normal">{i18n.t("chat:empty.heading")}</h2><p className="m-0 max-w-80 text-sm text-muted-foreground">{group ? i18n.t("chat:empty.group") : i18n.t("chat:empty.body")}</p></div>}
+      {!locked && historyStatus === "ready" && history.messages.length === 0 && blocks.length === 0 && rows.length === 0 && <div className="m-auto flex h-full min-h-56 max-w-md flex-col items-center justify-center pb-12 text-center"><Mark className="mb-4 size-16 stroke-[1.3]" /><h2 className="mt-2 mb-3 font-serif text-[28px] font-normal">{i18n.t("chat:empty.heading")}</h2><p className="m-0 max-w-80 text-sm text-muted-foreground">{group ? i18n.t("chat:empty.group") : i18n.t("chat:empty.body")}</p></div>}
       {/* The first shown row's day, outside the rows: on "Load earlier" only its text changes. */}
       {dividers.first && <DayDivider label={dividers.first} />}
       </>}>
@@ -356,7 +359,7 @@ export const Conversation = memo(function Conversation({ store, agent, session, 
         {dividers.after[rowIndex] && <DayDivider label={dividers.after[rowIndex]!} />}</ChatRow>; })}
     </ChatScroller>
     <Composer handle={composer} store={store} session={session} sessionId={sessionId} agent={agent} latest={latest} turnActive={turnActive}
-      canAttach={canAttach} uploadsOn={uploadsOn} filesOn={filesOn} claim={claim} onSending={setHeld} onAccepted={reload}
+      canAttach={canAttach} uploadsOn={uploadsOn} filesOn={filesOn} claim={claim} onSending={onSending} onAccepted={reload}
       onSent={onSent} onDismiss={onDismiss} hidden={locked} />
   </main>;
 });

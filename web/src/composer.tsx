@@ -233,7 +233,7 @@ export const Composer = memo(function Composer({ handle, store, session, session
       // One commit, so one frame: the draft leaves the composer as its bubble comes, not a frame or two after
       // (the list would jump up for the one and back down for the other).
       flushSync(() => {
-        sentFrom.current = form.current?.offsetHeight ?? null;
+        sentFrom.current = text && input.current?.value.trim() === text ? form.current?.offsetHeight ?? null : null;
         onSending(null); setSends((n) => n + 1);
         if (sentKeys.length) {
           const taken = attachments.take(sentKeys);

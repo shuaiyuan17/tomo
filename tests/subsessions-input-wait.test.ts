@@ -104,7 +104,7 @@ describe("a message to a finished task", () => {
     const w = await world();
     await w.compact();
     const reply = await w.send("new work");
-    expect(reply).toBe("Passed to s1. It has not read it yet: it is being compacted. It is delivered by itself once that is done; don't send it again.");
+    expect(reply).toBe("Passed to s1. It has not read it yet: it is being compacted. It is delivered by itself once the compact is done; don't send it again.");
     expect(await w.detail()).toContain("Messages it has not read (1, oldest first; waiting for the compact that is running):");
     expect(line(await w.list(), "s1 ")).toContain("1 unread, compacting");
     // No turn of its own runs: an interrupt stops nothing, and the answer still says what it waits for.
@@ -196,6 +196,63 @@ describe("what else task_status says of unread messages", () => {
     end();
   });
 
+  it("a note sent while the owner's words run past the cap says it needs a slot after that turn", async () => {
+    const w = await world({ busy: true });
+    const busyTurn = w.h.onTurn;
+    let end: () => void = () => {};
+    w.h.onTurn = (turn, hh) => (turn.key === "task:s1" && turn.prompt.includes("go ahead") ? new Promise((r) => { end = () => r({ ok: true, response: "ok" }); }) : busyTurn(turn, hh));
+    w.ownerSays("go ahead");
+    await w.send("he said yes", { attach_owner_message: true });
+    await flush();
+    expect(await w.send("a note")).toContain("its current turn is still running, and every slot is taken (s2)");
+    expect(await w.detail()).toContain("waiting for its current turn to end, then for a free slot: every slot is taken (s2)");
+    end();
+    await flush();
+    expect(w.read("a note")).toBe(0);
+    expect(await w.detail()).toContain("waiting for a free slot: every slot is taken (s2)");
+    await w.free();
+    expect(w.read("a note")).toBe(1);
+  });
+
+  it("a retry with every slot taken names the slots too, and a turn whose result was not written may have been seen", async () => {
+    const w = await world();
+    // Its turn reads the note, then the result can't be written.
+    const update = w.h.store.update.bind(w.h.store);
+    let fail = true;
+    w.h.onTurn = (turn) => {
+      if (turn.key !== "task:s1") return new Promise(() => {});
+      if (fail) { fail = false; vi.spyOn(w.h.store, "update").mockImplementationOnce(() => { throw new Error("disk full"); }).mockImplementation(update); }
+      return { ok: true };
+    };
+    await w.send("acted on");
+    await flush();
+    expect(await w.detail()).toMatch(/tried again within a minute\):\n- \S+ from the main session \(it may have seen it/);
+    spawnTask(w.h, { title: "busy" });
+    await flush();
+    expect(await w.send("more")).toContain("its turn can't start right now (tried again within a minute), and every slot is taken (s2)");
+  });
+
+  it("messages kept at a pause the main session may lift, or after failed turns, don't ask for the owner's word", async () => {
+    const w = await world();
+    w.h.onTurn = () => ({ ok: false });
+    await w.send("fails");
+    await flush();
+    expect(await w.detail()).toContain("(1, oldest first; kept after its turn with them failed or was stopped; it gets them again with the next message sent to it):");
+    // And it does: any newer message brings it back.
+    w.h.onTurn = finish;
+    await w.send("again");
+    await flush();
+    expect(w.h.turns.at(-1)?.prompt).toContain("fails");
+    expect(w.h.store.get("s1")?.pendingInput).toEqual([]);
+
+    // A note that comes in during a turn after which the usage gate pauses the task.
+    w.h.onTurn = (turn, hh) => { hh.quota = 99; hh.service.relay("s2", "note"); return { ok: true }; };
+    const q = spawnTask(w.h, { title: "paused" });
+    await flush();
+    expect(w.h.store.get(q.id)).toMatchObject({ status: "waiting", waitingOn: "owner", pausedBy: { kind: "quota" } });
+    expect(await w.call("task_status", { id: q.id })).toContain("a task_message of your own lets it go on");
+  });
+
   it("a group's task counts the owner's tasks that hold the slots, without their ids", async () => {
     const group = "telegram:-100";
     const w = await world({ busy: true, parentKey: group, busyParents: [group, "dm:owner"] });
@@ -228,7 +285,7 @@ describe("what else task_status says of unread messages", () => {
 describe("the log of a wait for a slot", () => {
   it("has one line when it starts and one when it is delivered, however often the scheduler asks", async () => {
     const info = vi.spyOn(log, "info");
-    const lines = () => info.mock.calls.filter((c) => /for a (free )?slot/.test(String(c[1]))).map((c) => c[0] as unknown as Record<string, unknown>);
+    const lines = () => info.mock.calls.filter((c) => /(for a free|got a) slot/.test(String(c[1]))).map((c) => c[0] as unknown as Record<string, unknown>);
     const w = await world({ busy: true });
     await w.compact();
     await w.send("ONE");

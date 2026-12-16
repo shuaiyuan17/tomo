@@ -25,12 +25,15 @@ While a group is part of your DM session (a `/summon` is active, or a group's re
 - System directories are read-only; the workspace and the temp dirs are read-write; nothing else is reachable — not your home directory, not Tomo's config file, logs or state, not the login keychains or `~/.ssh`.
 - `memory/private/` and the workspace's `secrets/` stay denied, as do writes to `home/` and `.claude/`.
 - Under `memory/groups/` only the turn's own group folder can be read (on a summoned turn, the summoning group's; with several chats in one turn, none). A folder another group gets later is covered too: the rule is "everything there but this one", not a list.
+- The workspace's `.mcp.json` cannot be written (nor by the file tools): the servers it names are started outside the sandbox with every session. A link that leads to a closed place, such as a `memory/` you keep elsewhere, cannot be removed or replaced.
 - No new symbolic links: `ln -s`, `symlink()` from any language, and renaming an existing link all fail. A link would let a background command swap a file the file tools had just checked for one that points into `memory/private/`. The cost: tools that create links do not work in a group shell (`npm install`'s `node_modules/.bin`, `python -m venv`, checking out a repository that contains links).
 - Outbound network works, but connections to localhost and to local Unix sockets do not (services on this machine run outside the sandbox).
 - The shell gets only an allowlist of environment variables (PATH, HOME, locale and the like), never the credentials the daemon may carry. It starts without your shell start-up files (`zsh -f`), and git there ignores `~/.gitconfig`.
 - The profile is passed inline on the command line, never written to a file — a file would be one more thing the sandboxed shell could edit.
 
 The same path policy applies to `Read`/`Write`/`Edit`/`Grep`/`Glob` and to `MEDIA:` attachments on those turns, including the attachments in a group's final reply.
+
+**`CLAUDE.md` files are not loaded** in a group's session, its tasks, or your DM session while a group is summoned in, the one at the workspace's root included. A group can write such a file, and the files it imports (`@path`) are read without a tool call. A group with full access loads them as you do. What Tomo should know in a group goes in its workspace prompt files or memory.
 
 **Tomo's own state is closed the same way.** `~/.tomo/data/` (session transcripts, the inbox, the usage ledger, the cron store, the memory write record with the text of every memory change, private ones included, the nightly memory check's findings, which quote them, its re-check state and the snapshot of memory file versions it compares against, and the sessions directory when it is relocated) holds every conversation, your DMs included. On group turns the file tools and `MEDIA:` attachments are refused there and the shell profile denies reads and writes under it. A group gets what it needs from that state through Tomo's tools, never by reading the files.
 

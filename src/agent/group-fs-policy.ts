@@ -111,6 +111,8 @@ export interface GroupPathPolicy {
   denyPrefixes: string[];
   /** Permanent write denies; emitted after every allow. */
   writeDenyDirs: string[];
+  /** Permanent write denies of single files, by name in any case. */
+  writeDenyFiles?: string[];
   /** Set when a protected entry is a symlink whose target cannot be
    *  established: the turn gets no shell and no file tools (fail closed). */
   unresolvable?: string;
@@ -395,6 +397,9 @@ export function groupPathPolicy(input: GroupPathPolicyInput): GroupPathPolicy {
     // run in the harness, not in this shell. A group shell that could write it
     // would put its words into the shared core, which goes into the owner's prompt.
     writeDenyDirs: [dirname(input.privateDir), input.homeSceneDir, join(input.workspaceDir, ".claude")],
+    // The CLI starts the servers this file names, unsandboxed, with every
+    // session in the workspace, the owner's included.
+    writeDenyFiles: [join(input.workspaceDir, ".mcp.json")],
     ...(links.unresolvable ? { unresolvable: links.unresolvable } : {}),
     ...(input.groupsMemoryDir !== undefined ? { otherGroupMemory: otherGroupMemoryDeny(input.groupsMemoryDir, input.ownGroupMemoryDir) } : {}),
   };
@@ -467,7 +472,7 @@ export function resolveGroupPathPolicy(policy: GroupPathPolicy, cwd: string): Re
     write: resolvedAllowDirs(policy.writeDirs, cwd),
     deny: resolvedDenyDirs(policy.denyDirs, cwd),
     denyPrefixes: policy.denyPrefixes.flatMap((p) => resolvedDenyDirs([dirname(p)], cwd).map((d) => foldPath(join(d, basename(p))))),
-    writeDeny: resolvedDenyDirs(policy.writeDenyDirs, cwd),
+    writeDeny: resolvedDenyDirs([...policy.writeDenyDirs, ...(policy.writeDenyFiles ?? [])], cwd),
   };
 }
 

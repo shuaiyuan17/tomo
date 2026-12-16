@@ -74,6 +74,25 @@ describe("sdkOptions: the id of a new conversation", () => {
   });
 });
 
+describe("sdkOptions keeps the CLI's own CLAUDE.md loading out of a session a group steers", () => {
+  // Its @path imports are read with no tool call, so no guard sees them.
+  const loads = (context?: Parameters<typeof sdkOptions>[3]) => sdkOptions(internalServer, undefined, undefined, context).env?.CLAUDE_CODE_DISABLE_CLAUDE_MDS !== "1";
+  afterEach(() => resetConfig());
+  it("a group's own, one with a group summoned in, and a group's task; not the owner's", () => {
+    resetConfig();
+    expect(loads({ sessionKey: "telegram:-100123" })).toBe(false);
+    expect(loads({ sessionKey: "dm:shuai", sharedPrompt: true })).toBe(false);
+    expect(loads({ sessionKey: "task:s1", subsession: { staticPrompt: "x", groupScope: true } } as never)).toBe(false);
+    expect(loads({ sessionKey: "dm:shuai" })).toBe(true);
+    expect(loads({ sessionKey: "task:s1", subsession: { staticPrompt: "x", groupScope: false } } as never)).toBe(true);
+    expect(loads()).toBe(true);
+  });
+  it("a group with the owner's reach keeps it", () => {
+    resetConfig({ groupFullAccess: ["telegram:-100123"] } as never);
+    expect(loads({ sessionKey: "telegram:-100123" })).toBe(true);
+  });
+});
+
 describe("sdkOptions disables @file mentions", () => {
   const cases: Array<[string, () => ReturnType<typeof sdkOptions>]> = [
     ["no session context", () => sdkOptions(internalServer)],

@@ -1,9 +1,9 @@
-import { existsSync, readdirSync, statSync, type Dirent } from "node:fs";
+import { existsSync, readdirSync, readlinkSync, statSync, type Dirent } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { kernelRealPath } from "../agent/bash-sandbox.js";
-import { realResolve } from "../agent/permission-paths.js";
+import { kernelName } from "../agent/permission-paths.js";
 import { isEnoent } from "../fs-utils.js";
 import { isRecord } from "../is-record.js";
 import { SHELF_DIR } from "../shelf/files.js";
@@ -45,6 +45,8 @@ export interface PolicyPlacesInput {
   dataDirs: readonly string[];
   /** {@link configuredPrograms}. */
   runs?: readonly string[];
+  /** See {@link placesFor}. */
+  deep?: boolean;
   /** Overridable for tests. */
   home?: string;
   installDir?: string;
@@ -65,59 +67,96 @@ export function policyPlaces(input: PolicyPlacesInput): PolicyPlaces {
       ...signInPaths(input.home ?? homedir()),
     ].map(at),
     readOnly: [join(ws, "memory"), join(ws, "home"), join(ws, ".claude")].map(at),
-    runsLater: [input.installDir ?? INSTALL_DIR, ...(input.runs ?? []), ...linkedRunPlaces(home)].map(at),
+    runsLater: [input.installDir ?? INSTALL_DIR, ...(input.runs ?? []), ...linkedRunPlaces(home, at(input.tomoHome), input.deep === true)].map(at),
     real,
   };
 }
 
-/** {@link policyPlaces} for a configuration, loaded or about to be. */
-export function placesFor(config: PlacesConfig): PolicyPlaces {
+/**
+ * {@link policyPlaces} for a configuration, loaded or about to be. `deep`: look
+ * for links in the home directory's hidden folders some way down, for a check
+ * that decides what is saved or used; too slow for every tool call.
+ */
+export function placesFor(config: PlacesConfig, opts: { deep?: boolean } = {}): PolicyPlaces {
   return policyPlaces({
     tomoHome: config.tomoHome,
     workspaceDir: config.workspaceDir,
     dataDirs: [join(config.tomoHome, "data"), ...(config.sessionsDir ? [config.sessionsDir] : [])],
     runs: config.programPaths ?? [],
+    deep: opts.deep === true,
   });
 }
 
 export interface PlacesConfig { tomoHome: string; workspaceDir: string; sessionsDir?: string; programPaths?: readonly string[] }
 
 /**
- * Where the links in an owner's home that stand for files run later really
- * lead: `~/.zshrc -> ~/dotfiles/zshrc` makes the dotfiles folder such a place.
- * Looked for where they are usually put: directly in the home directory, and in
- * `.config` (one folder deep), `LaunchAgents` and the two personal `bin`s. What
- * a start-up file itself pulls in cannot be seen from here.
+ * Every place the way to `path` goes through: where each link on it lies, and
+ * where it ends. Whoever may write at any of them decides what is opened, so
+ * the last one alone is not enough (`~/.zshrc -> ~/dot/zshrc -> ~/store/zshrc`).
  */
-function linkedRunPlaces(home: string): string[] {
+export function placesOnTheWay(path: string): string[] {
   const out: string[] = [];
-  const links = (dir: string, only: (name: string) => boolean = () => true): string[] => {
+  let rest = path.split("/").filter((s) => s !== "" && s !== ".");
+  let at = "";
+  for (let hops = 0; rest.length > 0;) {
+    const name = rest.shift()!;
+    if (name === "..") { at = dirname(at || "/").replace(/^\/$/, ""); continue; }
+    const next = `${at}/${name}`;
+    let link: string | undefined;
+    try { link = readlinkSync(next); } catch { /* no link, or not there */ }
+    if (link === undefined) { at = next; continue; }
+    out.push(next);
+    if (++hops > 40) return out; // a loop opens nothing
+    if (isAbsolute(link)) at = "";
+    rest = [...link.split("/").filter((s) => s !== "" && s !== "."), ...rest];
+  }
+  return [...out, at || "/"].map((p) => kernelName(p));
+}
+
+/** Hidden folders that are large and hold no start-up files of the owner's. */
+const NOT_LOOKED_INTO = new Set([".Trash", ".cache", ".npm", ".nvm", ".cargo", ".rustup", ".gradle", ".m2", ".git", "node_modules", "Cache", "Caches"]);
+
+/**
+ * Where the links among an owner's files run later (start-up files, launch
+ * agents) lead: with `~/.zshrc -> ~/dotfiles/zshrc` the dotfiles folder is such
+ * a place. Looked for in the home directory itself, `~/.config`,
+ * `LaunchAgents` and the two personal `bin`s; `deep` goes four folders into
+ * every hidden one. What a start-up file itself pulls in cannot be seen here.
+ */
+function linkedRunPlaces(home: string, tomoHome: string, deep: boolean): string[] {
+  const out: string[] = [];
+  let budget = 20_000;
+  const walk = (dir: string, depth: number, only: (name: string) => boolean = () => true): void => {
+    if (kernelRealPath(dir) === tomoHome) return;
     let entries: Dirent[];
     try {
       entries = readdirSync(dir, { withFileTypes: true });
     } catch (err) {
-      // Not there: nothing in it. Not readable: no telling, so the whole home counts.
-      if (!isEnoent(err) && (err as NodeJS.ErrnoException).code !== "ENOTDIR") out.push(home);
-      return [];
+      // Not readable: for the home directory itself there is no telling what it holds.
+      if (dir === home && !isEnoent(err)) out.push(home);
+      return;
     }
-    const kept = entries.filter((e) => only(e.name));
-    for (const e of kept) if (e.isSymbolicLink()) out.push(realResolve(join(dir, e.name), "/", true) ?? home);
-    return kept.filter((e) => e.isDirectory()).map((e) => join(dir, e.name));
+    for (const e of entries) {
+      if (!only(e.name) || budget-- <= 0) continue;
+      const path = join(dir, e.name);
+      if (e.isSymbolicLink()) out.push(...placesOnTheWay(path));
+      else if (depth > 0 && e.isDirectory() && !NOT_LOOKED_INTO.has(e.name)) walk(path, depth - 1);
+    }
   };
-  links(home, (name) => name.startsWith(".") || name === "bin" || name === "Library" || name === "Applications");
-  for (const dir of links(join(home, ".config"))) links(dir);
-  links(join(home, "Library"), (name) => name === "LaunchAgents");
-  for (const dir of ["Library/LaunchAgents", "bin", ".local/bin"]) links(join(home, dir));
+  walk(home, deep ? 4 : 0, (name) => name.startsWith("."));
+  walk(home, 0, (name) => ["bin", "Library", "Applications"].includes(name));
+  walk(join(home, "Library"), 0, (name) => name === "LaunchAgents");
+  for (const dir of ["Library/LaunchAgents", "bin", ".config", ".local/bin"]) walk(join(home, dir), 1);
   return out;
 }
 
-/** The directory a program's other files are in: its package or repository, or the folder it lies in. */
+/** The directory a program's other files are in: its package or repository, or the folder it lies in. The file alone where that would be the home directory. */
 function programDir(file: string, home: string): string {
-  let dir = dirname(file);
-  for (let at = dir, up = 0; up < 6 && at !== "/" && at !== home && !home.startsWith(`${at}/`); at = dirname(at), up++) {
-    if (["package.json", "pyproject.toml", "setup.py", "go.mod", "Cargo.toml", ".git"].some((name) => existsSync(join(at, name)))) { dir = at; break; }
+  const above = (dir: string) => dir === "/" || home === dir || home.startsWith(`${dir}/`);
+  for (let at = dirname(file), up = 0; up < 6 && !above(at); at = dirname(at), up++) {
+    if (["package.json", "pyproject.toml", "setup.py", "go.mod", "Cargo.toml", ".git"].some((name) => existsSync(join(at, name)))) return at;
   }
-  return dir;
+  return above(dirname(file)) ? file : dirname(file);
 }
 
 const isDir = (p: string) => { try { return statSync(p).isDirectory(); } catch { return false; } };
@@ -126,32 +165,36 @@ const isDir = (p: string) => { try { return statSync(p).isDirectory(); } catch {
  * The places config.json has Tomo run something from: plugins, MCP servers,
  * agent CLIs, the continuity script, a channel's own program. Read off the raw
  * file, so the start, a reload and a grant judge the same thing. Every path in
- * those settings counts, inside a longer argument or an environment variable
- * too (`--import=/x`, `cd /x && …`, `PYTHONPATH`); a directory that is a whole
- * argument does not, being what a server is pointed at, not what it runs.
+ * those settings counts, also inside a longer argument or an environment
+ * variable (`--import=/x`, `cd /x && …`, `PYTHONPATH`), and a directory too
+ * (`uv --directory /x`): which of them is data cannot be told from here.
  */
 export function configuredPrograms(file: Record<string, unknown>, env: NodeJS.ProcessEnv = process.env, home: string = homedir()): string[] {
   const out = new Set<string>();
-  const add = (text: string, whole: "program" | "argument") => {
-    for (const [, found] of text.matchAll(/(?:^|[\s=:;,'"(])((?:~|\$HOME|\$\{HOME\})?\/[^\s=:;,'"()]+)/g)) {
-      const path = found!.replace(/^(~|\$HOME|\$\{HOME\})/, home).replace(/(.)\/+$/, "$1");
-      const dir = isDir(path);
-      if (dir && whole === "argument" && found === text) continue;
-      out.add(dir ? path : programDir(path, home));
-    }
+  const add = (path: string) => {
+    const full = path.replace(/^~(?=\/|$)/, home).replace(/(.)\/+$/, "$1");
+    if (full === home || full === "/" || home.startsWith(`${full}/`)) return; // HOME itself says nothing
+    const way = placesOnTheWay(full);
+    for (const place of way.slice(0, -1)) out.add(place);
+    const end = way.at(-1)!;
+    out.add(isDir(end) ? end : programDir(end, home));
   };
-  const each = (value: unknown, whole: "program" | "argument"): void => {
-    if (typeof value === "string") add(value, whole);
-    else if (Array.isArray(value)) for (const v of value) each(v, whole);
-    else if (isRecord(value)) for (const [k, v] of Object.entries(value)) each(v, k === "args" ? "argument" : whole);
+  const each = (value: unknown): void => {
+    if (Array.isArray(value)) for (const v of value) each(v);
+    else if (isRecord(value)) for (const v of Object.values(value)) each(v);
+    if (typeof value !== "string") return;
+    const text = value.replace(/\$(?:\{(\w+)(?::-[^}]*)?\}|(\w+))/g, (as, a?: string, b?: string) => (a ?? b) === "HOME" ? home : env[(a ?? b)!] ?? as).trim();
+    // A name may hold spaces: the whole of it when there is such a file, its parts otherwise.
+    if (/^(~\/|\/)/.test(text) && (!/\s/.test(text) || existsSync(text.replace(/^~/, home)))) add(text);
+    else for (const [, path] of text.matchAll(/(?:^|[\s=:;,'"(]|^-[A-Za-z])((?:~)?\/[^\s=:;,'"()]+)/g)) add(path!);
   };
-  each(file.plugins, "program");
-  each(file.mcpServers, "program");
-  if (isRecord(file.mcp)) each(file.mcp.servers, "program");
-  if (isRecord(file.acp)) each(file.acp.agents, "program");
-  each(isRecord(file.continuityScript) ? file.continuityScript.path : file.continuityScript, "program");
-  each(env.TOMO_CONTINUITY_SCRIPT, "program");
-  each(env.IMSG_CLI_PATH, "program");
-  if (isRecord(file.channels)) for (const c of Object.values(file.channels)) if (isRecord(c)) each(c.cliPath, "program");
+  each(file.plugins);
+  each(file.mcpServers);
+  if (isRecord(file.mcp)) each(file.mcp.servers);
+  if (isRecord(file.acp)) each(file.acp.agents);
+  each(isRecord(file.continuityScript) ? file.continuityScript.path : file.continuityScript);
+  each(env.TOMO_CONTINUITY_SCRIPT);
+  each(env.IMSG_CLI_PATH);
+  if (isRecord(file.channels)) for (const c of Object.values(file.channels)) if (isRecord(c)) each(c.cliPath);
   return [...out];
 }

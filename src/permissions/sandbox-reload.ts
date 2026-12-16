@@ -102,7 +102,7 @@ export class GroupSandboxReload {
       return;
     }
     const programPaths = [...new Set([...this.startedWith, ...configuredPrograms(file)])];
-    const policies = parseGroupPolicies(file.groupPolicies, file, placesFor({ ...this.live, programPaths }));
+    const policies = parseGroupPolicies(file.groupPolicies, file, placesFor({ ...this.live, programPaths }, { deep: true }));
     if (!policies.ok) {
       log.warn({ issues: policies.problems }, "config.json changed but its groupPolicies cannot be used; the settings in force stay");
       this.tell({ kind: "refused", problems: policies.problems.map((p) => `groupPolicies${p}`) });
@@ -116,7 +116,11 @@ export class GroupSandboxReload {
     this.live.groupPolicies = policies.policies;
     // Compared with the start, not with the last look: a grant may have loaded this file already.
     const now = ownerPolicyGroups(policies.policies);
-    const moved = [...now.filter((key) => !this.startedAsOwner.includes(key)), ...this.startedAsOwner.filter((key) => !now.includes(key))];
+    const listed = Array.isArray(file.groupFullAccess) ? file.groupFullAccess as unknown[] : [];
+    const moved = [
+      ...now.filter((key) => !this.startedAsOwner.includes(key) && !this.live.groupFullAccess?.includes(key)),
+      ...this.startedAsOwner.filter((key) => !now.includes(key) && !listed.includes(key)),
+    ];
     if (moved.length) this.tell({ kind: "restart", groups: moved });
     else this.told = "";
     if (same) return;

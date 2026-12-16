@@ -166,7 +166,7 @@ export const LOCAL_FETCH_DENIAL =
 
 /**
  * A web fetch of a group with `localhost` off. Claude's tool is judged by the
- * address; it does not follow a redirect to another host. OpenCode's does, so
+ * address; it follows a redirect on the same host and port only (or between a name and its `www.`). OpenCode's does, so
  * there the tool is refused and the sandboxed shell (curl) does the fetching.
  */
 async function webFetchDecision(call: ToolCall): Promise<GateDecision> {
@@ -578,7 +578,7 @@ export function assessGroupPermission(groupAccess: BarredGroupAccess | undefined
   if (groupAccess?.files.everywhere) return { verdict: "allowed" };
   const policy = groupPolicy(groupAccess?.files, undefined, groupKey);
   // What could never be saved is not put to the owner.
-  const problem = groupAccess?.files.checked ? policyPathProblem(path, access, placesFor(config)) : null;
+  const problem = groupAccess?.files.checked ? policyPathProblem(path, access, placesFor(config, { deep: true })) : null;
   if (problem) return { verdict: "never", reason: problem.message };
   const never = permanentGrantDenial(path, access, policy, { workspaceDir: config.workspaceDir, tomoHome: config.tomoHome });
   if (never) return { verdict: "never", reason: never };

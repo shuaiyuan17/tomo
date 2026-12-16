@@ -204,6 +204,17 @@ describe("an edit of the file", () => {
     expect(toOwner(tg)[0]).toMatch(/restart/);
   });
 
+  it("moving a group from groupFullAccess to the preset changes nothing, and says nothing", async () => {
+    const { agent, tg } = await boot({ [OTHER]: {} });
+    mockConfig.groupFullAccess = [GROUP];
+    save({ groupPolicies: { [OTHER]: {}, [GROUP]: { preset: "owner" } } });
+    const turns = [registry(agent).begin(GROUP, [GROUP]), registry(agent).begin(GROUP, ["telegram:-100273"])];
+    expect(await shell()).toBe("sandboxed");
+    for (const id of turns) registry(agent).end(GROUP, id);
+    expect((mockConfig.groupPolicies as Record<string, unknown>)[GROUP]).toEqual({ preset: "owner" });
+    expect(toOwner(tg)).toEqual([]);
+  });
+
   it("the same the other way: a group in force as the owner's equal stays so, but not on a turn another group steers", async () => {
     const { agent, tg } = await boot({ [GROUP]: { preset: "owner" } });
     mockConfig.groupFullAccess = [GROUP]; // config.ts adds it at a start
@@ -366,6 +377,24 @@ describe("a turn or a task that is not the group's alone", () => {
     expect(await during(GROUP, OTHER)).toEqual(["none", false, false, false]);
     // One with no policy has the limits of no setting, not this group's trust.
     expect(await during("telegram:-100273")).toEqual(["sandboxed", false, true, true]);
+  });
+
+  it("and may not hand it over at all: what such a turn leaves behind would be the other's own", async () => {
+    const { agent } = await boot({ [GROUP]: { preset: "unsandboxed" } });
+    const delegate = async (key: string, target: string, audience: string) => {
+      const id = registry(agent).begin(key, [audience]);
+      const r = await call(agent, key, "send_message", { target, mode: "delegate", message: "do it" });
+      registry(agent).end(key, id);
+      return r.isError !== true;
+    };
+    mockConfig.channelAllowlists = { ...mockConfig.channelAllowlists, telegram: [OWNER_CHAT, GROUP_CHAT, "-100272", "-100273"] };
+    expect(await delegate(OTHER, GROUP, OTHER)).toBe(false);
+    expect(await delegate(GROUP, OTHER, GROUP)).toBe(false);
+    expect(await delegate(DM, GROUP, OTHER)).toBe(false); // the other group, summoned
+    expect(await delegate(OTHER, "telegram:-100273", OTHER)).toBe(true); // neither has a policy
+    expect(await delegate(DM, GROUP, "dm")).toBe(true);
+    expect(await delegate(GROUP, GROUP, GROUP)).toBe(true);
+    await drainQueue(agent);
   });
 
   it("shared limits leave localhost off and the sign-ins closed, and a task whose group cannot be told has every group's", async () => {

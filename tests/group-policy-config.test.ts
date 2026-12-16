@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, it } from "vitest";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { groupPolicyProblems, type GroupPolicyEntry, type PolicyPlaces } from "../src/permissions/policy-config.js";
 import { configuredPrograms, policyPlaces } from "../src/permissions/policy-places.js";
@@ -115,7 +115,19 @@ describe("directories a group may not be given", () => {
     const at = places({ runs: configuredPrograms(file, {}, HOME) });
     const writable = (dir: string) => codes({ files: { write: [`~/Servers/${dir}`] } }, at).length === 0;
     const all = ["pkg/server", "pkg/lib", "pkg", "script", "py", "cd", "loader", "imsg", "agent", "plugin", "data", "plain"];
-    expect(all.filter(writable)).toEqual(["data", "plain"]);
+    expect(all.filter(writable)).toEqual(["plain"]);
+    const runsOf = (args: string[], env: NodeJS.ProcessEnv = {}) => configuredPrograms({ mcpServers: { x: { command: "node", args } } }, env, HOME);
+    expect(runsOf(["${MCP_DIR}/s.py"], { MCP_DIR: "/data/garden" })).toEqual(["/data/garden"]);
+    expect(runsOf(["-I/data/inc/x.py"])).toEqual(["/data/inc"]);
+    // A link on the way, and the package it leads to.
+    symlinkSync(join(run, "pkg", "server", "index.js"), join(run, "plain", "s.js"));
+    expect(runsOf([join(run, "plain", "s.js")]).sort()).toEqual([join(run, "pkg"), join(run, "plain", "s.js")]);
+    // A file lying in the home directory is that file, not the home directory.
+    mkdirSync(join(HOME, "My Servers"), { recursive: true });
+    writeFileSync(join(HOME, "My Servers", "s.js"), "");
+    const beside = configuredPrograms({ mcpServers: { x: { command: "x", args: ["--db", "~/notes.db", "--env-file=~/mcp.env", "~/My Servers/s.js"], env: { HOME } } } }, {}, HOME);
+    expect(beside).toEqual([join(HOME, "notes.db"), join(HOME, "mcp.env"), join(HOME, "My Servers")]);
+    expect(codes({ files: { write: ["~/Projects/garden"] } }, places({ runs: beside }))).toEqual([]);
     expect(configuredPrograms({}, { TOMO_CONTINUITY_SCRIPT: "/data/c/run.sh" }, HOME)).toEqual(["/data/c"]);
   });
 
@@ -130,6 +142,23 @@ describe("directories a group may not be given", () => {
     const at = policyPlaces({ home, tomoHome: join(home, ".tomo"), workspaceDir: join(home, ".tomo", "workspace"), dataDirs: [], installDir: "/data/tomo" });
     const writable = (dir: string) => codes({ files: { write: [join(home, dir)] } }, at).length === 0;
     expect(["dotfiles", "dotfiles/zsh", ".zshrc", "dot2", "dot2/fish", "agents-kept", "tools", "Projects", "late"].filter(writable)).toEqual(["Projects", "late"]);
+  });
+
+  it("every link on the way counts, those deep in a hidden folder too, and a broken one blocks nothing else", () => {
+    const home = join(ROOT, "home3");
+    for (const dir of ["dot", "store", "deep", "Projects", ".hammerspoon/lib/a", ".config/locked"]) mkdirSync(join(home, dir), { recursive: true });
+    symlinkSync(join(home, "dot", "zshrc"), join(home, ".zshrc"));
+    symlinkSync(join(home, "store", "zshrc"), join(home, "dot", "zshrc"));
+    symlinkSync(join(home, "deep", "p.lua"), join(home, ".hammerspoon", "lib", "a", "p.lua"));
+    symlinkSync(join(home, ".loop"), join(home, ".loop"));
+    chmodSync(join(home, ".config", "locked"), 0);
+    const writable = (deep: boolean) => {
+      const at = policyPlaces({ home, tomoHome: join(home, ".tomo"), workspaceDir: join(home, ".tomo", "workspace"), dataDirs: [], installDir: "/data/tomo", deep });
+      return ["dot", "store", "deep", "Projects"].filter((dir) => codes({ files: { write: [join(home, dir)] } }, at).length === 0);
+    };
+    expect(writable(true)).toEqual(["Projects"]);
+    expect(writable(false)).toEqual(["deep", "Projects"]);
+    chmodSync(join(home, ".config", "locked"), 0o700);
   });
 
   it("sign-ins: each of them", () => {

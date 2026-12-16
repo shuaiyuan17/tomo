@@ -552,6 +552,38 @@ describe("agentProfiles", () => {
   });
 });
 
+describe("groupPolicies", () => {
+  const G = "telegram:-100271";
+
+  it("is empty by default, and is read as written", async () => {
+    expect((await load({})).config.groupPolicies).toEqual({});
+    const { config, configIssues } = await load({ groupPolicies: { [G]: { preset: "work", files: { write: ["/data/garden"] } } } });
+    expect(configIssues).toEqual([]);
+    expect(config.groupPolicies).toEqual({ [G]: { preset: "work", files: { write: ["/data/garden"] } } });
+    expect(config.groupFullAccess).toEqual([]);
+  });
+
+  it("preset owner joins groupFullAccess at the start", async () => {
+    const { config } = await load({ groupFullAccess: ["telegram:-1"], groupPolicies: { [G]: { preset: "owner" } } });
+    expect(config.groupFullAccess).toEqual(["telegram:-1", G]);
+  });
+
+  it("refuses to start on settings that contradict each other, a forbidden directory, a misspelling, or a group set in two places", async () => {
+    for (const [value, says] of [
+      [{ groupPolicies: { [G]: { apps: true } } }, /groupPolicies\["telegram:-100271"\]: privateMemory "blocked".*apps true/],
+      [{ groupPolicies: { [G]: { files: { write: ["~/.zshrc"] } } } }, /files\.write: ~\/\.zshrc/],
+      [{ groupPolicies: { [G]: { files: { read: ["~"] } } } }, /whole home directory/],
+      [{ groupPolicies: { [G]: { files: { denny: [] } } } }, /denny/],
+      [{ groupPolicies: { [G]: {} }, groupFullAccess: [G] }, /also named in groupFullAccess/],
+      [{ groupPolicies: null }, /groupPolicies/],
+    ] as const) {
+      const { config, configIssues } = await load(value);
+      expect(configIssues.join("\n"), JSON.stringify(value)).toMatch(says);
+      expect(config.groupPolicies).toEqual({});
+    }
+  });
+});
+
 describe("groupSandbox", () => {
   it("defaults to no groups", async () => {
     const { config, configIssues } = await load({ model: "claude-sonnet-5" });

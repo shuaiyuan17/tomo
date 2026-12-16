@@ -8,7 +8,7 @@ import { buildPeopleTools } from "./people-tools.js";
 import { buildLcmTools } from "./lcm-tools.js";
 import { buildHomeTools } from "./home-tools.js";
 import { buildCredentialTools } from "./credential-tools.js";
-import { buildPermissionTools, PERMISSION_NO_GROUP, PERMISSION_NOT_SANDBOXED } from "./permission-tools.js";
+import { buildPermissionTools, PERMISSION_NO_GROUP, PERMISSION_NOT_ASKED, PERMISSION_NOT_SANDBOXED } from "./permission-tools.js";
 import { groupKeyFor, privateMemoryBarFor } from "../agent/private-memory-guard.js";
 import { buildTodoTools } from "./todo-tools.js";
 import { buildMemoryTools } from "./memory-tools.js";
@@ -108,7 +108,7 @@ export function buildTomoInternalTools(agent: Agent, callerSessionKey: string): 
    */
   const askOwner = async (request: { tool: string; summary: string; detail?: string }, run: () => Promise<string>) => {
     const groupKey = askingGroup();
-    if (!groupKey) return undefined;
+    if (!groupKey || !agent.mayAskOwner(callerSessionKey, groupKey)) return undefined;
     const result = await agent.permissionBroker.requestAction({ sessionKey: callerSessionKey, groupKey, ...request, run });
     if (result.status === "denied") return { content: [{ type: "text" as const, text: `${request.tool} was not run: ${result.reason}` }], isError: true };
     const pending = result.status === "pending" ? result : undefined;
@@ -511,7 +511,8 @@ export function buildTomoInternalTools(agent: Agent, callerSessionKey: string): 
         const bar = barFor();
         if (!bar) return { refusal: PERMISSION_NOT_SANDBOXED };
         const groupKey = groupKeyFor(bar, callerSessionKey, () => agent.scopedCallerKey(callerSessionKey));
-        return groupKey ? { groupKey } : { refusal: PERMISSION_NO_GROUP };
+        if (!groupKey) return { refusal: PERMISSION_NO_GROUP };
+        return agent.mayAskOwner(callerSessionKey, groupKey) ? { groupKey } : { refusal: PERMISSION_NOT_ASKED };
       },
     }),
   ];

@@ -8,6 +8,8 @@ import type { ToolCall } from "../runtime/tool-gate.js";
 import { claudeToolCall } from "./claude-tool-call.js";
 import { isEnoent } from "../fs-utils.js";
 import { log } from "../logger.js";
+import { policyPathProblem, type PolicyPlaces } from "../permissions/policy-config.js";
+import { signInPaths } from "../permissions/policy-places.js";
 import { SHELF_DIR } from "../shelf/files.js";
 
 /**
@@ -114,6 +116,8 @@ export interface GroupPathPolicy {
   /** Set when a protected entry is a symlink whose target cannot be
    *  established: the turn gets no shell and no file tools (fail closed). */
   unresolvable?: string;
+  /** The shell may connect to services on this machine. */
+  localhost?: boolean;
   /** Every other group's memory, for the SHELL only; see {@link OtherGroupMemoryDeny}. */
   otherGroupMemory?: OtherGroupMemoryDeny;
 }
@@ -181,7 +185,11 @@ export interface GroupPathPolicyInput {
   /** Tomo's state dirs (data/, sessions), denied even when relocated. */
   dataDirs: readonly string[];
   /** The group's extra directories, as configured. */
-  entry?: { extraRead: readonly string[]; extraWrite: readonly string[] };
+  entry?: { extraRead: readonly string[]; extraWrite: readonly string[]; deny?: readonly string[] };
+  /** For a group with a `groupPolicies` entry: its directories pass the
+   *  configuration's own check again, against what is on disk now, and the
+   *  sign-ins in the home directory are closed. */
+  checked?: PolicyPlaces;
   /** The group's session key, named when one of its extras is dropped. */
   groupKey?: string;
   /** Overridable for tests. */
@@ -365,8 +373,14 @@ export function groupPathPolicy(input: GroupPathPolicyInput): GroupPathPolicy {
     }
     return !reachesTomoHome(expandTilde(p), input.tomoHome, input.workspaceDir);
   };
-  const extraRead = (input.entry?.extraRead ?? []).filter(keep).map(expandTilde);
-  const extraWrite = (input.entry?.extraWrite ?? []).filter(keep).map(expandTilde);
+  // Checked when the configuration was read, and again now: a link may have been moved since.
+  const passes = (access: "read" | "write") => (p: string) => {
+    const problem = input.checked ? policyPathProblem(p, access, input.checked) : null;
+    if (problem) warnInvalidExtra(input.groupKey, p);
+    return problem === null;
+  };
+  const extraRead = (input.entry?.extraRead ?? []).filter(keep).filter(passes("read")).map(expandTilde);
+  const extraWrite = (input.entry?.extraWrite ?? []).filter(keep).filter(passes("write")).map(expandTilde);
   return {
     readDirs: [...SYSTEM_READ_DIRS, ...extraRead],
     // Nothing from the owner's home: a login shell's start-up files can export
@@ -389,6 +403,8 @@ export function groupPathPolicy(input: GroupPathPolicyInput): GroupPathPolicy {
       join(home, "Library", "Keychains"),
       join(home, ".ssh"),
       ...links.targets,
+      ...(input.checked ? signInPaths(home) : []),
+      ...(input.entry?.deny ?? []).map(expandTilde),
     ],
     denyPrefixes: input.tomoHome ? TOMO_HOME_DENY_PREFIXES.map((name) => join(input.tomoHome!, name)) : [],
     // memory/ (the private dir's parent) is written by the memory tools, which

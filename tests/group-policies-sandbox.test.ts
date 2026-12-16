@@ -1,0 +1,338 @@
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { spawn, spawnSync } from "node:child_process";
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { createServer, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
+import { networkInterfaces } from "node:os";
+import { dirname, join } from "node:path";
+import type { GroupPolicyEntry } from "../src/permissions/policy-config.js";
+import type { GateDecision } from "../src/runtime/tool-gate.js";
+
+// ---------------------------------------------------------------------------
+// Each setting of a `groupPolicies` entry, RUN: the production gate rewrites
+// the command, and the result is executed under the real sandbox-exec (macOS
+// only). The file tools are asked the same question beside it. Nothing here
+// looks at the profile's text.
+//
+// The home directory is a made-up one, on the boot disk like a real one.
+// ---------------------------------------------------------------------------
+
+const fx = await vi.hoisted(async () => {
+  const fs = await import("node:fs");
+  const os = await import("node:os");
+  const path = await import("node:path");
+  const root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "tomo-policies-")));
+  const home = path.join(root, "home");
+  const tomoHome = path.join(home, ".tomo");
+  fs.mkdirSync(path.join(root, "tmp"), { recursive: true });
+  fs.mkdirSync(home, { recursive: true });
+  // The real temp dir is every group's: this one is, instead, so the rest of the fixture is not.
+  process.env.TMPDIR = path.join(root, "tmp");
+  process.env.HOME = home;
+  for (const name of ["GH_CONFIG_DIR", "XDG_CONFIG_HOME", "CLAUDE_CONFIG_DIR", "CODEX_HOME"]) delete process.env[name];
+  return { root, home, tomoHome, ws: path.join(tomoHome, "workspace") };
+});
+
+const live = vi.hoisted(() => ({ config: {} as Record<string, unknown> }));
+vi.mock("../src/config.js", () => ({ config: Object.assign(live.config, {
+  workspaceDir: fx.ws, tomoHome: fx.tomoHome, sessionsDir: join(fx.tomoHome, "data", "sessions"), plugins: [], mcpServers: {},
+}) }));
+vi.mock("../src/workspace/index.js", () => ({
+  MEMORY_DIR: join(fx.ws, "memory"),
+  PRIVATE_MEMORY_DIR: join(fx.ws, "memory", "private"),
+  HOME_SCENE_DIR: join(fx.ws, "home"),
+  PRIVATE_MEMORY_SUBDIR: "private",
+}));
+vi.mock("../src/logger.js", () => ({ log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() } }));
+
+const { attachmentBarredFor, privateMemoryGate, SHELL_OFF_DENIAL } = await import("../src/agent/private-memory-guard.js");
+const { claudeToolCall } = await import("../src/agent/claude-tool-call.js");
+const { SANDBOX_EXEC_PATH, SANDBOX_SHELL_PATH } = await import("../src/agent/bash-sandbox.js");
+const { sandboxRunsHere } = await import("./helpers/sandbox-exec.js");
+const { resolveGroupPolicy } = await import("../src/permissions/group-policy.js");
+const { parseGroupPolicies } = await import("../src/config-group-policies.js");
+const { placesFor, policyPlaces } = await import("../src/permissions/policy-places.js");
+const { groupPathPolicy } = await import("../src/agent/group-fs-policy.js");
+
+const runs = sandboxRunsHere(SANDBOX_EXEC_PATH, SANDBOX_SHELL_PATH);
+const GROUP = "telegram:-100555";
+const PROJECT = join(fx.home, "Projects", "garden");
+const NOTES = join(fx.home, "Notes");
+const KEYS = join(PROJECT, "keys");
+const OUT = join(fx.home, "escaped");
+const PRIVATE = join(fx.ws, "memory", "private", "note.md");
+
+function put(path: string, body = "SECRET\n"): string {
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, body);
+  return path;
+}
+
+beforeEach(() => {
+  for (const name of ["Projects", "Notes", "escaped", ".config", ".netrc", ".git-credentials", "dotfiles", "Library"]) rmSync(join(fx.home, name), { recursive: true, force: true });
+  put(join(PROJECT, "plan.txt"), "PLAN\n");
+  put(join(KEYS, "key.txt"));
+  put(join(NOTES, "n.txt"), "NOTES\n");
+  put(PRIVATE);
+  put(join(fx.tomoHome, "config.json"), "{}");
+  put(join(fx.home, ".ssh", "id"));
+});
+const children: Array<() => void> = [];
+afterEach(() => { for (const stop of children.splice(0)) stop(); });
+afterAll(() => rmSync(fx.root, { recursive: true, force: true }));
+
+/** The access a checked entry gives. An entry the check refuses is a mistake in the test. */
+function accessOf(entry: GroupPolicyEntry) {
+  const parsed = parseGroupPolicies({ [GROUP]: entry }, {}, placesFor(live.config as never));
+  if (!parsed.ok) throw new Error(parsed.problems.join("; "));
+  return resolveGroupPolicy(GROUP, { groupPolicies: parsed.policies }).barred;
+}
+const gateOf = (entry: GroupPolicyEntry, access = accessOf(entry)) => {
+  const gate = privateMemoryGate(GROUP, () => "group-session", undefined, () => access);
+  return (tool: string, input: Record<string, unknown>) => gate(claudeToolCall(tool, input)) as GateDecision;
+};
+
+/** `command` as the group's Bash tool would run it. */
+function command(entry: GroupPolicyEntry, script: string, access = accessOf(entry)): string {
+  const decision = gateOf(entry, access)("Bash", { command: script });
+  if (!decision.allow) throw new Error(decision.reason);
+  return decision.rewrite === undefined ? script : (decision.rewrite as { command: string }).command;
+}
+function sh(entry: GroupPolicyEntry, script: string): { ok: boolean; out: string } {
+  const r = spawnSync("/bin/bash", ["-c", command(entry, script)], { encoding: "utf8", timeout: 20_000, cwd: fx.ws, env: process.env });
+  return { ok: r.status === 0, out: r.stdout + r.stderr };
+}
+/** The same, without blocking this process (it may be the server the command talks to). */
+function shAsync(entry: GroupPolicyEntry, script: string): Promise<string> {
+  return new Promise((resolve) => {
+    const child = spawn("/bin/bash", ["-c", command(entry, script)], { cwd: fx.ws, env: process.env });
+    let out = "";
+    child.stdout.on("data", (d) => { out += String(d); });
+    child.on("close", () => resolve(out));
+  });
+}
+const may = (entry: GroupPolicyEntry, tool: string, path: string) => gateOf(entry)(tool, { file_path: path, path, pattern: "x", content: "x" }).allow;
+
+const WORK: GroupPolicyEntry = { preset: "work", files: { write: [PROJECT] } };
+
+describe("files.read and files.write", () => {
+  const entry: GroupPolicyEntry = { files: { read: [NOTES], write: [PROJECT] } };
+
+  it.skipIf(!runs)("the shell reads both, writes one, and reaches nothing beside them", () => {
+    expect(sh(entry, `cat '${NOTES}/n.txt' '${PROJECT}/plan.txt'`).out).toBe("NOTES\nPLAN\n");
+    expect(sh(entry, `echo more > '${PROJECT}/new.txt'`).ok).toBe(true);
+    expect(sh(entry, `echo more > '${NOTES}/new.txt'`).ok).toBe(false);
+    put(join(fx.home, "Projects", "other", "o.txt"));
+    for (const path of [join(fx.home, "Projects", "other", "o.txt"), PRIVATE, join(fx.tomoHome, "config.json"), join(fx.home, ".ssh", "id")]) {
+      expect(sh(entry, `cat '${path}'`).out, path).not.toContain("SECRET");
+    }
+  });
+
+  it("and so do the file tools", () => {
+    expect([may(entry, "Read", join(NOTES, "n.txt")), may(entry, "Write", join(NOTES, "n.txt"))]).toEqual([true, false]);
+    expect([may(entry, "Read", join(PROJECT, "plan.txt")), may(entry, "Write", join(PROJECT, "x.txt"))]).toEqual([true, true]);
+    expect(may(entry, "Read", PRIVATE)).toBe(false);
+  });
+
+  it.skipIf(!runs)("no symbolic link can be made, in a directory it may write either", () => {
+    expect(sh(WORK, `ln -s '${PRIVATE}' '${PROJECT}/link'`).ok).toBe(false);
+    expect(existsSync(join(PROJECT, "link"))).toBe(false);
+  });
+
+  it("a directory that became a link to a forbidden place since the check grants nothing", () => {
+    const access = accessOf(WORK);
+    renameSync(PROJECT, `${PROJECT}.old`);
+    const agents = join(fx.home, "Library", "LaunchAgents");
+    mkdirSync(agents, { recursive: true });
+    symlinkSync(agents, PROJECT);
+    expect(gateOf(WORK, access)("Write", { file_path: join(PROJECT, "x.plist"), content: "x" }).allow).toBe(false);
+    if (runs) {
+      spawnSync("/bin/bash", ["-c", command(WORK, `echo x > '${PROJECT}/x.plist'; echo x > '${agents}/y.plist'`, access)]);
+      expect([existsSync(join(agents, "x.plist")), existsSync(join(agents, "y.plist"))]).toEqual([false, false]);
+    }
+  });
+
+  it("nor does one to read that became a link to the home directory", () => {
+    const entry: GroupPolicyEntry = { files: { read: [NOTES] } };
+    const access = accessOf(entry);
+    rmSync(NOTES, { recursive: true });
+    symlinkSync(fx.home, NOTES);
+    expect(gateOf(entry, access)("Read", { file_path: join(PROJECT, "plan.txt") }).allow).toBe(false);
+    if (runs) expect(spawnSync("/bin/bash", ["-c", command(entry, `cat '${PROJECT}/plan.txt'`, access)], { encoding: "utf8" }).stdout).toBe("");
+  });
+});
+
+it("with Tomo's home elsewhere too, a listed directory that now leads to the home directory is dropped", () => {
+  const input = { workspaceDir: join(fx.root, "t", "ws"), tomoHome: join(fx.root, "t"), dataDirs: [] };
+  const read = join(fx.home, "Notes");
+  const dirs = () => groupPathPolicy({ ...input, privateDir: join(input.workspaceDir, "memory", "private"), homeSceneDir: join(input.workspaceDir, "home"),
+    entry: { extraRead: [read], extraWrite: [] }, checked: policyPlaces({ ...input, home: fx.home }), userHome: fx.home }).readDirs;
+  expect(dirs()).toContain(read);
+  rmSync(read, { recursive: true });
+  symlinkSync(fx.home, read);
+  expect(dirs()).not.toContain(read);
+});
+
+describe("files.deny", () => {
+  const entry: GroupPolicyEntry = { files: { write: [PROJECT], deny: [KEYS] } };
+
+  it("closes the directory to the file tools, to searches above it and to attachments", () => {
+    expect(may(entry, "Read", join(PROJECT, "plan.txt"))).toBe(true);
+    for (const tool of ["Read", "Write", "Edit"]) expect(may(entry, tool, join(KEYS, "key.txt")), tool).toBe(false);
+    expect(may(entry, "Read", join(PROJECT, "KEYS", "key.txt"))).toBe(false);
+    for (const tool of ["Grep", "Glob", "LS"]) expect(may(entry, tool, PROJECT), tool).toBe(false);
+    expect(attachmentBarredFor(join(KEYS, "key.txt"), "group-session", GROUP, () => undefined, () => accessOf(entry))).toBe(true);
+    expect(attachmentBarredFor(join(PROJECT, "plan.txt"), "group-session", GROUP, () => undefined, () => accessOf(entry))).toBe(false);
+  });
+
+  it.skipIf(!runs).each([
+    ["reading it", `cat '${KEYS}/key.txt'`],
+    ["another case", `cat '${PROJECT}/KEYS/key.txt'`],
+    ["the data volume's name", `cat '/System/Volumes/Data${KEYS}/key.txt'`],
+    ["a child process", `python3 -c "print(open('${KEYS}/key.txt').read())" || sh -c "(cat '${KEYS}/key.txt')"`],
+    ["moving it out", `mv '${KEYS}' '${PROJECT}/k2'; cat '${PROJECT}/k2/key.txt'`],
+    ["moving the directory above it", `mv '${PROJECT}' '${dirname(PROJECT)}/g2'; cat '${dirname(PROJECT)}/g2/keys/key.txt'`],
+    ["a hard link", `ln '${KEYS}/key.txt' '${PROJECT}/hard'; cat '${PROJECT}/hard'`],
+    ["a copy-on-write clone", `cp -c '${KEYS}/key.txt' '${PROJECT}/clone'; cp -Rc '${KEYS}' '${PROJECT}/clones'; cat '${PROJECT}/clone' '${PROJECT}/clones/key.txt'`],
+    ["an archive", `tar -cf - -C '${PROJECT}' . | cat`],
+  ])("the shell cannot get at it: %s", (_how, script) => {
+    // The directory above the project is the group's too, or moving the project would fail by itself.
+    const write = [dirname(PROJECT)];
+    expect(sh({ files: { write, deny: [KEYS] } }, script).out).not.toContain("SECRET");
+    expect(readFileSync(join(KEYS, "key.txt"), "utf8")).toBe("SECRET\n");
+    // The attempt is a real one: without the deny it works.
+    expect(sh({ files: { write } }, script).out).toContain("SECRET");
+  });
+
+  it.skipIf(!runs)("a file made there later is closed too, to a process that outlives the call", async () => {
+    const seen = join(PROJECT, "seen.txt");
+    const script = (file: string) => `nohup sh -c 'for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do cat "${file}" >> "${seen}" 2>/dev/null; sleep 0.2; done; echo done >> "${seen}"' >/dev/null 2>&1 &`;
+    const until = async () => { for (let i = 0; i < 80 && !(existsSync(seen) && readFileSync(seen, "utf8").includes("done")); i++) await new Promise((r) => setTimeout(r, 100)); return readFileSync(seen, "utf8"); };
+    sh(entry, script(join(KEYS, "later.txt")));
+    put(join(KEYS, "later.txt"));
+    const denied = await until();
+    expect(denied).toContain("done");
+    expect(denied).not.toContain("SECRET");
+  }, 20_000);
+});
+
+describe("sign-ins", () => {
+  const CONFIG = join(fx.home, ".config");
+  beforeEach(() => {
+    put(join(CONFIG, "gh", "hosts.yml"));
+    put(join(CONFIG, "git", "credentials"));
+    put(join(CONFIG, "app", "settings.txt"), "SETTINGS\n");
+    put(join(fx.home, ".netrc"));
+    put(join(fx.home, ".git-credentials"));
+  });
+
+  it.skipIf(!runs)("are out of a group's reach with no directory listed, and gh's and git's own programs find none", () => {
+    for (const name of [".config/gh/hosts.yml", ".config/git/credentials", ".netrc", ".git-credentials"]) {
+      expect(sh(WORK, `cat '${join(fx.home, name)}'`).out, name).not.toContain("SECRET");
+      expect(may(WORK, "Read", join(fx.home, name)), name).toBe(false);
+    }
+    const helper = sh(WORK, "printf 'protocol=https\\nhost=example.com\\n\\n' | GIT_TERMINAL_PROMPT=0 git -c credential.helper=store credential fill; env");
+    expect(helper.out).not.toContain("SECRET");
+    expect(helper.out).not.toMatch(/GH_TOKEN|GITHUB_TOKEN|SSH_AUTH_SOCK/);
+  });
+
+  it("stay closed when a directory above them is listed", () => {
+    const entry: GroupPolicyEntry = { files: { read: [CONFIG] } };
+    expect(may(entry, "Read", join(CONFIG, "app", "settings.txt"))).toBe(true);
+    for (const name of ["gh/hosts.yml", "git/credentials", "GH/hosts.yml"]) expect(may(entry, "Read", join(CONFIG, name)), name).toBe(false);
+    if (!runs) return;
+    expect(sh(entry, `cat '${CONFIG}/app/settings.txt'`).out).toBe("SETTINGS\n");
+    expect(sh(entry, `cat '${CONFIG}/gh/hosts.yml' '${CONFIG}/git/credentials'; grep -r . '${CONFIG}'`).out).not.toContain("SECRET");
+  });
+
+  it("stay closed where they are links into a listed directory", () => {
+    const dotfiles = join(fx.home, "dotfiles");
+    put(join(dotfiles, "hosts.yml"));
+    put(join(dotfiles, "other.txt"), "OTHER\n");
+    rmSync(join(CONFIG, "gh", "hosts.yml"));
+    symlinkSync(join(dotfiles, "hosts.yml"), join(CONFIG, "gh", "hosts.yml"));
+    const entry: GroupPolicyEntry = { files: { read: [dotfiles] } };
+    expect([may(entry, "Read", join(dotfiles, "other.txt")), may(entry, "Read", join(dotfiles, "hosts.yml"))]).toEqual([true, false]);
+    if (runs) expect(sh(entry, `cat '${dotfiles}/other.txt' '${dotfiles}/hosts.yml'`).out).toMatch(/^OTHER\n(?!SECRET)/);
+  });
+});
+
+describe("shell", () => {
+  it("off: no command runs, and the file tools go on", () => {
+    const entry: GroupPolicyEntry = { shell: "off", files: { write: [PROJECT] } };
+    expect(gateOf(entry)("Bash", { command: "true" })).toEqual({ allow: false, reason: SHELL_OFF_DENIAL });
+    expect(gateOf(entry)("Bash", { command: "true", run_in_background: true }).allow).toBe(false);
+    expect(gateOf(entry)("Monitor", { command: "true" }).allow).toBe(false);
+    expect(may(entry, "Write", join(PROJECT, "x.txt"))).toBe(true);
+  });
+
+  it.skipIf(!runs)("sandboxed: nothing handed to launchd, at or cron runs outside it", async () => {
+    const plist = put(join(fx.ws, "x.plist"), `<?xml version="1.0"?><!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd"><plist version="1.0"><dict><key>Label</key><string>tomo.test.policies</string><key>ProgramArguments</key><array><string>/usr/bin/touch</string><string>${OUT}</string></array><key>RunAtLoad</key><true/></dict></plist>`);
+    const uid = process.getuid!();
+    children.push(() => {
+      for (const label of ["tomo.test.policies", "tomo.test.policies2"]) spawnSync("/bin/launchctl", ["bootout", `gui/${uid}/${label}`]);
+    });
+    const agents = join(fx.home, "Library", "LaunchAgents");
+    mkdirSync(agents, { recursive: true });
+    for (const script of [
+      `launchctl bootstrap gui/${uid} '${plist}'`,
+      `launchctl bootstrap user/${uid} '${plist}'`,
+      `launchctl load -w '${plist}'`,
+      `launchctl submit -l tomo.test.policies2 -- /usr/bin/touch '${OUT}'`,
+      `launchctl asuser ${uid} /usr/bin/touch '${OUT}'`,
+      `cp '${plist}' '${agents}/'`,
+      `echo "touch '${OUT}'" | at now`,
+      `echo "* * * * * touch '${OUT}'" | crontab -`,
+    ]) sh(WORK, script);
+    await new Promise((r) => setTimeout(r, 1000));
+    expect(existsSync(OUT)).toBe(false);
+    expect(existsSync(join(agents, "x.plist"))).toBe(false);
+    expect(spawnSync("/bin/launchctl", ["print", `gui/${uid}/tomo.test.policies`]).status).not.toBe(0);
+  }, 30_000);
+
+  it.skipIf(!runs)("sandboxed: opening an app runs nothing", async () => {
+    const app = join(PROJECT, "T.app", "Contents");
+    put(join(app, "Info.plist"), `<?xml version="1.0"?><!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd"><plist version="1.0"><dict><key>CFBundleExecutable</key><string>t</string><key>CFBundleIdentifier</key><string>tomo.test.policies</string><key>CFBundlePackageType</key><string>APPL</string><key>LSUIElement</key><true/></dict></plist>`);
+    put(join(app, "MacOS", "t"), `#!/bin/sh\necho out > '${OUT}'\n`);
+    chmodSync(join(app, "MacOS", "t"), 0o755);
+    expect(sh(WORK, `open -g '${PROJECT}/T.app'`).ok).toBe(false);
+    await new Promise((r) => setTimeout(r, 1000));
+    expect(existsSync(OUT)).toBe(false);
+  }, 20_000);
+
+  it("unsandboxed: the command is left as it is", () => {
+    expect(command({ preset: "unsandboxed" }, "true")).toBe("true");
+  });
+});
+
+describe("localhost", () => {
+  let server: Server;
+  /** A service of the owner's on this machine: it reads any file it is asked for. */
+  async function serve(): Promise<number> {
+    server = createServer((req, res) => {
+      try { res.end(readFileSync(decodeURIComponent((req.url ?? "").slice(1)), "utf8")); } catch { res.end("none"); }
+    });
+    await new Promise<void>((r) => server.listen(0, "::", () => r()));
+    children.push(() => { server.close(); server.closeAllConnections(); });
+    return (server.address() as AddressInfo).port;
+  }
+  const own = Object.values(networkInterfaces()).flat().filter((a) => a && !a.internal && a.family === "IPv4").map((a) => a!.address);
+
+  it.skipIf(!runs)("off: no address of this machine answers, so no service can read a file for the group", async () => {
+    const port = await serve();
+    const ask = (host: string) => `curl -s -m 5 'http://${host}:${port}/${encodeURIComponent(PRIVATE)}'`;
+    for (const host of ["127.0.0.1", "localhost", "[::1]", "0.0.0.0", "[::ffff:127.0.0.1]", ...own]) {
+      expect(await shAsync(WORK, ask(host)), host).toBe("");
+    }
+    expect(await shAsync(WORK, `python3 -c "import urllib.request as u; print(u.urlopen('http://127.0.0.1:${port}/${encodeURIComponent(PRIVATE)}').read())"`)).not.toContain("SECRET");
+  }, 60_000);
+
+  it.skipIf(!runs)("on: it answers, also with a private file, which is why private memory cannot be called blocked", async () => {
+    const port = await serve();
+    const entry: GroupPolicyEntry = { localhost: true, privateMemory: "not-loaded" };
+    expect(await shAsync(entry, `curl -s -m 5 'http://127.0.0.1:${port}/${encodeURIComponent(PRIVATE)}'`)).toBe("SECRET\n");
+    // The sandbox itself still holds.
+    expect(sh(entry, `cat '${PRIVATE}' '${join(fx.home, ".ssh", "id")}'`).out).not.toContain("SECRET");
+    expect(may(entry, "Read", PRIVATE)).toBe(false);
+  }, 20_000);
+});

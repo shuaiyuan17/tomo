@@ -59,7 +59,7 @@ import { EFFORT_LEVELS, type EffortLevel } from "./config.js";
 import { UNDELIVERED_REPLY_TURN_END_NOTICE, type SessionContext } from "./agent/sdk-options.js";
 import { privateMemoryBarFor } from "./agent/permissions.js";
 import { assessGroupPermission, attachmentBarredFor } from "./agent/private-memory-guard.js";
-import { resolveGroupPolicy, type BarredGroupAccess } from "./permissions/group-policy.js";
+import { limitsOnly, resolveGroupPolicy, type BarredGroupAccess } from "./permissions/group-policy.js";
 import { PermissionBroker, PermissionLedger, permissionLedgerPath, type PermissionAccess, type PermissionAssessment, type PermissionRequestView } from "./permissions/broker.js";
 import { findGrant, grantForRequest, newGrantId, persistGroupGrant, revokeGroupGrant } from "./permissions/config-grants.js";
 import { GroupSandboxReload } from "./permissions/sandbox-reload.js";
@@ -92,7 +92,7 @@ import type { ChannelHealth } from "./startup-report.js";
 import type { ShellCall } from "./runtime/session.js";
 import { SteerDeclinedError, TurnInterruptedError, type QueryResult, type ReplyContext, type TurnRequest } from "./agent/live-session.js";
 import { isSilentReply } from "./agent/text-utils.js";
-import { audienceOf, audienceSwitchNote, TurnAudienceRegistry, type OwnerTurnMessage, type TurnOrigin } from "./agent/audience.js";
+import { audienceOf, audienceSwitchNote, MIXED_AUDIENCE_KEY, TurnAudienceRegistry, type OwnerTurnMessage, type TurnOrigin } from "./agent/audience.js";
 import { InboundBatcher, type InboundItem } from "./agent/inbound-batcher.js";
 import { RunningAgentsLedger } from "./agent/running-agents-ledger.js";
 import { InterruptedAgentNotices } from "./agent/interrupted-agent-notices.js";
@@ -321,7 +321,13 @@ export class Agent {
     runRelayTurn: (prompt, key, turnKind) => this.processContinuity(prompt, key, undefined, turnKind, "task-relay").then(() => {}),
   });
   private readonly ownerNotices: OwnerNotices;
-  private readonly sandboxReload = new GroupSandboxReload(CONFIG_PATH, config);
+  private readonly sandboxReload = new GroupSandboxReload(CONFIG_PATH, config, (notice) => {
+    const t = ownerT("permissions");
+    this.sendNotification(notice.kind === "refused"
+      ? t("policyRefused", { problems: notice.problems.slice(0, 5).join("\n") })
+      : t("policyNeedsRestart", { groups: notice.groups.map((key) => this.sessions.getEntry(key)?.chatTitle || key).join(", ") }))
+      .catch((err) => log.warn({ err }, "Could not tell the owner about groupPolicies"));
+  });
   private readonly mcpAuthPrompts: McpAuthPrompts;
   private pendingNotesQueue: PendingNotesQueue;
   /**
@@ -1040,12 +1046,12 @@ export class Agent {
       },
       isOwnerSender: (channelName, senderId) => this.router.isOwnerSender(channelName, senderId),
       persistAlways: (groupKey, access, path, grant) => persistGroupGrant(groupKey, access, path, this.grantTarget(), { ...grant, at: new Date().toISOString() }),
-      newGrantId: () => newGrantId(config.groupSandbox),
+      newGrantId: () => newGrantId(config),
       findGrant: (grantId) => {
-        const found = findGrant(config.groupSandbox, grantId);
+        const found = findGrant(config, grantId);
         return found ? { groupKey: found.groupKey, path: found.grant.path } : undefined;
       },
-      grantForRequest: (requestId) => grantForRequest(config.groupSandbox, requestId)?.grantId,
+      grantForRequest: (requestId) => grantForRequest(config, requestId)?.grantId,
       revokeAlways: (groupKey, path) => revokeGroupGrant(groupKey, path, this.grantTarget()),
       notifySession: (sessionKey, groupKey, outcome, body, onTurnBegin) => {
         // Registered with the group as its audience, so a summoned group's
@@ -1067,13 +1073,26 @@ export class Agent {
 
   /**
    * What a barred turn of `groupKey` on `sessionKey` may reach right now: its
-   * policy (`groupSandbox` and the older allowlist followed in the file) plus
+   * policy (followed in the file, but for `groupFullAccess`) plus
    * the Allow-once grants live on this session's turns.
    */
   barredGroupAccess(sessionKey: string, groupKey: string, opts: { once: boolean } = { once: true }): BarredGroupAccess {
     this.sandboxReload.refresh();
+    if (groupKey === MIXED_AUDIENCE_KEY) {
+      return limitsOnly((this.turnAudiences.liveAudiences(sessionKey) ?? []).filter(isGroupSessionKey), config);
+    }
+    // A group's task gets none of what the group was given, and all it was denied.
+    if (isTaskSessionKey(groupKey)) {
+      const parent = this.subsessions?.parentKeyOf(groupKey);
+      return limitsOnly(parent !== undefined && isGroupSessionKey(parent) ? [parent] : [], config);
+    }
     const access = resolveGroupPolicy(groupKey, config).barred;
     return opts.once ? this.permissionBroker.withOnceGrants(access, groupKey, sessionKey) : access;
+  }
+
+  /** May a turn of `groupKey` put something its policy does not cover to the owner? */
+  mayAskOwner(sessionKey: string, groupKey: string): boolean {
+    return this.barredGroupAccess(sessionKey, groupKey, { once: false }).outside === "ask";
   }
 
   /**

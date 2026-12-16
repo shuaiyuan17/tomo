@@ -114,6 +114,8 @@ export interface ResolvedSandboxPolicy {
   /** Read + write denies of every path starting with one of these. */
   denyPrefixes: readonly string[];
   writeDenyDirs: readonly string[];
+  /** Connections to this machine's own services are let through. Absent: refused. */
+  localhost?: boolean;
   /** Every group's memory folder but the turn's own: `groupsDir` and all
    *  under it, read + write, except the subpath `ownDir` (absent: none
    *  excepted). Both as the kernel sees them. */
@@ -129,7 +131,8 @@ export interface ResolvedSandboxPolicy {
  * the workspace and temp dirs, the group's extras) and the permanent denies
  * come last, where no allow can reach past them.
  *
- * NETWORK. Outbound IP is open, except to localhost — which on macOS also
+ * NETWORK. Outbound IP is open, except (unless the group's policy has
+ * `localhost` on) to localhost — which on macOS also
  * covers this machine's own LAN address (measured). Unix sockets are closed
  * except the resolver's. Daemons on this machine (build servers, the web UI,
  * MCP servers, ssh-agent) run OUTSIDE the sandbox, so a socket to one is a
@@ -158,7 +161,7 @@ export function sandboxProfileText(policy: ResolvedSandboxPolicy): string {
     ...policy.writeDirs.map((dir) => `(allow file-read* file-write* ${sub(dir)})`),
     `(allow network-outbound (remote ip "*:*"))`,
     `(allow network-outbound (remote unix-socket (path-literal "/private/var/run/mDNSResponder")))`,
-    `(deny network-outbound (remote ip "localhost:*"))`,
+    ...(policy.localhost === true ? [] : [`(deny network-outbound (remote ip "localhost:*"))`]),
     // ---- permanent denies: LAST, so nothing above can re-allow them ----
     ...policy.denyDirs.flatMap((dir) => [
       `(deny file-read* ${sub(dir)})`,
@@ -585,6 +588,7 @@ export function sandboxedBashCommand(
       denyDirs,
       denyPrefixes,
       writeDenyDirs,
+      ...(policy.localhost === true ? { localhost: true } : {}),
       ...(otherGroups ? { otherGroups } : {}),
     }));
   } catch {

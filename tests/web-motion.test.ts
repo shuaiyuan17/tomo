@@ -4,7 +4,8 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { awaitingOutput } from "../web/src/chat-rows.js";
 import { HistorySkeleton, ThinkingDots } from "../web/src/conversation-rows.js";
-import { APPEARED_HOLD_MS, appendedIds, EASE_ENTER, EASE_SOFT, entrance, ENTER_MS, FADE, heldIds, TIP, tipMotion, measureExit, MOTION_MS, motionLoaded, pointerVelocity, popMotion, resumeDelay, SPRING } from "../web/src/motion.js";
+import { APPEARED_HOLD_MS, appendedIds, EASE_ENTER, EASE_SOFT, entrance, ENTER_MS, FADE, heldIds, TIP, tipMotion, measureExit, MOTION_MS, motionLoaded, pointerVelocity, popMotion, SPRING } from "../web/src/motion.js";
+import { holdFor } from "../web/src/settled-history.js";
 
 describe("motion: where an entrance starts", () => {
   afterEach(() => { vi.unstubAllGlobals(); });
@@ -45,13 +46,22 @@ describe("motion: an entrance plays once, to the end", () => {
     expect(APPEARED_HOLD_MS).toBeGreaterThan(longest);
   });
 
-  it("a recorded reply carries on the entrance its streamed block began, or is simply there once that is over", () => {
+  it("a message goes in among known ones, or after them: new either way; only what is paged in before them is not", () => {
+    expect([...appendedIds(new Set(["b", "pending"]), ["a", "b", "phone", "pending", "c"])]).toEqual(["phone", "c"]);
+  });
+
+  it("a recorded reply waits for its last block to have come in", () => {
     expect(css).toContain(`--motion-rise: ${ENTER_MS}ms;`);
-    expect(resumeDelay(1_000, 1_000)).toBe(0);
-    expect(resumeDelay(1_000, 1_060)).toBe(-60);
-    expect(resumeDelay(1_000, 1_000 + ENTER_MS)).toBeNull();
-    expect(resumeDelay(1_000, 9_000)).toBeNull();
-    expect(resumeDelay(1_000, 990)).toBe(0);
+    const message = (id: string, role: "user" | "assistant", turnId?: string) => ({ id, role, turnId, content: id, timestamp: 1, channel: "web" as const });
+    const shown = { messages: [message("a", "user")], nextCursor: null, revision: "r" };
+    const next = { ...shown, messages: [...shown.messages, message("b", "assistant", "t1")] };
+    const came = new Map([["reply:t1", 1_000]]);
+    expect(holdFor(shown, next, came, 1_060)).toBe(ENTER_MS - 60);
+    expect(holdFor(shown, next, came, 1_000 + ENTER_MS)).toBeLessThanOrEqual(0);
+    expect(holdFor(shown, next, new Map([["reply:t2", 1_000]]), 1_060)).toBe(0);
+    // Another transcript, and one that was there already, never wait.
+    expect(holdFor({ ...shown, revision: "other" }, next, came, 1_060)).toBe(0);
+    expect(holdFor(next, { ...next }, came, 1_060)).toBe(0);
   });
 });
 
@@ -95,7 +105,7 @@ describe("motion: the CSS contract", () => {
     const enter = Number(/--motion-rise:\s*(\d+)ms;/.exec(css)?.[1]);
     expect(enter).toBeGreaterThanOrEqual(240);
     expect(ENTER_MS).toBe(enter);
-    const rise = Number(/@keyframes motion-enter \{ from \{[^}]*translateY\((\d+)px\)/.exec(css)?.[1]);
+    const rise = Number(/@keyframes motion-enter \{ from \{[^}]*translateY\(var\(--motion-enter-y, (\d+)px\)\)/.exec(css)?.[1]);
     expect(rise).toBeGreaterThanOrEqual(10);
     expect(css).toMatch(/\.motion-enter \{ animation: motion-enter var\(--motion-rise\) var\(--ease-enter\) both; \}/);
   });

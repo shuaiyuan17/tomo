@@ -370,6 +370,9 @@ html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
 @layer components {
   /* A new bubble or block rises slightly into place. */
   .motion-enter { animation: motion-enter var(--motion-rise) var(--ease-enter) both; }
+  /* In a chat taller than its view the list itself brings what is new up from the end (chat-glide.ts): it only
+     fades in there, so one thing moves it. */
+  [data-slot="chat-stage"][data-filled] .motion-enter { --motion-enter-y: 0px; }
   /* A quiet fade-in without vertical travel. */
   .motion-fade { animation: motion-fade var(--motion-enter) var(--ease-soft) both; }
   /* A new task card drops in. */
@@ -429,7 +432,7 @@ html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
 
 @keyframes viz-grow { from { transform: scaleY(0); } }
 @keyframes viz-growx { from { transform: scaleX(0); } }
-@keyframes motion-enter { from { opacity: 0; transform: translateY(12px); } }
+@keyframes motion-enter { from { opacity: 0; transform: translateY(var(--motion-enter-y, 12px)); } }
 @keyframes motion-fade { from { opacity: 0; } }
 @keyframes thinking-dot { 0%, 60%, 100% { opacity: 0.35; transform: translateY(0); } 30% { opacity: 0.9; transform: translateY(-3px); } }
 @keyframes motion-drop { from { opacity: 0; transform: translateY(-4px); } }

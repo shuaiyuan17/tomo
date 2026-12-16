@@ -2,9 +2,8 @@ import { useEffect, useMemo, useRef, useState, type MutableRefObject } from "rea
 import { cn } from "@/lib/utils";
 import type { HomeScene } from "../../../src/home/scene.js";
 import type { HomeStatus } from "../../../src/home/status.js";
-import { homeConditions, signValues } from "./evaluate.js";
-import { skyOf } from "./sky.js";
-import { HomeStage, type StageState } from "./three/stage.js";
+import { stageSignature, stageState } from "./stage-state.js";
+import { HomeStage } from "./three/stage.js";
 import { i18n, useTranslation } from "../i18n/index.js";
 
 /**
@@ -50,7 +49,7 @@ export function RoomView({ scene, revision, status, now, label, handle, onFailur
   useEffect(() => {
     if (!canvas.current || !box.current) return;
     let made: HomeStage;
-    try { made = new HomeStage(canvas.current, (name) => `/api/v1/home/assets/${encodeURIComponent(name)}`); }
+    try { made = new HomeStage(canvas.current, (name, revision) => `/api/v1/home/assets/${encodeURIComponent(name)}?r=${encodeURIComponent(revision)}`); }
     catch { failure.current("webgl"); return; }
     stage.current = made;
     // The view, rounded, on the element: for tests and anything that reads the DOM.
@@ -90,11 +89,10 @@ export function RoomView({ scene, revision, status, now, label, handle, onFailur
   // Pure evaluation; the stage only hears about it when something it shows changed.
   // The sign values are words (an idle span, the caption): worked out again when the language changes.
   const { i18n: language } = useTranslation();
-  const state = useMemo<StageState>(() => ({ conditions: homeConditions(status, now), values: signValues(status, now), subagents: status.subagents, fill: status.fill, hasPet: !!status.pet, sky: skyOf(status, now) }),
+  const state = useMemo(() => stageState(status, now),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- language.language: signValues reads the current language through i18n
     [status, now, language.language]);
-  // The sun and moon move slowly: their place is rounded so a tick does not redraw the window for nothing.
-  const signature = JSON.stringify([[...state.conditions].sort(), state.values, state.subagents, state.fill === undefined ? null : Math.round(state.fill * 100), state.hasPet, { ...state.sky, progress: Math.round(state.sky.progress * 200) }]);
+  const signature = stageSignature(state);
   // eslint-disable-next-line react-hooks/exhaustive-deps -- `signature` stands in for `state`, which is new every tick
   useEffect(() => { if (ready) stage.current?.setState(state); }, [signature, ready, scene, revision]);
 

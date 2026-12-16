@@ -153,9 +153,15 @@ export class HomeStage {
   private scratchColor = new Color();
   private width = 1;
   private height = 1;
+  /** Edges (CSS px) the room is framed inside of: the canvas draws on under them (an app's controls lie there). */
+  private insets = { top: 0, right: 0, bottom: 0, left: 0 };
   private reduced = false;
   /** Told whenever the view changes (the owner's camera). */
   onView: ((view: StageView) => void) | undefined;
+  /** Told after every frame drawn: what it took on the CPU (ms), and the time since the one before it (ms; 0 after a rest). */
+  onFrame: ((cpuMs: number, sinceLastMs: number) => void) | undefined;
+  /** Never draw faster than this (a phone saving power); ambient motion then goes at half of it. Infinity: no cap. */
+  maxFps = Infinity;
   get reducedMotion(): boolean { return this.reduced; }
   /** Reduced motion: the view stops where the owner lets go (no inertia). */
   set reducedMotion(value: boolean) {
@@ -165,7 +171,8 @@ export class HomeStage {
     if (changed && this.state && this.home && this.built) { this.placeCharacters(this.state, false); this.invalidate(); }
   }
 
-  constructor(canvas: HTMLCanvasElement, private readonly assetUrl: (name: string) => string) {
+  /** `assetUrl`: where a picture of the scene's `revision` is, now or once it has arrived (the embedded page is handed its pictures). */
+  constructor(canvas: HTMLCanvasElement, private readonly assetUrl: (name: string, revision: string) => string | Promise<string>) {
     // Throws without WebGL: the caller says so in words.
     // alpha: the light theme shows the page's own backdrop through a clear canvas (setBackdrop).
     this.renderer = new WebGLRenderer({ canvas, antialias: true, powerPreference: "low-power", alpha: true });
@@ -196,7 +203,7 @@ export class HomeStage {
     this.clearWorld();
     this.home = home;
     this.grids.clear(); this.placement = null; this.walkable.clear();
-    this.resources = new Resources((name) => `${this.assetUrl(name)}?r=${encodeURIComponent(revision)}`, () => this.invalidate());
+    this.resources = new Resources((name) => this.assetUrl(name, revision), () => this.invalidate());
     const layout = layoutScene(home);
     const [w, h, d] = home.room.size;
     this.world = new Group();
@@ -524,14 +531,41 @@ export class HomeStage {
     this.width = Math.max(1, width); this.height = Math.max(1, height);
     this.renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
     this.renderer.setSize(this.width, this.height, false);
-    this.camera.aspect = this.width / this.height;
-    this.camera.updateProjectionMatrix();
+    this.frameView();
     this.fit();
     // Draw now, not on the next frame: setSize clears the canvas, and the observer that calls this runs
     // after this frame's animation callbacks but before its paint. Waiting would paint the room black for
     // a frame on every resize, and for the whole of a side panel's slide (which resizes it each frame).
-    if (this.home && !this.paused && !this.disposed) this.renderer.render(this.scene, this.camera);
+    if (!this.paused) this.redraw();
     this.invalidate();
+  }
+
+  /** Frames the room inside these edges of the canvas, which still draws to its own. */
+  setInsets(insets: { top: number; right: number; bottom: number; left: number }): void {
+    const { top, right, bottom, left } = this.insets;
+    if (top === insets.top && right === insets.right && bottom === insets.bottom && left === insets.left) return;
+    this.insets = { ...insets };
+    this.frameView();
+    this.fit();
+    this.invalidate();
+  }
+  /** The room as it stands, at once, paused or not (an app may show it while it holds it still). */
+  redraw(): void {
+    if (this.home && !this.disposed) this.renderer.render(this.scene, this.camera);
+  }
+  /** The part of the canvas inside the insets. */
+  private inner(): { width: number; height: number } {
+    return { width: Math.max(1, this.width - this.insets.left - this.insets.right), height: Math.max(1, this.height - this.insets.top - this.insets.bottom) };
+  }
+  /** The camera looks at the inner part; the canvas around it shows what lies beyond its edges. */
+  private frameView(): void {
+    const { width, height } = this.inner(), { top, left } = this.insets;
+    this.camera.aspect = width / height;
+    if (width === this.width && height === this.height) this.camera.clearViewOffset();
+    else this.camera.setViewOffset(width, height, -left, -top, this.width, this.height);
+    this.camera.updateProjectionMatrix();
+    // The controls measure a pan against the whole canvas: the room stays under the fingers.
+    this.controls.panSpeed = this.height / height;
   }
 
   /**
@@ -542,8 +576,11 @@ export class HomeStage {
   private fit(): void {
     if (!this.home) return;
     const [w, h, d] = this.size;
-    this.elevation = elevationFor(this.width / this.height);
-    const margin = frameMargins(this.width / this.height);
+    const inner = this.inner(), aspect = inner.width / inner.height;
+    this.elevation = elevationFor(aspect);
+    const margin = frameMargins(aspect);
+    // Measured on the inner part alone: without the canvas around it.
+    this.camera.clearViewOffset();
     const kept = { position: this.camera.position.clone(), target: this.controls.target.clone() };
     const corners: Vector3[] = [];
     for (let i = 0; i < 8; i++) corners.push(new Vector3(i & 1 ? w / 2 + 0.1 : -w / 2 - 0.2, i & 2 ? h : -0.2, i & 4 ? d / 2 + 0.1 : -d / 2 - 0.2));
@@ -558,6 +595,7 @@ export class HomeStage {
       }
       distance = Math.max(distance, high);
     }
+    this.frameView();
     this.distance = distance;
     Object.assign(this.controls, viewLimits(this.size, distance));
     this.controls.cursor.copy(this.center);
@@ -679,12 +717,19 @@ export class HomeStage {
     if (this.frame || this.paused || this.disposed) return;
     this.frame = requestAnimationFrame((time) => this.tick(time));
   }
+  private drawnAt = -1;
   private tick(time: number): void {
     this.frame = 0;
     if (this.paused || this.disposed) return;
     const now = time / 1000;
     // Ambient motion (a bob, a breath) is drawn at 30 fps; walking, appearing and turning the view at full rate.
-    if (this.lastTime && !this.fast && !this.cameraGlide && now >= this.fastUntil && now - this.lastTime < 1 / 30 - 0.004) { this.invalidate(); return; }
+    const ambient = !this.fast && !this.cameraGlide && now >= this.fastUntil;
+    const cap = ambient ? Math.min(30, this.maxFps / 2) : this.maxFps;
+    if (this.lastTime && now - this.lastTime < 1 / cap - 0.004) { this.invalidate(); return; }
+    // A view turned with no glide (reduced motion) comes to rest between two moves of the finger: a set cap holds there too.
+    if (Number.isFinite(this.maxFps) && now >= this.drawnAt && now - this.drawnAt < 1 / this.maxFps - 0.004) { this.invalidate(); return; }
+    this.drawnAt = now;
+    const sinceLast = this.lastTime ? (now - this.lastTime) * 1000 : 0;
     const dt = this.lastTime ? Math.min(0.1, Math.max(0, now - this.lastTime)) : 1 / 60;
     this.lastTime = now;
     const perfNow = this.now();
@@ -707,6 +752,7 @@ export class HomeStage {
     const gliding = !this.cameraGlide && this.controls.enableDamping && this.controls.update();
     this.controls.dampingFactor = DAMPING_PER_60HZ_FRAME;
     this.renderer.render(this.scene, this.camera);
+    this.onFrame?.(performance.now() - perfNow * 1000, sinceLast);
     if (gliding) this.fastUntil = now + 0.1;
     if (busy || moving || cameraMoving || gliding) this.invalidate(); else this.lastTime = 0;
   }

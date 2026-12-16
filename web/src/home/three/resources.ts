@@ -42,7 +42,7 @@ export class Resources {
   /** A 1×1 stand-in, so a panel's material never changes shape when its texture arrives. */
   readonly blank: DataTexture;
 
-  constructor(private readonly assetUrl: (name: string) => string, private readonly onChange: () => void) {
+  constructor(private readonly assetUrl: (name: string) => string | Promise<string>, private readonly onChange: () => void) {
     this.blank = new DataTexture(new Uint8Array([233, 225, 208, 255]), 1, 1);
     this.blank.colorSpace = SRGBColorSpace; this.blank.needsUpdate = true;
     this.owned.add(this.blank);
@@ -129,7 +129,9 @@ export class Resources {
     };
     // A missing or unreadable picture keeps its blank panel.
     image.onerror = () => { entry.waiting = []; };
-    image.src = this.assetUrl(name);
+    const url = this.assetUrl(name);
+    if (typeof url === "string") image.src = url;
+    else url.then((ready) => { if (!this.disposed) image.src = ready; }, () => { entry.waiting = []; });
   }
 
   /** Disposes a scoped subset of resources (e.g. a departing visitor's own materials and sign textures). */

@@ -11,6 +11,7 @@ import { SCREEN_RATES, type ScreenLoop, type ScreenRate } from "./screen.js";
 import { MemoryReadError } from "../workspace/memory-reader.js";
 import { checkRequest, CsrfTokens, securityHeaders } from "./security.js";
 import { CompressedAssets, compressDynamic, IMMUTABLE_CACHE, localizeIndexHtml, MIN_COMPRESS_BYTES, pickEncoding, THEME_INIT_CACHE } from "./static-assets.js";
+import { HOME_PAGE_CSP, HOME_PAGE_FILE, HomePageFile } from "./home-page.js";
 import { WebAccess } from "./access.js";
 import { webConfigSchema } from "./config.js";
 import { mcpView } from "./config-view.js";
@@ -150,6 +151,7 @@ export async function startWebHttp(port: number, deps: HttpDependencies) {
   let inspecting = false;
   let boundPort = port;
   const compressed = new CompressedAssets();
+  const homePage = new HomePageFile(deps.assetsDir);
   const bodyMs = deps.limits?.bodyMs ?? BODY_TIMEOUT_MS;
   const sessionBodyMs = deps.limits?.bodyMs ?? SESSION_BODY_TIMEOUT_MS;
   const uploadMs = deps.limits?.uploadMs ?? UPLOAD_TIMEOUT_MS;
@@ -298,7 +300,8 @@ export async function startWebHttp(port: number, deps: HttpDependencies) {
           const csrfToken = csrf.bootstrap(session!);
           const { sessions, ownerId, setupRequired } = deps.data.catalog();
           const { snapshot } = await rpc({ method: "snapshot" }) as WebSync;
-          json(res, 200, { sessions, ownerId, setupRequired, ...snapshot, csrfToken, capabilities: { screen: !!deps.screen, uploads: !!deps.uploadsDir && uploadKinds.images, files: !!deps.uploadsDir && uploadKinds.files, maxImageBytes: MAX_UPLOAD_BYTES, maxFileBytes }, agentName: deps.data.agentName(), locale: deps.data.locale() });
+          const roomPage = await homePage.read();
+          json(res, 200, { sessions, ownerId, setupRequired, ...snapshot, csrfToken, capabilities: { ...(roomPage ? { homePage: roomPage.version } : {}), screen: !!deps.screen, uploads: !!deps.uploadsDir && uploadKinds.images, files: !!deps.uploadsDir && uploadKinds.files, maxImageBytes: MAX_UPLOAD_BYTES, maxFileBytes }, agentName: deps.data.agentName(), locale: deps.data.locale() });
           return;
         }
         if (url.pathname === "/api/v1/sessions") {
@@ -415,6 +418,17 @@ export async function startWebHttp(port: number, deps: HttpDependencies) {
           const home = await rpc({ method: "home" }) as WebHome;
           if (!home || !homeSceneSchema.safeParse(home.scene).success || typeof home.revision !== "string") throw new WebError(503, "home_unavailable");
           json(res, 200, home);
+          return;
+        }
+        if (url.pathname === "/api/v1/home/page") {
+          // The room's renderer in one file, for an app's web view: an ordinary API read, like the room it draws.
+          const page = await homePage.read();
+          if (!page) throw new WebError(404, "not_found");
+          const encoding = pickEncoding(req.headers["accept-encoding"]);
+          const bytes = encoding ? await compressed.get(HOME_PAGE_FILE, page.stamp, encoding, page.bytes) : page.bytes;
+          res.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-length": bytes.length, "cache-control": "no-store", "x-content-type-options": "nosniff", vary: "accept-encoding",
+            ...(encoding ? { "content-encoding": encoding } : {}), "content-disposition": `attachment; filename="${HOME_PAGE_FILE}"`, "content-security-policy": HOME_PAGE_CSP });
+          res.end(bytes);
           return;
         }
         if (url.pathname === "/api/v1/subsessions") {

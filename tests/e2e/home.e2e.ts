@@ -512,3 +512,50 @@ it("below 1440px the room is never squeezed between both side columns: the one o
   await browserExpect(page.getByTestId("home-room")).toBeVisible();
   expect(await widths(page)).toEqual({ roomy: true, chat: true, rail: true, sideways: false });
 }, 90_000);
+
+it("the embedded page draws the same room from messages alone, with no request and no policy violation", async () => {
+  const context = await browser.newContext({ viewport: { width: 390, height: 700 }, deviceScaleFactor: 2 });
+  const page = await context.newPage();
+  const requests: string[] = [];
+  const html = readFileSync(resolve(import.meta.dirname, "../../dist/web-assets/home-page.html"), "utf8");
+  await page.route("**/*", (route) => {
+    requests.push(route.request().url());
+    return requests.length === 1 ? route.fulfill({ contentType: "text/html; charset=utf-8", body: html }) : route.abort();
+  });
+  // What an app's web view gives the page: a message handler, and nothing else.
+  await page.addInitScript(() => {
+    const said: unknown[] = [], violations: string[] = [];
+    Object.assign(window, { said, violations, webkit: { messageHandlers: { tomoHome: { postMessage: (message: unknown) => said.push(message) } } } });
+    document.addEventListener("securitypolicyviolation", (event) => violations.push(`${event.violatedDirective} ${event.blockedURI}`));
+  });
+  await page.goto("http://room.test/");
+  const said = () => page.evaluate(() => (window as unknown as { said: Array<{ type: string; name?: string }> }).said);
+  const send = (message: object) => page.evaluate((value) => (window as unknown as { tomoHome: { receive(m: unknown): void } }).tomoHome.receive(value), message);
+  await browserExpect.poll(async () => (await said()).map((m) => m.type)).toEqual(["ready"]);
+  const display = { v: 1, type: "display", theme: "dark", locale: "en", paused: false, reducedMotion: true, maxFps: null, stats: false, insets: { top: 50, right: 0, bottom: 80, left: 0 } };
+  await send(display);
+  const scene: HomeScene = { ...STARTER_SCENE, objects: [...STARTER_SCENE.objects, { size: [2, 1.5, 0.05], at: [0, 1, 0], picture: "art.svg" }] };
+  await send({ v: 1, type: "room", revision: "r1", scene, status: status() });
+  await browserExpect.poll(async () => (await said()).map((m) => m.type), { timeout: 30_000 }).toEqual(expect.arrayContaining(["need", "drawn"]));
+  expect((await said()).find((m) => m.type === "need")).toMatchObject({ name: "art.svg", revision: "r1" });
+  const art = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="80" height="60"><rect width="80" height="60" fill="#ff0000"/></svg>').toString("base64");
+  await send({ v: 1, type: "picture", revision: "r1", name: "art.svg", data: `data:image/svg+xml;base64,${art}` });
+  // The picture is the one all-red thing in the room: count its pixels, in a page that may read them.
+  const reader = await context.newPage();
+  const red = async () => {
+    const shot = (await page.screenshot()).toString("base64");
+    return reader.evaluate(async (data) => {
+      const image = new Image(); image.src = `data:image/png;base64,${data}`; await image.decode();
+      const canvas = document.createElement("canvas"); canvas.width = image.width; canvas.height = image.height;
+      const context = canvas.getContext("2d")!; context.drawImage(image, 0, 0);
+      const { data: px } = context.getImageData(0, 0, canvas.width, canvas.height);
+      let count = 0;
+      for (let i = 0; i < px.length; i += 4) if (px[i] > 90 && px[i + 1] < px[i] * 0.2 && px[i + 2] < px[i] * 0.2) count++;
+      return count;
+    }, shot);
+  };
+  await browserExpect.poll(red, { timeout: 10_000 }).toBeGreaterThan(2_000);
+  expect(await page.locator("#room").boundingBox()).toEqual({ x: 0, y: 0, width: 390, height: 700 });
+  expect(await page.evaluate(() => (window as unknown as { violations: string[] }).violations)).toEqual([]);
+  expect(requests).toHaveLength(1);
+}, ROOM_TEST_TIMEOUT_MS);

@@ -1,5 +1,5 @@
 import { WebData, type WebDataOptions } from "./data.js";
-import { sweepUploads, uploadsDir } from "./uploads.js";
+import { clearPartialUploads, sweepUploads, uploadsDir } from "./uploads.js";
 import { startWebHttp } from "./http.js";
 import { MachineMonitor } from "../machine/monitor.js";
 import { systemSource } from "../machine/source.js";
@@ -55,6 +55,7 @@ process.on("message", (value: Message) => {
   void Promise.resolve().then(() => {
     accessToken = loadWebToken(value.options.tomoHome, () => send({ type: "token_created" }));
     // Uploads never sent expire; sweep at start and every few minutes (also on each upload).
+    clearPartialUploads(uploadsDir(value.options.tomoHome));
     sweepUploads(uploadsDir(value.options.tomoHome));
     setInterval(() => sweepUploads(uploadsDir(value.options.tomoHome)), 5 * 60_000).unref();
     const data = new WebData(value.options);

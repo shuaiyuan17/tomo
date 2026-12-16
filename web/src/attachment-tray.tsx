@@ -26,7 +26,8 @@ export function AttachmentTray({ items, filesOn, onRetry, onRemove, scope }: { i
         <FileIcon className="size-5 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
         <span className={cn("flex min-w-0 flex-col", item.status !== "done" && "opacity-60")}>
           <span className="truncate text-[13px] text-foreground">{item.file.name || i18n.t("chat:attach.fileN", { n: index + 1 })}</span>
-          <span className="text-[11px] text-muted-foreground tabular-nums">{failed ? error || i18n.t("chat:attach.failed") : formatSize(item.file.size)}</span></span>
+          <span className="text-[11px] text-muted-foreground tabular-nums">{failed ? error || i18n.t("chat:attach.failed")
+            : item.status === "uploading" ? i18n.t("chat:attach.sizeProgress", { size: formatSize(item.file.size), percent: Math.round(item.progress * 100) }) : formatSize(item.file.size)}</span></span>
         {item.status === "uploading" && <UploadProgress progress={item.progress} className="inset-x-3" />}
         {failed && <button type="button" data-press="icon" onClick={() => onRetry(item.key)} title={error || undefined} aria-label={retryLabel}
           className="absolute top-1 right-8 grid size-6 place-items-center rounded-full text-destructive transition-[background-color,scale] hover:bg-background/60 pointer-coarse:after:absolute pointer-coarse:after:-inset-2 pointer-coarse:after:content-['']"><RotateCw className="size-3.5" /></button>}

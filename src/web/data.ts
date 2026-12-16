@@ -1,3 +1,4 @@
+import { Readable } from "node:stream";
 import { constants, statSync } from "node:fs";
 import { lstat, open, realpath, type FileHandle } from "node:fs/promises";
 import { basename, extname, join, sep } from "node:path";
@@ -10,7 +11,7 @@ import { isGroupSessionKey, legacySessionKeysForBinding, normalizeImessageHandle
 import { readSubsessionTitles } from "../agent/subsessions/store.js";
 import { webSessionId } from "./owner.js";
 import { imageSessionSegment, isImageFiledFor } from "../channels/imageStore.js";
-import { MAX_FILE_BYTES } from "../channels/fileStore.js";
+import { MAX_STORED_FILE_BYTES } from "../channels/inbound-storage.js";
 import { sniffImageType } from "./image-type.js";
 import { OutgoingMediaStore, outgoingImagesDir } from "./outgoing-media.js";
 import { MAX_UPLOAD_BYTES } from "./uploads.js";
@@ -198,8 +199,8 @@ export function imagePaths(content: string): string[] {
 
 /** Most files taken from one message's markers: past any channel's own per-message count, so every card a message shows opens. */
 export const MAX_MESSAGE_FILES = 100;
-/** Inbound files the web may hand out: the channels' own file cap. */
-export const MAX_ATTACHMENT_BYTES = MAX_FILE_BYTES;
+/** Inbound files the web may hand out: whatever the channels keep. Streamed, never read whole. */
+export const MAX_ATTACHMENT_BYTES = MAX_STORED_FILE_BYTES;
 /** Where the channels file inbound files and documents (channels/fileStore.ts, documentStore.ts). */
 const ATTACHMENT_ROOTS = ["incoming-files", "incoming-documents"];
 
@@ -573,8 +574,9 @@ export class WebData {
    * marker names, as a download: the same gates as mediaFile, under
    * memory/incoming-files or memory/incoming-documents, at most
    * MAX_ATTACHMENT_BYTES, any type (the browser never renders it as served).
+   * The caller reads or destroys `stream`, which closes the file.
    */
-  async attachmentFile(id: string, path: string): Promise<{ bytes: Buffer; name: string }> {
+  async attachmentFile(id: string, path: string): Promise<{ stream: Readable; size: number; name: string }> {
     const refuse = () => new WebError(404, "file_not_found");
     if (!this.catalog().keys.has(id) || !this.files.get(id)?.has(path) || !this.options.workspaceDir) throw refuse();
     let file: FileHandle | undefined;
@@ -590,14 +592,17 @@ export class WebData {
       if (!roots.some((root) => root && real.startsWith(root + sep)) || privateRoots.some((root) => root && real.startsWith(root + sep))) throw refuse();
       file = await open(real, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
       const stat = await file.stat();
-      // The stores never hard-link; a second link could alias a file elsewhere.
+      // A stored file keeps one name once its message is recorded; a second link could alias a file elsewhere.
       if (!stat.isFile() || stat.nlink > 1 || stat.size > MAX_ATTACHMENT_BYTES) throw refuse();
       // What was opened is still the file checked: a directory on the way swapped for a link
       // between the check and the open resolves elsewhere now.
       const again = await realpath(real);
       const there = await lstat(again);
       if (again !== real || there.ino !== stat.ino || there.dev !== stat.dev) throw refuse();
-      return { bytes: await file.readFile(), name: basename(real).replace(/[^A-Za-z0-9._-]/g, "_") };
+      // No more than the size that is announced, should the file be growing.
+      const stream = stat.size ? file.createReadStream({ end: stat.size - 1 }) : Readable.from([]);
+      if (stat.size) file = undefined; // The stream's now.
+      return { stream, size: stat.size, name: basename(real).replace(/[^A-Za-z0-9._-]/g, "_") };
     } catch (error) { throw error instanceof WebError ? error : refuse(); }
     finally { await file?.close(); }
   }

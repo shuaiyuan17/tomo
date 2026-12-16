@@ -693,7 +693,8 @@ export interface WebBootstrap extends WebCatalog {
   tasks: WebTask[];
   /** Optional features this daemon serves (absent on older daemons). */
   /** `uploads`: images can be attached; `files`: any other file can. */
-  capabilities?: { screen: boolean; uploads?: boolean; files?: boolean };
+  /** `maxImageBytes` / `maxFileBytes`: the largest upload taken as an image / as any other file. */
+  capabilities?: { screen: boolean; uploads?: boolean; files?: boolean; maxImageBytes?: number; maxFileBytes?: number };
   /** The latest compact request, so a reload still shows it. */
   compact?: WebCompactState;
   rateLimit?: WebRateLimit;

@@ -1,10 +1,10 @@
-import { closeSync, constants, fstatSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { closeSync, constants, fstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { basename, dirname, join } from "node:path";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { convertHeicImage, heicHasAlpha } from "../channels/heic.js";
-import { MAX_FILE_BYTES } from "../channels/fileStore.js";
+import { DEFAULT_STORAGE_POLICY, MAX_STORED_FILE_BYTES, roomChecker, StorageRefusal, streamToNewFile, type InboundStoragePolicy } from "../channels/inbound-storage.js";
 import { sniffImageType } from "./image-type.js";
 
 /**
@@ -22,15 +22,19 @@ import { sniffImageType } from "./image-type.js";
  * name and no type: both come with the message that sends it, and the daemon
  * files it through the channels' own inbound file store
  * (`memory/incoming-files/…`, the same names, cap and marker as iMessage).
+ * It is written to disk as it arrives, never held in memory, in a sibling
+ * directory (`uploads.partial/`) until it is whole: what is in the staging
+ * directory is always a complete upload.
  * Staged and filed copies are written 0600/0644-style data files — never
  * executable, never run.
  */
 export const MAX_UPLOAD_BYTES = 20 * 1024 * 1024;
-/** Non-image files: the iMessage channel's inbound file cap (channels/fileStore.ts). */
-export const MAX_UPLOAD_FILE_BYTES = MAX_FILE_BYTES;
+/** Any other file: what the inbound file store keeps from the owner (channels/inbound-storage.ts). */
+export const MAX_UPLOAD_FILE_BYTES = MAX_STORED_FILE_BYTES;
 /** The staged extension of a non-image file. */
 const FILE_EXT = "bin";
-export const UPLOAD_TTL_MS = 60 * 60 * 1000;
+/** Longer than the slowest upload allowed (http.ts): a photo has to outlast the video attached beside it. */
+export const UPLOAD_TTL_MS = 12 * 60 * 60 * 1000;
 /** Staged uploads kept at once (all sessions, all tabs); past this a new one is refused. */
 export const MAX_STAGED_UPLOADS = 64;
 export const UPLOAD_ID = /^[a-f0-9]{32}$/;
@@ -42,7 +46,7 @@ export type UploadKind = "image" | "file";
 export const uploadsDir = (tomoHome: string) => join(tomoHome, "data", "web", "uploads");
 
 export class UploadError extends Error {
-  constructor(readonly code: "not_image" | "too_large" | "upload_limit" | "upload_missing") { super(code); }
+  constructor(readonly code: "not_image" | "too_large" | "no_space" | "upload_limit" | "upload_missing") { super(code); }
 }
 
 /**
@@ -91,7 +95,10 @@ export function sweepUploads(dir: string, now = Date.now()): number {
   for (const name of names) {
     const path = join(dir, name);
     try {
-      if (now - statSync(path).mtimeMs > UPLOAD_TTL_MS) { markGone(dir, name.split(".")[0]); unlinkSync(path); }
+      const stat = statSync(path);
+      // A claimed one is being filed right now, however old it is: dated from its claim (a rename moves ctime).
+      const since = name.includes(".claim-") ? Math.max(stat.mtimeMs, stat.ctimeMs) : stat.mtimeMs;
+      if (now - since > UPLOAD_TTL_MS) { markGone(dir, name.split(".")[0]); unlinkSync(path); }
       else left++;
     } catch { /* gone already */ }
   }
@@ -132,6 +139,86 @@ export function stageUpload(dir: string, bytes: Buffer, now = Date.now(), allowF
   const uploadId = newUploadId(now);
   writeFileSync(join(dir, `${uploadId}.${type ? EXT[type] : FILE_EXT}`), bytes, { flag: "wx", mode: 0o600 });
   return type ? { uploadId, type, size: bytes.length, kind: "image" } : { uploadId, type: "application/octet-stream", size: bytes.length, kind: "file" };
+}
+
+const partialDir = (dir: string) => join(dirname(dir), `${basename(dir)}.partial`);
+
+/** Web process start, before it listens: half-arrived uploads a killed process left behind. */
+export function clearPartialUploads(dir: string): void {
+  rmSync(partialDir(dir), { recursive: true, force: true });
+}
+
+export interface ReceiveOptions {
+  images: boolean;
+  files: boolean;
+  /** The request's Content-Length, when it has one. */
+  declaredBytes?: number;
+  /** Default MAX_UPLOAD_FILE_BYTES. */
+  maxFileBytes?: number;
+  disk?: InboundStoragePolicy["disk"];
+}
+
+/**
+ * Web process: receive one upload as it arrives. An image (by its leading
+ * bytes) is held in memory, as it must be converted and shown to the model:
+ * at most MAX_UPLOAD_BYTES; a larger one is a plain file when those are taken.
+ * Anything else goes to disk chunk by chunk, counted on the way. Over the
+ * limit, out of disk space or cut off: nothing of it stays.
+ */
+export async function receiveUpload(dir: string, body: AsyncIterable<Buffer>, options: ReceiveOptions): Promise<ReturnType<typeof stageUpload>> {
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  if (sweepUploads(dir) >= MAX_STAGED_UPLOADS) throw new UploadError("upload_limit");
+  const incoming = body[Symbol.asyncIterator]();
+  try {
+    const held: Buffer[] = [];
+    let bytes = 0;
+    let ended = false;
+    /** Read on until `enough` bytes are held, or the body ends. */
+    const hold = async (enough: number) => {
+      while (!ended && bytes < enough) {
+        const next = await incoming.next();
+        if (next.done) ended = true;
+        else { held.push(next.value); bytes += next.value.length; }
+      }
+    };
+    await hold(16);
+    const image = options.images && sniffImageType(Buffer.concat(held).subarray(0, 16)) !== undefined;
+    if (!image && !options.files) throw new UploadError("not_image");
+    if (image) {
+      await hold(MAX_UPLOAD_BYTES + 1);
+      if (bytes <= MAX_UPLOAD_BYTES) return stageUpload(dir, await convertUpload(Buffer.concat(held)), Date.now(), options.files, true);
+      if (!options.files) throw new UploadError("too_large");
+    }
+    const maxBytes = options.maxFileBytes ?? MAX_UPLOAD_FILE_BYTES;
+    const rest = async function* () {
+      yield* held.splice(0);
+      while (!ended) {
+        const next = await incoming.next();
+        if (next.done) return;
+        yield next.value;
+      }
+    };
+    const { owner, disk } = DEFAULT_STORAGE_POLICY;
+    const partial = partialDir(dir);
+    mkdirSync(partial, { recursive: true, mode: 0o700 });
+    const path = join(partial, randomBytes(16).toString("hex"));
+    const size = await streamToNewFile(path, rest(), {
+      maxBytes, mode: 0o600,
+      checkRoom: roomChecker(dir, Math.min(options.declaredBytes ?? maxBytes, maxBytes), owner, options.disk ?? disk),
+    });
+    try {
+      // Others may have finished while this one was arriving.
+      if (sweepUploads(dir) >= MAX_STAGED_UPLOADS) throw new UploadError("upload_limit");
+      // Dated now, so its time to be sent starts when it is here.
+      const uploadId = newUploadId(Date.now());
+      renameSync(path, join(dir, `${uploadId}.${FILE_EXT}`));
+      return { uploadId, type: "application/octet-stream", size, kind: "file" };
+    } catch (error) { rmSync(path, { force: true }); throw error; }
+  } catch (error) {
+    if (error instanceof StorageRefusal && error.reason === "too-large") throw new UploadError("too_large");
+    if (error instanceof StorageRefusal && error.reason === "no-space") throw new UploadError("no_space");
+    throw error;
+  } finally { await incoming.return?.(); }
 }
 
 /** Web process: drop a staged upload the owner removed (× on its thumbnail). */
@@ -220,8 +307,13 @@ export function recoverClaims(dir: string, recorded: (requestId: string) => bool
   return restored;
 }
 
-/** `kind` "file": a non-image staged as `.bin`; its `type` is a placeholder (the message names the real one). */
-export interface UploadClaim { files: Array<{ id: string; bytes: Buffer; type: string; kind: UploadKind }>; release(): void; finalize(): void }
+/**
+ * A claimed image's bytes, or where a claimed file (staged as `.bin`, of any
+ * size: never read here) is until `finalize` or `release`. `image`: the type
+ * of a file that is a picture by its leading bytes, staged as a file for its size.
+ */
+export type ClaimedUpload = { id: string; kind: "image"; bytes: Buffer; type: string } | { id: string; kind: "file"; path: string; size: number; image?: string };
+export interface UploadClaim { files: ClaimedUpload[]; release(): void; finalize(): void }
 /**
  * Daemon: CLAIM every upload of one message, atomically per file — each is
  * renamed to `<name>.claim-<tag>` (a rename either happens or not, so two
@@ -257,8 +349,13 @@ export function claimUploads(dir: string, uploadIds: readonly string[], tag: str
       const stat = fstatSync(fd);
       const file = c.ext === FILE_EXT;
       if (!stat.isFile() || stat.size > (file ? MAX_UPLOAD_FILE_BYTES : MAX_UPLOAD_BYTES) || now - stat.mtimeMs > UPLOAD_TTL_MS) throw new Error("bad");
+      if (file) {
+        const head = Buffer.alloc(16);
+        const image = sniffImageType(head.subarray(0, readSync(fd, head, 0, 16, 0)));
+        files.push({ id: c.id, kind: "file", path: c.to, size: stat.size, ...(image ? { image } : {}) });
+        continue;
+      }
       const bytes = readFileSync(fd);
-      if (file) { files.push({ id: c.id, bytes, type: "application/octet-stream", kind: "file" }); continue; }
       const type = sniffImageType(bytes.subarray(0, 16));
       if (!type || type !== TYPE_OF[c.ext]) throw new Error("bad");
       files.push({ id: c.id, bytes, type, kind: "image" });

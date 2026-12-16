@@ -1,6 +1,7 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { pipeline } from "node:stream/promises";
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
-import { convertUpload, discardUpload, MAX_UPLOAD_BYTES, MAX_UPLOAD_FILE_BYTES, peekUpload, stageUpload, UploadError } from "./uploads.js";
+import { discardUpload, MAX_UPLOAD_BYTES, MAX_UPLOAD_FILE_BYTES, peekUpload, receiveUpload, UploadError, type ReceiveOptions } from "./uploads.js";
 import { constants } from "node:fs";
 import { open, realpath } from "node:fs/promises";
 import { resolve, sep } from "node:path";
@@ -72,6 +73,8 @@ export interface HttpDependencies {
   /** Which uploads `uploadsDir` takes (default: images only). Images follow
    *  saveInboundImages, other files saveInboundFiles. */
   uploadKinds?: { images: boolean; files: boolean };
+  /** Overrides for tests: the largest file taken, and how free space is read. */
+  uploadLimits?: Pick<ReceiveOptions, "maxFileBytes" | "disk">;
   /** Pairing by Tailscale identity (tailnet-pairing.ts); off when absent. */
   tailnetPairing?: TailnetPairingOptions;
   /** A device was given the access token by its Tailscale identity (for the daemon log). */
@@ -92,8 +95,16 @@ export const SOCKET_TIMEOUT_MS = 30_000;
 const BODY_TIMEOUT_MS = 10_000;
 /** The same once the request has shown a login session. */
 const SESSION_BODY_TIMEOUT_MS = 30_000;
-/** The same for an upload, once it has passed every check: a large file on a slow connection. The idle timeout still applies. */
+/**
+ * The same for an upload, once it has passed every check, plus the time its
+ * size takes at UPLOAD_MIN_BYTES_PER_MS: a large file on a slow connection.
+ * The idle timeout still applies, so one that stalls goes long before.
+ */
 const UPLOAD_TIMEOUT_MS = 10 * 60_000;
+/** 64 KB/s: 2 GB may take about nine hours (under UPLOAD_TTL_MS, so what was attached beside it is still there). */
+export const UPLOAD_MIN_BYTES_PER_MS = 64;
+/** How long a refused upload's sender has to read the answer before the connection goes. */
+const REFUSED_UPLOAD_GRACE_MS = 2_000;
 const STREAM_HEARTBEAT_MS = 15_000;
 /** A /screen client is dropped after this many heartbeats in a row on one unfinished frame. */
 const STALLED_HEARTBEATS = 4;
@@ -134,12 +145,16 @@ export async function startWebHttp(port: number, deps: HttpDependencies) {
   let active = 0;
   /** Uploads whose body is still arriving: counted apart from `active`, so slow ones do not hold up the page for minutes. */
   let uploading = 0;
+  /** File downloads still being read, for the same reason. */
+  let downloading = 0;
   let inspecting = false;
   let boundPort = port;
   const compressed = new CompressedAssets();
   const bodyMs = deps.limits?.bodyMs ?? BODY_TIMEOUT_MS;
   const sessionBodyMs = deps.limits?.bodyMs ?? SESSION_BODY_TIMEOUT_MS;
   const uploadMs = deps.limits?.uploadMs ?? UPLOAD_TIMEOUT_MS;
+  const maxFileBytes = deps.uploadLimits?.maxFileBytes ?? MAX_UPLOAD_FILE_BYTES;
+  const maxUploadBytes = uploadKinds.files ? Math.max(MAX_UPLOAD_BYTES, maxFileBytes) : MAX_UPLOAD_BYTES;
   const arrival = new WeakMap<IncomingMessage, NodeJS.Timeout>();
   /** Drop the connection if `req` has not arrived whole in `ms` (replaces its earlier limit). */
   const arriveWithin = (req: IncomingMessage, ms: number) => {
@@ -150,7 +165,7 @@ export async function startWebHttp(port: number, deps: HttpDependencies) {
     arrival.set(req, timer);
   };
   // node's own limit is only the backstop: arriveWithin holds each request to its own.
-  const server = createServer({ maxHeaderSize: 16 * 1024, requestTimeout: uploadMs + 60_000 }, (req, res) => {
+  const server = createServer({ maxHeaderSize: 16 * 1024, requestTimeout: uploadMs + Math.ceil(maxUploadBytes / UPLOAD_MIN_BYTES_PER_MS) + 60_000 }, (req, res) => {
     arriveWithin(req, bodyMs);
     for (const [key, value] of Object.entries(securityHeaders)) res.setHeader(key, value);
     void handle(req, res).catch((error: unknown) => {
@@ -283,7 +298,7 @@ export async function startWebHttp(port: number, deps: HttpDependencies) {
           const csrfToken = csrf.bootstrap(session!);
           const { sessions, ownerId, setupRequired } = deps.data.catalog();
           const { snapshot } = await rpc({ method: "snapshot" }) as WebSync;
-          json(res, 200, { sessions, ownerId, setupRequired, ...snapshot, csrfToken, capabilities: { screen: !!deps.screen, uploads: !!deps.uploadsDir && uploadKinds.images, files: !!deps.uploadsDir && uploadKinds.files }, agentName: deps.data.agentName(), locale: deps.data.locale() });
+          json(res, 200, { sessions, ownerId, setupRequired, ...snapshot, csrfToken, capabilities: { screen: !!deps.screen, uploads: !!deps.uploadsDir && uploadKinds.images, files: !!deps.uploadsDir && uploadKinds.files, maxImageBytes: MAX_UPLOAD_BYTES, maxFileBytes }, agentName: deps.data.agentName(), locale: deps.data.locale() });
           return;
         }
         if (url.pathname === "/api/v1/sessions") {
@@ -363,10 +378,13 @@ export async function startWebHttp(port: number, deps: HttpDependencies) {
         if (inboundFile) {
           const path = url.searchParams.get("path") ?? "";
           if (!path || path.length > 1024) throw new WebError(400, "invalid_file");
+          if (downloading >= 8) throw new WebError(429, "request_limit");
           const file = await deps.data.attachmentFile(inboundFile[1], path);
-          res.writeHead(200, { "content-type": "application/octet-stream", "content-length": file.bytes.length, "cache-control": "no-store", "x-content-type-options": "nosniff",
+          res.writeHead(200, { "content-type": "application/octet-stream", "content-length": file.size, "cache-control": "no-store", "x-content-type-options": "nosniff",
             "content-disposition": `attachment; filename="${file.name}"`, "content-security-policy": "sandbox; default-src 'none'" });
-          res.end(file.bytes);
+          // Closes the file too when the reader goes away half-way.
+          downloading++; active--;
+          try { await pipeline(file.stream, res).catch(() => { res.destroy(); }); } finally { downloading--; active++; }
           return;
         }
         // A staged upload, for a page restoring its tray after a reload: an
@@ -666,7 +684,8 @@ export async function startWebHttp(port: number, deps: HttpDependencies) {
         // An image or file for the owner's next message: the same gate as
         // sending one (CSRF, the owner, the daemon epoch), a raw body of at
         // most MAX_UPLOAD_BYTES for an image / MAX_UPLOAD_FILE_BYTES for any
-        // other file, and the kind decided by its leading bytes.
+        // other file, and the kind decided by its leading bytes. A file goes
+        // to disk as it arrives (receiveUpload).
         csrf.verify(req, session!, "application/octet-stream");
         const { ownerId } = deps.data.catalog();
         if (!ownerId) throw new WebError(409, "owner_setup_required");
@@ -675,16 +694,22 @@ export async function startWebHttp(port: number, deps: HttpDependencies) {
         if (typeof epoch !== "string" || epoch !== await rpc({ method: "epoch" })) throw new WebError(409, "epoch_changed");
         if (!uploadKinds.images && !uploadKinds.files) throw new WebError(409, "uploads_disabled");
         if (uploading >= 8) throw new WebError(429, "request_limit");
-        arriveWithin(req, uploadMs);
-        let bytes: Buffer;
+        const dir = required(deps.uploadsDir);
+        const declaredBytes = req.headers["content-length"] === undefined ? undefined : Number(req.headers["content-length"]);
         uploading++; active--;
-        try { bytes = await rawBody(req, uploadKinds.files ? Math.max(MAX_UPLOAD_BYTES, MAX_UPLOAD_FILE_BYTES) : MAX_UPLOAD_BYTES); }
-        finally { uploading--; active++; }
-        try { json(res, 201, stageUpload(required(deps.uploadsDir), uploadKinds.images ? await convertUpload(bytes) : bytes, Date.now(), uploadKinds.files, uploadKinds.images)); }
-        catch (error) {
+        try {
+          if (declaredBytes !== undefined && declaredBytes > maxUploadBytes) throw new UploadError("too_large");
+          arriveWithin(req, uploadMs + Math.ceil((declaredBytes ?? maxUploadBytes) / UPLOAD_MIN_BYTES_PER_MS));
+          // Not destroyed when refused half-way: the answer still has to go out on this connection.
+          json(res, 201, await receiveUpload(dir, req.iterator({ destroyOnReturn: false }), { ...uploadKinds, declaredBytes, ...deps.uploadLimits }));
+        } catch (error) {
+          // Nothing more of it is wanted: what still comes is dropped unread, and
+          // soon the connection with it. Not closed at once (nor by "Connection:
+          // close"): a sender still writing would be reset before it read why.
+          arriveWithin(req, REFUSED_UPLOAD_GRACE_MS);
           if (!(error instanceof UploadError)) throw error;
-          throw new WebError(error.code === "not_image" ? 415 : error.code === "too_large" ? 413 : 429, error.code);
-        }
+          throw new WebError(({ not_image: 415, too_large: 413, no_space: 507, upload_limit: 429, upload_missing: 409 } as const)[error.code], error.code);
+        } finally { uploading--; active++; }
         return;
       } else if (req.method === "DELETE" && /^\/api\/v1\/uploads\/[a-f0-9]{32}$/.test(url.pathname)) {
         csrf.verify(req, session!);
@@ -921,18 +946,6 @@ function json(res: ServerResponse, status: number, value: unknown): void {
 }
 
 /** A raw body of at most `limit` bytes (a larger one is refused before it is read in full). */
-async function rawBody(req: IncomingMessage, limit: number): Promise<Buffer> {
-  if (Number(req.headers["content-length"]) > limit) throw new WebError(413, "too_large");
-  let bytes = 0;
-  const chunks: Buffer[] = [];
-  for await (const chunk of req) {
-    bytes += chunk.length;
-    if (bytes > limit) throw new WebError(413, "too_large");
-    chunks.push(chunk);
-  }
-  return Buffer.concat(chunks);
-}
-
 async function body(req: IncomingMessage, limit = MAX_BODY_BYTES): Promise<unknown> {
   if (Number(req.headers["content-length"]) > limit) throw new WebError(413, "body_too_large");
   let bytes = 0;

@@ -19,7 +19,8 @@ describe("By model", () => {
     ({ model: id, costUsd, turns: 12, byCategory: { ...split, ...byCategory }, tokens: { input: 1_200, output: 34_000, cacheRead: 5_600_000, cacheCreated: 78_000 } });
   const costOf = (models: WebCostModel[], unsplit = 0) => ({ models, unsplitCostUsd: unsplit, unsplitTurns: unsplit ? 4 : 0, unsplitByCategory: { ...split, background: unsplit },
     totals: { costUsd: models.reduce((s, m) => s + m.costUsd, unsplit), turns: 20, byCategory: split, overcountedCostUsd: 0 } }) as unknown as WebCost;
-  const items = (html: string) => [...html.matchAll(/<button[^>]*collapsible-trigger[^>]*>(.*?)<\/button>/g)].map((m) => m[1].replace(/<[^>]+>/g, "").replace(/\s+/g, " ").trim());
+  const items = (html: string) => [...html.matchAll(/<button[^>]*collapsible-trigger[^>]*(>.*?<)\/button>/g)]
+    .map((button) => [...button[1].matchAll(/>([^<]+)</g)].map((text) => text[1]).join("").replace(/\s+/g, " ").trim());
   const render = (cost: WebCost, open: Partial<OpenModels> = {}) => renderToStaticMarkup(createElement(ModelList, { cost, open: { all: false, setAll: () => {}, has: () => false, set: () => {}, ...open } }));
 
   it("rows read as name, share and cost, and what names no model is a row of its own", () => {

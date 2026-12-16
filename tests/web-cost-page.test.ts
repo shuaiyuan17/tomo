@@ -1,10 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import { createElement } from "react";
-import type { WebCostDay, WebCostSplit, WebCostTurn } from "../src/web/protocol.js";
-import { addDays, bin, busiestHour, calendarStart, calendarWeeks, costDayHash, dayEyebrow, duration, pickDay, quotaWindows, resetsIn, turnMeta, turnTitle, usd,
+import type { WebCost, WebCostDay, WebCostModel, WebCostSplit, WebCostTurn } from "../src/web/protocol.js";
+import { addDays, bin, busiestHour, calendarStart, calendarWeeks, costDayHash, dayEyebrow, duration, modelRows, pickDay, quotaWindows, resetsIn, shareText, turnMeta, turnTitle, usd,
   versusTypical, weekday } from "../web/src/cost.js";
 import { Columns, Heatmap, Ranked } from "../web/src/cost-charts.js";
+import { ModelList, type OpenModels } from "../web/src/cost-models.js";
 import { CloudCard } from "../web/src/cost-page.js";
 import { focusFromHash, STUDY_PAGES, viewFromHash } from "../web/src/study-data.js";
 
@@ -12,6 +13,45 @@ const split = { you: 0, background: 0, scheduled: 0, tasks: 0 } satisfies WebCos
 const dayOf = (date: string, costUsd: number, extra: Partial<WebCostDay> = {}): WebCostDay =>
   ({ date, costUsd, turns: costUsd ? 3 : 0, byCategory: { ...split, you: costUsd }, recorded: true, overcounted: false, backfilled: false, ...extra });
 const turn = (extra: Partial<WebCostTurn> = {}): WebCostTurn => ({ ts: 0, date: "2026-11-15", session: { label: "Shuai (DM)", kind: "dm" }, category: "you", source: "owner", costUsd: 1, ...extra });
+
+describe("By model", () => {
+  const model = (id: string, costUsd: number, byCategory: Partial<WebCostSplit> = { you: costUsd }): WebCostModel =>
+    ({ model: id, costUsd, turns: 12, byCategory: { ...split, ...byCategory }, tokens: { input: 1_200, output: 34_000, cacheRead: 5_600_000, cacheCreated: 78_000 } });
+  const costOf = (models: WebCostModel[], unsplit = 0) => ({ models, unsplitCostUsd: unsplit, unsplitTurns: unsplit ? 4 : 0, unsplitByCategory: { ...split, background: unsplit },
+    totals: { costUsd: models.reduce((s, m) => s + m.costUsd, unsplit), turns: 20, byCategory: split, overcountedCostUsd: 0 } }) as unknown as WebCost;
+  const items = (html: string) => [...html.matchAll(/<button[^>]*collapsible-trigger[^>]*(>.*?<)\/button>/g)]
+    .map((button) => [...button[1].matchAll(/>([^<]+)</g)].map((text) => text[1]).join("").replace(/\s+/g, " ").trim());
+  const render = (cost: WebCost, open: Partial<OpenModels> = {}) => renderToStaticMarkup(createElement(ModelList, { cost, open: { all: false, setAll: () => {}, has: () => false, set: () => {}, ...open } }));
+
+  it("rows read as name, share and cost, and what names no model is a row of its own", () => {
+    expect(items(render(costOf([model("claude-opus-5-5", 60), model("claude-haiku-5-5", 0.2)], 39.8)))).toEqual(["Opus 5.5 60% $60", "Haiku 5.5 &lt;1% $0.20", "Model not recorded 40% $40"]);
+    expect(render(costOf([model("claude-opus-5-5", 60)]))).not.toContain("Model not recorded");
+  });
+
+  it("folds the models past five, saying what they cost, but never a single one", () => {
+    const many = (n: number) => costOf(Array.from({ length: n }, (_, i) => model(`claude-opus-${i + 1}`, n - i)), 1);
+    expect(items(render(many(6)))).toHaveLength(7);
+    expect(render(many(6))).not.toContain("Show");
+    expect(items(render(many(8)))).toHaveLength(6);
+    expect(render(many(8))).toContain("Show 3 more ($6.00)");
+    expect(items(render(many(8), { all: true }))).toHaveLength(9);
+  });
+
+  it("is never an empty list: turns that cost nothing and name no model show when there is nothing else", () => {
+    const free = { ...costOf([]), unsplitTurns: 1 };
+    expect(items(render(free))).toEqual(["Model not recorded 0% $0"]);
+    expect(items(render({ ...costOf([model("openai/gpt-x", 0)]), unsplitTurns: 1 }))).toEqual(["openai/gpt-x 0% $0"]);
+  });
+
+  it("tells two ids with one name apart, and shows any other provider's id", () => {
+    expect(modelRows(costOf([model("claude-sonnet-5", 2), model("claude-sonnet-5[1m]", 1), model("claude-opus-5-5", 1), model("openai/gpt-x", 0)])).models.map((m) => m.name))
+      .toEqual(["claude-sonnet-5", "claude-sonnet-5[1m]", "Opus 5.5", "openai/gpt-x"]);
+  });
+
+  it("says a small share is under 1%, and 0% only of nothing", () => {
+    expect([shareText(1, 3), shareText(0.1, 100), shareText(0, 100), shareText(0, 0)]).toEqual(["33%", "<1%", "0%", "0%"]);
+  });
+});
 
 describe("Cost page helpers", () => {
   it("routes #study/cost/<date> and sits between Model and Cron", () => {

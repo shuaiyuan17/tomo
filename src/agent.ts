@@ -831,7 +831,7 @@ export class Agent {
       // With the broker off, stored credentials are never loaded into the redactor: unknown, so refused.
       managedSecretsKnown: () => config.credentialBroker.enabled && redactionReady(),
       acpBackend: () => (config.acp.enabled ? acp : undefined),
-      acpPlace: (agent, cwd) => acpPlaceNow(agent, cwd),
+      acpPlace: (agent, cwd, readOnly) => acpPlaceNow(agent, cwd, readOnly),
       ownerEquivalentScope: (parentKey) => resolveGroupPolicy(parentKey, config).own.ownerEquivalent,
       // Not while its agent may still be at work there (also with acp switched off since: the backend still holds it).
       acpRemoveScratch: (record) => (this.acpTasks?.backend.holdsWorkdir(record) ? "busy" : removeAcpScratchNow(record)),

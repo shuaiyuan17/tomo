@@ -13,9 +13,11 @@ import { seedCostLedger, type CostFixtureOptions } from "../helpers/cost-fixture
 import { WebChannel } from "../../src/channels/web.js";
 import { WebSupervisor } from "../../src/web/supervisor.js";
 import { watchBus } from "../../src/watch/bus.js";
+import type { WebCost } from "../../src/web/protocol.js";
 import { frames } from "../helpers/motion-frames.js";
 
 installAgentTestHooks();
+const CATEGORY_KEYS = ["you", "background", "scheduled", "tasks"] as const;
 let agent: Agent;
 let supervisor: WebSupervisor;
 let browser: Browser;
@@ -140,6 +142,37 @@ it("Tasks is its own category, and Sub-sessions shows every task's own turns plu
     // (Its relay row was "background" too, so it has no "from the main conversation" part: that is in the unattributed line.)
     await browserExpect(rows.filter({ hasText: /^s1\d+ turns?\$/ })).toHaveCount(1);
     await browserExpect(tasks.getByText(/were for several at once/)).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await page.close();
+  }
+});
+
+it("By model adds up for the period and the picked day, and a row opens by keyboard to who started it, turns and tokens", async () => {
+  await boot({});
+  for (const options of [{ viewport: { width: 1280, height: 900 } }, { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true }]) {
+    const page = await open({ ...options, reducedMotion: "reduce" }, `study/cost/${day(1)}`);
+    const api = (from: string, to: string) => page.evaluate(async (path) => (await fetch(path, { headers: { "x-tomo-request": "1" } })).json(), `/api/v1/cost?from=${from}&to=${to}&top=0`) as Promise<WebCost>;
+    for (const [region, from, to] of [[page.getByRole("region", { name: longDay(day(1)) }), day(1), day(1)], [page.getByRole("region", { name: "By model" }), day(6), day(0)]] as const) {
+      const list = region.getByRole("list", { name: "Cost by model" });
+      const cost = await api(from, to);
+      await browserExpect(list.locator("> li")).toHaveCount(cost.models.length + (cost.unsplitCostUsd > 0 ? 1 : 0));
+      const first = list.getByRole("button").first();
+      await browserExpect(first).toHaveAccessibleName(/^Opus 5\.5 \d+% \$[\d,.]+$/);
+      await browserExpect(first).toHaveAttribute("aria-expanded", "false");
+      await first.focus();
+      await page.keyboard.press("Enter");
+      await browserExpect(first).toHaveAttribute("aria-expanded", "true");
+      const shown = CATEGORY_KEYS.filter((c) => cost.models[0].byCategory[c] > 0);
+      await browserExpect(list.getByRole("list", { name: "Cost by who started it" }).getByRole("listitem")).toHaveCount(shown.length);
+      await browserExpect(list.locator("dt")).toHaveText(["Turns", "Input", "Output", "Cache read", "Cache write"]);
+      await browserExpect(list.locator("dd").first()).toHaveText(cost.models[0].turns.toLocaleString("en-US"));
+    }
+    // The period list follows the 7 / 30 day toggle, and the open row stays open.
+    const period = page.getByRole("region", { name: "By model" });
+    await page.getByRole("radio", { name: "30 days" }).click();
+    await browserExpect(period.getByText("last 30 days")).toBeVisible();
+    const month = await api(day(29), day(0));
+    await browserExpect(period.locator("dd").first()).toHaveText(month.models[0].turns.toLocaleString("en-US"));
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     await page.close();
   }

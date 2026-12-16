@@ -413,7 +413,7 @@ Neither token reaches the sandbox, the brief, the prompt, a tool result, a log l
 
 ### Agent CLI tasks (other vendors' subscriptions, over ACP)
 
-Off by default. With it on, a task can run in another vendor's own, unmodified agent CLI on this machine instead of a Claude session, on your subscription with that vendor. Tomo talks to the CLI over the [Agent Client Protocol](https://agentclientprotocol.com/) (v1, stdio) and never touches its login: the CLI signs in and sends its own requests. Only Codex is set up today (OpenAI's Codex CLI, through the `codex-acp` adapter).
+Off by default. With it on, a task can run in another vendor's own, unmodified agent CLI on this machine instead of a Claude session, on your subscription with that vendor. Tomo talks to the CLI over the [Agent Client Protocol](https://agentclientprotocol.com/) (v1, stdio) and never touches its login: the CLI signs in and sends its own requests. Two are set up: Codex (OpenAI's Codex CLI, through the `codex-acp` adapter) and Antigravity (Google's CLI, `agy acp`, read-only).
 
 ```json
 { "acp": {
@@ -422,13 +422,13 @@ Off by default. With it on, a task can run in another vendor's own, unmodified a
   "agents": { "codex": {
     "command": "/opt/tools/codex-acp/node_modules/.bin/codex-acp",
     "env": { "CODEX_PATH": "/path/to/codex" }
-  } }
+  }, "antigravity": { "command": "/opt/tools/antigravity-cli/1.5.32/agy" } }
 } }
 ```
 
 - `enabled`: lets `task_spawn` take `backend: "acp"` with `agent` (a name under `agents`). By convention Tomo starts one only when you ask for that agent yourself (the tool's description says so; nothing checks your words), and only from your own conversation: never for a group, and a task a group started can't use it.
 - `roots`: directories a task's `cwd` may be in (it must exist; its real path must be inside one of these). With `roots` empty, a `cwd` is refused, as is one inside `<workspace>/tmp/tasks/`. A task spawned without `cwd` works in a scratch directory of its own, `<workspace>/tmp/tasks/<id>/`, which Tomo deletes when the task is archived or forgotten, once its agent has stopped (a `cwd` you gave is never deleted).
-- `agents.<name>`: `command` (the adapter's executable; a bare name is looked up on `PATH`), `args`, `env`, `label` (shown in the web UI), `sessionOptions` (the ACP session options pinned on every session). The built-in `codex` entry is merged under yours: label `Codex`, `sessionOptions: { "mode": "workspace-write" }`, and `INITIAL_AGENT_MODE=workspace-write`. An agent with no pinned options, or a Codex agent pinned to a mode other than `read-only` or `workspace-write`, is left out with a config issue.
+- `agents.<name>`: `command` (the adapter's executable; a bare name is looked up on `PATH`), `args`, `env`, `label` (shown in the web UI), `sessionOptions` (the ACP session options pinned on every session). The built-in `codex` entry is merged under yours: label `Codex`, `sessionOptions: { "mode": "workspace-write" }`, and `INITIAL_AGENT_MODE=workspace-write`. An agent with no pinned options, or a Codex agent pinned to a mode other than `read-only` or `workspace-write`, is left out with a config issue. The built-in `antigravity` entry needs only `command`; its `args` and `sessionOptions.mode` can't be changed, nor the CLI's own variables set except the built-in `AGY_CLI_DISABLE_AUTO_UPDATE` (a config issue otherwise, and the entry is left out). Of Tomo's own environment it gets only the basics (`PATH`, `HOME`, locale, proxy and certificate settings), not the tokens that may be there.
 
 **Installing codex-acp.** Install a pinned version of [`@agentclientprotocol/codex-acp`](https://github.com/agentclientprotocol/codex-acp) in a directory of its own, not globally and not into Tomo, and point `command` at it:
 
@@ -439,14 +439,34 @@ npm init -y && npm install --save-exact @agentclientprotocol/codex-acp@2.14.0
 
 Don't use `npx -y`: that would fetch and run whatever version is newest each time a task starts. The adapter runs the Codex CLI it bundles; set `CODEX_PATH` in `env` to use the `codex` you already have instead. Sign in once in a terminal (`codex login`); the adapter reuses that login, and Tomo never logs in for it (a task that finds it signed out fails and says so).
 
+**Installing the Antigravity CLI.** It is one executable (the desktop app does not contain it). Google's installer puts the newest version in `~/.local/bin` and edits your shell profile; to keep one version in a directory of its own instead, download the archive its manifest names, check it and unpack it:
+
+```bash
+curl -fsSL https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/darwin_arm64.json  # version, url, sha512
+mkdir -p /opt/tools/antigravity-cli/1.5.32 && cd /opt/tools/antigravity-cli/1.5.32
+curl -fsSL -o agy.tar.gz <url> && shasum -a 512 agy.tar.gz   # must equal sha512
+tar -xzf agy.tar.gz antigravity && mv antigravity agy && rm agy.tar.gz
+```
+
+Then sign in yourself, in a terminal: `agy login` (the browser opens), and check with `agy login --status`. A sign-in made in the Antigravity app counts too. The CLI keeps it in the system keychain; Tomo never reads it. The CLI replaces its own executable in the background; Tomo turns that off for the processes it starts, so run `agy` elsewhere with `AGY_CLI_DISABLE_AUTO_UPDATE=true` as well if you want the version to stay.
+
+By default Google may use your conversations to improve its products, reviewers included ([terms](https://antigravity.google/terms)). To turn that off: **Enable Telemetry** in `/config` of an interactive `agy`, or Settings > Account in the app. The choice is kept with your account. Tomo passes `--disable-telemetry` as well, but do not count on it for that.
+
+**Read-only tasks and code review.** `task_spawn` takes `read_only: true`: the task reads `cwd` and can't write to it. Codex is then pinned to its `read-only` mode. Antigravity's tasks are always read-only. For a review, make a worktree of the branch inside one of `roots`, give it as `cwd` (the top of the checkout, not a subdirectory: `git diff` needs its `.git`), and name the base in the brief, e.g. "review `git diff origin/main...HEAD`". Fetch first: the task has no network.
+
 **How it is fenced.** None of Tomo's hooks (memory guard, group privacy, the Bash sandbox) reach another vendor's CLI, so:
 
 - **The sandbox mode is pinned.** After every new or resumed session Tomo sets each `sessionOptions` entry and checks what the agent reports; if one did not take, nothing is sent and the turn fails. (Codex's own default mode lets its reviewer approve a step outside the sandbox without asking, and a resumed session falls back to it.)
-- **Permission requests are refused,** except a call to one of the task's own `task_*` tools on the MCP server Tomo passed that session (its name has a random part, fresh each time the CLI starts, so no server of the CLI's own configuration can pass for it). Approving a request lets that step run outside the sandbox, so Tomo never does; each refusal is noted on the task. Codex ends its turn on a refusal; the next turn tells it what was refused.
-- Interrupting a turn (a message sent with interrupt), stopping a task, or Tomo shutting down ends the CLI's whole process group, so no command it started keeps running; the next turn starts the CLI again and resumes the session. A daemon shutdown leaves the task to resume at startup; an owner's stop does not.
+- **Permission requests are refused,** except a call to one of the task's own `task_*` tools on the MCP server Tomo passed that session (its name has a random part, fresh each time the CLI starts, so no server of the CLI's own configuration can pass for it). Approving a request lets that step run outside the sandbox, so Tomo never does; each refusal is noted on the task. Codex and Antigravity end their turn on a refusal; the next turn tells it what was refused.
+- **Antigravity gets more than that,** because its settings and the repository can each get round its sandbox:
+  - Its sandbox (`--sandbox`) is on. Its shell commands can read only the system, common tool caches, the task's `cwd` and (for a worktree) the main repository's `.git`; they can write only to temporary directories, caches and a few other folders its sandbox leaves open, and have no network.
+  - It does not see your own Antigravity settings, rules, hooks, MCP servers or conversations: each task has a directory of its own, `~/.tomo/data/acp/<id>/`, with settings Tomo writes before every start. (An `allow` rule of yours for a command would let it run outside the sandbox unasked.) The directory is deleted with the task and is not in backups.
+  - Its session is opened in an empty directory, not in `cwd`: the CLI runs the hooks and MCP servers a repository defines in `.agents/`, outside the sandbox and without asking.
+  - Every time the CLI starts, before anything of the task is sent, it has to run one command whose every file step its sandbox must refuse, and Tomo reads what the tool printed. If that can't be confirmed (no working sandbox, a changed CLI), nothing is sent and the turn fails. This is a short extra turn on your quota.
+- Interrupting a turn (a message sent with interrupt), stopping a task, or Tomo shutting down ends the CLI's whole process group, so no command it started keeps running (Antigravity runs its commands in groups of their own and ends them itself when asked to; only if it hangs or crashes can one be left, still in its sandbox); the next turn starts the CLI again and resumes the session. A daemon shutdown leaves the task to resume at startup; an owner's stop does not.
 - Each ACP setup request has a one-minute deadline. A prompt gets the same inactivity limit as a local turn (`liveSessionTimeoutMs`, default 10 minutes). Text, advancing tool status, or new text output from a running tool renews it. Heartbeats and unchanged output snapshots do not. A timeout or broken pipe ends the process group and counts as a failed turn, keeping the input for the normal retry or pause.
 
-What a task gets: the brief, your quoted words, the `task_*` tools (through `tomo task-bridge`, a small MCP server the CLI starts; the calls run in Tomo), and the CLI's own tools. It has none of Tomo's memory and can't schedule check-backs. The brief and every later message go to that vendor, so they get the same secret check as a cloud task's. Its model is the agent's own: `task_spawn`'s `model` takes that vendor's id (e.g. `gpt-6-luna`); without one, the agent's default. It doesn't count against the Claude quota pause, and Tomo can't see its quota with that vendor: the web UI shows "quota unknown". Running out shows up as failing turns, which pause the task as usual. What the CLI can read and write is in [permissions-and-privacy.md](permissions-and-privacy.md#agent-cli-tasks).
+What a task gets: the brief, your quoted words, the `task_*` tools (through `tomo task-bridge`, a small MCP server the CLI starts; the calls run in Tomo), and the CLI's own tools. It has none of Tomo's memory and can't schedule check-backs. The brief and every later message go to that vendor, so they get the same secret check as a cloud task's. Its model is the agent's own: `task_spawn`'s `model` takes that vendor's id (e.g. `gpt-6-luna`, `gemini-4-carbon`; one the agent refuses is noted on the task, which then runs on the agent's default); without one, the agent's default. It doesn't count against the Claude quota pause, and Tomo can't see its quota with that vendor: the web UI shows "quota unknown". Running out shows up as failing turns, which pause the task as usual. What the CLI can read and write is in [permissions-and-privacy.md](permissions-and-privacy.md#agent-cli-tasks).
 
 ## Other agent runtimes (`runtimes`)
 

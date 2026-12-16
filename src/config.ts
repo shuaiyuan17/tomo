@@ -463,7 +463,12 @@ export interface AcpConfig {
   roots: string[];
 }
 
-/** The built-in Codex entry (codex-acp). Its sandbox mode is pinned: the agent's own default mode approves escalations by itself. */
+/**
+ * The built-in entries. Codex (codex-acp): its sandbox mode is pinned; the
+ * agent's own default mode approves escalations by itself. Antigravity
+ * (Google's `agy acp`): read-only, its arguments and mode fixed
+ * (acpFenceProblem); what else fences it is in src/agent/acp/antigravity.ts.
+ */
 export const DEFAULT_ACP_AGENTS: Record<string, AcpAgentConfig> = {
   codex: {
     command: "codex-acp",
@@ -472,7 +477,22 @@ export const DEFAULT_ACP_AGENTS: Record<string, AcpAgentConfig> = {
     label: "Codex",
     sessionOptions: { mode: "workspace-write" },
   },
+  antigravity: {
+    command: "agy",
+    args: ["acp", "--sandbox", "--disable-telemetry"],
+    // The CLI replaces its own executable in the background otherwise: the version checked is the version that runs.
+    env: { AGY_CLI_DISABLE_AUTO_UPDATE: "true" },
+    label: "Antigravity",
+    sessionOptions: { mode: "default" },
+  },
 };
+
+/** Which vendor's CLI an entry is, by its name or its executable: each has a fence of its own. Undefined: one Tomo does not know. */
+export function acpAgentKind(name: string, agent: Pick<AcpAgentConfig, "command">): "codex" | "antigravity" | undefined {
+  if (name === "antigravity" || /(^|\/)(agy|antigravity)[^/]*$/i.test(agent.command)) return "antigravity";
+  if (name === "codex" || /(^|\/)codex-acp$/.test(agent.command)) return "codex";
+  return undefined;
+}
 
 /**
  * A task spawned with `backend: "managed"` runs on Claude Managed Agents:
@@ -909,12 +929,27 @@ const CODEX_FENCED_MODES = ["read-only", "workspace-write"];
  * Why an agent entry would run without its sandbox fence, or undefined.
  * Every agent pins at least one session option (its sandbox mode); a Codex
  * agent (named codex, or started through codex-acp) pins a mode Codex keeps
- * a sandbox in.
+ * a sandbox in. Antigravity's arguments are the built-in ones and nothing
+ * else (`--dangerously-skip-permissions`, `--add-dir`, `--gemini-dir` and
+ * others each open the fence), its mode is `default` (`accept-edits` and
+ * `auto` approve steps without asking), and no variable of the CLI's own
+ * can be set besides the built-in one.
  */
 function acpFenceProblem(name: string, agent: AcpAgentConfig): string | undefined {
   if (Object.keys(agent.sessionOptions).length === 0) return "pins no sessionOptions (its sandbox mode), so nothing fences it";
-  const codex = name === "codex" || /(^|\/)codex-acp$/.test(agent.command);
-  if (codex && !CODEX_FENCED_MODES.includes(agent.sessionOptions.mode ?? "")) {
+  const kind = acpAgentKind(name, agent);
+  if (kind === "antigravity") {
+    const d = DEFAULT_ACP_AGENTS.antigravity!;
+    if (agent.args.length !== d.args.length || agent.args.some((a, i) => a !== d.args[i])) {
+      return `args must be ${JSON.stringify(d.args)} for Antigravity (leave them out): other arguments can open its sandbox`;
+    }
+    if (agent.sessionOptions.mode !== d.sessionOptions.mode) {
+      return "sessionOptions.mode must be default for Antigravity: its other modes approve steps without asking";
+    }
+    const own = Object.keys(agent.env).find((k) => /^(AGY|ANTIGRAVITY|GEMINI|JETSKI)_/i.test(k) && !Object.hasOwn(d.env, k));
+    if (own) return `env must not set ${own} for Antigravity: the CLI's own variables can change its sandbox or sign-in`;
+  }
+  if (kind === "codex" && !CODEX_FENCED_MODES.includes(agent.sessionOptions.mode ?? "")) {
     return `sessionOptions.mode must be ${CODEX_FENCED_MODES.join(" or ")} for Codex: its other modes approve steps outside the sandbox on their own`;
   }
   return undefined;
@@ -940,7 +975,8 @@ function parseAcpConfig(raw: unknown): AcpConfig {
     }
     const parsed = validated(`acp.agents.${name}`, agentSchema, value, undefined);
     if (!parsed) continue;
-    const base = agents[name];
+    // An entry of another name that starts agy gets Antigravity's fixed parts.
+    const base = agents[name] ?? (parsed.command && acpAgentKind(name, { command: parsed.command }) === "antigravity" ? DEFAULT_ACP_AGENTS.antigravity : undefined);
     if (!base && !parsed.command) {
       issues.push(`acp.agents.${name}: needs a "command" (left out)`);
       continue;

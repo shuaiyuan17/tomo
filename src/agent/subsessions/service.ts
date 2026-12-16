@@ -531,7 +531,7 @@ export class SubsessionService {
   // Owning-session side (task_spawn / task_status / task_cancel / task_message)
   // ---------------------------------------------------------------------
 
-  spawn(parentKey: string, input: { title: string; brief: string; quote?: string[]; model?: string; effort?: string; backend?: "local" | "managed" | "acp"; budgetCents?: number; repo?: RepoSpawn; agent?: string; cwd?: string }): SpawnResult {
+  spawn(parentKey: string, input: { title: string; brief: string; quote?: string[]; model?: string; effort?: string; backend?: "local" | "managed" | "acp"; budgetCents?: number; repo?: RepoSpawn; agent?: string; cwd?: string; readOnly?: boolean }): SpawnResult {
     if (!this.available()) return { ok: false, error: "Sub-sessions are not available right now." };
     const cfg = this.deps.config();
     if (input.model !== undefined) {
@@ -547,7 +547,7 @@ export class SubsessionService {
     let managed: CreateTaskInput["managed"];
     let acp: CreateTaskInput["acp"];
     if (input.repo && input.backend !== "managed") return { ok: false, error: "A repository is only for a cloud task (backend \"managed\")." };
-    if ((input.agent !== undefined || input.cwd !== undefined) && input.backend !== "acp") return { ok: false, error: "agent and cwd are only for an agent CLI task (backend \"acp\")." };
+    if ((input.agent !== undefined || input.cwd !== undefined || input.readOnly !== undefined) && input.backend !== "acp") return { ok: false, error: "agent, cwd and read_only are only for an agent CLI task (backend \"acp\")." };
     if (input.backend === "acp") {
       if (!this.deps.acpBackend?.() || !this.deps.acpPlace) return { ok: false, error: "Agent CLI tasks are off: they need acp.enabled in the config." };
       // Outside every hook Tomo has on a Claude session (memory guard, group privacy): the owner's own tasks only.
@@ -558,9 +558,9 @@ export class SubsessionService {
       const problem = this.cloudTextProblem([input.title, input.brief, ...(input.quote ?? [])]);
       if (problem?.reason === "unchecked") return { ok: false, error: `${SECRETS_UNKNOWN}. Turn it on, or try again in a minute.` };
       if (problem) return { ok: false, error: `The brief holds ${problem.what}. An agent CLI task's brief goes to the agent's vendor: take it out and spawn again.` };
-      const place = this.deps.acpPlace(input.agent, input.cwd);
+      const place = this.deps.acpPlace(input.agent, input.cwd, input.readOnly);
       if (!place.ok) return { ok: false, error: place.error };
-      acp = { agent: place.agent, cwd: place.cwd, ...(place.scratch ? { scratch: true } : {}) };
+      acp = { agent: place.agent, cwd: place.cwd, ...(place.scratch ? { scratch: true } : {}), ...(place.readOnly ? { readOnly: true } : {}) };
     }
     if (input.backend === "managed") {
       const limits = this.deps.managedLimits?.();
@@ -2650,17 +2650,17 @@ export class SubsessionService {
   }
 
   /**
-   * An archived or forgotten acp task: its own scratch directory goes (the
+   * An archived or forgotten acp task: its own scratch directory and its agent's home go (the
    * caller checked mayCleanUp). Never while a turn or its agent may still be
    * using it. True when the directory is gone, or was never Tomo's to delete:
    * the record may go; false keeps the record, for the next sweep to try again.
    */
   private removeScratch(record: SubsessionRecord, tasks: readonly SubsessionRecord[] = this.store.list()): boolean {
-    if (record.backend !== "acp" || record.acp?.scratch !== true) return true;
+    if (record.backend !== "acp" || (record.acp?.scratch !== true && record.acp?.home !== true)) return true;
     if (this.driving.has(record.id) || this.inflight.has(record.id)) return false;
     // Another task working in it (a record from before spawn refused that): kept while that record is.
     const dir = record.acp.cwd;
-    if (tasks.some((t) => t.id !== record.id && t.acp && (t.acp.cwd === dir || t.acp.cwd.startsWith(`${dir}/`)))) return false;
+    if (record.acp.scratch && tasks.some((t) => t.id !== record.id && t.acp && (t.acp.cwd === dir || t.acp.cwd.startsWith(`${dir}/`)))) return false;
     const remove = this.deps.acpRemoveScratch;
     if (!remove) return false;
     try {

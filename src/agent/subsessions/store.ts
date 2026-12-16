@@ -86,7 +86,7 @@ export interface CreateTaskInput {
    */
   managed?: { budgetCents: number; repo?: Omit<ManagedRepoState, "pushBranch"> & { pushBranch?: (id: string) => string } };
   /** Run it in another vendor's agent CLI over ACP: the agent, and its working directory (`scratch`: the task's own, made by Tomo under this path with the id appended). */
-  acp?: { agent: string; cwd: string; scratch?: boolean };
+  acp?: { agent: string; cwd: string; scratch?: boolean; readOnly?: boolean };
 }
 
 export interface TransitionOptions {
@@ -187,7 +187,7 @@ export class SubsessionStore {
         ...(input.model ? { model: input.model } : {}),
         ...(input.effort ? { effort: input.effort } : {}),
         ...(input.managed ? { backend: "managed" as const, remote: managedRemote(id, input.managed) } : {}),
-        ...(!input.managed && input.acp ? { backend: "acp" as const, acp: { agent: input.acp.agent, cwd: input.acp.scratch ? join(input.acp.cwd, id) : input.acp.cwd, ...(input.acp.scratch ? { scratch: true } : {}) } } : {}),
+        ...(!input.managed && input.acp ? { backend: "acp" as const, acp: { agent: input.acp.agent, cwd: input.acp.scratch ? join(input.acp.cwd, id) : input.acp.cwd, ...(input.acp.scratch ? { scratch: true } : {}), ...(input.acp.readOnly ? { readOnly: true } : {}) } } : {}),
         createdAt: now,
         lastActivityAt: now,
         activeMs: 0,
@@ -661,6 +661,8 @@ function parseAcp(value: unknown): AcpTaskState | undefined {
   return {
     agent: v.agent, cwd: v.cwd,
     ...(v.scratch === true ? { scratch: true } : {}),
+    ...(v.readOnly === true ? { readOnly: true } : {}),
+    ...(v.home === true ? { home: true } : {}),
     ...(typeof v.scratchMade === "string" && v.scratchMade ? { scratchMade: v.scratchMade } : {}),
     ...(typeof v.sessionId === "string" && v.sessionId ? { sessionId: v.sessionId } : {}),
     ...(v.prompted === true ? { prompted: true } : {}),

@@ -49,7 +49,7 @@ describe("the embedded room", () => {
   let pictures: (name: string, revision: string) => Promise<string>;
   type Stage = ReturnType<MakeStage>;
   let stage: Stage;
-  const elements = () => ({ page: { className: "light", style: { backgroundColor: "" } }, box: { clientWidth: 390, clientHeight: 700, style: { top: "", right: "", bottom: "", left: "" } } });
+  const elements = () => ({ page: { className: "light", style: { backgroundColor: "" } }, box: { clientWidth: 390, clientHeight: 700 } });
   let dom: ReturnType<typeof elements>;
   const open = () => new EmbeddedRoom(dom, { width: 780, height: 1400 }, (ask) => { pictures = ask; return stage; }, (message) => said.push(message), () => clock);
   const states = () => calls.filter(([name]) => name === "setState").map(([, state]) => state as StageState);
@@ -58,7 +58,7 @@ describe("the embedded room", () => {
     vi.useFakeTimers();
     clock = NOW; said = []; calls = []; dom = elements();
     const note = (name: string) => (...args: unknown[]) => { calls.push([name, ...args]); };
-    stage = { setScene: note("setScene"), setState: note("setState"), setBackdrop: note("setBackdrop"), resize: note("resize"), pause: note("pause"), resume: note("resume"),
+    stage = { setScene: note("setScene"), setState: note("setState"), setBackdrop: note("setBackdrop"), setInsets: note("setInsets"), resize: note("resize"), pause: note("pause"), resume: note("resume"),
       invalidate: note("invalidate"), resetView: note("resetView"), isMoved: () => true, maxFps: Infinity, reducedMotion: false, onFrame: undefined, onView: undefined } as Stage;
   });
   afterEach(() => { vi.useRealTimers(); });
@@ -145,7 +145,7 @@ describe("the embedded room", () => {
     const page = open();
     page.receive(room());
     page.receive(display({ theme: "dark", maxFps: 30, reducedMotion: true, insets: { top: 60, right: 1, bottom: 90, left: 2 } }));
-    expect(dom.box.style).toEqual({ top: "60px", right: "1px", bottom: "90px", left: "2px" });
+    expect(calls.filter(([name]) => name === "setInsets").at(-1)![1]).toEqual({ top: 60, right: 1, bottom: 90, left: 2 });
     expect(stage).toMatchObject({ maxFps: 30, reducedMotion: true });
     expect(dom.page).toMatchObject({ className: "dark", style: { backgroundColor: "#102030" } });
     page.receive(display());

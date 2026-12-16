@@ -528,3 +528,23 @@ describe("the frame cap", () => {
     expect(await drawnIn(30, false)).toBe(15);
   });
 });
+
+describe("insets", () => {
+  it("frames the room in what they leave, as a canvas of that size would, and draws to the canvas's own edges", async () => {
+    const { Vector3 } = await import("three");
+    const { made } = await stage();
+    const internals = made as unknown as { camera: import("three").PerspectiveCamera; distance: number };
+    const corner = () => { internals.camera.updateMatrixWorld(); return new Vector3(3, 0, 3).project(internals.camera); };
+    made.resize(390, 570);
+    const small = corner(), distance = internals.distance;
+    made.resize(390, 700);
+    made.setInsets({ top: 50, right: 0, bottom: 80, left: 0 });
+    expect(internals.distance).toBeCloseTo(distance, 5);
+    const large = corner();
+    const px = (ndc: number, side: number) => (1 - ndc) / 2 * side;
+    expect(px(large.y, 700)).toBeCloseTo(50 + px(small.y, 570), 3);
+    expect(large.x).toBeCloseTo(small.x, 5);
+    made.setInsets({ top: 0, right: 0, bottom: 0, left: 0 });
+    expect(internals.camera.view?.enabled ?? false).toBe(false);
+  });
+});

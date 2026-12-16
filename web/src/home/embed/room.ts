@@ -16,10 +16,10 @@ import { claimedType, EMBED_PROTOCOL, toPageSchema, type FromPage, type ToPage }
 export interface RoomElements {
   /** Behind the room, edge to edge. */
   page: { className: string; style: { backgroundColor: string } };
-  /** Holds the canvas, inside the app's insets. */
-  box: { clientWidth: number; clientHeight: number; style: { top: string; right: string; bottom: string; left: string } };
+  /** Holds the canvas, edge to edge. */
+  box: { clientWidth: number; clientHeight: number };
 }
-type Stage = Pick<HomeStage, "setScene" | "setState" | "setBackdrop" | "resize" | "pause" | "resume" | "invalidate" | "resetView" | "isMoved" | "maxFps" | "reducedMotion" | "onFrame" | "onView">;
+type Stage = Pick<HomeStage, "setScene" | "setState" | "setBackdrop" | "setInsets" | "resize" | "pause" | "resume" | "invalidate" | "resetView" | "isMoved" | "maxFps" | "reducedMotion" | "onFrame" | "onView">;
 export type MakeStage = (pictures: (name: string, revision: string) => Promise<string>) => Stage;
 
 interface Waiting { resolve(url: string): void; reject(): void }
@@ -99,8 +99,7 @@ export class EmbeddedRoom {
         if (i18n.language !== message.locale) void i18n.changeLanguage(message.locale);
         stage.maxFps = message.maxFps ?? Infinity;
         stage.reducedMotion = message.reducedMotion;
-        const { style } = this.elements.box;
-        for (const side of ["top", "right", "bottom", "left"] as const) style[side] = `${message.insets[side]}px`;
+        stage.setInsets(message.insets);
         this.measure(message.stats);
         this.paused = message.paused;
         if (message.paused) stage.pause(); else { stage.resume(); stage.invalidate(); }

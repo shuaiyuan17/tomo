@@ -44,7 +44,7 @@ export const toPageSchema = z.discriminatedUnion("type", [
   /** A picture the page asked for (`need`); null when there is none to be had. */
   z.object({ v, type: z.literal("picture"), revision, name: z.string().regex(ASSET_NAME),
     data: z.string().max(MAX_PICTURE_CHARS).regex(/^data:image\/(?:png|jpeg|webp|svg\+xml);base64,[A-Za-z0-9+/]+={0,2}$/).nullable() }).strict(),
-  /** How to draw. `insets`: the edges (CSS px) the app's own controls cover; the room is framed inside them, its backdrop fills the page. */
+  /** How to draw. `insets`: the edges (CSS px) the app's own controls cover; the room is framed inside them, and drawn on under them when the owner moves it there. */
   z.object({ v, type: z.literal("display"), theme: z.enum(["light", "dark"]), locale: z.enum(LOCALES), paused: z.boolean(), reducedMotion: z.boolean(),
     maxFps: z.number().int().min(1).max(240).nullable(), stats: z.boolean(),
     insets: z.object({ top: z.number().min(0).max(2000), right: z.number().min(0).max(2000), bottom: z.number().min(0).max(2000), left: z.number().min(0).max(2000) }).strict() }).strict(),

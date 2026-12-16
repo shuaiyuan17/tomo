@@ -543,7 +543,7 @@ it("the embedded page draws the same room from messages alone, with no request a
   await send({ v: 1, type: "picture", revision: "r1", name: "art.svg", data: `data:image/svg+xml;base64,${art}` });
   await page.waitForTimeout(1_000);
   expect((await page.screenshot()).equals(before)).toBe(false);
-  expect(await page.locator("#room").boundingBox()).toEqual({ x: 0, y: 50, width: 390, height: 570 });
+  expect(await page.locator("#room").boundingBox()).toEqual({ x: 0, y: 0, width: 390, height: 700 });
   expect(await page.evaluate(() => (window as unknown as { violations: string[] }).violations)).toEqual([]);
   expect(requests).toHaveLength(1);
 }, ROOM_TEST_TIMEOUT_MS);

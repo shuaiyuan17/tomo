@@ -153,6 +153,8 @@ export class HomeStage {
   private scratchColor = new Color();
   private width = 1;
   private height = 1;
+  /** Edges (CSS px) the room is framed inside of: the canvas draws on under them (an app's controls lie there). */
+  private insets = { top: 0, right: 0, bottom: 0, left: 0 };
   private reduced = false;
   /** Told whenever the view changes (the owner's camera). */
   onView: ((view: StageView) => void) | undefined;
@@ -529,14 +531,35 @@ export class HomeStage {
     this.width = Math.max(1, width); this.height = Math.max(1, height);
     this.renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
     this.renderer.setSize(this.width, this.height, false);
-    this.camera.aspect = this.width / this.height;
-    this.camera.updateProjectionMatrix();
+    this.frameView();
     this.fit();
     // Draw now, not on the next frame: setSize clears the canvas, and the observer that calls this runs
     // after this frame's animation callbacks but before its paint. Waiting would paint the room black for
     // a frame on every resize, and for the whole of a side panel's slide (which resizes it each frame).
     if (this.home && !this.paused && !this.disposed) this.renderer.render(this.scene, this.camera);
     this.invalidate();
+  }
+
+  /** Frames the room inside these edges of the canvas, which still draws to its own. */
+  setInsets(insets: { top: number; right: number; bottom: number; left: number }): void {
+    const { top, right, bottom, left } = this.insets;
+    if (top === insets.top && right === insets.right && bottom === insets.bottom && left === insets.left) return;
+    this.insets = { ...insets };
+    this.frameView();
+    this.fit();
+    this.invalidate();
+  }
+  /** The part of the canvas inside the insets. */
+  private inner(): { width: number; height: number } {
+    return { width: Math.max(1, this.width - this.insets.left - this.insets.right), height: Math.max(1, this.height - this.insets.top - this.insets.bottom) };
+  }
+  /** The camera looks at the inner part; the canvas around it shows what lies beyond its edges. */
+  private frameView(): void {
+    const { width, height } = this.inner(), { top, left } = this.insets;
+    this.camera.aspect = width / height;
+    if (width === this.width && height === this.height) this.camera.clearViewOffset();
+    else this.camera.setViewOffset(width, height, -left, -top, this.width, this.height);
+    this.camera.updateProjectionMatrix();
   }
 
   /**
@@ -547,8 +570,11 @@ export class HomeStage {
   private fit(): void {
     if (!this.home) return;
     const [w, h, d] = this.size;
-    this.elevation = elevationFor(this.width / this.height);
-    const margin = frameMargins(this.width / this.height);
+    const inner = this.inner(), aspect = inner.width / inner.height;
+    this.elevation = elevationFor(aspect);
+    const margin = frameMargins(aspect);
+    // Measured on the inner part alone: without the canvas around it.
+    this.camera.clearViewOffset();
     const kept = { position: this.camera.position.clone(), target: this.controls.target.clone() };
     const corners: Vector3[] = [];
     for (let i = 0; i < 8; i++) corners.push(new Vector3(i & 1 ? w / 2 + 0.1 : -w / 2 - 0.2, i & 2 ? h : -0.2, i & 4 ? d / 2 + 0.1 : -d / 2 - 0.2));
@@ -563,6 +589,7 @@ export class HomeStage {
       }
       distance = Math.max(distance, high);
     }
+    this.frameView();
     this.distance = distance;
     Object.assign(this.controls, viewLimits(this.size, distance));
     this.controls.cursor.copy(this.center);

@@ -26,13 +26,20 @@ export const tasks = {
   note: { loading: "Opening…", missing: "Nothing recorded for this task yet.", gone: "This task has left the panel, so nothing more can be loaded.", error: "This task can't be shown right now." },
   command: { heading: "Command", truncated: "\n… (truncated)" },
   subsession: {
-    group: "Sub-sessions", openTitle: "Open {{id}} to talk to it",
+    group: "Sub-sessions", openTitle: "Open {{id}} to talk to it", activeNow: "now", activeNowTitle: "Active now", lastActive: "Last active {{when}}",
     cloud: "Runs in the cloud (Claude Managed Agents)", agentCli: "Runs in {{agent}} on this machine", agentQuota: "quota unknown (counts against your {{agent}} subscription)", cloudSpend: "{{spent}} of {{budget}} spent", cloudSpent: "{{spent}} spent",
     earlier_one: "{{n}} earlier", earlier_other: "{{n}} earlier",
     state: { working: "Working", background: "Waiting on background work", active: "Active", queued: "Queued", waitingOwner: "Waiting for you", needsYou: "Needs you", waiting: "Waiting", finished: "Done", cancelled: "Cancelled", failed: "Failed" },
     conversation: "Conversation with {{id}}",
     you: "You", tag: { ask: "Question", notify: "Update" }, report: "Report", earlierReport: "Earlier report #{{seq}}",
     checkpoint: { heading: "Checkpoint" },
+    pullRequest: {
+      heading: "Pull requests", kind: { github: "Pull request {{number}}", gitlab: "Merge request {{number}}" },
+      state: { open: "open", draft: "draft", merged: "merged", closed: "closed" },
+      ci: { passed: "CI passed", running: "CI running", failed: "CI failed" },
+      label: "{{request}}, {{state}}", labelWithCi: "{{request}}, {{state}}, {{ci}}", titled: "{{label}}: {{title}}",
+      more_one: "{{count}} more pull request", more_other: "{{count}} more pull requests",
+    },
     work: { heading: "Running in the background", running_one: "{{count}} running", running_other: "{{count}} running" },
     context: {
       label: "Context", progress: "Context tokens used",

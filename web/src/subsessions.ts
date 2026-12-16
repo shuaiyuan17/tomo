@@ -102,8 +102,24 @@ export function withListBackground<D extends Partial<WebSubsession>>(detail: D |
  * changes no task record, so no `subsessions` event says so.
  */
 export const SUBSESSIONS_BACKGROUND_REFRESH_MS = 15_000;
+/**
+ * While a task has a pull request that is not merged or closed, the list is
+ * read this often: reading it is how the daemon knows somebody is looking,
+ * and it asks the host about them only then (a change is told by an event).
+ */
+export const SUBSESSIONS_PULL_REQUESTS_REFRESH_MS = 60_000;
 export function subsessionsRefreshMs(list: WebSubsessionList): number | undefined {
-  return list.available && list.tasks.some((task) => task.status === "waiting" && task.waitingOn === "external") ? SUBSESSIONS_BACKGROUND_REFRESH_MS : undefined;
+  if (!list.available) return undefined;
+  if (list.tasks.some((task) => task.status === "waiting" && task.waitingOn === "external")) return SUBSESSIONS_BACKGROUND_REFRESH_MS;
+  return list.tasks.some((task) => task.pullRequests?.some((pr) => pr.state !== "merged" && pr.state !== "closed")) ? SUBSESSIONS_PULL_REQUESTS_REFRESH_MS : undefined;
+}
+
+/** Calls `fn` once the page is in view: at once, or when its tab is come back to. Returns the cancel. */
+function whenVisible(fn: () => void): () => void {
+  if (document.visibilityState !== "hidden") { fn(); return () => {}; }
+  const look = () => { if (document.visibilityState === "hidden") return; document.removeEventListener("visibilitychange", look); fn(); };
+  document.addEventListener("visibilitychange", look);
+  return () => document.removeEventListener("visibilitychange", look);
 }
 
 /**
@@ -306,6 +322,7 @@ export function useSubsessions(revision: number): WebSubsessionList {
     if (revision === 0) return;
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let stopWaiting = () => {};
     // A failed read keeps the last list and is tried again, so a blip never leaves the rail stale.
     const again = () => { if (!controller.signal.aborted) timer = setTimeout(() => setRetry((n) => n + 1), SUBSESSIONS_RETRY_MS); };
     void api<WebSubsessionList>("/subsessions", { signal: controller.signal }).then((next) => {
@@ -313,9 +330,9 @@ export function useSubsessions(revision: number): WebSubsessionList {
       if (!next.available) { setList((old) => old.available ? old : next); again(); return; }
       setList(next);
       const refresh = subsessionsRefreshMs(next);
-      if (refresh !== undefined && !controller.signal.aborted) timer = setTimeout(() => setRetry((n) => n + 1), refresh);
+      if (refresh !== undefined && !controller.signal.aborted) timer = setTimeout(() => { stopWaiting = whenVisible(() => setRetry((n) => n + 1)); }, refresh);
     }, again);
-    return () => { controller.abort(); clearTimeout(timer); };
+    return () => { controller.abort(); clearTimeout(timer); stopWaiting(); };
   }, [revision, retry]);
   return list;
 }

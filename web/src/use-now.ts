@@ -63,3 +63,9 @@ export function useItemTime(at: number): number {
   };
   return useSyncExternalStore(subscribe, snapshot, snapshot);
 }
+
+/** Whole minutes since `at` (0 for one ahead of this clock): renders again only when that number changes. Shares the running timers' clock. */
+export function useMinutesSince(at: number): number {
+  const snapshot = () => Math.max(0, Math.floor((getNow() - at) / 60_000));
+  return useSyncExternalStore(subscribe, snapshot, snapshot);
+}

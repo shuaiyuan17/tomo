@@ -10,6 +10,7 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger, Reveal } from "@/c
 import { api, ApiError } from "./api.js";
 import { Text } from "./markdown.js";
 import { formatWhen } from "./study-data.js";
+import { PullRequestCard } from "./pull-requests.js";
 import { ModelBadge } from "./model-badge.js";
 import { IdPill } from "./id-pill.js";
 export { IdPill };
@@ -136,6 +137,8 @@ export function SubsessionView({ summary, revision, onBack, send, done, work }: 
         {isWorkingState(state) ? <span className="shimmer">{subsessionStateLabel(shown)}</span> : <span className={cn(asksOwner(state) && "font-medium text-foreground/80")}>{subsessionStateLabel(shown)}</span>}
         {asksOwner(state) && ownerAsk(shown) ? <> · {ownerAsk(shown)}</> : null}</p>
       <ContextLine context={shownContext(detail, current)} compactions={detail?.compactions} />
+      {/* As the context: the detail's once read, so one opened after it left the list is not stale. */}
+      <PullRequestCard list={(detail ?? current).pullRequests} />
       {done && state === "needsYou" && shown.reportSeq !== undefined
         ? <MarkDone key={shown.reportSeq} id={id} report={shown.reportSeq} done={done} onDone={(task, report) => { setMarked({ task, report }); setReload((n) => n + 1); }} /> : null}
       {work}

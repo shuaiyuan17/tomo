@@ -40,6 +40,7 @@ export { planNeedsReason } from "./record-helpers.js";
 import { REPORT_NOTE_EXCERPT, ReportDelivery } from "./report-delivery.js";
 export { REPORT_RETRY_MAX, REPORT_RETRY_MS } from "./report-delivery.js";
 import { IdleReminder } from "./idle-reminder.js";
+import { SlotWaitLog, unreadMessages, type InputWait, type SlotHolders, type UnreadMessages } from "./input-wait.js";
 import { NotifyWakeLimiter } from "./notify-wake.js";
 export { IDLE_RECHECK_MS, PROMPT_CACHE_TTL_MS } from "./idle-reminder.js";
 
@@ -287,6 +288,8 @@ export class SubsessionService {
    * cache it was meant to use is gone by then too).
    */
   private readonly compactRequested = new Map<string, { before?: number; reason?: string }>();
+  /** Finished tasks whose messages wait for a slot, for the log only. */
+  private readonly slotWaits = new SlotWaitLog(() => this.now());
   /**
    * Per task, the SDK auto-compactions noted in this process whose task-record
    * reminder no turn has carried to its end yet (noteAutoCompaction). Also
@@ -631,6 +634,7 @@ export class SubsessionService {
     } });
     if (!outcome.ok || !outcome.changed) return outcome;
     this.continueOwed.delete(id);
+    this.slotWaits.forget(id);
     this.safely(() => this.deps.removeCronJobs(outcome.record.sessionKey), "remove cron jobs");
     const stopper = outcome.record.backend === "managed" ? this.deps.managedCleanup?.() ?? this.backendFor(outcome.record) : this.backendFor(outcome.record);
     await stopper.stop(outcome.record, STOP_TIMEOUT_MS).catch((err) => {
@@ -2348,7 +2352,10 @@ export class SubsessionService {
   private kick(id: string): void {
     // Closed until start(): start() kicks every task with a turn owed.
     if (!this.open || this.driving.has(id) || this.settleTimers.has(id) || this.registryHeld.has(id) || this.deps.isStopping()) return;
-    if (this.waitsForSlot(id)) return;
+    if (this.waitsForSlot(id)) {
+      this.logSlotWait(id);
+      return;
+    }
     this.driving.add(id);
     let threw = false;
     void this.drive(id)
@@ -2386,7 +2393,60 @@ export class SubsessionService {
    * finish and reopen the task, which is active again with no new start).
    */
   private busyCount(tasks: readonly SubsessionRecord[]): number {
-    return tasks.filter((t) => t.status === "active" || ((t.status === "finished" || t.status === "waiting") && this.driving.has(t.id))).length;
+    return this.busyTasks(tasks).length;
+  }
+
+  private busyTasks(tasks: readonly SubsessionRecord[]): SubsessionRecord[] {
+    return tasks.filter((t) => t.status === "active" || ((t.status === "finished" || t.status === "waiting") && this.driving.has(t.id)));
+  }
+
+  private logSlotWait(id: string): void {
+    this.safely(() => {
+      const holders = this.busyTasks(this.store.list()).map((t) => t.id).filter((other) => other !== id);
+      this.slotWaits.waiting(id, holders, this.store.get(id)?.pendingInput.length ?? 0);
+    }, "log a wait for a slot");
+  }
+
+  /**
+   * The messages a task has been sent and not read, and what they wait for
+   * (task_message's answer, task_status). Undefined when there are none, or
+   * the task has ended. Display only: nothing is decided on it, and it never
+   * throws (a message already on the task must not be reported as failed).
+   */
+  unread(id: string): UnreadMessages | undefined {
+    try {
+      const record = this.store.get(id);
+      if (!record || TERMINAL_STATUSES.has(record.status)) return undefined;
+      const messages = unreadMessages(record, this.inflight.get(id)?.through ?? 0);
+      return messages.length > 0 ? { messages, wait: this.inputWait(record) } : undefined;
+    } catch (err) {
+      log.warn({ err, id }, "Could not tell what a sub-session has not read");
+      return undefined;
+    }
+  }
+
+  private inputWait(record: SubsessionRecord): InputWait {
+    const id = record.id;
+    // Also while the turn that asked still runs: what comes in now is held with the question.
+    if (record.status === "waiting" && record.waitingOn === "owner") return { on: "owner", asked: record.askViaMain !== undefined };
+    const turn = this.inflight.get(id);
+    if (turn?.interruptible) return { on: "turn" };
+    const compacting = turn !== undefined || (this.driving.has(id) && this.compactRequested.has(id));
+    if (record.status === "finished" && lastInputSeq(record) <= (record.heldThrough ?? 0)) return { on: "owner", asked: false };
+    const holders = this.slotHoldersAhead(record);
+    if (compacting) return { on: "compact", ...(holders ? { holders } : {}) };
+    if (this.registryHeld.has(id) || this.settleTimers.has(id)) return { on: "retry" };
+    return holders ? { on: "slot", holders } : { on: "turn" };
+  }
+
+  /** Who holds the slots, when every one is taken and this task's next turn needs one. */
+  private slotHoldersAhead(record: SubsessionRecord): SlotHolders | undefined {
+    const needs = record.status === "queued" ? !hasNewOwnerInput(record) : this.waitsForSlot(record.id, true);
+    if (!needs) return undefined;
+    const busy = this.busyTasks(this.store.list()).filter((t) => t.id !== record.id);
+    if (busy.length < this.deps.config().maxRunning) return undefined;
+    const own = busy.filter((t) => t.parentKey === record.parentKey);
+    return { ids: own.map((t) => t.id), others: busy.length - own.length };
   }
 
   /**
@@ -2441,7 +2501,10 @@ export class SubsessionService {
       const turn = this.plan(record);
       if (!turn) return;
       // A note that came in during the last turn waits for a slot like any other.
-      if (this.waitsForSlot(id, true)) return;
+      if (this.waitsForSlot(id, true)) {
+        this.logSlotWait(id);
+        return;
+      }
       if (this.mayRun(record) !== "run") return;
       // A turn the task gives itself (a continue, a check-back, its start)
       // first passes the wall-clock cap and the quota gate.
@@ -2461,6 +2524,7 @@ export class SubsessionService {
       // before it: its inputs, and a "continue" owed, leave with the write
       // that records its result (a retry after a failed write finds them).
       this.tally.delete(id);
+      if (turn.kind !== "compact") this.slotWaits.delivered(id, record.pendingInput.length);
       // A compact asked for while it was idle: not if it got busy since (its
       // own background work, a turn from elsewhere) while this driver waited.
       // A compactPending of its own then waits for a turn the task has anyway.

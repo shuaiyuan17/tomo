@@ -73,14 +73,15 @@ const SPELLINGS: Array<[string, (p: string) => string]> = [
 /** Does this host have the aliases, and does realpath(3) leave them as typed? */
 const aliases = process.platform === "darwin" && existsSync(DATA + OUTSIDE) && realpathSync.native(DATA + OUTSIDE) !== OUTSIDE;
 
-describe.each(SPELLINGS)("%s", (_name, spell) => {
+describe.each(SPELLINGS)("%s", (name, spell) => {
+  // Without a firmlink this one climbs to a name under /System that does not exist: no file, nothing to refuse.
+  const nothingThere = !aliases && name.startsWith("two ..");
   it.skipIf(!aliases)("is the same file (or the rest proves nothing)", () => {
     expect(readFileSync(spell(OUTSIDE), "utf8")).toBe("x");
   });
 
-  it.each([["private memory", PRIVATE], ["the config file", CONFIG], ["Tomo's state", STATE], ["a file outside the workspace", OUTSIDE]])(
+  it.skipIf(nothingThere).each([["private memory", PRIVATE], ["the config file", CONFIG], ["Tomo's state", STATE], ["a file outside the workspace", OUTSIDE]])(
     "does not open %s to a group's file tools", (_what, file) => {
-      // Without the firmlink (Linux) `..` climbs out of names that do not exist; nothing to read there.
       const path = spell(file);
       expect(allowed("Read", { file_path: path })).toBe(false);
       expect(allowed("Write", { file_path: path, content: "x" })).toBe(false);
@@ -140,6 +141,29 @@ describe("a path that is one file to the guard and another to the program that o
     expect(opens(p)).toEqual(nothing);
     expect(kernelRealPath(p)).toBeNull();
   });
+
+  it.each([["a space", " "], ["a tab", "\t"], ["a newline", "\n"], ["a no-break space", "\u00a0"]])(
+    "%s before the path, which the CLI trims after the hook has seen it", (_what, pad) => {
+      const everywhere = privateMemoryGate(GROUP, () => "group-session", undefined, accessFrom(() => ({ groups: { [GROUP]: { extraRead: [], extraWrite: [], unsandboxed: true } } })));
+      const dir = dirname(PRIVATE);
+      const searches: Array<[string, Record<string, unknown>]> = [
+        ["Grep", { path: pad + dir, pattern: "x" }],
+        ["Grep", { path: pad + dir, pattern: "x", glob: "*.md" }],
+        ["Grep", { path: `${pad}~`, pattern: "x" }],
+        ["Grep", { path: `${pad}memory/private`, pattern: "x" }],
+        ["Glob", { path: pad + dir, pattern: "*" }],
+        ["Glob", { path: pad + fx.ws, pattern: "memory/private/*.md" }],
+        ["Glob", { pattern: `${pad}${dir}/*` }],
+        ["Glob", { path: "/tmp", pattern: `${pad}${dir}/*` }],
+        ["Grep", { path: "/tmp", pattern: "x", glob: `${pad}${dir}/*` }],
+        ["LS", { path: pad + dir }],
+      ];
+      for (const [tool, input] of searches) {
+        expect(allowed(tool, input), JSON.stringify(input)).toBe(false);
+        expect((everywhere(claudeToolCall(tool, input)) as GateDecision).allow, JSON.stringify(input)).toBe(false);
+      }
+      expect(landsIn(pad + OUTSIDE, [OUTSIDE], fx.ws, false)).toBe(true);
+    });
 
   it.skipIf(!aliases)("the long name alone is not such a path", () => {
     expect(isAmbiguousPath(DATA + OWN, fx.ws)).toBe(false);

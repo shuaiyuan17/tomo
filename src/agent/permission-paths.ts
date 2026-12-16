@@ -173,10 +173,13 @@ function withoutLookupPrefix(segs: string[]): string[] {
  *   where it STANDS. `/System/…/link/../../x` can be a missing system file to
  *   one and the owner's file to the other.
  * - A lookup prefix ({@link hasLookupPrefix}), as typed or once tidied.
+ * - White space around it: the CLI trims a search's `path` after the hook has
+ *   seen it, so ` /x` is a name in the workspace to one and `/x` to the other.
  *
  * A `..` both read alike is an ordinary path.
  */
 export function isAmbiguousPath(p: string, cwd: string): boolean {
+  if (p.trim() !== p) return true;
   const tidy = abs(p, cwd);
   if (hasLookupPrefix(p) || hasLookupPrefix(tidy)) return true;
   return hasTraversalSegment(p) && realResolve(p, cwd, true) !== realResolve(tidy, cwd, true);

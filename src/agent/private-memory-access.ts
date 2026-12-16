@@ -334,6 +334,8 @@ export function callReachesPrivateMemory(
  * same file to everyone who opens it ({@link isAmbiguousPath})?
  */
 export function callNamesAmbiguousPath(call: ToolCall, cwd: string): boolean {
+  const pattern = call.kind === "glob" ? call.pattern : call.kind === "grep" ? call.glob : undefined;
+  if (pattern !== undefined && pattern.trim() !== pattern) return true;
   const paths = isSearchCall(call) ? [effectiveSearchRoot(call, cwd), call.path ?? ""] : namedPaths(call);
   return paths.some((p) => p !== "" && isAmbiguousPath(expandTilde(p), cwd));
 }

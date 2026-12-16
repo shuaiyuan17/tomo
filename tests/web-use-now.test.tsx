@@ -4,7 +4,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import type { SubagentPage, WebTask } from "../src/web/protocol.js";
 import { SubagentView } from "../web/src/subagent-view.js";
-import { useItemTime, useNow } from "../web/src/use-now.js";
+import { useItemTime, useMinutesSince, useNow } from "../web/src/use-now.js";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -92,4 +92,20 @@ it("updates a Shelf timestamp by seconds only during its first minute", () => {
   expect(renders).toBe(firstMinute);
   act(() => { vi.advanceTimersByTime(1_000); });
   expect(host.textContent).toBe("120000");
+});
+
+it("counts whole minutes since a time, all rows on one timer, and renders only when the number changes", () => {
+  vi.useFakeTimers();
+  const at = Date.now() - 58_000;
+  let renders = 0;
+  function Age({ since }: { since: number }) { renders++; return <i>{useMinutesSince(since)} </i>; }
+  act(() => root.render(<><Age since={at} /><Age since={at} /><Age since={at + 3_600_000} /></>));
+  expect(vi.getTimerCount()).toBe(1);
+  expect(host.textContent).toBe("0 0 0 ");
+  act(() => { vi.advanceTimersByTime(1_000); });
+  expect(renders).toBe(3);
+  act(() => { vi.advanceTimersByTime(1_000); });
+  expect(host.textContent).toBe("1 1 0 ");
+  act(() => { vi.advanceTimersByTime(59_000); });
+  expect(renders).toBe(5);
 });

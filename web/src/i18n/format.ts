@@ -55,8 +55,17 @@ export function formatCompact(value: number, maximumFractionDigits = 1): string 
 }
 
 /** 2, "hour" → "2h" / "2小时". */
-export function formatUnit(value: number, unit: "day" | "hour" | "minute" | "second" | "millisecond", unitDisplay: "narrow" | "short" | "long" = "narrow", minimumIntegerDigits?: number): string {
+export function formatUnit(value: number, unit: "week" | "day" | "hour" | "minute" | "second" | "millisecond", unitDisplay: "narrow" | "short" | "long" = "narrow", minimumIntegerDigits?: number): string {
   return formatNumber(value, { style: "unit", unit, unitDisplay, ...(minimumIntegerDigits ? { minimumIntegerDigits } : {}) });
+}
+
+/** How long ago, in whole minutes, as the largest whole unit up to weeks: "11m", "3h", "1d", "2w" / "11分钟". */
+export function formatAge(minutes: number): string {
+  if (minutes < 60) return formatUnit(minutes, "minute");
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return formatUnit(hours, "hour");
+  const days = Math.floor(hours / 24);
+  return days < 7 ? formatUnit(days, "day") : formatUnit(Math.floor(days / 7), "week");
 }
 
 /** Two units of one span ("2h 14m" / "2小时14分钟"). */

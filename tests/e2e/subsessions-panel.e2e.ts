@@ -399,3 +399,26 @@ it("shows the pull requests a task opened: a chip opens the request only, and th
   expect(blocked).toEqual([]);
   status.mockRestore();
 });
+
+it("a row says how long ago the task was active, whole at the end of the title's first line, in the narrowest rail too", async () => {
+  const title = "Audit every place a live transcript could be clobbered by a second writer during a restart, and again after it";
+  expect(agent.subsessions!.spawn("dm:owner", { title, brief: "x" }).ok).toBe(true);
+  const task = { id: "s1", title, status: "finished", working: false, createdAt: 1, lastActivityAt: Date.now() - 26 * 3_600_000, endedAt: Date.now(), activeMs: 0, revision: 1, writable: true };
+  await page.route("**/api/v1/subsessions", (route) => route.fulfill({ json: { available: true, tasks: [task] } }));
+  watchBus.publish({ type: "subsessions" } as never);
+  await page.getByRole("button", { name: /^Tasks/ }).click();
+  const row = rail().locator('[data-subsession-row="s1"]');
+  await browserExpect(row.locator("[data-row-last-active]")).toHaveText("1d");
+  for (const width of ["", "280px"]) {
+    await page.locator("#tasks-rail").evaluate((el, w) => { if (w) (el as HTMLElement).style.width = w; }, width);
+    const seen = await row.getByRole("button").evaluate((button) => {
+      const time = button.querySelector<HTMLElement>("[data-row-last-active]")!, name = button.querySelector<HTMLElement>("[data-row-title]")!;
+      const line = document.createRange(); line.selectNodeContents(name);
+      const t = time.getBoundingClientRect(), n = name.getBoundingClientRect(), first = line.getClientRects()[0], b = button.getBoundingClientRect();
+      return { apart: t.left - n.right, end: b.right - t.right, offLine: Math.abs((t.top + t.bottom) / 2 - (first.top + first.bottom) / 2), whole: time.scrollWidth <= Math.ceil(t.width) && t.height < 21,
+        titleLines: Math.round(n.height / 19.5), under: button.querySelector("[data-row-meta]")!.getBoundingClientRect().top >= n.bottom };
+    });
+    expect(seen).toEqual({ apart: 8, end: 10, offLine: expect.any(Number), whole: true, titleLines: 2, under: true });
+    expect(seen.offLine).toBeLessThanOrEqual(1);
+  }
+});

@@ -45,6 +45,11 @@ export const cost = {
     largest_other: "{{count}} 轮中最贵的 {{top}} 轮：占当天的 {{share}}%。",
     subagents: "每轮的金额包含运行期间完成的 subagent。",
   },
+  byModel: {
+    heading: "按模型", label: "按模型的费用", unknown: "没记录模型", turns: "轮数",
+    input: "输入", output: "输出", cacheRead: "缓存读取", cacheWrite: "缓存写入",
+    more_other: "再显示 {{count}} 个（{{cost}}）",
+  },
   period: {
     cloud: "云端任务", cloudLabel: "按云端任务的花费",
     cloudTotal: "共 {{total}}，从你的 API key 实际扣费。不含在本页其他金额里，那些是估算。",

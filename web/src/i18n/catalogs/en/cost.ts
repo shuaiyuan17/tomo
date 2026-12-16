@@ -43,6 +43,11 @@ export const cost = {
     largest_one: "The {{top}} largest of {{count}} turn: {{share}}% of the day.", largest_other: "The {{top}} largest of {{count}} turns: {{share}}% of the day.",
     subagents: " A turn's figure includes subagents that finished while it ran.",
   },
+  byModel: {
+    heading: "By model", label: "Cost by model", unknown: "Model not recorded", turns: "Turns",
+    input: "Input", output: "Output", cacheRead: "Cache read", cacheWrite: "Cache write",
+    more_one: "Show {{count}} more ({{cost}})", more_other: "Show {{count}} more ({{cost}})",
+  },
   period: {
     cloud: "Cloud tasks", cloudLabel: "Spend by cloud task",
     cloudTotal: "{{total}} billed to your API key. Not in the other figures on this page, which are estimates.",

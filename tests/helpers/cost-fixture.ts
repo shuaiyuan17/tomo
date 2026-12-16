@@ -117,6 +117,7 @@ export function seedCostLedger(tomoHome: string, options: CostFixtureOptions = {
     rows.push(...taskRows(now, Math.min(days, 10), options.seed ?? 7).filter((r) => r.ts >= first.getTime()));
   }
   rows.sort((a, b) => a.ts - b.ts);
+  splitByModel(rows, options.seed ?? 7);
   const dir = usageDataDir(tomoHome);
   mkdirSync(dir, { recursive: true });
   for (const row of rows) appendFileSync(join(dir, ledgerFileName(row.ts)), JSON.stringify(row) + "\n");
@@ -128,6 +129,41 @@ export function seedCostLedger(tomoHome: string, options: CostFixtureOptions = {
     ] }) + "\n");
   }
   return rows;
+}
+
+/** Input, output, cache read and cache write tokens a dollar of each model buys in the fixture: made up, only their proportions are lifelike. */
+const PER_DOLLAR = {
+  "claude-opus-5-5": [900, 9_000, 900_000, 24_000],
+  "claude-fable-5-2": [300, 4_000, 420_000, 11_000],
+  "claude-sonnet-5-5": [2_000, 21_000, 1_700_000, 50_000],
+  "claude-haiku-5-5": [60_000, 40_000, 3_000_000, 120_000],
+  "claude-opus-5": [900, 9_000, 900_000, 24_000],
+  "claude-sonnet-5": [2_000, 21_000, 1_700_000, 50_000],
+} as const;
+
+/**
+ * Gives each row its per-model split, on its own random stream: mostly one
+ * main model, sub-sessions often on another, cron jobs on a cheaper one, a
+ * small helper model beside some turns, an older model now and then. History
+ * from the activity log has none, and neither has the odd resumed turn.
+ */
+function splitByModel(rows: UsageLedgerRow[], seed: number): void {
+  const random = rng(seed * 17 + 3);
+  type Model = keyof typeof PER_DOLLAR;
+  const usage = (model: Model, costUsd: number) => {
+    const [input, output, cacheRead, cacheCreated] = PER_DOLLAR[model].map((n) => Math.round(n * costUsd));
+    return { input, output, cacheRead, cacheCreated, webSearch: 0, costUsd };
+  };
+  for (const row of rows) {
+    const roll = random();
+    const helper = random();
+    if (row.backfilled || (row.source === "background" && roll < 0.06)) continue;
+    const main: Model = row.source === "task" ? (roll < 0.55 ? "claude-fable-5-2" : "claude-opus-5-5")
+      : row.source === "cron" ? (roll < 0.6 ? "claude-sonnet-5-5" : "claude-opus-5-5")
+      : roll > 0.985 ? "claude-sonnet-5" : roll > 0.97 ? "claude-opus-5" : "claude-opus-5-5";
+    const side = helper < 0.3 ? Math.round(row.costUsd * 200) / 10_000 : 0;
+    row.models = { [main]: usage(main, row.costUsd - side), ...(side > 0 ? { "claude-haiku-5-5": usage("claude-haiku-5-5", side) } : {}) };
+  }
 }
 
 const RELAY_REPORT = "A sub-session finished; its report is in a note above. Tell the owner the result in a few lines, in your own words";

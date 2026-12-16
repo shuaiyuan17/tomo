@@ -300,8 +300,9 @@ describe("the starter room", () => {
     for (const kind of [cast.tomo!.kind, cast.visitors!.kind, ...Object.values(cast.visitors!.kinds!), cast.pet!.kind]) expect(layoutKind(STARTER_SCENE, kind, kind)).not.toBeNull();
     for (const part of all) if (part.kind) expect(STARTER_SCENE.kinds![part.kind]).toBeDefined();
   });
-  it("uses every part of the format at least once (it is the worked example), except a picture", () => {
-    for (const shape of SHAPES) expect(all.some((p) => p.shape === shape)).toBe(true);
+  it("uses every part of the format at least once (it is the worked example), except a picture and the later round shapes", () => {
+    // It is never changed for a new shape: a home still on an older copy of it would stop being known as the starter. The skill shows those instead.
+    for (const shape of SHAPES.filter((s) => s !== "rounded-box" && s !== "capsule")) expect(all.some((p) => p.shape === shape)).toBe(true);
     for (const reaction of REACTIONS) expect(all.some((p) => p.reactions?.some((r) => r.do === reaction))).toBe(true);
     expect(all.some((p) => p.window)).toBe(true);
     expect(all.some((p) => p.kind && p.scale !== undefined)).toBe(true);

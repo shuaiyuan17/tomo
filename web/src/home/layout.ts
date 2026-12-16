@@ -30,6 +30,8 @@ export interface LayoutNode {
   key: string;
   type: NodeType;
   shape?: HomeShape;
+  /** A sphere, cylinder or cone drawn round, not faceted. */
+  smooth?: boolean;
   /** The mesh's size (shape, panel, window); unused for a group. */
   size: Vec3;
   /** Uniform scale of the node's content (its mesh and its parts). */
@@ -108,7 +110,7 @@ function layoutPart(part: HomePart, key: string, depth: number, ctx: Context): L
     key, type, size: part.size ?? ONE, scale: part.scale ?? 1, at: part.at ?? ZERO, turn: part.turn ?? ZERO,
     color: part.color ?? (type === "sign" ? DEFAULT_SIGN_COLOR : type === "window" ? DEFAULT_WINDOW_FRAME : DEFAULT_COLOR), reactions: part.reactions ?? [],
     children: [], carried: [], box: EMPTY_BOX,
-    ...(part.shape ? { shape: part.shape } : {}), ...(part.picture ? { picture: part.picture } : {}),
+    ...(part.shape ? { shape: part.shape } : {}), ...(part.shape && part.smooth ? { smooth: true } : {}), ...(part.picture ? { picture: part.picture } : {}),
     ...(type === "sign" ? { sign: part.sign, background: part.background ?? DEFAULT_SIGN_BACKGROUND } : {}),
   };
   // Only a part that is nothing else is a kind instance (one of shape / kind / picture / sign says what it is).

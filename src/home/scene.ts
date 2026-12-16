@@ -60,8 +60,15 @@ const vec3 = z.tuple([coord, coord, coord]);
 const size3 = z.tuple([z.number().finite().min(0.01).max(SIZE_MAX), z.number().finite().min(0.01).max(SIZE_MAX), z.number().finite().min(0.01).max(SIZE_MAX)]);
 const degrees = z.number().finite().min(-360).max(360);
 
-export const SHAPES = ["box", "cylinder", "cone", "sphere"] as const;
+/**
+ * Every shape fills its `size` exactly. `rounded-box` and `capsule` are
+ * always smooth, and their round edges are never stretched, whatever the
+ * size: see geometry.ts edgeRadius.
+ */
+export const SHAPES = ["box", "cylinder", "cone", "sphere", "rounded-box", "capsule"] as const;
 export type HomeShape = typeof SHAPES[number];
+/** The shapes `smooth` changes; on anything else it does nothing (check.ts says so). */
+export const SMOOTHABLE: readonly HomeShape[] = ["cylinder", "cone", "sphere"];
 
 /**
  * What is true right now, as a scene can ask it. Closed list; `not:` in front
@@ -149,8 +156,10 @@ export interface HomePart {
    * thickness]; `color` is the frame.
    */
   window?: true;
-  /** Bounding size [width, height, depth] of a shape or panel. A cylinder or cone stands on its base; a sphere is faceted. Default [1, 1, 1]. Not for groups or kind instances: see `scale`. */
+  /** Bounding size [width, height, depth] of a shape or panel. A cylinder or cone stands on its base; a sphere is faceted unless `smooth`. Default [1, 1, 1]. Not for groups or kind instances: see `scale`. */
   size?: [number, number, number];
+  /** A sphere, cylinder or cone drawn round instead of faceted (SMOOTHABLE). This part only: not passed on to `parts`. */
+  smooth?: boolean;
   /** Makes this part and everything in it uniformly bigger or smaller (0.1–10, default 1). */
   scale?: number;
   /** Where its base centre is, relative to its parent (the room for a top-level object). Default [0, 0, 0]. */
@@ -173,6 +182,7 @@ const partFields = {
   background: color.optional(),
   window: z.literal(true).optional(),
   size: size3.optional(),
+  smooth: z.boolean().optional(),
   scale: z.number().finite().min(0.1).max(10).optional(),
   at: vec3.optional(),
   turn: z.tuple([degrees, degrees, degrees]).optional(),

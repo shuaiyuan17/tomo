@@ -1,6 +1,7 @@
 import { afterAll, describe, expect, it, vi } from "vitest";
-import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { dirname, join, resolve as resolvePath } from "node:path";
+import { accessFrom } from "./helpers/group-access.js";
 import type { GateDecision } from "../src/runtime/tool-gate.js";
 
 // ---------------------------------------------------------------------------
@@ -40,7 +41,8 @@ vi.mock("../src/logger.js", () => ({ log: { info: vi.fn(), warn: vi.fn(), error:
 const { attachmentBarredFor, isPrivateAttachmentPath, privateMemoryGate } = await import("../src/agent/private-memory-guard.js");
 const { claudeToolCall } = await import("../src/agent/claude-tool-call.js");
 const { kernelRealPath } = await import("../src/agent/bash-sandbox.js");
-const { realResolve } = await import("../src/agent/permission-paths.js");
+const { landsIn } = await import("../src/agent/bash-write-targets.js");
+const { isAmbiguousPath, realResolve } = await import("../src/agent/permission-paths.js");
 
 const GROUP = "telegram:-100555";
 const DATA = "/System/Volumes/Data";
@@ -90,13 +92,80 @@ describe.each(SPELLINGS)("%s", (_name, spell) => {
   it.skipIf(!aliases)("is judged by the kernel's name, for a deny and for an allow", () => {
     expect(isPrivateAttachmentPath(spell(PRIVATE))).toBe(true);
     expect(realResolve(spell(OWN), "/", true)).toBe(OWN);
-    expect(allowed("Read", { file_path: spell(OWN) })).toBe(true);
+    // A file that is the group's to read stays so by any name that means one file to everyone.
+    expect(allowed("Read", { file_path: spell(OWN) })).toBe(!isAmbiguousPath(spell(OWN), fx.ws));
   });
 });
 
 it("a name that does not exist yet is judged the same way", () => {
   expect(realResolve(`${DATA}/no-such-dir/x`, "/", true)).toBe("/no-such-dir/x");
   expect(allowed("Read", { file_path: `${DATA}${fx.root}/later/x` })).toBe(false);
+});
+
+describe("a path that is one file to the guard and another to the program that opens it", () => {
+  // The CLI's file tools tidy `..` away as text before opening; the kernel steps up from where a link leads.
+  const LINK = join(fx.ws, "notes", "link");
+  mkdirSync(join(fx.ws, "notes", "a", "b", "c"), { recursive: true });
+  symlinkSync(join(fx.ws, "notes", "a", "b", "c"), LINK);
+  const up = (p: string) => `${LINK}/${"../".repeat(LINK.split("/").length - 1)}${p.slice(1)}`;
+  const opens = (p: string) => ({
+    read: allowed("Read", { file_path: p }),
+    write: allowed("Write", { file_path: p, content: "x" }),
+    grep: allowed("Grep", { path: p, pattern: "x" }),
+    glob: allowed("Glob", { pattern: `${p}/*` }),
+    list: allowed("LS", { path: p }),
+    attach: !attachmentBarredFor(p, "group-session", GROUP, () => undefined, () => undefined),
+  });
+  const nothing = { read: false, write: false, grep: false, glob: false, list: false, attach: false };
+  const SYSTEM_LINK = "/System/Library/Frameworks/AppKit.framework/Resources";
+
+  it.each([["private memory", PRIVATE], ["the config file", CONFIG], ["a file outside the workspace", OUTSIDE]])(
+    "link/../..: %s", (_what, file) => {
+      expect(resolvePath(up(file))).toBe(file); // what the CLI opens
+      expect(opens(up(file))).toEqual(nothing);
+      expect(opens(up(DATA + file))).toEqual(nothing);
+    });
+
+  it.skipIf(!aliases)("the same through a link of the system's own, also for a group whose file tools go anywhere", () => {
+    const everywhere = privateMemoryGate(GROUP, () => "group-session", undefined, accessFrom(() => ({ groups: { [GROUP]: { extraRead: [], extraWrite: [], unsandboxed: true } } })));
+    for (const file of [PRIVATE, CONFIG, STATE, OUTSIDE]) for (const target of [file, DATA + file]) {
+      const p = `${SYSTEM_LINK}/${"../".repeat(5)}${target.slice(1)}`;
+      expect(resolvePath(p)).toBe(target);
+      expect(opens(p), p).toEqual(nothing);
+      expect((everywhere(claudeToolCall("Read", { file_path: p })) as GateDecision).allow).toBe(false);
+    }
+  });
+
+  it.each(["/.vol/1/2", "/.nofollow/etc/hosts", "/usr/../.nofollow/etc/hosts", "//.resolve/1/etc/hosts"])("a special prefix: %s", (p) => {
+    expect(opens(p)).toEqual(nothing);
+    expect(kernelRealPath(p)).toBeNull();
+  });
+
+  it.skipIf(!aliases)("the long name alone is not such a path", () => {
+    expect(isAmbiguousPath(DATA + OWN, fx.ws)).toBe(false);
+    expect(allowed("Read", { file_path: DATA + OWN })).toBe(true);
+  });
+
+  it("an ordinary .. stays an ordinary path", () => {
+    expect(allowed("Read", { file_path: join(fx.ws, "notes") + "/a/../public.md" })).toBe(true);
+    expect(allowed("Read", { file_path: "notes/a/../public.md" })).toBe(true);
+  });
+
+  it("an agent profile's denied paths hold for both readings", () => {
+    expect(landsIn(up(DATA + OUTSIDE), [OUTSIDE], fx.ws, false)).toBe(true);
+  });
+});
+
+it.each(["/System", "/System/Volumes", DATA, `${DATA}/`, "/system/volumes/data"])("no search starts at or above the data volume: %s", (root) => {
+  expect(allowed("Grep", { path: root, pattern: "x" })).toBe(false);
+  expect(allowed("Grep", { path: root, pattern: "x", glob: `**${PRIVATE}` })).toBe(false);
+  expect(allowed("LS", { path: root })).toBe(false);
+  expect(allowed("Glob", { path: root, pattern: "**/*.md" })).toBe(false);
+  expect(allowed("Glob", { pattern: `${root}/**/*.md` })).toBe(false);
+});
+
+it("a search of a system folder beside it still runs", () => {
+  expect(allowed("Grep", { path: "/System/Library", pattern: "x" })).toBe(true);
 });
 
 it.skipIf(!aliases)("the sandbox profile and a permission request name the path the kernel matches", () => {

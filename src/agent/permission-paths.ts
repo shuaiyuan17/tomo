@@ -147,6 +147,13 @@ export function kernelName(real: string): string {
 
 /** Path prefixes the kernel takes as instructions, not names (`/.nofollow/Users/x`
  *  opens `/Users/x`), and `realpath(3)` hands back as typed. */
+const LOOKUP_PREFIX = /^\/+(?:\.\/+)*\.(?:nofollow|resolve|vol)(?:\/|$)/i;
+
+/** Does `p` start with one, or name a file by number (`/.vol/<volume>/<inode>`)? */
+export function hasLookupPrefix(p: string): boolean {
+  return LOOKUP_PREFIX.test(p);
+}
+
 function withoutLookupPrefix(segs: string[]): string[] {
   let at = 0;
   for (;;) {
@@ -155,6 +162,30 @@ function withoutLookupPrefix(segs: string[]): string[] {
     else if (seg === ".resolve") at += 2;
     else return segs.slice(at);
   }
+}
+
+/**
+ * May two programs open two different files for `p`? Such a path is refused
+ * on a barred turn, because judging it says nothing about what is read.
+ *
+ * - A `..` after a symlink: the kernel steps up from where the link LEADS, a
+ *   program that tidies the text first (the CLI's own file tools do) from
+ *   where it STANDS. `/System/…/link/../../x` can be a missing system file to
+ *   one and the owner's file to the other.
+ * - A lookup prefix ({@link hasLookupPrefix}), as typed or once tidied.
+ *
+ * A `..` both read alike is an ordinary path.
+ */
+export function isAmbiguousPath(p: string, cwd: string): boolean {
+  const tidy = abs(p, cwd);
+  if (hasLookupPrefix(p) || hasLookupPrefix(tidy)) return true;
+  return hasTraversalSegment(p) && realResolve(p, cwd, true) !== realResolve(tidy, cwd, true);
+}
+
+/** `dir` by the data volume's own path too: a search rooted at or above that
+ *  volume's mount point walks into `dir` without ever naming it. */
+export function withDataVolumeName(dir: string): string[] {
+  return DATA_VOLUME.test(dir) ? [dir] : [dir, `/System/Volumes/Data${dir}`];
 }
 
 /** How many symlink hops to follow before giving up, so a link cycle cannot
@@ -198,7 +229,8 @@ export function realResolve(p: string, cwd: string, canonical = false): string |
   // `link -> memory/private/sub` is `<ws>/secret.png` to path.resolve and
   // `memory/private/secret.png` to open(2). The walk below resolves in the
   // kernel's order instead.
-  const real = walkReal(isAbsolute(p) ? p : `${cwd}/${p}`, rp, { hops: 0 });
+  const raw = isAbsolute(p) ? p : `${cwd}/${p}`;
+  const real = walkReal(canonical ? `/${withoutLookupPrefix(raw.split(/\/+/).filter((s) => s !== "" && s !== ".")).join("/")}` : raw, rp, { hops: 0 });
   // Once more for a part that does not exist (yet), where there was no file to
   // compare: whatever it becomes is not system content under that name.
   return canonical && real !== null ? real.replace(DATA_VOLUME, "") : real;
@@ -221,7 +253,7 @@ function walkReal(
   state: { hops: number },
 ): string | null {
   // `/` only: on POSIX `\` is part of a name, never a separator.
-  const segs = withoutLookupPrefix(raw.split(/\/+/).filter((s) => s !== "" && s !== "."));
+  const segs = raw.split(/\/+/).filter((s) => s !== "" && s !== ".");
   let current = "/";
   let exists = true;
   for (let i = 0; i < segs.length; i++) {

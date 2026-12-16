@@ -659,8 +659,10 @@ export function landsIn(p: string, roots: string[], cwd: string, includeAncestor
   const expanded = expandTilde(p);
   const lexical = abs(expanded, cwd);
   const real = realResolve(expanded, cwd, true);
+  // A program that tidies `..` away before it opens the file lands here instead.
+  const tidied = lexical === expanded ? real : realResolve(lexical, cwd, true);
   return roots.some((root) => rootSpellings(root, cwd, true).some((r) => {
-    if (isInside(lexical, r)) return true;
+    if (isInside(lexical, r) || (tidied !== null && isInside(tidied, r))) return true;
     if (real !== null && isInside(real, r)) return true;
     if (!includeAncestors) return false;
     return isInside(r, lexical) || (real !== null && isInside(r, real));

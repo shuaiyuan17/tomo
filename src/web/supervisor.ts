@@ -45,6 +45,8 @@ export interface WebSupervisorOptions extends WebDataOptions {
   skills?: () => Promise<WebSkillsLive | undefined>;
   /** Reconnect one MCP server on the owner conversation's live session. */
   mcpReconnect?: (server: string) => Promise<WebMcpReconnectResult["outcome"] | "busy">;
+  /** A browser read the owner's sub-sessions: somebody is looking (Agent.subsessionsViewed). */
+  subsessionsViewed?: () => void;
   diagnostic?: (message: string, level?: DiagnosticLevel) => void;
 }
 /** Internal timing/entry overrides allow real-process failure tests without
@@ -520,8 +522,8 @@ export class WebSupervisor implements WebLifecycle {
           }
           if (input.method === "model") return this.channel.model(input.sessionId);
           if (input.method === "voice") return this.channel.voiceSettings();
-          if (input.method === "subsessions") return this.channel.subsessionList(input.query);
-          if (input.method === "subsession") return this.channel.subsession(input.id);
+          if (input.method === "subsessions") { this.options.subsessionsViewed?.(); return this.channel.subsessionList(input.query); }
+          if (input.method === "subsession") { this.options.subsessionsViewed?.(); return this.channel.subsession(input.id); }
           if (input.method === "subsession-message") {
             if (input.epoch !== this.channel.events.epoch) throw new WebError(409, "epoch_changed");
             return this.channel.messageSubsession(input.id, input.input);

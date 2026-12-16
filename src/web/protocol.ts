@@ -157,6 +157,28 @@ export interface WebSubsession {
    * or the task will not run again.
    */
   context?: { used: number; max?: number };
+  /** The pull and merge requests it opened itself, oldest first (at most 10). Absent when none. */
+  pullRequests?: WebPullRequest[];
+}
+/**
+ * A GitHub pull request or GitLab merge request a task opened. Everything
+ * after `number` is what the host last said, read with the machine's own
+ * `gh` / `glab`: all of it absent while that is not known (not asked yet, the
+ * tool is missing or signed out, no access), when there is only a link.
+ */
+export interface WebPullRequest {
+  /** https, checked: safe to open. */
+  url: string;
+  provider: "github" | "gitlab";
+  /** Shown as #12 (GitHub) or !12 (GitLab). */
+  number: number;
+  state?: "open" | "draft" | "merged" | "closed";
+  /** Its checks (GitHub) or pipeline (GitLab); absent when it has none, and once merged or closed. */
+  ci?: "running" | "passed" | "failed";
+  /** Written by whoever can edit the request: plain text, one line, never markup. */
+  title?: string;
+  additions?: number;
+  deletions?: number;
 }
 /**
  * One compaction of a task's conversation. `by`: "main", its owning session

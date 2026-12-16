@@ -7,6 +7,7 @@ import type { QuotaGateReading } from "../../usage/limits-log.js";
 import { MODEL_ALIASES } from "../../models.js";
 import { DbDamagedError } from "../../db/index.js";
 import { SubsessionStoreError, type CreateTaskInput, type SubsessionStore, type TransitionOptions, type TransitionOutcome } from "./store.js";
+import { addOpenedPullRequests, type OpenedPullRequest } from "./pull-request-refs.js";
 import type { SubsessionEvent } from "./state-machine.js";
 import { ACP_TRAITS, LocalBackend, OPENCODE_TRAITS, UnavailableBackend, type BackendTraits, type TaskBackend, type TaskBackendKind } from "./backend.js";
 import { findSecret } from "../managed/secrets.js";
@@ -3509,6 +3510,26 @@ export class SubsessionService {
       });
     } catch (err) {
       log.warn({ err, id }, "Could not record a sub-session's automatic compaction");
+    }
+  }
+
+  /** A shell call of the task, or of one of its subagents, opened these (pull-request-refs.ts); `at`: when it started. */
+  noteOpenedPullRequests(sessionKey: string, refs: readonly OpenedPullRequest[], at: number): void {
+    const id = taskIdFromSessionKey(sessionKey);
+    if (!id || refs.length === 0) return;
+    try {
+      this.store.update(id, (r) => addOpenedPullRequests(r, refs, at));
+    } catch (err) {
+      log.warn({ err, id }, "Could not record a sub-session's pull request");
+    }
+  }
+
+  /** A pull request read from the task's shell calls turned out not to be its own (pull-request-watch.ts). */
+  forgetPullRequest(id: string, url: string): void {
+    try {
+      this.store.update(id, (r) => { r.openedPullRequests = r.openedPullRequests?.filter((p) => p.url !== url); });
+    } catch (err) {
+      log.warn({ err, id }, "Could not take a pull request off a sub-session");
     }
   }
 

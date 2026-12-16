@@ -2042,6 +2042,22 @@ describe("what a turn reports", () => {
     ]);
   });
 
+  it("hands over the command behind a shell result", async () => {
+    const calls: unknown[] = [];
+    const own = await opened({ open: { onToolResult: (name, _content, _isError, _turn, call) => { calls.push([name, call]); } } });
+    const t = await turn(own, { text: "go" });
+    own.emit("session.tool.input.started", { id: "call_1", name: "shell" });
+    own.emit("session.tool.called", { id: "call_1", input: { command: "gh pr create" } });
+    own.emit("session.tool.success", { id: "call_1", content: [] });
+    own.emit("session.tool.input.started", { id: "call_2", name: "read" });
+    own.emit("session.tool.called", { id: "call_2", input: { command: "not a shell" } });
+    own.emit("session.tool.success", { id: "call_2", content: [] });
+    own.emit("session.execution.succeeded");
+    await t.done;
+    expect(calls).toEqual([["Bash", { command: "gh pr create", startedAt: expect.any(Number) }], ["read", undefined]]);
+    own.session.close();
+  });
+
   it("sums tokens and cost over the steps and reads the context from the host", async () => {
     expect(o.session.lastResult).toBeNull();
     o.host.contextWindow = { measured: 4_321, limit: 128_000 };

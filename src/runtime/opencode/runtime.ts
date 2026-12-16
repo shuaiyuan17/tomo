@@ -69,7 +69,7 @@ import { isTaskSessionKey } from "../../sessions/keys.js";
 import type { ReplyContext } from "../../agent/live-session.js";
 import { SdkResultError } from "../../agent/sdk-result.js";
 import type { UsageRecorder } from "../../usage/ledger.js";
-import type { AgentRuntime } from "../session.js";
+import type { AgentRuntime, ShellCall } from "../session.js";
 import type { NamedGate } from "../tool-gate.js";
 import type { RuntimeTool } from "../types.js";
 import type { StretchForSummary } from "../../lcm/force-compact.js";
@@ -138,7 +138,7 @@ export interface OpencodeOpenRequest {
   showThinking: boolean;
   /** `prepareReplyBlock` of agent/block-render.ts with this session's settings. */
   prepareBlock: PrepareBlock;
-  onToolResult?: (toolName: string, content: unknown, isError: boolean, turn?: ReplyContext) => void;
+  onToolResult?: (toolName: string, content: unknown, isError: boolean, turn?: ReplyContext, call?: ShellCall) => void;
   recordUsage?: UsageRecorder;
 }
 

@@ -100,6 +100,9 @@ export interface SessionTooling {
   reloadSkills(): Promise<boolean>;
 }
 
+/** A finished shell call as its session saw it start: told with its result when the command is known. */
+export interface ShellCall { command: string; startedAt: number }
+
 /**
  * One long-lived conversation with a runtime, as the manager holds it.
  *

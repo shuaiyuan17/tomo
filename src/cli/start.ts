@@ -455,6 +455,7 @@ async function startForeground(): Promise<void> {
         sessionsDir: config.sessionsDir, sdkSessionsDir: config.sdkSessionsDir, tomoHome: config.tomoHome,
         workspaceDir: config.workspaceDir, agentName: config.agentName, locale: config.locale, uploadsEnabled: config.saveInboundImages, fileUploadsEnabled: config.saveInboundFiles, cronDbPath: config.dbPath, backupDir: config.backup.dir ?? undefined, todoLimits: config.todos, mcpStatus: () => agent.readMcpStatuses(), mcpLoaded: () => ({ fingerprints: { ...mcpConfigFingerprints }, missingEnv: Object.fromEntries(Object.entries(mcpMissingEnvVars).map(([k, v]) => [k, [...v]])) }), mcpOAuth: () => agent.mcpOAuthStates(), restart: () => agent.restartFromWeb(), mcpEdit: (edit) => agent.editMcpConfig(edit), mcpLogin: { start: (server) => agent.startMcpLoginFromWeb(server), complete: (redirect) => agent.completeMcpLoginFromWeb(redirect) }, mcpReconnect: (server) => agent.reconnectOwnerMcpServer(server),
         skills: () => agent.readOwnerSkills(),
+        subsessionsViewed: () => agent.subsessionsViewed(),
         diagnostic: (message, level = "info") => log[level](message),
       } satisfies AllDeps<WebSupervisorOptions, "externalOrigin" | "tailnetPairing" | "tailnetOwner" | "assetsDir">);
       web.attach(supervisor);

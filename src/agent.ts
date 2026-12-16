@@ -34,6 +34,9 @@ import { TaskOwnerRouting } from "./agent/subsessions/owner-routing.js";
 import { InboxReplay } from "./agent/inbound-replay.js";
 export { interruptedNoteChunks } from "./agent/inbound-replay.js";
 import { SubsessionStore } from "./agent/subsessions/store.js";
+import { openedPullRequests } from "./agent/subsessions/pull-request-refs.js";
+import { PullRequestClient } from "./agent/subsessions/pull-request-client.js";
+import { PullRequestWatch } from "./agent/subsessions/pull-request-watch.js";
 import { subsessionDetail, subsessionList, subsessionSearch, subsessionView, type SubsessionLive } from "./web/subsessions-view.js";
 import { resolveModelName } from "./models.js";
 import { chooseRuntime, type RuntimeChoice, type RuntimeChoiceInput } from "./runtime/select.js";
@@ -86,6 +89,7 @@ import { log } from "./logger.js";
 import { shortErrorMessage } from "./error-text.js";
 import { startChannels } from "./agent/channel-starter.js";
 import type { ChannelHealth } from "./startup-report.js";
+import type { ShellCall } from "./runtime/session.js";
 import { SteerDeclinedError, TurnInterruptedError, type QueryResult, type ReplyContext, type TurnRequest } from "./agent/live-session.js";
 import { isSilentReply } from "./agent/text-utils.js";
 import { audienceOf, audienceSwitchNote, TurnAudienceRegistry, type OwnerTurnMessage, type TurnOrigin } from "./agent/audience.js";
@@ -678,8 +682,8 @@ export class Agent {
       noteSandboxedCall: (key, text) => this.permissionBroker.noteCall(key, text),
       handleMcpElicitation: (key, request) => this.mcpAuthPrompts.handleMcpElicitation(key, request),
       createUnownedTurnRequest: (key) => this.createUnownedTurnRequest(key),
-      handleToolResult: (key, toolName, content, isError, turn) => {
-        this.handleToolResult(key, toolName, content, isError, turn);
+      handleToolResult: (key, toolName, content, isError, turn, call) => {
+        this.handleToolResult(key, toolName, content, isError, turn, call);
       },
       handleTurnComplete: (key) => {
         this.handleTurnComplete(key);
@@ -776,6 +780,21 @@ export class Agent {
     // The SDK's own compactions of a task's conversation go on its record (a `/compact` turn records its own result).
     if (this.subsessions) {
       const service = this.subsessions;
+      this.pullRequests = new PullRequestWatch({
+        // What the browser may be shown and nothing else: another scope's links are asked about by nobody.
+        tasks: () => {
+          const scope = this.router.ownerSessionKey();
+          if (!scope) return [];
+          // Not read is not empty: what is known is kept, and the watch looks again later.
+          if (!service.available()) throw new Error("the sub-session table is not available");
+          const records = service.list(scope);
+          const shown = new Set(subsessionList(records, scope, Date.now(), () => false).map((task) => task.id));
+          return records.filter((record) => shown.has(record.id));
+        },
+        client: new PullRequestClient(),
+        changed: () => this.tellSubsessionListeners(),
+        notTheTasks: (id, url) => service.forgetPullRequest(id, url),
+      });
       this.detachTaskCompactions = watchBus.subscribe((event) => {
         if (event.type !== "compact" || event.trigger !== "auto" || !event.sessionKey || !isTaskSessionKey(event.sessionKey)) return;
         service.noteAutoCompaction(event.sessionKey, { before: event.preTokens, after: event.postTokens });
@@ -793,7 +812,7 @@ export class Agent {
     const cron = createTaskCronLink(config.dbPath);
     const store = new SubsessionStore(join(config.tomoHome, "data", "subsessions.json"), {
       dbPath: config.dbPath,
-      onChange: () => { for (const listener of this.subsessionListeners) listener(); },
+      onChange: () => { this.tellSubsessionListeners(); this.pullRequests?.tableChanged(); },
     });
     // Built whether or not the switch is on, so a cloud task spawned while it
     // was on keeps its remote session's id and can still be cleaned up; it
@@ -2474,6 +2493,11 @@ export class Agent {
 
   /** Listeners told after every write of the sub-session table (the web Tasks rail). */
   private readonly subsessionListeners = new Set<() => void>();
+  private tellSubsessionListeners(): void { for (const listener of this.subsessionListeners) listener(); }
+  /** The state of the pull requests the owner's tasks opened, for the web UI (pull-request-watch.ts). */
+  private pullRequests: PullRequestWatch | undefined;
+  /** A browser just read the sub-sessions. */
+  subsessionsViewed(): void { this.pullRequests?.viewed(); }
   /** Be told whenever the sub-session table changes; returns the unsubscribe. */
   onSubsessionsChanged(listener: () => void): () => void {
     this.subsessionListeners.add(listener);
@@ -2493,7 +2517,8 @@ export class Agent {
     const working = (key: string) => this.liveSessionManager.hasTurnInFlight(key);
     // The model as its turns resolve it (sdk-options): the record's, else subsessions.defaultModel, else `model`.
     // From the record in hand: a lookup by key would read the whole table again for every task listed.
-    const live = (record: SubsessionRecord): SubsessionLive => {
+    const live = (record: SubsessionRecord): SubsessionLive => ({ ...modelAndBackground(record), pullRequests: this.pullRequests?.view(record) });
+    const modelAndBackground = (record: SubsessionRecord): SubsessionLive => {
       // A cloud task runs on the model its remote session was made with, else the cloud default.
       // An agent CLI task runs on its agent's model: the one it was given, else whatever the agent defaults to (unknown here).
       if (record.backend === "acp") {
@@ -3805,9 +3830,15 @@ export class Agent {
     content: unknown,
     isError: boolean,
     turn?: ReplyContext,
+    call?: ShellCall,
   ): void {
     this.restarts.handleToolResult(sessionKey, toolName, content, isError, turn);
-    if (isTaskSessionKey(sessionKey)) this.subsessions?.noteToolUse(sessionKey);
+    if (!isTaskSessionKey(sessionKey)) return;
+    this.subsessions?.noteToolUse(sessionKey);
+    const opened = call ? openedPullRequests(call.command, content) : [];
+    if (!call || opened.length === 0) return;
+    this.subsessions?.noteOpenedPullRequests(sessionKey, opened, call.startedAt);
+    this.pullRequests?.noted();
   }
 
   /** End-of-turn restart fallback — see RestartCoordinator. */
@@ -4348,6 +4379,7 @@ export class Agent {
     await this.forceCompactor.stop();
     this.detachRunningAgents?.();
     this.detachRunningAgents = undefined;
+    this.pullRequests?.stop();
     this.detachTaskCompactions?.();
     this.detachTaskCompactions = undefined;
     // Agent CLIs run in their own process groups: end them (and the commands they started) with the daemon.

@@ -80,6 +80,7 @@ function harness(env: Record<string, string> = {}, agentOver: Partial<AcpAgentCo
         close: async () => { h.bridgeClosed += 1; },
       }; },
       systemPrompt: () => "SYSTEM-PROMPT",
+      dataDir: join(dir, "data"),
       clientVersion: "test",
     });
     backends.push(b);

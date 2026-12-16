@@ -101,6 +101,22 @@ describe("an acp task's scratch directory", () => {
     expect(removed).toEqual([]);
   });
 
+  it("is asked for again for an agent's own directory too, when the owner gave the cwd, and keeps the record until it is gone", () => {
+    const store = new SubsessionStore(storePath(), { strictTransitions: true });
+    const t = seed(store, "fail", join(dir, "repo"));
+    store.update(t.id, (r) => { r.acp!.home = true; r.acp!.readOnly = true; });
+    expect(store.get(t.id)?.acp).toMatchObject({ home: true, readOnly: true });
+    let gone = false;
+    const asked: string[] = [];
+    const remove: Remove = (record) => { asked.push(record.id); return gone ? "removed" : "busy"; };
+    service([], remove).recoverAtStartup();
+    expect(asked).toEqual([t.id]);
+    expect(new SubsessionStore(storePath()).get(t.id)).toBeDefined();
+    gone = true;
+    service([], remove).recoverAtStartup();
+    expect(new SubsessionStore(storePath()).get(t.id)).toBeUndefined();
+  });
+
   it("is kept while the table is restored from a backup (no destructive cleanup then)", () => {
     const store = new SubsessionStore(storePath(), { strictTransitions: true });
     const t = seed(store, "finish");

@@ -445,6 +445,10 @@ export interface AcpTaskState {
   scratch?: boolean;
   /** Tomo created that scratch directory itself: its identity (device:inode:birth time). Only that very directory is ever deleted. */
   scratchMade?: string;
+  /** The task only reads (`read_only` at spawn, or an agent that is always so): `cwd` is what it reads, and nothing there is writable to it. */
+  readOnly?: boolean;
+  /** Tomo made the agent a directory of its own for this task (`<tomoHome>/data/acp/<id>/`, Antigravity): deleted with the task. */
+  home?: boolean;
   /** The agent's session id: written right after session/new, before anything is sent on it. */
   sessionId?: string;
   /** A prompt went through on this session (it has had its instructions). */

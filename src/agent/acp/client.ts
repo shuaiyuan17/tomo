@@ -33,6 +33,8 @@ const LINE_MAX = 16 * 1024 * 1024;
 const STDERR_KEEP = 2000;
 /** Each setup RPC has a fixed deadline, even while a load replays history. */
 const SETUP_TIMEOUT_MS = 60_000;
+/** After a broken connection, how long the agent has to end itself and its commands. */
+const DISCONNECT_GRACE_MS = 2000;
 
 /** An error response from the agent. */
 export class AcpRpcError extends Error {
@@ -404,10 +406,18 @@ export class AcpConnection {
   // A broken pipe need not mean the agent exited. Fail every waiter now
   // and retire the entire group. kill() still waits for the real exit, so
   // the next turn cannot start a replacement alongside the old agent.
+  // SIGTERM first: Antigravity runs each command in a process group of its
+  // own, which only the agent itself can take down with it.
   private disconnect(detail: string): void {
     if (!this.alive) return;
     this.closed = detail;
-    this.signalGroup("SIGKILL");
+    if (this.exited) this.signalGroup("SIGKILL");
+    else {
+      this.signalGroup("SIGTERM");
+      const timer = setTimeout(() => this.signalGroup("SIGKILL"), DISCONNECT_GRACE_MS);
+      timer.unref();
+      this.exitWaiters.push(() => { clearTimeout(timer); this.signalGroup("SIGKILL"); });
+    }
     for (const p of this.pending.values()) {
       clearTimeout(p.timer);
       p.reject(new AcpClosedError("the agent " + detail));

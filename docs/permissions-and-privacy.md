@@ -271,7 +271,7 @@ An agent type with **no profile is unconstrained**. That is the deliberate v1 de
 
 ## Agent CLI tasks
 
-A sub-session with `backend: "acp"` ([configuration](configuration.md#agent-cli-tasks-other-vendors-subscriptions-over-acp)) runs in another vendor's agent CLI (today, Codex). None of the controls above apply to it: it is not a Claude session, so the memory guard, group privacy rules, `agentProfiles` and the Bash sandbox never see what it does. What limits it is the CLI's own sandbox, pinned by Tomo, and these rules. The points about reads, writes, `.git` and the network describe Codex with its built-in `workspace-write` pin; for any other agent you configure, they are whatever that agent's own sandbox does with the `sessionOptions` you pin, which Tomo does not check:
+A sub-session with `backend: "acp"` ([configuration](configuration.md#agent-cli-tasks-other-vendors-subscriptions-over-acp)) runs in another vendor's agent CLI (today, Codex or Antigravity). None of the controls above apply to it: it is not a Claude session, so the memory guard, group privacy rules, `agentProfiles` and the Bash sandbox never see what it does. What limits it is the CLI's own sandbox, pinned by Tomo, and these rules. The points about reads, writes, `.git` and the network describe Codex with its built-in `workspace-write` pin (Antigravity is below); for any other agent you configure, they are whatever that agent's own sandbox does with the `sessionOptions` you pin, which Tomo does not check:
 
 - **Your tasks only.** It starts only from your own conversation and only with `acp.enabled`; by convention only when you ask for that agent (Tomo doesn't check your words for it).
 - **It can read more than its directory.** Codex's `workspace-write` sandbox limits writes, not reads: the CLI can read any file your user account can, including `~/.tomo` (your private memory among it). Treat it as you would a coding agent you run in your own terminal.
@@ -280,4 +280,13 @@ A sub-session with `backend: "acp"` ([configuration](configuration.md#agent-cli-
 - **No network** from its shell, in that mode.
 - **Nothing outside the sandbox.** A request to step outside it is refused; Tomo approves only calls to its own `task_*` tools.
 - **The brief leaves this machine.** It goes to that vendor, under your account with them, as does every later message. Both get the secret check cloud tasks get, but don't put anything private in a brief you wouldn't send that vendor.
+
+**Read-only tasks** (`read_only` at `task_spawn`) change nothing: Codex is pinned to its `read-only` mode instead, which limits writes, not what it can read.
+
+**Antigravity** is always read-only and is held tighter ([how](configuration.md#agent-cli-tasks-other-vendors-subscriptions-over-acp)):
+
+- It reads the task's `cwd`, a worktree's main `.git` (so the history of every branch there, and the repository's git config), system directories, and the tool caches its sandbox opens (`~/.cache`, `~/Library/Caches`, `~/.npm`, `~/.gitconfig` and the like). Not the rest of your home, `~/.ssh` or `~/.tomo`.
+- It writes to temporary and cache directories only (`/tmp`, `$TMPDIR`, `~/.cache`, `~/Library/Caches`): the sandbox leaves those open.
+- Its shell has no network. Its web search tool still works, without asking: it runs at Google, where the conversation already is.
+- What it reads in `cwd` goes to Google. Unless you turned it off, Google may use it to improve its products: turn off **Enable Telemetry** in your Antigravity account before you point it at a private repository.
 

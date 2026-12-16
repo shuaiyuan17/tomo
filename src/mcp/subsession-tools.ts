@@ -43,7 +43,7 @@ const fail = (name: string, text: string) => ({ content: [{ type: "text" as cons
 export type ToolText = { content: Array<{ type: "text"; text: string }>; isError?: boolean };
 const textOf = (r: ToolText): string => r.content.map((c) => c.text).join("\n");
 type SpawnArgs = { title: string; brief: string; quote?: string[]; model?: string; effort?: (typeof EFFORT_LEVELS)[number]; backend?: "local" | "managed" | "acp";
-  budget_usd?: number; repo?: string; branch?: string; agent?: string; cwd?: string };
+  budget_usd?: number; repo?: string; branch?: string; agent?: string; cwd?: string; read_only?: boolean };
 
 function ago(ms: number, now: number): string {
   const min = Math.max(0, Math.round((now - ms) / 60_000));
@@ -356,7 +356,7 @@ export function buildTaskOwnerTools(deps: {
         "",
         "backend \"managed\" runs it in Anthropic's cloud instead (Claude Managed Agents): a fresh Linux sandbox with internet access, billed to the API account, with a spend cap. Only when the owner asks for a cloud task, in this turn. It has none of the owner's files, memory, accounts or keys, so it suits work whose inputs are all public (research, a public repository, a design draft). The brief leaves this machine and is kept on Anthropic's servers until the task ends: nothing private, no secrets.",
         "",
-        "backend \"acp\" runs it in another vendor's agent CLI on this machine (`agent`, e.g. codex), on the owner's subscription with that vendor. Only when the owner names that agent in their own message, in this turn. It works in a sandbox: it reads files, but writes only inside `cwd` (one of acp.roots; default: a scratch directory of its own), can't commit, and has no network. It has none of your memory: the brief says everything, and goes to that vendor (no secrets). Its model is the agent's own (`model` takes that vendor's id).",
+        "backend \"acp\" runs it in another vendor's agent CLI on this machine (`agent`: codex, or antigravity, Google's with Gemini models; each only if set up), on the owner's subscription with that vendor. Only when the owner names that agent in their own message, in this turn. It works in a sandbox: it reads files, but writes only inside `cwd` (in one of acp.roots; default: a scratch directory of its own), can't commit, and its shell has no network. With `read_only` it changes nothing: for a code review, give it `cwd` (a worktree of the branch) and name the base to diff against in the brief. antigravity is always read-only and sees only `cwd`. It has none of your memory: the brief says everything, and goes to that vendor (no secrets). Its model is the agent's own (`model` takes that vendor's id).",
       ].join("\n"),
       {
         title: z.string().min(1).max(80).describe("A few words naming the task, in the owner's language."),
@@ -365,8 +365,9 @@ export function buildTaskOwnerTools(deps: {
         model: z.string().optional().describe(modelDescription(deps.providerModels ?? [])),
         effort: z.enum(EFFORT_LEVELS).optional(),
         backend: z.enum(["local", "managed", "acp"]).optional().describe("local (default): on this machine. managed: in Anthropic's cloud, only when the owner asks for it. acp: in another vendor's agent CLI, only when the owner names it."),
-        agent: z.string().min(1).max(32).optional().describe("acp only: which agent (a name in acp.agents, e.g. codex)."),
+        agent: z.string().min(1).max(32).optional().describe("acp only: which agent (a name in acp.agents: codex, antigravity)."),
         cwd: z.string().min(1).max(1000).optional().describe("acp only: the directory it works in (absolute, inside acp.roots). Default: its own scratch directory."),
+        read_only: z.boolean().optional().describe("acp only: it reads cwd and changes nothing (a review, a question about code). Always so for antigravity."),
         budget_usd: z.number().positive().optional().describe("managed only: the spend cap in US dollars; at most the configured default, which is used when omitted."),
         repo: z.string().min(3).max(150).optional().describe("managed only: a GitHub repository (owner/name) from the owner's list, cloned into the sandbox (read-only). The list says whether the task may also have Tomo commit to its own branch and open a pull request."),
         branch: z.string().min(1).max(200).optional().describe("managed only, with repo: the branch to check out. Default: the repository's default branch."),
@@ -376,12 +377,12 @@ export function buildTaskOwnerTools(deps: {
       // argument, the brief last: the group message quotes only its start.
       gated("task_spawn", ({ quote: _quote, ...rest }: SpawnArgs) => rest as SpawnArgs,
         ({ brief, ...rest }: SpawnArgs) => ({ summary: permissionActionSummary("spawnTask", { title: rest.title.trim() }), detail: JSON.stringify(scrubDeep({ ...rest, brief }), null, 2) }),
-        async ({ title, brief, quote, model, effort, backend, budget_usd, repo, branch, agent, cwd }: SpawnArgs, scopeOverride?: string) => {
+        async ({ title, brief, quote, model, effort, backend, budget_usd, repo, branch, agent, cwd, read_only }: SpawnArgs, scopeOverride?: string) => {
         const c = context("task_spawn", scopeOverride);
         if (!c.ok) return c.error;
         const managed = backend === "managed";
         const acp = backend === "acp";
-        if ((agent !== undefined || cwd !== undefined) && !acp) return fail("task_spawn", "agent and cwd are only for backend \"acp\".");
+        if ((agent !== undefined || cwd !== undefined || read_only !== undefined) && !acp) return fail("task_spawn", "agent, cwd and read_only are only for backend \"acp\".");
         if (acp) {
           if ((budget_usd ?? repo ?? branch) !== undefined) return fail("task_spawn", "budget_usd, repo and branch are only for backend \"managed\".");
           const agents = deps.acpAgents?.();
@@ -407,13 +408,13 @@ export function buildTaskOwnerTools(deps: {
         const result = c.s.spawn(c.scope, {
           title: title.trim(), brief, ...(quote ? { quote } : {}), ...(model ? { model } : {}), ...(effort ? { effort } : {}),
           ...(managed ? { backend: "managed" as const, ...(budget_usd !== undefined ? { budgetCents: Math.round(budget_usd * 100) } : {}) } : {}),
-          ...(acp ? { backend: "acp" as const, agent: agent!, ...(cwd !== undefined ? { cwd } : {}) } : {}),
+          ...(acp ? { backend: "acp" as const, agent: agent!, ...(cwd !== undefined ? { cwd } : {}), ...(read_only !== undefined ? { readOnly: read_only } : {}) } : {}),
           ...(repoSpawn ? { repo: repoSpawn } : {}),
         });
         if (!result.ok) return fail("task_spawn", result.error);
         const mounted = result.record.remote?.repo;
         const agentNote = result.record.backend === "acp" && result.record.acp
-          ? ` It runs in ${result.record.acp.agent} on this machine, working in ${result.record.acp.cwd} (writes only there; no commits).`
+          ? ` It runs in ${result.record.acp.agent} on this machine, ${result.record.acp.readOnly ? `reading ${result.record.acp.cwd} (read-only: it changes nothing)` : `working in ${result.record.acp.cwd} (writes only there; no commits)`}.`
           : "";
         const cloud = result.record.backend === "managed"
           ? ` It runs in the cloud with a spend cap of $${((result.record.remote?.budgetCents ?? 0) / 100).toFixed(2)}; its remote session is deleted when it ends.${mounted ? ` ${mounted.name} is mounted at ${mounted.checkout}${mounted.access === "write" ? `; Tomo commits its changes to ${mounted.pushBranch} (push_branch) and opens its pull request (open_pr), never merged by it` : ", read-only"}.` : ""}`

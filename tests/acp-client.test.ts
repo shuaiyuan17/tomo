@@ -29,6 +29,14 @@ function pipes() {
 beforeEach(() => { vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] }); });
 afterEach(() => { vi.useRealTimers(); });
 
+/** Asked to end first (it can take down commands in groups of their own), killed when it does not. */
+function expectRetired(child: { kill: unknown }) {
+  expect(child.kill).toHaveBeenCalledWith("SIGTERM");
+  expect(child.kill).not.toHaveBeenCalledWith("SIGKILL");
+  vi.advanceTimersByTime(2000);
+  expect(child.kill).toHaveBeenCalledWith("SIGKILL");
+}
+
 describe("ACP transport", () => {
   it("renews only this session's prompt on text and advancing tool activity, then clears the timer", async () => {
     const { conn, send, update } = pipes();
@@ -92,7 +100,7 @@ describe("ACP transport", () => {
     vi.advanceTimersByTime(100);
     expect(conn.alive).toBe(false);
     await expect(reply).rejects.toThrow("session/prompt timed out");
-    expect(child.kill).toHaveBeenCalledWith("SIGKILL");
+    expectRetired(child);
   });
 
   it.each(["error", "eof", "not writable"])("fails all RPCs before exit on a broken pipe: %s", async (how) => {
@@ -103,7 +111,7 @@ describe("ACP transport", () => {
     if (how === "eof") child.stdout.emit("end");
     expect(conn.alive).toBe(false);
     for (const p of pending) await expect(p).rejects.toThrow(/stdin|stdout/);
+    expectRetired(child);
     expect(vi.getTimerCount()).toBe(0);
-    expect(child.kill).toHaveBeenCalledWith("SIGKILL");
   });
 });

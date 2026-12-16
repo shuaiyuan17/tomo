@@ -67,7 +67,7 @@ function harness(quotaPercent = 0): H {
     managedSecretsKnown: () => h.on.secretsKnown,
     acpBackend: () => (h.on.acp ? fake : undefined),
     ownerEquivalentScope: (key) => h.on.listed && key === "telegram:-100999",
-    acpPlace: (agent, cwd) => acpPlace({ agents: { codex: { command: "codex-acp", args: [], env: {}, label: "Codex", sessionOptions: { mode: "workspace-write" } } }, roots: [join(dir, "root")] }, join(dir, "ws"), agent, cwd),
+    acpPlace: (agent, cwd, readOnly) => acpPlace({ agents: { codex: { command: "codex-acp", args: [], env: {}, label: "Codex", sessionOptions: { mode: "workspace-write" } } }, roots: [join(dir, "root")] }, join(dir, "ws"), agent, cwd, readOnly),
   });
   h.service.recoverAtStartup();
   h.service.start();
@@ -159,6 +159,16 @@ describe("service.spawn backend acp", () => {
 });
 
 describe("acpPlace", () => {
+  it("makes Antigravity's tasks read-only, Codex's on request, and refuses it where no such mode is known", () => {
+    const entry = (command: string) => ({ command, args: [], env: {}, label: "x", sessionOptions: { mode: "m" } });
+    const acp = { agents: { codex: entry("codex-acp"), antigravity: entry("agy"), other: entry("/x/other") }, roots: [] };
+    const at = (agent: string, readOnly?: boolean) => acpPlace(acp, "/ws", agent, undefined, readOnly);
+    expect(at("antigravity")).toMatchObject({ ok: true, readOnly: true });
+    expect(at("antigravity", false)).toMatchObject({ ok: false, error: expect.stringContaining("read-only") });
+    expect(at("codex")).not.toHaveProperty("readOnly");
+    expect(at("codex", true)).toMatchObject({ ok: true, readOnly: true });
+    expect(at("other", true)).toMatchObject({ ok: false });
+  });
   const agents = { codex: { command: "x", args: [], env: {}, label: "Codex", sessionOptions: {} } };
   it("defaults to the scratch directory, and wants a known agent", () => {
     expect(acpPlace({ agents, roots: [] }, "/ws", "codex")).toEqual({ ok: true, agent: "codex", cwd: "/ws/tmp/tasks", scratch: true });
@@ -195,6 +205,9 @@ describe("task_spawn backend acp", () => {
     expect(ok).toContain("Started s1");
     expect(ok).toContain("runs in codex");
     expect(h.store.get("s1")?.backend).toBe("acp");
+    expect(await call({ agent: "codex", read_only: true })).toContain("read-only: it changes nothing");
+    expect(h.store.get("s2")?.acp?.readOnly).toBe(true);
+    expect(await call({ backend: "local", read_only: true })).toContain("only for backend \"acp\"");
   });
 });
 
@@ -217,6 +230,24 @@ describe("acp config", () => {
     expect(configIssues.some((i) => i.includes("acp.agents.other"))).toBe(true);
     expect(config.acp.roots).toEqual([join(loader.home(), "Developer")]);
   });
+  it("has a read-only Antigravity entry whose arguments, mode and variables are fixed", async () => {
+    const { config, configIssues } = await loader.load({ acp: { agents: {
+      antigravity: { command: "/opt/agy/agy", sessionOptions: { thought_level: "high" } },
+      gem: { command: "/opt/agy/agy", label: "Gem" },
+      skip: { command: "/opt/agy/agy", args: ["acp", "--sandbox", "--disable-telemetry", "--dangerously-skip-permissions"] },
+      bare: { command: "/opt/agy/agy", args: ["acp"] },
+      swapped: { command: "/opt/agy/agy", args: ["acp", "--dangerously-skip-permissions", "--disable-telemetry"] },
+      auto: { command: "/opt/agy/agy", sessionOptions: { mode: "auto" } },
+      vars: { command: "/opt/agy/agy", env: { AGY_CLI_ALLOW_AUTO_AGENT_MODE_WITHOUT_SANDBOX: "1" } },
+    } } });
+    const fixed = { args: ["acp", "--sandbox", "--disable-telemetry"], env: { AGY_CLI_DISABLE_AUTO_UPDATE: "true" } };
+    expect(config.acp.agents.antigravity).toEqual({ ...fixed, command: "/opt/agy/agy", label: "Antigravity", sessionOptions: { mode: "default", thought_level: "high" } });
+    expect(config.acp.agents.gem).toMatchObject({ ...fixed, label: "Gem", sessionOptions: { mode: "default" } });
+    for (const name of ["skip", "bare", "swapped", "auto", "vars"]) {
+      expect(config.acp.agents[name]).toBeUndefined();
+      expect(configIssues.some((i) => i.startsWith(`acp.agents.${name}:`))).toBe(true);
+    }
+  });
   it("leaves out an agent that would run unfenced", async () => {
     const { config, configIssues } = await loader.load({ acp: { agents: {
       codex: { sessionOptions: { mode: "agent" } },
@@ -224,7 +255,7 @@ describe("acp config", () => {
       wrapped: { command: "/opt/bin/codex-acp", sessionOptions: { model: "x" } },
       fine: { command: "/opt/bin/codex-acp", sessionOptions: { mode: "read-only" } },
     } } });
-    expect(Object.keys(config.acp.agents).sort()).toEqual(["fine"]);
+    expect(Object.keys(config.acp.agents).sort()).toEqual(["antigravity", "fine"]);
     for (const name of ["codex", "bare", "wrapped"]) expect(configIssues.some((i) => i.startsWith(`acp.agents.${name}:`))).toBe(true);
   });
 });

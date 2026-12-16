@@ -70,7 +70,7 @@ export interface ClaudeOpenRequest {
   isOwnAudienceTurn: NonNullable<SessionContext["isOwnAudienceTurn"]>;
   fullAccess?: SessionContext["fullAccess"];
   scopedCallerKey: NonNullable<SessionContext["scopedCallerKey"]>;
-  groupSandbox?: SessionContext["groupSandbox"];
+  groupAccess?: SessionContext["groupAccess"];
   noteSandboxedCall?: SessionContext["noteSandboxedCall"];
   onMcpElicitation: NonNullable<SessionContext["onMcpElicitation"]>;
   /** Late-bound: reads the session this request opens. */
@@ -136,7 +136,7 @@ export class ClaudeRuntime implements ClaudeSessionRuntime {
       isOwnAudienceTurn: request.isOwnAudienceTurn,
       ...(request.fullAccess ? { fullAccess: request.fullAccess } : {}),
       scopedCallerKey: request.scopedCallerKey,
-      ...(request.groupSandbox ? { groupSandbox: request.groupSandbox } : {}),
+      ...(request.groupAccess ? { groupAccess: request.groupAccess } : {}),
       ...(request.noteSandboxedCall ? { noteSandboxedCall: request.noteSandboxedCall } : {}),
       onMcpElicitation: request.onMcpElicitation,
       undeliveredReply: request.undeliveredReply,

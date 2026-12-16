@@ -31,6 +31,7 @@
  */
 import { realpathSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { accessFrom } from "./helpers/group-access.js";
 
 vi.mock("../src/config.js", async () => (await import("./helpers/agent-mocks.js")).configModuleMock());
 vi.mock("../src/workspace/index.js", async () => (await import("./helpers/agent-mocks.js")).workspaceModuleMock());
@@ -218,7 +219,7 @@ const CASES: Case[] = [
     onMcpElicitation: async () => ({ action: "decline" }) as never,
     isOwnAudienceTurn: () => true,
     scopedCallerKey: () => "dm:shuai",
-    groupSandbox: () => ({ groups: {} }) as never,
+    groupAccess: accessFrom(() => ({ groups: {} })),
     noteSandboxedCall: () => {},
     undeliveredReply: () => false,
     backgroundLaunchDenial: () => null,

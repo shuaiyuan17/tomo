@@ -58,7 +58,7 @@ const {
 const { MIXED_AUDIENCE_KEY } = await import("../src/agent/audience.js");
 const { barredSearchDenialReason, harnessDataDenialReason, isPrivateAttachmentPath } = await import("../src/agent/private-memory-guard.js");
 const { config } = await import("../src/config.js");
-const { effectiveGroupSandbox } = await import("../src/agent/group-fs-policy.js");
+const { resolveGroupPolicy } = await import("../src/permissions/group-policy.js");
 
 const ctx = {
   cwd: "/ws",
@@ -175,7 +175,7 @@ function hookFor(
     bar,
     undefined,
     // The legacy allowlist, read the way sdk-options reads it.
-    list ? () => effectiveGroupSandbox(undefined, list()) : undefined,
+    list ? (groupKey) => resolveGroupPolicy(groupKey, { groupShellAllowlist: list() }).barred : undefined,
     opts?.scopedCallerKey,
   ) as {
     PreToolUse: Array<{ hooks: PreToolUseHook[] }>;

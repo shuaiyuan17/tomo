@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { accessFrom } from "./helpers/group-access.js";
 import { UNDELIVERED_REPLY_NOTICE, UNDELIVERED_REPLY_TURN_END_NOTICE, buildHooksOption, mergeHooks } from "../src/agent/sdk-options.js";
 
 describe("mergeHooks", () => {
@@ -203,7 +204,7 @@ describe("undelivered-reply nudge", () => {
   });
 });
 
-describe("buildHooksOption — groupSandbox threaded to the guard", () => {
+describe("buildHooksOption — groupAccess threaded to the guard", () => {
   type Hook = (input: { tool_name: string; tool_input: unknown }) => Promise<{
     hookSpecificOutput?: {
       permissionDecision?: string;
@@ -216,7 +217,7 @@ describe("buildHooksOption — groupSandbox threaded to the guard", () => {
     const { hooks } = buildHooksOption({
       sessionKey: KEY,
       privateMemoryBar: () => "group-session" as const,
-      groupSandbox: () => ({ groups: { [KEY]: { extraRead: [], extraWrite: [], unsandboxed: true } } }),
+      groupAccess: accessFrom(() => ({ groups: { [KEY]: { extraRead: [], extraWrite: [], unsandboxed: true } } })),
     }) as { hooks: Record<string, Array<{ hooks: Hook[] }>> };
 
     // The private-memory guard is the last PreToolUse entry.

@@ -14,7 +14,7 @@ export interface RuntimeChoiceInput {
   ownerKey: string | undefined;
   /** For a `task:` key: the session that started it, and whether its work is scoped to a group.
    *  Without it a task key is not the owner's key, so it runs on Claude.
-   *  `ownerEquivalent`: the parent is a `groupFullAccess` group, the owner's equal (permissions/full-access.ts). */
+   *  `ownerEquivalent`: the parent is a `groupFullAccess` group, the owner's equal (permissions/group-policy.ts). */
   task?: { parentKey: string; groupScope: boolean; ownerEquivalent?: boolean };
 }
 

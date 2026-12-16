@@ -41,6 +41,7 @@
  * check (b) alone.
  */
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { accessFrom } from "./helpers/group-access.js";
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { createRequire } from "node:module";
@@ -264,7 +265,7 @@ function guardArgs(s: Scenario) {
     s.sessionKey,
     () => s.bar,
     () => s.pluginDirs ?? [],
-    s.groupSandbox,
+    accessFrom(s.groupSandbox),
     s.scopedCallerKey,
     (text: string) => { notes.push(text); },
   ] as const;

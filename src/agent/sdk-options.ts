@@ -5,12 +5,11 @@ import { resumeGateHooks } from "./running-agents-ledger.js";
 import { config } from "../config.js";
 import { log } from "../logger.js";
 import type { PromptContextLines } from "../workspace/prompt-context-diff.js";
-import { buildSessionPrompt } from "./session-prompt.js";
+import { buildSessionPrompt, promptIsOwners } from "./session-prompt.js";
 import { isDmSessionKey, isGroupSessionKey, isTaskSessionKey } from "../sessions/keys.js";
-import { hasGroupFullAccess } from "../permissions/full-access.js";
+import { resolveGroupPolicy, type BarredGroupAccessFor } from "../permissions/group-policy.js";
 import { TOMO_INTERNAL_MCP_NAME } from "../mcp/internal-server.js";
 import { canonicalModelId, resolveModelName } from "../models.js";
-import { effectiveGroupSandbox, type GroupSandboxConfig } from "./group-fs-policy.js";
 import { agentProfileGuardHooks, privateMemoryBarFor, privateMemoryGuardHooks, skillsCanUseTool, todoStoreGuardHooks, type PrivateMemoryBar } from "./permissions.js";
 import { TODO_TOOL_NAMES } from "../mcp/todo-tools.js";
 import { MEMORY_TOOL_NAMES } from "../mcp/memory-tools.js";
@@ -36,9 +35,9 @@ import { ensureRedactionReady, redactionReady, scrubDeep, WITHHELD_OUTPUT, withh
 // hierarchical LCM flow (config.lcm.groupCompactStyle="lcm"); set it to "sdk"
 // to fall back to SDK auto-compact for groups.
 
-/** A `groupFullAccess` group's own session (permissions/full-access.ts): set at session start, from config. */
+/** A `groupFullAccess` group's own session (permissions/group-policy.ts): set at session start, from config. */
 function fullAccessSession(sessionKey: string | undefined): boolean {
-  return sessionKey !== undefined && isGroupSessionKey(sessionKey) && hasGroupFullAccess(sessionKey, config.groupFullAccess);
+  return sessionKey !== undefined && resolveGroupPolicy(sessionKey, config).own.ownerEquivalent;
 }
 
 /** True when the session uses our custom LCM compaction (DMs always; groups
@@ -99,17 +98,16 @@ export interface SessionContext {
    * session key for its own turns, the steering group's key on a summoned
    * turn, `MIXED_AUDIENCE_KEY` for a mixed batch. A getter for the same reason
    * as `isOwnAudienceTurn`. Read by the private-memory guard so a summoned turn
-   * inherits its group's `groupSandbox` entry; undefined means it never
-   * does.
+   * inherits its group's access; undefined means it never does.
    */
   scopedCallerKey?: () => string;
   /**
-   * The group sandbox config the private-memory guard applies on this
-   * session, read per tool call: config's `groupSandbox` plus any Allow-once
-   * grants live on this session (`PermissionBroker.withOnceGrants`).
-   * Undefined ⇒ config alone.
+   * What the private-memory guard holds a group's barred turn on this
+   * session to, read per tool call: the group's policy
+   * (permissions/group-policy.ts) plus any Allow-once grants live on this
+   * session (`PermissionBroker.withOnceGrants`). Undefined ⇒ the policy alone.
    */
-  groupSandbox?: (opts: { once: boolean }) => GroupSandboxConfig;
+  groupAccess?: BarredGroupAccessFor;
   /** Told of each sandboxed Bash command and refused file-tool call (the
    *  trigger a later `request_permission` card shows). */
   noteSandboxedCall?: (text: string) => void;
@@ -199,7 +197,7 @@ export function sdkOptions(
   // A `groupFullAccess` group's prompt holds private memory: never recorded,
   // so once the group is taken off the list, a resume cannot bring it back
   // (what may still be on record is the group prompt from before it was listed).
-  const systemPrompt = sessionPrompt.sharedVariant || fullAccessSession(sessionContext?.sessionKey)
+  const systemPrompt = sessionPrompt.sharedVariant || promptIsOwners(sessionContext?.sessionKey)
     ? { type: "custom" as const, prompt: promptBlocks, snapshot: false }
     : promptBlocks;
 
@@ -516,13 +514,12 @@ export function sessionHookArgs(
     pluginDirs: session.pluginDirs,
     // Read from config per call, not snapshotted: a config reload mid-session
     // takes effect on the next tool call rather than the next session.
-    // The legacy `groupShellAllowlist` is folded in on read (unsandboxed).
-    groupSandbox: sessionContext?.groupSandbox ?? (() => effectiveGroupSandbox(config.groupSandbox, config.groupShellAllowlist)),
+    groupAccess: sessionContext?.groupAccess ?? ((groupKey) => resolveGroupPolicy(groupKey, config).barred),
     noteCall: sessionContext?.noteSandboxedCall,
     // A group-scoped task's own memory folder is its parent group's, never
     // one named after the task key.
     ...(subsession ? { taskGroup: { key: subsession.groupScope ? subsession.groupKey : undefined } } : {}),
-    // Which group is steering a summoned turn, so the group's entry is judged
+    // Which group is steering a summoned turn, so the group's access is judged
     // against that group's key rather than the owner's dm: key.
     scopedCallerKey: sessionContext?.scopedCallerKey,
     credentialBroker: config.credentialBroker?.enabled === true,
@@ -590,11 +587,11 @@ export interface BuildHooksArgs {
    *  guard scans them for PreToolUse hooks that could overwrite its Bash
    *  rewrite. */
   pluginDirs?: () => readonly string[];
-  /** Per-group path policy (extra dirs, or unsandboxed). Read per call; a
-   *  missing config means every group gets the default policy. */
-  groupSandbox?: (opts: { once: boolean }) => GroupSandboxConfig | undefined;
+  /** What a group's barred turn is held to (extra dirs, or unsandboxed). Read
+   *  per call; absent, every group gets the default. */
+  groupAccess?: BarredGroupAccessFor;
   /** The key the turn in flight is scoped to (see SessionContext). Lets a
-   *  summoned turn inherit its steering group's allowlist entry. */
+   *  summoned turn inherit its steering group's access. */
   scopedCallerKey?: () => string;
   /** See SessionContext.noteSandboxedCall. */
   noteCall?: (text: string) => void;
@@ -701,7 +698,7 @@ export function installedHooks(args: BuildHooksArgs): InstalledHooks[] {
       args.sessionKey,
       args.privateMemoryBar,
       args.pluginDirs,
-      args.groupSandbox,
+      args.groupAccess,
       args.scopedCallerKey,
       args.noteCall,
       args.taskGroup,

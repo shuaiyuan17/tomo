@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { accessFrom } from "./helpers/group-access.js";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { Channel, GroupMessage, OutgoingMessage } from "../src/channels/types.js";
@@ -92,7 +93,7 @@ function guard(unsandboxed: boolean) {
   const barred = (path: string): boolean => {
     judged.push(path);
     return attachmentBarredFor(path, "group-session", GROUP, () => undefined,
-      () => ({ groups: { [GROUP]: { extraRead: [], extraWrite: [], unsandboxed } } }));
+      accessFrom(() => ({ groups: { [GROUP]: { extraRead: [], extraWrite: [], unsandboxed } } })));
   };
   return { judged, barred };
 }

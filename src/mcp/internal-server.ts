@@ -25,7 +25,7 @@ import { isDmSessionKey, isGroupSessionKey, isTaskSessionKey, taskIdFromSessionK
 import { contentFileRules } from "../memory/content-file.js";
 import { buildTaskOwnerTools, buildTaskSelfTools } from "./subsession-tools.js";
 import { ownerSessionKey } from "../owner.js";
-import { hasGroupFullAccess } from "../permissions/full-access.js";
+import { resolveGroupPolicy } from "../permissions/group-policy.js";
 import { homeService } from "../home/service.js";
 import { watchBus } from "../watch/bus.js";
 import { defineTool } from "./define-tool.js";
@@ -86,11 +86,11 @@ export function buildTomoInternalTools(agent: Agent, callerSessionKey: string): 
   /** The owner's own DM session: the only one that gets Tomo's home. */
   const ownerSession = !!config.owner && callerSessionKey === ownerSessionKey(config.owner);
   /**
-   * A `groupFullAccess` group's own session (permissions/full-access.ts): it
+   * A `groupFullAccess` group's own session (permissions/group-policy.ts): it
    * gets the owner's tools, which its turns use while `fullAccessTurn` holds.
    * Decided once, like `ownerSession`: the config is read at start.
    */
-  const fullAccessSession = isGroupSessionKey(callerSessionKey) && hasGroupFullAccess(callerSessionKey, config.groupFullAccess);
+  const fullAccessSession = resolveGroupPolicy(callerSessionKey, config).own.ownerEquivalent;
   const barFor = () => privateMemoryBarFor(isGroupSessionKey(callerSessionKey), isOwnAudience, fullAccessTurn);
   /**
    * The one group a barred turn belongs to (as for request_permission), or

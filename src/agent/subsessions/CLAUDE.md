@@ -29,7 +29,7 @@ A local task whose model the OpenCode runtime serves (the owner's own task, or a
 
 A record with `backend: "acp"` runs in another vendor's agent CLI over ACP (`acp/client.ts`, our own v1 client; `acp/backend.ts`). Its `task_*` calls come back over `tomo task-bridge` and run here. It is outside every Claude-session hook, so:
 
-- **Owner's own DM, off by default** (`acp.enabled`), or a `groupFullAccess` group (`ownerEquivalentScope`, `permissions/full-access.ts`): never any other group's task. `mayRun` checks the scope again before every turn, so a group taken off the list loses its running tasks. Starting one only when the owner asks is a convention (the tool description), not a check.
+- **Owner's own DM, off by default** (`acp.enabled`), or a `groupFullAccess` group (`ownerEquivalentScope`, `permissions/group-policy.ts`): never any other group's task. `mayRun` checks the scope again before every turn, so a group taken off the list loses its running tasks. Starting one only when the owner asks is a convention (the tool description), not a check.
 - **Pinned `sessionOptions`, checked after every new or resumed session**; no prompt goes out on a session where one did not take.
 - **Antigravity** (`acp/antigravity.ts`): read-only; its session is never opened in the repository (it runs `.agents` hooks unsandboxed), its settings are Tomo's own, and a sandbox check passes before the task's first prompt of every process.
 - **Only calls to the bridge are approved**; every other permission request is refused (approval = outside the sandbox).

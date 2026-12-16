@@ -374,10 +374,10 @@ export interface TomoConfig {
    *  UNCONSTRAINED — see {@link AgentProfile}. */
   agentProfiles: Record<string, AgentProfile>;
   /** DEPRECATED — read as `groupSandbox.groups[key] = { unsandboxed: true }`
-   *  for every key not already in `groupSandbox` (see effectiveGroupSandbox).
+   *  for every key not already in `groupSandbox` (permissions/group-policy.ts).
    *  Group session keys whose Bash calls skip the `sandbox-exec` wrapper. */
   groupShellAllowlist: string[];
-  /** Group session keys with full access (`src/permissions/full-access.ts`):
+  /** Group session keys with full access (`src/permissions/group-policy.ts`):
    *  the group's turns are handled as the owner's own (private memory, data/,
    *  every tool, an unsandboxed shell, no permission requests). Only slash
    *  commands stay the owner's. Empty by default. */

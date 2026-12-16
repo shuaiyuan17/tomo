@@ -1,4 +1,5 @@
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
+import { accessFrom } from "./helpers/group-access.js";
 import { spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -91,10 +92,10 @@ function hook(turn: Turn, entry?: { unsandboxed?: boolean }): Hook {
   const groups: Record<string, { extraRead: string[]; extraWrite: string[]; unsandboxed: boolean }> =
     entry ? { [GROUP]: { extraRead: [], extraWrite: [], unsandboxed: entry.unsandboxed ?? false } } : {};
   const hooks = (turn === "group"
-    ? privateMemoryGuardHooks(GROUP, () => "group-session", () => [], () => ({ groups }), () => GROUP)
+    ? privateMemoryGuardHooks(GROUP, () => "group-session", () => [], accessFrom(() => ({ groups })), () => GROUP)
     : turn === "task" || turn === "task-unscoped"
-      ? privateMemoryGuardHooks(TASK, () => "group-session", () => [], () => ({ groups }), () => TASK, undefined, { key: turn === "task" ? GROUP : undefined })
-      : privateMemoryGuardHooks(DM, () => "summoned-turn", () => [], () => ({ groups }), () => (turn === "summoned" ? GROUP : MIXED_AUDIENCE_KEY))
+      ? privateMemoryGuardHooks(TASK, () => "group-session", () => [], accessFrom(() => ({ groups })), () => TASK, undefined, { key: turn === "task" ? GROUP : undefined })
+      : privateMemoryGuardHooks(DM, () => "summoned-turn", () => [], accessFrom(() => ({ groups })), () => (turn === "summoned" ? GROUP : MIXED_AUDIENCE_KEY))
   ) as unknown as { PreToolUse: Array<{ hooks: Hook[] }> };
   return hooks.PreToolUse[0]!.hooks[0]!;
 }

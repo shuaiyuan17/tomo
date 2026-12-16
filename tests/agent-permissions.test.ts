@@ -128,7 +128,7 @@ describe("request_permission through the Agent", () => {
     // … and the grant is in the config file (with a backup of the old one) and in force.
     const written = JSON.parse(readFileSync(agentEnv.configFilePath, "utf8"));
     expect(written.groupSandbox.groups[GROUP_KEY].extraWrite).toEqual([EXTERNAL]);
-    expect(agent.groupSandboxFor(GROUP_KEY).groups[GROUP_KEY].extraWrite).toEqual([EXTERNAL]);
+    expect(agent.barredGroupAccess(GROUP_KEY, GROUP_KEY).files.write).toEqual([EXTERNAL]);
     expect(existsSync(join(mockConfig.tomoHome, "data", "permissions", "group-requests.jsonl"))).toBe(true);
     expect(im.sent.some((m) => m.chatId === GROUP_CHAT && m.text.startsWith(`Always allowed (${pending.code})`))).toBe(true);
     expect(im.sent.filter((m) => m.chatId === GROUP_CHAT).some((m) => m.text.includes(EXTERNAL))).toBe(false);
@@ -149,14 +149,14 @@ describe("request_permission through the Agent", () => {
     await call(GROUP_KEY, { path: EXTERNAL, access: "read", reason: "x" });
     const seen: boolean[] = [];
     mockSdk.responseFn = () => {
-      seen.push((agent.groupSandboxFor(GROUP_KEY).groups[GROUP_KEY]?.extraRead ?? []).includes(EXTERNAL));
+      seen.push(agent.barredGroupAccess(GROUP_KEY, GROUP_KEY).files.read.includes(EXTERNAL));
       return "ok";
     };
     await im.simulateMessage(ownerReply(im, "可", "sent-2"));
     await drainQueue(agent);
     expect(permissionPrompts().map((p) => p.sessionKey)).toEqual([GROUP_KEY]);
     expect(seen).toEqual([true]);
-    expect(agent.groupSandboxFor(GROUP_KEY).groups[GROUP_KEY]).toBeUndefined();
+    expect(agent.barredGroupAccess(GROUP_KEY, GROUP_KEY).files.read).toEqual([]);
     // The next group turn does not inherit it.
     await im.simulateMessage(makeMsg({ chatId: GROUP_CHAT, isGroup: true, senderId: MEMBER, text: "and now?" }));
     await drainQueue(agent);
@@ -203,55 +203,57 @@ describe("request_permission through the Agent", () => {
 
 describe("groupSandbox edited in config.json while Tomo runs", () => {
   const write = (value: unknown) => writeFileSync(agentEnv.configFilePath, typeof value === "string" ? value : JSON.stringify(value));
-  const entry = (agent: InstanceType<typeof Agent>) => agent.groupSandboxFor(GROUP_KEY).groups[GROUP_KEY];
+  const access = (agent: InstanceType<typeof Agent>, key = GROUP_KEY) => agent.barredGroupAccess(key, key);
+  const nothing = { files: { everywhere: false, read: [], write: [] }, shell: "sandboxed" };
   const full = { groupSandbox: { groups: { [GROUP_KEY]: { unsandboxed: true } } } };
 
   it("applies to a running group from its next tool call, both ways, the older list too", () => {
     write({});
     const { agent } = setup();
-    expect(entry(agent)).toBeUndefined();
+    expect(access(agent)).toMatchObject(nothing);
     write(full);
-    expect(entry(agent)).toMatchObject({ unsandboxed: true });
+    expect(access(agent)).toMatchObject({ shell: "unsandboxed" });
     write({ groupSandbox: { groups: { [GROUP_KEY]: { extraRead: ["/srv/a"] } } } });
-    expect(entry(agent)).toMatchObject({ unsandboxed: false, extraRead: ["/srv/a"] });
+    expect(access(agent)).toMatchObject({ shell: "sandboxed", files: { read: ["/srv/a"] } });
     write({ groupShellAllowlist: [GROUP_KEY] });
-    expect(entry(agent)).toMatchObject({ unsandboxed: true });
+    expect(access(agent)).toMatchObject({ shell: "unsandboxed" });
     write({ model: "x" });
-    expect(entry(agent)).toBeUndefined();
+    expect(access(agent)).toMatchObject(nothing);
   });
 
   it("an edit made while Tomo was starting, or one that could not be read at first, is not lost", () => {
     write(full);
     const { agent } = setup(); // the config in memory is older: read before this edit
-    expect(entry(agent)).toMatchObject({ unsandboxed: true });
+    expect(access(agent)).toMatchObject({ shell: "unsandboxed" });
     write({});
     chmodSync(agentEnv.configFilePath, 0o000);
-    expect(entry(agent)).toMatchObject({ unsandboxed: true });
+    expect(access(agent)).toMatchObject({ shell: "unsandboxed" });
     chmodSync(agentEnv.configFilePath, 0o600);
-    expect(entry(agent)).toBeUndefined();
+    expect(access(agent)).toMatchObject(nothing);
   });
 
   it("a file that is missing, half written or invalid changes nothing, and opens nothing", () => {
     write(full);
     const { agent } = setup();
     write({ ...full, model: "x" });
-    expect(entry(agent)).toMatchObject({ unsandboxed: true });
+    expect(access(agent)).toMatchObject({ shell: "unsandboxed" });
     for (const bad of ["", '{"groupSandbox": {"gro', "[]", { groupSandbox: null }, { ...full, groupShellAllowlist: null }, { groupSandbox: { groups: { [GROUP_KEY]: { unsandboxed: "no" } } } },
       { groupSandbox: { groups: { "imessage:any;+;group2": { extraRead: ["/"] } } } }, { groupShellAllowlist: "imessage:any;+;group2" }]) {
       write(bad);
-      expect(agent.groupSandboxFor(GROUP_KEY).groups, JSON.stringify(bad)).toEqual({ [GROUP_KEY]: expect.objectContaining({ unsandboxed: true }) });
+      expect(access(agent), JSON.stringify(bad)).toMatchObject({ shell: "unsandboxed" });
+      expect(access(agent, "imessage:any;+;group2"), JSON.stringify(bad)).toMatchObject(nothing);
     }
     rmSync(agentEnv.configFilePath);
-    expect(entry(agent)).toMatchObject({ unsandboxed: true });
+    expect(access(agent)).toMatchObject({ shell: "unsandboxed" });
     write({});
-    expect(entry(agent)).toBeUndefined();
+    expect(access(agent)).toMatchObject(nothing);
   });
 
   it("nothing else in the file is picked up: groupFullAccess still needs a restart", () => {
     write({});
     const { agent } = setup();
     write({ ...full, groupFullAccess: [GROUP_KEY] });
-    expect(entry(agent)).toMatchObject({ unsandboxed: true });
+    expect(access(agent)).toMatchObject({ shell: "unsandboxed" });
     expect(agent.fullAccessGroup(GROUP_KEY)).toBeUndefined();
     expect(agent.isPrivateMemoryBarred(GROUP_KEY)).toBe(true);
   });

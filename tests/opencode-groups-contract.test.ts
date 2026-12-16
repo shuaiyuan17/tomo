@@ -41,7 +41,7 @@ import { z } from "zod";
 import { config } from "../src/config.js";
 import type { OpencodeSessionHooks } from "../src/agent/live-session-manager.js";
 import { buildOpencodeRequest, opencodeDataDir, opencodeStateDir } from "../src/agent/opencode-wiring.js";
-import { effectiveGroupSandbox } from "../src/agent/group-fs-policy.js";
+import { resolveGroupPolicy } from "../src/permissions/group-policy.js";
 import { defineTool } from "../src/mcp/define-tool.js";
 import { ALLOW, deny, type NamedGate, type ToolCall } from "../src/runtime/tool-gate.js";
 import { OpencodeRuntime, opencodeHostStarter, OUTPUT_WITHHELD, type OpencodePrepareRequest, type OpencodeSession, type TomoPlugin } from "../src/runtime/opencode/index.js";
@@ -181,7 +181,7 @@ describe.skipIf(!installed)("a group's session on the pinned @opencode/sdk", () 
       isOwnAudienceTurn: own,
       // As the Agent answers: the group, unless it is the owner's own turn on the dm: session.
       scopedCallerKey: () => (key.startsWith("dm:") && own() ? key : GROUP),
-      groupSandbox: () => effectiveGroupSandbox(config.groupSandbox, config.groupShellAllowlist),
+      groupAccess: (groupKey) => resolveGroupPolicy(groupKey, config).barred,
       noteSandboxedCall: () => {},
       backgroundLaunchDenial: () => null,
       spawnDenial: () => null,

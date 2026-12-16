@@ -1,6 +1,7 @@
 import { afterAll, describe, expect, it, vi } from "vitest";
 import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import type { GateDecision } from "../src/runtime/tool-gate.js";
 
 // ---------------------------------------------------------------------------
 // One file, several names. On macOS `/Users/x` is also
@@ -55,7 +56,7 @@ for (const file of [PRIVATE, CONFIG, STATE, OUTSIDE, OWN]) {
 afterAll(() => rmSync(fx.root, { recursive: true, force: true }));
 
 const gate = privateMemoryGate(GROUP, () => "group-session");
-const allowed = (tool: string, input: Record<string, unknown>) => gate(claudeToolCall(tool, input)).allow;
+const allowed = (tool: string, input: Record<string, unknown>) => (gate(claudeToolCall(tool, input)) as GateDecision).allow;
 const first = (p: string) => p.split("/")[1]!;
 
 /** Other names of `p`. Each one opens the same file where `aliases` says it does. */

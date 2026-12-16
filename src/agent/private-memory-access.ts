@@ -3,7 +3,7 @@ import { landsInPrivate, globReachesPrivate, grepReachesPrivate, bashTouchesMemo
 import { expandTilde } from "./bash-write-targets.js";
 import { readdirSync } from "node:fs";
 import { dirname, isAbsolute, join, sep } from "node:path";
-import { abs, foldPath, hasTraversalSegment, isInside, realDir, realResolve } from "./permission-paths.js";
+import { abs, foldPath, hasTraversalSegment, isInside, realDir, realResolve, withDataVolumeName, isAmbiguousPath } from "./permission-paths.js";
 import type { ToolCall } from "../runtime/tool-gate.js";
 import { claudeToolCall } from "./claude-tool-call.js";
 
@@ -214,7 +214,8 @@ export function callIsBarredSearch(call: ToolCall, ctx: { cwd: string; barredDir
   const rootRaw = effectiveSearchRoot(call, ctx.cwd);
   const roots = spellings(rootRaw, ctx.cwd);
   if (roots === null) return true;
-  const dirs = ctx.barredDirs.flatMap((dir) => spellings(dir, ctx.cwd) ?? [foldPath(abs(dir, ctx.cwd))]);
+  const dirs = ctx.barredDirs.flatMap((dir) => spellings(dir, ctx.cwd) ?? [foldPath(abs(dir, ctx.cwd))])
+    .flatMap((dir) => withDataVolumeName(dir).map(foldPath));
   if (roots.some((root) => dirs.some((dir) => isInside(root, dir) || isInside(dir, root)))) return true;
   if (!spelledPattern) return false;
   if (hasTraversalSegment(spelledPattern)) return true;
@@ -326,6 +327,17 @@ export function callReachesPrivateMemory(
     default:
       return false;
   }
+}
+
+/**
+ * Does the call name a path, a search root or an attachment that is not the
+ * same file to everyone who opens it ({@link isAmbiguousPath})?
+ */
+export function callNamesAmbiguousPath(call: ToolCall, cwd: string): boolean {
+  const pattern = call.kind === "glob" ? call.pattern : call.kind === "grep" ? call.glob : undefined;
+  if (pattern !== undefined && pattern.trim() !== pattern) return true;
+  const paths = isSearchCall(call) ? [effectiveSearchRoot(call, cwd), call.path ?? ""] : namedPaths(call);
+  return paths.some((p) => p !== "" && isAmbiguousPath(expandTilde(p), cwd));
 }
 
 /** The file paths a file-tool call or a composed message names (not search roots). */

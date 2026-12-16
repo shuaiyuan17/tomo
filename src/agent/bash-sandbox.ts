@@ -3,6 +3,7 @@ import { basename, dirname, join, sep } from "node:path";
 import { log } from "../logger.js";
 import type { GroupPathPolicy } from "./group-fs-policy.js";
 import { isEnoent } from "../fs-utils.js";
+import { hasLookupPrefix, kernelName } from "./permission-paths.js";
 
 /**
  * Kernel-level scoping for the shell on a private-memory-barred turn.
@@ -348,7 +349,7 @@ function isSymlink(p: string): boolean {
  * not a deny predicate.
  */
 function realpathNative(p: string): string {
-  return realpathSync.native(p);
+  return kernelName(realpathSync.native(p));
 }
 
 /** Does the spelled path contain a `..` segment? Such a path is refused outright
@@ -388,7 +389,7 @@ function hasDotDotSegment(p: string): boolean {
  * to walk.
  */
 export function kernelRealPath(path: string): string | null {
-  if (hasDotDotSegment(path)) return null;
+  if (hasDotDotSegment(path) || hasLookupPrefix(path)) return null;
   const tail: string[] = [];
   let cur = path;
   for (;;) {

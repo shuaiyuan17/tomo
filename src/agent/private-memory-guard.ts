@@ -5,11 +5,12 @@ import { HOME_SCENE_DIR, MEMORY_DIR, PRIVATE_MEMORY_DIR, PRIVATE_MEMORY_SUBDIR }
 import { sandboxedBashCommand } from "./bash-sandbox.js";
 import { MIXED_AUDIENCE_KEY } from "./audience.js";
 import { loadedSettingsFiles } from "./setting-sources.js";
-import { barredSearch, callIsBarredSearch, callIsHomeWrite, callReachesHarnessData, callReachesOtherGroupMemory, callReachesPrivateMemory, isHarnessDataAccess, isHomeWrite, isOtherGroupMemoryAccess, isPrivateMemoryAccess, otherGroupMemoryDirs, SEARCH_TOOLS, SEND_MESSAGE_TOOL } from "./private-memory-access.js";
+import { barredSearch, callIsBarredSearch, callIsHomeWrite, callNamesAmbiguousPath, callReachesHarnessData, callReachesOtherGroupMemory, callReachesPrivateMemory, isHarnessDataAccess, isHomeWrite, isOtherGroupMemoryAccess, isPrivateMemoryAccess, otherGroupMemoryDirs, SEARCH_TOOLS, SEND_MESSAGE_TOOL } from "./private-memory-access.js";
 import { GROUPS_MEMORY_SUBDIR, groupMemoryDir } from "../workspace/memory-index.js";
 export { barredSearch, isHarnessDataAccess, isHomeWrite, isPrivateMemoryAccess, SEARCH_TOOLS, SEND_MESSAGE_TOOL };
 import { lstatSync, realpathSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { isAmbiguousPath } from "./permission-paths.js";
 import { landsInPrivate } from "./private-memory-reach.js";
 import { expandTilde } from "./bash-write-targets.js";
 import { callGroupPathDenial, groupPathDenial, groupPathDenialReason, groupPathPolicy, permanentGrantDenial, type GroupPathPolicy } from "./group-fs-policy.js";
@@ -105,6 +106,10 @@ export function privateMemoryDenialReason(bar: PrivateMemoryBar): string {
 /** Denial text for a file-tool call into another group's memory folder on a barred turn. */
 export const OTHER_GROUP_MEMORY_DENIAL =
   "That folder under `memory/groups/` holds what another group chat saved; it is not available on this turn. Searches over `memory/groups/` as a whole are refused for the same reason: point at this chat's own folder.";
+
+/** Denial text for a path that can mean two files ({@link isAmbiguousPath}). */
+export const AMBIGUOUS_PATH_DENIAL =
+  "Not available on this turn: the path goes through a link and back up with `..`, or starts with a special prefix, so it does not name one file. Use the plain absolute path.";
 
 /**
  * Denial text for a write into Tomo's home on a barred turn. The home is the
@@ -342,6 +347,11 @@ export function privateMemoryGate(
         log.warn({ key: sessionKey, tool: call.name, bar: reason }, "Blocked a write to the home on a private-memory-barred turn");
         return deny(homeWriteDenialReason(reason));
       }
+      // What the checks above judged is not what would be opened.
+      if (callNamesAmbiguousPath(call, config.workspaceDir)) {
+        log.warn({ key: sessionKey, tool: call.name, bar: reason }, "Blocked a path that does not name one file on a private-memory-barred turn");
+        return deny(AMBIGUOUS_PATH_DENIAL);
+      }
       // Everything else: the group path policy the shell sandbox enforces,
       // so the file tools cannot reach what the shell cannot (the config
       // file, secrets/, the keychains, anything outside the workspace).
@@ -479,6 +489,7 @@ export function attachmentBarredFor(
   scopedCallerKey: () => string | undefined,
   accessOf: (groupKey: string) => BarredGroupAccess | undefined,
 ): boolean {
+  if (isAmbiguousPath(expandTilde(path), config.workspaceDir)) return true;
   if (isPrivateAttachmentPath(path)) return true;
   // Another group's memory folder, as the tool guard refuses a read of it:
   // what a turn may not read it may not ship either, sandboxed or not.

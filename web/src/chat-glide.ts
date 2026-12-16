@@ -78,7 +78,7 @@ export function useChatGlide(view: RefObject<HTMLElement | null>, stage: RefObje
     const opened = performance.now();
     let seen: Seen | null = null;
     const fade = viewport.parentElement?.querySelector("[data-slot=chat-fade]");
-    let glide: { from: GlideState; steps: Keyframe[]; ms: number; clock: Animation; on: Map<Element, Animation> } | null = null;
+    let glide: { from: GlideState; steps: Keyframe[]; ms: number; clock: Animation; on: Map<Element, Animation>; /** Rows that stay where they are: something went in above them. */ stay: ReadonlySet<Element> } | null = null;
 
     const now = (): GlideState => glide ? glideAt(glide.from, Number(glide.clock.currentTime ?? 0) / 1000) : { x: 0, v: 0 };
     const stop = () => {
@@ -101,7 +101,7 @@ export function useChatGlide(view: RefObject<HTMLElement | null>, stage: RefObje
     };
     const join = (el: Element) => {
       // A file open for reading is a `position: fixed` overlay in its row: a transform would trap it.
-      if (!glide || glide.on.has(el) || el.querySelector("[role=dialog]")) return;
+      if (!glide || glide.on.has(el) || glide.stay.has(el) || el.querySelector("[role=dialog]")) return;
       const animation = el.animate(glide.steps, { duration: glide.ms });
       if (!glide.on.size) glide.clock = animation;
       else if (glide.clock.startTime !== null) animation.startTime = glide.clock.startTime;
@@ -109,13 +109,13 @@ export function useChatGlide(view: RefObject<HTMLElement | null>, stage: RefObje
       glide.on.set(el, animation);
     };
     /** `withFade`: the composer took room. The fade over the list's end comes up with the list, or it would dim its last line at once. */
-    const start = (by: number, withFade: boolean) => {
+    const start = (by: number, withFade: boolean, stay: ReadonlySet<Element>) => {
       const at = now(), far = viewport.clientHeight * MAX_VIEWS, x = Math.max(-far, Math.min(far, at.x + by));
       const faded = withFade || (!!fade && !!glide?.on.has(fade));
       stop();
       if (Math.abs(x) < 1 || typeof box.animate !== "function") return;
       const from = glideFrom(x, at.v), steps = glideSteps(from);
-      const mine = glide = { from, steps: steps.map((y) => ({ transform: `translateY(${y.toFixed(2)}px)` })), ms: glideMs(steps), clock: null as unknown as Animation, on: new Map() };
+      const mine = glide = { from, steps: steps.map((y) => ({ transform: `translateY(${y.toFixed(2)}px)` })), ms: glideMs(steps), clock: null as unknown as Animation, on: new Map(), stay };
       for (const el of onScreen(x)) join(el);
       if (faded && fade) join(fade);
       if (!mine.on.size) { glide = null; return; }
@@ -145,14 +145,20 @@ export function useChatGlide(view: RefObject<HTMLElement | null>, stage: RefObje
       // The window, the on-screen keyboard or a panel beside the chat: everything is moving already.
       if (before.width !== seen.width || before.main !== seen.main) return;
       if (performance.now() - opened < OPENING_MS && marks[0]?.row === before.marks[0]?.row) return;
-      const mark = before.marks.find(({ row }) => row.isConnected);
-      const same = mark && (marks.find(({ row }) => row === mark.row)?.at ?? mark.row.getBoundingClientRect().top - base);
-      if (!mark || same === undefined || (!pos && !before.pos)) return;
-      // How much further up the same row now is, on screen: for the composer's height, and for what came in the list.
-      const by = (pos - same) - (before.pos - mark.at), byView = before.height - seen.height, byRows = by - byView;
+      if (!pos && !before.pos) return;
+      // How much further up the same rows now are, on screen: for the composer's height, and for what came in the list.
+      const moved = before.marks.filter(({ row }) => row.isConnected).map(({ row, at }) =>
+        ({ row, by: (pos - (marks.find((mark) => mark.row === row)?.at ?? row.getBoundingClientRect().top - base)) - (before.pos - at) }));
+      if (!moved.length) return;
+      // All the same, as a rule. A message that goes in above the last ones (the owner's own, not recorded yet) moves only
+      // what is above it: the rest stays, and so does the new one, which fades in where it is.
+      const apart = glide ? -1 : moved.findIndex(({ by }) => Math.abs(by - moved[0]!.by) >= 1);
+      const stay = new Set<Element>();
+      if (apart > 0) for (let row = list.lastElementChild; row && row !== moved[apart]!.row; row = row.previousElementSibling) if (row.firstElementChild) stay.add(row.firstElementChild);
+      const by = moved[Math.max(apart, 0)]!.by, byView = before.height - seen.height, byRows = by - byView;
       const view = byView && unfolding(main, list) ? 0 : byView, rows = byRows && unfolding(list) ? 0 : byRows;
       if (Math.abs(view + rows) < 1) return;
-      start(view + rows, view >= 1);
+      start(view + rows, view >= 1, stay);
     };
 
     const sizes = new ResizeObserver(update);

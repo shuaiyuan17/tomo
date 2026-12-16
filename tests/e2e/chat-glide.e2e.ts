@@ -5,9 +5,11 @@
  *
  * Nothing here depends on how fast frames come: every Web Animation the page
  * starts is held at its first moment, and the tests move its clock by hand.
+ *
+ * CHAT_MOTION_BROWSER=webkit runs them in the engine Safari uses (`npx playwright install webkit`).
  */
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
-import { chromium, expect as browserExpect, type Browser, type BrowserContextOptions, type Page } from "@playwright/test";
+import { chromium, webkit, expect as browserExpect, type Browser, type BrowserContextOptions, type Page } from "@playwright/test";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
@@ -30,7 +32,7 @@ let browser: Browser;
 let store: SessionStore;
 let url: string;
 let token: string;
-beforeAll(async () => { browser = await chromium.launch(); });
+beforeAll(async () => { browser = await (process.env.CHAT_MOTION_BROWSER === "webkit" ? webkit : chromium).launch(); });
 afterAll(async () => { await browser?.close(); });
 beforeEach(async () => {
   watchBus.reset();
@@ -51,11 +53,16 @@ function seed(count: number): void {
   const t = Date.now() - 3_600_000;
   for (let i = 0; i < count; i++) store.append("dm:owner", { role: i % 2 ? "assistant" : "user", channel: "web", timestamp: t + i * 60_000, content: i === count - 1 ? LAST : `Line ${i}\n\nwith a second paragraph` });
 }
-async function open(options: BrowserContextOptions = {}): Promise<Page> {
+async function open(options: BrowserContextOptions = {}, opening = false): Promise<Page> {
   const page = await browser.newPage({ viewport: { width: 1280, height: 800 }, ...options });
   await page.addInitScript(() => {
     const w = window as unknown as { held$: Animation[]; sizes$: number[] };
     w.held$ = []; w.sizes$ = [];
+    // Every message that fades in, and every one whose fade is cut short.
+    const fades = window as unknown as { came$: Element[]; cut$: string[] }; fades.came$ = []; fades.cut$ = [];
+    const message = (event: AnimationEvent) => event.animationName === "motion-enter" && (event.target as Element).matches("[data-slot=message-entrance], article.message") ? event.target as Element : null;
+    document.addEventListener("animationstart", (event) => { const el = message(event); if (el) fades.came$.push(el); }, true);
+    document.addEventListener("animationcancel", (event) => { const el = message(event); if (el) fades.cut$.push(el.textContent ?? ""); }, true);
     // A bubble waits at most 400 ms for its send to be answered (HOLD_MS): on a slow machine the answer
     // may take longer, and what happens then is not what these tests are about.
     const later = window.setTimeout.bind(window);
@@ -72,8 +79,8 @@ async function open(options: BrowserContextOptions = {}): Promise<Page> {
   await browserExpect(page.getByText("Connected", { exact: true })).toBeVisible();
   await browserExpect(page.getByText(LAST)).toBeVisible();
   await settledBox(page.getByText(LAST));
-  // Past the opening, when what comes is part of it.
-  await page.waitForTimeout(800);
+  // Past the opening, when the rows still take their size.
+  if (!opening) await page.waitForTimeout(800);
   return page;
 }
 const input = (page: Page) => page.getByRole("textbox", { name: "Message Tomo" });
@@ -93,6 +100,15 @@ function hold(): (text: string) => void {
   return (text) => answer!(text);
 }
 const say = (text: string) => mockSdk.queryControllers.at(-1)!.pushEvent({ type: "assistant", parent_tool_use_id: null, message: { content: [{ type: "text", text }] } });
+/** A message of another channel, recorded in the conversation. */
+function inbound(content: string, role: "user" | "assistant" = "user"): void {
+  store.append("dm:owner", { role, channel: "telegram", content, timestamp: Date.now() });
+  watchBus.publish({ type: "transcript", ts: Date.now(), sessionKey: "dm:owner", role, channel: "telegram", text: "x" });
+}
+/** How often a message with `text` in it faded in. */
+const fadedIn = (page: Page, text: string) => page.evaluate((text) => (window as unknown as { came$: Element[] }).came$.filter((el) => el.textContent?.includes(text)).length, text);
+/** What the browser tells the page when its tab is left, and come back to. */
+const background = (page: Page, hidden: boolean) => page.evaluate((hidden) => { Object.defineProperty(document, "hidden", { configurable: true, get: () => hidden }); document.dispatchEvent(new Event("visibilitychange")); }, hidden);
 const MULTI = "One\nTwo\nThree\nFour\nFive";
 
 it("a sent message: the draft leaves as its bubble comes, the list is at its end at once, and what was on screen starts from where it was", async () => {
@@ -207,17 +223,82 @@ it("rows the reader scrolls to while the list moves move with it: no gap opens b
   expect(Math.max(...offsets) - Math.min(...offsets), offsets.join(",")).toBeLessThanOrEqual(1);
 });
 
-it("back from another tab, the next message glides as ever; what came meanwhile is simply there", async () => {
+it("back from another tab, what came meanwhile is simply there, however late it came; the next message glides and fades in as ever", async () => {
   seed(30);
   const page = await open();
-  const shown = (hidden: boolean) => page.evaluate((hidden) => { Object.defineProperty(document, "hidden", { configurable: true, get: () => hidden }); document.dispatchEvent(new Event("visibilitychange")); }, hidden);
-  await shown(true);
-  await shown(false);
+  await background(page, true);
+  inbound("While you were away.");
+  await browserExpect(page.getByText("While you were away.")).toBeAttached();
+  await background(page, false);
   hold();
   const before = await topOf(page, LAST);
   await input(page).fill("Still there?"); await input(page).press("Enter");
   await browserExpect.poll(() => gliding(page)).toBeGreaterThan(1);
   expect(Math.abs(await topOf(page, LAST) - before)).toBeLessThan(1.5);
+  await browserExpect.poll(() => fadedIn(page, "Still there?")).toBe(1);
+  expect(await fadedIn(page, "While you were away.")).toBe(0);
+});
+
+it("every message that comes while the page is looked at comes in the same way, once: sent, streamed block by block, recorded at once, from another channel, between others, after a failed read", async () => {
+  seed(30);
+  const page = await open();
+  const answer = hold();
+  /** It fades in, once, and the list glides for it. */
+  const comes = async (text: string) => {
+    await browserExpect.poll(() => fadedIn(page, text), { message: text }).toBe(1);
+    await browserExpect.poll(() => gliding(page), { message: text }).toBeGreaterThan(1);
+    await clock(page);
+  };
+  await input(page).fill("Sent from here"); await input(page).press("Enter");
+  await comes("Sent from here");
+  say("The first block."); await comes("The first block.");
+  say("The second block."); await comes("The second block.");
+  // The last words, and the whole turn written down right behind them.
+  answer("The last block.");
+  await comes("The last block.");
+  await browserExpect(page.locator("[data-slot=message-entrance]").filter({ hasText: "The last block." })).toBeAttached();
+  expect(await fadedIn(page, "The last block.")).toBe(1);
+  await browserExpect(page.locator(".feedback .sr-only")).toHaveText(/Completed/);
+
+  inbound("From the phone."); await comes("From the phone.");
+
+  // A message of one's own the history does not have yet stays last: what is recorded meanwhile goes in before it.
+  await page.route("**/sessions/*/messages*", async (route) => {
+    const response = await route.fetch({ headers: { ...await route.request().allHeaders(), "sec-fetch-site": "same-origin" } }), body = await response.json() as { messages: Array<{ content: string }> };
+    await route.fulfill({ response, json: { ...body, messages: body.messages.filter((m) => !m.content.includes("Not recorded yet")) } });
+  });
+  hold();
+  await input(page).fill("Not recorded yet"); await input(page).press("Enter");
+  await comes("Not recorded yet");
+  const mine = await topOf(page, "Not recorded yet"), above = await topOf(page, "From the phone.");
+  inbound("From the phone, meanwhile.");
+  await browserExpect.poll(() => gliding(page)).toBeGreaterThan(1);
+  // Only what is above it makes room.
+  expect(Math.abs(await topOf(page, "From the phone.") - above)).toBeLessThan(1.5);
+  expect(Math.abs(await topOf(page, "Not recorded yet") - mine)).toBeLessThan(1.5);
+  await comes("From the phone, meanwhile.");
+  expect(Math.abs(await topOf(page, "Not recorded yet") - mine)).toBeLessThan(1.5);
+  expect(await page.locator("[data-message-id]").last().textContent()).toContain("Not recorded yet");
+  await page.unroute("**/sessions/*/messages*");
+
+  // A read that fails once.
+  await page.route("**/sessions/*/messages*", (route) => route.abort(), { times: 1 });
+  inbound("The read of this failed.");
+  await browserExpect(page.getByRole("button", { name: "Try again" })).toBeVisible();
+  inbound("And then it worked."); await comes("And then it worked.");
+  expect(await fadedIn(page, "The read of this failed.")).toBe(1);
+
+  expect(await page.evaluate(() => (window as unknown as { cut$: string[] }).cut$)).toEqual([]);
+  expect(await fadedIn(page, LAST)).toBe(0);
+});
+
+it("a message that comes just as the conversation has opened glides as any other", async () => {
+  seed(30);
+  const page = await open({}, true);
+  inbound("Early.");
+  await browserExpect(page.getByText("Early.", { exact: true })).toBeAttached();
+  await browserExpect.poll(() => gliding(page)).toBeGreaterThan(1);
+  expect(await fadedIn(page, "Early.")).toBe(1);
 });
 
 it("a reader up in the history is not moved by what comes, nor by a suggestion", async () => {

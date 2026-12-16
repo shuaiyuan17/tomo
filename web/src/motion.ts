@@ -228,17 +228,6 @@ export function appendedIds(known: ReadonlySet<string>, ids: readonly string[]):
 /** A new bubble's rise: `--motion-rise` in styles.css (a test keeps the two equal). */
 export const ENTER_MS = MOTION_MS.rise;
 
-/**
- * For an element that takes over from one already rising in (a streamed reply
- * block, replaced by the recorded message): the `animation-delay` (negative)
- * that carries the entrance on from where the first one was, or null when
- * that entrance is over and the new element should just be there.
- */
-export function resumeDelay(shownAt: number, now: number, duration = ENTER_MS): number | null {
-  const elapsed = Math.max(0, now - shownAt);
-  return elapsed < duration ? 0 - Math.round(elapsed) : null;
-}
-
 /** How long an id stays "appeared": longer than any entrance (see the `--motion-*` durations in styles.css). */
 export const APPEARED_HOLD_MS = 400;
 

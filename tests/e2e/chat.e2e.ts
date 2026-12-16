@@ -741,8 +741,7 @@ it("motion: only what is new rises in (never the history, on load or reload); do
     // recorded message). Each event reads as both, so a filter sees what was there then and what is there now.
     const record = (into: Seen[]) => (event: AnimationEvent) => {
       const el = event.target as Element;
-      // (A streamed block that leaves mid-rise, replaced by the recorded message, is not a cut: the message carries it on.)
-      if (event.animationName === "motion-enter" && el.matches("[data-slot=message-entrance], article.message") && (event.type === "animationstart" || el.isConnected)) into.push({ el, text: el.textContent ?? "" });
+      if (event.animationName === "motion-enter" && el.matches("[data-slot=message-entrance], article.message")) into.push({ el, text: el.textContent ?? "" });
     };
     document.addEventListener("animationstart", record(w.entrances), true);
     document.addEventListener("animationcancel", record(w.cancelled), true);
@@ -804,8 +803,8 @@ it("motion: only what is new rises in (never the history, on load or reload); do
   await browserExpect(dots).toHaveCount(0);
   await browserExpect(page.locator(".feedback .sr-only")).toHaveText(/Completed/);
   // Each rose once and to the end: the bubble is recorded (pending → history) mid-rise, and that must not restart or cut it.
-  // (The reply's may be carried from its streamed block on to the recorded message: one rise, on two elements.)
-  await browserExpect.poll(async () => (await entrances()).filter((text) => text.includes("A new reply.")).length).toBeGreaterThanOrEqual(1);
+  // So with the reply: its streamed block has risen by the time the recorded message takes over.
+  await browserExpect.poll(async () => (await entrances()).filter((text) => text.includes("A new reply.")).length).toBe(1);
   const seen = await entrances();
   expect(seen.filter((text) => text.includes("a new question"))).toHaveLength(1);
   expect(seen.filter((text) => text.includes("an old question") || text.includes("An old reply."))).toEqual([]);
@@ -1304,14 +1303,13 @@ it("opens at the last turn; a sent message (a tall picture too) is just fully sh
   await sent.evaluate((el) => { const img = document.createElement("img"); img.src = "/late-picture.png"; img.style.display = "block"; img.style.maxHeight = "200px"; el.append(img); });
   await browserExpect.poll(() => sent.evaluate((el) => el.querySelector<HTMLImageElement>("img[src='/late-picture.png']")!.offsetHeight)).toBe(200);
   await browserExpect.poll(gap).toBeLessThan(2);
-  expect((await fit(sent)).below).toBeGreaterThanOrEqual(0);
+  await browserExpect.poll(async () => (await fit(sent)).below).toBeGreaterThanOrEqual(0);
   // A short answer: right under the question, and the view ends at it.
   release("A short answer.\n\nIn two paragraphs.");
   const reply = page.locator("article.message.assistant").filter({ hasText: "In two paragraphs." });
   await browserExpect(reply).toBeVisible();
   await browserExpect.poll(gap).toBeLessThan(2);
-  expect((await fit(reply)).below).toBeGreaterThanOrEqual(0);
-  expect((await fit(reply)).below).toBeLessThan(60);
+  await browserExpect.poll(async () => { const { below } = await fit(reply); return below >= 0 && below < 60; }).toBe(true); // Once it has glided there.
   expect(await spacer()).toBe(0);
 
   // A reply that streams past the screen: the view follows its end, block by block.

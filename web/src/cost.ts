@@ -186,13 +186,15 @@ export interface ModelRow extends Omit<WebCostModel, "model" | "tokens"> { model
 
 /**
  * The models of a report, costliest first, then what no model can be named
- * for: kept as a row of its own, so the list adds up to the total.
+ * for: a row of its own, so the list adds up to the total (but for a ledger
+ * row whose models claim more than it cost; none is known). Turns that name no
+ * model and cost nothing get that row only when there is nothing else to list.
  */
 export function modelRows(cost: Pick<WebCost, "models" | "unsplitCostUsd" | "unsplitTurns" | "unsplitByCategory">): { models: ModelRow[]; unsplit?: ModelRow } {
   const names = cost.models.map((m) => modelLabel(m.model));
   // Two ids can read the same ("claude-sonnet-5" and "claude-sonnet-5[1m]"): then each says its id.
   const models = cost.models.map((m, i) => ({ ...m, name: names.indexOf(names[i]) === names.lastIndexOf(names[i]) ? names[i] : m.model }));
-  return { models, ...(cost.unsplitCostUsd > 0 ? {
+  return { models, ...(cost.unsplitCostUsd > 0 || (!models.length && cost.unsplitTurns > 0) ? {
     unsplit: { model: null, name: i18n.t("cost:byModel.unknown"), costUsd: cost.unsplitCostUsd, turns: cost.unsplitTurns, byCategory: cost.unsplitByCategory },
   } : {}) };
 }

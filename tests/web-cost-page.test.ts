@@ -5,7 +5,7 @@ import type { WebCost, WebCostDay, WebCostModel, WebCostSplit, WebCostTurn } fro
 import { addDays, bin, busiestHour, calendarStart, calendarWeeks, costDayHash, dayEyebrow, duration, modelRows, pickDay, quotaWindows, resetsIn, shareText, turnMeta, turnTitle, usd,
   versusTypical, weekday } from "../web/src/cost.js";
 import { Columns, Heatmap, Ranked } from "../web/src/cost-charts.js";
-import { ModelList } from "../web/src/cost-models.js";
+import { ModelList, type OpenModels } from "../web/src/cost-models.js";
 import { CloudCard } from "../web/src/cost-page.js";
 import { focusFromHash, STUDY_PAGES, viewFromHash } from "../web/src/study-data.js";
 
@@ -20,7 +20,7 @@ describe("By model", () => {
   const costOf = (models: WebCostModel[], unsplit = 0) => ({ models, unsplitCostUsd: unsplit, unsplitTurns: unsplit ? 4 : 0, unsplitByCategory: { ...split, background: unsplit },
     totals: { costUsd: models.reduce((s, m) => s + m.costUsd, unsplit), turns: 20, byCategory: split, overcountedCostUsd: 0 } }) as unknown as WebCost;
   const items = (html: string) => [...html.matchAll(/<button[^>]*collapsible-trigger[^>]*>(.*?)<\/button>/g)].map((m) => m[1].replace(/<[^>]+>/g, "").replace(/\s+/g, " ").trim());
-  const render = (cost: WebCost) => renderToStaticMarkup(createElement(ModelList, { cost, open: { has: () => false, set: () => {} } }));
+  const render = (cost: WebCost, open: Partial<OpenModels> = {}) => renderToStaticMarkup(createElement(ModelList, { cost, open: { all: false, setAll: () => {}, has: () => false, set: () => {}, ...open } }));
 
   it("rows read as name, share and cost, and what names no model is a row of its own", () => {
     expect(items(render(costOf([model("claude-opus-5-5", 60), model("claude-haiku-5-5", 0.2)], 39.8)))).toEqual(["Opus 5.5 60% $60", "Haiku 5.5 &lt;1% $0.20", "Model not recorded 40% $40"]);
@@ -33,6 +33,13 @@ describe("By model", () => {
     expect(render(many(6))).not.toContain("Show");
     expect(items(render(many(8)))).toHaveLength(6);
     expect(render(many(8))).toContain("Show 3 more ($6.00)");
+    expect(items(render(many(8), { all: true }))).toHaveLength(9);
+  });
+
+  it("is never an empty list: turns that cost nothing and name no model show when there is nothing else", () => {
+    const free = { ...costOf([]), unsplitTurns: 1 };
+    expect(items(render(free))).toEqual(["Model not recorded 0% $0"]);
+    expect(items(render({ ...costOf([model("openai/gpt-x", 0)]), unsplitTurns: 1 }))).toEqual(["openai/gpt-x 0% $0"]);
   });
 
   it("tells two ids with one name apart, and shows any other provider's id", () => {

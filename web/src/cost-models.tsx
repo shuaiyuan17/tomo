@@ -11,11 +11,12 @@ import { useTranslation } from "./i18n/index.js";
 /** Models listed before "Show more". */
 const MODELS_SHOWN = 5;
 
-export interface OpenModels { has: (key: string) => boolean; set: (key: string, open: boolean) => void }
-/** Which rows are open, kept above the list: it unmounts while another day or range loads, and the same model stays open in the next one. */
+export interface OpenModels { all: boolean; setAll: (all: boolean) => void; has: (key: string) => boolean; set: (key: string, open: boolean) => void }
+/** Which rows are open and whether the small ones show, kept above the list: it unmounts while another day or range loads, and the same model stays open in the next one. */
 export function useOpenModels(): OpenModels {
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
-  return { has: (key) => open.has(key), set: (key, next) => setOpen((now) => { const out = new Set(now); if (next) out.add(key); else out.delete(key); return out; }) };
+  const [all, setAll] = useState(false);
+  return { all, setAll, has: (key) => open.has(key), set: (key, next) => setOpen((now) => { const out = new Set(now); if (next) out.add(key); else out.delete(key); return out; }) };
 }
 
 /**
@@ -25,7 +26,7 @@ export function useOpenModels(): OpenModels {
  */
 export function ModelList({ cost, open }: { cost: WebCost; open: OpenModels }) {
   const { t } = useTranslation("cost");
-  const [all, setAll] = useState(false);
+  const { all, setAll } = open;
   const { models, unsplit } = modelRows(cost);
   // Never a "Show 1 more": that row fits where the button would be.
   const foldable = models.length > MODELS_SHOWN + 1;
@@ -53,7 +54,7 @@ function Model({ row, total, top, open, onOpen }: { row: ModelRow; total: number
     {/* The spaces between the spans are for the button's spoken name. */}
     <CollapsibleTrigger data-press="row" title={row.model ?? undefined} className="group/model -mx-2 block w-[calc(100%+1rem)] cursor-pointer rounded-md px-2 py-1.5 text-left hover:bg-foreground/[0.04]">
       <span className="mb-1 flex items-baseline justify-between gap-3">
-        <span className="flex min-w-0 items-baseline"><span className={cn("truncate text-[13px]", row.model === null && "text-muted-foreground")}>{row.name}</span>{" "}
+        <span className="flex min-w-0 items-baseline"><span className={cn("truncate text-[13px] group-data-[state=open]/model:break-words group-data-[state=open]/model:whitespace-normal", row.model === null && "text-muted-foreground")}>{row.name}</span>{" "}
           <span className="ml-2 shrink-0 text-[11px] tabular-nums text-muted-foreground">{shareText(row.costUsd, total)}</span>{" "}
           <ChevronRight aria-hidden="true" className="ml-1 size-3 shrink-0 self-center text-muted-foreground transition-transform duration-[var(--motion-enter)] group-data-[state=open]/model:rotate-90" /></span>{" "}
         <span className="shrink-0 text-[13px] tabular-nums">{usd(row.costUsd)}</span></span>

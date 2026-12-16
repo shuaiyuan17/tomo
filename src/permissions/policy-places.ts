@@ -133,6 +133,8 @@ function linkedRunPlaces(home: string, tomoHome: string, claudeDir: string, deep
     const real = kernelRealPath(dir);
     if (real === tomoHome) return;
     if (dir !== home) {
+      // Through a link to `/` this would read the whole disk.
+      if (real === null || pathWithin(home, real)) return;
       const visit = `${real}:${depth}`;
       if (seen.has(visit)) return;
       seen.add(visit);

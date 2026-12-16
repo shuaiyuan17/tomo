@@ -174,6 +174,9 @@ describe("directories a group may not be given", () => {
       return ["dot", "store", "hs", "skill", "g2", "deep", "Projects"].filter((dir) => codes({ files: { write: [join(home, dir)] } }, at).length === 0);
     };
     expect(writable(true)).toEqual(["Projects"]);
+    // The link to `/` is not gone into: what is found lies in this home, not all over the disk.
+    const found = policyPlaces({ home, tomoHome: join(home, ".tomo"), workspaceDir: join(home, ".tomo", "workspace"), dataDirs: [], installDir: home, deep: true }).runsLater;
+    expect(found.filter((p) => !p.startsWith(home))).toEqual([]);
     expect(writable(false)).toEqual(["deep", "Projects"]);
     chmodSync(join(home, ".config", "locked"), 0o700);
   });

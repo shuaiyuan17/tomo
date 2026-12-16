@@ -226,6 +226,12 @@ describe("an edit of the file", () => {
     const { agent, tg } = await boot({ [GROUP]: { preset: "owner" } });
     mockConfig.groupFullAccess = [GROUP]; // config.ts adds it at a start
     expect([await shell(), agent.isPrivateMemoryBarred(GROUP)]).toEqual(["unsandboxed", false]);
+    // Over to the older list: the same access, nothing to tell.
+    save({ groupFullAccess: [GROUP] });
+    const before = [registry(agent).begin(GROUP, [GROUP]), registry(agent).begin(GROUP, [OTHER])];
+    expect(await shell()).toBe("sandboxed");
+    for (const id of before) registry(agent).end(GROUP, id);
+    expect(toOwner(tg)).toEqual([]);
     save({ groupPolicies: { [GROUP]: { shell: "off" } } });
     const turns = [registry(agent).begin(GROUP, [GROUP]), registry(agent).begin(GROUP, [OTHER])];
     expect(await shell()).toBe("none");

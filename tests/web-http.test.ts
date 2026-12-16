@@ -497,6 +497,12 @@ describe("local HTTP boundary", () => {
     }
     expect(handoff).not.toHaveBeenCalled();
   });
+  it("a page's burst of bundle files is served whole: past the limit they wait, none is refused", async () => {
+    // Big enough that its first compression keeps every request at it at once; written now, so it is not made ready at startup.
+    writeFileSync(join(root, "assets", "assets", "big.js"), Array.from({ length: 20_000 }, (_, i) => `export const v${i} = ${(i * 7919) % 10_007};`).join("\n"));
+    const statuses = await Promise.all(Array.from({ length: 40 }, () => call("/assets/big.js", { headers: { "accept-encoding": "br" } }).then((r) => r.status)));
+    expect(statuses).toEqual(Array(40).fill(200));
+  });
   it("serves only packaged assets with CSP, and denies preflights and path escapes", async () => {
     const page = await call("/"); expect(page.status).toBe(200);
     expect(page.headers["content-security-policy"]).toContain("frame-ancestors 'none'");

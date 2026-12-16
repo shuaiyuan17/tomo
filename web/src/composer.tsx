@@ -21,6 +21,7 @@ import { PermissionCard, PermissionGranted, type GrantedPermission } from "./per
 import { pendingKey } from "./inline-tools.js";
 import { applyRestored, dismissAfterAcceptedSend, missingAttachments, resendAfterDraftChange, resendAfterSend, type Resend } from "./pending.js";
 import { quoteFor } from "./reactions.js";
+import { clearHandedDraft, handedDraft, keepDraft } from "./safe-reload.js";
 import { keepSentPictures } from "./sent-pictures.js";
 import { SuggestionChip } from "./suggestion-chip.js";
 import { canSendWith, captureSend, imageFiles, noteText, pastedFiles } from "./uploads.js";
@@ -137,7 +138,9 @@ export const Composer = memo(function Composer({ handle, store, session, session
   const credentialRequest = useWebSelector(store, (s) => s.credentialRequest);
   const live = connection === "live";
   const writable = !!session?.writable;
-  const [draft, setDraft] = useState("");
+  // What was being written when the page had to reload itself (safe-reload.ts).
+  const [draft, setDraft] = useState(handedDraft);
+  useEffect(clearHandedDraft, []);
   /** The message the next send replies to (its quote, as the agent will read it). */
   const [replyingTo, setReplyingTo] = useState<{ id: string; who: Message; text: string } | null>(null);
   // Another conversation: the reply strip is gone with the one it was for (at once: nothing plays on a switch).
@@ -210,6 +213,12 @@ export const Composer = memo(function Composer({ handle, store, session, session
   }, []);
 
   // (After a reload, kept uploads come back as tray items still "uploading": canSendWith waits for them.)
+  // What a reload would lose (the draft itself is handed over, finished uploads are kept by their ids).
+  const unsafe = sending || !!resending || !!replyingTo;
+  const { survivesReload } = attachments;
+  const reloadState = useRef({ unsafe, draft });
+  useEffect(() => { reloadState.current = { unsafe, draft }; });
+  useEffect(() => keepDraft({ busy: () => reloadState.current.unsafe || !survivesReload(), draft: () => reloadState.current.draft }), [survivesReload]);
   const canSend = writable && canSendWith(draft, attachments.items) && !sending && !restoring && !uncertain && live;
 
   const send = async (event: FormEvent) => {

@@ -80,6 +80,7 @@
  * request that changes them.
  */
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { accessFrom } from "./helpers/group-access.js";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -363,7 +364,7 @@ function hookArgs(s: Scenario): BuildHooksArgs {
     sessionKey: s.sessionKey,
     privateMemoryBar: () => s.bar,
     pluginDirs: () => s.pluginDirs ?? [],
-    groupSandbox: s.groupSandbox,
+    groupAccess: accessFrom(s.groupSandbox),
     scopedCallerKey: s.scopedCallerKey,
     noteCall: (text: string) => { noted.push(text); },
   } as BuildHooksArgs;

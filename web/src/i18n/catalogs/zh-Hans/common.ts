@@ -8,7 +8,7 @@ export const common = {
   action: { cancel: "取消", reload: "重新加载" },
   state: { loading: "加载中…" },
   format: { unitPair: "{{first}}{{second}}", separator: " · ", range: "{{from}} – {{to}}", listSeparator: "、" },
-  chunk: { failed: "{{what}}没加载出来，刷新页面再试一次。", screen: "屏幕画面" },
+  chunk: { failed: "{{what}}没加载出来，刷新页面再试一次。", waiting: "还在加载。Tomo 可能正在重启，页面会自动重试。", screen: "屏幕画面" },
   connection: { live: "已连接", locked: "需要访问链接", connecting: "连接中…", reconnecting: "重新连接中…" },
   header: {
     menu: "菜单", menuLabel: "菜单：对话、书房、用量和主题", homeLink: "Tomo 首页",

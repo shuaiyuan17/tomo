@@ -1,7 +1,7 @@
 import * as React from "react"
 import { AnimatePresence, m, useIsPresent, type HTMLMotionProps } from "motion/react"
 import { Collapsible as CollapsiblePrimitive } from "radix-ui"
-import { REVEAL } from "../../motion.js"
+import { entrance, REVEAL } from "../../motion.js"
 import { useOpenState } from "./motion-surface.js"
 
 /** Whether the Collapsible around is open: its content comes and goes inside AnimatePresence. */
@@ -58,7 +58,7 @@ const RevealBox = React.forwardRef<HTMLDivElement, Omit<HTMLMotionProps<"div">, 
         style={present ? props.style : { ...props.style, pointerEvents: "none" }}
         ref={setRef}
         className="motion-reveal"
-        initial={REVEAL.initial}
+        initial={entrance(REVEAL.initial)}
         animate={REVEAL.animate}
         exit={REVEAL.exit}
         onAnimationStart={() => box.current?.setAttribute("data-moving", "")}

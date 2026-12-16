@@ -2,7 +2,7 @@ import * as React from "react"
 import { AnimatePresence, m, useIsPresent } from "motion/react"
 
 import { cn } from "@/lib/utils"
-import { INSTANT_EXIT, ROLL, SWAP } from "../../motion.js"
+import { entrance, INSTANT_EXIT, ROLL, SWAP } from "../../motion.js"
 
 /**
  * A small thing that takes another's place (copy → copied, send → stop,
@@ -27,7 +27,7 @@ function SwapItem({ children }: { children: React.ReactNode }) {
     <m.span
       data-slot="icon-swap-item"
       className="col-start-1 row-start-1 inline-grid place-items-center"
-      initial={SWAP.initial}
+      initial={entrance(SWAP.initial)}
       animate={SWAP.animate}
       exit={SWAP.exit}
       aria-hidden={present ? undefined : true}
@@ -52,7 +52,7 @@ function RollingCount({ value, quiet = false, className }: { value: number; /** 
   return (
     <span aria-hidden="true" data-slot="rolling-count" className={cn("inline-grid overflow-hidden tabular-nums", className)}>
       <AnimatePresence initial={false} custom={way}>
-        <m.span key={shown} custom={way} className="col-start-1 row-start-1" initial={quiet ? false : "from"} animate="in"
+        <m.span key={shown} custom={way} className="col-start-1 row-start-1" initial={quiet ? false : entrance("from")} animate="in"
           exit={quiet ? INSTANT_EXIT : "out"} variants={{ from: ROLL.initial, in: ROLL.animate, out: ROLL.exit }}>
           {shown}
         </m.span>

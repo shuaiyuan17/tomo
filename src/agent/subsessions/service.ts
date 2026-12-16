@@ -551,7 +551,7 @@ export class SubsessionService {
     if (input.backend === "acp") {
       if (!this.deps.acpBackend?.() || !this.deps.acpPlace) return { ok: false, error: "Agent CLI tasks are off: they need acp.enabled in the config." };
       // Outside every hook Tomo has on a Claude session (memory guard, group privacy): the owner's own tasks only.
-      // A `groupFullAccess` group has the owner's reach (permissions/full-access.ts).
+      // A `groupFullAccess` group has the owner's reach (permissions/group-policy.ts).
       if (!isDmSessionKey(parentKey) && !this.deps.ownerEquivalentScope?.(parentKey)) return { ok: false, error: "An agent CLI task can only be started from the owner's own conversation." };
       if (!input.agent) return { ok: false, error: "An agent CLI task needs `agent` (one of acp.agents)." };
       // The brief goes to the agent's vendor, and stays in its history.

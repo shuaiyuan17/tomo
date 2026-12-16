@@ -46,6 +46,7 @@ import { OpencodeContextNudger } from "./agent/opencode-context-nudger.js";
 import type { SubsessionRecord } from "./agent/subsessions/types.js";
 import type { WebSubsessionAccess } from "./channels/web.js";
 import type { VoiceReplier } from "./voice/reply.js";
+import { promptIsOwners } from "./agent/session-prompt.js";
 import { buildSubsessionPrompt } from "./agent/subsessions/prompt.js";
 import { createManagedBackend, managedReady, managedRepo } from "./agent/managed/wiring.js";
 import { acpPlaceNow, createAcpBackend, removeAcpScratchNow } from "./agent/acp/wiring.js";
@@ -58,8 +59,7 @@ import { EFFORT_LEVELS, type EffortLevel } from "./config.js";
 import { UNDELIVERED_REPLY_TURN_END_NOTICE, type SessionContext } from "./agent/sdk-options.js";
 import { privateMemoryBarFor } from "./agent/permissions.js";
 import { assessGroupPermission, attachmentBarredFor } from "./agent/private-memory-guard.js";
-import { effectiveGroupSandbox, type GroupSandboxConfig } from "./agent/group-fs-policy.js";
-import { hasGroupFullAccess } from "./permissions/full-access.js";
+import { resolveGroupPolicy, type BarredGroupAccess } from "./permissions/group-policy.js";
 import { PermissionBroker, PermissionLedger, permissionLedgerPath, type PermissionAccess, type PermissionAssessment, type PermissionRequestView } from "./permissions/broker.js";
 import { findGrant, grantForRequest, newGrantId, persistGroupGrant, revokeGroupGrant } from "./permissions/config-grants.js";
 import { GroupSandboxReload } from "./permissions/sandbox-reload.js";
@@ -178,9 +178,9 @@ const REWIND_SHUTDOWN_TIMEOUT_MS = 3_000;
 /** How long shutdown waits for the OpenCode host to close (its sessions are closed before). */
 const OPENCODE_SHUTDOWN_TIMEOUT_MS = 3_000;
 
-/** A task's owning scope for the runtime selector: a `groupFullAccess` group's counts as the owner's (permissions/full-access.ts). */
+/** A task's owning scope for the runtime selector: a `groupFullAccess` group's counts as the owner's (permissions/group-policy.ts). */
 function taskParentScope(parentKey: string): { parentKey: string; groupScope: boolean; ownerEquivalent?: true } {
-  const full = isGroupSessionKey(parentKey) && hasGroupFullAccess(parentKey, config.groupFullAccess);
+  const full = resolveGroupPolicy(parentKey, config).own.ownerEquivalent;
   return { parentKey, groupScope: isGroupSessionKey(parentKey) && !full, ...(full ? { ownerEquivalent: true as const } : {}) };
 }
 
@@ -571,7 +571,7 @@ export class Agent {
     this.liveSessionManager = new LiveSessionManager({
       buildIdentityPrompt: () => buildIdentityPrompt({ subsessions: config.subsessions.enabled }),
       // As the prompt was built (session-prompt.ts): a full-access group's is the owner's.
-      promptContextSnapshot: (key, { strict }) => promptContextSnapshot({ isGroup: isGroupSessionKey(key) && !hasGroupFullAccess(key, config.groupFullAccess), strict }),
+      promptContextSnapshot: (key, { strict }) => promptContextSnapshot({ isGroup: isGroupSessionKey(key) && !promptIsOwners(key), strict }),
       promptVariant: (key) => this.promptVariantFor(key),
       getSdkSessionId: (key) => this.sessions.getSdkSessionId(key),
       setSdkSessionId: (key, sessionId, replaces, runtime) => this.sessions.setSdkSessionId(key, sessionId, replaces, runtime),
@@ -678,7 +678,7 @@ export class Agent {
       isOwnAudienceTurn: (key) => this.isOwnAudienceTurn(key),
       fullAccess: (key) => this.fullAccessGroup(key) !== undefined,
       scopedCallerKey: (key) => this.scopedCallerKey(key),
-      groupSandbox: (key, opts) => this.groupSandboxFor(key, opts),
+      groupAccess: (key, groupKey, opts) => this.barredGroupAccess(key, groupKey, opts),
       noteSandboxedCall: (key, text) => this.permissionBroker.noteCall(key, text),
       handleMcpElicitation: (key, request) => this.mcpAuthPrompts.handleMcpElicitation(key, request),
       createUnownedTurnRequest: (key) => this.createUnownedTurnRequest(key),
@@ -832,7 +832,7 @@ export class Agent {
       managedSecretsKnown: () => config.credentialBroker.enabled && redactionReady(),
       acpBackend: () => (config.acp.enabled ? acp : undefined),
       acpPlace: (agent, cwd, readOnly) => acpPlaceNow(agent, cwd, readOnly),
-      ownerEquivalentScope: (parentKey) => isGroupSessionKey(parentKey) && hasGroupFullAccess(parentKey, config.groupFullAccess),
+      ownerEquivalentScope: (parentKey) => resolveGroupPolicy(parentKey, config).own.ownerEquivalent,
       // Not while its agent may still be at work there (also with acp switched off since: the backend still holds it).
       acpRemoveScratch: (record) => (this.acpTasks?.backend.holdsWorkdir(record) ? "busy" : removeAcpScratchNow(record)),
       runTaskTurn: (key, prompt, opts) => this.runTaskTurn(key, prompt, opts),
@@ -923,7 +923,7 @@ export class Agent {
   private taskScopeIsGroup(key: string): boolean {
     const parent = this.subsessions?.parentKeyOf(key);
     // A `groupFullAccess` group's task is the owner's equal, like its turns.
-    return parent === undefined ? true : isGroupSessionKey(parent) && !hasGroupFullAccess(parent, config.groupFullAccess);
+    return parent === undefined ? true : isGroupSessionKey(parent) && !resolveGroupPolicy(parent, config).own.ownerEquivalent;
   }
 
   /**
@@ -1066,19 +1066,19 @@ export class Agent {
   }
 
   /**
-   * The group sandbox config the guard applies on `sessionKey` right now:
-   * config's `groupSandbox` (legacy allowlist folded in, followed in the file) plus the Allow-once
-   * grants live on this session's turns.
+   * What a barred turn of `groupKey` on `sessionKey` may reach right now: its
+   * policy (`groupSandbox` and the older allowlist followed in the file) plus
+   * the Allow-once grants live on this session's turns.
    */
-  groupSandboxFor(sessionKey: string, opts: { once: boolean } = { once: true }): GroupSandboxConfig {
+  barredGroupAccess(sessionKey: string, groupKey: string, opts: { once: boolean } = { once: true }): BarredGroupAccess {
     this.sandboxReload.refresh();
-    const base = effectiveGroupSandbox(config.groupSandbox, config.groupShellAllowlist);
-    return opts.once ? this.permissionBroker.withOnceGrants(base, sessionKey) : base;
+    const access = resolveGroupPolicy(groupKey, config).barred;
+    return opts.once ? this.permissionBroker.withOnceGrants(access, groupKey, sessionKey) : access;
   }
 
   /**
    * The `groupFullAccess` group the turn in flight on `sessionKey` belongs to,
-   * or undefined (permissions/full-access.ts). Such a turn is treated as the
+   * or undefined (permissions/group-policy.ts). Such a turn is treated as the
    * owner's own: no bar, the owner's tools and prompt.
    *
    * On the owner's `dm:` session: the listed group summoned into it, alone
@@ -1089,14 +1089,14 @@ export class Agent {
    */
   fullAccessGroup(sessionKey: string): string | undefined {
     const scoped = this.scopedCallerKey(sessionKey);
-    if (!hasGroupFullAccess(scoped, config.groupFullAccess)) return undefined;
+    if (!resolveGroupPolicy(scoped, config).own.ownerEquivalent) return undefined;
     const live = this.turnAudiences.liveAudiences(sessionKey) ?? [];
     return live.every((a) => a === scoped || a === "dm") ? scoped : undefined;
   }
 
   /** Is `path` already reachable for the group, never grantable, or worth asking the owner about? */
   private assessPermission(groupKey: string, sessionKey: string, path: string, access: PermissionAccess): PermissionAssessment {
-    return assessGroupPermission(this.groupSandboxFor(sessionKey).groups[groupKey], path, access, groupKey);
+    return assessGroupPermission(this.barredGroupAccess(sessionKey, groupKey), path, access, groupKey);
   }
 
   /**
@@ -2741,7 +2741,7 @@ export class Agent {
       bar,
       sessionKey,
       () => this.scopedCallerKey(sessionKey),
-      () => this.groupSandboxFor(sessionKey),
+      (groupKey) => this.barredGroupAccess(sessionKey, groupKey),
     );
   }
 
@@ -3113,7 +3113,7 @@ export class Agent {
         ...(isDm ? { ownerMessages: items.filter((it) => !isGroupItem(it)).map((it) => ownerTurnMessage(it.channel, it.message)) } : {}),
         // A `groupFullAccess` group's chat is the owner's equal: the owner's own
         // messages there count as their words (task_message attach_owner_message).
-        ...(!isDm && hasGroupFullAccess(key, config.groupFullAccess)
+        ...(!isDm && resolveGroupPolicy(key, config).own.ownerEquivalent
           ? { ownerMessages: items.filter((it) => this.router.isOwnerSender(it.channel.name, it.message.senderId)).map((it) => ownerTurnMessage(it.channel, it.message)) }
           : {}),
         onSharedPromptUnavailable: () => {

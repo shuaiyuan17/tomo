@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { accessFrom } from "./helpers/group-access.js";
 import { asPreToolUseHook, claudeHookCall, gateBehind } from "../src/agent/claude-tool-call.js";
 import { buildHooksOption, installedHooks, PRIVATE_MEMORY_GATE, type BuildHooksArgs } from "../src/agent/sdk-options.js";
 import { gatesOf, sessionToolGates } from "../src/agent/tool-gates.js";
@@ -20,7 +21,7 @@ const CHAT: BuildHooksArgs = {
   privateMemoryBar: () => "group-session",
   agentProfile: (type: string) => (type === "no-shell" ? { writeRoots: [], denyPaths: [], denyReadPaths: [], bash: "none" } : undefined),
   pluginDirs: () => [],
-  groupSandbox: ({ once }: { once: boolean }) => ({ groups: { "telegram:-100123": { extraRead: once ? [ONCE_DIR] : [], extraWrite: [], unsandboxed: false } } }),
+  groupAccess: accessFrom(({ once }) => ({ groups: { "telegram:-100123": { extraRead: once ? [ONCE_DIR] : [], extraWrite: [], unsandboxed: false } } })),
   scopedCallerKey: () => "telegram:-100123",
   noteCall: () => {},
   undeliveredReply: () => false,

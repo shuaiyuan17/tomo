@@ -9,7 +9,7 @@ import { cn } from "@/lib/utils";
 import type { View } from "./app-header.js";
 import { createCompositionGuard } from "./compose-keys.js";
 import { trapTab } from "./layers.js";
-import { FADE, popMotion } from "./motion.js";
+import { entrance, FADE, popMotion } from "./motion.js";
 import { pinOwnerFirst } from "./session-order.js";
 import { STUDY_PAGES, studyLabel, type StudyPage } from "./study-data.js";
 import type { Theme } from "./theme.js";
@@ -78,7 +78,7 @@ export function CommandPalette(props: CommandPaletteProps) {
 }
 
 /** The palette's card: drops in a few pixels as it grows. */
-const CARD_MOTION = popMotion(0.97, -8);
+const cardMotion = () => popMotion(0.97, -8);
 
 function CommandPaletteDialog({
   onOpenChange,
@@ -186,11 +186,11 @@ function CommandPaletteDialog({
 
   return (
     <m.div data-slot="command-overlay" data-state={open ? "open" : "closed"} onClick={close}
-      initial={{ opacity: 0 }} animate={{ opacity: 1, transition: FADE.in }} exit={{ opacity: 0, transition: FADE.out }}
+      initial={entrance({ opacity: 0 })} animate={{ opacity: 1, transition: FADE.in }} exit={{ opacity: 0, transition: FADE.out }}
       className="fixed inset-0 z-50 flex items-start justify-center bg-black/45 px-4 pt-[min(16vh,120px)] pb-6 data-[state=closed]:pointer-events-none">
       <m.div ref={dialogRef} role="dialog" aria-modal="true" aria-label={t("command.trigger")}
         data-slot="command-dialog" data-state={open ? "open" : "closed"}
-        onClick={(e) => e.stopPropagation()} {...CARD_MOTION}
+        onClick={(e) => e.stopPropagation()} {...cardMotion()}
         className="flex max-h-[min(480px,72dvh)] w-full max-w-[520px] flex-col overflow-hidden rounded-2xl border bg-popover text-popover-foreground shadow-2xl">
         <div className="flex items-center gap-2.5 border-b px-3.5 py-2.5">
           <Search className="size-4 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />

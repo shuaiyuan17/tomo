@@ -12,7 +12,8 @@ import { lstatSync, realpathSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { landsInPrivate } from "./private-memory-reach.js";
 import { expandTilde } from "./bash-write-targets.js";
-import { callGroupPathDenial, groupPathDenial, groupPathDenialReason, groupPathPolicy, permanentGrantDenial, type GroupPathPolicy, type GroupSandboxConfig, type GroupSandboxEntry } from "./group-fs-policy.js";
+import { callGroupPathDenial, groupPathDenial, groupPathDenialReason, groupPathPolicy, permanentGrantDenial, type GroupPathPolicy } from "./group-fs-policy.js";
+import type { BarredGroupAccess, BarredGroupAccessFor } from "../permissions/group-policy.js";
 import type { PermissionAssessment } from "../permissions/broker.js";
 import { ALLOW, deny, type GateDecision, type ToolCall, type ToolGate } from "../runtime/tool-gate.js";
 import { asPreToolUseHook, claudeToolCall } from "./claude-tool-call.js";
@@ -52,7 +53,7 @@ export function privateMemoryBarFor(
   isGroup: boolean,
   isOwnAudienceTurn?: () => boolean,
   /** The turn belongs to a `groupFullAccess` group (`Agent.fullAccessGroup`):
-   *  no bar at all, as on the owner's own turn (permissions/full-access.ts). */
+   *  no bar at all, as on the owner's own turn (permissions/group-policy.ts). */
   fullAccess?: () => boolean,
 ): PrivateMemoryBar | null {
   if (fullAccess?.()) return null;
@@ -237,11 +238,11 @@ export function privateMemoryGate(
   bar: () => PrivateMemoryBar | null,
   pluginDirs: () => readonly string[] = () => [],
   /**
-   * The group config this call is judged by. `once`: may this call use the
+   * The group's access this call is judged by. `once`: may this call use the
    * session's Allow-once grants? Only a FOREGROUND call of the MAIN agent may
    * (see {@link callMayUseOnceGrants}); a getter that has no such grants ignores it.
    */
-  groupSandbox: (opts: { once: boolean }) => GroupSandboxConfig | undefined = () => undefined,
+  groupAccess: BarredGroupAccessFor = () => undefined,
   scopedCallerKey: () => string | undefined = () => undefined,
   /** Told of each sandboxed shell command and each file-tool call the group
    *  policy refuses: the card of a later `request_permission` shows it as the
@@ -250,7 +251,7 @@ export function privateMemoryGate(
   /** On a sub-session: the group whose memory folder is the task's own (its
    *  parent group; undefined: none). A task key names no group, so on a
    *  group-scoped task's turn this, not the session key, decides the own
-   *  folder. The sandbox entry is still looked up under the session key: a
+   *  folder. The access is still looked up under the session key: a
    *  group's extras and `unsandboxed` do not pass to its tasks. */
   taskGroup?: { key: string | undefined },
 ): ToolGate {
@@ -283,15 +284,15 @@ export function privateMemoryGate(
     }
     const isShell = call.kind === "shell";
     const once = callMayUseOnceGrants(call);
-    const sandboxFor = () => groupSandbox({ once });
+    const accessFor = (groupKey: string) => groupAccess(groupKey, { once });
     if (isShell) {
       // A turn belonging to an allowlisted group runs its shell UNSANDBOXED.
       // That is full trust, not a narrower hole: the Read/Edit/Glob/Grep/
       // MEDIA denials below still fire, but an unsandboxed shell can read
       // the same paths, so allowlisting a group hands its participants the
       // owner's private memory through Bash.
-      const group = groupEntryFor(reason, sessionKey, sandboxFor, scopedCallerKey);
-      if (group?.entry.unsandboxed) {
+      const group = groupAccessFor(reason, sessionKey, accessFor, scopedCallerKey);
+      if (group?.access.shell === "unsandboxed") {
         log.info(
           { key: sessionKey, tool: call.name, allowlistedKey: group.key, bar: reason },
           "Bash allowed unsandboxed for allowlisted group",
@@ -299,13 +300,13 @@ export function privateMemoryGate(
         return ALLOW;
       }
       // The turn's own group (the summoned one on a dm: session), which
-      // may have no sandbox entry: its memory folder is the one the profile
+      // may have no settings of its own: its memory folder is the one the profile
       // leaves readable under memory/groups/.
       const ownGroup = ownGroupFor(reason);
       const sandboxed = sandboxedShellInput(call, {
         settingsFiles,
         pluginDirs: pluginDirs(),
-      }, groupPolicy(group?.entry, dataCtx.dataDirs, group?.key, { ownGroupKey: ownGroup }));
+      }, groupPolicy(group?.access.files, dataCtx.dataDirs, group?.key, { ownGroupKey: ownGroup }));
       if (sandboxed) {
         noteCall(sandboxed.original);
         log.info(
@@ -345,9 +346,9 @@ export function privateMemoryGate(
       // so the file tools cannot reach what the shell cannot (the config
       // file, secrets/, the keychains, anything outside the workspace).
       // An unsandboxed group keeps the guards above and nothing more.
-      const group = groupEntryFor(reason, sessionKey, sandboxFor, scopedCallerKey);
-      if (group?.entry.unsandboxed) return ALLOW;
-      const denial = callGroupPathDenial(call, config.workspaceDir, groupPolicy(group?.entry, dataCtx.dataDirs, group?.key));
+      const group = groupAccessFor(reason, sessionKey, accessFor, scopedCallerKey);
+      if (group?.access.files.everywhere) return ALLOW;
+      const denial = callGroupPathDenial(call, config.workspaceDir, groupPolicy(group?.access.files, dataCtx.dataDirs, group?.key));
       if (!denial) return ALLOW;
       noteCall(`${call.name} ${toolPathOf(call.input)}`.trim());
       log.warn({ key: sessionKey, tool: call.name, bar: reason }, "Blocked a file-tool call outside the group path policy");
@@ -372,16 +373,16 @@ export function privateMemoryGuardHooks(
   sessionKey: string | undefined,
   bar: () => PrivateMemoryBar | null,
   pluginDirs: () => readonly string[] = () => [],
-  groupSandbox: (opts: { once: boolean }) => GroupSandboxConfig | undefined = () => undefined,
+  groupAccess: BarredGroupAccessFor = () => undefined,
   scopedCallerKey: () => string | undefined = () => undefined,
   noteCall: (text: string) => void = () => {},
   taskGroup?: { key: string | undefined },
 ) {
-  return asPreToolUseHook(privateMemoryGate(sessionKey, bar, pluginDirs, groupSandbox, scopedCallerKey, noteCall, taskGroup));
+  return asPreToolUseHook(privateMemoryGate(sessionKey, bar, pluginDirs, groupAccess, scopedCallerKey, noteCall, taskGroup));
 }
 
 /**
- * The group whose sandbox entry governs this barred turn, or `undefined` when
+ * The group whose access governs this barred turn, or `undefined` when
  * the turn gets the default policy (no extras, sandboxed).
  *
  * - `group-session`: the session IS the group, so its own key decides.
@@ -393,19 +394,19 @@ export function privateMemoryGuardHooks(
  *   owner's DM), the session's own key (no group attributable at this instant)
  *   and no key at all fail closed: the default policy.
  *
- * Both getters are read per call. A missing config is no entry, never a
+ * Both getters are read per call. A missing access is the default, never a
  * throw: a guard that throws on a barred turn is the wrong failure mode.
  */
-function groupEntryFor(
+function groupAccessFor(
   reason: PrivateMemoryBar,
   sessionKey: string | undefined,
-  groupSandbox: () => GroupSandboxConfig | undefined,
+  accessOf: (groupKey: string) => BarredGroupAccess | undefined,
   scopedCallerKey: () => string | undefined,
-): { key: string; entry: GroupSandboxEntry } | undefined {
+): { key: string; access: BarredGroupAccess } | undefined {
   const key = groupKeyFor(reason, sessionKey, scopedCallerKey);
   if (!key) return undefined;
-  const entry = groupSandbox()?.groups?.[key];
-  return entry ? { key, entry } : undefined;
+  const access = accessOf(key);
+  return access ? { key, access } : undefined;
 }
 
 /**
@@ -434,7 +435,7 @@ export function mayUseOnceGrants(input: { tool_name: string; tool_input: unknown
 
 /**
  * The ONE group a barred turn is attributable to, or `undefined` (see
- * {@link groupEntryFor} for the rules). Exported for `request_permission`,
+ * {@link groupAccessFor} for the rules). Exported for `request_permission`,
  * which must ask on behalf of exactly the group whose policy the guard will
  * then apply.
  */
@@ -476,7 +477,7 @@ export function attachmentBarredFor(
   bar: PrivateMemoryBar,
   sessionKey: string,
   scopedCallerKey: () => string | undefined,
-  groupSandbox: () => GroupSandboxConfig | undefined,
+  accessOf: (groupKey: string) => BarredGroupAccess | undefined,
 ): boolean {
   if (isPrivateAttachmentPath(path)) return true;
   // Another group's memory folder, as the tool guard refuses a read of it:
@@ -485,9 +486,9 @@ export function attachmentBarredFor(
   const ownGroupDir = ownGroup ? groupMemoryDir(ownGroup) : undefined;
   const groupCtx = { cwd: config.workspaceDir, memoryDir: MEMORY_DIR, ownGroupDir, otherGroupDirs: otherGroupMemoryDirs(MEMORY_DIR, ownGroupDir) };
   if (isOtherGroupMemoryAccess("Read", { file_path: path }, groupCtx)) return true;
-  const group = groupEntryFor(bar, sessionKey, groupSandbox, scopedCallerKey);
-  if (group?.entry.unsandboxed) return false;
-  return groupPathDenial("Read", { file_path: expandTilde(path) }, config.workspaceDir, groupPolicy(group?.entry, undefined, group?.key)) !== null;
+  const group = groupAccessFor(bar, sessionKey, accessOf, scopedCallerKey);
+  if (group?.access.files.everywhere) return false;
+  return groupPathDenial("Read", { file_path: expandTilde(path) }, config.workspaceDir, groupPolicy(group?.access.files, undefined, group?.key)) !== null;
 }
 
 /** Is `path` the folder `rel` under memory/, named as it is or by its real location, and no link itself (or not made yet)? */
@@ -508,9 +509,9 @@ function isMemoryFolderItself(path: string, rel: string): boolean {
  * allowed" means the next call really succeeds and "ask" means it really
  * would not.
  */
-export function assessGroupPermission(entry: GroupSandboxEntry | undefined, path: string, access: "read" | "write", groupKey?: string): PermissionAssessment {
+export function assessGroupPermission(groupAccess: BarredGroupAccess | undefined, path: string, access: "read" | "write", groupKey?: string): PermissionAssessment {
   // Another group's memory folder, before anything else: the file tools
-  // refuse it whatever the group's entry (the guard's other-group check runs
+  // refuse it whatever the group's settings (the guard's other-group check runs
   // before its unsandboxed one), a sandboxed shell's profile denies it, and
   // no grant changes either. Without a group key no folder is the turn's own.
   const ownGroupDir = groupKey ? groupMemoryDir(groupKey) : undefined;
@@ -521,17 +522,17 @@ export function assessGroupPermission(entry: GroupSandboxEntry | undefined, path
   if (!isOwnDir && isOtherGroupMemoryAccess(access === "write" ? "Write" : "Read", { file_path: path }, groupCtx)) {
     return { verdict: "never", reason: `${path} is another group chat's memory folder, which no group may be granted` };
   }
-  if (entry?.unsandboxed) return { verdict: "allowed" };
-  const policy = groupPolicy(entry, undefined, groupKey);
+  if (groupAccess?.files.everywhere) return { verdict: "allowed" };
+  const policy = groupPolicy(groupAccess?.files, undefined, groupKey);
   const never = permanentGrantDenial(path, access, policy, { workspaceDir: config.workspaceDir, tomoHome: config.tomoHome });
   if (never) return { verdict: "never", reason: never };
   const denial = groupPathDenial(access === "write" ? "Write" : "Read", { file_path: path }, config.workspaceDir, policy);
   return denial === null ? { verdict: "allowed" } : { verdict: "ask" };
 }
 
-/** The group path policy for this turn, from config and the group's entry. */
+/** The group path policy for this turn, from config and the group's directories. */
 export function groupPolicy(
-  entry: Pick<GroupSandboxEntry, "extraRead" | "extraWrite"> | undefined,
+  files: Pick<BarredGroupAccess["files"], "read" | "write"> | undefined,
   dataDirs: readonly string[] = harnessDataDirs(),
   groupKey?: string,
   /** For the shell: with it given, the policy denies every group's memory
@@ -545,7 +546,7 @@ export function groupPolicy(
     homeSceneDir: HOME_SCENE_DIR,
     tomoHome: config.tomoHome,
     dataDirs,
-    entry,
+    ...(files ? { entry: { extraRead: files.read, extraWrite: files.write } } : {}),
     groupKey,
     ...(shell ? {
       groupsMemoryDir: join(MEMORY_DIR, GROUPS_MEMORY_SUBDIR),

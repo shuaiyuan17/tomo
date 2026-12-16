@@ -6,7 +6,7 @@ import type { Channel, IncomingMessage } from "../channels/types.js";
 import { log } from "../logger.js";
 import { expandTilde } from "../agent/bash-write-targets.js";
 import { kernelRealPath } from "../agent/bash-sandbox.js";
-import type { GroupSandboxConfig, GroupSandboxEntry } from "../agent/group-fs-policy.js";
+import type { BarredGroupAccess } from "./group-policy.js";
 import { scrubKnownSecrets } from "../credentials/redactor.js";
 import { isRecord } from "../is-record.js";
 import { scrubSecretValues } from "../redact.js";
@@ -672,27 +672,19 @@ export class PermissionBroker {
   }
 
   /**
-   * `config` with this session's live Allow-once grants folded into their
-   * groups' entries. Called on every tool call of a barred turn (the guard's
-   * `groupSandbox` getter), so a grant takes effect on the next call and is
-   * gone on the first call after its turns end.
+   * A group's access with this session's live Allow-once grants for it added.
+   * Called on every tool call of a barred turn (`Agent.barredGroupAccess`),
+   * so a grant takes effect on the next call and is gone on the first call
+   * after its turns end.
    */
-  withOnceGrants(config: GroupSandboxConfig, sessionKey: string): GroupSandboxConfig {
+  withOnceGrants(access: BarredGroupAccess, groupKey: string, sessionKey: string): BarredGroupAccess {
     this.prune();
-    if (this.grants.length === 0) return config;
+    if (this.grants.length === 0) return access;
     const live = this.deps.liveTurnIds(sessionKey);
-    let groups: Record<string, GroupSandboxEntry> | undefined;
-    for (const grant of this.grants) {
-      if (!this.activeFor(grant, live)) continue;
-      groups ??= { ...config.groups };
-      const base = groups[grant.groupKey] ?? { extraRead: [], extraWrite: [], unsandboxed: false };
-      groups[grant.groupKey] = {
-        ...base,
-        extraRead: grant.access === "read" ? [...base.extraRead, grant.path] : base.extraRead,
-        extraWrite: grant.access === "write" ? [...base.extraWrite, grant.path] : base.extraWrite,
-      };
-    }
-    return groups ? { ...config, groups } : config;
+    const granted = this.grants.filter((grant) => grant.groupKey === groupKey && this.activeFor(grant, live));
+    if (granted.length === 0) return access;
+    const paths = (kind: PermissionAccess) => granted.filter((grant) => grant.access === kind).map((grant) => grant.path);
+    return { ...access, files: { ...access.files, read: [...access.files.read, ...paths("read")], write: [...access.files.write, ...paths("write")] } };
   }
 
   /** Only while the answer turn is the ONE turn live on the session: concurrency fails closed. */

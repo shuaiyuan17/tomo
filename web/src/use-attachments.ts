@@ -37,14 +37,18 @@ export function useAttachments(bootstrap: WebBootstrap | undefined, refresh: () 
   /** Where this tab keeps its finished uploads across a reload (see KeptUpload). */
   const storageKey = targetId ? `tomo-tray:${targetId}` : undefined;
   const kept = useRef(storageKey);
-  kept.current = storageKey;
+  // A read-only conversation on screen has no tray of its own: this one's uploads are still kept for where they belong.
+  if (storageKey) kept.current = storageKey;
+  /** Whether the last write of the kept uploads went through. */
+  const stored = useRef(true);
   const commit = useCallback((change: (current: readonly Attachment[]) => Attachment[], persist = true) => {
     list.current = change(list.current);
     setItems(list.current);
     if (persist && kept.current) {
       const keep = keptUploads(list.current);
       try { if (keep.length) sessionStorage.setItem(kept.current, JSON.stringify(keep)); else sessionStorage.removeItem(kept.current); }
-      catch { /* Storage can be unavailable: the tray just does not survive a reload. */ }
+      catch { stored.current = false; return; /* Storage can be unavailable: the tray just does not survive a reload. */ }
+      stored.current = true;
     }
   }, []);
   const aborts = useRef(new Map<string, AbortController>());
@@ -184,5 +188,7 @@ export function useAttachments(bootstrap: WebBootstrap | undefined, refresh: () 
     aborts.current.clear();
     for (const item of list.current) if (item.preview) URL.revokeObjectURL(item.preview);
   }, []);
-  return { items, note, add, replaceAll, remove, retry, take };
+  /** Whether a reload now would bring the whole tray back. */
+  const survivesReload = useCallback(() => !list.current.length || (stored.current && !!kept.current && keptUploads(list.current).length === list.current.length), []);
+  return { items, survivesReload, note, add, replaceAll, remove, retry, take };
 }

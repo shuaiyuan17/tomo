@@ -23,6 +23,24 @@ beforeEach(async () => {
 afterEach(async () => { await web?.close(); rmSync(root, { recursive: true, force: true }); });
 
 describe("static assets", () => {
+  it("answers 404, not 503, for a chunk that is gone", async () => {
+    expect((await web.get("/assets/study-gone.js")).status).toBe(404);
+  });
+  it("falls back to the kept copy of an earlier bundle, for hashed names only and never through a link", async () => {
+    const kept = join(root, "kept"); mkdirSync(kept);
+    await web.close();
+    web = await startWebService({ assetsDir: join(root, "assets"), keptAssetsDir: kept, data: new WebData({ sessionsDir: join(root, "sessions"), sdkSessionsDir: join(root, "sdk") }),
+      rpc: async () => ({ snapshot: {}, replay: null }) });
+    writeFileSync(join(kept, "study-old.js"), "export const old = 1;");
+    writeFileSync(join(kept, "current.json"), "[]");
+    writeFileSync(join(root, "secret.js"), "secret"); symlinkSync(join(root, "secret.js"), join(kept, "link-1.js"));
+    const old = await web.get("/assets/study-old.js");
+    expect([old.status, old.text, old.headers["cache-control"]]).toEqual([200, "export const old = 1;", "public, max-age=31536000, immutable"]);
+    // What the package has wins.
+    writeFileSync(join(kept, "app-test.js"), "not this");
+    expect((await web.get("/assets/app-test.js")).text).toBe("export {};");
+    for (const path of ["/assets/link-1.js", "/assets/current.json", "/study-old.js", "/current.json"]) expect((await web.get(path)).status).toBe(404);
+  });
   it("caches hashed assets for a year and compresses text once per version; index.html and icons stay no-store", async () => {
     const raw = (path: string, encoding?: string) => new Promise<{ headers: IncomingMessage["headers"]; body: Buffer }>((resolve, reject) => {
       const req = request({ host: "127.0.0.1", port: web.port, path, headers: { ...(encoding ? { "accept-encoding": encoding } : {}) } }, (res) => {

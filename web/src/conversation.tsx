@@ -230,7 +230,8 @@ export const Conversation = memo(function Conversation({ store, agent, session, 
   // New rows and new reply blocks rise in as they arrive; what the conversation opened with (a load, a
   // reload, "Load earlier") never does. The entrance is the ROW's: a sent message keeps its row from
   // pending bubble to recorded message, so recording it mid-rise swaps the bubble inside, not the animation.
-  const settled = historyStatus === "ready" || historyStatus === "loading-older";
+  // Once its first page is there, also while a later read of it fails: what comes then is as new.
+  const settled = historyStatus !== "loading" && (historyStatus !== "error" || history.revision !== undefined || history.messages.length > 0);
   const scope = `${sessionId}:${history.revision ?? ""}`; // A rewritten history is a fresh transcript (as for the scroller below).
   const rowIds = useMemo(() => rows.map((row) => row.id), [rows]);
   const blockIds = useMemo(() => blocks.map((block) => block.id), [blocks]);

@@ -10,6 +10,7 @@ import { cn } from "@/lib/utils";
 import { measureExit, useAppeared, useExiting } from "./motion.js";
 import type { TaskControl } from "./subagent-view.js";
 import { isProseDescription, isShellTask, shellLabel } from "./shell.js";
+import { chunk } from "./chunk.js";
 import { ChunkBoundary } from "./chunk-boundary.js";
 import { type TaskRow, type TreeGuide, buildTaskView, subsessionWork, formatElapsed, lastStep, modelLabel, railSections, rowElapsed, stateLabel, taskKind, treeGuides } from "./tasks.js";
 import { i18n, useTranslation } from "./i18n/index.js";
@@ -23,7 +24,8 @@ import { RAIL_SCROLL, useScrollbarInPadding } from "./rail-scroll.js";
 import { useMinutesSince, useNow } from "./use-now.js";
 
 /** A task's transcript view: its own chunk, fetched when a task is opened. */
-const SubagentView = lazy(() => import("./subagent-view.js").then((m) => ({ default: m.SubagentView })));
+const loadSubagentView = chunk(() => import("./subagent-view.js"));
+const SubagentView = lazy(() => loadSubagentView().then((m) => ({ default: m.SubagentView })));
 
 /** The owner's sub-sessions as the rail shows them: the list, its revision (an open chat re-reads on it), how to write to one and to mark its report's ask done. */
 export interface RailSubsessions { tasks: WebSubsession[]; revision: number; send?: SubsessionSend; done?: SubsessionDone }

@@ -3,13 +3,14 @@ import { pipeline } from "node:stream/promises";
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { discardUpload, MAX_UPLOAD_BYTES, MAX_UPLOAD_FILE_BYTES, peekUpload, receiveUpload, UploadError, type ReceiveOptions } from "./uploads.js";
 import { constants } from "node:fs";
-import { open, realpath } from "node:fs/promises";
+import { open, realpath, type FileHandle } from "node:fs/promises";
 import { resolve, sep } from "node:path";
 import type { WebData } from "./data.js";
 import type { MachineMonitor } from "../machine/monitor.js";
 import { SCREEN_RATES, type ScreenLoop, type ScreenRate } from "./screen.js";
 import { MemoryReadError } from "../workspace/memory-reader.js";
 import { checkRequest, CsrfTokens, securityHeaders } from "./security.js";
+import { ASSET_NAME } from "./kept-assets.js";
 import { CompressedAssets, compressDynamic, IMMUTABLE_CACHE, localizeIndexHtml, MIN_COMPRESS_BYTES, pickEncoding, THEME_INIT_CACHE } from "./static-assets.js";
 import { HOME_PAGE_CSP, HOME_PAGE_FILE, HomePageFile } from "./home-page.js";
 import { WebAccess } from "./access.js";
@@ -62,6 +63,10 @@ export interface HttpDependencies {
   now?: () => number;
   data: WebData;
   assetsDir: string;
+  /** Copies of earlier bundles' hashed files, for pages opened before an upgrade (kept-assets.ts). */
+  keptAssetsDir?: string;
+  /** index.html went out from another build than the last time: its files are in use now (kept-assets.ts). */
+  onNewBundle?: () => void;
   /** One RPC to the daemon; `timeoutMs`: its deadline (default rpcTimeoutMs(method)). */
   rpc(value: Rpc, timeoutMs?: number): Promise<unknown>;
   subscribe(fn: (event: EventEnvelope) => void): () => void;
@@ -129,6 +134,10 @@ const ROUTE_TASK_ID = SUBAGENT_ID.source.slice(1, -1);
 const TASK_ACTION_PATH = new RegExp(`^/api/v1/sessions/([A-Za-z0-9_-]{43})/tasks/(${ROUTE_TASK_ID})/(stop|background)$`);
 const TASK_READ_PATH = new RegExp(`^/api/v1/sessions/([A-Za-z0-9_-]{43})/tasks/(${ROUTE_TASK_ID})/(transcript|output|command|brief)$`);
 
+/** Bundle files read at once; the rest wait (see `serveAsset`). */
+const MAX_ASSET_READS = 8;
+const MAX_ASSET_WAITING = 256;
+
 export async function startWebHttp(port: number, deps: HttpDependencies) {
   const csrf = new CsrfTokens(deps.now);
   // The `rev` of an mcpServers entry the page sees: keyed with a secret of
@@ -144,11 +153,30 @@ export async function startWebHttp(port: number, deps: HttpDependencies) {
   const streams = new Set<ServerResponse>();
   const screenStreams = new Set<ServerResponse>();
   let active = 0;
+  /** The build index.html was last served from. */
+  let bundle = "";
   /** Uploads whose body is still arriving: counted apart from `active`, so slow ones do not hold up the page for minutes. */
   let uploading = 0;
   /** File downloads still being read, for the same reason. */
   let downloading = 0;
   let inspecting = false;
+  /**
+   * Bundle files being read, apart from `active`. A page asks for dozens at once, so past the limit they
+   * wait their turn instead of a 429: a refused script is not asked for again, and the page would go
+   * without it until a reload. Only a line longer than any page makes (MAX_ASSET_WAITING) is refused.
+   */
+  let serving = 0;
+  const waiting: Array<() => void> = [];
+  const serveAsset = async (serve: () => Promise<void>): Promise<void> => {
+    // A slot given up is handed straight to the next in line, so `serving` stays as it is.
+    if (serving >= MAX_ASSET_READS && waiting.length >= MAX_ASSET_WAITING) throw new WebError(429, "request_limit");
+    if (serving >= MAX_ASSET_READS) await new Promise<void>((resolve) => { waiting.push(resolve); });
+    else serving++;
+    try { await serve(); } finally {
+      const next = waiting.shift();
+      if (next) next(); else serving--;
+    }
+  };
   let boundPort = port;
   const compressed = new CompressedAssets();
   const homePage = new HomePageFile(deps.assetsDir);
@@ -243,6 +271,12 @@ export async function startWebHttp(port: number, deps: HttpDependencies) {
       await screen(url, req, res, origin, rpc);
       return;
     }
+    if (!api) {
+      if (req.method !== "GET") throw new WebError(405, "method_not_allowed");
+      // Nothing is read for a page that left while it waited.
+      await serveAsset(async () => { if (!res.destroyed) await asset(url.pathname, req, res); });
+      return;
+    }
     if (active >= 8) throw new WebError(429, "request_limit");
     // One bounded disk inspection (TODOs, memory, context) at a time across
     // clients; chat, SSE and the other reads stay available meanwhile.
@@ -252,11 +286,6 @@ export async function startWebHttp(port: number, deps: HttpDependencies) {
     if (inspection) inspecting = true;
     active++;
     try {
-      if (!api) {
-        if (req.method !== "GET") throw new WebError(405, "method_not_allowed");
-        await asset(url.pathname, req, res);
-        return;
-      }
       if (req.method === "GET") {
         if (url.pathname === "/api/v1/todos") { json(res, 200, await deps.data.todos()); return; }
         if (url.pathname === "/api/v1/memory/tree") { json(res, 200, await required(deps.data.memory).tree()); return; }
@@ -868,13 +897,12 @@ export async function startWebHttp(port: number, deps: HttpDependencies) {
   }
 
   async function asset(path: string, req: IncomingMessage, res: ServerResponse): Promise<void> {
-    const relative = path === "/" ? "index.html" : /^\/assets\/[A-Za-z0-9_-]+\.(js|css|woff2)$/.test(path) || ICON_FILES.has(path) ? path.slice(1) : null;
+    const relative = path === "/" ? "index.html" : isBundleFile(path) || ICON_FILES.has(path) ? path.slice(1) : null;
     if (!relative) throw new WebError(404, "not_found");
-    const root = await realpath(deps.assetsDir);
-    const candidate = resolve(root, relative);
-    const canonical = await realpath(candidate);
-    if (canonical !== candidate || !canonical.startsWith(root + sep)) throw new WebError(404, "not_found");
-    const file = await open(candidate, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    // A page opened before an upgrade asks for chunks this package no longer has.
+    const file = await openWithin(deps.assetsDir, relative)
+      ?? (deps.keptAssetsDir && isBundleFile(path) ? await openWithin(deps.keptAssetsDir, path.slice("/assets/".length)) : undefined);
+    if (!file) throw new WebError(404, "not_found");
     try {
       const stat = await file.stat();
       if (!stat.isFile() || stat.size > MAX_BUFFER_BYTES) throw new WebError(404, "not_found");
@@ -888,6 +916,7 @@ export async function startWebHttp(port: number, deps: HttpDependencies) {
         res.end();
         return;
       }
+      if (relative === "index.html" && bundle !== (bundle = `${stat.size}:${stat.mtimeMs}`)) deps.onNewBundle?.();
       const locale = relative === "index.html" ? deps.data.locale() : undefined;
       const version = locale ? `${stat.size}:${stat.mtimeMs}:${locale}` : `${stat.size}:${stat.mtimeMs}`;
       const requestedEncoding = pickEncoding(req.headers["accept-encoding"]);
@@ -931,6 +960,22 @@ export async function startWebHttp(port: number, deps: HttpDependencies) {
     server.closeAllConnections();
     await new Promise<void>((resolve) => server.close(() => resolve()));
   } };
+}
+
+const isBundleFile = (path: string): boolean => path.startsWith("/assets/") && ASSET_NAME.test(path.slice("/assets/".length));
+
+/** `relative` under `dir`, never through a link; undefined when there is no such file. */
+async function openWithin(dir: string, relative: string): Promise<FileHandle | undefined> {
+  try {
+    const root = await realpath(dir);
+    const candidate = resolve(root, relative);
+    const canonical = await realpath(candidate);
+    if (canonical !== candidate || !canonical.startsWith(root + sep)) return undefined;
+    return await open(candidate, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+    throw error;
+  }
 }
 
 /**

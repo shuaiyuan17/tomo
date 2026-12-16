@@ -52,7 +52,7 @@ export function glideFrom(x: number, v: number): GlideState {
 
 export const stillMotion = () => typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
 
-/** How long after a conversation opens what comes is still part of opening it (its tool calls, its pictures): shown in place. */
+/** How long after a conversation opens its rows still take their size (its tool calls, its pictures): that shows in place. A new row glides even then. */
 const OPENING_MS = 600;
 /** As the Message Scroller, for which a reader within 8px of the last row's end is at the end; the stage's gap (24px) is under that. */
 const AT_END_PX = 32;
@@ -143,7 +143,8 @@ export function useChatGlide(view: RefObject<HTMLElement | null>, stage: RefObje
       box.toggleAttribute("data-filled", end > 0);
       if (!before || !following || stillMotion()) return;
       // The window, the on-screen keyboard or a panel beside the chat: everything is moving already.
-      if (before.width !== seen.width || before.main !== seen.main || performance.now() - opened < OPENING_MS) return;
+      if (before.width !== seen.width || before.main !== seen.main) return;
+      if (performance.now() - opened < OPENING_MS && marks[0]?.row === before.marks[0]?.row) return;
       const mark = before.marks.find(({ row }) => row.isConnected);
       const same = mark && (marks.find(({ row }) => row === mark.row)?.at ?? mark.row.getBoundingClientRect().top - base);
       if (!mark || same === undefined || (!pos && !before.pos)) return;

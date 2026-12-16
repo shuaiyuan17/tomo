@@ -1,4 +1,6 @@
 import { EventEmitter } from "node:events";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
@@ -124,7 +126,30 @@ describe("ClaudeLoginManager and the CLI's sign-in link (2026-12-10)", () => {
 
   it("asks the CLI for the full link, keeping the rest of the environment", () => {
     const env = claudeLoginEnv({ PATH: "/usr/bin", HOME: "/h" });
-    expect(env).toEqual({ PATH: "/usr/bin", HOME: "/h", CLAUDE_CODE_FULL_SIGN_IN_LINK: "1" });
+    expect(env).toEqual({ PATH: "/usr/bin", HOME: "/h", CLAUDE_CODE_FULL_SIGN_IN_LINK: "1", BROWSER: "true" });
+  });
+
+  it.skipIf(process.platform === "win32")("opens no browser on this machine, and still gets the link", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "tomo-login-"));
+    const opened = join(dir, "opened");
+    const script = (name: string, body: string) => { writeFileSync(join(dir, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 }); return join(dir, name); };
+    const opener = script("opener", `echo "$1" >> '${opened}'`);
+    // As the CLI does (checked with SDK 0.3.346): BROWSER when set, else the system's own opener; the link is printed after.
+    const cli = script("claude", `"\${BROWSER:-${opener}}" '${LOGIN_URL}'\nprintf 'Opening browser to sign in…\\nIf the browser didn'"'"'t open, visit:\\n%s\\nPaste code here if prompted > ' '${LOGIN_URL}'\nread code`);
+    vi.stubEnv("TOMO_CLAUDE_PATH", cli);
+    const manager = new ClaudeLoginManager({ verifyLogin: async () => {}, timeoutMs: 10_000 });
+    try {
+      for (const browser of [undefined, opener]) {
+        vi.stubEnv("BROWSER", browser);
+        await expect(manager.start("shuai")).resolves.toEqual({ url: LOGIN_URL, reused: false });
+        expect(existsSync(opened)).toBe(false);
+        expect(manager.cancel("shuai")).toBe(true);
+      }
+    } finally {
+      manager.stop();
+      vi.unstubAllEnvs();
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it("still takes a shortened link, and lets its code through without a state to check", async () => {

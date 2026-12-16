@@ -36,7 +36,8 @@ import { SHELF_DIR } from "../shelf/files.js";
  * resolve them (the kernel matches resolved paths).
  */
 
-/** One group's entry in `groupSandbox.groups`. */
+/** One group's entry in `groupSandbox.groups`, as stored. What it grants is
+ *  read from the group's policy (permissions/group-policy.ts), not from here. */
 export interface GroupSandboxEntry {
   /** Extra directories the group may read. */
   extraRead: string[];
@@ -60,23 +61,6 @@ export interface GroupGrantRecord {
 
 export interface GroupSandboxConfig {
   groups: Record<string, GroupSandboxEntry>;
-}
-
-/**
- * The group config in force: `groupSandbox`, plus every key of the legacy
- * `groupShellAllowlist` not already listed there, mapped to `unsandboxed: true`
- * — exactly what that list meant. Computed on read, so an old config file keeps
- * working unchanged and nothing is written back.
- */
-export function effectiveGroupSandbox(
-  groupSandbox: GroupSandboxConfig | undefined,
-  legacyAllowlist: readonly string[] | undefined,
-): GroupSandboxConfig {
-  const groups: Record<string, GroupSandboxEntry> = { ...(groupSandbox?.groups ?? {}) };
-  for (const key of legacyAllowlist ?? []) {
-    if (!(key in groups)) groups[key] = { extraRead: [], extraWrite: [], unsandboxed: true };
-  }
-  return { groups };
 }
 
 /** Is `p` acceptable as an extra directory? Absolute (or `~`-rooted), no `..`
@@ -196,7 +180,8 @@ export interface GroupPathPolicyInput {
   tomoHome?: string;
   /** Tomo's state dirs (data/, sessions), denied even when relocated. */
   dataDirs: readonly string[];
-  entry?: Pick<GroupSandboxEntry, "extraRead" | "extraWrite">;
+  /** The group's extra directories, as configured. */
+  entry?: { extraRead: readonly string[]; extraWrite: readonly string[] };
   /** The group's session key, named when one of its extras is dropped. */
   groupKey?: string;
   /** Overridable for tests. */

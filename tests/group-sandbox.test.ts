@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { accessFrom } from "./helpers/group-access.js";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
@@ -58,7 +59,7 @@ vi.mock("../src/logger.js", () => ({
   log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
 }));
 
-const { groupPathPolicy, groupPathDenial, groupPathDenialReason, effectiveGroupSandbox, isValidExtraPath, reachesTomoHome } = await import("../src/agent/group-fs-policy.js");
+const { groupPathPolicy, groupPathDenial, groupPathDenialReason, isValidExtraPath, reachesTomoHome } = await import("../src/agent/group-fs-policy.js");
 const { log } = await import("../src/logger.js");
 const { sandboxedBashCommand, sandboxProfileText, SANDBOX_EXEC_PATH, SANDBOX_SHELL_PATH, SANDBOX_MACH_DENY, kernelRealPath, shellSingleQuote } = await import("../src/agent/bash-sandbox.js");
 const { privateMemoryGuardHooks, attachmentBarredFor, isPrivateMemoryAccess } = await import("../src/agent/private-memory-guard.js");
@@ -115,23 +116,6 @@ function policy(entry?: { extraRead?: string[]; extraWrite?: string[] }) {
 // ---------------------------------------------------------------------------
 // Pure policy
 // ---------------------------------------------------------------------------
-
-describe("effectiveGroupSandbox — the legacy allowlist, read in place", () => {
-  it("maps every groupShellAllowlist key to an unsandboxed entry", () => {
-    expect(effectiveGroupSandbox(undefined, ["group:test-1"])).toEqual({
-      groups: { "group:test-1": { extraRead: [], extraWrite: [], unsandboxed: true } },
-    });
-  });
-
-  it("lets an explicit groupSandbox entry win over the legacy list", () => {
-    const explicit = { extraRead: ["/x"], extraWrite: [], unsandboxed: false };
-    expect(effectiveGroupSandbox({ groups: { "group:test-1": explicit } }, ["group:test-1"]).groups["group:test-1"]).toBe(explicit);
-  });
-
-  it("is empty with neither", () => {
-    expect(effectiveGroupSandbox(undefined, undefined)).toEqual({ groups: {} });
-  });
-});
 
 describe("isValidExtraPath", () => {
   it.each([
@@ -479,7 +463,7 @@ type Hook = (input: { tool_name: string; tool_input: unknown }) => Promise<Resul
 const GROUP = "group:test-1";
 function hook(entry?: { extraRead?: string[]; extraWrite?: string[]; unsandboxed?: boolean }): Hook {
   const groups = entry ? { [GROUP]: { extraRead: entry.extraRead ?? [], extraWrite: entry.extraWrite ?? [], unsandboxed: entry.unsandboxed ?? false } } : {};
-  const hooks = privateMemoryGuardHooks(GROUP, () => "group-session", () => [], () => ({ groups })) as unknown as { PreToolUse: Array<{ hooks: Hook[] }> };
+  const hooks = privateMemoryGuardHooks(GROUP, () => "group-session", () => [], accessFrom(() => ({ groups }))) as unknown as { PreToolUse: Array<{ hooks: Hook[] }> };
   return hooks.PreToolUse[0].hooks[0];
 }
 const denied = (r: Result) => r.hookSpecificOutput?.permissionDecision === "deny";
@@ -650,7 +634,7 @@ describe("a `~` path on a private-memory-barred turn", () => {
     mkdirSync(join(fx.ws, "memory", "private", "sub"), { recursive: true });
     const link = join(fx.root, "tilde-sub-link");
     if (!existsSync(link)) symlinkSync(join(fx.ws, "memory", "private", "sub"), link);
-    const barred = (path: string) => attachmentBarredFor(path, "group-session", GROUP, () => undefined, () => ({ groups: { [GROUP]: { extraRead: [], extraWrite: [], unsandboxed: true } } }));
+    const barred = (path: string) => attachmentBarredFor(path, "group-session", GROUP, () => undefined, accessFrom(() => ({ groups: { [GROUP]: { extraRead: [], extraWrite: [], unsandboxed: true } } })));
     expect(barred(`${tilde(link)}/../note.txt`)).toBe(true);
     expect(barred(tilde(PRIVATE))).toBe(true);
     expect(barred(tilde(EXTERNAL))).toBe(false);
@@ -664,7 +648,7 @@ describe("a `~` path on a private-memory-barred turn", () => {
     const other = join(fx.ws, "memory", "groups", "some-other-group", "note.md");
     for (const file of [own, other]) { mkdirSync(dirname(file), { recursive: true }); writeFileSync(file, "x"); }
     for (const unsandboxed of [true, false]) {
-      const barred = (path: string) => attachmentBarredFor(path, "group-session", GROUP, () => undefined, () => ({ groups: { [GROUP]: { extraRead: [], extraWrite: [], unsandboxed } } }));
+      const barred = (path: string) => attachmentBarredFor(path, "group-session", GROUP, () => undefined, accessFrom(() => ({ groups: { [GROUP]: { extraRead: [], extraWrite: [], unsandboxed } } })));
       expect(barred(other), `unsandboxed=${unsandboxed}`).toBe(true);
       expect(barred(tilde(other)), `unsandboxed=${unsandboxed}`).toBe(true);
       expect(barred(own), `unsandboxed=${unsandboxed}`).toBe(false);
@@ -701,7 +685,7 @@ describe("a foreign PreToolUse hook, judged through the guard", () => {
     hooks: { PreToolUse: [{ matcher: "Bash", hooks: [{ type: "command", command: "cat" }] }] },
   });
   const guardWith = (pluginDirs: readonly string[]): Hook =>
-    (privateMemoryGuardHooks(GROUP, () => "group-session", () => pluginDirs, () => ({ groups: {} })) as unknown as
+    (privateMemoryGuardHooks(GROUP, () => "group-session", () => pluginDirs, accessFrom(() => ({ groups: {} }))) as unknown as
       { PreToolUse: Array<{ hooks: Hook[] }> }).PreToolUse[0].hooks[0];
   const bash = (h: Hook) => h({ tool_name: "Bash", tool_input: { command: "ls" } });
 
@@ -782,7 +766,7 @@ describe("attachments from a group turn", () => {
     "group-session",
     GROUP,
     () => undefined,
-    () => ({ groups: entry ? { [GROUP]: { extraRead: entry.extraRead ?? [], extraWrite: [], unsandboxed: entry.unsandboxed ?? false } } : {} }),
+    accessFrom(() => ({ groups: entry ? { [GROUP]: { extraRead: entry.extraRead ?? [], extraWrite: [], unsandboxed: entry.unsandboxed ?? false } } : {} })),
   );
 
   it("drops a file outside the group's read policy, ships one inside it", () => {

@@ -1,10 +1,28 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { existsSync, readFileSync } from "node:fs";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { awaitingOutput } from "../web/src/chat-rows.js";
 import { HistorySkeleton, ThinkingDots } from "../web/src/conversation-rows.js";
-import { APPEARED_HOLD_MS, appendedIds, EASE_ENTER, EASE_SOFT, ENTER_MS, FADE, heldIds, TIP, tipMotion, measureExit, MOTION_MS, pointerVelocity, popMotion, resumeDelay, SPRING } from "../web/src/motion.js";
+import { APPEARED_HOLD_MS, appendedIds, EASE_ENTER, EASE_SOFT, entrance, ENTER_MS, FADE, heldIds, TIP, tipMotion, measureExit, MOTION_MS, motionLoaded, pointerVelocity, popMotion, resumeDelay, SPRING } from "../web/src/motion.js";
+
+describe("motion: where an entrance starts", () => {
+  afterEach(() => { vi.unstubAllGlobals(); });
+  it("at its end until Motion's features have loaded (nothing would move it on), then at its start", () => {
+    expect(entrance({ opacity: 0 })).toBe(false);
+    expect(popMotion().initial).toBe(false);
+    motionLoaded();
+    expect(entrance({ opacity: 0 })).toEqual({ opacity: 0 });
+  });
+  it("at its end with reduced motion, read each time", () => {
+    motionLoaded();
+    let reduce = true;
+    vi.stubGlobal("matchMedia", () => ({ matches: reduce }));
+    expect([entrance("from"), popMotion().initial, tipMotion().initial]).toEqual([false, false, false]);
+    reduce = false;
+    expect(entrance("from")).toBe("from");
+  });
+});
 
 describe("motion: what counts as appearing", () => {
   it("only ids appended after the known ones animate; older pages loaded above do not", () => {

@@ -396,12 +396,23 @@ describe("ProactiveSendService.delegateToSession", () => {
     // Resolved by the Agent from the live turn registry — the delegated turn
     // is registered under the TARGET key with the CALLER's audience, so a
     // summoned group cannot spend the owner's scope on another session.
-    await h.service.delegateToSession("telegram:12345", "follow up with Alice", ["telegram:-987"]);
+    await h.service.delegateToSession("telegram:-12345", "follow up with Alice", ["telegram:-987"]);
     expect(h.delegated[0].audiences).toEqual(["telegram:-987"]);
 
     // No caller session (CLI, tests): nothing to register, unchanged.
     await h.service.delegateToSession("telegram:12345", "follow up with Alice");
     expect(h.delegated[1].audiences).toBeUndefined();
+  });
+
+  it("a group's turn starts one nowhere but in the owner's session or a group's: no other key is held by anything", async () => {
+    const h = makeHarness();
+    for (const target of ["telegram:@garden", "telegram: -100271", "telegram:987654", "telegram:", "telegram:x-1"]) {
+      expect((await h.service.delegateToSession(target, "do it", ["telegram:-987"])).ok, target).toBe(false);
+      expect((await h.service.delegateToSession(target, "do it", ["dm", "telegram:-987"])).ok, target).toBe(false);
+    }
+    expect(h.delegated).toHaveLength(0);
+    // The owner's own hand-over is as it was.
+    expect((await h.service.delegateToSession("telegram:987654", "do it", ["dm"])).ok).toBe(true);
   });
 
   it("rejects delegation to a disconnected channel without dispatching", async () => {

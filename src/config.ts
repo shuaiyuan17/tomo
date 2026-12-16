@@ -489,7 +489,7 @@ export const DEFAULT_ACP_AGENTS: Record<string, AcpAgentConfig> = {
 
 /** Which vendor's CLI an entry is, by its name or its executable: each has a fence of its own. Undefined: one Tomo does not know. */
 export function acpAgentKind(name: string, agent: Pick<AcpAgentConfig, "command">): "codex" | "antigravity" | undefined {
-  if (name === "antigravity" || /(^|\/)agy$/.test(agent.command)) return "antigravity";
+  if (name === "antigravity" || /(^|\/)(agy|antigravity)[^/]*$/i.test(agent.command)) return "antigravity";
   if (name === "codex" || /(^|\/)codex-acp$/.test(agent.command)) return "codex";
   return undefined;
 }

@@ -341,8 +341,13 @@ export function isOpencodeData(src: string, dataSrc: string): boolean {
  * made again at its next start. What is lost with it is that CLI's side of the
  * conversation: the task then goes on from its brief and record.
  */
-export function isAcpData(src: string, dataSrc: string): boolean {
+function isAcpData(src: string, dataSrc: string): boolean {
   return relative(dataSrc, src).split(sep)[0] === "acp";
+}
+
+/** What of `data/` a backup copies. */
+export function dataBackupFilter(dataSrc: string, dbPath: string): (src: string) => boolean {
+  return (src) => !isLiveDbFile(src, dbPath) && !isOpencodeData(src, dataSrc) && !isAcpData(src, dataSrc);
 }
 
 /**
@@ -724,7 +729,7 @@ backupCommand
       // The database is not file-copied (a copy of a live tomo.db and its -wal
       // can be from two different moments): it is skipped here and written as
       // one consistent snapshot below. A failed snapshot fails the backup.
-      if (copyIfExists(dataSrc, dataDest, { filter: (src) => !isLiveDbFile(src, config.dbPath) && !isOpencodeData(src, dataSrc) && !isAcpData(src, dataSrc) })) {
+      if (copyIfExists(dataSrc, dataDest, { filter: dataBackupFilter(dataSrc, config.dbPath) })) {
         console.log("  [ok] data/");
         if (existsSync(join(dataSrc, OPENCODE_DATA))) console.log("  [--] data/opencode/ (left out: the OpenCode runtime and its ChatGPT sign-in are not backed up)");
         if (isInsideDir(config.dbPath, dataSrc)) {

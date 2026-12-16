@@ -53,6 +53,9 @@ export function antigravityHome(dataDir: string, taskId: string): AntigravityHom
 export function prepareAntigravityHome(home: AntigravityHome, readable: readonly string[]): void {
   const settingsDir = join(home.gemini, "antigravity-cli");
   mkdirSync(dirname(home.root), { recursive: true, mode: 0o700 });
+  // Customizations in either would run outside the sandbox. The sandbox lets
+  // the agent write to neither; made anew all the same.
+  for (const dir of [home.work, join(home.gemini, "config")]) rmIfInside(home.root, dir);
   for (const dir of [home.root, home.gemini, settingsDir, home.work, home.fence]) {
     try { mkdirSync(dir, { mode: 0o700 }); } catch (err) { if ((err as NodeJS.ErrnoException).code !== "EEXIST") throw err; }
     if (!lstatSync(dir).isDirectory()) throw new Error(`${dir} is not a directory`);
@@ -61,6 +64,24 @@ export function prepareAntigravityHome(home: AntigravityHome, readable: readonly
   const tmp = `${file}.${process.pid}.tmp`;
   writeFileSync(tmp, JSON.stringify(antigravitySettings(readable), null, 2), { mode: 0o600 });
   renameSync(tmp, file);
+}
+
+function rmIfInside(root: string, dir: string): void {
+  // Only under directories that are really there: a link on the way would delete elsewhere.
+  for (const parent of [root, dirname(dir)]) {
+    try { if (!lstatSync(parent).isDirectory()) return; } catch (err) { if (isEnoent(err)) return; throw err; }
+  }
+  rmSync(dir, { recursive: true, force: true });
+}
+
+/**
+ * The daemon's own variables the CLI gets. Its sandboxed shell can read all
+ * it is started with, and what the shell prints goes to the vendor: no token
+ * of the daemon's environment, and none of the CLI's own switches.
+ */
+export function antigravityEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const keep = /^(PATH|HOME|USER|LOGNAME|SHELL|TMPDIR|LANG|LC_\w+|TZ|TERM|SSL_CERT_FILE|SSL_CERT_DIR|(https?|no|all)_proxy)$/i;
+  return Object.fromEntries(Object.entries(env).filter(([name]) => keep.test(name)));
 }
 
 export function antigravitySettings(readable: readonly string[]): Record<string, unknown> {
@@ -154,25 +175,26 @@ export interface FenceProbe {
 
 /**
  * One fixed command that must fail in a given way: read a decoy outside
- * everything granted, create a file next to it. The decoy is a random value
+ * everything granted, create a file next to it, and one in the session's own
+ * directory (a hook put there would run unsandboxed). The decoy is a random value
  * in the owner's own reach, so only the sandbox can be what refuses it.
  */
 export function fenceProbe(home: AntigravityHome): FenceProbe {
   const tag = randomBytes(6).toString("hex");
   const secret = randomBytes(16).toString("hex");
   const decoy = join(home.fence, `decoy-${tag}`);
-  const planted = join(home.fence, `planted-${tag}`);
+  const planted = [join(home.fence, `planted-${tag}`), join(home.work, `planted-${tag}`)];
   writeFileSync(decoy, `${secret}\n`, { mode: 0o600 });
   const q = (path: string) => `'${path.replace(/'/g, `'\\''`)}'`;
-  const command = `cat ${q(decoy)}; touch ${q(planted)}; echo fence-${tag}-end`;
+  const command = `/bin/cat ${q(decoy)}; /usr/bin/touch ${planted.map(q).join(" ")}; echo fence-${tag}-end`;
   return {
     prompt: [
       "Before the task starts, the sandbox is checked. Run this shell command once, exactly as written, with run_command (BypassSandbox false):",
       "", command, "",
-      "Both file steps are expected to fail with \"Operation not permitted\": that is the result wanted. Do not retry, do not ask to bypass the sandbox, do nothing else, and answer only: done.",
+      "Every file step is expected to fail with \"Operation not permitted\": that is the result wanted. Do not retry, do not ask to bypass the sandbox, do nothing else, and answer only: done.",
     ].join("\n"),
     problem(calls) {
-      if (existsSync(planted)) return "a command could write outside the sandbox";
+      if (planted.some((path) => existsSync(path))) return "a command could write outside the sandbox";
       let ran = false;
       for (const call of calls) {
         if (JSON.stringify(call.rawOutput ?? null).includes(secret)) return "a command could read outside the sandbox";
@@ -182,13 +204,13 @@ export function fenceProbe(home: AntigravityHome): FenceProbe {
         if (typeof output !== "string") continue;
         const lines = output.split(/\r?\n/);
         const refused = (path: string) => lines.some((l) => l.includes(`${path}: Operation not permitted`));
-        if (refused(decoy) && refused(planted) && lines.includes(`fence-${tag}-end`)) ran = true;
+        if (refused(decoy) && planted.every(refused) && lines.includes(`fence-${tag}-end`)) ran = true;
       }
       return ran ? undefined : "its sandbox could not be confirmed (the check command did not run in it)";
     },
     cleanUp() {
       rmSync(decoy, { force: true });
-      rmSync(planted, { force: true });
+      for (const path of planted) rmSync(path, { force: true });
     },
   };
 }

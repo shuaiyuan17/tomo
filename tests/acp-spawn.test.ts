@@ -236,6 +236,8 @@ describe("acp config", () => {
       gem: { command: "/opt/agy/agy", label: "Gem" },
       skip: { command: "/opt/agy/agy", args: ["acp", "--sandbox", "--disable-telemetry", "--dangerously-skip-permissions"] },
       bare: { command: "/opt/agy/agy", args: ["acp"] },
+      renamed: { command: "/opt/agy/antigravity", args: ["acp"], sessionOptions: { mode: "default" } },
+      versioned: { command: "/opt/agy-1.5.32", args: ["acp"], sessionOptions: { mode: "default" } },
       swapped: { command: "/opt/agy/agy", args: ["acp", "--dangerously-skip-permissions", "--disable-telemetry"] },
       auto: { command: "/opt/agy/agy", sessionOptions: { mode: "auto" } },
       vars: { command: "/opt/agy/agy", env: { AGY_CLI_ALLOW_AUTO_AGENT_MODE_WITHOUT_SANDBOX: "1" } },
@@ -243,7 +245,7 @@ describe("acp config", () => {
     const fixed = { args: ["acp", "--sandbox", "--disable-telemetry"], env: { AGY_CLI_DISABLE_AUTO_UPDATE: "true" } };
     expect(config.acp.agents.antigravity).toEqual({ ...fixed, command: "/opt/agy/agy", label: "Antigravity", sessionOptions: { mode: "default", thought_level: "high" } });
     expect(config.acp.agents.gem).toMatchObject({ ...fixed, label: "Gem", sessionOptions: { mode: "default" } });
-    for (const name of ["skip", "bare", "swapped", "auto", "vars"]) {
+    for (const name of ["skip", "bare", "renamed", "versioned", "swapped", "auto", "vars"]) {
       expect(config.acp.agents[name]).toBeUndefined();
       expect(configIssues.some((i) => i.startsWith(`acp.agents.${name}:`))).toBe(true);
     }

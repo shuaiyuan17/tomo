@@ -124,9 +124,14 @@ export function removeAcpScratch(workspaceDir: string, record: Pick<SubsessionRe
   return "removed";
 }
 
-/** removeAcpScratch against the live config, and the directory Tomo made for the task's agent (throws when either fails: the sweep tries again). */
-export function removeAcpScratchNow(record: Pick<SubsessionRecord, "id" | "backend" | "acp">): ScratchRemoval {
-  const home = record.backend === "acp" && record.acp?.home ? removeAntigravityHome(join(config.tomoHome, "data"), record.id) : "absent";
-  const scratch = removeAcpScratch(config.workspaceDir, record);
+/** removeAcpScratch, and the directory Tomo made for the task's agent (throws when either fails: the sweep tries again). */
+export function removeAcpTaskDirs(workspaceDir: string, dataDir: string, record: Pick<SubsessionRecord, "id" | "backend" | "acp">): ScratchRemoval {
+  const home = record.backend === "acp" && record.acp?.home ? removeAntigravityHome(dataDir, record.id) : "absent";
+  const scratch = removeAcpScratch(workspaceDir, record);
   return home === "removed" ? "removed" : scratch;
+}
+
+/** removeAcpTaskDirs against the live config. */
+export function removeAcpScratchNow(record: Pick<SubsessionRecord, "id" | "backend" | "acp">): ScratchRemoval {
+  return removeAcpTaskDirs(config.workspaceDir, join(config.tomoHome, "data"), record);
 }

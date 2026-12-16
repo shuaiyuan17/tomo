@@ -100,8 +100,10 @@ export type AcpSessionUpdate = z.infer<typeof updateSchema>["update"];
 export interface AcpSpawnSpec {
   command: string;
   args: string[];
-  /** Added to this process's environment. */
+  /** Added to the environment it inherits. */
   env: Record<string, string>;
+  /** What it inherits; all of this process's when left out. */
+  inherit?(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv;
   cwd: string;
 }
 
@@ -206,7 +208,7 @@ export class AcpConnection {
   static start(spec: AcpSpawnSpec, handlers: AcpHandlers, promptIdleMs?: number): AcpConnection {
     const child = spawn(spec.command, spec.args, {
       cwd: spec.cwd,
-      env: { ...childEnv(), ...spec.env },
+      env: { ...(spec.inherit ? spec.inherit(childEnv()) : childEnv()), ...spec.env },
       stdio: ["pipe", "pipe", "pipe"],
       detached: true,
     });
@@ -289,7 +291,8 @@ export class AcpConnection {
       return;
     }
     const exited = new Promise<void>((resolve) => this.exitWaiters.push(resolve));
-    signal("SIGTERM");
+    // Told already when the connection broke: a second signal could cut its own clean-up short.
+    if (this.closed === undefined) signal("SIGTERM");
     const timer = setTimeout(() => signal("SIGKILL"), graceMs);
     timer.unref?.();
     await exited;

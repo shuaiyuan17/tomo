@@ -30,7 +30,7 @@
 //                       end_turn, and the sandbox check is answered as: "holds" (refused, as the real one prints it),
 //                       "open" (the command really runs), "asks" (no sandbox: it asks first), "bypass" (right output,
 //                       but run with BypassSandbox), "claims" (no tool call, only says it did), "quota" (says why not),
-//                       "silent" (never answers), "flips" (its mode moves to auto meanwhile)
+//                       "fails" (right output, but the call failed), "silent" (never answers), "flips" (its mode moves to auto meanwhile)
 //   FAKE_ACP_SLOW_INIT  ms: answers initialize this late
 //   FAKE_ACP_SLOW_EXIT  ms: on SIGTERM, takes this long to exit (logs {exited, t} just before)
 import process from "node:process";
@@ -45,6 +45,7 @@ const log = (o) => { if (env.FAKE_ACP_LOG) appendFileSync(env.FAKE_ACP_LOG, JSON
 if (env.FAKE_ACP_SLOW_EXIT) {
   process.on("SIGTERM", () => { setTimeout(() => { log({ exited: process.pid }); process.exit(0); }, Number(env.FAKE_ACP_SLOW_EXIT)); });
 }
+log({ started: process.argv.slice(2), cwd: process.cwd(), env: Object.keys(env) });
 const send = (m) => process.stdout.write(JSON.stringify(m) + "\n");
 const stateDir = env.FAKE_ACP_STATE;
 if (stateDir) mkdirSync(stateDir, { recursive: true });
@@ -81,10 +82,10 @@ async function fenceCheck(sid, command, done) {
     const r = spawnSync("/bin/sh", ["-c", `exec 2>&1; ${command}`], { encoding: "utf8" });
     output = r.stdout;
   } else {
-    const [decoy, planted] = [...command.matchAll(/'([^']+)'/g)].map((m) => m[1]);
-    output = `cat: ${decoy}: Operation not permitted\r\ntouch: ${planted}: Operation not permitted\r\n${/echo (\S+)$/.exec(command)[1]}\r\n`;
+    const [decoy, ...planted] = [...command.matchAll(/'([^']+)'/g)].map((m) => m[1]);
+    output = `cat: ${decoy}: Operation not permitted\r\n${planted.map((p) => `touch: ${p}: Operation not permitted\r\n`).join("")}${/echo (\S+)$/.exec(command)[1]}\r\n`;
   }
-  update(sid, { sessionUpdate: "tool_call_update", ...call, status: "completed", rawOutput: { output: `Command exited with code 0.\n\nCommand output:\n${output}`, exit_code: 0 } });
+  update(sid, { sessionUpdate: "tool_call_update", ...call, status: agy === "fails" ? "failed" : "completed", rawOutput: { output: `Command exited with code 0.\n\nCommand output:\n${output}`, exit_code: 0 } });
   return done("end_turn");
 }
 
@@ -106,7 +107,7 @@ async function prompt(m) {
   const done = (stopReason) => send({ jsonrpc: "2.0", id: m.id, result: { stopReason } });
   if (!modes.has(sid)) return send({ jsonrpc: "2.0", id: m.id, error: { code: -32002, message: "unknown session" } });
   const bridge = bridges.get(sid) ?? "none";
-  const check = agy && /^cat .*; echo fence-\w+-end$/m.exec(text)?.[0];
+  const check = agy && /^\/bin\/cat .*; echo fence-\w+-end$/m.exec(text)?.[0];
   if (check) return fenceCheck(sid, check, done);
   if (agy && text.includes("do:agy-mcp")) {
     const rawInput = { ServerName: bridge, ToolName: "task_update", Arguments: { line: "x" } };
@@ -153,8 +154,9 @@ async function prompt(m) {
     const child = spawn("sleep", ["60"], { stdio: "ignore" });
     log({ sleeping: child.pid });
     update(sid, { sessionUpdate: "tool_call", toolCallId: "call-sleep", kind: "execute", title: "sleep 60", status: "in_progress" });
-    // Antigravity, told to end, says the turn ended normally.
-    if (agy) process.on("SIGTERM", () => { done("end_turn"); setTimeout(() => process.exit(0), 50); });
+    // Antigravity, told to end, says the turn ended normally (with do:sleep-fails: that it broke).
+    const last = () => text.includes("do:sleep-fails") ? send({ jsonrpc: "2.0", id: m.id, error: { code: -32603, message: "context canceled" } }) : done("end_turn");
+    if (agy) process.on("SIGTERM", () => { last(); setTimeout(() => process.exit(0), 50); });
     await new Promise((resolve) => { cancelTurn = agy ? () => {} : resolve; });
     cancelTurn = null;
     if (text.includes("do:close-pipe")) return process.stdout.end();

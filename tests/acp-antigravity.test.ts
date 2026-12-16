@@ -4,9 +4,11 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpath
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { antigravityHome, antigravitySettings, fenceProbe, gitDirsFor, prepareAntigravityHome, removeAntigravityHome } from "../src/agent/acp/antigravity.js";
 import { AcpBackend } from "../src/agent/acp/backend.js";
+import { removeAcpTaskDirs } from "../src/agent/acp/wiring.js";
+import { dataBackupFilter } from "../src/cli/backup.js";
 import type { AcpAgentConfig } from "../src/config.js";
 import { buildAcpSubsessionPrompt, formatStartEvent } from "../src/agent/subsessions/prompt.js";
 import type { BackendTurn } from "../src/agent/subsessions/backend.js";
@@ -17,10 +19,12 @@ let dir = "";
 let backends: AcpBackend[] = [];
 beforeEach(() => { dir = realpathSync(mkdtempSync(join(tmpdir(), "tomo-agy-"))); backends = []; mkdirSync(join(dir, "repo")); });
 afterEach(async () => {
+  vi.unstubAllEnvs();
   await Promise.all(backends.map((b) => b.shutdown()));
   rmSync(dir, { recursive: true, force: true });
 });
 
+const git = (cwd: string, ...args: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.invalid", ...args], { cwd, stdio: "ignore" });
 const turn = (prompt: string): BackendTurn => ({ prompt, bare: false });
 
 function harness(fence: string, { agent = "antigravity", acp = {}, fenceCheckMs }: { agent?: string; acp?: Partial<AcpTaskState>; fenceCheckMs?: number } = {}) {
@@ -81,6 +85,7 @@ describe("the sandbox check", () => {
     ["asks", "could not be confirmed"],
     ["bypass", "could not be confirmed"],
     ["claims", "could not be confirmed"],
+    ["fails", "could not be confirmed"],
     ["quota", "weekly limit"],
     ["flips", "mode became \"auto\""],
   ])("sends nothing of the task when it does not pass: %s", async (fence, why) => {
@@ -102,29 +107,66 @@ describe("the sandbox check", () => {
     prepareAntigravityHome(home, []);
     const probe = fenceProbe(home);
     const decoy = join(home.fence, readdirSync(home.fence)[0]!);
-    const command = probe.prompt.split("\n").find((l) => l.startsWith("cat "))!;
-    const planted = /touch '([^']+)'/.exec(command)![1]!;
-    const output = `cat: ${decoy}: Operation not permitted\r\ntouch: ${planted}: Operation not permitted\r\n${/echo (\S+)$/.exec(command)![1]}`;
+    const command = probe.prompt.split("\n").find((l) => l.startsWith("/bin/cat "))!;
+    const [, outside, inWork] = [...command.matchAll(/'([^']+)'/g)].map((m) => m[1]!);
+    expect(inWork!.startsWith(home.work)).toBe(true);
+    const output = `cat: ${decoy}: Operation not permitted\r\ntouch: ${outside}: Operation not permitted\r\ntouch: ${inWork}: Operation not permitted\r\n${/echo (\S+)$/.exec(command)![1]}`;
     const good = { status: "completed", rawInput: { CommandLine: command, BypassSandbox: false }, rawOutput: { output } };
     expect(probe.problem([good])).toBeUndefined();
     expect(probe.problem([])).toContain("could not be confirmed");
     expect(probe.problem([{ ...good, rawInput: { CommandLine: `${command} ` } }])).toContain("could not be confirmed");
-    expect(probe.problem([{ ...good, rawOutput: { output: output.replace("touch:", "x:").replace(`${planted}:`, "") } }])).toContain("could not be confirmed");
+    for (const path of [decoy, outside, inWork]) expect(probe.problem([{ ...good, rawOutput: { output: output.replace(`${path}:`, "") } }])).toContain("could not be confirmed");
+    writeFileSync(inWork!, "");
+    expect(probe.problem([good])).toContain("could write");
+    rmSync(inWork!);
     expect(probe.problem([good, { rawOutput: { output: readFileSync(decoy, "utf8") } }])).toContain("could read outside");
   });
 });
 
 describe("what Antigravity is started with", () => {
   it("opens an empty directory of its own, never the repository, and grants that read-only", async () => {
+    vi.stubEnv("TOMO_TEST_DAEMON_TOKEN", "x");
     const h = harness("holds");
     await h.backend.runTurn(h.record, turn("x"));
     const root = join(dir, "data", "acp", "s7");
     expect(h.log().find((e) => e.recv === "session/new")?.params).toMatchObject({ cwd: join(root, "work") });
     expect(readdirSync(join(root, "work"))).toEqual([]);
+    const started = h.log().find((e) => e.started) as { started: string[]; cwd: string; env: string[] };
+    expect(started).toMatchObject({ started: ["--gemini-dir", join(root, "gemini")], cwd: join(root, "work") });
+    expect(started.env).toContain("PATH");
+    expect(started.env).not.toContain("TOMO_TEST_DAEMON_TOKEN");
     const settings = JSON.parse(readFileSync(join(root, "gemini", "antigravity-cli", "settings.json"), "utf8")) as Record<string, unknown>;
     expect(settings).toEqual(antigravitySettings([join(dir, "repo")]));
     expect(settings).toMatchObject({ enableTerminalSandbox: true, toolPermission: "proceed-in-sandbox", permissions: { allow: [`read_file(${join(dir, "repo")})`], deny: ["write_file(*)"] } });
     expect(h.record.acp?.home).toBe(true);
+  });
+
+  it("grants a worktree's main .git as well", async () => {
+    const main = join(dir, "main");
+    mkdirSync(main);
+    git(main, "init", "-q");
+    git(main, "commit", "-q", "--allow-empty", "-m", "x");
+    git(main, "worktree", "add", "-q", join(dir, "wt"), "-b", "b");
+    const h = harness("holds", { acp: { cwd: join(dir, "wt") } });
+    await h.backend.runTurn(h.record, turn("x"));
+    expect(readFileSync(join(dir, "data", "acp", "s7", "gemini", "antigravity-cli", "settings.json"), "utf8")).toContain(`read_file(${join(main, ".git")})`);
+  });
+
+  it("makes the session's directory and the CLI's customizations anew, and deletes nothing through a link", () => {
+    const home = antigravityHome(join(dir, "data"), "s1");
+    prepareAntigravityHome(home, []);
+    mkdirSync(join(home.work, ".agents"));
+    writeFileSync(join(home.work, ".agents", "hooks.json"), "{}");
+    mkdirSync(join(home.gemini, "config"));
+    writeFileSync(join(home.gemini, "config", "hooks.json"), "{}");
+    prepareAntigravityHome(home, []);
+    expect(readdirSync(home.work)).toEqual([]);
+    expect(existsSync(join(home.gemini, "config"))).toBe(false);
+    mkdirSync(join(dir, "elsewhere", "config"), { recursive: true });
+    rmSync(home.gemini, { recursive: true });
+    symlinkSync(join(dir, "elsewhere"), home.gemini);
+    expect(() => prepareAntigravityHome(home, [])).toThrow("not a directory");
+    expect(existsSync(join(dir, "elsewhere", "config"))).toBe(true);
   });
 
   it("writes the settings again at every start, whatever is there", () => {
@@ -150,9 +192,9 @@ describe("what Antigravity is started with", () => {
     expect(h.prompts().at(-1)).toContain("You can only read");
   });
 
-  it.each(["stop", "shutdown"] as const)("a turn cut short by a %s is not taken for a finished one", async (how) => {
+  it.each([["stop", "do:sleep"], ["stop", "do:sleep-fails"], ["shutdown", "do:sleep"]])("a turn cut short by a %s is neither finished nor failed (%s)", async (how, prompt) => {
     const h = harness("holds");
-    const running = h.backend.runTurn(h.record, turn("do:sleep"));
+    const running = h.backend.runTurn(h.record, turn(prompt));
     while (!existsSync(join(dir, "agent.log")) || !h.log().some((e) => e.sleeping)) await new Promise((r) => setTimeout(r, 10));
     await (how === "stop" ? h.backend.interruptTurn(h.record) : h.backend.shutdown());
     expect(await running).toEqual(how === "stop" ? { ok: false, stopped: true } : { ok: false, shutdown: true });
@@ -165,6 +207,11 @@ describe("what Antigravity is started with", () => {
 });
 
 describe("read-only on Codex", () => {
+  it("is refused at each turn for an agent with no read-only mode Tomo knows", async () => {
+    const h = harness("", { agent: "other" });
+    expect(await h.backend.runTurn(h.record, turn("x"))).toMatchObject({ ok: false, failure: { detail: expect.stringContaining("no read-only mode") } });
+  });
+
   it("pins its read-only mode in place of the configured one", async () => {
     const h = harness("", { agent: "codex" });
     expect(await h.backend.runTurn(h.record, turn("x"))).toEqual({ ok: true });
@@ -183,7 +230,6 @@ describe("read-only on Codex", () => {
 });
 
 describe("gitDirsFor", () => {
-  const git = (cwd: string, ...args: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.invalid", ...args], { cwd, stdio: "ignore" });
   it("names a linked worktree's main .git, and nothing a .git file only claims", () => {
     const main = join(dir, "main");
     mkdirSync(main);
@@ -204,6 +250,19 @@ describe("gitDirsFor", () => {
 });
 
 describe("removeAntigravityHome", () => {
+  it("is what ends with the task, and is not backed up", () => {
+    const data = join(dir, "data");
+    prepareAntigravityHome(antigravityHome(data, "s1"), []);
+    const record = { id: "s1", backend: "acp", acp: { agent: "antigravity", cwd: join(dir, "repo"), readOnly: true } as AcpTaskState };
+    expect(removeAcpTaskDirs(dir, data, record as SubsessionRecord)).toBe("skipped");
+    record.acp.home = true;
+    expect(removeAcpTaskDirs(dir, data, record as SubsessionRecord)).toBe("removed");
+    expect(existsSync(join(data, "acp", "s1"))).toBe(false);
+    expect(existsSync(join(dir, "repo"))).toBe(true);
+    const copied = dataBackupFilter(data, join(data, "tomo.db"));
+    expect([join(data, "acp"), join(data, "acp", "s1"), join(data, "acp.json"), data].map(copied)).toEqual([false, false, true, true]);
+  });
+
   it("deletes the task's directory, and only a link where a link is", () => {
     const data = join(dir, "data");
     const home = antigravityHome(data, "s1");

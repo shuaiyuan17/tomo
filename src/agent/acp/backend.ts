@@ -35,7 +35,7 @@ import { scratchIdentity } from "./scratch.js";
 import { dirname } from "node:path";
 import { log } from "../../logger.js";
 import { acpAgentKind, type AcpAgentConfig } from "../../config.js";
-import { antigravityHome, fenceProbe, gitDirsFor, prepareAntigravityHome, type AntigravityHome, type ReportedCall } from "./antigravity.js";
+import { antigravityEnv, antigravityHome, fenceProbe, gitDirsFor, prepareAntigravityHome, type AntigravityHome, type ReportedCall } from "./antigravity.js";
 import { truncate } from "../subsessions/record-helpers.js";
 import { formatReopenEvent } from "../subsessions/prompt.js";
 import { ACP_TRAITS, type BackendRecord, type BackendTurn, type TaskBackend } from "../subsessions/backend.js";
@@ -195,7 +195,7 @@ export class AcpBackend implements TaskBackend {
       }
     } catch (err) {
       if (live.violation) return fail(`${live.violation}; the agent was stopped`);
-      if (live.ended && err instanceof AcpClosedError) return ended(live.ended);
+      if (live.ended && (err instanceof AcpClosedError || kind === "antigravity")) return ended(live.ended);
       if (!live.conn.alive) this.drop(record.id);
       return fail(describe(err, live.conn.stderr, kind));
     } finally {
@@ -393,7 +393,7 @@ export class AcpBackend implements TaskBackend {
       onExit: (detail) => log.info({ id, detail }, "ACP agent process ended"),
     };
     const spec: AcpSpawnSpec = home
-      ? { command: agent.command, args: [...agent.args, "--gemini-dir", home.gemini], env: agent.env, cwd: home.work }
+      ? { command: agent.command, args: [...agent.args, "--gemini-dir", home.gemini], env: agent.env, inherit: antigravityEnv, cwd: home.work }
       : { command: agent.command, args: agent.args, env: agent.env, cwd: state.cwd };
     const conn = this.deps.start ? this.deps.start(spec, handlers) : AcpConnection.start(spec, handlers, this.deps.promptIdleMs);
     const live: Live = { conn, bridge, info: { protocolVersion: 0, loadSession: false, resume: false, systemPrompt: false }, ready: false, preface: [], toolCalls: new Map(), replaying: false, prompted: false, ...(home ? { home } : {}) };

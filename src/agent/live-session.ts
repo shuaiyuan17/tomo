@@ -38,7 +38,7 @@ import { isTaskSystemMessage, TaskTracker, type TaskChange, type TaskSystemMessa
 import { sdkSignalOf, type SdkErrorKind, type SdkSignal } from "./sdk-signals.js";
 import { logInformational } from "./sdk-informational.js";
 import { ReadReceiptTracker } from "./read-receipts.js";
-import type { RuntimeSession, SessionBackgroundTasks, SessionTooling } from "../runtime/session.js";
+import type { RuntimeSession, SessionBackgroundTasks, SessionTooling, ShellCall } from "../runtime/session.js";
 
 // Re-exported so existing `./live-session.js` imports keep working.
 export {
@@ -275,8 +275,9 @@ export interface LiveSessionSettings {
    * result whose tool_use was issued by that same, still-running turn.
    * Anything that cannot be tied to the turn (background output, subagent
    * calls, a result arriving after its turn ended) carries none.
+   * `call`: the command of a `Bash` result, a subagent's included.
    */
-  onToolResult?: (toolName: string, content: unknown, isError: boolean, turn?: ReplyContext) => void;
+  onToolResult?: (toolName: string, content: unknown, isError: boolean, turn?: ReplyContext, call?: ShellCall) => void;
   /**
    * Set when this session RESUMES an existing SDK session: its id and the
    * usage baseline persisted for it, if any. The SDK's first result on a
@@ -1700,7 +1701,8 @@ export class LiveSession implements RuntimeSession {
         // it and the turn is still the one running.
         const turn = !agent && name === "Bash" && issuer !== undefined && issuer === this.currentRequest?.replyContext
           ? issuer : undefined;
-        this.onToolResult?.(name ?? "?", tr.content, tr.is_error === true, turn);
+        const command = name === "Bash" && tr.tool_use_id ? this.toolCommands.get(tr.tool_use_id) : undefined;
+        this.onToolResult?.(name ?? "?", tr.content, tr.is_error === true, turn, ...(command !== undefined && startedAt !== undefined ? [{ command, startedAt }] : []));
       }
     }
   }

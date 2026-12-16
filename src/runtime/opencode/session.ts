@@ -141,7 +141,7 @@ import { isTaskSessionKey } from "../../sessions/keys.js";
 import { USAGE_LEDGER_VERSION, type UsageLedgerRow, type UsageRecorder } from "../../usage/ledger.js";
 import { formatTomoEvent } from "../../tomo-event.js";
 import type { ForceCompactOutcome } from "./context.js";
-import type { RuntimeSendOptions, RuntimeSession, RuntimeSteerOptions } from "../session.js";
+import type { RuntimeSendOptions, RuntimeSession, RuntimeSteerOptions, ShellCall } from "../session.js";
 import type { PumpItem, SessionEvents } from "./event-pump.js";
 import type { OpencodeHost, PromptFile, RawEvent } from "./host.js";
 
@@ -188,7 +188,7 @@ export interface OpencodeSessionDeps {
   /** Called once, when the session closes. */
   onClosed?: (session: OpencodeSession) => void;
   /** As `LiveSessionSettings.onToolResult`. A `shell` result is reported under the name "Bash", with the running turn's context. */
-  onToolResult?: (toolName: string, content: unknown, isError: boolean, turn?: ReplyContext) => void;
+  onToolResult?: (toolName: string, content: unknown, isError: boolean, turn?: ReplyContext, call?: ShellCall) => void;
   /** One row per execution for the usage ledger. */
   recordUsage?: UsageRecorder;
   /** The turn's prompt was stored, under `id` when the host said (`sessions.prompt`'s answer); undefined first, as the prompt is sent. */
@@ -259,6 +259,8 @@ interface Turn {
   model: string | undefined;
   /** Tool names by call id. */
   toolNames: Map<string, string>;
+  /** The command of each `shell` call under way, by call id. */
+  shellCalls: Map<string, ShellCall>;
   /** The context was force-compacted for an overflow in this turn (see OVERFLOW). */
   overflowRecovered: boolean;
   /** Aborts the forced compaction running for this turn, if one is. */
@@ -324,7 +326,7 @@ export class OpencodeSession implements RuntimeSession {
         identifying: false, ownInboxIds: new Set(), admitting: new Set(), ownIdUnknown: false, promptFailed: undefined,
         startedAt: Date.now(), steps: 0, tools: 0, costUsd: 0,
         tokens: { input: 0, output: 0, cacheRead: 0, cacheCreated: 0 },
-        lastStepPrompt: 0, model: undefined, toolNames: new Map(), overflowRecovered: false, recovery: undefined,
+        lastStepPrompt: 0, model: undefined, toolNames: new Map(), shellCalls: new Map(), overflowRecovered: false, recovery: undefined,
       };
       this.waiting.push(turn);
       // Rejects only if the session dies before the claim; once claimed, the turn settles this promise.
@@ -659,6 +661,7 @@ export class OpencodeSession implements RuntimeSession {
         this.forgetStep(turn);
         return;
       case "session.tool.called":
+        this.noteShellCall(turn, data);
         this.callSeen(turn, data.id);
         return;
       case "session.tool.progress":
@@ -831,12 +834,19 @@ export class OpencodeSession implements RuntimeSession {
     }
   }
 
+  private noteShellCall(turn: Turn, data: Record<string, unknown>): void {
+    const command = (data.input as { command?: unknown } | undefined)?.command;
+    if (typeof data.id === "string" && turn.toolNames.get(data.id) === "shell" && typeof command === "string") turn.shellCalls.set(data.id, { command, startedAt: Date.now() });
+  }
+
   private reportToolResult(turn: Turn, data: Record<string, unknown>, isError: boolean): void {
     const name = typeof data.id === "string" ? turn.toolNames.get(data.id) : undefined;
     if (!this.deps.onToolResult || !name) return;
     const shell = name === "shell";
+    const call = turn.shellCalls.get(data.id as string);
+    turn.shellCalls.delete(data.id as string);
     try {
-      this.deps.onToolResult(shell ? SHELL_TOOL_AS : name, isError ? errorDetail(data.error) : data.content, isError, shell ? turn.options.replyContext : undefined);
+      this.deps.onToolResult(shell ? SHELL_TOOL_AS : name, isError ? errorDetail(data.error) : data.content, isError, shell ? turn.options.replyContext : undefined, ...(call ? [call] : []));
     } catch (err) {
       log.warn({ err, session: this.deps.key }, "onToolResult threw");
     }

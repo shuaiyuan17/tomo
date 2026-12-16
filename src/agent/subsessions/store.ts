@@ -4,6 +4,7 @@ import { openTomoDb, sharedTomoDb, type TomoDb } from "../../db/index.js";
 import { deleteMeta, isPlaceholder, metaValue } from "../../db/legacy.js";
 import { log } from "../../logger.js";
 import { taskSessionKey } from "../../sessions/keys.js";
+import { parsePullRequestUrl } from "./pull-request-refs.js";
 import { IllegalTransitionError, nextStatus, type SubsessionEvent } from "./state-machine.js";
 import {
   type AcpTaskState,
@@ -15,6 +16,7 @@ import {
   COMPACTIONS_KEEP,
   CONVERSATION_KEEP,
   DONE_STEPS_KEEP,
+  OPENED_PULL_REQUESTS_KEEP,
   UPDATES_KEEP,
   PLAN_MAX_STEPS,
   PLAN_STEP_MAX,
@@ -629,6 +631,7 @@ function parseRecord(raw: unknown, index: number): SubsessionRecord {
     ...(Array.isArray(r.plan) ? { plan: parsePlan(r.plan) } : { plan: undefined }),
     ...(typeof r.stepsDone === "number" && Number.isSafeInteger(r.stepsDone) && r.stepsDone >= 0 ? { stepsDone: r.stepsDone } : { stepsDone: undefined }),
     ...(Array.isArray(r.doneSteps) ? { doneSteps: parseDoneSteps(r.doneSteps) } : { doneSteps: undefined }),
+    openedPullRequests: Array.isArray(r.openedPullRequests) ? parseOpenedPullRequests(r.openedPullRequests) : undefined,
     ...(Array.isArray(r.updates) ? { updates: parseUpdates(r.updates) } : { updates: undefined }),
     sent: Array.isArray(r.sent) ? r.sent as SubsessionRecord["sent"] : [],
     ...parseAskViaMain(r.askViaMain, status, r.waitingOn),
@@ -860,6 +863,15 @@ function parseUpdates(raw: unknown[]): SubsessionUpdate[] {
     const entry = timedLine(e, PROGRESS_TEXT_MAX);
     return entry ? [{ at: entry.at, text: entry.text, ...(entry.rest.kind === "plan" || entry.rest.kind === "release" ? { kind: entry.rest.kind } : {}) }] : [];
   }).slice(-UPDATES_KEEP);
+}
+
+/** Entries holding a pull request's link and a time, the newest OPENED_PULL_REQUESTS_KEEP. */
+function parseOpenedPullRequests(raw: unknown[]): NonNullable<SubsessionRecord["openedPullRequests"]> {
+  return raw.flatMap((e) => {
+    const { url, at, unsure } = (e ?? {}) as { url?: unknown; at?: unknown; unsure?: unknown };
+    const ref = typeof url === "string" ? parsePullRequestUrl(url) : undefined;
+    return ref && isTimestamp(at) ? [{ url: ref.url, at, ...(unsure ? { unsure: true as const } : {}) }] : [];
+  }).slice(-OPENED_PULL_REQUESTS_KEEP);
 }
 
 /**

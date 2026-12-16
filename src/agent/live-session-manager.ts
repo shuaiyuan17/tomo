@@ -34,7 +34,7 @@ import type { RuntimeId } from "../runtime/ids.js";
 import type { ModelRef } from "../runtime/model-ref.js";
 import type { RuntimeChoice } from "../runtime/select.js";
 import type { OpencodeOpenRequest, OpencodePrepareRequest, OpencodeSessionRuntime, PreparedOpencodeSession } from "../runtime/opencode/index.js";
-import type { RuntimeSession, ToolServersUpdate } from "../runtime/session.js";
+import type { RuntimeSession, ShellCall, ToolServersUpdate } from "../runtime/session.js";
 import type { RunWithRetryRequest } from "./turn-runner.js";
 import { flattenSystemPrompt } from "../workspace/system-prompt-blocks.js";
 import { classifyPromptContextChange, rereadNote, type PromptContextLines } from "../workspace/prompt-context-diff.js";
@@ -428,7 +428,7 @@ export interface LiveSessionManagerDeps {
   /** Delivery plumbing for SDK-initiated (unowned) turns. */
   createUnownedTurnRequest(key: string): TurnRequest | undefined;
   /** Observe persisted SDK tool-result events for daemon control handshakes. */
-  handleToolResult?(key: string, toolName: string, content: unknown, isError: boolean, turn?: ReplyContext): void;
+  handleToolResult?(key: string, toolName: string, content: unknown, isError: boolean, turn?: ReplyContext, call?: ShellCall): void;
   /** A turn on this session just finished (successfully or with an SDK error). */
   handleTurnComplete?(key: string): void;
   /** A compact ran on the session during the turn that just ended. */
@@ -1516,8 +1516,8 @@ export class LiveSessionManager {
         if (session) this.observeMcpStatus(key, session, connections, "init");
       },
       onInformational: (message) => this.informationalNotices.observe(key, message),
-      onToolResult: (toolName, content, isError, turn) => {
-        this.deps.handleToolResult?.(key, toolName, content, isError, turn);
+      onToolResult: (toolName, content, isError, turn, call) => {
+        this.deps.handleToolResult?.(key, toolName, content, isError, turn, call);
       },
       ...(this.deps.recordUsage
         ? { recordUsage: (build: () => UsageLedgerRow | undefined, onWritten: () => void) => this.deps.recordUsage?.(key, build, onWritten) }
@@ -1849,8 +1849,8 @@ export class LiveSessionManager {
       session = runtime.open({
         ...request.open,
         prepared,
-        onToolResult: (toolName, content, isError, turn) => {
-          this.deps.handleToolResult?.(key, toolName, content, isError, turn);
+        onToolResult: (toolName, content, isError, turn, call) => {
+          this.deps.handleToolResult?.(key, toolName, content, isError, turn, call);
         },
         ...(this.deps.recordUsage
           ? { recordUsage: (build: () => UsageLedgerRow | undefined, onWritten: () => void) => this.deps.recordUsage?.(key, build, onWritten) }

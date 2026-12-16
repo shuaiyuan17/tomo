@@ -273,6 +273,14 @@ export interface SubsessionRecord {
   updates?: SubsessionUpdate[];
   /** Goal, progress, next step and side effects (task_checkpoint). */
   checkpoint?: string;
+  /**
+   * Pull and merge requests its own shell calls opened, oldest first, at most
+   * OPENED_PULL_REQUESTS_KEEP (pull-request-refs.ts). Only the link and when
+   * the call started: their title and state are other people's words, read for
+   * the web UI alone and never kept here. `unsure`: shown only once the host
+   * says this account created it during that call. A cloud task's are in `remote.repo`.
+   */
+  openedPullRequests?: Array<{ url: string; at: number; unsure?: true }>;
   report?: string;
   /**
    * What the owner has to do with the report (task_finish `owner_action`:
@@ -554,6 +562,7 @@ export const CONVERSATION_KEEP = 40;
 export const DONE_STEPS_KEEP = 20;
 export const COMPACTIONS_KEEP = 10;
 export const UPDATES_KEEP = 40;
+export const OPENED_PULL_REQUESTS_KEEP = 10;
 /** A progress or update line is one line of at most this many characters (an update's lines are joined first). */
 export const PROGRESS_TEXT_MAX = 300;
 /** A plan holds at most this many steps, each one line of at most PLAN_STEP_MAX characters. */

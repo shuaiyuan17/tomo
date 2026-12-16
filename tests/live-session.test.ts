@@ -188,6 +188,26 @@ describe("LiveSession tool-result observation", () => {
   });
 });
 
+describe("LiveSession shell calls", () => {
+  it("hands over the command behind a Bash result, a subagent's too, and none for another tool", async () => {
+    const onToolResult = vi.fn();
+    const { session, harness } = makeSession({ onToolResult });
+    const use = (id: string, name: string, parent: string | null) => ({ type: "assistant", parent_tool_use_id: parent, session_id: "s",
+      message: { role: "assistant", content: [{ type: "tool_use", id, name, input: { command: `run ${id}` } }] } });
+    const result = (id: string, parent: string | null) => ({ ...toolResultEvent(id, "out"), parent_tool_use_id: parent });
+    harness.pushEvent(use("t1", "Bash", null));
+    harness.pushEvent(result("t1", null));
+    harness.pushEvent(use("t2", "Bash", "agent-1"));
+    harness.pushEvent(result("t2", "agent-1"));
+    harness.pushEvent(use("t3", "Read", null));
+    harness.pushEvent(result("t3", null));
+    await waitFor(() => onToolResult.mock.calls.length === 3);
+    expect(onToolResult.mock.calls.map((call) => [call[0], call[4]])).toEqual([
+      ["Bash", { command: "run t1", startedAt: expect.any(Number) }], ["Bash", { command: "run t2", startedAt: expect.any(Number) }], ["Read", undefined]]);
+    session.close();
+  });
+});
+
 describe("LiveSession background-task tracking", () => {
   it("tracks non-ambient tasks from background_tasks_changed and wakes waiters when the set empties", async () => {
     const { session, harness } = makeSession({});

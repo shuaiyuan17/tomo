@@ -20,6 +20,7 @@ import { useShelfRoute } from "./shelf/route.js";
 import "./styles.css";
 import { useRailWidth } from "./rail-width.js";
 import { AgentNameContext, agentNameOf } from "./agent-name.js";
+import { chunk } from "./chunk.js";
 import { ChunkBoundary } from "./chunk-boundary.js";
 import { AppHeader, type View } from "./app-header.js";
 import { Sidebar } from "./sidebar.js";
@@ -29,16 +30,19 @@ import { BESIDE_ROOM_QUERY, OVERLAY_QUERY, PHONE_QUERY, useMediaQuery, useModalL
 import { useTheme } from "./theme.js";
 
 // Secondary views and overlays stay off the chat's first paint: their own chunks, fetched when opened.
-const Study = lazy(() => import("./study.js").then((m) => ({ default: m.Study })));
-const ShelfPage = lazy(() => import("./shelf/shelf-page.js").then((m) => ({ default: m.ShelfPage })));
-const ScreenWindow = lazy(() => import("./screen.js").then((m) => ({ default: m.ScreenWindow })));
-const loadHome = () => import("./home/home-page.js");
-const loadTasks = () => Promise.all([import("./tasks-panel.js"), import("./scheduled-section.js")]);
-const loadCommand = () => import("./command-palette.js");
+// Each through chunk(): tried again while the daemon restarts or the network drops, then ChunkBoundary.
+const loadStudy = chunk(() => import("./study.js"));
+const loadShelf = chunk(() => import("./shelf/shelf-page.js"));
+const loadScreen = chunk(() => import("./screen.js"));
+const loadHome = chunk(() => import("./home/home-page.js"));
+const loadTasks = chunk(() => Promise.all([import("./tasks-panel.js"), import("./scheduled-section.js")]));
+const loadCommand = chunk(() => import("./command-palette.js"));
+const Study = lazy(() => loadStudy().then((m) => ({ default: m.Study })));
+const ShelfPage = lazy(() => loadShelf().then((m) => ({ default: m.ShelfPage })));
+const ScreenWindow = lazy(() => loadScreen().then((m) => ({ default: m.ScreenWindow })));
 /**
  * Fetched anyway a moment after the page is up: then the first Tasks or ⌘K
- * opens at once, and a tab left open across an upgrade (whose old chunks are
- * gone) still has them. A failure here is silent; opening the view tries again.
+ * opens at once. A failure here is silent; opening the view tries again.
  */
 const PRELOAD_AFTER_MS = 1_500;
 const preload = () => { for (const load of [loadTasks, loadCommand, loadHome]) load().catch(() => {}); };

@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import { api, ApiError, postHomeSnapshot, type WebBootstrap } from "../api.js";
 import { useAgentName } from "../agent-name.js";
 import { Mark } from "../app-header.js";
+import { chunk } from "../chunk.js";
+import { reloadNow, reloadWhenSafe } from "../safe-reload.js";
 import { ChevronRight } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
@@ -25,6 +27,7 @@ export { isHomeHash, useHomeRoute } from "./route.js";
  */
 
 type RoomModule = typeof import("./room-view.js");
+const loadRoom = chunk(() => import("./room-view.js"));
 /** While the page shows in a visible tab, /home is read at least this often. */
 export const HOME_READ_EVERY_MS = 60_000;
 /** A read of /home is due: the tab is visible and the last read, for any reason, is a minute old. */
@@ -86,9 +89,11 @@ export function HomePage({ events, bootstrap, refresh, inert }: {
   const [failure, setFailure] = useState<RoomFailure | "chunk" | null>(null);
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
-    let live = true;
-    import("./room-view.js").then((module) => { if (live) setRoom(module); }, () => { if (live) setFailure("chunk"); });
-    return () => { live = false; };
+    const left = new AbortController();
+    // Not to be had any more: the page reloads once when that loses nothing, else the room says so.
+    loadRoom().then((module) => { if (!left.signal.aborted) setRoom(module); },
+      () => { if (!left.signal.aborted) void reloadWhenSafe(left.signal, () => true, () => setFailure("chunk")); });
+    return () => left.abort();
   }, [attempt]);
 
   // Tomo asked to look: answered only while this page shows, and only when asked.
@@ -130,7 +135,7 @@ export function HomePage({ events, bootstrap, refresh, inert }: {
       style={failed || !dark ? undefined : { backgroundColor: backdrop }} data-testid="home-room" data-backdrop={failed ? undefined : dark ? "scene" : "light"}>
       {failureText ? <div className="flex size-full flex-col items-center justify-center gap-3 p-6 text-center text-[13px] text-muted-foreground" role="note">
           <p className="m-0 max-w-80">{i18n.t("home:failure.note", { failure: failureText, agent })}</p>
-          {failure !== "webgl" && <Button variant="outline" size="sm" className="rounded-lg text-xs" onClick={() => { if (failure === "chunk") window.location.reload(); else { setFailure(null); setRoom(null); setAttempt((n) => n + 1); } }}>{i18n.t("home:retry")}</Button>}</div>
+          {failure !== "webgl" && <Button variant="outline" size="sm" className="rounded-lg text-xs" onClick={() => { if (failure === "chunk") reloadNow(); else { setFailure(null); setRoom(null); setAttempt((n) => n + 1); } }}>{i18n.t("home:retry")}</Button>}</div>
         : loaded.state === "error" ? <div className="flex size-full flex-col items-center justify-center gap-3 p-6 text-center text-[13px] text-muted-foreground" role="note">
           <p className="m-0 max-w-80">{loaded.code === "not_found" ? i18n.t("home:notFound", { agent }) : i18n.t("home:unreadable", { agent })}</p>
           <Button variant="outline" size="sm" className="rounded-lg text-xs" onClick={() => setLocal((n) => n + 1)}>{i18n.t("home:retry")}</Button></div>

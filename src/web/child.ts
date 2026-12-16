@@ -1,5 +1,6 @@
 import { WebData, type WebDataOptions } from "./data.js";
 import { clearPartialUploads, sweepUploads, uploadsDir } from "./uploads.js";
+import { keepAssets, keptAssetsDir } from "./kept-assets.js";
 import { startWebHttp } from "./http.js";
 import { MachineMonitor } from "../machine/monitor.js";
 import { systemSource } from "../machine/source.js";
@@ -31,6 +32,16 @@ function send(value: unknown) {
 // A transcript the reader does not recognise is logged by the daemon (this
 // process has no log): enumerated fields only, never a path or file text.
 setUnreadableReporter((report) => { try { send({ type: "transcript_unreadable", ...report }); } catch { /* daemon gone */ } });
+
+let keeping = Promise.resolve();
+/**
+ * For the pages open now, once an upgrade has replaced this bundle: at start,
+ * and when a rebuild is served without a restart. One at a time; best effort,
+ * as without a copy those pages reload.
+ */
+function keepBundle({ assetsDir, tomoHome }: Init["options"]): void {
+  keeping = keeping.then(() => keepAssets(assetsDir, keptAssetsDir(tomoHome))).catch(() => {});
+}
 
 process.on("message", (value: Message) => {
   if (value.type === "ping") { send({ type: "pong" }); return; }
@@ -88,7 +99,7 @@ process.on("message", (value: Message) => {
     // and the daemon thread does no image work. Same user and GUI session as
     // the daemon (this process is its child), so the same Screen Recording grant.
     ...(process.platform === "darwin" ? { screen: new ScreenLoop(macScreenSource()) } : {}),
-    assetsDir: value.options.assetsDir,
+    assetsDir: value.options.assetsDir, keptAssetsDir: keptAssetsDir(value.options.tomoHome), onNewBundle: () => keepBundle(value.options),
     subscribe(fn) { subscribers.add(fn); return () => { subscribers.delete(fn); }; },
     rpc(input: Rpc, timeoutMs = rpcTimeoutMs(input.method)) {
       if (pending.size >= 32) return Promise.reject(new WebError(429, "rpc_limit"));
@@ -107,6 +118,7 @@ process.on("message", (value: Message) => {
     });
   }).then((result) => {
     service = result;
+    keepBundle(value.options);
     const origins = [`http://127.0.0.1:${result.port}`, ...(value.options.externalOrigin ? [value.options.externalOrigin] : [])];
     writeWebAccessLinks(value.options.tomoHome, origins.map((origin) => `${origin}/?t=${accessToken}`));
     send({ type: "ready", port: result.port, accessToken });

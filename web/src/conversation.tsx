@@ -16,6 +16,7 @@ import { dayDividers, metaShown, previousShown, type MetaStamp } from "./message
 import { resumeDelay, useAppeared, useWaitShown } from "./motion.js";
 import { awaitingOwner, pendingUserMessages, recordedReplyIds } from "./pending.js";
 import { reactionState, type ShownReaction } from "./reactions.js";
+import { dropSentPreviews } from "./sent-pictures.js";
 import { ToolsUnreadableNote, TurnBlock } from "./tool-calls.js";
 import { dragHasFiles, imageFiles } from "./uploads.js";
 import type { useHistory } from "./use-history.js";
@@ -33,10 +34,15 @@ function metaProps(previous: MetaStamp | undefined, current: MetaStamp): { showT
   return { showTime: shown.time, showChannel: shown.channel };
 }
 
-function revokeSentImages(entry?: SentAttachments) {
+function revokeSentImages(requestId: string, entry?: SentAttachments) {
   if (!entry?.images) return;
+  dropSentPreviews(requestId);
   for (const url of entry.images) URL.revokeObjectURL(url);
 }
+/** How long the recorded bubble may still show the local copy of its picture (the server's loads over it). */
+const PREVIEW_GRACE_MS = 10_000;
+/** The longest a bubble waits for its send to be answered; then it shows, the draft still in the composer. */
+const HOLD_MS = 400;
 
 /**
  * The selected conversation: its recorded history with the tool calls
@@ -108,8 +114,16 @@ export const Conversation = memo(function Conversation({ store, agent, session, 
   sentRef.current = sent;
   // Revoke any remaining preview ObjectURLs when the conversation unmounts.
   useEffect(() => () => {
-    for (const entry of Object.values(sentRef.current)) revokeSentImages(entry);
+    for (const [id, entry] of Object.entries(sentRef.current)) revokeSentImages(id, entry);
   }, []);
+  // The request this tab is sending: the stream can show it before the send is answered, and its bubble
+  // waits (a moment at most) so that it comes in the same frame as the draft leaves the composer.
+  const [held, setHeld] = useState<string | null>(null);
+  useEffect(() => {
+    if (!held) return;
+    const timer = setTimeout(() => setHeld(null), HOLD_MS);
+    return () => clearTimeout(timer);
+  }, [held]);
 
   const [confirmDismiss, setConfirmDismiss] = useState<string | null>(null);
   // A quoted message briefly highlights when its reply's quote is clicked.
@@ -170,7 +184,8 @@ export const Conversation = memo(function Conversation({ store, agent, session, 
       for (const id of stale) {
         if (!(id in old)) continue;
         if (!next) next = { ...old };
-        revokeSentImages(next[id]);
+        const entry = next[id];
+        if (entry?.images) setTimeout(() => revokeSentImages(id, entry), PREVIEW_GRACE_MS);
         delete next[id];
       }
       return next ?? old;
@@ -204,7 +219,7 @@ export const Conversation = memo(function Conversation({ store, agent, session, 
   }), [history.messages, parsed, pilled, requestById]);
   // Rows of the scroller (see chat-rows.ts); the running turn's calls and reply ride in the last one.
   const hasLiveTail = timeline.trailing.length > 0 || blocks.length > 0;
-  const rows = useMemo(() => chatRows(timeline.entries, pendingUsers, hasLiveTail), [timeline.entries, pendingUsers, hasLiveTail]);
+  const rows = useMemo(() => chatRows(timeline.entries, pendingUsers, hasLiveTail).filter((row) => !held || row.id !== pendingKey({ requestId: held })), [timeline.entries, pendingUsers, hasLiveTail, held]);
   // Until the running turn shows a step or a word, dots hold its place under the last message
   // (they ride in its row and never make one: an empty conversation keeps its greeting).
   const thinking = historyStatus !== "loading" && awaitingOutput(turnActive, timeline.trailing.length, blocks.length);
@@ -341,7 +356,7 @@ export const Conversation = memo(function Conversation({ store, agent, session, 
         {dividers.after[rowIndex] && <DayDivider label={dividers.after[rowIndex]!} />}</ChatRow>; })}
     </ChatScroller>
     <Composer handle={composer} store={store} session={session} sessionId={sessionId} agent={agent} latest={latest} turnActive={turnActive}
-      canAttach={canAttach} uploadsOn={uploadsOn} filesOn={filesOn} claim={claim} onAccepted={reload}
+      canAttach={canAttach} uploadsOn={uploadsOn} filesOn={filesOn} claim={claim} onSending={setHeld} onAccepted={reload}
       onSent={onSent} onDismiss={onDismiss} hidden={locked} />
   </main>;
 });

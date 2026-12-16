@@ -1,0 +1,167 @@
+import { useLayoutEffect, type RefObject } from "react";
+import { MOTION_MS } from "./motion.js";
+
+/**
+ * How the chat moves. Every change (a bubble, a reply, a suggestion, the
+ * composer growing or shrinking) is laid out at once, in one frame, with the
+ * end of the conversation already in place; then the rows glide from where
+ * the eye last had them to where they are. One thing moves the list, and only
+ * by `transform`, so nothing is laid out again while it moves: no animated
+ * height, no animated scroll position.
+ *
+ * The glide is a critically damped spring: no overshoot, and a change that
+ * comes mid-way carries on from the place AND the speed the list has then. It
+ * runs as Web Animations (a short list of keyframes computed here), off the
+ * main thread, so a busy page does not make it stutter.
+ *
+ * The transform goes on the box INSIDE each visible row, not on the rows or
+ * the list: the Message Scroller measures the rows to know where the reader
+ * is, and must read where they are, not where they seem to be.
+ */
+
+/** The spring's stiffness (1/s): 97% of the way after `--motion-rise`, the time a new bubble takes to fade in. */
+const OMEGA = 5.36 / (MOTION_MS.rise / 1000);
+const STEP_S = 1 / 60;
+/** Close enough to call it there (px). */
+const REST_PX = 0.25;
+
+export interface GlideState { /** How far from its place (px). */ x: number; /** How fast (px/s). */ v: number }
+
+/** Where a glide that began at `from` is after `s` seconds. */
+export function glideAt(from: GlideState, s: number): GlideState {
+  const k = from.v + OMEGA * from.x, fade = Math.exp(-OMEGA * s);
+  return { x: (from.x + k * s) * fade, v: (from.v - OMEGA * k * s) * fade };
+}
+
+/** A glide's positions, one per 60th of a second, from `from` to 0; a speed that would carry it past its place is held to what does not. */
+export function glideSteps(from: GlideState): number[] {
+  const out = [from.x];
+  for (let s = STEP_S; s < 1; s += STEP_S) {
+    const { x } = glideAt(from, s);
+    if (Math.abs(x) < REST_PX) break;
+    out.push(x);
+  }
+  out.push(0);
+  return out;
+}
+export const glideMs = (steps: readonly number[]) => (steps.length - 1) * STEP_S * 1000;
+/** The state a glide starts in, its speed held to what does not overshoot. */
+export function glideFrom(x: number, v: number): GlideState {
+  return { x, v: x > 0 ? Math.max(v, -OMEGA * x) : x < 0 ? Math.min(v, -OMEGA * x) : 0 };
+}
+
+export const stillMotion = () => typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+/** How long after a conversation opens what comes is still part of opening it (its tool calls, its pictures): shown in place. */
+const OPENING_MS = 600;
+/** As the Message Scroller: this close to the end counts as at the end (px). */
+const AT_END_PX = 8;
+/** How many of the last rows are remembered, to tell how far the list moved (a row can be replaced). */
+const MARKS = 3;
+
+interface Seen { main: number; width: number; height: number; pos: number; marks: Array<{ row: Element; at: number }> }
+
+/**
+ * Keeps the end in view while the reader is there, in the same frame as the
+ * change (the scroller does it a frame later, which shows as a flicker), and
+ * glides the rows there. `stage`: the box around the scroller's content; it
+ * clips what is still below the end while the rows come up.
+ */
+export function useChatGlide(view: RefObject<HTMLElement | null>, stage: RefObject<HTMLElement | null>): void {
+  useLayoutEffect(() => {
+    const viewport = view.current, box = stage.current, list = box?.firstElementChild;
+    if (!viewport || !box || !list || typeof ResizeObserver === "undefined") return;
+    const main = viewport.closest("main");
+    const opened = performance.now();
+    let seen: Seen | null = null;
+    let glide: { from: GlideState; steps: Keyframe[]; ms: number; clock: Animation; on: Map<Element, Animation> } | null = null;
+
+    const now = (): GlideState => glide ? glideAt(glide.from, Number(glide.clock.currentTime ?? 0) / 1000) : { x: 0, v: 0 };
+    const stop = () => {
+      const old = glide;
+      glide = null;
+      delete box.dataset.gliding;
+      if (old) for (const animation of old.on.values()) animation.cancel();
+    };
+    /** The boxes on screen at some point of a glide from `x`. Only the rows near the end are looked at, however long the conversation is. */
+    const onScreen = (x: number): Element[] => {
+      const top = viewport.getBoundingClientRect().top - Math.max(x, 0), out: Element[] = [];
+      let row = list.lastElementChild;
+      for (; row; row = row.previousElementSibling) {
+        if (!(row as HTMLElement).dataset.messageId) continue;
+        if (row.getBoundingClientRect().bottom < top) return out;
+        if (row.firstElementChild) out.push(row.firstElementChild);
+      }
+      // The first row is in view: so is what sits above it.
+      for (const above of viewport.children) if (above !== box) out.push(above);
+      return out;
+    };
+    const join = (el: Element) => {
+      // A file open for reading is a `position: fixed` overlay in its row: a transform would trap it.
+      if (!glide || glide.on.has(el) || el.querySelector("[role=dialog]")) return;
+      const animation = el.animate(glide.steps, { duration: glide.ms });
+      if (glide.on.size) animation.currentTime = glide.clock.currentTime; else glide.clock = animation;
+      glide.on.set(el, animation);
+    };
+    const start = (by: number) => {
+      const at = now(), x = at.x + by;
+      stop();
+      if (Math.abs(x) < 1 || typeof box.animate !== "function") return;
+      const from = glideFrom(x, at.v), steps = glideSteps(from);
+      const mine = glide = { from, steps: steps.map((y) => ({ transform: `translateY(${y.toFixed(2)}px)` })), ms: glideMs(steps), clock: null as unknown as Animation, on: new Map() };
+      for (const el of onScreen(x)) join(el);
+      if (!mine.on.size) { glide = null; return; }
+      box.dataset.gliding = "";
+      mine.clock.addEventListener("finish", () => { if (glide === mine) stop(); });
+    };
+    /** A disclosure opening or closing by its height: it is already moving what is under it, frame by frame. */
+    const unfolding = (within: Element | null | undefined, except?: Element) =>
+      !!within && [...within.getElementsByClassName("motion-reveal")].some((el) => el.hasAttribute("data-moving") && !except?.contains(el));
+
+    const update = () => {
+      const end = Math.max(0, viewport.scrollHeight - viewport.clientHeight);
+      const before = seen;
+      const spacer = list.querySelector<HTMLElement>(":scope > [data-message-scroller-spacer]");
+      const following = !!before && !viewport.dataset.scrollable?.split(" ").includes("end") && (!spacer || spacer.hidden)
+        && viewport.scrollTop >= Math.min(before.pos, end) - AT_END_PX;
+      if (following) viewport.scrollTop = end;
+      // Where the view is when it is at the end (wherever the reader is now: a send takes them there first).
+      const pos = Math.abs(viewport.scrollTop - end) <= 1 ? viewport.scrollTop : end, base = list.getBoundingClientRect().top;
+      const marks: Seen["marks"] = [];
+      for (let row = list.lastElementChild; row && marks.length < MARKS; row = row.previousElementSibling) {
+        if ((row as HTMLElement).dataset.messageId) marks.push({ row, at: row.getBoundingClientRect().top - base });
+      }
+      seen = { main: main?.clientHeight ?? 0, width: viewport.clientWidth, height: viewport.clientHeight, pos, marks };
+      // Filled: the conversation is taller than its view, so what is new comes up from the end; until then it rises in place (styles.css).
+      box.toggleAttribute("data-filled", end > 0);
+      if (!before || !following || stillMotion()) return;
+      // The window, the on-screen keyboard or a panel beside the chat: everything is moving already.
+      if (before.width !== seen.width || before.main !== seen.main || performance.now() - opened < OPENING_MS) return;
+      const mark = before.marks.find(({ row }) => row.isConnected);
+      const same = mark && (marks.find(({ row }) => row === mark.row)?.at ?? mark.row.getBoundingClientRect().top - base);
+      if (!mark || same === undefined || (!pos && !before.pos)) return;
+      // How much further up the same row now is, on screen: for the composer's height, and for what came in the list.
+      const by = (pos - same) - (before.pos - mark.at), byView = before.height - seen.height, byRows = by - byView;
+      const view = byView && unfolding(main, list) ? 0 : byView, rows = byRows && unfolding(list) ? 0 : byRows;
+      if (Math.abs(view + rows) < 1) return;
+      start(view + rows);
+      // The composer took room: the fade over the list's end comes up with the list, or it would dim its last line at once.
+      const fade = viewport.parentElement?.querySelector("[data-slot=chat-fade]");
+      if (view >= 1 && fade && typeof fade.animate === "function") {
+        const steps = glideSteps(glideFrom(view, 0));
+        fade.animate(steps.map((y) => ({ transform: `translateY(${y.toFixed(2)}px)` })), { duration: glideMs(steps) });
+      }
+    };
+
+    const sizes = new ResizeObserver(update);
+    sizes.observe(viewport);
+    sizes.observe(list);
+    // A row that comes while the list moves (a streamed reply recorded: the same height, another element) moves with it.
+    const rows = new MutationObserver(() => { if (glide) for (const el of onScreen(now().x)) join(el); });
+    rows.observe(list, { childList: true });
+    // What came while the page was in the background is simply there on return.
+    const onVisible = () => { if (document.hidden) { seen = null; stop(); } };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => { sizes.disconnect(); rows.disconnect(); document.removeEventListener("visibilitychange", onVisible); stop(); };
+  }, [view, stage]);
+}

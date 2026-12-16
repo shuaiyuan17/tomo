@@ -77,7 +77,7 @@ describe("motion: the CSS contract", () => {
     const enter = Number(/--motion-rise:\s*(\d+)ms;/.exec(css)?.[1]);
     expect(enter).toBeGreaterThanOrEqual(240);
     expect(ENTER_MS).toBe(enter);
-    const rise = Number(/@keyframes motion-enter \{ from \{[^}]*translateY\((\d+)px\)/.exec(css)?.[1]);
+    const rise = Number(/@keyframes motion-enter \{ from \{[^}]*translateY\(var\(--motion-enter-y, (\d+)px\)\)/.exec(css)?.[1]);
     expect(rise).toBeGreaterThanOrEqual(10);
     expect(css).toMatch(/\.motion-enter \{ animation: motion-enter var\(--motion-rise\) var\(--ease-enter\) both; \}/);
   });

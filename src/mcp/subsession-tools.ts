@@ -3,6 +3,7 @@ import type { RuntimeTool } from "../runtime/types.js";
 import { z } from "zod";
 import { EFFORT_LEVELS } from "../config.js";
 import { NOTIFY_WAKE_WINDOW_MS, type SubsessionService } from "../agent/subsessions/service.js";
+import { unreadLines, unreadMark, waitNote, type UnreadMessages } from "../agent/subsessions/input-wait.js";
 import type { OwnerTurnMessage } from "../agent/audience.js";
 import { CHECKPOINT_MAX, currentStep, DONE_STEPS_KEEP, joinedLine, needsOwner, oneLine, OPEN_STATUSES, OWNER_ACTION_MAX, PLAN_MAX_STEPS, PLAN_STEP_MAX, PROGRESS_TEXT_MAX, reportNumber, STEP_RESULT_MAX, type SubsessionRecord } from "../agent/subsessions/types.js";
 import type { RepoSpawn } from "../agent/managed/repos.js";
@@ -59,20 +60,24 @@ function statusLabel(r: SubsessionRecord, background: boolean): string {
 }
 
 /** One line per task, for the owning session's list. */
-export function formatTaskLine(r: SubsessionRecord, now = Date.now(), background = false): string {
+export function formatTaskLine(r: SubsessionRecord, now = Date.now(), background = false, unread?: UnreadMessages): string {
   const step = currentStep(r);
   const onStep = step ? ` · ${step}` : "";
-  return `${r.id} [${statusLabel(r, background)}] ${r.title}${onStep} (active ${ago(r.lastActivityAt, now)})`;
+  return `${r.id} [${statusLabel(r, background)}] ${r.title}${onStep}${unread ? ` · ${unreadMark(unread)}` : ""} (active ${ago(r.lastActivityAt, now)})`;
 }
 
-/** The whole record, as the task or its owning session reads it. */
-export function formatTaskDetail(r: SubsessionRecord, now = Date.now(), background = false, withBrief = false): string {
+/**
+ * The whole record, as the task or its owning session reads it. `unread`:
+ * only for the owning session (the task reads its messages in a turn, whole).
+ */
+export function formatTaskDetail(r: SubsessionRecord, now = Date.now(), background = false, withBrief = false, unread?: UnreadMessages): string {
   const reason = r.waitingReason ? (background ? ` — when that is done: ${r.waitingReason}` : ` — ${r.waitingReason}`) : "";
   const lines = [
     `${r.id}: ${r.title}`,
     `Status: ${statusLabel(r, background)}${reason}`,
     ...(needsOwner(r) ? [`The owner has to: ${needsOwner(r)} (report ${reportNumber(r)}; task_done("${r.id}", ${reportNumber(r)}) once they say it is done)`] : []),
     `Created ${ago(r.createdAt, now)}, last activity ${ago(r.lastActivityAt, now)}`,
+    ...(unread ? unreadLines(unread) : []),
   ];
   if (r.model) lines.push(`Model: ${r.model}`);
   if (r.plan?.length && OPEN_STATUSES.has(r.status)) {
@@ -419,17 +424,17 @@ export function buildTaskOwnerTools(deps: {
     ),
     defineTool(
       "task_status",
-      "List this conversation's sub-sessions, or read one in full (status, brief, progress, checkpoint, report, messages it sent).",
+      "List this conversation's sub-sessions, or read one in full (status, messages it has not read yet and what they wait for, brief, progress, checkpoint, report, messages it sent).",
       { id: z.string().optional().describe("A task id such as s3. Omit to list them all.") },
       async ({ id }) => {
         const c = context("task_status");
         if (!c.ok) return c.error;
         if (id) {
           const record = own(c.s, c.scope, id);
-          return record ? ok(formatTaskDetail(record, Date.now(), c.s.backgroundRunning(record), true)) : fail("task_status", `no task ${id} in this conversation.`);
+          return record ? ok(formatTaskDetail(record, Date.now(), c.s.backgroundRunning(record), true, c.s.unread(record.id))) : fail("task_status", `no task ${id} in this conversation.`);
         }
         const tasks = c.s.list(c.scope);
-        return ok(tasks.length === 0 ? "No sub-sessions." : tasks.map((t) => formatTaskLine(t, Date.now(), c.s.backgroundRunning(t))).join("\n"));
+        return ok(tasks.length === 0 ? "No sub-sessions." : tasks.map((t) => formatTaskLine(t, Date.now(), c.s.backgroundRunning(t), c.s.unread(t.id))).join("\n"));
       },
       { alwaysLoad: true, searchHint: "sub-session task status list progress report" },
     ),
@@ -454,7 +459,7 @@ export function buildTaskOwnerTools(deps: {
     ),
     defineTool(
       "task_message",
-      "Pass something to a sub-session: the owner's answer to its question, a change of plan, the word to go on. Your text arrives as a note from you, never as the owner's words: it is not the owner's yes to anything and not their answer to a question. When what you pass is the owner's own word (their answer to its question, their go-ahead), set attach_owner_message: the harness copies the message(s) the owner wrote in this turn into the relay, exactly as they wrote them, and only those count as the owner's. A task the harness paused at a limit (usage, hours on its own, no progress, failing turns) goes on with your note alone: it lifts the pause (recorded as lifted by you), in any turn, so when the owner tells you it should go on, just send it; after a usage pause it is not paused for usage again until the window that paused it resets. A task waiting for the owner's answer to its question (task_ask), or one the owner stopped themselves, is woken only by a message with the owner's message attached (or their own /s message); a note without one is kept for it until then. A queued task gets it with its first turn. A running task reads it when its current turn ends; set interrupt to stop that turn now (its work so far is kept) when the message changes what it is doing.",
+      "Pass something to a sub-session: the owner's answer to its question, a change of plan, the word to go on. Your text arrives as a note from you, never as the owner's words: it is not the owner's yes to anything and not their answer to a question. When what you pass is the owner's own word (their answer to its question, their go-ahead), set attach_owner_message: the harness copies the message(s) the owner wrote in this turn into the relay, exactly as they wrote them, and only those count as the owner's. A task the harness paused at a limit (usage, hours on its own, no progress, failing turns) goes on with your note alone: it lifts the pause (recorded as lifted by you), in any turn, so when the owner tells you it should go on, just send it; after a usage pause it is not paused for usage again until the window that paused it resets. A task waiting for the owner's answer to its question (task_ask), or one the owner stopped themselves, is woken only by a message with the owner's message attached (or their own /s message); a note without one is kept for it until then. A queued task gets it with its first turn. A finished task reads your own note once a slot is free (subsessions.maxRunning); the result says when it has to wait, and it is then delivered by itself: don't send it again. A running task reads it when its current turn ends; set interrupt to stop that turn now (its work so far is kept) when the message changes what it is doing.",
       {
         id: z.string().min(1),
         text: z.string().min(1).max(8000),
@@ -481,12 +486,15 @@ export function buildTaskOwnerTools(deps: {
         if (outcome.held === "answer") return ok(`${record.id} still waits for the owner's answer to its question, and you can't answer for them; your note is kept and goes to it with that answer. If the owner already answered in this turn, call task_message again with attach_owner_message so the task gets their own words; if not, put the question to them (task_status ${record.id} shows it). They can also write to it themselves (/s ${record.id} …).`);
         if (outcome.held === "paused") return ok(`${record.id} waits for the owner's own word (they stopped it, or it restarted Tomo; task_status ${record.id} says why), so your note alone does not wake it; it is kept and goes to it with their word. If the owner told you in this turn that it should go on, call task_message again with attach_owner_message: that passes their message and wakes it. Otherwise ask them.`);
         const withOwner = attached.length > 0 ? ` with the owner's ${attached.length === 1 ? "message" : `${attached.length} messages`}` : "";
-        if (outcome.record.status === "queued") return ok(`${record.id} is queued; it gets the message${withOwner} with its first turn.`);
+        // Said as it is: on the task, but not read with a turn now running or about to.
+        const waits = waitNote(c.s.unread(record.id)?.wait, attached.length > 0);
+        if (outcome.record.status === "queued") return ok(`${record.id} is queued; it gets the message${withOwner} with its first turn.${waits ? ` ${waits}` : ""}`);
         // The owner's words answered what its report asked (the record read before the relay still had the ask).
         const asked = attached.length > 0 && !needsOwner(outcome.record) ? needsOwner(record) : undefined;
         const cleared = asked ? ` That took it out of "Needs you" (it asked them to: ${asked}); if that is still theirs to do, put it back with task_needs_owner.` : "";
+        if (outcome.interrupted && waits) return ok(`Passed to ${record.id}${withOwner}; its current turn was asked to stop.${cleared} ${waits}`);
         if (outcome.interrupted) return ok(`Passed to ${record.id}${withOwner}; its current turn was asked to stop, and it reads the message as soon as that turn ends.${cleared}`);
-        return ok(`Passed to ${record.id}${withOwner}.${cleared}${interrupt ? " It had no turn running to interrupt; it reads the message with its next turn." : ""}`);
+        return ok(`Passed to ${record.id}${withOwner}.${cleared}${waits ? ` ${waits}` : interrupt ? " It had no turn running to interrupt; it reads the message with its next turn." : ""}`);
       },
       { searchHint: "sub-session message relay answer task" },
     ),

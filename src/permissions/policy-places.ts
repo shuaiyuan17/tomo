@@ -1,7 +1,11 @@
+import { existsSync, readdirSync, statSync, type Dirent } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { kernelRealPath } from "../agent/bash-sandbox.js";
+import { realResolve } from "../agent/permission-paths.js";
+import { isEnoent } from "../fs-utils.js";
+import { isRecord } from "../is-record.js";
 import { SHELF_DIR } from "../shelf/files.js";
 import type { PolicyPlaces } from "./policy-config.js";
 
@@ -39,7 +43,7 @@ export interface PolicyPlacesInput {
   workspaceDir: string;
   /** Tomo's state directories, wherever they are. */
   dataDirs: readonly string[];
-  /** Files and directories the configuration has Tomo run: plugins, MCP servers. */
+  /** {@link configuredPrograms}. */
   runs?: readonly string[];
   /** Overridable for tests. */
   home?: string;
@@ -61,34 +65,93 @@ export function policyPlaces(input: PolicyPlacesInput): PolicyPlaces {
       ...signInPaths(input.home ?? homedir()),
     ].map(at),
     readOnly: [join(ws, "memory"), join(ws, "home"), join(ws, ".claude")].map(at),
-    runsLater: [input.installDir ?? INSTALL_DIR, ...(input.runs ?? [])].map(at),
+    runsLater: [input.installDir ?? INSTALL_DIR, ...(input.runs ?? []), ...linkedRunPlaces(home)].map(at),
     real,
   };
 }
 
 /** {@link policyPlaces} for a configuration, loaded or about to be. */
-export function placesFor(config: {
-  tomoHome: string; workspaceDir: string; sessionsDir?: string;
-  plugins?: ReadonlyArray<{ ref?: string; path?: string }>; mcpServers?: Record<string, unknown>;
-}): PolicyPlaces {
+export function placesFor(config: PlacesConfig): PolicyPlaces {
   return policyPlaces({
     tomoHome: config.tomoHome,
     workspaceDir: config.workspaceDir,
     dataDirs: [join(config.tomoHome, "data"), ...(config.sessionsDir ? [config.sessionsDir] : [])],
-    runs: configuredPrograms(config),
+    runs: config.programPaths ?? [],
   });
 }
 
-/** The absolute paths among what a configuration runs (plugin folders, an MCP server's command and arguments). */
-export function configuredPrograms(config: {
-  plugins?: ReadonlyArray<{ ref?: string; path?: string }>;
-  mcpServers?: Record<string, unknown>;
-}): string[] {
-  const found: unknown[] = (config.plugins ?? []).flatMap((p) => [p.ref, p.path]);
-  for (const entry of Object.values(config.mcpServers ?? {})) {
-    const server = (entry as { server?: { command?: unknown; args?: unknown } }).server;
-    found.push(server?.command, ...(Array.isArray(server?.args) ? server.args as unknown[] : []));
+export interface PlacesConfig { tomoHome: string; workspaceDir: string; sessionsDir?: string; programPaths?: readonly string[] }
+
+/**
+ * Where the links in an owner's home that stand for files run later really
+ * lead: `~/.zshrc -> ~/dotfiles/zshrc` makes the dotfiles folder such a place.
+ * Looked for where they are usually put: directly in the home directory, and in
+ * `.config` (one folder deep), `LaunchAgents` and the two personal `bin`s. What
+ * a start-up file itself pulls in cannot be seen from here.
+ */
+function linkedRunPlaces(home: string): string[] {
+  const out: string[] = [];
+  const links = (dir: string, only: (name: string) => boolean = () => true): string[] => {
+    let entries: Dirent[];
+    try {
+      entries = readdirSync(dir, { withFileTypes: true });
+    } catch (err) {
+      // Not there: nothing in it. Not readable: no telling, so the whole home counts.
+      if (!isEnoent(err) && (err as NodeJS.ErrnoException).code !== "ENOTDIR") out.push(home);
+      return [];
+    }
+    const kept = entries.filter((e) => only(e.name));
+    for (const e of kept) if (e.isSymbolicLink()) out.push(realResolve(join(dir, e.name), "/", true) ?? home);
+    return kept.filter((e) => e.isDirectory()).map((e) => join(dir, e.name));
+  };
+  links(home, (name) => name.startsWith(".") || name === "bin" || name === "Library" || name === "Applications");
+  for (const dir of links(join(home, ".config"))) links(dir);
+  links(join(home, "Library"), (name) => name === "LaunchAgents");
+  for (const dir of ["Library/LaunchAgents", "bin", ".local/bin"]) links(join(home, dir));
+  return out;
+}
+
+/** The directory a program's other files are in: its package or repository, or the folder it lies in. */
+function programDir(file: string, home: string): string {
+  let dir = dirname(file);
+  for (let at = dir, up = 0; up < 6 && at !== "/" && at !== home && !home.startsWith(`${at}/`); at = dirname(at), up++) {
+    if (["package.json", "pyproject.toml", "setup.py", "go.mod", "Cargo.toml", ".git"].some((name) => existsSync(join(at, name)))) { dir = at; break; }
   }
-  return found.filter((p): p is string => typeof p === "string" && /^(\/|~\/)/.test(p))
-    .map((p) => (p.startsWith("~/") ? join(homedir(), p.slice(2)) : p));
+  return dir;
+}
+
+const isDir = (p: string) => { try { return statSync(p).isDirectory(); } catch { return false; } };
+
+/**
+ * The places config.json has Tomo run something from: plugins, MCP servers,
+ * agent CLIs, the continuity script, a channel's own program. Read off the raw
+ * file, so the start, a reload and a grant judge the same thing. Every path in
+ * those settings counts, inside a longer argument or an environment variable
+ * too (`--import=/x`, `cd /x && …`, `PYTHONPATH`); a directory that is a whole
+ * argument does not, being what a server is pointed at, not what it runs.
+ */
+export function configuredPrograms(file: Record<string, unknown>, env: NodeJS.ProcessEnv = process.env, home: string = homedir()): string[] {
+  const out = new Set<string>();
+  const add = (text: string, whole: "program" | "argument") => {
+    for (const [, found] of text.matchAll(/(?:^|[\s=:;,'"(])((?:~|\$HOME|\$\{HOME\})?\/[^\s=:;,'"()]+)/g)) {
+      const path = found!.replace(/^(~|\$HOME|\$\{HOME\})/, home).replace(/(.)\/+$/, "$1");
+      const dir = isDir(path);
+      if (dir && whole === "argument" && found === text) continue;
+      out.add(dir ? path : programDir(path, home));
+    }
+  };
+  const each = (value: unknown, whole: "program" | "argument"): void => {
+    if (typeof value === "string") add(value, whole);
+    else if (Array.isArray(value)) for (const v of value) each(v, whole);
+    else if (isRecord(value)) for (const [k, v] of Object.entries(value)) each(v, k === "args" ? "argument" : whole);
+  };
+  each(file.plugins, "program");
+  each(file.mcpServers, "program");
+  if (isRecord(file.mcp)) each(file.mcp.servers, "program");
+  if (isRecord(file.acp)) each(file.acp.agents, "program");
+  each(isRecord(file.continuityScript) ? file.continuityScript.path : file.continuityScript, "program");
+  each(env.TOMO_CONTINUITY_SCRIPT, "program");
+  each(env.IMSG_CLI_PATH, "program");
+  if (isRecord(file.channels)) for (const c of Object.values(file.channels)) if (isRecord(c)) each(c.cliPath, "program");
+  return [...out];
 }

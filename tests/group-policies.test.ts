@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { networkInterfaces, tmpdir } from "node:os";
 import { join } from "node:path";
 
 // ---------------------------------------------------------------------------
@@ -23,7 +23,8 @@ import { sandboxPresence } from "./helpers/sandbox-exec.js";
 import { createTomoInternalMcpServer } from "../src/mcp/internal-server.js";
 import { PERMISSION_NOT_ASKED } from "../src/mcp/permission-tools.js";
 import { SANDBOX_EXEC_PATH, SANDBOX_SHELL_PATH } from "../src/agent/bash-sandbox.js";
-import type { TurnAudienceRegistry } from "../src/agent/audience.js";
+import { MIXED_AUDIENCE_KEY, type TurnAudienceRegistry } from "../src/agent/audience.js";
+import { leadsToThisMachine } from "../src/agent/local-address.js";
 import type { GroupPolicyEntry } from "../src/permissions/policy-config.js";
 
 installAgentTestHooks();
@@ -85,6 +86,29 @@ async function boot(policies: Record<string, GroupPolicyEntry> = {}) {
   return { agent, tg };
 }
 
+it("web fetches: with localhost off none of this machine's addresses, whatever the name; with it on, or with no policy, as ever", async () => {
+  await boot({ [GROUP]: {} });
+  const fetches = async (url: unknown, tool = "WebFetch") => await judge(GROUP, tool, { url, prompt: "x" }) !== "deny";
+  for (const url of ["http://127.0.0.1:1/", "https://localhost/", "localhost:3000", "http://[::1]/", "http://[::ffff:127.0.0.1]/", "http://0.0.0.0/", "http://2130706433/", "http://127.1/", "http://x.localhost./", "", 5, "http://no-such-host.invalid/"]) {
+    expect(await fetches(url), String(url)).toBe(false);
+  }
+  expect(await fetches("https://93.184.216.34/")).toBe(true);
+  expect(await fetches("https://93.184.216.34/", "webfetch")).toBe(false);
+  save({ groupPolicies: { [GROUP]: { localhost: true, privateMemory: "not-loaded" } } });
+  expect([await fetches("http://127.0.0.1:1/"), await fetches("http://127.0.0.1:1/", "webfetch")]).toEqual([true, true]);
+  save({});
+  expect([await fetches("http://127.0.0.1:1/"), await fetches("http://127.0.0.1:1/", "webfetch")]).toEqual([true, true]);
+});
+
+it("a name is looked up, and every address it has is judged", async () => {
+  expect(await leadsToThisMachine("https://a.example/", async () => ["93.184.216.34", "127.0.0.1"])).toBe(true);
+  expect(await leadsToThisMachine("https://a.example/", async () => ["93.184.216.34"])).toBe(false);
+  expect(await leadsToThisMachine("https://a.example/", async () => [])).toBe(true);
+  for (const own of Object.values(networkInterfaces()).flat()) {
+    expect(await leadsToThisMachine("https://a.example/", async () => [own!.address]), own!.address).toBe(true);
+  }
+});
+
 async function judge(key: string, tool_name: string, tool_input: Record<string, unknown>): Promise<"deny" | { command?: string }> {
   const options = mockSdk.optionsBySession.filter((o) => o.sessionKey === key).at(-1)!.options as unknown as { hooks: { PreToolUse: Array<{ hooks: Hook[] }> } };
   let command: string | undefined;
@@ -138,9 +162,37 @@ describe("an edit of the file", () => {
     }
     expect(toOwner(tg)[0]).toMatch(/privateMemory "blocked".*apps true/);
     expect(tg.sent.every((m) => m.chatId === OWNER_CHAT)).toBe(true);
-    save("{");
-    expect(await shell()).toBe("none");
     expect(toOwner(tg)).toHaveLength(bad.length);
+  });
+
+  it("a limit that did not take because of another mistake in the file is told too", async () => {
+    const { tg } = await boot();
+    const off = { groupPolicies: { [GROUP]: { shell: "off" } } };
+    for (const [i, value] of [{ ...off, groupSandbox: { groups: { [OTHER]: { extraRead: ["/"] } } } }, { ...off, groupShellAllowlist: null }, `${JSON.stringify(off)},`].entries()) {
+      save(value);
+      expect(await shell()).toBe("sandboxed");
+      await waitFor(() => expect(toOwner(tg)).toHaveLength(i + 1));
+    }
+    // Nobody who does not use the setting hears about it.
+    save({});
+    expect(await shell()).toBe("sandboxed");
+    save({ groupShellAllowlist: null });
+    expect(await shell()).toBe("sandboxed");
+    save("{");
+    expect(await shell()).toBe("sandboxed");
+    expect(toOwner(tg)).toHaveLength(3);
+  });
+
+  it("is judged with the programs the same file names", async () => {
+    const { agent, tg } = await boot({ [GROUP]: {} });
+    const withServer = { mcpServers: { x: { command: "node", args: [join(A, "server.js")] } } };
+    save({ groupPolicies: { [GROUP]: { files: { write: [A] } } }, ...withServer });
+    expect(await reads(join(A, "f.txt"))).toBe(false);
+    await waitFor(() => expect(toOwner(tg)).toHaveLength(1));
+    save({ groupPolicies: { [GROUP]: {} } });
+    const asked = JSON.parse((await call(agent, GROUP, "request_permission", { path: A, access: "write", reason: "x" })).content[0].text) as { id: string };
+    save({ groupPolicies: { [GROUP]: {} }, ...withServer });
+    expect(agent.permissionBroker.decide(asked.id, "always", "web")).toMatchObject({ ok: false });
   });
 
   it("making a group the owner's equal, or no longer, waits for a restart, and the owner is told", async () => {
@@ -210,6 +262,38 @@ describe("Always allow and its revoke", () => {
     expect(await reads(join(B, "f.txt"))).toBe(false);
   });
 
+  it("a revoke closes what is in force also when the file no longer has the group, or cannot be read", async () => {
+    const { agent } = await boot({ [GROUP]: {} });
+    const grant = async (path: string) => {
+      const { id } = await ask(agent, path);
+      const { grantId } = agent.permissionBroker.decide(id, "always", "web") as { grantId: string };
+      await drainQueue(agent);
+      return grantId;
+    };
+    const first = await grant(B);
+    save({ groupPolicies: { [OTHER]: { apps: true } } }); // cannot be used: the old policy stays in force
+    expect(await reads(join(B, "f.txt"))).toBe(true);
+    expect(agent.permissionBroker.revokeGrant(first, "web")).toMatchObject({ ok: true });
+    expect(await reads(join(B, "f.txt"))).toBe(false);
+
+    save({ groupPolicies: { [GROUP]: {} } });
+    const second = await grant(B);
+    save("{");
+    // The file still holds it, so it is not called revoked; it is closed meanwhile.
+    expect(agent.permissionBroker.revokeGrant(second, "web")).toMatchObject({ ok: false });
+    expect(await reads(join(B, "f.txt"))).toBe(false);
+  });
+
+  it("one for another group does not swallow the restart notice", async () => {
+    const { agent, tg } = await boot({ [GROUP]: {}, [OTHER]: { preset: "owner" } });
+    const { id } = await ask(agent, B);
+    tg.sent.length = 0;
+    save({ groupPolicies: { [GROUP]: {}, [OTHER]: { shell: "off" } } });
+    expect(agent.permissionBroker.decide(id, "always", "web")).toMatchObject({ ok: true });
+    expect(await reads(join(B, "f.txt"))).toBe(true);
+    await waitFor(() => expect(toOwner(tg).some((t) => /restart/.test(t))).toBe(true));
+  });
+
   it("a grant that would make the file unusable is not written, and the request stays open", async () => {
     const { agent } = await boot({ [GROUP]: {} });
     const { id } = await ask(agent, B);
@@ -266,6 +350,32 @@ describe("a turn or a task that is not the group's alone", () => {
     expect(await during(OTHER)).toEqual({ shell: "sandboxed", a: false, b: true, drafts: true });
     expect(await during(GROUP, OTHER)).toEqual({ shell: "none", a: false, b: false, drafts: false });
     expect(await during(GROUP, "dm")).toEqual({ shell: "none", a: false, b: false, drafts: false });
+  });
+
+  it("a group cannot use another's shell or directories by handing it the work", async () => {
+    const { agent } = await boot({ [GROUP]: { preset: "unsandboxed" }, [OTHER]: { shell: "off", outside: "refuse", files: { deny: [join(mockConfig.workspaceDir, "drafts")] } } });
+    const during = async (...audiences: string[]) => {
+      const ids = audiences.map((a) => registry(agent).begin(GROUP, [a]));
+      const seen = [await shell(), await reads(join(A, "f.txt")), await reads(join(mockConfig.workspaceDir, "drafts", "d.md")), agent.mayAskOwner(GROUP, GROUP)];
+      for (const id of ids) registry(agent).end(GROUP, id);
+      return seen;
+    };
+    expect(await during(GROUP)).toEqual(["unsandboxed", true, true, true]);
+    expect(await during("dm")).toEqual(["unsandboxed", true, true, true]);
+    expect(await during(OTHER)).toEqual(["none", false, false, false]);
+    expect(await during(GROUP, OTHER)).toEqual(["none", false, false, false]);
+    // One with no policy has the limits of no setting, not this group's trust.
+    expect(await during("telegram:-100273")).toEqual(["sandboxed", false, true, true]);
+  });
+
+  it("shared limits leave localhost off and the sign-ins closed, and a task whose group cannot be told has every group's", async () => {
+    const { agent } = await boot({ [GROUP]: { localhost: true, privateMemory: "not-loaded" }, [OTHER]: { shell: "off" } });
+    const ids = [registry(agent).begin(DM, [GROUP]), registry(agent).begin(DM, ["telegram:-100273"])];
+    expect(agent.barredGroupAccess(DM, MIXED_AUDIENCE_KEY)).toMatchObject({ localhost: false, shell: "sandboxed", files: { checked: true } });
+    expect(await judge(DM, "WebFetch", { url: "http://127.0.0.1:1/", prompt: "x" })).toBe("deny");
+    for (const id of ids) registry(agent).end(DM, id);
+    expect(agent.barredGroupAccess(GROUP, GROUP).localhost).toBe(true);
+    expect(agent.barredGroupAccess("task:s99", "task:s99")).toMatchObject({ shell: "off", files: { read: [], write: [] } });
   });
 
   it("a group's task gets none of what the group was given, and all it was denied", async () => {

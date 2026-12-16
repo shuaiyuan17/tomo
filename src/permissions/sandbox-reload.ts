@@ -1,7 +1,7 @@
 import { readFileSync, statSync } from "node:fs";
 import type { GroupSandboxConfig } from "../agent/group-fs-policy.js";
 import { ownerPolicyGroups, parseGroupPolicies, type GroupPolicies } from "../config-group-policies.js";
-import { placesFor } from "./policy-places.js";
+import { configuredPrograms, placesFor, type PlacesConfig } from "./policy-places.js";
 import { groupShellAllowlistSchema, groupSandboxSchema } from "../config-group-sandbox.js";
 import { isRecord } from "../is-record.js";
 import { log } from "../logger.js";
@@ -30,10 +30,27 @@ export class GroupSandboxReload {
     private readonly configPath: string,
     private readonly live: {
       groupSandbox: GroupSandboxConfig; groupShellAllowlist: string[]; groupPolicies?: GroupPolicies; groupFullAccess?: string[];
-      tomoHome: string; workspaceDir: string; sessionsDir?: string; plugins?: Array<{ ref?: string; path?: string }>; mcpServers?: Record<string, unknown>;
-    },
+      programPaths?: string[];
+    } & PlacesConfig,
     private readonly notify: (notice: PolicyReloadNotice) => void = () => {},
-  ) {}
+  ) {
+    this.startedAsOwner = ownerPolicyGroups(live.groupPolicies ?? {});
+    this.startedWith = live.programPaths ?? [];
+  }
+
+  /** The groups this run treats as the owner by their policy: settled at the start. */
+  private readonly startedAsOwner: string[];
+  /** What this run was started to run: still running, whatever the file says now. */
+  private readonly startedWith: readonly string[];
+
+  /**
+   * The file as it is cannot be used. Told to the owner when group policies
+   * are in play, whichever setting is at fault: the edit may have been meant
+   * to close something, and nothing of it is in force.
+   */
+  private refused(problems: string[], text = ""): void {
+    if (text.includes('"groupPolicies"') || Object.keys(this.live.groupPolicies ?? {}).length > 0) this.tell({ kind: "refused", problems });
+  }
 
   /** The last thing the owner was told, so the same state of the file is told once. */
   private told = "";
@@ -57,6 +74,7 @@ export class GroupSandboxReload {
       // May well be over by the next call: look again then.
       this.seen = undefined;
       log.warn({ err }, "config.json changed but cannot be read; the group sandbox settings in force stay for now");
+      this.refused(["config.json cannot be read"]);
       return;
     }
     let file: unknown;
@@ -64,43 +82,44 @@ export class GroupSandboxReload {
       file = JSON.parse(text);
     } catch (err) {
       log.warn({ err }, "config.json changed but is not valid JSON; the group sandbox settings in force stay");
+      this.refused(["config.json is not valid JSON"], text);
       return;
     }
     if (!isRecord(file)) {
       log.warn("config.json changed but is not an object; the group sandbox settings in force stay");
+      this.refused(["config.json is not an object"], text);
       return;
     }
     // Only a setting that is not there is a default; an explicit null is a mistake, and changes nothing.
     const sandbox = groupSandboxSchema.safeParse(file.groupSandbox === undefined ? {} : file.groupSandbox);
     const allowlist = groupShellAllowlistSchema.safeParse(file.groupShellAllowlist === undefined ? [] : file.groupShellAllowlist);
     if (!sandbox.success || !allowlist.success) {
-      log.warn({ issues: [...(sandbox.error?.issues ?? []), ...(allowlist.error?.issues ?? [])].map((i) => `${i.path.join(".")}: ${i.message}`) },
+      const issues = [...(sandbox.error?.issues ?? []).map((i) => `groupSandbox ${i.path.join(".")}: ${i.message}`),
+        ...(allowlist.error?.issues ?? []).map((i) => `groupShellAllowlist ${i.path.join(".")}: ${i.message}`)];
+      this.refused(issues, text);
+      log.warn({ issues },
         "config.json changed but its groupSandbox or groupShellAllowlist is not valid; the settings in force stay");
       return;
     }
-    const policies = parseGroupPolicies(file.groupPolicies, file, placesFor(this.live));
+    const programPaths = [...new Set([...this.startedWith, ...configuredPrograms(file)])];
+    const policies = parseGroupPolicies(file.groupPolicies, file, placesFor({ ...this.live, programPaths }));
     if (!policies.ok) {
       log.warn({ issues: policies.problems }, "config.json changed but its groupPolicies cannot be used; the settings in force stay");
-      this.tell({ kind: "refused", problems: policies.problems });
+      this.tell({ kind: "refused", problems: policies.problems.map((p) => `groupPolicies${p}`) });
       return;
     }
-    // Who is the owner's equal was settled at the start; say so when the file now differs.
-    const before = ownerPolicyGroups(this.live.groupPolicies ?? {});
-    const after = ownerPolicyGroups(policies.policies);
-    const moved = [
-      ...after.filter((key) => !this.live.groupFullAccess?.includes(key)),
-      ...before.filter((key) => !after.includes(key) && this.live.groupFullAccess?.includes(key)),
-    ];
-    if (JSON.stringify([sandbox.data, allowlist.data, policies.policies])
-      === JSON.stringify([this.live.groupSandbox, this.live.groupShellAllowlist, this.live.groupPolicies ?? {}])) {
-      this.told = "";
-      return;
-    }
+    this.live.programPaths = programPaths;
+    const same = JSON.stringify([sandbox.data, allowlist.data, policies.policies])
+      === JSON.stringify([this.live.groupSandbox, this.live.groupShellAllowlist, this.live.groupPolicies ?? {}]);
     this.live.groupSandbox = sandbox.data;
     this.live.groupShellAllowlist = allowlist.data;
     this.live.groupPolicies = policies.policies;
+    // Compared with the start, not with the last look: a grant may have loaded this file already.
+    const now = ownerPolicyGroups(policies.policies);
+    const moved = [...now.filter((key) => !this.startedAsOwner.includes(key)), ...this.startedAsOwner.filter((key) => !now.includes(key))];
     if (moved.length) this.tell({ kind: "restart", groups: moved });
     else this.told = "";
+    if (same) return;
     log.info("Group sandbox settings changed in config.json; in force from the next tool call");
   }
 

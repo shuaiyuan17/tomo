@@ -25,7 +25,7 @@ import { ownerSessionKey, resolveOwner, type OwnerConfig, type OwnerNotice, type
 import { isListedProviderModel, isProviderModelId, OPENCODE_RUNTIME_OFF, type OpencodeRuntimeConfig } from "./runtime/model-ref.js";
 import type { GroupSandboxConfig } from "./agent/group-fs-policy.js";
 import { ownerPolicyGroups, parseGroupPolicies, type GroupPolicies } from "./config-group-policies.js";
-import { placesFor } from "./permissions/policy-places.js";
+import { configuredPrograms, placesFor } from "./permissions/policy-places.js";
 import { extraPathSchema, groupSandboxSchema, groupShellAllowlistSchema } from "./config-group-sandbox.js";
 import { errorMessage } from "./error-text.js";
 import { zodIssueDetail } from "./zod-issues.js";
@@ -391,6 +391,8 @@ export interface TomoConfig {
   /** One policy per group (`src/permissions/policy-config.ts`): a preset, single
    *  settings, or both. A group is named here or in the three above, never in both. */
   groupPolicies: GroupPolicies;
+  /** Where config.json has Tomo run something from (`policy-places.ts`): no group's policy may write there. */
+  programPaths: string[];
   /** The credential broker (`src/credentials/`). Off by default: off means no
    *  tools and no inbound interception. See SECURITY.md. */
   credentialBroker: { enabled: boolean };
@@ -1662,7 +1664,8 @@ function buildConfig(): TomoConfig {
 
   const groupFullAccess = validated("groupFullAccess", z.array(z.string().refine(isGroupSessionKey, "must be a group session key (telegram:-100…, imessage:any;+;…)")), file.groupFullAccess, []);
   const pluginSpecs = parsePlugins(file.plugins);
-  const policies = parseGroupPolicies(file.groupPolicies, file, placesFor({ ...paths, plugins: pluginSpecs, mcpServers }));
+  const programPaths = configuredPrograms(file);
+  const policies = parseGroupPolicies(file.groupPolicies, file, placesFor({ ...paths, programPaths }));
   if (!policies.ok) for (const problem of policies.problems) issues.push(`groupPolicies${problem.startsWith("[") ? "" : ": "}${problem}`);
   const groupPolicies = policies.ok ? policies.policies : {};
 
@@ -1797,6 +1800,7 @@ function buildConfig(): TomoConfig {
     // With the groups whose policy is preset `owner`: taking effect at a start only is what both mean.
     groupFullAccess: [...new Set([...groupFullAccess, ...ownerPolicyGroups(groupPolicies)])],
     groupPolicies,
+    programPaths,
     groupSandbox: validated("groupSandbox", groupSandboxSchema, file.groupSandbox, { groups: {} }),
     credentialBroker: validated("credentialBroker", z.object({ enabled: z.boolean().default(false) }), file.credentialBroker, { enabled: false }),
     lcm,

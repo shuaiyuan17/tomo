@@ -30,8 +30,15 @@ const entrySchema = z.strictObject({
   })).optional(),
 });
 
+/** A key no chat can have would set limits on nobody, and say nothing. */
+function isWholeGroupKey(key: string): boolean {
+  if (!isGroupSessionKey(key) || /[\s\p{C}]/u.test(key)) return false;
+  if (key.startsWith("telegram:")) return /^telegram:-\d+$/.test(key);
+  return !/(:|;)$/.test(key);
+}
+
 export const groupPoliciesSchema = z.record(
-  z.string().refine(isGroupSessionKey, "must be a group session key (telegram:-100…, imessage:any;+;…)"),
+  z.string().refine(isWholeGroupKey, "must be a group session key (telegram:-100…, imessage:any;+;…)"),
   entrySchema,
 );
 

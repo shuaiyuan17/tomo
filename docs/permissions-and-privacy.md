@@ -63,7 +63,7 @@ What one group may do, in one place: a preset, single settings, or a preset with
 | `files.read`, `files.write` | directories to read; to read and write | none beyond the workspace and the temp dirs |
 | `files.deny` | directories closed even inside a listed one | none |
 | `shell` | `"off"`, `"sandboxed"`, `"unsandboxed"` | `"sandboxed"` |
-| `localhost` | the sandboxed shell may connect to services on this machine (it cannot run one itself) | `false` |
+| `localhost` | the group may connect to services on this machine, from the sandboxed shell and with web fetches (it cannot run one itself) | `false` |
 | `apps` | the shell may open apps, run AppleScript and capture the screen | `false` |
 | `privateMemory` | `"blocked"`; `"not-loaded"`: left out of the prompt and refused by the tools, but something else you allowed could read it; `"open"` | `"blocked"` |
 | `outside` | a request for something the policy does not cover: `"ask"` you, or `"refuse"` it without asking | `"ask"` |
@@ -93,21 +93,22 @@ What one group may do, in one place: a preset, single settings, or a preset with
 **Directories that cannot be listed.** Judged by where the path really leads (links followed, case ignored), when the config is read and again on every call, so a link changed later opens nothing:
 
 - The home directory itself or anything above it, and Tomo's own files.
-- To write: anywhere files are run from later outside the sandbox. That is every hidden file or folder directly in your home directory (`~/.zshrc`, `~/.config`, `~/.gitconfig`), `~/Library` (but not iCloud Drive and other synced folders), `~/bin`, `~/go/bin`, the system's and Homebrew's directories, and what Tomo itself runs: its own install, your plugins and MCP servers. A directory that contains one of these counts too.
+- To write: anywhere files are run from later outside the sandbox. That is every hidden file or folder directly in your home directory (`~/.zshrc`, `~/.config`, `~/.gitconfig`), `~/Library` (but not iCloud Drive and other synced folders), `~/bin`, `~/go/bin`, the system's and Homebrew's directories, and what Tomo itself runs: its own install and every path `config.json` names for a plugin, an MCP server, an agent CLI, the continuity script or a channel's program, with the rest of its package. Where such a file in your home is a link, the folder it leads to counts: with `~/.zshrc` linked into `~/dotfiles`, that folder cannot be listed. A directory that contains one of these counts too.
 - Closed for good, also inside a directory you list: private memory, the workspace's `secrets/` and `shelf/`, Tomo's config, state and logs, the keychains, `~/.ssh`, and sign-ins: `gh` (`~/.config/gh`), git (`~/.git-credentials`, `~/.config/git/credentials`), `~/.netrc`, `~/.npmrc`, `~/.pypirc`, `~/.aws`, `~/.azure`, `~/.config/gcloud`, `~/.kube`, `~/.docker/config.json`, `~/.gnupg`, and the Claude and Codex folders (`~/.claude`, `~/.codex`), which also hold whole conversations.
 
 **`gh` and `git push` do not work from a sandboxed group**, and there is no switch for them. A command that can use a sign-in can also read it and send it elsewhere, and `gh`'s reaches every repository you have. Let the group commit, and push from your own chat. One sign-in is not covered: a token written into a repository's own `.git/config` (a remote like `https://user:token@…`) is a file in a directory you listed.
 
-**When it counts.** An edit applies from the group's next tool call, without a restart; a command already running keeps what it started with. Preset `owner`, added or removed, waits for a restart, as `groupFullAccess` does. If an edit cannot be used, every group keeps what was in force and you get a message saying what is wrong (when a group next uses a tool). At a start, Tomo refuses to run with it, as with any invalid setting.
+**When it counts.** An edit applies from the group's next tool call, without a restart; a command already running keeps what it started with. Preset `owner`, added or removed, waits for a restart, as `groupFullAccess` does. If the file cannot be used, whichever of its group settings is wrong, every group keeps what was in force and you get a message saying what is wrong (when a group next uses a tool). At a start, Tomo refuses to run with it, as with any invalid setting.
 
-**With the older settings.** `groupSandbox`, `groupShellAllowlist` and `groupFullAccess` work as before. One group may not be named both here and in one of them: whichever won, the other would go on saying something untrue, so it is refused. Move a group over by deleting it there. An Always allow is written to `groupPolicies` for a group named here, and to `groupSandbox` for any other. A group on preset `owner` cannot hold one (nothing to add to), so on a turn another chat has a part in, only Allow once works.
+**With the older settings.** `groupSandbox`, `groupShellAllowlist` and `groupFullAccess` work as before. One group may not be named both here and in one of them: whichever won, the other would go on saying something untrue, so it is refused. Move a group over by deleting it there. A revoke closes the directory at once, also while the file cannot be read; in that case it tells you the file was not changed, and you take the directory out there. An Always allow is written to `groupPolicies` for a group named here, and to `groupSandbox` for any other. A group on preset `owner` cannot hold one (nothing to add to), so on a turn another chat has a part in, only Allow once works.
 
-**A group's tasks and turns several chats share** get none of a group's directories, localhost or unsandboxed shell, and keep every one of its limits (`shell: "off"`, `files.deny`).
+**A group's tasks and turns several chats share** get none of a group's directories, localhost or unsandboxed shell, and keep every one of its limits (`shell: "off"`, `files.deny`). A turn one group hands to another's chat is shared in this sense as soon as either of them has a policy.
 
 **What a policy does not cover:**
 
 - **MCP servers.** The servers in your config are there in every group chat and run outside the sandbox. One that reads files, mail or the screen does so for the group whatever `apps` or `privateMemory` says. Keep such a server out of an instance with groups that should not have it, or narrow it with `mcpAllowedTools`.
-- **Code a group edits** in a repository runs with your access when you run it later, git hooks included.
+- **Code a group edits** in a repository runs with your access when you run it later, git hooks included. So does a script your start-up files or a scheduled job call from a directory you list: Tomo cannot see those.
+- **Web fetches** with `localhost` off are judged by the address before they start. On OpenCode, whose fetch follows redirects, the group fetches with `curl` in the sandboxed shell instead.
 - **What you don't name.** A deny list misses private files in places you forgot. Listing the few directories a group needs is safer than listing a large one with denies.
 - **`npm install`** and other tools that create symbolic links still fail in a group's shell (see above).
 

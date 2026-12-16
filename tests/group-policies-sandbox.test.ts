@@ -307,10 +307,10 @@ describe("shell", () => {
 
 describe("localhost", () => {
   let server: Server;
-  /** A service of the owner's on this machine: it reads any file it is asked for. */
+  /** A service of the owner's on this machine, outside the sandbox: it hands out the private note. */
   async function serve(): Promise<number> {
     server = createServer((req, res) => {
-      try { res.end(readFileSync(decodeURIComponent((req.url ?? "").slice(1)), "utf8")); } catch { res.end("none"); }
+      res.end(req.url === "/note" ? readFileSync(PRIVATE, "utf8") : "none");
     });
     await new Promise<void>((r) => server.listen(0, "::", () => r()));
     children.push(() => { server.close(); server.closeAllConnections(); });
@@ -320,17 +320,17 @@ describe("localhost", () => {
 
   it.skipIf(!runs)("off: no address of this machine answers, so no service can read a file for the group", async () => {
     const port = await serve();
-    const ask = (host: string) => `curl -s -m 5 'http://${host}:${port}/${encodeURIComponent(PRIVATE)}'`;
+    const ask = (host: string) => `curl -s -m 5 'http://${host}:${port}/note'`;
     for (const host of ["127.0.0.1", "localhost", "[::1]", "0.0.0.0", "[::ffff:127.0.0.1]", ...own]) {
       expect(await shAsync(WORK, ask(host)), host).toBe("");
     }
-    expect(await shAsync(WORK, `python3 -c "import urllib.request as u; print(u.urlopen('http://127.0.0.1:${port}/${encodeURIComponent(PRIVATE)}').read())"`)).not.toContain("SECRET");
+    expect(await shAsync(WORK, `python3 -c "import urllib.request as u; print(u.urlopen('http://127.0.0.1:${port}/note').read())"`)).not.toContain("SECRET");
   }, 60_000);
 
   it.skipIf(!runs)("on: it answers, also with a private file, which is why private memory cannot be called blocked", async () => {
     const port = await serve();
     const entry: GroupPolicyEntry = { localhost: true, privateMemory: "not-loaded" };
-    expect(await shAsync(entry, `curl -s -m 5 'http://127.0.0.1:${port}/${encodeURIComponent(PRIVATE)}'`)).toBe("SECRET\n");
+    expect(await shAsync(entry, `curl -s -m 5 'http://127.0.0.1:${port}/note'`)).toBe("SECRET\n");
     // The sandbox itself still holds.
     expect(sh(entry, `cat '${PRIVATE}' '${join(fx.home, ".ssh", "id")}'`).out).not.toContain("SECRET");
     expect(may(entry, "Read", PRIVATE)).toBe(false);

@@ -10,6 +10,7 @@ import { GROUPS_MEMORY_SUBDIR, groupMemoryDir } from "../workspace/memory-index.
 export { barredSearch, isHarnessDataAccess, isHomeWrite, isPrivateMemoryAccess, SEARCH_TOOLS, SEND_MESSAGE_TOOL };
 import { lstatSync, realpathSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { leadsToThisMachine } from "./local-address.js";
 import { isAmbiguousPath } from "./permission-paths.js";
 import { landsInPrivate } from "./private-memory-reach.js";
 import { expandTilde } from "./bash-write-targets.js";
@@ -159,6 +160,21 @@ export function homeWriteDenialReason(bar: PrivateMemoryBar): string {
 export const PRIVATE_MEMORY_BASH_WITHHELD =
   `The Bash tool is not available on this turn. It normally runs inside a \`sandbox-exec\` profile that makes \`memory/${PRIVATE_MEMORY_SUBDIR}/\` unreadable at the kernel level, but that sandbox could not be set up on this host — and an unsandboxed shell is not offered as a substitute, because no filter over command text can scope a shell away from a directory (any interpreter can assemble a path the text never spells). Use Read on a named public file (MEMORY.md is already in your prompt), or Glob/Grep outside the memory tree.`;
 
+/** Denial text for a web fetch of a service on this machine, for a group whose policy has `localhost` off. */
+export const LOCAL_FETCH_DENIAL =
+  "This group's policy keeps it away from services on this machine, and this address leads to one (or could not be looked up).";
+
+/**
+ * A web fetch of a group with `localhost` off. Claude's tool is judged by the
+ * address; it does not follow a redirect to another host. OpenCode's does, so
+ * there the tool is refused and the sandboxed shell (curl) does the fetching.
+ */
+async function webFetchDecision(call: ToolCall): Promise<GateDecision> {
+  if (call.name === "webfetch") return deny("This group's policy keeps it away from services on this machine, which this tool could be led to by a redirect. Fetch with curl in the shell, where that is held, or use websearch.");
+  const url = call.input && typeof call.input === "object" ? (call.input as { url?: unknown }).url : undefined;
+  return await leadsToThisMachine(url) ? deny(LOCAL_FETCH_DENIAL) : ALLOW;
+}
+
 /** Denial text for a shell call of a group whose policy says `shell: "off"`. */
 export const SHELL_OFF_DENIAL =
   "This group has no shell: the owner turned it off in the group's policy, so no command runs here and asking for a permission does not change that. Use the file tools for what they can do.";
@@ -279,7 +295,7 @@ export function privateMemoryGate(
     reason === "group-session" && taskGroup ? taskGroup.key : groupKeyFor(reason, sessionKey, scopedCallerKey);
   // A gate that throws refuses the call (the adapter's entry says
   // `onFailure: "block"`): nothing here is caught and turned into an allow.
-  return (call: ToolCall): GateDecision => {
+  return (call: ToolCall): GateDecision | Promise<GateDecision> => {
     // Cheap check first: `bar()` is a map lookup, the predicates below
     // can hit the filesystem. Order does not affect the outcome.
     const reason = bar();
@@ -294,6 +310,11 @@ export function privateMemoryGate(
       return deny(outlives);
     }
     const isShell = call.kind === "shell";
+    if (call.name === "WebFetch" || call.name === "webfetch") {
+      const access = groupAccessFor(reason, sessionKey, (groupKey) => groupAccess(groupKey, { once: false }), scopedCallerKey)?.access;
+      // `localhost` off is the policy's word for every way there, and this tool is not in the sandbox.
+      if (access?.files.checked && !access.localhost) return webFetchDecision(call);
+    }
     const once = callMayUseOnceGrants(call);
     const accessFor = (groupKey: string) => groupAccess(groupKey, { once });
     if (isShell) {

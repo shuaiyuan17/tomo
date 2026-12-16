@@ -1084,7 +1084,15 @@ export class Agent {
     // A group's task gets none of what the group was given, and all it was denied.
     if (isTaskSessionKey(groupKey)) {
       const parent = this.subsessions?.parentKeyOf(groupKey);
-      return limitsOnly(parent !== undefined && isGroupSessionKey(parent) ? [parent] : [], config);
+      // Whose it is cannot be told: every group's limits, rather than none.
+      if (parent === undefined) return limitsOnly(Object.keys(config.groupPolicies ?? {}), config);
+      return limitsOnly(isGroupSessionKey(parent) ? [parent] : [], config);
+    }
+    // Another group has a part in this turn (it delegated it): not a way for
+    // one with a policy to use what this group has, nor the other way round.
+    const others = (this.turnAudiences.liveAudiences(sessionKey) ?? []).filter((a) => a !== groupKey && isGroupSessionKey(a));
+    if (others.length > 0 && [groupKey, ...others].some((key) => Object.hasOwn(config.groupPolicies ?? {}, key))) {
+      return limitsOnly([groupKey, ...others], config);
     }
     const access = resolveGroupPolicy(groupKey, config).barred;
     return opts.once ? this.permissionBroker.withOnceGrants(access, groupKey, sessionKey) : access;

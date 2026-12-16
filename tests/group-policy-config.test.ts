@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, it } from "vitest";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { groupPolicyProblems, type GroupPolicyEntry, type PolicyPlaces } from "../src/permissions/policy-config.js";
 import { configuredPrograms, policyPlaces } from "../src/permissions/policy-places.js";
@@ -101,10 +101,41 @@ describe("directories a group may not be given", () => {
     expect(write(path)).toEqual([]);
   });
 
-  it("the program directories the configuration names count too", () => {
-    const runs = configuredPrograms({ plugins: [{ ref: join(HOME, "Projects", "garden", "plugin") }], mcpServers: { a: { server: { command: "node", args: ["/data/mcp/server.js", "--port", "1"] } } } });
-    expect(runs).toEqual([join(HOME, "Projects", "garden", "plugin"), "/data/mcp/server.js"]);
-    for (const path of ["~/Projects/garden", "/data/mcp"]) expect(codes({ files: { write: [path] } }, places({ runs })), path).toEqual(["write_runs_later"]);
+  it("what config.json has Tomo run counts too, with the rest of its package", () => {
+    const run = join(HOME, "Servers");
+    for (const dir of ["pkg/server", "pkg/lib", "plain", "script", "py", "cd", "loader", "imsg", "agent", "plugin", "data"]) mkdirSync(join(run, dir), { recursive: true });
+    writeFileSync(join(run, "pkg", "package.json"), "{}");
+    const file = {
+      plugins: ["~/Servers/plugin"],
+      mcpServers: { a: { command: "node", args: [join(run, "pkg/server/index.js"), `--import=${run}/loader/x.mjs`, join(run, "data")], env: { PYTHONPATH: join(run, "py") } }, b: { command: "bash", args: ["-c", `cd ${run}/cd && ./go`] } },
+      acp: { roots: ["~/Servers/data"], agents: { x: { command: "~/Servers/agent/x" } } },
+      continuityScript: { path: "~/Servers/script/c.sh" },
+      channels: { imessage: { cliPath: `${run}/imsg/imsg`, token: "~/Servers/plain/t" } },
+    };
+    const at = places({ runs: configuredPrograms(file, {}, HOME) });
+    const writable = (dir: string) => codes({ files: { write: [`~/Servers/${dir}`] } }, at).length === 0;
+    const all = ["pkg/server", "pkg/lib", "pkg", "script", "py", "cd", "loader", "imsg", "agent", "plugin", "data", "plain"];
+    expect(all.filter(writable)).toEqual(["data", "plain"]);
+    expect(configuredPrograms({}, { TOMO_CONTINUITY_SCRIPT: "/data/c/run.sh" }, HOME)).toEqual(["/data/c"]);
+  });
+
+  it("a dotfiles folder is where the start-up files it holds are run from", () => {
+    const home = join(ROOT, "home2");
+    for (const dir of ["dotfiles/zsh", "agents-kept", "dot2/fish", "tools", "Projects", ".config", "Library", "bin", "late"]) mkdirSync(join(home, dir), { recursive: true });
+    writeFileSync(join(home, "dotfiles", "zsh", "zshrc"), "");
+    symlinkSync(join(home, "dotfiles", "zsh", "zshrc"), join(home, ".zshrc"));
+    symlinkSync("../dot2/fish", join(home, ".config", "fish"));
+    symlinkSync(join(home, "agents-kept"), join(home, "Library", "LaunchAgents"));
+    symlinkSync(join(home, "tools", "run"), join(home, "bin", "run")); // not there yet: it runs once it is
+    const at = policyPlaces({ home, tomoHome: join(home, ".tomo"), workspaceDir: join(home, ".tomo", "workspace"), dataDirs: [], installDir: "/data/tomo" });
+    const writable = (dir: string) => codes({ files: { write: [join(home, dir)] } }, at).length === 0;
+    expect(["dotfiles", "dotfiles/zsh", ".zshrc", "dot2", "dot2/fish", "agents-kept", "tools", "Projects", "late"].filter(writable)).toEqual(["Projects", "late"]);
+  });
+
+  it("sign-ins: each of them", () => {
+    for (const name of [".aws", ".azure", ".config/gcloud", ".kube", ".docker/config.json", ".npmrc", ".pypirc", ".gnupg", ".codex", ".claude", ".git-credentials", ".config/git/credentials", ".netrc", ".config/gh"]) {
+      expect(read(`~/${name}`), name).toEqual(["path_closed"]);
+    }
   });
 
   it("judges where a path leads, not its name", () => {
@@ -162,6 +193,11 @@ describe("the setting as a whole", () => {
     for (const raw of [null, [], "x", { [GROUP]: null }, { [GROUP]: { denny: [] } }, { [GROUP]: { files: { denied: ["/x"] } } }, { [GROUP]: { shell: "none" } }, { [GROUP]: { localhost: "off" } }, { [GROUP]: { preset: "trusted" } }, { "dm:alex": {} }]) {
       expect(problems(raw), JSON.stringify(raw)).not.toEqual([]);
     }
+  });
+
+  it("a key no chat can have is a mistake, not a policy for nobody", () => {
+    for (const key of [`${GROUP} `, "telegram:-foo", "telegram:-", "imessage:;+;", "imessage:any;+;", "imessage:any;+;a b"]) expect(problems({ [key]: {} }), key).toHaveLength(1);
+    expect(problems({ "imessage:any;+;abc123": {} })).toEqual([]);
   });
 
   it("one bad entry refuses the lot, and is named", () => {

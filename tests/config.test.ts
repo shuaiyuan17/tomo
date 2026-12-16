@@ -568,6 +568,12 @@ describe("groupPolicies", () => {
     expect(config.groupFullAccess).toEqual(["telegram:-1", G]);
   });
 
+  it("knows what the same file has Tomo run", async () => {
+    const { config, configIssues } = await load({ groupPolicies: { [G]: { files: { write: ["/data/garden"] } } }, mcpServers: { x: { command: "node", args: ["/data/garden/server.js"] } } });
+    expect(configIssues.join("\n")).toMatch(/files\.write: \/data\/garden covers/);
+    expect(config.programPaths).toEqual(["/data/garden"]);
+  });
+
   it("refuses to start on settings that contradict each other, a forbidden directory, a misspelling, or a group set in two places", async () => {
     for (const [value, says] of [
       [{ groupPolicies: { [G]: { apps: true } } }, /groupPolicies\["telegram:-100271"\]: privateMemory "blocked".*apps true/],

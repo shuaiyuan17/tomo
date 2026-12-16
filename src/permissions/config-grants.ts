@@ -6,7 +6,7 @@ import { parseGroupPolicies, type GroupPolicies } from "../config-group-policies
 import { isRecord } from "../is-record.js";
 import { log } from "../logger.js";
 import type { GroupPolicyEntry } from "./policy-config.js";
-import { placesFor } from "./policy-places.js";
+import { configuredPrograms, placesFor } from "./policy-places.js";
 import { randomInt } from "node:crypto";
 import type { GroupGrantRecord, GroupSandboxConfig, GroupSandboxEntry } from "../agent/group-fs-policy.js";
 import type { PermissionAccess } from "./broker.js";
@@ -91,6 +91,11 @@ function update(target: GrantTarget, edit: (groups: Record<string, RawEntry>, le
  * of the file, and out of the settings in force.
  */
 function updatePolicy(target: GrantTarget, groupKey: string, edit: (entry: GroupPolicyEntry) => boolean, opts: { takesAway: boolean }): boolean | undefined {
+  const withoutIt = (): GroupPolicies => {
+    const policies = structuredClone(target.live.groupPolicies ?? {});
+    if (policies[groupKey]) edit(policies[groupKey]);
+    return policies;
+  };
   try {
     let found = Object.hasOwn(target.live.groupPolicies ?? {}, groupKey);
     let next: GroupPolicies | undefined;
@@ -99,18 +104,17 @@ function updatePolicy(target: GrantTarget, groupKey: string, edit: (entry: Group
       const policies = cfg.groupPolicies as GroupPolicies | undefined;
       const entry = isRecord(policies) && Object.hasOwn(policies, groupKey) ? policies[groupKey] : undefined;
       if (!isRecord(entry)) {
+        // Nothing in the file to take out; what is in force still has it.
+        if (found && opts.takesAway) { next = withoutIt(); return; }
         if (found) throw new Error(`${groupKey} is no longer in groupPolicies`);
         return;
       }
       found = true;
       const changed = edit(entry);
-      const parsed = parseGroupPolicies(policies, cfg, placesFor(target.live));
+      const parsed = parseGroupPolicies(policies, cfg, placesFor({ ...target.live, programPaths: [...(target.live.programPaths ?? []), ...configuredPrograms(cfg)] }));
       if (parsed.ok) next = parsed.policies;
       else if (!opts.takesAway) throw new Error(`groupPolicies would not be usable: ${parsed.problems.join("; ")}`);
-      else {
-        next = structuredClone(target.live.groupPolicies ?? {});
-        if (next[groupKey]) edit(next[groupKey]);
-      }
+      else next = withoutIt();
       if (!changed) return;
       backupFileIfExistsSync(target.configPath, target.backupPath, { mode: 0o600 });
       writeJsonAtomicSync(target.configPath, cfg, { mode: 0o600 });
@@ -119,6 +123,8 @@ function updatePolicy(target: GrantTarget, groupKey: string, edit: (entry: Group
     if (next) target.live.groupPolicies = next;
     return true;
   } catch (err) {
+    // The file could not be changed, and is reported so: its grant is back once it is read again. Closed until then.
+    if (opts.takesAway && Object.hasOwn(target.live.groupPolicies ?? {}, groupKey)) target.live.groupPolicies = withoutIt();
     log.error({ err, groupKey }, "Could not update groupPolicies in config.json");
     return false;
   }

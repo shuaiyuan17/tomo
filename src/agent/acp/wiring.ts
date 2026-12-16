@@ -7,7 +7,7 @@ import { join, sep } from "node:path";
 import type { SubsessionRecord } from "../subsessions/types.js";
 import { scratchIdentity } from "./scratch.js";
 import { acpAgentKind, config, type AcpConfig } from "../../config.js";
-import { removeAntigravityHome } from "./antigravity.js";
+import { grantProblem, removeAntigravityHome } from "./antigravity.js";
 import { buildAcpSubsessionPrompt } from "../subsessions/prompt.js";
 import type { SubsessionService } from "../subsessions/service.js";
 import type { SubsessionStore } from "../subsessions/store.js";
@@ -77,6 +77,8 @@ export function acpPlace(acp: Pick<AcpConfig, "agents" | "roots">, workspaceDir:
       ? `${cwd} is not inside acp.roots (${acp.roots.join(", ")}).`
       : "acp.roots is empty, so an agent CLI task works only in its own scratch directory: leave cwd out." };
   }
+  const problem = kind === "antigravity" ? grantProblem(real) : undefined;
+  if (problem) return { ok: false, error: `${problem}.` };
   return { ok: true, agent: name, cwd: real, ...only };
 }
 

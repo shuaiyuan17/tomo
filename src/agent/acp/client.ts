@@ -188,6 +188,8 @@ export class AcpConnection {
   private exited = false;
   /** The transport can fail before the child actually exits. */
   private closed?: string;
+  /** The process was sent SIGTERM: not sent again, a second one could cut its own clean-up short. */
+  private told = false;
   private readonly exitWaiters: Array<() => void> = [];
 
   private constructor(private readonly child: ChildProcess, private readonly handlers: AcpHandlers, private readonly promptIdleMs: number) {
@@ -291,14 +293,19 @@ export class AcpConnection {
       return;
     }
     const exited = new Promise<void>((resolve) => this.exitWaiters.push(resolve));
-    // Told already when the connection broke: a second signal could cut its own clean-up short.
-    if (this.closed === undefined) signal("SIGTERM");
+    this.tell();
     const timer = setTimeout(() => signal("SIGKILL"), graceMs);
     timer.unref?.();
     await exited;
     clearTimeout(timer);
     // The group may outlive its leader (a command the agent started): make sure.
     signal("SIGKILL");
+  }
+
+  private tell(): void {
+    if (this.told) return;
+    this.told = true;
+    this.signalGroup("SIGTERM");
   }
 
   /** Signal the agent's process group (its commands too); never throws. */
@@ -415,8 +422,9 @@ export class AcpConnection {
     if (!this.alive) return;
     this.closed = detail;
     if (this.exited) this.signalGroup("SIGKILL");
-    else {
-      this.signalGroup("SIGTERM");
+    // A kill() under way has its own grace period; this one must not cut it short.
+    else if (!this.told) {
+      this.tell();
       const timer = setTimeout(() => this.signalGroup("SIGKILL"), DISCONNECT_GRACE_MS);
       timer.unref();
       this.exitWaiters.push(() => { clearTimeout(timer); this.signalGroup("SIGKILL"); });

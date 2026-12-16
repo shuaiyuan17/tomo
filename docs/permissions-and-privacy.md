@@ -281,12 +281,12 @@ A sub-session with `backend: "acp"` ([configuration](configuration.md#agent-cli-
 - **Nothing outside the sandbox.** A request to step outside it is refused; Tomo approves only calls to its own `task_*` tools.
 - **The brief leaves this machine.** It goes to that vendor, under your account with them, as does every later message. Both get the secret check cloud tasks get, but don't put anything private in a brief you wouldn't send that vendor.
 
-**Read-only tasks** (`read_only` at `task_spawn`) change nothing: Codex is pinned to its `read-only` mode instead, which limits writes, not what it can read.
+**Read-only tasks** (`read_only` at `task_spawn`) can't write to `cwd`: Codex is pinned to its `read-only` mode instead, which limits writes, not what it can read.
 
 **Antigravity** is always read-only and is held tighter ([how](configuration.md#agent-cli-tasks-other-vendors-subscriptions-over-acp)):
 
 - It reads the task's `cwd`, a worktree's main `.git` (so the history of every branch there, and the repository's git config), system directories, and the tool caches its sandbox opens (`~/.cache`, `~/Library/Caches`, `~/.npm`, `~/.gitconfig` and the like). Not the rest of your home, `~/.ssh` or `~/.tomo`.
-- It can't write to `cwd`. Its sandbox leaves open temporary and cache directories (`/tmp`, `$TMPDIR`, `~/.cache`, `~/Library/Caches`), a few small ones (`~/memory`, `~/.npm/_logs`, Go's telemetry folder) and the CLI's own scratch folders for the task.
+- It can't write to `cwd` (checked at every start). Its sandbox leaves open temporary and cache directories (`/tmp`, `$TMPDIR`, `~/.cache`, `~/Library/Caches`), a few small ones (`~/memory`, `~/.npm/_logs`, Go's telemetry folder) and the CLI's own scratch folders for the task. Tomo can't close these, and other programs keep things they run in the caches (a Playwright browser, for one): a branch written to mislead the agent could, through it, change a file there that you run later. Review code from people you don't trust some other way.
 - Its shell has no network. Its web search tool still works, without asking: it runs at Google, where the conversation already is.
 - What it reads in `cwd` goes to Google. Unless you turned it off, Google may use it to improve its products: turn off **Enable Telemetry** in your Antigravity account before you point it at a private repository.
 

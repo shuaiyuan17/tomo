@@ -174,6 +174,12 @@ describe("acpPlace", () => {
     expect(acpPlace({ agents, roots: [] }, "/ws", "codex")).toEqual({ ok: true, agent: "codex", cwd: "/ws/tmp/tasks", scratch: true });
     expect(acpPlace({ agents, roots: [] }, "/ws", "agy").ok).toBe(false);
   });
+  it("refuses a cwd Antigravity can't be granted, before there is a task", () => {
+    mkdirSync(join(dir, "odd (copy)"));
+    const at = (agent: string) => acpPlace({ agents: { ...agents, antigravity: { ...agents.codex, command: "agy" } }, roots: [dir] }, "/ws", agent, join(dir, "odd (copy)"));
+    expect(at("antigravity")).toMatchObject({ ok: false, error: expect.stringContaining("can't be granted") });
+    expect(at("codex").ok).toBe(true);
+  });
   it("takes a cwd only inside a root, by real path", () => {
     const root = join(dir, "root");
     mkdirSync(join(root, "proj"), { recursive: true });
@@ -205,7 +211,7 @@ describe("task_spawn backend acp", () => {
     expect(ok).toContain("Started s1");
     expect(ok).toContain("runs in codex");
     expect(h.store.get("s1")?.backend).toBe("acp");
-    expect(await call({ agent: "codex", read_only: true })).toContain("read-only: it changes nothing");
+    expect(await call({ agent: "codex", read_only: true })).toContain("read-only: it can't write there");
     expect(h.store.get("s2")?.acp?.readOnly).toBe(true);
     expect(await call({ backend: "local", read_only: true })).toContain("only for backend \"acp\"");
   });

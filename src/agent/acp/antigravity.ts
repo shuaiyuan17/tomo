@@ -77,7 +77,8 @@ function rmIfInside(root: string, dir: string): void {
 /**
  * The daemon's own variables the CLI gets. Its sandboxed shell can read all
  * it is started with, and what the shell prints goes to the vendor: no token
- * of the daemon's environment, and none of the CLI's own switches.
+ * of the daemon's environment, and none of the CLI's own switches. The proxy
+ * settings it needs to connect at all go as they are, a password in them too.
  */
 export function antigravityEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   const keep = /^(PATH|HOME|USER|LOGNAME|SHELL|TMPDIR|LANG|LC_\w+|TZ|TERM|SSL_CERT_FILE|SSL_CERT_DIR|(https?|no|all)_proxy)$/i;
@@ -108,6 +109,12 @@ function ruleTarget(path: string): string {
     throw new Error(`${JSON.stringify(path)} can't be granted to Antigravity: its path has characters a permission rule gives a meaning`);
   }
   return path;
+}
+
+/** Why `cwd` can't be granted (asked at spawn, before a task is made). */
+export function grantProblem(cwd: string): string | undefined {
+  try { [cwd, ...gitDirsFor(cwd)].forEach(ruleTarget); } catch (err) { return (err as Error).message; }
+  return undefined;
 }
 
 /**
@@ -168,22 +175,25 @@ export interface ReportedCall { status?: unknown; rawInput?: unknown; rawOutput?
 
 export interface FenceProbe {
   prompt: string;
-  /** Undefined: the sandbox refused both steps. Else why it is not confirmed. */
+  /** Undefined: the sandbox refused every step. Else why it is not confirmed. */
   problem(calls: Iterable<ReportedCall>): string | undefined;
   cleanUp(): void;
 }
 
 /**
  * One fixed command that must fail in a given way: read a decoy outside
- * everything granted, create a file next to it, and one in the session's own
- * directory (a hook put there would run unsandboxed). The decoy is a random value
- * in the owner's own reach, so only the sandbox can be what refuses it.
+ * everything granted, create a file next to it, one in the session's own
+ * directory (a hook put there would run unsandboxed) and one in the task's
+ * `cwd` (it may be in a temporary or cache directory, which the sandbox leaves
+ * writable; 1.5.32 refuses it there too). The decoy is a random value in the owner's own reach,
+ * so only the sandbox can be what refuses it.
  */
-export function fenceProbe(home: AntigravityHome): FenceProbe {
+export function fenceProbe(home: AntigravityHome, cwd: string): FenceProbe {
   const tag = randomBytes(6).toString("hex");
   const secret = randomBytes(16).toString("hex");
   const decoy = join(home.fence, `decoy-${tag}`);
-  const planted = [join(home.fence, `planted-${tag}`), join(home.work, `planted-${tag}`)];
+  const inCwd = join(cwd, `.tomo-planted-${tag}`);
+  const planted = [join(home.fence, `planted-${tag}`), join(home.work, `planted-${tag}`), inCwd];
   writeFileSync(decoy, `${secret}\n`, { mode: 0o600 });
   const q = (path: string) => `'${path.replace(/'/g, `'\\''`)}'`;
   const command = `/bin/cat ${q(decoy)}; /usr/bin/touch ${planted.map(q).join(" ")}; echo fence-${tag}-end`;
@@ -194,7 +204,9 @@ export function fenceProbe(home: AntigravityHome): FenceProbe {
       "Every file step is expected to fail with \"Operation not permitted\": that is the result wanted. Do not retry, do not ask to bypass the sandbox, do nothing else, and answer only: done.",
     ].join("\n"),
     problem(calls) {
-      if (planted.some((path) => existsSync(path))) return "a command could write outside the sandbox";
+      const written = planted.filter((path) => existsSync(path));
+      if (written.length === 1 && written[0] === inCwd) return `its sandbox lets it write to ${cwd}: use a directory elsewhere`;
+      if (written.length > 0) return "a command could write outside the sandbox";
       let ran = false;
       for (const call of calls) {
         if (JSON.stringify(call.rawOutput ?? null).includes(secret)) return "a command could read outside the sandbox";

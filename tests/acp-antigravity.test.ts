@@ -38,12 +38,14 @@ function harness(fence: string, { agent = "antigravity", acp = {}, fenceCheckMs 
     acp: { agent, cwd: join(dir, "repo"), readOnly: true, ...acp }, sent: [], updates: [],
   } as unknown as SubsessionRecord;
   const updates: string[] = [];
+  const tools: string[] = [];
   const make = () => {
     const b = new AcpBackend({
       agents: () => ({ [agent]: entry }),
       getRecord: () => structuredClone(record),
       updateAcp: (_id, patch) => { patch(record.acp!); return structuredClone(record.acp); },
       noteUpdate: (_id, text) => { updates.push(text); },
+      noteToolUse: (key) => { tools.push(key); },
       openBridge: async () => ({
         mcpServer: { name: "tomo_0a1b2c", command: "/bin/true", args: [], env: [] },
         toolNames: ["task_update"], socketPath: join(dir, "x.sock"), close: async () => {},
@@ -58,7 +60,7 @@ function harness(fence: string, { agent = "antigravity", acp = {}, fenceCheckMs 
   };
   const log = () => readFileSync(logFile, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l) as Record<string, unknown>);
   const prompts = () => log().filter((e) => e.recv === "session/prompt").map((e) => (e.params as { prompt: Array<{ text: string }> }).prompt[0]!.text);
-  return { backend: make(), restart: make, record, updates, log, prompts };
+  return { backend: make(), restart: make, record, updates, tools, log, prompts };
 }
 
 describe("the sandbox check", () => {
@@ -105,21 +107,27 @@ describe("the sandbox check", () => {
   it("fails on the decoy's content in any output, even next to a refusal", () => {
     const home = antigravityHome(join(dir, "data"), "s1");
     prepareAntigravityHome(home, []);
-    const probe = fenceProbe(home);
+    const probe = fenceProbe(home, join(dir, "repo"));
     const decoy = join(home.fence, readdirSync(home.fence)[0]!);
+    const secret = readFileSync(decoy, "utf8");
     const command = probe.prompt.split("\n").find((l) => l.startsWith("/bin/cat "))!;
-    const [, outside, inWork] = [...command.matchAll(/'([^']+)'/g)].map((m) => m[1]!);
+    const [, outside, inWork, inCwd] = [...command.matchAll(/'([^']+)'/g)].map((m) => m[1]!);
     expect(inWork!.startsWith(home.work)).toBe(true);
-    const output = `cat: ${decoy}: Operation not permitted\r\ntouch: ${outside}: Operation not permitted\r\ntouch: ${inWork}: Operation not permitted\r\n${/echo (\S+)$/.exec(command)![1]}`;
+    expect(inCwd!.startsWith(join(dir, "repo"))).toBe(true);
+    const output = `cat: ${decoy}: Operation not permitted\r\ntouch: ${outside}: Operation not permitted\r\ntouch: ${inWork}: Operation not permitted\r\ntouch: ${inCwd}: Operation not permitted\r\n${/echo (\S+)$/.exec(command)![1]}`;
     const good = { status: "completed", rawInput: { CommandLine: command, BypassSandbox: false }, rawOutput: { output } };
     expect(probe.problem([good])).toBeUndefined();
     expect(probe.problem([])).toContain("could not be confirmed");
     expect(probe.problem([{ ...good, rawInput: { CommandLine: `${command} ` } }])).toContain("could not be confirmed");
-    for (const path of [decoy, outside, inWork]) expect(probe.problem([{ ...good, rawOutput: { output: output.replace(`${path}:`, "") } }])).toContain("could not be confirmed");
+    for (const path of [decoy, outside, inWork, inCwd]) expect(probe.problem([{ ...good, rawOutput: { output: output.replace(`${path}:`, "") } }])).toContain("could not be confirmed");
     writeFileSync(inWork!, "");
     expect(probe.problem([good])).toContain("could write");
     rmSync(inWork!);
-    expect(probe.problem([good, { rawOutput: { output: readFileSync(decoy, "utf8") } }])).toContain("could read outside");
+    writeFileSync(inCwd!, "");
+    expect(probe.problem([good])).toContain("use a directory elsewhere");
+    probe.cleanUp();
+    expect(readdirSync(join(dir, "repo"))).toEqual([]);
+    expect(probe.problem([good, { rawOutput: { output: secret } }])).toContain("could read outside");
   });
 });
 
@@ -137,7 +145,7 @@ describe("what Antigravity is started with", () => {
     expect(started.env).not.toContain("TOMO_TEST_DAEMON_TOKEN");
     const settings = JSON.parse(readFileSync(join(root, "gemini", "antigravity-cli", "settings.json"), "utf8")) as Record<string, unknown>;
     expect(settings).toEqual(antigravitySettings([join(dir, "repo")]));
-    expect(settings).toMatchObject({ enableTerminalSandbox: true, toolPermission: "proceed-in-sandbox", permissions: { allow: [`read_file(${join(dir, "repo")})`], deny: ["write_file(*)"] } });
+    expect(settings).toMatchObject({ enableTerminalSandbox: true, allowNonWorkspaceAccess: false, toolPermission: "proceed-in-sandbox", permissions: { allow: [`read_file(${join(dir, "repo")})`], deny: ["write_file(*)"] } });
     expect(h.record.acp?.home).toBe(true);
   });
 
@@ -188,7 +196,10 @@ describe("what Antigravity is started with", () => {
     expect(await h.backend.runTurn(h.record, turn("do:agy-mcp"))).toEqual({ ok: true });
     expect(h.log().find((e) => e.decision === "mcp")?.outcome).toEqual({ outcome: "selected", optionId: "allow" });
     expect(h.log().find((e) => e.decision === "bypass")?.outcome).toEqual({ outcome: "selected", optionId: "deny" });
+    // Neither the check nor the refused call is the task doing something.
+    expect(h.tools).toEqual([]);
     await h.backend.runTurn(h.record, turn("next"));
+    expect(h.tools).toEqual(["task:s7"]);
     expect(h.prompts().at(-1)).toContain("You can only read");
   });
 

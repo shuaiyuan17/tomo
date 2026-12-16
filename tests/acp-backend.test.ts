@@ -539,7 +539,7 @@ describe("unresponsive ACP agents", () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     const h = harness();
     const running = h.backend.runTurn(h.record, turn("do:sleep"));
-    await vi.waitFor(() => expect(h.tools).toBe(1), { timeout: 5000 });
+    await vi.waitFor(() => expect(h.log().some((e) => e.sleeping)).toBe(true), { timeout: 5000 });
     const sleeper = h.log().find((e) => e.sleeping)?.sleeping as number;
     vi.advanceTimersByTime(600_000);
     expect((await running).failure?.detail).toMatch(/session\/prompt.*timed out/);

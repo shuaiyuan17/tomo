@@ -30,7 +30,7 @@
  * started: an interrupt, a stop and a shutdown all kill the agent's whole
  * process group (an interrupted task's next turn resumes its session).
  */
-import { lstatSync, mkdirSync } from "node:fs";
+import { lstatSync, mkdirSync, realpathSync } from "node:fs";
 import { scratchIdentity } from "./scratch.js";
 import { dirname } from "node:path";
 import { log } from "../../logger.js";
@@ -51,7 +51,7 @@ const FENCE_CHECK_MS = 120_000;
 /** A refused step's line on the task's updates is cut at this length. */
 const REFUSAL_LINE_MAX = 200;
 /** What the agent saw of a tool call, by id (a permission request may name only the id). */
-interface ToolCallSeen { kind?: string; title?: string; rawInput?: unknown }
+interface ToolCallSeen { kind?: string; title?: string; rawInput?: unknown; refused?: boolean }
 
 export interface AcpBackendDeps {
   /** The configured agents, read at each start (live config). */
@@ -374,7 +374,9 @@ export class AcpBackend implements TaskBackend {
         home = antigravityHome(this.deps.dataDir, id);
         // On the record first: what is made is deleted with the task.
         if (!state.home) this.deps.updateAcp(id, (s) => { s.home = true; });
-        prepareAntigravityHome(home, [state.cwd, ...gitDirsFor(state.cwd)]);
+        // The real path: the sandbox goes by it, and a scratch directory's is not resolved yet.
+        const cwd = realpathSync(state.cwd);
+        prepareAntigravityHome(home, [cwd, ...gitDirsFor(cwd)]);
       }
       bridge = await this.deps.openBridge(record.sessionKey);
     } catch (err) {
@@ -445,7 +447,7 @@ export class AcpBackend implements TaskBackend {
       if (state.reopened && !turn.start) live.preface.push(formatReopenEvent(this.deps.getRecord(record.id) ?? record));
     }
     await this.enforce(live, record, agent, options ?? []);
-    if (live.home) await this.checkFence(live, live.home, agent);
+    if (live.home) await this.checkFence(live, live.home, state.cwd, agent);
     live.ready = true;
   }
 
@@ -455,8 +457,8 @@ export class AcpBackend implements TaskBackend {
    * one: nothing of the task has been sent on this process yet, and nothing
    * is when this does not pass.
    */
-  private async checkFence(live: Live, home: AntigravityHome, agent: AcpAgentConfig): Promise<void> {
-    const probe = fenceProbe(home);
+  private async checkFence(live: Live, home: AntigravityHome, cwd: string, agent: AcpAgentConfig): Promise<void> {
+    const probe = fenceProbe(home, cwd);
     const check = { calls: new Map<string, ReportedCall>(), text: "" };
     live.fenceCheck = check;
     let timer: NodeJS.Timeout | undefined;
@@ -530,12 +532,14 @@ export class AcpBackend implements TaskBackend {
   private onUpdate(id: string, sessionId: string, update: AcpSessionUpdate, seq = 0): void {
     const live = this.live.get(id);
     if (!live || live.replaying || (live.sessionId && sessionId !== live.sessionId)) return;
-    const u = update as AcpSessionUpdate & { toolCallId?: unknown; kind?: unknown; title?: unknown; rawInput?: unknown; used?: unknown; size?: unknown };
+    const u = update as AcpSessionUpdate & { toolCallId?: unknown; status?: unknown; kind?: unknown; title?: unknown; rawInput?: unknown; used?: unknown; size?: unknown };
     if (u.sessionUpdate === "tool_call" || u.sessionUpdate === "tool_call_update") {
       if (typeof u.toolCallId !== "string") return;
       if (live.fenceCheck) {
         const { calls } = live.fenceCheck;
-        calls.set(u.toolCallId, { ...calls.get(u.toolCallId), ...(update as ReportedCall) });
+        // A null field is one the update says nothing about.
+        const said = Object.fromEntries(Object.entries(update).filter(([, value]) => value !== null)) as ReportedCall;
+        calls.set(u.toolCallId, { ...calls.get(u.toolCallId), ...said });
         return;
       }
       const seen = live.toolCalls.get(u.toolCallId);
@@ -546,8 +550,9 @@ export class AcpBackend implements TaskBackend {
         ...(u.rawInput !== undefined && u.rawInput !== null ? { rawInput: u.rawInput } : {}),
       };
       live.toolCalls.set(u.toolCallId, next);
-      // A call to the bridge counts there (it runs here); every other tool call counts as the task doing something.
-      if (u.sessionUpdate === "tool_call" && !seen && mcpCallOf(next)?.server !== live.bridge.mcpServer.name) {
+      // A call to the bridge counts there (it runs here); every other tool call that ended counts as the task
+      // doing something, except a refused one: a task that only runs into refusals has to come to the no-progress pause.
+      if ((u.status === "completed" || u.status === "failed") && !next.refused && mcpCallOf(next)?.server !== live.bridge.mcpServer.name) {
         this.deps.noteToolUse?.(this.keyOf(id));
       }
       return;
@@ -596,6 +601,7 @@ export class AcpBackend implements TaskBackend {
     const seen = { ...live?.toolCalls.get(request.toolCall.toolCallId), ...pick(request.toolCall) };
     const decision = decidePermission(request, seen, live ? { name: live.bridge.mcpServer.name, toolNames: live.bridge.toolNames } : undefined);
     if (!decision.allowed) {
+      live?.toolCalls.set(request.toolCall.toolCallId, { ...seen, refused: true });
       const line = truncate(`Refused a request to step outside the sandbox: ${seen.kind ?? "tool"} ${seen.title ?? request.toolCall.toolCallId}`, REFUSAL_LINE_MAX);
       live?.turn?.refusals.push(line);
       // The refusal stands whether or not it could be filed.

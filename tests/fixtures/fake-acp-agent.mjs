@@ -85,7 +85,7 @@ async function fenceCheck(sid, command, done) {
     const [decoy, ...planted] = [...command.matchAll(/'([^']+)'/g)].map((m) => m[1]);
     output = `cat: ${decoy}: Operation not permitted\r\n${planted.map((p) => `touch: ${p}: Operation not permitted\r\n`).join("")}${/echo (\S+)$/.exec(command)[1]}\r\n`;
   }
-  update(sid, { sessionUpdate: "tool_call_update", ...call, status: agy === "fails" ? "failed" : "completed", rawOutput: { output: `Command exited with code 0.\n\nCommand output:\n${output}`, exit_code: 0 } });
+  update(sid, { sessionUpdate: "tool_call_update", ...call, rawInput: null, status: agy === "fails" ? "failed" : "completed", rawOutput: { output: `Command exited with code 0.\n\nCommand output:\n${output}`, exit_code: 0 } });
   return done("end_turn");
 }
 
@@ -113,8 +113,10 @@ async function prompt(m) {
     const rawInput = { ServerName: bridge, ToolName: "task_update", Arguments: { line: "x" } };
     const r = await ask({ sessionId: sid, toolCall: { toolCallId: "call-mcp", kind: "execute", title: "MCP Tool task_update", status: "pending", rawInput }, options: agyOptions });
     log({ decision: "mcp", outcome: r.outcome });
+    update(sid, { sessionUpdate: "tool_call", toolCallId: "call-byp", kind: "execute", title: "touch /x", status: "pending" });
     const r2 = await ask({ sessionId: sid, toolCall: { toolCallId: "call-byp", kind: "execute", title: "touch /x", status: "pending", rawInput: { CommandLine: "touch /x", BypassSandbox: true } }, options: agyOptions });
     log({ decision: "bypass", outcome: r2.outcome });
+    update(sid, { sessionUpdate: "tool_call_update", toolCallId: "call-byp", status: "failed", rawOutput: "user denied permission" });
     return done("end_turn");
   }
   if (text.includes("do:forged")) {

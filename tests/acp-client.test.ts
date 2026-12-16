@@ -38,6 +38,20 @@ function expectRetired(child: { kill: unknown }) {
 }
 
 describe("ACP transport", () => {
+  it.each(["kill first", "pipe first"])("is asked to end once, with the whole grace period (%s)", async (order) => {
+    const { child, conn } = pipes();
+    if (order === "pipe first") child.stdout.emit("close");
+    const ended = conn.kill(3000);
+    if (order === "kill first") child.stdout.emit("close");
+    expect(child.kill.mock.calls).toEqual([["SIGTERM"]]);
+    if (order === "kill first") {
+      vi.advanceTimersByTime(2900);
+      expect(child.kill.mock.calls).toEqual([["SIGTERM"]]);
+    }
+    child.emit("exit", 0, null);
+    await ended;
+  });
+
   it("renews only this session's prompt on text and advancing tool activity, then clears the timer", async () => {
     const { conn, send, update } = pipes();
     const reply = conn.prompt("s", "go");

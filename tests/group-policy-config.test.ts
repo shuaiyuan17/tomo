@@ -127,6 +127,7 @@ describe("directories a group may not be given", () => {
     for (const dir of ["one", "two", "My Srv"]) mkdirSync(join(run, dir), { recursive: true });
     writeFileSync(join(run, "My Srv", "s.js"), "");
     expect(runsOf([`${run}/one:${run}/two`])).toEqual([join(run, "one"), join(run, "two")]);
+    expect(runsOf([`${run}/one|${run}/two`])).toEqual([join(run, "one"), join(run, "two")]);
     expect(runsOf([`${run}/one,${run}/two`])).toEqual([join(run, "one"), join(run, "two")]);
     for (const arg of [`--import=${run}/My Srv/s.js`, `cd '${run}/My Srv' && ./go`, `cd "${run}/My Srv"; ./go`, `node ${run}/My Srv/s.js --port 1`]) expect(runsOf([arg]), arg).toEqual([join(run, "My Srv")]);
     expect(runsOf([join(run, "plain", "s.js")]).sort()).toEqual([join(run, "pkg"), join(run, "plain", "s.js")]);
@@ -163,10 +164,14 @@ describe("directories a group may not be given", () => {
     symlinkSync(join(home, "hs"), join(home, ".hammerspoon"));
     symlinkSync(join(home, "deep", "p.lua"), join(home, "hs", "lib", "a", "p.lua"));
     symlinkSync(join(home, ".loop"), join(home, ".loop"));
+    symlinkSync("/", join(home, ".root")); // as Wine's z: drive; no reason to refuse everything
+    for (const dir of ["skill", "g2/bin", ".tomo/workspace/.claude/skills"]) mkdirSync(join(home, dir), { recursive: true });
+    symlinkSync(join(home, "skill"), join(home, ".tomo", "workspace", ".claude", "skills", "s"));
+    symlinkSync(join(home, "g2"), join(home, "go"));
     chmodSync(join(home, ".config", "locked"), 0);
     const writable = (deep: boolean) => {
       const at = policyPlaces({ home, tomoHome: join(home, ".tomo"), workspaceDir: join(home, ".tomo", "workspace"), dataDirs: [], installDir: "/data/tomo", deep });
-      return ["dot", "store", "hs", "deep", "Projects"].filter((dir) => codes({ files: { write: [join(home, dir)] } }, at).length === 0);
+      return ["dot", "store", "hs", "skill", "g2", "deep", "Projects"].filter((dir) => codes({ files: { write: [join(home, dir)] } }, at).length === 0);
     };
     expect(writable(true)).toEqual(["Projects"]);
     expect(writable(false)).toEqual(["deep", "Projects"]);

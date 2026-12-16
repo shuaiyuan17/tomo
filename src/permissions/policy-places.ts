@@ -8,7 +8,7 @@ import { isEnoent } from "../fs-utils.js";
 import { isRecord } from "../is-record.js";
 import { log } from "../logger.js";
 import { SHELF_DIR } from "../shelf/files.js";
-import type { PolicyPlaces } from "./policy-config.js";
+import { pathWithin, type PolicyPlaces } from "./policy-config.js";
 
 /**
  * Keys and sign-ins in the home directory, closed to every group with a
@@ -69,7 +69,7 @@ export function policyPlaces(input: PolicyPlacesInput): PolicyPlaces {
     ].map(at),
     readOnly: [join(ws, "memory"), join(ws, "home"), join(ws, ".claude")].map(at),
     // Places as they lie, never resolved here: a link's own place is one of them.
-    runsLater: [at(input.installDir ?? INSTALL_DIR), ...(input.runs ?? []), ...linkedRunPlaces(home, at(input.tomoHome), input.deep === true)],
+    runsLater: [at(input.installDir ?? INSTALL_DIR), ...(input.runs ?? []), ...linkedRunPlaces(home, at(input.tomoHome), join(at(ws), ".claude"), input.deep === true)],
     real,
   };
 }
@@ -122,10 +122,10 @@ const NOT_LOOKED_INTO = new Set([".Trash", ".cache", ".npm", ".nvm", ".cargo", "
  * Where the links among an owner's files run later (start-up files, launch
  * agents) lead: with `~/.zshrc -> ~/dotfiles/zshrc` the dotfiles folder is such
  * a place. Looked for in the home directory itself, `~/.config`,
- * `LaunchAgents` and the two personal `bin`s; `deep` goes four folders into
+ * `LaunchAgents`, the two personal `bin`s and the workspace's `.claude`; `deep` goes four folders into
  * every hidden one. What a start-up file itself pulls in cannot be seen here.
  */
-function linkedRunPlaces(home: string, tomoHome: string, deep: boolean): string[] {
+function linkedRunPlaces(home: string, tomoHome: string, claudeDir: string, deep: boolean): string[] {
   const out: string[] = [];
   let budget = 200_000;
   const seen = new Set<string>();
@@ -153,15 +153,19 @@ function linkedRunPlaces(home: string, tomoHome: string, deep: boolean): string[
       }
       const path = join(dir, e.name);
       const link = e.isSymbolicLink();
-      if (link) out.push(...placesOnTheWay(path));
+      // A link to the home directory or above it (`~/.wine/…/z:` to `/`) names no place of its own.
+      if (link) out.push(...placesOnTheWay(path).filter((p) => !pathWithin(home, p)));
       // A linked folder's own links lead on just the same.
       if (depth > 0 && !NOT_LOOKED_INTO.has(e.name) && (e.isDirectory() || (link && isDir(path)))) walk(path, depth - 1);
     }
   };
-  walk(home, deep ? 4 : 0, (name) => name.startsWith("."));
-  walk(home, 0, (name) => ["bin", "Library", "Applications"].includes(name));
+  // The usual places first, so a very large folder cannot use up the look at them.
+  walk(home, 0, (name) => name.startsWith(".") || ["bin", "go", "Library", "Applications"].includes(name));
   walk(join(home, "Library"), 0, (name) => name === "LaunchAgents");
   for (const dir of ["Library/LaunchAgents", "bin", ".config", ".local/bin"]) walk(join(home, dir), 1);
+  // Skills, hooks and agents of Tomo's own sessions. The rest of Tomo's home is not looked into.
+  walk(claudeDir, deep ? 4 : 2);
+  if (deep) walk(home, 4, (name) => name.startsWith("."));
   return out;
 }
 
@@ -203,9 +207,9 @@ export function configuredPrograms(file: Record<string, unknown>, env: NodeJS.Pr
     if (/^~?\//.test(text) && there(text)) { add(text); return; }
     // Each path in it: up to where a list or a quote ends. A name may hold
     // spaces, so the longest reading that exists, or else the one without.
-    for (const m of text.matchAll(/(?:^-[A-Za-z]|^|[\s=:;,'"(])(?=~?\/)/g)) {
+    for (const m of text.matchAll(/(?:^-[A-Za-z]|^|[\s=:;,'"(|[<@`])(?=~?\/)/g)) {
       const from = text.slice(m.index + m[0].length);
-      const words = from.split(/[=:;,'"()]|&&|\|/, 1)[0]!.trim().split(/(?=\s)/);
+      const words = from.split(/[=:;,'"()|[\]<>`]|&&/, 1)[0]!.trim().split(/(?=\s)/);
       let take = words.length;
       while (take > 1 && !there(words.slice(0, take).join(""))) take--;
       add(words.slice(0, take).join(""));

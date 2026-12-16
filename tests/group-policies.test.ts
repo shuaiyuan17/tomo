@@ -220,6 +220,17 @@ describe("an edit of the file", () => {
     for (const id of again) registry(agent).end(GROUP, id);
     await waitFor(() => expect(toOwner(tg)).toHaveLength(1));
     expect(toOwner(tg)[0]).toMatch(/restart/);
+    // The policy gone altogether: told as well (after a file that was fine).
+    save({ groupPolicies: { [OTHER]: {}, [GROUP]: { preset: "owner" } } });
+    const look = async () => {
+      const ids = [registry(agent).begin(GROUP, [GROUP]), registry(agent).begin(GROUP, ["telegram:-100273"])];
+      await shell();
+      for (const id of ids) registry(agent).end(GROUP, id);
+    };
+    await look();
+    save({ groupPolicies: { [OTHER]: {} } });
+    await look();
+    await waitFor(() => expect(toOwner(tg)).toHaveLength(2));
   });
 
   it("the same the other way: a group in force as the owner's equal stays so, but not on a turn another group steers", async () => {

@@ -34,12 +34,12 @@ export class GroupSandboxReload {
     } & PlacesConfig,
     private readonly notify: (notice: PolicyReloadNotice) => void = () => {},
   ) {
-    this.startedAsOwner = ownerPolicyGroups(live.groupPolicies ?? {});
+    this.ownersByPolicy = new Set(ownerPolicyGroups(live.groupPolicies ?? {}));
     this.startedWith = live.programPaths ?? [];
   }
 
-  /** The groups this run treats as the owner by their policy: settled at the start. */
-  private readonly startedAsOwner: string[];
+  /** The groups whose policy made them the owner's equal, at the start or in any file since: whose change is worth telling. */
+  private readonly ownersByPolicy: Set<string>;
   /** What this run was started to run: still running, whatever the file says now. */
   private readonly startedWith: readonly string[];
 
@@ -120,7 +120,8 @@ export class GroupSandboxReload {
     const owners = ownerPolicyGroups(policies.policies);
     const listed = Array.isArray(file.groupFullAccess) ? file.groupFullAccess as unknown[] : [];
     const running = this.live.groupFullAccess ?? [];
-    const moved = [...new Set([...this.startedAsOwner, ...Object.keys(policies.policies)])]
+    for (const key of owners) this.ownersByPolicy.add(key);
+    const moved = [...new Set([...this.ownersByPolicy, ...Object.keys(policies.policies)])]
       .filter((key) => running.includes(key) !== (owners.includes(key) || listed.includes(key)));
     if (moved.length) this.tell({ kind: "restart", groups: moved });
     else this.told = "";

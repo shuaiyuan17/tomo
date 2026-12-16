@@ -44,6 +44,8 @@ export type FileNoticeStatus =
   | "saved"
   /** Over the limit (`limitBytes`, else {@link MAX_FILE_BYTES}); nothing was written. */
   | "too-large"
+  /** The messaging service does not let Tomo download a file this large (`limitBytes`); nothing was fetched. */
+  | "source-limit"
   /** Keeping it would leave too little free disk space; nothing was written. */
   | "no-space"
   /** The chat has stored its share for today (`limitBytes`); nothing was written. */
@@ -102,7 +104,7 @@ export interface SavedFileNotice {
    * read the fallback as a positive identification.
    */
   mimeUnknown?: boolean;
-  /** The limit a `too-large` (default {@link MAX_FILE_BYTES}) or `over-day-limit` attachment is over. */
+  /** The limit a `too-large` (default {@link MAX_FILE_BYTES}) or `over-day-limit` or `source-limit` attachment is over. */
   limitBytes?: number;
   /** Free disk space when a file was refused for `no-space`, if it could be read. */
   freeBytes?: number;
@@ -307,6 +309,8 @@ function describeNotice(notice: SavedFileNotice): string {
       return `${head} saved to ${notice.savedPath}`;
     case "too-large":
       return `${head} NOT saved — over the ${formatBytes(notice.limitBytes ?? MAX_FILE_BYTES)} limit`;
+    case "source-limit":
+      return `${head} NOT saved — Telegram does not let a bot download a file over ${formatBytes(notice.limitBytes)}, so it has to come another way (iMessage, the web page, a link) or smaller`;
     case "no-space":
       return `${head} NOT saved — too little free disk space on this machine${notice.freeBytes === undefined ? "" : ` (${formatBytes(notice.freeBytes)} left)`}, and some is always kept free`;
     case "over-day-limit":

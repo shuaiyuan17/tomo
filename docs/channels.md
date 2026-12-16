@@ -27,6 +27,7 @@ Needs a bot token from [@BotFather](https://t.me/BotFather).
 - Typing indicators with keepalive and error backoff
 - Image/photo support (sent to Claude as vision input)
 - Group chat defaults to mention-required (only responds when @mentioned or replied to); per-group passive listen mode is opt-in via `channels.telegram.passiveGroups`
+- Videos, round video messages, GIFs and voice messages are [kept by path](#files). Telegram lets a bot download at most 20 MB: a larger one is announced with its size, so Tomo can ask for it another way
 - Markdown rendering with plain-text fallback
 - Inbound reactions reach Tomo worded like iMessage tapbacks (`[reacting to: "…"] [tapback: love]`). In a group Telegram sends them only when the bot is an admin.
 

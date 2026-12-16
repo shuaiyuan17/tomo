@@ -176,6 +176,8 @@ export const MONITOR_TOOL = "Monitor";
  * runs a script of subagents. The schedulers (`CronCreate`, `ScheduleWakeup`,
  * `RemoteTrigger`) fire a fresh SDK-initiated turn later, with no inbound
  * audience attached, which on a `dm:` session resolves to the owner's scope.
+ * `EnterWorktree` / `ExitWorktree` run git, with the hooks and commands the
+ * repository names, outside the sandbox.
  * None of them is needed in a group; tomo's own `schedule_create`, which
  * records the caller's scope, is the way to schedule from one.
  *
@@ -186,13 +188,28 @@ export const MONITOR_TOOL = "Monitor";
  */
 export function barredToolDenial(toolName: string, bar: PrivateMemoryBar): string | null {
   if (!BARRED_TURN_TOOLS.has(toolName)) return null;
-  return `${toolName} is not available on this turn: it runs a shell or schedules work outside this turn's private-memory bar. Use Bash (sandboxed) for shell work, or schedule_create to schedule something.\n\n${privateMemoryDenialReason(bar)}`;
+  return `${toolName} is not available on this turn: it runs a shell or git, or schedules work, outside this turn's private-memory bar. Use Bash (sandboxed) for shell work, or schedule_create to schedule something.\n\n${privateMemoryDenialReason(bar)}`;
 }
 
 /** See {@link barredToolDenial}. */
 export const BARRED_TURN_TOOLS: ReadonlySet<string> = new Set([
   MONITOR_TOOL, "Workflow", "CronCreate", "ScheduleWakeup", "RemoteTrigger",
+  "EnterWorktree", "ExitWorktree",
 ]);
+
+/**
+ * A subagent asked for with its own worktree. Like `EnterWorktree`, the CLI
+ * runs git for it itself, outside the sandbox, and git runs what the
+ * repository's config and hooks name, which a group can write.
+ */
+function asksForWorktree(call: ToolCall): boolean {
+  return call.kind === "subagent" && !!call.input && typeof call.input === "object"
+    && (call.input as { isolation?: unknown }).isolation !== undefined;
+}
+
+/** Denial text for {@link asksForWorktree}. */
+export const WORKTREE_DENIAL =
+  "Not available on this turn: an isolated subagent has its worktree made by git outside the sandbox. Start the subagent without `isolation`, or run `git worktree add` in the shell.";
 
 /** The guard that denies tool calls that could surface DM-only memory in a
  *  session that is not entitled to it, as a {@link ToolGate}: it judges a
@@ -286,6 +303,10 @@ export function privateMemoryGate(
         "Blocked a tool that is unavailable on a private-memory-barred turn",
       );
       return deny(outlives);
+    }
+    if (asksForWorktree(call)) {
+      log.warn({ key: sessionKey, tool: call.name, bar: reason }, "Blocked a subagent with its own worktree on a private-memory-barred turn");
+      return deny(WORKTREE_DENIAL);
     }
     const isShell = call.kind === "shell";
     const once = callMayUseOnceGrants(call);

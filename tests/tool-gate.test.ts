@@ -82,6 +82,8 @@ describe("claudeToolCall: every tool the guards name", () => {
     ["CronCreate", { kind: "other", background: false }],
     ["ScheduleWakeup", { kind: "other", background: false }],
     ["RemoteTrigger", { kind: "other", background: false }],
+    ["EnterWorktree", { kind: "other", background: false }],
+    ["ExitWorktree", { kind: "other", background: false }],
     ["WebFetch", { kind: "other", background: false }],
   ];
 

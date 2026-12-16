@@ -42,7 +42,7 @@ const gate = (tool: string, input: Record<string, unknown>) => privateMemoryGate
 const sh = (script: string) => {
   const d = gate("Bash", { command: script });
   if (!d.allow) throw new Error(d.reason);
-  const r = spawnSync("/bin/bash", ["-c", (d.rewrite as { command: string }).command], { encoding: "utf8", cwd: fx.ws, timeout: 15_000 });
+  const r = spawnSync("/bin/bash", ["-c", (d.rewrite as { command: string }).command], { encoding: "utf8", cwd: fx.ws, timeout: 40_000 });
   return r.stdout + r.stderr;
 };
 
@@ -66,6 +66,28 @@ describe(".mcp.json", () => {
     expect(readFileSync(join(fx.ws, ".mcp.json"), "utf8")).toBe("{}");
     expect(sh("echo ok > other.json; cat other.json .mcp.json")).toBe("ok\n{}");
   });
+});
+
+describe("git that the CLI runs itself, outside the sandbox", () => {
+  it("no worktree for the turn or for a subagent; a plain subagent as ever", () => {
+    for (const tool of ["EnterWorktree", "ExitWorktree"]) expect(gate(tool, {}).allow, tool).toBe(false);
+    for (const isolation of ["worktree", "remote", ""]) expect(gate("Agent", { prompt: "x", isolation }).allow).toBe(false);
+    expect(gate("Task", { prompt: "x", isolation: "worktree" }).allow).toBe(false);
+    expect(gate("Agent", { prompt: "x" }).allow).toBe(true);
+  });
+
+  it("the workspace's own .git is not a group's to make or change; a repository in a folder is", () => {
+    for (const file of [".git/config", ".GIT/hooks/post-checkout", ".git"]) expect(gate("Write", { file_path: join(fx.ws, file), content: "x" }).allow, file).toBe(false);
+    expect(gate("Write", { file_path: join(fx.ws, "repo", ".git", "config"), content: "x" }).allow).toBe(true);
+    if (!runs) return;
+    sh("git init -q .; mkdir .GIT; mkdir g; mv g .git; echo 'gitdir: g' > .git; echo 'gitdir: g' > .GiT");
+    expect(existsSync(join(fx.ws, ".git"))).toBe(false);
+    put(join(fx.ws, ".git", "config"), "own\n");
+    sh("echo x >> .git/config; mkdir -p .git/hooks; mv .git g2");
+    expect(readFileSync(join(fx.ws, ".git", "config"), "utf8")).toBe("own\n");
+    expect(existsSync(join(fx.ws, ".git", "hooks"))).toBe(false);
+    expect(sh("mkdir repo && git init -q repo && cd repo && git config user.name a && git config user.email a@example.com && echo x > f && git add f && git commit -qm one && git log --format=%s")).toContain("one");
+  }, 60_000); // git starts slowly where it cannot keep its tool cache
 });
 
 describe.skipIf(!runs)("a link on the way to a closed place cannot be replaced", () => {

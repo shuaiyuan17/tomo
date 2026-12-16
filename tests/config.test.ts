@@ -593,6 +593,17 @@ describe("groupSandbox", () => {
       expect(bad.configIssues.join("\n"), JSON.stringify(raw)).toContain("groupFullAccess");
     }
   });
+
+  it("a group taken off groupFullAccess is no longer the owner's equal in the config the next start loads", async () => {
+    const [kept, dropped] = ["telegram:-100222", "telegram:-100333"];
+    const { resolveGroupPolicy } = await import("../src/permissions/group-policy.js");
+    const equals = async (groupFullAccess: string[]) => {
+      const { config } = await load({ groupFullAccess });
+      return [kept, dropped].map((key) => resolveGroupPolicy(key, config).own.ownerEquivalent);
+    };
+    expect(await equals([kept, dropped])).toEqual([true, true]);
+    expect(await equals([kept])).toEqual([true, false]);
+  });
 });
 
 // One `describe` per config section that has its own parser and defaults.

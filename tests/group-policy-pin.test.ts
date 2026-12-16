@@ -30,6 +30,8 @@ import { buildOpencodeRequest } from "../src/agent/opencode-wiring.js";
 import { PERMISSION_NO_GROUP, PERMISSION_NOT_SANDBOXED } from "../src/mcp/permission-tools.js";
 import { RECALL_FOREIGN_AUDIENCE_REFUSAL, RECALL_SCOPE_ALL_ELSEWHERE_REFUSAL, RECALL_SCOPE_ALL_SHARED_REFUSAL } from "../src/mcp/recall-tools.js";
 import { SANDBOX_EXEC_PATH, SANDBOX_SHELL_PATH } from "../src/agent/bash-sandbox.js";
+import { composeGates, type NamedGate, type ToolGate } from "../src/runtime/tool-gate.js";
+import { opencodeToolCalls } from "../src/runtime/opencode/tool-call.js";
 import type { TurnAudienceRegistry } from "../src/agent/audience.js";
 
 installAgentTestHooks();
@@ -179,6 +181,50 @@ async function reachOn(agent: AgentInstance, key: string): Promise<{ files: stri
   const attachments = ([["elsewhere", join(ELSEWHERE, "f.txt")], ["extraRead", join(READ_DIR, "f.txt")], ["private memory", privateFile]] as const)
     .filter(([, path]) => !agent.isAttachmentBarred(key, path)).map(([name]) => name);
   return { files: allowed, attachments, shell };
+}
+
+/**
+ * The gates a session of `key` on OpenCode is handed, through the Agent's and
+ * the manager's own wiring: only the host it would be opened on is missing, so
+ * the build ends where the runtime would take over.
+ */
+async function opencodeGates(agent: AgentInstance, key: string): Promise<ToolGate> {
+  let gates: readonly NamedGate[] | undefined;
+  const manager = (agent as unknown as { liveSessionManager: {
+    deps: { opencode: { runtime(key: string): Promise<unknown> } };
+    createOpencodeSession(key: string, generation: number, model: { providerID: string; modelID: string }): Promise<unknown>;
+  } }).liveSessionManager;
+  manager.deps.opencode.runtime = async () => ({
+    prepare: async (request: { gates(): readonly NamedGate[] }) => { gates = request.gates(); throw new Error("no host here"); },
+  });
+  await expect(manager.createOpencodeSession(key, 0, { providerID: "openai", modelID: "gpt-test" })).rejects.toThrow("no host here");
+  return composeGates(gates!);
+}
+
+/** {@link judge} for a call of an OpenCode session: translated, then each part put to its gates. */
+async function judgeOpencode(gate: ToolGate, tool: string, input: Record<string, unknown>): Promise<"deny" | { command?: string }> {
+  const translated = opencodeToolCalls(tool, input, "tomo", { workspaceDir: mockConfig.workspaceDir });
+  if ("refuse" in translated) throw new Error(translated.refuse);
+  let command: string | undefined;
+  for (const call of translated.calls) {
+    const decision = await gate(call);
+    if (!decision.allow) return "deny";
+    command = (decision.rewrite as { command?: string } | undefined)?.command ?? command;
+  }
+  return { command };
+}
+
+/** Each call both ways, on the turn in flight: what Claude's hooks say, and what OpenCode's gates say. */
+async function onBothRuntimes(gate: ToolGate): Promise<{ claude: unknown[]; opencode: unknown[] }> {
+  const claude: unknown[] = [];
+  const opencode: unknown[] = [];
+  for (const path of [join(ELSEWHERE, "f.txt"), join(READ_DIR, "f.txt"), join(WRITE_DIR, "f.txt"), privateFile]) {
+    claude.push(await judge(GROUP, "Read", { file_path: path }), await judge(GROUP, "Write", { file_path: path, content: "x" }));
+    opencode.push(await judgeOpencode(gate, "read", { path }), await judgeOpencode(gate, "write", { path, content: "x" }));
+  }
+  claude.push(await judge(GROUP, "Bash", { command: "true" }));
+  opencode.push(await judgeOpencode(gate, "shell", { command: "true" }));
+  return { claude, opencode };
 }
 
 const OPEN = ["read elsewhere", "write elsewhere", "read extraRead", "write extraRead", "read extraWrite", "write extraWrite", "read secrets"];
@@ -343,6 +389,24 @@ describe.each(COMBINATIONS)("%s", (_name, settings, alone, steered) => {
     expect(prepare.systemPrompt().join("\n").includes(GROUP_PROMPT_MARK)).toBe(!full);
   });
 
+  it("a file call and a shell call on OpenCode get the answer they get on Claude", async () => {
+    const { agent, tg } = await boot(settings);
+    await inGroup(tg);
+    await drainQueue(agent);
+    const gate = await opencodeGates(agent, GROUP);
+    for (const [turn, reach, audiences] of [["own", alone, [[GROUP]]], ["steered by another group", steered, [[GROUP], [OTHER]]]] as const) {
+      const ids = audiences.map((a) => registry(agent).begin(GROUP, [...a]));
+      const { claude, opencode } = await onBothRuntimes(gate);
+      for (const id of ids) registry(agent).end(GROUP, id);
+      expect(opencode, turn).toEqual(claude);
+      // And that answer is the one this reach means, not two wrong ones agreeing.
+      const read = opencode[2] !== "deny";
+      const shell = opencode.at(-1) as { command?: string };
+      expect([read, shell.command === undefined, shell.command?.includes(READ_DIR) ?? false], turn).toEqual(
+        { default: [false, false, false], extras: [true, false, true], unsandboxed: [true, true, false], owner: [true, true, false] }[reach]);
+    }
+  });
+
   it("who may start a turn in it, and whose task it starts when summoned", async () => {
     const { agent } = await boot(settings);
     await agent.start();
@@ -431,6 +495,35 @@ describe("when a change counts", () => {
     expect([await shell(), await reads()]).toEqual(["sandboxed", false]);
   });
 
+  // Both hold only through the Agent's own getter, which looks at the file and
+  // adds the grants: a session not handed it falls back to the config in memory.
+  it("on OpenCode too: the file from the next call, and an Allow once in the turn that answers it, for a file call and not the shell", async () => {
+    const { agent, tg } = await running();
+    const gate = await opencodeGates(agent, GROUP);
+    const readable = async () => await judgeOpencode(gate, "read", { path: join(READ_DIR, "f.txt") }) !== "deny";
+    const command = async () => (await judgeOpencode(gate, "shell", { command: "true" }) as { command?: string }).command;
+    write(entry({ extraRead: [READ_DIR] }));
+    expect(await readable()).toBe(true);
+    write(entry({ unsandboxed: true }));
+    expect(await command()).toBeUndefined();
+    write({});
+    expect(await readable()).toBe(false);
+
+    const asked = await toolsOf(agent, GROUP).find((t) => t.name === "request_permission")!.handler({ path: READ_DIR, access: "read", reason: "x" }, {});
+    const during: unknown[] = [];
+    mockSdk.responseFn = async () => {
+      const { claude, opencode } = await onBothRuntimes(gate);
+      expect(opencode).toEqual(claude);
+      during.push(await readable(), (await command())?.includes("sandbox-exec"), (await command())?.includes(READ_DIR));
+      return "ok";
+    };
+    agent.permissionBroker.decide((JSON.parse(asked.content[0].text) as { id: string }).id, "once", "web");
+    await drainQueue(agent);
+    expect(during).toEqual([true, true, false]);
+    expect(await readable()).toBe(false);
+    expect(tg.sent.length).toBeGreaterThan(0);
+  });
+
   it("an attachment and a permission request follow the file too", async () => {
     const { agent } = await running();
     expect(agent.isAttachmentBarred(GROUP, join(READ_DIR, "f.txt"))).toBe(true);
@@ -462,6 +555,27 @@ describe("when a change counts", () => {
       chmodSync(agentEnv.configFilePath, 0o600);
       expect(await shell()).toBe("unsandboxed");
     }
+  });
+
+  it("and so it does for a group in force as unsandboxed: a bad file changes nothing, and a good one sandboxes it again", async () => {
+    await running();
+    write(entry({ unsandboxed: true }));
+    expect([await shell(), await reads()]).toEqual(["unsandboxed", true]);
+    for (const value of ["", "{", "[]", { groupSandbox: null }, { groupShellAllowlist: OTHER }, entry({ unsandboxed: "no" }), { ...entry({}), groupShellAllowlist: null }]) {
+      write(value);
+      expect([await shell(), await reads()], JSON.stringify(value)).toEqual(["unsandboxed", true]);
+      expect(await judge(GROUP, "Read", { file_path: privateFile }), JSON.stringify(value)).toBe("deny");
+    }
+    rmSync(agentEnv.configFilePath);
+    expect(await shell()).toBe("unsandboxed");
+    if (process.getuid?.() !== 0) {
+      write({});
+      chmodSync(agentEnv.configFilePath, 0o000);
+      expect(await shell()).toBe("unsandboxed");
+      chmodSync(agentEnv.configFilePath, 0o600);
+    }
+    write({});
+    expect([await shell(), await reads()]).toEqual(["sandboxed", false]);
   });
 
   it("groupFullAccess in the file changes nothing until a restart, either way", async () => {

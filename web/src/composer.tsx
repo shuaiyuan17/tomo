@@ -76,11 +76,12 @@ function reactRefusal(code: Refusal): Message {
 export function sendFailure(err: unknown, unknownLabel: Message): { text: Message; warn: boolean; definite: boolean } {
   const refused = refusal(err);
   if (refused) return { text: sendRefusal(refused), warn: true, definite: true };
-  if (err instanceof ApiError && [400, 401, 403, 409, 413, 415, 429].includes(err.status)) {
+  if (err instanceof ApiError && [400, 401, 403, 409, 413, 415, 429, 507].includes(err.status)) {
     const text = err.status === 413 ? deferred.t("chat:composer.failure.tooLarge")
       : err.status === 401 ? deferred.t("chat:composer.failure.unauthorized")
       : err.code === "owner_dm_only" ? deferred.t("chat:composer.failure.groupReadOnly")
       : err.code === "upload_missing" ? deferred.t("chat:composer.failure.uploadMissing")
+      : err.code === "no_space" ? deferred.t("chat:composer.failure.noSpace")
       : err.code === "uploads_disabled" ? deferred.t("chat:composer.failure.uploadsDisabled")
       : deferred.t("chat:composer.failure.other");
     return { text, warn: err.code !== "owner_dm_only", definite: true };

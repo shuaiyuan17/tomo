@@ -1,21 +1,22 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { request, type IncomingMessage as HttpIncoming } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { claimUploads, discardUpload, GONE_TTL_MS, MAX_UPLOAD_FILE_BYTES, peekUpload, stageUpload, sweepUploads } from "../src/web/uploads.js";
+import { claimUploads, discardUpload, clearPartialUploads, GONE_TTL_MS, MAX_UPLOAD_BYTES, MAX_UPLOAD_FILE_BYTES, peekUpload, receiveUpload, stageUpload, sweepUploads, UPLOAD_TTL_MS } from "../src/web/uploads.js";
 import { WebChannel } from "../src/channels/web.js";
 import { WatchBus } from "../src/watch/bus.js";
 import { messageInputSchema, type WebBootstrap } from "../src/web/protocol.js";
-import { buildFilePath, formatFileMarker, MAX_FILE_BYTES } from "../src/channels/fileStore.js";
+import { buildFilePath, formatFileMarker } from "../src/channels/fileStore.js";
+import { MAX_STORED_FILE_BYTES } from "../src/channels/inbound-storage.js";
 import { WebRequestJournal } from "../src/web/request-journal.js";
-import { startWebHttp } from "../src/web/http.js";
+import { startWebHttp, UPLOAD_MIN_BYTES_PER_MS } from "../src/web/http.js";
 import { WebData } from "../src/web/data.js";
 import { webSessionId } from "../src/web/owner.js";
 import type { IncomingMessage } from "../src/channels/types.js";
 import { splitAttachments } from "../web/src/attachments.js";
-import { addFiles, captureSend, filedAttachment, formatSize, pastedFiles, replaceItems, type Attachment , noteText } from "../web/src/uploads.js";
+import { addFiles, captureSend, filedAttachment, formatSize, pastedFiles, replaceItems, uploadLimits, type Attachment , noteText } from "../web/src/uploads.js";
 import { applyRestored, dismissAfterAcceptedSend, missingAttachments, resendAfterDraftChange, resendAfterSend } from "../web/src/pending.js";
 
 const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64");
@@ -46,14 +47,47 @@ describe("staging a non-image file", () => {
     // Images off, files on: a picture goes as a plain file.
     expect(stageUpload(dir, PNG, Date.now(), true, false)).toMatchObject({ kind: "file" });
   });
-  it("the cap is the iMessage channel's inbound file cap; over it is refused as too_large", () => {
-    expect(MAX_UPLOAD_FILE_BYTES).toBe(MAX_FILE_BYTES);
-    expect(() => stageUpload(dir, Buffer.alloc(MAX_FILE_BYTES + 1, 0x61), Date.now(), true)).toThrow(expect.objectContaining({ code: "too_large" }));
-    expect(stageUpload(dir, Buffer.alloc(MAX_FILE_BYTES, 0x61), Date.now(), true).kind).toBe("file");
+  it("the cap is what the inbound file store keeps from the owner", () => {
+    expect(MAX_UPLOAD_FILE_BYTES).toBe(MAX_STORED_FILE_BYTES);
+  });
+});
+
+describe("receiving an upload (web process)", () => {
+  const body = async function* (...parts: Buffer[]) { yield* parts; };
+  const kinds = { images: true, files: true };
+  const bigPng = () => Buffer.concat([PNG, Buffer.alloc(MAX_UPLOAD_BYTES)]);
+  it("tells an image by its first bytes however they are cut up; one too large to show the model is a plain file, whole", async () => {
+    expect(await receiveUpload(dir, body(PNG.subarray(0, 3), PNG.subarray(3, 9), PNG.subarray(9)), kinds)).toMatchObject({ kind: "image", type: "image/png", size: PNG.length });
+    const big = await receiveUpload(dir, body(bigPng().subarray(0, 5), bigPng().subarray(5)), kinds);
+    expect(big).toMatchObject({ kind: "file", size: PNG.length + MAX_UPLOAD_BYTES });
+    expect(readFileSync(join(dir, `${big.uploadId}.bin`)).equals(bigPng())).toBe(true);
+    await expect(receiveUpload(dir, body(bigPng()), { images: true, files: false })).rejects.toMatchObject({ code: "too_large" });
+    await expect(receiveUpload(dir, body(MD), { images: true, files: false })).rejects.toMatchObject({ code: "not_image" });
+    expect(await receiveUpload(dir, body(), kinds)).toMatchObject({ kind: "file", size: 0 });
+  });
+  it("what a killed process left half-received goes at the next start; finished uploads stay", async () => {
+    const { uploadId } = await receiveUpload(dir, body(MD), kinds);
+    writeFileSync(join(`${dir}.partial`, "half"), "x");
+    clearPartialUploads(dir);
+    expect(existsSync(`${dir}.partial`)).toBe(false);
+    expect(readdirSync(dir)).toEqual([`${uploadId}.bin`]);
   });
 });
 
 describe("a message with a file (web channel)", () => {
+  it("files an upload as one plain file once the message is recorded; a refused message gives it back", async () => {
+    const { channel, handled } = setup();
+    const { uploadId } = stageUpload(dir, MD, Date.now(), true);
+    const missing = "0".repeat(32);
+    await expect(channel.receive({ requestId: randomUUID(), text: "", files: [{ id: uploadId, name: "a.mov", type: "video/quicktime" }, { id: missing, name: "b", type: "" }] })).rejects.toMatchObject({ code: "upload_missing" });
+    expect(readdirSync(dir)).toEqual([`${uploadId}.bin`]);
+    await channel.receive({ requestId: randomUUID(), text: "", files: [{ id: uploadId, name: "a.mov", type: "video/quicktime" }] });
+    const filed = statSync(/saved to (\S+)\. /.exec(handled[0].text)![1]);
+    expect(filed.size).toBe(MD.length);
+    expect(filed.nlink).toBe(1);
+    expect(filed.mode & 0o777).toBe(0o644);
+    await channel.stop();
+  });
   it("files a .md exactly as iMessage does: incoming-files/<date>/HHMMSS_web_owner_<name>, and the same [Sent a file …] marker", async () => {
     const { channel, handled, workspace } = setup();
     const { uploadId } = stageUpload(dir, MD, Date.now(), true);
@@ -107,6 +141,30 @@ describe("a message with a file (web channel)", () => {
     expect(handled[0].images).toHaveLength(1);
     expect(handled[0].text).toMatch(/^\[Sent an image, saved to: [^\]]+\] \[Sent a file: a\.md \(text\/markdown, [^)]+\) saved to [^\]]+\]$/);
     await channel.stop();
+  });
+  it("a picture staged as a file for its size is filed as one when a client names it as an image", async () => {
+    const { channel, handled } = setup();
+    const big = stageUpload(dir, PNG, Date.now(), true, false);
+    expect(big.kind).toBe("file");
+    await channel.receive({ requestId: randomUUID(), text: "", images: [big.uploadId] });
+    expect(handled[0].images).toBeUndefined();
+    expect(handled[0].text).toMatch(/^\[Sent a file: image\S* \(image\/png, /);
+    expect(readdirSync(dir)).toEqual([]);
+    await channel.stop();
+  });
+  it("what is being filed outlives the sweep, whatever its age; what was never sent does not", () => {
+    const now = Date.now();
+    const old = new Date(now - UPLOAD_TTL_MS + 1_000);
+    const a = stageUpload(dir, MD, now, true).uploadId;
+    const b = stageUpload(dir, MD, now, true).uploadId;
+    for (const id of [a, b]) utimesSync(join(dir, `${id}.bin`), old, old);
+    const claim = claimUploads(dir, [a], "t")!;
+    sweepUploads(dir, now + 60_000);
+    expect(readdirSync(dir)).toEqual([`${a}.bin.claim-t`]);
+    claim.release();
+  });
+  it("an upload waits to be sent for longer than the slowest one beside it may take", () => {
+    expect(UPLOAD_TTL_MS).toBeGreaterThan(10 * 60_000 + MAX_UPLOAD_FILE_BYTES / UPLOAD_MIN_BYTES_PER_MS);
   });
   it("an id sent as the wrong kind, or files with saveInboundFiles off, refuses the message and moves nothing", async () => {
     const { channel, handled } = setup();
@@ -279,12 +337,33 @@ describe("POST /uploads with files on: the same gate as images", () => {
   const upload = (body: Buffer, override: Record<string, string> = {}, target = webSessionId("dm:owner")) => call(`/api/v1/uploads?targetId=${encodeURIComponent(target)}`, {
     method: "POST", body, headers: { origin: `http://127.0.0.1:${service.port}`, "content-type": "application/octet-stream",
       "x-tomo-csrf": bootstrap.csrfToken, "x-tomo-epoch": EPOCH, ...override } });
+  /** The service's cap on a file here, and the disk space it sees. */
+  const CAP = 100_000;
+  let free: number;
+  const partials = () => (existsSync(`${dir}.partial`) ? readdirSync(`${dir}.partial`) : []);
+  /** An upload sent in pieces with no Content-Length; `hang`: not ended. */
+  const chunked = (parts: Buffer[], { hang = false } = {}) => {
+    let req!: ReturnType<typeof request>;
+    const answer = new Promise<{ status: number; text: string }>((resolve, reject) => {
+      req = request({ host: "127.0.0.1", port: service.port, path: `/api/v1/uploads?targetId=${encodeURIComponent(webSessionId("dm:owner"))}`, method: "POST", agent: false, headers: {
+        "x-tomo-request": "1", "sec-fetch-site": "same-origin", cookie, origin: `http://127.0.0.1:${service.port}`, "content-type": "application/octet-stream",
+        "x-tomo-csrf": bootstrap.csrfToken, "x-tomo-epoch": EPOCH } }, (res) => {
+        let text = ""; res.on("data", (part) => { text += part; }); res.on("end", () => resolve({ status: res.statusCode!, text }));
+      });
+      req.on("error", reject);
+      for (const part of parts) req.write(part);
+      if (!hang) req.end();
+    });
+    answer.catch(() => undefined);
+    return { req, answer };
+  };
   beforeEach(async () => {
     cookie = "";
+    free = 1e12;
     const sessionsDir = join(root, "sessions"), sdkSessionsDir = join(root, "sdk"), assetsDir = join(root, "assets");
     mkdirSync(assetsDir, { recursive: true }); writeFileSync(join(assetsDir, "index.html"), "<!doctype html>");
     service = await startWebHttp(0, { accessToken, assetsDir, data: new WebData({ sessionsDir, sdkSessionsDir, owner: { name: "owner", telegram: ["test-owner"], imessage: [] } }),
-      limits: { bodyMs: 300, uploadMs: 1_500 }, uploadsDir: dir, uploadKinds: { images: true, files: true }, subscribe: () => () => {},
+      limits: { bodyMs: 300, uploadMs: 1_500 }, uploadsDir: dir, uploadKinds: { images: true, files: true }, uploadLimits: { maxFileBytes: CAP, disk: async () => ({ freeBytes: free, totalBytes: 2e12 }) }, subscribe: () => () => {},
       rpc: async (input) => (input.method === "epoch" ? EPOCH : { snapshot: { requests: [], blocks: [] }, replay: null }) });
     const response = await call(`/api/v1/bootstrap?t=${accessToken}`);
     bootstrap = JSON.parse(response.text);
@@ -333,10 +412,37 @@ describe("POST /uploads with files on: the same gate as images", () => {
     expect(ok.status).toBe(201);
     expect(JSON.parse(ok.text)).toMatchObject({ kind: "file", size: MD.length });
     expect((await upload(MD, {}, "someone-else")).status).toBe(403);
-    const big = await upload(Buffer.alloc(MAX_FILE_BYTES + 1, 0x61));
-    expect(big.status).toBe(413);
-    expect(JSON.parse(big.text).error).toBe("too_large");
+    expect(bootstrap.capabilities).toMatchObject({ maxImageBytes: MAX_UPLOAD_BYTES, maxFileBytes: CAP });
+    // Declared too large: refused unread. Found out on the way (chunked, no length): refused, and cut off.
+    for (const declared of [true, false]) {
+      const sent = declared ? undefined : chunked([Buffer.alloc(CAP, 0x61), Buffer.alloc(CAP, 0x61)], { hang: true });
+      const big = await (sent?.answer ?? upload(Buffer.alloc(MAX_UPLOAD_BYTES + 1, 0x61)));
+      if (sent) await new Promise((resolve) => (sent.req.destroyed ? resolve(undefined) : sent.req.once("close", resolve)));
+      expect(big.status).toBe(413);
+      expect(JSON.parse(big.text).error).toBe("too_large");
+    }
     expect(readdirSync(dir)).toHaveLength(1);
+    expect(partials()).toEqual([]);
+  });
+  it("a file is on disk as it arrives, apart from the finished ones, and nothing of it stays when the sender goes away", async () => {
+    const parts = [Buffer.alloc(40_000, 0x61), Buffer.alloc(20_000, 0x62)];
+    const one = chunked(parts, { hang: true }), two = chunked(parts, { hang: true });
+    await vi.waitFor(() => expect(partials().map((name) => statSync(join(`${dir}.partial`, name)).size)).toEqual([60_000, 60_000]));
+    expect(readdirSync(dir)).toEqual([]);
+    one.req.destroy();
+    await vi.waitFor(() => expect(partials()).toHaveLength(1));
+    two.req.end();
+    const done = JSON.parse((await two.answer).text);
+    expect(done).toMatchObject({ kind: "file", size: 60_000 });
+    expect(readFileSync(join(dir, `${done.uploadId}.bin`)).equals(Buffer.concat(parts))).toBe(true);
+    expect(partials()).toEqual([]);
+  });
+  it("refuses a file the disk has no room for, with a reason of its own", async () => {
+    free = 1024;
+    const full = await upload(MD);
+    expect(full.status).toBe(507);
+    expect(JSON.parse(full.text).error).toBe("no_space");
+    expect(readdirSync(dir)).toEqual([]);
   });
   it("GET /uploads/<id> gives a reloaded page back what it staged (an image's bytes, a file's size) — owner session only, never a claimed or unknown one", async () => {
     const image = JSON.parse((await upload(PNG)).text).uploadId as string;
@@ -393,10 +499,10 @@ describe("peekUpload: gone only on the record of it", () => {
     expect(peekUpload(dir, uploadId)).toBeUndefined();
     // Expired but not yet swept (sweeping runs on the next upload): gone, not unsettled.
     const stale = stageUpload(dir, PNG).uploadId;
-    expect(peekUpload(dir, stale, Date.now() + 2 * 60 * 60 * 1000)).toBeUndefined();
+    expect(peekUpload(dir, stale, Date.now() + 2 * UPLOAD_TTL_MS)).toBeUndefined();
     // Expired: swept, and recorded gone.
     const old = stageUpload(dir, PNG).uploadId;
-    sweepUploads(dir, Date.now() + 2 * 60 * 60 * 1000);
+    sweepUploads(dir, Date.now() + 2 * UPLOAD_TTL_MS);
     expect(peekUpload(dir, old, Date.now())).toBeUndefined();
     // A day on, the record swept: still definite, by the id's own date.
     sweepUploads(dir, Date.now() + 24 * 60 * 60 * 1000);
@@ -514,12 +620,16 @@ describe("GET /sessions/<id>/file: a file the owner sent, by its marker's path, 
 
 describe("the page's side", () => {
   const file = (name: string, type: string, size = 10) => ({ name, type, size }) as File;
-  it("with files on, any file may be attached (images still as images); the cap is 32 MB", () => {
+  it("with files on, any file may be attached (images still as images); the caps are the server's", () => {
     let n = 0;
     const make = (f: File): Attachment => ({ key: `k${n++}`, file: f, preview: "", status: "uploading", progress: 0 });
     const out = addFiles([], [file("notes.md", "text/markdown"), file("a.png", "image/png"), file("huge.zip", "application/zip", 33 * 1024 * 1024)], make, { images: true, files: true });
     expect(out.next.map((item) => item.file.name)).toEqual(["notes.md", "a.png"]);
-    expect(noteText(out.note)).toContain("Files must be under 32 MB.");
+    expect(noteText(out.note)).toContain("Files can be at most 32 MB.");
+    const limits = uploadLimits({ screen: false, maxImageBytes: 10, maxFileBytes: 2 * 1024 ** 3 });
+    const raised = addFiles([], [file("long.mov", "video/quicktime", 2 * 1024 ** 3), file("pano.png", "image/png", 11), file("over.mov", "video/quicktime", 2 * 1024 ** 3 + 1)], (picked, image) => ({ ...make(picked), kind: image ? "image" : "file" }), { images: true, files: true }, limits);
+    expect(raised.next.map((item) => [item.file.name, item.kind])).toEqual([["long.mov", "file"], ["pano.png", "file"]]);
+    expect(noteText(raised.note)).toContain("Files can be at most 2 GB.");
     expect(addFiles([], [file("notes.md", "text/markdown")], make).next).toHaveLength(0);
     const md = file("notes.md", "text/markdown");
     expect(pastedFiles([{ kind: "string", type: "text/plain", getAsFile: () => null }, { kind: "file", type: "text/markdown", getAsFile: () => md }])).toEqual([md]);
@@ -532,6 +642,7 @@ describe("the page's side", () => {
     expect(captureSend(items)).toEqual({ keys: ["a", "b"], ids: ["u1"], files: [{ id: "u2", name: "n.md", type: "text/markdown" }], refiled: [] });
     expect(formatSize(820)).toBe("820 B");
     expect(formatSize(14_540)).toBe("14.2 KB");
+    expect(formatSize(1.5 * 1024 ** 3)).toBe("1.5 GB");
   });
   it("the history reads the server's file marker back as a card per file (name, size, and where it was filed, to open it by)", () => {
     const marker = formatFileMarker([

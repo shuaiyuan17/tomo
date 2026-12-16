@@ -1,4 +1,4 @@
-import type { WebFiledFile } from "../../src/web/protocol.js";
+import type { WebBootstrap, WebFiledFile } from "../../src/web/protocol.js";
 import { i18n } from "./i18n/index.js";
 import { deferred, say, type Message } from "./i18n/message.js";
 
@@ -8,12 +8,16 @@ import { deferred, say, type Message } from "./i18n/message.js";
  * (POST /uploads); the message names the finished uploads' ids. Images show
  * as thumbnails and go to the model; any other file shows as a chip and is
  * filed for the agent by path (as iMessage's are).
- * Limits mirror the server's (src/web/uploads.ts).
+ * The size limits are the server's, told in bootstrap (see uploadLimits).
  */
 export const MAX_ATTACHMENTS = 6;
-export const MAX_ATTACHMENT_BYTES = 20 * 1024 * 1024;
-/** Non-image files: the server's MAX_UPLOAD_FILE_BYTES (the iMessage inbound file cap). */
-export const MAX_FILE_BYTES = 32 * 1024 * 1024;
+/** The largest upload the server takes as an image, and as any other file. */
+export interface UploadLimits { image: number; file: number }
+/** A server that does not say (an older one): what those took. */
+const OLDER_LIMITS: UploadLimits = { image: 20 * 1024 * 1024, file: 32 * 1024 * 1024 };
+export function uploadLimits(capabilities: WebBootstrap["capabilities"]): UploadLimits {
+  return { image: capabilities?.maxImageBytes ?? OLDER_LIMITS.image, file: capabilities?.maxFileBytes ?? OLDER_LIMITS.file };
+}
 const TYPES = new Set(["image/png", "image/jpeg", "image/gif", "image/webp", "image/heic", "image/heif"]);
 
 export type AttachmentStatus = "uploading" | "done" | "failed";
@@ -71,28 +75,28 @@ export function dragHasFiles(types: ArrayLike<string> | null | undefined): boole
 }
 
 /**
- * Add files to the tray: images (each at most MAX_ATTACHMENT_BYTES) and,
- * with `allow.files`, any other file (at most MAX_FILE_BYTES), at most
- * MAX_ATTACHMENTS in all. Returns what was kept and a note for the rest.
+ * Add files to the tray: images and, with `allow.files`, any other file
+ * (each within `limits`), at most MAX_ATTACHMENTS in all. Returns what was
+ * kept and a note for the rest.
  */
-export function addFiles(current: readonly Attachment[], files: readonly File[], make: (file: File) => Attachment,
-  allow: { images?: boolean; files?: boolean } = { images: true }):
+export function addFiles(current: readonly Attachment[], files: readonly File[], make: (file: File, image: boolean) => Attachment,
+  allow: { images?: boolean; files?: boolean } = { images: true }, limits: UploadLimits = OLDER_LIMITS):
   { next: Attachment[]; added: Attachment[]; note: Message[] } {
   const added: Attachment[] = [];
   let skippedType = 0, skippedSize = 0, skippedFileSize = 0, skippedCount = 0;
   for (const file of files) {
-    // Images off but files on: a picture goes as a plain file.
-    const image = allow.images !== false && isAttachableImage(file);
+    // Images off but files on, or one too large to show the model: a picture goes as a plain file (the server does the same).
+    const image = allow.images !== false && isAttachableImage(file) && (!allow.files || file.size <= limits.image);
     if (!image && !allow.files) { skippedType++; continue; }
-    if (image && file.size > MAX_ATTACHMENT_BYTES) { skippedSize++; continue; }
-    if (!image && file.size > MAX_FILE_BYTES) { skippedFileSize++; continue; }
+    if (image && file.size > limits.image) { skippedSize++; continue; }
+    if (!image && file.size > limits.file) { skippedFileSize++; continue; }
     if (current.length + added.length >= MAX_ATTACHMENTS) { skippedCount++; continue; }
-    added.push(make(file));
+    added.push(make(file, image));
   }
   const notes = [
     skippedCount ? (allow.files ? deferred.t("chat:attach.maxAttachments", { count: MAX_ATTACHMENTS }) : deferred.t("chat:attach.maxImages", { count: MAX_ATTACHMENTS })) : null,
-    skippedSize ? deferred.t("chat:attach.imageSize", { mb: MAX_ATTACHMENT_BYTES / 1024 / 1024 }) : null,
-    skippedFileSize ? deferred.t("chat:attach.fileSize", { mb: MAX_FILE_BYTES / 1024 / 1024 }) : null,
+    skippedSize ? deferred.t("chat:attach.imageSize", { size: formatLimit(limits.image) }) : null,
+    skippedFileSize ? deferred.t("chat:attach.fileSize", { size: formatLimit(limits.file) }) : null,
     skippedType ? deferred.t("chat:attach.types") : null,
   ].filter((note): note is Message => note !== null);
   return { next: [...current, ...added], added, note: notes };
@@ -191,5 +195,8 @@ export function filedAttachment(key: string, filed: WebFiledFile): Attachment {
 /** A byte count as a chip shows it — the same form as the server's file marker (fileStore formatBytes: "820 B", "14.2 KB"). */
 export function formatSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
-  return bytes < 1024 * 1024 ? `${(bytes / 1024).toFixed(1)} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+  if (bytes < 1024 ** 2) return `${(bytes / 1024).toFixed(1)} KB`;
+  return bytes < 1024 ** 3 ? `${(bytes / 1024 ** 2).toFixed(1)} MB` : `${(bytes / 1024 ** 3).toFixed(1)} GB`;
 }
+/** A limit as a sentence shows it: "20 MB", "2 GB". */
+const formatLimit = (bytes: number) => formatSize(bytes).replace(".0 ", " ");

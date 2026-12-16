@@ -297,9 +297,16 @@ function parseUrl(text: string): URL | null {
   }
 }
 
-/** The environment for `claude auth login`: ours, asking for the full sign-in link. */
+/**
+ * The environment for `claude auth login` behind /login: ours, asking for the
+ * full sign-in link, and for no browser window. The owner asked from a chat
+ * and opens the link there; nobody may be at this machine. The CLI has no
+ * switch for that, but it opens the page with the program BROWSER names, and
+ * `true` does nothing. It prints the link either way. (`tomo login`, in a
+ * terminal, runs the CLI itself and still opens the browser.)
+ */
 export function claudeLoginEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
-  return { ...childEnv(env), [FULL_SIGN_IN_LINK_ENV]: "1" };
+  return { ...childEnv(env), [FULL_SIGN_IN_LINK_ENV]: "1", BROWSER: "true" };
 }
 
 export function verifyClaudeLogin(): Promise<void> {

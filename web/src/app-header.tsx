@@ -8,7 +8,7 @@ import { Separator } from "@/components/ui/separator";
 import { Tip } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import type { useWeb } from "./use-web.js";
-import { BADGE, INSTANT_EXIT, useSettled } from "./motion.js";
+import { badgeMotion, INSTANT_EXIT, useSettled } from "./motion.js";
 import { useTranslation } from "./i18n/index.js";
 
 /** Keys this file picks at runtime, from a literal map (tests/i18n-catalogs.test.ts). */
@@ -87,7 +87,7 @@ export const AppHeader = memo(function AppHeader({ headerRef, title, menu, chat,
       <ToggleButton toggle={tasks} controls="tasks-rail" title={t("header.tasks")} label={tasks.running ? t("header.tasksRunning", { count: tasks.running }) : t("header.tasks")}>
         <ListChecks strokeWidth={1.75} />
         <AnimatePresence initial={false}>{tasks.running > 0 && <m.span key="badge" aria-hidden="true" data-testid="tasks-badge"
-          initial={settled ? BADGE.initial : false} animate={BADGE.animate} exit={settled ? BADGE.exit : INSTANT_EXIT}
+          {...badgeMotion()} {...(settled ? undefined : { initial: false, exit: INSTANT_EXIT })}
           className="absolute -top-0.5 -right-0.5 min-w-4 rounded-full bg-primary px-1 text-center text-[10px] leading-4 font-semibold text-primary-foreground ring-2 ring-background"><RollingCount value={tasks.running} quiet={!settled} /></m.span>}</AnimatePresence>
       </ToggleButton>
       {screen && <ToggleButton toggle={screen} controls="screen-window" title={t("header.screen")} label={t("header.screenLabel")}><Monitor strokeWidth={1.75} /></ToggleButton>}

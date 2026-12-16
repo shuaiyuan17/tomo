@@ -6,7 +6,7 @@ import { Text } from "./markdown.js";
 import { PREVIEW_LIMIT, previewKind, previewText, splitMessage, type SentFile } from "./attachments.js";
 import { formatSize } from "./uploads.js";
 import { trapTab } from "./layers.js";
-import { FADE, pointerVelocity, SPRING, useMountedFor } from "./motion.js";
+import { entrance, FADE, pointerVelocity, SPRING, useMountedFor } from "./motion.js";
 import type { ReplyContext } from "./reply.js";
 import { splitThinking } from "./thinking.js";
 import { Thinking } from "./tool-calls.js";
@@ -311,7 +311,7 @@ function Slide({ src, alt, turn, onCurrent, onTap }: { src: string; alt: string;
   const present = useIsPresent();
   useLayoutEffect(() => { if (present) onCurrent(x); }, [present, x, onCurrent]);
   return <m.img src={src} alt={alt} draggable={false} data-current={present || undefined} aria-hidden={present ? undefined : true}
-    variants={SLIDE} custom={turn} initial="enter" animate="center" exit="exit" style={{ x }}
+    variants={SLIDE} custom={turn} initial={entrance("enter")} animate="center" exit="exit" style={{ x }}
     onClick={(e) => { e.stopPropagation(); onTap(); }}
     className="[grid-area:1/1] max-h-[90vh] max-w-[92vw] rounded-lg object-contain shadow-2xl select-none" />;
 }

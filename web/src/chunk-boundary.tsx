@@ -10,15 +10,18 @@ import { reloadNow, reloadWhenSafe } from "./safe-reload.js";
 const WAIT_SHOWN_MS = 1_000;
 /** And this late, it says what it is waiting for. No Reload button: with the server away that would lose the page. */
 const WAIT_SAID_MS = 12_000;
+/** What a placeholder says under its mark: for a screen reader at once, for everyone when the wait is long. */
+export function WaitNote({ label }: { label: string }) {
+  const [said, setSaid] = useState(false);
+  useEffect(() => { const timer = setTimeout(() => setSaid(true), WAIT_SAID_MS); return () => clearTimeout(timer); }, []);
+  return said ? <p className="m-0 max-w-80">{i18n.t("common:chunk.waiting")}</p> : <span className="sr-only">{label}</span>;
+}
 function Waiting({ className }: { className?: string }) {
-  const [wait, setWait] = useState<"" | "shown" | "said">("");
-  useEffect(() => {
-    const timers = [setTimeout(() => setWait("shown"), WAIT_SHOWN_MS), setTimeout(() => setWait("said"), WAIT_SAID_MS)];
-    return () => timers.forEach(clearTimeout);
-  }, []);
-  return wait ? <div role="status" className={cn("flex flex-col items-center justify-center gap-3 p-6 text-center text-[13px] text-muted-foreground", className)}>
+  const [shown, setShown] = useState(false);
+  useEffect(() => { const timer = setTimeout(() => setShown(true), WAIT_SHOWN_MS); return () => clearTimeout(timer); }, []);
+  return shown ? <div role="status" className={cn("flex flex-col items-center justify-center gap-3 p-6 text-center text-[13px] text-muted-foreground", className)}>
     <Mark className="size-10 animate-pulse stroke-[1.5] opacity-40" />
-    {wait === "said" ? <p className="m-0 max-w-80">{i18n.t("common:chunk.waiting")}</p> : <span className="sr-only">{i18n.t("common:state.loading")}</span>}</div> : null;
+    <WaitNote label={i18n.t("common:state.loading")} /></div> : null;
 }
 
 /**

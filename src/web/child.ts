@@ -33,6 +33,8 @@ function send(value: unknown) {
 // process has no log): enumerated fields only, never a path or file text.
 setUnreadableReporter((report) => { try { send({ type: "transcript_unreadable", ...report }); } catch { /* daemon gone */ } });
 
+/** A rebuild may still be writing its files when its index.html is first served. */
+const NEW_BUNDLE_SETTLE_MS = 2_000;
 let keeping = Promise.resolve();
 /**
  * For the pages open now, once an upgrade has replaced this bundle: at start,
@@ -99,7 +101,7 @@ process.on("message", (value: Message) => {
     // and the daemon thread does no image work. Same user and GUI session as
     // the daemon (this process is its child), so the same Screen Recording grant.
     ...(process.platform === "darwin" ? { screen: new ScreenLoop(macScreenSource()) } : {}),
-    assetsDir: value.options.assetsDir, keptAssetsDir: keptAssetsDir(value.options.tomoHome), onNewBundle: () => keepBundle(value.options),
+    assetsDir: value.options.assetsDir, keptAssetsDir: keptAssetsDir(value.options.tomoHome), onNewBundle: () => { setTimeout(() => keepBundle(value.options), NEW_BUNDLE_SETTLE_MS).unref(); },
     subscribe(fn) { subscribers.add(fn); return () => { subscribers.delete(fn); }; },
     rpc(input: Rpc, timeoutMs = rpcTimeoutMs(input.method)) {
       if (pending.size >= 32) return Promise.reject(new WebError(429, "rpc_limit"));

@@ -538,11 +538,23 @@ it("the embedded page draws the same room from messages alone, with no request a
   await send({ v: 1, type: "room", revision: "r1", scene, status: status() });
   await browserExpect.poll(async () => (await said()).map((m) => m.type), { timeout: 30_000 }).toEqual(expect.arrayContaining(["need", "drawn"]));
   expect((await said()).find((m) => m.type === "need")).toMatchObject({ name: "art.svg", revision: "r1" });
-  const before = await page.screenshot();
   const art = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="80" height="60"><rect width="80" height="60" fill="#ff0000"/></svg>').toString("base64");
   await send({ v: 1, type: "picture", revision: "r1", name: "art.svg", data: `data:image/svg+xml;base64,${art}` });
-  await page.waitForTimeout(1_000);
-  expect((await page.screenshot()).equals(before)).toBe(false);
+  // The picture is the one all-red thing in the room: count its pixels, in a page that may read them.
+  const reader = await context.newPage();
+  const red = async () => {
+    const shot = (await page.screenshot()).toString("base64");
+    return reader.evaluate(async (data) => {
+      const image = new Image(); image.src = `data:image/png;base64,${data}`; await image.decode();
+      const canvas = document.createElement("canvas"); canvas.width = image.width; canvas.height = image.height;
+      const context = canvas.getContext("2d")!; context.drawImage(image, 0, 0);
+      const { data: px } = context.getImageData(0, 0, canvas.width, canvas.height);
+      let count = 0;
+      for (let i = 0; i < px.length; i += 4) if (px[i] > 90 && px[i + 1] < px[i] * 0.2 && px[i + 2] < px[i] * 0.2) count++;
+      return count;
+    }, shot);
+  };
+  await browserExpect.poll(red, { timeout: 10_000 }).toBeGreaterThan(2_000);
   expect(await page.locator("#room").boundingBox()).toEqual({ x: 0, y: 0, width: 390, height: 700 });
   expect(await page.evaluate(() => (window as unknown as { violations: string[] }).violations)).toEqual([]);
   expect(requests).toHaveLength(1);

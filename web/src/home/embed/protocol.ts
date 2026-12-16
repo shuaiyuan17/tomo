@@ -37,8 +37,11 @@ export const homeStatusSchema: z.ZodType<HomeStatus> = z.object({
 
 /** App → page. */
 export const toPageSchema = z.discriminatedUnion("type", [
-  /** GET /api/v1/home: a new revision builds the room again; the same one only brings the status. */
-  z.object({ v, type: z.literal("room"), revision, scene: homeSceneSchema, status: homeStatusSchema }).strict(),
+  /**
+   * GET /api/v1/home: a new revision builds the room again; the same one only brings the status.
+   * `heardAgoMs`: how long ago the app heard the status, when it hands on one it kept (the page was loaded again).
+   */
+  z.object({ v, type: z.literal("room"), revision, scene: homeSceneSchema, status: homeStatusSchema, heardAgoMs: z.number().int().min(0).optional() }).strict(),
   /** A `home-status` event. */
   z.object({ v, type: z.literal("status"), status: homeStatusSchema }).strict(),
   /** A picture the page asked for (`need`); null when there is none to be had. */

@@ -127,6 +127,7 @@ An app with its own connection to Tomo (the iOS app, over its built-in Tailscale
 - `GET /api/v1/home/page` serves it to a logged-in client, with the checks of every other read. The bootstrap's `capabilities.homePage` is the SHA-256 of its bytes: the version an app caches it under and checks it against. Absent (an older Tomo, or a build without the page): the app shows no way to the room.
 - The app reads `GET /api/v1/home`, its pictures and the `home` / `home-status` events over its own connection and hands them in. Both sides check every message; the page's side is `embed/protocol.ts` (zod, strict, `v: 1`). App to page, `window.tomoHome.receive(message)`: `room`, `status`, `picture`, `display` (theme, locale, insets, paused, reduced motion, frame cap, readings), `reset-view`. Page to app, the `tomoHome` message handler: `ready`, `need` (a picture by name), `drawn`, `view`, `failed`, `refused`, `stats`. A new kind of message or field needs a new `v` or a page that still works for the old app.
 - The page draws the room only: names, status and controls are the app's. The room fills the page to its edges; `insets` is where the app's controls lie, and the camera frames the room inside them.
+- A status the app kept, handed on after the page was loaded again, carries `heardAgoMs`, so "idle 20 min" stays true. Paused, the page still redraws once when its size or display changes.
 - `home_check` still gets its picture only from a browser: the app's `GET /home` counts as "a browser has the home open", but no app answers `home-look` yet.
 
 ## The Shelf

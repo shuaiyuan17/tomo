@@ -58,7 +58,7 @@ describe("the embedded room", () => {
     vi.useFakeTimers();
     clock = NOW; said = []; calls = []; dom = elements();
     const note = (name: string) => (...args: unknown[]) => { calls.push([name, ...args]); };
-    stage = { setScene: note("setScene"), setState: note("setState"), setBackdrop: note("setBackdrop"), setInsets: note("setInsets"), resize: note("resize"), pause: note("pause"), resume: note("resume"),
+    stage = { setScene: note("setScene"), setState: note("setState"), setBackdrop: note("setBackdrop"), setInsets: note("setInsets"), resize: note("resize"), redraw: note("redraw"), pause: note("pause"), resume: note("resume"),
       invalidate: note("invalidate"), resetView: note("resetView"), isMoved: () => true, maxFps: Infinity, reducedMotion: false, onFrame: undefined, onView: undefined } as Stage;
   });
   afterEach(() => { vi.useRealTimers(); });
@@ -111,6 +111,12 @@ describe("the embedded room", () => {
     page.receive(display({ locale: "en" }));
     expect(states().at(-1)!.values.idle).toMatch(/20 min/);
   });
+  it("counts a status the app kept from when the app heard it", () => {
+    const page = open();
+    page.receive(display());
+    page.receive(room({ status: status({ idleSince: 5_000 - 20 * 60_000 }), heardAgoMs: 10 * 60_000 }));
+    expect(states().at(-1)!.values.idle).toMatch(/30 min/);
+  });
   it("asks for a picture and hands it over once, for the revision it belongs to", async () => {
     const page = open();
     page.receive(display()); page.receive(room());
@@ -133,7 +139,9 @@ describe("the embedded room", () => {
     const page = open();
     page.receive(display()); page.receive(room());
     page.receive(display({ paused: true }));
-    expect(calls.at(-1)![0]).toBe("pause");
+    expect(calls.slice(-2).map(([name]) => name)).toEqual(["pause", "redraw"]);
+    page.resize();
+    expect(calls.slice(-2).map(([name]) => name)).toEqual(["resize", "redraw"]);
     expect(vi.getTimerCount()).toBe(0);
     page.receive({ v: 1, type: "status", status: status({ working: true, at: 7_000 }) });
     const before = states().length;
@@ -161,8 +169,11 @@ describe("the embedded room", () => {
     stage.onFrame!(4, 0); stage.onFrame!(6, 33.3);
     vi.advanceTimersByTime(1_000);
     expect(said.at(-1)).toEqual({ v: 1, type: "stats", fps: 2, cpuMs: 5, worstMs: 33.3, width: 780, height: 1400 });
-    page.receive(display());
+    page.receive(display({ stats: true, paused: true }));
     const before = said.length;
+    vi.advanceTimersByTime(3_000);
+    expect(said).toHaveLength(before);
+    page.receive(display());
     vi.advanceTimersByTime(5_000);
     expect(said).toHaveLength(before);
   });

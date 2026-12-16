@@ -19,7 +19,7 @@ export interface RoomElements {
   /** Holds the canvas, edge to edge. */
   box: { clientWidth: number; clientHeight: number };
 }
-type Stage = Pick<HomeStage, "setScene" | "setState" | "setBackdrop" | "setInsets" | "resize" | "pause" | "resume" | "invalidate" | "resetView" | "isMoved" | "maxFps" | "reducedMotion" | "onFrame" | "onView">;
+type Stage = Pick<HomeStage, "setScene" | "setState" | "setBackdrop" | "setInsets" | "resize" | "redraw" | "pause" | "resume" | "invalidate" | "resetView" | "isMoved" | "maxFps" | "reducedMotion" | "onFrame" | "onView">;
 export type MakeStage = (pictures: (name: string, revision: string) => Promise<string>) => Stage;
 
 interface Waiting { resolve(url: string): void; reject(): void }
@@ -63,7 +63,10 @@ export class EmbeddedRoom {
     if (this.stage) this.take(parsed.data, this.stage);
   }
 
-  resize(): void { this.stage?.resize(this.elements.box.clientWidth, this.elements.box.clientHeight); }
+  resize(): void {
+    this.stage?.resize(this.elements.box.clientWidth, this.elements.box.clientHeight);
+    if (this.paused) this.stage?.redraw(); // a new size clears the canvas, and the app may still show it
+  }
 
   /** The drawing context went away: the app loads the page again. */
   lost(): void { this.tell({ v: EMBED_PROTOCOL, type: "failed", reason: "lost" }); }
@@ -71,7 +74,7 @@ export class EmbeddedRoom {
   private take(message: ToPage, stage: Stage): void {
     switch (message.type) {
       case "room":
-        this.hear(message.status);
+        this.hear(message.status, message.heardAgoMs);
         if (message.revision !== this.room?.revision) {
           for (const waiting of this.waiting.values()) waiting.reject();
           this.waiting.clear();
@@ -102,7 +105,7 @@ export class EmbeddedRoom {
         stage.setInsets(message.insets);
         this.measure(message.stats);
         this.paused = message.paused;
-        if (message.paused) stage.pause(); else { stage.resume(); stage.invalidate(); }
+        if (message.paused) { stage.pause(); stage.redraw(); } else { stage.resume(); stage.invalidate(); }
         this.evaluate();
         return;
       }
@@ -110,8 +113,8 @@ export class EmbeddedRoom {
     }
   }
 
-  private hear(status: HomeStatus): void {
-    this.status = newerStatus(this.status, localizeHomeStatus(status, this.now()));
+  private hear(status: HomeStatus, agoMs = 0): void {
+    this.status = newerStatus(this.status, localizeHomeStatus(status, this.now() - agoMs));
   }
 
   /** Hands the stage what holds now, if it changed, and comes back when time alone may change it (never while paused). */
@@ -151,6 +154,7 @@ export class EmbeddedRoom {
     if (this.statsTimer) clearInterval(this.statsTimer);
     this.frames = [];
     this.statsTimer = on ? setInterval(() => {
+      if (this.paused) { this.frames = []; return; }
       const frames = this.frames.splice(0);
       const tenth = (value: number) => Math.round(value * 10) / 10;
       this.tell({ v: EMBED_PROTOCOL, type: "stats", fps: frames.length, cpuMs: tenth(frames.reduce((sum, frame) => sum + frame.cpuMs, 0) / (frames.length || 1)),

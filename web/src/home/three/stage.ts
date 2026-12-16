@@ -536,7 +536,7 @@ export class HomeStage {
     // Draw now, not on the next frame: setSize clears the canvas, and the observer that calls this runs
     // after this frame's animation callbacks but before its paint. Waiting would paint the room black for
     // a frame on every resize, and for the whole of a side panel's slide (which resizes it each frame).
-    if (this.home && !this.paused && !this.disposed) this.renderer.render(this.scene, this.camera);
+    if (!this.paused) this.redraw();
     this.invalidate();
   }
 
@@ -549,6 +549,10 @@ export class HomeStage {
     this.fit();
     this.invalidate();
   }
+  /** The room as it stands, at once, paused or not (an app may show it while it holds it still). */
+  redraw(): void {
+    if (this.home && !this.disposed) this.renderer.render(this.scene, this.camera);
+  }
   /** The part of the canvas inside the insets. */
   private inner(): { width: number; height: number } {
     return { width: Math.max(1, this.width - this.insets.left - this.insets.right), height: Math.max(1, this.height - this.insets.top - this.insets.bottom) };
@@ -560,6 +564,8 @@ export class HomeStage {
     if (width === this.width && height === this.height) this.camera.clearViewOffset();
     else this.camera.setViewOffset(width, height, -left, -top, this.width, this.height);
     this.camera.updateProjectionMatrix();
+    // The controls measure a pan against the whole canvas: the room stays under the fingers.
+    this.controls.panSpeed = this.height / height;
   }
 
   /**
@@ -711,6 +717,7 @@ export class HomeStage {
     if (this.frame || this.paused || this.disposed) return;
     this.frame = requestAnimationFrame((time) => this.tick(time));
   }
+  private drawnAt = -1;
   private tick(time: number): void {
     this.frame = 0;
     if (this.paused || this.disposed) return;
@@ -719,6 +726,9 @@ export class HomeStage {
     const ambient = !this.fast && !this.cameraGlide && now >= this.fastUntil;
     const cap = ambient ? Math.min(30, this.maxFps / 2) : this.maxFps;
     if (this.lastTime && now - this.lastTime < 1 / cap - 0.004) { this.invalidate(); return; }
+    // A view turned with no glide (reduced motion) comes to rest between two moves of the finger: a set cap holds there too.
+    if (Number.isFinite(this.maxFps) && now >= this.drawnAt && now - this.drawnAt < 1 / this.maxFps - 0.004) { this.invalidate(); return; }
+    this.drawnAt = now;
     const sinceLast = this.lastTime ? (now - this.lastTime) * 1000 : 0;
     const dt = this.lastTime ? Math.min(0.1, Math.max(0, now - this.lastTime)) : 1 / 60;
     this.lastTime = now;

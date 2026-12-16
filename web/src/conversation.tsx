@@ -9,13 +9,15 @@ import { ChatRow, ChatScroller, type ChatScrollerHandle } from "./chat-scroller.
 import { awaitingOutput, chatRows, rowId } from "./chat-rows.js";
 import { Composer, type ComposerHandle } from "./composer.js";
 import { DayDivider, HistorySkeleton, LiveReply, parseHistory, PendingMessage, RecordedMessage, rowHidden, ThinkingDots, type RowActions, type SentAttachments } from "./conversation-rows.js";
-import { blockKey, interleave, messageKey, pendingKey, type ToolBlock } from "./inline-tools.js";
+import { blockKey, interleave, messageKey, NO_TOOLS, pendingKey, type ToolBlock } from "./inline-tools.js";
 import { trapTab } from "./layers.js";
 import { dayDividers, metaShown, previousShown, type MetaStamp } from "./message-meta.js";
 
-import { resumeDelay, useAppeared, useWaitShown } from "./motion.js";
+import { useAppeared, useWaitShown } from "./motion.js";
 import { awaitingOwner, pendingUserMessages, recordedReplyIds } from "./pending.js";
 import { reactionState, type ShownReaction } from "./reactions.js";
+import { dropSentPreviews } from "./sent-pictures.js";
+import { useSettledHistory } from "./settled-history.js";
 import { ToolsUnreadableNote, TurnBlock } from "./tool-calls.js";
 import { dragHasFiles, imageFiles } from "./uploads.js";
 import type { useHistory } from "./use-history.js";
@@ -33,10 +35,15 @@ function metaProps(previous: MetaStamp | undefined, current: MetaStamp): { showT
   return { showTime: shown.time, showChannel: shown.channel };
 }
 
-function revokeSentImages(entry?: SentAttachments) {
+function revokeSentImages(requestId: string, entry?: SentAttachments) {
   if (!entry?.images) return;
+  dropSentPreviews(requestId);
   for (const url of entry.images) URL.revokeObjectURL(url);
 }
+/** How long the recorded bubble may still show the local copy of its picture (the server's loads over it). */
+const PREVIEW_GRACE_MS = 10_000;
+/** The longest a bubble waits for its send to be answered; then it shows, the draft still in the composer. */
+const HOLD_MS = 400;
 
 /**
  * The selected conversation: its recorded history with the tool calls
@@ -61,7 +68,8 @@ export const Conversation = memo(function Conversation({ store, agent, session, 
   const sessionActivity = useWebSelector(store, (s) => s.activity[sessionId] ?? "");
   const revision = useWebSelector(store, (s) => s.revision);
 
-  const { history, status: historyStatus, reload, loadOlder } = loaded;
+  const { status: historyStatus, reload, loadOlder } = loaded;
+  const history = useSettledHistory(loaded.history, allBlocks);
   // The rows rise in with the page's entrance when they are there in its first moment.
   const intro = useIntro(!!sessionId && historyStatus !== "loading");
   // A history that kept its skeleton on screen fades in once it is there (a quick one is simply there).
@@ -108,8 +116,18 @@ export const Conversation = memo(function Conversation({ store, agent, session, 
   sentRef.current = sent;
   // Revoke any remaining preview ObjectURLs when the conversation unmounts.
   useEffect(() => () => {
-    for (const entry of Object.values(sentRef.current)) revokeSentImages(entry);
+    for (const [id, entry] of Object.entries(sentRef.current)) revokeSentImages(id, entry);
   }, []);
+  // The request this tab is sending: the stream can show it before the send is answered, and its bubble
+  // waits (a moment at most) so that it comes in the same frame as the draft leaves the composer.
+  // A ref: holding one changes nothing on screen (the whole conversation would render again for it); letting go does.
+  const held = useRef<{ id: string; timer: ReturnType<typeof setTimeout> } | null>(null);
+  const [letGo, setLetGo] = useState(0);
+  const onSending = useCallback((requestId: string | null) => {
+    if (held.current) { clearTimeout(held.current.timer); held.current = null; setLetGo((n) => n + 1); }
+    if (requestId) held.current = { id: requestId, timer: setTimeout(() => { held.current = null; setLetGo((n) => n + 1); }, HOLD_MS) };
+  }, []);
+  useEffect(() => () => clearTimeout(held.current?.timer), []);
 
   const [confirmDismiss, setConfirmDismiss] = useState<string | null>(null);
   // A quoted message briefly highlights when its reply's quote is clicked.
@@ -170,7 +188,8 @@ export const Conversation = memo(function Conversation({ store, agent, session, 
       for (const id of stale) {
         if (!(id in old)) continue;
         if (!next) next = { ...old };
-        revokeSentImages(next[id]);
+        const entry = next[id];
+        if (entry?.images) setTimeout(() => revokeSentImages(id, entry), PREVIEW_GRACE_MS);
         delete next[id];
       }
       return next ?? old;
@@ -204,7 +223,8 @@ export const Conversation = memo(function Conversation({ store, agent, session, 
   }), [history.messages, parsed, pilled, requestById]);
   // Rows of the scroller (see chat-rows.ts); the running turn's calls and reply ride in the last one.
   const hasLiveTail = timeline.trailing.length > 0 || blocks.length > 0;
-  const rows = useMemo(() => chatRows(timeline.entries, pendingUsers, hasLiveTail), [timeline.entries, pendingUsers, hasLiveTail]);
+  const rows = useMemo(() => chatRows(timeline.entries, pendingUsers, hasLiveTail)
+    .filter((row) => !held.current || hasLiveTail || row.id !== pendingKey({ requestId: held.current.id })), [timeline.entries, pendingUsers, hasLiveTail, letGo]); // eslint-disable-line react-hooks/exhaustive-deps -- `letGo` stands in for the ref `held`
   // Until the running turn shows a step or a word, dots hold its place under the last message
   // (they ride in its row and never make one: an empty conversation keeps its greeting).
   const thinking = historyStatus !== "loading" && awaitingOutput(turnActive, timeline.trailing.length, blocks.length);
@@ -212,7 +232,8 @@ export const Conversation = memo(function Conversation({ store, agent, session, 
   // New rows and new reply blocks rise in as they arrive; what the conversation opened with (a load, a
   // reload, "Load earlier") never does. The entrance is the ROW's: a sent message keeps its row from
   // pending bubble to recorded message, so recording it mid-rise swaps the bubble inside, not the animation.
-  const settled = historyStatus === "ready" || historyStatus === "loading-older";
+  // Once its first page is there, also while a later read of it fails: what comes then is as new.
+  const settled = historyStatus !== "loading" && (historyStatus !== "error" || history.revision !== undefined || history.messages.length > 0);
   const scope = `${sessionId}:${history.revision ?? ""}`; // A rewritten history is a fresh transcript (as for the scroller below).
   const rowIds = useMemo(() => rows.map((row) => row.id), [rows]);
   const blockIds = useMemo(() => blocks.map((block) => block.id), [blocks]);
@@ -220,31 +241,16 @@ export const Conversation = memo(function Conversation({ store, agent, session, 
   const appearedBlocks = useAppeared(blockIds, scope, settled);
   // The running turn's steps rise in as they come too (the first often takes over from the dots).
   const trailingIds = useMemo(() => timeline.trailing.map((block) => block.key), [timeline.trailing]);
-  const appearedSteps = useAppeared(trailingIds, scope, settled);
-  // A reply that was shown streaming in does not rise a second time when it is recorded: the recorded
-  // message carries on the entrance its first block began (often still under way: a short reply is
-  // recorded a moment after its block shows), or is simply there once that is over. One recorded
-  // before any block of it was shown rises as any new message does.
-  // A turn's blocks share one key, and the FIRST block's time is the one kept: resuming from a later
-  // block's would fade the whole recorded message, earlier blocks included, a second time. So a late
-  // block still rising when the turn is recorded ends its rise there (it is simply shown).
-  const streamed = useRef({ scope, shownAt: new Map<string, number>(), resumed: new Map<string, number | null>() });
-  if (streamed.current.scope !== scope) streamed.current = { scope, shownAt: new Map(), resumed: new Map() };
+  const appearedSteps = useAppeared(trailingIds, scope, settled && tools !== NO_TOOLS); // (They are read after the messages.)
+  // A reply that was shown streaming in does not rise a second time when it is recorded (its blocks have
+  // finished coming in by then: settled-history.ts). One recorded before any block of it was shown rises
+  // as any new message does.
+  const streamed = useRef({ scope, keys: new Set<string>() });
+  if (streamed.current.scope !== scope) streamed.current = { scope, keys: new Set() };
   const liveKeys = useMemo(() => blocks.map(blockKey).join("\n"), [blocks]);
-  useEffect(() => {
-    const { shownAt } = streamed.current;
-    for (const key of liveKeys ? liveKeys.split("\n") : []) if (!shownAt.has(key)) shownAt.set(key, performance.now());
-  }, [liveKeys, scope]); // `scope`: a rewritten history starts the record afresh while a block may still be showing.
-  /** A row's entrance: undefined for none, else its animation-delay in ms (0, or negative to carry one on). */
-  const entrance = (row: (typeof rows)[number]): number | undefined => {
-    if (!appearedRows.has(row.id)) return undefined;
-    const shownAt = row.kind === "message" && row.message.role === "assistant" ? streamed.current.shownAt.get(row.key) : undefined;
-    if (shownAt === undefined) return 0;
-    // Decided once, when the row first renders: the delay must not move while the animation runs.
-    const { resumed } = streamed.current;
-    if (!resumed.has(row.id)) resumed.set(row.id, resumeDelay(shownAt, performance.now()));
-    return resumed.get(row.id) ?? undefined;
-  };
+  useEffect(() => { for (const key of liveKeys ? liveKeys.split("\n") : []) streamed.current.keys.add(key); }, [liveKeys, scope]); // `scope`: a rewritten history starts the record afresh while a block may still be showing.
+  const enters = (row: (typeof rows)[number]) => appearedRows.has(row.id)
+    && !(row.kind === "message" && row.message.role === "assistant" && streamed.current.keys.has(row.key));
   const today = useToday();
   const dividers = useMemo(
     () => dayDividers(rows.map((row) => row.kind === "message" ? { at: row.message.timestamp } : { at: row.kind === "pending" ? row.request.timestamp : undefined, late: true })),
@@ -313,14 +319,14 @@ export const Conversation = memo(function Conversation({ store, agent, session, 
         <KeyRound aria-hidden="true" className="mb-4 size-12 text-muted-foreground" strokeWidth={1.25} />
         <h2 className="mt-2 mb-3 font-serif text-[28px] font-normal">{i18n.t("common:connection.locked")}</h2>
         <p className="m-0 text-sm leading-relaxed text-muted-foreground [&_code]:font-mono [&_code]:text-[0.92em] [&_code]:whitespace-nowrap [&_code]:text-foreground"><Trans ns="chat" i18nKey="notice.locked" components={{ code: <code /> }} /></p></div>}
-      {!locked && historyStatus === "ready" && history.messages.length === 0 && blocks.length === 0 && pendingUsers.length === 0 && <div className="m-auto flex h-full min-h-56 max-w-md flex-col items-center justify-center pb-12 text-center"><Mark className="mb-4 size-16 stroke-[1.3]" /><h2 className="mt-2 mb-3 font-serif text-[28px] font-normal">{i18n.t("chat:empty.heading")}</h2><p className="m-0 max-w-80 text-sm text-muted-foreground">{group ? i18n.t("chat:empty.group") : i18n.t("chat:empty.body")}</p></div>}
+      {!locked && historyStatus === "ready" && history.messages.length === 0 && blocks.length === 0 && rows.length === 0 && <div className="m-auto flex h-full min-h-56 max-w-md flex-col items-center justify-center pb-12 text-center"><Mark className="mb-4 size-16 stroke-[1.3]" /><h2 className="mt-2 mb-3 font-serif text-[28px] font-normal">{i18n.t("chat:empty.heading")}</h2><p className="m-0 max-w-80 text-sm text-muted-foreground">{group ? i18n.t("chat:empty.group") : i18n.t("chat:empty.body")}</p></div>}
       {/* The first shown row's day, outside the rows: on "Load earlier" only its text changes. */}
       {dividers.first && <DayDivider label={dividers.first} />}
       </>}>
-      {rows.map((row, rowIndex) => { const delay = entrance(row); return <ChatRow key={row.id} row={row}>
+      {rows.map((row, rowIndex) => <ChatRow key={row.id} row={row}>
         {row.kind === "message" && row.tools.map((block) => toolBlock(block, false))}
         {/* One element from pending bubble to recorded message: the entrance plays once, through the swap. */}
-        {row.kind !== "live" && <div data-slot="message-entrance" className={delay === undefined ? undefined : "motion-enter"} style={delay ? { animationDelay: `${delay}ms` } : undefined}>
+        {row.kind !== "live" && <div data-slot="message-entrance" className={enters(row) ? "motion-enter" : undefined}>
           {row.kind === "pending" ? pending(row.request) : (() => {
             const { message } = row;
             const index = messageIndex.get(message.id)!;
@@ -338,10 +344,10 @@ export const Conversation = memo(function Conversation({ store, agent, session, 
           {thinking && <ThinkingDots afterTapback={lastIsTapback(row)} />}
         </>}
         {/* A change of day: at the END of the earlier row, so no row ever changes at its top. */}
-        {dividers.after[rowIndex] && <DayDivider label={dividers.after[rowIndex]!} />}</ChatRow>; })}
+        {dividers.after[rowIndex] && <DayDivider label={dividers.after[rowIndex]!} />}</ChatRow>)}
     </ChatScroller>
     <Composer handle={composer} store={store} session={session} sessionId={sessionId} agent={agent} latest={latest} turnActive={turnActive}
-      canAttach={canAttach} uploadsOn={uploadsOn} filesOn={filesOn} claim={claim} onAccepted={reload}
+      canAttach={canAttach} uploadsOn={uploadsOn} filesOn={filesOn} claim={claim} onSending={onSending} onAccepted={reload}
       onSent={onSent} onDismiss={onDismiss} hidden={locked} />
   </main>;
 });

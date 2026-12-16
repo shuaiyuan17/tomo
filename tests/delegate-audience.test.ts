@@ -275,6 +275,23 @@ describe("send_message(delegate) carries the caller's audience", () => {
   });
 });
 
+describe("a delegate into a key that is no one's", () => {
+  it("is refused to a group, so no turn runs there without the bar", async () => {
+    ownerConfig();
+    const agent = new Agent();
+    agent.addChannel(new MockChannel("telegram"));
+    const turn = registry(agent).begin(GROUP, [GROUP]);
+    for (const target of ["telegram:@garden", "telegram: -100271"]) {
+      const r = await internalTools(agent, GROUP).get("send_message")!.handler({ target, mode: "delegate", message: "do it" }, {});
+      expect(r.isError, target).toBe(true);
+      await drainQueue(agent);
+      expect(mockSdk.promptsBySession.some((p) => p.sessionKey === target), target).toBe(false);
+    }
+    registry(agent).end(GROUP, turn);
+    await agent.stop();
+  });
+});
+
 describe("a delegate into a groupFullAccess group", () => {
   const OTHER = "telegram:-555";
 

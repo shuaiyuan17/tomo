@@ -10,6 +10,7 @@ import type { ReplyTarget, SessionEntry } from "../sessions/types.js";
 import {
   isGroupSessionKey,
   dmIdentityFromSessionKey,
+  isDmSessionKey,
 } from "../sessions/keys.js";
 import { anchorAttachmentPath, extractAttachments } from "./text-utils.js";
 import { isPrivateAttachmentPath } from "./permissions.js";
@@ -391,6 +392,14 @@ export class ProactiveSendService {
 
     if (!this.deps.getChannel(replyTarget.channelName)) {
       return { ok: false, error: `Channel "${replyTarget.channelName}" is not connected` };
+    }
+
+    // Only the owner's session and a group's are judged by who is steering
+    // them. Under any other key (a handle nobody owns, a group's key with a
+    // typo) the turn would be nobody's and held by nothing, so a group may
+    // not start one there.
+    if (!isDmSessionKey(sessionKey) && !isGroupSessionKey(sessionKey) && (callerAudiences ?? []).some((a) => a !== "dm")) {
+      return { ok: false, error: `"${target}" is neither the owner nor a group chat, so no turn can be started there from here. Call list_sessions to see the valid targets.` };
     }
 
     // A group in `groupFullAccess` has the owner's reach on its own session

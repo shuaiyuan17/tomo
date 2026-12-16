@@ -7,6 +7,7 @@ import {
 } from "@/components/ui/message-scroller";
 import { openingAnchors, type ChatRow as Row } from "./chat-rows.js";
 import { jumpLabel, jumpVisible, unseenKeys } from "./inline-tools.js";
+import { useChatGlide } from "./chat-glide.js";
 import { useMountedFor } from "./motion.js";
 import { i18n, useTranslation } from "./i18n/index.js";
 
@@ -24,6 +25,9 @@ import { i18n, useTranslation } from "./i18n/index.js";
  * in at the end and, while the reader is there, the view follows the end, so
  * a sent message (and its picture, once loaded) is just fully shown, then the
  * reply as it grows.
+ *
+ * How the rows travel when something changes (a glide, after a layout done at
+ * once) is chat-glide.ts.
  *
  * Mount one per conversation (key it): the opening position is applied once.
  */
@@ -58,7 +62,8 @@ function Frame({ keys, lastRowId, busy, top, handle, children, intro }: Paramete
   const { end } = useMessageScrollerScrollable();
   const { visibleMessageIds } = useMessageScrollerVisibility();
   const { scrollToEnd, scrollToMessage } = useMessageScroller();
-  const viewport = useRef<HTMLDivElement>(null);
+  const viewport = useRef<HTMLDivElement>(null), stage = useRef<HTMLDivElement>(null);
+  useChatGlide(viewport, stage);
   // At the end (or following it) the scroller reports nothing to scroll toward.
   const atEnd = !end;
   // What was there when the reader was last at the end; only what came after it counts.
@@ -97,7 +102,7 @@ function Frame({ keys, lastRowId, busy, top, handle, children, intro }: Paramete
   const touchY = useRef<number | null>(null);
   const count = unseen.size;
   return <MessageScroller style={intro?.style} className={cn("-mr-4 min-h-0 w-auto flex-1 self-stretch max-phone:-mr-2", intro?.className)}>
-    <MessageScrollerViewport ref={viewport} aria-label={i18n.t("chat:scroll.history")} className="pt-6 pr-4 pb-6 max-phone:pt-4 max-phone:pr-2"
+    <MessageScrollerViewport ref={viewport} aria-label={i18n.t("chat:scroll.history")} className="pt-6 pr-4 max-phone:pt-4 max-phone:pr-2"
       onPointerDown={(e) => {
         release.current();
         dragging.current = e.target === e.currentTarget;
@@ -115,7 +120,8 @@ function Frame({ keys, lastRowId, busy, top, handle, children, intro }: Paramete
       onTouchMove={(e) => { const y = e.touches[0]?.clientY; if (touchY.current !== null && y !== undefined && y < touchY.current) refollow(e.currentTarget); }}
       onScroll={(e) => { if (dragging.current) { dragging.current = false; e.currentTarget.dispatchEvent(new WheelEvent("wheel", { bubbles: true })); } }}>
       {top}
-      <MessageScrollerContent aria-busy={busy} className="min-h-0 gap-0"><Anchors.Provider value={opening.current ?? NONE}>{children}</Anchors.Provider></MessageScrollerContent>
+      {/* The gap under the last row is the stage's: what comes up from below the end is clipped at the view's own edge. */}
+      <div ref={stage} data-slot="chat-stage" className="-mt-1 overflow-y-clip pt-1 pb-6"><MessageScrollerContent aria-busy={busy} className="min-h-0 gap-0"><Anchors.Provider value={opening.current ?? NONE}>{children}</Anchors.Provider></MessageScrollerContent></div>
     </MessageScrollerViewport>
     {/* The history softens into the composer: an overlay beside the viewport, never a mask on it (an
         ancestor's mask clips fixed descendants such as the image Lightbox). It leaves the scrollbar gutter alone. */}
@@ -125,10 +131,10 @@ function Frame({ keys, lastRowId, busy, top, handle, children, intro }: Paramete
   </MessageScroller>;
 }
 
-/** One transcript row: a scroll anchor only when it is the latest turn of the conversation as it opened. */
+/** One transcript row (the box inside it is what glides: chat-glide.ts): a scroll anchor only when it is the latest turn of the conversation as it opened. */
 export const ChatRow = memo(function ChatRow({ row, children }: { row: Row; children: ReactNode }) {
   const anchors = useContext(Anchors);
-  return <MessageScrollerItem messageId={row.id} scrollAnchor={row.anchor && anchors.has(row.key)}>{children}</MessageScrollerItem>;
+  return <MessageScrollerItem messageId={row.id} scrollAnchor={row.anchor && anchors.has(row.key)}><div data-slot="chat-row-box">{children}</div></MessageScrollerItem>;
 });
 
 /**

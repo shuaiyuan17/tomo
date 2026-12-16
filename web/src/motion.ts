@@ -221,24 +221,12 @@ export function useToggleHeight(ref: RefObject<HTMLElement | null>, open: boolea
 
 /** Ids that are new and come after every id already known (appended, not paged in above). */
 export function appendedIds(known: ReadonlySet<string>, ids: readonly string[]): Set<string> {
-  let lastKnown = -1;
-  ids.forEach((id, index) => { if (known.has(id)) lastKnown = index; });
-  return new Set(ids.filter((id, index) => index > lastKnown && !known.has(id)));
+  const firstKnown = ids.findIndex((id) => known.has(id));
+  return new Set(ids.filter((id, index) => index > firstKnown && !known.has(id)));
 }
 
 /** A new bubble's rise: `--motion-rise` in styles.css (a test keeps the two equal). */
 export const ENTER_MS = MOTION_MS.rise;
-
-/**
- * For an element that takes over from one already rising in (a streamed reply
- * block, replaced by the recorded message): the `animation-delay` (negative)
- * that carries the entrance on from where the first one was, or null when
- * that entrance is over and the new element should just be there.
- */
-export function resumeDelay(shownAt: number, now: number, duration = ENTER_MS): number | null {
-  const elapsed = Math.max(0, now - shownAt);
-  return elapsed < duration ? 0 - Math.round(elapsed) : null;
-}
 
 /** How long an id stays "appeared": longer than any entrance (see the `--motion-*` durations in styles.css). */
 export const APPEARED_HOLD_MS = 400;
@@ -253,6 +241,10 @@ export function heldIds(appearedAt: ReadonlyMap<string, number>, now: number, ho
  * (a session, a panel). The first non-empty render, and every change of
  * scope, animates nothing.
  *
+ * Nor does what comes while the page is in the background: it is simply there
+ * on return. (The browser holds a hidden page's animations, so whether it
+ * played used to hang on how long before the return it came.)
+ *
  * An id stays in the set for APPEARED_HOLD_MS, not for one render: the
  * entrance class must outlive the renders that follow at once (a streamed
  * block, a status tick), or the animation is cut off as it starts. Then it
@@ -264,7 +256,7 @@ export function useAppeared(ids: readonly string[], scope: string, ready = true,
   const known = useRef<{ scope: string; ids: Set<string>; appearedAt: Map<string, number> } | null>(null);
   const [, rerender] = useState(0);
   const sameScope = ready && known.current?.scope === scope ? known.current : null;
-  const added = (seen: ReadonlySet<string>) => anywhere ? new Set(ids.filter((id) => !seen.has(id))) : appendedIds(seen, ids);
+  const added = (seen: ReadonlySet<string>) => document.hidden ? new Set<string>() : anywhere ? new Set(ids.filter((id) => !seen.has(id))) : appendedIds(seen, ids);
   const fresh = sameScope ? added(sameScope.ids) : new Set<string>();
   if (sameScope) for (const id of heldIds(sameScope.appearedAt, performance.now())) fresh.add(id);
   const timers = useRef(new Set<ReturnType<typeof setTimeout>>());

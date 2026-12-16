@@ -1664,7 +1664,7 @@ function buildConfig(): TomoConfig {
 
   const groupFullAccess = validated("groupFullAccess", z.array(z.string().refine(isGroupSessionKey, "must be a group session key (telegram:-100…, imessage:any;+;…)")), file.groupFullAccess, []);
   const pluginSpecs = parsePlugins(file.plugins);
-  const programPaths = configuredPrograms(file);
+  const programPaths = configuredPrograms(file, process.env, undefined, paths.workspaceDir);
   const policies = parseGroupPolicies(file.groupPolicies, file, placesFor({ ...paths, programPaths }, { deep: true }));
   if (!policies.ok) for (const problem of policies.problems) issues.push(`groupPolicies${problem.startsWith("[") ? "" : ": "}${problem}`);
   const groupPolicies = policies.ok ? policies.policies : {};

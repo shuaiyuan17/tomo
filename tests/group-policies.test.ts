@@ -244,6 +244,9 @@ describe("an edit of the file", () => {
     for (const id of before) registry(agent).end(GROUP, id);
     expect(toOwner(tg)).toEqual([]);
     save({ groupPolicies: { [GROUP]: { shell: "off" } } });
+    // The group's own turn, which no guard holds, is enough for the owner to be told.
+    expect(await shell()).toBe("unsandboxed");
+    await waitFor(() => expect(toOwner(tg)).toHaveLength(1));
     const turns = [registry(agent).begin(GROUP, [GROUP]), registry(agent).begin(GROUP, [OTHER])];
     expect(await shell()).toBe("none");
     for (const id of turns) registry(agent).end(GROUP, id);

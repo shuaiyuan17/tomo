@@ -1117,6 +1117,9 @@ export class Agent {
   fullAccessGroup(sessionKey: string): string | undefined {
     const scoped = this.scopedCallerKey(sessionKey);
     if (!resolveGroupPolicy(scoped, config).own.ownerEquivalent) return undefined;
+    // Nothing behind a bar looks at the file on these turns, and an edit that
+    // takes the access away (at the next start) has to be told all the same.
+    this.sandboxReload.refresh();
     const live = this.turnAudiences.liveAudiences(sessionKey) ?? [];
     return live.every((a) => a === scoped || a === "dm") ? scoped : undefined;
   }

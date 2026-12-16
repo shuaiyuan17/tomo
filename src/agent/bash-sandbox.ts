@@ -3,7 +3,7 @@ import { basename, dirname, join, sep } from "node:path";
 import { log } from "../logger.js";
 import type { GroupPathPolicy } from "./group-fs-policy.js";
 import { isEnoent } from "../fs-utils.js";
-import { hasLookupPrefix, kernelName } from "./permission-paths.js";
+import { hasLookupPrefix, kernelName, placesOnTheWay } from "./permission-paths.js";
 
 /**
  * Kernel-level scoping for the shell on a private-memory-barred turn.
@@ -116,6 +116,11 @@ export interface ResolvedSandboxPolicy {
   writeDenyDirs: readonly string[];
   /** Connections to this machine's own services are let through. Absent: refused. */
   localhost?: boolean;
+  /** Links on the way to a denied place. Not to be removed or replaced: the
+   *  deny names where they lead, which would then be somewhere else. */
+  denyLinks?: readonly string[];
+  /** Files not to be made or changed, in any spelling a case-insensitive disk opens them by. */
+  writeDenyNames?: readonly string[];
   /** Every group's memory folder but the turn's own: `groupsDir` and all
    *  under it, read + write, except the subpath `ownDir` (absent: none
    *  excepted). Both as the kernel sees them. */
@@ -172,6 +177,8 @@ export function sandboxProfileText(policy: ResolvedSandboxPolicy): string {
       `(deny file-write* (prefix ${sandboxLiteral(prefix)}))`,
     ]),
     ...policy.writeDenyDirs.map((dir) => `(deny file-write* ${sub(dir)})`),
+    ...(policy.denyLinks ?? []).map((link) => `(deny file-write* (literal ${sandboxLiteral(link)}))`),
+    ...(policy.writeDenyNames ?? []).map((file) => `(deny file-write* (regex #"${anyCaseRegex(file)}"))`),
     // Other groups' memory: ONE rule over memory/groups/ with the own folder
     // carved out INSIDE the deny (`require-not`), never an allow of the own
     // folder — an allow here would come after the denies above and re-open
@@ -199,6 +206,16 @@ export function sandboxProfileText(policy: ResolvedSandboxPolicy): string {
   ].join("\n");
 }
 
+/** The file `path` with its name in any case, as a profile regex. APFS opens `.mcp.json` by `.mcp.jſon` too. */
+function anyCaseRegex(path: string): string {
+  const exact = (s: string) => s.replace(/[\\^$.|?*+()[\]{}"]/g, "\\$&");
+  const name = [...basename(path)].map((c) => {
+    const [lower, upper] = [c.toLowerCase(), c.toUpperCase()];
+    return lower === upper ? exact(c) : `(${[lower, upper, ...(lower === "s" ? ["\u017f"] : []), ...(lower === "k" ? ["\u212a"] : [])].join("|")})`;
+  }).join("");
+  return `^${exact(dirname(path))}/${name}$`;
+}
+
 /** The read, write and link denies of {@link ResolvedSandboxPolicy.otherGroups}. */
 function otherGroupsDeny(
   groups: NonNullable<ResolvedSandboxPolicy["otherGroups"]>,
@@ -216,7 +233,7 @@ function otherGroupsDeny(
 
 /** Every directory above a denied path (prefixes: above their directory, and
  *  that directory itself), deduplicated, `/` included. */
-export function denyAncestors(policy: Pick<ResolvedSandboxPolicy, "denyDirs" | "denyPrefixes" | "writeDenyDirs" | "otherGroups">): string[] {
+export function denyAncestors(policy: Pick<ResolvedSandboxPolicy, "denyDirs" | "denyPrefixes" | "writeDenyDirs" | "otherGroups" | "denyLinks" | "writeDenyNames">): string[] {
   const out = new Set<string>();
   const climb = (start: string) => {
     let cur = start;
@@ -227,7 +244,7 @@ export function denyAncestors(policy: Pick<ResolvedSandboxPolicy, "denyDirs" | "
       cur = parent;
     }
   };
-  for (const dir of [...policy.denyDirs, ...policy.writeDenyDirs]) {
+  for (const dir of [...policy.denyDirs, ...policy.writeDenyDirs, ...(policy.denyLinks ?? []), ...(policy.writeDenyNames ?? [])]) {
     const parent = dirname(dir);
     if (parent !== dir) climb(parent);
   }
@@ -576,6 +593,15 @@ export function sandboxedBashCommand(
       denyDirs.push(resolved);
     }
   }
+  // `kernelRealPath` gave where each of them ends; the links on the way are held too.
+  const denyLinks = [...new Set([...policy.denyDirs, ...policy.writeDenyDirs, ...policy.denyPrefixes.map((p) => dirname(p)), ...(og ? [og.groupsDir] : [])]
+    .flatMap((dir) => placesOnTheWay(dir).slice(0, -1)))];
+  const writeDenyNames: string[] = [];
+  for (const file of policy.writeDenyFiles ?? []) {
+    const dir = kernelRealPath(dirname(file));
+    if (dir === null) return warnOnce(`cannot resolve the real path of ${dirname(file)}, so writes of ${basename(file)} cannot be denied`);
+    writeDenyNames.push(join(dir, basename(file)));
+  }
   const allow = (dirs: readonly string[]) => dirs.flatMap((dir) => {
     const resolved = kernelRealPath(dir);
     return resolved === null ? [] : [resolved];
@@ -589,6 +615,8 @@ export function sandboxedBashCommand(
       denyPrefixes,
       writeDenyDirs,
       ...(policy.localhost === true ? { localhost: true } : {}),
+      denyLinks,
+      writeDenyNames,
       ...(otherGroups ? { otherGroups } : {}),
     }));
   } catch {

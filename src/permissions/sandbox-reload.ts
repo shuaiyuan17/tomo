@@ -101,7 +101,7 @@ export class GroupSandboxReload {
         "config.json changed but its groupSandbox or groupShellAllowlist is not valid; the settings in force stay");
       return;
     }
-    const programPaths = [...new Set([...this.startedWith, ...configuredPrograms(file)])];
+    const programPaths = [...new Set([...this.startedWith, ...configuredPrograms(file, process.env, undefined, this.live.workspaceDir)])];
     const policies = parseGroupPolicies(file.groupPolicies, file, placesFor({ ...this.live, programPaths }, { deep: true }));
     if (!policies.ok) {
       log.warn({ issues: policies.problems }, "config.json changed but its groupPolicies cannot be used; the settings in force stay");

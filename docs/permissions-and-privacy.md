@@ -26,12 +26,15 @@ While a group is part of your DM session (a `/summon` is active, or a group's re
 - System directories are read-only; the workspace and the temp dirs are read-write; nothing else is reachable — not your home directory, not Tomo's config file, logs or state, not the login keychains or `~/.ssh`.
 - `memory/private/` and the workspace's `secrets/` stay denied, as do writes to `home/` and `.claude/`.
 - Under `memory/groups/` only the turn's own group folder can be read (on a summoned turn, the summoning group's; with several chats in one turn, none). A folder another group gets later is covered too: the rule is "everything there but this one", not a list.
+- The workspace's `.mcp.json` cannot be written (nor by the file tools): the servers it names are started outside the sandbox with every session. A link that leads to a closed place, such as a `memory/` you keep elsewhere, cannot be removed or replaced.
 - No new symbolic links: `ln -s`, `symlink()` from any language, and renaming an existing link all fail. A link would let a background command swap a file the file tools had just checked for one that points into `memory/private/`. The cost: tools that create links do not work in a group shell (`npm install`'s `node_modules/.bin`, `python -m venv`, checking out a repository that contains links).
 - Outbound network works, but connections to localhost and to local Unix sockets do not (services on this machine run outside the sandbox).
 - The shell gets only an allowlist of environment variables (PATH, HOME, locale and the like), never the credentials the daemon may carry. It starts without your shell start-up files (`zsh -f`), and git there ignores `~/.gitconfig`.
 - The profile is passed inline on the command line, never written to a file — a file would be one more thing the sandboxed shell could edit.
 
 The same path policy applies to `Read`/`Write`/`Edit`/`Grep`/`Glob` and to `MEDIA:` attachments on those turns, including the attachments in a group's final reply.
+
+**`CLAUDE.md` files are not loaded** in a group's session, its tasks, or your DM session while a group is summoned in, the one at the workspace's root included. A group can write such a file, and the files it imports (`@path`) are read without a tool call. A group with full access loads them as you do. What Tomo should know in a group goes in its workspace prompt files or memory.
 
 **Tomo's own state is closed the same way.** `~/.tomo/data/` (session transcripts, the inbox, the usage ledger, the cron store, the memory write record with the text of every memory change, private ones included, the nightly memory check's findings, which quote them, its re-check state and the snapshot of memory file versions it compares against, and the sessions directory when it is relocated) holds every conversation, your DMs included. On group turns the file tools and `MEDIA:` attachments are refused there and the shell profile denies reads and writes under it. A group gets what it needs from that state through Tomo's tools, never by reading the files.
 
@@ -69,7 +72,7 @@ What one group may do, in one place: a preset, single settings, or a preset with
 | `outside` | a request for something the policy does not cover: `"ask"` you, or `"refuse"` it without asking | `"ask"` |
 
 > [!WARNING]
-> **`privateMemory: "blocked"` does not hold MCP servers.** Every server in your config is there in every group chat and runs outside the sandbox with your access. One that can read files can read private memory for the group, and one that reads mail or controls the screen does that for it too. No setting here turns them off for a group. Before you rely on "blocked", check which servers you have (`mcpServers`), and narrow them with `mcpAllowedTools` (for all chats) where you need to.
+> **`privateMemory: "blocked"` does not hold MCP servers.** Every server in your config is there in every group chat and runs outside the sandbox with your access. One that can read files can read private memory for the group, and one that reads mail or controls the screen does that for it too. No setting here turns them off for a group. Before you rely on "blocked", check which servers you have (`mcpServers`, and your plugins'), and remove or disable (`"enabled": false`) those no group should reach. `mcpAllowedTools` does not help: it only saves a question, and a tool not on it still runs. The same goes for your claude.ai connectors (mail, calendar, files) while a group is **summoned into your DM**; in its own chat a group does not have them.
 
 | Preset | Same as | shell | localhost, apps | privateMemory |
 |---|---|---|---|---|
@@ -91,12 +94,13 @@ What one group may do, in one place: a preset, single settings, or a preset with
 | `localhost` or `apps` with `shell: "off"` | nothing would use them |
 | `files.deny` over a whole `files.read` / `files.write` directory | the list would open nothing |
 | `files.deny` over Tomo's memory | the prompt and the memory tools carry it, not files. Keep it under `memory/private/` |
+| `files.deny` over Tomo's prompt files or `.claude/` in the workspace | they are loaded into every conversation |
 | `files.deny` through a symbolic link | the group might be able to remove the link, and the deny with it. Name the real path |
 
 **Directories that cannot be listed.** Judged by where the path really leads (links followed, case ignored), when the config is read and again on every call, so a link changed later opens nothing:
 
 - The home directory itself or anything above it, and Tomo's own files.
-- To write: anywhere files are run from later outside the sandbox. That is every hidden file or folder directly in your home directory (`~/.zshrc`, `~/.config`, `~/.gitconfig`), `~/Library` (but not iCloud Drive and other synced folders), `~/bin`, `~/go/bin`, the system's and Homebrew's directories, and what Tomo itself runs: its own install and every path `config.json` names for a plugin, an MCP server, an agent CLI, the continuity script or a channel's program, with the rest of its package (a directory given to an MCP server counts as well, since it may be the program). Where such a file in your home is a link, every folder on its way counts: with `~/.zshrc` linked into `~/dotfiles`, that folder cannot be listed. Tomo looks for such links four folders deep in your hidden folders, but not in caches and package stores (`~/.cache`, `~/.npm`, `~/.nvm`, `~/.cargo` and the like). A program that `config.json` names without a path (`node`, `uv`) is not looked up, nor are links inside a program's own folder. Reading a command line for paths is a best effort: write program paths plainly. A directory that contains one of these counts too.
+- To write: the folders on the way to a closed place through links, and anywhere files are run from later outside the sandbox. That is every hidden file or folder directly in your home directory (`~/.zshrc`, `~/.config`, `~/.gitconfig`), `~/Library` (but not iCloud Drive and other synced folders), `~/bin`, `~/go/bin`, the system's and Homebrew's directories, and what Tomo itself runs: its own install and every path `config.json` names for a plugin, an MCP server, an agent CLI, the continuity script or a channel's program, with the rest of its package (a directory given to an MCP server counts as well, since it may be the program). Where such a file in your home is a link, every folder on its way counts: with `~/.zshrc` linked into `~/dotfiles`, that folder cannot be listed. Tomo looks for such links four folders deep in your hidden folders, but not in caches and package stores (`~/.cache`, `~/.npm`, `~/.nvm`, `~/.cargo` and the like). A program that `config.json` names without a path (`node`, `uv`) is not looked up, nor are links inside a program's own folder. Reading a command line for paths is a best effort: write program paths plainly. A directory that contains one of these counts too. Where such a place lies inside the workspace (a server's script, a folder a skill is linked to), a group with a policy cannot write it.
 - Closed for good, also inside a directory you list: private memory, the workspace's `secrets/` and `shelf/`, Tomo's config, state and logs, the keychains, `~/.ssh`, and sign-ins: `gh` (`~/.config/gh`), git (`~/.git-credentials`, `~/.config/git/credentials`), `~/.netrc`, `~/.npmrc`, `~/.pypirc`, `~/.aws`, `~/.azure`, `~/.config/gcloud`, `~/.kube`, `~/.docker/config.json`, `~/.gnupg`, and the Claude and Codex folders (`~/.claude`, `~/.codex`), which also hold whole conversations.
 
 **`gh` and `git push` do not work from a sandboxed group**, and there is no switch for them. A command that can use a sign-in can also read it and send it elsewhere, and `gh`'s reaches every repository you have. Let the group commit, and push from your own chat. One sign-in is not covered: a token written into a repository's own `.git/config` (a remote like `https://user:token@…`) is a file in a directory you listed.
@@ -112,6 +116,7 @@ What one group may do, in one place: a preset, single settings, or a preset with
 - **MCP servers**, as said above: `apps` and `files` do not hold them either.
 - **Code a group edits** in a repository runs with your access when you run it later, git hooks included. So does a script your start-up files or a scheduled job call from a directory you list: Tomo cannot see those.
 - **Web fetches** with `localhost` off are judged by the address before they start. On OpenCode, whose fetch follows redirects, the group fetches with `curl` in the sandboxed shell instead.
+- **What a summoned group's turn leaves running.** A command or background agent started on such a turn in your DM goes on after it ends; a command keeps its sandbox, a background agent's later calls are judged as your session's own.
 - **The temp directories are shared.** Every group reads and writes `/tmp` and your temp folder. Whatever another program, or a background command of your own chat, leaves there can be read by a group, with `privateMemory` at `"blocked"` too.
 - **What you don't name.** A deny list misses private files in places you forgot. Listing the few directories a group needs is safer than listing a large one with denies.
 - **`npm install`** and other tools that create symbolic links still fail in a group's shell (see above).
@@ -183,7 +188,7 @@ Your private message says what the call does, the call itself, and how to answer
 
 These stay refused, without asking. They would bring private things into a group, or let a group widen its own reach:
 
-- `memory/private/`, private people records, recall of your DM history, `task_status`, `task_cancel` and `task_message` (their answers show your tasks), `request_credential`, the claude.ai connectors.
+- `memory/private/`, private people records, recall of your DM history, `task_status`, `task_cancel` and `task_message` (their answers show your tasks), `request_credential`. The claude.ai connectors are not loaded in a group's own chat (they are there while a group is summoned into your DM).
 - `MEMORY.md` (it is in every conversation's prompt), `~/.tomo/config.json` and the sandbox config, `.claude/` settings and hooks, and the Bash sandbox itself.
 
 A turn that mixes several chats (a batch spanning two groups, or you and a group) cannot be asked about in one group, so its refusals stand.

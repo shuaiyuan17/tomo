@@ -188,7 +188,9 @@ export function policyPathProblem(path: string, access: "read" | "write", places
   if (access === "read") return null;
   if (pathWithin(real, places.workspaceDir)) {
     const fixed = places.readOnly.find((dir) => pathWithin(real, dir));
-    return fixed ? problem("path_read_only", `is never a group's to write (${fixed}); remove it`) : null;
+    if (fixed) return problem("path_read_only", `is never a group's to write (${fixed}); remove it`);
+    const run = places.runsLater.find((dir) => pathWithin(real, dir));
+    return run ? problem("write_runs_later", `is in ${run}, where files are run later outside the sandbox; remove it`) : null;
   }
   const later = runsLaterAt(real, places);
   return later ? problem("write_runs_later", `covers ${later}, where files are run later outside the sandbox; list a directory that does not`) : null;
@@ -205,6 +207,8 @@ function denyProblem(path: string, settings: PolicySettings, places: PolicyPlace
   if (foldForCompare(real) !== foldForCompare(typed)) return problem("deny_through_link", `goes through a link; name the real path, ${real}`);
   const memory = `${places.workspaceDir}/memory`;
   if (overlaps(real, memory)) return problem("deny_memory", "covers Tomo's memory, which reaches a group through its prompt and the memory tools, not as files; keep what is private under memory/private/ instead");
+  const loaded = [".claude", "CLAUDE.md", "SOUL.md", "AGENT.md", "IDENTITY.md", "CONTINUITY.md"].map((name) => `${places.workspaceDir}/${name}`);
+  if (loaded.some((file) => overlaps(real, file))) return problem("deny_loaded", "covers what Tomo loads into every conversation by itself (its prompt files, skills); take out of those files what a group should not have");
   for (const access of ["read", "write"] as const) {
     const swallowed = settings.files[access].find((dir) => {
       const at = absolutePath(dir, places.home);

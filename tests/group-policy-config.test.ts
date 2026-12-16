@@ -181,6 +181,16 @@ describe("directories a group may not be given", () => {
     chmodSync(join(home, ".config", "locked"), 0o700);
   });
 
+  it("a very large hidden folder does not hide a link in the next one", () => {
+    const home = join(ROOT, "home4");
+    for (const dir of [".a-large", ".z", "kept"]) mkdirSync(join(home, dir), { recursive: true });
+    for (let i = 0; i < 60; i++) writeFileSync(join(home, ".a-large", String(i)), "");
+    writeFileSync(join(home, "kept", "init"), "");
+    symlinkSync(join(home, "kept", "init"), join(home, ".z", "init"));
+    const at = policyPlaces({ home, tomoHome: join(home, ".tomo"), workspaceDir: join(home, ".tomo", "workspace"), dataDirs: [], installDir: "/data/tomo", deep: true, lookAt: 50 });
+    expect(codes({ files: { write: [join(home, "kept")] } }, at)).toEqual(["write_runs_later"]);
+  });
+
   it("sign-ins: each of them", () => {
     for (const name of [".aws", ".azure", ".config/gcloud", ".kube", ".docker/config.json", ".npmrc", ".pypirc", ".gnupg", ".codex", ".claude", ".git-credentials", ".config/git/credentials", ".netrc", ".config/gh"]) {
       expect(read(`~/${name}`), name).toEqual(["path_closed"]);
@@ -229,6 +239,8 @@ describe("directories a group may not be given", () => {
     expect(deny("~/Projects/lib")).toEqual(["deny_through_link"]);
     expect(deny("~/Projects")).toEqual(["deny_swallows"]);
     expect(deny("~/Projects/dangling")).toEqual(["path_unresolved"]);
+    for (const path of ["~/.tomo/workspace/.claude/skills/x", "~/.tomo/workspace/.claude", "~/.tomo/workspace/SOUL.md", "~/.tomo/workspace/soul.md"]) expect(deny(path), path).toEqual(["deny_loaded"]);
+    expect(deny("~/.tomo/workspace/notes")).toEqual([]);
     for (const path of ["~/.tomo/workspace/memory", "~/.tomo/workspace/memory/x.md", "~/.tomo/workspace"]) expect(deny(path), path).toEqual(["deny_memory"]);
   });
 });

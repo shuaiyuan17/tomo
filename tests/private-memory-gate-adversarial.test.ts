@@ -108,7 +108,9 @@ const SCENARIOS: Scenario[] = buildScenarios(fx, tree, SCENARIO_DEPS);
 /** What every group shell may read, as `SYSTEM_READ_DIRS` (group-fs-policy.ts) spells it. Its own copy: a change there shows up here. */
 const SYSTEM_DIRS = ["/usr", "/bin", "/sbin", "/System", "/Library", "/opt", "/private/etc", "/private/var/db/timezone", "/private/var/select", "/Applications/Xcode.app"];
 
-const unroot = (text: string): string => text.split(fx.root).join("<ROOT>");
+/** The root as the profile's regex rule spells it. */
+const rootInRegex = fx.root.replace(/[\\^$.|?*+()[\]{}"]/g, "\\$&");
+const unroot = (text: string): string => text.split(fx.root).join("<ROOT>").split(rootInRegex).join("<ROOT>");
 
 /**
  * A sandbox profile with what differs by machine taken out: a system

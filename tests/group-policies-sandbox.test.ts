@@ -51,7 +51,7 @@ const { SANDBOX_EXEC_PATH, SANDBOX_SHELL_PATH } = await import("../src/agent/bas
 const { sandboxRunsHere } = await import("./helpers/sandbox-exec.js");
 const { resolveGroupPolicy } = await import("../src/permissions/group-policy.js");
 const { parseGroupPolicies } = await import("../src/config-group-policies.js");
-const { placesFor, policyPlaces } = await import("../src/permissions/policy-places.js");
+const { configuredPrograms, placesFor, policyPlaces } = await import("../src/permissions/policy-places.js");
 const { groupPathPolicy } = await import("../src/agent/group-fs-policy.js");
 
 const runs = sandboxRunsHere(SANDBOX_EXEC_PATH, SANDBOX_SHELL_PATH);
@@ -254,6 +254,74 @@ describe("sign-ins", () => {
     const entry: GroupPolicyEntry = { files: { read: [dotfiles] } };
     expect([may(entry, "Read", join(dotfiles, "other.txt")), may(entry, "Read", join(dotfiles, "hosts.yml"))]).toEqual([true, false]);
     if (runs) expect(sh(entry, `cat '${dotfiles}/other.txt' '${dotfiles}/hosts.yml'`).out).toMatch(/^OTHER\n(?!SECRET)/);
+  });
+});
+
+describe("what runs or is loaded from inside the workspace", () => {
+  const server = join(fx.ws, "tools", "mcp", "server.js");
+  const skill = join(fx.ws, "shared", "skill", "SKILL.md");
+  beforeEach(() => {
+    put(server, "server\n");
+    put(skill, "skill\n");
+    put(join(fx.ws, "notes", "n.md"), "n\n");
+    mkdirSync(join(fx.ws, ".claude", "skills"), { recursive: true });
+    rmSync(join(fx.ws, ".claude", "skills", "s"), { force: true });
+    symlinkSync(dirname(skill), join(fx.ws, ".claude", "skills", "s"));
+    live.config.programPaths = configuredPrograms({ mcpServers: { x: { command: "node", args: [server] } } }, {}, fx.home, fx.ws);
+  });
+  afterEach(() => { live.config.programPaths = []; rmSync(join(fx.ws, ".claude"), { recursive: true, force: true }); });
+
+  it("is not written by a group with a policy, listed or not", () => {
+    for (const file of [server, skill]) {
+      expect(may({}, "Write", file), file).toBe(false);
+      expect(() => accessOf({ files: { write: [dirname(file)] } }), file).toThrow(/run later/);
+    }
+    expect(may({}, "Write", join(fx.ws, "notes", "n.md"))).toBe(true);
+    if (!runs) return;
+    sh({}, `echo x > '${server}'; echo x > '${skill}'; mv '${dirname(server)}' '${fx.ws}/t2'; echo y > '${fx.ws}/notes/n.md'`);
+    expect([server, skill, join(fx.ws, "notes", "n.md")].map((f) => readFileSync(f, "utf8"))).toEqual(["server\n", "skill\n", "y\n"]);
+  });
+
+  it("a script at the workspace's root is that file, not the workspace", () => {
+    put(join(fx.ws, "package.json"), "{}");
+    expect(configuredPrograms({ mcpServers: { x: { command: "node", args: [join(fx.ws, "s.js")] } } }, {}, fx.home, fx.ws)).toEqual([join(fx.ws, "s.js")]);
+    expect(configuredPrograms({ mcpServers: { x: { command: "x", args: [fx.ws] } } }, {}, fx.home, fx.ws)).toEqual([]);
+  });
+});
+
+describe("a link on the way to a closed place, or in one", () => {
+  it("Tomo's state behind two links: the folder between them is not given", () => {
+    const at = join(fx.home, "hop");
+    mkdirSync(at, { recursive: true });
+    const data = join(fx.tomoHome, "data");
+    rmSync(data, { recursive: true, force: true });
+    put(join(fx.home, "kept", "data", "t.db"));
+    symlinkSync(join(fx.home, "kept", "data"), join(at, "link"));
+    symlinkSync(join(at, "link"), data);
+    try {
+      expect(() => accessOf({ files: { write: [at] } })).toThrow(/run later/);
+      const entry: GroupPolicyEntry = { files: { read: [join(fx.home, "kept")] } };
+      expect(may(entry, "Read", join(fx.home, "kept", "data", "t.db"))).toBe(false);
+      if (runs) expect(sh(entry, `cat '${fx.home}/kept/data/t.db'`).out).not.toContain("SECRET");
+    } finally {
+      for (const p of [data, at, join(fx.home, "kept")]) rmSync(p, { recursive: true, force: true });
+    }
+  });
+
+  it("transcripts linked out of ~/.claude stay closed where they are", () => {
+    const sync = join(fx.home, "Sync");
+    put(join(sync, "projects", "s.jsonl"));
+    put(join(sync, "other.txt"), "OTHER\n");
+    mkdirSync(join(fx.home, ".claude"), { recursive: true });
+    symlinkSync(join(sync, "projects"), join(fx.home, ".claude", "projects"));
+    symlinkSync(join(sync, "gone"), join(fx.home, ".claude", "dangling")); // must not take the shell away
+    try {
+      const entry: GroupPolicyEntry = { files: { read: [sync] } };
+      expect([may(entry, "Read", join(sync, "other.txt")), may(entry, "Read", join(sync, "projects", "s.jsonl"))]).toEqual([true, false]);
+      if (runs) expect(sh(entry, `cat '${sync}/other.txt' '${sync}/projects/s.jsonl'`).out).toMatch(/^OTHER\n(?!SECRET)/);
+    } finally {
+      for (const p of [sync, join(fx.home, ".claude")]) rmSync(p, { recursive: true, force: true });
+    }
   });
 });
 

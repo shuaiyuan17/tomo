@@ -3,7 +3,8 @@ import { request, type IncomingMessage } from "node:http";
 import { linkSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
+import { gunzipSync } from "node:zlib";
 import { HOME_ASSET_CSP, startWebHttp } from "../src/web/http.js";
 import { WebData } from "../src/web/data.js";
 import { WebChannel } from "../src/channels/web.js";
@@ -94,6 +95,46 @@ describe("GET /api/v1/home", () => {
   it("refuses a cross-site read", async () => {
     expect((await call("/api/v1/home", { headers: { "x-tomo-request": "1", "sec-fetch-site": "cross-site" } })).status).toBe(403);
     expect((await call("/api/v1/home", { headers: { "sec-fetch-site": "same-origin" } })).status).toBe(403);
+  });
+});
+
+describe("GET /api/v1/home/page", () => {
+  const PAGE = "<!doctype html><title>Home</title>" + "x".repeat(4_000);
+  const place = (text = PAGE) => writeFileSync(join(root, "web-assets", "home-page.html"), text);
+  const sha = (text: string) => createHash("sha256").update(text).digest("hex");
+  const capabilities = async () => (JSON.parse((await call("/api/v1/bootstrap")).body.toString()) as WebBootstrap).capabilities;
+
+  it("serves the page under the version bootstrap names, as bytes nothing may run", async () => {
+    place();
+    expect(await capabilities()).toMatchObject({ homePage: sha(PAGE) });
+    const response = await call("/api/v1/home/page");
+    expect(response.status).toBe(200);
+    expect(response.body.toString()).toBe(PAGE);
+    expect(response.headers).toMatchObject({ "content-security-policy": "sandbox; default-src 'none'", "x-content-type-options": "nosniff", "cache-control": "no-store",
+      "content-disposition": 'attachment; filename="home-page.html"' });
+    const packed = await call("/api/v1/home/page", { headers: { ...base, "accept-encoding": "gzip" } });
+    expect(packed.headers["content-encoding"]).toBe("gzip");
+    expect(gunzipSync(packed.body).toString()).toBe(PAGE);
+  });
+  it("names a new version once the file changed", async () => {
+    place(); await capabilities();
+    place(PAGE + "y");
+    expect(await capabilities()).toMatchObject({ homePage: sha(PAGE + "y") });
+    expect((await call("/api/v1/home/page")).body.toString()).toBe(PAGE + "y");
+  });
+  it("without the page (or with a link in its place) there is no version and a 404", async () => {
+    expect(await capabilities()).not.toHaveProperty("homePage");
+    expect((await call("/api/v1/home/page")).status).toBe(404);
+    symlinkSync(join(root, "web-assets", "index.html"), join(root, "web-assets", "home-page.html"));
+    expect(await capabilities()).not.toHaveProperty("homePage");
+    expect((await call("/api/v1/home/page")).status).toBe(404);
+  });
+  it("needs the cookie and the API header, and is not served as an asset", async () => {
+    place();
+    expect((await call("/api/v1/home/page", { headers: { ...base, cookie: undefined } })).status).toBe(401);
+    expect((await call("/api/v1/home/page", { headers: { "sec-fetch-site": "same-origin" } })).status).toBe(403);
+    expect((await call("/api/v1/home/page", { headers: { "x-tomo-request": "1", "sec-fetch-site": "cross-site" } })).status).toBe(403);
+    expect((await call("/home-page.html", { headers: {} })).status).toBe(404);
   });
 });
 

@@ -506,3 +506,25 @@ describe("what the room sits on", () => {
     made.dispose();
   });
 });
+
+describe("the frame cap", () => {
+  it("draws no faster than maxFps, ambient motion at half of it, and tells each frame", async () => {
+    const drawnIn = async (maxFps: number, walking: boolean) => {
+      const { made } = await stage();
+      const frames: number[] = [];
+      made.onFrame = (_cpu, since) => frames.push(since);
+      made.maxFps = maxFps;
+      const internals = made as unknown as { tick: (t: number) => void; fast: boolean; stepCharacter: () => boolean; drawWindows: () => boolean };
+      internals.drawWindows = () => true; // rain in the window: ambient motion
+      internals.stepCharacter = () => walking;
+      internals.fast = walking;
+      // One second of a 60 Hz display.
+      for (let i = 0; i < 60; i++) internals.tick(1000_000 + i * 1000 / 60);
+      return frames.length;
+    };
+    expect(await drawnIn(Infinity, true)).toBe(60);
+    expect(await drawnIn(30, true)).toBe(30);
+    expect(await drawnIn(Infinity, false)).toBe(30);
+    expect(await drawnIn(30, false)).toBe(15);
+  });
+});

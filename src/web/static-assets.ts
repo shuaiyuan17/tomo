@@ -81,7 +81,7 @@ export class CompressedAssets {
    * regular files; errors are ignored (a request compresses on demand).
    */
   async warm(root: string): Promise<void> {
-    const files = ["index.html", ...(await readdir(join(root, "assets")).catch(() => [])).map((name) => `assets/${name}`)];
+    const files = ["index.html", "home-page.html", ...(await readdir(join(root, "assets")).catch(() => [])).map((name) => `assets/${name}`)];
     for (const relative of files) {
       try {
         const stat = await lstat(join(root, relative));

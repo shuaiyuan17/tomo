@@ -156,6 +156,10 @@ export class HomeStage {
   private reduced = false;
   /** Told whenever the view changes (the owner's camera). */
   onView: ((view: StageView) => void) | undefined;
+  /** Told after every frame drawn: what it took on the CPU (ms), and the time since the one before it (ms; 0 after a rest). */
+  onFrame: ((cpuMs: number, sinceLastMs: number) => void) | undefined;
+  /** Never draw faster than this (a phone saving power); ambient motion then goes at half of it. Infinity: no cap. */
+  maxFps = Infinity;
   get reducedMotion(): boolean { return this.reduced; }
   /** Reduced motion: the view stops where the owner lets go (no inertia). */
   set reducedMotion(value: boolean) {
@@ -165,7 +169,8 @@ export class HomeStage {
     if (changed && this.state && this.home && this.built) { this.placeCharacters(this.state, false); this.invalidate(); }
   }
 
-  constructor(canvas: HTMLCanvasElement, private readonly assetUrl: (name: string) => string) {
+  /** `assetUrl`: where a picture of the scene's `revision` is, now or once it has arrived (the embedded page is handed its pictures). */
+  constructor(canvas: HTMLCanvasElement, private readonly assetUrl: (name: string, revision: string) => string | Promise<string>) {
     // Throws without WebGL: the caller says so in words.
     // alpha: the light theme shows the page's own backdrop through a clear canvas (setBackdrop).
     this.renderer = new WebGLRenderer({ canvas, antialias: true, powerPreference: "low-power", alpha: true });
@@ -196,7 +201,7 @@ export class HomeStage {
     this.clearWorld();
     this.home = home;
     this.grids.clear(); this.placement = null; this.walkable.clear();
-    this.resources = new Resources((name) => `${this.assetUrl(name)}?r=${encodeURIComponent(revision)}`, () => this.invalidate());
+    this.resources = new Resources((name) => this.assetUrl(name, revision), () => this.invalidate());
     const layout = layoutScene(home);
     const [w, h, d] = home.room.size;
     this.world = new Group();
@@ -684,7 +689,10 @@ export class HomeStage {
     if (this.paused || this.disposed) return;
     const now = time / 1000;
     // Ambient motion (a bob, a breath) is drawn at 30 fps; walking, appearing and turning the view at full rate.
-    if (this.lastTime && !this.fast && !this.cameraGlide && now >= this.fastUntil && now - this.lastTime < 1 / 30 - 0.004) { this.invalidate(); return; }
+    const ambient = !this.fast && !this.cameraGlide && now >= this.fastUntil;
+    const cap = ambient ? Math.min(30, this.maxFps / 2) : this.maxFps;
+    if (this.lastTime && now - this.lastTime < 1 / cap - 0.004) { this.invalidate(); return; }
+    const sinceLast = this.lastTime ? (now - this.lastTime) * 1000 : 0;
     const dt = this.lastTime ? Math.min(0.1, Math.max(0, now - this.lastTime)) : 1 / 60;
     this.lastTime = now;
     const perfNow = this.now();
@@ -707,6 +715,7 @@ export class HomeStage {
     const gliding = !this.cameraGlide && this.controls.enableDamping && this.controls.update();
     this.controls.dampingFactor = DAMPING_PER_60HZ_FRAME;
     this.renderer.render(this.scene, this.camera);
+    this.onFrame?.(performance.now() - perfNow * 1000, sinceLast);
     if (gliding) this.fastUntil = now + 0.1;
     if (busy || moving || cameraMoving || gliding) this.invalidate(); else this.lastTime = 0;
   }

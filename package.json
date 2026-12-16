@@ -14,7 +14,7 @@
     "CHANGELOG.md"
   ],
   "scripts": {
-    "build": "tsc && tsc -p web/tsconfig.json && vite build --config web/vite.config.ts",
+    "build": "tsc && tsc -p web/tsconfig.json && vite build --config web/vite.config.ts && vite build --config web/vite.embed.config.ts",
     "dev": "tsx watch src/cli.ts -- start",
     "start": "node dist/cli.js start",
     "tomo": "tsx src/cli.ts",

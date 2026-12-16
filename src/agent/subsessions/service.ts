@@ -2436,7 +2436,7 @@ export class SubsessionService {
     // stopped, and any newer message brings them back (plan). At a spend cap
     // only the owner's word does.
     if (record.status === "finished" && lastInputSeq(record) <= Math.max(record.heldThrough ?? 0, through)) {
-      return { on: record.remote?.budgetToldAt !== undefined ? "owner" : "message" };
+      return { on: record.remote?.budgetPaused || record.remote?.budgetToldAt !== undefined ? "owner" : "message" };
     }
     // An interrupted turn's inputs go out again with the new one: the owner's
     // words among them still get it past the cap.

@@ -262,6 +262,10 @@ describe("what else task_status says of unread messages", () => {
     await w.send("fails");
     await flush();
     expect(await w.detail()).toContain("(1, oldest first; kept after its turn with them failed or was stopped; it gets them again with the next message sent to it):");
+    // At a cloud task's spend cap only the owner's word does, whether or not the notice went out.
+    w.h.store.update("s1", (r) => { r.backend = "managed"; r.remote = { budgetCents: 100, budgetPaused: true }; });
+    expect(await w.detail()).toContain("kept until the owner's own word wakes it");
+    w.h.store.update("s1", (r) => { delete r.backend; delete r.remote; });
     // And it does: any newer message brings it back.
     w.h.onTurn = finish;
     await w.send("again");

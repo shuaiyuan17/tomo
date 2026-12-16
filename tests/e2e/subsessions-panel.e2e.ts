@@ -12,6 +12,7 @@ vi.mock("../../src/logger.js", async () => (await import("../helpers/agent-mocks
 import { Agent, MockChannel, installAgentTestHooks, mockConfig, mockSdk, resetConfig } from "../helpers/agent-harness.js";
 import { WebChannel } from "../../src/channels/web.js";
 import { WebSupervisor } from "../../src/web/supervisor.js";
+import { PullRequestClient } from "../../src/agent/subsessions/pull-request-client.js";
 import { watchBus } from "../../src/watch/bus.js";
 import { settledBox } from "../helpers/e2e-box.js";
 
@@ -27,7 +28,7 @@ beforeEach(async () => {
     subsessions: { ...mockConfig.subsessions, enabled: true }, tomoHome: mockConfig.tomoHome });
   agent = new Agent();
   channel = new WebChannel(mockConfig.owner, undefined, { subsessions: agent.webSubsessions() });
-  supervisor = new WebSupervisor(channel, { ...mockConfig, owner: mockConfig.owner, port: 0 });
+  supervisor = new WebSupervisor(channel, { ...mockConfig, owner: mockConfig.owner, port: 0, subsessionsViewed: () => agent.subsessionsViewed() });
   channel.attach(supervisor); agent.addChannel(channel); agent.addChannel(new MockChannel("telegram"));
   agent.onSubsessionsChanged(() => channel.publishSubsessionsChanged());
   await agent.start();
@@ -351,4 +352,50 @@ it("Done on a task that needs the owner clears what its report asked, as `/s <id
   await browserExpect.poll(() => agent.subsessions!.get("s1")!.ownerAction).toBeUndefined();
   await browserExpect(rail().getByRole("button", { name: "Done", exact: true })).toHaveCount(0);
   await browserExpect(rail().getByTestId("subsession-state")).not.toContainText("Needs you");
+});
+
+it("shows the pull requests a task opened: a chip opens the request only, and the opened task lists them", async () => {
+  const asked: number[] = [];
+  const status = vi.spyOn(PullRequestClient.prototype, "status").mockImplementation(async (ref) => {
+    asked.push(ref.number);
+    return { ok: true, status: { state: ref.number === 3 ? "merged" : "open", ...(ref.number === 2 ? { ci: "running" as const } : {}), title: `Change number ${ref.number}`, additions: 12, deletions: 3, createdAt: Date.now() } };
+  });
+  const blocked: string[] = [];
+  page.on("console", (message) => { if (/Content Security Policy/i.test(message.text())) blocked.push(message.text()); });
+  await page.context().route("https://github.com/**", (route) => route.fulfill({ status: 200, contentType: "text/html", body: "<title>request</title>" }));
+  expect(agent.subsessions!.spawn("dm:owner", { title: "Open some pull requests", brief: "x" }).ok).toBe(true);
+  for (const n of [1, 2, 3, 4]) {
+    (agent as unknown as { handleToolResult: (...args: unknown[]) => void }).handleToolResult("task:s1", "Bash", `https://github.com/acme/app/pull/${n}\n`, false, undefined, { command: "gh pr create --fill", startedAt: Date.now() });
+  }
+  await page.getByRole("button", { name: /^Tasks/ }).click();
+  const row = rail().locator('[data-subsession-row="s1"]');
+  // The page's own reads of the list are what had the daemon ask.
+  const chip = row.getByRole("link", { name: "Pull request #2, open, CI running" });
+  await browserExpect(chip).toBeVisible();
+  await browserExpect(row.getByRole("link")).toHaveText(["#1", "#2", "#4"]);
+  await browserExpect(row.getByTestId("pull-requests-more")).toContainText("+1");
+  expect((await settledBox(chip)).height).toBe(20);
+
+  const [opened] = await Promise.all([page.waitForEvent("popup"), chip.click()]);
+  expect(opened.url()).toBe("https://github.com/acme/app/pull/2");
+  await opened.close();
+  await browserExpect(rail().locator('[data-subsession="s1"]')).toHaveCount(0);
+  // By keyboard: the row, then each chip.
+  await row.getByRole("button").focus();
+  await page.keyboard.press("Tab");
+  await browserExpect(row.getByRole("link").first()).toBeFocused();
+  const [typed] = await Promise.all([page.waitForEvent("popup"), page.keyboard.press("Enter")]);
+  expect(typed.url()).toBe("https://github.com/acme/app/pull/1");
+  await typed.close();
+  await browserExpect(rail().locator('[data-subsession="s1"]')).toHaveCount(0);
+
+  await row.getByRole("button").click();
+  const card = rail().locator('[data-subsession="s1"]').getByTestId("subsession-pull-requests");
+  await browserExpect(card.getByRole("link")).toHaveCount(4);
+  await browserExpect(card.getByRole("link").nth(1)).toContainText("Change number 2");
+  await browserExpect(card.getByRole("link").nth(1)).toContainText("CI running");
+  await browserExpect(card.getByRole("link").nth(2)).toContainText("+12 −3");
+  expect(new Set(asked)).toEqual(new Set([1, 2, 3, 4]));
+  expect(blocked).toEqual([]);
+  status.mockRestore();
 });

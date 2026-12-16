@@ -36,6 +36,13 @@ export const tasks = {
     conversation: "和 {{id}} 的对话",
     you: "你", tag: { ask: "提问", notify: "通知" }, report: "报告", earlierReport: "较早的报告 #{{seq}}",
     checkpoint: { heading: "检查点" },
+    pullRequest: {
+      heading: "Pull request", kind: { github: "Pull request {{number}}", gitlab: "Merge request {{number}}" },
+      state: { open: "进行中", draft: "草稿", merged: "已合并", closed: "已关闭" },
+      ci: { passed: "CI 通过", running: "CI 运行中", failed: "CI 失败" },
+      label: "{{request}}，{{state}}", labelWithCi: "{{request}}，{{state}}，{{ci}}", titled: "{{label}}：{{title}}",
+      more_other: "还有 {{count}} 个 PR",
+    },
     work: { heading: "后台在跑", running_other: "{{count}} 个在跑" },
     context: {
       label: "上下文", progress: "已用的上下文 token",

@@ -41,7 +41,7 @@ import { OutgoingMediaStore, outgoingImagesDir } from "../../src/web/outgoing-me
 import { buildFilePath, formatFileMarker } from "../../src/channels/fileStore.js";
 import { buildDocumentPath, formatDocumentMarker } from "../../src/channels/documentStore.js";
 import { uploadsDir } from "../../src/web/uploads.js";
-import type { WebPermissionRequest, WebSubsession } from "../../src/web/protocol.js";
+import type { WebPermissionRequest, WebPullRequest, WebSubsession } from "../../src/web/protocol.js";
 import { machineFixture } from "../helpers/machine-fixture.js";
 import { mcpEntryFingerprints } from "../../src/mcp/external-config.js";
 
@@ -445,14 +445,18 @@ function fullSubsessions(): { available: true; tasks: WebSubsession[] } {
   const at = (minutesAgo: number) => BASE - minutesAgo * 60_000;
   const sub = (id: string, title: string, rest: Partial<WebSubsession>): WebSubsession =>
     ({ id, title, status: "active", working: false, createdAt: at(90), lastActivityAt: at(2), activeMs: 600_000, revision: 1, writable: true, ...rest });
+  const pr = (number: number, rest: Partial<WebPullRequest>): WebPullRequest => ({ url: `https://github.com/acme/app/pull/${number}`, provider: "github", number, ...rest });
   return { available: true, tasks: [
-    sub("s9", "Tasks rail: titles on their own line, one row style, a mark for every state", { working: true, step: "Shooting the before and after gallery", model: "claude-fable-5-2" }),
-    sub("s8", "Release 1.9: bump, changelog, dependency refresh", { status: "finished", ownerAction: "Review and merge the release PR #731, then publish", reportSeq: 1, endedAt: at(12), model: "claude-sonnet-5" }),
+    sub("s9", "Tasks rail: titles on their own line, one row style, a mark for every state", { working: true, step: "Shooting the before and after gallery", model: "claude-fable-5-2", context: { used: 173_000, max: 400_000 }, pullRequests: [
+      pr(728, { state: "open", ci: "passed", title: "Tasks rail: a mark for every state, and one row style", additions: 412, deletions: 38 }),
+      pr(729, { state: "open", ci: "running", title: "Gallery: a full rail", additions: 596, deletions: 121 }),
+      pr(730, { state: "draft", title: "Docs: the rail's rows", additions: 184, deletions: 9 })] }),
+    sub("s8", "Release 1.9: bump, changelog, dependency refresh", { status: "finished", ownerAction: "Review and merge the release PR #731, then publish", reportSeq: 1, endedAt: at(12), model: "claude-sonnet-5", pullRequests: [pr(731, { state: "open", ci: "failed", title: "Release 1.9", additions: 88, deletions: 12 })] }),
     sub("s7", "Kyoto in June: flights and the ryokan", { status: "waiting", waitingOn: "owner", step: "Pick the outbound flight" }),
     sub("s6", "Nightly memory audit", { status: "waiting", waitingOn: "external", background: true, step: "Rebuilding the search index" }),
-    sub("s5", "Watch CI on #729", { status: "waiting", waitingOn: "external", step: "Check back when the run ends" }),
+    sub("s5", "Watch CI on #729", { pullRequests: [{ ...pr(1709, {}), provider: "gitlab", url: "https://gitlab.com/acme/app/-/merge_requests/1709" }], status: "waiting", waitingOn: "external", step: "Check back when the run ends" }),
     sub("s4", "Draft the release notes", { status: "queued", model: "claude-sonnet-5" }),
-    sub("s3", "Rename the session stems", { status: "finished", endedAt: at(40), lastActivityAt: at(40) }),
+    sub("s3", "Rename the session stems", { status: "finished", pullRequests: [pr(701, { state: "merged" }), pr(702, { state: "closed" }), pr(703, { state: "merged" }), pr(704, { state: "merged" }), pr(705, { state: "merged" })], endedAt: at(40), lastActivityAt: at(40) }),
     sub("s2", "Import the legacy todo file", { status: "failed", endedAt: at(55), lastActivityAt: at(55), writable: false }),
     sub("s1", "Old spike: FLIP for task cards", { status: "cancelled", endedAt: at(26 * 60), lastActivityAt: at(26 * 60), writable: false }),
     sub("s0", "Old spike: blur on new messages", { status: "finished", endedAt: at(27 * 60), lastActivityAt: at(27 * 60) }),
@@ -1149,6 +1153,20 @@ for (const vp of Object.keys(VIEWPORTS) as Viewport[]) for (const theme of THEME
         await page.getByRole("button", { name: /earlier/ }).filter({ visible: true }).first().click();
         await snap();
       } finally { await page.unroute("**/api/v1/subsessions"); publishTasks(); await page.setViewportSize(VIEWPORTS[vp]); }
+    });
+    await step(page, vp, theme, "tasks", "pullrequests", async (snap) => {
+      const list = fullSubsessions();
+      const detail = { ...list.tasks[0], brief: "One row style for the whole rail.", conversation: [], compactions: [{ at: BASE - 30 * 60_000, by: "auto", before: 366_000, after: 15_000 }] };
+      await page.route("**/api/v1/subsessions", (route) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(list) }));
+      await page.route("**/api/v1/subsessions/s9", (route) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(detail) }));
+      try {
+        await reset(page);
+        await openTasks(page);
+        await page.locator('[data-subsession-row="s9"]').filter({ visible: true }).first().getByRole("button").first().click();
+        await page.getByTestId("subsession-pull-requests").filter({ visible: true }).first().waitFor();
+        await page.waitForTimeout(600);
+        await snap();
+      } finally { await page.unroute("**/api/v1/subsessions/s9"); await page.unroute("**/api/v1/subsessions"); }
     });
     await page.close();
     await step(page, vp, theme, "home", "nowebgl", async (snap) => {

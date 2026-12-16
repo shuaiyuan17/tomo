@@ -17,6 +17,7 @@ import { formatNumber } from "./i18n/format.js";
 import { asksOwner, isOpenSubsession, isWorkingState, subsessionState, subsessionStateLabel, todaysSubsessions, useToday } from "./subsessions.js";
 import { SubsessionView, type SubsessionDone, type SubsessionSend } from "./subsession-view.js";
 import { StatusMark, subsessionMark, taskMark, type MarkStatus } from "./status-mark.js";
+import { PullRequestChips } from "./pull-requests.js";
 import { AgentMark, CloudMark, agentModelLabel } from "./model-badge.js";
 import { RAIL_SCROLL, useScrollbarInPadding } from "./rail-scroll.js";
 import { useNow } from "./use-now.js";
@@ -255,8 +256,10 @@ export const SubsessionCard = memo(function SubsessionCard({ task, onOpen }: { t
   const state = subsessionState(task);
   const open = isOpenSubsession(task);
   const detail = state === "needsYou" ? task.ownerAction : open ? task.step : undefined;
-  return <li data-subsession-row={task.id}>
-    <button type="button" data-press="row" onClick={onOpen} title={`${task.title}\n\n${t("subsession.openTitle", { id: task.id })}`} className={ROW}>
+  // With chips under its button, the row's tint is the whole item's.
+  const chips = !!task.pullRequests?.length;
+  return <li data-subsession-row={task.id} className={cn(chips && "rounded-xl transition-[background-color] duration-200 hover:bg-foreground/[0.06]")}>
+    <button type="button" data-press="row" onClick={onOpen} title={`${task.title}\n\n${t("subsession.openTitle", { id: task.id })}`} className={cn(ROW, chips && "pb-0 hover:bg-transparent")}>
       <RowText mark={subsessionMark(state)} progress={task.progress} title={task.title} dim={!open}
         meta={[<span data-subsession-id className="font-mono text-[10.5px]">{task.id}</span>,
           (task.model || task.backend === "managed" || task.agent) && <span data-row-model title={task.model} className={cn(MODEL_NAME, "inline-flex items-center gap-0.5")}>
@@ -265,6 +268,7 @@ export const SubsessionCard = memo(function SubsessionCard({ task, onOpen }: { t
           <span data-row-state className={cn(isWorkingState(state) && "shimmer", asksOwner(state) && "font-medium text-foreground")}>{subsessionStateLabel(task)}</span>]}
         detail={detail} />
     </button>
+    {chips ? <PullRequestChips list={task.pullRequests!} onOpenRow={onOpen} /> : null}
   </li>;
 });
 

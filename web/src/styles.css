@@ -66,6 +66,8 @@
   --shimmer-base: #70665d;
   --shimmer-glint: #c3cfaf;
   --warn: #93591a; /* ≥ 4.5:1 for the small usage percentages */
+  --pr-open: #526346; /* a pull request open, or its checks passed; merged: the two colours GitHub taught everybody, in this palette */
+  --pr-merged: #75598a;
   /* Code syntax tokens on --card (#fbf8f1): ≥ 4.5:1 contrast, tuned to the paper palette. */
   --tok-kw: #7c3f68;
   --tok-str: #476437;
@@ -107,6 +109,8 @@
   --shimmer-base: #6f675c;
   --shimmer-glint: #fbf6ec;
   --warn: #e0a15a;
+  --pr-open: #a3b98c;
+  --pr-merged: #bda0cf;
   /* Code syntax tokens on --card (#27231f): ≥ 4.5:1 contrast, muted to match dark paper. */
   --tok-kw: #d19ec2;
   --tok-str: #a8c28a;
@@ -147,6 +151,8 @@
     --shimmer-base: #6f675c;
     --shimmer-glint: #fbf6ec;
     --warn: #e0a15a;
+    --pr-open: #a3b98c;
+    --pr-merged: #bda0cf;
     --tok-kw: #d19ec2;
     --tok-str: #a8c28a;
     --tok-com: #8c8174;
@@ -209,6 +215,8 @@
   --color-input: var(--input);
   --color-ring: var(--ring);
   --color-warn: var(--warn);
+  --color-pr-open: var(--pr-open);
+  --color-pr-merged: var(--pr-merged);
   /* The memory loop's "changed lately": the palette's green in both themes (the code strings' tone). */
   --color-changed: var(--tok-str);
   --radius-sm: calc(var(--radius) - 4px);

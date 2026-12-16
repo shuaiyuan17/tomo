@@ -11,6 +11,7 @@ import { cn } from "@/lib/utils";
 import { addDays, busiestHour, calendarStart, CATEGORIES, categoryOf, clock, costDayHash, dayEyebrow, hourLabel, localDate, longDay, pickDay,
   quotaWindows, resetsIn, share, shortDay, turnMeta, turnTitle, usd, versusTypical } from "./cost.js";
 import { Columns, Est, Heatmap, Legend, Ranked, Section, Stat } from "./cost-charts.js";
+import { ModelList, useOpenModels } from "./cost-models.js";
 import { card, meta } from "./study-ui.js";
 import { useResource, type Resource } from "./study-data.js";
 import { useWaitShown } from "./motion.js";
@@ -141,6 +142,7 @@ const Glance = memo(function Glance({ cost, onSelect }: { cost: WebCost; onSelec
 
 function DayPanel({ resource, date, today, typical }: { resource: Resource<WebCost>; date: string; today: string; typical: number | undefined }) {
   const { t } = useTranslation(["cost", "common"]);
+  const openModels = useOpenModels();
   const value = resource.state === "ready" && resource.value.from === date ? resource.value : undefined;
   const header = (body: ReactNode) => <section aria-label={longDay(date)} className={cn(card, "min-w-0 px-6 py-6 max-phone:px-4 max-phone:py-5")}>
     <p className="eyebrow">{dayEyebrow(date, today)}</p>
@@ -175,6 +177,10 @@ function DayPanel({ resource, date, today, typical }: { resource: Resource<WebCo
       <Columns columns={value.hours.map((h) => ({ key: String(h.hour), label: String(h.hour), title: `${hourLabel(h.hour)}–${hourLabel(h.hour + 1)}`,
         parts: CATEGORIES.map((c) => h.byCategory[c.key]) }))} colors={CATEGORIES.map((c) => c.color)} names={CATEGORIES.map((c) => c.label)} labelEvery={(i) => i % 3 === 0} />
     </>}
+    {turns > 0 && <>
+      <h3 className="eyebrow mt-7 mb-3">{t("byModel.heading")}</h3>
+      <ModelList cost={value} open={openModels} />
+    </>}
     {top.length > 0 && <>
       <h3 className="eyebrow mt-7 mb-1">{t("dayPanel.whereHeading")}</h3>
       <ol className="m-0 list-none p-0" aria-label={t("dayPanel.costliest")}>{top.map((turn) => {
@@ -194,6 +200,7 @@ function DayPanel({ resource, date, today, typical }: { resource: Resource<WebCo
 /** A's "Who started it" and "Scheduled jobs", over the last 7 or 30 days. */
 const PeriodCards = memo(function PeriodCards({ resource, range, onRange }: { resource: Resource<WebCost>; range: Range; onRange: (range: Range) => void }) {
   const { t } = useTranslation(["cost", "common"]);
+  const openModels = useOpenModels();
   const value = resource.state === "ready" ? resource.value : undefined;
   // The selected range's fill glides between the two (one shared element); only the group's outer corners are round.
   const pill = useId();
@@ -213,6 +220,9 @@ const PeriodCards = memo(function PeriodCards({ resource, range, onRange }: { re
         : <><Ranked label={t("period.whoLabel")} rows={CATEGORIES.map((c) => ({ name: c.label, value: value.totals.byCategory[c.key], note: formatNumber(share(value.totals.byCategory[c.key], total) / 100, { style: "percent" }), swatch: c.color, hint: c.hint }))} />
           <p className={cn(meta, "mt-4 mb-0 leading-relaxed")}>{t("period.note", { count: value.totals.turns, turns: formatNumber(value.totals.turns) })}{overcounted ? t("period.overcounted") : ""}</p></>}
     </Section>
+    {value && value.totals.turns > 0 && <Section title={t("byModel.heading")} aside={t("period.last", { count: Number(range) })}>
+      <ModelList cost={value} open={openModels} />
+    </Section>}
     {value && value.crons.length > 0 && <Section title={t("period.scheduled")} aside={t("period.last", { count: Number(range) })}>
       <Ranked label={t("period.scheduledLabel")} color="var(--series-3)" rows={value.crons.slice(0, 6).map((cron) => ({ name: cron.name, value: cron.costUsd,
         note: cron.runs > 1 ? t("period.runsEach", { count: cron.runs, each: usd(cron.costUsd / cron.runs, true) }) : t("period.runs", { count: cron.runs }) }))} />

@@ -1,8 +1,9 @@
-import type { WebCostCategory, WebCostDay, WebCostHour, WebCostLimitWindow, WebCostTurn } from "../../src/web/protocol.js";
+import type { WebCost, WebCostCategory, WebCostDay, WebCostHour, WebCostLimitWindow, WebCostModel, WebCostTurn } from "../../src/web/protocol.js";
 import { i18n, registerNamespace } from "./i18n/index.js";
 import { cost as enCost } from "./i18n/catalogs/en/cost.js";
 import { cost as zhCost } from "./i18n/catalogs/zh-Hans/cost.js";
 import { formatDate, formatNumber, formatUnit, formatUnitPair } from "./i18n/format.js";
+import { modelLabel } from "./tasks.js";
 
 registerNamespace("cost", enCost, zhCost);
 
@@ -173,6 +174,28 @@ export function resetsIn(resetsAt: string | undefined, now: number): string | un
 
 /** A recorded day's share of a whole, rounded; 0 for an empty whole. */
 export const share = (part: number, whole: number) => (whole > 0 ? Math.round((part / whole) * 100) : 0);
+
+/** A share in words: "62%", "<1%" for a part too small to round to one, "0%" only for nothing. */
+export function shareText(part: number, whole: number): string {
+  const percent = share(part, whole);
+  return percent === 0 && part > 0 && whole > 0 ? i18n.t("cost:lessThan", { value: formatNumber(0.01, { style: "percent" }) }) : formatNumber(percent / 100, { style: "percent" });
+}
+
+/** One row of "By model"; `model` is null for the turns whose row names none. */
+export interface ModelRow extends Omit<WebCostModel, "model" | "tokens"> { model: string | null; name: string; tokens?: WebCostModel["tokens"] }
+
+/**
+ * The models of a report, costliest first, then what no model can be named
+ * for: kept as a row of its own, so the list adds up to the total.
+ */
+export function modelRows(cost: Pick<WebCost, "models" | "unsplitCostUsd" | "unsplitTurns" | "unsplitByCategory">): { models: ModelRow[]; unsplit?: ModelRow } {
+  const names = cost.models.map((m) => modelLabel(m.model));
+  // Two ids can read the same ("claude-sonnet-5" and "claude-sonnet-5[1m]"): then each says its id.
+  const models = cost.models.map((m, i) => ({ ...m, name: names.indexOf(names[i]) === names.lastIndexOf(names[i]) ? names[i] : m.model }));
+  return { models, ...(cost.unsplitCostUsd > 0 ? {
+    unsplit: { model: null, name: i18n.t("cost:byModel.unknown"), costUsd: cost.unsplitCostUsd, turns: cost.unsplitTurns, byCategory: cost.unsplitByCategory },
+  } : {}) };
+}
 
 export function niceMax(value: number): number {
   if (!(value > 0)) return 1;

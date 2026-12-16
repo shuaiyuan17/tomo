@@ -62,12 +62,15 @@ export function buildHomeTools(deps: HomeToolDeps): RuntimeTool[] {
         "",
         "For the live scene, if a browser has the Home page open, it also returns a picture of the room as that browser drew it (waiting a few seconds). With no browser open there is no picture, and the result says so.",
         "",
+        "With brief: true you get only the problems, the warnings and whether the home shows this scene: no floor plan, no object list, and no picture (no browser is asked for one). Use it while you go back and forth over a scene.",
+        "",
         "Edit the file, call this, fix what it reports, call it again. Load the tomo-home skill for the format.",
       ].join("\n"),
       {
         file: z.string().max(400).optional().describe(`A draft to check instead of the live scene: a .json file directly in ${HOME_DIR}/, e.g. "draft.json". Omit for scene.json.`),
+        brief: z.boolean().optional().describe("Only the problems, the warnings and whether the home shows this scene; no floor plan and no picture."),
       },
-      async ({ file }) => {
+      async ({ file, brief }) => {
         if (!deps.allowed()) return { content: [{ type: "text" as const, text: HOME_TOOL_REFUSAL }], isError: true };
         const target = resolveHomeFile(file, deps.workspaceDir);
         if ("error" in target) return { content: [{ type: "text" as const, text: `home_check failed: ${target.error}` }], isError: true };
@@ -81,6 +84,15 @@ export function buildHomeTools(deps: HomeToolDeps): RuntimeTool[] {
         lines.push(`home_check: ${HOME_DIR}/${target.name}: ${result.ok ? "no problems" : `${result.problems.length} problem${result.problems.length === 1 ? "" : "s"}`}${result.warnings.length ? `, ${result.warnings.length} warning${result.warnings.length === 1 ? "" : "s"}` : ""}.`);
         if (result.problems.length) lines.push("", "Problems (fix these; until then the home keeps showing the last good scene):", ...result.problems.map((p) => `- ${p}`));
         if (result.warnings.length) lines.push("", "Warnings (it still works):", ...result.warnings.map((w) => `- ${w}`));
+        if (brief) {
+          // The store decides what the home shows (it reads the file itself), so ask it rather than assume.
+          const shown = live ? deps.service()?.store.refresh() : undefined;
+          lines.push("", !live ? `This is a draft, so the home does not show it${result.ok ? `; copy it over ${HOME_DIR}/scene.json for that` : ""}.`
+            : !shown ? "The home is not running in this daemon."
+              : shown.problems ? `The home does not show this file; it keeps showing ${shown.starter ? "the starter room" : "the last good scene"}.`
+                : "The home shows this scene.");
+          return { content: [{ type: "text" as const, text: lines.join("\n") }] };
+        }
         // The plan of what was checked, even with problems, as long as its shape is readable.
         const shape = result.scene ?? (() => { try { const parsed = homeSceneSchema.safeParse(JSON.parse(read.text.replace(/^\uFEFF/, ""))); return parsed.success ? parsed.data : undefined; } catch { return undefined; } })();
         if (shape) lines.push("", renderFloorPlan(shape));

@@ -1,15 +1,33 @@
 import { BoxGeometry, BufferGeometry, CanvasTexture, Color, ConeGeometry, CylinderGeometry, DataTexture, IcosahedronGeometry, MeshStandardMaterial, SRGBColorSpace, type Texture } from "three";
+import { edgeRadius } from "../../../../src/home/geometry.js";
 import type { HomeShape } from "../../../../src/home/scene.js";
+import type { Vec3 } from "../evaluate.js";
+import { softBox } from "./soft-box.js";
 
 /**
  * Geometry, materials and textures shared across a scene: one unit geometry
- * per shape (a mesh scales it to its size), one material per colour for
- * parts nothing recolours, one texture per picture. Everything made here is
+ * per faceted shape (a mesh scales it to its size), one per level of detail
+ * for a smooth one, one per proportions and level for a rounded box or
+ * capsule (scaled uniformly, so its round edges stay round), one material per
+ * colour (and smoothness) for parts nothing recolours, one texture per picture. Everything made here is
  * disposed with the scene.
  */
 
 /** Unit shapes standing on their base (y from 0 to 1), low-poly. */
 function unit(geometry: BufferGeometry): BufferGeometry { geometry.translate(0, 0.5, 0); return geometry; }
+
+/** Drawn with smooth normals: a part that asks for it, and the shapes that are round by nature. */
+export function isSmooth(shape: HomeShape, smooth = false): boolean {
+  return shape === "rounded-box" || shape === "capsule" || (smooth && shape !== "box");
+}
+/**
+ * How finely a round part is cut: steps per 45° of its curve, by the curve's
+ * radius as it stands in the room (metres). The room is seen from several
+ * metres away, so 32 sides round a sphere the size of furniture are off a
+ * true circle by about a pixel at most (one that fills the room shows its
+ * sides a little), and a dog's nose costs a quarter of a dog.
+ */
+export function roundSteps(radius: number): number { return radius < 0.015 ? 1 : radius < 0.06 ? 2 : radius < 0.3 ? 3 : 4; }
 
 export const PICTURE_MAX_PX = 1024;
 /** All sign canvases together stay under this many pixels (GPU memory). */
@@ -42,15 +60,38 @@ export class Resources {
     return geometry;
   }
 
+  /** The geometry of a part and the scale its mesh needs to come out at `size`; `scale` is how much the part is scaled in the room. */
+  shape(shape: HomeShape, size: Vec3, smooth = false, scale = 1): { geometry: BufferGeometry; scale: Vec3 } {
+    if (!isSmooth(shape, smooth)) return { geometry: this.geometry(shape), scale: size };
+    if (shape === "rounded-box" || shape === "capsule") {
+      // Cut at its own proportions (longest side 1), so a uniform scale brings it to size.
+      const longest = Math.max(...size);
+      const unitSize = size.map((side) => Number((side / longest).toPrecision(5))) as Vec3;
+      const radius = edgeRadius(shape, unitSize);
+      const steps = roundSteps(radius * longest * scale);
+      return { geometry: this.made(`${shape}:${unitSize.join("x")}:${steps}`, () => softBox(unitSize, radius, steps)), scale: [longest, longest, longest] };
+    }
+    const steps = Math.max(2, roundSteps(Math.max(size[0], size[2], shape === "sphere" ? size[1] : 0) / 2 * scale));
+    // A cylinder's and a cone's caps have normals of their own in three.js, so their rims stay sharp.
+    return { geometry: this.made(`${shape}:smooth:${steps}`, () => shape === "sphere" ? softBox([1, 1, 1], 0.5, steps)
+      : shape === "cylinder" ? unit(new CylinderGeometry(0.5, 0.5, 1, steps * 12)) : unit(new ConeGeometry(0.5, 1, steps * 12))), scale: size };
+  }
+  private made(key: string, make: () => BufferGeometry): BufferGeometry {
+    let geometry = this.geometries.get(key);
+    if (!geometry) { geometry = make(); this.geometries.set(key, geometry); }
+    return geometry;
+  }
+
   /** The shared material of a colour. Never change it: ask for `own` instead. */
-  shared(color: string): MeshStandardMaterial {
-    let material = this.materials.get(color);
-    if (!material) { material = this.own(color); this.materials.set(color, material); }
+  shared(color: string, smooth = false): MeshStandardMaterial {
+    const key = smooth ? `${color}:smooth` : color;
+    let material = this.materials.get(key);
+    if (!material) { material = this.own(color, undefined, smooth); this.materials.set(key, material); }
     return material;
   }
   /** A material of its own, for a part that glows or changes colour. */
-  own(color: string, map?: Texture): MeshStandardMaterial {
-    const material = new MeshStandardMaterial({ color: new Color(color), flatShading: true, roughness: 0.88, metalness: 0, ...(map ? { map } : {}) });
+  own(color: string, map?: Texture, smooth = false): MeshStandardMaterial {
+    const material = new MeshStandardMaterial({ color: new Color(color), flatShading: !smooth, roughness: 0.88, metalness: 0, ...(map ? { map } : {}) });
     this.owned.add(material);
     return material;
   }

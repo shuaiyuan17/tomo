@@ -1,7 +1,7 @@
 import { Color, Group, Mesh, type MeshStandardMaterial, type Object3D } from "three";
 import { NO_EFFECTS, type PartEffects } from "../evaluate.js";
 import type { LayoutNode } from "../layout.js";
-import { drawSign, Resources, SIGN_PIXEL_BUDGET, signCanvasSize } from "./resources.js";
+import { drawSign, isSmooth, Resources, SIGN_PIXEL_BUDGET, signCanvasSize } from "./resources.js";
 import { windowCanvasSize } from "./sky-canvas.js";
 
 /**
@@ -54,13 +54,13 @@ export function signPixels(nodes: LayoutNode[]): number {
 export function buildNodes(nodes: LayoutNode[], resources: Resources, signScale = 1): Built {
   const root = new Group();
   const built: Built = { root, parts: [], signs: [], windows: [], owned: [] };
-  for (const node of nodes) root.add(buildNode(node, resources, built, [], signScale));
+  for (const node of nodes) root.add(buildNode(node, resources, built, [], signScale, 1));
   return built;
 }
 /** Sign canvases scaled down to fit SIGN_PIXEL_BUDGET across everything drawn. */
 export function signScaleFor(pixels: number): number { return pixels > SIGN_PIXEL_BUDGET ? Math.sqrt(SIGN_PIXEL_BUDGET / pixels) : 1; }
 
-function buildNode(node: LayoutNode, resources: Resources, built: Built, collectors: MeshEntry[][], signScale: number): Object3D {
+function buildNode(node: LayoutNode, resources: Resources, built: Built, collectors: MeshEntry[][], signScale: number, outerScale: number): Object3D {
   const anchor = new Group();
   anchor.position.set(...node.at);
   anchor.rotation.set(node.turn[0] * RAD, node.turn[1] * RAD, node.turn[2] * RAD);
@@ -75,9 +75,9 @@ function buildNode(node: LayoutNode, resources: Resources, built: Built, collect
   }
   const stack = part && recolours(node) ? [...collectors, part.meshes] : collectors;
   const own = stack.length > 0;
-  const material = (color: string, map?: MeshStandardMaterial["map"]) => {
-    if (!own && !map) return resources.shared(color);
-    const made = resources.own(color, map ?? undefined);
+  const material = (color: string, map?: MeshStandardMaterial["map"], smooth = false) => {
+    if (!own && !map) return resources.shared(color, smooth);
+    const made = resources.own(color, map ?? undefined, smooth);
     built.owned.push(made);
     if (map) made.emissiveMap = map;
     if (own) { const entry = { material: made, base: made.color.clone() }; for (const list of stack) list.push(entry); }
@@ -86,9 +86,14 @@ function buildNode(node: LayoutNode, resources: Resources, built: Built, collect
   // `scale` multiplies the content (mesh and parts); what rests on the node rides in `motion`, unscaled.
   const content = node.scale === 1 ? motion : new Group();
   if (content !== motion) { content.scale.setScalar(node.scale); motion.add(content); }
-  const addMesh = (mesh: Mesh) => { mesh.castShadow = true; mesh.receiveShadow = true; mesh.scale.set(...node.size); content.add(mesh); };
+  // The scales above it and its own: how big it really is in the room, which decides how finely a round part is cut.
+  const scale = outerScale * node.scale;
+  const addMesh = (mesh: Mesh, meshScale = node.size) => { mesh.castShadow = true; mesh.receiveShadow = true; mesh.scale.set(...meshScale); content.add(mesh); };
 
-  if (node.type === "shape") addMesh(new Mesh(resources.geometry(node.shape!), material(node.color)));
+  if (node.type === "shape") {
+    const { geometry, scale: meshScale } = resources.shape(node.shape!, node.size, node.smooth, scale);
+    addMesh(new Mesh(geometry, material(node.color, undefined, isSmooth(node.shape!, node.smooth))), meshScale);
+  }
   else if (node.type === "window") buildWindow(node, content, resources, built, material);
   else if (node.type === "sign" || node.type === "picture") {
     const side = material(node.type === "sign" ? node.background! : node.color);
@@ -113,8 +118,8 @@ function buildNode(node: LayoutNode, resources: Resources, built: Built, collect
     if (sign) { sign.panel = panel; panel.visible = false; }
   }
   // A group's `size` scales nothing: its parts are placed in its own units.
-  for (const child of node.children) content.add(buildNode(child, resources, built, stack, signScale));
-  for (const carried of node.carried) motion.add(buildNode(carried, resources, built, [], signScale));
+  for (const child of node.children) content.add(buildNode(child, resources, built, stack, signScale, scale));
+  for (const carried of node.carried) motion.add(buildNode(carried, resources, built, [], signScale, outerScale));
   return anchor;
 }
 

@@ -1,4 +1,4 @@
-import { WALK_RULE_FACTOR, WALK_SPEED_LIMITS, WANDER_EVERY_LIMITS, type HomePart, type HomeReaction, type HomeScene, type HomeWalk, type HomeWander } from "./scene.js";
+import { SMOOTHABLE, WALK_RULE_FACTOR, WALK_SPEED_LIMITS, WANDER_EVERY_LIMITS, type HomePart, type HomeReaction, type HomeScene, type HomeWalk, type HomeWander } from "./scene.js";
 import { centre, num, placeScene, vec, whatOf, type Box, type Vec3 } from "./geometry.js";
 import { landings, NAV_PET, NAV_WALKER, type NavGrid, type RouteResult, type WalkerSize } from "./nav.js";
 import { characterReach, moverName, moversOf, SceneReach, walkerOf, wanderOnly, type CharacterPlace, type Mover } from "./reach.js";
@@ -79,7 +79,7 @@ function describePart(part: HomePart): string {
   const size = part.size ?? [1, 1, 1];
   const dims = `${num(size[0])}×${num(size[1])}×${num(size[2])} m`;
   const bits: string[] = [];
-  if (what.includes("shape")) bits.push(`${part.shape} ${dims}`);
+  if (what.includes("shape")) bits.push(`${part.smooth && SMOOTHABLE.includes(part.shape!) ? "smooth " : ""}${part.shape} ${dims}`);
   if (what.includes("kind")) bits.push(`a ${part.kind}`);
   if (what.includes("picture")) bits.push(`picture ${part.picture} ${num(size[0])}×${num(size[1])} m`);
   if (what.includes("sign")) bits.push(`sign ${JSON.stringify(part.sign)} ${num(size[0])}×${num(size[1])} m`);

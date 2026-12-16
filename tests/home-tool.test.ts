@@ -109,6 +109,33 @@ describe("home_check", () => {
     expect(publish).not.toHaveBeenCalled();
   });
 
+  it("brief: only the problems, the warnings and whether the home shows the scene; no plan, and no browser is asked for a picture", async () => {
+    const publish = vi.fn();
+    service!.attachWeb({ publish, available: () => true, mayShowTask: () => false });
+    service!.web();
+    const write = (name: string, scene: unknown) => writeFileSync(join(workspace, "home", name), JSON.stringify(scene));
+    const lean = async (args: object = {}) => { const result = await tool().handler({ brief: true, ...args }, {}); expect(result.content).toHaveLength(1); return text(result); };
+    write("scene.json", good);
+    expect(await lean()).toBe("home_check: home/scene.json: no problems.\n\nThe home shows this scene.");
+    expect(service!.store.view().scene.objects).toHaveLength(1);
+    write("draft.json", { ...good, objects: [{ shape: "box", smooth: true }] });
+    const draft = await lean({ file: "draft.json" });
+    expect(draft).toContain("1 warning.");
+    expect(draft).toContain("- objects[0]: smooth does nothing on a box");
+    expect(draft).toContain("This is a draft, so the home does not show it; copy it over home/scene.json for that.");
+    write("broken.json", { ...good, objects: [{ kind: "nope" }] });
+    expect(await lean({ file: "broken.json" })).toMatch(/This is a draft, so the home does not show it\.$/);
+    write("scene.json", { ...good, objects: [{ kind: "nope" }] });
+    const broken = await lean();
+    expect(broken).toContain('kind "nope" is not defined');
+    expect(broken).toContain("The home does not show this file; it keeps showing the last good scene.");
+    for (const out of [draft, broken]) { expect(out).not.toContain("Floor plan"); expect(out).not.toContain("Objects ("); expect(out).not.toContain("Picture:"); }
+    expect(publish.mock.calls.some(([e]) => e.type === "home-look")).toBe(false);
+    expect(text(await tool(false).handler({ brief: true }, {}))).toContain("The home is not running in this daemon.");
+    // false is the same as leaving it out.
+    expect(text(await tool().handler({ file: "draft.json", brief: false }, {}))).toBe(text(await tool().handler({ file: "draft.json" }, {})));
+  });
+
   it("confines the draft path to home/", async () => {
     writeFileSync(join(workspace, "memory", "private", "secret.json"), JSON.stringify({ ...good, name: "secret" }));
     symlinkSync(join(workspace, "memory", "private", "secret.json"), join(workspace, "home", "linked.json"));

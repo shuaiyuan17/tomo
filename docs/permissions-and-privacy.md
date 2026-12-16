@@ -109,6 +109,7 @@ What one group may do, in one place: a preset, single settings, or a preset with
 - **MCP servers.** The servers in your config are there in every group chat and run outside the sandbox. One that reads files, mail or the screen does so for the group whatever `apps` or `privateMemory` says. Keep such a server out of an instance with groups that should not have it, or narrow it with `mcpAllowedTools`.
 - **Code a group edits** in a repository runs with your access when you run it later, git hooks included. So does a script your start-up files or a scheduled job call from a directory you list: Tomo cannot see those.
 - **Web fetches** with `localhost` off are judged by the address before they start. On OpenCode, whose fetch follows redirects, the group fetches with `curl` in the sandboxed shell instead.
+- **The temp directories are shared.** Every group reads and writes `/tmp` and your temp folder. Whatever another program, or a background command of your own chat, leaves there can be read by a group, with `privateMemory` at `"blocked"` too.
 - **What you don't name.** A deny list misses private files in places you forgot. Listing the few directories a group needs is safer than listing a large one with denies.
 - **`npm install`** and other tools that create symbolic links still fail in a group's shell (see above).
 

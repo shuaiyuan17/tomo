@@ -38,14 +38,32 @@ export const FADE = {
   in: { type: "tween", duration: s(MOTION_MS.enter), ease: EASE_SOFT },
   out: { type: "tween", duration: s(MOTION_MS.quick), ease: EASE_SOFT },
 } as const satisfies Record<string, Transition>;
+const reducedMotion = () => typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
+let canAnimate = false;
+/** Motion's features have loaded (motion-provider.tsx): from now on an `m` element can leave where it starts. */
+export function motionLoaded(): void { canAnimate = true; }
+/**
+ * The `initial` of an element that animates in: where it starts, or `false` (it mounts where it ends) when
+ * nothing would play. Every `initial` goes through this, read as the element renders, never once at load.
+ *
+ * - With reduced motion. Motion's instant animations are not enough: React commits the starting style first
+ *   and Motion sets the final one a frame or more later (an effect, then its own frame), so an overlay was
+ *   painted see-through and small until then, longer on a busy machine.
+ * - Until Motion's features have loaded, or if they never do (the chunk's request failed). Nothing would move
+ *   the element on from its start: a dialog would hold the page, invisible.
+ */
+export function entrance<T>(initial: T): T | false {
+  return canAnimate && !reducedMotion() ? initial : false;
+}
 /**
  * An overlay's motion: it scales up from `scale` (from its trigger: the
  * transform origin) and fades in on opening; on closing it eases back,
  * quicker. Reopened while closing, it springs back from where it is.
+ * Called as the element renders (see `entrance`), as `tipMotion` is.
  */
 export function popMotion(scale = 0.96, y = 0) {
   return {
-    initial: { opacity: 0, scale, y },
+    initial: entrance({ opacity: 0, scale, y }),
     animate: { opacity: 1, scale: 1, y: 0, transition: { default: SPRING.pop, opacity: FADE.in } },
     exit: { opacity: 0, scale, y, transition: { default: FADE.out, opacity: FADE.out } },
   } as const;
@@ -62,7 +80,7 @@ export const TIP = {
 } as const satisfies { shift: number; in: Transition; out: Transition };
 export function tipMotion() {
   return {
-    initial: { opacity: 0, "--tip-shift": `${TIP.shift}px` },
+    initial: entrance({ opacity: 0, "--tip-shift": `${TIP.shift}px` }),
     animate: { opacity: 1, "--tip-shift": "0px", transition: TIP.in },
     exit: { opacity: 0, "--tip-shift": `${TIP.shift}px`, transition: TIP.out },
   } as const;
@@ -113,7 +131,7 @@ export const TRAY_ITEM = {
   exit: { opacity: 0, y: 12, width: 0, paddingLeft: 0, paddingRight: 0, borderLeftWidth: 0, borderRightWidth: 0, marginRight: -8, transition: FADE.out },
 } as const;
 /** A small badge (the top bar's Tasks count) coming and going: it pops in from smaller and fades, and back. */
-export const BADGE = popMotion(0.5);
+export const badgeMotion = () => popMotion(0.5);
 /** What is gone at once: an exit while the page is still loading. */
 export const INSTANT_EXIT = { opacity: 0, transition: { duration: 0 } } as const;
 
@@ -134,7 +152,6 @@ export function useSettled(ready: boolean, ms = SETTLE_MS): boolean {
   return settled;
 }
 
-const reducedMotion = () => typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
 const cubic = (points: readonly number[]) => `cubic-bezier(${points.join(", ")})`;
 
 /**

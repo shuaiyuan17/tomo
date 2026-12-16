@@ -2,7 +2,7 @@ import { FileIcon, RotateCw, X } from "lucide-react";
 import { AnimatePresence, m, useIsPresent, type HTMLMotionProps } from "motion/react";
 import { Reveal } from "@/components/ui/collapsible";
 import { cn } from "@/lib/utils";
-import { TRAY_ITEM } from "./motion.js";
+import { entrance, TRAY_ITEM } from "./motion.js";
 import { attachmentLabel, formatSize, type Attachment } from "./uploads.js";
 import { i18n } from "./i18n/index.js";
 import { say } from "./i18n/message.js";
@@ -48,7 +48,7 @@ export function AttachmentTray({ items, filesOn, onRetry, onRemove, scope }: { i
 /** One attachment: it rises in and, removed, sinks out as the others close up (on its way, hidden from assistive technology and not focusable or clickable). */
 function TrayItem(props: HTMLMotionProps<"li">) {
   const present = useIsPresent();
-  return <m.li {...props} {...TRAY_ITEM} aria-hidden={present ? undefined : true} inert={!present || undefined}
+  return <m.li {...props} {...TRAY_ITEM} initial={entrance(TRAY_ITEM.initial)} aria-hidden={present ? undefined : true} inert={!present || undefined}
     style={present ? props.style : { ...props.style, pointerEvents: "none" }} />;
 }
 

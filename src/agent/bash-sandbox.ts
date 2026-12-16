@@ -3,6 +3,7 @@ import { basename, dirname, join, sep } from "node:path";
 import { log } from "../logger.js";
 import type { GroupPathPolicy } from "./group-fs-policy.js";
 import { isEnoent } from "../fs-utils.js";
+import { kernelName } from "./permission-paths.js";
 
 /**
  * Kernel-level scoping for the shell on a private-memory-barred turn.
@@ -348,7 +349,7 @@ function isSymlink(p: string): boolean {
  * not a deny predicate.
  */
 function realpathNative(p: string): string {
-  return realpathSync.native(p);
+  return kernelName(realpathSync.native(p));
 }
 
 /** Does the spelled path contain a `..` segment? Such a path is refused outright

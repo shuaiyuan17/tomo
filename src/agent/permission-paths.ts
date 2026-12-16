@@ -1,5 +1,5 @@
 // Path resolution and containment shared by the permission guards (moved from permissions.ts).
-import { existsSync, lstatSync, readlinkSync, realpathSync } from "node:fs";
+import { existsSync, lstatSync, readlinkSync, realpathSync, statSync } from "node:fs";
 import { dirname, isAbsolute, relative, resolve as pathResolve } from "node:path";
 
 /**
@@ -116,6 +116,47 @@ export function isInside(child: string, parent: string): boolean {
   return rel !== "" && !escapesUpward(rel) && !isAbsolute(rel);
 }
 
+/** The volume the owner's files are on, under its own mount point. macOS joins
+ *  it into `/` with firmlinks: `/Users` and `/System/Volumes/Data/Users` are one
+ *  directory. */
+const DATA_VOLUME = /^\/System\/Volumes\/Data(?=\/.)/i;
+
+/**
+ * `real` (from `realpath(3)`) by the name the kernel gives it.
+ *
+ * A firmlink is not a symlink, so `realpath(3)` returns
+ * `/System/Volumes/Data/Users/x` as it was typed, and no comparison with
+ * `/Users/x` ever matched: the second name of a denied file sat inside the
+ * readable `/System`. The sandbox judges the name without the prefix, and so
+ * must everything here.
+ *
+ * Only when both names are the same file: a directory that is on the data
+ * volume and has no firmlink is known by its long name alone.
+ */
+export function kernelName(real: string): string {
+  const short = real.replace(DATA_VOLUME, "");
+  if (short === real) return real;
+  try {
+    const a = statSync(short, { bigint: true });
+    const b = statSync(real, { bigint: true });
+    return a.ino === b.ino && a.dev === b.dev ? short : real;
+  } catch {
+    return real;
+  }
+}
+
+/** Path prefixes the kernel takes as instructions, not names (`/.nofollow/Users/x`
+ *  opens `/Users/x`), and `realpath(3)` hands back as typed. */
+function withoutLookupPrefix(segs: string[]): string[] {
+  let at = 0;
+  for (;;) {
+    const seg = segs[at]?.toLowerCase();
+    if (seg === ".nofollow") at += 1;
+    else if (seg === ".resolve") at += 2;
+    else return segs.slice(at);
+  }
+}
+
 /** How many symlink hops to follow before giving up, so a link cycle cannot
  *  spin here forever. Well above any real path. */
 const MAX_SYMLINK_HOPS = 32;
@@ -151,13 +192,16 @@ export function realResolve(p: string, cwd: string, canonical = false): string |
   // realpath(3), which returns the names as stored on disk. The ALLOW callers
   // keep the JS spelling-preserving form on purpose: there a failed comparison
   // denies, which is the conservative direction (see isInsideExact).
-  const rp = canonical ? realpathSync.native : realpathSync;
+  const rp = canonical ? (path: string) => kernelName(realpathSync.native(path)) : realpathSync;
   // NOT `abs()`: `path.resolve` collapses `..` LEXICALLY, before any symlink
   // is followed, and the kernel does the opposite. `link/../secret.png` with
   // `link -> memory/private/sub` is `<ws>/secret.png` to path.resolve and
   // `memory/private/secret.png` to open(2). The walk below resolves in the
   // kernel's order instead.
-  return walkReal(isAbsolute(p) ? p : `${cwd}/${p}`, rp, { hops: 0 });
+  const real = walkReal(isAbsolute(p) ? p : `${cwd}/${p}`, rp, { hops: 0 });
+  // Once more for a part that does not exist (yet), where there was no file to
+  // compare: whatever it becomes is not system content under that name.
+  return canonical && real !== null ? real.replace(DATA_VOLUME, "") : real;
 }
 
 /**
@@ -177,7 +221,7 @@ function walkReal(
   state: { hops: number },
 ): string | null {
   // `/` only: on POSIX `\` is part of a name, never a separator.
-  const segs = raw.split(/\/+/).filter((s) => s !== "" && s !== ".");
+  const segs = withoutLookupPrefix(raw.split(/\/+/).filter((s) => s !== "" && s !== "."));
   let current = "/";
   let exists = true;
   for (let i = 0; i < segs.length; i++) {

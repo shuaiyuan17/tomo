@@ -5,7 +5,7 @@
  */
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { chromium, expect as browserExpect, type Browser, type Page } from "@playwright/test";
-import { cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
@@ -143,7 +143,8 @@ it("a rebuild served without a restart is kept too", async () => {
   upgrade();
   await page.reload();
   const study = readdirSync(join(assets, "assets")).find((name) => /^study-/.test(name))!;
-  await browserExpect.poll(() => existsSync(join(kept, study))).toBe(true);
+  // The list is written last: with the chunk named there, the ones it imports are copied too.
+  await browserExpect.poll(() => readFileSync(join(kept, "current.json"), "utf8")).toContain(study);
   upgrade();
   await nav("The Study").click();
   await browserExpect(page.locator("#study")).toBeVisible();

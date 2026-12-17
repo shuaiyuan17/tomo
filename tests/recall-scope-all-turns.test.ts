@@ -35,7 +35,12 @@ vi.mock("../src/logger.js", async () => (await import("./helpers/agent-mocks.js"
 // its own tests, on a clock of their own (recall-scope-all.test.ts).
 vi.mock("../src/sessions/transcript-search.js", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../src/sessions/transcript-search.js")>();
-  return { ...actual, RECALL_SCAN_BUDGET: { ...actual.RECALL_SCAN_BUDGET, maxMs: Infinity } };
+  return {
+    ...actual,
+    // What a search of every chat shares out, and what a search of one falls back to.
+    RECALL_SCAN_BUDGET: { ...actual.RECALL_SCAN_BUDGET, maxMs: Infinity },
+    recallTranscript: ((src, key, opts) => actual.recallTranscript(src, key, { ...opts, budget: { maxMs: Infinity, ...opts.budget } })) satisfies typeof actual.recallTranscript,
+  };
 });
 
 import {

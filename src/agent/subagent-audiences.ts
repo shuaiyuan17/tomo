@@ -127,8 +127,8 @@ export class SubagentAudiences {
     const entry = this.agents.get(idOf(sessionKey, agentId)) ?? this.started(sessionKey, agentId, false);
     if (!entry) return undefined;
     if (this.foreignTo(sessionKey, entry.audiences).length > 0) return entry.audiences;
-    // The owner's own, and no guess: a group that has the turn now did not start it.
-    const owners = isDmSessionKey(sessionKey) && entry.audiences.every((a) => a === "dm") && !this.unsettled.has(idOf(sessionKey, agentId));
+    // The owner's own (or their equal's), and no guess: a group that has the turn now did not start it.
+    const owners = isDmSessionKey(sessionKey) && !this.unsettled.has(idOf(sessionKey, agentId));
     return owners ? entry.audiences : undefined;
   }
 

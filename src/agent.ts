@@ -381,7 +381,7 @@ export class Agent {
   private lastAudiences = new Map<string, string>();
   /** Which turns are live on which session — the basis for scoping MCP tools
    *  to the audience a turn actually came from. See TurnAudienceRegistry. */
-  private turnAudiences = new TurnAudienceRegistry();
+  private turnAudiences = new TurnAudienceRegistry((key, audiences) => this.subagentAudiences.noteGroupTurn(key, audiences));
   /** Whose each subagent is: the turn's that started it, also once that turn is over. */
   private readonly subagentAudiences = new SubagentAudiences({
     path: join(config.tomoHome, "data", "subagent-audiences.json"),
@@ -2743,7 +2743,6 @@ export class Agent {
     // second one's cleanup unscope the first. Removed afterwards, so a later
     // cron or background turn on the same session is the owner's again and
     // does not inherit a summoned group's narrower scope.
-    this.subagentAudiences.noteGroupTurn(req.key, req.audiences);
     const turnId = this.turnAudiences.begin(req.key, req.audiences, req.origins, req.ownerMessages);
     // Until the SDK takes the prompt, this turn has not consumed its messages.
     req.inboxHooks?.notConsumed();
@@ -3573,7 +3572,6 @@ export class Agent {
     // turns (the cron scheduler, LCM nudges) register nothing and keep the
     // session's own scope — except while a summoned turn overlaps them, which
     // narrows them to that group and which `scopedCallerKey` logs at debug.
-    this.subagentAudiences.noteGroupTurn(key, options.audiences);
     const turnId = options.audiences ? this.turnAudiences.begin(key, options.audiences) : undefined;
     if (turnId !== undefined) options.onTurnBegin?.(turnId);
     // A memory job's turn: its writes go into the ledger under the job (memoryOriginFor).
@@ -3742,7 +3740,6 @@ export class Agent {
     taskId: string | undefined,
     groupHooks?: Pick<TurnSpec, "onSharedPromptUnavailable" | "onPromptHandedOff" | "onShutdown">,
   ): Promise<boolean> {
-    this.subagentAudiences.noteGroupTurn(key, audiences);
     const turnId = audiences ? this.turnAudiences.begin(key, audiences) : undefined;
     try {
       // A summoned group's restart notice runs on the owner's dm: session;

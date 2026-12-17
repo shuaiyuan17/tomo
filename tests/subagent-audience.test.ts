@@ -217,7 +217,7 @@ describe("the record", () => {
   it("a group that is the owner's equal has nothing to keep", () => {
     const r = open([GROUP]);
     start(r, [GROUP], "g");
-    expect(r.audiencesOf(DM, "g")).toBeUndefined();
+    expect(r.audiencesOf(DM, "g")).toEqual([GROUP]);
     expect(ask(r, "mcp__x__y", {}, "g").allow).toBe(true);
     // Taken off the list, it is a group like any other again.
     expect(open().audiencesOf(DM, "g")).toEqual([GROUP]);
@@ -424,7 +424,29 @@ describe("through the Agent, on every guard", () => {
   it("from a group's first turn on, an agent nobody is known for is not the owner's", async () => {
     const agent = await boot();
     expect((await reach(DM, "old")).private).toBe(true);
-    await (agent as unknown as { handleCronMessage(m: string, key: string, o: object): Promise<boolean> }).handleCronMessage("x", DM, { audiences: [GROUP] });
+    registry(agent).end(DM, registry(agent).begin(DM, [GROUP]));
     expect((await reach(DM, "older")).private).toBe(false);
+  });
+
+  it("nor after a start with a group still summoned in, which may have started it before this record was kept", async () => {
+    const summons = join(mockConfig.tomoHome, "data", "summons.json");
+    mkdirSync(join(mockConfig.tomoHome, "data"), { recursive: true });
+    writeFileSync(summons, JSON.stringify({ version: 1, summons: { [GROUP]: { identity: "alex", summonedAt: Date.now(), lastActivityAt: Date.now() } } }));
+    try {
+      await boot();
+      expect((await reach(DM, "old")).private).toBe(false);
+    } finally { rmSync(summons); }
+  });
+
+  it("the agent of a group that is the owner's equal is the owner's equal, also on another group's turn", async () => {
+    const agent = await boot();
+    mockConfig.groupFullAccess = [GROUP];
+    await start(agent, DM, [GROUP], "g");
+    expect(await reach(DM, "g")).toEqual(OWNER);
+    const turn = registry(agent).begin(DM, [OTHER]);
+    expect(await reach(DM, "g")).toEqual(OWNER);
+    registry(agent).end(DM, turn);
+    mockConfig.groupFullAccess = [];
+    expect((await reach(DM, "g")).private).toBe(false);
   });
 });

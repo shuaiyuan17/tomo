@@ -178,10 +178,14 @@ export class TurnAudienceRegistry {
   private memoryRuns = new Map<string, Map<number, string>>();
   private nextId = 1;
 
+  /** `onBegin`: told of each turn as it is registered. */
+  constructor(private readonly onBegin?: (sessionKey: string, audiences: readonly string[] | undefined) => void) {}
+
   /** Register a turn. Returns the id to pass to `end`. `origins`: the chat of
    *  each inbound message, for a turn the owner (or a group) is typing in.
    *  `ownerMessages`: the owner's own messages in it (private DM ones only). */
   begin(sessionKey: string, audiences: readonly string[] | undefined, origins?: readonly TurnOrigin[], ownerMessages?: readonly OwnerTurnMessage[]): number {
+    this.onBegin?.(sessionKey, audiences);
     const id = this.nextId++;
     if (origins?.length) this.origins.set(id, origins.map((o) => ({ ...o })));
     if (ownerMessages?.length) this.owner.set(id, ownerMessages.map((m) => ({ ...m })));

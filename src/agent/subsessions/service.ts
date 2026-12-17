@@ -61,8 +61,8 @@ const SWEEP_INTERVAL_MS = 60 * 60 * 1000;
 export const CRON_RECHECK_MS = 60_000;
 /**
  * While Tomo runs, how often tasks waiting on their check-back are looked at:
- * a job can go away mid-run (a one-shot disabled after an interrupt or after
- * its retries ran out, a bad interval held disabled, a job removed by hand),
+ * a job can go away mid-run (a one-shot disabled after an interrupt, after
+ * its retries ran out, or skipped as too late, a bad interval held disabled, a job removed by hand),
  * and nothing else would wake the task before the next restart.
  */
 export const EXTERNAL_WAIT_CHECK_MS = 5 * 60_000;

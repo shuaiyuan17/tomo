@@ -1,6 +1,6 @@
 import * as p from "@clack/prompts";
 import { CronStore, CronStoreReadError } from "../../cron/store.js";
-import { unschedulableReason } from "../../cron/schedule.js";
+import { isSingleFire, unschedulableReason } from "../../cron/schedule.js";
 import { CRON_STORE_UNREADABLE_HINT, cronStoreErrorMessage } from "../cron-errors.js";
 import type { CronJob } from "../../cron/types.js";
 import { formatSchedule, formatRelative } from "../../cron/format.js";
@@ -8,6 +8,7 @@ import { formatSchedule, formatRelative } from "../../cron/format.js";
 function statusHint(job: CronJob): string {
   if (!job.enabled) {
     if (job.lastStatus === "interrupted") return "disabled — last run interrupted (restart or Stop)";
+    if (job.lastSkippedAt && isSingleFire(job)) return "disabled — missed by too much, did not run";
     return job.lastStatus === "error" ? "disabled — last run failed" : "disabled";
   }
   const next = job.nextRunAt ? formatRelative(job.nextRunAt) : "never";

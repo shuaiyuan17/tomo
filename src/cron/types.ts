@@ -66,15 +66,22 @@ export interface CronJob {
    */
   resumeAttempts?: number;
   /**
-   * How late a missed run may still fire, in ms past its slot. A recurring
-   * run missed by more (the daemon was down, the store unreadable) is skipped
-   * to the next slot instead of firing late. Absent = the default, which
-   * scales with the job's period (see staleWindowMs in schedule.ts); 0 = never
-   * stale (always catch up).
+   * How late a missed run may still fire, in ms past its slot. A run missed
+   * by more (the daemon was down, the store unreadable) does not fire: a
+   * recurring job moves to its next slot, a one-shot is turned off and kept.
+   * Absent = the default (see staleWindowMs in schedule.ts); 0 = never stale
+   * (always catch up).
    */
   staleAfterMs?: number;
-  /** When a run of this job was last skipped as stale (informational). */
+  /** When a run of this job was last skipped as stale (informational). Cleared when a one-shot is turned back on. */
   lastSkippedAt?: number | null;
+  /**
+   * When a one-shot's dispatched run was last given back unrun (it waits for
+   * a busy session, or a shutdown refused it: CronStore.rollbackStarted). Its
+   * lateness counts from here: up to then Tomo had it in hand, so that time
+   * was not missed.
+   */
+  heldAt?: number | null;
   /**
    * Stale skips the owner has not been told about yet: how many, details of
    * the latest, and a sequence number so an acknowledgement clears only what
@@ -130,6 +137,8 @@ export interface SkipNotice {
   count: number;
   lateByMs: number;
   windowMs: number;
+  /** A one-shot's skip: when it was due. */
+  dueAt?: number;
 }
 
 /** A single-fire job recovery parked, and why. */

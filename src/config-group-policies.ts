@@ -22,6 +22,7 @@ const entrySchema = z.strictObject({
   apps: z.boolean().optional(),
   privateMemory: z.enum(["blocked", "not-loaded", "open"]).optional(),
   outside: z.enum(["ask", "refuse"]).optional(),
+  mcpServers: z.array(z.string().min(1).max(160)).max(100).optional(),
   grants: z.record(z.string(), z.strictObject({
     path: z.string(),
     access: z.enum(["read", "write"]),

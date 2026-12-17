@@ -59,6 +59,7 @@ import { EFFORT_LEVELS, type EffortLevel } from "./config.js";
 import { UNDELIVERED_REPLY_TURN_END_NOTICE, type SessionContext } from "./agent/sdk-options.js";
 import { privateMemoryBarFor } from "./agent/permissions.js";
 import { assessGroupPermission, attachmentBarredFor } from "./agent/private-memory-guard.js";
+import { mayUseMcpServer } from "./agent/mcp-access.js";
 import { limitsOnly, resolveGroupPolicy, type BarredGroupAccess } from "./permissions/group-policy.js";
 import { PermissionBroker, PermissionLedger, permissionLedgerPath, type PermissionAccess, type PermissionAssessment, type PermissionRequestView } from "./permissions/broker.js";
 import { findGrant, grantForRequest, newGrantId, persistGroupGrant, revokeGroupGrant } from "./permissions/config-grants.js";
@@ -672,14 +673,16 @@ export class Agent {
         : {}),
       // A sub-session gets no external MCP server (sdk-options.ts drops them
       // too): nothing is built for it, so no OAuth prompt is started for it.
+      // Nor for one a group may not use.
       buildExternalMcpServers: async (key) => isTaskSessionKey(key) ? {} : this.mcpOAuthManager.buildServersWithAuth(
-        config.mcpServers ?? {},
+        Object.fromEntries(this.mcpServersFor(key).map((name) => [name, config.mcpServers[name]!])),
         (serverName, url) => this.mcpAuthPrompts.forwardMcpAuthorizeUrl(key, serverName, url),
         // Interactive OAuth may wait ten minutes for a browser callback. Never
         // put chat/session revival behind that wait: the auth flow continues in
         // the background and the server joins a later live session.
         { authorizationWaitMs: 0 },
       ),
+      mcpServersFor: (key) => this.mcpServersFor(key),
       buildGroupContext: (key) => this.buildGroupContext(key),
       isOwnAudienceTurn: (key) => this.isOwnAudienceTurn(key),
       fullAccess: (key) => this.fullAccessGroup(key) !== undefined,
@@ -1092,7 +1095,7 @@ export class Agent {
     if (isTaskSessionKey(groupKey)) {
       const parent = this.subsessions?.parentKeyOf(groupKey);
       // Whose it is cannot be told: every group's limits, rather than none.
-      if (parent === undefined) return limitsOnly(Object.keys(config.groupPolicies ?? {}), config);
+      if (parent === undefined) return { ...limitsOnly(Object.keys(config.groupPolicies ?? {}), config), mcpServers: [] };
       return limitsOnly(isGroupSessionKey(parent) ? [parent] : [], config);
     }
     // Another group has a part in this turn (it delegated it): not a way for
@@ -1101,8 +1104,19 @@ export class Agent {
     if (others.length > 0 && [groupKey, ...others].some((key) => Object.hasOwn(config.groupPolicies ?? {}, key))) {
       return limitsOnly([groupKey, ...others], config);
     }
-    const access = resolveGroupPolicy(groupKey, config).barred;
+    let access = resolveGroupPolicy(groupKey, config).barred;
+    // Whatever else they share, an MCP server only when each of them has it.
+    if (others.length > 0) access = { ...access, mcpServers: limitsOnly([groupKey, ...others], config).mcpServers };
     return opts.once ? this.permissionBroker.withOnceGrants(access, groupKey, sessionKey) : access;
+  }
+
+  /** The configured MCP servers the session of `key` is given: all of them, but for a group's own session those its policy names. */
+  private mcpServersFor(key: string): string[] {
+    const names = Object.keys(config.mcpServers ?? {});
+    if (!isGroupSessionKey(key)) return names;
+    this.sandboxReload.refresh();
+    const allowed = resolveGroupPolicy(key, config).own.mcpServers;
+    return names.filter((name) => mayUseMcpServer(allowed, name));
   }
 
   /** What this start left out of `groupPolicies` because the disk had changed (config-group-policies.ts). */

@@ -36,6 +36,11 @@ import { policySettings, type PolicyOutside, type PolicyShell } from "./policy-c
  * A group named both in `groupPolicies` and in an older setting is refused
  * before it gets here (config-group-policies.ts).
  *
+ * MCP servers (`mcpServers`): none, unless a `groupPolicies` entry lists them;
+ * all of them for an unsandboxed group and for the owner's equal. They run
+ * outside the sandbox with the owner's access, so nothing else here holds one.
+ * Asked on every call (agent/mcp-access.ts, through the private-memory gate).
+ *
  * ## The owner's equal (`groupFullAccess`)
  *
  * A turn that belongs to a listed group (`Agent.fullAccessGroup`: the
@@ -114,8 +119,18 @@ export interface GroupAccess {
    * it, so never call that blocked. `open`: as for the owner.
    */
   privateMemory: "blocked" | "not-loaded" | "open";
+  /** The MCP servers it may use, Tomo's own tools aside: by name, or every one. */
+  mcpServers: GroupMcpServers;
   /** Treated as the owner: their tools, tasks and connectors, and no guard at all. */
   ownerEquivalent: boolean;
+}
+
+export type GroupMcpServers = "all" | readonly string[];
+
+/** The servers every one of `parts` may use; none when there is no part to ask. */
+function sharedMcpServers(parts: readonly GroupMcpServers[]): GroupMcpServers {
+  if (parts.length === 0) return [];
+  return parts.reduce((a, b) => (a === "all" ? b : b === "all" ? a : a.filter((name) => b.includes(name))));
 }
 
 export type BarredGroupAccess = GroupAccess & { privateMemory: "blocked" | "not-loaded"; ownerEquivalent: false };
@@ -144,7 +159,7 @@ function barredAccess(groupKey: string, settings: GroupPolicySettings): BarredGr
     if (policy.closed) {
       return {
         files: { everywhere: false, read: [], write: [], deny: ["/"], checked: true },
-        shell: "off", localhost: false, outside: "refuse", privateMemory: "blocked", ownerEquivalent: false,
+        shell: "off", localhost: false, outside: "refuse", privateMemory: "blocked", mcpServers: [], ownerEquivalent: false,
       };
     }
     const unsandboxed = s.shell === "unsandboxed";
@@ -155,6 +170,7 @@ function barredAccess(groupKey: string, settings: GroupPolicySettings): BarredGr
       outside: s.outside,
       // Refused by the check; read as the strictest here all the same.
       privateMemory: s.privateMemory === "not-loaded" ? "not-loaded" : "blocked",
+      mcpServers: s.mcpServers,
       ownerEquivalent: false,
     };
   }
@@ -168,6 +184,7 @@ function barredAccess(groupKey: string, settings: GroupPolicySettings): BarredGr
     localhost: unsandboxed,
     outside: "ask",
     privateMemory: unsandboxed ? "not-loaded" : "blocked",
+    mcpServers: unsandboxed ? "all" : [],
     ownerEquivalent: false,
   };
 }
@@ -176,6 +193,7 @@ function barredAccess(groupKey: string, settings: GroupPolicySettings): BarredGr
  * What the groups' policies take away, with nothing they give: for a turn that
  * several groups have a part in, and for a group's task. Neither gets any
  * group's directories; neither may be a way past one group's "no shell" or deny.
+ * An MCP server is there when every one of the groups has it.
  */
 export function limitsOnly(groupKeys: readonly string[], settings: GroupPolicySettings): BarredGroupAccess {
   const parts = groupKeys.map((key) => barredAccess(key, settings));
@@ -185,6 +203,7 @@ export function limitsOnly(groupKeys: readonly string[], settings: GroupPolicySe
     localhost: false,
     outside: parts.some((p) => p.outside === "refuse") ? "refuse" : "ask",
     privateMemory: "blocked",
+    mcpServers: sharedMcpServers(parts.map((p) => p.mcpServers)),
     ownerEquivalent: false,
   };
 }
@@ -193,7 +212,7 @@ export function resolveGroupPolicy(groupKey: string, settings: GroupPolicySettin
   const barred = barredAccess(groupKey, settings);
   const full = isGroupSessionKey(groupKey) && Array.isArray(settings.groupFullAccess) && settings.groupFullAccess.includes(groupKey);
   const own: GroupAccess = full
-    ? { files: { everywhere: true, read: [], write: [], deny: [], checked: false }, shell: "unsandboxed", localhost: true, outside: "ask", privateMemory: "open", ownerEquivalent: true }
+    ? { files: { everywhere: true, read: [], write: [], deny: [], checked: false }, shell: "unsandboxed", localhost: true, outside: "ask", privateMemory: "open", mcpServers: "all", ownerEquivalent: true }
     : barred;
   return { groupKey, own, barred };
 }

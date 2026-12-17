@@ -14,6 +14,8 @@
  * Each problem names the two settings and what to change.
  */
 
+import { MCP_LIVE_NAME_RE } from "../mcp/names.js";
+
 export type PolicyShell = "off" | "sandboxed" | "unsandboxed";
 export type PolicyPrivateMemory = "blocked" | "not-loaded" | "open";
 export type PolicyOutside = "ask" | "refuse";
@@ -30,6 +32,8 @@ export interface PolicySettings {
   privateMemory: PolicyPrivateMemory;
   /** A request for something outside the policy: put to the owner, or refused. */
   outside: PolicyOutside;
+  /** The MCP servers the group may use, as listed; `"all"` with an unsandboxed shell, which nothing holds back. */
+  mcpServers: "all" | string[];
 }
 
 /** One group's entry, as written: a preset, settings over it, or both. */
@@ -41,6 +45,7 @@ export interface GroupPolicyEntry {
   apps?: boolean;
   privateMemory?: PolicyPrivateMemory;
   outside?: PolicyOutside;
+  mcpServers?: string[];
   /** "Always allow" records by grant id. Provenance only; the paths in `files` are what counts. */
   grants?: Record<string, { path: string; access: "read" | "write"; requestId?: string; at?: string }>;
   /** Never in the file (its schema refuses it): set at a start when a deny could not be held (config-group-policies.ts). No shell, no file tools. */
@@ -58,7 +63,7 @@ const OPEN = { shell: "unsandboxed", localhost: true, apps: true, outside: "ask"
  * - `unsandboxed`: `groupSandbox`'s `unsandboxed`. Full trust in the shell.
  * - `owner`: `groupFullAccess`. The owner's equal.
  */
-export const GROUP_POLICY_PRESETS: Readonly<Record<GroupPolicyPreset, Omit<PolicySettings, "files">>> = {
+export const GROUP_POLICY_PRESETS: Readonly<Record<GroupPolicyPreset, Omit<PolicySettings, "files" | "mcpServers">>> = {
   sandboxed: BOXED,
   work: BOXED,
   unsandboxed: { ...OPEN, privateMemory: "not-loaded" },
@@ -68,18 +73,20 @@ export const GROUP_POLICY_PRESETS: Readonly<Record<GroupPolicyPreset, Omit<Polic
 /** The entry's settings: its preset's, with what it sets itself on top. */
 export function policySettings(entry: GroupPolicyEntry): PolicySettings {
   const base = GROUP_POLICY_PRESETS[entry.preset ?? "sandboxed"];
+  const shell = entry.shell ?? base.shell;
   return {
     files: { read: [...(entry.files?.read ?? [])], write: [...(entry.files?.write ?? [])], deny: [...(entry.files?.deny ?? [])] },
-    shell: entry.shell ?? base.shell,
+    shell,
     localhost: entry.localhost ?? base.localhost,
     apps: entry.apps ?? base.apps,
     privateMemory: entry.privateMemory ?? base.privateMemory,
     outside: entry.outside ?? base.outside,
+    mcpServers: shell === "unsandboxed" ? "all" : [...(entry.mcpServers ?? [])],
   };
 }
 
 export type PolicySettingName =
-  | "preset" | "files.read" | "files.write" | "files.deny" | "shell" | "localhost" | "apps" | "privateMemory" | "outside";
+  | "preset" | "files.read" | "files.write" | "files.deny" | "shell" | "localhost" | "apps" | "privateMemory" | "outside" | "mcpServers";
 
 export interface PolicyProblem {
   /** Stable: a UI can look up its own words by it. */
@@ -241,6 +248,21 @@ function denyProblem(path: string, settings: PolicySettings, places: PolicyPlace
   return null;
 }
 
+/** Tomo's own tools (`TOMO_INTERNAL_MCP_NAME`, mcp/internal-server.ts; a test holds the two equal): not a server a group is given. */
+const BUILT_IN_SERVER = "tomo-internal";
+
+/**
+ * What is wrong with one name in `mcpServers`, or null. Whether a server of
+ * that name exists is not asked: a plugin's and a claude.ai connector's are
+ * known to a running session only, and a name nothing has opens nothing.
+ */
+function mcpServerProblem(name: string): PolicyProblem | null {
+  const problem = (code: string, message: string): PolicyProblem => ({ code, settings: ["mcpServers"], message: `mcpServers: ${JSON.stringify(name)} ${message}` });
+  if (name === BUILT_IN_SERVER) return problem("mcp_built_in", "is Tomo's own tools, which every group has within its limits; remove it");
+  if (!MCP_LIVE_NAME_RE.test(name)) return problem("mcp_name", "is not a server's name. List each server by its name (there is no name for all of them)");
+  return null;
+}
+
 /**
  * Everything wrong with one group's entry; empty: it can be used. Shape (types,
  * unknown keys) is the caller's to check first (config-group-policies.ts).
@@ -254,7 +276,7 @@ export function groupPolicyProblems(entry: GroupPolicyEntry, places: PolicyPlace
   const conflict = (code: string, a: PolicySettingName, b: PolicySettingName, message: string) => out.push({ code, settings: [a, b], message });
 
   if (entry.preset === "owner") {
-    const set = (["files", "shell", "localhost", "apps", "privateMemory", "outside"] as const).find((name) => entry[name] !== undefined);
+    const set = (["files", "shell", "localhost", "apps", "privateMemory", "outside", "mcpServers"] as const).find((name) => entry[name] !== undefined);
     if (set) {
       const name: PolicySettingName = set === "files" ? "files.read" : set;
       return [{ code: "owner_alone", settings: ["preset", name],
@@ -285,6 +307,9 @@ export function groupPolicyProblems(entry: GroupPolicyEntry, places: PolicyPlace
         ? `files.deny conflicts with ${value("shell")}: nothing keeps that shell out of a denied directory. Set shell to "sandboxed" or "off", or remove files.deny`
         : `files.${list} conflicts with ${value("shell")}: that group already reaches every directory, so the list limits nothing. Set shell to "sandboxed" or "off", or remove files.${list}`);
     }
+    if (entry.mcpServers !== undefined) {
+      conflict("unsandboxed_mcp", "mcpServers", "shell", `mcpServers conflicts with ${value("shell")}: that group already has every server, so the list limits nothing. Set shell to "sandboxed" or "off", or remove mcpServers`);
+    }
   } else if (s.apps) {
     conflict("apps_need_unsandboxed", "apps", "shell", s.shell === "off"
       ? `${value("apps")} conflicts with ${value("shell")}: without a shell nothing opens them. Set apps to false`
@@ -298,6 +323,11 @@ export function groupPolicyProblems(entry: GroupPolicyEntry, places: PolicyPlace
   }
   if (entry.preset === "work" && s.files.write.length === 0) {
     conflict("work_needs_directory", "preset", "files.write", `preset "work" opens no directory by itself: list the project directories in files.write`);
+  }
+
+  for (const name of entry.mcpServers ?? []) {
+    const problem = mcpServerProblem(name);
+    if (problem) out.push(problem);
   }
 
   const { asWritten } = places;

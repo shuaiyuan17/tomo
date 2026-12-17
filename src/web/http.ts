@@ -218,10 +218,45 @@ export async function startWebHttp(port: number, deps: HttpDependencies) {
 
   async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
     const started = performance.now();
+    /** This request passed `requireOwner`. */
+    let ownerKnown = false;
     const rpc = (input: Rpc): Promise<unknown> => {
+      // Every write is the owner's alone. A write route that never asked for the
+      // owner gets nothing from the daemon but its epoch (which a gate reads).
+      if (req.method !== "GET" && !ownerKnown && input.method !== "epoch") return Promise.reject(new WebError(503, "service_unavailable"));
       const left = REQUEST_RPC_BUDGET_MS - (performance.now() - started);
       if (left <= 0) return Promise.reject(new WebError(503, "daemon_timeout"));
       return deps.rpc(input, Math.min(rpcTimeoutMs(input.method), left));
+    };
+    // THE GATE OF EVERY WRITE, behind the exact Origin (checkRequest) and the
+    // login cookie (access.require). The login is the owner's, so a write needs
+    // one more thing: an owner conversation, whose id is returned. The routes
+    // differ in what they check first, and so in which refusal a request that
+    // is wrong twice gets: hence the parts beside `ownerWrite`.
+    const requireOwner = (): string => {
+      const { ownerId } = deps.data.catalog();
+      if (!ownerId) throw new WebError(409, "owner_setup_required");
+      ownerKnown = true;
+      return ownerId;
+    };
+    /** The epoch the page was loaded under, checked against the daemon's now. */
+    const currentEpoch = async (): Promise<string> => {
+      const epoch = req.headers["x-tomo-epoch"];
+      if (typeof epoch !== "string" || epoch !== await rpc({ method: "epoch" })) throw new WebError(409, "epoch_changed");
+      return epoch;
+    };
+    /** The epoch the request names, checked for its shape only: the daemon compares it when it takes the RPC. */
+    const namedEpoch = (): string => {
+      const epoch = req.headers["x-tomo-epoch"];
+      if (typeof epoch !== "string" || !/^[a-f0-9-]{36}$/.test(epoch)) throw new WebError(409, "epoch_required");
+      return epoch;
+    };
+    /** The whole gate, the default for a new write: CSRF and JSON, the current epoch, the owner. Returns the epoch. */
+    const ownerWrite = async (): Promise<string> => {
+      csrf.verify(req, session!);
+      const epoch = await currentEpoch();
+      requireOwner();
+      return epoch;
     };
     const api = req.url?.startsWith("/api/") ?? false;
     // An <img> cannot send our x-tomo-request header, so the media endpoint
@@ -506,10 +541,9 @@ export async function startWebHttp(port: number, deps: HttpDependencies) {
         }
       } else if ((req.method === "PATCH" || req.method === "DELETE") && /^\/api\/v1\/cron\/[A-Za-z0-9-]{1,64}$/.test(url.pathname)) {
         // Same guards as a message: exact Origin (checkRequest), cookie,
-        // CSRF and JSON; plus the daemon epoch the page was loaded under.
-        csrf.verify(req, session!);
-        const epoch = req.headers["x-tomo-epoch"];
-        if (typeof epoch !== "string" || epoch !== await rpc({ method: "epoch" })) throw new WebError(409, "epoch_changed");
+        // CSRF and JSON; plus the daemon epoch the page was loaded under, and a
+        // configured owner.
+        await ownerWrite();
         const parsed = cronChangeSchema.safeParse(await body(req));
         if (!parsed.success || (req.method === "PATCH") !== (parsed.data.enabled !== undefined)) throw new WebError(400, "invalid_cron_change");
         json(res, 200, await deps.data.cron.change(url.pathname.split("/").at(-1)!, parsed.data.revision, parsed.data.enabled));
@@ -519,23 +553,17 @@ export async function startWebHttp(port: number, deps: HttpDependencies) {
         // CSRF, JSON with confirm: true, the current daemon epoch; and only
         // the owner's own conversation (groups are read-only in the browser).
         csrf.verify(req, session!);
-        const epoch = req.headers["x-tomo-epoch"];
-        if (typeof epoch !== "string" || epoch !== await rpc({ method: "epoch" })) throw new WebError(409, "epoch_changed");
+        const epoch = await currentEpoch();
         const parsed = modelChangeSchema.safeParse(await body(req));
         if (!parsed.success) throw new WebError(400, "invalid_model_change");
-        const { ownerId } = deps.data.catalog();
-        if (!ownerId) throw new WebError(409, "owner_setup_required");
+        const ownerId = requireOwner();
         if (parsed.data.sessionId !== ownerId) throw new WebError(403, "owner_dm_only");
         json(res, 200, await rpc({ method: "model-switch", epoch, sessionId: parsed.data.sessionId, model: parsed.data.model, from: parsed.data.from }));
         return;
       } else if (req.method === "POST" && url.pathname === "/api/v1/voice") {
         // The voice language (config voice.language): exact Origin, cookie,
         // CSRF, JSON with confirm: true, the current daemon epoch, a configured owner.
-        csrf.verify(req, session!);
-        const epoch = req.headers["x-tomo-epoch"];
-        if (typeof epoch !== "string" || epoch !== await rpc({ method: "epoch" })) throw new WebError(409, "epoch_changed");
-        const { ownerId } = deps.data.catalog();
-        if (!ownerId) throw new WebError(409, "owner_setup_required");
+        const epoch = await ownerWrite();
         const parsed = voiceLanguageChangeSchema.safeParse(await body(req));
         if (!parsed.success) throw new WebError(400, "invalid_voice_language");
         json(res, 200, await rpc({ method: "voice-language", epoch, language: parsed.data.language }));
@@ -544,11 +572,7 @@ export async function startWebHttp(port: number, deps: HttpDependencies) {
         // Reconnect one MCP server on the owner conversation's live session.
         // The gate of every write: exact Origin (checkRequest), cookie, CSRF,
         // JSON, the current daemon epoch, a configured owner.
-        csrf.verify(req, session!);
-        const epoch = req.headers["x-tomo-epoch"];
-        if (typeof epoch !== "string" || epoch !== await rpc({ method: "epoch" })) throw new WebError(409, "epoch_changed");
-        const { ownerId } = deps.data.catalog();
-        if (!ownerId) throw new WebError(409, "owner_setup_required");
+        const epoch = await ownerWrite();
         const parsed = mcpReconnectSchema.safeParse(await body(req));
         if (!parsed.success) throw new WebError(400, "invalid_mcp_reconnect");
         json(res, 200, await rpc({ method: "mcp-reconnect", epoch, server: parsed.data.server }));
@@ -559,11 +583,7 @@ export async function startWebHttp(port: number, deps: HttpDependencies) {
         // gate of every write: exact Origin, cookie, CSRF, the current daemon
         // epoch, a configured owner. The pasted address carries a one-time
         // code: it is never logged or echoed.
-        csrf.verify(req, session!);
-        const epoch = req.headers["x-tomo-epoch"];
-        if (typeof epoch !== "string" || epoch !== await rpc({ method: "epoch" })) throw new WebError(409, "epoch_changed");
-        const { ownerId } = deps.data.catalog();
-        if (!ownerId) throw new WebError(409, "owner_setup_required");
+        const epoch = await ownerWrite();
         if (url.pathname === "/api/v1/mcp/login") {
           const parsed = mcpLoginSchema.safeParse(await body(req));
           if (!parsed.success) throw new WebError(400, "invalid_mcp_login");
@@ -580,11 +600,7 @@ export async function startWebHttp(port: number, deps: HttpDependencies) {
         // writes config.json (locked, backed up). The gate of every write:
         // exact Origin, cookie, CSRF, the current daemon epoch, a configured
         // owner, a JSON body with confirm: true.
-        csrf.verify(req, session!);
-        const epoch = req.headers["x-tomo-epoch"];
-        if (typeof epoch !== "string" || epoch !== await rpc({ method: "epoch" })) throw new WebError(409, "epoch_changed");
-        const { ownerId } = deps.data.catalog();
-        if (!ownerId) throw new WebError(409, "owner_setup_required");
+        const epoch = await ownerWrite();
         const raw = await body(req);
         let edit: McpConfigEdit;
         if (req.method === "POST") {
@@ -616,9 +632,8 @@ export async function startWebHttp(port: number, deps: HttpDependencies) {
         csrf.verify(req, session!);
         const [, id, move] = GROUP_POLICY_PATH.exec(url.pathname)!;
         if ((req.method === "POST") !== (move !== undefined)) throw new WebError(405, "method_not_allowed");
-        const epoch = req.headers["x-tomo-epoch"];
-        if (typeof epoch !== "string" || epoch !== await rpc({ method: "epoch" })) throw new WebError(409, "epoch_changed");
-        if (!deps.data.catalog().ownerId) throw new WebError(409, "owner_setup_required");
+        const epoch = await currentEpoch();
+        requireOwner();
         const raw = await body(req);
         if (move !== undefined) {
           const parsed = groupPolicyMoveSchema.safeParse(raw);
@@ -634,21 +649,15 @@ export async function startWebHttp(port: number, deps: HttpDependencies) {
         // Restart Tomo (to apply mcpServers changes). The gate of every
         // write: exact Origin, cookie, CSRF, the current daemon epoch, a
         // configured owner; refused while the owner's turn runs.
-        csrf.verify(req, session!);
-        const epoch = req.headers["x-tomo-epoch"];
-        if (typeof epoch !== "string" || epoch !== await rpc({ method: "epoch" })) throw new WebError(409, "epoch_changed");
-        const { ownerId } = deps.data.catalog();
-        if (!ownerId) throw new WebError(409, "owner_setup_required");
+        const epoch = await ownerWrite();
         if (!restartSchema.safeParse(await body(req)).success) throw new WebError(400, "invalid_restart");
         json(res, 200, await rpc({ method: "restart", epoch }));
         return;
       } else if (req.method === "POST" && url.pathname === "/api/v1/home/snapshot") {
         // A picture of the room for Tomo: exact Origin, cookie, CSRF, the
-        // current daemon epoch, a JSON body of at most the schema's size (this
-        // route alone is allowed more than MAX_BODY_BYTES), a real PNG.
-        csrf.verify(req, session!);
-        const epoch = req.headers["x-tomo-epoch"];
-        if (typeof epoch !== "string" || epoch !== await rpc({ method: "epoch" })) throw new WebError(409, "epoch_changed");
+        // current daemon epoch, a configured owner, a JSON body of at most the
+        // schema's size (this route alone is allowed more than MAX_BODY_BYTES), a real PNG.
+        const epoch = await ownerWrite();
         const parsed = homeSnapshotSchema.safeParse(await body(req, HOME_SNAPSHOT_BODY_BYTES));
         if (!parsed.success) throw new WebError(400, "invalid_snapshot");
         decodeSnapshotPng(parsed.data.png);
@@ -660,11 +669,7 @@ export async function startWebHttp(port: number, deps: HttpDependencies) {
         // gate as every write: exact Origin (checkRequest), cookie, CSRF, the
         // current daemon epoch, the owner. Nothing here echoes the body: every
         // refusal is a fixed code, and the value is not logged.
-        csrf.verify(req, session!);
-        const epoch = req.headers["x-tomo-epoch"];
-        if (typeof epoch !== "string" || epoch !== await rpc({ method: "epoch" })) throw new WebError(409, "epoch_changed");
-        const { ownerId } = deps.data.catalog();
-        if (!ownerId) throw new WebError(409, "owner_setup_required");
+        const epoch = await ownerWrite();
         const parsed = credentialSubmitSchema.safeParse(await body(req));
         if (!parsed.success) throw new WebError(400, "invalid_credential");
         const id = CREDENTIAL_PATH.exec(url.pathname)![1];
@@ -672,11 +677,7 @@ export async function startWebHttp(port: number, deps: HttpDependencies) {
         return;
       } else if (req.method === "POST" && url.pathname === "/api/v1/permissions/revoke") {
         // Take back a group's Always allow: the owner only, same gate as the card.
-        csrf.verify(req, session!);
-        const epoch = req.headers["x-tomo-epoch"];
-        if (typeof epoch !== "string" || epoch !== await rpc({ method: "epoch" })) throw new WebError(409, "epoch_changed");
-        const { ownerId } = deps.data.catalog();
-        if (!ownerId) throw new WebError(409, "owner_setup_required");
+        const epoch = await ownerWrite();
         const parsed = permissionRevokeSchema.safeParse(await body(req));
         if (!parsed.success) throw new WebError(400, "invalid_revoke");
         json(res, 200, await rpc({ method: "permission-revoke", epoch, grantId: parsed.data.grantId }));
@@ -684,11 +685,7 @@ export async function startWebHttp(port: number, deps: HttpDependencies) {
       } else if (req.method === "POST" && PERMISSION_PATH.test(url.pathname)) {
         // The permission card's answer: the credential route's gate (Origin,
         // cookie, CSRF, epoch, owner), its own route so nothing is journaled.
-        csrf.verify(req, session!);
-        const epoch = req.headers["x-tomo-epoch"];
-        if (typeof epoch !== "string" || epoch !== await rpc({ method: "epoch" })) throw new WebError(409, "epoch_changed");
-        const { ownerId } = deps.data.catalog();
-        if (!ownerId) throw new WebError(409, "owner_setup_required");
+        const epoch = await ownerWrite();
         const parsed = permissionDecisionSchema.safeParse(await body(req));
         if (!parsed.success) throw new WebError(400, "invalid_decision");
         const id = PERMISSION_PATH.exec(url.pathname)![1];
@@ -698,20 +695,16 @@ export async function startWebHttp(port: number, deps: HttpDependencies) {
         // Same gate as sending a message: CSRF, the owner, the daemon epoch.
         csrf.verify(req, session!);
         await body(req);
-        const { ownerId } = deps.data.catalog();
-        if (!ownerId) throw new WebError(409, "owner_setup_required");
-        const epoch = req.headers["x-tomo-epoch"];
-        if (typeof epoch !== "string" || !/^[a-f0-9-]{36}$/.test(epoch)) throw new WebError(409, "epoch_required");
+        requireOwner();
+        const epoch = namedEpoch();
         json(res, 202, await rpc({ method: "compact", epoch }));
         return;
       } else if (req.method === "POST" && url.pathname === "/api/v1/stop") {
         // Stops the owner conversation's running turn. Same gate as a message.
         csrf.verify(req, session!);
         await body(req);
-        const { ownerId } = deps.data.catalog();
-        if (!ownerId) throw new WebError(409, "owner_setup_required");
-        const epoch = req.headers["x-tomo-epoch"];
-        if (typeof epoch !== "string" || !/^[a-f0-9-]{36}$/.test(epoch)) throw new WebError(409, "epoch_required");
+        requireOwner();
+        const epoch = namedEpoch();
         json(res, 200, await rpc({ method: "stop", epoch }));
         return;
       } else if (req.method === "POST" && TASK_ACTION_PATH.test(url.pathname)) {
@@ -719,11 +712,9 @@ export async function startWebHttp(port: number, deps: HttpDependencies) {
         csrf.verify(req, session!);
         await body(req);
         const [, sessionId, taskId, action] = TASK_ACTION_PATH.exec(url.pathname)!;
-        const { ownerId } = deps.data.catalog();
-        if (!ownerId) throw new WebError(409, "owner_setup_required");
+        const ownerId = requireOwner();
         if (sessionId !== ownerId) throw new WebError(403, "owner_dm_only");
-        const epoch = req.headers["x-tomo-epoch"];
-        if (typeof epoch !== "string" || !/^[a-f0-9-]{36}$/.test(epoch)) throw new WebError(409, "epoch_required");
+        const epoch = namedEpoch();
         json(res, 200, await rpc({ method: "task-action", epoch, sessionId, taskId, action: action as TaskAction }));
         return;
       } else if (req.method === "POST" && SUBSESSION_MESSAGE_PATH.test(url.pathname)) {
@@ -733,10 +724,8 @@ export async function startWebHttp(port: number, deps: HttpDependencies) {
         csrf.verify(req, session!);
         const parsed = subsessionMessageSchema.safeParse(await body(req));
         if (!parsed.success) throw new WebError(400, "invalid_message");
-        const { ownerId } = deps.data.catalog();
-        if (!ownerId) throw new WebError(409, "owner_setup_required");
-        const epoch = req.headers["x-tomo-epoch"];
-        if (typeof epoch !== "string" || !/^[a-f0-9-]{36}$/.test(epoch)) throw new WebError(409, "epoch_required");
+        requireOwner();
+        const epoch = namedEpoch();
         const id = SUBSESSION_MESSAGE_PATH.exec(url.pathname)![1];
         json(res, 200, await rpc({ method: "subsession-message", epoch, id, input: parsed.data }));
         return;
@@ -745,10 +734,8 @@ export async function startWebHttp(port: number, deps: HttpDependencies) {
         csrf.verify(req, session!);
         const parsed = subsessionDoneSchema.safeParse(await body(req));
         if (!parsed.success) throw new WebError(400, "invalid_request");
-        const { ownerId } = deps.data.catalog();
-        if (!ownerId) throw new WebError(409, "owner_setup_required");
-        const epoch = req.headers["x-tomo-epoch"];
-        if (typeof epoch !== "string" || !/^[a-f0-9-]{36}$/.test(epoch)) throw new WebError(409, "epoch_required");
+        requireOwner();
+        const epoch = namedEpoch();
         const id = SUBSESSION_DONE_PATH.exec(url.pathname)![1];
         json(res, 200, await rpc({ method: "subsession-done", epoch, id, input: parsed.data }));
         return;
@@ -759,11 +746,9 @@ export async function startWebHttp(port: number, deps: HttpDependencies) {
         // other file, and the kind decided by its leading bytes. A file goes
         // to disk as it arrives (receiveUpload).
         csrf.verify(req, session!, "application/octet-stream");
-        const { ownerId } = deps.data.catalog();
-        if (!ownerId) throw new WebError(409, "owner_setup_required");
+        const ownerId = requireOwner();
         if (url.searchParams.get("targetId") !== ownerId) throw new WebError(403, "owner_dm_only");
-        const epoch = req.headers["x-tomo-epoch"];
-        if (typeof epoch !== "string" || epoch !== await rpc({ method: "epoch" })) throw new WebError(409, "epoch_changed");
+        await currentEpoch();
         if (!uploadKinds.images && !uploadKinds.files) throw new WebError(409, "uploads_disabled");
         if (uploading >= 8) throw new WebError(429, "request_limit");
         const dir = required(deps.uploadsDir);
@@ -786,6 +771,7 @@ export async function startWebHttp(port: number, deps: HttpDependencies) {
       } else if (req.method === "DELETE" && /^\/api\/v1\/uploads\/[a-f0-9]{32}$/.test(url.pathname)) {
         csrf.verify(req, session!);
         await body(req).catch(() => undefined);
+        requireOwner();
         discardUpload(required(deps.uploadsDir), url.pathname.split("/").at(-1)!);
         json(res, 200, {});
         return;
@@ -796,20 +782,18 @@ export async function startWebHttp(port: number, deps: HttpDependencies) {
         if (raw && typeof raw === "object" && !Array.isArray(raw)) delete (raw as Record<string, unknown>).client;
         const parsed = messageInputSchema.safeParse(raw);
         if (!parsed.success) throw new WebError(400, "invalid_message");
-        const { ownerId } = deps.data.catalog();
-        if (!ownerId) throw new WebError(409, "owner_setup_required");
+        const ownerId = requireOwner();
         if (parsed.data.targetId !== undefined && parsed.data.targetId !== ownerId) throw new WebError(403, "owner_dm_only");
-        const epoch = req.headers["x-tomo-epoch"];
-        if (typeof epoch !== "string" || !/^[a-f0-9-]{36}$/.test(epoch)) throw new WebError(409, "epoch_required");
+        const epoch = namedEpoch();
         const input = { ...parsed.data, client: webClient(req.headers["x-tomo-client"]) };
         if (!input.client) delete input.client;
         json(res, 202, await rpc({ method: "message", input, epoch }));
         return;
       } else if (req.method === "POST" && /^\/api\/v1\/messages\/[a-f0-9-]{36}\/dismiss$/.test(url.pathname)) {
         csrf.verify(req, session!);
-        const epoch = req.headers["x-tomo-epoch"];
-        if (typeof epoch !== "string" || !/^[a-f0-9-]{36}$/.test(epoch)) throw new WebError(409, "epoch_required");
+        const epoch = namedEpoch();
         await body(req); // Content is unused; read so the connection stays clean.
+        requireOwner();
         const requestId = url.pathname.split("/")[4];
         json(res, 200, await rpc({ method: "dismiss", requestId, epoch }));
         return;

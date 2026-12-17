@@ -322,6 +322,25 @@ describe("a start on a disk that changed", () => {
     await waitFor(() => expect(toOwner(tg)).toHaveLength(1));
   });
 
+  it("an edit not looked at yet counts before a revoke or an Always allow writes on top of it", async () => {
+    const { agent, tg } = await start();
+    const grants = { "G-AAAAAA": { path: B, access: "read" as const } };
+    const withGrant = { ...policies(), [OTHER]: { files: { read: [B] }, grants } };
+    mockConfig.groupPolicyStart.raw = JSON.stringify(withGrant);
+    for (const act of ["revoke", "always"] as const) {
+      save({ groupPolicies: { ...withGrant, [GROUP]: { preset: "unsandboxed" } } });
+      expect(await shell()).toBe("unsandboxed");
+      const asked = JSON.parse((await call(agent, OTHER, "request_permission", { path: A, access: "read", reason: "x" })).content[0].text) as { id: string };
+      save({ groupPolicies: withGrant }); // undone, and no tool call since
+      if (act === "revoke") agent.permissionBroker.revokeGrant("G-AAAAAA", "web");
+      else agent.permissionBroker.decide(asked.id, "always", "web");
+      expect(await shell(), act).toBe("none");
+      agent.permissionBroker.decide(asked.id, "deny", "web");
+      await drainQueue(agent);
+    }
+    expect(tg.sent.length).toBeGreaterThan(0);
+  });
+
   it("with many, the closed ones are told first, and how many more there are", async () => {
     const { agent, tg } = await boot();
     mockConfig.groupPolicyStart = { raw: "x", withheld: [...Array.from({ length: 12 }, (_, i) => ({ groupKey: `telegram:-9${i}`, message: `m${i}`, closed: false })), { groupKey: OTHER, message: "last", closed: true }] };
@@ -364,6 +383,21 @@ describe("Always allow and its revoke", () => {
     expect(agent.permissionBroker.revokeGrant(grantId, "web")).toMatchObject({ groupKey: GROUP, path: B, ok: true });
     expect(file().groupPolicies[GROUP]).toMatchObject({ preset: "work", files: { read: [], write: [A] }, grants: {} });
     expect(await reads(join(B, "f.txt"))).toBe(false);
+  });
+
+  it("a usable file first read by an Always allow ends the mistake before it: the same one again is told again", async () => {
+    const { agent, tg } = await boot({ [GROUP]: {} });
+    const { id } = await ask(agent, B);
+    tg.sent.length = 0;
+    const told = () => toOwner(tg).filter((text) => text.includes("apps"));
+    save({ groupPolicies: { [GROUP]: { apps: true } } });
+    await shell();
+    await waitFor(() => expect(told()).toHaveLength(1));
+    save({ groupPolicies: { [GROUP]: {} } });
+    expect(agent.permissionBroker.decide(id, "always", "web")).toMatchObject({ ok: true });
+    save({ groupPolicies: { [GROUP]: { apps: true } } });
+    await shell();
+    await waitFor(() => expect(told()).toHaveLength(2));
   });
 
   it("a revoke goes through when the file has something else wrong with it", async () => {

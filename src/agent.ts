@@ -1045,14 +1045,21 @@ export class Agent {
           ? { publish: (requests) => web.publishPermissionRequests!(requests) } : undefined;
       },
       isOwnerSender: (channelName, senderId) => this.router.isOwnerSender(channelName, senderId),
-      persistAlways: (groupKey, access, path, grant) => persistGroupGrant(groupKey, access, path, this.grantTarget(), { ...grant, at: new Date().toISOString() }),
+      // Both write on top of the file as the owner last saved it: an edit not looked at yet counts first.
+      persistAlways: (groupKey, access, path, grant) => {
+        this.sandboxReload.refresh();
+        return persistGroupGrant(groupKey, access, path, this.grantTarget(), { ...grant, at: new Date().toISOString() });
+      },
       newGrantId: () => newGrantId(config),
       findGrant: (grantId) => {
         const found = findGrant(config, grantId);
         return found ? { groupKey: found.groupKey, path: found.grant.path } : undefined;
       },
       grantForRequest: (requestId) => grantForRequest(config, requestId)?.grantId,
-      revokeAlways: (groupKey, path) => revokeGroupGrant(groupKey, path, this.grantTarget()),
+      revokeAlways: (groupKey, path) => {
+        this.sandboxReload.refresh();
+        return revokeGroupGrant(groupKey, path, this.grantTarget());
+      },
       notifySession: (sessionKey, groupKey, outcome, body, onTurnBegin) => {
         // Registered with the group as its audience, so a summoned group's
         // answer turn stays scoped to that group; its turn id is handed back

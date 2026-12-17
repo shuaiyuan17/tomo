@@ -466,6 +466,8 @@ it("what comes while the list is pulled past its end: no write as long as it is 
   await clock(page);
   // A reply growing in its row while the list springs back (30px past its end, then 12px): the scroll is heard before
   // the growth is, and it went up, but not by the reader. The end is still followed.
+  // (For a moment after it went to the end itself the scroller takes nothing for the reader.)
+  await browserExpect(history(page)).not.toHaveAttribute("data-autoscrolling");
   await pull();
   await history(page).evaluate((el) => {
     const w = window as unknown as { pulled$: number };

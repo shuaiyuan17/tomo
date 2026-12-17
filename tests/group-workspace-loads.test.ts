@@ -27,8 +27,8 @@ vi.mock("../src/logger.js", () => ({ log: { info: vi.fn(), warn: vi.fn(), error:
 
 const { privateMemoryGate } = await import("../src/agent/private-memory-guard.js");
 const { claudeToolCall } = await import("../src/agent/claude-tool-call.js");
-const { groupPathPolicy } = await import("../src/agent/group-fs-policy.js");
-const { SANDBOX_EXEC_PATH, SANDBOX_SHELL_PATH } = await import("../src/agent/bash-sandbox.js");
+const { groupPathDenial, groupPathPolicy } = await import("../src/agent/group-fs-policy.js");
+const { sandboxedBashCommand, SANDBOX_EXEC_PATH, SANDBOX_SHELL_PATH } = await import("../src/agent/bash-sandbox.js");
 const { sandboxRunsHere } = await import("./helpers/sandbox-exec.js");
 const runs = sandboxRunsHere(SANDBOX_EXEC_PATH, SANDBOX_SHELL_PATH);
 
@@ -133,6 +133,20 @@ describe("what is read into the owner's own sessions", () => {
     expect(sh("cat SOUL.md; mkdir -p sub; echo y > sub/CLAUDE.md; cat sub/CLAUDE.md")).toBe("own\ny\n");
   }, 60_000);
 
+  it("where one of them is a link, what it leads to is closed, there yet or not", () => {
+    put(join(fx.ws, "docs", "c.md"), "own\n");
+    symlinkSync(join(fx.ws, "docs", "c.md"), join(fx.ws, "docs", "hop"));
+    symlinkSync(join(fx.ws, "docs", "hop"), join(fx.ws, "CLAUDE.md"));
+    symlinkSync("docs/later.json", join(fx.ws, ".mcp.json"));
+    for (const path of ["docs/c.md", "docs/later.json"]) expect(gate("Write", { file_path: join(fx.ws, path), content: "x" }).allow, path).toBe(false);
+    expect(gate("Write", { file_path: join(fx.ws, "docs", "other.md"), content: "x" }).allow).toBe(true);
+    if (!runs) return;
+    sh("echo x > docs/c.md; echo {} > docs/later.json; rm docs/hop; echo x > docs/hop; echo ok > docs/other.md");
+    expect(readFileSync(join(fx.ws, "CLAUDE.md"), "utf8")).toBe("own\n");
+    expect(existsSync(join(fx.ws, "docs", "later.json"))).toBe(false);
+    expect(readFileSync(join(fx.ws, "docs", "other.md"), "utf8")).toBe("ok\n");
+  });
+
   it("above the workspace too, where a group was given the directory", () => {
     const base = { privateDir: join(fx.ws, "memory", "private"), homeSceneDir: join(fx.ws, "home"), dataDirs: [], userHome: "/nowhere", workspaceDir: fx.ws, tempDirs: [] };
     const files = (extraWrite: string[]) => groupPathPolicy({ ...base, entry: { extraRead: [], extraWrite } }).writeDenyFiles!;
@@ -173,14 +187,34 @@ describe("a .claude folder anywhere: the CLI runs the commands in a skill it fin
     put(join(shared, "SKILL.md"), "own\n");
     mkdirSync(join(fx.ws, ".claude", "skills"), { recursive: true });
     symlinkSync(shared, join(fx.ws, ".claude", "skills", "s"));
+    // A link in what a link leads to.
+    put(join(fx.ws, "deep", "x", "SKILL.md"), "own\n");
+    symlinkSync(join(fx.ws, "deep", "x"), join(shared, "more"));
     symlinkSync(join(fx.ws, "shared", "later"), join(fx.ws, ".claude", "skills", "dangling"));
     symlinkSync(fx.ws, join(fx.ws, ".claude", "up")); // to the workspace itself: no reason to close all of it
-    for (const path of ["shared/skill/SKILL.md", "shared/later/SKILL.md"]) expect(gate("Write", { file_path: join(fx.ws, path), content: "x" }).allow, path).toBe(false);
+    for (const path of ["shared/skill/SKILL.md", "shared/later/SKILL.md", "deep/x/SKILL.md"]) expect(gate("Write", { file_path: join(fx.ws, path), content: "x" }).allow, path).toBe(false);
     expect(gate("Write", { file_path: join(fx.ws, "shared", "other.md"), content: "x" }).allow).toBe(true);
     if (!runs) return;
-    sh("echo x > shared/skill/SKILL.md; mv shared sh2; mkdir -p shared/later; echo x > shared/later/SKILL.md; echo ok > shared/other.md");
+    sh("echo x > shared/skill/SKILL.md; echo x > deep/x/SKILL.md; mv shared sh2; mkdir -p shared/later; echo x > shared/later/SKILL.md; echo ok > shared/other.md");
     expect(readFileSync(join(shared, "SKILL.md"), "utf8")).toBe("own\n");
+    expect(readFileSync(join(fx.ws, "deep", "x", "SKILL.md"), "utf8")).toBe("own\n");
     expect(existsSync(join(fx.ws, "shared", "later", "SKILL.md"))).toBe(false);
     expect(readFileSync(join(fx.ws, "shared", "other.md"), "utf8")).toBe("ok\n");
+  });
+});
+
+describe("a directory that lies under a .claude folder itself", () => {
+  it("is written as any other; a .claude below it is not", () => {
+    const tree = join(fx.root, "proj", ".claude", "worktrees", "a");
+    put(join(tree, "x.txt"), "x");
+    const policy = groupPathPolicy({ privateDir: join(fx.ws, "memory", "private"), homeSceneDir: join(fx.ws, "home"), dataDirs: [], userHome: "/nowhere", workspaceDir: fx.ws, tempDirs: [], entry: { extraRead: [], extraWrite: [tree] } });
+    const may = (path: string) => groupPathDenial("Write", { file_path: path }, fx.ws, policy) === null;
+    const tries: Array<[string, boolean]> = [[join(tree, "y.txt"), true], [join(tree, "sub", "z.txt"), true], [join(tree, ".claude", "s.md"), false], [join(tree, "sub", ".CLAUDE", "s.md"), false], [join(fx.ws, ".claude", "s.md"), false], [join(fx.ws, "sub", ".claude", "s.md"), false]];
+    for (const [path, ok] of tries) expect(may(path), path).toBe(ok);
+    if (!runs) return;
+    const command = sandboxedBashCommand(tries.map(([path]) => `mkdir -p '${dirname(path)}'; echo x > '${path}'`).join("; "), policy)!;
+    spawnSync("/bin/bash", ["-c", command], { cwd: fx.ws });
+    for (const [path, ok] of tries) expect(existsSync(path), path).toBe(ok);
+    rmSync(join(fx.root, "proj"), { recursive: true });
   });
 });

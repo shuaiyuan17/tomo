@@ -115,8 +115,12 @@ export interface GroupPathPolicy {
   writeDenyFiles?: string[];
   /** Links that lead to one of the denied places, where they lie: not to be replaced. For the shell; a file tool writes through a link. */
   writeDenyLinks?: string[];
-  /** A folder of this name is not a group's to make or write, wherever it is. */
-  writeDenyFolderName?: string;
+  /**
+   * A folder of this name is not a group's to make or write, wherever it is.
+   * `within`: directories a group has that lie under such a folder themselves
+   * (a worktree in `.claude/worktrees/`): there it counts below them only.
+   */
+  writeDenyFolder?: { name: string; within: string[] };
   /** Set when a protected entry is a symlink whose target cannot be
    *  established: the turn gets no shell and no file tools (fail closed). */
   unresolvable?: string;
@@ -365,27 +369,43 @@ function warnInvalidExtra(groupKey: string | undefined, extra: string): void {
 const CLI_LOADED_FILES: readonly string[] = ["CLAUDE.md", "CLAUDE.local.md", "AGENTS.md", "AGENTS.local.md", ".mcp.json"];
 /** What Tomo puts into the owner's prompt from the workspace (workspace/index.ts), and what it is told to read on its own time. */
 const PROMPT_FILES: readonly string[] = ["SOUL.md", "AGENT.md", "IDENTITY.md", "CONTINUITY.md"];
-/** See {@link GroupPathPolicy.writeDenyFolderName}. */
+/** See {@link GroupPathPolicy.writeDenyFolder}. */
 const CLAUDE_FOLDER = ".claude";
 
 /**
  * Where the links in the workspace's own `.claude/` lead (a skill kept in a
- * shared folder): what lies there is loaded, and run, as if it lay here.
+ * shared folder), and the links in there in turn: what lies at the end is
+ * loaded, and run, as if it lay here.
  */
-function linkedFromClaudeFolder(dir: string, workspaceDir: string, depth = 2): { ends: string[]; links: string[] } {
+function linkedFromClaudeFolder(dir: string, workspaceDir: string): { ends: string[]; links: string[] } {
   const out: { ends: string[]; links: string[] } = { ends: [], links: [] };
-  let entries: Dirent[];
-  try { entries = readdirSync(dir, { withFileTypes: true }); } catch { return out; }
-  for (const e of entries) {
-    const path = join(dir, e.name);
-    const found = e.isSymbolicLink() ? { links: placesOnTheWay(path).slice(0, -1), ends: placesOnTheWay(path).slice(-1) }
-      : e.isDirectory() && depth > 0 ? linkedFromClaudeFolder(path, workspaceDir, depth - 1) : out;
-    if (found === out) continue;
-    out.links.push(...found.links);
-    // Not the workspace itself or above it: that would close all of it.
-    out.ends.push(...found.ends.filter((end) => !isInside(workspaceDir, end)));
-  }
+  const seen = new Set<string>();
+  const walk = (at: string, depth: number): void => {
+    if (seen.size >= 500 || seen.has(at)) return;
+    seen.add(at);
+    let entries: Dirent[];
+    try { entries = readdirSync(at, { withFileTypes: true }); } catch { return; }
+    for (const e of entries) {
+      const path = join(at, e.name);
+      if (e.isSymbolicLink()) {
+        const way = placesOnTheWay(path);
+        const end = way.at(-1)!;
+        out.links.push(...way.slice(0, -1));
+        // Not the workspace itself or above it: that would close all of it.
+        if (isInside(workspaceDir, end)) continue;
+        out.ends.push(end);
+        if (depth > 0) walk(end, depth - 1);
+      } else if (e.isDirectory() && depth > 0) walk(path, depth - 1);
+    }
+  };
+  walk(dir, 3);
   return out;
+}
+
+/** Files that may be links: where they lead, and the links on the way. */
+function endsOf(files: readonly string[]): { ends: string[]; links: string[] } {
+  const ways = files.map(placesOnTheWay).filter((way) => way.length > 1);
+  return { ends: ways.map((way) => way.at(-1)!), links: ways.flatMap((way) => way.slice(0, -1)) };
 }
 
 export function groupPathPolicy(input: GroupPathPolicyInput): GroupPathPolicy {
@@ -406,6 +426,12 @@ export function groupPathPolicy(input: GroupPathPolicyInput): GroupPathPolicy {
   for (let at = dirname(input.workspaceDir); at !== dirname(at); at = dirname(at)) {
     if (writeDirs.some((dir) => isInside(realOrSpelled(at), realOrSpelled(dir)))) above.push(at);
   }
+  const loadedFiles = [
+    ...[input.workspaceDir, ...above].flatMap((dir) => CLI_LOADED_FILES.map((name) => join(dir, name))),
+    ...PROMPT_FILES.map((name) => join(input.workspaceDir, name)),
+  ];
+  const loadedEnds = endsOf(loadedFiles);
+  const underClaude = (dir: string) => foldPath(dir).split("/").includes(CLAUDE_FOLDER);
   return {
     readDirs: [...SYSTEM_READ_DIRS, ...extraRead],
     // Nothing from the owner's home: a login shell's start-up files can export
@@ -437,19 +463,16 @@ export function groupPathPolicy(input: GroupPathPolicyInput): GroupPathPolicy {
     // git what a repository's config names. (One in a folder is the group's.)
     writeDenyDirs: [dirname(input.privateDir), input.homeSceneDir, join(input.workspaceDir, ".claude"), join(input.workspaceDir, ".git"),
       ...fromClaude.ends],
-    writeDenyLinks: fromClaude.links,
+    writeDenyLinks: [...fromClaude.links, ...loadedEnds.links.filter((link) => !loadedFiles.includes(link))],
     // Read into the owner's own sessions with no tool call; the servers
     // `.mcp.json` names are started, unsandboxed.
-    writeDenyFiles: [
-      ...[input.workspaceDir, ...above].flatMap((dir) => CLI_LOADED_FILES.map((name) => join(dir, name))),
-      ...PROMPT_FILES.map((name) => join(input.workspaceDir, name)),
-    ],
+    writeDenyFiles: [...loadedFiles, ...loadedEnds.ends],
     // The CLI finds a skill in `<any folder>/.claude/skills/` once a file
     // beside it is touched, and runs the commands in it itself, outside the
     // sandbox and past every gate. Anywhere, not only in the workspace: a
     // folder made elsewhere can be moved in, and the rename names only the
     // folder above it.
-    ...(foldPath(realOrSpelled(input.workspaceDir)).split("/").includes(CLAUDE_FOLDER) ? {} : { writeDenyFolderName: CLAUDE_FOLDER }),
+    writeDenyFolder: { name: CLAUDE_FOLDER, within: writeDirs.map(realOrSpelled).filter(underClaude) },
     ...(links.unresolvable ? { unresolvable: links.unresolvable } : {}),
     ...(input.groupsMemoryDir !== undefined ? { otherGroupMemory: otherGroupMemoryDeny(input.groupsMemoryDir, input.ownGroupMemoryDir) } : {}),
   };
@@ -513,7 +536,7 @@ export interface ResolvedGroupPathPolicy {
   deny: string[];
   denyPrefixes: string[];
   writeDeny: string[];
-  writeDenyFolderName?: string;
+  writeDenyFolder?: { name: string; within: string[] };
 }
 
 export function resolveGroupPathPolicy(policy: GroupPathPolicy, cwd: string): ResolvedGroupPathPolicy {
@@ -524,7 +547,7 @@ export function resolveGroupPathPolicy(policy: GroupPathPolicy, cwd: string): Re
     deny: resolvedDenyDirs(policy.denyDirs, cwd),
     denyPrefixes: policy.denyPrefixes.flatMap((p) => resolvedDenyDirs([dirname(p)], cwd).map((d) => foldPath(join(d, basename(p))))),
     writeDeny: resolvedDenyDirs([...policy.writeDenyDirs, ...(policy.writeDenyFiles ?? [])], cwd),
-    ...(policy.writeDenyFolderName !== undefined ? { writeDenyFolderName: policy.writeDenyFolderName } : {}),
+    ...(policy.writeDenyFolder ? { writeDenyFolder: policy.writeDenyFolder } : {}),
   };
 }
 
@@ -545,12 +568,18 @@ function readDenial(p: string, cwd: string, r: ResolvedGroupPathPolicy): string 
   return null;
 }
 
+/** Does `path` lie in a folder called `folder.name`, not counting the way to one of `folder.within`? */
+function inNamedFolder(path: string, folder: { name: string; within: string[] }): boolean {
+  const base = folder.within.filter((dir) => isInside(path, dir)).sort((a, b) => b.length - a.length)[0] ?? "";
+  return foldPath(path.slice(base.length)).split("/").includes(folder.name);
+}
+
 function writeDenial(p: string, cwd: string, r: ResolvedGroupPathPolicy): string | null {
   const s = spellingsOf(p, cwd);
   if (s === null) return `${p} could not be resolved`;
   if (hitsDeny(s, r.deny) || hitsDenyPrefix(s, r.denyPrefixes) || hitsDeny(s, r.writeDeny)) return `${p} is never writable from a group turn`;
-  if (r.writeDenyFolderName !== undefined && [s.spelled, s.real].some((at) => foldPath(at).split("/").includes(r.writeDenyFolderName!))) {
-    return `${p} is in a ${r.writeDenyFolderName} folder, which is never writable from a group turn`;
+  if (r.writeDenyFolder && [s.spelled, s.real].some((at) => inNamedFolder(at, r.writeDenyFolder!))) {
+    return `${p} is in a ${r.writeDenyFolder.name} folder, which is never writable from a group turn`;
   }
   // Nor is a directory ABOVE a denied path: overwriting or replacing it would
   // move the protected tree out from under its name.

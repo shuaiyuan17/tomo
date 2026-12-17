@@ -120,7 +120,7 @@ export interface ResolvedSandboxPolicy {
   /** Files not to be made or changed, in any spelling a case-insensitive disk opens them by. */
   writeDenyNames?: readonly string[];
   /** A folder name nothing may be written under, wherever it is, nor made or moved into place. */
-  writeDenyFolderName?: string;
+  writeDenyFolder?: { name: string; within: readonly string[] };
   /** Every group's memory folder but the turn's own: `groupsDir` and all
    *  under it, read + write, except the subpath `ownDir` (absent: none
    *  excepted). Both as the kernel sees them. */
@@ -177,7 +177,7 @@ export function sandboxProfileText(policy: ResolvedSandboxPolicy): string {
     ]),
     ...policy.writeDenyDirs.map((dir) => `(deny file-write* ${sub(dir)})`),
     ...(policy.denyLinks ?? []).map((link) => `(deny file-write* (literal ${sandboxLiteral(link)}))`),
-    ...(policy.writeDenyFolderName !== undefined ? [`(deny file-write* (regex #"/${anyCaseName(policy.writeDenyFolderName)}(/|$)"))`] : []),
+    ...(policy.writeDenyFolder ? namedFolderDeny(policy.writeDenyFolder) : []),
     ...(policy.writeDenyNames ?? []).map((file) => `(deny file-write* (regex #"${anyCaseRegex(file)}"))`),
     // Other groups' memory: ONE rule over memory/groups/ with the own folder
     // carved out INSIDE the deny (`require-not`), never an allow of the own
@@ -214,6 +214,17 @@ function anyCaseName(name: string): string {
     const [lower, upper] = [c.toLowerCase(), c.toUpperCase()];
     return lower === upper ? exactRegex(c) : `(${[lower, upper, ...(lower === "s" ? ["\u017f"] : []), ...(lower === "k" ? ["\u212a"] : [])].join("|")})`;
   }).join("");
+}
+
+/** The write denies of {@link ResolvedSandboxPolicy.writeDenyFolder}. */
+function namedFolderDeny({ name, within }: { name: string; within: readonly string[] }): string[] {
+  const folder = `${anyCaseName(name)}(/|$)`;
+  const anywhere = `(regex #"/${folder}")`;
+  return [
+    within.length === 0 ? `(deny file-write* ${anywhere})`
+      : `(deny file-write* (require-all ${anywhere} ${within.map((dir) => `(require-not (subpath ${sandboxLiteral(dir)}))`).join(" ")}))`,
+    ...within.map((dir) => `(deny file-write* (regex #"^${exactRegex(dir)}/(.*/)?${folder}"))`),
+  ];
 }
 
 /** The file `path` with its name in any case ({@link anyCaseName}). */
@@ -621,7 +632,7 @@ export function sandboxedBashCommand(
       writeDenyDirs,
       denyLinks,
       writeDenyNames,
-      ...(policy.writeDenyFolderName !== undefined ? { writeDenyFolderName: policy.writeDenyFolderName } : {}),
+      ...(policy.writeDenyFolder ? { writeDenyFolder: policy.writeDenyFolder } : {}),
       ...(otherGroups ? { otherGroups } : {}),
     }));
   } catch {

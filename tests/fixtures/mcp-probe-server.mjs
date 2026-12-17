@@ -1,6 +1,7 @@
 // A stdio MCP server for tests/e2e/group-mcp.e2e.ts: one tool, one resource,
 // one prompt. Everything it hands out carries its name, so the test can see
 // in the model's requests what came from it.
+import process from "node:process";
 import { createInterface } from "node:readline";
 
 const name = process.argv[2];

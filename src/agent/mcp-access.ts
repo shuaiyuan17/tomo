@@ -18,6 +18,9 @@
  * (CLAUDE_CODE_DISABLE_FILE_MENTIONS). tests/e2e/group-mcp.e2e.ts holds the
  * CLI to all three.
  */
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { isRecord } from "../is-record.js";
 import type { ToolCall } from "../runtime/tool-gate.js";
 import type { GroupMcpServers } from "../permissions/group-policy.js";
 import { BUILT_IN_MCP_SERVER } from "../permissions/policy-config.js";
@@ -27,6 +30,27 @@ export function mcpToolServerName(name: string): string {
   const plain = name.replace(/[^A-Za-z0-9_-]/g, "_");
   // A claude.ai connector's: runs of `_` are one, and none at the ends.
   return name.startsWith("claude.ai ") ? plain.replace(/_+/g, "_").replace(/^_|_$/g, "") : plain;
+}
+
+/**
+ * The servers of the `.mcp.json` files the CLI looks for, in the directory a
+ * session runs in and each one above it. One that cannot be read or parsed
+ * gives the CLI no server either.
+ */
+export function projectMcpServers(workspaceDir: string): string[] {
+  const names = new Set<string>();
+  for (let dir = workspaceDir; ; dir = dirname(dir)) {
+    try {
+      const file: unknown = JSON.parse(readFileSync(join(dir, ".mcp.json"), "utf8"));
+      if (isRecord(file) && isRecord(file.mcpServers)) for (const name of Object.keys(file.mcpServers)) names.add(name);
+    } catch { /* see above */ }
+    if (dirname(dir) === dir) return [...names];
+  }
+}
+
+/** Is `name` one a policy lists a plugin's server by? (As a session shows it, or as the CLI writes it into a tool's name.) */
+export function isPluginMcpServer(name: string): boolean {
+  return /^plugin[:_]/.test(name);
 }
 
 /** Says which servers there are and whether they are up, not what they hold. */
@@ -45,7 +69,8 @@ export function mayUseMcpServer(allowed: GroupMcpServers, name: string): boolean
 
 /**
  * Why a group with `allowed` may not make this MCP `call` ({@link isMcpCall}),
- * or null. `configured`: the names in config.json's `mcpServers`.
+ * or null. `configured`: the names in config.json's `mcpServers`, and those
+ * of the files the CLI reads by itself ({@link projectMcpServers}).
  */
 export function mcpDenial(call: ToolCall, allowed: GroupMcpServers, configured: readonly string[]): string | null {
   if (allowed === "all") return null;

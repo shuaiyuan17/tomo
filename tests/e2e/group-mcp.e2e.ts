@@ -15,7 +15,7 @@ const home = vi.hoisted(() => {
   return dir;
 });
 
-import { createSdkMcpServer, query, tool } from "@anthropic-ai/claude-agent-sdk";
+import { createSdkMcpServer, query, tool, type Query, type SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import { config } from "../../src/config.js";
 import { sdkOptions, type SessionContext } from "../../src/agent/sdk-options.js";
 import { resolveGroupPolicy } from "../../src/permissions/group-policy.js";
@@ -83,7 +83,7 @@ beforeEach(() => { config.groupPolicies = {}; });
 const summoned: Partial<SessionContext> = { sharedPrompt: true, isOwnAudienceTurn: () => false, scopedCallerKey: () => GROUP };
 
 /** One turn of `key` that makes `next` calls: everything the model was sent, and the tools the session had. */
-async function turn(key: string, next: Step[], opts: { prompt?: string; context?: Partial<SessionContext> } = {}): Promise<string> {
+async function turn(key: string, next: Step[], opts: { prompt?: string; context?: Partial<SessionContext>; live?: (run: Query) => Promise<void> } = {}): Promise<string> {
   steps = [...next];
   bodies = [];
   offered = new Set();
@@ -97,7 +97,19 @@ async function turn(key: string, next: Step[], opts: { prompt?: string; context?
   const env: NodeJS.ProcessEnv = { ...options.env, ANTHROPIC_BASE_URL: baseUrl, ANTHROPIC_API_KEY: "fake-api-key-for-e2e", CLAUDE_CONFIG_DIR: configDir, CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1" };
   delete env.CLAUDE_CODE_OAUTH_TOKEN;
   try {
-    const run = query({ prompt: opts.prompt ?? "[telegram] go", options: { ...options, env } as never });
+    // `live` acts on the open session before its one message.
+    let ready = () => {};
+    const acted = new Promise<void>((resolve) => { ready = resolve; });
+    const prompt = !opts.live ? opts.prompt ?? "[telegram] go" : (async function* (): AsyncGenerator<SDKUserMessage> {
+      await acted;
+      yield { type: "user", message: { role: "user", content: "[telegram] go" }, parent_tool_use_id: null } as SDKUserMessage;
+    })();
+    const run = query({ prompt, options: { ...options, env } as never });
+    if (opts.live) {
+      await run.initializationResult();
+      await opts.live(run);
+      ready();
+    }
     for await (const message of run) if (message.type === "system" && message.subtype === "init") for (const name of message.tools) offered.add(name);
   } finally {
     rmSync(configDir, { recursive: true, force: true });
@@ -132,10 +144,26 @@ it("a group's own session: the one it was given, and a plugin's by its name", as
   config.groupPolicies = { [GROUP]: { mcpServers: ["we.ather"] } };
   let sent = await turn(GROUP, EVERY);
   expect([got(sent, "tool"), got(sent, "resource"), got(sent, "listed"), got(sent, "about")]).toEqual([["weather", "tomo"], ["weather"], [], ["weather"]]);
+  // Listed, yet only the file's own: the plugin's is not started for it, nor the other way round.
+  config.groupPolicies = { [GROUP]: { mcpServers: ["project"] } };
+  sent = await turn(GROUP, EVERY);
+  expect([got(sent, "tool"), got(sent, "about")]).toEqual([["project", "tomo"], ["project"]]);
   config.groupPolicies = { [GROUP]: { mcpServers: ["plugin:garden:plugin.notes"] } };
   sent = await turn(GROUP, EVERY);
-  expect([got(sent, "tool"), got(sent, "resource"), got(sent, "listed")]).toEqual([["plugin", "tomo"], ["plugin"], []]);
-}, 90_000);
+  expect([got(sent, "tool"), got(sent, "resource"), got(sent, "listed"), got(sent, "about")]).toEqual([["plugin", "tomo"], ["plugin"], [], ["plugin"]]);
+  // A name nothing has brings nothing in, nor does a connector's.
+  config.groupPolicies = { [GROUP]: { mcpServers: ["wether", "claude.ai Gmail"] } };
+  sent = await turn(GROUP, EVERY);
+  expect([got(sent, "tool"), got(sent, "about")]).toEqual([["tomo"], []]);
+}, 120_000);
+
+it("a server opened while a group's session is live can be given to it, and taken away", async () => {
+  const sent = await turn(GROUP, [WAIT], { live: async (run) => {
+    expect((await run.setMcpServers({ "we.ather": probe("weather") })).added).toEqual(["we.ather"]);
+    expect((await run.setMcpServers({})).removed).toEqual(["we.ather"]);
+  } });
+  expect(got(sent, "tool")).toEqual([]);
+}, 60_000);
 
 it("summoned into the owner's session, where all of them are: the gate alone holds it to its own, subagents included", async () => {
   let sent = await turn("dm:owner", EVERY, { context: summoned });

@@ -16,7 +16,7 @@ import { landsInPrivate } from "./private-memory-reach.js";
 import { expandTilde } from "./bash-write-targets.js";
 import { callGroupPathDenial, groupPathDenial, groupPathDenialReason, groupPathPolicy, permanentGrantDenial, type GroupPathPolicy } from "./group-fs-policy.js";
 import type { BarredGroupAccess, BarredGroupAccessFor } from "../permissions/group-policy.js";
-import { isMcpCall, mcpDenial } from "./mcp-access.js";
+import { isMcpCall, mcpDenial, projectMcpServers } from "./mcp-access.js";
 import { policyPathProblem } from "../permissions/policy-config.js";
 import { placesFor } from "../permissions/policy-places.js";
 import type { PermissionAssessment } from "../permissions/broker.js";
@@ -334,7 +334,7 @@ export function privateMemoryGate(
     // Outside the sandbox, so no rule below holds an MCP server: it is the group's, or it is refused.
     if (isMcpCall(call)) {
       const access = groupAccessFor(reason, sessionKey, (groupKey) => groupAccess(groupKey, { once: false }), scopedCallerKey)?.access;
-      const refused = mcpDenial(call, access?.mcpServers ?? [], Object.keys(config.mcpServers ?? {}));
+      const refused = mcpDenial(call, access?.mcpServers ?? [], [...Object.keys(config.mcpServers ?? {}), ...projectMcpServers(config.workspaceDir)]);
       if (refused) {
         log.warn({ key: sessionKey, tool: call.name, bar: reason }, "Blocked an MCP server that is not open to this group");
         return deny(refused);

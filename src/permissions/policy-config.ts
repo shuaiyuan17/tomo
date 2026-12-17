@@ -248,8 +248,8 @@ function denyProblem(path: string, settings: PolicySettings, places: PolicyPlace
 
 /** Tomo's own tools (`TOMO_INTERNAL_MCP_NAME`, mcp/internal-server.ts; a test holds the two equal): not a server a group is given. */
 export const BUILT_IN_MCP_SERVER = "tomo-internal";
-/** A server's name as a running session reports it: `MCP_LIVE_NAME_RE` (mcp/names.ts), repeated since this file imports nothing (the same test). */
-export const MCP_NAME_RE = /^[A-Za-z0-9._@-][A-Za-z0-9._:@ -]{0,159}$/;
+/** One server's name. Wide: a claude.ai connector is called what its maker likes (`claude.ai Notes (beta)`). What it keeps out is a pattern, and several names in one. */
+const MCP_NAME_RE = /^[^\s*,\p{C}]([^*,\p{C}]*[^\s*,\p{C}])?$/u;
 
 /**
  * What is wrong with one name in `mcpServers`, or null. Whether a server of

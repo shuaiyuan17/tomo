@@ -22,8 +22,7 @@ import { claudeToolCall } from "../src/agent/claude-tool-call.js";
 import { groupMcpNotice, groupMcpNoticePath } from "../src/agent/group-mcp-notice.js";
 import { TOMO_INTERNAL_MCP_NAME } from "../src/mcp/internal-server.js";
 import { mcpConnectionStatusPath, writeMcpConnectionStatus } from "../src/mcp/connection-status-file.js";
-import { MCP_LIVE_NAME_RE } from "../src/mcp/names.js";
-import { BUILT_IN_MCP_SERVER, MCP_NAME_RE, type GroupPolicyEntry } from "../src/permissions/policy-config.js";
+import { BUILT_IN_MCP_SERVER, type GroupPolicyEntry } from "../src/permissions/policy-config.js";
 import { composeGates, type NamedGate } from "../src/runtime/tool-gate.js";
 
 installAgentTestHooks();
@@ -231,10 +230,19 @@ describe("names", () => {
     expect(denied("mcp__tomo-internal2__read", [], [])).toBe(true);
   });
 
-  it("the check's copies are the originals", () => {
-    expect(BUILT_IN_MCP_SERVER).toBe(TOMO_INTERNAL_MCP_NAME);
-    expect(String(MCP_NAME_RE)).toBe(String(MCP_LIVE_NAME_RE));
+  it("one only the workspace's `.mcp.json` has counts as well", async () => {
+    const path = join(mockConfig.workspaceDir, ".mcp.json");
+    const { agent } = await boot({ [GROUP]: { mcpServers: ["mail"] } });
+    const run = (tool: string) => during(agent, DM, [GROUP], async () => await refusal(DM, tool) === undefined);
+    expect(await run("mcp__mail__work__read")).toBe(true); // a tool named work__read
+    mkdirSync(mockConfig.workspaceDir, { recursive: true });
+    writeFileSync(path, JSON.stringify({ mcpServers: { mail__work: { command: "true" } } }));
+    try {
+      expect([await run("mcp__mail__work__read"), await run("mcp__mail__read")]).toEqual([false, true]);
+    } finally { rmSync(path); }
   });
+
+  it("the check's copy of Tomo's own name is the original", () => expect(BUILT_IN_MCP_SERVER).toBe(TOMO_INTERNAL_MCP_NAME));
 });
 
 describe("what a group's own session is given", () => {
@@ -254,6 +262,7 @@ describe("what a group's own session is given", () => {
     ["no policy: nothing", {}, {}, { servers: [], found: false, connectors: false }],
     ["what it lists", { [GROUP]: { mcpServers: ["weather"] } }, {}, { servers: ["weather"], found: false, connectors: false }],
     ["a plugin's server: found by the CLI, with the others it finds", { [GROUP]: { mcpServers: ["plugin:garden:notes"] } }, {}, { servers: [], found: true, connectors: false }],
+    ["a name nothing has, or a connector's: nothing is let in for it", { [GROUP]: { mcpServers: ["wether", "claude.ai Gmail"] } }, {}, { servers: [], found: false, connectors: false }],
     ["unsandboxed: all, as before", {}, { groupShellAllowlist: [GROUP] }, { servers: SERVERS, found: true, connectors: false }],
     ["the owner's equal", {}, { groupFullAccess: [GROUP] }, { servers: SERVERS, found: true, connectors: true }],
   ])("%s", async (_name, policies, over, expected) => {
@@ -295,14 +304,15 @@ describe("telling the owner that groups lost their servers", () => {
   it("once, in private, with the groups, the servers and how to open one", async () => {
     const { agent, tg } = await boot();
     mkdirSync(dirname(mcpConnectionStatusPath(mockConfig.tomoHome)), { recursive: true });
-    writeMcpConnectionStatus(mcpConnectionStatusPath(mockConfig.tomoHome), { pid: 1, updatedAt: 1, servers: { "claude.ai Gmail": { state: "connected", since: 1, live: true }, [TOMO_INTERNAL_MCP_NAME]: { state: "connected", since: 1, live: true } } });
+    writeMcpConnectionStatus(mcpConnectionStatusPath(mockConfig.tomoHome), { pid: 1, updatedAt: 1, servers: { gone: { state: "failed", since: 1, live: false }, "claude.ai Gmail": { state: "connected", since: 1, live: true }, [TOMO_INTERNAL_MCP_NAME]: { state: "connected", since: 1, live: true } } });
     await agent.start();
     await waitFor(() => expect(existsSync(marker())).toBe(true));
     expect(notices(tg)).toHaveLength(1);
     const [{ chatId, text }] = notices(tg);
     expect(chatId).toBe(OWNER_CHAT);
     expect(text).toContain(GROUP);
-    expect(text).toContain("weather, mail, screen, claude.ai Gmail");
+    expect(text).toContain("weather, mail, screen, claude.ai Gmail (only while");
+    expect(text).not.toContain("gone");
     expect(text).not.toContain(TOMO_INTERNAL_MCP_NAME);
     expect(JSON.parse(text.slice(text.indexOf("{")))).toEqual({ groupPolicies: { [GROUP]: { mcpServers: ["weather"] } } });
     await agent.stop();
@@ -310,6 +320,15 @@ describe("telling the owner that groups lost their servers", () => {
     await again.agent.start();
     await drainQueue(again.agent);
     expect(notices(again.tg)).toEqual([]);
+  });
+
+  it("a group Tomo no longer answers in is not named", async () => {
+    const { agent, tg } = await boot();
+    mockConfig.channelAllowlists = { ...mockConfig.channelAllowlists, telegram: [OWNER_CHAT] };
+    vi.spyOn((agent as unknown as { router: { isAllowed(channel: string, chat: string): boolean } }).router, "isAllowed").mockImplementation((_channel, chat) => chat === OWNER_CHAT);
+    await agent.start();
+    await waitFor(() => expect(existsSync(marker())).toBe(true));
+    expect(notices(tg)).toEqual([]);
   });
 
   it("not delivered: again at the next start", async () => {

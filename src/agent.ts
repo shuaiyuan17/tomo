@@ -60,7 +60,7 @@ import { UNDELIVERED_REPLY_TURN_END_NOTICE, type SessionContext } from "./agent/
 import { privateMemoryBarFor } from "./agent/permissions.js";
 import { assessGroupPermission, attachmentBarredFor } from "./agent/private-memory-guard.js";
 import { groupMcpNotice, groupMcpNoticePath, groupMcpNoticeSettled, settleGroupMcpNotice } from "./agent/group-mcp-notice.js";
-import { mayUseMcpServer } from "./agent/mcp-access.js";
+import { isPluginMcpServer, mayUseMcpServer, projectMcpServers } from "./agent/mcp-access.js";
 import { limitsOnly, resolveGroupPolicy, type BarredGroupAccess } from "./permissions/group-policy.js";
 import { PermissionBroker, PermissionLedger, permissionLedgerPath, type PermissionAccess, type PermissionAssessment, type PermissionRequestView } from "./permissions/broker.js";
 import { findGrant, grantForRequest, newGrantId, persistGroupGrant, revokeGroupGrant } from "./permissions/config-grants.js";
@@ -1154,7 +1154,12 @@ export class Agent {
       const chat = isGroupSessionKey(key) ? parseRawSessionKey(key) : null;
       return chat && this.router.isAllowed(chat.channelName, chat.chatId) ? [{ key, ...(chatTitle ? { title: chatTitle } : {}) }] : [];
     });
-    const text = groupMcpNotice(groups, [...Object.keys(config.mcpServers ?? {}), ...seen], config);
+    const text = groupMcpNotice(groups, [
+      ...Object.keys(config.mcpServers ?? {}),
+      ...projectMcpServers(config.workspaceDir),
+      // Those only a session knows of; any other name in there may be of a server since removed.
+      ...seen.filter((name) => isPluginMcpServer(name) || name.startsWith("claude.ai ")),
+    ], config);
     // Not delivered: told at the next start.
     if (text && !await this.notifyOwner(text)) return;
     settleGroupMcpNotice(path);

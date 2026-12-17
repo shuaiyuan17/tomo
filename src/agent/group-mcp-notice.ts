@@ -32,7 +32,8 @@ const MOST_GROUPS = 10;
 
 /**
  * The message, or null when no group lost anything. `groups`: the groups
- * Tomo has a conversation with. `servers`: what their sessions could reach.
+ * Tomo has a conversation with. `servers`: what their sessions could reach,
+ * the claude.ai connectors only while the group was summoned.
  * A group whose entry lists servers is as the owner wants it already.
  */
 export function groupMcpNotice(
@@ -50,7 +51,7 @@ export function groupMcpNotice(
   const first = lost.find(({ key }) => !settings.groupSandbox?.groups?.[key]) ?? lost[0]!;
   const vars = {
     groups: lines.join("\n"),
-    servers: names.join(", "),
+    servers: names.map((name) => (name.startsWith("claude.ai ") ? t("groupMcpWhileSummoned", { name }) : name)).join(", "),
     example: JSON.stringify({ groupPolicies: { [first.key]: { mcpServers: [names[0]] } } }, null, 2),
   };
   return lost.some(({ key }) => settings.groupSandbox?.groups?.[key]) ? t("groupMcpOffMove", vars) : t("groupMcpOff", vars);

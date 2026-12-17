@@ -60,7 +60,7 @@ describe("settings that contradict each other", () => {
     ["owner", { preset: "owner" }],
     ["work in one directory", { preset: "work", files: { write: ["~/Projects/garden"] } }],
     ["no shell, refuse", { shell: "off", outside: "refuse" }],
-    ["an MCP server, private memory blocked: the owner's to open", { privateMemory: "blocked", shell: "off", mcpServers: ["weather", "we.ather", "plugin:garden:notes", "claude.ai Google Drive"] }],
+    ["an MCP server, private memory blocked: the owner's to open", { privateMemory: "blocked", shell: "off", mcpServers: ["weather", "we.ather", "plugin:garden:notes", "claude.ai Notes (beta) für alle"] }],
     ["localhost, said to be not loaded", { localhost: true, privateMemory: "not-loaded" }],
     ["a deny inside a directory", { files: { write: ["~/Projects/garden"], deny: ["~/Projects/garden/keys"] } }],
     ["unsandboxed, refuse", { preset: "unsandboxed", outside: "refuse" }],
@@ -268,7 +268,7 @@ describe("the setting as a whole", () => {
   });
 
   it("an MCP server is one server's name; Tomo's own tools are none", () => {
-    for (const name of ["*", "mcp__*", "mail/", " ", "a,b"]) expect(problems({ [GROUP]: { mcpServers: [name] } })[0], name).toContain("by its name");
+    for (const name of ["*", "mcp__*", " ", "mail ", "a,b", "a\nb"]) expect(problems({ [GROUP]: { mcpServers: [name] } })[0], name).toContain("by its name");
     expect(problems({ [GROUP]: { mcpServers: ["tomo-internal"] } })[0]).toContain("Tomo's own tools");
     for (const mcpServers of ["mail", true, [""], { mail: true }]) expect(problems({ [GROUP]: { mcpServers } }), JSON.stringify(mcpServers)).not.toEqual([]);
   });

@@ -8,7 +8,7 @@ import type { PromptContextLines } from "../workspace/prompt-context-diff.js";
 import { buildSessionPrompt, promptIsOwners } from "./session-prompt.js";
 import { isDmSessionKey, isGroupSessionKey, isTaskSessionKey } from "../sessions/keys.js";
 import { resolveGroupPolicy, type BarredGroupAccessFor } from "../permissions/group-policy.js";
-import { mayUseMcpServer } from "./mcp-access.js";
+import { isPluginMcpServer, mayUseMcpServer, projectMcpServers } from "./mcp-access.js";
 import { TOMO_INTERNAL_MCP_NAME } from "../mcp/internal-server.js";
 import { canonicalModelId, resolveModelName } from "../models.js";
 import { agentProfileGuardHooks, privateMemoryBarFor, privateMemoryGuardHooks, skillsCanUseTool, todoStoreGuardHooks, type PrivateMemoryBar } from "./permissions.js";
@@ -181,8 +181,12 @@ export function sdkOptions(
   // each call (agent/mcp-access.ts); this keeps the rest, and what each tells
   // the model about itself, out of the conversation.
   const groupMcp = isGroup && !unattended && sessionContext ? resolveGroupPolicy(sessionContext.sessionKey, config).own.mcpServers : "all";
-  // A listed server config.json does not have can only be one the CLI finds (a plugin's, the workspace's `.mcp.json`).
-  const strictMcp = unattended || (groupMcp !== "all" && groupMcp.every((name) => Object.hasOwn(configuredMcpServers, name)));
+  // What the CLI finds by itself is let in only for a group that lists one of
+  // it: the plugins' servers all together, those of `.mcp.json` one by one.
+  const projectMcp = groupMcp === "all" ? [] : projectMcpServers(config.workspaceDir);
+  const noPluginMcp = unattended || (groupMcp !== "all" && !groupMcp.some(isPluginMcpServer));
+  const strictMcp = unattended || (groupMcp !== "all" && noPluginMcp && !projectMcp.some((name) => mayUseMcpServer(groupMcp, name)));
+  const closedProjectMcp = strictMcp ? [] : projectMcp.filter((name) => !mayUseMcpServer(groupMcp, name) && !Object.hasOwn(configuredMcpServers, name));
   const externalMcpServers = unattended ? {} : Object.fromEntries(
     Object.entries(externalMcpServersOverride ?? configuredMcpServers)
       .filter(([name]) => name !== TOMO_INTERNAL_MCP_NAME && mayUseMcpServer(groupMcp, name)),
@@ -237,7 +241,7 @@ export function sdkOptions(
   // servers (the same fence as externalMcpServers above); so does a group
   // that was given none of them.
   const plugins = resolvePlugins(config.plugins ?? [], undefined, config.tomoHome || undefined)
-    .map((entry) => (strictMcp ? { ...entry, skipMcpDiscovery: true } : entry));
+    .map((entry) => (noPluginMcp ? { ...entry, skipMcpDiscovery: true } : entry));
 
   return {
     model: effectiveModel,
@@ -331,6 +335,7 @@ export function sdkOptions(
       // A sub-session never loads them, whatever its scope (see externalMcpServers).
       // A `groupFullAccess` group's own session has the owner's reach, these included.
       ...((isGroup && !fullAccessSession(sessionContext?.sessionKey)) || unattended ? { disableClaudeAiConnectors: true } : {}),
+      ...(closedProjectMcp.length > 0 ? { deniedMcpServers: closedProjectMcp.map((serverName) => ({ serverName })) } : {}),
       attribution: {
         commit: "Made by [Tomo](https://github.com/shuaiyuan17/tomo)",
         pr: "Made by [Tomo](https://github.com/shuaiyuan17/tomo)",

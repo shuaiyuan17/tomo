@@ -42,7 +42,7 @@ interface SessionOptions {
   strictMcpConfig?: boolean;
   plugins?: Array<{ skipMcpDiscovery?: boolean }>;
   settings: { disableClaudeAiConnectors?: boolean };
-  hooks: { PreToolUse: Array<{ hooks: Hook[] }> };
+  hooks: { PreToolUse: Array<{ hooks: Hook[] }>; SubagentStart: Array<{ hooks: Hook[] }> };
 }
 
 const started = new Set<AgentInstance>();
@@ -127,7 +127,12 @@ describe("the call itself", () => {
     expect(await during(agent, GROUP, [], () => usable(GROUP)), "a job").toEqual(expected);
     expect(await during(agent, DM, [GROUP], () => usable(DM)), "summoned").toEqual(expected);
     expect(await during(agent, GROUP, [GROUP], () => usable(GROUP, { agent_id: "a1", agent_type: "general-purpose" })), "a subagent").toEqual(expected);
-    expect(await during(agent, DM, [GROUP], () => usable(DM, { agent_id: "a1", agent_type: "general-purpose" })), "a subagent, summoned").toEqual(expected);
+    const launched = async () => {
+      expect(await refusal(DM, "Agent", { prompt: "x" }, { tool_use_id: "toolu_a2" })).toBeUndefined();
+      for (const entry of optionsOf(DM).hooks.SubagentStart) for (const hook of entry.hooks) await hook({ hook_event_name: "SubagentStart", agent_id: "a2" }, undefined, { signal: new AbortController().signal });
+      return usable(DM, { agent_id: "a2", agent_type: "general-purpose" });
+    };
+    expect(await during(agent, DM, [GROUP], launched), "a subagent, summoned").toEqual(expected);
     expect(await during(agent, DM, ["dm"], () => usable(DM)), "the owner's own turn").toEqual(ALL);
   });
 

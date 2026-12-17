@@ -434,7 +434,10 @@ describe("through the Agent, on every guard", () => {
     writeFileSync(summons, JSON.stringify({ version: 1, summons: { [GROUP]: { identity: "alex", summonedAt: Date.now(), lastActivityAt: Date.now() } } }));
     try {
       await boot();
-      expect((await reach(DM, "old")).private).toBe(false);
+      rmSync(join(mockConfig.tomoHome, "data", "subagent-audiences.json"), { force: true });
+      const fresh = new Agent();
+      started.add(fresh);
+      expect((fresh as unknown as { subagentAudiences: SubagentAudiences }).subagentAudiences.audiencesOf(DM, "old")).toEqual([MIXED_AUDIENCE_KEY]);
     } finally { rmSync(summons); }
   });
 

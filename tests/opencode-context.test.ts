@@ -162,7 +162,7 @@ describe("selectForcedStretch", () => {
     const times = new Map(["m1", "m2", "m3", "m4", "m5"].map((id) => [id, Date.parse("2026-12-01T10:00:00")]));
     const view = conversationView(messages, EMPTY_CONTEXT, times);
     const stretch = selectForcedStretch(messages, view, { freshTail: 2, minTail: 2, maxInputTokens: 100_000 });
-    expect(stretch).toMatchObject({ fromIdx: 0, toIdx: 2, tag: "daily 2026-12-01" });
+    expect(stretch).toMatchObject({ fromIdx: 0, toIdx: 2, tag: "daily 2026-12-01", from: "2026-12-01 10:00", to: "2026-12-01 10:00" });
     expect(selectForcedStretch(messages, view, { freshTail: 4, minTail: 4, maxInputTokens: 100_000 })).toBeNull();
   });
 });

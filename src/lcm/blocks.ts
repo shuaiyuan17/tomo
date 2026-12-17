@@ -16,7 +16,7 @@ import { stripLeadingTomoEvents } from "../tomo-event.js";
  */
 export type BlockLevel = "daily" | "weekly" | "monthly" | "yearly";
 
-/** How the `period` of a rollup is written, for the refusal of one that names nothing. */
+/** How the `period` of a rollup is written: shown in the error when one matches nothing. */
 export const BLOCK_PERIOD_HINTS: Record<BlockLevel, string> = {
   daily: "YYYY-MM-DD (defaults to today, local time)",
   weekly: "YYYY-Www, ISO week (defaults to the last completed week)",

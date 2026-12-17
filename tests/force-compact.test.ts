@@ -467,6 +467,7 @@ describe("forceCompactSession", () => {
     expect(r.summarized.map((x) => x.blockTag)).toEqual(["daily 2026-11-22", "daily 2026-11-23"]);
     expect(r.ok).toBe(true);
     for (const st of seen) expect(st.text).not.toMatch(/ABANDONED/);
+    for (const st of seen) expect(`${st.from} ${st.to}`).toMatch(/^2026-11-2[23] \d\d:\d\d 2026-11-2[23] \d\d:\d\d$/);
 
     const after = await chain(b.sessionId);
     const file = fileEvents(b.sessionId);
@@ -511,6 +512,7 @@ describe("forceCompactSession", () => {
     expect(render([{ type: "tool_use", name: "Read", input }])).toBe(`[2026-11-22 09:05] user: [called Read ${JSON.stringify(input).slice(0, 300)}… [108 more chars]]`);
     expect(render([{ type: "tool_result", is_error: true, content: "y".repeat(1_600) }])).toBe(`[2026-11-22 09:05] user: [tool result (error): ${"y".repeat(1_500)}… [100 more chars]]`);
     expect(render([{ type: "tool_result", content: "y".repeat(1_500) }])).toBe(`[2026-11-22 09:05] user: [tool result: ${"y".repeat(1_500)}]`);
+    expect(render([{ type: "tool_use" }])).toBe("[2026-11-22 09:05] user: [called tool {}]");
     expect(render("hi", "not a time")).toBe("[?] user: hi");
   });
 });

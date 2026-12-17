@@ -230,6 +230,7 @@ describe("tomo lcm compact gate (over the watch socket)", () => {
     const res = await daily();
     expect(res.code, res.stderr).toBe(0);
     expect(JSON.parse(res.stdout)).toMatchObject({ status: "ok", blockTag: "daily 2026-09-08", eventsRemoved: 4 });
+    expect(JSON.parse(res.stdout)).not.toHaveProperty("warning");
     expect(readFileSync(path, "utf8")).toContain("9/8: two exchanges.");
     expect(existsSync(getCompactTriggerPath(sessionId, paths.sdkSessionsDir))).toBe(true);
     // TOCTOU: from the approval until the reload, a new background launch is

@@ -153,6 +153,22 @@ describe("changing a group", () => {
     expect(toggle("Run commands").getAttribute("aria-checked")).toBe("false");
   });
 
+  it("a folder path typed but not added yet is still there after a look at another group", async () => {
+    await show([group("g1", "Garden", {}), group("g2", "Family", {})]);
+    const input = () => host.querySelector<HTMLInputElement>('input[aria-label^="Folders"]');
+    await click(named("Add folder", host));
+    await act(async () => { Object.getOwnPropertyDescriptor(Object.getPrototypeOf(input()!), "value")!.set!.call(input(), "~/half"); input()!.dispatchEvent(new Event("input", { bubbles: true })); });
+    await draw("g2");
+    expect(input()).toBeNull();
+    expect(list()[0]).toContain("Not saved");
+    await draw("g1");
+    expect(input()!.value).toBe("~/half");
+    await act(async () => { input()!.closest("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })); });
+    expect(input()).toBeNull();
+    await click(named("Save", host));
+    expect(mutated[0]![2].entry).toEqual({ files: { write: ["~/half"] } });
+  });
+
   it("a save the daemon asks about opens the question with what it named", async () => {
     await show([group("g1", "Garden", {})]);
     await addFolder("~/g");

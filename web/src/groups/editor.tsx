@@ -91,14 +91,15 @@ function Item({ icon, name, mono, aside, removeLabel, onRemove, notes, edit }: {
 }
 
 /** "Add folder": a line that opens in place; Enter adds, Escape closes it. */
-function AddFolder({ label, onAdd, onClose, initial = "" }: { label: string; onAdd: (path: string) => void; onClose: () => void; initial?: string }) {
+function AddFolder({ label, path, onPath, onAdd, onClose }: { label: string; path: string; onPath: (path: string) => void; onAdd: (path: string) => void; onClose: () => void }) {
   const { t } = useTranslation("groups");
-  const [path, setPath] = useState(initial);
   const input = useRef<HTMLInputElement>(null);
-  useEffect(() => { input.current?.focus(); }, []);
+  // Opened just now, not come back to with something in it: typing goes there.
+  const opened = useRef(path === "");
+  useEffect(() => { if (opened.current) input.current?.focus(); }, []);
   const submit = (event: FormEvent) => { event.preventDefault(); const value = path.trim().replace(/(.)\/+$/, "$1"); if (!value) return; onAdd(value); onClose(); };
   return <form onSubmit={submit} className="flex items-center gap-2 pt-1.5" onKeyDown={(e) => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); onClose(); } }}>
-    <Input ref={input} value={path} onChange={(e) => setPath(e.target.value)} aria-label={`${label}: ${t("add.path")}`} placeholder={EXAMPLE_PATH} maxLength={1024} autoComplete="off" autoCapitalize="off" spellCheck={false}
+    <Input ref={input} value={path} onChange={(e) => onPath(e.target.value)} aria-label={`${label}: ${t("add.path")}`} placeholder={EXAMPLE_PATH} maxLength={1024} autoComplete="off" autoCapitalize="off" spellCheck={false}
       className="h-8 flex-1 rounded-lg font-mono text-[12.5px] max-phone:h-10 max-phone:text-[16px]" />
     <Button type="submit" size="sm" variant="outline" className="h-8 rounded-lg px-3 text-[12px] max-phone:h-10" disabled={!path.trim()}>{t("add.submit")}</Button>
     <Button type="button" variant="ghost" size="icon" className={removeButton} aria-label={t("save.cancel")} onClick={onClose}><X strokeWidth={1.75} /></Button>
@@ -154,12 +155,15 @@ function Levels({ level, onLevel, notes, edit }: { level: PolicyLevel | null; on
 
 /** What is being changed, kept by the page while another group is looked at. `rev`: the version it was started from. */
 export interface Draft { entry: GroupPolicyEntry; from: GroupPolicyEntry; rev: string; /** What the first level held, for coming back to it before a save. */ basic?: GroupPolicyEntry; /** Written, but the groups could not be read again since: shown as it is, not changed. */ saved?: boolean }
+/** A folder being typed, not added yet: kept as a draft is. */
+export interface Typed { row: "folders" | "blocked"; path: string }
 /** What the daemon said no to, for that very entry: the openings to confirm, or the problems it found; or a line. */
 export interface Refused { entry: GroupPolicyEntry; problems?: PolicyProblem[]; openings?: PolicyOpening[]; message?: Message }
 
 /** One group's permissions: the level, the settings of the first level, and the save bar once something changed. */
-export function GroupEditor({ group, title, servers, draft, onDraft, writable, save, move }: {
+export function GroupEditor({ group, title, servers, draft, onDraft, typed, onTyped, writable, save, move }: {
   group: WebGroupPolicy; title: string; servers: WebPolicyServer[]; draft?: Draft; onDraft: (draft: Draft | undefined) => void;
+  typed?: Typed; onTyped: (typed: Typed | undefined) => void;
   /** The daemon is there to save. */ writable: boolean;
   /** Undefined once it is saved. */
   save: (draft: Draft, accepted: PolicyOpening[]) => Promise<Refused | undefined>; move: () => Promise<Message | undefined>;
@@ -183,8 +187,10 @@ export function GroupEditor({ group, title, servers, draft, onDraft, writable, s
   const count = refused?.problems && refused.entry === entry ? 0 : problems.length;
   const mixed = notes.some((n) => n.row === "level");
   const basic = level === "basic" ? entry : draft?.basic ?? {};
-  const [adding, setAdding] = useState<"folders" | "blocked" | null>(null);
-  const [more, setMore] = useState(() => MORE.some((row) => differs(row, entry)));
+  const adding = typed?.row ?? null;
+  const setAdding = (row: Typed["row"] | null) => { if (row !== adding) onTyped(row ? { row, path: "" } : undefined); };
+  const field = (row: Typed["row"]) => ({ path: adding === row ? typed!.path : "", onPath: (path: string) => onTyped({ row, path }), onClose: () => setAdding(null) });
+  const [more, setMore] = useState(() => typed?.row === "blocked" || MORE.some((row) => differs(row, entry)));
   // What was set somewhere else meanwhile is not left folded away.
   useEffect(() => { if (MORE.some((row) => differs(row, group.entry))) setMore(true); }, [group.rev, group.entry]);
   const [confirm, setConfirm] = useState<"save" | "move" | null>(null);
@@ -237,7 +243,7 @@ export function GroupEditor({ group, title, servers, draft, onDraft, writable, s
       {folders.length > 0 && <ul className="m-0 mt-1 list-none p-0">{folders.map((f) => <Item key={`${f.access}:${f.path}`} icon={<FolderIcon strokeWidth={1.75} />} mono name={f.path} removeLabel={t("remove", { name: f.path })} edit={edit}
         notes={at("folders").filter((n) => n.item === f.path)} onRemove={() => edit((e) => withFolder(e, f.path, null))}
         aside={<Pick value={f.access} label={t("access.label", { path: f.path })} options={[["read", t("access.read")], ["write", t("access.write")]]} onPick={(access) => edit((e) => withFolder(e, f.path, access))} />} />)}</ul>}
-      <Reveal open={adding === "folders"}><AddFolder label={t("row.folders")} onAdd={(path) => edit((e) => withFolder(e, path, "write"))} onClose={() => setAdding(null)} /></Reveal>
+      <Reveal open={adding === "folders"}><AddFolder {...field("folders")} label={t("row.folders")} onAdd={(path) => edit((e) => withFolder(e, path, "write"))} /></Reveal>
     </Setting>
     <Setting id={id("servers")} title={t("row.servers")} hint={t("hint.servers")} notes={at("servers")} edit={edit}
       control={<AddServer servers={servers} taken={entry.mcpServers ?? []} onAdd={(name) => edit((e) => withServers(e, [...(e.mcpServers ?? []).filter((n) => n !== name), name]))} />}>
@@ -269,7 +275,7 @@ export function GroupEditor({ group, title, servers, draft, onDraft, writable, s
         control={<Button variant="ghost" className={addButton} aria-label={`${t("add.folder")}: ${t("row.blocked")}`} onClick={() => setAdding("blocked")}><Plus className="size-3.5" />{t("add.folder")}</Button>}>
         {settings.files.deny.length > 0 && <ul className="m-0 mt-1 list-none p-0">{settings.files.deny.map((path) => <Item key={path} icon={<FolderLock strokeWidth={1.75} />} mono name={path} removeLabel={t("remove", { name: path })} edit={edit}
           notes={at("blocked").filter((n) => n.item === path)} onRemove={() => edit((e) => withList(e, "deny", (e.files?.deny ?? []).filter((p) => p !== path)))} />)}</ul>}
-        <Reveal open={adding === "blocked"}><AddFolder label={t("row.blocked")} onAdd={(path) => edit((e) => withList(e, "deny", [...(e.files?.deny ?? []).filter((p) => p !== path), path]))} onClose={() => setAdding(null)} /></Reveal>
+        <Reveal open={adding === "blocked"}><AddFolder {...field("blocked")} label={t("row.blocked")} onAdd={(path) => edit((e) => withList(e, "deny", [...(e.files?.deny ?? []).filter((p) => p !== path), path]))} /></Reveal>
       </Setting>
     </div></CollapsibleContent>
   </Collapsible>;

@@ -15,7 +15,7 @@ import { useResource } from "../study-data.js";
 import { McpRestartNotice } from "../study-mcp.js";
 import { Empty, Status, type Mutator } from "../study-ui.js";
 import { foldersOf, nothingToSave } from "./draft.js";
-import { GroupEditor, serverLabel, type Draft, type Refused } from "./editor.js";
+import { GroupEditor, serverLabel, type Draft, type Refused, type Typed } from "./editor.js";
 
 /** Keys this file picks at runtime, from a literal map (tests/i18n-catalogs.test.ts). */
 // i18n-dynamic: groups:level.*
@@ -25,9 +25,12 @@ import { GroupEditor, serverLabel, type Draft, type Refused } from "./editor.js"
 
 /** What is being changed, by group: kept while another group, or another page of the Study, is looked at. */
 const kept = new Map<string, Draft>();
-holdReload(() => [...kept.values()].some((draft) => !draft.saved));
+/** The folder path being typed in each. */
+const typing = new Map<string, Typed>();
+const typedIn = (typed: ReadonlyMap<string, Typed>, id: string) => !!typed.get(id)?.path.trim();
+holdReload(() => [...kept.values()].some((draft) => !draft.saved) || [...typing.keys()].some((id) => typedIn(typing, id)));
 /** For tests: start with none. */
-export function forgetDrafts(): void { kept.clear(); }
+export function forgetDrafts(): void { kept.clear(); typing.clear(); }
 
 type Failure = Extract<WebGroupPolicySaveResult, { ok: false }>;
 const SAID: Partial<Record<Failure["error"] | "epoch_changed", MessageKey>> = {
@@ -63,6 +66,11 @@ export function Groups({ reload, mutator, focus }: { reload: number; mutator: Mu
     try { const next = await api<WebGroupPolicies>("/group-policies"); setFresh({ after: readNow.current, value: next }); return true; } catch { return false; }
   };
   const groups = useMemo(() => value?.groups ?? [], [value]);
+  const [typed, setTyped] = useState<ReadonlyMap<string, Typed>>(() => new Map(typing));
+  const onTyped = useCallback((id: string, value: Typed | undefined) => {
+    if (value) typing.set(id, value); else typing.delete(id);
+    setTyped(new Map(typing));
+  }, []);
   const onDraft = useCallback((id: string, draft: Draft | undefined) => {
     if (draft) kept.set(id, draft); else kept.delete(id);
     setDrafts(new Map(kept));
@@ -73,6 +81,7 @@ export function Groups({ reload, mutator, focus }: { reload: number; mutator: Mu
   const over = useCallback((group: WebGroupPolicy, draft: Draft) => group.source === "older" || group.unreadable === true || nothingToSave(draft.entry, group.entry) || (draft.saved === true && draft.rev !== group.rev), []);
   const draftOf = (group: WebGroupPolicy): Draft | undefined => { const draft = drafts.get(group.id); return draft && !over(group, draft) ? draft : undefined; };
   useEffect(() => { if (value?.readable) for (const id of kept.keys()) if (!groups.some((group) => group.id === id)) onDraft(id, undefined); }, [value, groups, onDraft]);
+  useEffect(() => { if (value?.readable) for (const id of typing.keys()) { const group = groups.find((g) => g.id === id); if (!group || group.source === "older" || group.unreadable) onTyped(id, undefined); } }, [value, groups, onTyped]);
   useEffect(() => { for (const group of groups) { const draft = kept.get(group.id); if (draft && over(group, draft)) onDraft(group.id, undefined); } }, [groups, drafts, over, onDraft]);
 
   /** A group's name; two of one name are told apart by the end of their ids. */
@@ -87,7 +96,7 @@ export function Groups({ reload, mutator, focus }: { reload: number; mutator: Mu
     return [level, ...names.slice(0, 2), ...(names.length > 2 ? [t("more_count", { count: names.length - 2 })] : [])].join(" · ");
   };
   const tags = (group: WebGroupPolicy): string[] => [
-    ...(draftOf(group) && !draftOf(group)!.saved ? [t("tag.unsaved")] : []), ...(group.source === "older" ? [t("tag.older")] : []),
+    ...((draftOf(group) && !draftOf(group)!.saved) || typedIn(typed, group.id) ? [t("tag.unsaved")] : []), ...(group.source === "older" ? [t("tag.older")] : []),
     ...(group.problems.length ? [t("tag.problem")] : group.restart ? [t("tag.restart")] : [])];
 
   const send = async (group: WebGroupPolicy, path: string, method: "PATCH" | "POST", body: object): Promise<Failure | { error: string } | undefined> => {
@@ -147,7 +156,7 @@ export function Groups({ reload, mutator, focus }: { reload: number; mutator: Mu
         <h2 className="m-0 mb-3 truncate font-serif text-[22px] leading-snug font-normal max-phone:hidden">{named(picked)}</h2>
         {(picked.restart || restartedAt !== null) && <McpRestartNotice mutator={mutator} started={restartedAt !== null} onRestarted={() => setRestartedAt(Date.now())} notice={picked.restart ? t(`restart.${picked.restart === "access" && picked.entry.preset !== "owner" ? "stillOwner" : picked.restart}`) : undefined} />}
         {picked.unreadable ? <p role="alert" className="m-0 text-[13px] text-destructive">{t("problem.unreadable")}<span className="mt-1 block font-mono text-[11px] [overflow-wrap:anywhere]">{picked.problems[0]?.message}</span></p>
-          : <GroupEditor key={picked.id} group={picked} title={named(picked)} servers={value.servers} draft={draftOf(picked)} onDraft={(draft) => onDraft(picked.id, draft)}
+          : <GroupEditor key={picked.id} group={picked} title={named(picked)} servers={value.servers} draft={draftOf(picked)} onDraft={(draft) => onDraft(picked.id, draft)} typed={typed.get(picked.id)} onTyped={(next) => onTyped(picked.id, next)}
             writable={writable} save={(draft, accepted) => save(picked, draft, accepted)} move={() => move(picked)} />}
       </section> : <p className="m-0 text-[13px] text-muted-foreground">{t("missing")}</p>}
     </div></>}

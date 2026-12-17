@@ -64,7 +64,7 @@ beforeAll(async () => {
   baseUrl = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
   mkdirSync(config.workspaceDir, { recursive: true });
   // What the CLI finds by itself: the workspace's file, and a plugin's.
-  writeFileSync(join(config.workspaceDir, ".mcp.json"), JSON.stringify({ mcpServers: { project: probe("project") } }));
+  writeFileSync(join(config.workspaceDir, ".mcp.json"), JSON.stringify({ mcpServers: { project: probe("project"), mail: probe("mail") } }));
   const plugin = join(home, "garden");
   mkdirSync(join(plugin, ".claude-plugin"), { recursive: true });
   writeFileSync(join(plugin, ".claude-plugin", "plugin.json"), JSON.stringify({ name: "garden", version: "1.0.0" }));

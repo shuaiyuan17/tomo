@@ -186,7 +186,7 @@ export function sdkOptions(
   const projectMcp = groupMcp === "all" ? [] : projectMcpServers(config.workspaceDir);
   const noPluginMcp = unattended || (groupMcp !== "all" && !groupMcp.some(isPluginMcpServer));
   const strictMcp = unattended || (groupMcp !== "all" && noPluginMcp && !projectMcp.some((name) => mayUseMcpServer(groupMcp, name)));
-  const closedProjectMcp = strictMcp ? [] : projectMcp.filter((name) => !mayUseMcpServer(groupMcp, name) && !Object.hasOwn(configuredMcpServers, name));
+  const closedProjectMcp = strictMcp ? [] : projectMcp.filter((name) => !mayUseMcpServer(groupMcp, name));
   const externalMcpServers = unattended ? {} : Object.fromEntries(
     Object.entries(externalMcpServersOverride ?? configuredMcpServers)
       .filter(([name]) => name !== TOMO_INTERNAL_MCP_NAME && mayUseMcpServer(groupMcp, name)),

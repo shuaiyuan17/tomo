@@ -16,6 +16,12 @@ import { errorMessage } from "../error-text.js";
  * settleInterruptedRun.)
  */
 export const ONE_SHOT_STALE_AFTER_MS = 2 * 3_600_000;
+/**
+ * The shortest window a one-shot can have. The due-scan runs every 30 s, so
+ * with a window under that an on-time one-shot would be skipped by the scan
+ * that should fire it, and unlike a recurring job it has no next slot.
+ */
+export const ONE_SHOT_STALE_MIN_MS = 60_000;
 
 /**
  * DEFAULT STALENESS WINDOW FOR RECURRING JOBS — scales with the job's period.
@@ -72,7 +78,9 @@ export function staleWindowMs(
   slotMs: number | undefined = job.nextRunAt ?? undefined,
 ): number {
   const own = job.staleAfterMs;
-  if (typeof own === "number" && Number.isFinite(own) && own >= 0) return own;
+  if (typeof own === "number" && Number.isFinite(own) && own >= 0) {
+    return own > 0 && isSingleFire(job) ? Math.max(own, ONE_SHOT_STALE_MIN_MS) : own;
+  }
   if (isSingleFire(job)) return ONE_SHOT_STALE_AFTER_MS;
   const period = schedulePeriodMs(job.schedule, slotMs);
   if (period === null || period > CATCH_UP_PERIOD_MS) return 0;
@@ -114,7 +122,7 @@ export function isSingleFire(job: Pick<CronJob, "deleteAfterRun" | "schedule">):
   return job.deleteAfterRun || job.schedule.kind === "at";
 }
 
-/** A recurring run skipped because its slot was too far in the past. */
+/** A run skipped because its slot was too far in the past. `job` is as the skip left it. */
 export interface StaleSkip {
   job: CronJob;
   /** How late the run would have been, in ms. */

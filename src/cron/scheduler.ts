@@ -1,5 +1,5 @@
 import { CronStore } from "./store.js";
-import type { StaleSkip } from "./schedule.js";
+import { isSingleFire, type StaleSkip } from "./schedule.js";
 import type { CronJob, CronOutcome, InterruptedRun } from "./types.js";
 import { log } from "../logger.js";
 import type { Agent } from "../agent.js";
@@ -89,9 +89,9 @@ export class CronScheduler {
     // and retry on the next tick; a late job beats a duplicated one.
     if (!this.ensureRecovered()) return;
 
-    // Lateness before the due-scan: after downtime, recurring runs missed by
-    // more than their staleness window move to their next slot instead of
-    // all firing in this one tick. Done BEFORE the owner report below so an
+    // Lateness before the due-scan: after downtime, runs missed by more than
+    // their staleness window do not fire in this one tick: a recurring job
+    // moves to its next slot, a one-shot is parked. Done BEFORE the owner report below so an
     // outage's skips and parked one-shots go out as ONE message.
     try {
       const busy = new Set([...this.inFlight, ...this.pendingAcks.keys()]);
@@ -182,6 +182,7 @@ export class CronScheduler {
    *
    * - recurring runs skipped as stale — so an outage is not discovered weeks
    *   later as "the backup never ran that night";
+   * - one-shots skipped as stale: each named with the time it was due;
    * - one-shots parked after an interruption — a reminder that would
    *   otherwise never arrive. Each job is reported once (interruptNotifiedAt).
    *
@@ -217,10 +218,24 @@ export class CronScheduler {
         t("cron.brokenFooter"),
       ]));
     }
-    if (skips.length > 0) {
+    const skippedOnce = skips.filter(isSingleFire);
+    const skippedRecurring = skips.filter((job) => !isSingleFire(job));
+    if (skippedOnce.length > 0) {
       sections.push(joinText([
-        t("cron.skipped", { count: skips.length }),
-        ...skips.map((job) => {
+        t("cron.skippedOnce", { count: skippedOnce.length }),
+        ...skippedOnce.map((job) => {
+          const { lateByMs, dueAt } = job.skipNotice!;
+          return t("cron.skippedOnceItem", {
+            name: job.name, id: job.id, due: at(dueAt ?? (job.lastSkippedAt ?? Date.now()) - lateByMs), excerpt: excerpt(job.message),
+          });
+        }),
+        t("cron.skippedOnceFooter"),
+      ]));
+    }
+    if (skippedRecurring.length > 0) {
+      sections.push(joinText([
+        t("cron.skipped", { count: skippedRecurring.length }),
+        ...skippedRecurring.map((job) => {
           const { lateByMs, windowMs, count } = job.skipNotice!;
           return t("cron.skipItem", {
             name: job.name, id: job.id, times: count > 1 ? t("cron.skipTimes", { count }) : "",
@@ -363,7 +378,7 @@ export class CronScheduler {
           jobName: name,
           onShutdown: (kind) => { shutdown = kind; },
           // Waiting for the owner's session, the run has not started: on disk
-          // the job is due (a crash then runs it, not parks it), and this
+          // the job is due (a crash then runs it, not parks it as interrupted), and this
           // process keeps it out of the scan through `inFlight`.
           whileWaiting: {
             release: () => {

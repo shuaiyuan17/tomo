@@ -122,7 +122,7 @@ Rules that cross several invariants, or that only the code showed before. Same s
 - A main-session note queues a `waiting(external)` task. To a `waiting(owner)` task it either lifts a harness pause (L4) or is held, reported as `held: "answer"` (a recorded question) or `"paused"`; a wait that recorded nothing fails closed. The record says who lifted a pause, the input stays `from: "main"`, and a cap pause counts again from the release.
 - A check-back that fires on a `waiting(owner)` task is a legal no-op that keeps the check-back as held input, one per job: never a failed fire.
 - A task whose turn ends with nothing pending and no check-back while its own background work runs waits on that work (`BACKGROUND_WAIT_REASON`) instead of getting "continue" turns. It is woken by the report, with "no longer running" if the work is gone without one, or with "still running" after `BACKGROUND_WAIT_MAX_MS` (a server never ends).
-- A check-back counts as missing when no ENABLED job is left (a one-shot disabled after an interrupt, a job held disabled or removed). An unreadable cron store is "unknown", never zero jobs: no check-back is called lost, and the task is parked rather than continued.
+- A check-back counts as missing when no ENABLED job is left (a one-shot disabled after an interrupt or skipped as too late, a job held disabled or removed). An unreadable cron store is "unknown", never zero jobs: no check-back is called lost, and the task is parked rather than continued.
 - `/s start` passes the cap and the quota gate for its first turn, also when the registry hold made it owed and through a `/compact` ahead of it.
 
 **The quota gate**

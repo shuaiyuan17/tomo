@@ -8,6 +8,8 @@ import type { ToolCall } from "../runtime/tool-gate.js";
 import { claudeToolCall } from "./claude-tool-call.js";
 import { isEnoent } from "../fs-utils.js";
 import { log } from "../logger.js";
+import { CLAUDE_FOLDER, CLI_LOADED_FILES, pathWithin, policyPathProblem, PROMPT_FILES, type PolicyPlaces } from "../permissions/policy-config.js";
+import { signInPaths } from "../permissions/policy-places.js";
 import { SHELF_DIR } from "../shelf/files.js";
 
 /**
@@ -124,6 +126,8 @@ export interface GroupPathPolicy {
   /** Set when a protected entry is a symlink whose target cannot be
    *  established: the turn gets no shell and no file tools (fail closed). */
   unresolvable?: string;
+  /** The shell may connect to services on this machine. */
+  localhost?: boolean;
   /** Every other group's memory, for the SHELL only; see {@link OtherGroupMemoryDeny}. */
   otherGroupMemory?: OtherGroupMemoryDeny;
 }
@@ -191,7 +195,11 @@ export interface GroupPathPolicyInput {
   /** Tomo's state dirs (data/, sessions), denied even when relocated. */
   dataDirs: readonly string[];
   /** The group's extra directories, as configured. */
-  entry?: { extraRead: readonly string[]; extraWrite: readonly string[] };
+  entry?: { extraRead: readonly string[]; extraWrite: readonly string[]; deny?: readonly string[] };
+  /** For a group with a `groupPolicies` entry: its directories pass the
+   *  configuration's own check again, against what is on disk now, and the
+   *  sign-ins in the home directory are closed. */
+  checked?: PolicyPlaces;
   /** The group's session key, named when one of its extras is dropped. */
   groupKey?: string;
   /** Overridable for tests. */
@@ -365,12 +373,6 @@ function warnInvalidExtra(groupKey: string | undefined, extra: string): void {
   log.warn({ group: groupKey, extra }, "Ignoring a groupSandbox extra path: not a directory a group can be granted (/, the home directory, relative, or with ..)");
 }
 
-/** What the CLI loads by itself from the directory a session runs in and from each one above it. */
-const CLI_LOADED_FILES: readonly string[] = ["CLAUDE.md", "CLAUDE.local.md", "AGENTS.md", "AGENTS.local.md", ".mcp.json"];
-/** What Tomo puts into the owner's prompt from the workspace (workspace/index.ts), and what it is told to read on its own time. */
-const PROMPT_FILES: readonly string[] = ["SOUL.md", "AGENT.md", "IDENTITY.md", "CONTINUITY.md"];
-/** See {@link GroupPathPolicy.writeDenyFolder}. */
-const CLAUDE_FOLDER = ".claude";
 
 /**
  * Where the links in the workspace's own `.claude/` lead (a skill kept in a
@@ -418,8 +420,14 @@ export function groupPathPolicy(input: GroupPathPolicyInput): GroupPathPolicy {
     }
     return !reachesTomoHome(expandTilde(p), input.tomoHome, input.workspaceDir);
   };
-  const extraRead = (input.entry?.extraRead ?? []).filter(keep).map(expandTilde);
-  const extraWrite = (input.entry?.extraWrite ?? []).filter(keep).map(expandTilde);
+  // Checked when the configuration was read, and again now: a link may have been moved since.
+  const passes = (access: "read" | "write") => (p: string) => {
+    const problem = input.checked ? policyPathProblem(p, access, input.checked) : null;
+    if (problem) warnInvalidExtra(input.groupKey, p);
+    return problem === null;
+  };
+  const extraRead = (input.entry?.extraRead ?? []).filter(keep).filter(passes("read")).map(expandTilde);
+  const extraWrite = (input.entry?.extraWrite ?? []).filter(keep).filter(passes("write")).map(expandTilde);
   const fromClaude = linkedFromClaudeFolder(join(input.workspaceDir, CLAUDE_FOLDER), realOrSpelled(input.workspaceDir));
   const writeDirs = ["/dev", ...(input.tempDirs ?? defaultTempDirs()), input.workspaceDir, ...extraWrite];
   const above: string[] = [];
@@ -454,6 +462,8 @@ export function groupPathPolicy(input: GroupPathPolicyInput): GroupPathPolicy {
       join(home, "Library", "Keychains"),
       join(home, ".ssh"),
       ...links.targets,
+      ...(input.checked ? signInPaths(home) : []),
+      ...(input.entry?.deny ?? []).map(expandTilde),
     ],
     denyPrefixes: input.tomoHome ? TOMO_HOME_DENY_PREFIXES.map((name) => join(input.tomoHome!, name)) : [],
     // memory/ (the private dir's parent) is written by the memory tools, which
@@ -461,8 +471,11 @@ export function groupPathPolicy(input: GroupPathPolicyInput): GroupPathPolicy {
     // would put its words into the shared core, which goes into the owner's prompt.
     // .git: the CLI runs git in the workspace itself, outside the sandbox, and
     // git what a repository's config names. (One in a folder is the group's.)
+    // For a group with a policy, also what Tomo runs or loads from inside the
+    // workspace: a server's script there.
     writeDenyDirs: [dirname(input.privateDir), input.homeSceneDir, join(input.workspaceDir, ".claude"), join(input.workspaceDir, ".git"),
-      ...fromClaude.ends],
+      ...fromClaude.ends,
+      ...(input.checked ? input.checked.runsLater.filter((dir) => pathWithin(dir, input.checked!.workspaceDir) && !pathWithin(input.checked!.workspaceDir, dir)) : [])],
     writeDenyLinks: [...fromClaude.links, ...loadedEnds.links.filter((link) => !loadedFiles.includes(link))],
     // Read into the owner's own sessions with no tool call; the servers
     // `.mcp.json` names are started, unsandboxed.

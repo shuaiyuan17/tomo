@@ -44,6 +44,7 @@ function server(key: string, barred: () => boolean, steering?: () => string, par
     sdkSessionIdFor: () => undefined,
     subsessions: parentKey === undefined ? undefined : { parentKeyOf: () => parentKey },
     credentialBroker: undefined,
+    mayAskOwner: () => true,
     permissionBroker: { requestAction: async () => ({ status: "pending", id: "r1", code: "K7Q", path: "", expiresAt: 0 }) },
   };
   const tools = (createTomoInternalMcpServer(agent as never, key) as unknown as { tools: ToolHandle[] }).tools;

@@ -134,12 +134,12 @@ function harness(opts: { timeoutMs?: number; chat?: boolean; owner?: boolean; ow
     card: () => opts.card === false ? undefined : { publish: (requests) => cards.push(requests) },
     isOwnerSender: (_channel, senderId) => senderId === OWNER_ID,
     persistAlways: (groupKey, access, path, grant) => persistGroupGrant(groupKey, access, path, target, grant),
-    newGrantId: () => newGrantId(live.config.groupSandbox),
+    newGrantId: () => newGrantId(live.config),
     findGrant: (grantId) => {
-      const found = findGrant(live.config.groupSandbox, grantId);
+      const found = findGrant(live.config, grantId);
       return found ? { groupKey: found.groupKey, path: found.grant.path } : undefined;
     },
-    grantForRequest: (requestId) => grantForRequest(live.config.groupSandbox, requestId)?.grantId,
+    grantForRequest: (requestId) => grantForRequest(live.config, requestId)?.grantId,
     revokeAlways: (groupKey, path) => revokeGroupGrant(groupKey, path, target),
     notifySession: (sessionKey, _groupKey, outcome, body, onTurnBegin) => notes.push({ sessionKey, outcome, body, onTurnBegin }),
     liveTurnIds: (key) => turns.liveTurnIds(key),

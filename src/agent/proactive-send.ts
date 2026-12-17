@@ -411,6 +411,15 @@ export class ProactiveSendService {
       return { ok: false, error: `delegate mode is unavailable into "${target}" from here: that group has full access, so only its own members or the owner may start a turn in it. Use mode "direct" to send verbatim text instead.` };
     }
 
+    // The same where a group policy is in play, on either side: what the turn
+    // leaves behind (a schedule, a hand-over to itself, a background agent) is
+    // the target's own, and would be a way past what the caller's policy
+    // closes, or into what the target's gives.
+    const others = (callerAudiences ?? []).filter((a) => a !== "dm" && a !== sessionKey);
+    if (isGroupSessionKey(sessionKey) && others.length > 0 && [sessionKey, ...others].some((key) => Object.hasOwn(config.groupPolicies ?? {}, key))) {
+      return { ok: false, error: `delegate mode is unavailable into "${target}" from here: one of the two groups has its own policy, so neither may start a turn in the other. Use mode "direct" to send verbatim text instead.` };
+    }
+
     const systemMsg = formatTomoEvent(
       "delegate",
       `From your other conversation, you were asked to: ${request}. Use this conversation's context, tone, and participants to respond appropriately. Reply NO_REPLY if you judge it shouldn't be sent.`,

@@ -10,11 +10,14 @@ import { GROUPS_MEMORY_SUBDIR, groupMemoryDir } from "../workspace/memory-index.
 export { barredSearch, isHarnessDataAccess, isHomeWrite, isPrivateMemoryAccess, SEARCH_TOOLS, SEND_MESSAGE_TOOL };
 import { lstatSync, realpathSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { leadsToThisMachine } from "./local-address.js";
 import { isAmbiguousPath } from "./permission-paths.js";
 import { landsInPrivate } from "./private-memory-reach.js";
 import { expandTilde } from "./bash-write-targets.js";
 import { callGroupPathDenial, groupPathDenial, groupPathDenialReason, groupPathPolicy, permanentGrantDenial, type GroupPathPolicy } from "./group-fs-policy.js";
 import type { BarredGroupAccess, BarredGroupAccessFor } from "../permissions/group-policy.js";
+import { policyPathProblem } from "../permissions/policy-config.js";
+import { placesFor } from "../permissions/policy-places.js";
 import type { PermissionAssessment } from "../permissions/broker.js";
 import { ALLOW, deny, type GateDecision, type ToolCall, type ToolGate } from "../runtime/tool-gate.js";
 import { asPreToolUseHook, claudeToolCall } from "./claude-tool-call.js";
@@ -157,6 +160,25 @@ export function homeWriteDenialReason(bar: PrivateMemoryBar): string {
 export const PRIVATE_MEMORY_BASH_WITHHELD =
   `The Bash tool is not available on this turn. It normally runs inside a \`sandbox-exec\` profile that makes \`memory/${PRIVATE_MEMORY_SUBDIR}/\` unreadable at the kernel level, but that sandbox could not be set up on this host — and an unsandboxed shell is not offered as a substitute, because no filter over command text can scope a shell away from a directory (any interpreter can assemble a path the text never spells). Use Read on a named public file (MEMORY.md is already in your prompt), or Glob/Grep outside the memory tree.`;
 
+/** Denial text for a web fetch of a service on this machine, for a group whose policy has `localhost` off. */
+export const LOCAL_FETCH_DENIAL =
+  "This group's policy keeps it away from services on this machine, and this address leads to one (or could not be looked up).";
+
+/**
+ * A web fetch of a group with `localhost` off. Claude's tool is judged by the
+ * address; it follows a redirect on the same host and port only (or between a name and its `www.`). OpenCode's does, so
+ * there the tool is refused and the sandboxed shell (curl) does the fetching.
+ */
+async function webFetchDecision(call: ToolCall): Promise<GateDecision> {
+  if (call.name === "webfetch") return deny("This group's policy keeps it away from services on this machine, which this tool could be led to by a redirect. Fetch with curl in the shell, where that is held, or use websearch.");
+  const url = call.input && typeof call.input === "object" ? (call.input as { url?: unknown }).url : undefined;
+  return await leadsToThisMachine(url) ? deny(LOCAL_FETCH_DENIAL) : ALLOW;
+}
+
+/** Denial text for a shell call of a group whose policy says `shell: "off"`. */
+export const SHELL_OFF_DENIAL =
+  "This group has no shell: the owner turned it off in the group's policy, so no command runs here and asking for a permission does not change that. Use the file tools for what they can do.";
+
 /** The reason handed back for a denied Bash call: why the shell is gone, then
  *  why this turn is barred at all (and, for a summoned turn, the way round). */
 export function privateMemoryBashDenial(bar: PrivateMemoryBar): string {
@@ -290,7 +312,7 @@ export function privateMemoryGate(
     reason === "group-session" && taskGroup ? taskGroup.key : groupKeyFor(reason, sessionKey, scopedCallerKey);
   // A gate that throws refuses the call (the adapter's entry says
   // `onFailure: "block"`): nothing here is caught and turned into an allow.
-  return (call: ToolCall): GateDecision => {
+  return (call: ToolCall): GateDecision | Promise<GateDecision> => {
     // Cheap check first: `bar()` is a map lookup, the predicates below
     // can hit the filesystem. Order does not affect the outcome.
     const reason = bar();
@@ -309,6 +331,11 @@ export function privateMemoryGate(
       return deny(WORKTREE_DENIAL);
     }
     const isShell = call.kind === "shell";
+    if (call.name === "WebFetch" || call.name === "webfetch") {
+      const access = groupAccessFor(reason, sessionKey, (groupKey) => groupAccess(groupKey, { once: false }), scopedCallerKey)?.access;
+      // `localhost` off is the policy's word for every way there, and this tool is not in the sandbox.
+      if (access?.files.checked && !access.localhost) return webFetchDecision(call);
+    }
     const once = callMayUseOnceGrants(call);
     const accessFor = (groupKey: string) => groupAccess(groupKey, { once });
     if (isShell) {
@@ -318,6 +345,10 @@ export function privateMemoryGate(
       // the same paths, so allowlisting a group hands its participants the
       // owner's private memory through Bash.
       const group = groupAccessFor(reason, sessionKey, accessFor, scopedCallerKey);
+      if (group?.access.shell === "off") {
+        log.warn({ key: sessionKey, tool: call.name, bar: reason }, "Blocked Bash: this group's policy has no shell");
+        return deny(SHELL_OFF_DENIAL);
+      }
       if (group?.access.shell === "unsandboxed") {
         log.info(
           { key: sessionKey, tool: call.name, allowlistedKey: group.key, bar: reason },
@@ -332,7 +363,7 @@ export function privateMemoryGate(
       const sandboxed = sandboxedShellInput(call, {
         settingsFiles,
         pluginDirs: pluginDirs(),
-      }, groupPolicy(group?.access.files, dataCtx.dataDirs, group?.key, { ownGroupKey: ownGroup }));
+      }, groupPolicy(group?.access.files, dataCtx.dataDirs, group?.key, { ownGroupKey: ownGroup, localhost: group?.access.localhost === true }));
       if (sandboxed) {
         noteCall(sandboxed.original);
         log.info(
@@ -423,7 +454,8 @@ export function privateMemoryGuardHooks(
  *   over `scopedCallerKeyFor`), and counts only when it names exactly one
  *   group. {@link MIXED_AUDIENCE_KEY} (several groups, or a group plus the
  *   owner's DM), the session's own key (no group attributable at this instant)
- *   and no key at all fail closed: the default policy.
+ *   and no key at all fail closed: the default policy, less what any of the
+ *   groups in the turn is denied (asked for under {@link MIXED_AUDIENCE_KEY}).
  *
  * Both getters are read per call. A missing access is the default, never a
  * throw: a guard that throws on a barred turn is the wrong failure mode.
@@ -433,9 +465,19 @@ function groupAccessFor(
   sessionKey: string | undefined,
   accessOf: (groupKey: string) => BarredGroupAccess | undefined,
   scopedCallerKey: () => string | undefined,
-): { key: string; access: BarredGroupAccess } | undefined {
+): { key?: string; access: BarredGroupAccess } | undefined {
+  if (!sessionKey) return undefined;
   const key = groupKeyFor(reason, sessionKey, scopedCallerKey);
-  if (!key) return undefined;
+  if (!key) {
+    // No group's directories or shell, but each one's limits: a turn two
+    // groups share may not be a way past what one of them is denied.
+    const shared = accessOf(MIXED_AUDIENCE_KEY);
+    return shared && { access: {
+      files: { everywhere: false, read: [], write: [], deny: shared.files.deny, checked: shared.files.checked },
+      shell: shared.shell === "off" ? "off" : "sandboxed",
+      localhost: false, outside: shared.outside, privateMemory: "blocked", ownerEquivalent: false,
+    } };
+  }
   const access = accessOf(key);
   return access ? { key, access } : undefined;
 }
@@ -556,6 +598,9 @@ export function assessGroupPermission(groupAccess: BarredGroupAccess | undefined
   }
   if (groupAccess?.files.everywhere) return { verdict: "allowed" };
   const policy = groupPolicy(groupAccess?.files, undefined, groupKey);
+  // What could never be saved is not put to the owner.
+  const problem = groupAccess?.files.checked ? policyPathProblem(path, access, placesFor(config, { deep: true })) : null;
+  if (problem) return { verdict: "never", reason: problem.message };
   const never = permanentGrantDenial(path, access, policy, { workspaceDir: config.workspaceDir, tomoHome: config.tomoHome });
   if (never) return { verdict: "never", reason: never };
   const denial = groupPathDenial(access === "write" ? "Write" : "Read", { file_path: path }, config.workspaceDir, policy);
@@ -564,27 +609,29 @@ export function assessGroupPermission(groupAccess: BarredGroupAccess | undefined
 
 /** The group path policy for this turn, from config and the group's directories. */
 export function groupPolicy(
-  files: Pick<BarredGroupAccess["files"], "read" | "write"> | undefined,
+  files: Pick<BarredGroupAccess["files"], "read" | "write"> & Partial<BarredGroupAccess["files"]> | undefined,
   dataDirs: readonly string[] = harnessDataDirs(),
   groupKey?: string,
   /** For the shell: with it given, the policy denies every group's memory
    *  folder but `ownGroupKey`'s (all of them when it is undefined). The
    *  file tools judge other groups' folders in the guard instead. */
-  shell?: { ownGroupKey: string | undefined },
+  shell?: { ownGroupKey: string | undefined; localhost?: boolean },
 ): GroupPathPolicy {
-  return groupPathPolicy({
+  const policy = groupPathPolicy({
     workspaceDir: config.workspaceDir,
     privateDir: PRIVATE_MEMORY_DIR,
     homeSceneDir: HOME_SCENE_DIR,
     tomoHome: config.tomoHome,
     dataDirs,
-    ...(files ? { entry: { extraRead: files.read, extraWrite: files.write } } : {}),
+    ...(files ? { entry: { extraRead: files.read, extraWrite: files.write, deny: files.deny ?? [] } } : {}),
+    ...(files?.checked ? { checked: placesFor(config) } : {}),
     groupKey,
     ...(shell ? {
       groupsMemoryDir: join(MEMORY_DIR, GROUPS_MEMORY_SUBDIR),
       ...(shell.ownGroupKey !== undefined ? { ownGroupMemoryDir: join(MEMORY_DIR, groupMemoryDir(shell.ownGroupKey)) } : {}),
     } : {}),
   });
+  return shell?.localhost ? { ...policy, localhost: true } : policy;
 }
 
 /**

@@ -20,6 +20,9 @@ export const PERMISSION_NOT_SANDBOXED =
 export const PERMISSION_NO_GROUP =
   "This turn cannot be attributed to exactly one group (several audiences are steering it), so no request was made. Ask again on a turn from one group.";
 
+export const PERMISSION_NOT_ASKED =
+  "The owner set this group's policy to refuse what it does not cover, without being asked, so no request was made. Say it is not available here; do not ask again.";
+
 /** The tool's input, validated before anything reaches the broker. Exported for tests. */
 export const permissionToolSchema = {
   path: z.string().trim().min(1).max(1024).refine((p) => !p.includes("\0"), "must not contain NUL")

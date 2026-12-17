@@ -3,6 +3,7 @@
 Tomo runs the Claude Agent SDK with permissions bypassed, so in your own DM the model can do most of what your user account can. The controls on this page narrow that where it matters: group chats, subagents, and passwords. For the overall trust model and how to report a vulnerability, see [SECURITY.md](../SECURITY.md).
 
 - [Private memory and group turns](#private-memory-and-group-turns)
+- [Group policies (`groupPolicies`)](#group-policies-grouppolicies)
 - [Per-group sandbox settings](#per-group-sandbox-settings)
 - [Permission requests from groups](#permission-requests-from-groups)
 - [Full access for a group (`groupFullAccess`)](#full-access-for-a-group-groupfullaccess)
@@ -47,9 +48,85 @@ The same path policy applies to `Read`/`Write`/`Edit`/`Grep`/`Glob` and to `MEDI
 > [!WARNING]
 > **If the sandbox cannot be set up, the Bash tool is withheld for the turn rather than run unsandboxed.** That covers a host without `sandbox-exec` (anything but macOS), a private directory whose real location cannot be established, and a workspace `.claude/settings.json` or enabled plugin that carries a `PreToolUse` hook. Such a hook can rewrite a tool's input after Tomo's own guard has answered, so a barred turn gets no shell rather than one whose sandbox a hook might have removed. If you want a shell on group turns, keep `PreToolUse` hooks out of the workspace settings.
 
+## Group policies (`groupPolicies`)
+
+What one group may do, in one place: a preset, single settings, or a preset with single settings over it. A group you don't name keeps the limits above.
+
+```json
+{
+  "groupPolicies": {
+    "telegram:-1001234567890": {
+      "preset": "work",
+      "files": { "write": ["~/Projects/garden"], "read": ["~/Documents/seeds"], "deny": ["~/Projects/garden/keys"] }
+    },
+    "imessage:any;+;<group-chat-guid>": { "shell": "off", "outside": "refuse" }
+  }
+}
+```
+
+| Setting | Values | Without it |
+|---|---|---|
+| `files.read`, `files.write` | directories to read; to read and write | none beyond the workspace and the temp dirs |
+| `files.deny` | directories closed even inside a listed one | none |
+| `shell` | `"off"`, `"sandboxed"`, `"unsandboxed"` | `"sandboxed"` |
+| `localhost` | the group may connect to services on this machine, from the sandboxed shell and with web fetches (it cannot run one itself) | `false` |
+| `apps` | the shell may open apps, run AppleScript and capture the screen | `false` |
+| `privateMemory` | `"blocked"`: no file tool, shell command, prompt or memory tool of the group reaches it. **MCP servers are not covered**, see below; `"not-loaded"`: left out of the prompt and refused by the tools, but something else you allowed could read it; `"open"` | `"blocked"` |
+| `outside` | a request for something the policy does not cover: `"ask"` you, or `"refuse"` it without asking | `"ask"` |
+
+> [!WARNING]
+> **`privateMemory: "blocked"` does not hold MCP servers.** Every server in your config is there in every group chat and runs outside the sandbox with your access. One that can read files can read private memory for the group, and one that reads mail or controls the screen does that for it too. No setting here turns them off for a group. Before you rely on "blocked", check which servers you have (`mcpServers`, and your plugins'), and remove or disable (`"enabled": false`) those no group should reach. `mcpAllowedTools` does not help: it only saves a question, and a tool not on it still runs. The same goes for your claude.ai connectors (mail, calendar, files) while a group is **summoned into your DM**; in its own chat a group does not have them.
+
+| Preset | Same as | shell | localhost, apps | privateMemory |
+|---|---|---|---|---|
+| `sandboxed` | no setting at all | sandboxed | off | blocked |
+| `work` | `sandboxed`, for a group that works in directories you list in `files.write`; refused without one | sandboxed | off | blocked |
+| `unsandboxed` | `groupSandbox` with `unsandboxed: true` | unsandboxed | on | not-loaded |
+| `owner` | `groupFullAccess` | unsandboxed | on | open |
+
+`owner` stands alone: no other setting can go with it, and no other setting reaches `"open"`.
+
+**Settings that make each other untrue are refused**, with the two named and what to change:
+
+| Refused | Because |
+|---|---|
+| `privateMemory: "blocked"` with `shell: "unsandboxed"`, `apps` or `localhost` | each is a way to read it |
+| `apps` with a sandboxed shell | what the shell opens runs outside the sandbox, so nothing would hold the shell. `apps` therefore comes with `"unsandboxed"` only |
+| `shell: "unsandboxed"` with `apps` or `localhost` off, or with any `files` list | that shell does all of it whatever the setting says. A deny is not enforced on it |
+| `files.deny` with `localhost` | a service on this machine can read a denied directory for the group |
+| `localhost` or `apps` with `shell: "off"` | nothing would use them |
+| `files.deny` over a whole `files.read` / `files.write` directory | the list would open nothing |
+| `files.deny` over Tomo's memory | the prompt and the memory tools carry it, not files. Keep it under `memory/private/` |
+| `files.deny` over Tomo's prompt files or `.claude/` in the workspace | they are loaded into every conversation |
+| `files.deny` through a symbolic link | the group might be able to remove the link, and the deny with it. Name the real path |
+
+**Directories that cannot be listed.** Judged by where the path really leads (links followed, case ignored), when the config is read and again on every call, so a link changed later opens nothing:
+
+- The home directory itself or anything above it, and Tomo's own files.
+- To write: the folders on the way to a closed place through links, and anywhere files are run from later outside the sandbox. That is every hidden file or folder directly in your home directory (`~/.zshrc`, `~/.config`, `~/.gitconfig`), `~/Library` (but not iCloud Drive and other synced folders), `~/bin`, `~/go/bin`, the system's and Homebrew's directories, and what Tomo itself runs: its own install and every path `config.json` names for a plugin, an MCP server, an agent CLI, the continuity script or a channel's program, with the rest of its package (a directory given to an MCP server counts as well, since it may be the program). Where such a file in your home is a link, every folder on its way counts: with `~/.zshrc` linked into `~/dotfiles`, that folder cannot be listed. Tomo looks for such links four folders deep in your hidden folders, but not in caches and package stores (`~/.cache`, `~/.npm`, `~/.nvm`, `~/.cargo` and the like). A program that `config.json` names without a path (`node`, `uv`) is not looked up, nor are links inside a program's own folder. Reading a command line for paths is a best effort: write program paths plainly. A directory that contains one of these counts too. Where such a place lies inside the workspace (a server's script, a folder a skill is linked to), a group with a policy cannot write it.
+- Closed for good, also inside a directory you list: private memory, the workspace's `secrets/` and `shelf/`, Tomo's config, state and logs, the keychains, `~/.ssh`, and sign-ins: `gh` (`~/.config/gh`), git (`~/.git-credentials`, `~/.config/git/credentials`), `~/.netrc`, `~/.npmrc`, `~/.pypirc`, `~/.aws`, `~/.azure`, `~/.config/gcloud`, `~/.kube`, `~/.docker/config.json`, `~/.gnupg`, and the Claude and Codex folders (`~/.claude`, `~/.codex`), which also hold whole conversations.
+
+**`gh` and `git push` do not work from a sandboxed group**, and there is no switch for them. A command that can use a sign-in can also read it and send it elsewhere, and `gh`'s reaches every repository you have. Let the group commit, and push from your own chat. One sign-in is not covered: a token written into a repository's own `.git/config` (a remote like `https://user:token@…`) is a file in a directory you listed.
+
+**When it counts.** An edit applies from the group's next tool call, without a restart; a command already running keeps what it started with. Preset `owner`, added or removed, waits for a restart, as `groupFullAccess` does. If the file cannot be used, whichever of its group settings is wrong, every group keeps what was in force and you get a message saying what is wrong (when a group next uses a tool). At a start, Tomo refuses to run with a mistake in what is written, as with any invalid setting. If only the disk has changed since (a directory is now a link to somewhere it may not be, or a link is broken), it starts and tells you: a `files.read` or `files.write` directory is left out, and a group whose `files.deny` can't be held has no shell and no file access until that is put right and Tomo restarted.
+
+**With the older settings.** `groupSandbox`, `groupShellAllowlist` and `groupFullAccess` work as before. One group may not be named both here and in one of them: whichever won, the other would go on saying something untrue, so it is refused. Move a group over by deleting it there. A revoke closes the directory at once, also while the file cannot be read; in that case it tells you the file was not changed, and you take the directory out there. An Always allow is written to `groupPolicies` for a group named here, and to `groupSandbox` for any other. A group on preset `owner` cannot hold one (nothing to add to), so on a turn another chat has a part in, only Allow once works.
+
+**A group's tasks and turns several chats share** get none of a group's directories, localhost or unsandboxed shell, and keep every one of its limits (`shell: "off"`, `files.deny`). When either of two groups has a policy, neither may start a turn in the other's chat (`send_message` in delegate mode is refused, direct mode works).
+
+**What a policy does not cover:**
+
+- **MCP servers**, as said above: `apps` and `files` do not hold them either.
+- **Code a group edits** in a repository runs with your access when you run it later, git hooks included. So does a script your start-up files or a scheduled job call from a directory you list: Tomo cannot see those.
+- **Web fetches** with `localhost` off are judged by the address before they start. On OpenCode, whose fetch follows redirects, the group fetches with `curl` in the sandboxed shell instead.
+- **What a summoned group's turn leaves running.** A command or background agent started on such a turn in your DM goes on after it ends; a command keeps its sandbox, a background agent's later calls are judged as your session's own.
+- **The temp directories are shared.** Every group reads and writes `/tmp` and your temp folder. Whatever another program, or a background command of your own chat, leaves there can be read by a group, with `privateMemory` at `"blocked"` too.
+- **What you don't name.** A deny list misses private files in places you forgot. Listing the few directories a group needs is safer than listing a large one with denies.
+- **`npm install`** and other tools that create symbolic links still fail in a group's shell (see above).
+
 ## Per-group sandbox settings
 
-Per group, `groupSandbox.groups["<session key>"]` can add `extraRead` / `extraWrite` directories (absolute or `~/` paths), or set `unsandboxed: true` for a group you fully trust:
+The older way, still read. Per group, `groupSandbox.groups["<session key>"]` can add `extraRead` / `extraWrite` directories (absolute or `~/` paths), or set `unsandboxed: true` for a group you fully trust:
 
 ```json
 {
@@ -64,7 +141,7 @@ Per group, `groupSandbox.groups["<session key>"]` can add `extraRead` / `extraWr
 
 An `unsandboxed` group's Bash runs as it does in your DM, including while it is summoned into your DM session, and its file tools keep only the private-memory guards. **That is full trust**: that shell can read any file you can. The older `groupShellAllowlist` (a list of session keys) is still read and means `unsandboxed: true` for each key not listed in `groupSandbox`.
 
-An edit to either setting in `config.json` applies from the group's next tool call, without a restart. While the file is unreadable or one of the two is not valid, what was in force stays, and the log says so. Other settings, `groupFullAccess` included, still need a restart.
+An edit to either setting in `config.json` applies from the group's next tool call, without a restart. While the file is unreadable or one of them (or `groupPolicies`) is not valid, what was in force stays, and the log says so. Other settings, `groupFullAccess` included, still need a restart.
 
 ## Group chats on OpenCode
 
@@ -94,7 +171,7 @@ Known gaps (the same on Claude unless said):
 A group turn that needs a path outside its sandbox can ask with `request_permission` (path, read or write, a reason). **You get it in full privately**: the path and the agent's reason, in your own Telegram or iMessage chat, and on a card in the web UI. The group (a summoned group too) gets one line: the kind of thing that waits for you, such as "Reading a file or folder", and a short code. It never shows a path, title, reason or text of the request. There are three answers:
 
 - **Allow once** — for the one turn that delivers your answer. If the turn cannot start within five minutes of approval, the grant expires. It reaches only the main agent's file tools (Read, Write, Edit, Grep, Glob) in that turn: never the shell (a process it starts could outlive the turn) and not subagents.
-- **Always allow** — added to that group's `extraRead` / `extraWrite` in `config.json`, with a backup. Shell access needs this.
+- **Always allow** — added to that group's directories in `config.json` (`files` in its `groupPolicies` entry, or `extraRead` / `extraWrite` in `groupSandbox`), with a backup. Shell access needs this.
 - **Deny**.
 
 Answer with your app's **Reply**, on the message in your private chat or on the line in the group, and one word: `ok` / `可` / `允许` / `yes` (allow once), `always` / `永久` (always allow), `no` / `不` / `拒绝` (deny); `1`, `2`, `3` also work. The first answer counts and closes the other message too. A receipt given in the group holds only the code; the one in your private chat says what was allowed. Only a real reply counts (Telegram's reply, iMessage's inline reply), matched by channel, chat, message id and the original text supplied by the provider. Tomo sends prompts and receipts as plain text and blocks editing and unsending prompts. When checking a reply it normalizes Unicode (NFC), line endings, whitespace and control characters; the actual path and tool arguments never change. A mismatch in another member's quote is logged only. An owner approval with a changed or unverifiable parent, or an edit observed directly from the provider, closes the request. For iMessage the Mac also checks the quoted row's edit date in chat.db; an unknown edit status cannot grant access. Providers may not report every external edit; the web card always uses the original request, not a copy from chat. The same word not sent as a reply to the request, and any reply by someone other than you, counts for nothing and is handled as an ordinary message. A group has at most three open requests (one per path), and one left unanswered for 5 minutes is denied. If neither message got an id a reply can be matched to (an iMessage send without the bridge returns none), it waits on the web card only. If you cannot be reached privately (no private chat on a running channel, or the send failed), the group's line says the details are on the web and you can answer there; when the web card is not available either, nothing is posted anywhere and the request is denied. Paths no group may reach (private memory, another group's memory folder, `secrets/`, Tomo's own files, keychains, `~/.ssh`) are refused without asking.
@@ -114,7 +191,7 @@ Your private message says what the call does, the call itself, and how to answer
 
 These stay refused, without asking. They would bring private things into a group, or let a group widen its own reach:
 
-- `memory/private/`, private people records, recall of your DM history, `task_status`, `task_cancel` and `task_message` (their answers show your tasks), `request_credential`, the claude.ai connectors.
+- `memory/private/`, private people records, recall of your DM history, `task_status`, `task_cancel` and `task_message` (their answers show your tasks), `request_credential`. The claude.ai connectors are not loaded in a group's own chat (they are there while a group is summoned into your DM).
 - `MEMORY.md` (it is in every conversation's prompt), `~/.tomo/config.json` and the sandbox config, `.claude/` settings and hooks, and the Bash sandbox itself.
 
 A turn that mixes several chats (a batch spanning two groups, or you and a group) cannot be asked about in one group, so its refusals stand.

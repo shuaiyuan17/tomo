@@ -59,7 +59,7 @@ import { EFFORT_LEVELS, type EffortLevel } from "./config.js";
 import { UNDELIVERED_REPLY_TURN_END_NOTICE, type SessionContext } from "./agent/sdk-options.js";
 import { privateMemoryBarFor } from "./agent/permissions.js";
 import { assessGroupPermission, attachmentBarredFor } from "./agent/private-memory-guard.js";
-import { resolveGroupPolicy, type BarredGroupAccess } from "./permissions/group-policy.js";
+import { limitsOnly, resolveGroupPolicy, type BarredGroupAccess } from "./permissions/group-policy.js";
 import { PermissionBroker, PermissionLedger, permissionLedgerPath, type PermissionAccess, type PermissionAssessment, type PermissionRequestView } from "./permissions/broker.js";
 import { findGrant, grantForRequest, newGrantId, persistGroupGrant, revokeGroupGrant } from "./permissions/config-grants.js";
 import { GroupSandboxReload } from "./permissions/sandbox-reload.js";
@@ -92,7 +92,7 @@ import type { ChannelHealth } from "./startup-report.js";
 import type { ShellCall } from "./runtime/session.js";
 import { SteerDeclinedError, TurnInterruptedError, type QueryResult, type ReplyContext, type TurnRequest } from "./agent/live-session.js";
 import { isSilentReply } from "./agent/text-utils.js";
-import { audienceOf, audienceSwitchNote, TurnAudienceRegistry, type OwnerTurnMessage, type TurnOrigin } from "./agent/audience.js";
+import { audienceOf, audienceSwitchNote, MIXED_AUDIENCE_KEY, TurnAudienceRegistry, type OwnerTurnMessage, type TurnOrigin } from "./agent/audience.js";
 import { InboundBatcher, type InboundItem } from "./agent/inbound-batcher.js";
 import { RunningAgentsLedger } from "./agent/running-agents-ledger.js";
 import { InterruptedAgentNotices } from "./agent/interrupted-agent-notices.js";
@@ -321,7 +321,13 @@ export class Agent {
     runRelayTurn: (prompt, key, turnKind) => this.processContinuity(prompt, key, undefined, turnKind, "task-relay").then(() => {}),
   });
   private readonly ownerNotices: OwnerNotices;
-  private readonly sandboxReload = new GroupSandboxReload(CONFIG_PATH, config);
+  private readonly sandboxReload = new GroupSandboxReload(CONFIG_PATH, config, (notice) => {
+    const t = ownerT("permissions");
+    this.sendNotification(notice.kind === "refused"
+      ? t("policyRefused", { problems: notice.problems.slice(0, 5).join("\n") })
+      : t("policyNeedsRestart", { groups: notice.groups.map((key) => this.sessions.getEntry(key)?.chatTitle || key).join(", ") }))
+      .catch((err) => log.warn({ err }, "Could not tell the owner about groupPolicies"));
+  });
   private readonly mcpAuthPrompts: McpAuthPrompts;
   private pendingNotesQueue: PendingNotesQueue;
   /**
@@ -1039,14 +1045,21 @@ export class Agent {
           ? { publish: (requests) => web.publishPermissionRequests!(requests) } : undefined;
       },
       isOwnerSender: (channelName, senderId) => this.router.isOwnerSender(channelName, senderId),
-      persistAlways: (groupKey, access, path, grant) => persistGroupGrant(groupKey, access, path, this.grantTarget(), { ...grant, at: new Date().toISOString() }),
-      newGrantId: () => newGrantId(config.groupSandbox),
+      // Both write on top of the file as the owner last saved it: an edit not looked at yet counts first.
+      persistAlways: (groupKey, access, path, grant) => {
+        this.sandboxReload.refresh();
+        return persistGroupGrant(groupKey, access, path, this.grantTarget(), { ...grant, at: new Date().toISOString() });
+      },
+      newGrantId: () => newGrantId(config),
       findGrant: (grantId) => {
-        const found = findGrant(config.groupSandbox, grantId);
+        const found = findGrant(config, grantId);
         return found ? { groupKey: found.groupKey, path: found.grant.path } : undefined;
       },
-      grantForRequest: (requestId) => grantForRequest(config.groupSandbox, requestId)?.grantId,
-      revokeAlways: (groupKey, path) => revokeGroupGrant(groupKey, path, this.grantTarget()),
+      grantForRequest: (requestId) => grantForRequest(config, requestId)?.grantId,
+      revokeAlways: (groupKey, path) => {
+        this.sandboxReload.refresh();
+        return revokeGroupGrant(groupKey, path, this.grantTarget());
+      },
       notifySession: (sessionKey, groupKey, outcome, body, onTurnBegin) => {
         // Registered with the group as its audience, so a summoned group's
         // answer turn stays scoped to that group; its turn id is handed back
@@ -1067,13 +1080,51 @@ export class Agent {
 
   /**
    * What a barred turn of `groupKey` on `sessionKey` may reach right now: its
-   * policy (`groupSandbox` and the older allowlist followed in the file) plus
+   * policy (followed in the file, but for `groupFullAccess`) plus
    * the Allow-once grants live on this session's turns.
    */
   barredGroupAccess(sessionKey: string, groupKey: string, opts: { once: boolean } = { once: true }): BarredGroupAccess {
     this.sandboxReload.refresh();
+    if (groupKey === MIXED_AUDIENCE_KEY) {
+      return limitsOnly((this.turnAudiences.liveAudiences(sessionKey) ?? []).filter(isGroupSessionKey), config);
+    }
+    // A group's task gets none of what the group was given, and all it was denied.
+    if (isTaskSessionKey(groupKey)) {
+      const parent = this.subsessions?.parentKeyOf(groupKey);
+      // Whose it is cannot be told: every group's limits, rather than none.
+      if (parent === undefined) return limitsOnly(Object.keys(config.groupPolicies ?? {}), config);
+      return limitsOnly(isGroupSessionKey(parent) ? [parent] : [], config);
+    }
+    // Another group has a part in this turn (it delegated it): not a way for
+    // one with a policy to use what this group has, nor the other way round.
+    const others = (this.turnAudiences.liveAudiences(sessionKey) ?? []).filter((a) => a !== groupKey && isGroupSessionKey(a));
+    if (others.length > 0 && [groupKey, ...others].some((key) => Object.hasOwn(config.groupPolicies ?? {}, key))) {
+      return limitsOnly([groupKey, ...others], config);
+    }
     const access = resolveGroupPolicy(groupKey, config).barred;
     return opts.once ? this.permissionBroker.withOnceGrants(access, groupKey, sessionKey) : access;
+  }
+
+  /** What this start left out of `groupPolicies` because the disk had changed (config-group-policies.ts). */
+  private tellWithheldDirectories(): void {
+    const withheld = config.groupPolicyStart?.withheld ?? [];
+    if (withheld.length === 0) return;
+    const t = ownerT("permissions");
+    // The closed groups first: that is what the owner will notice.
+    const ordered = [...withheld].sort((a, b) => Number(b.closed) - Number(a.closed));
+    const lines: string[] = ordered.slice(0, 10).map(({ groupKey, message, closed }) => {
+      const vars = { group: this.sessions.getEntry(groupKey)?.chatTitle || groupKey, problem: message };
+      return closed ? t("policyWithheldClosed", vars) : t("policyWithheldDirectory", vars);
+    });
+    if (ordered.length > 10) lines.push(t("policyWithheldMore", { number: ordered.length - 10 }));
+    log.warn({ withheld }, "Part of groupPolicies does not fit what is on disk and was left out");
+    this.sendNotification(t("policyWithheld", { problems: lines.join("\n") }))
+      .catch((err) => log.warn({ err }, "Could not tell the owner about groupPolicies"));
+  }
+
+  /** May a turn of `groupKey` put something its policy does not cover to the owner? */
+  mayAskOwner(sessionKey: string, groupKey: string): boolean {
+    return this.barredGroupAccess(sessionKey, groupKey, { once: false }).outside === "ask";
   }
 
   /**
@@ -1090,6 +1141,9 @@ export class Agent {
   fullAccessGroup(sessionKey: string): string | undefined {
     const scoped = this.scopedCallerKey(sessionKey);
     if (!resolveGroupPolicy(scoped, config).own.ownerEquivalent) return undefined;
+    // Nothing behind a bar looks at the file on these turns, and an edit that
+    // takes the access away (at the next start) has to be told all the same.
+    this.sandboxReload.refresh();
     const live = this.turnAudiences.liveAudiences(sessionKey) ?? [];
     return live.every((a) => a === scoped || a === "dm") ? scoped : undefined;
   }
@@ -4221,6 +4275,7 @@ export class Agent {
     } catch (err) {
       log.warn({ err }, "Could not reconcile the permission ledger");
     }
+    this.tellWithheldDirectories();
     this.startMcpTokenRefreshSweep();
     this.startMemoryHistorySweep();
     this.archiveImageStrip = startArchiveImageStripSweep({

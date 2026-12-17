@@ -9,10 +9,10 @@ const entry = (over: Partial<{ extraRead: string[]; extraWrite: string[]; unsand
   ({ groupSandbox: { groups: { [GROUP]: { extraRead: [], extraWrite: [], unsandboxed: false, ...over } } } });
 const resolve = (settings: GroupPolicySettings, key = GROUP) => resolveGroupPolicy(key, settings);
 
-const DEFAULT = { files: { everywhere: false, read: [], write: [] }, shell: "sandboxed", privateMemory: "blocked", ownerEquivalent: false };
-const EXTRAS = { ...DEFAULT, files: { everywhere: false, read: ["/r"], write: ["~/w"] } };
-const UNSANDBOXED = { files: { everywhere: true, read: [], write: [] }, shell: "unsandboxed", privateMemory: "not-loaded", ownerEquivalent: false };
-const OWNER = { files: { everywhere: true, read: [], write: [] }, shell: "unsandboxed", privateMemory: "open", ownerEquivalent: true };
+const DEFAULT = { files: { everywhere: false, read: [], write: [], deny: [], checked: false }, shell: "sandboxed", localhost: false, outside: "ask", privateMemory: "blocked", ownerEquivalent: false };
+const EXTRAS = { ...DEFAULT, files: { ...DEFAULT.files, read: ["/r"], write: ["~/w"] } };
+const UNSANDBOXED = { files: { ...DEFAULT.files, everywhere: true }, shell: "unsandboxed", localhost: true, outside: "ask", privateMemory: "not-loaded", ownerEquivalent: false };
+const OWNER = { files: { ...DEFAULT.files, everywhere: true }, shell: "unsandboxed", localhost: true, outside: "ask", privateMemory: "open", ownerEquivalent: true };
 const extras = { extraRead: ["/r"], extraWrite: ["~/w"] };
 
 describe("resolveGroupPolicy", () => {

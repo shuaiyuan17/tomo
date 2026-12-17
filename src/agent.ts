@@ -1206,7 +1206,7 @@ export class Agent {
 
   /** Is `path` already reachable for the group, never grantable, or worth asking the owner about? */
   private assessPermission(groupKey: string, sessionKey: string, path: string, access: PermissionAccess): PermissionAssessment {
-    return assessGroupPermission(this.barredGroupAccess(sessionKey, groupKey), path, access, groupKey);
+    return assessGroupPermission(this.barredGroupAccess(sessionKey, groupKey), path, access, groupKey, isGroupSessionKey(sessionKey));
   }
 
   /**

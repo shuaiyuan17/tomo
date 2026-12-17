@@ -10,6 +10,7 @@ import { isEnoent } from "../fs-utils.js";
 import { log } from "../logger.js";
 import { CLAUDE_FOLDER, CLI_LOADED_FILES, pathWithin, policyPathProblem, PROMPT_FILES, type PolicyPlaces } from "../permissions/policy-config.js";
 import { signInPaths } from "../permissions/policy-places.js";
+import { sharedCliTempDir } from "./group-temp.js";
 import { SHELF_DIR } from "../shelf/files.js";
 
 /**
@@ -18,7 +19,8 @@ import { SHELF_DIR } from "../shelf/files.js";
  *
  * DEFAULT DENY. A group turn may read the system directories a shell needs,
  * read and write the workspace (not write memory/: the memory tools do that;
- * nor home/ or .claude/, below) and the temp dirs, and touch whatever its group
+ * nor home/ or .claude/, below) and its own temp dir (group-temp.ts; summoned
+ * into the owner's session, the shared ones), and touch whatever its group
  * entry in `groupSandbox` adds. Everything else is out of reach — the owner's
  * home directory, Tomo's own config, logs and state, other checkouts.
  *
@@ -128,6 +130,8 @@ export interface GroupPathPolicy {
   unresolvable?: string;
   /** The shell may connect to services on this machine. */
   localhost?: boolean;
+  /** The group's own temp directory, which its shell is pointed at (group-temp.ts). Absent: the shared ones. */
+  tempDir?: string;
   /** Every other group's memory, for the SHELL only; see {@link OtherGroupMemoryDeny}. */
   otherGroupMemory?: OtherGroupMemoryDeny;
 }
@@ -205,6 +209,8 @@ export interface GroupPathPolicyInput {
   /** Overridable for tests. */
   userHome?: string;
   tempDirs?: readonly string[];
+  /** The group's own temp directory in place of the shared ones; null: it could not be made, and there is none. */
+  ownTempDir?: string | null;
   /** `memory/groups/`: when given, the policy carries {@link OtherGroupMemoryDeny}. */
   groupsMemoryDir?: string;
   /** The turn's own folder under `groupsMemoryDir` (`groupMemoryDir` of its
@@ -429,7 +435,8 @@ export function groupPathPolicy(input: GroupPathPolicyInput): GroupPathPolicy {
   const extraRead = (input.entry?.extraRead ?? []).filter(keep).filter(passes("read")).map(expandTilde);
   const extraWrite = (input.entry?.extraWrite ?? []).filter(keep).filter(passes("write")).map(expandTilde);
   const fromClaude = linkedFromClaudeFolder(join(input.workspaceDir, CLAUDE_FOLDER), realOrSpelled(input.workspaceDir));
-  const writeDirs = ["/dev", ...(input.tempDirs ?? defaultTempDirs()), input.workspaceDir, ...extraWrite];
+  const tempDirs = input.ownTempDir !== undefined ? (input.ownTempDir === null ? [] : [input.ownTempDir]) : input.tempDirs ?? defaultTempDirs();
+  const writeDirs = ["/dev", ...tempDirs, input.workspaceDir, ...extraWrite];
   const above: string[] = [];
   for (let at = dirname(input.workspaceDir); at !== dirname(at); at = dirname(at)) {
     if (writeDirs.some((dir) => isInside(realOrSpelled(at), realOrSpelled(dir)))) above.push(at);
@@ -462,6 +469,8 @@ export function groupPathPolicy(input: GroupPathPolicyInput): GroupPathPolicy {
       join(home, "Library", "Keychains"),
       join(home, ".ssh"),
       ...links.targets,
+      // Closed also inside a directory the owner listed: other conversations' command output.
+      ...(input.ownTempDir !== undefined ? [sharedCliTempDir()] : []),
       ...(input.checked ? signInPaths(home) : []),
       ...(input.entry?.deny ?? []).map(expandTilde),
     ],
@@ -486,6 +495,7 @@ export function groupPathPolicy(input: GroupPathPolicyInput): GroupPathPolicy {
     // folder made elsewhere can be moved in, and the rename names only the
     // folder above it.
     writeDenyFolder: { name: CLAUDE_FOLDER, within: writeDirs.map(realOrSpelled).filter(underClaude) },
+    ...(input.ownTempDir ? { tempDir: input.ownTempDir } : {}),
     ...(links.unresolvable ? { unresolvable: links.unresolvable } : {}),
     ...(input.groupsMemoryDir !== undefined ? { otherGroupMemory: otherGroupMemoryDeny(input.groupsMemoryDir, input.ownGroupMemoryDir) } : {}),
   };
@@ -652,7 +662,7 @@ export function groupPathDenial(
 
 /** Denial text for a file-tool call the group policy refuses. */
 export function groupPathDenialReason(detail: string): string {
-  return `Not available on this turn: ${detail}. A group turn can read the workspace (except memory/private/, secrets/ and ${SHELF_DIR}/) and write it (except memory/, which the memory tools write, secrets/, ${SHELF_DIR}/, home/, .git/, any .claude/ folder, .mcp.json, and the files loaded into every conversation such as CLAUDE.md, AGENTS.md and SOUL.md), read system directories, and use the temp dirs; anything else needs the owner to add it to this group's sandbox config. Do not retry with a different spelling of the path.`;
+  return `Not available on this turn: ${detail}. A group turn can read the workspace (except memory/private/, secrets/ and ${SHELF_DIR}/) and write it (except memory/, which the memory tools write, secrets/, ${SHELF_DIR}/, home/, .git/, any .claude/ folder, .mcp.json, and the files loaded into every conversation such as CLAUDE.md, AGENTS.md and SOUL.md), read system directories, and keep temporary files in the workspace's tmp/ or, from the shell, in $TMPDIR (not in /tmp unless it runs in the owner's session); anything else needs the owner to add it to this group's sandbox config. Do not retry with a different spelling of the path.`;
 }
 
 /**

@@ -42,7 +42,7 @@ export function buildPermissionTools({ broker, sessionKey, scope }: PermissionTo
     defineTool(
       "request_permission",
       [
-        "Ask the owner to let this group reach a path its sandbox does not cover. On a group turn, Bash and the file tools can read the workspace (except memory/private/ and secrets/), write it (except memory/, which the memory tools write, and secrets/), use the temp dirs, and read the system directories; anything else fails with EPERM / \"Not available on this turn\".",
+        "Ask the owner to let this group reach a path its sandbox does not cover. On a group turn, Bash and the file tools can read the workspace (except memory/private/ and secrets/), write it (except memory/, which the memory tools write, and secrets/), keep temporary files in the workspace's tmp/ or in $TMPDIR, and read the system directories; anything else fails with EPERM / \"Not available on this turn\".",
         "",
         "Call this when a task really needs something outside that (a project checkout, a document folder), with the real path, read or write, and a one-line reason. It returns at once with {status:\"pending\", code}, or \"already_allowed\", or \"denied\" (the path is never granted to a group: Tomo's own files, secrets, private memory, another group's memory folder, keychains, ~/.ssh; or this group already has that request, or three, open). The owner gets the path and your reason privately; the group sees only one line saying that a file request waits for the owner. The group's permissions apply even when its turn runs in the owner's private session. Do not wait or poll: say you asked the owner, without naming the path in the group, and end the turn.",
         "",

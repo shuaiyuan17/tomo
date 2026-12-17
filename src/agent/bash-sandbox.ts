@@ -3,6 +3,7 @@ import { basename, dirname, join, sep } from "node:path";
 import { log } from "../logger.js";
 import type { GroupPathPolicy } from "./group-fs-policy.js";
 import { isEnoent } from "../fs-utils.js";
+import { groupTempEnv, TOOL_TEMP_FILES } from "./group-temp.js";
 import { hasLookupPrefix, kernelName, placesOnTheWay } from "./permission-paths.js";
 
 /**
@@ -116,6 +117,8 @@ export interface ResolvedSandboxPolicy {
   writeDenyDirs: readonly string[];
   /** Connections to this machine's own services are let through. Absent: refused. */
   localhost?: boolean;
+  /** `/tmp` is closed, but for the files some system tools insist on making there (group-temp.ts). */
+  toolTempFiles?: boolean;
   /** Links on the way to a denied place. Not to be removed or replaced: the
    *  deny names where they lead, which would then be somewhere else. */
   denyLinks?: readonly string[];
@@ -166,6 +169,7 @@ export function sandboxProfileText(policy: ResolvedSandboxPolicy): string {
     ...policy.readDirs.map((dir) => `(allow file-read* ${sub(dir)})`),
     ...policy.readFiles.map((file) => `(allow file-read* (literal ${sandboxLiteral(file)}))`),
     ...policy.writeDirs.map((dir) => `(allow file-read* file-write* ${sub(dir)})`),
+    ...(policy.toolTempFiles ? [`(allow file-read* file-write* (regex #"${TOOL_TEMP_FILES}"))`] : []),
     `(allow network-outbound (remote ip "*:*"))`,
     `(allow network-outbound (remote unix-socket (path-literal "/private/var/run/mDNSResponder")))`,
     ...(policy.localhost === true ? [] : [`(deny network-outbound (remote ip "localhost:*"))`]),
@@ -333,7 +337,7 @@ export const ENV_ALLOWLIST_PREFIX = [
 
 /**
  * `command`, rewritten to run under `profileText` with only the allowlisted
- * environment. Pure, and the profile travels as an ARGUMENT — there is no file
+ * environment, its temp files in `tempDir` when one is given. Pure, and the profile travels as an ARGUMENT — there is no file
  * for the sandboxed command to edit.
  *
  * `--` before the command is load-bearing. `zsh -lc '-n …'` is
@@ -341,9 +345,10 @@ export const ENV_ALLOWLIST_PREFIX = [
  * command whose first word starts with a dash died before it ran (verified).
  * `--` ends zsh's option list, and everything after it is the script.
  */
-export function wrapWithSandbox(command: string, profileText: string): string {
+export function wrapWithSandbox(command: string, profileText: string, tempDir?: string): string {
   return [
     ENV_ALLOWLIST_PREFIX,
+    ...(tempDir ? Object.entries(groupTempEnv(tempDir)).map(([name, value]) => shellSingleQuote(`${name}=${value}`)) : []),
     SANDBOX_EXEC_PATH,
     "-p",
     shellSingleQuote(profileText),
@@ -634,11 +639,12 @@ export function sandboxedBashCommand(
       denyPrefixes,
       writeDenyDirs,
       ...(policy.localhost === true ? { localhost: true } : {}),
+      ...(policy.tempDir ? { toolTempFiles: true } : {}),
       denyLinks,
       writeDenyNames,
       ...(policy.writeDenyFolder ? { writeDenyFolder: policy.writeDenyFolder } : {}),
       ...(otherGroups ? { otherGroups } : {}),
-    }));
+    }), policy.tempDir);
   } catch {
     return warnOnce("could not build the sandboxed command");
   }

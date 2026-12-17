@@ -57,6 +57,7 @@ describe("the record", () => {
     if (opts.stream !== "late" && opts.stream !== "never") r.matched(DM, tool_use_id, agent);
     r.started(DM, agent);
     if (opts.stream === "late") r.matched(DM, tool_use_id, agent);
+    if (opts.stream !== "never") r.answered(DM, tool_use_id);
     live = undefined;
   };
 
@@ -65,11 +66,14 @@ describe("the record", () => {
     start(r, [GROUP], "g", { stream });
     start(r, ["dm"], "o", { stream });
     start(r, undefined, "cron", { stream });
+    // With nothing from the stream the owner's are held to the group as well: never the other way round.
+    const owners = stream === "never" ? [GROUP, "dm"] : ["dm"];
     for (const now of [undefined, ["dm"], [GROUP], [OTHER]]) {
       live = now;
       expect(r.audiencesOf(DM, "g")).toEqual([GROUP]);
     }
-    expect([r.audiencesOf(DM, "o"), r.audiencesOf(DM, "cron")]).toEqual([undefined, undefined]);
+    live = [GROUP];
+    expect([r.audiencesOf(DM, "o"), r.audiencesOf(DM, "cron")]).toEqual([owners, owners]);
   });
 
   it("what an agent starts is its root's, whoever has the turn by then", () => {
@@ -79,7 +83,7 @@ describe("the record", () => {
     start(r, undefined, "grandkid", { by: "kid" });
     start(r, ["dm"], "o");
     start(r, [GROUP], "okid", { by: "o" });
-    expect(["kid", "grandkid", "o", "okid"].map((a) => r.audiencesOf(DM, a))).toEqual([[GROUP], [GROUP], undefined, undefined]);
+    expect(["kid", "grandkid", "o", "okid"].map((a) => r.audiencesOf(DM, a))).toEqual([[GROUP], [GROUP], ["dm"], ["dm"]]);
   });
 
   it("two launches at once, the owner's and a group's: both held to both until the stream says which is which", () => {
@@ -94,21 +98,43 @@ describe("the record", () => {
     expect(r.audiencesOf(DM, "y")).toEqual([GROUP, "dm"]);
     r.matched(DM, b, "x");
     r.matched(DM, a, "y");
-    expect([r.audiencesOf(DM, "x"), r.audiencesOf(DM, "y")]).toEqual([undefined, [GROUP]]);
+    expect([r.audiencesOf(DM, "x"), r.audiencesOf(DM, "y")]).toEqual([["dm"], [GROUP]]);
     // Settled: nothing said later changes it.
     r.matched(DM, a, "x");
-    expect(r.audiencesOf(DM, "x")).toBeUndefined();
+    expect(r.audiencesOf(DM, "x")).toEqual(["dm"]);
   });
 
   it("a launch that came to nothing does not stay on the next agent", () => {
     const r = open();
     live = [GROUP];
-    ask(r, "Skill", { skill: "x" }); // did not fork
+    const skill = ask(r, "Skill", { skill: "x" }).tool_use_id; // does not fork
     start(r, ["dm"], "o");
-    expect(r.audiencesOf(DM, "o")).toBeUndefined();
+    expect(r.audiencesOf(DM, "o")).toEqual(["dm"]);
+    r.started(DM, "w"); // a workflow's
+    expect(r.audiencesOf(DM, "w")).toEqual([GROUP]);
+    r.answered(DM, skill);
+    expect(r.audiencesOf(DM, "w")).toEqual(["dm"]);
+    live = [GROUP];
+    ask(r, "Skill", { skill: "x" });
     clock += 10 * 60_000;
-    start(r, ["dm"], "o2", { stream: "never" });
-    expect(r.audiencesOf(DM, "o2")).toBeUndefined();
+    r.started(DM, "w2");
+    expect(r.audiencesOf(DM, "w2")).toEqual([GROUP]); // the group has the turn, and nobody ran a workflow
+  });
+
+  it("a workflow's agents, which no launch announces, are the owner's, and take nobody else's launch", () => {
+    const r = open();
+    r.noteGroupTurn(DM, [GROUP]);
+    live = ["dm"];
+    ask(r, "Workflow", {});
+    start(r, [GROUP], "g");
+    live = undefined;
+    const { tool_use_id } = ask(r, "Agent", {}, "g");
+    r.started(DM, "w");
+    r.started(DM, "kid");
+    r.matched(DM, tool_use_id, "kid");
+    live = [GROUP];
+    r.started(DM, "w2");
+    expect(["w", "kid", "w2"].map((a) => r.audiencesOf(DM, a))).toEqual([["dm"], [GROUP], ["dm"]]);
   });
 
   it("resumed, in this run or after a restart, it stays what it was, whoever resumes it", () => {
@@ -125,7 +151,7 @@ describe("the record", () => {
         r.started(DM, to === "o" ? "o" : "g");
       }
       live = undefined;
-      expect([r.audiencesOf(DM, "g"), r.audiencesOf(DM, "o")]).toEqual([[GROUP], undefined]);
+      expect([r.audiencesOf(DM, "g"), r.audiencesOf(DM, "o")]).toEqual([[GROUP], ["dm"]]);
       r = open();
     }
   });
@@ -139,10 +165,10 @@ describe("the record", () => {
     start(r, [OTHER], "h");
     start(r, [GROUP, "dm"], "batch");
     const sends = (who: string[] | undefined, agent?: string) => { live = who; return ["g", "bob", "twin", "o", "ann", "h", "batch", "someone [1]", "main", ""].filter((to) => ask(r, "SendMessage", { to }, agent).allow); };
-    expect(sends([GROUP])).toEqual(["g", "bob", "batch"]);
+    expect(sends([GROUP])).toEqual(["g", "bob"]);
     expect(sends([GROUP, "dm"])).toEqual(["g", "bob", "batch"]);
     expect(sends([GROUP, OTHER])).toEqual([]);
-    expect(sends(undefined, "g")).toEqual(["g", "bob", "batch", "main"]);
+    expect(sends(undefined, "g")).toEqual(["g", "bob"]);
     expect(sends(["dm"])).toHaveLength(10);
     // The owner's agent, also while the group has the turn.
     expect(sends([GROUP], "o")).toHaveLength(10);
@@ -163,8 +189,12 @@ describe("the record", () => {
     r.started(DM, "old2");
     expect(r.audiencesOf(DM, "old2")).toEqual([MIXED_AUDIENCE_KEY]);
     // One that starts now, of a tool no group's turn has: the owner's.
-    r.started(DM, "workflow");
-    expect(r.audiencesOf(DM, "workflow")).toBeUndefined();
+    ask(r, "SendMessage", { to: "main" }, "workflow");
+    r.started(DM, "fresh");
+    expect(r.audiencesOf(DM, "fresh")).toEqual(["dm"]);
+    // Not seen to start: what is being started meanwhile is no answer.
+    ask(r, "Skill", {});
+    expect(r.audiencesOf(DM, "old3")).toEqual(["dm", MIXED_AUDIENCE_KEY]);
     // A group's own session has one scope.
     expect(r.audiencesOf(GROUP, "any")).toBeUndefined();
   });
@@ -176,7 +206,9 @@ describe("the record", () => {
     r = open();
     expect(r.audiencesOf(DM, "o")).toEqual([MIXED_AUDIENCE_KEY]);
     expect(readdirSync(join(dir, "data")).some((f) => f.includes(".broken-"))).toBe(true);
-    // And that is remembered.
+    // And that is remembered, with nothing else recorded since.
+    writeFileSync(path, "{");
+    open();
     expect(open().audiencesOf(DM, "o2")).toEqual([MIXED_AUDIENCE_KEY]);
     chmodSync(path, 0);
     expect(open().audiencesOf(DM, "o3")).toEqual([MIXED_AUDIENCE_KEY]);
@@ -284,9 +316,16 @@ describe("through the Agent, on every guard", () => {
   }
   async function start(agent: AgentInstance, key: string, audiences: string[], agentId: string): Promise<void> {
     const turns = audiences.map((a) => registry(agent).begin(key, [a]));
-    await hook(key, "Agent", { description: "d", prompt: "p" });
+    const { id: callId } = await hook(key, "Agent", { description: "d", prompt: "p" });
+    await stream(agent, key, { type: "system", subtype: "task_started", task_type: "local_agent", task_id: agentId, tool_use_id: callId });
     for (const entry of optionsOf(key).hooks.SubagentStart) for (const h of entry.hooks) await h({ hook_event_name: "SubagentStart", agent_id: agentId, agent_type: "general-purpose" }, undefined, { signal: new AbortController().signal });
+    await stream(agent, key, { type: "user", message: { role: "user", content: [{ type: "tool_result", tool_use_id: callId, content: "started" }] } });
     for (const id of turns) registry(agent).end(key, id);
+  }
+  /** An event of the CLI's stream, as the key's live session gets it. */
+  async function stream(agent: AgentInstance, key: string, event: unknown): Promise<void> {
+    const { liveSessions } = (agent as unknown as { liveSessionManager: { liveSessions: Map<string, { handleEvent(event: unknown): Promise<void> }> } }).liveSessionManager;
+    await liveSessions.get(key)!.handleEvent(event);
   }
   async function reach(key: string, agentId?: string) {
     const can = async (tool: string, input: Record<string, unknown>) => (await hook(key, tool, input, agentId)).verdict !== "deny";
@@ -319,8 +358,20 @@ describe("through the Agent, on every guard", () => {
       registry(agent).end(DM, turn);
     }
     const turn = registry(agent).begin(DM, [GROUP]);
+    // Tomo's own tools cannot tell who asks, and hold the owner's agent to the group for as long.
+    expect(await reach(DM, "o"), "the owner's, on the group's turn").toEqual(OWNER);
     expect(await reach(DM, "g"), "its own turn").toEqual({ ...THE_GROUPS, own: true });
     registry(agent).end(DM, turn);
+  });
+
+  it("writes to memory around its tools stay refused for it, whatever the owner's setting says for themselves", async () => {
+    const agent = await boot();
+    (mockConfig as { memory?: unknown }).memory = { storeGuard: "off" };
+    try {
+      await start(agent, DM, [GROUP], "g");
+      const write = async (id?: string) => (await hook(DM, "Write", { file_path: join(mockConfig.workspaceDir, "memory", "groups", "telegram_-100271", "x.md"), content: "x" }, id)).verdict;
+      expect([await write(), await write("g")]).toEqual(["plain", "deny"]);
+    } finally { delete (mockConfig as { memory?: unknown }).memory; }
   });
 
   it("the same after a restart", async () => {
@@ -358,13 +409,22 @@ describe("through the Agent, on every guard", () => {
     expect((await run("toolu_main")).isError ?? false).toBe(false);
   });
 
-  it("the live session hands on which call an agent came of", async () => {
+  it("the live session hands on which call an agent came of, and which calls are answered", async () => {
     const agent = await boot();
     const scope = (agent as unknown as { subagentAudiences: SubagentAudiences }).subagentAudiences;
     const matched = vi.spyOn(scope, "matched");
-    mockSdk.responseFn = () => "ok";
-    const manager = (agent as unknown as { liveSessionManager: { liveSessions: Map<string, { onAgentStarted?: (c: string, a: string) => void }> } }).liveSessionManager;
-    manager.liveSessions.get(DM)!.onAgentStarted!("toolu_x", "a1");
-    expect(matched).toHaveBeenCalledWith(DM, "toolu_x", "a1");
+    const answered = vi.spyOn(scope, "answered");
+    await stream(agent, DM, { type: "system", subtype: "task_started", task_type: "local_agent", task_id: "a1", tool_use_id: "toolu_x" });
+    await stream(agent, DM, { type: "system", subtype: "task_started", task_type: "local_bash", task_id: "b1", tool_use_id: "toolu_y" });
+    await stream(agent, DM, { type: "user", message: { role: "user", content: [{ type: "tool_result", tool_use_id: "toolu_x", content: "ok" }] } });
+    expect(matched.mock.calls).toEqual([[DM, "toolu_x", "a1"]]);
+    expect(answered.mock.calls).toEqual([[DM, "toolu_x"]]);
+  });
+
+  it("from a group's first turn on, an agent nobody is known for is not the owner's", async () => {
+    const agent = await boot();
+    expect((await reach(DM, "old")).private).toBe(true);
+    await (agent as unknown as { handleCronMessage(m: string, key: string, o: object): Promise<boolean> }).handleCronMessage("x", DM, { audiences: [GROUP] });
+    expect((await reach(DM, "older")).private).toBe(false);
   });
 });

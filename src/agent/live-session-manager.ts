@@ -427,7 +427,7 @@ export interface LiveSessionManagerDeps {
    */
   scopedCallerKey(key: string, agentId?: string): string;
   /** Whose the key's subagents are (subagent-audiences.ts). Undefined for a key that needs none of it. */
-  subagents?(key: string): (SubagentScope & { matched(callId: string | undefined, agentId: string): void }) | undefined;
+  subagents?(key: string): (SubagentScope & { matched(callId: string | undefined, agentId: string): void; answered(callId: string): void }) | undefined;
   /** What the guard holds a barred turn of `groupKey` on session `key` to, per
    *  tool call (its policy plus live Allow-once grants). Optional: absent ⇒
    *  the policy alone. */
@@ -1554,7 +1554,7 @@ export class LiveSessionManager {
         if (session) this.observeMcpStatus(key, session, connections, "init");
       },
       onInformational: (message) => this.informationalNotices.observe(key, message),
-      ...(subagents ? { subagents, onAgentStarted: (callId: string | undefined, agentId: string) => subagents.matched(callId, agentId) } : {}),
+      ...(subagents ? { subagents, onAgentStarted: (callId: string | undefined, agentId: string) => subagents.matched(callId, agentId), onToolAnswered: (callId: string) => subagents.answered(callId) } : {}),
       onToolResult: (toolName, content, isError, turn, call) => {
         this.deps.handleToolResult?.(key, toolName, content, isError, turn, call);
       },

@@ -302,6 +302,8 @@ export interface LiveSessionSettings {
   onInformational?: (message: SDKInformationalMessage) => void;
   /** The SDK reported a subagent's start or resume: the tool call it came of, and its id. */
   onAgentStarted?: (callId: string | undefined, agentId: string) => void;
+  /** The stream has the result of this tool call. */
+  onToolAnswered?: (callId: string) => void;
 }
 
 /**
@@ -477,6 +479,7 @@ export class LiveSession implements RuntimeSession {
   private onInit: LiveSessionSettings["onInit"];
   private onInformational: LiveSessionSettings["onInformational"];
   private onAgentStarted: LiveSessionSettings["onAgentStarted"];
+  private onToolAnswered: LiveSessionSettings["onToolAnswered"];
   // Maps tool_use_id → tool name so we can label tool_result log lines
   // (the result event only carries the use id, not the original name).
   private pendingToolNames = new Map<string, string>();
@@ -518,6 +521,7 @@ export class LiveSession implements RuntimeSession {
     this.onInit = settings.onInit;
     this.onInformational = settings.onInformational;
     this.onAgentStarted = settings.onAgentStarted;
+    this.onToolAnswered = settings.onToolAnswered;
     this.recordUsage = settings.recordUsage;
     this.seenUsage = initialUsageCounters(settings.resumeFrom);
     this.committedUsage = initialUsageCounters(settings.resumeFrom);
@@ -1690,6 +1694,7 @@ export class LiveSession implements RuntimeSession {
           this.pendingToolNames.delete(tr.tool_use_id);
           this.pendingToolStarts.delete(tr.tool_use_id);
           this.subagentTypeById.delete(tr.tool_use_id);
+          try { this.onToolAnswered?.(tr.tool_use_id); } catch (err) { log.warn({ err, session: this.sessionKey }, "Tool-answered callback threw"); }
         }
         const summary = summarizeToolResult(tr.content, name);
         log.info(

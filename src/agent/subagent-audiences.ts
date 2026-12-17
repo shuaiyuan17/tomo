@@ -17,11 +17,12 @@
  *   3. the `SubagentStart` hook: the agent's id, not the call's. The CLI waits
  *      for it before the agent's first request.
  * So 1 notes the launch with its caller's audiences, 3 gives the agent an
- * entry from the launch not yet matched (of several, all their audiences
+ * entry from the launches still open (of several, all their audiences
  * together, which is never more than any of them allows), and 2, which is
  * exact but may be handled late (the stream can be held up by delivery),
- * settles it. A subagent's own launches are its audiences', so a whole tree
- * keeps those of its root. An entry is never widened after that: whoever
+ * settles it, as well as any other agent that was held to the same launch. A
+ * launch whose call has its result with no 2 before it started nothing. A subagent's own launches are its audiences', so a whole tree
+ * keeps those of its root. A settled entry is never widened: whoever
  * resumes the agent, it stays what it was.
  *
  * WHAT IS NOT KNOWN. An agent that is resumed, or makes a call, with no entry
@@ -29,7 +30,7 @@
  * turn it may be the group's, and is judged as a turn nobody can be named
  * for; on any other it is judged as before, by the turns live. An agent
  * that STARTS with no launch noted came of a tool no group's turn has (a
- * workflow), and belongs to the turns live then.
+ * workflow), and is the owner's if they ran one, else the live turns'.
  */
 import { mkdirSync, readFileSync, renameSync } from "node:fs";
 import { dirname } from "node:path";
@@ -68,6 +69,10 @@ const LAUNCH_TTL_MS = 5 * 60_000;
 const SEND_MESSAGE = "SendMessage";
 const startsAgents = (call: ToolCall): boolean => call.kind === "subagent" || call.name === "Skill" || call.name === SEND_MESSAGE;
 
+/** Stands for "from before", beside the launches an agent that was not seen to start may have come of. */
+const UNSEEN: Launch = { callId: undefined, audiences: [], at: 0 };
+const union = (lists: Iterable<string[]>): string[] => [...new Set([...lists].flat())];
+
 const idOf = (sessionKey: string, agentId: string) => `${sessionKey}\0${agentId}`;
 const text = (value: unknown): string | undefined => (typeof value === "string" && value !== "" ? value : undefined);
 
@@ -85,8 +90,10 @@ export class SubagentAudiences {
   private agents = new Map<string, AgentEntry>();
   /** `dm:` sessions that have had a group's turn. */
   private hadGroup = new Set<string>();
-  /** Entries that came of more than one possible launch, until `task_started` says which. */
-  private unsettled = new Set<string>();
+  /** Entries that are still a guess: the launches each may have come of, and whose it is if it came of none. */
+  private unsettled = new Map<string, { candidates: Map<Launch, string[]>; otherwise: string[] }>();
+  /** Sessions where the owner has run a workflow: its agents start with no launch, at any time. */
+  private ownerWorkflows = new Set<string>();
   private launches = new Map<string, Launch[]>();
   /** Calls to Tomo's own tools let through for an agent that is a group's, by session, until they run. */
   private ownToolCalls = new Map<string, Map<string, string[]>>();
@@ -113,12 +120,16 @@ export class SubagentAudiences {
 
   /**
    * What a subagent's call is judged by in place of the turns live on its
-   * session, or undefined when those are to decide: the owner's own agent,
-   * or a group's on its own session.
+   * session, or undefined when those are to decide: an agent nobody is known
+   * for where no group has been, or a group's on its own session.
    */
   audiencesOf(sessionKey: string, agentId: string): readonly string[] | undefined {
     const entry = this.agents.get(idOf(sessionKey, agentId)) ?? this.started(sessionKey, agentId, false);
-    return entry && this.foreignTo(sessionKey, entry.audiences).length > 0 ? entry.audiences : undefined;
+    if (!entry) return undefined;
+    if (this.foreignTo(sessionKey, entry.audiences).length > 0) return entry.audiences;
+    // The owner's own, and no guess: a group that has the turn now did not start it.
+    const owners = isDmSessionKey(sessionKey) && entry.audiences.every((a) => a === "dm") && !this.unsettled.has(idOf(sessionKey, agentId));
+    return owners ? entry.audiences : undefined;
   }
 
   /** {@link audiencesOf} as a registry in which that is the one live turn, so it is read by the rules of every other. */
@@ -139,52 +150,63 @@ export class SubagentAudiences {
 
   /** `SubagentStart`; with `seen` false, the first call of an agent it was not seen for. */
   started(sessionKey: string, agentId: string, seen = true): AgentEntry | undefined {
-    const id = idOf(sessionKey, agentId);
-    const known = this.agents.get(id);
+    const known = this.agents.get(idOf(sessionKey, agentId));
     if (known) return known;
-    const open = this.openLaunches(sessionKey);
-    const starts = open.filter((l) => l.to === undefined);
-    // A message to an agent that is known, or to this one by its id, says nothing about another.
-    const resumed = open.some((l) => l.to === agentId || (l.to !== undefined && this.addressed(sessionKey, l.to).length === 0));
-    if (starts.length === 0) {
-      if (seen && !resumed) return this.add({ sessionKey, agentId, audiences: this.opts.liveAudiences(sessionKey) ?? ["dm"], at: this.now() });
-      if (!this.mayBeAGroups(sessionKey)) return undefined;
-      return this.add({ sessionKey, agentId, audiences: [MIXED_AUDIENCE_KEY], at: this.now() });
+    const strict = this.mayBeAGroups(sessionKey);
+    // Seen to start, it came of a launch still open or of a tool no group has. Else it is one from before.
+    const otherwise = seen
+      ? this.ownerWorkflows.has(sessionKey) ? ["dm"] : this.opts.liveAudiences(sessionKey) ?? ["dm"]
+      : strict ? [MIXED_AUDIENCE_KEY] : undefined;
+    const candidates = new Map<Launch, string[]>();
+    for (const launch of this.openLaunches(sessionKey)) {
+      if (launch.to === undefined) candidates.set(launch, launch.audiences);
+      // A message to a known agent resumes that one. To any other: one from before.
+      else if (strict && launch.to !== "main" && (launch.to === agentId || this.addressed(sessionKey, launch.to).length === 0)) candidates.set(launch, [MIXED_AUDIENCE_KEY]);
     }
-    const audiences = [...new Set([...starts.flatMap((l) => l.audiences), ...(resumed && this.mayBeAGroups(sessionKey) ? [MIXED_AUDIENCE_KEY] : [])])];
-    if (starts.length > 1 || resumed) this.unsettled.add(id);
-    // The only one it can have come of: not a candidate for the next agent.
-    else this.launches.set(sessionKey, open.filter((l) => l !== starts[0]));
-    const only = starts.length === 1 ? starts[0]!.name : undefined;
-    return this.add({ sessionKey, agentId, audiences, ...(only ? { name: only } : {}), at: this.now() });
+    if (candidates.size === 0) return otherwise && this.add({ sessionKey, agentId, audiences: otherwise, at: this.now() });
+    if (!seen && strict) candidates.set(UNSEEN, [MIXED_AUDIENCE_KEY]);
+    const id = idOf(sessionKey, agentId);
+    this.unsettled.set(id, { candidates, otherwise: otherwise ?? ["dm"] });
+    return this.add({ sessionKey, agentId, audiences: union(candidates.values()), at: this.now() });
   }
 
   /** `task_started`: the agent the call `callId` started or resumed. */
   matched(sessionKey: string, callId: string | undefined, agentId: string): void {
-    if (callId === undefined) return;
-    const open = this.openLaunches(sessionKey);
-    const launch = open.find((l) => l.callId === callId);
+    const launch = callId === undefined ? undefined : this.openLaunches(sessionKey).find((l) => l.callId === callId);
     if (!launch) return;
-    this.launches.set(sessionKey, open.filter((l) => l !== launch));
     const id = idOf(sessionKey, agentId);
     const known = this.agents.get(id);
-    if (launch.to !== undefined) {
-      if (known && !this.unsettled.delete(id)) return;
-      // Resumed, and not known before that.
-      if (this.mayBeAGroups(sessionKey)) this.add({ sessionKey, agentId, audiences: [MIXED_AUDIENCE_KEY], at: this.now() });
+    if (!known || this.unsettled.delete(id)) {
+      const audiences = launch.to === undefined ? launch.audiences : this.mayBeAGroups(sessionKey) ? [MIXED_AUDIENCE_KEY] : undefined;
+      if (audiences) this.add({ sessionKey, agentId, audiences, ...(launch.name ? { name: launch.name } : {}), at: known?.at ?? this.now() });
       else this.agents.delete(id);
-      return;
     }
-    if (known && !this.unsettled.has(id)) return;
-    this.unsettled.delete(id);
-    this.add({ sessionKey, agentId, audiences: launch.audiences, ...(launch.name ? { name: launch.name } : {}), at: known?.at ?? this.now() });
+    this.close(sessionKey, launch);
+  }
+
+  /** The call `callId` has its result. The stream tells of the agents of a call before that, so any it has not told of are none. */
+  answered(sessionKey: string, callId: string): void {
+    const launch = (this.launches.get(sessionKey) ?? []).find((l) => l.callId === callId);
+    if (launch) this.close(sessionKey, launch);
+  }
+
+  /** `launch` is accounted for: no other agent came of it. */
+  private close(sessionKey: string, launch: Launch): void {
+    this.launches.set(sessionKey, this.openLaunches(sessionKey).filter((l) => l !== launch));
+    for (const [id, guess] of this.unsettled) {
+      if (!guess.candidates.delete(launch)) continue;
+      const entry = this.agents.get(id);
+      if (entry) this.add({ ...entry, audiences: guess.candidates.size > 0 ? union(guess.candidates.values()) : guess.otherwise });
+      if (guess.candidates.size === 0 || !entry) this.unsettled.delete(id);
+    }
   }
 
   /**
    * Notes a launch, and refuses two things an agent's own gates cannot see:
    * - a group's turn (or agent) that messages an agent which is not the
    *   group's: it would steer the owner's agent, or another group's, and the
-   *   answer holds what that one was told;
+   *   answer holds what that one was told. The conversation itself (`main`)
+   *   is one of those: a message starts a turn there that is the owner's;
    * - a call to one of Tomo's own tools by a group's agent when its turn is no
    *   longer live. Those tools judge by the turns live on the session, so they
    *   would answer it as the owner.
@@ -193,8 +215,9 @@ export class SubagentAudiences {
     return (call) => {
       const caller = this.callerOf(sessionKey, call);
       const groups = this.foreignTo(sessionKey, caller);
+      if (call.name === "Workflow" && groups.length === 0) this.ownerWorkflows.add(sessionKey);
       const callId = call.callId;
-      if (groups.length > 0 && call.name === SEND_MESSAGE && !this.mayMessage(sessionKey, groups, call)) return deny(NOT_YOUR_AGENT);
+      if (groups.length > 0 && call.name === SEND_MESSAGE && !this.mayMessage(sessionKey, caller, groups, call)) return deny(NOT_YOUR_AGENT);
       if (groups.length > 0 && call.caller?.agentId !== undefined && isOwnTool(call)) {
         if (!this.turnIsLive(sessionKey, caller)) return deny(TURN_IS_OVER);
         this.rememberOwnToolCall(sessionKey, callId, caller);
@@ -237,14 +260,11 @@ export class SubagentAudiences {
     return this.foreignTo(sessionKey, audiences).every((group) => live.includes(group));
   }
 
-  private mayMessage(sessionKey: string, groups: readonly string[], call: ToolCall): boolean {
+  private mayMessage(sessionKey: string, caller: readonly string[], groups: readonly string[], call: ToolCall): boolean {
     const to = isRecord(call.input) ? text(call.input.to) : undefined;
-    if (to === undefined) return false;
-    // A subagent's word to the conversation it came from.
-    if (to === "main") return call.caller?.agentId !== undefined;
-    const named = this.addressed(sessionKey, to);
-    // A name may have been used twice: each of them has to be the group's.
-    return named.length > 0 && named.every((e) => groups.every((g) => g !== MIXED_AUDIENCE_KEY && e.audiences.includes(g)));
+    const named = to === undefined ? [] : this.addressed(sessionKey, to);
+    // A name may have been used twice: each of them has to be the group's, and nobody's who is not asking.
+    return named.length > 0 && named.every((e) => e.audiences.every((a) => caller.includes(a)) && groups.every((g) => g !== MIXED_AUDIENCE_KEY && e.audiences.includes(g)));
   }
 
   /** The known agents `to` can mean: the one of that id, else those of that name. */
@@ -289,8 +309,9 @@ export class SubagentAudiences {
       return;
     }
     try {
-      const file = JSON.parse(raw) as { hadGroup?: unknown; agents?: unknown };
+      const file = JSON.parse(raw) as { hadGroup?: unknown; agents?: unknown; lost?: unknown };
       if (!isRecord(file) || !Array.isArray(file.hadGroup) || !Array.isArray(file.agents)) throw new Error("not the expected shape");
+      this.lost = file.lost === true;
       for (const key of file.hadGroup) if (typeof key === "string") this.hadGroup.add(key);
       for (const e of file.agents as unknown[]) {
         if (!isRecord(e) || typeof e.sessionKey !== "string" || typeof e.agentId !== "string" || !Array.isArray(e.audiences)) throw new Error("an entry is malformed");
@@ -306,6 +327,8 @@ export class SubagentAudiences {
       const aside = `${this.opts.path}.broken-${this.now()}`;
       try { renameSync(this.opts.path, aside); } catch { /* the next write replaces it */ }
       log.warn({ err, aside }, "Cannot tell whose the subagents are: the record is damaged; those from before count as nobody's");
+      // Said on disk at once: the next start finds a good file, and must not take their absence for an answer.
+      this.persist();
     }
   }
 
@@ -313,8 +336,7 @@ export class SubagentAudiences {
   private persist(): void {
     try {
       mkdirSync(dirname(this.opts.path), { recursive: true });
-      const hadGroup = this.lost ? [...new Set([...this.hadGroup, ...[...this.agents.values()].map((a) => a.sessionKey).filter(isDmSessionKey)])] : [...this.hadGroup];
-      writeJsonAtomicSync(this.opts.path, { version: 1, hadGroup, agents: [...this.agents.values()] }, { mode: 0o600 });
+      writeJsonAtomicSync(this.opts.path, { version: 1, ...(this.lost ? { lost: true } : {}), hadGroup: [...this.hadGroup], agents: [...this.agents.values()] }, { mode: 0o600 });
     } catch (err) {
       log.warn({ err, path: this.opts.path }, "Could not record whose a subagent is");
     }
@@ -322,7 +344,7 @@ export class SubagentAudiences {
 }
 
 const NOT_YOUR_AGENT =
-  "Not sent: on a group's turn you can only message a subagent that this group's turns started. The owner's agents, another group's and other sessions are out of reach here. Start a new subagent for the group instead.";
+  "Not sent: on a group's turn you can only message a subagent that this group's turns started. The owner's agents, another group's, other sessions and the main conversation are out of reach here. As a subagent, put it in your final report; else start a new subagent for the group.";
 
 const TURN_IS_OVER =
   "Not available: you were started on a group's turn, and that turn is over, so Tomo's own tools no longer answer you. Finish with the tools you have and put what should be said or saved in your final report.";

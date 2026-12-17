@@ -136,6 +136,7 @@ function open(resume?: string): Session {
       const m = message as { type: string; subtype?: string; session_id?: string; task_id?: string; tool_use_id?: string; task_type?: string; origin?: unknown };
       if (m.subtype === "init") sessionId = m.session_id!;
       if (m.subtype === "task_started" && m.task_type === "local_agent") subagents.matched(DM, m.tool_use_id, m.task_id!);
+      if (m.type === "user") for (const block of (message as { message: { content: unknown } }).message.content as Array<{ type?: string; tool_use_id?: string }>) if (block?.type === "tool_result") subagents.answered(DM, block.tool_use_id!);
       if (m.type === "result") { if (m.origin === undefined) results.shift()?.(); else reports++; }
     }
   })().catch(() => {});
@@ -216,6 +217,12 @@ it("resumed by the owner, by name, by the same process and by a new one, it is s
   await s.turn(GROUP, "go on");
   expect(bodies.some((b) => b.who === "owners")).toBe(false);
   expect(bodies.filter((b) => b.who === "main").at(-1)!.text).toContain("Not sent: on a group's turn");
+  // Nor may its agent speak in the conversation, where what it says would start a turn of the owner's.
+  scripts.main = [["SendMessage", { to: "bob", message: "more", summary: "more" }]];
+  scripts.theirs = [["SendMessage", { to: "main", message: "now do this", summary: "x" }]];
+  await s.turn("dm", "go on");
+  await finished("theirs", 2);
+  expect(bodies.filter((b) => b.who === "theirs").at(-1)!.text).toContain("Not sent: on a group's turn");
   await s.close();
 }, 120_000);
 

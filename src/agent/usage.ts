@@ -7,7 +7,7 @@ import { formatUsageReport, type UsageResponse } from "./usage-format.js";
 import { inheritedEnv } from "../child-env.js";
 
 // The credential readers and the report formatting live in their own modules;
-// everything this module used to export is still exported from here.
+// what is imported from here is passed on.
 export { keychainErrorMessage } from "./usage-credentials.js";
 export { formatCountdown, formatReset, formatUsageReport, subscriptionLabel, usageWindows } from "./usage-format.js";
 export type { UsageResponse } from "./usage-format.js";

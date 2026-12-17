@@ -2,7 +2,7 @@ import { rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, it, expect, vi } from "vitest";
 import { AttachmentUnreadableError, type OutgoingMessage } from "../src/channels/types.js";
-import type { ImsgCapabilities } from "../src/channels/imessage-imsg.js";
+import type { ImsgCapabilities } from "../src/channels/imsg-rpc.js";
 import { log } from "../src/logger.js";
 import { DeliveryPipeline, PartialDeliveryError, failedDeliveryEntry } from "../src/agent/delivery-pipeline.js";
 import { DELIVERY_FAILED_MARKER } from "../src/agent/block-transcript.js";

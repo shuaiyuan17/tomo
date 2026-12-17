@@ -45,7 +45,7 @@ import { log } from "../logger.js";
 import { errorMessage } from "../error-text.js";
 import { opencodeLoadStarts } from "../child-env.js";
 import { isDmSessionKey } from "../sessions/keys.js";
-import { opencodeRuntimeStatus, type OpencodeRuntimeStatus } from "../runtime/opencode/install.js";
+import { opencodeDataDir, opencodeRuntimeStatus, opencodeStateDir, type OpencodeRuntimeStatus } from "../runtime/opencode/install.js";
 import { withOpencodeLcmTools } from "../mcp/opencode-lcm-tools.js";
 import type { BrokenRecord, OpencodeContext, OpencodeContexts, OpencodeRuntime, OpencodeSessionRuntime } from "../runtime/opencode/index.js";
 import type { ModelRef } from "../runtime/model-ref.js";
@@ -59,19 +59,9 @@ import { buildSessionPrompt, type SessionPrompt } from "./session-prompt.js";
 import { sessionToolGates } from "./tool-gates.js";
 import { resolveGroupPolicy } from "../permissions/group-policy.js";
 
-/** Tomo's folder for everything OpenCode keeps: `runtime/` (the install), `state/`, and the folders its globals are pointed at. */
-export function opencodeDataDir(tomoHome: string): string {
-  return join(tomoHome, "data", "opencode");
-}
-
 /** Tomo's records of how it manages each OpenCode conversation's context (runtime/opencode/context-store.ts). Created on the first write. */
 export function opencodeContextDir(tomoHome: string): string {
   return join(opencodeDataDir(tomoHome), "context");
-}
-
-/** The host's own folder: the session database (sign-ins included), its config folder, its pty folder. */
-export function opencodeStateDir(tomoHome: string): string {
-  return join(opencodeDataDir(tomoHome), "state");
 }
 
 /**

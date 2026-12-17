@@ -162,7 +162,7 @@ describe("selectForcedStretch", () => {
     const times = new Map(["m1", "m2", "m3", "m4", "m5"].map((id) => [id, Date.parse("2026-12-01T10:00:00")]));
     const view = conversationView(messages, EMPTY_CONTEXT, times);
     const stretch = selectForcedStretch(messages, view, { freshTail: 2, minTail: 2, maxInputTokens: 100_000 });
-    expect(stretch).toMatchObject({ fromIdx: 0, toIdx: 2, tag: "daily 2026-12-01" });
+    expect(stretch).toMatchObject({ fromIdx: 0, toIdx: 2, tag: "daily 2026-12-01", from: "2026-12-01 10:00", to: "2026-12-01 10:00" });
     expect(selectForcedStretch(messages, view, { freshTail: 4, minTail: 4, maxInputTokens: 100_000 })).toBeNull();
   });
 });
@@ -231,6 +231,21 @@ describe("summaryInput", () => {
     const text = summaryInput(messages, view, 0, view.events.length - 1);
     expect(text).toContain("first answer");
     expect(text).not.toContain("INSTRUCTION-FILE-TEXT");
+  });
+
+  it("gives each message its local time, and cuts a long tool call and a long result", () => {
+    const input = { q: "x".repeat(400) };
+    const messages = [
+      { id: "m1", role: "assistant", content: [{ type: "tool-call", id: "c1", name: "read", input }] },
+      result("c1", "y".repeat(1_600)),
+      said("m2", "done"),
+    ];
+    const view = conversationView(messages, EMPTY_CONTEXT, new Map([["m1", new Date(2026, 11, 1, 9, 5).getTime()]]));
+    expect(summaryInput(messages, view, 0, view.events.length - 1).split("\n\n")).toEqual([
+      `[2026-12-01 09:05] assistant: [called read ${JSON.stringify(input).slice(0, 300)}… [108 more chars]]`,
+      `[2026-12-01 09:05] [tool result: ${"y".repeat(1_500)}… [100 more chars]]`,
+      expect.stringMatching(/assistant: done$/),
+    ]);
   });
 });
 

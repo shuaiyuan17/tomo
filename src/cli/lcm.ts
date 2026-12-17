@@ -3,7 +3,7 @@ import { computeContextStats, resolveTimeRange } from "../lcm/stats.js";
 import { readSummaryBlocks, withoutHeaderForPreview } from "../lcm/summary-reader.js";
 import { compactSessionChecked } from "../lcm/chain-check.js";
 import { DEFAULT_PRUNE_MIN_SIZE, pruneTools } from "../lcm/prune-tools.js";
-import { resolveBlockRange, summaryBudgetCheck, type BlockLevel } from "../lcm/blocks.js";
+import { resolveBlockRange, summaryBudgetCheck, summaryBudgetReport, type BlockLevel } from "../lcm/blocks.js";
 import { SessionStore, getSdkSessionPath } from "../sessions/store.js";
 import { compactionArchivePath } from "../sessions/transcript-names.js";
 import { existsSync } from "node:fs";
@@ -196,7 +196,6 @@ function registerBlockLevel(level: BlockLevel, periodOpt: { flag: string; desc: 
       await finish();
 
       if (result.success) {
-        const budget = summaryBudgetCheck(level, opts.summary);
         console.log(JSON.stringify({
           status: "ok",
           blockTag: resolved.blockTag,
@@ -204,12 +203,7 @@ function registerBlockLevel(level: BlockLevel, periodOpt: { flag: string; desc: 
           eventsRemoved: result.eventsRemoved,
           eventsAfter: result.eventsAfter,
           ...(result.replaced ? { replaced: result.replaced } : {}),
-          summaryTokens: budget.tokens,
-          summaryBudget: budget.budget,
-          ...(budget.overBudget ? {
-            warning: `summary is ~${budget.tokens} tokens (budget ${budget.budget} for ${level}); ` +
-              "if the period genuinely has irreducible texture this is fine, otherwise compress harder next time",
-          } : {}),
+          ...summaryBudgetReport(level, summaryBudgetCheck(level, opts.summary)),
         }));
       } else {
         console.error(JSON.stringify({ status: "error", error: result.error }));

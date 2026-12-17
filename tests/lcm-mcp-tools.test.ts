@@ -140,6 +140,20 @@ describe("lcm tools", () => {
     const res = await tool().handler({ level: "daily", period: "2026-01-01", summary: "nothing" }, {});
     expect(res.isError).toBe(true);
     expect(res.content[0]!.text).toContain("No events found for daily 2026-01-01");
+    expect(res.content[0]!.text).toContain("Period format: YYYY-MM-DD (defaults to today, local time).");
+    const refusal = async (level: string, period: string) => (await tool().handler({ level, period, summary: "nothing" }, {})).content[0]!.text;
+    expect(await refusal("weekly", "2026-W02")).toContain("YYYY-Www, ISO week (defaults to the last completed week)");
+    expect(await refusal("monthly", "2026-01")).toContain("YYYY-MM (defaults to the last completed month)");
+    expect(await refusal("yearly", "2020")).toContain("YYYY (defaults to the last completed year)");
+  });
+
+  it("says how long the summary is against its budget, and warns only over it", async () => {
+    const roll = async (period: string, summary: string) => JSON.parse((await tool().handler({ level: "daily", period, summary }, {})).content[0]!.text);
+    const over = await roll("2026-09-08", "a".repeat(8_000));
+    expect(over).toMatchObject({ summaryTokens: 2_000, summaryBudget: 1_500,
+      warning: "summary is ~2000 tokens (budget 1500 for daily); if the period genuinely has irreducible texture this is fine, otherwise compress harder next time" });
+    expect(await roll("2026-09-08", "a".repeat(400))).toMatchObject({ status: "ok", summaryTokens: 100, summaryBudget: 1_500 });
+    expect(await roll("2026-09-08", "a".repeat(400))).not.toHaveProperty("warning");
   });
 
   it("defers while background tasks run: nothing rewritten, no reload trigger, a readable reason", async () => {

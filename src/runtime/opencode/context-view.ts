@@ -53,6 +53,7 @@
  */
 import { globalFreshTailStartIdx, localDateTag, type BlockLevel, type BlockScanEvent } from "../../lcm/blocks.js";
 import { estimateTokens } from "../../lcm/stats.js";
+import { summaryStamp, toolCallText, toolResultText } from "../../lcm/summary-input.js";
 import { summaryEventText } from "../../lcm/summary-reader.js";
 import type { ContextBlock, ContextState, PruneMark } from "./context-store.js";
 
@@ -416,18 +417,6 @@ export function withBlock(messages: readonly unknown[], state: ContextState, vie
   return next;
 }
 
-const pad = (n: number): string => String(n).padStart(2, "0");
-function localStamp(time: string | undefined): string {
-  if (!time) return "?";
-  const d = new Date(time);
-  if (Number.isNaN(d.getTime())) return "?";
-  return `${localDateTag(d)} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
-}
-
-const clip = (text: string, max: number): string => (text.length <= max ? text : `${text.slice(0, max)}… [${text.length - max} more chars]`);
-const TOOL_RESULT_CHARS = 1_500;
-const TOOL_INPUT_CHARS = 300;
-
 /**
  * One message as a summary call reads it (as `renderEventForSummary` renders an SDK record).
  * An instruction file is not read at all (see INSTRUCTION FILES).
@@ -441,11 +430,11 @@ function renderMessage(message: unknown, stamp: string): string {
     const p = part as { type?: unknown; text?: unknown; name?: unknown; input?: unknown; result?: unknown } | null;
     if (p === null || typeof p !== "object") continue;
     if (p.type === "text" && typeof p.text === "string") parts.push(p.text);
-    else if (p.type === "tool-call") parts.push(`[called ${String(p.name ?? "tool")} ${clip(JSON.stringify(p.input ?? {}), TOOL_INPUT_CHARS)}]`);
+    else if (p.type === "tool-call") parts.push(toolCallText(p.name, p.input));
     else if (p.type === "tool-result") {
       const result = p.result as { type?: unknown; value?: unknown } | undefined;
       const text = typeof result?.value === "string" ? result.value : JSON.stringify(result ?? null);
-      parts.push(`[tool result: ${clip(text, TOOL_RESULT_CHARS)}]`);
+      parts.push(toolResultText(text));
     } else if (p.type === "file" || p.type === "image") parts.push("[file]");
   }
   const body = parts.join("\n").trim();
@@ -458,7 +447,7 @@ export function summaryInput(messages: readonly unknown[], view: ConversationVie
   const lines: string[] = [];
   for (let i = fromIdx; i <= toIdx; i++) {
     const span = view.spans[i]!;
-    const stamp = `[${localStamp(view.events[i]!.timestamp)}]`;
+    const stamp = `[${summaryStamp(view.events[i]!.timestamp)}]`;
     if (span.block) {
       lines.push(`${stamp} [earlier summary]\n${span.block.text}`);
       continue;
@@ -537,8 +526,8 @@ export function selectForcedStretch(messages: readonly unknown[], view: Conversa
     fromIdx,
     toIdx: end,
     ...(tag ? { tag, period: day } : {}),
-    from: localStamp(events[start]!.timestamp),
-    to: localStamp(events[end]!.timestamp),
+    from: summaryStamp(events[start]!.timestamp),
+    to: summaryStamp(events[end]!.timestamp),
     events: end - start + 1,
     label: day === undefined ? "messages with no date" : wholeDay ? `whole day ${day}` : `part of ${day}`,
   };

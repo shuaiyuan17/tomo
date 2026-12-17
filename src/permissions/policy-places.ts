@@ -8,7 +8,7 @@ import { isEnoent } from "../fs-utils.js";
 import { isRecord } from "../is-record.js";
 import { log } from "../logger.js";
 import { SHELF_DIR } from "../shelf/files.js";
-import { pathWithin, type PolicyPlaces } from "./policy-config.js";
+import { CLAUDE_FOLDER, CLI_LOADED_FILES, pathWithin, PROMPT_FILES, type PolicyPlaces } from "./policy-config.js";
 
 /**
  * Keys and sign-ins in the home directory, closed to every group with a
@@ -55,6 +55,8 @@ export interface PolicyPlacesInput {
   dataDirs: readonly string[];
   /** {@link configuredPrograms}. */
   runs?: readonly string[];
+  /** {@link programPathsAsWritten}. */
+  runsAsWritten?: readonly string[];
   /** See {@link placesFor}. */
   deep?: boolean;
   /** How many entries to look at under each starting folder. */
@@ -70,11 +72,15 @@ export function policyPlaces(input: PolicyPlacesInput): PolicyPlaces {
   const at = (p: string) => real(p) ?? p;
   const home = at(input.home ?? homedir());
   const ws = input.workspaceDir;
-  const readOnly = [join(ws, "memory"), join(ws, "home"), join(ws, ".claude"), join(ws, ".git"), join(ws, ".mcp.json")];
+  const above: string[] = [];
+  for (let dir = dirname(ws); dir !== dirname(dir); dir = dirname(dir)) above.push(dir);
+  const readOnly = [join(ws, "memory"), join(ws, "home"), join(ws, CLAUDE_FOLDER), join(ws, ".git"),
+    ...[ws, ...above].flatMap((dir) => CLI_LOADED_FILES.map((name) => join(dir, name))), ...PROMPT_FILES.map((name) => join(ws, name))];
   const closed = [
     join(ws, "memory", "private"), join(ws, "secrets"), join(ws, SHELF_DIR), ...input.dataDirs,
     ...signInPaths(input.home ?? homedir()),
   ];
+  const spelledHome = input.home ?? homedir();
   // Who can write at a link that leads to one of these decides where it leads.
   const links = [...closed, ...readOnly].flatMap((p) => placesOnTheWay(p).slice(0, -1));
   return {
@@ -83,6 +89,10 @@ export function policyPlaces(input: PolicyPlacesInput): PolicyPlaces {
     workspaceDir: at(ws),
     closed: closed.map(at),
     readOnly: readOnly.map(at),
+    asWritten: {
+      home: spelledHome, tomoHome: input.tomoHome, workspaceDir: ws, closed: [...closed], readOnly: [...readOnly],
+      runsLater: [input.installDir ?? INSTALL_DIR, ...(input.runsAsWritten ?? [])], real: (p) => p,
+    },
     // Places as they lie, never resolved here: a link's own place is one of them.
     runsLater: [at(input.installDir ?? INSTALL_DIR), ...(input.runs ?? []), ...links, ...linkedRunPlaces(home, at(input.tomoHome), join(at(ws), ".claude"), input.deep === true, input.lookAt)],
     real,
@@ -92,14 +102,16 @@ export function policyPlaces(input: PolicyPlacesInput): PolicyPlaces {
 /**
  * {@link policyPlaces} for a configuration, loaded or about to be. `deep`: look
  * for links in the home directory's hidden folders some way down, for a check
- * that decides what is saved or used; too slow for every tool call.
+ * that decides what is saved or used; too slow for every tool call. `file`: the
+ * raw config.json, to tell what is wrong as written from what the disk makes so.
  */
-export function placesFor(config: PlacesConfig, opts: { deep?: boolean } = {}): PolicyPlaces {
+export function placesFor(config: PlacesConfig, opts: { deep?: boolean; file?: Record<string, unknown> } = {}): PolicyPlaces {
   return policyPlaces({
     tomoHome: config.tomoHome,
     workspaceDir: config.workspaceDir,
     dataDirs: [join(config.tomoHome, "data"), ...(config.sessionsDir ? [config.sessionsDir] : [])],
     runs: config.programPaths ?? [],
+    runsAsWritten: opts.file ? programPathsAsWritten(opts.file, undefined, undefined, config.workspaceDir) : [],
     deep: opts.deep === true,
   });
 }
@@ -191,14 +203,23 @@ const isDir = (p: string) => { try { return statSync(p).isDirectory(); } catch {
  */
 export function configuredPrograms(file: Record<string, unknown>, env: NodeJS.ProcessEnv = process.env, home: string = homedir(), workspaceDir?: string): string[] {
   const out = new Set<string>();
-  const add = (path: string) => {
-    const full = path.replace(/^~(?=\/|$)/, home).replace(/(.)\/+$/, "$1");
-    // HOME itself says nothing; nor does the workspace, which is every group's.
-    if (pathWithin(home, full) || full === workspaceDir) return;
+  for (const full of programPathsAsWritten(file, env, home, workspaceDir)) {
     const way = placesOnTheWay(full);
     for (const place of way.slice(0, -1)) out.add(place);
     const end = way.at(-1)!;
     out.add(isDir(end) ? end : programDir(end, home, workspaceDir === undefined ? undefined : kernelRealPath(workspaceDir) ?? workspaceDir));
+  }
+  return [...out];
+}
+
+/** The paths {@link configuredPrograms} starts from, as config.json spells them. */
+export function programPathsAsWritten(file: Record<string, unknown>, env: NodeJS.ProcessEnv = process.env, home: string = homedir(), workspaceDir?: string): string[] {
+  const out = new Set<string>();
+  const add = (path: string) => {
+    const full = path.replace(/^~(?=\/|$)/, home).replace(/(.)\/+$/, "$1");
+    // HOME itself says nothing; nor does the workspace, which is every group's.
+    if (pathWithin(home, full) || full === workspaceDir) return;
+    out.add(full);
   };
   const each = (value: unknown): void => {
     if (Array.isArray(value)) for (const v of value) each(v);

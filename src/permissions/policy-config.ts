@@ -43,6 +43,8 @@ export interface GroupPolicyEntry {
   outside?: PolicyOutside;
   /** "Always allow" records by grant id. Provenance only; the paths in `files` are what counts. */
   grants?: Record<string, { path: string; access: "read" | "write"; requestId?: string; at?: string }>;
+  /** Never in the file (its schema refuses it): set at a start when a deny could not be held (config-group-policies.ts). No shell, no file tools. */
+  closed?: boolean;
 }
 
 const BOXED = { shell: "sandboxed", localhost: false, apps: false, privateMemory: "blocked", outside: "ask" } as const;
@@ -88,6 +90,8 @@ export interface PolicyProblem {
   path?: string;
   /** What conflicts and what to change, in plain English. */
   message: string;
+  /** Nothing is wrong with the entry as written: the disk as it is now makes it so (a link that leads elsewhere, or nowhere). */
+  fromDisk?: boolean;
 }
 
 /** Where things are on this machine. Every path absolute and, but for `real`, as `real` would return it. */
@@ -97,12 +101,14 @@ export interface PolicyPlaces {
   workspaceDir: string;
   /** No group ever reads or writes these: Tomo's private parts, keys, sign-ins. */
   closed: readonly string[];
-  /** Inside the workspace, but not a group's to write. */
+  /** Not a group's to write: parts of the workspace, and what the CLI loads from above it. */
   readOnly: readonly string[];
   /** Run later, outside any sandbox: start-up files, launch agents, Tomo itself. */
   runsLater: readonly string[];
   /** `path` as the kernel names it, or null when that cannot be told (a dangling link, a loop). */
   real(path: string): string | null;
+  /** The same places as they are spelled, nothing looked up: what is wrong by these is wrong as written. */
+  asWritten?: PolicyPlaces;
 }
 
 /** Compare paths the way a case-insensitive disk does: over-matching only refuses more. */
@@ -119,12 +125,26 @@ export function pathWithin(child: string, parent: string): boolean {
 
 const overlaps = (a: string, b: string) => pathWithin(a, b) || pathWithin(b, a);
 
+/** What the CLI loads by itself from the directory a session runs in and from each one above it. No group writes them. */
+export const CLI_LOADED_FILES: readonly string[] = ["CLAUDE.md", "CLAUDE.local.md", "AGENTS.md", "AGENTS.local.md", ".mcp.json"];
+/** What Tomo puts into the owner's prompt from the workspace (workspace/index.ts), and what it is told to read on its own time. Nor these. */
+export const PROMPT_FILES: readonly string[] = ["SOUL.md", "AGENT.md", "IDENTITY.md", "CONTINUITY.md"];
+/** Nor a folder of this name, anywhere (agent/group-fs-policy.ts says why). */
+export const CLAUDE_FOLDER = ".claude";
+
+/** In a `.claude` folder, but not in a worktree kept in one (`.claude/worktrees/<name>`), which is a checkout like any other. */
+function inClaudeFolder(path: string): boolean {
+  const segments = foldForCompare(path).split("/");
+  const at = segments.lastIndexOf(CLAUDE_FOLDER);
+  return at !== -1 && !(segments[at + 1] === "worktrees" && segments.length > at + 2);
+}
+
 /** Relative to the home directory: folders there that hold an owner's documents, though in `~/Library`. */
 const DOCUMENTS_IN_LIBRARY = ["Library/Mobile Documents", "Library/CloudStorage"];
 /** Relative to the home directory: not hidden, and full of things that are run. */
 const RUNS_IN_HOME = ["Library", "Applications", "bin", "go/bin"];
 /** Programs and system start-up. `/private/var/folders` holds the temp directories. */
-const SYSTEM_DIRS = ["/System", "/usr", "/bin", "/sbin", "/Library", "/Applications", "/opt", "/private/etc", "/private/var"];
+const SYSTEM_DIRS = ["/System", "/usr", "/bin", "/sbin", "/Library", "/Applications", "/opt", "/etc", "/private/etc", "/private/var"];
 const TEMP_DIRS = ["/private/var/folders", "/private/var/tmp"];
 
 /**
@@ -186,9 +206,10 @@ export function policyPathProblem(path: string, access: "read" | "write", places
   const closed = places.closed.find((dir) => pathWithin(real, dir));
   if (closed) return problem("path_closed", `is closed to every group (${closed}) whatever is listed here; remove it`);
   if (access === "read") return null;
+  const fixed = places.readOnly.find((dir) => pathWithin(real, dir));
+  if (fixed) return problem("path_read_only", `is never a group's to write (${fixed}); remove it`);
+  if (inClaudeFolder(real)) return problem("path_read_only", "is in a .claude folder, which no group writes (a skill there has its commands run outside the sandbox); remove it");
   if (pathWithin(real, places.workspaceDir)) {
-    const fixed = places.readOnly.find((dir) => pathWithin(real, dir));
-    if (fixed) return problem("path_read_only", `is never a group's to write (${fixed}); remove it`);
     const run = places.runsLater.find((dir) => pathWithin(real, dir));
     return run ? problem("write_runs_later", `is in ${run}, where files are run later outside the sandbox; remove it`) : null;
   }
@@ -207,7 +228,7 @@ function denyProblem(path: string, settings: PolicySettings, places: PolicyPlace
   if (foldForCompare(real) !== foldForCompare(typed)) return problem("deny_through_link", `goes through a link; name the real path, ${real}`);
   const memory = `${places.workspaceDir}/memory`;
   if (overlaps(real, memory)) return problem("deny_memory", "covers Tomo's memory, which reaches a group through its prompt and the memory tools, not as files; keep what is private under memory/private/ instead");
-  const loaded = [".claude", "CLAUDE.md", "SOUL.md", "AGENT.md", "IDENTITY.md", "CONTINUITY.md"].map((name) => `${places.workspaceDir}/${name}`);
+  const loaded = [CLAUDE_FOLDER, ...CLI_LOADED_FILES, ...PROMPT_FILES].map((name) => `${places.workspaceDir}/${name}`);
   if (loaded.some((file) => overlaps(real, file))) return problem("deny_loaded", "covers what Tomo loads into every conversation by itself (its prompt files, skills); take out of those files what a group should not have");
   for (const access of ["read", "write"] as const) {
     const swallowed = settings.files[access].find((dir) => {
@@ -279,15 +300,12 @@ export function groupPolicyProblems(entry: GroupPolicyEntry, places: PolicyPlace
     conflict("work_needs_directory", "preset", "files.write", `preset "work" opens no directory by itself: list the project directories in files.write`);
   }
 
-  for (const access of ["read", "write"] as const) {
-    for (const path of s.files[access]) {
-      const problem = policyPathProblem(path, access, places);
-      if (problem) out.push(problem);
-    }
-  }
-  for (const path of s.files.deny) {
-    const problem = denyProblem(path, s, places);
-    if (problem) out.push(problem);
-  }
+  const { asWritten } = places;
+  const check = (judge: (at: PolicyPlaces) => PolicyProblem | null): void => {
+    const problem = judge(places);
+    if (problem) out.push(asWritten && judge(asWritten) === null ? { ...problem, fromDisk: true } : problem);
+  };
+  for (const access of ["read", "write"] as const) for (const path of s.files[access]) check((at) => policyPathProblem(path, access, at));
+  for (const path of s.files.deny) check((at) => denyProblem(path, s, at));
   return out;
 }

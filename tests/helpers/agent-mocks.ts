@@ -430,6 +430,7 @@ export const mockConfig = {
   groupFullAccess: [] as string[],
   groupSandbox: { groups: {} },
   groupPolicies: {},
+  groupPolicyStart: { withheld: [] as unknown[], raw: undefined as string | undefined },
   steering: true,
   /** Off by default here so the pre-inbox shutdown/recording suites keep
    *  pinning the in-memory path (which is also the fallback when a write to

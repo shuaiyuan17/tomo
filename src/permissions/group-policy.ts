@@ -141,6 +141,12 @@ function barredAccess(groupKey: string, settings: GroupPolicySettings): BarredGr
   if (policy) {
     // The owner's equal has no limits of its own; where it does not count, a group with no setting.
     const s = policySettings(policy.preset === "owner" ? {} : policy);
+    if (policy.closed) {
+      return {
+        files: { everywhere: false, read: [], write: [], deny: ["/"], checked: true },
+        shell: "off", localhost: false, outside: "refuse", privateMemory: "blocked", ownerEquivalent: false,
+      };
+    }
     const unsandboxed = s.shell === "unsandboxed";
     return {
       files: { everywhere: unsandboxed, ...s.files, checked: true },

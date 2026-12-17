@@ -32,6 +32,9 @@ export const permissions = {
   unanswerable: "权限请求 {{code}} 已关闭，什么都没做：这里收不到对它的回复，网页也打不开。",
   closed: "权限请求 {{code}} 已经结束，没有任何改动。",
   policyRefused: "config.json 改了，但里面的群设置不能用，所有群继续用原来的设置：\n{{problems}}",
+  policyWithheld: "Tomo 已启动，但 groupPolicies 里有些内容和现在的磁盘对不上，先没有给：\n{{problems}}\n把目录改好，或者改 config.json，然后重启。",
+  policyWithheldClosed: "{{group}}：{{problem}}。该拦的目录现在拦不住，所以这个群暂时不能用 shell，也不能读写文件。",
+  policyWithheldDirectory: "{{group}}：{{problem}}。暂时不给这个群。",
   policyNeedsRestart: "config.json 改了哪些群等同于你本人（preset \"owner\"）：{{groups}}。重启后才生效。在那之前，刚加上的群按没有任何设置的群处理，刚去掉的群仍有你的权限。",
   alwaysUnwritable: "无法为 {{code}} 保存“总是允许”：配置文件写入失败，或者这个群的设置放不下它。请求仍然有效，可以再回复一次，或者只允许一次。",
 } satisfies Translation<typeof en>;

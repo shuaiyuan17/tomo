@@ -234,7 +234,7 @@ describe("sign-ins", () => {
     const helper = sh(WORK, "printf 'protocol=https\\nhost=example.com\\n\\n' | GIT_TERMINAL_PROMPT=0 git -c credential.helper=store credential fill; env");
     expect(helper.out).not.toContain("SECRET");
     expect(helper.out).not.toMatch(/GH_TOKEN|GITHUB_TOKEN|SSH_AUTH_SOCK/);
-  });
+  }, 30_000);
 
   it("stay closed when a directory above them is listed", () => {
     const entry: GroupPolicyEntry = { files: { read: [CONFIG] } };

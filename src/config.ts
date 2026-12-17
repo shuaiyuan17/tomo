@@ -24,7 +24,7 @@ import { isGroupSessionKey, normalizeImessageHandle } from "./sessions/keys.js";
 import { ownerSessionKey, resolveOwner, type OwnerConfig, type OwnerNotice, type OwnerSource } from "./owner.js";
 import { isListedProviderModel, isProviderModelId, OPENCODE_RUNTIME_OFF, type OpencodeRuntimeConfig } from "./runtime/model-ref.js";
 import type { GroupSandboxConfig } from "./agent/group-fs-policy.js";
-import { ownerPolicyGroups, parseGroupPolicies, type GroupPolicies } from "./config-group-policies.js";
+import { ownerPolicyGroups, startGroupPolicies, type GroupPolicies, type WithheldDirectory } from "./config-group-policies.js";
 import { configuredPrograms, placesFor } from "./permissions/policy-places.js";
 import { extraPathSchema, groupSandboxSchema, groupShellAllowlistSchema } from "./config-group-sandbox.js";
 import { errorMessage } from "./error-text.js";
@@ -393,6 +393,8 @@ export interface TomoConfig {
   groupPolicies: GroupPolicies;
   /** Where config.json has Tomo run something from (`policy-places.ts`): no group's policy may write there. */
   programPaths: string[];
+  /** What this start left out of `groupPolicies` because of the disk, and the setting it read. */
+  groupPolicyStart: { withheld: WithheldDirectory[]; raw: string | undefined };
   /** The credential broker (`src/credentials/`). Off by default: off means no
    *  tools and no inbound interception. See SECURITY.md. */
   credentialBroker: { enabled: boolean };
@@ -1665,7 +1667,7 @@ function buildConfig(): TomoConfig {
   const groupFullAccess = validated("groupFullAccess", z.array(z.string().refine(isGroupSessionKey, "must be a group session key (telegram:-100…, imessage:any;+;…)")), file.groupFullAccess, []);
   const pluginSpecs = parsePlugins(file.plugins);
   const programPaths = configuredPrograms(file, process.env, undefined, paths.workspaceDir);
-  const policies = parseGroupPolicies(file.groupPolicies, file, placesFor({ ...paths, programPaths }, { deep: true }));
+  const policies = startGroupPolicies(file.groupPolicies, file, placesFor({ ...paths, programPaths }, { deep: true, file }));
   if (!policies.ok) for (const problem of policies.problems) issues.push(`groupPolicies${problem.startsWith("[") ? "" : ": "}${problem}`);
   const groupPolicies = policies.ok ? policies.policies : {};
 
@@ -1801,6 +1803,7 @@ function buildConfig(): TomoConfig {
     groupFullAccess: [...new Set([...groupFullAccess, ...ownerPolicyGroups(groupPolicies)])],
     groupPolicies,
     programPaths,
+    groupPolicyStart: { withheld: policies.ok ? policies.withheld : [], raw: JSON.stringify(file.groupPolicies) },
     groupSandbox: validated("groupSandbox", groupSandboxSchema, file.groupSandbox, { groups: {} }),
     credentialBroker: validated("credentialBroker", z.object({ enabled: z.boolean().default(false) }), file.credentialBroker, { enabled: false }),
     lcm,

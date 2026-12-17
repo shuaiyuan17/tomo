@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { networkInterfaces, tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -24,6 +24,8 @@ import { createTomoInternalMcpServer } from "../src/mcp/internal-server.js";
 import { PERMISSION_NOT_ASKED } from "../src/mcp/permission-tools.js";
 import { SANDBOX_EXEC_PATH, SANDBOX_SHELL_PATH } from "../src/agent/bash-sandbox.js";
 import { MIXED_AUDIENCE_KEY, type TurnAudienceRegistry } from "../src/agent/audience.js";
+import { startGroupPolicies } from "../src/config-group-policies.js";
+import { placesFor } from "../src/permissions/policy-places.js";
 import { leadsToThisMachine } from "../src/agent/local-address.js";
 import type { GroupPolicyEntry } from "../src/permissions/policy-config.js";
 
@@ -253,6 +255,69 @@ describe("an edit of the file", () => {
     expect(agent.isPrivateMemoryBarred(GROUP)).toBe(false);
     await waitFor(() => expect(toOwner(tg)).toHaveLength(1));
     expect(toOwner(tg)[0]).toMatch(/restart/);
+  });
+});
+
+describe("a start on a disk that changed", () => {
+  const policies = () => ({ [GROUP]: { files: { read: [B], write: [A], deny: [join(A, "link")] } }, [OTHER]: { files: { read: [B] } } });
+  /** As config.ts hands it on when `A/link` has become a link. */
+  async function start() {
+    symlinkSync(B, join(A, "link"));
+    const raw = policies();
+    const made = startGroupPolicies(raw, {}, placesFor(mockConfig as never, { deep: true, file: { groupPolicies: raw } }));
+    if (!made.ok) throw new Error(made.problems.join("; "));
+    const env = await boot(made.policies);
+    mockConfig.groupPolicyStart = { withheld: made.withheld, raw: JSON.stringify(raw) };
+    save({ groupPolicies: raw });
+    return env;
+  }
+
+  it("closes the group whose deny cannot be held: no shell, no file, no attachment, nothing to ask; the others go on", async () => {
+    const { agent } = await start();
+    expect(await shell()).toBe("none");
+    for (const path of [join(A, "f.txt"), join(B, "f.txt"), join(mockConfig.workspaceDir, "notes", "n.md"), "/etc/hosts"]) {
+      expect(await reads(path), path).toBe(false);
+      expect(await judge(GROUP, "Write", { file_path: path, content: "x" }), path).toBe("deny");
+      expect(agent.isAttachmentBarred(GROUP, path), path).toBe(true);
+    }
+    for (const tool of ["Grep", "Glob", "LS"]) expect(await judge(GROUP, tool, { path: A, pattern: "x" }), tool).toBe("deny");
+    expect(agent.mayAskOwner(GROUP, GROUP)).toBe(false);
+    expect(agent.barredGroupAccess("task:s99", "task:s99")).toMatchObject({ shell: "off", files: { deny: ["/"] } });
+    // A turn it shares is as closed.
+    const ids = [GROUP, OTHER].map((a) => registry(agent).begin(DM, [a]));
+    expect([await shell(DM), await reads(join(B, "f.txt"), DM)]).toEqual(["none", false]);
+    for (const id of ids) registry(agent).end(DM, id);
+    // Nobody started this one; its own turn has to be looked at after the shared one.
+    const own = registry(agent).begin(GROUP, [GROUP]);
+    expect(await shell()).toBe("none");
+    registry(agent).end(GROUP, own);
+  });
+
+  it("the owner is told which group, which directory and why, once, and not again by the reload of the same file", async () => {
+    const { agent, tg } = await start();
+    await agent.start();
+    await waitFor(() => expect(toOwner(tg)).toHaveLength(1));
+    expect(toOwner(tg)[0]).toContain(GROUP);
+    expect(toOwner(tg)[0]).toContain(join(A, "link"));
+    expect(toOwner(tg)[0]).toMatch(/goes through a link/);
+    expect(await shell()).toBe("none");
+    save({ groupPolicies: policies(), model: "x" }); // an edit of something else
+    expect([await shell(), await reads(join(A, "f.txt"))]).toEqual(["none", false]);
+    expect(toOwner(tg)).toHaveLength(1);
+  });
+
+  it("a running Tomo still refuses such an edit whole, and an Always allow with it", async () => {
+    const { agent, tg } = await start();
+    save({ groupPolicies: { ...policies(), [OTHER]: { files: { read: [A] } } } });
+    expect(await shell()).toBe("none");
+    await waitFor(() => expect(toOwner(tg)).toHaveLength(1));
+    expect(mockConfig.groupPolicies).toMatchObject({ [OTHER]: { files: { read: [B] } } });
+    const asked = JSON.parse((await call(agent, OTHER, "request_permission", { path: A, access: "read", reason: "x" })).content[0].text) as { id: string };
+    expect(agent.permissionBroker.decide(asked.id, "always", "web")).toMatchObject({ ok: false });
+    // Put right and saved: in force at once.
+    rmSync(join(A, "link"));
+    save({ groupPolicies: policies() });
+    expect([await shell(), await reads(join(A, "f.txt"))]).toEqual(["sandboxed", true]);
   });
 });
 

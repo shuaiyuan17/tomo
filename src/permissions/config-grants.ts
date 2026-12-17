@@ -111,7 +111,7 @@ function updatePolicy(target: GrantTarget, groupKey: string, edit: (entry: Group
       }
       found = true;
       const changed = edit(entry);
-      const parsed = parseGroupPolicies(policies, cfg, placesFor({ ...target.live, programPaths: [...(target.live.programPaths ?? []), ...configuredPrograms(cfg, process.env, undefined, target.live.workspaceDir)] }, { deep: true }));
+      const parsed = parseGroupPolicies(policies, cfg, placesFor({ ...target.live, programPaths: [...(target.live.programPaths ?? []), ...configuredPrograms(cfg, process.env, undefined, target.live.workspaceDir)] }, { deep: true, file: cfg }));
       if (parsed.ok) next = parsed.policies;
       else if (!opts.takesAway) throw new Error(`groupPolicies would not be usable: ${parsed.problems.join("; ")}`);
       else next = withoutIt();

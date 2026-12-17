@@ -1,7 +1,7 @@
 import { afterAll, describe, expect, it } from "vitest";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { groupPolicyProblems, type GroupPolicyEntry, type PolicyPlaces } from "../src/permissions/policy-config.js";
+import { CLI_LOADED_FILES, groupPolicyProblems, PROMPT_FILES, type GroupPolicyEntry, type PolicyPlaces } from "../src/permissions/policy-config.js";
 import { configuredPrograms, policyPlaces } from "../src/permissions/policy-places.js";
 import { ownerPolicyGroups, parseGroupPolicies } from "../src/config-group-policies.js";
 import { resolveGroupPolicy, type GroupPolicySettings } from "../src/permissions/group-policy.js";
@@ -176,7 +176,7 @@ describe("directories a group may not be given", () => {
     expect(writable(true)).toEqual(["Projects"]);
     // The link to `/` is not gone into: what is found lies in this home, not all over the disk.
     const found = policyPlaces({ home, tomoHome: join(home, ".tomo"), workspaceDir: join(home, ".tomo", "workspace"), dataDirs: [], installDir: home, deep: true }).runsLater;
-    expect(found.filter((p) => !p.startsWith(home))).toEqual([]);
+    expect(found.filter((p) => !p.startsWith(home) && !p.endsWith("/AGENTS.md") /* this checkout's own, above the fixture */)).toEqual([]);
     expect(writable(false)).toEqual(["deep", "Projects"]);
     chmodSync(join(home, ".config", "locked"), 0o700);
   });
@@ -226,6 +226,13 @@ describe("directories a group may not be given", () => {
       expect(read(path)).toEqual([code]);
       expect(write(path)).toEqual([code]);
     });
+
+  it("nor, to write, what is loaded into every session: the same names the file tools and the shell are held to", () => {
+    for (const name of [...CLI_LOADED_FILES, ...PROMPT_FILES, "soul.MD"]) expect(write(`~/.tomo/workspace/${name}`), name).toEqual(["path_read_only"]);
+    for (const path of ["~/Projects/garden/.claude", "~/Projects/garden/.CLAUDE/skills", "~/.tomo/workspace/repo/.claude", "~/Projects/garden/.claude/worktrees", "~/Projects/garden/.claude/worktrees/a/.claude"]) expect(write(path), path).toEqual(["path_read_only"]);
+    expect(write("~/Projects/garden/.claude/worktrees/a")).toEqual([]);
+    expect(read("~/Projects/garden/.claude")).toEqual([]);
+  });
 
   it("a directory above a sign-in may be read (the sign-in stays closed), and the workspace is written but for its fixed parts", () => {
     expect(read("~/.config")).toEqual([]);

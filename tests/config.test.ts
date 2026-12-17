@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
-import { homedir } from "node:os";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { DEFAULT_MODEL } from "../src/models.js";
 import { configLoader, type ConfigModule } from "./helpers/config-loader.js";
@@ -566,6 +567,63 @@ describe("groupPolicies", () => {
   it("preset owner joins groupFullAccess at the start", async () => {
     const { config } = await load({ groupFullAccess: ["telegram:-1"], groupPolicies: { [G]: { preset: "owner" } } });
     expect(config.groupFullAccess).toEqual(["telegram:-1", G]);
+  });
+
+  describe("a disk that changed since the setting was written", () => {
+    const dirs = () => {
+      const root = realpathSync(mkdtempSync(join(tmpdir(), "tomo-start-")));
+      for (const dir of ["a/keys", "b", "agents/Library/LaunchAgents"]) mkdirSync(join(root, dir), { recursive: true });
+      return root;
+    };
+
+    it("starts: a directory to read or write is left out and named, the rest of the setting holds", async () => {
+      const root = dirs();
+      try {
+        symlinkSync("/Library/LaunchAgents", join(root, "now-a-link"));
+        symlinkSync(join(root, "gone"), join(root, "broken"));
+        const value = { groupPolicies: { [G]: { outside: "refuse", files: { write: [join(root, "a"), join(root, "now-a-link")], read: [join(root, "b"), join(root, "broken")], deny: [join(root, "a", "keys")] } }, "telegram:-2": { shell: "off" } } };
+        const { config, configIssues } = await load(value);
+        expect(configIssues).toEqual([]);
+        expect(config.groupPolicies).toEqual({ [G]: { outside: "refuse", files: { write: [join(root, "a")], read: [join(root, "b")], deny: [join(root, "a", "keys")] } }, "telegram:-2": { shell: "off" } });
+        expect(config.groupPolicyStart.withheld).toEqual([
+          { groupKey: G, closed: false, message: expect.stringContaining(join(root, "broken")) },
+          { groupKey: G, closed: false, message: expect.stringMatching(/now-a-link covers \/Library/) },
+        ]);
+      } finally { rmSync(root, { recursive: true, force: true }); }
+    });
+
+    it("a deny that cannot be held closes the group, and is never dropped", async () => {
+      const root = dirs();
+      try {
+        symlinkSync(join(root, "gone"), join(root, "a", "broken"));
+        symlinkSync(join(root, "b"), join(root, "a", "link"));
+        for (const deny of [join(root, "a", "broken"), join(root, "a", "link")]) {
+          const { config, configIssues } = await load({ groupPolicies: { [G]: { files: { write: [join(root, "a")], deny: [deny] } } } });
+          expect(configIssues, deny).toEqual([]);
+          expect(config.groupPolicies[G], deny).toEqual({ files: { write: [join(root, "a")], deny: [deny] }, closed: true });
+          expect(config.groupPolicyStart.withheld).toEqual([{ groupKey: G, closed: true, message: expect.stringContaining(deny) }]);
+        }
+      } finally { rmSync(root, { recursive: true, force: true }); }
+    });
+
+    it("does not start on what is wrong as written, also beside a changed disk; nor can the file say `closed` itself", async () => {
+      const root = dirs();
+      try {
+        symlinkSync(join(root, "gone"), join(root, "broken"));
+        const files = { read: [join(root, "broken")] };
+        for (const value of [
+          { groupPolicies: { [G]: { files, apps: true } } },
+          { groupPolicies: { [G]: { files }, "telegram:-2": { files: { read: ["~/.ssh"] } } } },
+          { groupPolicies: { [G]: { files } }, groupFullAccess: [G] },
+          { groupPolicies: { [G]: { files: { write: [join(root, "a")], deny: [root] } } } },
+          { groupPolicies: { [G]: { closed: false } } },
+        ]) {
+          const { config, configIssues } = await load(value);
+          expect(configIssues, JSON.stringify(value)).not.toEqual([]);
+          expect(config.groupPolicies).toEqual({});
+        }
+      } finally { rmSync(root, { recursive: true, force: true }); }
+    });
   });
 
   it("knows what the same file has Tomo run", async () => {

@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { isRecord } from "./is-record.js";
-import { groupPolicyProblems, type GroupPolicyEntry, type PolicyPlaces } from "./permissions/policy-config.js";
+import { groupPolicyProblems, type GroupPolicyEntry, type PolicyPlaces, type PolicyProblem } from "./permissions/policy-config.js";
 import { isGroupSessionKey } from "./sessions/keys.js";
 
 /**
@@ -68,7 +68,7 @@ function olderSettingsNaming(key: string, older: OlderGroupSettings): string[] {
  * the stricter one would believe it.
  */
 export function parseGroupPolicies(raw: unknown, older: OlderGroupSettings, places: PolicyPlaces):
-  { ok: true; policies: GroupPolicies } | { ok: false; problems: string[] } {
+  { ok: true; policies: GroupPolicies } | { ok: false; problems: string[]; fromDisk?: FromDisk } {
   if (raw === undefined) return { ok: true, policies: {} };
   const shape = groupPoliciesSchema.safeParse(raw);
   if (!shape.success) {
@@ -77,11 +77,42 @@ export function parseGroupPolicies(raw: unknown, older: OlderGroupSettings, plac
       return `${key === undefined ? "" : `["${key}"]`}${rest.length ? `.${rest.join(".")}` : ""}${i.path.length ? ": " : ""}${i.message}`;
     }) };
   }
-  const problems = Object.entries(shape.data).flatMap(([key, entry]) => [
-    ...olderSettingsNaming(key, older).map((name) => `["${key}"]: also named in ${name}. A group's access is set in one place: remove it from ${name}, or from groupPolicies`),
-    ...groupPolicyProblems(entry, places).map((p) => `["${key}"]: ${p.message}`),
-  ]);
-  return problems.length ? { ok: false, problems } : { ok: true, policies: shape.data };
+  const found = Object.entries(shape.data).flatMap(([groupKey, entry]) => groupPolicyProblems(entry, places).map((problem) => ({ groupKey, problem })));
+  const twice = Object.keys(shape.data).flatMap((key) => olderSettingsNaming(key, older)
+    .map((name) => `["${key}"]: also named in ${name}. A group's access is set in one place: remove it from ${name}, or from groupPolicies`));
+  const problems = [...twice, ...found.map(({ groupKey, problem }) => `["${groupKey}"]: ${problem.message}`)];
+  if (!problems.length) return { ok: true, policies: shape.data };
+  return { ok: false, problems, ...(twice.length === 0 && found.every(({ problem }) => problem.fromDisk) ? { fromDisk: { policies: shape.data, found } } : {}) };
+}
+
+/** Set when every problem comes from the disk and none from what is written. */
+interface FromDisk { policies: GroupPolicies; found: Array<{ groupKey: string; problem: PolicyProblem }> }
+
+/** What the start left out because the disk had changed, for the owner. `closed`: the group has no shell and no file tools. */
+export interface WithheldDirectory { groupKey: string; message: string; closed: boolean }
+
+/**
+ * `groupPolicies` at a start. What is wrong as written refuses it, as any
+ * setting does. What only the disk makes wrong (a link changed since, one that
+ * broke) must not keep Tomo from coming up, with nobody told: a directory to
+ * read or write is left out, and a group whose deny cannot be held is closed
+ * altogether, since nothing says any more what it was to be kept from. The
+ * running daemon's reload and an Always allow go on refusing both.
+ */
+export function startGroupPolicies(raw: unknown, older: OlderGroupSettings, places: PolicyPlaces):
+  { ok: true; policies: GroupPolicies; withheld: WithheldDirectory[] } | { ok: false; problems: string[] } {
+  const parsed = parseGroupPolicies(raw, older, places);
+  if (parsed.ok) return { ...parsed, withheld: [] };
+  if (!parsed.fromDisk) return parsed;
+  const policies = structuredClone(parsed.fromDisk.policies);
+  const withheld = parsed.fromDisk.found.map(({ groupKey, problem }): WithheldDirectory => {
+    const entry = policies[groupKey]!;
+    const list = problem.settings[0] === "files.read" ? "read" : problem.settings[0] === "files.write" ? "write" : undefined;
+    if (list) entry.files![list] = entry.files![list]!.filter((path) => path !== problem.path);
+    else entry.closed = true;
+    return { groupKey, message: problem.message, closed: list === undefined };
+  });
+  return { ok: true, policies, withheld };
 }
 
 /** The groups a policy makes the owner's equal. Decided at the start only, like `groupFullAccess`. */

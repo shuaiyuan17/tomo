@@ -121,6 +121,8 @@ export interface ResolvedSandboxPolicy {
   denyLinks?: readonly string[];
   /** Files not to be made or changed, in any spelling a case-insensitive disk opens them by. */
   writeDenyNames?: readonly string[];
+  /** A folder name nothing may be written under, wherever it is, nor made or moved into place. */
+  writeDenyFolder?: { name: string; within: readonly string[] };
   /** Every group's memory folder but the turn's own: `groupsDir` and all
    *  under it, read + write, except the subpath `ownDir` (absent: none
    *  excepted). Both as the kernel sees them. */
@@ -178,6 +180,7 @@ export function sandboxProfileText(policy: ResolvedSandboxPolicy): string {
     ]),
     ...policy.writeDenyDirs.map((dir) => `(deny file-write* ${sub(dir)})`),
     ...(policy.denyLinks ?? []).map((link) => `(deny file-write* (literal ${sandboxLiteral(link)}))`),
+    ...(policy.writeDenyFolder ? namedFolderDeny(policy.writeDenyFolder) : []),
     ...(policy.writeDenyNames ?? []).map((file) => `(deny file-write* (regex #"${anyCaseRegex(file)}"))`),
     // Other groups' memory: ONE rule over memory/groups/ with the own folder
     // carved out INSIDE the deny (`require-not`), never an allow of the own
@@ -206,14 +209,30 @@ export function sandboxProfileText(policy: ResolvedSandboxPolicy): string {
   ].join("\n");
 }
 
-/** The file `path` with its name in any case, as a profile regex. APFS opens `.mcp.json` by `.mcp.jſon` too. */
-function anyCaseRegex(path: string): string {
-  const exact = (s: string) => s.replace(/[\\^$.|?*+()[\]{}"]/g, "\\$&");
-  const name = [...basename(path)].map((c) => {
+const exactRegex = (s: string) => s.replace(/[\\^$.|?*+()[\]{}"]/g, "\\$&");
+
+/** A file's name in any case, as a profile regex. APFS opens `.mcp.json` by `.mcp.jſon` too. */
+function anyCaseName(name: string): string {
+  return [...name].map((c) => {
     const [lower, upper] = [c.toLowerCase(), c.toUpperCase()];
-    return lower === upper ? exact(c) : `(${[lower, upper, ...(lower === "s" ? ["\u017f"] : []), ...(lower === "k" ? ["\u212a"] : [])].join("|")})`;
+    return lower === upper ? exactRegex(c) : `(${[lower, upper, ...(lower === "s" ? ["\u017f"] : []), ...(lower === "k" ? ["\u212a"] : [])].join("|")})`;
   }).join("");
-  return `^${exact(dirname(path))}/${name}$`;
+}
+
+/** The write denies of {@link ResolvedSandboxPolicy.writeDenyFolder}. */
+function namedFolderDeny({ name, within }: { name: string; within: readonly string[] }): string[] {
+  const folder = `${anyCaseName(name)}(/|$)`;
+  const anywhere = `(regex #"/${folder}")`;
+  return [
+    within.length === 0 ? `(deny file-write* ${anywhere})`
+      : `(deny file-write* (require-all ${anywhere} ${within.map((dir) => `(require-not (subpath ${sandboxLiteral(dir)}))`).join(" ")}))`,
+    ...within.map((dir) => `(deny file-write* (regex #"^${exactRegex(dir)}/(.*/)?${folder}"))`),
+  ];
+}
+
+/** The file `path` with its name in any case ({@link anyCaseName}). */
+function anyCaseRegex(path: string): string {
+  return `^${exactRegex(dirname(path))}/${anyCaseName(basename(path))}$`;
 }
 
 /** The read, write and link denies of {@link ResolvedSandboxPolicy.otherGroups}. */
@@ -595,7 +614,7 @@ export function sandboxedBashCommand(
   }
   // `kernelRealPath` gave where each of them ends; the links on the way are held too.
   const denyLinks = [...new Set([...policy.denyDirs, ...policy.writeDenyDirs, ...policy.denyPrefixes.map((p) => dirname(p)), ...(og ? [og.groupsDir] : [])]
-    .flatMap((dir) => placesOnTheWay(dir).slice(0, -1)))];
+    .flatMap((dir) => placesOnTheWay(dir).slice(0, -1)).concat(policy.writeDenyLinks ?? []))];
   const writeDenyNames: string[] = [];
   for (const file of policy.writeDenyFiles ?? []) {
     const dir = kernelRealPath(dirname(file));
@@ -617,6 +636,7 @@ export function sandboxedBashCommand(
       ...(policy.localhost === true ? { localhost: true } : {}),
       denyLinks,
       writeDenyNames,
+      ...(policy.writeDenyFolder ? { writeDenyFolder: policy.writeDenyFolder } : {}),
       ...(otherGroups ? { otherGroups } : {}),
     }));
   } catch {

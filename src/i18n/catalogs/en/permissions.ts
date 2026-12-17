@@ -37,6 +37,9 @@ export const permissions = {
   unanswerable: "Permission request {{code}} is closed and nothing was done: a reply to it can't be matched here, and the web page is not available.",
   closed: "Permission request {{code}} is no longer open. Nothing changed.",
   policyRefused: "config.json changed, but its group settings cannot be used, so what was in force for every group stays:\n{{problems}}",
+  policyWithheld: "Tomo started, but part of groupPolicies no longer fits what is on disk, so it was left out:\n{{problems}}\nPut the directory right or change config.json, then restart.",
+  policyWithheldClosed: "{{group}}: {{problem}}. What it was to be kept from can't be held, so this group has no shell and no file access for now.",
+  policyWithheldDirectory: "{{group}}: {{problem}}. It is not given to this group for now.",
   policyNeedsRestart: "config.json changed which groups are treated as you (preset \"owner\"): {{groups}}. That takes effect after a restart. Until then, a group just added keeps the limits of a group with no setting, and one just removed keeps your access.",
   alwaysUnwritable: "Could not save \"always allow\" for {{code}}: the config file could not be written, or this group's policy cannot hold it. The request is still open; reply again, or allow once.",
 } as const;

@@ -201,13 +201,14 @@ export function sdkOptions(
     ? { type: "custom" as const, prompt: promptBlocks, snapshot: false }
     : promptBlocks;
 
+  // A session a group steers, on either prompt made for that.
+  const groupSteered = sessionPrompt.sharedVariant || (isGroup && !fullAccessSession(sessionContext?.sessionKey));
   const sdkEnv = buildSdkEnv({
     disableAutoCompact: shouldDisableAutoCompact,
     model: effectiveModel,
     sessionKey: sessionContext?.sessionKey,
     unattended,
-    // A session a group steers, on either prompt made for that.
-    groupSteered: sessionPrompt.sharedVariant || (isGroup && !fullAccessSession(sessionContext?.sessionKey)),
+    groupSteered,
   });
   // Thinking DISPLAY is the model-side half of config.showThinking: with
   // `display: "omitted"` the SDK strips the *reasoning* out of `thinking` blocks
@@ -308,6 +309,11 @@ export function sdkOptions(
       // an unstripped index into group sessions if pointed at ours, and its
       // extract/dream passes are gated by server flags we cannot see.
       autoMemoryEnabled: false,
+      // The commands in a skill (`!`…``) are run by the CLI itself, outside the
+      // sandbox and past the tool hook, with the call's arguments pasted in:
+      // `args: "; …"` to one of the owner's own skills ran anything. The
+      // skill's text still works; its commands are left for the shell.
+      ...(groupSteered ? { disableSkillShellExecution: true } : {}),
       // claude.ai connectors (Gmail, Calendar, Drive, Claude Docs, ...) ride
       // the CLI's claude.ai login, not our mcpServers — `mcpServers: {}`
       // would not drop them. They reach the owner's private accounts, so a

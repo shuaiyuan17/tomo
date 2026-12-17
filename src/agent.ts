@@ -1098,6 +1098,20 @@ export class Agent {
     return opts.once ? this.permissionBroker.withOnceGrants(access, groupKey, sessionKey) : access;
   }
 
+  /** What this start left out of `groupPolicies` because the disk had changed (config-group-policies.ts). */
+  private tellWithheldDirectories(): void {
+    const withheld = config.groupPolicyStart?.withheld ?? [];
+    if (withheld.length === 0) return;
+    const t = ownerT("permissions");
+    const lines = withheld.slice(0, 10).map(({ groupKey, message, closed }) => {
+      const vars = { group: this.sessions.getEntry(groupKey)?.chatTitle || groupKey, problem: message };
+      return closed ? t("policyWithheldClosed", vars) : t("policyWithheldDirectory", vars);
+    });
+    log.warn({ withheld }, "Part of groupPolicies does not fit what is on disk and was left out");
+    this.sendNotification(t("policyWithheld", { problems: lines.join("\n") }))
+      .catch((err) => log.warn({ err }, "Could not tell the owner about groupPolicies"));
+  }
+
   /** May a turn of `groupKey` put something its policy does not cover to the owner? */
   mayAskOwner(sessionKey: string, groupKey: string): boolean {
     return this.barredGroupAccess(sessionKey, groupKey, { once: false }).outside === "ask";
@@ -4251,6 +4265,7 @@ export class Agent {
     } catch (err) {
       log.warn({ err }, "Could not reconcile the permission ledger");
     }
+    this.tellWithheldDirectories();
     this.startMcpTokenRefreshSweep();
     this.startMemoryHistorySweep();
     this.archiveImageStrip = startArchiveImageStripSweep({

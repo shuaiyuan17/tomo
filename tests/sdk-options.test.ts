@@ -87,6 +87,11 @@ describe("sdkOptions keeps the CLI's own CLAUDE.md loading out of a session a gr
     expect(loads({ sessionKey: "task:s1", subsession: { staticPrompt: "x", groupScope: false } } as never)).toBe(true);
     expect(loads()).toBe(true);
   });
+  it("nor does the CLI run a skill's commands there, with a group's arguments in them", () => {
+    resetConfig();
+    const off = (context: Parameters<typeof sdkOptions>[3]) => (sdkOptions(internalServer, undefined, undefined, context).settings as { disableSkillShellExecution?: boolean }).disableSkillShellExecution;
+    expect([off({ sessionKey: "telegram:-100123" }), off({ sessionKey: "dm:shuai", sharedPrompt: true }), off({ sessionKey: "dm:shuai" })]).toEqual([true, true, undefined]);
+  });
   it("a group with the owner's reach keeps it", () => {
     resetConfig({ groupFullAccess: ["telegram:-100123"] } as never);
     expect(loads({ sessionKey: "telegram:-100123" })).toBe(true);

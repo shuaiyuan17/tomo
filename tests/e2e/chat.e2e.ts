@@ -180,8 +180,8 @@ it("silently reloads the first history page after rotation invalidates a cursor"
     if (value.pathname.endsWith("/messages") && !value.search) firstPages++;
   });
   await page.reload();
-  // Wait for the initial snapshot's debounced refresh before introducing a
-  // rotation. Otherwise that unrelated refresh can hide a broken 409 handler.
+  // Wait for the first page before introducing a rotation. The initial snapshot
+  // no longer reads it a second time, so only the 409 handler can reload it.
   await browserExpect.poll(() => firstPages).toBeGreaterThanOrEqual(1);
   await browserExpect(page.getByRole("button", { name: "Load earlier messages" })).toBeVisible();
   let staleStatus = 0;

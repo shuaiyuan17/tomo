@@ -17,7 +17,7 @@
  *   3. the `SubagentStart` hook: the agent's id, not the call's. The CLI waits
  *      for it before the agent's first request.
  * So 1 notes the launch with its caller's audiences, 3 gives the agent an
- * entry from the launches not yet matched (of several, all their audiences
+ * entry from the launch not yet matched (of several, all their audiences
  * together, which is never more than any of them allows), and 2, which is
  * exact but may be handled late (the stream can be held up by delivery),
  * settles it. A subagent's own launches are its audiences', so a whole tree
@@ -153,6 +153,8 @@ export class SubagentAudiences {
     }
     const audiences = [...new Set([...starts.flatMap((l) => l.audiences), ...(resumed && this.mayBeAGroups(sessionKey) ? [MIXED_AUDIENCE_KEY] : [])])];
     if (starts.length > 1 || resumed) this.unsettled.add(id);
+    // The only one it can have come of: not a candidate for the next agent.
+    else this.launches.set(sessionKey, open.filter((l) => l !== starts[0]));
     const only = starts.length === 1 ? starts[0]!.name : undefined;
     return this.add({ sessionKey, agentId, audiences, ...(only ? { name: only } : {}), at: this.now() });
   }

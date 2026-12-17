@@ -528,6 +528,7 @@ function server(key: string, turn: { ownFullPrompt: boolean }) {
   const agent = {
     isPrivateMemoryBarred: () => !turn.ownFullPrompt,
     isOwnAudienceTurn: () => turn.ownFullPrompt,
+    ownToolRefusal: () => null,
     scopedCallerKey: (k: string) => k,
     turnOwnerMessages: () => [],
     memoryOriginFor: () => undefined,

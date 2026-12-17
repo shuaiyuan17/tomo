@@ -10,7 +10,7 @@ import { isEnoent } from "../fs-utils.js";
 import { log } from "../logger.js";
 import { CLAUDE_FOLDER, CLI_LOADED_FILES, pathWithin, policyPathProblem, PROMPT_FILES, type PolicyPlaces } from "../permissions/policy-config.js";
 import { signInPaths } from "../permissions/policy-places.js";
-import { groupTempPrefix, sharedCliTempDir } from "./group-temp.js";
+import { groupTempPrefix, sharedCliTempDirs } from "./group-temp.js";
 import { SHELF_DIR } from "../shelf/files.js";
 
 /**
@@ -473,7 +473,7 @@ export function groupPathPolicy(input: GroupPathPolicyInput): GroupPathPolicy {
       join(home, ".ssh"),
       ...links.targets,
       // Closed also inside a directory the owner listed: other conversations' command output.
-      ...(input.ownTempDir !== undefined && !(input.ownTempDir && isInside(input.ownTempDir, realOrSpelled(sharedCliTempDir()))) ? [sharedCliTempDir()] : []),
+      ...(input.ownTempDir === undefined ? [] : sharedCliTempDirs().filter((dir) => !(input.ownTempDir && isInside(input.ownTempDir, realOrSpelled(dir))))),
       ...(input.checked ? signInPaths(home) : []),
       ...(input.entry?.deny ?? []).map(expandTilde),
     ],
@@ -619,7 +619,7 @@ function writeDenial(p: string, cwd: string, r: ResolvedGroupPathPolicy): string
   }
   // Nor is a directory ABOVE a denied path: overwriting or replacing it would
   // move the protected tree out from under its name.
-  if ([...r.deny, ...r.writeDeny].some((d) => isInside(d, s.spelled) || isInside(d, s.real))) return `${p} contains a protected path and is not writable from a group turn`;
+  if ([...r.deny, ...r.writeDeny, ...(r.otherTemps ? [r.otherTemps.prefix] : [])].some((d) => isInside(d, s.spelled) || isInside(d, s.real))) return `${p} contains a protected path and is not writable from a group turn`;
   if (!inAllow(s, r.write)) return `${p} is outside what this group may write`;
   return null;
 }

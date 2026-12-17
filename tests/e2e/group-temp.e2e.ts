@@ -15,7 +15,7 @@ const home = vi.hoisted(() => {
 
 import { createSdkMcpServer, query, tool, type SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import { config } from "../../src/config.js";
-import { groupTempDir, sharedCliTempDir } from "../../src/agent/group-temp.js";
+import { groupTempDir, sharedCliTempDirs } from "../../src/agent/group-temp.js";
 import { sdkOptions, type SessionContext } from "../../src/agent/sdk-options.js";
 import { resolveGroupPolicy } from "../../src/permissions/group-policy.js";
 
@@ -76,7 +76,7 @@ beforeAll(async () => {
 afterAll(() => {
   server.close();
   const slug = config.workspaceDir.replace(/[^A-Za-z0-9]/g, "-");
-  for (const dir of [home, groupTempDir(GROUP)!, groupTempDir(OTHER)!, join(sharedCliTempDir(), slug)]) rmSync(dir, { recursive: true, force: true });
+  for (const dir of [home, groupTempDir(GROUP)!, groupTempDir(OTHER)!, join(sharedCliTempDirs()[0]!, slug)]) rmSync(dir, { recursive: true, force: true });
 });
 
 /** One turn of `key`: what each conversation in it was answered, tool by tool. */
@@ -112,7 +112,7 @@ it.runIf(mac)("a group's own session reads its background output and its subagen
   let got = await turn(DM, { main: [background("owner-secret"), ...waitThenRead()] });
   const owners = named;
   expect(got.main!.join("\n").match(/owner-secret/g)).toHaveLength(2);
-  expect(owners.startsWith(sharedCliTempDir())).toBe(true);
+  expect(owners.startsWith(sharedCliTempDirs()[0]!)).toBe(true);
   await turn(OTHER, { main: [background("other-secret"), ...waitThenRead()] });
   const others = named;
 

@@ -266,7 +266,7 @@ function otherTempsDeny({ prefix, own }: NonNullable<ResolvedSandboxPolicy["othe
 
 /** Every directory above a denied path (prefixes: above their directory, and
  *  that directory itself), deduplicated, `/` included. */
-export function denyAncestors(policy: Pick<ResolvedSandboxPolicy, "denyDirs" | "denyPrefixes" | "writeDenyDirs" | "otherGroups" | "denyLinks" | "writeDenyNames">): string[] {
+export function denyAncestors(policy: Pick<ResolvedSandboxPolicy, "denyDirs" | "denyPrefixes" | "writeDenyDirs" | "otherGroups" | "otherTemps" | "denyLinks" | "writeDenyNames">): string[] {
   const out = new Set<string>();
   const climb = (start: string) => {
     let cur = start;
@@ -282,6 +282,8 @@ export function denyAncestors(policy: Pick<ResolvedSandboxPolicy, "denyDirs" | "
     if (parent !== dir) climb(parent);
   }
   for (const prefix of policy.denyPrefixes) climb(dirname(prefix));
+  // The same for the directory the groups' temp directories lie in, which a group may have been given to write.
+  if (policy.otherTemps) climb(dirname(policy.otherTemps.prefix));
   // memory/groups/ itself is inside its own deny; what is above it may not be
   // renamed either, or `mv memory m && cat m/groups/<other>/x` walks out.
   if (policy.otherGroups) {

@@ -1,6 +1,6 @@
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import type { GateDecision } from "../src/runtime/tool-gate.js";
 import type { GroupPolicyEntry } from "../src/permissions/policy-config.js";
@@ -30,7 +30,7 @@ vi.mock("../src/logger.js", () => ({ log: { info: vi.fn(), warn: vi.fn(), error:
 const { assessGroupPermission, attachmentBarredFor, privateMemoryGate } = await import("../src/agent/private-memory-guard.js");
 const { claudeToolCall } = await import("../src/agent/claude-tool-call.js");
 const { SANDBOX_EXEC_PATH, SANDBOX_SHELL_PATH } = await import("../src/agent/bash-sandbox.js");
-const { groupTempDir, sharedCliTempDir } = await import("../src/agent/group-temp.js");
+const { groupTempDir, sharedCliTempDirs } = await import("../src/agent/group-temp.js");
 const { resolveGroupPolicy } = await import("../src/permissions/group-policy.js");
 const { defaultTempDirs } = await import("../src/agent/group-fs-policy.js");
 const { sandboxRunsHere } = await import("./helpers/sandbox-exec.js");
@@ -56,7 +56,7 @@ beforeEach(() => {
   for (const dir of [own, theirs]) mkdirSync(dir, { recursive: true });
   const tmp = mkdtempSync(join(TMP, "tomo-group-temp-test-"));
   const user = mkdtempSync(join(USER_TEMP, "tomo-group-temp-test-"));
-  const cli = join(TMP, basename(sharedCliTempDir()), `tomo-group-temp-test-${process.pid}`);
+  const cli = join(TMP, basename(sharedCliTempDirs()[0]!), `tomo-group-temp-test-${process.pid}`);
   made.push(tmp, user, cli);
   shared = { tmp: put(join(tmp, "out.log")), user: put(join(user, "out.log")), cli: put(join(cli, "session", "tasks", "b1.output")) };
   mkdirSync(fx.ws, { recursive: true });
@@ -113,7 +113,7 @@ describe("what other conversations leave in the shared temp directories", () => 
       expect(r.out, path).toBe("ran\n");
       expect(readFileSync(path, "utf8"), path).toBe("SECRET\n");
     }
-    expect(sh(`ls /tmp /private/tmp '${USER_TEMP}' '${sharedCliTempDir()}'; find /private/tmp '${USER_TEMP}' -maxdepth 1 -name '*.log' -exec cat {} +`).out).not.toMatch(/tomo-group-temp-test|SECRET|^-/m);
+    expect(sh(`ls /tmp /private/tmp '${USER_TEMP}' '${sharedCliTempDirs()[0]!}'; find /private/tmp '${USER_TEMP}' -maxdepth 1 -name '*.log' -exec cat {} +`).out).not.toMatch(/tomo-group-temp-test|SECRET|^-/m);
     // A session that starts later.
     const later = join(dirname(dirname(dirname(shared.cli))), `later-${process.pid}`);
     made.push(later);
@@ -147,6 +147,9 @@ describe("what other conversations leave in the shared temp directories", () => 
     expect([shared.user, mine, another, join(later, "x")].map((path) => tool("Read", path, entry))).toEqual([true, true, false, false]);
     expect([shared.user, mine, another, join(later, "x")].map((path) => tool("Write", path, entry))).toEqual([true, true, false, false]);
     expect([own, theirs, USER_TEMP].map((path) => tool("Grep", path, entry))).toEqual([true, false, false]);
+    // Moving the directory they lie in would take them out from under the rule. Not the real one, in case it works.
+    const profile = command("true", entry);
+    for (const dir of [USER_TEMP, dirname(USER_TEMP)]) expect(profile, dir).toContain(`(deny file-write* (literal "${dir}"))`);
     // Nor can the owner be asked for one.
     expect(assessGroupPermission(undefined, another, "read", GROUP, true).verdict).toBe("never");
   });
@@ -178,7 +181,7 @@ describe("the directory itself", () => {
   });
 });
 
-describe.runIf(runs)("the tools that use one", () => {
+describe.runIf(runs)("the tools that use one", { timeout: 60_000 }, () => {
   // `diff` and `ed` cannot take away what they made in /tmp: this run's, by what is in them.
   const left = () => readdirSync("/private/tmp").filter((name) => /^(diff\.\w{8}|ed\.\w{6})$/.test(name));
   let before: string[] = [];
@@ -193,6 +196,19 @@ describe.runIf(runs)("the tools that use one", () => {
     const r = sh(script);
     expect(`${r.status} ${r.out}`, `${script}\n${r.err}`).toMatch(typeof expected === "string" ? `0 ${expected}` : expected);
   };
+
+  it("the directory the groups' lie in cannot be moved away by one that may write it", () => {
+    const elsewhere = realpathSync.native(mkdtempSync(join(USER_TEMP, "tomo-group-temp-test-")));
+    made.push(elsewhere);
+    const real = process.env.TMPDIR;
+    process.env.TMPDIR = join(elsewhere, "T");
+    mkdirSync(process.env.TMPDIR);
+    try {
+      put(join(groupTempDir(OTHER)!, "b.output"));
+      const entry: GroupPolicyEntry = { files: { write: [elsewhere] } };
+      expect(sh(`mv '${elsewhere}/T' ./moved; mv '${elsewhere}/T' '${elsewhere}/moved'; cat ./moved/*/b.output '${elsewhere}'/moved/*/b.output; touch '${elsewhere}/T/fine' && echo ran`, entry).out).toBe("ran\n");
+    } finally { process.env.TMPDIR = real; }
+  });
 
   it("the shell: $TMPDIR, mktemp, here-documents, process substitution", () => {
     ok('echo x > "$TMPDIR/a" && cat "$TMPDIR/a"', "x\n");

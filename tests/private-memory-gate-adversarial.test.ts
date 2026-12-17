@@ -55,7 +55,7 @@ import {
 } from "./helpers/private-memory-fixture.js";
 import type { GateDecision, ToolCall, ToolCallKind, ToolCaller } from "../src/runtime/tool-gate.js";
 
-import { sharedCliTempDir } from "../src/agent/group-temp.js";
+import { sharedCliTempDirs } from "../src/agent/group-temp.js";
 // The real module, for the fixture tree and the golden file: `node:fs` is mocked below.
 const realFs = createRequire(import.meta.url)("node:fs") as typeof import("node:fs");
 
@@ -111,7 +111,7 @@ const SYSTEM_DIRS = ["/usr", "/bin", "/sbin", "/System", "/Library", "/opt", "/p
 
 /** The root as the profile's regex rule spells it. */
 const rootInRegex = fx.root.replace(/[\\^$.|?*+()[\]{}"]/g, "\\$&");
-const unroot = (text: string): string => text.split(fx.root).join("<ROOT>").split(rootInRegex).join("<ROOT>").replaceAll(sharedCliTempDir(), "<CLI_TMP>");
+const unroot = (text: string): string => text.split(fx.root).join("<ROOT>").split(rootInRegex).join("<ROOT>").replaceAll(sharedCliTempDirs()[0]!, "<CLI_TMP>");
 
 /**
  * A sandbox profile with what differs by machine taken out: a system

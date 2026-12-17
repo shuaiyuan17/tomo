@@ -55,9 +55,14 @@ export function groupTempPrefix(own: string | null): string | null {
   }
 }
 
-/** Where the CLI keeps the files of every session that was given no directory of its own. */
-export function sharedCliTempDir(): string {
-  return join(process.env.CLAUDE_CODE_TMPDIR ?? "/private/tmp", `claude-${process.getuid?.() ?? 0}`);
+/**
+ * Where the CLI keeps the files of every session that was given no directory
+ * of its own: those of other Claude sessions of this user, and Tomo's own when
+ * it was started with a `CLAUDE_CODE_TMPDIR`.
+ */
+export function sharedCliTempDirs(): string[] {
+  const name = `claude-${process.getuid?.() ?? 0}`;
+  return [...new Set(["/private/tmp", process.env.CLAUDE_CODE_TMPDIR || "/private/tmp"])].map((dir) => join(dir, name));
 }
 
 /**

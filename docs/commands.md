@@ -60,7 +60,7 @@ These are answered by Tomo itself, without a model call. In a group, only the ow
 | `/s` | Sub-sessions (when `subsessions` is on; owner's Telegram or iMessage DM): `/s` lists them, `/s s3` (or `/s 3`) shows one, `/s s3 <message>` talks to it, `/s s3 stop` / `start` / `done` / `model <name>` |
 | `/tasks` | List this chat's running tasks and the last 5 finished today (`/tasks all`: all of today). `/task` works too |
 | `/todo` | List this chat's open todos; `/todo add <text>`, `/todo done <id>`, `/todo drop <id> [reason]`, `/todo all` |
-| `/cost` | Show current-session cost for 1d / 7d / 1mo |
+| `/cost` | Show current-session cost for 1d / 7d / 1mo; in the owner's DM, also the total of all sessions and tasks |
 | `/usage` | Show Claude subscription usage limits (5-hour and weekly windows + reset countdowns) |
 | `/pet` | Check Tomo's pet's mood, growth stage, and stats |
 | `/summon` | (groups) Pull your main DM session into this group temporarily |

@@ -37,6 +37,7 @@ function server(key: string, barred: () => boolean, steering?: () => string, par
   const agent = {
     isPrivateMemoryBarred: barred,
     isOwnAudienceTurn: () => !barred(),
+    ownToolRefusal: () => null,
     scopedCallerKey: (k: string) => steering?.() ?? k,
     fullAccessGroup: () => undefined,
     turnOwnerMessages: () => [],

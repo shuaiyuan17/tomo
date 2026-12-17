@@ -204,8 +204,8 @@ export const MONITOR_TOOL = "Monitor";
  * None of them is needed in a group; tomo's own `schedule_create`, which
  * records the caller's scope, is the way to schedule from one.
  *
- * (Background subagents and background shells started by a summoned turn are
- * a separate, architectural problem — audit P0-4 — tracked in its own PR.)
+ * (A background subagent keeps the audiences of the turn that started it,
+ * subagent-audiences.ts; a background shell keeps its sandbox.)
  *
  * Returns the denial text, or null when the call may proceed.
  */
@@ -280,7 +280,7 @@ export const WORKTREE_DENIAL =
  *  this guard is not scoped to the main thread. */
 export function privateMemoryGate(
   sessionKey: string | undefined,
-  bar: () => PrivateMemoryBar | null,
+  bar: (agentId?: string) => PrivateMemoryBar | null,
   pluginDirs: () => readonly string[] = () => [],
   /**
    * The group's access this call is judged by. `once`: may this call use the
@@ -288,7 +288,7 @@ export function privateMemoryGate(
    * (see {@link callMayUseOnceGrants}); a getter that has no such grants ignores it.
    */
   groupAccess: BarredGroupAccessFor = () => undefined,
-  scopedCallerKey: () => string | undefined = () => undefined,
+  scopedCallerKey: (agentId?: string) => string | undefined = () => undefined,
   /** Told of each sandboxed shell command and each file-tool call the group
    *  policy refuses: the card of a later `request_permission` shows it as the
    *  trigger. Observational only; it decides nothing. */
@@ -309,15 +309,18 @@ export function privateMemoryGate(
   // Derived from the same constant the query option uses (setting-sources.ts) —
   // the list must not be able to drift.
   const settingsFiles = loadedSettingsFiles(config.workspaceDir);
-  const ownGroupFor = (reason: PrivateMemoryBar): string | undefined =>
-    reason === "group-session" && taskGroup ? taskGroup.key : groupKeyFor(reason, sessionKey, scopedCallerKey);
   // A gate that throws refuses the call (the adapter's entry says
   // `onFailure: "block"`): nothing here is caught and turned into an allow.
   return (call: ToolCall): GateDecision | Promise<GateDecision> => {
     // Cheap check first: `bar()` is a map lookup, the predicates below
     // can hit the filesystem. Order does not affect the outcome.
-    const reason = bar();
+    // A subagent is judged by the turn that started it, not by those live now (subagent-audiences.ts).
+    const agentId = call.caller?.agentId;
+    const reason = bar(agentId);
     if (!reason) return ALLOW;
+    const steering = (): string | undefined => scopedCallerKey(agentId);
+    const ownGroupFor = (why: PrivateMemoryBar): string | undefined =>
+      why === "group-session" && taskGroup ? taskGroup.key : groupKeyFor(why, sessionKey, steering);
     // By NAME: these are single tools of one runtime, and no kind describes them.
     const outlives = barredToolDenial(call.name, reason);
     if (outlives) {
@@ -333,7 +336,7 @@ export function privateMemoryGate(
     }
     // Outside the sandbox, so no rule below holds an MCP server: it is the group's, or it is refused.
     if (isMcpCall(call)) {
-      const access = groupAccessFor(reason, sessionKey, (groupKey) => groupAccess(groupKey, { once: false }), scopedCallerKey)?.access;
+      const access = groupAccessFor(reason, sessionKey, (groupKey) => groupAccess(groupKey, { once: false, agentId }), steering)?.access;
       const refused = mcpDenial(call, access?.mcpServers ?? [], [...Object.keys(config.mcpServers ?? {}), ...projectMcpServers(config.workspaceDir)]);
       if (refused) {
         log.warn({ key: sessionKey, tool: call.name, bar: reason }, "Blocked an MCP server that is not open to this group");
@@ -342,19 +345,19 @@ export function privateMemoryGate(
     }
     const isShell = call.kind === "shell";
     if (call.name === "WebFetch" || call.name === "webfetch") {
-      const access = groupAccessFor(reason, sessionKey, (groupKey) => groupAccess(groupKey, { once: false }), scopedCallerKey)?.access;
+      const access = groupAccessFor(reason, sessionKey, (groupKey) => groupAccess(groupKey, { once: false, agentId }), steering)?.access;
       // `localhost` off is the policy's word for every way there, and this tool is not in the sandbox.
       if (access?.files.checked && !access.localhost) return webFetchDecision(call);
     }
     const once = callMayUseOnceGrants(call);
-    const accessFor = (groupKey: string) => groupAccess(groupKey, { once });
+    const accessFor = (groupKey: string) => groupAccess(groupKey, { once, agentId });
     if (isShell) {
       // A turn belonging to an allowlisted group runs its shell UNSANDBOXED.
       // That is full trust, not a narrower hole: the Read/Edit/Glob/Grep/
       // MEDIA denials below still fire, but an unsandboxed shell can read
       // the same paths, so allowlisting a group hands its participants the
       // owner's private memory through Bash.
-      const group = groupAccessFor(reason, sessionKey, accessFor, scopedCallerKey);
+      const group = groupAccessFor(reason, sessionKey, accessFor, steering);
       if (group?.access.shell === "off") {
         log.warn({ key: sessionKey, tool: call.name, bar: reason }, "Blocked Bash: this group's policy has no shell");
         return deny(SHELL_OFF_DENIAL);
@@ -418,7 +421,7 @@ export function privateMemoryGate(
       // so the file tools cannot reach what the shell cannot (the config
       // file, secrets/, the keychains, anything outside the workspace).
       // An unsandboxed group keeps the guards above and nothing more.
-      const group = groupAccessFor(reason, sessionKey, accessFor, scopedCallerKey);
+      const group = groupAccessFor(reason, sessionKey, accessFor, steering);
       if (group?.access.files.everywhere) return ALLOW;
       const denial = callGroupPathDenial(call, config.workspaceDir, groupPolicy(group?.access.files, dataCtx.dataDirs, group?.key));
       if (!denial) return ALLOW;
@@ -443,10 +446,10 @@ export function privateMemoryGate(
  */
 export function privateMemoryGuardHooks(
   sessionKey: string | undefined,
-  bar: () => PrivateMemoryBar | null,
+  bar: (agentId?: string) => PrivateMemoryBar | null,
   pluginDirs: () => readonly string[] = () => [],
   groupAccess: BarredGroupAccessFor = () => undefined,
-  scopedCallerKey: () => string | undefined = () => undefined,
+  scopedCallerKey: (agentId?: string) => string | undefined = () => undefined,
   noteCall: (text: string) => void = () => {},
   taskGroup?: { key: string | undefined },
 ) {

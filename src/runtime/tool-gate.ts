@@ -72,6 +72,8 @@ export type ToolCallKind =
 
 /** One tool call a runtime is about to run. */
 export type ToolCall = {
+  /** The runtime's id of this call, when it gave one. */
+  callId?: string;
   /** The runtime's own name for the tool, verbatim. */
   name: string;
   /** The runtime's own input, verbatim: the same value, never a copy. */

@@ -1,3 +1,4 @@
+import { isRecord } from "../is-record.js";
 import { z } from "zod";
 import { config } from "../config.js";
 import type { Agent } from "../agent.js";
@@ -51,7 +52,22 @@ function memoryStore(): MemoryStore {
  * Claude-specific step is `toClaudeMcpServer`.
  */
 export function createTomoInternalMcpServer(agent: Agent, callerSessionKey: string): ReturnType<typeof toClaudeMcpServer> {
-  return toClaudeMcpServer(TOMO_INTERNAL_MCP_NAME, TOMO_INTERNAL_MCP_VERSION, buildTomoInternalTools(agent, callerSessionKey));
+  return toClaudeMcpServer(TOMO_INTERNAL_MCP_NAME, TOMO_INTERNAL_MCP_VERSION, buildTomoInternalTools(agent, callerSessionKey).map((tool) => ({
+    ...tool,
+    // The gate let the call through while its turn was live; a background
+    // agent's may have ended since, and the handler judges by the turns live now.
+    handler: async (args, extra) => {
+      const refusal = agent.ownToolRefusal(callerSessionKey, callIdOf(extra));
+      return refusal ? { content: [{ type: "text" as const, text: refusal }], isError: true } : tool.handler(args, extra);
+    },
+  })));
+}
+
+/** The CLI's id of the call, which it puts into an MCP request's `_meta`. */
+function callIdOf(extra: unknown): string | undefined {
+  const meta = isRecord(extra) ? extra._meta : undefined;
+  const id = isRecord(meta) ? meta["claudecode/toolUseId"] : undefined;
+  return typeof id === "string" ? id : undefined;
 }
 
 /**

@@ -579,7 +579,7 @@ describe("groupPolicies", () => {
     it("starts: a directory to read or write is left out and named, the rest of the setting holds", async () => {
       const root = dirs();
       try {
-        symlinkSync("/Library/LaunchAgents", join(root, "now-a-link"));
+        symlinkSync("/usr/bin", join(root, "now-a-link"));
         symlinkSync(join(root, "gone"), join(root, "broken"));
         const value = { groupPolicies: { [G]: { outside: "refuse", files: { write: [join(root, "a"), join(root, "now-a-link")], read: [join(root, "b"), join(root, "broken")], deny: [join(root, "a", "keys")] } }, "telegram:-2": { shell: "off" } } };
         const { config, configIssues } = await load(value);
@@ -587,7 +587,7 @@ describe("groupPolicies", () => {
         expect(config.groupPolicies).toEqual({ [G]: { outside: "refuse", files: { write: [join(root, "a")], read: [join(root, "b")], deny: [join(root, "a", "keys")] } }, "telegram:-2": { shell: "off" } });
         expect(config.groupPolicyStart.withheld).toEqual([
           { groupKey: G, closed: false, message: expect.stringContaining(join(root, "broken")) },
-          { groupKey: G, closed: false, message: expect.stringMatching(/now-a-link covers \/Library/) },
+          { groupKey: G, closed: false, message: expect.stringMatching(/now-a-link covers \/usr/) },
         ]);
       } finally { rmSync(root, { recursive: true, force: true }); }
     });

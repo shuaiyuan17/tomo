@@ -72,8 +72,8 @@ const call = async (agent: AgentInstance, key: string, name: string, args: Recor
 const save = (value: unknown) => writeFileSync(agentEnv.configFilePath, typeof value === "string" ? value : JSON.stringify(value));
 const file = () => JSON.parse(readFileSync(agentEnv.configFilePath, "utf8")) as { groupPolicies: Record<string, GroupPolicyEntry>; groupSandbox?: { groups: Record<string, unknown> } };
 
-async function boot(policies: Record<string, GroupPolicyEntry> = {}) {
-  resetConfig({ identities: [ownerIdentity("alex", { telegram: OWNER_CHAT })], groupPolicies: structuredClone(policies), groupSandbox: { groups: {} }, groupShellAllowlist: [], groupFullAccess: [] });
+async function boot(policies: Record<string, GroupPolicyEntry> = {}, groupFullAccess: string[] = []) {
+  resetConfig({ identities: [ownerIdentity("alex", { telegram: OWNER_CHAT })], groupPolicies: structuredClone(policies), groupSandbox: { groups: {} }, groupShellAllowlist: [], groupFullAccess });
   save({ groupPolicies: policies });
   const agent = new Agent();
   started.add(agent);
@@ -447,8 +447,7 @@ describe("Always allow and its revoke", () => {
   });
 
   it("one for another group does not swallow the restart notice", async () => {
-    const { agent, tg } = await boot({ [GROUP]: {}, [OTHER]: { preset: "owner" } });
-    mockConfig.groupFullAccess = [OTHER]; // config.ts adds it at a start
+    const { agent, tg } = await boot({ [GROUP]: {}, [OTHER]: { preset: "owner" } }, [OTHER]); // config.ts adds it at a start
     const { id } = await ask(agent, B);
     tg.sent.length = 0;
     save({ groupPolicies: { [GROUP]: {}, [OTHER]: { shell: "off" } } });

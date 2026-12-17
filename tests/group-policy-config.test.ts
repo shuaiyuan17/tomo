@@ -33,6 +33,9 @@ describe("settings that contradict each other", () => {
     ["the same over another preset", { preset: "unsandboxed", privateMemory: "open" }, "open_needs_owner", ["privateMemory", "preset"]],
     ["the owner preset with a setting", { preset: "owner", shell: "sandboxed" }, "owner_alone", ["preset", "shell"]],
     ["the owner preset with directories", { preset: "owner", files: { deny: ["/data/keys"] } }, "owner_alone", ["preset", "files.read"]],
+    ["unsandboxed, MCP servers", { preset: "unsandboxed", mcpServers: ["mail"] }, "unsandboxed_mcp", ["mcpServers", "shell"]],
+    ["unsandboxed, no MCP servers", { preset: "unsandboxed", mcpServers: [] }, "unsandboxed_mcp", ["mcpServers", "shell"]],
+    ["the owner preset with MCP servers", { preset: "owner", mcpServers: ["mail"] }, "owner_alone", ["preset", "mcpServers"]],
     ["work with nothing to work in", { preset: "work" }, "work_needs_directory", ["preset", "files.write"]],
   ])("%s", (_name, entry, code, settings) => {
     const problem = groupPolicyProblems(entry).find((p) => p.code === code);
@@ -57,6 +60,7 @@ describe("settings that contradict each other", () => {
     ["owner", { preset: "owner" }],
     ["work in one directory", { preset: "work", files: { write: ["~/Projects/garden"] } }],
     ["no shell, refuse", { shell: "off", outside: "refuse" }],
+    ["an MCP server, private memory blocked: the owner's to open", { privateMemory: "blocked", shell: "off", mcpServers: ["weather", "we.ather", "plugin:garden:notes", "claude.ai Notes (beta) für alle"] }],
     ["localhost, said to be not loaded", { localhost: true, privateMemory: "not-loaded" }],
     ["a deny inside a directory", { files: { write: ["~/Projects/garden"], deny: ["~/Projects/garden/keys"] } }],
     ["unsandboxed, refuse", { preset: "unsandboxed", outside: "refuse" }],
@@ -261,6 +265,12 @@ describe("the setting as a whole", () => {
     for (const raw of [null, [], "x", { [GROUP]: null }, { [GROUP]: { denny: [] } }, { [GROUP]: { files: { denied: ["/x"] } } }, { [GROUP]: { shell: "none" } }, { [GROUP]: { localhost: "off" } }, { [GROUP]: { preset: "trusted" } }, { "dm:alex": {} }]) {
       expect(problems(raw), JSON.stringify(raw)).not.toEqual([]);
     }
+  });
+
+  it("an MCP server is one server's name; Tomo's own tools are none", () => {
+    for (const name of ["*", "mcp__*", " ", "mail ", "a,b", "a\nb"]) expect(problems({ [GROUP]: { mcpServers: [name] } })[0], name).toContain("by its name");
+    expect(problems({ [GROUP]: { mcpServers: ["tomo-internal"] } })[0]).toContain("Tomo's own tools");
+    for (const mcpServers of ["mail", true, [""], { mail: true }]) expect(problems({ [GROUP]: { mcpServers } }), JSON.stringify(mcpServers)).not.toEqual([]);
   });
 
   it("a key no chat can have is a mistake, not a policy for nobody", () => {

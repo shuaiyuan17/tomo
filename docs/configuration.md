@@ -140,7 +140,7 @@ Environment variables override config file values:
 
 ## External MCP servers
 
-Add remote or local MCP servers under `mcpServers`. Tomo passes them through to the Claude Agent SDK and, by default, auto-allows all tools from each configured server with `mcp__<server>__*`.
+Add remote or local MCP servers under `mcpServers`. Tomo passes them through to the Claude Agent SDK and, by default, auto-allows all tools from each configured server with `mcp__<server>__*`. Group chats have none of them until you [open one to a group](permissions-and-privacy.md#mcp-servers-in-groups).
 
 ```json
 {

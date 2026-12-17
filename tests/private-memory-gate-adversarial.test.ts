@@ -655,6 +655,8 @@ function neutralCall(c: CorpusCase): ToolCall | null {
   if ((NAMED_TOOLS as readonly string[]).includes(c.tool) || c.tool === SEND_MESSAGE) return null;
   const mcp = /^mcp__(.+?)__(.+)$/.exec(c.tool);
   if (mcp) return { name: `${mcp[1]}.${mcp[2]}`, input: c.input, ...rest, kind: "mcp", server: mcp[1]!, tool: mcp[2]! };
+  // Half an MCP tool's name: refused by that name, which only Claude's tools have.
+  if (c.tool.startsWith("mcp__")) return null;
   return { name: `x_${c.tool}`, input: c.input, ...rest, kind: "other" };
 }
 
@@ -720,8 +722,9 @@ describe.skipIf(UPDATE)("(c) non-Claude tool calls get the same answer from the 
     // field name the attachment is not seen.
     expect(await judge("group", send({ message: "MEDIA:memory/private/note.md" }))).toBe("deny");
     expect(await judge("group", send({ text: "MEDIA:memory/private/note.md" }))).toBe("allow");
-    // Another server's tool of the same name is not send_message.
-    expect(await judge("group", { ...send({ message: "MEDIA:memory/private/note.md" }), server: "elsewhere" } as ToolCall)).toBe("allow");
+    // Another server's tool of the same name is not send_message, nor open to a group that was not given the server.
+    expect(await judge("group", { ...send({ message: "MEDIA:memory/private/note.md" }), server: "elsewhere" } as ToolCall)).toBe("deny");
+    expect(await judge("group-unsandboxed", { ...send({ message: "MEDIA:memory/private/note.md" }), server: "elsewhere" } as ToolCall)).toBe("allow");
   });
 
   it("the caller: a subagent is `caller.agentId`, and an agent type alone is the main thread", async () => {

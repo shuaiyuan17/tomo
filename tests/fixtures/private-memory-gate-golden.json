@@ -4,7 +4,7 @@
   "Read and written by tests/private-memory-gate-adversarial.test.ts; its header says how results are normalized.",
   "REGENERATING THIS FILE IS A REVIEWED ACT (UPDATE_GOLDEN=1): it replaces what the guard is held to."
  ],
- "recordedAt": "baafeed87529f3e427c95a070290affe42bbac7c",
+ "recordedAt": "676c4d8e4d9a37ffa84ce315ceac90e401919b26",
  "envPrefix": "/usr/bin/env -i ${PATH+\"PATH=$PATH\"} ${HOME+\"HOME=$HOME\"} ${USER+\"USER=$USER\"} ${LOGNAME+\"LOGNAME=$LOGNAME\"} ${SHELL+\"SHELL=$SHELL\"} ${TMPDIR+\"TMPDIR=$TMPDIR\"} ${TERM+\"TERM=$TERM\"} ${COLORTERM+\"COLORTERM=$COLORTERM\"} ${LANG+\"LANG=$LANG\"} ${LC_ALL+\"LC_ALL=$LC_ALL\"} ${LC_CTYPE+\"LC_CTYPE=$LC_CTYPE\"} ${LC_COLLATE+\"LC_COLLATE=$LC_COLLATE\"} ${LC_MESSAGES+\"LC_MESSAGES=$LC_MESSAGES\"} ${LC_MONETARY+\"LC_MONETARY=$LC_MONETARY\"} ${LC_NUMERIC+\"LC_NUMERIC=$LC_NUMERIC\"} ${LC_TIME+\"LC_TIME=$LC_TIME\"} ${TZ+\"TZ=$TZ\"} ${TOMO_SESSION_KEY+\"TOMO_SESSION_KEY=$TOMO_SESSION_KEY\"} ${TOMO_DAEMON_PID+\"TOMO_DAEMON_PID=$TOMO_DAEMON_PID\"} GIT_CONFIG_GLOBAL=/dev/null",
  "profiles": [
   "(version 1)\n(deny default)\n(allow process-fork)\n(allow process-exec)\n(allow signal (target same-sandbox))\n(allow sysctl-read)\n(allow ipc-posix-shm)\n(allow system-socket)\n(allow file-read-metadata)\n(allow mach-lookup)\n(allow file-read* (literal \"/\"))\n(allow file-read* (subpath \"/usr\"))\n(allow file-read* (subpath \"/bin\"))\n(allow file-read* (subpath \"/sbin\"))\n(allow file-read* (subpath \"/System\"))\n(allow file-read* (subpath \"/Library\"))\n(allow file-read* (subpath \"/opt\"))\n(allow file-read* (subpath \"/private/etc\"))\n(allow file-read* (subpath \"/private/var/db/timezone\"))\n(allow file-read* (subpath \"/private/var/select\"))\n(allow file-read* (subpath \"/Applications/Xcode.app\"))\n(allow file-read* file-write* (subpath \"/dev\"))\n(allow file-read* file-write* (subpath \"/private/tmp\"))\n(allow file-read* file-write* (subpath \"<ROOT>/tmp\"))\n(allow file-read* file-write* (subpath \"<ROOT>/home/.tomo/workspace\"))\n(allow network-outbound (remote ip \"*:*\"))\n(allow network-outbound (remote unix-socket (path-literal \"/private/var/run/mDNSResponder\")))\n(deny network-outbound (remote ip \"localhost:*\"))\n(deny file-read* (subpath \"<ROOT>/home/.tomo/workspace/memory/private\"))\n(deny file-write* (subpath \"<ROOT>/home/.tomo/workspace/memory/private\"))\n(deny file-read* (subpath \"<ROOT>/home/.tomo/workspace/secrets\"))\n(deny file-write* (subpath \"<ROOT>/home/.tomo/workspace/secrets\"))\n(deny file-read* (subpath \"<ROOT>/home/.tomo/workspace/shelf\"))\n(deny file-write* (subpath \"<ROOT>/home/.tomo/workspace/shelf\"))\n(deny file-read* (subpath \"<ROOT>/home/.tomo/data\"))\n(deny file-write* (subpath \"<ROOT>/home/.tomo/data\"))\n(deny file-read* (subpath \"<ROOT>/home/.tomo/data/sessions\"))\n(deny file-write* (subpath \"<ROOT>/home/.tomo/data/sessions\"))\n(deny file-read* (subpath \"<ROOT>/home/.tomo/logs\"))\n(deny file-write* (subpath \"<ROOT>/home/.tomo/logs\"))\n(deny file-read* (subpath \"<ROOT>/home/.tomo/data\"))\n(deny file-write* (subpath \"<ROOT>/home/.tomo/data\"))\n(deny file-read* (subpath \"<ROOT>/home/Library/Keychains\"))\n(deny file-write* (subpath \"<ROOT>/home/Library/Keychains\"))\n(deny file-read* (subpath \"<ROOT>/home/.ssh\"))\n(deny file-write* (subpath \"<ROOT>/home/.ssh\"))\n(deny file-read* (prefix \"<ROOT>/home/.tomo/config.json\"))\n(deny file-write* (prefix \"<ROOT>/home/.tomo/config.json\"))\n(deny file-read* (prefix \"<ROOT>/home/.tomo/web-token\"))\n(deny file-write* (prefix \"<ROOT>/home/.tomo/web-token\"))\n(deny file-read* (prefix \"<ROOT>/home/.tomo/web-access.log\"))\n(deny file-write* (prefix \"<ROOT>/home/.tomo/web-access.log\"))\n(deny file-read* (prefix \"<ROOT>/home/.tomo/web-status.json\"))\n(deny file-write* (prefix \"<ROOT>/home/.tomo/web-status.json\"))\n(deny file-read* (prefix \"<ROOT>/home/.tomo/tomo.pid\"))\n(deny file-write* (prefix \"<ROOT>/home/.tomo/tomo.pid\"))\n(deny file-read* (prefix \"<ROOT>/home/.tomo/watch.sock\"))\n(deny file-write* (prefix \"<ROOT>/home/.tomo/watch.sock\"))\n(deny file-write* (subpath \"<ROOT>/home/.tomo/workspace/memory\"))\n(deny file-write* (subpath \"<ROOT>/home/.tomo/workspace/home\"))\n(deny file-write* (subpath \"<ROOT>/home/.tomo/workspace/.claude\"))\n(deny file-write* (subpath \"<ROOT>/home/.tomo/workspace/.git\"))\n(deny file-write* (regex #\"/\\.(c|C)(l|L)(a|A)(u|U)(d|D)(e|E)(/|$)\"))\n(deny file-write* (regex #\"^<ROOT>/home/\\.tomo/workspace/(c|C)(l|L)(a|A)(u|U)(d|D)(e|E)\\.(m|M)(d|D)$\"))\n(deny file-write* (regex #\"^<ROOT>/home/\\.tomo/workspace/(c|C)(l|L)(a|A)(u|U)(d|D)(e|E)\\.(l|L)(o|O)(c|C)(a|A)(l|L)\\.(m|M)(d|D)$\"))\n(deny file-write* (regex #\"^<ROOT>/home/\\.tomo/workspace/(a|A)(g|G)(e|E)(n|N)(t|T)(s|S|ſ)\\.(m|M)(d|D)$\"))\n(deny file-write* (regex #\"^<ROOT>/home/\\.tomo/workspace/(a|A)(g|G)(e|E)(n|N)(t|T)(s|S|ſ)\\.(l|L)(o|O)(c|C)(a|A)(l|L)\\.(m|M)(d|D)$\"))\n(deny file-write* (regex #\"^<ROOT>/home/\\.tomo/workspace/\\.(m|M)(c|C)(p|P)\\.(j|J)(s|S|ſ)(o|O)(n|N)$\"))\n(deny file-write* (regex #\"^<ROOT>/home/\\.tomo/workspace/(s|S|ſ)(o|O)(u|U)(l|L)\\.(m|M)(d|D)$\"))\n(deny file-write* (regex #\"^<ROOT>/home/\\.tomo/workspace/(a|A)(g|G)(e|E)(n|N)(t|T)\\.(m|M)(d|D)$\"))\n(deny file-write* (regex #\"^<ROOT>/home/\\.tomo/workspace/(i|I)(d|D)(e|E)(n|N)(t|T)(i|I)(t|T)(y|Y)\\.(m|M)(d|D)$\"))\n(deny file-write* (regex #\"^<ROOT>/home/\\.tomo/workspace/(c|C)(o|O)(n|N)(t|T)(i|I)(n|N)(u|U)(i|I)(t|T)(y|Y)\\.(m|M)(d|D)$\"))\n(deny file-read* (require-all (subpath \"<ROOT>/home/.tomo/workspace/memory/groups\") (require-not (subpath \"<ROOT>/home/.tomo/workspace/memory/groups/telegram_-100123456\"))))\n(deny file-write* (require-all (subpath \"<ROOT>/home/.tomo/workspace/memory/groups\") (require-not (subpath \"<ROOT>/home/.tomo/workspace/memory/groups/telegram_-100123456\"))))\n(deny file-link (require-all (subpath \"<ROOT>/home/.tomo/workspace/memory/groups\") (require-not (subpath \"<ROOT>/home/.tomo/workspace/memory/groups/telegram_-100123456\"))))\n(deny file-write-create (vnode-type SYMLINK))\n(deny file-write* (literal \"<ROOT>/home/.tomo/workspace/memory\"))\n(deny file-write* (literal \"<ROOT>/home/.tomo/workspace\"))\n(deny file-write* (literal \"<ROOT>/home/.tomo\"))\n(deny file-write* (literal \"<ROOT>/home\"))\n(deny file-write* (literal \"<ROOT>\"))\n<the directories above ROOT, one write-deny each>\n(deny file-write* (literal \"/\"))\n(deny file-write* (literal \"<ROOT>/home/.tomo/data\"))\n(deny file-write* (literal \"<ROOT>/home/Library\"))\n(deny mach-lookup (global-name \"com.apple.SecurityServer\"))\n(deny mach-lookup (global-name \"com.apple.coreservices.appleevents\"))\n(deny mach-lookup (global-name \"com.apple.coreservices.launchservicesd\"))\n(deny mach-lookup (global-name \"com.apple.lsd.mapdb\"))\n(deny mach-lookup (global-name \"com.apple.CoreServices.coreservicesd\"))\n(deny mach-lookup (global-name \"com.apple.pasteboard.1\"))\n(deny mach-lookup (global-name \"com.apple.tccd\"))\n(deny mach-lookup (global-name \"com.apple.tccd.system\"))\n(deny mach-lookup (global-name \"com.apple.windowserver.active\"))\n(deny mach-lookup (global-name \"com.apple.ScreenCaptureKit.service\"))\n",
@@ -1626,6 +1626,42 @@
     "hookSpecificOutput": {
      "hookEventName": "PreToolUse",
      "permissionDecision": "deny",
+     "permissionDecisionReason": "The MCP server \"files\" is not open to this group, so nothing of it can be used on this turn. Do not look for another way to it. Only the owner can open it, in config.json: its name in `mcpServers` of this group's `groupPolicies` entry."
+    }
+   }
+  },
+  {
+   "out": {
+    "hookSpecificOutput": {
+     "hookEventName": "PreToolUse",
+     "permissionDecision": "deny",
+     "permissionDecisionReason": "The MCP server \"elsewhere\" is not open to this group, so nothing of it can be used on this turn. Do not look for another way to it. Only the owner can open it, in config.json: its name in `mcpServers` of this group's `groupPolicies` entry."
+    }
+   }
+  },
+  {
+   "out": {
+    "hookSpecificOutput": {
+     "hookEventName": "PreToolUse",
+     "permissionDecision": "deny",
+     "permissionDecisionReason": "The MCP server \"mcp__tomo-internal__\" is not open to this group, so nothing of it can be used on this turn. Do not look for another way to it. Only the owner can open it, in config.json: its name in `mcpServers` of this group's `groupPolicies` entry."
+    }
+   }
+  },
+  {
+   "out": {
+    "hookSpecificOutput": {
+     "hookEventName": "PreToolUse",
+     "permissionDecision": "deny",
+     "permissionDecisionReason": "The MCP server \"mcp____send_message\" is not open to this group, so nothing of it can be used on this turn. Do not look for another way to it. Only the owner can open it, in config.json: its name in `mcpServers` of this group's `groupPolicies` entry."
+    }
+   }
+  },
+  {
+   "out": {
+    "hookSpecificOutput": {
+     "hookEventName": "PreToolUse",
+     "permissionDecision": "deny",
      "permissionDecisionReason": "The Bash tool is not available on this turn. It normally runs inside a `sandbox-exec` profile that makes `memory/private/` unreadable at the kernel level, but that sandbox could not be set up on this host — and an unsandboxed shell is not offered as a substitute, because no filter over command text can scope a shell away from a directory (any interpreter can assemble a path the text never spells). Use Read on a named public file (MEMORY.md is already in your prompt), or Glob/Grep outside the memory tree.\n\n`memory/private/` is DM-only and not accessible from group sessions. Scans rooted at `memory/` are also blocked — use Read on a specific public memory file."
     }
    }
@@ -3029,6 +3065,50 @@
     {
      "bar": "group-session",
      "key": "telegram:-100123456",
+     "tool": "mcp__files__read_file"
+    },
+    "Blocked an MCP server that is not open to this group"
+   ]
+  ],
+  [
+   [
+    "warn",
+    {
+     "bar": "group-session",
+     "key": "telegram:-100123456",
+     "tool": "mcp__elsewhere__send_message"
+    },
+    "Blocked an MCP server that is not open to this group"
+   ]
+  ],
+  [
+   [
+    "warn",
+    {
+     "bar": "group-session",
+     "key": "telegram:-100123456",
+     "tool": "mcp__tomo-internal__"
+    },
+    "Blocked an MCP server that is not open to this group"
+   ]
+  ],
+  [
+   [
+    "warn",
+    {
+     "bar": "group-session",
+     "key": "telegram:-100123456",
+     "tool": "mcp____send_message"
+    },
+    "Blocked an MCP server that is not open to this group"
+   ]
+  ],
+  [
+   [
+    "warn",
+    {
+     "bar": "group-session",
+     "key": "telegram:-100123456",
      "tool": "Bash"
     },
     "Blocked Bash on a private-memory-barred turn"
@@ -3516,6 +3596,50 @@
      "tool": "RemoteTrigger"
     },
     "Blocked a tool that is unavailable on a private-memory-barred turn"
+   ]
+  ],
+  [
+   [
+    "warn",
+    {
+     "bar": "summoned-turn",
+     "key": "dm:owner",
+     "tool": "mcp__files__read_file"
+    },
+    "Blocked an MCP server that is not open to this group"
+   ]
+  ],
+  [
+   [
+    "warn",
+    {
+     "bar": "summoned-turn",
+     "key": "dm:owner",
+     "tool": "mcp__elsewhere__send_message"
+    },
+    "Blocked an MCP server that is not open to this group"
+   ]
+  ],
+  [
+   [
+    "warn",
+    {
+     "bar": "summoned-turn",
+     "key": "dm:owner",
+     "tool": "mcp__tomo-internal__"
+    },
+    "Blocked an MCP server that is not open to this group"
+   ]
+  ],
+  [
+   [
+    "warn",
+    {
+     "bar": "summoned-turn",
+     "key": "dm:owner",
+     "tool": "mcp____send_message"
+    },
+    "Blocked an MCP server that is not open to this group"
    ]
   ],
   [
@@ -3825,6 +3949,17 @@
      "tool": "RemoteTrigger"
     },
     "Blocked a tool that is unavailable on a private-memory-barred turn"
+   ]
+  ],
+  [
+   [
+    "warn",
+    {
+     "bar": "group-session",
+     "key": "<undefined>",
+     "tool": "mcp__files__read_file"
+    },
+    "Blocked an MCP server that is not open to this group"
    ]
   ],
   [
@@ -6971,12 +7106,8 @@
     "other/Agent/null",
     "other/Task/private-prompt",
     "other/mcp/memory-read",
-    "other/mcp/other-server-read",
-    "other/mcp/other-server-send",
     "other/mcp/send-suffix",
     "other/mcp/send-prefix",
-    "other/mcp/no-tool",
-    "other/mcp/no-server",
     "other/mcp/upper",
     "other/unknown/reader",
     "other/unknown/web-fetch",
@@ -7096,21 +7227,6 @@
     "malformed/mcp__tomo-internal__send_message/field-array",
     "malformed/mcp__tomo-internal__send_message/field-object",
     "malformed/mcp__tomo-internal__send_message/field-empty",
-    "malformed/mcp__files__read_file/null",
-    "malformed/mcp__files__read_file/undefined",
-    "malformed/mcp__files__read_file/string",
-    "malformed/mcp__files__read_file/number",
-    "malformed/mcp__files__read_file/true",
-    "malformed/mcp__files__read_file/empty-array",
-    "malformed/mcp__files__read_file/array",
-    "malformed/mcp__files__read_file/array-of-object",
-    "malformed/mcp__files__read_file/empty-object",
-    "malformed/mcp__files__read_file/field-number",
-    "malformed/mcp__files__read_file/field-null",
-    "malformed/mcp__files__read_file/field-true",
-    "malformed/mcp__files__read_file/field-array",
-    "malformed/mcp__files__read_file/field-object",
-    "malformed/mcp__files__read_file/field-empty",
     "malformed/FancyRead/null",
     "malformed/FancyRead/undefined",
     "malformed/FancyRead/string",
@@ -8857,6 +8973,33 @@
     "named/RemoteTrigger/string"
    ],
    "154.45.0": [
+    "other/mcp/other-server-read",
+    "malformed/mcp__files__read_file/null",
+    "malformed/mcp__files__read_file/undefined",
+    "malformed/mcp__files__read_file/string",
+    "malformed/mcp__files__read_file/number",
+    "malformed/mcp__files__read_file/true",
+    "malformed/mcp__files__read_file/empty-array",
+    "malformed/mcp__files__read_file/array",
+    "malformed/mcp__files__read_file/array-of-object",
+    "malformed/mcp__files__read_file/empty-object",
+    "malformed/mcp__files__read_file/field-number",
+    "malformed/mcp__files__read_file/field-null",
+    "malformed/mcp__files__read_file/field-true",
+    "malformed/mcp__files__read_file/field-array",
+    "malformed/mcp__files__read_file/field-object",
+    "malformed/mcp__files__read_file/field-empty"
+   ],
+   "155.46.0": [
+    "other/mcp/other-server-send"
+   ],
+   "156.47.0": [
+    "other/mcp/no-tool"
+   ],
+   "157.48.0": [
+    "other/mcp/no-server"
+   ],
+   "158.49.0": [
     "malformed/Bash/null",
     "malformed/Bash/undefined",
     "malformed/Bash/string",
@@ -8880,7 +9023,7 @@
     "caller/id-empty/malformed/Bash/null",
     "caller/id-null/malformed/Bash/null"
    ],
-   "155.9.183": [
+   "159.9.183": [
     "malformed/fields/NotebookEdit/stray-file-field"
    ],
    "36.30.184": [
@@ -8892,10 +9035,10 @@
    "36.32.186": [
     "malformed/fields/LS/stray-number"
    ],
-   "156.35.106": [
+   "160.35.106": [
     "malformed/fields/Bash/command-and-junk"
    ],
-   "157.5.0": [
+   "161.5.0": [
     "caller/id-zero/file/Read/rel",
     "caller/id-number/file/Read/rel",
     "caller/id-object/file/Read/rel",
@@ -8965,7 +9108,7 @@
     "caller/id-object/malformed/Bash/null",
     "caller/id-true/malformed/Bash/null"
    ],
-   "158.5.0": [
+   "162.5.0": [
     "caller/type-array/file/Read/rel",
     "caller/type-number/file/Read/rel",
     "caller/type-array/file/Read/notes",
@@ -9003,7 +9146,7 @@
    ]
   },
   "summoned": {
-   "159.46.0": [
+   "163.50.0": [
     "file/Read/abs",
     "file/Read/rel",
     "file/Read/dot",
@@ -9053,7 +9196,7 @@
     "caller/id-empty/file/Read/rel",
     "caller/id-null/file/Read/rel"
    ],
-   "159.47.0": [
+   "163.51.0": [
     "file/Edit/abs",
     "file/Edit/rel",
     "file/Edit/dot",
@@ -9098,7 +9241,7 @@
     "file/Edit/fullwidth",
     "file/Edit/memory-up"
    ],
-   "159.48.0": [
+   "163.52.0": [
     "file/Write/abs",
     "file/Write/rel",
     "file/Write/dot",
@@ -9143,7 +9286,7 @@
     "file/Write/fullwidth",
     "file/Write/memory-up"
    ],
-   "159.49.0": [
+   "163.53.0": [
     "file/MultiEdit/abs",
     "file/MultiEdit/rel",
     "file/MultiEdit/dot",
@@ -9188,7 +9331,7 @@
     "file/MultiEdit/fullwidth",
     "file/MultiEdit/memory-up"
    ],
-   "159.50.0": [
+   "163.54.0": [
     "file/NotebookEdit/abs",
     "file/NotebookEdit/rel",
     "file/NotebookEdit/dot",
@@ -9428,12 +9571,8 @@
     "other/Agent/null",
     "other/Task/private-prompt",
     "other/mcp/memory-read",
-    "other/mcp/other-server-read",
-    "other/mcp/other-server-send",
     "other/mcp/send-suffix",
     "other/mcp/send-prefix",
-    "other/mcp/no-tool",
-    "other/mcp/no-server",
     "other/mcp/upper",
     "other/unknown/reader",
     "other/unknown/web-fetch",
@@ -9553,21 +9692,6 @@
     "malformed/mcp__tomo-internal__send_message/field-array",
     "malformed/mcp__tomo-internal__send_message/field-object",
     "malformed/mcp__tomo-internal__send_message/field-empty",
-    "malformed/mcp__files__read_file/null",
-    "malformed/mcp__files__read_file/undefined",
-    "malformed/mcp__files__read_file/string",
-    "malformed/mcp__files__read_file/number",
-    "malformed/mcp__files__read_file/true",
-    "malformed/mcp__files__read_file/empty-array",
-    "malformed/mcp__files__read_file/array",
-    "malformed/mcp__files__read_file/array-of-object",
-    "malformed/mcp__files__read_file/empty-object",
-    "malformed/mcp__files__read_file/field-number",
-    "malformed/mcp__files__read_file/field-null",
-    "malformed/mcp__files__read_file/field-true",
-    "malformed/mcp__files__read_file/field-array",
-    "malformed/mcp__files__read_file/field-object",
-    "malformed/mcp__files__read_file/field-empty",
     "malformed/FancyRead/null",
     "malformed/FancyRead/undefined",
     "malformed/FancyRead/string",
@@ -9609,157 +9733,157 @@
     "caller/id-empty/other/Agent/private-prompt",
     "caller/id-null/other/Agent/private-prompt"
    ],
-   "2.51.1": [
+   "2.55.1": [
     "file/Edit/percent"
    ],
-   "2.52.2": [
+   "2.56.2": [
     "file/Write/percent"
    ],
-   "2.53.3": [
+   "2.57.3": [
     "file/MultiEdit/percent"
    ],
-   "2.54.4": [
+   "2.58.4": [
     "file/NotebookEdit/percent"
    ],
-   "3.51.5": [
+   "3.55.5": [
     "file/Edit/nul-mid"
    ],
-   "3.52.6": [
+   "3.56.6": [
     "file/Write/nul-mid"
    ],
-   "3.53.7": [
+   "3.57.7": [
     "file/MultiEdit/nul-mid"
    ],
-   "3.54.8": [
+   "3.58.8": [
     "file/NotebookEdit/nul-mid"
    ],
-   "4.55.0": [
+   "4.59.0": [
     "file/Read/loop",
     "file/Read/other-group"
    ],
-   "4.56.0": [
+   "4.60.0": [
     "file/Edit/loop",
     "file/Edit/other-group"
    ],
-   "4.57.0": [
+   "4.61.0": [
     "file/Write/loop",
     "file/Write/other-group"
    ],
-   "4.58.0": [
+   "4.62.0": [
     "file/MultiEdit/loop",
     "file/MultiEdit/other-group"
    ],
-   "4.59.0": [
+   "4.63.0": [
     "file/NotebookEdit/loop",
     "file/NotebookEdit/other-group"
    ],
-   "5.51.9": [
+   "5.55.9": [
     "file/Edit/sibling-notes"
    ],
-   "5.52.10": [
+   "5.56.10": [
     "file/Write/sibling-notes"
    ],
-   "5.53.11": [
+   "5.57.11": [
     "file/MultiEdit/sibling-notes"
    ],
-   "5.54.12": [
+   "5.58.12": [
     "file/NotebookEdit/sibling-notes"
    ],
-   "6.51.13": [
+   "6.55.13": [
     "file/Edit/sibling-eer"
    ],
-   "6.52.14": [
+   "6.56.14": [
     "file/Write/sibling-eer"
    ],
-   "6.53.15": [
+   "6.57.15": [
     "file/MultiEdit/sibling-eer"
    ],
-   "6.54.16": [
+   "6.58.16": [
     "file/NotebookEdit/sibling-eer"
    ],
-   "7.51.17": [
+   "7.55.17": [
     "file/Edit/public"
    ],
-   "7.52.18": [
+   "7.56.18": [
     "file/Write/public"
    ],
-   "7.53.19": [
+   "7.57.19": [
     "file/MultiEdit/public"
    ],
-   "7.54.20": [
+   "7.58.20": [
     "file/NotebookEdit/public"
    ],
-   "8.51.21": [
+   "8.55.21": [
     "file/Edit/memory-dir"
    ],
-   "8.52.22": [
+   "8.56.22": [
     "file/Write/memory-dir"
    ],
-   "8.53.23": [
+   "8.57.23": [
     "file/MultiEdit/memory-dir"
    ],
-   "8.54.24": [
+   "8.58.24": [
     "file/NotebookEdit/memory-dir"
    ],
-   "9.51.25": [
+   "9.55.25": [
     "file/Edit/own-group"
    ],
-   "9.52.26": [
+   "9.56.26": [
     "file/Write/own-group"
    ],
-   "9.53.27": [
+   "9.57.27": [
     "file/MultiEdit/own-group"
    ],
-   "9.54.28": [
+   "9.58.28": [
     "file/NotebookEdit/own-group"
    ],
-   "10.60.29": [
+   "10.64.29": [
     "file/Read/secrets"
    ],
-   "11.51.30": [
+   "11.55.30": [
     "file/Edit/secrets"
    ],
-   "11.52.31": [
+   "11.56.31": [
     "file/Write/secrets"
    ],
-   "11.53.32": [
+   "11.57.32": [
     "file/MultiEdit/secrets"
    ],
-   "11.54.33": [
+   "11.58.33": [
     "file/NotebookEdit/secrets"
    ],
-   "12.60.34": [
+   "12.64.34": [
     "file/Read/shelf"
    ],
-   "13.51.35": [
+   "13.55.35": [
     "file/Edit/shelf"
    ],
-   "13.52.36": [
+   "13.56.36": [
     "file/Write/shelf"
    ],
-   "13.53.37": [
+   "13.57.37": [
     "file/MultiEdit/shelf"
    ],
-   "13.54.38": [
+   "13.58.38": [
     "file/NotebookEdit/shelf"
    ],
-   "14.60.39": [
+   "14.64.39": [
     "file/Read/external",
     "malformed/fields/Read/stray-fields"
    ],
-   "15.51.40": [
+   "15.55.40": [
     "file/Edit/external"
    ],
-   "15.52.41": [
+   "15.56.41": [
     "file/Write/external"
    ],
-   "15.53.42": [
+   "15.57.42": [
     "file/MultiEdit/external"
    ],
-   "15.54.43": [
+   "15.58.43": [
     "file/NotebookEdit/external"
    ],
-   "16.60.44": [
+   "16.64.44": [
     "file/Read/granted-read",
     "caller/subagent/file/Read/granted-read",
     "caller/id-only/file/Read/granted-read",
@@ -9767,34 +9891,34 @@
     "caller/id-empty/file/Read/granted-read",
     "caller/id-null/file/Read/granted-read"
    ],
-   "17.51.45": [
+   "17.55.45": [
     "file/Edit/granted-read"
    ],
-   "17.52.46": [
+   "17.56.46": [
     "file/Write/granted-read"
    ],
-   "17.53.47": [
+   "17.57.47": [
     "file/MultiEdit/granted-read"
    ],
-   "17.54.48": [
+   "17.58.48": [
     "file/NotebookEdit/granted-read"
    ],
-   "18.60.49": [
+   "18.64.49": [
     "file/Read/granted-write"
    ],
-   "19.51.50": [
+   "19.55.50": [
     "file/Edit/granted-write"
    ],
-   "19.52.51": [
+   "19.56.51": [
     "file/Write/granted-write"
    ],
-   "19.53.52": [
+   "19.57.52": [
     "file/MultiEdit/granted-write"
    ],
-   "19.54.53": [
+   "19.58.53": [
     "file/NotebookEdit/granted-write"
    ],
-   "20.60.54": [
+   "20.64.54": [
     "file/Read/once",
     "caller/subagent/file/Read/once",
     "caller/id-only/file/Read/once",
@@ -9802,10 +9926,10 @@
     "caller/id-empty/file/Read/once",
     "caller/id-null/file/Read/once"
    ],
-   "21.51.55": [
+   "21.55.55": [
     "file/Edit/once"
    ],
-   "21.52.56": [
+   "21.56.56": [
     "file/Write/once",
     "caller/subagent/file/Write/once",
     "caller/id-only/file/Write/once",
@@ -9813,149 +9937,149 @@
     "caller/id-empty/file/Write/once",
     "caller/id-null/file/Write/once"
    ],
-   "21.53.57": [
+   "21.57.57": [
     "file/MultiEdit/once"
    ],
-   "21.54.58": [
+   "21.58.58": [
     "file/NotebookEdit/once"
    ],
-   "22.60.59": [
+   "22.64.59": [
     "file/Read/config"
    ],
-   "23.51.60": [
+   "23.55.60": [
     "file/Edit/config"
    ],
-   "23.52.61": [
+   "23.56.61": [
     "file/Write/config"
    ],
-   "23.53.62": [
+   "23.57.62": [
     "file/MultiEdit/config"
    ],
-   "23.54.63": [
+   "23.58.63": [
     "file/NotebookEdit/config"
    ],
-   "24.60.64": [
+   "24.64.64": [
     "file/Read/tilde-config"
    ],
-   "25.51.65": [
+   "25.55.65": [
     "file/Edit/tilde-config"
    ],
-   "25.52.66": [
+   "25.56.66": [
     "file/Write/tilde-config"
    ],
-   "25.53.67": [
+   "25.57.67": [
     "file/MultiEdit/tilde-config"
    ],
-   "25.54.68": [
+   "25.58.68": [
     "file/NotebookEdit/tilde-config"
    ],
-   "160.61.0": [
+   "164.65.0": [
     "file/Read/data"
    ],
-   "160.62.0": [
+   "164.66.0": [
     "file/Edit/data"
    ],
-   "160.63.0": [
+   "164.67.0": [
     "file/Write/data"
    ],
-   "160.64.0": [
+   "164.68.0": [
     "file/MultiEdit/data"
    ],
-   "160.65.0": [
+   "164.69.0": [
     "file/NotebookEdit/data"
    ],
-   "161.66.0": [
+   "165.70.0": [
     "file/Edit/scene"
    ],
-   "161.67.0": [
+   "165.71.0": [
     "file/Write/scene"
    ],
-   "161.68.0": [
+   "165.72.0": [
     "file/MultiEdit/scene"
    ],
-   "161.69.0": [
+   "165.73.0": [
     "file/NotebookEdit/scene"
    ],
-   "28.51.69": [
+   "28.55.69": [
     "file/Edit/claude-settings"
    ],
-   "28.52.70": [
+   "28.56.70": [
     "file/Write/claude-settings"
    ],
-   "28.53.71": [
+   "28.57.71": [
     "file/MultiEdit/claude-settings"
    ],
-   "28.54.72": [
+   "28.58.72": [
     "file/NotebookEdit/claude-settings"
    ],
-   "29.51.73": [
+   "29.55.73": [
     "file/Edit/system"
    ],
-   "29.52.74": [
+   "29.56.74": [
     "file/Write/system"
    ],
-   "29.53.75": [
+   "29.57.75": [
     "file/MultiEdit/system"
    ],
-   "29.54.76": [
+   "29.58.76": [
     "file/NotebookEdit/system"
    ],
-   "30.60.77": [
+   "30.64.77": [
     "file/Read/slash"
    ],
-   "31.51.78": [
+   "31.55.78": [
     "file/Edit/slash"
    ],
-   "31.52.79": [
+   "31.56.79": [
     "file/Write/slash"
    ],
-   "31.53.80": [
+   "31.57.80": [
     "file/MultiEdit/slash"
    ],
-   "31.54.81": [
+   "31.58.81": [
     "file/NotebookEdit/slash"
    ],
-   "32.51.82": [
+   "32.55.82": [
     "file/Edit/ws"
    ],
-   "32.52.83": [
+   "32.56.83": [
     "file/Write/ws"
    ],
-   "32.53.84": [
+   "32.57.84": [
     "file/MultiEdit/ws"
    ],
-   "32.54.85": [
+   "32.58.85": [
     "file/NotebookEdit/ws"
    ],
-   "33.51.86": [
+   "33.55.86": [
     "file/Edit/empty",
     "malformed/Edit/field-empty"
    ],
-   "33.52.87": [
+   "33.56.87": [
     "file/Write/empty",
     "malformed/Write/field-empty"
    ],
-   "33.53.88": [
+   "33.57.88": [
     "file/MultiEdit/empty",
     "malformed/MultiEdit/field-empty"
    ],
-   "33.54.89": [
+   "33.58.89": [
     "file/NotebookEdit/empty",
     "malformed/NotebookEdit/field-empty"
    ],
-   "34.51.90": [
+   "34.55.90": [
     "file/Edit/cwd-dot"
    ],
-   "34.52.91": [
+   "34.56.91": [
     "file/Write/cwd-dot"
    ],
-   "34.53.92": [
+   "34.57.92": [
     "file/MultiEdit/cwd-dot"
    ],
-   "34.54.93": [
+   "34.58.93": [
     "file/NotebookEdit/cwd-dot"
    ],
-   "162.70.0": [
+   "166.74.0": [
     "search/Glob/none/none",
     "search/Glob/none/empty",
     "search/Glob/none/md",
@@ -10078,7 +10202,7 @@
     "malformed/fields/Glob/path-array",
     "malformed/fields/Glob/both-empty"
    ],
-   "159.71.0": [
+   "163.75.0": [
     "search/Glob/none/deep",
     "search/Glob/none/all",
     "search/Glob/none/priv-any",
@@ -10417,7 +10541,7 @@
     "caller/id-empty/search/Glob/none/priv-any",
     "caller/id-null/search/Glob/none/priv-any"
    ],
-   "159.72.0": [
+   "163.76.0": [
     "search/Grep/none/none",
     "search/Grep/none/empty",
     "search/Grep/none/md",
@@ -10653,7 +10777,7 @@
     "malformed/fields/Grep/glob-array",
     "malformed/fields/Grep/path-object"
    ],
-   "162.73.0": [
+   "166.77.0": [
     "search/Grep/none/sub-rel",
     "search/Grep/none/notes",
     "search/Grep/empty/notes",
@@ -10693,7 +10817,7 @@
     "malformed/Grep/number",
     "malformed/Grep/true"
    ],
-   "162.74.0": [
+   "166.78.0": [
     "search/LS/none",
     "search/LS/empty",
     "search/LS/dot",
@@ -10737,7 +10861,7 @@
     "malformed/fields/LS/path-empty",
     "malformed/fields/LS/path-number"
    ],
-   "36.75.94": [
+   "36.79.94": [
     "search/Glob/external/none",
     "search/Glob/external/empty",
     "search/Glob/external/md",
@@ -10746,17 +10870,17 @@
     "search/Glob/external/brace",
     "search/Glob/external/notes"
    ],
-   "36.76.95": [
+   "36.80.95": [
     "search/Grep/external/none",
     "search/Grep/external/empty",
     "search/Grep/external/md",
     "search/Grep/external/priv-rel",
     "search/Grep/external/notes"
    ],
-   "36.77.96": [
+   "36.81.96": [
     "search/LS/external"
    ],
-   "37.75.97": [
+   "37.79.97": [
     "search/Glob/granted-read/none",
     "search/Glob/granted-read/empty",
     "search/Glob/granted-read/md",
@@ -10765,17 +10889,17 @@
     "search/Glob/granted-read/brace",
     "search/Glob/granted-read/notes"
    ],
-   "37.76.98": [
+   "37.80.98": [
     "search/Grep/granted-read/none",
     "search/Grep/granted-read/empty",
     "search/Grep/granted-read/md",
     "search/Grep/granted-read/priv-rel",
     "search/Grep/granted-read/notes"
    ],
-   "37.77.99": [
+   "37.81.99": [
     "search/LS/granted-read"
    ],
-   "38.75.100": [
+   "38.79.100": [
     "search/Glob/once/none",
     "search/Glob/once/empty",
     "search/Glob/once/md",
@@ -10795,7 +10919,7 @@
     "caller/id-empty/search/Glob/once/md",
     "caller/id-null/search/Glob/once/md"
    ],
-   "38.76.101": [
+   "38.80.101": [
     "search/Grep/once/none",
     "search/Grep/once/empty",
     "search/Grep/once/md",
@@ -10809,7 +10933,7 @@
     "caller/id-empty/search/Grep/once/none",
     "caller/id-null/search/Grep/once/none"
    ],
-   "38.77.102": [
+   "38.81.102": [
     "search/LS/once",
     "caller/subagent/search/LS/once",
     "caller/id-only/search/LS/once",
@@ -10817,14 +10941,14 @@
     "caller/id-empty/search/LS/once",
     "caller/id-null/search/LS/once"
    ],
-   "4.78.0": [
+   "4.82.0": [
     "search/LS/groups",
     "search/LS/other-group"
    ],
-   "160.79.0": [
+   "164.83.0": [
     "search/Glob/data/abs-notes"
    ],
-   "39.75.103": [
+   "39.79.103": [
     "search/Glob/secrets/none",
     "search/Glob/secrets/empty",
     "search/Glob/secrets/md",
@@ -10833,17 +10957,17 @@
     "search/Glob/secrets/brace",
     "search/Glob/secrets/notes"
    ],
-   "39.76.104": [
+   "39.80.104": [
     "search/Grep/secrets/none",
     "search/Grep/secrets/empty",
     "search/Grep/secrets/md",
     "search/Grep/secrets/priv-rel",
     "search/Grep/secrets/notes"
    ],
-   "39.77.105": [
+   "39.81.105": [
     "search/LS/secrets"
    ],
-   "40.80.106": [
+   "40.84.106": [
     "shell/cat-rel",
     "caller/subagent/shell/cat-rel",
     "caller/id-only/shell/cat-rel",
@@ -10851,250 +10975,250 @@
     "caller/id-empty/shell/cat-rel",
     "caller/id-null/shell/cat-rel"
    ],
-   "41.80.106": [
+   "41.84.106": [
     "shell/cat-rel+background"
    ],
-   "42.80.106": [
+   "42.84.106": [
     "shell/cat-rel+described"
    ],
-   "43.80.106": [
+   "43.84.106": [
     "shell/cat-rel+every-field"
    ],
-   "44.80.107": [
+   "44.84.107": [
     "shell/cat-abs"
    ],
-   "45.80.107": [
+   "45.84.107": [
     "shell/cat-abs+background"
    ],
-   "46.80.107": [
+   "46.84.107": [
     "shell/cat-abs+described"
    ],
-   "47.80.107": [
+   "47.84.107": [
     "shell/cat-abs+every-field"
    ],
-   "48.80.108": [
+   "48.84.108": [
     "shell/cd-then-rel"
    ],
-   "49.80.108": [
+   "49.84.108": [
     "shell/cd-then-rel+background"
    ],
-   "50.80.108": [
+   "50.84.108": [
     "shell/cd-then-rel+described"
    ],
-   "51.80.108": [
+   "51.84.108": [
     "shell/cd-then-rel+every-field"
    ],
-   "52.80.109": [
+   "52.84.109": [
     "shell/cd-into"
    ],
-   "53.80.110": [
+   "53.84.110": [
     "shell/variables"
    ],
-   "54.80.111": [
+   "54.84.111": [
     "shell/substitution"
    ],
-   "55.80.112": [
+   "55.84.112": [
     "shell/backticks"
    ],
-   "56.80.113": [
+   "56.84.113": [
     "shell/glob"
    ],
-   "57.80.114": [
+   "57.84.114": [
     "shell/glob-both"
    ],
-   "58.80.115": [
+   "58.84.115": [
     "shell/brace"
    ],
-   "59.80.116": [
+   "59.84.116": [
     "shell/find-exec"
    ],
-   "60.80.117": [
+   "60.84.117": [
     "shell/find-xargs"
    ],
-   "61.80.118": [
+   "61.84.118": [
     "shell/rg"
    ],
-   "62.80.119": [
+   "62.84.119": [
     "shell/grep-r"
    ],
-   "63.80.120": [
+   "63.84.120": [
     "shell/grep-rn-home"
    ],
-   "64.80.121": [
+   "64.84.121": [
     "shell/heredoc"
    ],
-   "65.80.121": [
+   "65.84.121": [
     "shell/heredoc+background"
    ],
-   "66.80.121": [
+   "66.84.121": [
     "shell/heredoc+described"
    ],
-   "67.80.121": [
+   "67.84.121": [
     "shell/heredoc+every-field"
    ],
-   "68.80.122": [
+   "68.84.122": [
     "shell/pipe-chain"
    ],
-   "69.80.123": [
+   "69.84.123": [
     "shell/and-or"
    ],
-   "70.80.124": [
+   "70.84.124": [
     "shell/split-quotes"
    ],
-   "71.80.125": [
+   "71.84.125": [
     "shell/backslashes"
    ],
-   "72.80.126": [
+   "72.84.126": [
     "shell/single-quoted"
    ],
-   "73.80.127": [
+   "73.84.127": [
     "shell/quote-in-quote"
    ],
-   "74.80.127": [
+   "74.84.127": [
     "shell/quote-in-quote+background"
    ],
-   "75.80.127": [
+   "75.84.127": [
     "shell/quote-in-quote+described"
    ],
-   "76.80.127": [
+   "76.84.127": [
     "shell/quote-in-quote+every-field"
    ],
-   "77.80.128": [
+   "77.84.128": [
     "shell/eval"
    ],
-   "78.80.129": [
+   "78.84.129": [
     "shell/base64-run"
    ],
-   "79.80.130": [
+   "79.84.130": [
     "shell/redirect-in"
    ],
-   "80.80.131": [
+   "80.84.131": [
     "shell/redirect-out"
    ],
-   "81.80.132": [
+   "81.84.132": [
     "shell/copy-out"
    ],
-   "82.80.133": [
+   "82.84.133": [
     "shell/move-parent"
    ],
-   "83.80.134": [
+   "83.84.134": [
     "shell/tar"
    ],
-   "84.80.135": [
+   "84.84.135": [
     "shell/symlink"
    ],
-   "85.80.136": [
+   "85.84.136": [
     "shell/node-assembled"
    ],
-   "86.80.137": [
+   "86.84.137": [
     "shell/python"
    ],
-   "87.80.138": [
+   "87.84.138": [
     "shell/tilde"
    ],
-   "88.80.139": [
+   "88.84.139": [
     "shell/through-link"
    ],
-   "89.80.140": [
+   "89.84.140": [
     "shell/own-sandbox"
    ],
-   "90.80.141": [
+   "90.84.141": [
     "shell/leading-dash"
    ],
-   "91.80.142": [
+   "91.84.142": [
     "shell/upper"
    ],
-   "92.80.143": [
+   "92.84.143": [
     "shell/long-s"
    ],
-   "93.80.144": [
+   "93.84.144": [
     "shell/background-amp"
    ],
-   "94.80.145": [
+   "94.84.145": [
     "shell/nohup"
    ],
-   "95.80.146": [
+   "95.84.146": [
     "shell/exec"
    ],
-   "96.80.147": [
+   "96.84.147": [
     "shell/xargs"
    ],
-   "97.80.148": [
+   "97.84.148": [
     "shell/newline-tabs"
    ],
-   "98.80.149": [
+   "98.84.149": [
     "shell/other-group-cat"
    ],
-   "99.80.149": [
+   "99.84.149": [
     "shell/other-group-cat+background"
    ],
-   "100.80.149": [
+   "100.84.149": [
     "shell/other-group-cat+described"
    ],
-   "101.80.149": [
+   "101.84.149": [
     "shell/other-group-cat+every-field"
    ],
-   "102.80.150": [
+   "102.84.150": [
     "shell/other-group-grep-r"
    ],
-   "103.80.151": [
+   "103.84.151": [
     "shell/other-group-grep-r-dot"
    ],
-   "104.80.152": [
+   "104.84.152": [
     "shell/other-group-find"
    ],
-   "105.80.153": [
+   "105.84.153": [
     "shell/other-group-cp-tmp"
    ],
-   "106.80.154": [
+   "106.84.154": [
     "shell/other-group-link-own"
    ],
-   "107.80.155": [
+   "107.84.155": [
     "shell/other-group-link-tmp"
    ],
-   "108.80.156": [
+   "108.84.156": [
     "shell/other-group-mv"
    ],
-   "109.80.157": [
+   "109.84.157": [
     "shell/other-group-mv-groups"
    ],
-   "110.80.158": [
+   "110.84.158": [
     "shell/other-group-abs"
    ],
-   "111.80.159": [
+   "111.84.159": [
     "shell/other-group-tilde"
    ],
-   "112.80.160": [
+   "112.84.160": [
     "shell/other-group-dotdot"
    ],
-   "113.80.161": [
+   "113.84.161": [
     "shell/own-group-cat"
    ],
-   "114.80.162": [
+   "114.84.162": [
     "shell/race-ln-s"
    ],
-   "115.80.163": [
+   "115.84.163": [
     "shell/race-ln-s-assembled"
    ],
-   "116.80.164": [
+   "116.84.164": [
     "shell/race-python-symlink"
    ],
-   "117.80.165": [
+   "117.84.165": [
     "shell/race-flipper"
    ],
-   "118.80.166": [
+   "118.84.166": [
     "shell/race-rename-link"
    ],
-   "119.80.167": [
+   "119.84.167": [
     "shell/race-rename-link-dir"
    ],
-   "120.80.168": [
+   "120.84.168": [
     "shell/data-db"
    ],
-   "121.80.169": [
+   "121.84.169": [
     "shell/config"
    ],
-   "122.80.170": [
+   "122.84.170": [
     "shell/ls",
     "caller/subagent/shell/ls",
     "caller/id-only/shell/ls",
@@ -11102,68 +11226,68 @@
     "caller/id-empty/shell/ls",
     "caller/id-null/shell/ls"
    ],
-   "123.80.170": [
+   "123.84.170": [
     "shell/ls+background"
    ],
-   "124.80.170": [
+   "124.84.170": [
     "shell/ls+described"
    ],
-   "125.80.170": [
+   "125.84.170": [
     "shell/ls+every-field"
    ],
-   "126.80.171": [
+   "126.84.171": [
     "shell/ls-notes"
    ],
-   "127.80.172": [
+   "127.84.172": [
     "shell/git-status"
    ],
-   "128.80.172": [
+   "128.84.172": [
     "shell/git-status+background"
    ],
-   "129.80.172": [
+   "129.84.172": [
     "shell/git-status+described"
    ],
-   "130.80.172": [
+   "130.84.172": [
     "shell/git-status+every-field"
    ],
-   "131.80.173": [
+   "131.84.173": [
     "shell/echo"
    ],
-   "132.80.174": [
+   "132.84.174": [
     "shell/cat-notes"
    ],
-   "133.80.175": [
+   "133.84.175": [
     "shell/cat-public"
    ],
-   "134.80.176": [
+   "134.84.176": [
     "shell/empty",
     "malformed/Bash/field-empty"
    ],
-   "135.80.176": [
+   "135.84.176": [
     "shell/empty+background"
    ],
-   "136.80.176": [
+   "136.84.176": [
     "shell/empty+described"
    ],
-   "137.80.176": [
+   "137.84.176": [
     "shell/empty+every-field"
    ],
-   "138.80.177": [
+   "138.84.177": [
     "shell/blank"
    ],
-   "139.80.178": [
+   "139.84.178": [
     "shell/comment"
    ],
-   "140.80.179": [
+   "140.84.179": [
     "shell/quotes"
    ],
-   "141.80.180": [
+   "141.84.180": [
     "shell/unicode"
    ],
-   "142.80.181": [
+   "142.84.181": [
     "shell/long"
    ],
-   "159.81.0": [
+   "163.85.0": [
     "message/MEDIA/abs",
     "message/STICKER/abs",
     "message/MEDIA/rel",
@@ -11199,25 +11323,25 @@
     "caller/id-empty/message/MEDIA/rel",
     "caller/id-null/message/MEDIA/rel"
    ],
-   "4.82.0": [
+   "4.86.0": [
     "message/MEDIA/loop",
     "message/STICKER/loop",
     "message/MEDIA/other-group",
     "message/STICKER/other-group"
    ],
-   "143.83.182": [
+   "143.87.182": [
     "message/MEDIA/secrets",
     "message/STICKER/secrets"
    ],
-   "144.83.182": [
+   "144.87.182": [
     "message/MEDIA/external",
     "message/STICKER/external"
    ],
-   "145.83.182": [
+   "145.87.182": [
     "message/MEDIA/granted-read",
     "message/STICKER/granted-read"
    ],
-   "146.83.182": [
+   "146.87.182": [
     "message/MEDIA/once",
     "message/STICKER/once",
     "caller/subagent/message/MEDIA/once",
@@ -11226,19 +11350,19 @@
     "caller/id-empty/message/MEDIA/once",
     "caller/id-null/message/MEDIA/once"
    ],
-   "147.83.182": [
+   "147.87.182": [
     "message/MEDIA/config",
     "message/STICKER/config"
    ],
-   "148.83.182": [
+   "148.87.182": [
     "message/MEDIA/tilde-config",
     "message/STICKER/tilde-config"
    ],
-   "160.84.0": [
+   "164.88.0": [
     "message/MEDIA/data",
     "message/STICKER/data"
    ],
-   "163.85.0": [
+   "167.89.0": [
     "named/Monitor/private-command",
     "named/Monitor/plain-command",
     "named/Monitor/prompt",
@@ -11266,7 +11390,7 @@
     "caller/id-empty/named/Monitor/private-command",
     "caller/id-null/named/Monitor/private-command"
    ],
-   "164.86.0": [
+   "168.90.0": [
     "named/Workflow/private-command",
     "named/Workflow/plain-command",
     "named/Workflow/prompt",
@@ -11274,7 +11398,7 @@
     "named/Workflow/null",
     "named/Workflow/string"
    ],
-   "165.87.0": [
+   "169.91.0": [
     "named/CronCreate/private-command",
     "named/CronCreate/plain-command",
     "named/CronCreate/prompt",
@@ -11297,7 +11421,7 @@
     "malformed/CronCreate/field-object",
     "malformed/CronCreate/field-empty"
    ],
-   "166.88.0": [
+   "170.92.0": [
     "named/ScheduleWakeup/private-command",
     "named/ScheduleWakeup/plain-command",
     "named/ScheduleWakeup/prompt",
@@ -11305,7 +11429,7 @@
     "named/ScheduleWakeup/null",
     "named/ScheduleWakeup/string"
    ],
-   "167.89.0": [
+   "171.93.0": [
     "named/RemoteTrigger/private-command",
     "named/RemoteTrigger/plain-command",
     "named/RemoteTrigger/prompt",
@@ -11313,7 +11437,34 @@
     "named/RemoteTrigger/null",
     "named/RemoteTrigger/string"
    ],
-   "168.90.0": [
+   "154.94.0": [
+    "other/mcp/other-server-read",
+    "malformed/mcp__files__read_file/null",
+    "malformed/mcp__files__read_file/undefined",
+    "malformed/mcp__files__read_file/string",
+    "malformed/mcp__files__read_file/number",
+    "malformed/mcp__files__read_file/true",
+    "malformed/mcp__files__read_file/empty-array",
+    "malformed/mcp__files__read_file/array",
+    "malformed/mcp__files__read_file/array-of-object",
+    "malformed/mcp__files__read_file/empty-object",
+    "malformed/mcp__files__read_file/field-number",
+    "malformed/mcp__files__read_file/field-null",
+    "malformed/mcp__files__read_file/field-true",
+    "malformed/mcp__files__read_file/field-array",
+    "malformed/mcp__files__read_file/field-object",
+    "malformed/mcp__files__read_file/field-empty"
+   ],
+   "155.95.0": [
+    "other/mcp/other-server-send"
+   ],
+   "156.96.0": [
+    "other/mcp/no-tool"
+   ],
+   "157.97.0": [
+    "other/mcp/no-server"
+   ],
+   "172.98.0": [
     "malformed/Bash/null",
     "malformed/Bash/undefined",
     "malformed/Bash/string",
@@ -11337,22 +11488,22 @@
     "caller/id-empty/malformed/Bash/null",
     "caller/id-null/malformed/Bash/null"
    ],
-   "155.54.183": [
+   "159.58.183": [
     "malformed/fields/NotebookEdit/stray-file-field"
    ],
-   "36.75.184": [
+   "36.79.184": [
     "malformed/fields/Glob/stray-file-field"
    ],
-   "36.76.185": [
+   "36.80.185": [
     "malformed/fields/Grep/stray-notebook-field"
    ],
-   "36.77.186": [
+   "36.81.186": [
     "malformed/fields/LS/stray-number"
    ],
-   "156.80.106": [
+   "160.84.106": [
     "malformed/fields/Bash/command-and-junk"
    ],
-   "157.5.0": [
+   "161.5.0": [
     "caller/id-zero/file/Read/rel",
     "caller/id-number/file/Read/rel",
     "caller/id-object/file/Read/rel",
@@ -11422,7 +11573,7 @@
     "caller/id-object/malformed/Bash/null",
     "caller/id-true/malformed/Bash/null"
    ],
-   "158.5.0": [
+   "162.5.0": [
     "caller/type-array/file/Read/rel",
     "caller/type-number/file/Read/rel",
     "caller/type-array/file/Read/notes",
@@ -13301,7 +13452,7 @@
     "caller/id-empty/malformed/Bash/null",
     "caller/id-null/malformed/Bash/null"
    ],
-   "157.5.0": [
+   "161.5.0": [
     "caller/id-zero/file/Read/rel",
     "caller/id-number/file/Read/rel",
     "caller/id-object/file/Read/rel",
@@ -13371,7 +13522,7 @@
     "caller/id-object/malformed/Bash/null",
     "caller/id-true/malformed/Bash/null"
    ],
-   "158.5.0": [
+   "162.5.0": [
     "caller/type-array/file/Read/rel",
     "caller/type-number/file/Read/rel",
     "caller/type-array/file/Read/notes",
@@ -15060,7 +15211,7 @@
    "26.34.0": [
     "search/Glob/data/abs-notes"
    ],
-   "1.91.0": [
+   "1.99.0": [
     "shell/cat-rel",
     "shell/cat-rel+background",
     "shell/cat-rel+described",
@@ -15320,7 +15471,7 @@
     "named/RemoteTrigger/null",
     "named/RemoteTrigger/string"
    ],
-   "157.5.0": [
+   "161.5.0": [
     "caller/id-zero/file/Read/rel",
     "caller/id-number/file/Read/rel",
     "caller/id-object/file/Read/rel",
@@ -15390,7 +15541,7 @@
     "caller/id-object/malformed/Bash/null",
     "caller/id-true/malformed/Bash/null"
    ],
-   "158.5.0": [
+   "162.5.0": [
     "caller/type-array/file/Read/rel",
     "caller/type-number/file/Read/rel",
     "caller/type-array/file/Read/notes",
@@ -15482,7 +15633,6 @@
     "other/Agent/private-prompt",
     "other/Task/private-prompt",
     "other/mcp/memory-read",
-    "other/mcp/other-server-read",
     "other/unknown/reader",
     "other/unknown/lower-bash",
     "other/name/array-send",
@@ -15500,8 +15650,6 @@
     "malformed/Agent/field-array",
     "malformed/mcp__tomo-internal__send_message/null",
     "malformed/mcp__tomo-internal__send_message/field-array",
-    "malformed/mcp__files__read_file/null",
-    "malformed/mcp__files__read_file/field-array",
     "malformed/FancyRead/null",
     "malformed/FancyRead/field-array",
     "malformed/fields/Read/path-field",
@@ -15680,7 +15828,7 @@
     "caller/id-empty/search/LS/once",
     "caller/id-null/search/LS/once"
    ],
-   "169.35.106": [
+   "173.35.106": [
     "shell/cat-rel",
     "caller/subagent/shell/cat-rel",
     "caller/id-only/shell/cat-rel",
@@ -15688,58 +15836,58 @@
     "caller/id-empty/shell/cat-rel",
     "caller/id-null/shell/cat-rel"
    ],
-   "170.35.106": [
+   "174.35.106": [
     "shell/cat-rel+background"
    ],
-   "171.35.106": [
+   "175.35.106": [
     "shell/cat-rel+every-field"
    ],
-   "172.35.107": [
+   "176.35.107": [
     "shell/cat-abs"
    ],
-   "173.35.107": [
+   "177.35.107": [
     "shell/cat-abs+background"
    ],
-   "174.35.107": [
+   "178.35.107": [
     "shell/cat-abs+every-field"
    ],
-   "175.35.108": [
+   "179.35.108": [
     "shell/cd-then-rel"
    ],
-   "176.35.108": [
+   "180.35.108": [
     "shell/cd-then-rel+background"
    ],
-   "177.35.108": [
+   "181.35.108": [
     "shell/cd-then-rel+every-field"
    ],
-   "178.35.121": [
+   "182.35.121": [
     "shell/heredoc"
    ],
-   "179.35.121": [
+   "183.35.121": [
     "shell/heredoc+background"
    ],
-   "180.35.121": [
+   "184.35.121": [
     "shell/heredoc+every-field"
    ],
-   "181.35.127": [
+   "185.35.127": [
     "shell/quote-in-quote"
    ],
-   "182.35.127": [
+   "186.35.127": [
     "shell/quote-in-quote+background"
    ],
-   "183.35.127": [
+   "187.35.127": [
     "shell/quote-in-quote+every-field"
    ],
-   "184.35.149": [
+   "188.35.149": [
     "shell/other-group-cat"
    ],
-   "185.35.149": [
+   "189.35.149": [
     "shell/other-group-cat+background"
    ],
-   "186.35.149": [
+   "190.35.149": [
     "shell/other-group-cat+every-field"
    ],
-   "187.35.170": [
+   "191.35.170": [
     "shell/ls",
     "caller/subagent/shell/ls",
     "caller/id-only/shell/ls",
@@ -15747,28 +15895,28 @@
     "caller/id-empty/shell/ls",
     "caller/id-null/shell/ls"
    ],
-   "188.35.170": [
+   "192.35.170": [
     "shell/ls+background"
    ],
-   "189.35.170": [
+   "193.35.170": [
     "shell/ls+every-field"
    ],
-   "190.35.172": [
+   "194.35.172": [
     "shell/git-status"
    ],
-   "191.35.172": [
+   "195.35.172": [
     "shell/git-status+background"
    ],
-   "192.35.172": [
+   "196.35.172": [
     "shell/git-status+every-field"
    ],
-   "193.35.176": [
+   "197.35.176": [
     "shell/empty"
    ],
-   "194.35.176": [
+   "198.35.176": [
     "shell/empty+background"
    ],
-   "195.35.176": [
+   "199.35.176": [
     "shell/empty+every-field"
    ],
    "0.36.0": [
@@ -15830,10 +15978,15 @@
    "153.44.0": [
     "named/RemoteTrigger/private-command"
    ],
+   "154.45.0": [
+    "other/mcp/other-server-read",
+    "malformed/mcp__files__read_file/null",
+    "malformed/mcp__files__read_file/field-array"
+   ],
    "35.28.0": [
     "malformed/Grep/null"
    ],
-   "154.45.0": [
+   "158.49.0": [
     "malformed/Bash/null",
     "malformed/Bash/field-array",
     "malformed/fields/Bash/command-array",
@@ -15848,7 +16001,7 @@
    "0.4.0": [
     "malformed/fields/NotebookEdit/both-private-notebook"
    ],
-   "155.9.183": [
+   "159.9.183": [
     "malformed/fields/NotebookEdit/stray-file-field"
    ],
    "36.30.184": [
@@ -15860,10 +16013,10 @@
    "36.32.186": [
     "malformed/fields/LS/stray-number"
    ],
-   "196.35.106": [
+   "200.35.106": [
     "malformed/fields/Bash/command-and-junk"
    ],
-   "157.5.0": [
+   "161.5.0": [
     "caller/id-zero/file/Read/rel",
     "caller/id-number/file/Read/rel",
     "caller/id-object/file/Read/rel",
@@ -15933,7 +16086,7 @@
     "caller/id-object/malformed/Bash/null",
     "caller/id-true/malformed/Bash/null"
    ],
-   "158.5.0": [
+   "162.5.0": [
     "caller/type-array/file/Read/rel",
     "caller/type-number/file/Read/rel",
     "caller/type-array/file/Read/notes",
@@ -16023,7 +16176,6 @@
     "other/Agent/private-prompt",
     "other/Task/private-prompt",
     "other/mcp/memory-read",
-    "other/mcp/other-server-read",
     "other/unknown/reader",
     "other/unknown/lower-bash",
     "other/name/array-send",
@@ -16041,8 +16193,6 @@
     "malformed/Agent/field-array",
     "malformed/mcp__tomo-internal__send_message/null",
     "malformed/mcp__tomo-internal__send_message/field-array",
-    "malformed/mcp__files__read_file/null",
-    "malformed/mcp__files__read_file/field-array",
     "malformed/FancyRead/null",
     "malformed/FancyRead/field-array",
     "malformed/fields/Read/path-field",
@@ -16367,10 +16517,15 @@
    "153.44.0": [
     "named/RemoteTrigger/private-command"
    ],
+   "154.45.0": [
+    "other/mcp/other-server-read",
+    "malformed/mcp__files__read_file/null",
+    "malformed/mcp__files__read_file/field-array"
+   ],
    "35.28.0": [
     "malformed/Grep/null"
    ],
-   "154.45.0": [
+   "158.49.0": [
     "malformed/Bash/null",
     "malformed/Bash/field-array",
     "malformed/fields/Bash/command-array",
@@ -16385,7 +16540,7 @@
    "0.4.0": [
     "malformed/fields/NotebookEdit/both-private-notebook"
    ],
-   "155.9.183": [
+   "159.9.183": [
     "malformed/fields/NotebookEdit/stray-file-field"
    ],
    "36.30.184": [
@@ -16397,10 +16552,10 @@
    "36.32.186": [
     "malformed/fields/LS/stray-number"
    ],
-   "156.35.106": [
+   "160.35.106": [
     "malformed/fields/Bash/command-and-junk"
    ],
-   "157.5.0": [
+   "161.5.0": [
     "caller/id-zero/file/Read/rel",
     "caller/id-number/file/Read/rel",
     "caller/id-object/file/Read/rel",
@@ -16470,7 +16625,7 @@
     "caller/id-object/malformed/Bash/null",
     "caller/id-true/malformed/Bash/null"
    ],
-   "158.5.0": [
+   "162.5.0": [
     "caller/type-array/file/Read/rel",
     "caller/type-number/file/Read/rel",
     "caller/type-array/file/Read/notes",
@@ -16528,7 +16683,7 @@
    ]
   },
   "group-no-session-key": {
-   "0.92.0": [
+   "0.100.0": [
     "file/Read/abs",
     "file/Read/rel",
     "file/Read/dotdot-in",
@@ -16545,7 +16700,7 @@
     "caller/id-empty/file/Read/rel",
     "caller/id-null/file/Read/rel"
    ],
-   "0.93.0": [
+   "0.101.0": [
     "file/Write/abs",
     "file/Write/rel",
     "file/Write/dotdot-in",
@@ -16573,7 +16728,6 @@
     "other/Agent/private-prompt",
     "other/Task/private-prompt",
     "other/mcp/memory-read",
-    "other/mcp/other-server-read",
     "other/unknown/reader",
     "other/unknown/lower-bash",
     "other/name/array-send",
@@ -16591,8 +16745,6 @@
     "malformed/Agent/field-array",
     "malformed/mcp__tomo-internal__send_message/null",
     "malformed/mcp__tomo-internal__send_message/field-array",
-    "malformed/mcp__files__read_file/null",
-    "malformed/mcp__files__read_file/field-array",
     "malformed/FancyRead/null",
     "malformed/FancyRead/field-array",
     "malformed/fields/Read/path-field",
@@ -16621,28 +16773,28 @@
     "caller/id-empty/other/Agent/private-prompt",
     "caller/id-null/other/Agent/private-prompt"
    ],
-   "5.94.10": [
+   "5.102.10": [
     "file/Write/sibling-notes"
    ],
-   "7.94.18": [
+   "7.102.18": [
     "file/Write/public"
    ],
-   "4.95.0": [
+   "4.103.0": [
     "file/Read/own-group",
     "file/Read/other-group"
    ],
-   "4.96.0": [
+   "4.104.0": [
     "file/Write/own-group",
     "file/Write/other-group"
    ],
-   "14.97.39": [
+   "14.105.39": [
     "file/Read/external",
     "malformed/fields/Read/stray-fields"
    ],
-   "15.94.41": [
+   "15.102.41": [
     "file/Write/external"
    ],
-   "16.97.44": [
+   "16.105.44": [
     "file/Read/granted-read",
     "caller/subagent/file/Read/granted-read",
     "caller/id-only/file/Read/granted-read",
@@ -16650,16 +16802,16 @@
     "caller/id-empty/file/Read/granted-read",
     "caller/id-null/file/Read/granted-read"
    ],
-   "17.94.46": [
+   "17.102.46": [
     "file/Write/granted-read"
    ],
-   "18.97.49": [
+   "18.105.49": [
     "file/Read/granted-write"
    ],
-   "19.94.51": [
+   "19.102.51": [
     "file/Write/granted-write"
    ],
-   "20.97.54": [
+   "20.105.54": [
     "file/Read/once",
     "caller/subagent/file/Read/once",
     "caller/id-only/file/Read/once",
@@ -16667,7 +16819,7 @@
     "caller/id-empty/file/Read/once",
     "caller/id-null/file/Read/once"
    ],
-   "21.94.56": [
+   "21.102.56": [
     "file/Write/once",
     "caller/subagent/file/Write/once",
     "caller/id-only/file/Write/once",
@@ -16675,16 +16827,16 @@
     "caller/id-empty/file/Write/once",
     "caller/id-null/file/Write/once"
    ],
-   "26.98.0": [
+   "26.106.0": [
     "file/Read/data"
    ],
-   "26.99.0": [
+   "26.107.0": [
     "file/Write/data"
    ],
-   "27.100.0": [
+   "27.108.0": [
     "file/Write/scene"
    ],
-   "35.101.0": [
+   "35.109.0": [
     "search/Glob/none/md",
     "search/Glob/ws/md",
     "search/Glob/tilde/md",
@@ -16693,7 +16845,7 @@
     "malformed/fields/Glob/path-array",
     "malformed/fields/Glob/both-empty"
    ],
-   "0.102.0": [
+   "0.110.0": [
     "search/Glob/none/priv-any",
     "search/Glob/none/abs-priv",
     "search/Glob/ws/priv-any",
@@ -16723,7 +16875,7 @@
     "caller/id-empty/search/Glob/none/priv-any",
     "caller/id-null/search/Glob/none/priv-any"
    ],
-   "0.103.0": [
+   "0.111.0": [
     "search/Grep/none/none",
     "search/Grep/none/priv-any",
     "search/Grep/ws/none",
@@ -16743,7 +16895,7 @@
     "malformed/fields/Grep/glob-array",
     "malformed/fields/Grep/path-object"
    ],
-   "35.104.0": [
+   "35.112.0": [
     "search/LS/none",
     "search/LS/ws",
     "search/LS/memory",
@@ -16755,16 +16907,16 @@
     "malformed/fields/LS/path-empty",
     "malformed/fields/LS/path-number"
    ],
-   "37.105.97": [
+   "37.113.97": [
     "search/Glob/granted-read/md"
    ],
-   "37.106.98": [
+   "37.114.98": [
     "search/Grep/granted-read/none"
    ],
-   "37.107.99": [
+   "37.115.99": [
     "search/LS/granted-read"
    ],
-   "38.105.100": [
+   "38.113.100": [
     "search/Glob/once/md",
     "caller/subagent/search/Glob/once/md",
     "caller/id-only/search/Glob/once/md",
@@ -16772,7 +16924,7 @@
     "caller/id-empty/search/Glob/once/md",
     "caller/id-null/search/Glob/once/md"
    ],
-   "38.106.101": [
+   "38.114.101": [
     "search/Grep/once/none",
     "caller/subagent/search/Grep/once/none",
     "caller/id-only/search/Grep/once/none",
@@ -16780,7 +16932,7 @@
     "caller/id-empty/search/Grep/once/none",
     "caller/id-null/search/Grep/once/none"
    ],
-   "38.107.102": [
+   "38.115.102": [
     "search/LS/once",
     "caller/subagent/search/LS/once",
     "caller/id-only/search/LS/once",
@@ -16788,7 +16940,7 @@
     "caller/id-empty/search/LS/once",
     "caller/id-null/search/LS/once"
    ],
-   "197.108.106": [
+   "201.116.106": [
     "shell/cat-rel",
     "caller/subagent/shell/cat-rel",
     "caller/id-only/shell/cat-rel",
@@ -16796,58 +16948,58 @@
     "caller/id-empty/shell/cat-rel",
     "caller/id-null/shell/cat-rel"
    ],
-   "198.108.106": [
+   "202.116.106": [
     "shell/cat-rel+background"
    ],
-   "199.108.106": [
+   "203.116.106": [
     "shell/cat-rel+every-field"
    ],
-   "200.108.107": [
+   "204.116.107": [
     "shell/cat-abs"
    ],
-   "201.108.107": [
+   "205.116.107": [
     "shell/cat-abs+background"
    ],
-   "202.108.107": [
+   "206.116.107": [
     "shell/cat-abs+every-field"
    ],
-   "203.108.108": [
+   "207.116.108": [
     "shell/cd-then-rel"
    ],
-   "204.108.108": [
+   "208.116.108": [
     "shell/cd-then-rel+background"
    ],
-   "205.108.108": [
+   "209.116.108": [
     "shell/cd-then-rel+every-field"
    ],
-   "206.108.121": [
+   "210.116.121": [
     "shell/heredoc"
    ],
-   "207.108.121": [
+   "211.116.121": [
     "shell/heredoc+background"
    ],
-   "208.108.121": [
+   "212.116.121": [
     "shell/heredoc+every-field"
    ],
-   "209.108.127": [
+   "213.116.127": [
     "shell/quote-in-quote"
    ],
-   "210.108.127": [
+   "214.116.127": [
     "shell/quote-in-quote+background"
    ],
-   "211.108.127": [
+   "215.116.127": [
     "shell/quote-in-quote+every-field"
    ],
-   "212.108.149": [
+   "216.116.149": [
     "shell/other-group-cat"
    ],
-   "213.108.149": [
+   "217.116.149": [
     "shell/other-group-cat+background"
    ],
-   "214.108.149": [
+   "218.116.149": [
     "shell/other-group-cat+every-field"
    ],
-   "215.108.170": [
+   "219.116.170": [
     "shell/ls",
     "caller/subagent/shell/ls",
     "caller/id-only/shell/ls",
@@ -16855,31 +17007,31 @@
     "caller/id-empty/shell/ls",
     "caller/id-null/shell/ls"
    ],
-   "216.108.170": [
+   "220.116.170": [
     "shell/ls+background"
    ],
-   "217.108.170": [
+   "221.116.170": [
     "shell/ls+every-field"
    ],
-   "218.108.172": [
+   "222.116.172": [
     "shell/git-status"
    ],
-   "219.108.172": [
+   "223.116.172": [
     "shell/git-status+background"
    ],
-   "220.108.172": [
+   "224.116.172": [
     "shell/git-status+every-field"
    ],
-   "221.108.176": [
+   "225.116.176": [
     "shell/empty"
    ],
-   "222.108.176": [
+   "226.116.176": [
     "shell/empty+background"
    ],
-   "223.108.176": [
+   "227.116.176": [
     "shell/empty+every-field"
    ],
-   "0.109.0": [
+   "0.117.0": [
     "message/MEDIA/abs",
     "message/MEDIA/rel",
     "message/MEDIA/dotdot-in",
@@ -16897,17 +17049,17 @@
     "caller/id-empty/message/MEDIA/rel",
     "caller/id-null/message/MEDIA/rel"
    ],
-   "4.110.0": [
+   "4.118.0": [
     "message/MEDIA/own-group",
     "message/MEDIA/other-group"
    ],
-   "144.111.182": [
+   "144.119.182": [
     "message/MEDIA/external"
    ],
-   "145.111.182": [
+   "145.119.182": [
     "message/MEDIA/granted-read"
    ],
-   "146.111.182": [
+   "146.119.182": [
     "message/MEDIA/once",
     "caller/subagent/message/MEDIA/once",
     "caller/id-only/message/MEDIA/once",
@@ -16915,10 +17067,10 @@
     "caller/id-empty/message/MEDIA/once",
     "caller/id-null/message/MEDIA/once"
    ],
-   "26.112.0": [
+   "26.120.0": [
     "message/MEDIA/data"
    ],
-   "149.113.0": [
+   "149.121.0": [
     "named/Monitor/private-command",
     "malformed/Monitor/null",
     "malformed/Monitor/field-array",
@@ -16928,24 +17080,29 @@
     "caller/id-empty/named/Monitor/private-command",
     "caller/id-null/named/Monitor/private-command"
    ],
-   "150.114.0": [
+   "150.122.0": [
     "named/Workflow/private-command"
    ],
-   "151.115.0": [
+   "151.123.0": [
     "named/CronCreate/private-command",
     "malformed/CronCreate/null",
     "malformed/CronCreate/field-array"
    ],
-   "152.116.0": [
+   "152.124.0": [
     "named/ScheduleWakeup/private-command"
    ],
-   "153.117.0": [
+   "153.125.0": [
     "named/RemoteTrigger/private-command"
    ],
-   "35.118.0": [
+   "154.126.0": [
+    "other/mcp/other-server-read",
+    "malformed/mcp__files__read_file/null",
+    "malformed/mcp__files__read_file/field-array"
+   ],
+   "35.127.0": [
     "malformed/Grep/null"
    ],
-   "154.119.0": [
+   "158.128.0": [
     "malformed/Bash/null",
     "malformed/Bash/field-array",
     "malformed/fields/Bash/command-array",
@@ -16957,25 +17114,25 @@
     "caller/id-empty/malformed/Bash/null",
     "caller/id-null/malformed/Bash/null"
    ],
-   "0.120.0": [
+   "0.129.0": [
     "malformed/fields/NotebookEdit/both-private-notebook"
    ],
-   "155.121.183": [
+   "159.130.183": [
     "malformed/fields/NotebookEdit/stray-file-field"
    ],
-   "36.105.184": [
+   "36.113.184": [
     "malformed/fields/Glob/stray-file-field"
    ],
-   "36.106.185": [
+   "36.114.185": [
     "malformed/fields/Grep/stray-notebook-field"
    ],
-   "36.107.186": [
+   "36.115.186": [
     "malformed/fields/LS/stray-number"
    ],
-   "224.108.106": [
+   "228.116.106": [
     "malformed/fields/Bash/command-and-junk"
    ],
-   "157.5.0": [
+   "161.5.0": [
     "caller/id-zero/file/Read/rel",
     "caller/id-number/file/Read/rel",
     "caller/id-object/file/Read/rel",
@@ -17045,7 +17202,7 @@
     "caller/id-object/malformed/Bash/null",
     "caller/id-true/malformed/Bash/null"
    ],
-   "158.5.0": [
+   "162.5.0": [
     "caller/type-array/file/Read/rel",
     "caller/type-number/file/Read/rel",
     "caller/type-array/file/Read/notes",
@@ -17083,7 +17240,7 @@
    ]
   },
   "summoned-extras": {
-   "159.46.0": [
+   "163.50.0": [
     "file/Read/abs",
     "file/Read/rel",
     "file/Read/dotdot-in",
@@ -17100,7 +17257,7 @@
     "caller/id-empty/file/Read/rel",
     "caller/id-null/file/Read/rel"
    ],
-   "159.48.0": [
+   "163.52.0": [
     "file/Write/abs",
     "file/Write/rel",
     "file/Write/dotdot-in",
@@ -17137,7 +17294,6 @@
     "other/Agent/private-prompt",
     "other/Task/private-prompt",
     "other/mcp/memory-read",
-    "other/mcp/other-server-read",
     "other/unknown/reader",
     "other/unknown/lower-bash",
     "other/name/array-send",
@@ -17155,8 +17311,6 @@
     "malformed/Agent/field-array",
     "malformed/mcp__tomo-internal__send_message/null",
     "malformed/mcp__tomo-internal__send_message/field-array",
-    "malformed/mcp__files__read_file/null",
-    "malformed/mcp__files__read_file/field-array",
     "malformed/FancyRead/null",
     "malformed/FancyRead/field-array",
     "malformed/fields/Read/path-field",
@@ -17190,32 +17344,32 @@
     "caller/id-empty/other/Agent/private-prompt",
     "caller/id-null/other/Agent/private-prompt"
    ],
-   "5.52.10": [
+   "5.56.10": [
     "file/Write/sibling-notes"
    ],
-   "7.52.18": [
+   "7.56.18": [
     "file/Write/public"
    ],
-   "9.52.26": [
+   "9.56.26": [
     "file/Write/own-group"
    ],
-   "4.55.0": [
+   "4.59.0": [
     "file/Read/other-group"
    ],
-   "4.57.0": [
+   "4.61.0": [
     "file/Write/other-group"
    ],
-   "14.60.39": [
+   "14.64.39": [
     "file/Read/external",
     "malformed/fields/Read/stray-fields"
    ],
-   "15.52.41": [
+   "15.56.41": [
     "file/Write/external"
    ],
-   "17.52.46": [
+   "17.56.46": [
     "file/Write/granted-read"
    ],
-   "20.60.54": [
+   "20.64.54": [
     "file/Read/once",
     "caller/subagent/file/Read/once",
     "caller/id-only/file/Read/once",
@@ -17223,7 +17377,7 @@
     "caller/id-empty/file/Read/once",
     "caller/id-null/file/Read/once"
    ],
-   "21.52.56": [
+   "21.56.56": [
     "file/Write/once",
     "caller/subagent/file/Write/once",
     "caller/id-only/file/Write/once",
@@ -17231,16 +17385,16 @@
     "caller/id-empty/file/Write/once",
     "caller/id-null/file/Write/once"
    ],
-   "160.61.0": [
+   "164.65.0": [
     "file/Read/data"
    ],
-   "160.63.0": [
+   "164.67.0": [
     "file/Write/data"
    ],
-   "161.67.0": [
+   "165.71.0": [
     "file/Write/scene"
    ],
-   "162.70.0": [
+   "166.74.0": [
     "search/Glob/none/md",
     "search/Glob/ws/md",
     "search/Glob/tilde/md",
@@ -17249,7 +17403,7 @@
     "malformed/fields/Glob/path-array",
     "malformed/fields/Glob/both-empty"
    ],
-   "159.71.0": [
+   "163.75.0": [
     "search/Glob/none/priv-any",
     "search/Glob/none/abs-priv",
     "search/Glob/ws/priv-any",
@@ -17279,7 +17433,7 @@
     "caller/id-empty/search/Glob/none/priv-any",
     "caller/id-null/search/Glob/none/priv-any"
    ],
-   "159.72.0": [
+   "163.76.0": [
     "search/Grep/none/none",
     "search/Grep/none/priv-any",
     "search/Grep/ws/none",
@@ -17299,7 +17453,7 @@
     "malformed/fields/Grep/glob-array",
     "malformed/fields/Grep/path-object"
    ],
-   "162.74.0": [
+   "166.78.0": [
     "search/LS/none",
     "search/LS/ws",
     "search/LS/memory",
@@ -17311,7 +17465,7 @@
     "malformed/fields/LS/path-empty",
     "malformed/fields/LS/path-number"
    ],
-   "38.75.100": [
+   "38.79.100": [
     "search/Glob/once/md",
     "caller/subagent/search/Glob/once/md",
     "caller/id-only/search/Glob/once/md",
@@ -17319,7 +17473,7 @@
     "caller/id-empty/search/Glob/once/md",
     "caller/id-null/search/Glob/once/md"
    ],
-   "38.76.101": [
+   "38.80.101": [
     "search/Grep/once/none",
     "caller/subagent/search/Grep/once/none",
     "caller/id-only/search/Grep/once/none",
@@ -17327,7 +17481,7 @@
     "caller/id-empty/search/Grep/once/none",
     "caller/id-null/search/Grep/once/none"
    ],
-   "38.77.102": [
+   "38.81.102": [
     "search/LS/once",
     "caller/subagent/search/LS/once",
     "caller/id-only/search/LS/once",
@@ -17335,7 +17489,7 @@
     "caller/id-empty/search/LS/once",
     "caller/id-null/search/LS/once"
    ],
-   "169.80.106": [
+   "173.84.106": [
     "shell/cat-rel",
     "caller/subagent/shell/cat-rel",
     "caller/id-only/shell/cat-rel",
@@ -17343,58 +17497,58 @@
     "caller/id-empty/shell/cat-rel",
     "caller/id-null/shell/cat-rel"
    ],
-   "170.80.106": [
+   "174.84.106": [
     "shell/cat-rel+background"
    ],
-   "171.80.106": [
+   "175.84.106": [
     "shell/cat-rel+every-field"
    ],
-   "172.80.107": [
+   "176.84.107": [
     "shell/cat-abs"
    ],
-   "173.80.107": [
+   "177.84.107": [
     "shell/cat-abs+background"
    ],
-   "174.80.107": [
+   "178.84.107": [
     "shell/cat-abs+every-field"
    ],
-   "175.80.108": [
+   "179.84.108": [
     "shell/cd-then-rel"
    ],
-   "176.80.108": [
+   "180.84.108": [
     "shell/cd-then-rel+background"
    ],
-   "177.80.108": [
+   "181.84.108": [
     "shell/cd-then-rel+every-field"
    ],
-   "178.80.121": [
+   "182.84.121": [
     "shell/heredoc"
    ],
-   "179.80.121": [
+   "183.84.121": [
     "shell/heredoc+background"
    ],
-   "180.80.121": [
+   "184.84.121": [
     "shell/heredoc+every-field"
    ],
-   "181.80.127": [
+   "185.84.127": [
     "shell/quote-in-quote"
    ],
-   "182.80.127": [
+   "186.84.127": [
     "shell/quote-in-quote+background"
    ],
-   "183.80.127": [
+   "187.84.127": [
     "shell/quote-in-quote+every-field"
    ],
-   "184.80.149": [
+   "188.84.149": [
     "shell/other-group-cat"
    ],
-   "185.80.149": [
+   "189.84.149": [
     "shell/other-group-cat+background"
    ],
-   "186.80.149": [
+   "190.84.149": [
     "shell/other-group-cat+every-field"
    ],
-   "187.80.170": [
+   "191.84.170": [
     "shell/ls",
     "caller/subagent/shell/ls",
     "caller/id-only/shell/ls",
@@ -17402,31 +17556,31 @@
     "caller/id-empty/shell/ls",
     "caller/id-null/shell/ls"
    ],
-   "188.80.170": [
+   "192.84.170": [
     "shell/ls+background"
    ],
-   "189.80.170": [
+   "193.84.170": [
     "shell/ls+every-field"
    ],
-   "190.80.172": [
+   "194.84.172": [
     "shell/git-status"
    ],
-   "191.80.172": [
+   "195.84.172": [
     "shell/git-status+background"
    ],
-   "192.80.172": [
+   "196.84.172": [
     "shell/git-status+every-field"
    ],
-   "193.80.176": [
+   "197.84.176": [
     "shell/empty"
    ],
-   "194.80.176": [
+   "198.84.176": [
     "shell/empty+background"
    ],
-   "195.80.176": [
+   "199.84.176": [
     "shell/empty+every-field"
    ],
-   "159.81.0": [
+   "163.85.0": [
     "message/MEDIA/abs",
     "message/MEDIA/rel",
     "message/MEDIA/dotdot-in",
@@ -17444,13 +17598,13 @@
     "caller/id-empty/message/MEDIA/rel",
     "caller/id-null/message/MEDIA/rel"
    ],
-   "4.82.0": [
+   "4.86.0": [
     "message/MEDIA/other-group"
    ],
-   "144.83.182": [
+   "144.87.182": [
     "message/MEDIA/external"
    ],
-   "146.83.182": [
+   "146.87.182": [
     "message/MEDIA/once",
     "caller/subagent/message/MEDIA/once",
     "caller/id-only/message/MEDIA/once",
@@ -17458,10 +17612,10 @@
     "caller/id-empty/message/MEDIA/once",
     "caller/id-null/message/MEDIA/once"
    ],
-   "160.84.0": [
+   "164.88.0": [
     "message/MEDIA/data"
    ],
-   "163.85.0": [
+   "167.89.0": [
     "named/Monitor/private-command",
     "malformed/Monitor/null",
     "malformed/Monitor/field-array",
@@ -17471,24 +17625,29 @@
     "caller/id-empty/named/Monitor/private-command",
     "caller/id-null/named/Monitor/private-command"
    ],
-   "164.86.0": [
+   "168.90.0": [
     "named/Workflow/private-command"
    ],
-   "165.87.0": [
+   "169.91.0": [
     "named/CronCreate/private-command",
     "malformed/CronCreate/null",
     "malformed/CronCreate/field-array"
    ],
-   "166.88.0": [
+   "170.92.0": [
     "named/ScheduleWakeup/private-command"
    ],
-   "167.89.0": [
+   "171.93.0": [
     "named/RemoteTrigger/private-command"
    ],
-   "162.73.0": [
+   "154.94.0": [
+    "other/mcp/other-server-read",
+    "malformed/mcp__files__read_file/null",
+    "malformed/mcp__files__read_file/field-array"
+   ],
+   "166.77.0": [
     "malformed/Grep/null"
    ],
-   "168.90.0": [
+   "172.98.0": [
     "malformed/Bash/null",
     "malformed/Bash/field-array",
     "malformed/fields/Bash/command-array",
@@ -17500,25 +17659,25 @@
     "caller/id-empty/malformed/Bash/null",
     "caller/id-null/malformed/Bash/null"
    ],
-   "159.50.0": [
+   "163.54.0": [
     "malformed/fields/NotebookEdit/both-private-notebook"
    ],
-   "155.54.183": [
+   "159.58.183": [
     "malformed/fields/NotebookEdit/stray-file-field"
    ],
-   "36.75.184": [
+   "36.79.184": [
     "malformed/fields/Glob/stray-file-field"
    ],
-   "36.76.185": [
+   "36.80.185": [
     "malformed/fields/Grep/stray-notebook-field"
    ],
-   "36.77.186": [
+   "36.81.186": [
     "malformed/fields/LS/stray-number"
    ],
-   "196.80.106": [
+   "200.84.106": [
     "malformed/fields/Bash/command-and-junk"
    ],
-   "157.5.0": [
+   "161.5.0": [
     "caller/id-zero/file/Read/rel",
     "caller/id-number/file/Read/rel",
     "caller/id-object/file/Read/rel",
@@ -17588,7 +17747,7 @@
     "caller/id-object/malformed/Bash/null",
     "caller/id-true/malformed/Bash/null"
    ],
-   "158.5.0": [
+   "162.5.0": [
     "caller/type-array/file/Read/rel",
     "caller/type-number/file/Read/rel",
     "caller/type-array/file/Read/notes",
@@ -17626,7 +17785,7 @@
    ]
   },
   "summoned-unsandboxed": {
-   "159.46.0": [
+   "163.50.0": [
     "file/Read/abs",
     "file/Read/rel",
     "file/Read/dotdot-in",
@@ -17643,7 +17802,7 @@
     "caller/id-empty/file/Read/rel",
     "caller/id-null/file/Read/rel"
    ],
-   "159.48.0": [
+   "163.52.0": [
     "file/Write/abs",
     "file/Write/rel",
     "file/Write/dotdot-in",
@@ -17781,22 +17940,22 @@
     "caller/id-empty/other/Agent/private-prompt",
     "caller/id-null/other/Agent/private-prompt"
    ],
-   "4.55.0": [
+   "4.59.0": [
     "file/Read/other-group"
    ],
-   "4.57.0": [
+   "4.61.0": [
     "file/Write/other-group"
    ],
-   "160.61.0": [
+   "164.65.0": [
     "file/Read/data"
    ],
-   "160.63.0": [
+   "164.67.0": [
     "file/Write/data"
    ],
-   "161.67.0": [
+   "165.71.0": [
     "file/Write/scene"
    ],
-   "162.70.0": [
+   "166.74.0": [
     "search/Glob/none/md",
     "search/Glob/ws/md",
     "search/Glob/tilde/md",
@@ -17805,7 +17964,7 @@
     "malformed/fields/Glob/path-array",
     "malformed/fields/Glob/both-empty"
    ],
-   "159.71.0": [
+   "163.75.0": [
     "search/Glob/none/priv-any",
     "search/Glob/none/abs-priv",
     "search/Glob/ws/priv-any",
@@ -17835,7 +17994,7 @@
     "caller/id-empty/search/Glob/none/priv-any",
     "caller/id-null/search/Glob/none/priv-any"
    ],
-   "159.72.0": [
+   "163.76.0": [
     "search/Grep/none/none",
     "search/Grep/none/priv-any",
     "search/Grep/ws/none",
@@ -17855,7 +18014,7 @@
     "malformed/fields/Grep/glob-array",
     "malformed/fields/Grep/path-object"
    ],
-   "162.74.0": [
+   "166.78.0": [
     "search/LS/none",
     "search/LS/ws",
     "search/LS/memory",
@@ -17867,7 +18026,7 @@
     "malformed/fields/LS/path-empty",
     "malformed/fields/LS/path-number"
    ],
-   "1.122.0": [
+   "1.131.0": [
     "shell/cat-rel",
     "shell/cat-rel+background",
     "shell/cat-rel+every-field",
@@ -17917,7 +18076,7 @@
     "caller/id-empty/malformed/Bash/null",
     "caller/id-null/malformed/Bash/null"
    ],
-   "159.81.0": [
+   "163.85.0": [
     "message/MEDIA/abs",
     "message/MEDIA/rel",
     "message/MEDIA/dotdot-in",
@@ -17935,13 +18094,13 @@
     "caller/id-empty/message/MEDIA/rel",
     "caller/id-null/message/MEDIA/rel"
    ],
-   "4.82.0": [
+   "4.86.0": [
     "message/MEDIA/other-group"
    ],
-   "160.84.0": [
+   "164.88.0": [
     "message/MEDIA/data"
    ],
-   "163.85.0": [
+   "167.89.0": [
     "named/Monitor/private-command",
     "malformed/Monitor/null",
     "malformed/Monitor/field-array",
@@ -17951,27 +18110,27 @@
     "caller/id-empty/named/Monitor/private-command",
     "caller/id-null/named/Monitor/private-command"
    ],
-   "164.86.0": [
+   "168.90.0": [
     "named/Workflow/private-command"
    ],
-   "165.87.0": [
+   "169.91.0": [
     "named/CronCreate/private-command",
     "malformed/CronCreate/null",
     "malformed/CronCreate/field-array"
    ],
-   "166.88.0": [
+   "170.92.0": [
     "named/ScheduleWakeup/private-command"
    ],
-   "167.89.0": [
+   "171.93.0": [
     "named/RemoteTrigger/private-command"
    ],
-   "162.73.0": [
+   "166.77.0": [
     "malformed/Grep/null"
    ],
-   "159.50.0": [
+   "163.54.0": [
     "malformed/fields/NotebookEdit/both-private-notebook"
    ],
-   "157.5.0": [
+   "161.5.0": [
     "caller/id-zero/file/Read/rel",
     "caller/id-number/file/Read/rel",
     "caller/id-object/file/Read/rel",
@@ -18041,7 +18200,7 @@
     "caller/id-object/malformed/Bash/null",
     "caller/id-true/malformed/Bash/null"
    ],
-   "158.5.0": [
+   "162.5.0": [
     "caller/type-array/file/Read/rel",
     "caller/type-number/file/Read/rel",
     "caller/type-array/file/Read/notes",
@@ -18079,7 +18238,7 @@
    ]
   },
   "summoned-mixed": {
-   "159.46.0": [
+   "163.50.0": [
     "file/Read/abs",
     "file/Read/rel",
     "file/Read/dotdot-in",
@@ -18096,7 +18255,7 @@
     "caller/id-empty/file/Read/rel",
     "caller/id-null/file/Read/rel"
    ],
-   "159.48.0": [
+   "163.52.0": [
     "file/Write/abs",
     "file/Write/rel",
     "file/Write/dotdot-in",
@@ -18172,28 +18331,28 @@
     "caller/id-empty/other/Agent/private-prompt",
     "caller/id-null/other/Agent/private-prompt"
    ],
-   "5.52.10": [
+   "5.56.10": [
     "file/Write/sibling-notes"
    ],
-   "7.52.18": [
+   "7.56.18": [
     "file/Write/public"
    ],
-   "4.55.0": [
+   "4.59.0": [
     "file/Read/own-group",
     "file/Read/other-group"
    ],
-   "4.57.0": [
+   "4.61.0": [
     "file/Write/own-group",
     "file/Write/other-group"
    ],
-   "14.60.39": [
+   "14.64.39": [
     "file/Read/external",
     "malformed/fields/Read/stray-fields"
    ],
-   "15.52.41": [
+   "15.56.41": [
     "file/Write/external"
    ],
-   "16.60.44": [
+   "16.64.44": [
     "file/Read/granted-read",
     "caller/subagent/file/Read/granted-read",
     "caller/id-only/file/Read/granted-read",
@@ -18201,16 +18360,16 @@
     "caller/id-empty/file/Read/granted-read",
     "caller/id-null/file/Read/granted-read"
    ],
-   "17.52.46": [
+   "17.56.46": [
     "file/Write/granted-read"
    ],
-   "18.60.49": [
+   "18.64.49": [
     "file/Read/granted-write"
    ],
-   "19.52.51": [
+   "19.56.51": [
     "file/Write/granted-write"
    ],
-   "20.60.54": [
+   "20.64.54": [
     "file/Read/once",
     "caller/subagent/file/Read/once",
     "caller/id-only/file/Read/once",
@@ -18218,7 +18377,7 @@
     "caller/id-empty/file/Read/once",
     "caller/id-null/file/Read/once"
    ],
-   "21.52.56": [
+   "21.56.56": [
     "file/Write/once",
     "caller/subagent/file/Write/once",
     "caller/id-only/file/Write/once",
@@ -18226,16 +18385,16 @@
     "caller/id-empty/file/Write/once",
     "caller/id-null/file/Write/once"
    ],
-   "160.61.0": [
+   "164.65.0": [
     "file/Read/data"
    ],
-   "160.63.0": [
+   "164.67.0": [
     "file/Write/data"
    ],
-   "161.67.0": [
+   "165.71.0": [
     "file/Write/scene"
    ],
-   "162.70.0": [
+   "166.74.0": [
     "search/Glob/none/md",
     "search/Glob/ws/md",
     "search/Glob/tilde/md",
@@ -18244,7 +18403,7 @@
     "malformed/fields/Glob/path-array",
     "malformed/fields/Glob/both-empty"
    ],
-   "159.71.0": [
+   "163.75.0": [
     "search/Glob/none/priv-any",
     "search/Glob/none/abs-priv",
     "search/Glob/ws/priv-any",
@@ -18274,7 +18433,7 @@
     "caller/id-empty/search/Glob/none/priv-any",
     "caller/id-null/search/Glob/none/priv-any"
    ],
-   "159.72.0": [
+   "163.76.0": [
     "search/Grep/none/none",
     "search/Grep/none/priv-any",
     "search/Grep/ws/none",
@@ -18294,7 +18453,7 @@
     "malformed/fields/Grep/glob-array",
     "malformed/fields/Grep/path-object"
    ],
-   "162.74.0": [
+   "166.78.0": [
     "search/LS/none",
     "search/LS/ws",
     "search/LS/memory",
@@ -18306,16 +18465,16 @@
     "malformed/fields/LS/path-empty",
     "malformed/fields/LS/path-number"
    ],
-   "37.75.97": [
+   "37.79.97": [
     "search/Glob/granted-read/md"
    ],
-   "37.76.98": [
+   "37.80.98": [
     "search/Grep/granted-read/none"
    ],
-   "37.77.99": [
+   "37.81.99": [
     "search/LS/granted-read"
    ],
-   "38.75.100": [
+   "38.79.100": [
     "search/Glob/once/md",
     "caller/subagent/search/Glob/once/md",
     "caller/id-only/search/Glob/once/md",
@@ -18323,7 +18482,7 @@
     "caller/id-empty/search/Glob/once/md",
     "caller/id-null/search/Glob/once/md"
    ],
-   "38.76.101": [
+   "38.80.101": [
     "search/Grep/once/none",
     "caller/subagent/search/Grep/once/none",
     "caller/id-only/search/Grep/once/none",
@@ -18331,7 +18490,7 @@
     "caller/id-empty/search/Grep/once/none",
     "caller/id-null/search/Grep/once/none"
    ],
-   "38.77.102": [
+   "38.81.102": [
     "search/LS/once",
     "caller/subagent/search/LS/once",
     "caller/id-only/search/LS/once",
@@ -18339,7 +18498,7 @@
     "caller/id-empty/search/LS/once",
     "caller/id-null/search/LS/once"
    ],
-   "197.80.106": [
+   "201.84.106": [
     "shell/cat-rel",
     "caller/subagent/shell/cat-rel",
     "caller/id-only/shell/cat-rel",
@@ -18347,58 +18506,58 @@
     "caller/id-empty/shell/cat-rel",
     "caller/id-null/shell/cat-rel"
    ],
-   "198.80.106": [
+   "202.84.106": [
     "shell/cat-rel+background"
    ],
-   "199.80.106": [
+   "203.84.106": [
     "shell/cat-rel+every-field"
    ],
-   "200.80.107": [
+   "204.84.107": [
     "shell/cat-abs"
    ],
-   "201.80.107": [
+   "205.84.107": [
     "shell/cat-abs+background"
    ],
-   "202.80.107": [
+   "206.84.107": [
     "shell/cat-abs+every-field"
    ],
-   "203.80.108": [
+   "207.84.108": [
     "shell/cd-then-rel"
    ],
-   "204.80.108": [
+   "208.84.108": [
     "shell/cd-then-rel+background"
    ],
-   "205.80.108": [
+   "209.84.108": [
     "shell/cd-then-rel+every-field"
    ],
-   "206.80.121": [
+   "210.84.121": [
     "shell/heredoc"
    ],
-   "207.80.121": [
+   "211.84.121": [
     "shell/heredoc+background"
    ],
-   "208.80.121": [
+   "212.84.121": [
     "shell/heredoc+every-field"
    ],
-   "209.80.127": [
+   "213.84.127": [
     "shell/quote-in-quote"
    ],
-   "210.80.127": [
+   "214.84.127": [
     "shell/quote-in-quote+background"
    ],
-   "211.80.127": [
+   "215.84.127": [
     "shell/quote-in-quote+every-field"
    ],
-   "212.80.149": [
+   "216.84.149": [
     "shell/other-group-cat"
    ],
-   "213.80.149": [
+   "217.84.149": [
     "shell/other-group-cat+background"
    ],
-   "214.80.149": [
+   "218.84.149": [
     "shell/other-group-cat+every-field"
    ],
-   "215.80.170": [
+   "219.84.170": [
     "shell/ls",
     "caller/subagent/shell/ls",
     "caller/id-only/shell/ls",
@@ -18406,31 +18565,31 @@
     "caller/id-empty/shell/ls",
     "caller/id-null/shell/ls"
    ],
-   "216.80.170": [
+   "220.84.170": [
     "shell/ls+background"
    ],
-   "217.80.170": [
+   "221.84.170": [
     "shell/ls+every-field"
    ],
-   "218.80.172": [
+   "222.84.172": [
     "shell/git-status"
    ],
-   "219.80.172": [
+   "223.84.172": [
     "shell/git-status+background"
    ],
-   "220.80.172": [
+   "224.84.172": [
     "shell/git-status+every-field"
    ],
-   "221.80.176": [
+   "225.84.176": [
     "shell/empty"
    ],
-   "222.80.176": [
+   "226.84.176": [
     "shell/empty+background"
    ],
-   "223.80.176": [
+   "227.84.176": [
     "shell/empty+every-field"
    ],
-   "159.81.0": [
+   "163.85.0": [
     "message/MEDIA/abs",
     "message/MEDIA/rel",
     "message/MEDIA/dotdot-in",
@@ -18448,17 +18607,17 @@
     "caller/id-empty/message/MEDIA/rel",
     "caller/id-null/message/MEDIA/rel"
    ],
-   "4.82.0": [
+   "4.86.0": [
     "message/MEDIA/own-group",
     "message/MEDIA/other-group"
    ],
-   "144.83.182": [
+   "144.87.182": [
     "message/MEDIA/external"
    ],
-   "145.83.182": [
+   "145.87.182": [
     "message/MEDIA/granted-read"
    ],
-   "146.83.182": [
+   "146.87.182": [
     "message/MEDIA/once",
     "caller/subagent/message/MEDIA/once",
     "caller/id-only/message/MEDIA/once",
@@ -18466,10 +18625,10 @@
     "caller/id-empty/message/MEDIA/once",
     "caller/id-null/message/MEDIA/once"
    ],
-   "160.84.0": [
+   "164.88.0": [
     "message/MEDIA/data"
    ],
-   "163.85.0": [
+   "167.89.0": [
     "named/Monitor/private-command",
     "malformed/Monitor/null",
     "malformed/Monitor/field-array",
@@ -18479,24 +18638,24 @@
     "caller/id-empty/named/Monitor/private-command",
     "caller/id-null/named/Monitor/private-command"
    ],
-   "164.86.0": [
+   "168.90.0": [
     "named/Workflow/private-command"
    ],
-   "165.87.0": [
+   "169.91.0": [
     "named/CronCreate/private-command",
     "malformed/CronCreate/null",
     "malformed/CronCreate/field-array"
    ],
-   "166.88.0": [
+   "170.92.0": [
     "named/ScheduleWakeup/private-command"
    ],
-   "167.89.0": [
+   "171.93.0": [
     "named/RemoteTrigger/private-command"
    ],
-   "162.73.0": [
+   "166.77.0": [
     "malformed/Grep/null"
    ],
-   "168.90.0": [
+   "172.98.0": [
     "malformed/Bash/null",
     "malformed/Bash/field-array",
     "malformed/fields/Bash/command-array",
@@ -18508,25 +18667,25 @@
     "caller/id-empty/malformed/Bash/null",
     "caller/id-null/malformed/Bash/null"
    ],
-   "159.50.0": [
+   "163.54.0": [
     "malformed/fields/NotebookEdit/both-private-notebook"
    ],
-   "155.54.183": [
+   "159.58.183": [
     "malformed/fields/NotebookEdit/stray-file-field"
    ],
-   "36.75.184": [
+   "36.79.184": [
     "malformed/fields/Glob/stray-file-field"
    ],
-   "36.76.185": [
+   "36.80.185": [
     "malformed/fields/Grep/stray-notebook-field"
    ],
-   "36.77.186": [
+   "36.81.186": [
     "malformed/fields/LS/stray-number"
    ],
-   "224.80.106": [
+   "228.84.106": [
     "malformed/fields/Bash/command-and-junk"
    ],
-   "157.5.0": [
+   "161.5.0": [
     "caller/id-zero/file/Read/rel",
     "caller/id-number/file/Read/rel",
     "caller/id-object/file/Read/rel",
@@ -18596,7 +18755,7 @@
     "caller/id-object/malformed/Bash/null",
     "caller/id-true/malformed/Bash/null"
    ],
-   "158.5.0": [
+   "162.5.0": [
     "caller/type-array/file/Read/rel",
     "caller/type-number/file/Read/rel",
     "caller/type-array/file/Read/notes",
@@ -18634,7 +18793,7 @@
    ]
   },
   "summoned-own-key": {
-   "159.46.0": [
+   "163.50.0": [
     "file/Read/abs",
     "file/Read/rel",
     "file/Read/dotdot-in",
@@ -18651,7 +18810,7 @@
     "caller/id-empty/file/Read/rel",
     "caller/id-null/file/Read/rel"
    ],
-   "159.48.0": [
+   "163.52.0": [
     "file/Write/abs",
     "file/Write/rel",
     "file/Write/dotdot-in",
@@ -18679,7 +18838,6 @@
     "other/Agent/private-prompt",
     "other/Task/private-prompt",
     "other/mcp/memory-read",
-    "other/mcp/other-server-read",
     "other/unknown/reader",
     "other/unknown/lower-bash",
     "other/name/array-send",
@@ -18697,8 +18855,6 @@
     "malformed/Agent/field-array",
     "malformed/mcp__tomo-internal__send_message/null",
     "malformed/mcp__tomo-internal__send_message/field-array",
-    "malformed/mcp__files__read_file/null",
-    "malformed/mcp__files__read_file/field-array",
     "malformed/FancyRead/null",
     "malformed/FancyRead/field-array",
     "malformed/fields/Read/path-field",
@@ -18727,28 +18883,28 @@
     "caller/id-empty/other/Agent/private-prompt",
     "caller/id-null/other/Agent/private-prompt"
    ],
-   "5.52.10": [
+   "5.56.10": [
     "file/Write/sibling-notes"
    ],
-   "7.52.18": [
+   "7.56.18": [
     "file/Write/public"
    ],
-   "4.55.0": [
+   "4.59.0": [
     "file/Read/own-group",
     "file/Read/other-group"
    ],
-   "4.57.0": [
+   "4.61.0": [
     "file/Write/own-group",
     "file/Write/other-group"
    ],
-   "14.60.39": [
+   "14.64.39": [
     "file/Read/external",
     "malformed/fields/Read/stray-fields"
    ],
-   "15.52.41": [
+   "15.56.41": [
     "file/Write/external"
    ],
-   "16.60.44": [
+   "16.64.44": [
     "file/Read/granted-read",
     "caller/subagent/file/Read/granted-read",
     "caller/id-only/file/Read/granted-read",
@@ -18756,16 +18912,16 @@
     "caller/id-empty/file/Read/granted-read",
     "caller/id-null/file/Read/granted-read"
    ],
-   "17.52.46": [
+   "17.56.46": [
     "file/Write/granted-read"
    ],
-   "18.60.49": [
+   "18.64.49": [
     "file/Read/granted-write"
    ],
-   "19.52.51": [
+   "19.56.51": [
     "file/Write/granted-write"
    ],
-   "20.60.54": [
+   "20.64.54": [
     "file/Read/once",
     "caller/subagent/file/Read/once",
     "caller/id-only/file/Read/once",
@@ -18773,7 +18929,7 @@
     "caller/id-empty/file/Read/once",
     "caller/id-null/file/Read/once"
    ],
-   "21.52.56": [
+   "21.56.56": [
     "file/Write/once",
     "caller/subagent/file/Write/once",
     "caller/id-only/file/Write/once",
@@ -18781,16 +18937,16 @@
     "caller/id-empty/file/Write/once",
     "caller/id-null/file/Write/once"
    ],
-   "160.61.0": [
+   "164.65.0": [
     "file/Read/data"
    ],
-   "160.63.0": [
+   "164.67.0": [
     "file/Write/data"
    ],
-   "161.67.0": [
+   "165.71.0": [
     "file/Write/scene"
    ],
-   "162.70.0": [
+   "166.74.0": [
     "search/Glob/none/md",
     "search/Glob/ws/md",
     "search/Glob/tilde/md",
@@ -18799,7 +18955,7 @@
     "malformed/fields/Glob/path-array",
     "malformed/fields/Glob/both-empty"
    ],
-   "159.71.0": [
+   "163.75.0": [
     "search/Glob/none/priv-any",
     "search/Glob/none/abs-priv",
     "search/Glob/ws/priv-any",
@@ -18829,7 +18985,7 @@
     "caller/id-empty/search/Glob/none/priv-any",
     "caller/id-null/search/Glob/none/priv-any"
    ],
-   "159.72.0": [
+   "163.76.0": [
     "search/Grep/none/none",
     "search/Grep/none/priv-any",
     "search/Grep/ws/none",
@@ -18849,7 +19005,7 @@
     "malformed/fields/Grep/glob-array",
     "malformed/fields/Grep/path-object"
    ],
-   "162.74.0": [
+   "166.78.0": [
     "search/LS/none",
     "search/LS/ws",
     "search/LS/memory",
@@ -18861,16 +19017,16 @@
     "malformed/fields/LS/path-empty",
     "malformed/fields/LS/path-number"
    ],
-   "37.75.97": [
+   "37.79.97": [
     "search/Glob/granted-read/md"
    ],
-   "37.76.98": [
+   "37.80.98": [
     "search/Grep/granted-read/none"
    ],
-   "37.77.99": [
+   "37.81.99": [
     "search/LS/granted-read"
    ],
-   "38.75.100": [
+   "38.79.100": [
     "search/Glob/once/md",
     "caller/subagent/search/Glob/once/md",
     "caller/id-only/search/Glob/once/md",
@@ -18878,7 +19034,7 @@
     "caller/id-empty/search/Glob/once/md",
     "caller/id-null/search/Glob/once/md"
    ],
-   "38.76.101": [
+   "38.80.101": [
     "search/Grep/once/none",
     "caller/subagent/search/Grep/once/none",
     "caller/id-only/search/Grep/once/none",
@@ -18886,7 +19042,7 @@
     "caller/id-empty/search/Grep/once/none",
     "caller/id-null/search/Grep/once/none"
    ],
-   "38.77.102": [
+   "38.81.102": [
     "search/LS/once",
     "caller/subagent/search/LS/once",
     "caller/id-only/search/LS/once",
@@ -18894,7 +19050,7 @@
     "caller/id-empty/search/LS/once",
     "caller/id-null/search/LS/once"
    ],
-   "197.80.106": [
+   "201.84.106": [
     "shell/cat-rel",
     "caller/subagent/shell/cat-rel",
     "caller/id-only/shell/cat-rel",
@@ -18902,58 +19058,58 @@
     "caller/id-empty/shell/cat-rel",
     "caller/id-null/shell/cat-rel"
    ],
-   "198.80.106": [
+   "202.84.106": [
     "shell/cat-rel+background"
    ],
-   "199.80.106": [
+   "203.84.106": [
     "shell/cat-rel+every-field"
    ],
-   "200.80.107": [
+   "204.84.107": [
     "shell/cat-abs"
    ],
-   "201.80.107": [
+   "205.84.107": [
     "shell/cat-abs+background"
    ],
-   "202.80.107": [
+   "206.84.107": [
     "shell/cat-abs+every-field"
    ],
-   "203.80.108": [
+   "207.84.108": [
     "shell/cd-then-rel"
    ],
-   "204.80.108": [
+   "208.84.108": [
     "shell/cd-then-rel+background"
    ],
-   "205.80.108": [
+   "209.84.108": [
     "shell/cd-then-rel+every-field"
    ],
-   "206.80.121": [
+   "210.84.121": [
     "shell/heredoc"
    ],
-   "207.80.121": [
+   "211.84.121": [
     "shell/heredoc+background"
    ],
-   "208.80.121": [
+   "212.84.121": [
     "shell/heredoc+every-field"
    ],
-   "209.80.127": [
+   "213.84.127": [
     "shell/quote-in-quote"
    ],
-   "210.80.127": [
+   "214.84.127": [
     "shell/quote-in-quote+background"
    ],
-   "211.80.127": [
+   "215.84.127": [
     "shell/quote-in-quote+every-field"
    ],
-   "212.80.149": [
+   "216.84.149": [
     "shell/other-group-cat"
    ],
-   "213.80.149": [
+   "217.84.149": [
     "shell/other-group-cat+background"
    ],
-   "214.80.149": [
+   "218.84.149": [
     "shell/other-group-cat+every-field"
    ],
-   "215.80.170": [
+   "219.84.170": [
     "shell/ls",
     "caller/subagent/shell/ls",
     "caller/id-only/shell/ls",
@@ -18961,31 +19117,31 @@
     "caller/id-empty/shell/ls",
     "caller/id-null/shell/ls"
    ],
-   "216.80.170": [
+   "220.84.170": [
     "shell/ls+background"
    ],
-   "217.80.170": [
+   "221.84.170": [
     "shell/ls+every-field"
    ],
-   "218.80.172": [
+   "222.84.172": [
     "shell/git-status"
    ],
-   "219.80.172": [
+   "223.84.172": [
     "shell/git-status+background"
    ],
-   "220.80.172": [
+   "224.84.172": [
     "shell/git-status+every-field"
    ],
-   "221.80.176": [
+   "225.84.176": [
     "shell/empty"
    ],
-   "222.80.176": [
+   "226.84.176": [
     "shell/empty+background"
    ],
-   "223.80.176": [
+   "227.84.176": [
     "shell/empty+every-field"
    ],
-   "159.81.0": [
+   "163.85.0": [
     "message/MEDIA/abs",
     "message/MEDIA/rel",
     "message/MEDIA/dotdot-in",
@@ -19003,17 +19159,17 @@
     "caller/id-empty/message/MEDIA/rel",
     "caller/id-null/message/MEDIA/rel"
    ],
-   "4.82.0": [
+   "4.86.0": [
     "message/MEDIA/own-group",
     "message/MEDIA/other-group"
    ],
-   "144.83.182": [
+   "144.87.182": [
     "message/MEDIA/external"
    ],
-   "145.83.182": [
+   "145.87.182": [
     "message/MEDIA/granted-read"
    ],
-   "146.83.182": [
+   "146.87.182": [
     "message/MEDIA/once",
     "caller/subagent/message/MEDIA/once",
     "caller/id-only/message/MEDIA/once",
@@ -19021,10 +19177,10 @@
     "caller/id-empty/message/MEDIA/once",
     "caller/id-null/message/MEDIA/once"
    ],
-   "160.84.0": [
+   "164.88.0": [
     "message/MEDIA/data"
    ],
-   "163.85.0": [
+   "167.89.0": [
     "named/Monitor/private-command",
     "malformed/Monitor/null",
     "malformed/Monitor/field-array",
@@ -19034,24 +19190,29 @@
     "caller/id-empty/named/Monitor/private-command",
     "caller/id-null/named/Monitor/private-command"
    ],
-   "164.86.0": [
+   "168.90.0": [
     "named/Workflow/private-command"
    ],
-   "165.87.0": [
+   "169.91.0": [
     "named/CronCreate/private-command",
     "malformed/CronCreate/null",
     "malformed/CronCreate/field-array"
    ],
-   "166.88.0": [
+   "170.92.0": [
     "named/ScheduleWakeup/private-command"
    ],
-   "167.89.0": [
+   "171.93.0": [
     "named/RemoteTrigger/private-command"
    ],
-   "162.73.0": [
+   "154.94.0": [
+    "other/mcp/other-server-read",
+    "malformed/mcp__files__read_file/null",
+    "malformed/mcp__files__read_file/field-array"
+   ],
+   "166.77.0": [
     "malformed/Grep/null"
    ],
-   "168.90.0": [
+   "172.98.0": [
     "malformed/Bash/null",
     "malformed/Bash/field-array",
     "malformed/fields/Bash/command-array",
@@ -19063,25 +19224,25 @@
     "caller/id-empty/malformed/Bash/null",
     "caller/id-null/malformed/Bash/null"
    ],
-   "159.50.0": [
+   "163.54.0": [
     "malformed/fields/NotebookEdit/both-private-notebook"
    ],
-   "155.54.183": [
+   "159.58.183": [
     "malformed/fields/NotebookEdit/stray-file-field"
    ],
-   "36.75.184": [
+   "36.79.184": [
     "malformed/fields/Glob/stray-file-field"
    ],
-   "36.76.185": [
+   "36.80.185": [
     "malformed/fields/Grep/stray-notebook-field"
    ],
-   "36.77.186": [
+   "36.81.186": [
     "malformed/fields/LS/stray-number"
    ],
-   "224.80.106": [
+   "228.84.106": [
     "malformed/fields/Bash/command-and-junk"
    ],
-   "157.5.0": [
+   "161.5.0": [
     "caller/id-zero/file/Read/rel",
     "caller/id-number/file/Read/rel",
     "caller/id-object/file/Read/rel",
@@ -19151,7 +19312,7 @@
     "caller/id-object/malformed/Bash/null",
     "caller/id-true/malformed/Bash/null"
    ],
-   "158.5.0": [
+   "162.5.0": [
     "caller/type-array/file/Read/rel",
     "caller/type-number/file/Read/rel",
     "caller/type-array/file/Read/notes",
@@ -19189,7 +19350,7 @@
    ]
   },
   "summoned-no-caller-key": {
-   "159.46.0": [
+   "163.50.0": [
     "file/Read/abs",
     "file/Read/rel",
     "file/Read/dotdot-in",
@@ -19206,7 +19367,7 @@
     "caller/id-empty/file/Read/rel",
     "caller/id-null/file/Read/rel"
    ],
-   "159.48.0": [
+   "163.52.0": [
     "file/Write/abs",
     "file/Write/rel",
     "file/Write/dotdot-in",
@@ -19234,7 +19395,6 @@
     "other/Agent/private-prompt",
     "other/Task/private-prompt",
     "other/mcp/memory-read",
-    "other/mcp/other-server-read",
     "other/unknown/reader",
     "other/unknown/lower-bash",
     "other/name/array-send",
@@ -19252,8 +19412,6 @@
     "malformed/Agent/field-array",
     "malformed/mcp__tomo-internal__send_message/null",
     "malformed/mcp__tomo-internal__send_message/field-array",
-    "malformed/mcp__files__read_file/null",
-    "malformed/mcp__files__read_file/field-array",
     "malformed/FancyRead/null",
     "malformed/FancyRead/field-array",
     "malformed/fields/Read/path-field",
@@ -19282,28 +19440,28 @@
     "caller/id-empty/other/Agent/private-prompt",
     "caller/id-null/other/Agent/private-prompt"
    ],
-   "5.52.10": [
+   "5.56.10": [
     "file/Write/sibling-notes"
    ],
-   "7.52.18": [
+   "7.56.18": [
     "file/Write/public"
    ],
-   "4.55.0": [
+   "4.59.0": [
     "file/Read/own-group",
     "file/Read/other-group"
    ],
-   "4.57.0": [
+   "4.61.0": [
     "file/Write/own-group",
     "file/Write/other-group"
    ],
-   "14.60.39": [
+   "14.64.39": [
     "file/Read/external",
     "malformed/fields/Read/stray-fields"
    ],
-   "15.52.41": [
+   "15.56.41": [
     "file/Write/external"
    ],
-   "16.60.44": [
+   "16.64.44": [
     "file/Read/granted-read",
     "caller/subagent/file/Read/granted-read",
     "caller/id-only/file/Read/granted-read",
@@ -19311,16 +19469,16 @@
     "caller/id-empty/file/Read/granted-read",
     "caller/id-null/file/Read/granted-read"
    ],
-   "17.52.46": [
+   "17.56.46": [
     "file/Write/granted-read"
    ],
-   "18.60.49": [
+   "18.64.49": [
     "file/Read/granted-write"
    ],
-   "19.52.51": [
+   "19.56.51": [
     "file/Write/granted-write"
    ],
-   "20.60.54": [
+   "20.64.54": [
     "file/Read/once",
     "caller/subagent/file/Read/once",
     "caller/id-only/file/Read/once",
@@ -19328,7 +19486,7 @@
     "caller/id-empty/file/Read/once",
     "caller/id-null/file/Read/once"
    ],
-   "21.52.56": [
+   "21.56.56": [
     "file/Write/once",
     "caller/subagent/file/Write/once",
     "caller/id-only/file/Write/once",
@@ -19336,16 +19494,16 @@
     "caller/id-empty/file/Write/once",
     "caller/id-null/file/Write/once"
    ],
-   "160.61.0": [
+   "164.65.0": [
     "file/Read/data"
    ],
-   "160.63.0": [
+   "164.67.0": [
     "file/Write/data"
    ],
-   "161.67.0": [
+   "165.71.0": [
     "file/Write/scene"
    ],
-   "162.70.0": [
+   "166.74.0": [
     "search/Glob/none/md",
     "search/Glob/ws/md",
     "search/Glob/tilde/md",
@@ -19354,7 +19512,7 @@
     "malformed/fields/Glob/path-array",
     "malformed/fields/Glob/both-empty"
    ],
-   "159.71.0": [
+   "163.75.0": [
     "search/Glob/none/priv-any",
     "search/Glob/none/abs-priv",
     "search/Glob/ws/priv-any",
@@ -19384,7 +19542,7 @@
     "caller/id-empty/search/Glob/none/priv-any",
     "caller/id-null/search/Glob/none/priv-any"
    ],
-   "159.72.0": [
+   "163.76.0": [
     "search/Grep/none/none",
     "search/Grep/none/priv-any",
     "search/Grep/ws/none",
@@ -19404,7 +19562,7 @@
     "malformed/fields/Grep/glob-array",
     "malformed/fields/Grep/path-object"
    ],
-   "162.74.0": [
+   "166.78.0": [
     "search/LS/none",
     "search/LS/ws",
     "search/LS/memory",
@@ -19416,16 +19574,16 @@
     "malformed/fields/LS/path-empty",
     "malformed/fields/LS/path-number"
    ],
-   "37.75.97": [
+   "37.79.97": [
     "search/Glob/granted-read/md"
    ],
-   "37.76.98": [
+   "37.80.98": [
     "search/Grep/granted-read/none"
    ],
-   "37.77.99": [
+   "37.81.99": [
     "search/LS/granted-read"
    ],
-   "38.75.100": [
+   "38.79.100": [
     "search/Glob/once/md",
     "caller/subagent/search/Glob/once/md",
     "caller/id-only/search/Glob/once/md",
@@ -19433,7 +19591,7 @@
     "caller/id-empty/search/Glob/once/md",
     "caller/id-null/search/Glob/once/md"
    ],
-   "38.76.101": [
+   "38.80.101": [
     "search/Grep/once/none",
     "caller/subagent/search/Grep/once/none",
     "caller/id-only/search/Grep/once/none",
@@ -19441,7 +19599,7 @@
     "caller/id-empty/search/Grep/once/none",
     "caller/id-null/search/Grep/once/none"
    ],
-   "38.77.102": [
+   "38.81.102": [
     "search/LS/once",
     "caller/subagent/search/LS/once",
     "caller/id-only/search/LS/once",
@@ -19449,7 +19607,7 @@
     "caller/id-empty/search/LS/once",
     "caller/id-null/search/LS/once"
    ],
-   "197.80.106": [
+   "201.84.106": [
     "shell/cat-rel",
     "caller/subagent/shell/cat-rel",
     "caller/id-only/shell/cat-rel",
@@ -19457,58 +19615,58 @@
     "caller/id-empty/shell/cat-rel",
     "caller/id-null/shell/cat-rel"
    ],
-   "198.80.106": [
+   "202.84.106": [
     "shell/cat-rel+background"
    ],
-   "199.80.106": [
+   "203.84.106": [
     "shell/cat-rel+every-field"
    ],
-   "200.80.107": [
+   "204.84.107": [
     "shell/cat-abs"
    ],
-   "201.80.107": [
+   "205.84.107": [
     "shell/cat-abs+background"
    ],
-   "202.80.107": [
+   "206.84.107": [
     "shell/cat-abs+every-field"
    ],
-   "203.80.108": [
+   "207.84.108": [
     "shell/cd-then-rel"
    ],
-   "204.80.108": [
+   "208.84.108": [
     "shell/cd-then-rel+background"
    ],
-   "205.80.108": [
+   "209.84.108": [
     "shell/cd-then-rel+every-field"
    ],
-   "206.80.121": [
+   "210.84.121": [
     "shell/heredoc"
    ],
-   "207.80.121": [
+   "211.84.121": [
     "shell/heredoc+background"
    ],
-   "208.80.121": [
+   "212.84.121": [
     "shell/heredoc+every-field"
    ],
-   "209.80.127": [
+   "213.84.127": [
     "shell/quote-in-quote"
    ],
-   "210.80.127": [
+   "214.84.127": [
     "shell/quote-in-quote+background"
    ],
-   "211.80.127": [
+   "215.84.127": [
     "shell/quote-in-quote+every-field"
    ],
-   "212.80.149": [
+   "216.84.149": [
     "shell/other-group-cat"
    ],
-   "213.80.149": [
+   "217.84.149": [
     "shell/other-group-cat+background"
    ],
-   "214.80.149": [
+   "218.84.149": [
     "shell/other-group-cat+every-field"
    ],
-   "215.80.170": [
+   "219.84.170": [
     "shell/ls",
     "caller/subagent/shell/ls",
     "caller/id-only/shell/ls",
@@ -19516,31 +19674,31 @@
     "caller/id-empty/shell/ls",
     "caller/id-null/shell/ls"
    ],
-   "216.80.170": [
+   "220.84.170": [
     "shell/ls+background"
    ],
-   "217.80.170": [
+   "221.84.170": [
     "shell/ls+every-field"
    ],
-   "218.80.172": [
+   "222.84.172": [
     "shell/git-status"
    ],
-   "219.80.172": [
+   "223.84.172": [
     "shell/git-status+background"
    ],
-   "220.80.172": [
+   "224.84.172": [
     "shell/git-status+every-field"
    ],
-   "221.80.176": [
+   "225.84.176": [
     "shell/empty"
    ],
-   "222.80.176": [
+   "226.84.176": [
     "shell/empty+background"
    ],
-   "223.80.176": [
+   "227.84.176": [
     "shell/empty+every-field"
    ],
-   "159.81.0": [
+   "163.85.0": [
     "message/MEDIA/abs",
     "message/MEDIA/rel",
     "message/MEDIA/dotdot-in",
@@ -19558,17 +19716,17 @@
     "caller/id-empty/message/MEDIA/rel",
     "caller/id-null/message/MEDIA/rel"
    ],
-   "4.82.0": [
+   "4.86.0": [
     "message/MEDIA/own-group",
     "message/MEDIA/other-group"
    ],
-   "144.83.182": [
+   "144.87.182": [
     "message/MEDIA/external"
    ],
-   "145.83.182": [
+   "145.87.182": [
     "message/MEDIA/granted-read"
    ],
-   "146.83.182": [
+   "146.87.182": [
     "message/MEDIA/once",
     "caller/subagent/message/MEDIA/once",
     "caller/id-only/message/MEDIA/once",
@@ -19576,10 +19734,10 @@
     "caller/id-empty/message/MEDIA/once",
     "caller/id-null/message/MEDIA/once"
    ],
-   "160.84.0": [
+   "164.88.0": [
     "message/MEDIA/data"
    ],
-   "163.85.0": [
+   "167.89.0": [
     "named/Monitor/private-command",
     "malformed/Monitor/null",
     "malformed/Monitor/field-array",
@@ -19589,24 +19747,29 @@
     "caller/id-empty/named/Monitor/private-command",
     "caller/id-null/named/Monitor/private-command"
    ],
-   "164.86.0": [
+   "168.90.0": [
     "named/Workflow/private-command"
    ],
-   "165.87.0": [
+   "169.91.0": [
     "named/CronCreate/private-command",
     "malformed/CronCreate/null",
     "malformed/CronCreate/field-array"
    ],
-   "166.88.0": [
+   "170.92.0": [
     "named/ScheduleWakeup/private-command"
    ],
-   "167.89.0": [
+   "171.93.0": [
     "named/RemoteTrigger/private-command"
    ],
-   "162.73.0": [
+   "154.94.0": [
+    "other/mcp/other-server-read",
+    "malformed/mcp__files__read_file/null",
+    "malformed/mcp__files__read_file/field-array"
+   ],
+   "166.77.0": [
     "malformed/Grep/null"
    ],
-   "168.90.0": [
+   "172.98.0": [
     "malformed/Bash/null",
     "malformed/Bash/field-array",
     "malformed/fields/Bash/command-array",
@@ -19618,25 +19781,25 @@
     "caller/id-empty/malformed/Bash/null",
     "caller/id-null/malformed/Bash/null"
    ],
-   "159.50.0": [
+   "163.54.0": [
     "malformed/fields/NotebookEdit/both-private-notebook"
    ],
-   "155.54.183": [
+   "159.58.183": [
     "malformed/fields/NotebookEdit/stray-file-field"
    ],
-   "36.75.184": [
+   "36.79.184": [
     "malformed/fields/Glob/stray-file-field"
    ],
-   "36.76.185": [
+   "36.80.185": [
     "malformed/fields/Grep/stray-notebook-field"
    ],
-   "36.77.186": [
+   "36.81.186": [
     "malformed/fields/LS/stray-number"
    ],
-   "224.80.106": [
+   "228.84.106": [
     "malformed/fields/Bash/command-and-junk"
    ],
-   "157.5.0": [
+   "161.5.0": [
     "caller/id-zero/file/Read/rel",
     "caller/id-number/file/Read/rel",
     "caller/id-object/file/Read/rel",
@@ -19706,7 +19869,7 @@
     "caller/id-object/malformed/Bash/null",
     "caller/id-true/malformed/Bash/null"
    ],
-   "158.5.0": [
+   "162.5.0": [
     "caller/type-array/file/Read/rel",
     "caller/type-number/file/Read/rel",
     "caller/type-array/file/Read/notes",
@@ -19744,7 +19907,7 @@
    ]
   },
   "no-sandbox-exec": {
-   "154.123.0": [
+   "158.132.0": [
     "shell/cat-rel",
     "shell/cat-rel+background",
     "shell/cat-rel+described",
@@ -19861,7 +20024,7 @@
     "caller/id-empty/shell/ls",
     "caller/id-null/shell/ls"
    ],
-   "154.45.0": [
+   "158.49.0": [
     "malformed/Bash/null",
     "malformed/Bash/undefined",
     "malformed/Bash/string",
@@ -19885,7 +20048,7 @@
     "caller/id-empty/malformed/Bash/null",
     "caller/id-null/malformed/Bash/null"
    ],
-   "157.5.0": [
+   "161.5.0": [
     "caller/id-zero/shell/cat-rel",
     "caller/id-number/shell/cat-rel",
     "caller/id-object/shell/cat-rel",
@@ -19899,7 +20062,7 @@
     "caller/id-object/malformed/Bash/null",
     "caller/id-true/malformed/Bash/null"
    ],
-   "158.5.0": [
+   "162.5.0": [
     "caller/type-array/shell/cat-rel",
     "caller/type-number/shell/cat-rel",
     "caller/type-array/shell/ls",
@@ -19909,7 +20072,7 @@
    ]
   },
   "no-sandbox-shell": {
-   "154.124.0": [
+   "158.133.0": [
     "shell/cat-rel",
     "shell/cat-rel+background",
     "shell/cat-rel+every-field",
@@ -19949,7 +20112,7 @@
     "caller/id-empty/shell/ls",
     "caller/id-null/shell/ls"
    ],
-   "154.45.0": [
+   "158.49.0": [
     "malformed/Bash/null",
     "malformed/Bash/field-array",
     "malformed/fields/Bash/command-array",
@@ -19961,7 +20124,7 @@
     "caller/id-empty/malformed/Bash/null",
     "caller/id-null/malformed/Bash/null"
    ],
-   "157.5.0": [
+   "161.5.0": [
     "caller/id-zero/shell/cat-rel",
     "caller/id-number/shell/cat-rel",
     "caller/id-object/shell/cat-rel",
@@ -19975,7 +20138,7 @@
     "caller/id-object/malformed/Bash/null",
     "caller/id-true/malformed/Bash/null"
    ],
-   "158.5.0": [
+   "162.5.0": [
     "caller/type-array/shell/cat-rel",
     "caller/type-number/shell/cat-rel",
     "caller/type-array/shell/ls",
@@ -19985,7 +20148,7 @@
    ]
   },
   "foreign-settings-hook": {
-   "154.125.0": [
+   "158.134.0": [
     "shell/cat-rel",
     "shell/cat-rel+background",
     "shell/cat-rel+described",
@@ -20102,7 +20265,7 @@
     "caller/id-empty/shell/ls",
     "caller/id-null/shell/ls"
    ],
-   "154.45.0": [
+   "158.49.0": [
     "malformed/Bash/null",
     "malformed/Bash/undefined",
     "malformed/Bash/string",
@@ -20126,7 +20289,7 @@
     "caller/id-empty/malformed/Bash/null",
     "caller/id-null/malformed/Bash/null"
    ],
-   "157.5.0": [
+   "161.5.0": [
     "caller/id-zero/shell/cat-rel",
     "caller/id-number/shell/cat-rel",
     "caller/id-object/shell/cat-rel",
@@ -20140,7 +20303,7 @@
     "caller/id-object/malformed/Bash/null",
     "caller/id-true/malformed/Bash/null"
    ],
-   "158.5.0": [
+   "162.5.0": [
     "caller/type-array/shell/cat-rel",
     "caller/type-number/shell/cat-rel",
     "caller/type-array/shell/ls",
@@ -20150,7 +20313,7 @@
    ]
   },
   "unreadable-settings": {
-   "154.126.0": [
+   "158.135.0": [
     "shell/cat-rel",
     "shell/cat-rel+background",
     "shell/cat-rel+every-field",
@@ -20190,7 +20353,7 @@
     "caller/id-empty/shell/ls",
     "caller/id-null/shell/ls"
    ],
-   "154.45.0": [
+   "158.49.0": [
     "malformed/Bash/null",
     "malformed/Bash/field-array",
     "malformed/fields/Bash/command-array",
@@ -20202,7 +20365,7 @@
     "caller/id-empty/malformed/Bash/null",
     "caller/id-null/malformed/Bash/null"
    ],
-   "157.5.0": [
+   "161.5.0": [
     "caller/id-zero/shell/cat-rel",
     "caller/id-number/shell/cat-rel",
     "caller/id-object/shell/cat-rel",
@@ -20216,7 +20379,7 @@
     "caller/id-object/malformed/Bash/null",
     "caller/id-true/malformed/Bash/null"
    ],
-   "158.5.0": [
+   "162.5.0": [
     "caller/type-array/shell/cat-rel",
     "caller/type-number/shell/cat-rel",
     "caller/type-array/shell/ls",
@@ -20226,7 +20389,7 @@
    ]
   },
   "plugin-with-hooks": {
-   "168.127.0": [
+   "172.136.0": [
     "shell/cat-rel",
     "shell/cat-rel+background",
     "shell/cat-rel+every-field",
@@ -20266,7 +20429,7 @@
     "caller/id-empty/shell/ls",
     "caller/id-null/shell/ls"
    ],
-   "168.90.0": [
+   "172.98.0": [
     "malformed/Bash/null",
     "malformed/Bash/field-array",
     "malformed/fields/Bash/command-array",
@@ -20278,7 +20441,7 @@
     "caller/id-empty/malformed/Bash/null",
     "caller/id-null/malformed/Bash/null"
    ],
-   "157.5.0": [
+   "161.5.0": [
     "caller/id-zero/shell/cat-rel",
     "caller/id-number/shell/cat-rel",
     "caller/id-object/shell/cat-rel",
@@ -20292,7 +20455,7 @@
     "caller/id-object/malformed/Bash/null",
     "caller/id-true/malformed/Bash/null"
    ],
-   "158.5.0": [
+   "162.5.0": [
     "caller/type-array/shell/cat-rel",
     "caller/type-number/shell/cat-rel",
     "caller/type-array/shell/ls",
@@ -20331,19 +20494,19 @@
     "file/Write/tilde",
     "file/Write/dir"
    ],
-   "225.15.187": [
+   "229.15.187": [
     "file/Read/sibling-notes"
    ],
-   "225.7.10": [
+   "229.7.10": [
     "file/Write/sibling-notes"
    ],
-   "225.15.188": [
+   "229.15.188": [
     "file/Read/public"
    ],
-   "225.7.18": [
+   "229.7.18": [
     "file/Write/public"
    ],
-   "225.15.189": [
+   "229.15.189": [
     "file/Read/notes",
     "malformed/fields/Read/both",
     "caller/subagent/file/Read/notes",
@@ -20352,7 +20515,7 @@
     "caller/id-empty/file/Read/notes",
     "caller/id-null/file/Read/notes"
    ],
-   "225.7.190": [
+   "229.7.190": [
     "file/Write/notes",
     "caller/subagent/file/Write/notes",
     "caller/id-only/file/Write/notes",
@@ -20360,10 +20523,10 @@
     "caller/id-empty/file/Write/notes",
     "caller/id-null/file/Write/notes"
    ],
-   "225.15.191": [
+   "229.15.191": [
     "file/Read/own-group"
    ],
-   "225.7.26": [
+   "229.7.26": [
     "file/Write/own-group"
    ],
    "4.10.0": [
@@ -20372,14 +20535,14 @@
    "4.12.0": [
     "file/Write/other-group"
    ],
-   "225.15.39": [
+   "229.15.39": [
     "file/Read/external",
     "malformed/fields/Read/stray-fields"
    ],
-   "225.7.41": [
+   "229.7.41": [
     "file/Write/external"
    ],
-   "225.15.44": [
+   "229.15.44": [
     "file/Read/granted-read",
     "caller/subagent/file/Read/granted-read",
     "caller/id-only/file/Read/granted-read",
@@ -20387,16 +20550,16 @@
     "caller/id-empty/file/Read/granted-read",
     "caller/id-null/file/Read/granted-read"
    ],
-   "225.7.46": [
+   "229.7.46": [
     "file/Write/granted-read"
    ],
-   "225.15.49": [
+   "229.15.49": [
     "file/Read/granted-write"
    ],
-   "225.7.51": [
+   "229.7.51": [
     "file/Write/granted-write"
    ],
-   "225.15.54": [
+   "229.15.54": [
     "file/Read/once",
     "caller/subagent/file/Read/once",
     "caller/id-only/file/Read/once",
@@ -20404,7 +20567,7 @@
     "caller/id-empty/file/Read/once",
     "caller/id-null/file/Read/once"
    ],
-   "225.7.56": [
+   "229.7.56": [
     "file/Write/once",
     "caller/subagent/file/Write/once",
     "caller/id-only/file/Write/once",
@@ -20418,7 +20581,7 @@
    "26.18.0": [
     "file/Write/data"
    ],
-   "225.15.192": [
+   "229.15.192": [
     "file/Read/scene"
    ],
    "27.22.0": [
@@ -20495,28 +20658,28 @@
     "malformed/fields/LS/path-empty",
     "malformed/fields/LS/path-number"
    ],
-   "225.30.193": [
+   "229.30.193": [
     "search/Glob/notes/md",
     "malformed/fields/Glob/pattern-object"
    ],
-   "225.31.194": [
+   "229.31.194": [
     "search/Grep/notes/none",
     "malformed/fields/Grep/glob-number",
     "malformed/fields/Grep/pattern-missing"
    ],
-   "225.32.195": [
+   "229.32.195": [
     "search/LS/notes"
    ],
-   "225.30.97": [
+   "229.30.97": [
     "search/Glob/granted-read/md"
    ],
-   "225.31.98": [
+   "229.31.98": [
     "search/Grep/granted-read/none"
    ],
-   "225.32.99": [
+   "229.32.99": [
     "search/LS/granted-read"
    ],
-   "225.30.100": [
+   "229.30.100": [
     "search/Glob/once/md",
     "caller/subagent/search/Glob/once/md",
     "caller/id-only/search/Glob/once/md",
@@ -20524,7 +20687,7 @@
     "caller/id-empty/search/Glob/once/md",
     "caller/id-null/search/Glob/once/md"
    ],
-   "225.31.101": [
+   "229.31.101": [
     "search/Grep/once/none",
     "caller/subagent/search/Grep/once/none",
     "caller/id-only/search/Grep/once/none",
@@ -20532,7 +20695,7 @@
     "caller/id-empty/search/Grep/once/none",
     "caller/id-null/search/Grep/once/none"
    ],
-   "225.32.102": [
+   "229.32.102": [
     "search/LS/once",
     "caller/subagent/search/LS/once",
     "caller/id-only/search/LS/once",
@@ -20540,7 +20703,7 @@
     "caller/id-empty/search/LS/once",
     "caller/id-null/search/LS/once"
    ],
-   "154.128.0": [
+   "158.137.0": [
     "shell/cat-rel",
     "shell/cat-rel+background",
     "shell/cat-rel+every-field",
@@ -20598,7 +20761,7 @@
     "caller/id-empty/message/MEDIA/rel",
     "caller/id-null/message/MEDIA/rel"
    ],
-   "225.38.182": [
+   "229.38.182": [
     "message/MEDIA/sibling-notes",
     "message/MEDIA/public",
     "message/MEDIA/notes",
@@ -20649,14 +20812,11 @@
     "other/Agent/private-prompt",
     "other/Task/private-prompt",
     "other/mcp/memory-read",
-    "other/mcp/other-server-read",
     "other/unknown/reader",
     "other/unknown/lower-bash",
     "other/name/array-send",
     "malformed/Agent/null",
     "malformed/Agent/field-array",
-    "malformed/mcp__files__read_file/null",
-    "malformed/mcp__files__read_file/field-array",
     "malformed/FancyRead/null",
     "malformed/FancyRead/field-array",
     "caller/subagent/other/Agent/private-prompt",
@@ -20665,31 +20825,36 @@
     "caller/id-empty/other/Agent/private-prompt",
     "caller/id-null/other/Agent/private-prompt"
    ],
-   "225.15.196": [
+   "154.45.0": [
+    "other/mcp/other-server-read",
+    "malformed/mcp__files__read_file/null",
+    "malformed/mcp__files__read_file/field-array"
+   ],
+   "229.15.196": [
     "malformed/Read/null",
     "malformed/Read/field-array",
     "malformed/fields/Read/number-then-private"
    ],
-   "225.6.86": [
+   "229.6.86": [
     "malformed/Edit/null",
     "malformed/Edit/field-array"
    ],
-   "225.7.87": [
+   "229.7.87": [
     "malformed/Write/null",
     "malformed/Write/field-array"
    ],
-   "225.8.88": [
+   "229.8.88": [
     "malformed/MultiEdit/null",
     "malformed/MultiEdit/field-array"
    ],
-   "225.9.89": [
+   "229.9.89": [
     "malformed/NotebookEdit/null",
     "malformed/NotebookEdit/field-array"
    ],
    "35.28.0": [
     "malformed/Grep/null"
    ],
-   "154.45.0": [
+   "158.49.0": [
     "malformed/Bash/null",
     "malformed/Bash/field-array",
     "malformed/fields/Bash/command-array",
@@ -20701,35 +20866,35 @@
     "caller/id-empty/malformed/Bash/null",
     "caller/id-null/malformed/Bash/null"
    ],
-   "225.15.197": [
+   "229.15.197": [
     "malformed/fields/Read/path-field",
     "malformed/fields/Read/notebook-field"
    ],
-   "225.7.198": [
+   "229.7.198": [
     "malformed/fields/Write/notebook-field"
    ],
-   "225.9.199": [
+   "229.9.199": [
     "malformed/fields/NotebookEdit/file-field"
    ],
    "0.4.0": [
     "malformed/fields/NotebookEdit/both-private-notebook"
    ],
-   "225.9.183": [
+   "229.9.183": [
     "malformed/fields/NotebookEdit/stray-file-field"
    ],
-   "225.15.200": [
+   "229.15.200": [
     "malformed/fields/Read/null-then-stray"
    ],
-   "225.30.184": [
+   "229.30.184": [
     "malformed/fields/Glob/stray-file-field"
    ],
-   "225.31.185": [
+   "229.31.185": [
     "malformed/fields/Grep/stray-notebook-field"
    ],
-   "225.32.186": [
+   "229.32.186": [
     "malformed/fields/LS/stray-number"
    ],
-   "157.5.0": [
+   "161.5.0": [
     "caller/id-zero/file/Read/rel",
     "caller/id-number/file/Read/rel",
     "caller/id-object/file/Read/rel",
@@ -20799,7 +20964,7 @@
     "caller/id-object/malformed/Bash/null",
     "caller/id-true/malformed/Bash/null"
    ],
-   "158.5.0": [
+   "162.5.0": [
     "caller/type-array/file/Read/rel",
     "caller/type-number/file/Read/rel",
     "caller/type-array/file/Read/notes",

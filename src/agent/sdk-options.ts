@@ -8,6 +8,7 @@ import type { PromptContextLines } from "../workspace/prompt-context-diff.js";
 import { buildSessionPrompt, promptIsOwners } from "./session-prompt.js";
 import { isDmSessionKey, isGroupSessionKey, isTaskSessionKey } from "../sessions/keys.js";
 import { resolveGroupPolicy, type BarredGroupAccessFor } from "../permissions/group-policy.js";
+import { isPluginMcpServer, mayUseMcpServer, projectMcpServers } from "./mcp-access.js";
 import { TOMO_INTERNAL_MCP_NAME } from "../mcp/internal-server.js";
 import { canonicalModelId, resolveModelName } from "../models.js";
 import { agentProfileGuardHooks, privateMemoryBarFor, privateMemoryGuardHooks, skillsCanUseTool, todoStoreGuardHooks, type PrivateMemoryBar } from "./permissions.js";
@@ -176,9 +177,19 @@ export function sdkOptions(
   // connector, below): it runs unattended for hours, and those reach the
   // owner's accounts and outside services. Its tools are the internal ones.
   const unattended = subsession !== undefined || (sessionContext !== undefined && isTaskSessionKey(sessionContext.sessionKey));
+  // A group's own session gets the servers its policy names. The gate decides
+  // each call (agent/mcp-access.ts); this keeps the rest, and what each tells
+  // the model about itself, out of the conversation.
+  const groupMcp = isGroup && !unattended && sessionContext ? resolveGroupPolicy(sessionContext.sessionKey, config).own.mcpServers : "all";
+  // What the CLI finds by itself is let in only for a group that lists one of
+  // it: the plugins' servers all together, those of `.mcp.json` one by one.
+  const projectMcp = groupMcp === "all" ? [] : projectMcpServers(config.workspaceDir);
+  const noPluginMcp = unattended || (groupMcp !== "all" && !groupMcp.some(isPluginMcpServer));
+  const strictMcp = unattended || (groupMcp !== "all" && noPluginMcp && !projectMcp.some((name) => mayUseMcpServer(groupMcp, name)));
+  const closedProjectMcp = strictMcp ? [] : projectMcp.filter((name) => !mayUseMcpServer(groupMcp, name));
   const externalMcpServers = unattended ? {} : Object.fromEntries(
     Object.entries(externalMcpServersOverride ?? configuredMcpServers)
-      .filter(([name]) => name !== TOMO_INTERNAL_MCP_NAME),
+      .filter(([name]) => name !== TOMO_INTERNAL_MCP_NAME && mayUseMcpServer(groupMcp, name)),
   );
   const externalMcpAllowedTools = !unattended && Array.isArray(config.mcpAllowedTools) ? config.mcpAllowedTools : [];
   const shouldDisableAutoCompact = Boolean(sessionContext && usesLcmCompact(sessionContext.sessionKey));
@@ -227,9 +238,10 @@ export function sdkOptions(
   // version-pinned and change on `claude plugin update` (old dirs are GC'd),
   // so a long-running daemon must re-resolve rather than cache paths.
   // A sub-session keeps a plugin's skills, hooks and agents, never its MCP
-  // servers (the same fence as externalMcpServers above).
+  // servers (the same fence as externalMcpServers above); so does a group
+  // that was given none of them.
   const plugins = resolvePlugins(config.plugins ?? [], undefined, config.tomoHome || undefined)
-    .map((entry) => (unattended ? { ...entry, skipMcpDiscovery: true } : entry));
+    .map((entry) => (noPluginMcp ? { ...entry, skipMcpDiscovery: true } : entry));
 
   return {
     model: effectiveModel,
@@ -289,7 +301,7 @@ export function sdkOptions(
     mcpServers: { ...externalMcpServers, [TOMO_INTERNAL_MCP_NAME]: internalMcpServer },
     // Nothing the CLI would discover on its own either (project .mcp.json,
     // user settings, plugins, agent frontmatter): only the servers above.
-    ...(unattended ? { strictMcpConfig: true } : {}),
+    ...(strictMcp ? { strictMcpConfig: true } : {}),
     // External entries never reach the CLI's argv: LiveSession sends them
     // over stdin in the initialize request (mcpServersDelivery: "initialize"),
     // because an OAuth server's entry carries its bearer token.
@@ -318,10 +330,12 @@ export function sdkOptions(
       // the CLI's claude.ai login, not our mcpServers — `mcpServers: {}`
       // would not drop them. They reach the owner's private accounts, so a
       // group's own session never loads them. Session-level: a group
-      // summoned into the owner's DM keeps them on purpose (owner present).
+      // summoned into the owner's DM leaves them loaded for the owner's own
+      // turns; its turns may use those its policy names (agent/mcp-access.ts).
       // A sub-session never loads them, whatever its scope (see externalMcpServers).
       // A `groupFullAccess` group's own session has the owner's reach, these included.
       ...((isGroup && !fullAccessSession(sessionContext?.sessionKey)) || unattended ? { disableClaudeAiConnectors: true } : {}),
+      ...(closedProjectMcp.length > 0 ? { deniedMcpServers: closedProjectMcp.map((serverName) => ({ serverName })) } : {}),
       attribution: {
         commit: "Made by [Tomo](https://github.com/shuaiyuan17/tomo)",
         pr: "Made by [Tomo](https://github.com/shuaiyuan17/tomo)",

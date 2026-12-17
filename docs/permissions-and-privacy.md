@@ -71,11 +71,12 @@ What one group may do, in one place: a preset, single settings, or a preset with
 | `shell` | `"off"`, `"sandboxed"`, `"unsandboxed"` | `"sandboxed"` |
 | `localhost` | the group may connect to services on this machine, from the sandboxed shell and with web fetches (it cannot run one itself) | `false` |
 | `apps` | the shell may open apps, run AppleScript and capture the screen | `false` |
-| `privateMemory` | `"blocked"`: no file tool, shell command, prompt or memory tool of the group reaches it. **MCP servers are not covered**, see below; `"not-loaded"`: left out of the prompt and refused by the tools, but something else you allowed could read it; `"open"` | `"blocked"` |
+| `mcpServers` | the MCP servers the group may use, each by its name; see [below](#mcp-servers-in-groups) | none (all, with `shell: "unsandboxed"`) |
+| `privateMemory` | `"blocked"`: no file tool, shell command, prompt or memory tool of the group reaches it. **An MCP server you open in `mcpServers` is not covered**; `"not-loaded"`: left out of the prompt and refused by the tools, but something else you allowed could read it; `"open"` | `"blocked"` |
 | `outside` | a request for something the policy does not cover: `"ask"` you, or `"refuse"` it without asking | `"ask"` |
 
 > [!WARNING]
-> **`privateMemory: "blocked"` does not hold MCP servers.** Every server in your config is there in every group chat and runs outside the sandbox with your access. One that can read files can read private memory for the group, and one that reads mail or controls the screen does that for it too. No setting here turns them off for a group. Before you rely on "blocked", check which servers you have (`mcpServers`, and your plugins'), and remove or disable (`"enabled": false`) those no group should reach. `mcpAllowedTools` does not help: it only saves a question, and a tool not on it still runs. The same goes for your claude.ai connectors (mail, calendar, files) while a group is **summoned into your DM**; in its own chat a group does not have them.
+> **`privateMemory: "blocked"` does not hold an MCP server you open to the group.** A server runs outside the sandbox with your access, and nothing else in the policy holds it either: one that can read files can read private memory for the group, and one that reads mail or controls the screen does that for it too. Opening a weather server to a blocked group is fine, so Tomo does not refuse the two together; what a server can do is yours to judge.
 
 | Preset | Same as | shell | localhost, apps | privateMemory |
 |---|---|---|---|---|
@@ -86,13 +87,30 @@ What one group may do, in one place: a preset, single settings, or a preset with
 
 `owner` stands alone: no other setting can go with it, and no other setting reaches `"open"`.
 
+### MCP servers in groups
+
+A group has **none** of your MCP servers until you list them for it:
+
+```json
+{ "groupPolicies": { "telegram:-1001234567890": { "mcpServers": ["weather"] } } }
+```
+
+- **Names**: as in [`mcpServers`](configuration.md#external-mcp-servers) of `config.json`. A server of a plugin is `plugin:<plugin>:<server>`, one in the workspace's `.mcp.json` goes by its name there, and a claude.ai connector is `claude.ai <Name>` (`claude.ai Gmail`). There is no name for all of them. A name nothing has opens nothing.
+- **What it covers**: every tool and resource of a server, for the group's own chat, for its turns while it is summoned into your DM, and for subagents while such a turn runs (a background agent that outlives a summoned turn is judged as your session's own afterwards; see [below](#group-policies-grouppolicies), "What a policy does not cover"). A turn several groups have a part in may use what each of them may. A group's task has no MCP server at all, and OpenCode sessions have none either. Tomo's own tools are not a server in this sense; each has its own limits in a group.
+- **Groups with full trust keep them all**: `unsandboxed` and `owner`, `groupFullAccess`, and `unsandboxed` in the older settings.
+- **In its own chat** a group's session is started without the servers it does not have, so the model does not see them either. While summoned, the model sees all those your DM has (their tools and what each says about itself); a call is refused. If you open one plugin's server, the other plugins' can be seen too, not used. **claude.ai connectors** are never loaded in a group's own chat: opening one counts while the group is summoned.
+- **When it counts**: a server you close is refused from the next call. One you open can be used from the group's next message, or after a restart when a plugin or `.mcp.json` brings it.
+- `mcpAllowedTools` has nothing to do with it: it only saves a question, and a tool not on it still runs.
+
+Before this setting, groups had every server. If that takes some away from a group of yours, you get one private message with the groups, the servers and how to open one.
+
 **Settings that make each other untrue are refused**, with the two named and what to change:
 
 | Refused | Because |
 |---|---|
 | `privateMemory: "blocked"` with `shell: "unsandboxed"`, `apps` or `localhost` | each is a way to read it |
 | `apps` with a sandboxed shell | what the shell opens runs outside the sandbox, so nothing would hold the shell. `apps` therefore comes with `"unsandboxed"` only |
-| `shell: "unsandboxed"` with `apps` or `localhost` off, or with any `files` list | that shell does all of it whatever the setting says. A deny is not enforced on it |
+| `shell: "unsandboxed"` with `apps` or `localhost` off, or with any `files` list or `mcpServers` | that shell does all of it whatever the setting says. A deny is not enforced on it |
 | `files.deny` with `localhost` | a service on this machine can read a denied directory for the group |
 | `localhost` or `apps` with `shell: "off"` | nothing would use them |
 | `files.deny` over a whole `files.read` / `files.write` directory | the list would open nothing |
@@ -108,7 +126,7 @@ What one group may do, in one place: a preset, single settings, or a preset with
 
 **`gh` and `git push` do not work from a sandboxed group**, and there is no switch for them. A command that can use a sign-in can also read it and send it elsewhere, and `gh`'s reaches every repository you have. Let the group commit, and push from your own chat. One sign-in is not covered: a token written into a repository's own `.git/config` (a remote like `https://user:token@…`) is a file in a directory you listed.
 
-**When it counts.** An edit applies from the group's next tool call, without a restart; a command already running keeps what it started with. Preset `owner`, added or removed, waits for a restart, as `groupFullAccess` does. If the file cannot be used, whichever of its group settings is wrong, every group keeps what was in force and you get a message saying what is wrong (when a group next uses a tool). At a start, Tomo refuses to run with a mistake in what is written, as with any invalid setting. If only the disk has changed since (a directory is now a link to somewhere it may not be, or a link is broken), it starts and tells you: a `files.read` or `files.write` directory is left out, and a group whose `files.deny` can't be held has no shell and no file access until that is put right and Tomo restarted.
+**When it counts.** An edit applies from the group's next tool call, without a restart (an MCP server you open: see above); a command already running keeps what it started with. Preset `owner`, added or removed, waits for a restart, as `groupFullAccess` does. If the file cannot be used, whichever of its group settings is wrong, every group keeps what was in force and you get a message saying what is wrong (when a group next uses a tool). At a start, Tomo refuses to run with a mistake in what is written, as with any invalid setting. If only the disk has changed since (a directory is now a link to somewhere it may not be, or a link is broken), it starts and tells you: a `files.read` or `files.write` directory is left out, and a group whose `files.deny` can't be held has no shell and no file access until that is put right and Tomo restarted.
 
 **With the older settings.** `groupSandbox`, `groupShellAllowlist` and `groupFullAccess` work as before. One group may not be named both here and in one of them: whichever won, the other would go on saying something untrue, so it is refused. Move a group over by deleting it there. A revoke closes the directory at once, also while the file cannot be read; in that case it tells you the file was not changed, and you take the directory out there. An Always allow is written to `groupPolicies` for a group named here, and to `groupSandbox` for any other. A group on preset `owner` cannot hold one (nothing to add to), so on a turn another chat has a part in, only Allow once works.
 
@@ -116,10 +134,10 @@ What one group may do, in one place: a preset, single settings, or a preset with
 
 **What a policy does not cover:**
 
-- **MCP servers**, as said above: `apps` and `files` do not hold them either.
+- **An MCP server you open**, as said above: `apps`, `localhost` and `files`, denies included, do not hold it either.
 - **Code a group edits** in a repository runs with your access when you run it later, git hooks included. So does a script your start-up files or a scheduled job call from a directory you list: Tomo cannot see those.
 - **Web fetches** with `localhost` off are judged by the address before they start. On OpenCode, whose fetch follows redirects, the group fetches with `curl` in the sandboxed shell instead.
-- **What a summoned group's turn leaves running.** A command or background agent started on such a turn in your DM goes on after it ends; a command keeps its sandbox, a background agent's later calls are judged as your session's own.
+- **What a summoned group's turn leaves running.** A command or background agent started on such a turn in your DM goes on after it ends; a command keeps its sandbox, a background agent's later calls are judged as your session's own, MCP servers included.
 - **The temp directories are shared.** Every group reads and writes `/tmp` and your temp folder. Whatever another program, or a background command of your own chat, leaves there can be read by a group, with `privateMemory` at `"blocked"` too.
 - **What you don't name.** A deny list misses private files in places you forgot. Listing the few directories a group needs is safer than listing a large one with denies.
 - **`npm install`** and other tools that create symbolic links still fail in a group's shell (see above).

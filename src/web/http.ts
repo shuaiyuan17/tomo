@@ -18,7 +18,7 @@ import { webConfigSchema } from "./config.js";
 import { mcpView } from "./config-view.js";
 import type { McpConfigEdit } from "../mcp/config-edit.js";
 import { PAIR_PATH, TailnetPairing, type PairDecision, type TailnetPairingOptions } from "./tailnet-pairing.js";
-import { clipSearchQuery, credentialSubmitSchema, permissionDecisionSchema, permissionRevokeSchema, cronChangeSchema, HOME_SNAPSHOT_MAX_BYTES, homeSnapshotSchema, MAX_BODY_BYTES, MAX_BUFFER_BYTES, mcpAddSchema, mcpLoginCompleteSchema, mcpLoginSchema, mcpRemoveSchema, mcpToggleSchema, mcpReconnectSchema, messageInputSchema, restartSchema, modelChangeSchema, voiceLanguageChangeSchema, rpcTimeoutMs, WebError,
+import { clipSearchQuery, credentialSubmitSchema, groupPolicyMoveSchema, groupPolicySaveSchema, permissionDecisionSchema, permissionRevokeSchema, cronChangeSchema, HOME_SNAPSHOT_MAX_BYTES, homeSnapshotSchema, MAX_BODY_BYTES, MAX_BUFFER_BYTES, mcpAddSchema, mcpLoginCompleteSchema, mcpLoginSchema, mcpRemoveSchema, mcpToggleSchema, mcpReconnectSchema, messageInputSchema, restartSchema, modelChangeSchema, voiceLanguageChangeSchema, rpcTimeoutMs, WebError,
   type EventEnvelope, type Rpc, type TaskAction, type WebCompaction, type WebHome, type WebMcpEditResult, type WebMcpLive, type WebRequest, type WebSync, type WebTaskAccess, type WebUsage, SUBSESSION_ID, subsessionDoneSchema, subsessionMessageSchema } from "./protocol.js";
 import type { WebSkillsLive } from "./protocol.js";
 import { homeSceneSchema } from "../home/scene.js";
@@ -133,6 +133,8 @@ const SUBSESSION_DONE_PATH = new RegExp(`^/api/v1/subsessions/(${SUBSESSION_ID.s
 const ROUTE_TASK_ID = SUBAGENT_ID.source.slice(1, -1);
 const TASK_ACTION_PATH = new RegExp(`^/api/v1/sessions/([A-Za-z0-9_-]{43})/tasks/(${ROUTE_TASK_ID})/(stop|background)$`);
 const TASK_READ_PATH = new RegExp(`^/api/v1/sessions/([A-Za-z0-9_-]{43})/tasks/(${ROUTE_TASK_ID})/(transcript|output|command|brief)$`);
+
+const GROUP_POLICY_PATH = /^\/api\/v1\/group-policies\/([A-Za-z0-9_-]{43})(\/move)?$/;
 
 /** Bundle files read at once; the rest wait (see `serveAsset`). */
 const MAX_ASSET_READS = 8;
@@ -310,6 +312,11 @@ export async function startWebHttp(port: number, deps: HttpDependencies) {
           const live = await rpc({ method: "mcp-status" }).then((value) => ({ available: true, ...value as WebMcpLive }),
             (): { available: false } & WebMcpLive => ({ available: false, sessions: [], oauth: [] }));
           json(res, 200, mcpView(saved, live, mcpRev));
+          return;
+        }
+        if (url.pathname === "/api/v1/group-policies") {
+          if (!deps.data.catalog().ownerId) throw new WebError(409, "owner_setup_required");
+          json(res, 200, await rpc({ method: "group-policies" }));
           return;
         }
         if (url.pathname === "/api/v1/skills") {
@@ -600,6 +607,28 @@ export async function startWebHttp(port: number, deps: HttpDependencies) {
           edit = "enabled" in parsed.data && typeof parsed.data.enabled === "boolean" ? { op: "set-enabled", name, enabled: parsed.data.enabled, from } : { op: "remove", name, from };
         }
         json(res, 200, await rpc({ method: "mcp-edit", epoch, edit }));
+        return;
+      } else if ((req.method === "PATCH" || req.method === "POST") && GROUP_POLICY_PATH.test(url.pathname)) {
+        // What a group may do on this machine: the daemon checks and writes it
+        // (permissions/policy-edit.ts). The gate of every write: exact Origin,
+        // cookie, CSRF, the current daemon epoch, a configured owner, a JSON
+        // body with confirm: true and the version the page showed.
+        csrf.verify(req, session!);
+        const [, id, move] = GROUP_POLICY_PATH.exec(url.pathname)!;
+        if ((req.method === "POST") !== (move !== undefined)) throw new WebError(405, "method_not_allowed");
+        const epoch = req.headers["x-tomo-epoch"];
+        if (typeof epoch !== "string" || epoch !== await rpc({ method: "epoch" })) throw new WebError(409, "epoch_changed");
+        if (!deps.data.catalog().ownerId) throw new WebError(409, "owner_setup_required");
+        const raw = await body(req);
+        if (move !== undefined) {
+          const parsed = groupPolicyMoveSchema.safeParse(raw);
+          if (!parsed.success) throw new WebError(400, "invalid_group_policy");
+          json(res, 200, await rpc({ method: "group-policy-move", epoch, id: id!, input: { rev: parsed.data.rev, move: parsed.data.move } }));
+          return;
+        }
+        const parsed = groupPolicySaveSchema.safeParse(raw);
+        if (!parsed.success) throw new WebError(400, "invalid_group_policy");
+        json(res, 200, await rpc({ method: "group-policy-save", epoch, id: id!, input: { rev: parsed.data.rev, entry: parsed.data.entry, accepted: parsed.data.accepted } }));
         return;
       } else if (req.method === "POST" && url.pathname === "/api/v1/restart") {
         // Restart Tomo (to apply mcpServers changes). The gate of every

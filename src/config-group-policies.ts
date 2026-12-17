@@ -14,7 +14,8 @@ export type GroupPolicies = Record<string, GroupPolicyEntry>;
 
 // Strict: a misspelt `deny` that was dropped in silence would leave the directory open.
 const paths = z.array(z.string().min(1).max(1024)).max(200);
-const entrySchema = z.strictObject({
+/** One entry, its shape alone. */
+export const groupPolicyEntrySchema = z.strictObject({
   preset: z.enum(["sandboxed", "work", "unsandboxed", "owner"]).optional(),
   files: z.strictObject({ read: paths.optional(), write: paths.optional(), deny: paths.optional() }).optional(),
   shell: z.enum(["off", "sandboxed", "unsandboxed"]).optional(),
@@ -32,7 +33,7 @@ const entrySchema = z.strictObject({
 });
 
 /** A key no chat can have would set limits on nobody, and say nothing. */
-function isWholeGroupKey(key: string): boolean {
+export function isWholeGroupKey(key: string): boolean {
   if (!isGroupSessionKey(key) || /[\s\p{C}]/u.test(key)) return false;
   if (key.startsWith("telegram:")) return /^telegram:-\d+$/.test(key);
   return !/(:|;)$/.test(key);
@@ -40,7 +41,7 @@ function isWholeGroupKey(key: string): boolean {
 
 export const groupPoliciesSchema = z.record(
   z.string().refine(isWholeGroupKey, "must be a group session key (telegram:-100…, imessage:any;+;…)"),
-  entrySchema,
+  groupPolicyEntrySchema,
 );
 
 /** The older settings of the same file, as they are there (checked elsewhere). */
@@ -51,7 +52,7 @@ export interface OlderGroupSettings {
 }
 
 /** Which of the older settings also name `key`. */
-function olderSettingsNaming(key: string, older: OlderGroupSettings): string[] {
+export function olderSettingsNaming(key: string, older: OlderGroupSettings): string[] {
   const groups = isRecord(older.groupSandbox) ? older.groupSandbox.groups : undefined;
   return [
     ...(isRecord(groups) && Object.hasOwn(groups, key) ? ["groupSandbox"] : []),

@@ -139,6 +139,23 @@ it("hands an added MCP entry to the daemon, which writes config.json", async () 
   expect(edits).toEqual([{ op: "add", servers: { notes: { command: "notes-mcp" } } }]);
 }, 12_000);
 
+it("the group permissions go to the daemon by the group's browser id, and its answer comes back with every problem", async () => {
+  const asked: unknown[] = [];
+  const problem = { code: "path_closed", settings: ["files.read"] as ["files.read"], path: "~/x", message: "files.read: ~/x is closed" };
+  const child = await startWebProcess(channel, { ...options(), groupPolicyPage: {
+    view: async () => ({ readable: true, inForce: true, problems: [], groups: [], servers: [] }),
+    save: (id, input) => { asked.push([id, input]); return { ok: false, error: "invalid", problems: [problem] }; },
+    move: (id, input) => { asked.push([id, input]); return { ok: true, inForce: true }; } } });
+  supervisor = child.supervisor;
+  await child.bootstrap();
+  const id = "g".repeat(43), rev = "a".repeat(32);
+  expect(await child.post(`/api/v1/group-policies/${id}/move`, { rev, move: rev, confirm: true })).toEqual({ status: 200, body: JSON.stringify({ ok: true, inForce: true }) });
+  const saved = await fetch(`${child.base}/api/v1/group-policies/${id}`, { method: "PATCH", headers: { ...child.headers(), origin: child.base, "content-type": "application/json" },
+    body: JSON.stringify({ rev, entry: { files: { read: ["~/x"] } }, accepted: [], confirm: true }) });
+  expect(await saved.json()).toEqual({ ok: false, error: "invalid", problems: [problem] });
+  expect(asked).toEqual([[id, { rev, move: rev }], [id, { rev, entry: { files: { read: ["~/x"] } }, accepted: [] }]]);
+}, 12_000);
+
 it("a restart while the owner's turn runs is a 409; otherwise the daemon restarts", async () => {
   let outcome: "busy" | "restarting" = "busy";
   let asked = 0;

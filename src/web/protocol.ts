@@ -10,6 +10,8 @@ import type { SummaryBlock } from "../lcm/summary-reader.js";
 import type { MessageReaction } from "../channels/types.js";
 import { WEB_REPLY_TEXT_LIMIT } from "./reply-limits.js";
 import { MCP_LIVE_NAME_RE, SERVER_NAME_RE } from "../mcp/names.js";
+import { groupPolicyEntrySchema } from "../config-group-policies.js";
+import type { GroupPolicyState, PolicySaveResult } from "../permissions/policy-edit.js";
 
 export const WEB_CHAT_ID = "owner";
 // JSON can escape one UTF-16 code unit as six bytes (e.g. a lone surrogate).
@@ -1041,6 +1043,42 @@ export const mcpRemoveSchema = z.object({ rev: z.string().regex(/^[0-9a-f]{32}$/
 export type WebMcpEditResult =
   | { ok: true; names: string[] }
   | { ok: false; error: "config_unreadable" | "config_too_large" | "mcp_exists" | "mcp_changed" | "mcp_not_found" | "mcp_invalid" | "persist_failed"; name?: string; problem?: string };
+/** Where a server a group can be given comes from. `session`: only a live session names it. */
+export interface WebPolicyServer { name: string; from: "config" | "project" | "plugin" | "claudeai" | "session" }
+/** One group's permissions (GET /api/v1/group-policies). `entry`, `problems`, `move`: permissions/policy-edit.ts. */
+export interface WebGroupPolicy extends GroupPolicyState {
+  /** The same id its conversation has in the catalog, when it has one. */
+  id: string;
+  title: string | null;
+  channel: string;
+  /** The end of its chat id, to tell two of one name apart. */
+  tail: string;
+  /** What waits for a restart: whether it is the owner's equal (`access`), or a server of a plugin or `.mcp.json` just opened (`servers`). */
+  restart: "access" | "servers" | null;
+}
+export interface WebGroupPolicies {
+  /** config.json could be read; if not, nothing is listed and nothing can be saved. */
+  readable: boolean;
+  /** False: something in the file keeps all of its group settings from being used, and what was in force before still is. */
+  inForce: boolean;
+  /** Why, as the log has it (English), the groups by their titles. */
+  problems: string[];
+  groups: WebGroupPolicy[];
+  servers: WebPolicyServer[];
+}
+const policyRev = z.string().regex(/^[0-9a-f]{32}$/);
+const policyOpening = z.union([
+  z.strictObject({ kind: z.enum(["mac", "me", "memory", "localhost"]) }),
+  z.strictObject({ kind: z.literal("server"), name: z.string().min(1).max(160) }),
+]);
+/** Save one group's settings (PATCH /api/v1/group-policies/<id>). `rev`: the version the page showed; `accepted`: what the owner confirmed it opens. Grant records are the daemon's, never the page's. */
+export const groupPolicySaveSchema = z.strictObject({ rev: policyRev, entry: groupPolicyEntrySchema.omit({ grants: true }), accepted: z.array(policyOpening).max(110), confirm: z.literal(true) });
+/** Move one group off the older settings (POST /api/v1/group-policies/<id>/move). `move`: the id of the proposal the owner confirmed. */
+export const groupPolicyMoveSchema = z.strictObject({ rev: policyRev, move: policyRev, confirm: z.literal(true) });
+export type GroupPolicySaveInput = Omit<z.infer<typeof groupPolicySaveSchema>, "confirm">;
+export type GroupPolicyMoveInput = Omit<z.infer<typeof groupPolicyMoveSchema>, "confirm">;
+/** `inForce` false: written, but something else in the file keeps all of it from being used. */
+export type WebGroupPolicySaveResult = { ok: true; inForce: boolean } | Extract<PolicySaveResult, { ok: false }> | { ok: false; error: "not_found" | "persist_failed" };
 /** The owner pressed Restart (POST /api/v1/restart), and confirmed it. */
 export const restartSchema = z.object({ confirm: z.literal(true) }).strict();
 /** Its answer: the helper is on its way, or already was. */
@@ -1112,6 +1150,7 @@ export function clipSearchQuery(query: string): string {
   return out;
 }
 
+const browserSessionId = z.string().regex(/^[A-Za-z0-9_-]{43}$/);
 /** This is a closed RPC protocol, never a generic method/file/command proxy. */
 export const rpcSchema = z.discriminatedUnion("method", [
   z.object({ method: z.literal("message"), epoch: z.uuid(), input: messageInputSchema }).strict(),
@@ -1128,6 +1167,10 @@ export const rpcSchema = z.discriminatedUnion("method", [
   /** Reconnect one MCP server on the owner conversation's live session. */
   z.object({ method: z.literal("mcp-reconnect"), epoch: z.uuid(), server: z.string().regex(MCP_LIVE_NAME_RE) }).strict(),
   z.object({ method: z.literal("restart"), epoch: z.uuid() }).strict(),
+  /** Every group's permissions, and a write of one group's (permissions/policy-edit.ts). */
+  z.object({ method: z.literal("group-policies") }).strict(),
+  z.object({ method: z.literal("group-policy-save"), epoch: z.uuid(), id: browserSessionId, input: groupPolicySaveSchema.omit({ confirm: true }) }).strict(),
+  z.object({ method: z.literal("group-policy-move"), epoch: z.uuid(), id: browserSessionId, input: groupPolicyMoveSchema.omit({ confirm: true }) }).strict(),
   z.object({ method: z.literal("mcp-edit"), epoch: z.uuid(), edit: z.discriminatedUnion("op", [
     z.object({ op: z.literal("add"), servers: z.record(mcpConfigName, z.record(z.string(), z.unknown())) }).strict(),
     z.object({ op: z.literal("set-enabled"), name: mcpConfigName, enabled: z.boolean(), from: z.string() }).strict(),

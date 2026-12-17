@@ -180,7 +180,10 @@ describe.runIf(runs)("the tools that use one", () => {
     ok("echo hi | file - ; ditto v v2 && cat v2", /text\ny\n/);
     ok("perl -e 'open(my $f, \"+>\", undef) or die $!; print \"ok\\n\"'", "ok\n");
     // Those names, and no other.
-    expect(sh("echo x > /tmp/diff.123456789; echo x > /tmp/xdiff.12345678; echo x > /tmp/ed.1234567; echo ran").out).toBe("ran\n");
+    const near = ["diff.123456789", "xdiff.12345678", "ed.1234567", "man.x", "PerlIO_1234567"].map((name) => `/private/tmp/${name}`);
+    made.push(...near);
+    expect(sh(`for f in ${near.join(" ")}; do echo x > $f; done; echo ran`).out).toBe("ran\n");
+    expect(near.filter((path) => existsSync(path))).toEqual([]);
   });
 
   it("git: commits, a message from standard input, stash, clone, patch", () => {

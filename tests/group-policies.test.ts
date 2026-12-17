@@ -466,6 +466,11 @@ describe("Always allow and its revoke", () => {
     expect(agent.permissionBroker.views().map((v) => v.id)).toEqual([id]);
   });
 
+  it("the shared temp directory is asked for on the group's own session, which does not have it", async () => {
+    const { agent } = await boot({ [GROUP]: {} });
+    expect(await ask(agent, join(root, "tmp", "x"))).toMatchObject({ status: "pending" });
+  });
+
   it("what the check would refuse, or the policy denies, is not put to the owner", async () => {
     const { agent, tg } = await boot({ [GROUP]: { files: { write: [A], deny: [join(A, "keys")] } } });
     for (const [path, access] of [[join(A, "keys"), "read"], ["~/.zshrc", "write"], ["~/Library/LaunchAgents", "write"], ["~/.config/gh", "read"], ["/opt/homebrew/bin", "write"]] as const) {

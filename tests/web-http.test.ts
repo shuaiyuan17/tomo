@@ -181,7 +181,7 @@ describe("the write gate", () => {
     }
     expect(handoff).not.toHaveBeenCalled();
   });
-  it("DELETE uploads/<id> does not check the epoch, by design: CSRF is its only write check", async () => {
+  it("DELETE uploads/<id> does not check the epoch, by design: CSRF and the owner are its only write checks", async () => {
     // Every other write needs the epoch. A discard only removes the browser's
     // own staged file, and refusing it after a daemon restart would leave the
     // file until the TTL sweep, so skipping the epoch here is intended.

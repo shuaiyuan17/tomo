@@ -13,6 +13,13 @@ import { acquireRestoreLock, RestoreLockHeldError } from "../src/cli/backup-rest
 import { listRotated, RotatingLogFile } from "../src/log-rotation.js";
 import { deadPid } from "./helpers/lock-fixtures.js";
 
+/**
+ * A pid no process can have: above what either system hands out (macOS stops
+ * at 99,998, Linux at 4,194,304). A small made-up one belongs to a real process now
+ * and then, such as the `ps` that looks it up, and then has an identity.
+ */
+const NO_PROCESS = 2_147_483_647;
+
 let dir: string;
 let pidFile: string;
 
@@ -27,12 +34,12 @@ afterEach(() => {
 
 describe("acquirePidFile", () => {
   it("creates the pid file and records our pid on the first line", () => {
-    const result = acquirePidFile(pidFile, 4242);
+    const result = acquirePidFile(pidFile, NO_PROCESS);
     expect(result).toEqual({ ok: true, tookOverStale: null });
     // Line 1 is the bare pid, deliberately: any reader still doing
     // `Number(firstLine)` keeps working across the format change.
-    expect(readFileSync(pidFile, "utf-8").split("\n")[0]).toBe("4242");
-    expect(readPidFileRecord(pidFile)).toEqual({ pid: 4242, identity: null });
+    expect(readFileSync(pidFile, "utf-8").split("\n")[0]).toBe(String(NO_PROCESS));
+    expect(readPidFileRecord(pidFile)).toEqual({ pid: NO_PROCESS, identity: null });
   });
 
   it("records this process's identity when claiming for a live pid", () => {
@@ -52,7 +59,7 @@ describe("acquirePidFile", () => {
   it("refuses when a LIVE process already holds the file", () => {
     // Our own pid is the most reliably-live pid available.
     writeFileSync(pidFile, String(process.pid));
-    const result = acquirePidFile(pidFile, 4242);
+    const result = acquirePidFile(pidFile, NO_PROCESS);
     expect(result).toEqual({ ok: false, holder: process.pid });
     // …and the incumbent's claim is left intact.
     expect(readFileSync(pidFile, "utf-8")).toBe(String(process.pid));
@@ -63,16 +70,16 @@ describe("acquirePidFile", () => {
     expect(isPidAlive(dead)).toBe(false);
     writeFileSync(pidFile, String(dead));
 
-    const result = acquirePidFile(pidFile, 4242);
+    const result = acquirePidFile(pidFile, NO_PROCESS);
     expect(result).toEqual({ ok: true, tookOverStale: dead });
-    expect(readPidFileRecord(pidFile)).toEqual({ pid: 4242, identity: null });
+    expect(readPidFileRecord(pidFile)).toEqual({ pid: NO_PROCESS, identity: null });
   });
 
   it("takes over an unparseable pid file", () => {
     writeFileSync(pidFile, "not-a-pid\n");
-    const result = acquirePidFile(pidFile, 4242);
+    const result = acquirePidFile(pidFile, NO_PROCESS);
     expect(result).toEqual({ ok: true, tookOverStale: null });
-    expect(readPidFileRecord(pidFile)).toEqual({ pid: 4242, identity: null });
+    expect(readPidFileRecord(pidFile)).toEqual({ pid: NO_PROCESS, identity: null });
   });
 
   it("takes over a file that already names us WITHOUT calling it a stale takeover", () => {
@@ -87,7 +94,7 @@ describe("acquirePidFile", () => {
     expect(readPidFileRecord(pidFile)).toEqual({ pid: process.pid, identity: null });
     // No identity recorded -> fall back to plain liveness, i.e. old behaviour.
     expect(isRecordedProcessLive({ pid: process.pid, identity: null })).toBe(true);
-    expect(acquirePidFile(pidFile, 4242)).toEqual({ ok: false, holder: process.pid });
+    expect(acquirePidFile(pidFile, NO_PROCESS)).toEqual({ ok: false, holder: process.pid });
   });
 
   it("sweeps staging files abandoned by dead processes, keeping live ones", () => {
@@ -97,7 +104,7 @@ describe("acquirePidFile", () => {
     writeFileSync(abandoned, "junk");
     writeFileSync(live, "junk");
 
-    acquirePidFile(pidFile, 4242);
+    acquirePidFile(pidFile, NO_PROCESS);
 
     // A daemon SIGKILLed inside the microseconds its staging file exists
     // leaves one behind forever; ~/.tomo accumulated them across crashes.
@@ -122,19 +129,19 @@ describe("the takeover lock", () => {
 
   it("reclaims a lock whose owner is dead, at once", () => {
     plantLock(deadPid(), null);
-    expect(acquirePidFile(pidFile, 4242)).toEqual({ ok: true, tookOverStale: null });
+    expect(acquirePidFile(pidFile, NO_PROCESS)).toEqual({ ok: true, tookOverStale: null });
     noLockLeft();
   });
 
   it("reclaims an aged lock whose pid now belongs to a different process", () => {
     plantLock(process.pid, "some other process's identity", 60_000);
-    expect(acquirePidFile(pidFile, 4242)).toEqual({ ok: true, tookOverStale: null });
+    expect(acquirePidFile(pidFile, NO_PROCESS)).toEqual({ ok: true, tookOverStale: null });
     noLockLeft();
   });
 
   it("takes over a lock left empty by a reclaim that died mid-flight", () => {
     mkdirSync(lock());
-    expect(acquirePidFile(pidFile, 4242)).toEqual({ ok: true, tookOverStale: null });
+    expect(acquirePidFile(pidFile, NO_PROCESS)).toEqual({ ok: true, tookOverStale: null });
     noLockLeft();
   });
 
@@ -144,7 +151,7 @@ describe("the takeover lock", () => {
     // The wait is shortened from the 5 s default; the refusal is the same.
     plantLock(process.pid, processIdentity(process.pid), 60_000);
     const started = Date.now();
-    expect(acquirePidFile(pidFile, 4242, { lockWaitMs: 300 })).toEqual({ ok: false, holder: null });
+    expect(acquirePidFile(pidFile, NO_PROCESS, { lockWaitMs: 300 })).toEqual({ ok: false, holder: null });
     expect(Date.now() - started).toBeGreaterThanOrEqual(290);
     expect(existsSync(join(lock(), "owner.planted"))).toBe(true);
     expect(existsSync(pidFile)).toBe(false);
@@ -152,7 +159,7 @@ describe("the takeover lock", () => {
 
   it("does not leave the lock behind after any outcome", () => {
     writeFileSync(pidFile, `${process.pid}\n${processIdentity(process.pid)}\n`);
-    expect(acquirePidFile(pidFile, 4242).ok).toBe(false);
+    expect(acquirePidFile(pidFile, NO_PROCESS).ok).toBe(false);
     noLockLeft();
     releasePidFile(pidFile, process.pid);
     noLockLeft();
@@ -170,7 +177,7 @@ describe("the takeover lock", () => {
   it("sweeps prepared locks abandoned by dead processes, keeping a live one", () => {
     mkdirSync(`${lock()}.${deadPid()}.abandoned`);
     mkdirSync(`${lock()}.${process.pid}.inflight`);
-    expect(acquirePidFile(pidFile, 4242).ok).toBe(true);
+    expect(acquirePidFile(pidFile, NO_PROCESS).ok).toBe(true);
     expect(readdirSync(dir).sort()).toEqual(["tomo.pid", `tomo.pid.lock.${process.pid}.inflight`]);
   });
 });
@@ -223,13 +230,13 @@ describe("liveness: EPERM is alive, not dead", () => {
 
   it("refuses to start against a cross-uid holder", () => {
     writeFileSync(pidFile, "1\n");
-    expect(acquirePidFile(pidFile, 4242)).toEqual({ ok: false, holder: 1 });
+    expect(acquirePidFile(pidFile, NO_PROCESS)).toEqual({ ok: false, holder: 1 });
   });
 
   // The other pid locks use the same predicate by default.
   it("leaves a cross-uid holder's restore lock and log rotation lock alone", () => {
     writeFileSync(join(dir, "restore.lock"), "1\n");
-    expect(() => acquireRestoreLock(dir, { pid: 4242 })).toThrow(RestoreLockHeldError);
+    expect(() => acquireRestoreLock(dir, { pid: NO_PROCESS })).toThrow(RestoreLockHeldError);
 
     const logFile = join(dir, "tomo.log");
     writeFileSync(logFile, "x".repeat(200));
@@ -255,7 +262,7 @@ describe("pid reuse", () => {
 
   it("takes over a pid file whose pid was recycled", () => {
     writeFileSync(pidFile, `${process.pid}\n${foreignIdentity}\n`);
-    expect(acquirePidFile(pidFile, 4242)).toEqual({ ok: true, tookOverStale: process.pid });
+    expect(acquirePidFile(pidFile, NO_PROCESS)).toEqual({ ok: true, tookOverStale: process.pid });
   });
 
   it("reaps a recycled-pid file rather than reporting a running daemon", () => {
@@ -282,7 +289,7 @@ describe("a CLI whose time zone, locale or width differs from the daemon's", () 
     acquirePidFile(pidFile, process.pid);
     elsewhere();
     expect(getRunningPid(pidFile)).toBe(process.pid);
-    expect(acquirePidFile(pidFile, 4242)).toEqual({ ok: false, holder: process.pid });
+    expect(acquirePidFile(pidFile, NO_PROCESS)).toEqual({ ok: false, holder: process.pid });
   });
 
   it("finds one that an earlier version recorded (an upgrade), and leaves its file alone", () => {
@@ -327,8 +334,8 @@ describe("the stop budget", () => {
 
 describe("releasePidFile", () => {
   it("removes the file when it names us", () => {
-    acquirePidFile(pidFile, 4242);
-    releasePidFile(pidFile, 4242);
+    acquirePidFile(pidFile, NO_PROCESS);
+    releasePidFile(pidFile, NO_PROCESS);
     expect(existsSync(pidFile)).toBe(false);
   });
 
@@ -336,7 +343,7 @@ describe("releasePidFile", () => {
     // A slow-exiting daemon must not delete the pid file its replacement has
     // already acquired — that would re-open the double-start hole.
     writeFileSync(pidFile, "999");
-    releasePidFile(pidFile, 4242);
+    releasePidFile(pidFile, NO_PROCESS);
     expect(readFileSync(pidFile, "utf-8")).toBe("999");
   });
 
@@ -344,7 +351,7 @@ describe("releasePidFile", () => {
     // Unlike a missing directory, this one goes through the lock: the lock is
     // taken and released, and nothing is left behind.
     expect(existsSync(pidFile)).toBe(false);
-    expect(() => releasePidFile(pidFile, 4242)).not.toThrow();
+    expect(() => releasePidFile(pidFile, NO_PROCESS)).not.toThrow();
     expect(readdirSync(dir)).toEqual([]);
   });
 });

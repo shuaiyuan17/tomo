@@ -5,7 +5,7 @@
  */
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { chromium, expect as browserExpect, type Browser, type Page } from "@playwright/test";
-import { cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
@@ -77,8 +77,12 @@ function upgrade(without?: RegExp): void {
   rewrite(join(assets, "index.html"));
   if (without) for (const name of readdirSync(dir)) if (without.test(name)) rmSync(join(dir, name));
 }
-/** Nor is there a copy of the old one (an upgrade from a version that kept none, or a page open for weeks). */
-const forgetKept = () => rmSync(kept, { recursive: true, force: true });
+/**
+ * Nor is there a copy of the old one (an upgrade from a version that kept none, or a page open for weeks).
+ * Moved away in one step, not deleted file by file: the server copies the bundle a second time two seconds
+ * after its first page (NEW_BUNDLE_SETTLE_MS, src/web/child.ts), and would write into a folder half gone.
+ */
+const forgetKept = () => renameSync(kept, `${kept}-forgotten`);
 const draft = () => page.getByRole("textbox", { name: "Message Tomo" });
 const nav = (name: string) => page.getByRole("button", { name, exact: true }).first();
 const notice = () => page.getByText("didn't load. Reload the page");
@@ -139,7 +143,8 @@ it("a rebuild served without a restart is kept too", async () => {
   upgrade();
   await page.reload();
   const study = readdirSync(join(assets, "assets")).find((name) => /^study-/.test(name))!;
-  await browserExpect.poll(() => existsSync(join(kept, study))).toBe(true);
+  // The list is written last: with the chunk named there, the ones it imports are copied too.
+  await browserExpect.poll(() => readFileSync(join(kept, "current.json"), "utf8")).toContain(study);
   upgrade();
   await nav("The Study").click();
   await browserExpect(page.locator("#study")).toBeVisible();

@@ -64,6 +64,7 @@ import { isPluginMcpServer, mayUseMcpServer, projectMcpServers } from "./agent/m
 import { limitsOnly, resolveGroupPolicy, type BarredGroupAccess } from "./permissions/group-policy.js";
 import { PermissionBroker, PermissionLedger, permissionLedgerPath, type PermissionAccess, type PermissionAssessment, type PermissionRequestView } from "./permissions/broker.js";
 import { findGrant, grantForRequest, newGrantId, persistGroupGrant, revokeGroupGrant } from "./permissions/config-grants.js";
+import { GroupPolicyWeb } from "./agent/group-policy-web.js";
 import { GroupSandboxReload } from "./permissions/sandbox-reload.js";
 import { OwnerRouter, type SessionResolution } from "./router.js";
 import { ignoredAllowlistDmEntries, isOwnerHandle, ownerSessionKey } from "./owner.js";
@@ -337,6 +338,12 @@ export class Agent {
       ? t("policyRefused", { problems: notice.problems.slice(0, 5).join("\n") })
       : t("policyNeedsRestart", { groups: notice.groups.map((key) => this.sessions.getEntry(key)?.chatTitle || key).join(", ") }))
       .catch((err) => log.warn({ err }, "Could not tell the owner about groupPolicies"));
+  });
+  /** The web's group permissions page (agent/group-policy-web.ts). */
+  readonly groupPolicyPage = new GroupPolicyWeb({
+    configPath: CONFIG_PATH, backupPath: CONFIG_BACKUP_PATH, config, reload: this.sandboxReload,
+    groups: () => this.sessions.listActiveEntries().map((entry) => ({ key: entry.channelKey, ...(entry.chatTitle ? { title: entry.chatTitle } : {}) })),
+    liveServers: async () => (await this.liveSessionManager.readMcpStatuses()).flatMap(({ connections }) => (connections ?? []).map((c) => c.name)),
   });
   private readonly mcpAuthPrompts: McpAuthPrompts;
   private pendingNotesQueue: PendingNotesQueue;

@@ -50,8 +50,13 @@ export class GroupSandboxReload {
    * to close something, and nothing of it is in force.
    */
   private refused(problems: string[], text = ""): void {
+    this.wrong = problems;
     if (text.includes('"groupPolicies"') || Object.keys(this.live.groupPolicies ?? {}).length > 0) this.tell({ kind: "refused", problems });
   }
+
+  /** Why the file as it is now cannot be used; empty: it is in force (as of the last {@link refresh}). */
+  get problems(): readonly string[] { return this.wrong; }
+  private wrong: readonly string[] = [];
 
   /** The last thing the owner was told, so the same state of the file is told once. */
   private told = "";
@@ -114,9 +119,11 @@ export class GroupSandboxReload {
     }
     if (!policies.ok) {
       log.warn({ issues: policies.problems }, "config.json changed but its groupPolicies cannot be used; the settings in force stay");
-      this.tell({ kind: "refused", problems: policies.problems.map((p) => `groupPolicies${p}`) });
+      this.wrong = policies.problems.map((p) => `groupPolicies${p}`);
+      this.tell({ kind: "refused", problems: [...this.wrong] });
       return;
     }
+    this.wrong = [];
     this.live.programPaths = programPaths;
     const same = JSON.stringify([sandbox.data, allowlist.data, policies.policies])
       === JSON.stringify([this.live.groupSandbox, this.live.groupShellAllowlist, this.live.groupPolicies ?? {}]);

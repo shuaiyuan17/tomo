@@ -93,6 +93,8 @@ export interface PolicyProblem {
   settings: [PolicySettingName] | [PolicySettingName, PolicySettingName];
   /** The directory at fault, as written. */
   path?: string;
+  /** The directory it conflicts with, as written. */
+  other?: string;
   /** What conflicts and what to change, in plain English. */
   message: string;
   /** Nothing is wrong with the entry as written: the disk as it is now makes it so (a link that leads elsewhere, or nowhere). */
@@ -241,7 +243,7 @@ function denyProblem(path: string, settings: PolicySettings, places: PolicyPlace
       const there = at === null ? null : places.real(at);
       return there !== null && pathWithin(there, real);
     });
-    if (swallowed) return problem("deny_swallows", `closes all of ${swallowed}, which files.${access} opens; remove one of the two`, `files.${access}`);
+    if (swallowed) return { ...problem("deny_swallows", `closes all of ${swallowed}, which files.${access} opens; remove one of the two`, `files.${access}`), other: swallowed };
   }
   return null;
 }

@@ -1,8 +1,8 @@
-import { lstatSync, readdirSync, realpathSync } from "node:fs";
+import { lstatSync, readdirSync, realpathSync, type Dirent } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join } from "node:path";
 import { expandTilde } from "./bash-write-targets.js";
-import { abs, foldPath, isInside, isInsideExact, realResolve } from "./permission-paths.js";
+import { abs, foldPath, isInside, isInsideExact, placesOnTheWay, realResolve } from "./permission-paths.js";
 import { attachmentPathsIn, callIsBarredSearch, effectiveSearchRoot, isSearchCall, isSendMessageCall, messageOf } from "./private-memory-access.js";
 import type { ToolCall } from "../runtime/tool-gate.js";
 import { claudeToolCall } from "./claude-tool-call.js";
@@ -113,6 +113,10 @@ export interface GroupPathPolicy {
   writeDenyDirs: string[];
   /** Permanent write denies of single files, by name in any case. */
   writeDenyFiles?: string[];
+  /** Links that lead to one of the denied places, where they lie: not to be replaced. For the shell; a file tool writes through a link. */
+  writeDenyLinks?: string[];
+  /** A folder of this name is not a group's to make or write, wherever it is. */
+  writeDenyFolderName?: string;
   /** Set when a protected entry is a symlink whose target cannot be
    *  established: the turn gets no shell and no file tools (fail closed). */
   unresolvable?: string;
@@ -357,6 +361,33 @@ function warnInvalidExtra(groupKey: string | undefined, extra: string): void {
   log.warn({ group: groupKey, extra }, "Ignoring a groupSandbox extra path: not a directory a group can be granted (/, the home directory, relative, or with ..)");
 }
 
+/** What the CLI loads by itself from the directory a session runs in and from each one above it. */
+const CLI_LOADED_FILES: readonly string[] = ["CLAUDE.md", "CLAUDE.local.md", "AGENTS.md", "AGENTS.local.md", ".mcp.json"];
+/** What Tomo puts into the owner's prompt from the workspace (workspace/index.ts), and what it is told to read on its own time. */
+const PROMPT_FILES: readonly string[] = ["SOUL.md", "AGENT.md", "IDENTITY.md", "CONTINUITY.md"];
+/** See {@link GroupPathPolicy.writeDenyFolderName}. */
+const CLAUDE_FOLDER = ".claude";
+
+/**
+ * Where the links in the workspace's own `.claude/` lead (a skill kept in a
+ * shared folder): what lies there is loaded, and run, as if it lay here.
+ */
+function linkedFromClaudeFolder(dir: string, workspaceDir: string, depth = 2): { ends: string[]; links: string[] } {
+  const out: { ends: string[]; links: string[] } = { ends: [], links: [] };
+  let entries: Dirent[];
+  try { entries = readdirSync(dir, { withFileTypes: true }); } catch { return out; }
+  for (const e of entries) {
+    const path = join(dir, e.name);
+    const found = e.isSymbolicLink() ? { links: placesOnTheWay(path).slice(0, -1), ends: placesOnTheWay(path).slice(-1) }
+      : e.isDirectory() && depth > 0 ? linkedFromClaudeFolder(path, workspaceDir, depth - 1) : out;
+    if (found === out) continue;
+    out.links.push(...found.links);
+    // Not the workspace itself or above it: that would close all of it.
+    out.ends.push(...found.ends.filter((end) => !isInside(workspaceDir, end)));
+  }
+  return out;
+}
+
 export function groupPathPolicy(input: GroupPathPolicyInput): GroupPathPolicy {
   const home = input.userHome ?? homedir();
   const links = protectedLinkTargets(input.tomoHome);
@@ -369,13 +400,19 @@ export function groupPathPolicy(input: GroupPathPolicyInput): GroupPathPolicy {
   };
   const extraRead = (input.entry?.extraRead ?? []).filter(keep).map(expandTilde);
   const extraWrite = (input.entry?.extraWrite ?? []).filter(keep).map(expandTilde);
+  const fromClaude = linkedFromClaudeFolder(join(input.workspaceDir, CLAUDE_FOLDER), realOrSpelled(input.workspaceDir));
+  const writeDirs = ["/dev", ...(input.tempDirs ?? defaultTempDirs()), input.workspaceDir, ...extraWrite];
+  const above: string[] = [];
+  for (let at = dirname(input.workspaceDir); at !== dirname(at); at = dirname(at)) {
+    if (writeDirs.some((dir) => isInside(realOrSpelled(at), realOrSpelled(dir)))) above.push(at);
+  }
   return {
     readDirs: [...SYSTEM_READ_DIRS, ...extraRead],
     // Nothing from the owner's home: a login shell's start-up files can export
     // credentials, so the group shell is started without them (`zsh -f`), and
     // git is pointed away from ~/.gitconfig (GIT_CONFIG_GLOBAL=/dev/null).
     readFiles: [],
-    writeDirs: ["/dev", ...(input.tempDirs ?? defaultTempDirs()), input.workspaceDir, ...extraWrite],
+    writeDirs,
     // FIXED PATHS, never an enumeration of what exists now: a deny list built
     // from `readdir` misses whatever is created after it is built. Everything
     // else under Tomo's home is out of reach because nothing grants it (the
@@ -398,10 +435,21 @@ export function groupPathPolicy(input: GroupPathPolicyInput): GroupPathPolicy {
     // would put its words into the shared core, which goes into the owner's prompt.
     // .git: the CLI runs git in the workspace itself, outside the sandbox, and
     // git what a repository's config names. (One in a folder is the group's.)
-    writeDenyDirs: [dirname(input.privateDir), input.homeSceneDir, join(input.workspaceDir, ".claude"), join(input.workspaceDir, ".git")],
-    // The CLI starts the servers this file names, unsandboxed, with every
-    // session in the workspace, the owner's included.
-    writeDenyFiles: [join(input.workspaceDir, ".mcp.json")],
+    writeDenyDirs: [dirname(input.privateDir), input.homeSceneDir, join(input.workspaceDir, ".claude"), join(input.workspaceDir, ".git"),
+      ...fromClaude.ends],
+    writeDenyLinks: fromClaude.links,
+    // Read into the owner's own sessions with no tool call; the servers
+    // `.mcp.json` names are started, unsandboxed.
+    writeDenyFiles: [
+      ...[input.workspaceDir, ...above].flatMap((dir) => CLI_LOADED_FILES.map((name) => join(dir, name))),
+      ...PROMPT_FILES.map((name) => join(input.workspaceDir, name)),
+    ],
+    // The CLI finds a skill in `<any folder>/.claude/skills/` once a file
+    // beside it is touched, and runs the commands in it itself, outside the
+    // sandbox and past every gate. Anywhere, not only in the workspace: a
+    // folder made elsewhere can be moved in, and the rename names only the
+    // folder above it.
+    ...(foldPath(realOrSpelled(input.workspaceDir)).split("/").includes(CLAUDE_FOLDER) ? {} : { writeDenyFolderName: CLAUDE_FOLDER }),
     ...(links.unresolvable ? { unresolvable: links.unresolvable } : {}),
     ...(input.groupsMemoryDir !== undefined ? { otherGroupMemory: otherGroupMemoryDeny(input.groupsMemoryDir, input.ownGroupMemoryDir) } : {}),
   };
@@ -465,6 +513,7 @@ export interface ResolvedGroupPathPolicy {
   deny: string[];
   denyPrefixes: string[];
   writeDeny: string[];
+  writeDenyFolderName?: string;
 }
 
 export function resolveGroupPathPolicy(policy: GroupPathPolicy, cwd: string): ResolvedGroupPathPolicy {
@@ -475,6 +524,7 @@ export function resolveGroupPathPolicy(policy: GroupPathPolicy, cwd: string): Re
     deny: resolvedDenyDirs(policy.denyDirs, cwd),
     denyPrefixes: policy.denyPrefixes.flatMap((p) => resolvedDenyDirs([dirname(p)], cwd).map((d) => foldPath(join(d, basename(p))))),
     writeDeny: resolvedDenyDirs([...policy.writeDenyDirs, ...(policy.writeDenyFiles ?? [])], cwd),
+    ...(policy.writeDenyFolderName !== undefined ? { writeDenyFolderName: policy.writeDenyFolderName } : {}),
   };
 }
 
@@ -499,6 +549,9 @@ function writeDenial(p: string, cwd: string, r: ResolvedGroupPathPolicy): string
   const s = spellingsOf(p, cwd);
   if (s === null) return `${p} could not be resolved`;
   if (hitsDeny(s, r.deny) || hitsDenyPrefix(s, r.denyPrefixes) || hitsDeny(s, r.writeDeny)) return `${p} is never writable from a group turn`;
+  if (r.writeDenyFolderName !== undefined && [s.spelled, s.real].some((at) => foldPath(at).split("/").includes(r.writeDenyFolderName!))) {
+    return `${p} is in a ${r.writeDenyFolderName} folder, which is never writable from a group turn`;
+  }
   // Nor is a directory ABOVE a denied path: overwriting or replacing it would
   // move the protected tree out from under its name.
   if ([...r.deny, ...r.writeDeny].some((d) => isInside(d, s.spelled) || isInside(d, s.real))) return `${p} contains a protected path and is not writable from a group turn`;
@@ -557,7 +610,7 @@ export function groupPathDenial(
 
 /** Denial text for a file-tool call the group policy refuses. */
 export function groupPathDenialReason(detail: string): string {
-  return `Not available on this turn: ${detail}. A group turn can read the workspace (except memory/private/, secrets/ and ${SHELF_DIR}/) and write it (except memory/, which the memory tools write, secrets/, ${SHELF_DIR}/, home/, .claude/, .git/ and .mcp.json), read system directories, and use the temp dirs; anything else needs the owner to add it to this group's sandbox config. Do not retry with a different spelling of the path.`;
+  return `Not available on this turn: ${detail}. A group turn can read the workspace (except memory/private/, secrets/ and ${SHELF_DIR}/) and write it (except memory/, which the memory tools write, secrets/, ${SHELF_DIR}/, home/, .git/, any .claude/ folder, .mcp.json, and the files loaded into every conversation such as CLAUDE.md, AGENTS.md and SOUL.md), read system directories, and use the temp dirs; anything else needs the owner to add it to this group's sandbox config. Do not retry with a different spelling of the path.`;
 }
 
 /**

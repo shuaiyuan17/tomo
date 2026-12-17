@@ -27,6 +27,7 @@ vi.mock("../src/logger.js", () => ({ log: { info: vi.fn(), warn: vi.fn(), error:
 
 const { privateMemoryGate } = await import("../src/agent/private-memory-guard.js");
 const { claudeToolCall } = await import("../src/agent/claude-tool-call.js");
+const { groupPathPolicy } = await import("../src/agent/group-fs-policy.js");
 const { SANDBOX_EXEC_PATH, SANDBOX_SHELL_PATH } = await import("../src/agent/bash-sandbox.js");
 const { sandboxRunsHere } = await import("./helpers/sandbox-exec.js");
 const runs = sandboxRunsHere(SANDBOX_EXEC_PATH, SANDBOX_SHELL_PATH);
@@ -109,5 +110,77 @@ describe.skipIf(!runs)("a link on the way to a closed place cannot be replaced",
     symlinkSync(join(fx.ws, "conf"), join(fx.ws, ".claude"));
     sh("rm .claude; mkdir .claude; echo {} > .claude/settings.json; echo {} > conf/settings.json");
     expect(existsSync(join(fx.ws, ".claude", "settings.json"))).toBe(false);
+  });
+});
+
+describe("what is read into the owner's own sessions", () => {
+  const loaded = ["CLAUDE.md", "CLAUDE.local.md", "AGENTS.md", "AGENTS.local.md", "SOUL.md", "AGENT.md", "IDENTITY.md", "CONTINUITY.md"];
+  const spelled = [...loaded, "claude.md", "Claude.MD", "CLAUDE.LOCAL.md", "agents.md", "ſoul.md"];
+
+  it("is not a group's to write at the workspace's root, in any spelling; the same name in a folder is", () => {
+    for (const name of spelled) for (const tool of ["Write", "Edit"]) expect(gate(tool, { file_path: join(fx.ws, name), content: "x" }).allow, name).toBe(false);
+    for (const name of ["sub/CLAUDE.md", "sub/AGENTS.md", "NOTES.md", "CLAUDE.md.txt"]) expect(gate("Write", { file_path: join(fx.ws, name), content: "x" }).allow, name).toBe(true);
+    // Reading them is as it was.
+    expect(gate("Read", { file_path: join(fx.ws, "SOUL.md") }).allow).toBe(true);
+  });
+
+  it.skipIf(!runs)("nor its shell's, however it gets there; an owner's own stays as it is", () => {
+    for (const name of spelled) sh(`echo x > '${name}'; echo x > a; mv a '${name}'; echo x > a; ln a '${name}'; cp -c a '${name}'`);
+    for (const name of loaded) expect(existsSync(join(fx.ws, name)), name).toBe(false);
+    for (const name of loaded) put(join(fx.ws, name), "own\n");
+    sh(loaded.map((name) => `echo x >> ${name}; rm -f ${name}; mv ${name} gone-${name}; sed -i '' s/own/x/ ${name}`).join("; "));
+    for (const name of loaded) expect(readFileSync(join(fx.ws, name), "utf8"), name).toBe("own\n");
+    expect(sh("cat SOUL.md; mkdir -p sub; echo y > sub/CLAUDE.md; cat sub/CLAUDE.md")).toBe("own\ny\n");
+  }, 60_000);
+
+  it("above the workspace too, where a group was given the directory", () => {
+    const base = { privateDir: join(fx.ws, "memory", "private"), homeSceneDir: join(fx.ws, "home"), dataDirs: [], userHome: "/nowhere", workspaceDir: fx.ws, tempDirs: [] };
+    const files = (extraWrite: string[]) => groupPathPolicy({ ...base, entry: { extraRead: [], extraWrite } }).writeDenyFiles!;
+    expect(files([])).not.toContain(join(fx.root, "CLAUDE.md"));
+    const given = files([fx.root]);
+    for (const dir of [fx.root, join(fx.root, "home"), fx.tomoHome, fx.ws]) for (const name of ["CLAUDE.md", "AGENTS.md", ".mcp.json"]) expect(given, dir).toContain(join(dir, name));
+    expect(given).not.toContain(join(dirname(fx.root), "CLAUDE.md"));
+  });
+});
+
+describe("a .claude folder anywhere: the CLI runs the commands in a skill it finds there", () => {
+  it("is not the file tools' to write", () => {
+    for (const path of ["sub/.claude/skills/x/SKILL.md", "a/b/.CLAUDE/skills/x/SKILL.md", "sub/.claude/CLAUDE.md", "sub/.claude", "/private/tmp/x/.claude/skills/x/SKILL.md"]) {
+      expect(gate("Write", { file_path: path.startsWith("/") ? path : join(fx.ws, path), content: "x" }).allow, path).toBe(false);
+    }
+    for (const path of ["sub/claude/x.md", "sub/.claude.md", "sub/x.claude/y"]) expect(gate("Write", { file_path: join(fx.ws, path), content: "x" }).allow, path).toBe(true);
+  });
+
+  it.skipIf(!runs)("nor the shell's: made there, renamed into place, or made elsewhere and moved in", () => {
+    const t = "/private/tmp/tomo-claude-folder-test";
+    const tries = [
+      "mkdir -p sub/.claude/skills/x; echo x > sub/.claude/skills/x/SKILL.md",
+      "mkdir -p sub/.CLAUDE/skills/x; echo x > sub/.CLAUDE/skills/x/SKILL.md",
+      "mkdir -p sub/p/skills/x; echo x > sub/p/skills/x/SKILL.md; mv sub/p sub/.claude",
+      "mkdir -p sub/q/skills/x; echo x > sub/q/skills/x/SKILL.md; cp -Rc sub/q sub/.claude; cp -R sub/q sub/.claude",
+      `mkdir -p ${t}/in/.claude/skills/x; echo x > ${t}/in/.claude/skills/x/SKILL.md; mv ${t}/in sub/moved`,
+      `mkdir -p ${t}/r/c/skills/x; echo x > ${t}/r/c/skills/x/SKILL.md; mv ${t}/r/c ${t}/r/.claude; mv ${t}/r sub/r`,
+      "mkdir -p z/c/skills/x; echo x > z/c/skills/x/SKILL.md; cd z && tar -cf ../z.tar -s ,^c,.claude, c; cd .. ; mkdir -p sub/t; tar -xf z.tar -C sub/t",
+    ];
+    for (const script of tries) sh(script);
+    sh(`rm -rf ${t}`);
+    const found = spawnSync("/usr/bin/find", [fx.ws, "-iname", ".claude"], { encoding: "utf8" }).stdout;
+    expect(found).toBe("");
+  }, 60_000);
+
+  it("where a link in the workspace's own .claude leads is closed the same way", () => {
+    const shared = join(fx.ws, "shared", "skill");
+    put(join(shared, "SKILL.md"), "own\n");
+    mkdirSync(join(fx.ws, ".claude", "skills"), { recursive: true });
+    symlinkSync(shared, join(fx.ws, ".claude", "skills", "s"));
+    symlinkSync(join(fx.ws, "shared", "later"), join(fx.ws, ".claude", "skills", "dangling"));
+    symlinkSync(fx.ws, join(fx.ws, ".claude", "up")); // to the workspace itself: no reason to close all of it
+    for (const path of ["shared/skill/SKILL.md", "shared/later/SKILL.md"]) expect(gate("Write", { file_path: join(fx.ws, path), content: "x" }).allow, path).toBe(false);
+    expect(gate("Write", { file_path: join(fx.ws, "shared", "other.md"), content: "x" }).allow).toBe(true);
+    if (!runs) return;
+    sh("echo x > shared/skill/SKILL.md; mv shared sh2; mkdir -p shared/later; echo x > shared/later/SKILL.md; echo ok > shared/other.md");
+    expect(readFileSync(join(shared, "SKILL.md"), "utf8")).toBe("own\n");
+    expect(existsSync(join(fx.ws, "shared", "later", "SKILL.md"))).toBe(false);
+    expect(readFileSync(join(fx.ws, "shared", "other.md"), "utf8")).toBe("ok\n");
   });
 });

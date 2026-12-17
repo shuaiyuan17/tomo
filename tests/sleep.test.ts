@@ -24,7 +24,7 @@ describe("sleepSync", () => {
     expect(performance.now() - started).toBeLessThan(1_000);
   });
 
-  it("is still exported from lcm/compact as sleepMs", () => {
+  it("is also exported from lcm/transcript-io as sleepMs", () => {
     const started = performance.now();
     sleepMs(30);
     expect(performance.now() - started).toBeGreaterThanOrEqual(25);

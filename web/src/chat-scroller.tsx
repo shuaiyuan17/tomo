@@ -1,4 +1,4 @@
-import { createContext, memo, useContext, useEffect, useImperativeHandle, useMemo, useRef, type CSSProperties, type ReactNode, type Ref } from "react";
+import { createContext, memo, useCallback, useContext, useEffect, useImperativeHandle, useMemo, useRef, type CSSProperties, type ReactNode, type Ref, type RefObject } from "react";
 import { cn } from "@/lib/utils";
 import { ArrowDown } from "lucide-react";
 import {
@@ -60,34 +60,25 @@ export function ChatScroller(props: { keys: readonly string[]; lastRowId?: strin
 
 function Frame({ keys, lastRowId, busy, top, handle, children, intro }: Parameters<typeof ChatScroller>[0]) {
   useTranslation("chat");
-  const { end } = useMessageScrollerScrollable();
-  const { visibleMessageIds } = useMessageScrollerVisibility();
   const { scrollToEnd, scrollToMessage } = useMessageScroller();
   const viewport = useRef<HTMLDivElement>(null), stage = useRef<HTMLDivElement>(null);
   useRubberBand(viewport);
   useChatGlide(viewport, stage);
-  // At the end (or following it) the scroller reports nothing to scroll toward.
-  const atEnd = !end;
   // What was there when the reader was last at the end; only what came after it counts.
   const baseline = useRef<Set<string> | null>(null);
   if (!baseline.current) baseline.current = new Set(keys);
   const claimed = useRef(new Set<string>());
   const opening = useRef<ReadonlySet<string> | null>(null);
   if (!opening.current && keys.length) opening.current = openingAnchors(keys, claimed.current);
-  const joined = keys.join("\n");
-  // `joined` stands in for `keys`, a fresh array every render.
-  // eslint-disable-next-line react-hooks/exhaustive-deps -- `joined` stands in for `keys`, a fresh array every render
-  const unseen = useMemo(() => atEnd ? NONE : unseenKeys(baseline.current!, keys), [atEnd, joined]);
-  useEffect(() => { if (atEnd) baseline.current = new Set(keys); });
   useImperativeHandle(handle, () => ({
     scrollToRow: (id) => scrollToMessage(id, { align: "center", behavior: reducedMotion() ? "auto" : "smooth" }),
     claim: (key) => { baseline.current?.add(key); claimed.current.add(key); scrollToEnd({ behavior: "auto" }); },
   }), [scrollToMessage, scrollToEnd]);
-  const jump = () => {
+  const jump = useCallback(() => {
     scrollToEnd({ behavior: reducedMotion() ? "auto" : "smooth" });
     // The pill goes away under the pointer; keyboard focus stays in the conversation.
     viewport.current?.focus({ preventScroll: true });
-  };
+  }, [scrollToEnd]);
   // Dragging the scrollbar is a scroll by the reader too, but the scroller
   // only hears wheel, touch and keys: without this, a view anchored to a turn
   // would snap back to it at the next layout change. A synthetic wheel event
@@ -105,7 +96,6 @@ function Frame({ keys, lastRowId, busy, top, handle, children, intro }: Paramete
   // bounce (rubber-band.ts).
   const refollow = (el: HTMLElement) => { if (endOf(el) - el.scrollTop <= 2) el.dispatchEvent(new Event("scroll")); };
   const touchY = useRef<number | null>(null);
-  const count = unseen.size;
   return <MessageScroller style={intro?.style} className={cn("-mr-4 min-h-0 w-auto flex-1 self-stretch max-phone:-mr-2", intro?.className)}>
     <MessageScrollerViewport ref={viewport} aria-label={i18n.t("chat:scroll.history")} className="pt-6 pr-4 max-phone:pt-4 max-phone:pr-2"
       onPointerDown={(e) => {
@@ -132,8 +122,29 @@ function Frame({ keys, lastRowId, busy, top, handle, children, intro }: Paramete
         ancestor's mask clips fixed descendants such as the image Lightbox). It leaves the scrollbar gutter alone. */}
     <div aria-hidden="true" data-slot="chat-fade-top" className="pointer-events-none absolute top-0 right-4 left-0 h-5 bg-linear-to-t from-transparent to-background max-phone:right-2" />
     <div aria-hidden="true" data-slot="chat-fade" className="pointer-events-none absolute right-4 bottom-0 left-0 h-8 bg-linear-to-b from-transparent to-background max-phone:right-2" />
-    <JumpToLatest visible={jumpVisible({ canScrollEnd: end, lastRowVisible: !lastRowId || visibleMessageIds.includes(lastRowId), unseen: count })} unseen={count} onJump={jump} />
+    <JumpOverlay keys={keys} lastRowId={lastRowId} baseline={baseline} onJump={jump} />
   </MessageScroller>;
+}
+
+/**
+ * Isolated subscriber for scrollability and visibility: keeps scroll-driven
+ * `visibleMessageIds` updates from re-rendering the scroller frame and list.
+ */
+function JumpOverlay({ keys, lastRowId, baseline, onJump }: {
+  keys: readonly string[]; lastRowId?: string; baseline: RefObject<Set<string> | null>; onJump: () => void;
+}) {
+  const { end } = useMessageScrollerScrollable();
+  const { visibleMessageIds } = useMessageScrollerVisibility();
+  // At the end (or following it) the scroller reports nothing to scroll toward.
+  const atEnd = !end;
+  const joined = keys.join("\n");
+  // `joined` stands in for `keys`, a fresh array every render.
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- `joined` stands in for `keys`, a fresh array every render
+  const unseen = useMemo(() => atEnd ? NONE : unseenKeys(baseline.current!, keys), [atEnd, joined]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- `joined` stands in for `keys`, a fresh array every render
+  useEffect(() => { if (atEnd) baseline.current = new Set(keys); }, [atEnd, joined, baseline]);
+  const count = unseen.size;
+  return <JumpToLatest visible={jumpVisible({ canScrollEnd: end, lastRowVisible: !lastRowId || visibleMessageIds.includes(lastRowId), unseen: count })} unseen={count} onJump={onJump} />;
 }
 
 /** One transcript row (the box inside it is what glides: chat-glide.ts): a scroll anchor only when it is the latest turn of the conversation as it opened. */

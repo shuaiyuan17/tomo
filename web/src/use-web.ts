@@ -186,29 +186,43 @@ export function useWebStore(): WebStore {
       }, 100);
     };
 
+    const applySnapshotState = (old: WebState, value: WebSnapshot, extra?: Partial<WebState>): WebState => ({
+      ...old,
+      ...extra,
+      blocks: value.blocks,
+      requests: value.requests,
+      reactions: value.reactions ?? {},
+      activity: {},
+      tasks: value.tasks ?? [],
+      compact: value.compact,
+      credentialRequest: value.credentialRequest ?? null,
+      permissionRequests: value.permissionRequests ?? [],
+      // Turn statuses are of the moment: a (re)connect starts without them.
+      turns: {},
+      suggestions: value.suggestions ?? {},
+      rateLimit: value.rateLimit,
+      connection: "live",
+      // A (re)connect may have missed cron, subsession, or home events while the stream was down.
+      cronRevision: old.cronRevision + 1,
+      subsessionRevision: old.subsessionRevision + 1,
+      home: { ...old.home, revision: old.home.revision + 1 },
+    });
+
     const snapshot = (value: WebSnapshot) => {
       // Atomic update: one notification for the whole snapshot instead of a dozen renders.
-      setState((old) => ({
-        ...old,
-        blocks: value.blocks,
-        requests: value.requests,
-        reactions: value.reactions ?? {},
-        activity: {},
-        tasks: value.tasks ?? [],
-        compact: value.compact,
-        credentialRequest: value.credentialRequest ?? null,
-        permissionRequests: value.permissionRequests ?? [],
-        // Turn statuses are of the moment: a (re)connect starts without them.
-        turns: {},
-        suggestions: value.suggestions ?? {},
-        rateLimit: value.rateLimit,
-        connection: "live",
-        // A (re)connect may have missed cron, subsession, or home events while the stream was down.
-        cronRevision: old.cronRevision + 1,
-        subsessionRevision: old.subsessionRevision + 1,
-        home: { ...old.home, revision: old.home.revision + 1 },
-      }));
+      setState((old) => applySnapshotState(old, value));
       refresh();
+    };
+
+    const applyBootstrapSnapshot = (value: WebBootstrap) => {
+      // Single atomic update for bootstrap + initial snapshot. On initial load,
+      // useHistory fetches as soon as selectedId resolves; on reconnect, bump
+      // revision once so history re-syncs without re-fetching /sessions
+      // (bootstrap already carries fresh sessions).
+      setState((old) => applySnapshotState(old, value, {
+        bootstrap: value,
+        revision: old.bootstrap ? old.revision + 1 : old.revision,
+      }));
     };
 
     // Content or a tool boundary means the turn moved on: a retry or a tool's progress no longer describes it.
@@ -305,6 +319,7 @@ export function useWebStore(): WebStore {
     /** The current connection attempt: dropped on its own when the page comes back (see below). */
     let attempt: AbortController | undefined;
     let locked = false;
+    let lastSnapshotCursor = "";
     const connect = async () => {
       clearTimeout(retryTimer);
       attempt?.abort();
@@ -313,10 +328,24 @@ export function useWebStore(): WebStore {
         const value = await readBootstrap(own.signal);
         if (own.signal.aborted) return;
         if (epoch !== value.epoch) { cursor = value.cursor; epoch = value.epoch; }
-        setState((old) => ({ ...old, bootstrap: value }));
-        snapshot(value);
+        applyBootstrapSnapshot(value);
+        lastSnapshotCursor = value.cursor;
         delay = 1_000;
-        await stream(cursor || value.cursor, own.signal, { snapshot, update, cursor: (nextCursor) => { cursor = nextCursor; } });
+        await stream(cursor || value.cursor, own.signal, {
+          snapshot: (next) => {
+            // The initial SSE snapshot immediately follows bootstrap; skip redundant
+            // revision bumps and /messages + /sessions refetches when the daemon
+            // cursor has not moved and no resync was requested.
+            if (lastSnapshotCursor && next.cursor === lastSnapshotCursor && !(next as WebSnapshot & { resync?: boolean }).resync) {
+              setState((old) => old.connection === "live" ? old : { ...old, connection: "live" });
+              return;
+            }
+            lastSnapshotCursor = next.cursor;
+            snapshot(next);
+          },
+          update,
+          cursor: (nextCursor) => { cursor = nextCursor; },
+        });
       } catch (error) {
         if (own.signal.aborted) return;
         if (error instanceof ApiError && error.status === 401) { locked = true; setState((old) => old.connection === "locked" ? old : { ...old, connection: "locked" }); return; }

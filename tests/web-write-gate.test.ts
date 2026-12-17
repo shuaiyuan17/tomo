@@ -133,6 +133,19 @@ describe.each(Object.entries(ROUTES))("%s", (_name, route) => {
   });
 });
 
+it("an upload given back with no owner conversation stays where it is", async () => {
+  const staged = await web.call(`/api/v1/uploads?targetId=${OWNER}`, { method: "POST", headers: { ...web.mutationHeaders(), "content-type": "application/octet-stream" }, body: "plain text" });
+  expect(staged.status).toBe(201);
+  const path = `/uploads/${staged.json<{ uploadId: string }>().uploadId}`;
+  const route: Route = { method: "DELETE", path, body: {}, checks: [] };
+  ownerId = null;
+  expect(await send(route)).toBe("409 owner_setup_required");
+  ownerId = OWNER;
+  expect((await web.get(`/api/v1${path}`)).status).toBe(200);
+  expect(await send(route)).toBe("ok");
+  expect((await web.get(`/api/v1${path}`)).status).toBe(404);
+});
+
 it("only the owner's own conversation can be aimed at", async () => {
   const foreign: Route[] = [
     { ...ROUTES["switch the model"]!, body: { sessionId: GROUP, model: "opus", from: "sonnet", confirm } },
@@ -144,7 +157,8 @@ it("only the owner's own conversation can be aimed at", async () => {
   expect(reached).toEqual([]);
 });
 
-it("every write branch of http.ts is listed here", () => {
+// A reminder, not a proof: it counts the branches of the one chain the writes are in.
+it("a write branch added to http.ts's chain needs a row here", () => {
   const source = readFileSync(new URL("../src/web/http.ts", import.meta.url), "utf8");
   const branches = source.split(/\n {6}\} else if \(/).slice(1).map((part) => part.slice(0, part.indexOf(") {\n")));
   // MCP sign-in (2), MCP servers (3) and group permissions (2) and cron (2) share a branch each.

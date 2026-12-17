@@ -10,6 +10,7 @@ export const cron = {
     job_not_found: "这个任务已经不存在了。",
     unschedulable: "这个计划之后不会再运行了，所以无法恢复。",
     epoch_changed: "页面加载后 Tomo 重启过。列表已刷新，看一下再试。",
+    owner_setup_required: "Tomo 现在没有主人的对话，所以没有改动。",
     cron_unavailable: "无法读写 cron 存储。",
     other: "没能确认改动。刷新后先检查任务再试。",
   },

@@ -384,8 +384,7 @@ export const Composer = memo(function Composer({ handle, store, session, session
   const suggestion = writable && !turnActive && !draft && !attachments.items.length && !resending && !uncertain ? sessionSuggestion : undefined;
   const pick = useCallback((text: string) => { setDraft(text); input.current?.focus(); }, []);
   return <div data-intro="shell" className="mx-auto w-full max-w-[740px]" hidden={hidden}>
-    <StatusLine store={store} sessionId={sessionId} note={note} latest={latest} agent={agent} turnActive={turnActive} checked={checked} />
-    <SuggestionChip text={suggestion} scope={sessionId} onPick={pick} />
+    <StatusLine store={store} sessionId={sessionId} note={note} latest={latest} agent={agent} turnActive={turnActive} checked={checked} suggestion={suggestion} onPick={pick} />
     {resending && <div className="mb-2 flex items-center gap-2 tracking-[0.02em] text-[11px] text-muted-foreground">
       <Badge variant="outline" className="rounded-md tracking-[0.02em] text-[11px] font-normal text-muted-foreground">{i18n.t("chat:composer.resending")}</Badge>
       <span role="status" className={cn(missingAttachments(resending) > 0 && "text-destructive")}>{restoring ? i18n.t("chat:composer.restoring")
@@ -445,8 +444,9 @@ export const Composer = memo(function Composer({ handle, store, session, session
  * directly and uses the shared 1s clock while a tool runs, so progress updates
  * and ticks re-render only this line, not the composer or conversation.
  */
-const StatusLine = memo(function StatusLine({ store, sessionId, note, latest, agent, turnActive, checked }: {
+const StatusLine = memo(function StatusLine({ store, sessionId, note, latest, agent, turnActive, checked, suggestion, onPick }: {
   store: WebStore; sessionId: string; note: ComposerNote; latest?: WebRequest; agent: string; turnActive: boolean; checked: string | null;
+  suggestion?: string; onPick: (text: string) => void;
 }) {
   useTranslation("chat");
   const activity = useWebSelector(store, (s) => s.activity[sessionId]);
@@ -456,7 +456,10 @@ const StatusLine = memo(function StatusLine({ store, sessionId, note, latest, ag
   const now = useNow(ticking);
   const input = { activity, note, latest, settled: settle.settled, agent, turn, now, checked };
   const spoken = composerStatusSpoken(input);
-  return <div className="flex min-h-7 items-baseline gap-3 pb-2">
-    <div className={cn("feedback min-w-0 flex-1 tracking-[0.02em] text-xs leading-normal text-muted-foreground tabular-nums transition-opacity duration-200 [overflow-wrap:anywhere]", settle.fading && "opacity-0", composerStatusIsProblem(input) && "text-destructive")} role="status" aria-live="polite">{spoken && <span className="sr-only">{spoken} </span>}{composerStatus(input)}</div>
+  const text = composerStatus(input);
+  // The line is always there, as a rule with nothing to say: a suggestion is offered in that empty room.
+  return <div className="relative flex min-h-7 items-baseline gap-3 pb-2">
+    <div className={cn("feedback min-w-0 flex-1 tracking-[0.02em] text-xs leading-normal text-muted-foreground tabular-nums transition-opacity duration-200 [overflow-wrap:anywhere]", settle.fading && "opacity-0", composerStatusIsProblem(input) && "text-destructive")} role="status" aria-live="polite">{spoken && <span className="sr-only">{spoken} </span>}{text}</div>
+    <SuggestionChip text={text ? undefined : suggestion} scope={sessionId} onPick={onPick} />
   </div>;
 });

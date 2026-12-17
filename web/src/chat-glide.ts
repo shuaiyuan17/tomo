@@ -1,8 +1,9 @@
 import { useLayoutEffect, type RefObject } from "react";
 import { MOTION_MS } from "./motion.js";
+import { endOf, pastEnd } from "./rubber-band.js";
 
 /**
- * How the chat moves. Every change (a bubble, a reply, a suggestion, the
+ * How the chat moves. Every change (a bubble, a reply, the
  * composer growing or shrinking) is laid out at once, in one frame, with the
  * end of the conversation already in place; then the rows glide from where
  * the eye last had them to where they are. One thing moves the list, and only
@@ -91,6 +92,8 @@ export function useChatGlide(view: RefObject<HTMLElement | null>, stage: RefObje
     const main = viewport.closest("main");
     const opened = performance.now();
     let seen: Seen | null = null;
+    /** How far past its end (`pastOf`) Safari's bounce had the list when last seen (rubber-band.ts). */
+    let past = 0, pastOf = 0;
     const fade = viewport.parentElement?.querySelector("[data-slot=chat-fade]");
     let glide: Glide | null = null;
 
@@ -159,12 +162,17 @@ export function useChatGlide(view: RefObject<HTMLElement | null>, stage: RefObje
       !!within && [...within.getElementsByClassName("motion-reveal")].some((el) => el.hasAttribute("data-moving") && !except?.contains(el));
 
     const update = () => {
-      const end = Math.max(0, viewport.scrollHeight - viewport.clientHeight);
+      const end = endOf(viewport);
       const before = seen;
       const spacer = list.lastElementChild as HTMLElement | null;
       const following = !!before && !viewport.dataset.scrollable?.split(" ").includes("end") && !(spacer?.hasAttribute("data-message-scroller-spacer") && !spacer.hidden)
         && viewport.scrollTop >= Math.min(before.pos, end) - AT_END_PX;
-      if (following) viewport.scrollTop = end;
+      // (Past its end, it comes back there by itself.)
+      if (following && pastEnd(viewport) <= 0.5) viewport.scrollTop = end;
+      // Where the bounce had the list, as far as that is undone here: the rows carry on from there.
+      const pulled = past - pastEnd(viewport);
+      past = pastEnd(viewport);
+      pastOf = end;
       // Where the view is when it is at the end (wherever the reader is now: a send takes them there first).
       const pos = Math.abs(viewport.scrollTop - end) <= 1 ? viewport.scrollTop : end, base = list.getBoundingClientRect().top;
       const shown = onScreen(viewport.scrollTop - pos).rows, at = (row: Element) => row.getBoundingClientRect().top - base;
@@ -184,7 +192,7 @@ export function useChatGlide(view: RefObject<HTMLElement | null>, stage: RefObje
       let moved = false;
       for (const [row, was] of before.rows) {
         if (!row.isConnected) continue;
-        const by = view + (unfolds ? 0 : (pos - (seen.rows.get(row) ?? at(row))) - (before.pos - was) - byView), { x, v } = now(row.firstElementChild);
+        const by = view + (unfolds ? 0 : (pos - (seen.rows.get(row) ?? at(row))) - (before.pos - was) - byView) - pulled, { x, v } = now(row.firstElementChild);
         if (Math.abs(by) >= 1) moved = true;
         froms.set(row, { x: Math.max(-far, Math.min(far, x + by)), v });
       }
@@ -198,10 +206,12 @@ export function useChatGlide(view: RefObject<HTMLElement | null>, stage: RefObje
     // that the reader scrolls to meanwhile, moves with it.
     const rows = new MutationObserver(joinShown);
     rows.observe(list, { childList: true });
-    viewport.addEventListener("scroll", joinShown, { passive: true });
+    // (The scroller may have put the list at a new end already, before `update` hears of that end: that is not the bounce.)
+    const onScroll = () => { if (endOf(viewport) === pastOf) past = pastEnd(viewport); joinShown(); };
+    viewport.addEventListener("scroll", onScroll, { passive: true });
     // What came while the page was in the background is simply there on return.
     const onVisible = () => { seen = null; if (document.hidden) stop(); else update(); };
     document.addEventListener("visibilitychange", onVisible);
-    return () => { sizes.disconnect(); rows.disconnect(); viewport.removeEventListener("scroll", joinShown); document.removeEventListener("visibilitychange", onVisible); stop(); };
+    return () => { sizes.disconnect(); rows.disconnect(); viewport.removeEventListener("scroll", onScroll); document.removeEventListener("visibilitychange", onVisible); stop(); };
   }, [view, stage]);
 }

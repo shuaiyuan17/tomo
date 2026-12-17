@@ -1,6 +1,6 @@
 /** The Study's shell and its Memory, MCP and Config pages, plus the page states they share. */
 export const study = {
-  page: { todos: "Todos", memory: "Memory", context: "Context", model: "Model", cost: "Cost", cron: "Cron", mcp: "MCP servers", skills: "Skills", machine: "Machine", config: "Config" },
+  page: { todos: "Todos", memory: "Memory", context: "Context", model: "Model", cost: "Cost", cron: "Cron", mcp: "MCP servers", skills: "Skills", machine: "Machine", groups: "Groups", config: "Config" },
   intro: {
     todos: "What {{agent}} is keeping track of, and who moves next. Read-only here: todos change in conversation or with /todo.",
     memory: "What {{agent}} remembers, as it is written in the workspace. Private memory is never shown in the browser.",
@@ -11,6 +11,7 @@ export const study = {
     mcp: "Tool servers in config.json and in live sessions, with the connection state the sessions report.",
     skills: "What {{agent}} knows how to do beyond its tools: the skills in its workspace and from plugins. Read-only.",
     machine: "How busy the machine {{agent}} runs on is: CPU, memory, disks, and what is using them. Read-only.",
+    groups: "What each group chat may do on this machine.",
     config: "This browser's language, and the saved config.json. Only known non-sensitive text is shown; everything else is hidden.",
   },
   refresh: "Refresh", sections: "Study sections", chooseConversation: "Choose a conversation in the sidebar.",

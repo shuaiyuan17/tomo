@@ -111,8 +111,7 @@ export const ROLL = {
   exit: (way: number) => ({ opacity: 0, y: -ROLL_PX * way, transition: FADE.out }),
 } as const;
 /**
- * Something above the composer (the reply strip, a suggestion, an
- * attachment) rising in over `--motion-rise`, as `.motion-enter` does, and
+ * Something above the composer (an attachment) rising in over `--motion-rise`, as `.motion-enter` does, and
  * sinking back out, quicker, as it goes.
  */
 export const RISE = {

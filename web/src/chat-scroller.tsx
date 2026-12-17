@@ -9,6 +9,7 @@ import { openingAnchors, type ChatRow as Row } from "./chat-rows.js";
 import { jumpLabel, jumpVisible, unseenKeys } from "./inline-tools.js";
 import { useChatGlide } from "./chat-glide.js";
 import { useMountedFor } from "./motion.js";
+import { endOf, useRubberBand } from "./rubber-band.js";
 import { i18n, useTranslation } from "./i18n/index.js";
 
 /**
@@ -63,6 +64,7 @@ function Frame({ keys, lastRowId, busy, top, handle, children, intro }: Paramete
   const { visibleMessageIds } = useMessageScrollerVisibility();
   const { scrollToEnd, scrollToMessage } = useMessageScroller();
   const viewport = useRef<HTMLDivElement>(null), stage = useRef<HTMLDivElement>(null);
+  useRubberBand(viewport);
   useChatGlide(viewport, stage);
   // At the end (or following it) the scroller reports nothing to scroll toward.
   const atEnd = !end;
@@ -97,8 +99,11 @@ function Frame({ keys, lastRowId, busy, top, handle, children, intro }: Paramete
   // The scroller lets go of the end on any wheel, touch or scroll key, and
   // only takes it back on a scroll that lands there. At the end already, a
   // move further down scrolls nothing, so the view would stop following the
-  // reply under a reader who never left: take the end back for it.
-  const refollow = (el: HTMLElement) => { if (el.scrollHeight - el.scrollTop - el.clientHeight <= 2) scrollToEnd({ behavior: "auto" }); };
+  // reply under a reader who never left: take the end back for it. By telling the
+  // scroller to look where it is, never by scrolling: this is heard at every
+  // event of a flick that goes on past the end, and a write would end Safari's
+  // bounce (rubber-band.ts).
+  const refollow = (el: HTMLElement) => { if (endOf(el) - el.scrollTop <= 2) el.dispatchEvent(new Event("scroll")); };
   const touchY = useRef<number | null>(null);
   const count = unseen.size;
   return <MessageScroller style={intro?.style} className={cn("-mr-4 min-h-0 w-auto flex-1 self-stretch max-phone:-mr-2", intro?.className)}>
@@ -158,6 +163,6 @@ function JumpToLatest({ visible, unseen, onJump }: { visible: boolean; unseen: n
   const label = kept.current;
   return <button type="button" data-slot="jump-to-latest" data-press="control" onClick={onJump} data-state={motion.shown ? "open" : "closed"} tabIndex={visible ? 0 : -1}
     aria-label={label ? i18n.t("chat:scroll.jumpWith", { label }) : i18n.t("chat:scroll.jump")}
-    className="absolute right-[max(1rem,calc((100%-1rem-740px)/2+1rem))] bottom-3 z-10 max-phone:right-2 flex h-8 items-center gap-1.5 rounded-full border bg-card px-3 text-[12px] text-foreground shadow-md transition-[opacity,translate,scale] duration-[180ms] ease-[var(--ease-soft)] hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none data-[state=closed]:pointer-events-none data-[state=closed]:translate-y-1 data-[state=closed]:opacity-0">
+    className="absolute right-[max(1rem,calc((100%-1rem-740px)/2+1rem))] bottom-5 z-10 max-phone:right-2 flex h-8 items-center gap-1.5 rounded-full border bg-card px-3 text-[12px] text-foreground shadow-md transition-[opacity,translate,scale] duration-[180ms] ease-[var(--ease-soft)] hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none data-[state=closed]:pointer-events-none data-[state=closed]:translate-y-1 data-[state=closed]:opacity-0">
     {label && <span aria-hidden="true">{label}</span>}<ArrowDown className="size-3.5" strokeWidth={2} aria-hidden="true" /></button>;
 }

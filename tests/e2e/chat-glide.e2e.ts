@@ -162,31 +162,42 @@ it("what comes while the list still moves carries on from where it is", async ()
   expect(await topOf(page, LAST)).toBeLessThan(caught - 20);
 });
 
-it("a suggestion takes its room at once and the list glides for it; picked, it gives the room back the same way, and is no longer offered while it fades", async () => {
+/** Where the conversation is: the last thing said, the scroll position, the view's height and the composer. */
+const places = (page: Page) => page.evaluate((last) => {
+  const view = document.querySelector("[data-slot=message-scroller-viewport]")!, said = [...view.querySelectorAll("p")].filter((el) => el.textContent === last).at(-1)!;
+  return [said.getBoundingClientRect().top, view.scrollTop, view.clientHeight, document.querySelector("form.composer")!.getBoundingClientRect().top];
+}, LAST);
+for (const [where, width] of [["", 1280], [", on a phone", 390]] as const) it(`a suggestion comes and goes in place: nothing in the conversation moves for it, and it covers no message${where}`, async () => {
   seed(30);
-  const page = await open();
+  const page = await open({ viewport: { width, height: 800 } });
   mockSdk.responseFn = () => "Done.";
   await input(page).fill("Hello"); await input(page).press("Enter");
-  await browserExpect(page.locator(".feedback .sr-only")).toHaveText(/Completed/);
+  await browserExpect(page.getByText("Done.", { exact: true })).toBeVisible();
   await browserExpect(page.locator(".feedback")).toHaveText("", { timeout: 5_000 });
   await clock(page);
-  const height = () => history(page).evaluate((el) => el.clientHeight);
-  const tall = await height(), before = await topOf(page, LAST);
-  // Every height the list is ever given.
-  await history(page).evaluate((el) => { const w = window as unknown as { sizes$: number[] }; w.sizes$ = []; new ResizeObserver(() => { if (w.sizes$.at(-1) !== el.clientHeight) w.sizes$.push(el.clientHeight); }).observe(el); });
-  await browserExpect.poll(() => page.evaluate(() => (window as unknown as { sizes$: number[] }).sizes$)).toEqual([tall]);
-  mockSdk.queryControllers.at(-1)!.pushEvent({ type: "prompt_suggestion", suggestion: "Try it again" });
+  const before = await places(page);
+  // Every place the conversation has in any frame from here on, and every glide.
+  await page.evaluate(() => {
+    const w = window as unknown as { held$: Animation[]; tops$: Set<string> }, view = document.querySelector("[data-slot=message-scroller-viewport]")!;
+    w.held$ = []; w.tops$ = new Set();
+    const look = () => { w.tops$.add(`${view.scrollTop} ${view.clientHeight} ${view.querySelector("[data-message-id]:nth-last-child(2) [data-slot=chat-row-box]")!.getBoundingClientRect().top}`); requestAnimationFrame(look); };
+    look();
+  });
+  const long = "Try it again, with every file this time and a summary of what changed at the end of it, in one table. ".repeat(2).trim();
+  mockSdk.queryControllers.at(-1)!.pushEvent({ type: "prompt_suggestion", suggestion: long });
   const chip = page.getByRole("button", { name: "Try it again" });
   await browserExpect(chip).toBeVisible();
-  await browserExpect.poll(() => gliding(page)).toBeGreaterThan(1);
-  const short = await height();
-  expect(short).toBeLessThan(tall - 20);
-  expect(Math.abs(await topOf(page, LAST) - before)).toBeLessThan(1.5);
-  await clock(page);
-  expect(await topOf(page, LAST)).toBeCloseTo(before - (tall - short), 0);
-  expect(await toEnd(page)).toBeLessThan(2);
-  const low = await topOf(page, LAST);
-  // From the moment it is picked until it is gone, whatever is left of it is not offered.
+  await browserExpect.poll(() => chip.evaluate((el) => getComputedStyle(el.parentElement!).opacity)).toBe("1");
+  expect(await places(page)).toEqual(before);
+  // One line, inside the column, between the last message and the composer.
+  const box = (await chip.boundingBox())!, done = (await page.getByText("Done.", { exact: true }).boundingBox())!, form = (await page.locator("form.composer").boundingBox())!;
+  expect(box.height).toBeLessThan(40);
+  expect(box.width).toBeLessThanOrEqual(form.width + 0.5);
+  expect(box.y).toBeGreaterThanOrEqual(done.y + done.height);
+  expect(box.y + box.height).toBeLessThanOrEqual(form.y);
+  // Another takes its place, and that one is picked: from then until it is gone, what is left of it is not offered.
+  mockSdk.queryControllers.at(-1)!.pushEvent({ type: "prompt_suggestion", suggestion: "And the rest" });
+  await browserExpect(page.getByRole("button", { name: "And the rest" })).toBeVisible();
   await page.evaluate(() => new Promise<void>((done) => {
     const w = window as unknown as { offered$: boolean }; w.offered$ = false;
     const left = () => document.querySelector("[data-slot=suggestion] button");
@@ -195,13 +206,11 @@ it("a suggestion takes its room at once and the list glides for it; picked, it g
     requestAnimationFrame(look);
   }));
   expect(await page.evaluate(() => (window as unknown as { offered$: boolean }).offered$)).toBe(false);
-  await browserExpect(input(page)).toHaveValue("Try it again");
-  await browserExpect.poll(height).toBe(tall);
-  await browserExpect.poll(() => gliding(page)).toBeGreaterThan(1);
-  expect(Math.abs(await topOf(page, LAST) - low)).toBeLessThan(1.5);
-  await clock(page);
-  expect(await topOf(page, LAST)).toBeCloseTo(before, 0);
-  expect(await page.evaluate(() => (window as unknown as { sizes$: number[] }).sizes$)).toEqual([tall, short, tall]);
+  await browserExpect(input(page)).toHaveValue("And the rest");
+  expect(await places(page)).toEqual(before);
+  // Nor did anything move in between.
+  expect(await page.evaluate(() => (window as unknown as { tops$: Set<string> }).tops$.size)).toBe(1);
+  expect(await page.evaluate(() => (window as unknown as { held$: Animation[] }).held$.length)).toBe(0);
 });
 
 it("rows the reader scrolls to while the list moves move with it: no gap opens between them", async () => {
@@ -391,6 +400,86 @@ it("text selected in the conversation stays selected as messages come and the li
   await clock(page);
   await browserExpect(page.getByText("Something new.")).toBeVisible();
   expect(await page.evaluate(() => getSelection()!.toString())).toBe(LAST);
+});
+
+/** Counts every time the page puts the list somewhere. */
+const countWrites = (page: Page) => history(page).evaluate((el) => {
+  const w = window as unknown as { writes$: number; pulled$: number | null }, place = Object.getOwnPropertyDescriptor(Element.prototype, "scrollTop")!, to = Element.prototype.scrollTo;
+  w.writes$ = 0; w.pulled$ = null;
+  // `pulled$`: where the list is, past its end, as Safari has it in a bounce. A write ends that.
+  Object.defineProperty(Element.prototype, "scrollTop", { configurable: true,
+    get(this: Element) { return this === el && w.pulled$ !== null ? w.pulled$ : place.get!.call(this) as number; },
+    set(this: Element, v: number) { if (this === el) { w.writes$++; w.pulled$ = null; } place.set!.call(this, v); } });
+  Element.prototype.scrollTo = function (this: Element, ...args: unknown[]) { if (this === el) { w.writes$++; w.pulled$ = null; } return (to as (...args: unknown[]) => void).apply(this, args); } as typeof to;
+});
+const writes = (page: Page) => page.evaluate(() => (window as unknown as { writes$: number }).writes$);
+
+it("a flick that goes on past the end never scrolls the list (it would end Safari's bounce), and the end is still followed", async () => {
+  seed(30);
+  const page = await open();
+  await history(page).hover();
+  await countWrites(page);
+  const heard = history(page).evaluate((el) => new Promise<void>((done) => { let n = 0; el.addEventListener("wheel", () => { if (++n === 8) done(); }); }));
+  for (let i = 0; i < 8; i++) await page.mouse.wheel(0, 40);
+  await heard;
+  await page.waitForTimeout(200);
+  expect(await writes(page)).toBe(0);
+  inbound("Came after.\n\nWith more.", "assistant");
+  await browserExpect(page.getByText("Came after.")).toBeAttached();
+  await browserExpect.poll(() => toEnd(page)).toBeLessThan(2);
+});
+
+it("what comes while the list is pulled past its end: no write as long as it is past it, and what goes further starts from where the bounce had it", async () => {
+  seed(30);
+  const page = await open();
+  await countWrites(page);
+  // Three frames: the Message Scroller answers a frame after the change.
+  const grow = (px: number) => page.evaluate((px) => new Promise<void>((done) => {
+    ([...document.querySelectorAll<HTMLElement>("[data-message-id]")].at(-1)!).style.paddingBottom = `${px}px`;
+    requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(() => done())));
+  }), px);
+  const pull = () => history(page).evaluate((el) => { (window as unknown as { pulled$: number }).pulled$ = el.scrollHeight - el.clientHeight + 30; el.dispatchEvent(new Event("scroll")); return el.scrollHeight; });
+  /** Where the rows' glides start. */
+  const starts = () => page.evaluate(() => (window as unknown as { held$: Animation[] }).held$.filter((a) => a.playState === "paused" && (a.effect as KeyframeEffect).target!.matches("[data-slot=chat-row-box]"))
+    .map((a) => new DOMMatrix(String((a.effect as KeyframeEffect).getKeyframes()[0]!.transform)).m42));
+  await pull();
+  // 12px more at the end: the list is still 18px past it, and the browser brings it back.
+  await grow(12);
+  expect(await writes(page)).toBe(0);
+  expect(await gliding(page)).toBe(0);
+  // 88px more: the end is now 70px further than where the list is.
+  await grow(100);
+  expect(await writes(page)).toBeGreaterThan(0);
+  expect(await toEnd(page)).toBeLessThan(2);
+  const from = await starts();
+  expect(from.length).toBeGreaterThan(1);
+  for (const y of from) expect(y).toBeCloseTo(70, 0);
+  await clock(page);
+  // A message, which the scroller itself goes to first: all the same.
+  const was = await pull();
+  inbound("Came meanwhile.", "assistant");
+  await browserExpect(page.getByText("Came meanwhile.")).toBeAttached();
+  await browserExpect.poll(() => gliding(page)).toBeGreaterThan(1);
+  const more = await history(page).evaluate((el) => el.scrollHeight) - was;
+  expect(more).toBeGreaterThan(40);
+  for (const y of await starts()) expect(y).toBeCloseTo(more - 30, 0);
+  await clock(page);
+  // A reply growing in its row while the list springs back (30px past its end, then 12px): the scroll is heard before
+  // the growth is, and it went up, but not by the reader. The end is still followed.
+  // (For a moment after it went to the end itself the scroller takes nothing for the reader.)
+  await browserExpect(history(page)).not.toHaveAttribute("data-autoscrolling");
+  await pull();
+  await history(page).evaluate((el) => {
+    const w = window as unknown as { pulled$: number };
+    w.pulled$ -= 18;
+    ([...el.querySelectorAll<HTMLElement>("[data-message-id]")].at(-1)!).style.paddingBottom = "100px";
+    el.dispatchEvent(new Event("scroll"));
+  });
+  await browserExpect.poll(() => gliding(page)).toBeGreaterThan(1);
+  for (const y of await starts()) expect(y).toBeCloseTo(88, 0);
+  expect(await toEnd(page)).toBeLessThan(2);
+  await grow(300);
+  expect(await toEnd(page)).toBeLessThan(2);
 });
 
 it("with reduced motion everything is simply in place: no glide for a message, a reply or a suggestion", async () => {

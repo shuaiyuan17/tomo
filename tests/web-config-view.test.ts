@@ -110,6 +110,12 @@ describe("config view", () => {
     expect(at(`sessionEffortOverrides.${key}`)).toMatchObject({ secret: false, value: "low" });
     expect(at("sessionEffortOverrides.dm:owner")).toMatchObject({ secret: true });
   });
+  it("shows the MCP servers of a group's policy by name", () => {
+    const shown = JSON.stringify(configFields({ groupPolicies: { "telegram:-100271": { mcpServers: ["weather", "claude.ai Gmail"] } } }));
+    expect(shown).toContain("weather");
+    expect(shown).toContain("claude.ai Gmail");
+  });
+
   it("masks an allowlisted string that looks like a credential, and numbers under a credential name", () => {
     const { fields } = configFields({ model: "sk-ant-api03-synthetic-0000000000000000", auth: { pin: 1234 }, tokenTtl: 5 });
     expect(fields.map((f) => [f.path.join("."), f.secret])).toEqual([["model", true], ["auth.pin", true], ["tokenTtl", true]]);

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { resolveGroupPolicy, type GroupPolicySettings } from "../src/permissions/group-policy.js";
+import { limitsOnly, resolveGroupPolicy, type GroupPolicySettings } from "../src/permissions/group-policy.js";
 
 // The translation itself (src/permissions/group-policy.ts). What each result
 // means where it is enforced: tests/group-policy-pin.test.ts.
@@ -38,6 +38,12 @@ describe("resolveGroupPolicy", () => {
 
   it("only a group key can be the owner's equal", () => {
     for (const key of ["dm:alex", "task:s1", "mixed"]) expect(resolve({ groupFullAccess: [key] }, key).own, key).toEqual(DEFAULT);
+  });
+
+  it("an MCP server is shared when every group of a turn has it; with no group to ask there is none", () => {
+    const groupPolicies = { a: { mcpServers: ["x", "y"] }, b: { mcpServers: ["y"] }, c: { preset: "unsandboxed" as const } };
+    const shared = (...keys: string[]) => limitsOnly(keys, { groupPolicies }).mcpServers;
+    expect([shared("a", "b"), shared("a", "c"), shared("c"), shared("a", "d"), shared()]).toEqual([["y"], ["x", "y"], "all", [], []]);
   });
 
   it("hands out copies: a caller cannot widen the live config", () => {

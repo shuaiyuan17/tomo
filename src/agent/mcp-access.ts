@@ -20,7 +20,7 @@
  */
 import type { ToolCall } from "../runtime/tool-gate.js";
 import type { GroupMcpServers } from "../permissions/group-policy.js";
-import { HOST_TOOL_SERVER } from "../runtime/opencode/tool-call.js";
+import { BUILT_IN_MCP_SERVER } from "../permissions/policy-config.js";
 
 /** A server's name as the CLI writes it into its tools' names (checked on 2.1.346). */
 export function mcpToolServerName(name: string): string {
@@ -34,7 +34,8 @@ const WAITS_FOR_SERVERS = "WaitForMcpServers";
 
 /** A server's tool, or one of the CLI's own for what servers offer. By name: the CLI has several, and a new one is refused until it is known. */
 export function isMcpCall(call: ToolCall): boolean {
-  return call.kind === "mcp" || (call.kind === "other" && typeof call.name === "string" && call.name !== WAITS_FOR_SERVERS && (call.name.startsWith("mcp__") || call.name.includes("Mcp")));
+  if (typeof call.name !== "string") return false; // the CLI has no tool of such a name
+  return call.kind === "mcp" || (call.kind === "other" && call.name !== WAITS_FOR_SERVERS && (call.name.startsWith("mcp__") || call.name.includes("Mcp")));
 }
 
 /** May a group with `allowed` use the configured server `name`? */
@@ -50,15 +51,15 @@ export function mcpDenial(call: ToolCall, allowed: GroupMcpServers, configured: 
   if (allowed === "all") return null;
   if (!call.name.startsWith("mcp__")) {
     // Another runtime's name for one of Tomo's own tools.
-    if (call.kind === "mcp") return call.server === HOST_TOOL_SERVER ? null : denialText(call.server);
+    if (call.kind === "mcp") return call.server === BUILT_IN_MCP_SERVER ? null : denialText(call.server);
     const server = call.input && typeof call.input === "object" ? (call.input as { server?: unknown }).server : undefined;
     if (typeof server !== "string" || server === "") return NAME_A_SERVER;
-    if (server === HOST_TOOL_SERVER) return null;
+    if (server === BUILT_IN_MCP_SERVER) return null;
     return allows((name) => mcpToolServerName(name) === mcpToolServerName(server), allowed, configured) ? null : denialText(server);
   }
   // Matched as a prefix of the whole name, not by where the server's name seems to end: it may hold `__` itself.
   const of = (name: string) => call.name.startsWith(`mcp__${mcpToolServerName(name)}__`);
-  if (!configured.some(of) && call.kind === "mcp" && call.server === HOST_TOOL_SERVER) return null;
+  if (!configured.some(of) && call.kind === "mcp" && call.server === BUILT_IN_MCP_SERVER) return null;
   return allows(of, allowed, configured) ? null : denialText(call.kind === "mcp" ? call.server : call.name);
 }
 

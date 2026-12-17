@@ -185,6 +185,12 @@ function taskParentScope(parentKey: string): { parentKey: string; groupScope: bo
   return { parentKey, groupScope: isGroupSessionKey(parentKey) && !full, ...(full ? { ownerEquivalent: true as const } : {}) };
 }
 
+/** config.json's `mcpServers`, or those of them named in `names`. */
+function mcpServersNamed(names: readonly string[] | undefined): typeof config.mcpServers {
+  const all = config.mcpServers ?? {};
+  return names ? Object.fromEntries(Object.entries(all).filter(([name]) => names.includes(name))) : all;
+}
+
 /**
  * How long after start the full legacy-transcript migration status is logged
  * again.
@@ -675,14 +681,14 @@ export class Agent {
       // too): nothing is built for it, so no OAuth prompt is started for it.
       // Nor for one a group may not use.
       buildExternalMcpServers: async (key) => isTaskSessionKey(key) ? {} : this.mcpOAuthManager.buildServersWithAuth(
-        Object.fromEntries(this.mcpServersFor(key).map((name) => [name, config.mcpServers[name]!])),
+        mcpServersNamed(this.groupMcpServers(key)),
         (serverName, url) => this.mcpAuthPrompts.forwardMcpAuthorizeUrl(key, serverName, url),
         // Interactive OAuth may wait ten minutes for a browser callback. Never
         // put chat/session revival behind that wait: the auth flow continues in
         // the background and the server joins a later live session.
         { authorizationWaitMs: 0 },
       ),
-      mcpServersFor: (key) => this.mcpServersFor(key),
+      groupMcpServers: (key) => this.groupMcpServers(key),
       buildGroupContext: (key) => this.buildGroupContext(key),
       isOwnAudienceTurn: (key) => this.isOwnAudienceTurn(key),
       fullAccess: (key) => this.fullAccessGroup(key) !== undefined,
@@ -1110,13 +1116,12 @@ export class Agent {
     return opts.once ? this.permissionBroker.withOnceGrants(access, groupKey, sessionKey) : access;
   }
 
-  /** The configured MCP servers the session of `key` is given: all of them, but for a group's own session those its policy names. */
-  private mcpServersFor(key: string): string[] {
-    const names = Object.keys(config.mcpServers ?? {});
-    if (!isGroupSessionKey(key)) return names;
+  /** The configured MCP servers a group's own session is given: those its policy names. Undefined for any other key. */
+  private groupMcpServers(key: string): string[] | undefined {
+    if (!isGroupSessionKey(key)) return undefined;
     this.sandboxReload.refresh();
     const allowed = resolveGroupPolicy(key, config).own.mcpServers;
-    return names.filter((name) => mayUseMcpServer(allowed, name));
+    return Object.keys(config.mcpServers ?? {}).filter((name) => mayUseMcpServer(allowed, name));
   }
 
   /** What this start left out of `groupPolicies` because the disk had changed (config-group-policies.ts). */

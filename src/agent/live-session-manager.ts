@@ -386,11 +386,11 @@ export interface LiveSessionManagerDeps {
   /** External MCP servers with OAuth, authorize-URL forwarding bound to the key. */
   buildExternalMcpServers(key: string): Promise<Record<string, McpServerConfig>>;
   /**
-   * The configured MCP servers the key's session may have now: all of them,
-   * but for a group (`mcpServers` of its policy, which can change while its
-   * session is live). Absent: all.
+   * For a group's own session: the configured MCP servers its policy names
+   * now, which can change while the session is live. Undefined for every other
+   * key: no limit.
    */
-  mcpServersFor?(key: string): readonly string[];
+  groupMcpServers?(key: string): readonly string[] | undefined;
   /** Group metadata snapshot for the system prompt — undefined for non-groups. */
   buildGroupContext(key: string): SessionContext["group"];
   /**
@@ -495,8 +495,8 @@ export class LiveSessionManager {
   private externalMcpServersBySession = new Map<string, ReadonlySet<string>>();
   private mcpServerConfigsBySession = new Map<string, Record<string, McpServerConfig>>();
   private hotMountQueue: Promise<void> = Promise.resolve();
-  /** The servers a group's session was last given (`mcpServersFor`), by session: compared before each of its turns. */
-  private groupMcpServers = new WeakMap<RuntimeSession, string>();
+  /** The servers a group's session was last given (`groupMcpServers`), by session: compared before each of its turns. */
+  private groupMcpGiven = new WeakMap<RuntimeSession, string>();
   // Sessions whose system prompt is out of date (workspace changed since they
   // were built). They STAY in liveSessions so in-flight conversations keep
   // their steering target; each is retired at its next idle boundary instead
@@ -888,17 +888,15 @@ export class LiveSessionManager {
    * model sees; a failure is logged and tried again before the next turn.
    */
   private async syncGroupMcp(key: string, session: RuntimeSession): Promise<void> {
-    if (!this.deps.mcpServersFor || !isGroupSessionKey(key)) return;
-    const wanted = JSON.stringify(this.deps.mcpServersFor(key));
-    const given = this.groupMcpServers.get(session);
-    if (given === undefined || given === wanted) return;
+    const wanted = JSON.stringify(this.deps.groupMcpServers?.(key));
+    if (wanted === undefined || this.groupMcpGiven.get(session) === wanted) return;
     const operation = this.hotMountQueue.then(async () => {
       const servers = await this.deps.buildExternalMcpServers(key);
       const internal = this.mcpServerConfigsBySession.get(key)?.[TOMO_INTERNAL_MCP_NAME];
       if (!internal || this.stopping || this.liveSessions.get(key) !== session || !session.isAlive()) return;
       const result = await this.pushMcpServers(key, session, { ...servers, [TOMO_INTERNAL_MCP_NAME]: internal });
       if (result === "replaced") return;
-      this.groupMcpServers.set(session, wanted);
+      this.groupMcpGiven.set(session, wanted);
       log.info({ key, servers: Object.keys(servers), ...(result === "unsupported" ? { unsupported: true } : { errors: result.errors }) }, "The MCP servers open to this group changed; its session was given the new set");
     });
     this.hotMountQueue = operation.catch((err) => { log.warn({ key, err }, "Could not change a group session's MCP servers; tried again before its next turn"); });
@@ -1501,7 +1499,7 @@ export class LiveSessionManager {
     // change is reloaded between turns (preTurnSkills).
     const skillsDir = this.skillsDir();
     const skillsAtStart = skillsDir ? skillsDirSignature(skillsDir) : null;
-    const groupMcpServers = isGroupSessionKey(key) && this.deps.mcpServersFor ? JSON.stringify(this.deps.mcpServersFor(key)) : undefined;
+    const groupMcp = JSON.stringify(this.deps.groupMcpServers?.(key));
     const externalMcpServers = await this.deps.buildExternalMcpServers(key);
     const resumeBaseline = resumeId ? await this.deps.getUsageBaseline(key, resumeId) : undefined;
     // Per-session server instance: binds the caller's session key so tool
@@ -1572,7 +1570,7 @@ export class LiveSessionManager {
       }
       this.armIdleReaper();
       this.externalMcpServersBySession.set(key, new Set(Object.keys(externalMcpServers)));
-      if (groupMcpServers !== undefined) this.groupMcpServers.set(session!, groupMcpServers);
+      if (groupMcp !== undefined) this.groupMcpGiven.set(session!, groupMcp);
       this.mcpServerConfigsBySession.set(key, {
         ...externalMcpServers,
         [TOMO_INTERNAL_MCP_NAME]: internalMcpServer,
@@ -2236,7 +2234,7 @@ export class LiveSessionManager {
       // and a login or token refresh while it is live must not add one.
       if (isTaskSessionKey(key)) continue;
       // Nor one a group was not given.
-      if (this.deps.mcpServersFor && !this.deps.mcpServersFor(key).includes(serverName)) continue;
+      if (this.deps.groupMcpServers?.(key)?.includes(serverName) === false) continue;
       if (!session.isAlive()) continue;
       const current = this.mcpServerConfigsBySession.get(key);
       if (!current) continue;

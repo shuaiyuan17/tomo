@@ -14,8 +14,6 @@
  * Each problem names the two settings and what to change.
  */
 
-import { MCP_LIVE_NAME_RE } from "../mcp/names.js";
-
 export type PolicyShell = "off" | "sandboxed" | "unsandboxed";
 export type PolicyPrivateMemory = "blocked" | "not-loaded" | "open";
 export type PolicyOutside = "ask" | "refuse";
@@ -249,7 +247,9 @@ function denyProblem(path: string, settings: PolicySettings, places: PolicyPlace
 }
 
 /** Tomo's own tools (`TOMO_INTERNAL_MCP_NAME`, mcp/internal-server.ts; a test holds the two equal): not a server a group is given. */
-const BUILT_IN_SERVER = "tomo-internal";
+export const BUILT_IN_MCP_SERVER = "tomo-internal";
+/** A server's name as a running session reports it: `MCP_LIVE_NAME_RE` (mcp/names.ts), repeated since this file imports nothing (the same test). */
+export const MCP_NAME_RE = /^[A-Za-z0-9._@-][A-Za-z0-9._:@ -]{0,159}$/;
 
 /**
  * What is wrong with one name in `mcpServers`, or null. Whether a server of
@@ -258,8 +258,8 @@ const BUILT_IN_SERVER = "tomo-internal";
  */
 function mcpServerProblem(name: string): PolicyProblem | null {
   const problem = (code: string, message: string): PolicyProblem => ({ code, settings: ["mcpServers"], message: `mcpServers: ${JSON.stringify(name)} ${message}` });
-  if (name === BUILT_IN_SERVER) return problem("mcp_built_in", "is Tomo's own tools, which every group has within its limits; remove it");
-  if (!MCP_LIVE_NAME_RE.test(name)) return problem("mcp_name", "is not a server's name. List each server by its name (there is no name for all of them)");
+  if (name === BUILT_IN_MCP_SERVER) return problem("mcp_built_in", "is Tomo's own tools, which every group has within its limits; remove it");
+  if (!MCP_NAME_RE.test(name)) return problem("mcp_name", "is not a server's name. List each server by its name (there is no name for all of them)");
   return null;
 }
 

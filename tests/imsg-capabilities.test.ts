@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, it, expect, vi } from "vitest";
-import { type ImsgCapabilities } from "../src/channels/imessage-imsg.js";
+import type { ImsgCapabilities } from "../src/channels/imsg-rpc.js";
 import { log } from "../src/logger.js";
 import {
   CAPS_FULL,

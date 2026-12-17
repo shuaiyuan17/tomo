@@ -2,17 +2,12 @@ import { appendFileSync, existsSync, mkdirSync, openSync, closeSync } from "node
 import { dirname } from "node:path";
 import { appendFileDurableSync, writeFileAtomicSync } from "../fs-utils.js";
 import { getSdkSessionPath } from "../sessions/index.js";
-import {
-  drainOldInodeAfterRename,
-  getCompactTriggerPath,
-  readSinceOffsetFromFd,
-  readWholeFileFromFd,
-  sleepMs,
-  type SdkEntry,
-} from "./compact.js";
+import { getCompactTriggerPath } from "./compact.js";
 import { log } from "../logger.js";
 import { withArchiveLockSync } from "../sessions/archive-lock.js";
-import type { SdkEvent } from "./transcript-io.js";
+import {
+  drainOldInodeAfterRename, readSinceOffsetFromFd, readWholeFileFromFd, sleepMs, type SdkEntry, type SdkEvent,
+} from "./transcript-io.js";
 import { isRawJsonlLine, parseJsonl, reportRawJsonlLines, serializeJsonlRecord } from "../jsonl.js";
 import { errorMessage } from "../error-text.js";
 

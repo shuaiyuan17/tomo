@@ -5,7 +5,6 @@ import {
   isPidAlive,
   isRecordedProcessLive,
   readLivePidFileRecord,
-  readPidFileRecord,
   waitForExit,
   type PidFileRecord,
 } from "./pidfile.js";
@@ -15,7 +14,7 @@ const PID_FILE = defaultRuntimePaths.pidFile;
 // Liveness lives in exactly one place. There used to be three copies of a
 // `kill(pid, 0)` wrapper (here, start.ts, service.ts) and they disagreed about
 // EPERM, so a daemon owned by another uid was "dead" to two of them.
-export { isPidAlive, isRecordedProcessLive, readPidFileRecord, waitForExit, DAEMON_STOP_TIMEOUT_MS };
+export { isPidAlive, isRecordedProcessLive, waitForExit, DAEMON_STOP_TIMEOUT_MS };
 
 /**
  * The record in the daemon's pid file, or null when it is absent or stale.

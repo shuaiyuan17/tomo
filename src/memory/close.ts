@@ -52,7 +52,6 @@ import { sharedTomoDb, type TomoDb } from "../db/index.js";
 import { localDateTag } from "../lcm/blocks.js";
 import { MEMORY_SCAN_BUDGET_MS } from "../workspace/memory-index.js";
 import { MEMORY_CHECK_LIST_PREAMBLE } from "../agent/tool-summary.js";
-import { memoryHistoryDir } from "./history.js";
 import {
   countListableMemoryChecks,
   countMemoryCheckShowings,
@@ -396,9 +395,4 @@ export function configuredUrgentNotifier(agent: { hasQueuedMemoryCheckNote(): bo
     queuedDurably: () => agent.hasQueuedMemoryCheckNote(),
     queueWith: (body, also) => agent.queueMemoryCheckNoteWith(body, also),
   });
-}
-
-/** This install's memory-history folder (the list's old versions). */
-export function configuredHistoryDir(): string {
-  return memoryHistoryDir(config.tomoHome);
 }

@@ -1,8 +1,9 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import {
-  compactSession, compactSessionGated, readSinceOffset, readWholeFile,
+  compactSession, compactSessionGated,
   checkAndClearCompactTrigger, getCompactTriggerPath, pendingTriggerIsCompact,
 } from "../src/lcm/compact.js";
+import { readSinceOffset, readWholeFile } from "../src/lcm/transcript-io.js";
 import { getSdkSessionPath } from "../src/sessions/index.js";
 import { summaryBlocksFromEvents, withoutHeaderForMerge, withoutHeaderForPreview } from "../src/lcm/summary-reader.js";
 import {

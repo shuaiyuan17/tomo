@@ -2,7 +2,6 @@
  * File IO shared by everything that rewrites a live SDK session JSONL file
  * (compact, prune-tools, stale-usage): pinned reads through the last complete
  * line, the post-rename drain of the old inode, and the staging-file sweep.
- * Also re-exported from compact.ts, where these used to be defined.
  */
 import {
   appendFileSync, unlinkSync, openSync, fstatSync, readSync, closeSync, readdirSync, statSync,

@@ -1,5 +1,6 @@
 import { afterEach, describe, it, expect, vi } from "vitest";
-import type { ImsgCapabilities, ImsgChannelConfig } from "../src/channels/imessage-imsg.js";
+import type { ImsgChannelConfig } from "../src/channels/imsg-channel-config.js";
+import type { ImsgCapabilities } from "../src/channels/imsg-rpc.js";
 import { isNothingSent, partsSent, type ChannelFaultNotice } from "../src/channels/types.js";
 import { log } from "../src/logger.js";
 import {

@@ -13,8 +13,6 @@ import { i18n } from "./i18n/index.js";
  * know (a daemon newer than the page), keeps its plain line.
  */
 
-export const INTERNAL_PREFIX = "mcp__tomo-internal__";
-
 /**
  * The row's activity, when it is one this page knows, and its result (if it
  * has one) was read: a call that finished with an outcome the server could

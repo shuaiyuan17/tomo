@@ -30,13 +30,6 @@ export const MEMORY_DIR = join(WORKSPACE_DIR, "memory");
 const MEMORY_ENTRYPOINT = join(MEMORY_DIR, "MEMORY.md");
 /** The private core: loaded into the owner's private conversation only (the full DM variant). */
 const PRIVATE_MEMORY_ENTRYPOINT = join(MEMORY_DIR, "private", "MEMORY.md");
-/**
- * MEMORY.md's budget, each as lines or UTF-8 bytes, whichever is reached
- * first. Over the SOFT one the whole index still goes into the prompt, and the
- * owner's DM prompt says so (memoryBudgetReminder). Only past the HARD one is
- * it cut, and the cut says where (fitMemoryIndex).
- */
-export { MEMORY_SOFT_LINES, MEMORY_SOFT_KB, MEMORY_HARD_LINES, MEMORY_HARD_KB };
 const KB = 1024;
 /** How much of each file the prompt's list reads: its frontmatter is at the top. */
 const LIST_HEAD_BYTES = 16 * 1024;

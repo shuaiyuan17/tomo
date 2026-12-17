@@ -3,7 +3,7 @@ import { config } from "../config.js";
 import { DEFAULT_LOCALE, LOCALES, type Locale } from "./locales.js";
 import { NAMESPACES, resources, type ServerNamespace, type ServerResources } from "./resources.js";
 
-export { DEFAULT_LOCALE, LOCALES, isLocale, localeName, matchLocale, resolveLocale, type Locale } from "./locales.js";
+export type { Locale } from "./locales.js";
 
 declare module "i18next" {
   interface CustomTypeOptions {

@@ -1,7 +1,8 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, truncateSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, it, expect, vi } from "vitest";
-import { ImsgChannel, type ImsgChannelConfig } from "../src/channels/imessage-imsg.js";
+import { ImsgChannel } from "../src/channels/imessage-imsg.js";
+import type { ImsgChannelConfig } from "../src/channels/imsg-channel-config.js";
 import { SMALL_FILE_BYTES, type InboundStoragePolicy } from "../src/channels/inbound-storage.js";
 import { log } from "../src/logger.js";
 import {

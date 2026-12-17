@@ -1,15 +1,15 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { log } from "../src/logger.js";
 
-// pruneTools takes its pinned snapshot with compact.ts's readWholeFileFromFd.
+// pruneTools takes its pinned snapshot with transcript-io.ts's readWholeFileFromFd.
 // Wrapping that one import gives the tests a moment that is AFTER the snapshot
 // and BEFORE the late-splice read, which is exactly where an SDK append lands
 // in production (the CLI prune runs while the daemon's turn is still writing).
 // prune-tools.ts has no hook of its own for it, and one is not worth adding to
-// src for a test. compact.ts's own internal calls are untouched.
+// src for a test.
 const afterSnapshot = vi.hoisted(() => ({ fn: null as null | (() => void) }));
-vi.mock("../src/lcm/compact.js", async (original) => {
-  const real = await original<typeof import("../src/lcm/compact.js")>();
+vi.mock("../src/lcm/transcript-io.js", async (original) => {
+  const real = await original<typeof import("../src/lcm/transcript-io.js")>();
   return {
     ...real,
     readWholeFileFromFd: (...args: Parameters<typeof real.readWholeFileFromFd>) => {

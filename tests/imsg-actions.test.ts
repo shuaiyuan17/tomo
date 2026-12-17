@@ -1,5 +1,5 @@
 import { afterEach, describe, it, expect, vi } from "vitest";
-import { type ImsgCapabilities } from "../src/channels/imessage-imsg.js";
+import type { ImsgCapabilities } from "../src/channels/imsg-rpc.js";
 import {
   CAPS_FULL,
   CAPS_BASIC,

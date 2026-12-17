@@ -201,7 +201,7 @@ describe("computeContextStats", () => {
     };
     const BIG = 3_000; // tokens: no longer small
 
-    it("cuts where tools start and where the owner writes again, not at the assistant's own text in between", () => {
+    it("cuts where tools start and where the user writes again, not at the assistant's own text in between", () => {
       expect(sections([
         says("user", BIG), says("assistant"),
         uses("Read"), result(BIG), says("assistant"), uses("Grep"), result(),
@@ -223,6 +223,38 @@ describe("computeContextStats", () => {
         { id: 1, fromIdx: 0, toIdx: 4, type: "mixed", toolsUsed: ["Grep:3", "Read:1", "Bash:1"] },
         { id: 2, fromIdx: 5, toIdx: 5, type: "conversation", toolsUsed: [] },
       ]);
+    });
+
+    it("adds up everything a merged section holds", () => {
+      const events = [uses("Read"), result(BIG), says("user", 100), uses("Grep", "Bash"), result(50)];
+      write(events);
+      const stats = computeContextStats(sessionId, sdkSessionsDir)!;
+      expect(stats.sections).toHaveLength(1);
+      expect(stats.sections[0]).toMatchObject({
+        tokens: stats.totalTokens, messageCount: 5, toolCallCount: 3,
+        earliestAt: events[0].timestamp, latestAt: events[4].timestamp,
+      });
+      expect(stats.totalTokens).toBeGreaterThan(BIG + 150);
+    });
+
+    it("calls a section small under ten messages and under 2,000 tokens, both", () => {
+      const tools = [uses("Read"), result(BIG)];
+      const count = (tail: object[]) => sections([...tools, ...tail]).length;
+      expect(count([says("user", 1_999)])).toBe(1);
+      expect(count([says("user", 2_000)])).toBe(2);
+      expect(count(Array.from({ length: 9 }, () => says("user")))).toBe(1);
+      expect(count(Array.from({ length: 10 }, () => says("user")))).toBe(2);
+    });
+
+    it("is a conversation with under a fifth of it tools, and leaves out an assistant message that says nothing", () => {
+      const talk = (n: number) => Array.from({ length: n }, () => says("assistant"));
+      // One tool message at the head of a section: 1 in 5 is mixed, 1 in 6 is not.
+      expect(sections([uses("Read"), ...talk(4)])[0].type).toBe("mixed");
+      expect(sections([uses("Read"), ...talk(5)])[0].type).toBe("conversation");
+      // A small one of the same type joins a big one, which keeps its type.
+      expect(sections([uses("Read"), ...talk(5), says("assistant", BIG), says("user")])).toMatchObject([{ type: "conversation", toIdx: 7 }]);
+      const blank = { type: "assistant", timestamp: at(), message: { content: [{ type: "text", text: "  " }] } };
+      expect(sections([says("user"), blank, says("assistant")])).toMatchObject([{ fromIdx: 0, toIdx: 1 }]);
     });
 
     it("merges a big section into a small one before it only when both are of one type", () => {

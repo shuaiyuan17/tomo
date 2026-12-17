@@ -174,7 +174,7 @@ export function computeContextStatsFromEvents(sdkEvents: Iterable<TranscriptEven
  * ranges as far bigger than they are and pointed compaction at the
  * wrong ones. The per-tool detail lives in `toolNames`, which is what
  * the section's tool tally reads. Null for a record that is no message,
- * or an assistant message with nothing in it.
+ * or an assistant message with no blocks, or none that says anything.
  */
 function parseEvent(e: TranscriptEvent): ParsedEvent | null {
   if (e === null || typeof e !== "object" || Array.isArray(e)) return null;
@@ -207,7 +207,7 @@ function parseEvent(e: TranscriptEvent): ParsedEvent | null {
     return says ? { type, timestamp, activity: "conversation", tokens } : null;
   }
 
-  // A user message is the owner's input or the results of tools.
+  // A user message is what the user wrote or the results of tools.
   if (content.some((c) => c?.type === "tool_result")) {
     for (const c of content) {
       const result = c?.content;
@@ -259,7 +259,7 @@ function sectionOf(events: readonly ParsedEvent[], fromIdx: number, toIdx: numbe
 
 /**
  * Cuts where the activity changes for real: the assistant starts using tools,
- * or the owner writes again after a tool chain. The assistant's own text
+ * or the user writes again after a tool chain. The assistant's own text
  * between two tool calls is part of the chain.
  */
 function splitSections(events: readonly ParsedEvent[]): ContextSection[] {

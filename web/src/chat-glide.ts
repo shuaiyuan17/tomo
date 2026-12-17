@@ -206,12 +206,20 @@ export function useChatGlide(view: RefObject<HTMLElement | null>, stage: RefObje
     // that the reader scrolls to meanwhile, moves with it.
     const rows = new MutationObserver(joinShown);
     rows.observe(list, { childList: true });
-    // (The scroller may have put the list at a new end already, before `update` hears of that end: that is not the bounce.)
-    const onScroll = () => { if (endOf(viewport) === pastOf) past = pastEnd(viewport); joinShown(); };
-    viewport.addEventListener("scroll", onScroll, { passive: true });
+    const onScroll = () => {
+      const end = endOf(viewport), at = viewport.scrollTop;
+      if (end === pastOf) past = pastEnd(viewport);
+      // The list grew in its bounce, and `update` has not heard of it yet. If it is not at the new end (where the scroller
+      // may have put it already), it goes there before the scroller looks: what springs back goes up, which the scroller
+      // would take for the reader leaving the end.
+      else if (past > 0.5 && at >= pastOf - 1 && at < end - 1) { past = at - pastOf; viewport.scrollTop = end; }
+      joinShown();
+    };
+    // `capture`: before the scroller's own.
+    viewport.addEventListener("scroll", onScroll, { passive: true, capture: true });
     // What came while the page was in the background is simply there on return.
     const onVisible = () => { seen = null; if (document.hidden) stop(); else update(); };
     document.addEventListener("visibilitychange", onVisible);
-    return () => { sizes.disconnect(); rows.disconnect(); viewport.removeEventListener("scroll", onScroll); document.removeEventListener("visibilitychange", onVisible); stop(); };
+    return () => { sizes.disconnect(); rows.disconnect(); viewport.removeEventListener("scroll", onScroll, true); document.removeEventListener("visibilitychange", onVisible); stop(); };
   }, [view, stage]);
 }

@@ -463,6 +463,21 @@ it("what comes while the list is pulled past its end: no write as long as it is 
   const more = await history(page).evaluate((el) => el.scrollHeight) - was;
   expect(more).toBeGreaterThan(40);
   for (const y of await starts()) expect(y).toBeCloseTo(more - 30, 0);
+  await clock(page);
+  // A reply growing in its row while the list springs back (30px past its end, then 12px): the scroll is heard before
+  // the growth is, and it went up, but not by the reader. The end is still followed.
+  await pull();
+  await history(page).evaluate((el) => {
+    const w = window as unknown as { pulled$: number };
+    w.pulled$ -= 18;
+    ([...el.querySelectorAll<HTMLElement>("[data-message-id]")].at(-1)!).style.paddingBottom = "100px";
+    el.dispatchEvent(new Event("scroll"));
+  });
+  await browserExpect.poll(() => gliding(page)).toBeGreaterThan(1);
+  for (const y of await starts()) expect(y).toBeCloseTo(88, 0);
+  expect(await toEnd(page)).toBeLessThan(2);
+  await grow(300);
+  expect(await toEnd(page)).toBeLessThan(2);
 });
 
 it("with reduced motion everything is simply in place: no glide for a message, a reply or a suggestion", async () => {

@@ -20,11 +20,10 @@ export function useRubberBand(view: RefObject<HTMLElement | null>): void {
   useLayoutEffect(() => {
     const el = view.current;
     if (!el || typeof el.scrollTo !== "function") return;
-    const native = el.scrollTo.bind(el);
     const scrollTo = (to?: ScrollToOptions | number, y?: number) => {
       const options = typeof to === "object" ? to : { left: to, top: y };
       if (options.top !== undefined && pastEnd(el) > 0.5 && options.top >= endOf(el) - 0.5) return;
-      native(options);
+      (Element.prototype.scrollTo as (options: ScrollToOptions) => void).call(el, options);
     };
     el.scrollTo = scrollTo as typeof el.scrollTo;
     return () => { delete (el as Partial<HTMLElement>).scrollTo; };

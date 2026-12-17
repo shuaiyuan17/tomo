@@ -1,6 +1,6 @@
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import type { GateDecision } from "../src/runtime/tool-gate.js";
 import type { GroupPolicyEntry } from "../src/permissions/policy-config.js";
@@ -135,6 +135,22 @@ describe("what other conversations leave in the shared temp directories", () => 
     expect([tool("Read", shared.tmp, entry), tool("Read", shared.cli, entry)]).toEqual([true, false]);
   });
 
+  it.runIf(runs)("and but for the other groups' directories, those made later included", () => {
+    const entry: GroupPolicyEntry = { files: { read: [USER_TEMP], write: [USER_TEMP] } };
+    const another = put(join(theirs, "claude-1", "tasks", "b.output"));
+    const later = groupTempDir(`${OTHER}9`)!;
+    made.push(later);
+    const mine = put(join(own, "x.txt"), "MINE\n");
+    const script = (path: string) => `cat '${path}'; ls '${dirname(path)}'; echo x >> '${path}'; mv '${theirs}' '${own}/moved'; ln '${path}' '${own}/hard'; mkdir '${later}/d'; echo ran`;
+    expect(sh(`cat '${shared.user}' '${mine}'; ${script(another)}`, entry).out).toBe("SECRET\nMINE\nran\n");
+    expect(readFileSync(another, "utf8")).toBe("SECRET\n");
+    expect([shared.user, mine, another, join(later, "x")].map((path) => tool("Read", path, entry))).toEqual([true, true, false, false]);
+    expect([shared.user, mine, another, join(later, "x")].map((path) => tool("Write", path, entry))).toEqual([true, true, false, false]);
+    expect([own, theirs, USER_TEMP].map((path) => tool("Grep", path, entry))).toEqual([true, false, false]);
+    // Nor can the owner be asked for one.
+    expect(assessGroupPermission(undefined, another, "read", GROUP, true).verdict).toBe("never");
+  });
+
   it.runIf(runs)("summoned into the owner's session, whose command output is there, a group keeps the shared ones", () => {
     expect(sh(`cat '${shared.cli}' '${shared.tmp}' '${shared.user}'; f=$(mktemp) && rm "$f" && echo made`, {}, "summoned").out).toBe("SECRET\nSECRET\nSECRET\nmade\n");
     expect([tool("Read", shared.cli, {}, "summoned"), tool("Write", shared.tmp, {}, "summoned")]).toEqual([true, true]);
@@ -163,6 +179,16 @@ describe("the directory itself", () => {
 });
 
 describe.runIf(runs)("the tools that use one", () => {
+  // `diff` and `ed` cannot take away what they made in /tmp: this run's, by what is in them.
+  const left = () => readdirSync("/private/tmp").filter((name) => /^(diff\.\w{8}|ed\.\w{6})$/.test(name));
+  let before: string[] = [];
+  beforeEach(() => { before = left(); });
+  afterEach(() => {
+    for (const name of left().filter((n) => !before.includes(n))) {
+      const path = `/private/tmp/${name}`;
+      try { if (/^[axy\n]{0,8}$/.test(readFileSync(path, "utf8"))) rmSync(path); } catch { /* somebody else's */ }
+    }
+  });
   const ok = (script: string, expected: string | RegExp) => {
     const r = sh(script);
     expect(`${r.status} ${r.out}`, `${script}\n${r.err}`).toMatch(typeof expected === "string" ? `0 ${expected}` : expected);
@@ -177,13 +203,19 @@ describe.runIf(runs)("the tools that use one", () => {
 
   it("system tools that go to /tmp whatever the environment says", () => {
     ok("printf 'x\\n' > v && printf '1s/x/y/\\nw\\nq\\n' | ed -s v; cat v", "y\n");
-    ok("echo hi | file - ; ditto v v2 && cat v2", /text\ny\n/);
-    ok("perl -e 'open(my $f, \"+>\", undef) or die $!; print \"ok\\n\"'", "ok\n");
     // Those names, and no other.
-    const near = ["diff.123456789", "xdiff.12345678", "ed.1234567", "man.x", "PerlIO_1234567"].map((name) => `/private/tmp/${name}`);
+    const near = ["diff.123456789", "xdiff.12345678", "ed.1234567"].map((name) => `/private/tmp/${name}`);
     made.push(...near);
     expect(sh(`for f in ${near.join(" ")}; do echo x > $f; done; echo ran`).out).toBe("ran\n");
     expect(near.filter((path) => existsSync(path))).toEqual([]);
+    // And what is in somebody's file of such a name stays there.
+    const ordinary = ["/private/tmp/diff.original", "/private/tmp/ed.backup"].filter((path) => !existsSync(path)).map((path) => put(path));
+    made.push(...ordinary);
+    expect(ordinary.length).toBeGreaterThan(0);
+    for (const path of ordinary) {
+      expect(sh(`cat ${path}; echo x >> ${path}; echo x > ${path}; mv ${path} "$TMPDIR/got"; ln ${path} "$TMPDIR/got2"; echo ran`).out).toBe("ran\n");
+      expect(readFileSync(path, "utf8")).toBe("SECRET\n");
+    }
   });
 
   it("git: commits, a message from standard input, stash, clone, patch", () => {

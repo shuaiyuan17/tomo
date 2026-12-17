@@ -117,8 +117,10 @@ export interface ResolvedSandboxPolicy {
   writeDenyDirs: readonly string[];
   /** Connections to this machine's own services are let through. Absent: refused. */
   localhost?: boolean;
-  /** `/tmp` is closed, but for the files some system tools insist on making there (group-temp.ts). */
+  /** `/tmp` is closed, but for making the files some system tools insist on making there (group-temp.ts). */
   toolTempFiles?: boolean;
+  /** Every path beginning with `prefix`, read + write, except the subpath `own`: the other groups' temp directories. As the kernel sees them. */
+  otherTemps?: { prefix: string; own?: string };
   /** Links on the way to a denied place. Not to be removed or replaced: the
    *  deny names where they lead, which would then be somewhere else. */
   denyLinks?: readonly string[];
@@ -169,7 +171,7 @@ export function sandboxProfileText(policy: ResolvedSandboxPolicy): string {
     ...policy.readDirs.map((dir) => `(allow file-read* ${sub(dir)})`),
     ...policy.readFiles.map((file) => `(allow file-read* (literal ${sandboxLiteral(file)}))`),
     ...policy.writeDirs.map((dir) => `(allow file-read* file-write* ${sub(dir)})`),
-    ...(policy.toolTempFiles ? [`(allow file-read* file-write* (regex #"${TOOL_TEMP_FILES}"))`] : []),
+    ...(policy.toolTempFiles ? [`(allow file-write-create (regex #"${TOOL_TEMP_FILES}"))`] : []),
     `(allow network-outbound (remote ip "*:*"))`,
     `(allow network-outbound (remote unix-socket (path-literal "/private/var/run/mDNSResponder")))`,
     ...(policy.localhost === true ? [] : [`(deny network-outbound (remote ip "localhost:*"))`]),
@@ -192,6 +194,7 @@ export function sandboxProfileText(policy: ResolvedSandboxPolicy): string {
     // whatever they cover beneath it. A folder created after this profile was
     // built is inside the rule; one listed by name would not be.
     ...(policy.otherGroups ? otherGroupsDeny(policy.otherGroups, sub) : []),
+    ...(policy.otherTemps ? otherTempsDeny(policy.otherTemps) : []),
     // NO NEW SYMLINKS, anywhere. Creating a link does not read its target, so
     // the read denies above never see it; and a process started by this
     // command can outlive the Bash call (`&`, setsid, nohup) and swap a path
@@ -251,6 +254,13 @@ function otherGroupsDeny(
   // place, would be the same file under a path the rule does not name. The
   // read and write halves already make `link(2)` of such a file fail
   // (measured); this says so where it is meant, not by side effect.
+  return [`(deny file-read* ${filter})`, `(deny file-write* ${filter})`, `(deny file-link ${filter})`];
+}
+
+/** The denies of {@link ResolvedSandboxPolicy.otherTemps}, one rule as for the groups' memory: a directory made later is in it. */
+function otherTempsDeny({ prefix, own }: NonNullable<ResolvedSandboxPolicy["otherTemps"]>): string[] {
+  const all = `(prefix ${sandboxLiteral(prefix)})`;
+  const filter = own === undefined ? all : `(require-all ${all} (require-not (subpath ${sandboxLiteral(own)})))`;
   return [`(deny file-read* ${filter})`, `(deny file-write* ${filter})`, `(deny file-link ${filter})`];
 }
 
@@ -644,6 +654,7 @@ export function sandboxedBashCommand(
       writeDenyNames,
       ...(policy.writeDenyFolder ? { writeDenyFolder: policy.writeDenyFolder } : {}),
       ...(otherGroups ? { otherGroups } : {}),
+      ...(policy.otherTemps ? { otherTemps: policy.otherTemps } : {}),
     }), policy.tempDir);
   } catch {
     return warnOnce("could not build the sandboxed command");

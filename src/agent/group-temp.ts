@@ -21,7 +21,7 @@
 import { createHash } from "node:crypto";
 import { lstatSync, mkdirSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { log } from "../logger.js";
 
 /**
@@ -45,20 +45,30 @@ export function groupTempDir(groupKey: string): string | null {
   }
 }
 
+/** Every group's directory, the one with `own` in it or not yet made: they all begin like this. */
+export function groupTempPrefix(own: string | null): string | null {
+  if (own !== null) return join(dirname(own), PREFIX);
+  try {
+    return join(realpathSync.native(tmpdir()), PREFIX);
+  } catch {
+    return null;
+  }
+}
+
 /** Where the CLI keeps the files of every session that was given no directory of its own. */
 export function sharedCliTempDir(): string {
-  return `/private/tmp/claude-${process.getuid?.() ?? 0}`;
+  return join(process.env.CLAUDE_CODE_TMPDIR ?? "/private/tmp", `claude-${process.getuid?.() ?? 0}`);
 }
 
 /**
  * The temp files some of macOS's own tools make in `/tmp` whatever the
- * environment says: `diff <(a) <(b)`, `ed`, `file -`, `man`, `ditto`, perl's
- * in-memory files. Each deletes its own at once. Exactly the names they make,
- * so nothing else in there is opened by it.
+ * environment says: `diff <(a) <(b)` and `ed`. The profile lets a file of such
+ * a name be MADE and nothing else: a tool goes on with the one it just made,
+ * and another conversation's `diff.original` cannot be read, changed or moved
+ * to where it could. (Not even deleted, since that is half of a move, so these
+ * tools leave theirs behind for macOS to clear.)
  */
-const TOOL_TEMP_NAMES: ReadonlyArray<readonly [before: string, random: number]> = [
-  ["diff\\.", 8], ["ed\\.", 6], ["file\\.", 6], ["man\\.", 10], ["ditto\\.", 5], ["PerlIO_", 6],
-];
+const TOOL_TEMP_NAMES: ReadonlyArray<readonly [before: string, random: number]> = [["diff\\.", 8], ["ed\\.", 6]];
 
 /** {@link TOOL_TEMP_NAMES} as a sandbox profile's regex (it has no `{n}`). */
 export const TOOL_TEMP_FILES = `^/private/tmp/(${TOOL_TEMP_NAMES.map(([before, random]) => before + "[A-Za-z0-9]".repeat(random)).join("|")})$`;

@@ -10,7 +10,7 @@ import { isEnoent } from "../fs-utils.js";
 import { log } from "../logger.js";
 import { CLAUDE_FOLDER, CLI_LOADED_FILES, pathWithin, policyPathProblem, PROMPT_FILES, type PolicyPlaces } from "../permissions/policy-config.js";
 import { signInPaths } from "../permissions/policy-places.js";
-import { sharedCliTempDir } from "./group-temp.js";
+import { groupTempPrefix, sharedCliTempDir } from "./group-temp.js";
 import { SHELF_DIR } from "../shelf/files.js";
 
 /**
@@ -132,6 +132,8 @@ export interface GroupPathPolicy {
   localhost?: boolean;
   /** The group's own temp directory, which its shell is pointed at (group-temp.ts). Absent: the shared ones. */
   tempDir?: string;
+  /** The temp directories of all groups, by how they begin, and the turn's own among them: the others are closed, also inside a directory the owner listed. Real paths. */
+  otherTemps?: { prefix: string; own?: string };
   /** Every other group's memory, for the SHELL only; see {@link OtherGroupMemoryDeny}. */
   otherGroupMemory?: OtherGroupMemoryDeny;
 }
@@ -436,6 +438,7 @@ export function groupPathPolicy(input: GroupPathPolicyInput): GroupPathPolicy {
   const extraWrite = (input.entry?.extraWrite ?? []).filter(keep).filter(passes("write")).map(expandTilde);
   const fromClaude = linkedFromClaudeFolder(join(input.workspaceDir, CLAUDE_FOLDER), realOrSpelled(input.workspaceDir));
   const tempDirs = input.ownTempDir !== undefined ? (input.ownTempDir === null ? [] : [input.ownTempDir]) : input.tempDirs ?? defaultTempDirs();
+  const tempPrefix = input.ownTempDir === undefined ? null : groupTempPrefix(input.ownTempDir);
   const writeDirs = ["/dev", ...tempDirs, input.workspaceDir, ...extraWrite];
   const above: string[] = [];
   for (let at = dirname(input.workspaceDir); at !== dirname(at); at = dirname(at)) {
@@ -470,7 +473,7 @@ export function groupPathPolicy(input: GroupPathPolicyInput): GroupPathPolicy {
       join(home, ".ssh"),
       ...links.targets,
       // Closed also inside a directory the owner listed: other conversations' command output.
-      ...(input.ownTempDir !== undefined ? [sharedCliTempDir()] : []),
+      ...(input.ownTempDir !== undefined && !(input.ownTempDir && isInside(input.ownTempDir, realOrSpelled(sharedCliTempDir()))) ? [sharedCliTempDir()] : []),
       ...(input.checked ? signInPaths(home) : []),
       ...(input.entry?.deny ?? []).map(expandTilde),
     ],
@@ -496,6 +499,7 @@ export function groupPathPolicy(input: GroupPathPolicyInput): GroupPathPolicy {
     // folder above it.
     writeDenyFolder: { name: CLAUDE_FOLDER, within: writeDirs.map(realOrSpelled).filter(underClaude) },
     ...(input.ownTempDir ? { tempDir: input.ownTempDir } : {}),
+    ...(tempPrefix ? { otherTemps: { prefix: tempPrefix, ...(input.ownTempDir ? { own: input.ownTempDir } : {}) } } : {}),
     ...(links.unresolvable ? { unresolvable: links.unresolvable } : {}),
     ...(input.groupsMemoryDir !== undefined ? { otherGroupMemory: otherGroupMemoryDeny(input.groupsMemoryDir, input.ownGroupMemoryDir) } : {}),
   };
@@ -560,6 +564,7 @@ export interface ResolvedGroupPathPolicy {
   denyPrefixes: string[];
   writeDeny: string[];
   writeDenyFolder?: { name: string; within: string[] };
+  otherTemps?: { prefix: string; own?: string };
 }
 
 export function resolveGroupPathPolicy(policy: GroupPathPolicy, cwd: string): ResolvedGroupPathPolicy {
@@ -571,7 +576,15 @@ export function resolveGroupPathPolicy(policy: GroupPathPolicy, cwd: string): Re
     denyPrefixes: policy.denyPrefixes.flatMap((p) => resolvedDenyDirs([dirname(p)], cwd).map((d) => foldPath(join(d, basename(p))))),
     writeDeny: resolvedDenyDirs([...policy.writeDenyDirs, ...(policy.writeDenyFiles ?? [])], cwd),
     ...(policy.writeDenyFolder ? { writeDenyFolder: policy.writeDenyFolder } : {}),
+    ...(policy.otherTemps ? { otherTemps: policy.otherTemps } : {}),
   };
+}
+
+/** In another group's temp directory, as spelled OR as resolved? */
+function hitsOtherTemp(p: { spelled: string; real: string }, temps: ResolvedGroupPathPolicy["otherTemps"]): boolean {
+  if (!temps) return false;
+  const prefix = foldPath(temps.prefix);
+  return [p.spelled, p.real].some((at) => foldPath(at).startsWith(prefix) && !(temps.own !== undefined && isInside(at, temps.own)));
 }
 
 /** Starts with a denied prefix, as spelled OR as resolved? Case-folded, like
@@ -586,7 +599,7 @@ function hitsDenyPrefix(p: { spelled: string; real: string }, prefixes: readonly
 function readDenial(p: string, cwd: string, r: ResolvedGroupPathPolicy): string | null {
   const s = spellingsOf(p, cwd);
   if (s === null) return `${p} could not be resolved`;
-  if (hitsDeny(s, r.deny) || hitsDenyPrefix(s, r.denyPrefixes)) return `${p} is never readable from a group turn`;
+  if (hitsDeny(s, r.deny) || hitsDenyPrefix(s, r.denyPrefixes) || hitsOtherTemp(s, r.otherTemps)) return `${p} is never readable from a group turn`;
   if (!inAllow(s, r.read, r.readFiles)) return `${p} is outside what this group may read`;
   return null;
 }
@@ -600,7 +613,7 @@ function inNamedFolder(path: string, folder: { name: string; within: string[] })
 function writeDenial(p: string, cwd: string, r: ResolvedGroupPathPolicy): string | null {
   const s = spellingsOf(p, cwd);
   if (s === null) return `${p} could not be resolved`;
-  if (hitsDeny(s, r.deny) || hitsDenyPrefix(s, r.denyPrefixes) || hitsDeny(s, r.writeDeny)) return `${p} is never writable from a group turn`;
+  if (hitsDeny(s, r.deny) || hitsDenyPrefix(s, r.denyPrefixes) || hitsOtherTemp(s, r.otherTemps) || hitsDeny(s, r.writeDeny)) return `${p} is never writable from a group turn`;
   if (r.writeDenyFolder && [s.spelled, s.real].some((at) => inNamedFolder(at, r.writeDenyFolder!))) {
     return `${p} is in a ${r.writeDenyFolder.name} folder, which is never writable from a group turn`;
   }
@@ -636,7 +649,7 @@ export function callGroupPathDenial(call: ToolCall, cwd: string, policy: GroupPa
     return call.kind === "write" ? writeDenial(call.path, cwd, r) : readDenial(call.path, cwd, r);
   }
   if (isSearchCall(call)) {
-    if (callIsBarredSearch(call, { cwd, barredDirs: [...policy.denyDirs, ...policy.denyPrefixes] })) {
+    if (callIsBarredSearch(call, { cwd, barredDirs: [...policy.denyDirs, ...policy.denyPrefixes, ...(policy.otherTemps ? [policy.otherTemps.prefix] : [])] })) {
       return "the search would reach a directory that is never readable from a group turn";
     }
     return readDenial(effectiveSearchRoot(call, cwd), cwd, r);

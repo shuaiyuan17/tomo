@@ -188,4 +188,81 @@ describe("computeContextStats", () => {
     expect(stats.totalTokens).toBe(estimateTokens(thinking));
     expect(stats.sections[0].type).toBe("conversation");
   });
+
+  describe("sections", () => {
+    let clock = 0;
+    const at = () => new Date(Date.UTC(2026, 3, 30, 12, 0, clock++)).toISOString();
+    const says = (type: "user" | "assistant", tokens = 1) => ({ type, timestamp: at(), message: { content: [{ type: "text", text: "x".repeat(tokens * 4) }] } });
+    const uses = (...names: string[]) => ({ type: "assistant", timestamp: at(), message: { content: names.map((name) => ({ type: "tool_use", name, input: {} })) } });
+    const result = (tokens = 1) => ({ type: "user", timestamp: at(), message: { content: [{ type: "tool_result", content: "x".repeat(tokens * 4) }] } });
+    const sections = (events: object[]) => {
+      write(events);
+      return computeContextStats(sessionId, sdkSessionsDir)!.sections.map(({ id, fromIdx, toIdx, type, toolsUsed }) => ({ id, fromIdx, toIdx, type, toolsUsed }));
+    };
+    const BIG = 3_000; // tokens: no longer small
+
+    it("cuts where tools start and where the user writes again, not at the assistant's own text in between", () => {
+      expect(sections([
+        says("user", BIG), says("assistant"),
+        uses("Read"), result(BIG), says("assistant"), uses("Grep"), result(),
+        says("user", BIG),
+      ])).toEqual([
+        { id: 1, fromIdx: 0, toIdx: 1, type: "conversation", toolsUsed: [] },
+        { id: 2, fromIdx: 2, toIdx: 6, type: "tool_ops", toolsUsed: ["Read:1", "Grep:1"] },
+        { id: 3, fromIdx: 7, toIdx: 7, type: "conversation", toolsUsed: [] },
+      ]);
+    });
+
+    it("takes a small section of another type into the one before it, which is mixed from then on, and adds its tools up", () => {
+      expect(sections([
+        uses("Read", "Grep"), result(BIG),
+        says("user"),
+        uses("Grep", "Grep", "Bash"), result(),
+        says("user", BIG),
+      ])).toEqual([
+        { id: 1, fromIdx: 0, toIdx: 4, type: "mixed", toolsUsed: ["Grep:3", "Read:1", "Bash:1"] },
+        { id: 2, fromIdx: 5, toIdx: 5, type: "conversation", toolsUsed: [] },
+      ]);
+    });
+
+    it("adds up everything a merged section holds", () => {
+      const events = [uses("Read"), result(BIG), says("user", 100), uses("Grep", "Bash"), result(50)];
+      write(events);
+      const stats = computeContextStats(sessionId, sdkSessionsDir)!;
+      expect(stats.sections).toHaveLength(1);
+      expect(stats.sections[0]).toMatchObject({
+        tokens: stats.totalTokens, messageCount: 5, toolCallCount: 3,
+        earliestAt: events[0].timestamp, latestAt: events[4].timestamp,
+      });
+      expect(stats.totalTokens).toBeGreaterThan(BIG + 150);
+    });
+
+    it("calls a section small under ten messages and under 2,000 tokens, both", () => {
+      const tools = [uses("Read"), result(BIG)];
+      const count = (tail: object[]) => sections([...tools, ...tail]).length;
+      expect(count([says("user", 1_999)])).toBe(1);
+      expect(count([says("user", 2_000)])).toBe(2);
+      expect(count(Array.from({ length: 9 }, () => says("user")))).toBe(1);
+      expect(count(Array.from({ length: 10 }, () => says("user")))).toBe(2);
+    });
+
+    it("is a conversation with under a fifth of it tools, and leaves out an assistant message that says nothing", () => {
+      const talk = (n: number) => Array.from({ length: n }, () => says("assistant"));
+      // One tool message at the head of a section: 1 in 5 is mixed, 1 in 6 is not.
+      expect(sections([uses("Read"), ...talk(4)])[0].type).toBe("mixed");
+      expect(sections([uses("Read"), ...talk(5)])[0].type).toBe("conversation");
+      // A small one of the same type joins a big one, which keeps its type.
+      expect(sections([uses("Read"), ...talk(5), says("assistant", BIG), says("user")])).toMatchObject([{ type: "conversation", toIdx: 7 }]);
+      const blank = { type: "assistant", timestamp: at(), message: { content: [{ type: "text", text: "  " }] } };
+      expect(sections([says("user"), blank, says("assistant")])).toMatchObject([{ fromIdx: 0, toIdx: 1 }]);
+    });
+
+    it("merges a big section into a small one before it only when both are of one type", () => {
+      const smallMixed = [says("user"), uses("Read"), result(), says("user")];
+      // Two tool messages in five: mixed as it stands.
+      const bigMixed = [uses("Read"), result(), says("assistant"), says("assistant"), says("assistant", BIG)];
+      expect(sections([...smallMixed, ...bigMixed]).map((s) => s.type)).toEqual(["mixed"]);
+      expect(sections([...smallMixed, uses("Read"), result(BIG)]).map((s) => s.type)).toEqual(["mixed", "tool_ops"]);
+    });
+  });
 });

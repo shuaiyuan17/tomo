@@ -4,7 +4,7 @@ import { z } from "zod";
 import { compactSessionChecked } from "../lcm/chain-check.js";
 import { compactionArchivePath } from "../sessions/transcript-names.js";
 import type { CompactResult } from "../lcm/compact.js";
-import { resolveBlockRange, summaryBudgetCheck, type BlockLevel } from "../lcm/blocks.js";
+import { BLOCK_PERIOD_HINTS, resolveBlockRange, summaryBudgetCheck, summaryBudgetReport, type BlockLevel } from "../lcm/blocks.js";
 import { DEFAULT_PRUNE_MIN_SIZE, pruneTools, type PruneToolsResult } from "../lcm/prune-tools.js";
 import { log } from "../logger.js";
 import { compactRefusal, type CompactReservation } from "../lcm/background-gate.js";
@@ -26,13 +26,6 @@ export interface LcmToolDeps {
   /** The approved rewrite is over, whatever its outcome. */
   finishCompact: (reservation: CompactReservation) => void;
 }
-
-const PERIOD_HINT: Record<BlockLevel, string> = {
-  daily: "YYYY-MM-DD (defaults to today, local time)",
-  weekly: "YYYY-Www, ISO week (defaults to the last completed week)",
-  monthly: "YYYY-MM (defaults to the last completed month)",
-  yearly: "YYYY (defaults to the last completed year)",
-};
 
 /**
  * `lcm_rollup` and `lcm_prune` — `tomo lcm <level>` and `tomo lcm prune-tools`
@@ -104,7 +97,7 @@ export function buildLcmTools(deps: LcmToolDeps): RuntimeTool[] {
         try {
           resolved = resolveBlockRange(sdkSessionId, level, args.period, deps.sdkSessionsDir);
           if (!resolved) {
-            return fail(`No events found for ${level} ${args.period ?? "(default period)"}. Period format: ${PERIOD_HINT[level]}.`);
+            return fail(`No events found for ${level} ${args.period ?? "(default period)"}. Period format: ${BLOCK_PERIOD_HINTS[level]}.`);
           }
           result = await compactSessionChecked({
             sdkSessionId,
@@ -126,7 +119,6 @@ export function buildLcmTools(deps: LcmToolDeps): RuntimeTool[] {
         }
         if (!result.success) return fail(result.error ?? "compaction failed");
 
-        const budget = summaryBudgetCheck(level, args.summary);
         log.info(
           { key: deps.sessionKey, blockTag: resolved.blockTag, eventsRemoved: result.eventsRemoved },
           "lcm_rollup: block written from the tool path",
@@ -141,12 +133,7 @@ export function buildLcmTools(deps: LcmToolDeps): RuntimeTool[] {
               eventsRemoved: result.eventsRemoved,
               eventsAfter: result.eventsAfter,
               ...(result.replaced ? { replaced: result.replaced } : {}),
-              summaryTokens: budget.tokens,
-              summaryBudget: budget.budget,
-              ...(budget.overBudget ? {
-                warning: `summary is ~${budget.tokens} tokens (budget ${budget.budget} for ${level}); ` +
-                  "if the period genuinely has irreducible texture this is fine, otherwise compress harder next time",
-              } : {}),
+              ...summaryBudgetReport(level, summaryBudgetCheck(level, args.summary)),
               note: "The live session reloads after this turn. Reply NO_REPLY to finish the housekeeping turn.",
             }),
           }],

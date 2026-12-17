@@ -502,4 +502,15 @@ describe("forceCompactSession", () => {
     expect(forceArchivePlaceholder({ events: 12, from: "2026-11-22 09:00", to: "2026-11-22 18:00" }))
       .toBe("[force-archived 12 events from 2026-11-22 09:00 to 2026-11-22 18:00; use `tomo lcm search` to recall]");
   });
+
+  it("reads a message to the summary call with its local time, a long tool call and a long result cut", () => {
+    const at = new Date(2026, 10, 22, 9, 5).toISOString();
+    const render = (content: unknown, timestamp: string | undefined = at) =>
+      renderEventForSummary({ type: "user", uuid: "u", timestamp, message: { role: "user", content } } as Parameters<typeof renderEventForSummary>[0]);
+    const input = { q: "x".repeat(400) };
+    expect(render([{ type: "tool_use", name: "Read", input }])).toBe(`[2026-11-22 09:05] user: [called Read ${JSON.stringify(input).slice(0, 300)}… [108 more chars]]`);
+    expect(render([{ type: "tool_result", is_error: true, content: "y".repeat(1_600) }])).toBe(`[2026-11-22 09:05] user: [tool result (error): ${"y".repeat(1_500)}… [100 more chars]]`);
+    expect(render([{ type: "tool_result", content: "y".repeat(1_500) }])).toBe(`[2026-11-22 09:05] user: [tool result: ${"y".repeat(1_500)}]`);
+    expect(render("hi", "not a time")).toBe("[?] user: hi");
+  });
 });

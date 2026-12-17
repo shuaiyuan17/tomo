@@ -1,18 +1,11 @@
 import { z } from "zod";
 import { errorMessage } from "../error-text.js";
 import { log } from "../logger.js";
-import type { BlockLevel } from "../lcm/blocks.js";
+import { BLOCK_PERIOD_HINTS, summaryBudgetReport, type BlockLevel } from "../lcm/blocks.js";
 import { DEFAULT_PRUNE_MIN_SIZE } from "../lcm/prune-tools.js";
 import type { OpencodeContext } from "../runtime/opencode/index.js";
 import type { RuntimeTool } from "../runtime/types.js";
 import { defineTool } from "./define-tool.js";
-
-const PERIOD_HINT: Record<BlockLevel, string> = {
-  daily: "YYYY-MM-DD (defaults to today, local time)",
-  weekly: "YYYY-Www, ISO week (defaults to the last completed week)",
-  monthly: "YYYY-MM (defaults to the last completed month)",
-  yearly: "YYYY (defaults to the last completed year)",
-};
 
 /**
  * `lcm_rollup` and `lcm_prune` for a session on OpenCode: the same names,
@@ -62,7 +55,7 @@ export function buildOpencodeLcmTools(deps: { sessionKey: string; context: () =>
           log.warn({ err, key: deps.sessionKey, level }, "lcm_rollup (OpenCode) failed");
           return fail(errorMessage(err));
         }
-        if (outcome.status === "empty") return fail(`No messages found for ${level} ${args.period ?? "(default period)"}. Period format: ${PERIOD_HINT[level]}.`);
+        if (outcome.status === "empty") return fail(`No messages found for ${level} ${args.period ?? "(default period)"}. Period format: ${BLOCK_PERIOD_HINTS[level]}.`);
         return ok({
           blockTag: outcome.blockTag,
           description: outcome.description,
@@ -70,12 +63,7 @@ export function buildOpencodeLcmTools(deps: { sessionKey: string; context: () =>
           ...(outcome.blocksReplaced > 0 ? { blocksReplaced: outcome.blocksReplaced } : {}),
           contextTokensBefore: outcome.tokensBefore,
           contextTokensAfter: outcome.tokensAfter,
-          summaryTokens: outcome.summaryTokens,
-          summaryBudget: outcome.summaryBudget,
-          ...(outcome.overBudget ? {
-            warning: `summary is ~${outcome.summaryTokens} tokens (budget ${outcome.summaryBudget} for ${level}); ` +
-              "if the period genuinely has irreducible texture this is fine, otherwise compress harder next time",
-          } : {}),
+          ...summaryBudgetReport(level, { tokens: outcome.summaryTokens, budget: outcome.summaryBudget, overBudget: outcome.overBudget }),
           note: "Your next model call already sees the summary in place of the period. On a housekeeping turn, reply NO_REPLY to finish.",
         });
       },

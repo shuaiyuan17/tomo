@@ -40,7 +40,8 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, onTestFinished }
 import { z } from "zod";
 import { config } from "../src/config.js";
 import type { OpencodeSessionHooks } from "../src/agent/live-session-manager.js";
-import { buildOpencodeRequest, opencodeDataDir, opencodeStateDir } from "../src/agent/opencode-wiring.js";
+import { buildOpencodeRequest } from "../src/agent/opencode-wiring.js";
+import { opencodeDataDir, opencodeStateDir } from "../src/runtime/opencode/install.js";
 import { resolveGroupPolicy } from "../src/permissions/group-policy.js";
 import { defineTool } from "../src/mcp/define-tool.js";
 import { ALLOW, deny, type NamedGate, type ToolCall } from "../src/runtime/tool-gate.js";

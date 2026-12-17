@@ -240,6 +240,13 @@ describe("tomo lcm compact gate (over the watch socket)", () => {
     expect(daemon!.reservations.launchDenial(daemon!.KEY)).toBeNull();
   });
 
+  it("says when the summary is over its level's budget", async () => {
+    writeSession(sessionId);
+    const res = await daily("a".repeat(8_000));
+    expect(JSON.parse(res.stdout)).toMatchObject({ status: "ok", summaryTokens: 2_000, summaryBudget: 1_500,
+      warning: "summary is ~2000 tokens (budget 1500 for daily); if the period genuinely has irreducible texture this is fine, otherwise compress harder next time" });
+  });
+
   it("a rewrite that changes nothing releases the mark right away", async () => {
     writeSession(sessionId);
     const res = await runLcm(["prune-tools", "--session-id", sessionId]);

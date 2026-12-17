@@ -58,7 +58,8 @@ import { Agent, MockChannel, agentEnv, drainQueue, installAgentTestHooks, makeMs
 import { FakeOpencodeHost, type PluginHarness } from "./helpers/fake-opencode-host.js";
 import { GROUP_PROMPT_MARK, SHARED_PROMPT_MARK } from "./helpers/agent-mocks.js";
 import { PRIVATE_MEMORY_DIR } from "../src/workspace/index.js";
-import { OpencodeHostService, opencodeDataDir, opencodeShellEnv, opencodeStateDir, OWNER_BUILTIN_TOOLS } from "../src/agent/opencode-wiring.js";
+import { OpencodeHostService, opencodeShellEnv, OWNER_BUILTIN_TOOLS } from "../src/agent/opencode-wiring.js";
+import { opencodeDataDir, opencodeStateDir } from "../src/runtime/opencode/install.js";
 import { buildSdkEnv } from "../src/agent/sdk-options.js";
 import { describeSessionModel } from "../src/agent/model-switch.js";
 import { parkedLink } from "../src/sessions/store-support.js";

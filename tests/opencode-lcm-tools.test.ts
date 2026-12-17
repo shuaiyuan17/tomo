@@ -56,13 +56,22 @@ describe("lcm_rollup on OpenCode", () => {
     const res = await tool(ctx, "lcm_rollup").handler({ level: "daily", period: "2026-12-01", summary: "The day." }, {});
     expect(res.isError).toBeUndefined();
     expect(body(res)).toMatchObject({ status: "ok", blockTag: "daily 2026-12-01", messagesSummarized: 5 });
+    expect(body(res)).not.toHaveProperty("warning");
     expect(JSON.stringify(ctx.view(conversation()))).toContain("The day.");
+  });
+
+  it("warns of a summary over its budget, as the Claude session's tool does", async () => {
+    config.lcm.dailyFreshTail = 2;
+    const ctx = context();
+    ctx.view(conversation());
+    expect(body(await tool(ctx, "lcm_rollup").handler({ level: "daily", period: "2026-12-01", summary: "a".repeat(8_000) }, {}))).toMatchObject({ summaryTokens: 2_000, summaryBudget: 1_500,
+      warning: "summary is ~2000 tokens (budget 1500 for daily); if the period genuinely has irreducible texture this is fine, otherwise compress harder next time" });
   });
 
   it("is an error with nothing in the period, with no open conversation, and before any model call", async () => {
     const ctx = context();
     ctx.view(conversation());
-    expect(body(await tool(ctx, "lcm_rollup").handler({ level: "daily", period: "2020-01-01", summary: "x" }, {}))).toMatchObject({ status: "error", error: expect.stringContaining("No messages found") });
+    expect(body(await tool(ctx, "lcm_rollup").handler({ level: "daily", period: "2020-01-01", summary: "x" }, {}))).toMatchObject({ status: "error", error: "No messages found for daily 2020-01-01. Period format: YYYY-MM-DD (defaults to today, local time)." });
     expect((await tool(undefined, "lcm_rollup").handler({ level: "daily", summary: "x" }, {})).isError).toBe(true);
     expect(body(await tool(context(), "lcm_rollup").handler({ level: "daily", summary: "x" }, {}))).toMatchObject({ status: "error", error: expect.stringContaining("No model call") });
   });

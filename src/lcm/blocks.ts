@@ -16,6 +16,14 @@ import { stripLeadingTomoEvents } from "../tomo-event.js";
  */
 export type BlockLevel = "daily" | "weekly" | "monthly" | "yearly";
 
+/** How the `period` of a rollup is written, for the refusal of one that names nothing. */
+export const BLOCK_PERIOD_HINTS: Record<BlockLevel, string> = {
+  daily: "YYYY-MM-DD (defaults to today, local time)",
+  weekly: "YYYY-Www, ISO week (defaults to the last completed week)",
+  monthly: "YYYY-MM (defaults to the last completed month)",
+  yearly: "YYYY (defaults to the last completed year)",
+};
+
 /** Soft token budgets per rollup level (matches the guidance in runner.ts nudge text). */
 export const BLOCK_SUMMARY_TOKEN_BUDGETS: Record<BlockLevel, number> = {
   daily: 1500,
@@ -35,6 +43,18 @@ export function summaryBudgetCheck(level: BlockLevel, summary: string): {
     tokens,
     budget,
     overBudget: tokens > budget,
+  };
+}
+
+/** What a written rollup says of its summary's size, wherever it was asked for (the two `lcm_rollup` tools, `tomo lcm`). */
+export function summaryBudgetReport(level: BlockLevel, check: ReturnType<typeof summaryBudgetCheck>): { summaryTokens: number; summaryBudget: number; warning?: string } {
+  return {
+    summaryTokens: check.tokens,
+    summaryBudget: check.budget,
+    ...(check.overBudget ? {
+      warning: `summary is ~${check.tokens} tokens (budget ${check.budget} for ${level}); ` +
+        "if the period genuinely has irreducible texture this is fine, otherwise compress harder next time",
+    } : {}),
   };
 }
 

@@ -37,6 +37,20 @@ describe("interleave: tool calls between the chat's messages", () => {
       ...call("r1", "Read", 200)];
     expect(shape(interleave([msg("u1", "user", 100), msg("a1", "assistant", 300)], items, 100))).toEqual(["u1", "tool:call:r1", "a1", "|"]);
   });
+  it("leaves reactions out, done or failed: the reaction shows on the bubble; a turn that only reacted has no row", () => {
+    const react = (id: string, ts: number, isError = false): SubagentItem[] => {
+      const [tool, result] = call(id, "mcp__tomo-internal__react_to_message", ts);
+      return [{ ...tool, activity: { kind: "react_to_message", target: "dm:o", reaction: "like" } } as SubagentItem, { ...result, isError } as SubagentItem];
+    };
+    const messages = [msg("u1", "user", 100), msg("a1", "assistant", 500), msg("u2", "user", 600), msg("a2", "assistant", 900)];
+    const items = [...react("x1", 200, true), ...react("x2", 300), ...call("r1", "Read", 700), ...react("x3", 750), ...call("b1", "Bash", 800),
+      ...react("x4", 950)];
+    const out = interleave(messages, items);
+    expect(shape(out)).toEqual(["u1", "a1", "u2", "group:calls:r1", "a2", "|"]);
+    expect(out.entries[3]).toMatchObject({ block: { tools: [{ toolUseId: "r1" }, { toolUseId: "b1" }] } });
+    // A call whose input could not be read has no activity: its name is enough.
+    expect(shape(interleave([msg("u1", "user", 100)], call("x5", "mcp__tomo-internal__react_to_message", 200)))).toEqual(["u1", "|"]);
+  });
   it("keys are stable: paging in older history and live growth keep a run's key", () => {
     const base = [...call("r1", "Read", 200), ...call("r2", "Read", 210)];
     const before = interleave([msg("u1", "user", 100)], base).trailing[0].key;

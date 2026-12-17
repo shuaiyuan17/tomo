@@ -137,10 +137,10 @@ export type BarredGroupAccess = GroupAccess & { privateMemory: "blocked" | "not-
 
 /**
  * What the guards are handed: a group's `barred` access, read per call.
- * `once`: with the session's live Allow-once grants added. Undefined: the
+ * `once`: with the session's live Allow-once grants added. `agentId`: the subagent that asks (agent/subagent-audiences.ts). Undefined: the
  * default, nothing but the sandbox. The type keeps `own` out of their hands.
  */
-export type BarredGroupAccessFor = (groupKey: string, opts: { once: boolean }) => BarredGroupAccess | undefined;
+export type BarredGroupAccessFor = (groupKey: string, opts: { once: boolean; agentId?: string }) => BarredGroupAccess | undefined;
 
 /** The settings as `config` holds them. One that is absent grants nothing. */
 export interface GroupPolicySettings {

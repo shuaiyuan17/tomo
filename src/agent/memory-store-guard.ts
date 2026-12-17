@@ -263,10 +263,10 @@ export function memoryStoreGate(
   cwd: string,
   workspaceDir: () => string,
   mode: () => MemoryStoreGuardMode,
-  barred: () => boolean = () => false,
+  barred: (agentId?: string) => boolean = () => false,
 ): ToolGate {
   return (call) => {
-    const m = barred() ? "enforce" : mode();
+    const m = barred(call.caller?.agentId) ? "enforce" : mode();
     if (m === "off") return ALLOW;
     const target = memoryGuardCallTarget(call, { cwd, memoryDir: join(workspaceDir(), "memory") });
     if (target === null) return ALLOW;
@@ -288,7 +288,7 @@ export function memoryStoreGuardHooks(
   cwd: string,
   workspaceDir: () => string,
   mode: () => MemoryStoreGuardMode,
-  barred: () => boolean = () => false,
+  barred: (agentId?: string) => boolean = () => false,
 ) {
   return asPreToolUseHook(memoryStoreGate(sessionKey, cwd, workspaceDir, mode, barred));
 }

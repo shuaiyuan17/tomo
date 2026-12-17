@@ -94,6 +94,8 @@ import type { ChannelHealth } from "./startup-report.js";
 import type { ShellCall } from "./runtime/session.js";
 import { SteerDeclinedError, TurnInterruptedError, type QueryResult, type ReplyContext, type TurnRequest } from "./agent/live-session.js";
 import { isSilentReply } from "./agent/text-utils.js";
+import { SubagentAudiences } from "./agent/subagent-audiences.js";
+import { BUILT_IN_MCP_SERVER } from "./permissions/policy-config.js";
 import { audienceOf, audienceSwitchNote, MIXED_AUDIENCE_KEY, TurnAudienceRegistry, type OwnerTurnMessage, type TurnOrigin } from "./agent/audience.js";
 import { InboundBatcher, type InboundItem } from "./agent/inbound-batcher.js";
 import { RunningAgentsLedger } from "./agent/running-agents-ledger.js";
@@ -380,6 +382,12 @@ export class Agent {
   /** Which turns are live on which session — the basis for scoping MCP tools
    *  to the audience a turn actually came from. See TurnAudienceRegistry. */
   private turnAudiences = new TurnAudienceRegistry();
+  /** Whose each subagent is: the turn's that started it, also once that turn is over. */
+  private readonly subagentAudiences = new SubagentAudiences({
+    path: join(config.tomoHome, "data", "subagent-audiences.json"),
+    liveAudiences: (key) => this.turnAudiences.liveAudiences(key),
+    ownerEquivalent: (groupKey) => resolveGroupPolicy(groupKey, config).own.ownerEquivalent,
+  });
   private readonly mcpOAuthManager: McpOAuthManager;
   /** Background sweep that refreshes OAuth tokens before they expire (start/stop). */
   private mcpTokenRefreshTimer: ReturnType<typeof setInterval> | undefined;
@@ -519,6 +527,8 @@ export class Agent {
       join(config.tomoHome, "data", "summons.json"),
       config.summonExpiryMinutes * 60_000,
     );
+    // A summon from before this start: the owner's session may hold agents of its group.
+    if (config.owner) this.subagentAudiences.noteGroupTurn(ownerSessionKey(config.owner), summons.keys());
     this.router = new OwnerRouter(config.owner, this.sessions, config.channelAllowlists, summons,
       (from, to) => this.ownerAdoption.adoptLegacySession(from, to));
     this.ownerNotices = new OwnerNotices({
@@ -691,9 +701,10 @@ export class Agent {
       ),
       groupMcpServers: (key) => this.groupMcpServers(key),
       buildGroupContext: (key) => this.buildGroupContext(key),
-      isOwnAudienceTurn: (key) => this.isOwnAudienceTurn(key),
-      fullAccess: (key) => this.fullAccessGroup(key) !== undefined,
-      scopedCallerKey: (key) => this.scopedCallerKey(key),
+      isOwnAudienceTurn: (key, agentId) => this.isOwnAudienceTurn(key, agentId),
+      fullAccess: (key, agentId) => this.fullAccessGroup(key, agentId) !== undefined,
+      scopedCallerKey: (key, agentId) => this.scopedCallerKey(key, agentId),
+      subagents: (key) => this.subagentScope(key),
       groupAccess: (key, groupKey, opts) => this.barredGroupAccess(key, groupKey, opts),
       noteSandboxedCall: (key, text) => this.permissionBroker.noteCall(key, text),
       handleMcpElicitation: (key, request) => this.mcpAuthPrompts.handleMcpElicitation(key, request),
@@ -1093,10 +1104,11 @@ export class Agent {
    * policy (followed in the file, but for `groupFullAccess`) plus
    * the Allow-once grants live on this session's turns.
    */
-  barredGroupAccess(sessionKey: string, groupKey: string, opts: { once: boolean } = { once: true }): BarredGroupAccess {
+  barredGroupAccess(sessionKey: string, groupKey: string, opts: { once: boolean; agentId?: string } = { once: true }): BarredGroupAccess {
     this.sandboxReload.refresh();
+    const turns = this.turnsFor(sessionKey, opts.agentId);
     if (groupKey === MIXED_AUDIENCE_KEY) {
-      return limitsOnly((this.turnAudiences.liveAudiences(sessionKey) ?? []).filter(isGroupSessionKey), config);
+      return limitsOnly((turns.liveAudiences(sessionKey) ?? []).filter(isGroupSessionKey), config);
     }
     // A group's task gets none of what the group was given, and all it was denied.
     if (isTaskSessionKey(groupKey)) {
@@ -1107,7 +1119,7 @@ export class Agent {
     }
     // Another group has a part in this turn (it delegated it): not a way for
     // one with a policy to use what this group has, nor the other way round.
-    const others = (this.turnAudiences.liveAudiences(sessionKey) ?? []).filter((a) => a !== groupKey && isGroupSessionKey(a));
+    const others = (turns.liveAudiences(sessionKey) ?? []).filter((a) => a !== groupKey && isGroupSessionKey(a));
     if (others.length > 0 && [groupKey, ...others].some((key) => Object.hasOwn(config.groupPolicies ?? {}, key))) {
       return limitsOnly([groupKey, ...others], config);
     }
@@ -1181,13 +1193,14 @@ export class Agent {
    * proactive-send refuses anyway, or a batch with one); a turn with no
    * audience (a scheduled job, a task's report) is the group's.
    */
-  fullAccessGroup(sessionKey: string): string | undefined {
-    const scoped = this.scopedCallerKey(sessionKey);
+  fullAccessGroup(sessionKey: string, agentId?: string): string | undefined {
+    const turns = this.turnsFor(sessionKey, agentId);
+    const scoped = this.scopedCallerKey(sessionKey, agentId);
     if (!resolveGroupPolicy(scoped, config).own.ownerEquivalent) return undefined;
     // Nothing behind a bar looks at the file on these turns, and an edit that
     // takes the access away (at the next start) has to be told all the same.
     this.sandboxReload.refresh();
-    const live = this.turnAudiences.liveAudiences(sessionKey) ?? [];
+    const live = turns.liveAudiences(sessionKey) ?? [];
     return live.every((a) => a === scoped || a === "dm") ? scoped : undefined;
   }
 
@@ -2730,6 +2743,7 @@ export class Agent {
     // second one's cleanup unscope the first. Removed afterwards, so a later
     // cron or background turn on the same session is the owner's again and
     // does not inherit a summoned group's narrower scope.
+    this.subagentAudiences.noteGroupTurn(req.key, req.audiences);
     const turnId = this.turnAudiences.begin(req.key, req.audiences, req.origins, req.ownerMessages);
     // Until the SDK takes the prompt, this turn has not consumed its messages.
     req.inboxHooks?.notConsumed();
@@ -2753,8 +2767,8 @@ export class Agent {
   /** The session key a session-scoped MCP tool should be judged against for
    *  the turn in flight. See TurnAudienceRegistry for why this is not simply
    *  `sessionKey`. */
-  scopedCallerKey(sessionKey: string): string {
-    const scoped = this.turnAudiences.scopedCallerKey(sessionKey);
+  scopedCallerKey(sessionKey: string, agentId?: string): string {
+    const scoped = this.turnsFor(sessionKey, agentId).scopedCallerKey(sessionKey);
     if (scoped !== sessionKey) {
       // Also fires for a background turn (cron, continuity, watch chat) that
       // happens to overlap a live summoned-group turn on this session: those
@@ -2779,8 +2793,28 @@ export class Agent {
    * `agent/private-memory-guard.ts`, whose PreToolUse hook gates the private
    * memory FILES on it.
    */
-  isOwnAudienceTurn(sessionKey: string): boolean {
-    return this.turnAudiences.isOwnAudienceTurn(sessionKey);
+  isOwnAudienceTurn(sessionKey: string, agentId?: string): boolean {
+    return this.turnsFor(sessionKey, agentId).isOwnAudienceTurn(sessionKey);
+  }
+
+  /** The turns a call on this session is judged by: those live on it, but for a group's subagent the turn that started it. */
+  private turnsFor(sessionKey: string, agentId: string | undefined): TurnAudienceRegistry {
+    return (agentId !== undefined ? this.subagentAudiences.registryFor(sessionKey, agentId) : undefined) ?? this.turnAudiences;
+  }
+
+  /** A session's side of `subagentAudiences`. None for a task: its one scope never changes. */
+  private subagentScope(sessionKey: string) {
+    if (isTaskSessionKey(sessionKey)) return undefined;
+    return {
+      gate: this.subagentAudiences.gate(sessionKey, (call) => call.kind === "mcp" && call.server === BUILT_IN_MCP_SERVER),
+      started: (agentId: string) => { this.subagentAudiences.started(sessionKey, agentId); },
+      matched: (callId: string | undefined, agentId: string) => { this.subagentAudiences.matched(sessionKey, callId, agentId); },
+    };
+  }
+
+  /** Why one of Tomo's own tools must not answer the call `callId` any more, or null (agent/subagent-audiences.ts). */
+  ownToolRefusal(sessionKey: string, callId: string | undefined): string | null {
+    return this.subagentAudiences.ownToolRefusal(sessionKey, callId);
   }
 
   /**
@@ -3538,6 +3572,7 @@ export class Agent {
     // turns (the cron scheduler, LCM nudges) register nothing and keep the
     // session's own scope — except while a summoned turn overlaps them, which
     // narrows them to that group and which `scopedCallerKey` logs at debug.
+    this.subagentAudiences.noteGroupTurn(key, options.audiences);
     const turnId = options.audiences ? this.turnAudiences.begin(key, options.audiences) : undefined;
     if (turnId !== undefined) options.onTurnBegin?.(turnId);
     // A memory job's turn: its writes go into the ledger under the job (memoryOriginFor).
@@ -3706,6 +3741,7 @@ export class Agent {
     taskId: string | undefined,
     groupHooks?: Pick<TurnSpec, "onSharedPromptUnavailable" | "onPromptHandedOff" | "onShutdown">,
   ): Promise<boolean> {
+    this.subagentAudiences.noteGroupTurn(key, audiences);
     const turnId = audiences ? this.turnAudiences.begin(key, audiences) : undefined;
     try {
       // A summoned group's restart notice runs on the owner's dm: session;

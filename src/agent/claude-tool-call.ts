@@ -17,6 +17,7 @@ import { agentRunsInBackground, ALWAYS_BACKGROUND_TOOLS, SUBAGENT_TOOLS } from "
 export interface ClaudeHookCallInput {
   tool_name: string;
   tool_input: unknown;
+  tool_use_id?: unknown;
   /** Truthy only when a subagent made the call (absent on the main thread, `--agent` sessions included). */
   agent_id?: unknown;
   agent_type?: unknown;
@@ -83,11 +84,11 @@ export function claudeToolCall(toolName: string, toolInput: unknown, caller?: To
 export function claudeHookCall(input: ClaudeHookCallInput): ToolCall {
   const agentId = agentField("agent_id", input.agent_id) || undefined;
   const agentType = agentField("agent_type", input.agent_type);
-  if (agentId === undefined && agentType === undefined) return claudeToolCall(input.tool_name, input.tool_input);
-  return claudeToolCall(input.tool_name, input.tool_input, {
+  const call = claudeToolCall(input.tool_name, input.tool_input, agentId === undefined && agentType === undefined ? undefined : {
     ...(agentId !== undefined ? { agentId } : {}),
     ...(agentType !== undefined ? { agentType } : {}),
   });
+  return typeof input.tool_use_id === "string" ? { ...call, callId: input.tool_use_id } : call;
 }
 
 function agentField(name: string, value: unknown): string | undefined {

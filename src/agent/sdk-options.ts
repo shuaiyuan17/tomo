@@ -8,6 +8,7 @@ import type { PromptContextLines } from "../workspace/prompt-context-diff.js";
 import { buildSessionPrompt, promptIsOwners } from "./session-prompt.js";
 import { isDmSessionKey, isGroupSessionKey, isTaskSessionKey } from "../sessions/keys.js";
 import { resolveGroupPolicy, type BarredGroupAccessFor } from "../permissions/group-policy.js";
+import { subagentAudienceHooks, subagentStartHooks, type SubagentScope } from "./subagent-audiences.js";
 import { isPluginMcpServer, mayUseMcpServer, projectMcpServers } from "./mcp-access.js";
 import { TOMO_INTERNAL_MCP_NAME } from "../mcp/internal-server.js";
 import { canonicalModelId, resolveModelName } from "../models.js";
@@ -87,21 +88,27 @@ export interface SessionContext {
    * (tests, callers with no audience notion), every turn counts as the
    * session's own.
    */
-  isOwnAudienceTurn?: () => boolean;
+  isOwnAudienceTurn?: (agentId?: string) => boolean;
   /**
    * Does the turn in flight belong to a `groupFullAccess` group
    * (`Agent.fullAccessGroup`)? Then nothing is barred, as on the owner's own
    * turn. A getter, read per tool call; undefined: never.
    */
-  fullAccess?: () => boolean;
+  fullAccess?: (agentId?: string) => boolean;
   /**
    * The key the turn in flight is scoped to (`Agent.scopedCallerKey`): the
    * session key for its own turns, the steering group's key on a summoned
    * turn, `MIXED_AUDIENCE_KEY` for a mixed batch. A getter for the same reason
    * as `isOwnAudienceTurn`. Read by the private-memory guard so a summoned turn
    * inherits its group's access; undefined means it never does.
+   *
+   * These three are asked with the `agentId` of the subagent that makes the
+   * call, if one does: it is judged by the turn that started it
+   * (subagent-audiences.ts).
    */
-  scopedCallerKey?: () => string;
+  scopedCallerKey?: (agentId?: string) => string;
+  /** Keeps whose each subagent is (subagent-audiences.ts). Undefined ⇒ its hooks are not installed. */
+  subagents?: SubagentScope;
   /**
    * What the private-memory guard holds a group's barred turn on this
    * session to, read per tool call: the group's policy
@@ -529,7 +536,8 @@ export function sessionHookArgs(
   // turn) decides it from the same function rather than a second copy.
   const ownAudienceTurn = sessionContext?.isOwnAudienceTurn;
   const fullAccess = sessionContext?.fullAccess;
-  const privateMemoryBar = (): PrivateMemoryBar | null => privateMemoryBarFor(isGroup, ownAudienceTurn, fullAccess);
+  const privateMemoryBar = (agentId?: string): PrivateMemoryBar | null =>
+    privateMemoryBarFor(isGroup, ownAudienceTurn && (() => ownAudienceTurn(agentId)), fullAccess && (() => fullAccess(agentId)));
 
   // Per-subagent-type permission scoping. Read from config PER TOOL CALL, not
   // snapshotted here, for the same reason `privateMemoryBar` is a getter: these
@@ -558,6 +566,7 @@ export function sessionHookArgs(
     // Which group is steering a summoned turn, so the group's access is judged
     // against that group's key rather than the owner's dm: key.
     scopedCallerKey: sessionContext?.scopedCallerKey,
+    subagents: sessionContext?.subagents,
     credentialBroker: config.credentialBroker?.enabled === true,
     todosDir: () => todosDir(),
     dbPath: () => config.dbPath,
@@ -615,7 +624,7 @@ export interface BuildHooksArgs {
   sessionKey?: string;
   /** Per-call reason this session may not reach `memory/private/`, or null
    *  when it may. Undefined ⇒ the guard is not installed. */
-  privateMemoryBar?: () => PrivateMemoryBar | null;
+  privateMemoryBar?: (agentId?: string) => PrivateMemoryBar | null;
   /** Per-call profile lookup by SDK `agent_type`. Undefined ⇒ the guard is not
    *  installed. */
   agentProfile?: (agentType: string) => AgentProfile | undefined;
@@ -628,7 +637,9 @@ export interface BuildHooksArgs {
   groupAccess?: BarredGroupAccessFor;
   /** The key the turn in flight is scoped to (see SessionContext). Lets a
    *  summoned turn inherit its steering group's access. */
-  scopedCallerKey?: () => string;
+  scopedCallerKey?: (agentId?: string) => string;
+  /** See SessionContext.subagents. */
+  subagents?: SubagentScope;
   /** See SessionContext.noteSandboxedCall. */
   noteCall?: (text: string) => void;
   /** On a sub-session only: the group whose memory folder is the task's own
@@ -683,6 +694,11 @@ export function installedHooks(args: BuildHooksArgs): InstalledHooks[] {
   if (args.undeliveredReply && !(args.sessionKey && isTaskSessionKey(args.sessionKey))) {
     install("undelivered-reply", undeliveredReplyHooks(args.undeliveredReply, args.sessionKey));
   }
+  // Deny-only, and the one that learns whose a subagent is: the gates after it ask.
+  if (args.subagents) {
+    install("subagent-audience", subagentAudienceHooks(args.subagents));
+    install("subagent-start", subagentStartHooks(args.subagents));
+  }
   if (args.agentProfile) {
     install("agent-profile", agentProfileGuardHooks(args.sessionKey, args.agentProfile));
   }
@@ -710,7 +726,7 @@ export function installedHooks(args: BuildHooksArgs): InstalledHooks[] {
   // private-memory-barred turn it denies in every mode.
   if (args.memoryStoreGuard && !args.subsessionMemoryGuard) {
     const bar = args.privateMemoryBar;
-    install("memory-store", memoryStoreGuardHooks(args.sessionKey, config.workspaceDir, () => config.workspaceDir, args.memoryStoreGuard, () => bar?.() != null));
+    install("memory-store", memoryStoreGuardHooks(args.sessionKey, config.workspaceDir, () => config.workspaceDir, args.memoryStoreGuard, (agentId) => bar?.(agentId) != null));
   }
   // Deny-only, like the todo guard above.
   if (args.subsessionMemoryGuard && args.sessionKey) {

@@ -300,6 +300,8 @@ export interface LiveSessionSettings {
    * session). Must not throw (it is caught anyway).
    */
   onInformational?: (message: SDKInformationalMessage) => void;
+  /** The SDK reported a subagent's start or resume: the tool call it came of, and its id. */
+  onAgentStarted?: (callId: string | undefined, agentId: string) => void;
 }
 
 /**
@@ -474,6 +476,7 @@ export class LiveSession implements RuntimeSession {
   private onMcpStatus: LiveSessionSettings["onMcpStatus"];
   private onInit: LiveSessionSettings["onInit"];
   private onInformational: LiveSessionSettings["onInformational"];
+  private onAgentStarted: LiveSessionSettings["onAgentStarted"];
   // Maps tool_use_id → tool name so we can label tool_result log lines
   // (the result event only carries the use id, not the original name).
   private pendingToolNames = new Map<string, string>();
@@ -514,6 +517,7 @@ export class LiveSession implements RuntimeSession {
     this.onMcpStatus = settings.onMcpStatus;
     this.onInit = settings.onInit;
     this.onInformational = settings.onInformational;
+    this.onAgentStarted = settings.onAgentStarted;
     this.recordUsage = settings.recordUsage;
     this.seenUsage = initialUsageCounters(settings.resumeFrom);
     this.committedUsage = initialUsageCounters(settings.resumeFrom);
@@ -1286,7 +1290,11 @@ export class LiveSession implements RuntimeSession {
    */
   private handleSystemEvent(event: SDKMessage): void {
     if (isTaskSystemMessage(event as { type?: string; subtype?: string })) {
-      this.publishTasks(this.taskTracker.apply(event as unknown as TaskSystemMessage));
+      const task = event as unknown as TaskSystemMessage;
+      if (task.subtype === "task_started" && task.task_type === "local_agent") {
+        try { this.onAgentStarted?.(task.tool_use_id, task.task_id); } catch (err) { log.warn({ err, session: this.sessionKey }, "Agent-started callback threw"); }
+      }
+      this.publishTasks(this.taskTracker.apply(task));
     }
 
     if (event.type === "system" && (event as { subtype?: string }).subtype === "background_tasks_changed") {

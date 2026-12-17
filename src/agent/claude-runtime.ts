@@ -71,6 +71,9 @@ export interface ClaudeOpenRequest {
   fullAccess?: SessionContext["fullAccess"];
   scopedCallerKey: NonNullable<SessionContext["scopedCallerKey"]>;
   groupAccess?: SessionContext["groupAccess"];
+  subagents?: SessionContext["subagents"];
+  /** An agent was started or resumed, and by which call (`task_started`). */
+  onAgentStarted?: LiveSessionSettings["onAgentStarted"];
   noteSandboxedCall?: SessionContext["noteSandboxedCall"];
   onMcpElicitation: NonNullable<SessionContext["onMcpElicitation"]>;
   /** Late-bound: reads the session this request opens. */
@@ -137,6 +140,7 @@ export class ClaudeRuntime implements ClaudeSessionRuntime {
       ...(request.fullAccess ? { fullAccess: request.fullAccess } : {}),
       scopedCallerKey: request.scopedCallerKey,
       ...(request.groupAccess ? { groupAccess: request.groupAccess } : {}),
+      ...(request.subagents ? { subagents: request.subagents } : {}),
       ...(request.noteSandboxedCall ? { noteSandboxedCall: request.noteSandboxedCall } : {}),
       onMcpElicitation: request.onMcpElicitation,
       undeliveredReply: request.undeliveredReply,
@@ -154,6 +158,7 @@ export class ClaudeRuntime implements ClaudeSessionRuntime {
       onInit: request.onInit,
       onMcpStatus: request.onMcpStatus,
       onInformational: request.onInformational,
+      ...(request.onAgentStarted ? { onAgentStarted: request.onAgentStarted } : {}),
       onToolResult: request.onToolResult,
       ...(resumeId ? { resumeFrom: { sdkSessionId: resumeId, baseline: resumeBaseline } } : {}),
       ...(request.recordUsage ? { recordUsage: request.recordUsage } : {}),

@@ -17,6 +17,7 @@ import { checkAndClearCompactTrigger } from "../lcm/index.js";
 import { getCompactTriggerPath, pendingTriggerIsCompact } from "../lcm/compact.js";
 import { existsSync } from "node:fs";
 import { CompactReservations, type BackgroundState, type ReserveResult } from "./compact-reservations.js";
+import type { SubagentScope } from "./subagent-audiences.js";
 import { TOMO_INTERNAL_MCP_NAME } from "../mcp/internal-server.js";
 import { getSdkSessionPath } from "../sessions/store.js";
 import type { OwedHandoff, SessionMessage, UsageBaseline } from "../sessions/types.js";
@@ -415,20 +416,22 @@ export interface LiveSessionManagerDeps {
    * call by the private-memory PreToolUse guard, so it must be a live query
    * and not a value snapshotted at session creation.
    */
-  isOwnAudienceTurn(key: string): boolean;
+  isOwnAudienceTurn(key: string, agentId?: string): boolean;
   /** Does the turn in flight on `key` belong to a `groupFullAccess` group? (`Agent.fullAccessGroup`.) A live query, like the one above. */
-  fullAccess?(key: string): boolean;
+  fullAccess?(key: string, agentId?: string): boolean;
   /**
    * The key the turn in flight on `key` is scoped to (`Agent.scopedCallerKey`),
    * which is the steering group's key on a summoned turn. Read per tool call by
    * the private-memory guard so a summoned turn inherits its group's
    * access; a live query for the same reason as above.
    */
-  scopedCallerKey(key: string): string;
+  scopedCallerKey(key: string, agentId?: string): string;
+  /** Whose the key's subagents are (subagent-audiences.ts). Undefined for a key that needs none of it. */
+  subagents?(key: string): (SubagentScope & { matched(callId: string | undefined, agentId: string): void }) | undefined;
   /** What the guard holds a barred turn of `groupKey` on session `key` to, per
    *  tool call (its policy plus live Allow-once grants). Optional: absent ⇒
    *  the policy alone. */
-  groupAccess?(key: string, groupKey: string, opts: { once: boolean }): BarredGroupAccess;
+  groupAccess?(key: string, groupKey: string, opts: { once: boolean; agentId?: string }): BarredGroupAccess;
   /** A sandboxed call on `key`, for a later permission card's trigger line. */
   noteSandboxedCall?(key: string, text: string): void;
   handleMcpElicitation(key: string, request: ElicitationRequest): Promise<ElicitationResult>;
@@ -1512,6 +1515,7 @@ export class LiveSessionManager {
     const group = this.deps.buildGroupContext(key);
     // The model the runtime's options name, for the log line below.
     let builtModel: string | undefined;
+    const subagents = this.deps.subagents?.(key);
     // SYNCHRONOUS, and `session` stays this method's variable: the late-bound
     // callbacks below read it, and it is assigned from open()'s return with no
     // yield before the re-checks that follow.
@@ -1527,10 +1531,10 @@ export class LiveSessionManager {
       sharedPrompt,
       group,
       onPromptContext: (context: PromptContextLines) => { promptContext = context; },
-      isOwnAudienceTurn: () => this.deps.isOwnAudienceTurn(key),
-      ...(this.deps.fullAccess ? { fullAccess: () => this.deps.fullAccess!(key) } : {}),
-      scopedCallerKey: () => this.deps.scopedCallerKey(key),
-      ...(this.deps.groupAccess ? { groupAccess: (groupKey: string, opts: { once: boolean }) => this.deps.groupAccess!(key, groupKey, opts) } : {}),
+      isOwnAudienceTurn: (agentId?: string) => this.deps.isOwnAudienceTurn(key, agentId),
+      ...(this.deps.fullAccess ? { fullAccess: (agentId?: string) => this.deps.fullAccess!(key, agentId) } : {}),
+      scopedCallerKey: (agentId?: string) => this.deps.scopedCallerKey(key, agentId),
+      ...(this.deps.groupAccess ? { groupAccess: (groupKey: string, opts: { once: boolean; agentId?: string }) => this.deps.groupAccess!(key, groupKey, opts) } : {}),
       ...(this.deps.noteSandboxedCall ? { noteSandboxedCall: (text: string) => this.deps.noteSandboxedCall!(key, text) } : {}),
       onMcpElicitation: (request) => this.deps.handleMcpElicitation(key, request),
       // Late-bound on purpose: the options are built before the session that
@@ -1550,6 +1554,7 @@ export class LiveSessionManager {
         if (session) this.observeMcpStatus(key, session, connections, "init");
       },
       onInformational: (message) => this.informationalNotices.observe(key, message),
+      ...(subagents ? { subagents, onAgentStarted: (callId: string | undefined, agentId: string) => subagents.matched(callId, agentId) } : {}),
       onToolResult: (toolName, content, isError, turn, call) => {
         this.deps.handleToolResult?.(key, toolName, content, isError, turn, call);
       },

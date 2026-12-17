@@ -115,10 +115,10 @@ export function buildCostSummary(all: CostEntry[]): string {
   return lines.join("\n");
 }
 
-/** `cloud`: add what the cloud tasks cost (the whole install's, so only for the owner). */
+/** `wholeInstall`: add what every session and task came to, and what the cloud tasks cost. Only for the owner. */
 export function buildSessionCostReport(
   sessionKey: string,
-  opts: { usageDir?: string; entries?: CostEntry[]; now?: number; locale?: Locale; cloud?: boolean } = {},
+  opts: { usageDir?: string; entries?: CostEntry[]; now?: number; locale?: Locale; wholeInstall?: boolean } = {},
 ): OwnerText {
   const t = ownerT("cost", opts.locale ?? ownerLocale());
   const now = opts.now ?? Date.now();
@@ -140,10 +140,16 @@ export function buildSessionCostReport(
       : t("line", { range: label, total: formatCost(total), count }));
   }
 
-  const cloud = opts.cloud ? allEntries.filter((e) => e.cloud) : [];
-  if (totalCostFor(cloud) > 0) {
-    const total = (range: CostRange) => `$${totalCostFor(filterCostEntriesByRange(cloud, range, now)).toFixed(2)}`;
-    lines.push(t("cloud", { day: total("day"), week: total("week"), month: total("month") }));
+  if (opts.wholeInstall) {
+    const totals = (of: CostEntry[]) => {
+      const total = (range: CostRange) => `$${totalCostFor(filterCostEntriesByRange(of, range, now)).toFixed(2)}`;
+      return { day: total("day"), week: total("week"), month: total("month") };
+    };
+    const everything = allEntries.filter((e) => !e.cloud);
+    // Alone in the ledger, this session is everything: the same figures twice say nothing.
+    if (everything.length > sessionEntries.length) lines.push(t("everything", totals(everything)));
+    const cloud = allEntries.filter((e) => e.cloud);
+    if (totalCostFor(cloud) > 0) lines.push(t("cloud", totals(cloud)));
   }
 
   return joinText(lines);

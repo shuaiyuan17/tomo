@@ -14,7 +14,7 @@ import { mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { readFileBoundedSync, writeJsonAtomicSync } from "../fs-utils.js";
 import type { McpConnectionState } from "./live-status.js";
-import { MCP_CONNECTION_STATES, SERVER_NAME_RE } from "./names.js";
+import { MCP_CONNECTION_STATES, MCP_LIVE_NAME_RE, SERVER_NAME_RE } from "./names.js";
 
 export interface McpServerSeen {
   state: McpConnectionState;
@@ -73,5 +73,16 @@ export function readMcpConnectionStatus(path: string): McpConnectionStatusRecord
     return { pid: raw.pid, updatedAt: raw.updatedAt, servers };
   } catch {
     return null;
+  }
+}
+
+/** Every server name in the record, a plugin's and a claude.ai connector's included (`readMcpConnectionStatus` leaves those out). Empty when there is none. */
+export function seenMcpServerNames(path: string): string[] {
+  try {
+    const read = readFileBoundedSync(path, MAX_FILE_BYTES);
+    const servers = read.truncated ? undefined : (JSON.parse(read.text) as { servers?: unknown } | null)?.servers;
+    return servers && typeof servers === "object" ? Object.keys(servers).filter((name) => MCP_LIVE_NAME_RE.test(name)).slice(0, MCP_STATUS_MAX_SERVERS) : [];
+  } catch {
+    return [];
   }
 }

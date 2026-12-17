@@ -59,6 +59,7 @@ import { EFFORT_LEVELS, type EffortLevel } from "./config.js";
 import { UNDELIVERED_REPLY_TURN_END_NOTICE, type SessionContext } from "./agent/sdk-options.js";
 import { privateMemoryBarFor } from "./agent/permissions.js";
 import { assessGroupPermission, attachmentBarredFor } from "./agent/private-memory-guard.js";
+import { groupMcpNotice, groupMcpNoticePath, groupMcpNoticeSettled, settleGroupMcpNotice } from "./agent/group-mcp-notice.js";
 import { mayUseMcpServer } from "./agent/mcp-access.js";
 import { limitsOnly, resolveGroupPolicy, type BarredGroupAccess } from "./permissions/group-policy.js";
 import { PermissionBroker, PermissionLedger, permissionLedgerPath, type PermissionAccess, type PermissionAssessment, type PermissionRequestView } from "./permissions/broker.js";
@@ -82,7 +83,7 @@ import { SummonStore } from "./sessions/summon-store.js";
 import { PauseStore } from "./sessions/pause-store.js";
 import { buildTomoInternalTools, createTomoInternalMcpServer, ownerTaskToolCatalog } from "./mcp/internal-server.js";
 import { McpLoginError, McpOAuthManager, TOKEN_REFRESH_SWEEP_INTERVAL_MS, type McpLoginFailure } from "./mcp/oauth.js";
-import { mcpConnectionStatusPath, writeMcpConnectionStatus } from "./mcp/connection-status-file.js";
+import { mcpConnectionStatusPath, seenMcpServerNames, writeMcpConnectionStatus } from "./mcp/connection-status-file.js";
 import { mcpSecretLiterals } from "./mcp/external-config.js";
 import { editMcpServers, type McpConfigEdit, type McpConfigEditResult } from "./mcp/config-edit.js";
 import { MAX_MCP_TOOL_DESCRIPTION_CHARS, scrubMcpError, scrubMcpText, type McpConnection } from "./mcp/live-status.js";
@@ -1139,6 +1140,24 @@ export class Agent {
     log.warn({ withheld }, "Part of groupPolicies does not fit what is on disk and was left out");
     this.sendNotification(t("policyWithheld", { problems: lines.join("\n") }))
       .catch((err) => log.warn({ err }, "Could not tell the owner about groupPolicies"));
+  }
+
+  /**
+   * Once for an install: which groups can no longer use the MCP servers they
+   * could before that became a setting of each group (agent/group-mcp-notice.ts).
+   * `seen`: the servers the last run's sessions reported.
+   */
+  private async tellGroupMcpOff(seen: readonly string[]): Promise<void> {
+    const path = groupMcpNoticePath(config.tomoHome);
+    if (groupMcpNoticeSettled(path)) return;
+    const groups = this.sessions.listActiveEntries().flatMap(({ channelKey: key, chatTitle }) => {
+      const chat = isGroupSessionKey(key) ? parseRawSessionKey(key) : null;
+      return chat && this.router.isAllowed(chat.channelName, chat.chatId) ? [{ key, ...(chatTitle ? { title: chatTitle } : {}) }] : [];
+    });
+    const text = groupMcpNotice(groups, [...Object.keys(config.mcpServers ?? {}), ...seen], config);
+    // Not delivered: told at the next start.
+    if (text && !await this.notifyOwner(text)) return;
+    settleGroupMcpNotice(path);
   }
 
   /** May a turn of `groupKey` put something its policy does not cover to the owner? */
@@ -4235,6 +4254,8 @@ export class Agent {
     log.info({ channels: this.channels.length }, "Starting Tomo");
     // Before any turn: from here on the ledger owns every turn (backfilled history stops here).
     this.usageLedger.markStarted();
+    // Before a session of this run reports its own.
+    const mcpServersSeen = seenMcpServerNames(mcpConnectionStatusPath(config.tomoHome));
     // Snapshot what the PREVIOUS run left BEFORE any channel starts ingesting:
     // a message accepted while another channel is still starting is already
     // dispatched by live ingress, and replaying it too would run it twice (or
@@ -4295,6 +4316,7 @@ export class Agent {
       log.warn({ err }, "Could not reconcile the permission ledger");
     }
     this.tellWithheldDirectories();
+    this.tellGroupMcpOff(mcpServersSeen).catch((err) => log.warn({ err }, "Could not tell the owner about the groups' MCP servers; tried again at the next start"));
     this.startMcpTokenRefreshSweep();
     this.startMemoryHistorySweep();
     this.archiveImageStrip = startArchiveImageStripSweep({

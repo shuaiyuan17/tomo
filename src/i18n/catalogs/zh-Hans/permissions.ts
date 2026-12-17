@@ -36,6 +36,9 @@ export const permissions = {
   policyWithheldClosed: "{{group}}：{{problem}}。该拦的目录现在拦不住，所以这个群暂时不能用 shell，也不能读写文件。",
   policyWithheldDirectory: "{{group}}：{{problem}}。暂时不给这个群。",
   policyWithheldMore: "……还有 {{number}} 条（见日志）。",
+  groupMcpOff: "MCP 服务器改成每个群单独开，默认关。它们不受沙盒限制，用的是你的权限，群里的人可能借它读到你的私人内容。\n\n这些群现在用不了了：\n{{groups}}\n\n服务器：{{servers}}\n\n要给某个群打开，就写进 config.json，从这个群的下一条消息起生效，不用重启（插件或 .mcp.json 带的要重启）：\n{{example}}",
+  groupMcpOffMove: "MCP 服务器改成每个群单独开，默认关。它们不受沙盒限制，用的是你的权限，群里的人可能借它读到你的私人内容。\n\n这些群现在用不了了：\n{{groups}}\n\n服务器：{{servers}}\n\n要给某个群打开，就写进 config.json，从这个群的下一条消息起生效，不用重启（插件或 .mcp.json 带的要重启）：\n{{example}}\n\n写在 groupSandbox 里的群要先搬到 groupPolicies：extraRead 改成 files.read，extraWrite 改成 files.write。",
+  groupMcpMore: "……还有 {{number}} 个群。",
   policyNeedsRestart: "config.json 改了哪些群等同于你本人（preset \"owner\"）：{{groups}}。重启后才生效。在那之前，刚加上的群按没有任何设置的群处理，刚去掉的群仍有你的权限。",
   alwaysUnwritable: "无法为 {{code}} 保存“总是允许”：配置文件写入失败，或者这个群的设置放不下它。请求仍然有效，可以再回复一次，或者只允许一次。",
 } satisfies Translation<typeof en>;

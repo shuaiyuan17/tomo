@@ -319,6 +319,8 @@ it("a message recorded above one still on its way, mid-glide: each row goes on f
   const height = await history(page).evaluate((el) => el.clientHeight);
   await input(page).fill("One\nTwo\nThree");
   await browserExpect.poll(() => history(page).evaluate((el) => el.clientHeight)).toBeLessThan(height - 20);
+  // (A size read between two frames is there before the page has answered it.)
+  await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
   expectSame(await places(), was);
   await clock(page);
   expect(await toEnd(page)).toBeLessThan(2);

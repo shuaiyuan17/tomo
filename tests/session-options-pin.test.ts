@@ -30,6 +30,7 @@
  * on the branch.
  */
 import { realpathSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { accessFrom } from "./helpers/group-access.js";
 
@@ -55,6 +56,7 @@ const ENV_READ = [
   "ANTHROPIC_API_KEY",
   "DISABLE_AUTO_COMPACT",
   "CLAUDE_CODE_DISABLE_FILE_MENTIONS",
+  "CLAUDE_CODE_TMPDIR",
   "CLAUDE_CODE_SILENT_TURN_REMINDER",
   "CLAUDE_CODE_AUTO_COMPACT_WINDOW",
   "ENABLE_PROMPT_CACHING_1H",
@@ -89,7 +91,7 @@ function stable(value: string): string {
   // A guard may name a path as the kernel resolves it (/private/var/… on macOS).
   let resolved = agentEnv.tmpDir;
   try { resolved = realpathSync(agentEnv.tmpDir); } catch { /* not created: only the plain form can appear */ }
-  return value.split(resolved).join("<tmp>").split(agentEnv.tmpDir).join("<tmp>");
+  return value.split(resolved).join("<tmp>").split(agentEnv.tmpDir).join("<tmp>").split(`${realpathSync(tmpdir())}/tomo-g-`).join("<machine tmp>/tomo-g-");
 }
 
 /**

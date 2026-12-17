@@ -9,6 +9,7 @@ import { buildSessionPrompt, promptIsOwners } from "./session-prompt.js";
 import { isDmSessionKey, isGroupSessionKey, isTaskSessionKey } from "../sessions/keys.js";
 import { resolveGroupPolicy, type BarredGroupAccessFor } from "../permissions/group-policy.js";
 import { subagentAudienceHooks, subagentStartHooks, type SubagentScope } from "./subagent-audiences.js";
+import { groupTempDir } from "./group-temp.js";
 import { isPluginMcpServer, mayUseMcpServer, projectMcpServers } from "./mcp-access.js";
 import { TOMO_INTERNAL_MCP_NAME } from "../mcp/internal-server.js";
 import { canonicalModelId, resolveModelName } from "../models.js";
@@ -227,6 +228,7 @@ export function sdkOptions(
     sessionKey: sessionContext?.sessionKey,
     unattended,
     groupSteered,
+    ...(isGroup && groupSteered && sessionContext ? { cliTempDir: groupTempDir(subsession?.groupKey ?? sessionContext.sessionKey) ?? undefined } : {}),
   });
   // Thinking DISPLAY is the model-side half of config.showThinking: with
   // `display: "omitted"` the SDK strips the *reasoning* out of `thinking` blocks
@@ -461,6 +463,8 @@ export function buildSdkEnv(args: {
   unattended?: boolean;
   /** See GROUP_SDK_ENV. */
   groupSteered?: boolean;
+  /** A group's own session or task: where the CLI keeps its files, command output above all (group-temp.ts). */
+  cliTempDir?: string;
 }): NodeJS.ProcessEnv {
   const useDirectApiKey = config.auth.method === "api-key";
 
@@ -496,6 +500,7 @@ export function buildSdkEnv(args: {
     else delete env.CLAUDE_CODE_AUTO_COMPACT_WINDOW;
   }
   if (args.groupSteered) Object.assign(env, GROUP_SDK_ENV);
+  if (args.cliTempDir) env.CLAUDE_CODE_TMPDIR = args.cliTempDir;
   stampSessionIdentity(env, args.sessionKey);
   // Preserve the 1-hour prompt-cache TTL under api-key auth — without
   // this flag it silently drops to the 5-minute default, so idle-but-alive

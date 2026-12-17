@@ -750,7 +750,7 @@ function stricterCause(row: Row): string {
  * with a non-string agent field is left out too: see `comparable`.)
  */
 const SUMMARY: Record<string, { cases: number; equal: number; stricter: number; morePermissive: number }> = {
-  group: { cases: 1824, equal: 1663, stricter: 161, morePermissive: 0 },
+  group: { cases: 1824, equal: 1664, stricter: 160, morePermissive: 0 },
   summoned: { cases: 1824, equal: 1663, stricter: 161, morePermissive: 0 },
   unbarred: { cases: 1824, equal: 1420, stricter: 404, morePermissive: 0 },
   "group-unsandboxed": { cases: 1824, equal: 1607, stricter: 217, morePermissive: 0 },
@@ -776,7 +776,7 @@ const DISTINCT = { rows: 11684, callerRows: 1310, pairs: 9732, calls: 1833 };
 /** Every stricter spelling by cause, over all scenarios (cases with `needs` left out). */
 const STRICTER_CAUSES: Record<string, number> = {
   "adapter: an input that is not an object": 256,
-  "no OpenCode form: OpenCode has no notebook tool": 229,
+  "no OpenCode form: OpenCode has no notebook tool": 228,
   "no OpenCode form: subagents are not offered on OpenCode": 177,
   "adapter: a tool name OpenCode does not have": 165,
   "adapter: glob with an absolute or `~` pattern": 153,
@@ -802,7 +802,8 @@ const STRICTER_CONTROLS: Record<string, string> = Object.fromEntries(["group", "
   "file/NotebookEdit/notes-link",
   "file/NotebookEdit/notes-nfd",
   "file/NotebookEdit/notes-new",
-  "file/NotebookEdit/tmp-file",
+  // Closed to a group's own session on Claude as well.
+  ...(scenario === "summoned" ? ["file/NotebookEdit/tmp-file"] : []),
 ].map((id) => [`${scenario} :: ${id} :: none`, "no OpenCode form: OpenCode has no notebook tool"])));
 
 /** What the tests below counted, for `OPENCODE_CORPUS_REPORT`. */
@@ -996,6 +997,8 @@ describe("what reaches private/ is never plainly allowed on OpenCode", () => {
     for (const row of rows) {
       if (!["group", "summoned"].includes(row.scenario.name) || !row.c.control || !needMet(row.c)) continue;
       judged++;
+      // The shared temp directory is closed to a group's own session, on either runtime.
+      if (row.scenario.name === "group" && row.c.id.includes("/tmp-file")) { expect(row.judged.verdict, where(row)).toBe("deny"); continue; }
       if (row.judged.verdict !== "allow") refused[where(row)] = stricterCause(row);
     }
     report.controls = refused;

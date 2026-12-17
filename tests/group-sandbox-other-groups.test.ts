@@ -146,7 +146,8 @@ describe("the profile: every group's folder but the turn's own", () => {
     expect(profile).toContain(`(deny file-read* (subpath ${lit(GROUPS)}))`);
     expect(profile).toContain(`(deny file-write* (subpath ${lit(GROUPS)}))`);
     expect(profile).toContain(`(deny file-link (subpath ${lit(GROUPS)}))`);
-    expect(profile.filter((line) => line.includes("require-not"))).toEqual([]);
+    // (The rule over the groups' temp directories has a folder carved out: the task's own.)
+    expect(profile.filter((line) => line.includes("require-not") && !line.includes("/tomo-g-"))).toEqual([]);
   });
 
   it.each(["group", "summoned"] as const)("an unsandboxed group's %s turn is left as it was: no rewrite at all", async (turn) => {

@@ -3,6 +3,7 @@ import { basename, dirname, join, sep } from "node:path";
 import { log } from "../logger.js";
 import type { GroupPathPolicy } from "./group-fs-policy.js";
 import { isEnoent } from "../fs-utils.js";
+import { groupTempEnv, TOOL_TEMP_FILES } from "./group-temp.js";
 import { hasLookupPrefix, kernelName, placesOnTheWay } from "./permission-paths.js";
 
 /**
@@ -116,6 +117,10 @@ export interface ResolvedSandboxPolicy {
   writeDenyDirs: readonly string[];
   /** Connections to this machine's own services are let through. Absent: refused. */
   localhost?: boolean;
+  /** `/tmp` is closed, but for making the files some system tools insist on making there (group-temp.ts). */
+  toolTempFiles?: boolean;
+  /** Every path beginning with `prefix`, read + write, except the subpath `own`: the other groups' temp directories. As the kernel sees them. */
+  otherTemps?: { prefix: string; own?: string };
   /** Links on the way to a denied place. Not to be removed or replaced: the
    *  deny names where they lead, which would then be somewhere else. */
   denyLinks?: readonly string[];
@@ -166,6 +171,7 @@ export function sandboxProfileText(policy: ResolvedSandboxPolicy): string {
     ...policy.readDirs.map((dir) => `(allow file-read* ${sub(dir)})`),
     ...policy.readFiles.map((file) => `(allow file-read* (literal ${sandboxLiteral(file)}))`),
     ...policy.writeDirs.map((dir) => `(allow file-read* file-write* ${sub(dir)})`),
+    ...(policy.toolTempFiles ? [`(allow file-write-create (regex #"${TOOL_TEMP_FILES}"))`] : []),
     `(allow network-outbound (remote ip "*:*"))`,
     `(allow network-outbound (remote unix-socket (path-literal "/private/var/run/mDNSResponder")))`,
     ...(policy.localhost === true ? [] : [`(deny network-outbound (remote ip "localhost:*"))`]),
@@ -188,6 +194,7 @@ export function sandboxProfileText(policy: ResolvedSandboxPolicy): string {
     // whatever they cover beneath it. A folder created after this profile was
     // built is inside the rule; one listed by name would not be.
     ...(policy.otherGroups ? otherGroupsDeny(policy.otherGroups, sub) : []),
+    ...(policy.otherTemps ? otherTempsDeny(policy.otherTemps) : []),
     // NO NEW SYMLINKS, anywhere. Creating a link does not read its target, so
     // the read denies above never see it; and a process started by this
     // command can outlive the Bash call (`&`, setsid, nohup) and swap a path
@@ -250,9 +257,16 @@ function otherGroupsDeny(
   return [`(deny file-read* ${filter})`, `(deny file-write* ${filter})`, `(deny file-link ${filter})`];
 }
 
+/** The denies of {@link ResolvedSandboxPolicy.otherTemps}, one rule as for the groups' memory: a directory made later is in it. */
+function otherTempsDeny({ prefix, own }: NonNullable<ResolvedSandboxPolicy["otherTemps"]>): string[] {
+  const all = `(prefix ${sandboxLiteral(prefix)})`;
+  const filter = own === undefined ? all : `(require-all ${all} (require-not (subpath ${sandboxLiteral(own)})))`;
+  return [`(deny file-read* ${filter})`, `(deny file-write* ${filter})`, `(deny file-link ${filter})`];
+}
+
 /** Every directory above a denied path (prefixes: above their directory, and
  *  that directory itself), deduplicated, `/` included. */
-export function denyAncestors(policy: Pick<ResolvedSandboxPolicy, "denyDirs" | "denyPrefixes" | "writeDenyDirs" | "otherGroups" | "denyLinks" | "writeDenyNames">): string[] {
+export function denyAncestors(policy: Pick<ResolvedSandboxPolicy, "denyDirs" | "denyPrefixes" | "writeDenyDirs" | "otherGroups" | "otherTemps" | "denyLinks" | "writeDenyNames">): string[] {
   const out = new Set<string>();
   const climb = (start: string) => {
     let cur = start;
@@ -268,6 +282,8 @@ export function denyAncestors(policy: Pick<ResolvedSandboxPolicy, "denyDirs" | "
     if (parent !== dir) climb(parent);
   }
   for (const prefix of policy.denyPrefixes) climb(dirname(prefix));
+  // The same for the directory the groups' temp directories lie in, which a group may have been given to write.
+  if (policy.otherTemps) climb(dirname(policy.otherTemps.prefix));
   // memory/groups/ itself is inside its own deny; what is above it may not be
   // renamed either, or `mv memory m && cat m/groups/<other>/x` walks out.
   if (policy.otherGroups) {
@@ -333,7 +349,7 @@ export const ENV_ALLOWLIST_PREFIX = [
 
 /**
  * `command`, rewritten to run under `profileText` with only the allowlisted
- * environment. Pure, and the profile travels as an ARGUMENT — there is no file
+ * environment, its temp files in `tempDir` when one is given. Pure, and the profile travels as an ARGUMENT — there is no file
  * for the sandboxed command to edit.
  *
  * `--` before the command is load-bearing. `zsh -lc '-n …'` is
@@ -341,9 +357,10 @@ export const ENV_ALLOWLIST_PREFIX = [
  * command whose first word starts with a dash died before it ran (verified).
  * `--` ends zsh's option list, and everything after it is the script.
  */
-export function wrapWithSandbox(command: string, profileText: string): string {
+export function wrapWithSandbox(command: string, profileText: string, tempDir?: string): string {
   return [
     ENV_ALLOWLIST_PREFIX,
+    ...(tempDir ? Object.entries(groupTempEnv(tempDir)).map(([name, value]) => shellSingleQuote(`${name}=${value}`)) : []),
     SANDBOX_EXEC_PATH,
     "-p",
     shellSingleQuote(profileText),
@@ -634,11 +651,13 @@ export function sandboxedBashCommand(
       denyPrefixes,
       writeDenyDirs,
       ...(policy.localhost === true ? { localhost: true } : {}),
+      ...(policy.tempDir ? { toolTempFiles: true } : {}),
       denyLinks,
       writeDenyNames,
       ...(policy.writeDenyFolder ? { writeDenyFolder: policy.writeDenyFolder } : {}),
       ...(otherGroups ? { otherGroups } : {}),
-    }));
+      ...(policy.otherTemps ? { otherTemps: policy.otherTemps } : {}),
+    }), policy.tempDir);
   } catch {
     return warnOnce("could not build the sandboxed command");
   }

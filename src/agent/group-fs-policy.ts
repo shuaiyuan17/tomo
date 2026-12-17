@@ -10,6 +10,7 @@ import { isEnoent } from "../fs-utils.js";
 import { log } from "../logger.js";
 import { CLAUDE_FOLDER, CLI_LOADED_FILES, pathWithin, policyPathProblem, PROMPT_FILES, type PolicyPlaces } from "../permissions/policy-config.js";
 import { signInPaths } from "../permissions/policy-places.js";
+import { groupTempPrefix, sharedCliTempDirs } from "./group-temp.js";
 import { SHELF_DIR } from "../shelf/files.js";
 
 /**
@@ -18,7 +19,8 @@ import { SHELF_DIR } from "../shelf/files.js";
  *
  * DEFAULT DENY. A group turn may read the system directories a shell needs,
  * read and write the workspace (not write memory/: the memory tools do that;
- * nor home/ or .claude/, below) and the temp dirs, and touch whatever its group
+ * nor home/ or .claude/, below) and its own temp dir (group-temp.ts; summoned
+ * into the owner's session, the shared ones), and touch whatever its group
  * entry in `groupSandbox` adds. Everything else is out of reach — the owner's
  * home directory, Tomo's own config, logs and state, other checkouts.
  *
@@ -128,6 +130,10 @@ export interface GroupPathPolicy {
   unresolvable?: string;
   /** The shell may connect to services on this machine. */
   localhost?: boolean;
+  /** The group's own temp directory, which its shell is pointed at (group-temp.ts). Absent: the shared ones. */
+  tempDir?: string;
+  /** The temp directories of all groups, by how they begin, and the turn's own among them: the others are closed, also inside a directory the owner listed. Real paths. */
+  otherTemps?: { prefix: string; own?: string };
   /** Every other group's memory, for the SHELL only; see {@link OtherGroupMemoryDeny}. */
   otherGroupMemory?: OtherGroupMemoryDeny;
 }
@@ -205,6 +211,8 @@ export interface GroupPathPolicyInput {
   /** Overridable for tests. */
   userHome?: string;
   tempDirs?: readonly string[];
+  /** The group's own temp directory in place of the shared ones; null: it could not be made, and there is none. */
+  ownTempDir?: string | null;
   /** `memory/groups/`: when given, the policy carries {@link OtherGroupMemoryDeny}. */
   groupsMemoryDir?: string;
   /** The turn's own folder under `groupsMemoryDir` (`groupMemoryDir` of its
@@ -429,7 +437,9 @@ export function groupPathPolicy(input: GroupPathPolicyInput): GroupPathPolicy {
   const extraRead = (input.entry?.extraRead ?? []).filter(keep).filter(passes("read")).map(expandTilde);
   const extraWrite = (input.entry?.extraWrite ?? []).filter(keep).filter(passes("write")).map(expandTilde);
   const fromClaude = linkedFromClaudeFolder(join(input.workspaceDir, CLAUDE_FOLDER), realOrSpelled(input.workspaceDir));
-  const writeDirs = ["/dev", ...(input.tempDirs ?? defaultTempDirs()), input.workspaceDir, ...extraWrite];
+  const tempDirs = input.ownTempDir !== undefined ? (input.ownTempDir === null ? [] : [input.ownTempDir]) : input.tempDirs ?? defaultTempDirs();
+  const tempPrefix = input.ownTempDir === undefined ? null : groupTempPrefix(input.ownTempDir);
+  const writeDirs = ["/dev", ...tempDirs, input.workspaceDir, ...extraWrite];
   const above: string[] = [];
   for (let at = dirname(input.workspaceDir); at !== dirname(at); at = dirname(at)) {
     if (writeDirs.some((dir) => isInside(realOrSpelled(at), realOrSpelled(dir)))) above.push(at);
@@ -462,6 +472,8 @@ export function groupPathPolicy(input: GroupPathPolicyInput): GroupPathPolicy {
       join(home, "Library", "Keychains"),
       join(home, ".ssh"),
       ...links.targets,
+      // Closed also inside a directory the owner listed: other conversations' command output.
+      ...(input.ownTempDir === undefined ? [] : sharedCliTempDirs().filter((dir) => !(input.ownTempDir && isInside(input.ownTempDir, realOrSpelled(dir))))),
       ...(input.checked ? signInPaths(home) : []),
       ...(input.entry?.deny ?? []).map(expandTilde),
     ],
@@ -486,6 +498,8 @@ export function groupPathPolicy(input: GroupPathPolicyInput): GroupPathPolicy {
     // folder made elsewhere can be moved in, and the rename names only the
     // folder above it.
     writeDenyFolder: { name: CLAUDE_FOLDER, within: writeDirs.map(realOrSpelled).filter(underClaude) },
+    ...(input.ownTempDir ? { tempDir: input.ownTempDir } : {}),
+    ...(tempPrefix ? { otherTemps: { prefix: tempPrefix, ...(input.ownTempDir ? { own: input.ownTempDir } : {}) } } : {}),
     ...(links.unresolvable ? { unresolvable: links.unresolvable } : {}),
     ...(input.groupsMemoryDir !== undefined ? { otherGroupMemory: otherGroupMemoryDeny(input.groupsMemoryDir, input.ownGroupMemoryDir) } : {}),
   };
@@ -550,6 +564,7 @@ export interface ResolvedGroupPathPolicy {
   denyPrefixes: string[];
   writeDeny: string[];
   writeDenyFolder?: { name: string; within: string[] };
+  otherTemps?: { prefix: string; own?: string };
 }
 
 export function resolveGroupPathPolicy(policy: GroupPathPolicy, cwd: string): ResolvedGroupPathPolicy {
@@ -561,7 +576,15 @@ export function resolveGroupPathPolicy(policy: GroupPathPolicy, cwd: string): Re
     denyPrefixes: policy.denyPrefixes.flatMap((p) => resolvedDenyDirs([dirname(p)], cwd).map((d) => foldPath(join(d, basename(p))))),
     writeDeny: resolvedDenyDirs([...policy.writeDenyDirs, ...(policy.writeDenyFiles ?? [])], cwd),
     ...(policy.writeDenyFolder ? { writeDenyFolder: policy.writeDenyFolder } : {}),
+    ...(policy.otherTemps ? { otherTemps: policy.otherTemps } : {}),
   };
+}
+
+/** In another group's temp directory, as spelled OR as resolved? */
+function hitsOtherTemp(p: { spelled: string; real: string }, temps: ResolvedGroupPathPolicy["otherTemps"]): boolean {
+  if (!temps) return false;
+  const prefix = foldPath(temps.prefix);
+  return [p.spelled, p.real].some((at) => foldPath(at).startsWith(prefix) && !(temps.own !== undefined && isInside(at, temps.own)));
 }
 
 /** Starts with a denied prefix, as spelled OR as resolved? Case-folded, like
@@ -576,7 +599,7 @@ function hitsDenyPrefix(p: { spelled: string; real: string }, prefixes: readonly
 function readDenial(p: string, cwd: string, r: ResolvedGroupPathPolicy): string | null {
   const s = spellingsOf(p, cwd);
   if (s === null) return `${p} could not be resolved`;
-  if (hitsDeny(s, r.deny) || hitsDenyPrefix(s, r.denyPrefixes)) return `${p} is never readable from a group turn`;
+  if (hitsDeny(s, r.deny) || hitsDenyPrefix(s, r.denyPrefixes) || hitsOtherTemp(s, r.otherTemps)) return `${p} is never readable from a group turn`;
   if (!inAllow(s, r.read, r.readFiles)) return `${p} is outside what this group may read`;
   return null;
 }
@@ -590,13 +613,13 @@ function inNamedFolder(path: string, folder: { name: string; within: string[] })
 function writeDenial(p: string, cwd: string, r: ResolvedGroupPathPolicy): string | null {
   const s = spellingsOf(p, cwd);
   if (s === null) return `${p} could not be resolved`;
-  if (hitsDeny(s, r.deny) || hitsDenyPrefix(s, r.denyPrefixes) || hitsDeny(s, r.writeDeny)) return `${p} is never writable from a group turn`;
+  if (hitsDeny(s, r.deny) || hitsDenyPrefix(s, r.denyPrefixes) || hitsOtherTemp(s, r.otherTemps) || hitsDeny(s, r.writeDeny)) return `${p} is never writable from a group turn`;
   if (r.writeDenyFolder && [s.spelled, s.real].some((at) => inNamedFolder(at, r.writeDenyFolder!))) {
     return `${p} is in a ${r.writeDenyFolder.name} folder, which is never writable from a group turn`;
   }
   // Nor is a directory ABOVE a denied path: overwriting or replacing it would
   // move the protected tree out from under its name.
-  if ([...r.deny, ...r.writeDeny].some((d) => isInside(d, s.spelled) || isInside(d, s.real))) return `${p} contains a protected path and is not writable from a group turn`;
+  if ([...r.deny, ...r.writeDeny, ...(r.otherTemps ? [r.otherTemps.prefix] : [])].some((d) => isInside(d, s.spelled) || isInside(d, s.real))) return `${p} contains a protected path and is not writable from a group turn`;
   if (!inAllow(s, r.write)) return `${p} is outside what this group may write`;
   return null;
 }
@@ -626,7 +649,7 @@ export function callGroupPathDenial(call: ToolCall, cwd: string, policy: GroupPa
     return call.kind === "write" ? writeDenial(call.path, cwd, r) : readDenial(call.path, cwd, r);
   }
   if (isSearchCall(call)) {
-    if (callIsBarredSearch(call, { cwd, barredDirs: [...policy.denyDirs, ...policy.denyPrefixes] })) {
+    if (callIsBarredSearch(call, { cwd, barredDirs: [...policy.denyDirs, ...policy.denyPrefixes, ...(policy.otherTemps ? [policy.otherTemps.prefix] : [])] })) {
       return "the search would reach a directory that is never readable from a group turn";
     }
     return readDenial(effectiveSearchRoot(call, cwd), cwd, r);
@@ -650,9 +673,9 @@ export function groupPathDenial(
   return callGroupPathDenial(claudeToolCall(toolName, toolInput), cwd, policy);
 }
 
-/** Denial text for a file-tool call the group policy refuses. */
-export function groupPathDenialReason(detail: string): string {
-  return `Not available on this turn: ${detail}. A group turn can read the workspace (except memory/private/, secrets/ and ${SHELF_DIR}/) and write it (except memory/, which the memory tools write, secrets/, ${SHELF_DIR}/, home/, .git/, any .claude/ folder, .mcp.json, and the files loaded into every conversation such as CLAUDE.md, AGENTS.md and SOUL.md), read system directories, and use the temp dirs; anything else needs the owner to add it to this group's sandbox config. Do not retry with a different spelling of the path.`;
+/** Denial text for a file-tool call the group policy refuses. `tempDir`: the policy's, when the group has its own. */
+export function groupPathDenialReason(detail: string, tempDir?: string): string {
+  return `Not available on this turn: ${detail}. A group turn can read the workspace (except memory/private/, secrets/ and ${SHELF_DIR}/) and write it (except memory/, which the memory tools write, secrets/, ${SHELF_DIR}/, home/, .git/, any .claude/ folder, .mcp.json, and the files loaded into every conversation such as CLAUDE.md, AGENTS.md and SOUL.md), read system directories, and use ${tempDir === undefined ? "the temp dirs" : `its own temp dir (${tempDir}, $TMPDIR in the shell) but not /tmp`}; anything else needs the owner to add it to this group's sandbox config. Do not retry with a different spelling of the path.`;
 }
 
 /**

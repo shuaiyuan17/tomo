@@ -17,6 +17,7 @@ import { expandTilde } from "./bash-write-targets.js";
 import { callGroupPathDenial, groupPathDenial, groupPathDenialReason, groupPathPolicy, permanentGrantDenial, type GroupPathPolicy } from "./group-fs-policy.js";
 import type { BarredGroupAccess, BarredGroupAccessFor } from "../permissions/group-policy.js";
 import { isMcpCall, mcpDenial, projectMcpServers } from "./mcp-access.js";
+import { groupTempDir } from "./group-temp.js";
 import { policyPathProblem } from "../permissions/policy-config.js";
 import { placesFor } from "../permissions/policy-places.js";
 import type { PermissionAssessment } from "../permissions/broker.js";
@@ -376,7 +377,7 @@ export function privateMemoryGate(
       const sandboxed = sandboxedShellInput(call, {
         settingsFiles,
         pluginDirs: pluginDirs(),
-      }, groupPolicy(group?.access.files, dataCtx.dataDirs, group?.key, { ownGroupKey: ownGroup, localhost: group?.access.localhost === true }));
+      }, groupPolicy(group?.access.files, dataCtx.dataDirs, group?.key, { ownGroupKey: ownGroup, localhost: group?.access.localhost === true }, ownTempDirFor(reason, ownGroup ?? sessionKey)));
       if (sandboxed) {
         noteCall(sandboxed.original);
         log.info(
@@ -423,11 +424,12 @@ export function privateMemoryGate(
       // An unsandboxed group keeps the guards above and nothing more.
       const group = groupAccessFor(reason, sessionKey, accessFor, steering);
       if (group?.access.files.everywhere) return ALLOW;
-      const denial = callGroupPathDenial(call, config.workspaceDir, groupPolicy(group?.access.files, dataCtx.dataDirs, group?.key));
+      const policy = groupPolicy(group?.access.files, dataCtx.dataDirs, group?.key, undefined, ownTempDirFor(reason, ownGroup ?? sessionKey));
+      const denial = callGroupPathDenial(call, config.workspaceDir, policy);
       if (!denial) return ALLOW;
       noteCall(`${call.name} ${toolPathOf(call.input)}`.trim());
       log.warn({ key: sessionKey, tool: call.name, bar: reason }, "Blocked a file-tool call outside the group path policy");
-      return deny(groupPathDenialReason(denial));
+      return deny(groupPathDenialReason(denial, policy.tempDir));
     }
     log.warn(
       { key: sessionKey, tool: call.name, bar: reason },
@@ -575,7 +577,7 @@ export function attachmentBarredFor(
   if (isOtherGroupMemoryAccess("Read", { file_path: path }, groupCtx)) return true;
   const group = groupAccessFor(bar, sessionKey, accessOf, scopedCallerKey);
   if (group?.access.files.everywhere) return false;
-  return groupPathDenial("Read", { file_path: expandTilde(path) }, config.workspaceDir, groupPolicy(group?.access.files, undefined, group?.key)) !== null;
+  return groupPathDenial("Read", { file_path: expandTilde(path) }, config.workspaceDir, groupPolicy(group?.access.files, undefined, group?.key, undefined, ownTempDirFor(bar, ownGroup))) !== null;
 }
 
 /** Is `path` the folder `rel` under memory/, named as it is or by its real location, and no link itself (or not made yet)? */
@@ -594,9 +596,10 @@ function isMemoryFolderItself(path: string, rel: string): boolean {
  * group's reach for `access`, never grantable to any group, or worth asking
  * the owner about? Judged by the same policy the guard applies, so "already
  * allowed" means the next call really succeeds and "ask" means it really
- * would not.
+ * would not. `onItsOwnSession`: not summoned; the two differ in their temp
+ * directories.
  */
-export function assessGroupPermission(groupAccess: BarredGroupAccess | undefined, path: string, access: "read" | "write", groupKey?: string): PermissionAssessment {
+export function assessGroupPermission(groupAccess: BarredGroupAccess | undefined, path: string, access: "read" | "write", groupKey?: string, onItsOwnSession = false): PermissionAssessment {
   // Another group's memory folder, before anything else: the file tools
   // refuse it whatever the group's settings (the guard's other-group check runs
   // before its unsandboxed one), a sandboxed shell's profile denies it, and
@@ -610,7 +613,7 @@ export function assessGroupPermission(groupAccess: BarredGroupAccess | undefined
     return { verdict: "never", reason: `${path} is another group chat's memory folder, which no group may be granted` };
   }
   if (groupAccess?.files.everywhere) return { verdict: "allowed" };
-  const policy = groupPolicy(groupAccess?.files, undefined, groupKey);
+  const policy = groupPolicy(groupAccess?.files, undefined, groupKey, undefined, onItsOwnSession ? ownTempDirFor("group-session", groupKey) : undefined);
   // What could never be saved is not put to the owner.
   const problem = groupAccess?.files.checked ? policyPathProblem(path, access, placesFor(config, { deep: true })) : null;
   if (problem) return { verdict: "never", reason: problem.message };
@@ -618,6 +621,11 @@ export function assessGroupPermission(groupAccess: BarredGroupAccess | undefined
   if (never) return { verdict: "never", reason: never };
   const denial = groupPathDenial(access === "write" ? "Write" : "Read", { file_path: path }, config.workspaceDir, policy);
   return denial === null ? { verdict: "allowed" } : { verdict: "ask" };
+}
+
+/** The temp directory of a group's own session or task (null: none could be made); undefined on a summoned turn, which has the shared ones. */
+function ownTempDirFor(bar: PrivateMemoryBar, groupKey: string | undefined): string | null | undefined {
+  return bar === "group-session" ? groupKey === undefined ? null : groupTempDir(groupKey) : undefined;
 }
 
 /** The group path policy for this turn, from config and the group's directories. */
@@ -629,6 +637,8 @@ export function groupPolicy(
    *  folder but `ownGroupKey`'s (all of them when it is undefined). The
    *  file tools judge other groups' folders in the guard instead. */
   shell?: { ownGroupKey: string | undefined; localhost?: boolean },
+  /** {@link ownTempDirFor}. */
+  ownTempDir?: string | null,
 ): GroupPathPolicy {
   const policy = groupPathPolicy({
     workspaceDir: config.workspaceDir,
@@ -639,6 +649,7 @@ export function groupPolicy(
     ...(files ? { entry: { extraRead: files.read, extraWrite: files.write, deny: files.deny ?? [] } } : {}),
     ...(files?.checked ? { checked: placesFor(config) } : {}),
     groupKey,
+    ...(ownTempDir !== undefined ? { ownTempDir } : {}),
     ...(shell ? {
       groupsMemoryDir: join(MEMORY_DIR, GROUPS_MEMORY_SUBDIR),
       ...(shell.ownGroupKey !== undefined ? { ownGroupMemoryDir: join(MEMORY_DIR, groupMemoryDir(shell.ownGroupKey)) } : {}),

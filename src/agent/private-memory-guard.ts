@@ -204,8 +204,8 @@ export const MONITOR_TOOL = "Monitor";
  * None of them is needed in a group; tomo's own `schedule_create`, which
  * records the caller's scope, is the way to schedule from one.
  *
- * (Background subagents and background shells started by a summoned turn are
- * a separate, architectural problem — audit P0-4 — tracked in its own PR.)
+ * (A background subagent keeps the audiences of the turn that started it,
+ * subagent-audiences.ts; a background shell keeps its sandbox.)
  *
  * Returns the denial text, or null when the call may proceed.
  */

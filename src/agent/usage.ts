@@ -10,7 +10,7 @@ import { inheritedEnv } from "../child-env.js";
 // everything this module used to export is still exported from here.
 export { keychainErrorMessage } from "./usage-credentials.js";
 export { formatCountdown, formatReset, formatUsageReport, subscriptionLabel, usageWindows } from "./usage-format.js";
-export type { UsageResponse, UsageWindowView } from "./usage-format.js";
+export type { UsageResponse } from "./usage-format.js";
 
 const USAGE_ENDPOINT = "https://api.anthropic.com/api/oauth/usage";
 const OAUTH_BETA = "oauth-2025-04-20";

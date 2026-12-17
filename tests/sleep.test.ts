@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { sleepSync } from "../src/sleep.js";
-import { sleepMs } from "../src/lcm/compact.js";
+import { sleepMs } from "../src/lcm/transcript-io.js";
 
 describe("sleepSync", () => {
   it("blocks the calling thread for the requested time", () => {

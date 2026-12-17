@@ -18,13 +18,6 @@ import {
   sweepStaleStagingFiles, type SdkEntry, type SdkEvent,
 } from "./transcript-io.js";
 
-// The transcript file IO helpers live in transcript-io.ts; they stay importable
-// from here, where they used to be defined.
-export {
-  drainOldInodeAfterRename, readSinceOffset, readSinceOffsetFromFd, readWholeFile,
-  readWholeFileFromFd, sleepMs, sweepStaleStagingFiles, type SdkEntry,
-} from "./transcript-io.js";
-
 /**
  * How many of the last removed uuids a summary remembers (`compactedTail`).
  * What a CLI with the session open can still name as a parent is its current

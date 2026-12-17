@@ -27,7 +27,7 @@ import type { ManagedRepoState } from "../subsessions/types.js";
 import type { TaskToolDefinition } from "./tools.js";
 import { repoKey, validBranchName, repoCredentialName, type ManagedRepoEntry } from "./repo-names.js";
 
-export { REPO_RE, repoCredentialName, repoKey, validBranchName, type ManagedRepoEntry } from "./repo-names.js";
+export { repoCredentialName, repoKey, validBranchName, type ManagedRepoEntry } from "./repo-names.js";
 
 /** A write task's own branch: tomo/<task id>-<slug of its title> (6 hex when the title has no latin words). */
 export function pushBranchFor(taskId: string, title: string, nonce = randomBytes(3).toString("hex")): string {

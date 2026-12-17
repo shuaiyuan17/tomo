@@ -13,7 +13,10 @@ import { PRIVATE_MEMORY_SUBDIR } from "./private-memory.js";
 /**
  * Sizes, as lines or UTF-8 bytes, whichever is reached first (KB = 1024).
  * The two cores (MEMORY.md, private/MEMORY.md) have a soft budget and a hard
- * limit; every other memory file has a hard limit only.
+ * limit; every other memory file has a hard limit only. Over the soft one the
+ * whole core still goes into the prompt, and the owner's DM prompt says so
+ * (memoryBudgetReminder); only past the hard one is it cut, and the cut says
+ * where (fitMemoryIndex).
  */
 export const MEMORY_SOFT_LINES = 200;
 export const MEMORY_SOFT_KB = 16;

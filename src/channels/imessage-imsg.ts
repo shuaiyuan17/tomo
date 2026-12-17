@@ -23,18 +23,6 @@ import { startTypingLoop } from "./typing-loop.js";
 import { DEFAULT_INBOUND_WATCHDOG_INTERVAL_MS, ImsgInboundWatchdog, newestInboundRowAfter } from "./imsg-inbound-watchdog.js";
 import { composeInboundText, parseWatchRowCommand, readWatchRowFields, type ImsgWatchRowFields } from "./imsg-watch-row.js";
 
-export type { ImsgChannelConfig } from "./imsg-channel-config.js";
-export type { ImsgCapabilities } from "./imsg-rpc.js";
-export {
-  DEFERRED_ATTACHMENT_POLL_INTERVAL_MS,
-  DEFERRED_ATTACHMENT_TIMEOUT_MS,
-  DEFERRED_CHECK_STOP_WAIT_MS,
-  DEFERRED_FOLLOWUP_DISPATCH_TIMEOUT_MS,
-  MAX_DEFERRED_ATTACHMENT_WATCHES,
-  MESSAGE_CONVERSION_BUDGET_MS,
-  shortOfDeclaredSize,
-} from "./imsg-inbound-attachments.js";
-
 const TEXT_CHUNK_LIMIT = 4000;
 /**
  * A grouped send with files waits for imsg to stage them and to see the sent

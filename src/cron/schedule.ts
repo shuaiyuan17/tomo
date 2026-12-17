@@ -6,6 +6,7 @@
 import { Cron } from "croner";
 import type { CronJob, CronSchedule, InterruptedRun } from "./types.js";
 import { errorMessage } from "../error-text.js";
+import { isTaskSessionKey } from "../sessions/keys.js";
 
 /**
  * Default staleness window for a ONE-SHOT (see staleWindowMs). A one-shot has
@@ -74,14 +75,16 @@ export function schedulePeriodMs(schedule: CronSchedule, slotMs?: number): numbe
  * `slotMs` is the run being judged (defaults to the job's nextRunAt).
  */
 export function staleWindowMs(
-  job: Pick<CronJob, "staleAfterMs" | "schedule" | "deleteAfterRun"> & { nextRunAt?: number | null },
+  job: Pick<CronJob, "staleAfterMs" | "schedule" | "deleteAfterRun"> & { nextRunAt?: number | null; sessionKey?: string },
   slotMs: number | undefined = job.nextRunAt ?? undefined,
 ): number {
   const own = job.staleAfterMs;
   if (typeof own === "number" && Number.isFinite(own) && own >= 0) {
     return own > 0 && isSingleFire(job) ? Math.max(own, ONE_SHOT_STALE_MIN_MS) : own;
   }
-  if (isSingleFire(job)) return ONE_SHOT_STALE_AFTER_MS;
+  // A sub-session's check-back is no reminder for a person: it wakes a task that
+  // waits, and late it still does its work. Skipped, the task could sleep on.
+  if (isSingleFire(job)) return isTaskSessionKey(job.sessionKey ?? "") ? 0 : ONE_SHOT_STALE_AFTER_MS;
   const period = schedulePeriodMs(job.schedule, slotMs);
   if (period === null || period > CATCH_UP_PERIOD_MS) return 0;
   return Math.min(STALE_WINDOW_MAX_MS, Math.max(STALE_WINDOW_MIN_MS, Math.floor(period / 2)));

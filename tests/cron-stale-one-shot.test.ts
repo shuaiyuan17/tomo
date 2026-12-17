@@ -122,6 +122,45 @@ describe("a one-shot missed while Tomo was down", () => {
     expect(job()).toBeUndefined();
   });
 
+  it("run after all and kept (once: false), it no longer reads as skipped", async () => {
+    missedBy(24 * HOUR, { deleteAfterRun: false });
+    await boot().poll();
+    await settle();
+    expect(job()!.lastSkippedAt).toBeGreaterThan(0);
+    new CronStore(TEST_PATH).setEnabled(job()!.id, true);
+    await boot().poll();
+    expect(job()).toMatchObject({ enabled: false, lastStatus: "ok", lastSkippedAt: null });
+  });
+
+  it("a sub-session's check-back still wakes its task, however late, unless it was given a window", async () => {
+    missedBy(24 * HOUR, { sessionKey: "task:s1" });
+    const tomo = boot();
+    await tomo.poll();
+    expect(tomo.fired).toHaveBeenCalledTimes(1);
+    vi.setSystemTime(START);
+    missedBy(24 * HOUR, { sessionKey: "task:s1", staleAfterMs: HOUR });
+    const again = boot();
+    await again.poll();
+    expect(again.fired).not.toHaveBeenCalled();
+  });
+
+  it("a run still going when its window ends is not skipped under itself", async () => {
+    missedBy(0);
+    let finish = (_ok: boolean): void => {};
+    const tomo = boot({ turn: () => new Promise((resolve) => { finish = resolve; }) });
+    const running = tomo.poll();
+    await waitFor(() => expect(tomo.fired).toHaveBeenCalledTimes(1));
+    vi.setSystemTime(Date.now() + 3 * HOUR);
+    await tomo.poll();
+    await settle();
+    expect(job()).toMatchObject({ enabled: true });
+    expect(tomo.told).toHaveLength(0);
+    finish(true);
+    await running;
+    expect(tomo.fired).toHaveBeenCalledTimes(1);
+    expect(job()).toBeUndefined();
+  });
+
   it("a failed run's retry is not a missed run: it still comes, however late Tomo is back", async () => {
     missedBy(0);
     await boot({ turn: async () => false }).poll();

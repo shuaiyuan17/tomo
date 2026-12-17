@@ -378,7 +378,7 @@ export class CronScheduler {
           jobName: name,
           onShutdown: (kind) => { shutdown = kind; },
           // Waiting for the owner's session, the run has not started: on disk
-          // the job is due (a crash then runs it, not parks it as interrupted), and this
+          // the job is due (after a crash it runs if still inside its window; it is not parked as interrupted), and this
           // process keeps it out of the scan through `inFlight`.
           whileWaiting: {
             release: () => {

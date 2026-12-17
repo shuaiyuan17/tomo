@@ -73,7 +73,7 @@ export interface CronJob {
    * (always catch up).
    */
   staleAfterMs?: number;
-  /** When a run of this job was last skipped as stale (informational). */
+  /** When a run of this job was last skipped as stale (informational). Cleared when a one-shot is turned back on. */
   lastSkippedAt?: number | null;
   /**
    * When a one-shot's dispatched run was last given back unrun (it waits for

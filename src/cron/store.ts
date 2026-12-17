@@ -204,8 +204,11 @@ export class CronStore {
         const next = computeNextRun(job.schedule, now);
         job.nextRunAt = job.schedule.kind === "at" && next === null ? now : next;
         if (job.schedule.kind === "at") delete job.retryCount;
-        // A skipped one-shot someone turned back on needs no "it was skipped" any more.
-        if (isSingleFire(job) && job.skipNotice != null) job.skipNotice = null;
+        // A skipped one-shot someone turned back on is not a skipped one any more.
+        if (isSingleFire(job) && job.lastSkippedAt != null) {
+          job.lastSkippedAt = null;
+          job.skipNotice = null;
+        }
         // Whoever re-enabled it has seen it; a later interruption is news again.
         if (job.interruptNotifiedAt != null) job.interruptNotifiedAt = null;
         // Re-enabling adjudicates an interrupted run that recovery has ALREADY

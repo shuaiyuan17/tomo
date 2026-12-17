@@ -103,7 +103,7 @@ export function buildCronTools(
         ),
         staleAfter: z.string().min(1).max(20).optional().describe(
           'How late a missed run (Tomo was down) may still fire, e.g. "30m", "6h"; a run missed by more is skipped and the owner is told (a recurring job waits for its next slot; a one-shot does not run and is left disabled). "0" = always catch up (use for backups and anything that must not be skipped). '
-            + "Default: half the period, at most 12h, for daily-or-shorter jobs; longer periods always catch up; 2h for one-shots (at least 1m). An interrupted run is never re-run, whatever this says; a failed one-shot's retries are not affected by it.",
+            + "Default: half the period, at most 12h, for daily-or-shorter jobs; longer periods always catch up; 2h for one-shots (at least 1m), except a sub-session's own check-back, which always catches up. An interrupted run is never re-run, whatever this says; a failed one-shot's retries are not affected by it.",
         ),
       },
       async ({ name, schedule, message, session, once, staleAfter }) => {
@@ -216,7 +216,7 @@ export function buildCronTools(
         "Returns an array; each entry includes id, name, lifecycle (`once`|`recurring`), enabled, schedule, message, sessionKey, nextRunAt, lastStartedAt, lastRunAt, lastStatus, and staleAfterMs (the catch-up window: a run missed by more is skipped; 0 = always catch up), and lastSkippedAt (when a run was last skipped that way). Times are ISO-8601 in UTC.",
         "",
         "`lastStatus: \"interrupted\"` means a run was dispatched but the daemon restarted before it finished — the work may be partly done. It is not re-fired: a one-shot is left disabled (use `schedule_enable` to run it again, and only after checking whether the task actually completed); a recurring job is not disabled for it and, if still enabled, waits for its next slot.",
-        "A one-shot that is disabled with a `lastSkippedAt` was missed by more than its window and did not run; the owner has been or will be told. `schedule_enable` runs it now if it is still wanted.",
+        "A one-shot that is disabled with a `lastSkippedAt` was missed by more than its window and did not run; the owner has been or will be told. If it is still wanted, `schedule_enable` runs a dated one right away; one on a cron pattern waits for its next slot.",
         "`lastStatus: \"empty\"` means the run finished but its turn ended with no reply text (not a deliberate NO_REPLY) — scheduled like ok, worth a look.",
         "",
         "Scoped to this session: only tasks this conversation may manage are listed. If others exist, a trailing line says how many — nothing else about them. A task with an empty `sessionKey` is an orphan that fires into no conversation; it shows up here for the owner's DM so it can be cleaned up rather than staying invisible and still running.",

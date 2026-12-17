@@ -77,8 +77,12 @@ function upgrade(without?: RegExp): void {
   rewrite(join(assets, "index.html"));
   if (without) for (const name of readdirSync(dir)) if (without.test(name)) rmSync(join(dir, name));
 }
-/** Nor is there a copy of the old one (an upgrade from a version that kept none, or a page open for weeks). */
-const forgetKept = () => rmSync(kept, { recursive: true, force: true });
+/**
+ * Nor is there a copy of the old one (an upgrade from a version that kept none, or a page open for weeks).
+ * Moved away in one step, not deleted file by file: the server copies the bundle a second time two seconds
+ * after its first page (NEW_BUNDLE_SETTLE_MS, src/web/child.ts), and would write into a folder half gone.
+ */
+const forgetKept = () => renameSync(kept, `${kept}-forgotten`);
 const draft = () => page.getByRole("textbox", { name: "Message Tomo" });
 const nav = (name: string) => page.getByRole("button", { name, exact: true }).first();
 const notice = () => page.getByText("didn't load. Reload the page");

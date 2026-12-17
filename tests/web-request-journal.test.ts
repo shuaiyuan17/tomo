@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { randomUUID } from "node:crypto";
 import { appendFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { WebChannel } from "../src/channels/web.js";
 import { WatchBus } from "../src/watch/bus.js";
 import { PAYLOAD_KEYS, WebRequestJournal } from "../src/web/request-journal.js";
@@ -214,18 +214,19 @@ describe("owner notice for interrupted requests", () => {
 
 describe("snapshot", () => {
   it("always carries every interrupted request awaiting the owner, past the 128-request window", async () => {
-    const ids: string[] = [];
-    const first = run();
-    for (let i = 0; i < 30; i++) { const requestId = randomUUID(); ids.push(requestId); await first.channel.receive({ requestId, text: `lost ${i}` }); }
-    const next = run();
-    for (let i = 0; i < 200; i++) {
-      const requestId = randomUUID();
-      await next.channel.receive({ requestId, text: `fine ${i}` });
-      next.bus.publish({ type: "turn.end", sessionKey: "dm:owner", requestId, source: "user", ok: true, durationMs: 1 });
-    }
-    const shown = new Set(next.channel.snapshot().requests.map((r) => r.requestId));
-    expect(ids.every((id) => shown.has(id))).toBe(true);
-    expect(shown.size).toBeLessThanOrEqual(128 + 30);
+    // Written straight to the file, as an earlier run left it: sent one by one, each
+    // record is flushed to the disk, and several hundred flushes take seconds on a busy one.
+    const recv = (id: string, text?: string) => ({ op: "recv", id, digest: `digest of ${id}`, ts: Date.now(), ...(text ? { text } : {}) });
+    const lost = Array.from({ length: 30 }, () => randomUUID());
+    const fine = Array.from({ length: 200 }, () => randomUUID());
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, [
+      ...lost.map((id) => recv(id, "lost")),
+      ...fine.flatMap((id) => [recv(id), { op: "state", id, state: "completed" }]),
+    ].map((record) => `${JSON.stringify(record)}\n`).join(""));
+    const shown = new Set(run().channel.snapshot().requests.map((r) => r.requestId));
+    expect(lost.every((id) => shown.has(id))).toBe(true);
+    expect(shown.size).toBe(128);
   });
 
   it("keeps none of the payload fields once a request settles, on disk or after a reload", () => {

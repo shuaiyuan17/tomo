@@ -29,6 +29,14 @@ vi.mock("../src/config.js", async () => (await import("./helpers/agent-mocks.js"
 vi.mock("../src/workspace/index.js", async () => (await import("./helpers/agent-mocks.js")).workspaceModuleMock());
 vi.mock("@anthropic-ai/claude-agent-sdk", async () => (await import("./helpers/agent-mocks.js")).sdkModuleMock());
 vi.mock("../src/logger.js", async () => (await import("./helpers/agent-mocks.js")).loggerModuleMock());
+// No time limit on the search: whether a turn may search the groups is the
+// question here, and a machine that stalls for the few hundred milliseconds
+// one gets would answer it with "stopped before it got there". The limit has
+// its own tests, on a clock of their own (recall-scope-all.test.ts).
+vi.mock("../src/sessions/transcript-search.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../src/sessions/transcript-search.js")>();
+  return { ...actual, RECALL_SCAN_BUDGET: { ...actual.RECALL_SCAN_BUDGET, maxMs: Infinity } };
+});
 
 import {
   Agent,

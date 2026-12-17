@@ -53,7 +53,7 @@ The same path policy applies to `Read`/`Write`/`Edit`/`Grep`/`Glob` and to `MEDI
 
 ## Group policies (`groupPolicies`)
 
-What one group may do, in one place: a preset, single settings, or a preset with single settings over it. A group you don't name keeps the limits above.
+What one group may do, in one place (set it here, or in the web UI under Study → [Groups](web-ui.md)): a preset, single settings, or a preset with single settings over it. A group you don't name keeps the limits above.
 
 ```json
 {
@@ -131,7 +131,7 @@ Before this setting, groups had every server. If that takes some away from a gro
 
 **When it counts.** An edit applies from the group's next tool call, without a restart (an MCP server you open: see above); a command already running keeps what it started with. Preset `owner`, added or removed, waits for a restart, as `groupFullAccess` does. If the file cannot be used, whichever of its group settings is wrong, every group keeps what was in force and you get a message saying what is wrong (when a group next uses a tool). At a start, Tomo refuses to run with a mistake in what is written, as with any invalid setting. If only the disk has changed since (a directory is now a link to somewhere it may not be, or a link is broken), it starts and tells you: a `files.read` or `files.write` directory is left out, and a group whose `files.deny` can't be held has no shell and no file access until that is put right and Tomo restarted.
 
-**With the older settings.** `groupSandbox`, `groupShellAllowlist` and `groupFullAccess` work as before. One group may not be named both here and in one of them: whichever won, the other would go on saying something untrue, so it is refused. Move a group over by deleting it there (the web API does both in one write and says first what changes). A revoke closes the directory at once, also while the file cannot be read; in that case it tells you the file was not changed, and you take the directory out there. An Always allow is written to `groupPolicies` for a group named here, and to `groupSandbox` for any other. A group on preset `owner` cannot hold one (nothing to add to), so on a turn another chat has a part in, only Allow once works.
+**With the older settings.** `groupSandbox`, `groupShellAllowlist` and `groupFullAccess` work as before. One group may not be named both here and in one of them: whichever won, the other would go on saying something untrue, so it is refused. Move a group over by deleting it there (the web UI does both in one write and says first what changes). A revoke closes the directory at once, also while the file cannot be read; in that case it tells you the file was not changed, and you take the directory out there. An Always allow is written to `groupPolicies` for a group named here, and to `groupSandbox` for any other. A group on preset `owner` cannot hold one (nothing to add to), so on a turn another chat has a part in, only Allow once works.
 
 **A group's tasks and turns several chats share** get none of a group's directories, localhost or unsandboxed shell, and keep every one of its limits (`shell: "off"`, `files.deny`). When either of two groups has a policy, neither may start a turn in the other's chat (`send_message` in delegate mode is refused, direct mode works).
 

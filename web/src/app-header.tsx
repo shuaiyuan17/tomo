@@ -1,5 +1,5 @@
 import { memo, type ReactNode, type Ref } from "react";
-import { ListChecks, MessageCircle, Monitor, PanelLeft, Search } from "lucide-react";
+import { ListChecks, MessageCircle, Monitor, PanelLeft, Search, ShieldCheck } from "lucide-react";
 import { AnimatePresence, m } from "motion/react";
 import { Button } from "@/components/ui/button";
 import { RollingCount } from "@/components/ui/icon-swap";
@@ -44,7 +44,7 @@ const COMMAND_SHORTCUT = typeof navigator !== "undefined" && /Mac|iPhone|iPad/i.
  * (quick jump, the conversation beside Home's room, Tasks, the screen) with
  * the connection state.
  */
-export const AppHeader = memo(function AppHeader({ headerRef, title, menu, chat, tasks, screen, onCommand, connection }: {
+export const AppHeader = memo(function AppHeader({ headerRef, title, menu, chat, tasks, screen, permissions, onCommand, connection }: {
   headerRef: Ref<HTMLElement>;
   /** Where you are: the page's name, or the group being read. */
   title: string;
@@ -54,6 +54,8 @@ export const AppHeader = memo(function AppHeader({ headerRef, title, menu, chat,
   tasks: Toggle & { running: number };
   /** Offered with the owner conversation only. */
   screen?: Toggle;
+  /** While a group is read: where its permissions are set, a link into the Study. */
+  permissions?: string;
   /** Opens the `⌘K` quick-jump command palette. */
   onCommand?: () => void;
   connection: ReturnType<typeof useWeb>["connection"];
@@ -84,6 +86,9 @@ export const AppHeader = memo(function AppHeader({ headerRef, title, menu, chat,
         <MessageCircle strokeWidth={1.75} />
         {chat.unread && <span aria-hidden="true" data-testid="chat-unread" className="absolute top-1 right-1 size-2 rounded-full bg-primary ring-2 ring-background" />}
       </ToggleButton>}
+      {permissions && <Tip label={t("header.permissions")} side="bottom">
+        <Button asChild variant="ghost" size="icon" className={toggleClass}><a href={permissions} aria-label={t("header.permissions")}><ShieldCheck strokeWidth={1.75} /></a></Button>
+      </Tip>}
       <ToggleButton toggle={tasks} controls="tasks-rail" title={t("header.tasks")} label={tasks.running ? t("header.tasksRunning", { count: tasks.running }) : t("header.tasks")}>
         <ListChecks strokeWidth={1.75} />
         <AnimatePresence initial={false}>{tasks.running > 0 && <m.span key="badge" aria-hidden="true" data-testid="tasks-badge"

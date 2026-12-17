@@ -167,7 +167,10 @@ function seedWorkspace(store: SessionStore): string {
     notes: { command: "notes-mcp", args: ["--stdio"], timeout: 30 },
     search: { url: "https://search.example/mcp" },
     weather: { cmd: "weather-mcp" },
-  } }));
+  },
+  // The Study's Groups page: one group with a policy, one still on the older settings, one with none.
+  groupPolicies: { "telegram:-100111": { files: { write: ["~/Projects/trip"], read: ["~/Documents/topo"] }, mcpServers: ["calendar"] } },
+  groupSandbox: { groups: { "telegram:-2": { extraRead: ["~/Documents/books"] } } } }));
 
   // The Study's Todos tab: one item per section, one due, one out of snoozes, one of a group, and a short done log.
   const todos = new TodoStore(resolve(mockConfig.tomoHome, "data", "todos"), DEFAULT_TODOS);
@@ -513,6 +516,7 @@ async function boot(options: { conversation: boolean }): Promise<void> {
     mcpOAuth: () => [{ name: "calendar", oauth: "login-required" }],
     mcpReconnect: async () => "reconnected",
     mcpLogin: { start: async () => ({ url: "about:blank#authorize", reused: false }), complete: async () => ({ status: "completed", server: "calendar" }) },
+    groupPolicyPage: theAgent.groupPolicyPage,
     // Writes nothing: the gallery's config.json stays as seeded.
     mcpEdit: (edit) => edit.op === "add" ? { ok: true, names: Object.keys(edit.servers) } : { ok: true, names: [edit.name] },
 
@@ -965,7 +969,7 @@ async function chromeSteps(page: Page, vp: Viewport, theme: Theme): Promise<void
       await snap({ target: group });
     } finally { await group.close(); }
   });
-  for (const tab of ["todos", "memory", "context", "model", "cost", "cron", "mcp", "skills", "config"]) {
+  for (const tab of ["todos", "memory", "context", "model", "cost", "cron", "mcp", "skills", "groups", "config"]) {
     await s("study", tab, async (snap) => {
       await page.goto(`${url}/#study/${tab}`);
       await page.waitForTimeout(900);
@@ -983,6 +987,15 @@ async function chromeSteps(page: Page, vp: Viewport, theme: Theme): Promise<void
       await page.getByTestId("machine-tomo").waitFor();
       await snap();
     } finally { await page.unroute("**/api/v1/machine"); await page.setViewportSize(VIEWPORTS[vp]); }
+  });
+  await s("study", "groups-conflict", async (snap) => {
+    await page.goto(`${url}/#study/groups`);
+    const editor = page.getByTestId("group-editor");
+    await editor.getByRole("button", { name: "More" }).click();
+    await editor.getByRole("switch", { name: "Services on this Mac" }).click();
+    await editor.locator("[data-note=memoryLocalhost]").evaluate((el) => el.scrollIntoView({ block: "center" }));
+    await snap();
+    await page.getByRole("button", { name: "Cancel" }).filter({ visible: true }).first().click();
   });
   await s("study", "mcp-tools", async (snap) => {
     await page.goto(`${url}/#study/mcp`);

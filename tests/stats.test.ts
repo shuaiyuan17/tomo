@@ -188,4 +188,49 @@ describe("computeContextStats", () => {
     expect(stats.totalTokens).toBe(estimateTokens(thinking));
     expect(stats.sections[0].type).toBe("conversation");
   });
+
+  describe("sections", () => {
+    let clock = 0;
+    const at = () => new Date(Date.UTC(2026, 3, 30, 12, 0, clock++)).toISOString();
+    const says = (type: "user" | "assistant", tokens = 1) => ({ type, timestamp: at(), message: { content: [{ type: "text", text: "x".repeat(tokens * 4) }] } });
+    const uses = (...names: string[]) => ({ type: "assistant", timestamp: at(), message: { content: names.map((name) => ({ type: "tool_use", name, input: {} })) } });
+    const result = (tokens = 1) => ({ type: "user", timestamp: at(), message: { content: [{ type: "tool_result", content: "x".repeat(tokens * 4) }] } });
+    const sections = (events: object[]) => {
+      write(events);
+      return computeContextStats(sessionId, sdkSessionsDir)!.sections.map(({ id, fromIdx, toIdx, type, toolsUsed }) => ({ id, fromIdx, toIdx, type, toolsUsed }));
+    };
+    const BIG = 3_000; // tokens: no longer small
+
+    it("cuts where tools start and where the owner writes again, not at the assistant's own text in between", () => {
+      expect(sections([
+        says("user", BIG), says("assistant"),
+        uses("Read"), result(BIG), says("assistant"), uses("Grep"), result(),
+        says("user", BIG),
+      ])).toEqual([
+        { id: 1, fromIdx: 0, toIdx: 1, type: "conversation", toolsUsed: [] },
+        { id: 2, fromIdx: 2, toIdx: 6, type: "tool_ops", toolsUsed: ["Read:1", "Grep:1"] },
+        { id: 3, fromIdx: 7, toIdx: 7, type: "conversation", toolsUsed: [] },
+      ]);
+    });
+
+    it("takes a small section of another type into the one before it, which is mixed from then on, and adds its tools up", () => {
+      expect(sections([
+        uses("Read", "Grep"), result(BIG),
+        says("user"),
+        uses("Grep", "Grep", "Bash"), result(),
+        says("user", BIG),
+      ])).toEqual([
+        { id: 1, fromIdx: 0, toIdx: 4, type: "mixed", toolsUsed: ["Grep:3", "Read:1", "Bash:1"] },
+        { id: 2, fromIdx: 5, toIdx: 5, type: "conversation", toolsUsed: [] },
+      ]);
+    });
+
+    it("merges a big section into a small one before it only when both are of one type", () => {
+      const smallMixed = [says("user"), uses("Read"), result(), says("user")];
+      // Two tool messages in five: mixed as it stands.
+      const bigMixed = [uses("Read"), result(), says("assistant"), says("assistant"), says("assistant", BIG)];
+      expect(sections([...smallMixed, ...bigMixed]).map((s) => s.type)).toEqual(["mixed"]);
+      expect(sections([...smallMixed, uses("Read"), result(BIG)]).map((s) => s.type)).toEqual(["mixed", "tool_ops"]);
+    });
+  });
 });

@@ -2808,7 +2808,7 @@ export class Agent {
       gate: this.subagentAudiences.gate(sessionKey, (call) => call.kind === "mcp" && call.server === BUILT_IN_MCP_SERVER),
       started: (agentId: string) => { this.subagentAudiences.started(sessionKey, agentId); },
       matched: (callId: string | undefined, agentId: string) => { this.subagentAudiences.matched(sessionKey, callId, agentId); },
-      answered: (callId: string) => { this.subagentAudiences.answered(sessionKey, callId); },
+      answered: (callId: string, failed: boolean) => { this.subagentAudiences.answered(sessionKey, callId, failed); },
     };
   }
 

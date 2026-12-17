@@ -55,6 +55,8 @@ interface Launch {
   callId: string | undefined;
   audiences: string[];
   name?: string;
+  /** An `Agent` call: an answer that is not an error means an agent did come of it. */
+  always?: boolean;
   /** Set on a message to an agent, which may resume it: who it is for (an id, or a name). */
   to?: string;
   at: number;
@@ -129,7 +131,8 @@ export class SubagentAudiences {
     if (this.foreignTo(sessionKey, entry.audiences).length > 0) return entry.audiences;
     // The owner's own (or their equal's), and no guess: a group that has the turn now did not start it.
     const owners = isDmSessionKey(sessionKey) && !this.unsettled.has(idOf(sessionKey, agentId));
-    return owners ? entry.audiences : undefined;
+    if (!owners) return undefined;
+    return entry.audiences.length === 1 ? entry.audiences : ["dm"];
   }
 
   /** {@link audiencesOf} as a registry in which that is the one live turn, so it is read by the rules of every other. */
@@ -185,9 +188,12 @@ export class SubagentAudiences {
   }
 
   /** The call `callId` has its result. The stream tells of the agents of a call before that, so any it has not told of are none. */
-  answered(sessionKey: string, callId: string): void {
+  answered(sessionKey: string, callId: string, failed: boolean): void {
     const launch = (this.launches.get(sessionKey) ?? []).find((l) => l.callId === callId);
-    if (launch) this.close(sessionKey, launch);
+    if (!launch) return;
+    // It started one, and the stream never said which: whoever may be that one stays held to it.
+    if (launch.always && !failed) this.launches.set(sessionKey, this.openLaunches(sessionKey).filter((l) => l !== launch));
+    else this.close(sessionKey, launch);
   }
 
   /** `launch` is accounted for: no other agent came of it. */
@@ -225,7 +231,7 @@ export class SubagentAudiences {
       if (startsAgents(call)) {
         const input = isRecord(call.input) ? call.input : {};
         const name = call.kind === "subagent" ? text(input.name) : undefined;
-        const launch: Launch = { callId, audiences: caller, ...(name ? { name } : {}), ...(call.name === SEND_MESSAGE ? { to: text(input.to) ?? "" } : {}), at: this.now() };
+        const launch: Launch = { callId, audiences: caller, ...(name ? { name } : {}), ...(call.kind === "subagent" ? { always: true } : {}), ...(call.name === SEND_MESSAGE ? { to: text(input.to) ?? "" } : {}), at: this.now() };
         this.launches.set(sessionKey, [...this.openLaunches(sessionKey), launch]);
       }
       return ALLOW;

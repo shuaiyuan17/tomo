@@ -136,7 +136,7 @@ function open(resume?: string): Session {
       const m = message as { type: string; subtype?: string; session_id?: string; task_id?: string; tool_use_id?: string; task_type?: string; origin?: unknown };
       if (m.subtype === "init") sessionId = m.session_id!;
       if (m.subtype === "task_started" && m.task_type === "local_agent") subagents.matched(DM, m.tool_use_id, m.task_id!);
-      if (m.type === "user") for (const block of (message as { message: { content: unknown } }).message.content as Array<{ type?: string; tool_use_id?: string }>) if (block?.type === "tool_result") subagents.answered(DM, block.tool_use_id!);
+      if (m.type === "user") for (const block of (message as { message: { content: unknown } }).message.content as Array<{ type?: string; tool_use_id?: string; is_error?: boolean }>) if (block?.type === "tool_result") subagents.answered(DM, block.tool_use_id!, block.is_error === true);
       if (m.type === "result") { if (m.origin === undefined) results.shift()?.(); else reports++; }
     }
   })().catch(() => {});

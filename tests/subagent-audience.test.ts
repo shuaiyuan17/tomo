@@ -57,7 +57,7 @@ describe("the record", () => {
     if (opts.stream !== "late" && opts.stream !== "never") r.matched(DM, tool_use_id, agent);
     r.started(DM, agent);
     if (opts.stream === "late") r.matched(DM, tool_use_id, agent);
-    if (opts.stream !== "never") r.answered(DM, tool_use_id);
+    if (opts.stream !== "never") r.answered(DM, tool_use_id, false);
     live = undefined;
   };
 
@@ -112,13 +112,26 @@ describe("the record", () => {
     expect(r.audiencesOf(DM, "o")).toEqual(["dm"]);
     r.started(DM, "w"); // a workflow's
     expect(r.audiencesOf(DM, "w")).toEqual([GROUP]);
-    r.answered(DM, skill);
+    r.answered(DM, skill, false);
     expect(r.audiencesOf(DM, "w")).toEqual(["dm"]);
     live = [GROUP];
     ask(r, "Skill", { skill: "x" });
     clock += 10 * 60_000;
     r.started(DM, "w2");
     expect(r.audiencesOf(DM, "w2")).toEqual([GROUP]); // the group has the turn, and nobody ran a workflow
+  });
+
+  it("a launch that succeeded with nothing from the stream keeps whoever may have come of it; one that failed does not", () => {
+    const r = open();
+    live = ["dm"];
+    ask(r, "Workflow", {});
+    for (const [agent, failed, expected] of [["a", false, [GROUP]], ["b", true, ["dm"]]] as const) {
+      live = [GROUP];
+      const { tool_use_id } = ask(r, "Agent", {});
+      r.started(DM, agent);
+      r.answered(DM, tool_use_id, failed);
+      expect(r.audiencesOf(DM, agent), agent).toEqual(expected);
+    }
   });
 
   it("a workflow's agents, which no launch announces, are the owner's, and take nobody else's launch", () => {
@@ -219,6 +232,8 @@ describe("the record", () => {
     start(r, [GROUP], "g");
     expect(r.audiencesOf(DM, "g")).toEqual([GROUP]);
     expect(ask(r, "mcp__x__y", {}, "g").allow).toBe(true);
+    start(r, [GROUP, "dm"], "batch");
+    expect(r.audiencesOf(DM, "batch")).toEqual(["dm"]);
     // Taken off the list, it is a group like any other again.
     expect(open().audiencesOf(DM, "g")).toEqual([GROUP]);
   });
@@ -418,7 +433,7 @@ describe("through the Agent, on every guard", () => {
     await stream(agent, DM, { type: "system", subtype: "task_started", task_type: "local_bash", task_id: "b1", tool_use_id: "toolu_y" });
     await stream(agent, DM, { type: "user", message: { role: "user", content: [{ type: "tool_result", tool_use_id: "toolu_x", content: "ok" }] } });
     expect(matched.mock.calls).toEqual([[DM, "toolu_x", "a1"]]);
-    expect(answered.mock.calls).toEqual([[DM, "toolu_x"]]);
+    expect(answered.mock.calls).toEqual([[DM, "toolu_x", false]]);
   });
 
   it("from a group's first turn on, an agent nobody is known for is not the owner's", async () => {

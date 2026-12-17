@@ -342,5 +342,8 @@ export interface Golden {
   scenarios: Record<string, Record<string, string[] | "*">>;
 }
 
+/** The variables that point a group's shell at its own temp directory (src/agent/group-temp.ts), as they stand in the command. */
+export const OWN_TEMP_ENV = /(?: '(?:TMPDIR|TMPPREFIX|DIRHELPER_USER_DIR_SUFFIX)=[^\n']*')+$/;
+
 /** `env ... sandbox-exec -p '<profile>' zsh -f -c -- '<command>'`, taken apart. */
-export const WRAPPED = /^([^\n']*) \/usr\/bin\/sandbox-exec -p '((?:[^']|'\\'')*)' (\/bin\/zsh -f -c -- '[\s\S]*)$/;
+export const WRAPPED = /^([^\n']*(?: '(?:TMPDIR|TMPPREFIX|DIRHELPER_USER_DIR_SUFFIX)=[^\n']*')*) \/usr\/bin\/sandbox-exec -p '((?:[^']|'\\'')*)' (\/bin\/zsh -f -c -- '[\s\S]*)$/;

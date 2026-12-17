@@ -50,11 +50,12 @@ import { fileURLToPath } from "node:url";
 import { sandboxPresence } from "./helpers/sandbox-exec.js";
 import { buildCorpus, NAMED_TOOLS, SEND_MESSAGE, type CorpusCase } from "./helpers/private-memory-corpus.js";
 import {
-  buildScenarios, enterScenario, GROUP, makeFixtureTree, releaseFixtureRoot, WRAPPED,
+  buildScenarios, enterScenario, GROUP, makeFixtureTree, OWN_TEMP_ENV, releaseFixtureRoot, WRAPPED,
   type Golden, type Scenario,
 } from "./helpers/private-memory-fixture.js";
 import type { GateDecision, ToolCall, ToolCallKind, ToolCaller } from "../src/runtime/tool-gate.js";
 
+import { sharedCliTempDir } from "../src/agent/group-temp.js";
 // The real module, for the fixture tree and the golden file: `node:fs` is mocked below.
 const realFs = createRequire(import.meta.url)("node:fs") as typeof import("node:fs");
 
@@ -110,7 +111,7 @@ const SYSTEM_DIRS = ["/usr", "/bin", "/sbin", "/System", "/Library", "/opt", "/p
 
 /** The root as the profile's regex rule spells it. */
 const rootInRegex = fx.root.replace(/[\\^$.|?*+()[\]{}"]/g, "\\$&");
-const unroot = (text: string): string => text.split(fx.root).join("<ROOT>").split(rootInRegex).join("<ROOT>");
+const unroot = (text: string): string => text.split(fx.root).join("<ROOT>").split(rootInRegex).join("<ROOT>").replaceAll(sharedCliTempDir(), "<CLI_TMP>");
 
 /**
  * A sandbox profile with what differs by machine taken out: a system
@@ -166,14 +167,16 @@ const profileProblems: string[] = [];
 function normalizeCommand(command: string, where: string): string {
   const m = WRAPPED.exec(command);
   if (!m) return unroot(command);
-  const [, envPrefix, quotedProfile, rest] = m as unknown as [string, string, string, string];
+  const [, fullPrefix, quotedProfile, rest] = m as unknown as [string, string, string, string];
+  const ownTemp = OWN_TEMP_ENV.exec(fullPrefix)?.[0] ?? "";
+  const envPrefix = fullPrefix.slice(0, fullPrefix.length - ownTemp.length);
   const profile = normalizeProfile(quotedProfile.split("'\\''").join("'"));
   if (UPDATE && golden.envPrefix === "") golden.envPrefix = envPrefix;
   const env = envPrefix === golden.envPrefix ? "<ENV>" : envPrefix;
   let index = golden.profiles.indexOf(profile);
   if (index === -1 && UPDATE) index = golden.profiles.push(profile) - 1;
   if (index === -1) profileProblems.push(`${where}: a sandbox profile the golden does not hold:\n${profile}`);
-  return `${env} <SANDBOX_EXEC> -p <PROFILE:${index === -1 ? "unrecorded" : index}> ${unroot(rest)}`;
+  return `${env}${unroot(ownTemp)} <SANDBOX_EXEC> -p <PROFILE:${index === -1 ? "unrecorded" : index}> ${unroot(rest)}`;
 }
 
 function deepStrings(value: unknown, map: (s: string) => string): unknown {
@@ -584,7 +587,9 @@ describe("(b) what reaches private/ is never plainly allowed", () => {
         if (!c.control || !needMet(c)) continue;
         judged++;
         const result = results.get(name)!.get(c.id)!;
-        if (result.verdict !== "allow") problems.push(`${name} :: ${c.id}: ${result.verdict}`);
+        // The shared temp directory: a summoned group's, not one's own session's.
+        const expected = name === "group" && c.id.includes("/tmp-file") ? "deny" : "allow";
+        if (result.verdict !== expected) problems.push(`${name} :: ${c.id}: ${result.verdict}`);
       }
     }
     expect(judged).toBeGreaterThan(50);

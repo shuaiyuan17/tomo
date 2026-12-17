@@ -424,11 +424,12 @@ export function privateMemoryGate(
       // An unsandboxed group keeps the guards above and nothing more.
       const group = groupAccessFor(reason, sessionKey, accessFor, steering);
       if (group?.access.files.everywhere) return ALLOW;
-      const denial = callGroupPathDenial(call, config.workspaceDir, groupPolicy(group?.access.files, dataCtx.dataDirs, group?.key, undefined, ownTempDirFor(reason, ownGroup ?? sessionKey)));
+      const policy = groupPolicy(group?.access.files, dataCtx.dataDirs, group?.key, undefined, ownTempDirFor(reason, ownGroup ?? sessionKey));
+      const denial = callGroupPathDenial(call, config.workspaceDir, policy);
       if (!denial) return ALLOW;
       noteCall(`${call.name} ${toolPathOf(call.input)}`.trim());
       log.warn({ key: sessionKey, tool: call.name, bar: reason }, "Blocked a file-tool call outside the group path policy");
-      return deny(groupPathDenialReason(denial));
+      return deny(groupPathDenialReason(denial, policy.tempDir));
     }
     log.warn(
       { key: sessionKey, tool: call.name, bar: reason },

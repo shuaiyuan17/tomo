@@ -8,6 +8,7 @@ vi.mock("../src/workspace/index.js", async () => (await import("./helpers/agent-
 vi.mock("@anthropic-ai/claude-agent-sdk", async () => (await import("./helpers/agent-mocks.js")).sdkModuleMock());
 vi.mock("../src/logger.js", async () => (await import("./helpers/agent-mocks.js")).loggerModuleMock());
 
+import { accessFrom } from "./helpers/group-access.js";
 import type { McpSdkServerConfigWithInstance } from "@anthropic-ai/claude-agent-sdk";
 import { installAgentTestHooks, mockConfig, mockWorkspace, resetConfig } from "./helpers/agent-harness.js";
 import { useMachineTempDir } from "./helpers/machine-temp-dir.js";
@@ -616,7 +617,9 @@ describe("sessionHookArgs: a task's own group folder", () => {
 
   it("the installed private-memory gate is built with it: the parent's folder reads, another group's does not", async () => {
     resetConfig();
-    const args = sessionHookArgs({ sessionKey: "task:s1", privateMemoryBar: () => "group-session", subsession: { staticPrompt: "task prompt", groupScope: true, groupKey: "telegram:-100123" } }, session);
+    const args = sessionHookArgs({ sessionKey: "task:s1", privateMemoryBar: () => "group-session", subsession: { staticPrompt: "task prompt", groupScope: true, groupKey: "telegram:-100123" },
+      // The mocks keep memory/ outside the workspace.
+      groupAccess: accessFrom(() => ({ groups: { "task:s1": { extraRead: [MEMORY_DIR], extraWrite: [], unsandboxed: false } } })) }, session);
     const gate = installedHooks(args).find((entry) => entry.name === PRIVATE_MEMORY_GATE)!;
     const hook = (gate.hooks as unknown as { PreToolUse: Array<{ hooks: Array<(input: unknown) => Promise<{ hookSpecificOutput?: { permissionDecision?: string } }>> }> }).PreToolUse[0]!.hooks[0]!;
     const read = async (dir: string) => (await hook({ tool_name: "Read", tool_input: { file_path: join(MEMORY_DIR, "groups", dir, "notes.md") } })).hookSpecificOutput?.permissionDecision;

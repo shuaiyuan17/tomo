@@ -319,6 +319,8 @@ it("a message recorded above one still on its way, mid-glide: each row goes on f
   const height = await history(page).evaluate((el) => el.clientHeight);
   await input(page).fill("One\nTwo\nThree");
   await browserExpect.poll(() => history(page).evaluate((el) => el.clientHeight)).toBeLessThan(height - 20);
+  // (A size read between two frames is there before the page has answered it.)
+  await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
   expectSame(await places(), was);
   await clock(page);
   expect(await toEnd(page)).toBeLessThan(2);
@@ -330,7 +332,8 @@ it("a message that comes just as the conversation has opened glides as any other
   inbound("Early.");
   await browserExpect(page.getByText("Early.", { exact: true })).toBeAttached();
   await browserExpect.poll(() => gliding(page)).toBeGreaterThan(1);
-  expect(await fadedIn(page, "Early.")).toBe(1);
+  // (The browser says that a fade began a frame after the glide did.)
+  await browserExpect.poll(() => fadedIn(page, "Early.")).toBe(1);
 });
 
 it("a reader up in the history is not moved by what comes, nor by a suggestion", async () => {

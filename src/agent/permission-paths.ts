@@ -191,6 +191,30 @@ export function withDataVolumeName(dir: string): string[] {
   return DATA_VOLUME.test(dir) ? [dir] : [dir, `/System/Volumes/Data${dir}`];
 }
 
+/**
+ * Every place the way to `path` goes through: where each link on it lies, and
+ * where it ends. Whoever may write at any of them decides what is opened, so
+ * the last one alone is not enough (`a -> b/link -> c/file`).
+ */
+export function placesOnTheWay(path: string): string[] {
+  const out: string[] = [];
+  let rest = path.split("/").filter((s) => s !== "" && s !== ".");
+  let at = "";
+  for (let hops = 0; rest.length > 0;) {
+    const name = rest.shift()!;
+    if (name === "..") { at = dirname(at || "/").replace(/^\/$/, ""); continue; }
+    const next = `${at}/${name}`;
+    let link: string | undefined;
+    try { link = readlinkSync(next); } catch { /* no link, or not there */ }
+    if (link === undefined) { at = next; continue; }
+    out.push(next);
+    if (++hops > MAX_SYMLINK_HOPS) return out; // a loop opens nothing
+    if (isAbsolute(link)) at = "";
+    rest = [...link.split("/").filter((s) => s !== "" && s !== "."), ...rest];
+  }
+  return [...out, at || "/"].map((p) => kernelName(p));
+}
+
 /** How many symlink hops to follow before giving up, so a link cycle cannot
  *  spin here forever. Well above any real path. */
 const MAX_SYMLINK_HOPS = 32;

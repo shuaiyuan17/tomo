@@ -206,6 +206,8 @@ export function sdkOptions(
     model: effectiveModel,
     sessionKey: sessionContext?.sessionKey,
     unattended,
+    // A session a group steers, on either prompt made for that.
+    groupSteered: sessionPrompt.sharedVariant || (isGroup && !fullAccessSession(sessionContext?.sessionKey)),
   });
   // Thinking DISPLAY is the model-side half of config.showThinking: with
   // `display: "omitted"` the SDK strips the *reasoning* out of `thinking` blocks
@@ -411,6 +413,17 @@ export const SUBSESSION_SDK_ENV = {
   CLAUDE_CODE_SILENT_TURN_REMINDER: "0",
 } as const;
 
+/** Env vars set on the SDK child of a session a group steers.
+ *
+ *  CLAUDE_CODE_DISABLE_CLAUDE_MDS: the CLI loads `CLAUDE.md` files by itself,
+ *  those beside a file a tool touches included, and expands the `@path`
+ *  imports in them with no tool call. A group can write such a file in the
+ *  workspace, and `@../memory/private/x.md` in it put that note into the
+ *  conversation. */
+export const GROUP_SDK_ENV = {
+  CLAUDE_CODE_DISABLE_CLAUDE_MDS: "1",
+} as const;
+
 export { DAEMON_ONLY_ENV };
 
 export function buildSdkEnv(args: {
@@ -419,12 +432,14 @@ export function buildSdkEnv(args: {
   sessionKey?: string;
   /** A sub-session (see SUBSESSION_SDK_ENV). */
   unattended?: boolean;
+  /** See GROUP_SDK_ENV. */
+  groupSteered?: boolean;
 }): NodeJS.ProcessEnv {
   const useDirectApiKey = config.auth.method === "api-key";
 
   // Nothing session-specific to wire: pass the daemon's env through unchanged
   // (credentials included, as before), plus the always-on flags.
-  if (!args.disableAutoCompact && !useDirectApiKey && !args.sessionKey && !args.unattended) {
+  if (!args.disableAutoCompact && !useDirectApiKey && !args.sessionKey && !args.unattended && !args.groupSteered) {
     return withoutDaemonOnlyEnv({ ...process.env, ...ALWAYS_ON_SDK_ENV });
   }
 
@@ -453,6 +468,7 @@ export function buildSdkEnv(args: {
     if (window !== null && !args.disableAutoCompact) env.CLAUDE_CODE_AUTO_COMPACT_WINDOW = String(window);
     else delete env.CLAUDE_CODE_AUTO_COMPACT_WINDOW;
   }
+  if (args.groupSteered) Object.assign(env, GROUP_SDK_ENV);
   stampSessionIdentity(env, args.sessionKey);
   // Preserve the 1-hour prompt-cache TTL under api-key auth — without
   // this flag it silently drops to the 5-minute default, so idle-but-alive

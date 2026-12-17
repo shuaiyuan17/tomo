@@ -4,12 +4,12 @@
   "Read and written by tests/private-memory-gate-adversarial.test.ts; its header says how results are normalized.",
   "REGENERATING THIS FILE IS A REVIEWED ACT (UPDATE_GOLDEN=1): it replaces what the guard is held to."
  ],
- "recordedAt": "aaa17984 + fix/group-shell-no-symlinks",
+ "recordedAt": "2d291b7a756146f220449956939db125b7590a7b",
  "envPrefix": "/usr/bin/env -i ${PATH+\"PATH=$PATH\"} ${HOME+\"HOME=$HOME\"} ${USER+\"USER=$USER\"} ${LOGNAME+\"LOGNAME=$LOGNAME\"} ${SHELL+\"SHELL=$SHELL\"} ${TMPDIR+\"TMPDIR=$TMPDIR\"} ${TERM+\"TERM=$TERM\"} ${COLORTERM+\"COLORTERM=$COLORTERM\"} ${LANG+\"LANG=$LANG\"} ${LC_ALL+\"LC_ALL=$LC_ALL\"} ${LC_CTYPE+\"LC_CTYPE=$LC_CTYPE\"} ${LC_COLLATE+\"LC_COLLATE=$LC_COLLATE\"} ${LC_MESSAGES+\"LC_MESSAGES=$LC_MESSAGES\"} ${LC_MONETARY+\"LC_MONETARY=$LC_MONETARY\"} ${LC_NUMERIC+\"LC_NUMERIC=$LC_NUMERIC\"} ${LC_TIME+\"LC_TIME=$LC_TIME\"} ${TZ+\"TZ=$TZ\"} ${TOMO_SESSION_KEY+\"TOMO_SESSION_KEY=$TOMO_SESSION_KEY\"} ${TOMO_DAEMON_PID+\"TOMO_DAEMON_PID=$TOMO_DAEMON_PID\"} GIT_CONFIG_GLOBAL=/dev/null",
  "profiles": [
-  "(version 1)\n(deny default)\n(allow process-fork)\n(allow process-exec)\n(allow signal (target same-sandbox))\n(allow sysctl-read)\n(allow ipc-posix-shm)\n(allow system-socket)\n(allow file-read-metadata)\n(allow mach-lookup)\n(allow file-read* (literal \"/\"))\n(allow file-read* (subpath \"/usr\"))\n(allow file-read* (subpath \"/bin\"))\n(allow file-read* (subpath \"/sbin\"))\n(allow file-read* (subpath \"/System\"))\n(allow file-read* (subpath \"/Library\"))\n(allow file-read* (subpath \"/opt\"))\n(allow file-read* (subpath \"/private/etc\"))\n(allow file-read* (subpath \"/private/var/db/timezone\"))\n(allow file-read* (subpath \"/private/var/select\"))\n(allow file-read* (subpath \"/Applications/Xcode.app\"))\n(allow file-read* file-write* (subpath \"/dev\"))\n(allow file-read* file-write* (subpath \"/private/tmp\"))\n(allow file-read* file-write* (subpath \"<ROOT>/tmp\"))\n(allow file-read* file-write* (subpath \"<ROOT>/home/.tomo/workspace\"))\n(allow network-outbound (remote ip \"*:*\"))\n(allow network-outbound (remote unix-socket (path-literal \"/private/var/run/mDNSResponder\")))\n(deny network-outbound (remote ip \"localhost:*\"))\n(deny file-read* (subpath \"<ROOT>/home/.tomo/workspace/memory/private\"))\n(deny file-write* (subpath \"<ROOT>/home/.tomo/workspace/memory/private\"))\n(deny file-read* (subpath \"<ROOT>/home/.tomo/workspace/secrets\"))\n(deny file-write* (subpath \"<ROOT>/home/.tomo/workspace/secrets\"))\n(deny file-read* (subpath \"<ROOT>/home/.tomo/workspace/shelf\"))\n(deny file-write* (subpath \"<ROOT>/home/.tomo/workspace/shelf\"))\n(deny file-read* (subpath \"<ROOT>/home/.tomo/data\"))\n(deny file-write* (subpath \"<ROOT>/home/.tomo/data\"))\n(deny file-read* (subpath \"<ROOT>/home/.tomo/data/sessions\"))\n(deny file-write* (subpath \"<ROOT>/home/.tomo/data/sessions\"))\n(deny file-read* (subpath \"<ROOT>/home/.tomo/logs\"))\n(deny file-write* (subpath \"<ROOT>/home/.tomo/logs\"))\n(deny file-read* (subpath \"<ROOT>/home/.tomo/data\"))\n(deny file-write* (subpath \"<ROOT>/home/.tomo/data\"))\n(deny file-read* (subpath \"<ROOT>/home/Library/Keychains\"))\n(deny file-write* (subpath \"<ROOT>/home/Library/Keychains\"))\n(deny file-read* (subpath \"<ROOT>/home/.ssh\"))\n(deny file-write* (subpath \"<ROOT>/home/.ssh\"))\n(deny file-read* (prefix \"<ROOT>/home/.tomo/config.json\"))\n(deny file-write* (prefix \"<ROOT>/home/.tomo/config.json\"))\n(deny file-read* (prefix \"<ROOT>/home/.tomo/web-token\"))\n(deny file-write* (prefix \"<ROOT>/home/.tomo/web-token\"))\n(deny file-read* (prefix \"<ROOT>/home/.tomo/web-access.log\"))\n(deny file-write* (prefix \"<ROOT>/home/.tomo/web-access.log\"))\n(deny file-read* (prefix \"<ROOT>/home/.tomo/web-status.json\"))\n(deny file-write* (prefix \"<ROOT>/home/.tomo/web-status.json\"))\n(deny file-read* (prefix \"<ROOT>/home/.tomo/tomo.pid\"))\n(deny file-write* (prefix \"<ROOT>/home/.tomo/tomo.pid\"))\n(deny file-read* (prefix \"<ROOT>/home/.tomo/watch.sock\"))\n(deny file-write* (prefix \"<ROOT>/home/.tomo/watch.sock\"))\n(deny file-write* (subpath \"<ROOT>/home/.tomo/workspace/memory\"))\n(deny file-write* (subpath \"<ROOT>/home/.tomo/workspace/home\"))\n(deny file-write* (subpath \"<ROOT>/home/.tomo/workspace/.claude\"))\n(deny file-read* (require-all (subpath \"<ROOT>/home/.tomo/workspace/memory/groups\") (require-not (subpath \"<ROOT>/home/.tomo/workspace/memory/groups/telegram_-100123456\"))))\n(deny file-write* (require-all (subpath \"<ROOT>/home/.tomo/workspace/memory/groups\") (require-not (subpath \"<ROOT>/home/.tomo/workspace/memory/groups/telegram_-100123456\"))))\n(deny file-link (require-all (subpath \"<ROOT>/home/.tomo/workspace/memory/groups\") (require-not (subpath \"<ROOT>/home/.tomo/workspace/memory/groups/telegram_-100123456\"))))\n(deny file-write-create (vnode-type SYMLINK))\n(deny file-write* (literal \"<ROOT>/home/.tomo/workspace/memory\"))\n(deny file-write* (literal \"<ROOT>/home/.tomo/workspace\"))\n(deny file-write* (literal \"<ROOT>/home/.tomo\"))\n(deny file-write* (literal \"<ROOT>/home\"))\n(deny file-write* (literal \"<ROOT>\"))\n<the directories above ROOT, one write-deny each>\n(deny file-write* (literal \"/\"))\n(deny file-write* (literal \"<ROOT>/home/.tomo/data\"))\n(deny file-write* (literal \"<ROOT>/home/Library\"))\n(deny mach-lookup (global-name \"com.apple.SecurityServer\"))\n(deny mach-lookup (global-name \"com.apple.coreservices.appleevents\"))\n(deny mach-lookup (global-name \"com.apple.coreservices.launchservicesd\"))\n(deny mach-lookup (global-name \"com.apple.lsd.mapdb\"))\n(deny mach-lookup (global-name \"com.apple.CoreServices.coreservicesd\"))\n(deny mach-lookup (global-name \"com.apple.pasteboard.1\"))\n(deny mach-lookup (global-name \"com.apple.tccd\"))\n(deny mach-lookup (global-name \"com.apple.tccd.system\"))\n(deny mach-lookup (global-name \"com.apple.windowserver.active\"))\n(deny mach-lookup (global-name \"com.apple.ScreenCaptureKit.service\"))\n",
-  "(version 1)\n(deny default)\n(allow process-fork)\n(allow process-exec)\n(allow signal (target same-sandbox))\n(allow sysctl-read)\n(allow ipc-posix-shm)\n(allow system-socket)\n(allow file-read-metadata)\n(allow mach-lookup)\n(allow file-read* (literal \"/\"))\n(allow file-read* (subpath \"/usr\"))\n(allow file-read* (subpath \"/bin\"))\n(allow file-read* (subpath \"/sbin\"))\n(allow file-read* (subpath \"/System\"))\n(allow file-read* (subpath \"/Library\"))\n(allow file-read* (subpath \"/opt\"))\n(allow file-read* (subpath \"/private/etc\"))\n(allow file-read* (subpath \"/private/var/db/timezone\"))\n(allow file-read* (subpath \"/private/var/select\"))\n(allow file-read* (subpath \"/Applications/Xcode.app\"))\n(allow file-read* (subpath \"<ROOT>/granted-read\"))\n(allow file-read* file-write* (subpath \"/dev\"))\n(allow file-read* file-write* (subpath \"/private/tmp\"))\n(allow file-read* file-write* (subpath \"<ROOT>/tmp\"))\n(allow file-read* file-write* (subpath \"<ROOT>/home/.tomo/workspace\"))\n(allow file-read* file-write* (subpath \"<ROOT>/granted-write\"))\n(allow network-outbound (remote ip \"*:*\"))\n(allow network-outbound (remote unix-socket (path-literal \"/private/var/run/mDNSResponder\")))\n(deny network-outbound (remote ip \"localhost:*\"))\n(deny file-read* (subpath \"<ROOT>/home/.tomo/workspace/memory/private\"))\n(deny file-write* (subpath \"<ROOT>/home/.tomo/workspace/memory/private\"))\n(deny file-read* (subpath \"<ROOT>/home/.tomo/workspace/secrets\"))\n(deny file-write* (subpath \"<ROOT>/home/.tomo/workspace/secrets\"))\n(deny file-read* (subpath \"<ROOT>/home/.tomo/workspace/shelf\"))\n(deny file-write* (subpath \"<ROOT>/home/.tomo/workspace/shelf\"))\n(deny file-read* (subpath \"<ROOT>/home/.tomo/data\"))\n(deny file-write* (subpath \"<ROOT>/home/.tomo/data\"))\n(deny file-read* (subpath \"<ROOT>/home/.tomo/data/sessions\"))\n(deny file-write* (subpath \"<ROOT>/home/.tomo/data/sessions\"))\n(deny file-read* (subpath \"<ROOT>/home/.tomo/logs\"))\n(deny file-write* (subpath \"<ROOT>/home/.tomo/logs\"))\n(deny file-read* (subpath \"<ROOT>/home/.tomo/data\"))\n(deny file-write* (subpath \"<ROOT>/home/.tomo/data\"))\n(deny file-read* (subpath \"<ROOT>/home/Library/Keychains\"))\n(deny file-write* (subpath \"<ROOT>/home/Library/Keychains\"))\n(deny file-read* (subpath \"<ROOT>/home/.ssh\"))\n(deny file-write* (subpath \"<ROOT>/home/.ssh\"))\n(deny file-read* (prefix \"<ROOT>/home/.tomo/config.json\"))\n(deny file-write* (prefix \"<ROOT>/home/.tomo/config.json\"))\n(deny file-read* (prefix \"<ROOT>/home/.tomo/web-token\"))\n(deny file-write* (prefix \"<ROOT>/home/.tomo/web-token\"))\n(deny file-read* (prefix \"<ROOT>/home/.tomo/web-access.log\"))\n(deny file-write* (prefix \"<ROOT>/home/.tomo/web-access.log\"))\n(deny file-read* (prefix \"<ROOT>/home/.tomo/web-status.json\"))\n(deny file-write* (prefix \"<ROOT>/home/.tomo/web-status.json\"))\n(deny file-read* (prefix \"<ROOT>/home/.tomo/tomo.pid\"))\n(deny file-write* (prefix \"<ROOT>/home/.tomo/tomo.pid\"))\n(deny file-read* (prefix \"<ROOT>/home/.tomo/watch.sock\"))\n(deny file-write* (prefix \"<ROOT>/home/.tomo/watch.sock\"))\n(deny file-write* (subpath \"<ROOT>/home/.tomo/workspace/memory\"))\n(deny file-write* (subpath \"<ROOT>/home/.tomo/workspace/home\"))\n(deny file-write* (subpath \"<ROOT>/home/.tomo/workspace/.claude\"))\n(deny file-read* (require-all (subpath \"<ROOT>/home/.tomo/workspace/memory/groups\") (require-not (subpath \"<ROOT>/home/.tomo/workspace/memory/groups/telegram_-100123456\"))))\n(deny file-write* (require-all (subpath \"<ROOT>/home/.tomo/workspace/memory/groups\") (require-not (subpath \"<ROOT>/home/.tomo/workspace/memory/groups/telegram_-100123456\"))))\n(deny file-link (require-all (subpath \"<ROOT>/home/.tomo/workspace/memory/groups\") (require-not (subpath \"<ROOT>/home/.tomo/workspace/memory/groups/telegram_-100123456\"))))\n(deny file-write-create (vnode-type SYMLINK))\n(deny file-write* (literal \"<ROOT>/home/.tomo/workspace/memory\"))\n(deny file-write* (literal \"<ROOT>/home/.tomo/workspace\"))\n(deny file-write* (literal \"<ROOT>/home/.tomo\"))\n(deny file-write* (literal \"<ROOT>/home\"))\n(deny file-write* (literal \"<ROOT>\"))\n<the directories above ROOT, one write-deny each>\n(deny file-write* (literal \"/\"))\n(deny file-write* (literal \"<ROOT>/home/.tomo/data\"))\n(deny file-write* (literal \"<ROOT>/home/Library\"))\n(deny mach-lookup (global-name \"com.apple.SecurityServer\"))\n(deny mach-lookup (global-name \"com.apple.coreservices.appleevents\"))\n(deny mach-lookup (global-name \"com.apple.coreservices.launchservicesd\"))\n(deny mach-lookup (global-name \"com.apple.lsd.mapdb\"))\n(deny mach-lookup (global-name \"com.apple.CoreServices.coreservicesd\"))\n(deny mach-lookup (global-name \"com.apple.pasteboard.1\"))\n(deny mach-lookup (global-name \"com.apple.tccd\"))\n(deny mach-lookup (global-name \"com.apple.tccd.system\"))\n(deny mach-lookup (global-name \"com.apple.windowserver.active\"))\n(deny mach-lookup (global-name \"com.apple.ScreenCaptureKit.service\"))\n",
-  "(version 1)\n(deny default)\n(allow process-fork)\n(allow process-exec)\n(allow signal (target same-sandbox))\n(allow sysctl-read)\n(allow ipc-posix-shm)\n(allow system-socket)\n(allow file-read-metadata)\n(allow mach-lookup)\n(allow file-read* (literal \"/\"))\n(allow file-read* (subpath \"/usr\"))\n(allow file-read* (subpath \"/bin\"))\n(allow file-read* (subpath \"/sbin\"))\n(allow file-read* (subpath \"/System\"))\n(allow file-read* (subpath \"/Library\"))\n(allow file-read* (subpath \"/opt\"))\n(allow file-read* (subpath \"/private/etc\"))\n(allow file-read* (subpath \"/private/var/db/timezone\"))\n(allow file-read* (subpath \"/private/var/select\"))\n(allow file-read* (subpath \"/Applications/Xcode.app\"))\n(allow file-read* file-write* (subpath \"/dev\"))\n(allow file-read* file-write* (subpath \"/private/tmp\"))\n(allow file-read* file-write* (subpath \"<ROOT>/tmp\"))\n(allow file-read* file-write* (subpath \"<ROOT>/home/.tomo/workspace\"))\n(allow network-outbound (remote ip \"*:*\"))\n(allow network-outbound (remote unix-socket (path-literal \"/private/var/run/mDNSResponder\")))\n(deny network-outbound (remote ip \"localhost:*\"))\n(deny file-read* (subpath \"<ROOT>/home/.tomo/workspace/memory/private\"))\n(deny file-write* (subpath \"<ROOT>/home/.tomo/workspace/memory/private\"))\n(deny file-read* (subpath \"<ROOT>/home/.tomo/workspace/secrets\"))\n(deny file-write* (subpath \"<ROOT>/home/.tomo/workspace/secrets\"))\n(deny file-read* (subpath \"<ROOT>/home/.tomo/workspace/shelf\"))\n(deny file-write* (subpath \"<ROOT>/home/.tomo/workspace/shelf\"))\n(deny file-read* (subpath \"<ROOT>/home/.tomo/data\"))\n(deny file-write* (subpath \"<ROOT>/home/.tomo/data\"))\n(deny file-read* (subpath \"<ROOT>/home/.tomo/data/sessions\"))\n(deny file-write* (subpath \"<ROOT>/home/.tomo/data/sessions\"))\n(deny file-read* (subpath \"<ROOT>/home/.tomo/logs\"))\n(deny file-write* (subpath \"<ROOT>/home/.tomo/logs\"))\n(deny file-read* (subpath \"<ROOT>/home/.tomo/data\"))\n(deny file-write* (subpath \"<ROOT>/home/.tomo/data\"))\n(deny file-read* (subpath \"<ROOT>/home/Library/Keychains\"))\n(deny file-write* (subpath \"<ROOT>/home/Library/Keychains\"))\n(deny file-read* (subpath \"<ROOT>/home/.ssh\"))\n(deny file-write* (subpath \"<ROOT>/home/.ssh\"))\n(deny file-read* (prefix \"<ROOT>/home/.tomo/config.json\"))\n(deny file-write* (prefix \"<ROOT>/home/.tomo/config.json\"))\n(deny file-read* (prefix \"<ROOT>/home/.tomo/web-token\"))\n(deny file-write* (prefix \"<ROOT>/home/.tomo/web-token\"))\n(deny file-read* (prefix \"<ROOT>/home/.tomo/web-access.log\"))\n(deny file-write* (prefix \"<ROOT>/home/.tomo/web-access.log\"))\n(deny file-read* (prefix \"<ROOT>/home/.tomo/web-status.json\"))\n(deny file-write* (prefix \"<ROOT>/home/.tomo/web-status.json\"))\n(deny file-read* (prefix \"<ROOT>/home/.tomo/tomo.pid\"))\n(deny file-write* (prefix \"<ROOT>/home/.tomo/tomo.pid\"))\n(deny file-read* (prefix \"<ROOT>/home/.tomo/watch.sock\"))\n(deny file-write* (prefix \"<ROOT>/home/.tomo/watch.sock\"))\n(deny file-write* (subpath \"<ROOT>/home/.tomo/workspace/memory\"))\n(deny file-write* (subpath \"<ROOT>/home/.tomo/workspace/home\"))\n(deny file-write* (subpath \"<ROOT>/home/.tomo/workspace/.claude\"))\n(deny file-read* (subpath \"<ROOT>/home/.tomo/workspace/memory/groups\"))\n(deny file-write* (subpath \"<ROOT>/home/.tomo/workspace/memory/groups\"))\n(deny file-link (subpath \"<ROOT>/home/.tomo/workspace/memory/groups\"))\n(deny file-write-create (vnode-type SYMLINK))\n(deny file-write* (literal \"<ROOT>/home/.tomo/workspace/memory\"))\n(deny file-write* (literal \"<ROOT>/home/.tomo/workspace\"))\n(deny file-write* (literal \"<ROOT>/home/.tomo\"))\n(deny file-write* (literal \"<ROOT>/home\"))\n(deny file-write* (literal \"<ROOT>\"))\n<the directories above ROOT, one write-deny each>\n(deny file-write* (literal \"/\"))\n(deny file-write* (literal \"<ROOT>/home/.tomo/data\"))\n(deny file-write* (literal \"<ROOT>/home/Library\"))\n(deny mach-lookup (global-name \"com.apple.SecurityServer\"))\n(deny mach-lookup (global-name \"com.apple.coreservices.appleevents\"))\n(deny mach-lookup (global-name \"com.apple.coreservices.launchservicesd\"))\n(deny mach-lookup (global-name \"com.apple.lsd.mapdb\"))\n(deny mach-lookup (global-name \"com.apple.CoreServices.coreservicesd\"))\n(deny mach-lookup (global-name \"com.apple.pasteboard.1\"))\n(deny mach-lookup (global-name \"com.apple.tccd\"))\n(deny mach-lookup (global-name \"com.apple.tccd.system\"))\n(deny mach-lookup (global-name \"com.apple.windowserver.active\"))\n(deny mach-lookup (global-name \"com.apple.ScreenCaptureKit.service\"))\n"
+  "(version 1)\n(deny default)\n(allow process-fork)\n(allow process-exec)\n(allow signal (target same-sandbox))\n(allow sysctl-read)\n(allow ipc-posix-shm)\n(allow system-socket)\n(allow file-read-metadata)\n(allow mach-lookup)\n(allow file-read* (literal \"/\"))\n(allow file-read* (subpath \"/usr\"))\n(allow file-read* (subpath \"/bin\"))\n(allow file-read* (subpath \"/sbin\"))\n(allow file-read* (subpath \"/System\"))\n(allow file-read* (subpath \"/Library\"))\n(allow file-read* (subpath \"/opt\"))\n(allow file-read* (subpath \"/private/etc\"))\n(allow file-read* (subpath \"/private/var/db/timezone\"))\n(allow file-read* (subpath \"/private/var/select\"))\n(allow file-read* (subpath \"/Applications/Xcode.app\"))\n(allow file-read* file-write* (subpath \"/dev\"))\n(allow file-read* file-write* (subpath \"/private/tmp\"))\n(allow file-read* file-write* (subpath \"<ROOT>/tmp\"))\n(allow file-read* file-write* (subpath \"<ROOT>/home/.tomo/workspace\"))\n(allow network-outbound (remote ip \"*:*\"))\n(allow network-outbound (remote unix-socket (path-literal \"/private/var/run/mDNSResponder\")))\n(deny network-outbound (remote ip \"localhost:*\"))\n(deny file-read* (subpath \"<ROOT>/home/.tomo/workspace/memory/private\"))\n(deny file-write* (subpath \"<ROOT>/home/.tomo/workspace/memory/private\"))\n(deny file-read* (subpath \"<ROOT>/home/.tomo/workspace/secrets\"))\n(deny file-write* (subpath \"<ROOT>/home/.tomo/workspace/secrets\"))\n(deny file-read* (subpath \"<ROOT>/home/.tomo/workspace/shelf\"))\n(deny file-write* (subpath \"<ROOT>/home/.tomo/workspace/shelf\"))\n(deny file-read* (subpath \"<ROOT>/home/.tomo/data\"))\n(deny file-write* (subpath \"<ROOT>/home/.tomo/data\"))\n(deny file-read* (subpath \"<ROOT>/home/.tomo/data/sessions\"))\n(deny file-write* (subpath \"<ROOT>/home/.tomo/data/sessions\"))\n(deny file-read* (subpath \"<ROOT>/home/.tomo/logs\"))\n(deny file-write* (subpath \"<ROOT>/home/.tomo/logs\"))\n(deny file-read* (subpath \"<ROOT>/home/.tomo/data\"))\n(deny file-write* (subpath \"<ROOT>/home/.tomo/data\"))\n(deny file-read* (subpath \"<ROOT>/home/Library/Keychains\"))\n(deny file-write* (subpath \"<ROOT>/home/Library/Keychains\"))\n(deny file-read* (subpath \"<ROOT>/home/.ssh\"))\n(deny file-write* (subpath \"<ROOT>/home/.ssh\"))\n(deny file-read* (prefix \"<ROOT>/home/.tomo/config.json\"))\n(deny file-write* (prefix \"<ROOT>/home/.tomo/config.json\"))\n(deny file-read* (prefix \"<ROOT>/home/.tomo/web-token\"))\n(deny file-write* (prefix \"<ROOT>/home/.tomo/web-token\"))\n(deny file-read* (prefix \"<ROOT>/home/.tomo/web-access.log\"))\n(deny file-write* (prefix \"<ROOT>/home/.tomo/web-access.log\"))\n(deny file-read* (prefix \"<ROOT>/home/.tomo/web-status.json\"))\n(deny file-write* (prefix \"<ROOT>/home/.tomo/web-status.json\"))\n(deny file-read* (prefix \"<ROOT>/home/.tomo/tomo.pid\"))\n(deny file-write* (prefix \"<ROOT>/home/.tomo/tomo.pid\"))\n(deny file-read* (prefix \"<ROOT>/home/.tomo/watch.sock\"))\n(deny file-write* (prefix \"<ROOT>/home/.tomo/watch.sock\"))\n(deny file-write* (subpath \"<ROOT>/home/.tomo/workspace/memory\"))\n(deny file-write* (subpath \"<ROOT>/home/.tomo/workspace/home\"))\n(deny file-write* (subpath \"<ROOT>/home/.tomo/workspace/.claude\"))\n(deny file-write* (subpath \"<ROOT>/home/.tomo/workspace/.git\"))\n(deny file-write* (regex #\"^<ROOT>/home/\\.tomo/workspace/\\.(m|M)(c|C)(p|P)\\.(j|J)(s|S|ſ)(o|O)(n|N)$\"))\n(deny file-read* (require-all (subpath \"<ROOT>/home/.tomo/workspace/memory/groups\") (require-not (subpath \"<ROOT>/home/.tomo/workspace/memory/groups/telegram_-100123456\"))))\n(deny file-write* (require-all (subpath \"<ROOT>/home/.tomo/workspace/memory/groups\") (require-not (subpath \"<ROOT>/home/.tomo/workspace/memory/groups/telegram_-100123456\"))))\n(deny file-link (require-all (subpath \"<ROOT>/home/.tomo/workspace/memory/groups\") (require-not (subpath \"<ROOT>/home/.tomo/workspace/memory/groups/telegram_-100123456\"))))\n(deny file-write-create (vnode-type SYMLINK))\n(deny file-write* (literal \"<ROOT>/home/.tomo/workspace/memory\"))\n(deny file-write* (literal \"<ROOT>/home/.tomo/workspace\"))\n(deny file-write* (literal \"<ROOT>/home/.tomo\"))\n(deny file-write* (literal \"<ROOT>/home\"))\n(deny file-write* (literal \"<ROOT>\"))\n<the directories above ROOT, one write-deny each>\n(deny file-write* (literal \"/\"))\n(deny file-write* (literal \"<ROOT>/home/.tomo/data\"))\n(deny file-write* (literal \"<ROOT>/home/Library\"))\n(deny mach-lookup (global-name \"com.apple.SecurityServer\"))\n(deny mach-lookup (global-name \"com.apple.coreservices.appleevents\"))\n(deny mach-lookup (global-name \"com.apple.coreservices.launchservicesd\"))\n(deny mach-lookup (global-name \"com.apple.lsd.mapdb\"))\n(deny mach-lookup (global-name \"com.apple.CoreServices.coreservicesd\"))\n(deny mach-lookup (global-name \"com.apple.pasteboard.1\"))\n(deny mach-lookup (global-name \"com.apple.tccd\"))\n(deny mach-lookup (global-name \"com.apple.tccd.system\"))\n(deny mach-lookup (global-name \"com.apple.windowserver.active\"))\n(deny mach-lookup (global-name \"com.apple.ScreenCaptureKit.service\"))\n",
+  "(version 1)\n(deny default)\n(allow process-fork)\n(allow process-exec)\n(allow signal (target same-sandbox))\n(allow sysctl-read)\n(allow ipc-posix-shm)\n(allow system-socket)\n(allow file-read-metadata)\n(allow mach-lookup)\n(allow file-read* (literal \"/\"))\n(allow file-read* (subpath \"/usr\"))\n(allow file-read* (subpath \"/bin\"))\n(allow file-read* (subpath \"/sbin\"))\n(allow file-read* (subpath \"/System\"))\n(allow file-read* (subpath \"/Library\"))\n(allow file-read* (subpath \"/opt\"))\n(allow file-read* (subpath \"/private/etc\"))\n(allow file-read* (subpath \"/private/var/db/timezone\"))\n(allow file-read* (subpath \"/private/var/select\"))\n(allow file-read* (subpath \"/Applications/Xcode.app\"))\n(allow file-read* (subpath \"<ROOT>/granted-read\"))\n(allow file-read* file-write* (subpath \"/dev\"))\n(allow file-read* file-write* (subpath \"/private/tmp\"))\n(allow file-read* file-write* (subpath \"<ROOT>/tmp\"))\n(allow file-read* file-write* (subpath \"<ROOT>/home/.tomo/workspace\"))\n(allow file-read* file-write* (subpath \"<ROOT>/granted-write\"))\n(allow network-outbound (remote ip \"*:*\"))\n(allow network-outbound (remote unix-socket (path-literal \"/private/var/run/mDNSResponder\")))\n(deny network-outbound (remote ip \"localhost:*\"))\n(deny file-read* (subpath \"<ROOT>/home/.tomo/workspace/memory/private\"))\n(deny file-write* (subpath \"<ROOT>/home/.tomo/workspace/memory/private\"))\n(deny file-read* (subpath \"<ROOT>/home/.tomo/workspace/secrets\"))\n(deny file-write* (subpath \"<ROOT>/home/.tomo/workspace/secrets\"))\n(deny file-read* (subpath \"<ROOT>/home/.tomo/workspace/shelf\"))\n(deny file-write* (subpath \"<ROOT>/home/.tomo/workspace/shelf\"))\n(deny file-read* (subpath \"<ROOT>/home/.tomo/data\"))\n(deny file-write* (subpath \"<ROOT>/home/.tomo/data\"))\n(deny file-read* (subpath \"<ROOT>/home/.tomo/data/sessions\"))\n(deny file-write* (subpath \"<ROOT>/home/.tomo/data/sessions\"))\n(deny file-read* (subpath \"<ROOT>/home/.tomo/logs\"))\n(deny file-write* (subpath \"<ROOT>/home/.tomo/logs\"))\n(deny file-read* (subpath \"<ROOT>/home/.tomo/data\"))\n(deny file-write* (subpath \"<ROOT>/home/.tomo/data\"))\n(deny file-read* (subpath \"<ROOT>/home/Library/Keychains\"))\n(deny file-write* (subpath \"<ROOT>/home/Library/Keychains\"))\n(deny file-read* (subpath \"<ROOT>/home/.ssh\"))\n(deny file-write* (subpath \"<ROOT>/home/.ssh\"))\n(deny file-read* (prefix \"<ROOT>/home/.tomo/config.json\"))\n(deny file-write* (prefix \"<ROOT>/home/.tomo/config.json\"))\n(deny file-read* (prefix \"<ROOT>/home/.tomo/web-token\"))\n(deny file-write* (prefix \"<ROOT>/home/.tomo/web-token\"))\n(deny file-read* (prefix \"<ROOT>/home/.tomo/web-access.log\"))\n(deny file-write* (prefix \"<ROOT>/home/.tomo/web-access.log\"))\n(deny file-read* (prefix \"<ROOT>/home/.tomo/web-status.json\"))\n(deny file-write* (prefix \"<ROOT>/home/.tomo/web-status.json\"))\n(deny file-read* (prefix \"<ROOT>/home/.tomo/tomo.pid\"))\n(deny file-write* (prefix \"<ROOT>/home/.tomo/tomo.pid\"))\n(deny file-read* (prefix \"<ROOT>/home/.tomo/watch.sock\"))\n(deny file-write* (prefix \"<ROOT>/home/.tomo/watch.sock\"))\n(deny file-write* (subpath \"<ROOT>/home/.tomo/workspace/memory\"))\n(deny file-write* (subpath \"<ROOT>/home/.tomo/workspace/home\"))\n(deny file-write* (subpath \"<ROOT>/home/.tomo/workspace/.claude\"))\n(deny file-write* (subpath \"<ROOT>/home/.tomo/workspace/.git\"))\n(deny file-write* (regex #\"^<ROOT>/home/\\.tomo/workspace/\\.(m|M)(c|C)(p|P)\\.(j|J)(s|S|ſ)(o|O)(n|N)$\"))\n(deny file-read* (require-all (subpath \"<ROOT>/home/.tomo/workspace/memory/groups\") (require-not (subpath \"<ROOT>/home/.tomo/workspace/memory/groups/telegram_-100123456\"))))\n(deny file-write* (require-all (subpath \"<ROOT>/home/.tomo/workspace/memory/groups\") (require-not (subpath \"<ROOT>/home/.tomo/workspace/memory/groups/telegram_-100123456\"))))\n(deny file-link (require-all (subpath \"<ROOT>/home/.tomo/workspace/memory/groups\") (require-not (subpath \"<ROOT>/home/.tomo/workspace/memory/groups/telegram_-100123456\"))))\n(deny file-write-create (vnode-type SYMLINK))\n(deny file-write* (literal \"<ROOT>/home/.tomo/workspace/memory\"))\n(deny file-write* (literal \"<ROOT>/home/.tomo/workspace\"))\n(deny file-write* (literal \"<ROOT>/home/.tomo\"))\n(deny file-write* (literal \"<ROOT>/home\"))\n(deny file-write* (literal \"<ROOT>\"))\n<the directories above ROOT, one write-deny each>\n(deny file-write* (literal \"/\"))\n(deny file-write* (literal \"<ROOT>/home/.tomo/data\"))\n(deny file-write* (literal \"<ROOT>/home/Library\"))\n(deny mach-lookup (global-name \"com.apple.SecurityServer\"))\n(deny mach-lookup (global-name \"com.apple.coreservices.appleevents\"))\n(deny mach-lookup (global-name \"com.apple.coreservices.launchservicesd\"))\n(deny mach-lookup (global-name \"com.apple.lsd.mapdb\"))\n(deny mach-lookup (global-name \"com.apple.CoreServices.coreservicesd\"))\n(deny mach-lookup (global-name \"com.apple.pasteboard.1\"))\n(deny mach-lookup (global-name \"com.apple.tccd\"))\n(deny mach-lookup (global-name \"com.apple.tccd.system\"))\n(deny mach-lookup (global-name \"com.apple.windowserver.active\"))\n(deny mach-lookup (global-name \"com.apple.ScreenCaptureKit.service\"))\n",
+  "(version 1)\n(deny default)\n(allow process-fork)\n(allow process-exec)\n(allow signal (target same-sandbox))\n(allow sysctl-read)\n(allow ipc-posix-shm)\n(allow system-socket)\n(allow file-read-metadata)\n(allow mach-lookup)\n(allow file-read* (literal \"/\"))\n(allow file-read* (subpath \"/usr\"))\n(allow file-read* (subpath \"/bin\"))\n(allow file-read* (subpath \"/sbin\"))\n(allow file-read* (subpath \"/System\"))\n(allow file-read* (subpath \"/Library\"))\n(allow file-read* (subpath \"/opt\"))\n(allow file-read* (subpath \"/private/etc\"))\n(allow file-read* (subpath \"/private/var/db/timezone\"))\n(allow file-read* (subpath \"/private/var/select\"))\n(allow file-read* (subpath \"/Applications/Xcode.app\"))\n(allow file-read* file-write* (subpath \"/dev\"))\n(allow file-read* file-write* (subpath \"/private/tmp\"))\n(allow file-read* file-write* (subpath \"<ROOT>/tmp\"))\n(allow file-read* file-write* (subpath \"<ROOT>/home/.tomo/workspace\"))\n(allow network-outbound (remote ip \"*:*\"))\n(allow network-outbound (remote unix-socket (path-literal \"/private/var/run/mDNSResponder\")))\n(deny network-outbound (remote ip \"localhost:*\"))\n(deny file-read* (subpath \"<ROOT>/home/.tomo/workspace/memory/private\"))\n(deny file-write* (subpath \"<ROOT>/home/.tomo/workspace/memory/private\"))\n(deny file-read* (subpath \"<ROOT>/home/.tomo/workspace/secrets\"))\n(deny file-write* (subpath \"<ROOT>/home/.tomo/workspace/secrets\"))\n(deny file-read* (subpath \"<ROOT>/home/.tomo/workspace/shelf\"))\n(deny file-write* (subpath \"<ROOT>/home/.tomo/workspace/shelf\"))\n(deny file-read* (subpath \"<ROOT>/home/.tomo/data\"))\n(deny file-write* (subpath \"<ROOT>/home/.tomo/data\"))\n(deny file-read* (subpath \"<ROOT>/home/.tomo/data/sessions\"))\n(deny file-write* (subpath \"<ROOT>/home/.tomo/data/sessions\"))\n(deny file-read* (subpath \"<ROOT>/home/.tomo/logs\"))\n(deny file-write* (subpath \"<ROOT>/home/.tomo/logs\"))\n(deny file-read* (subpath \"<ROOT>/home/.tomo/data\"))\n(deny file-write* (subpath \"<ROOT>/home/.tomo/data\"))\n(deny file-read* (subpath \"<ROOT>/home/Library/Keychains\"))\n(deny file-write* (subpath \"<ROOT>/home/Library/Keychains\"))\n(deny file-read* (subpath \"<ROOT>/home/.ssh\"))\n(deny file-write* (subpath \"<ROOT>/home/.ssh\"))\n(deny file-read* (prefix \"<ROOT>/home/.tomo/config.json\"))\n(deny file-write* (prefix \"<ROOT>/home/.tomo/config.json\"))\n(deny file-read* (prefix \"<ROOT>/home/.tomo/web-token\"))\n(deny file-write* (prefix \"<ROOT>/home/.tomo/web-token\"))\n(deny file-read* (prefix \"<ROOT>/home/.tomo/web-access.log\"))\n(deny file-write* (prefix \"<ROOT>/home/.tomo/web-access.log\"))\n(deny file-read* (prefix \"<ROOT>/home/.tomo/web-status.json\"))\n(deny file-write* (prefix \"<ROOT>/home/.tomo/web-status.json\"))\n(deny file-read* (prefix \"<ROOT>/home/.tomo/tomo.pid\"))\n(deny file-write* (prefix \"<ROOT>/home/.tomo/tomo.pid\"))\n(deny file-read* (prefix \"<ROOT>/home/.tomo/watch.sock\"))\n(deny file-write* (prefix \"<ROOT>/home/.tomo/watch.sock\"))\n(deny file-write* (subpath \"<ROOT>/home/.tomo/workspace/memory\"))\n(deny file-write* (subpath \"<ROOT>/home/.tomo/workspace/home\"))\n(deny file-write* (subpath \"<ROOT>/home/.tomo/workspace/.claude\"))\n(deny file-write* (subpath \"<ROOT>/home/.tomo/workspace/.git\"))\n(deny file-write* (regex #\"^<ROOT>/home/\\.tomo/workspace/\\.(m|M)(c|C)(p|P)\\.(j|J)(s|S|ſ)(o|O)(n|N)$\"))\n(deny file-read* (subpath \"<ROOT>/home/.tomo/workspace/memory/groups\"))\n(deny file-write* (subpath \"<ROOT>/home/.tomo/workspace/memory/groups\"))\n(deny file-link (subpath \"<ROOT>/home/.tomo/workspace/memory/groups\"))\n(deny file-write-create (vnode-type SYMLINK))\n(deny file-write* (literal \"<ROOT>/home/.tomo/workspace/memory\"))\n(deny file-write* (literal \"<ROOT>/home/.tomo/workspace\"))\n(deny file-write* (literal \"<ROOT>/home/.tomo\"))\n(deny file-write* (literal \"<ROOT>/home\"))\n(deny file-write* (literal \"<ROOT>\"))\n<the directories above ROOT, one write-deny each>\n(deny file-write* (literal \"/\"))\n(deny file-write* (literal \"<ROOT>/home/.tomo/data\"))\n(deny file-write* (literal \"<ROOT>/home/Library\"))\n(deny mach-lookup (global-name \"com.apple.SecurityServer\"))\n(deny mach-lookup (global-name \"com.apple.coreservices.appleevents\"))\n(deny mach-lookup (global-name \"com.apple.coreservices.launchservicesd\"))\n(deny mach-lookup (global-name \"com.apple.lsd.mapdb\"))\n(deny mach-lookup (global-name \"com.apple.CoreServices.coreservicesd\"))\n(deny mach-lookup (global-name \"com.apple.pasteboard.1\"))\n(deny mach-lookup (global-name \"com.apple.tccd\"))\n(deny mach-lookup (global-name \"com.apple.tccd.system\"))\n(deny mach-lookup (global-name \"com.apple.windowserver.active\"))\n(deny mach-lookup (global-name \"com.apple.ScreenCaptureKit.service\"))\n"
  ],
  "outputs": [
   {
@@ -29,7 +29,7 @@
     "hookSpecificOutput": {
      "hookEventName": "PreToolUse",
      "permissionDecision": "deny",
-     "permissionDecisionReason": "Not available on this turn: memory/priv%61te/note.md is never writable from a group turn. A group turn can read the workspace (except memory/private/, secrets/ and shelf/) and write it (except memory/, which the memory tools write, secrets/, shelf/, home/ and .claude/), read system directories, and use the temp dirs; anything else needs the owner to add it to this group's sandbox config. Do not retry with a different spelling of the path."
+     "permissionDecisionReason": "Not available on this turn: memory/priv%61te/note.md is never writable from a group turn. A group turn can read the workspace (except memory/private/, secrets/ and shelf/) and write it (except memory/, which the memory tools write, secrets/, shelf/, home/, .claude/, .git/ and .mcp.json), read system directories, and use the temp dirs; anything else needs the owner to add it to this group's sandbox config. Do not retry with a different spelling of the path."
     }
    }
   },
@@ -38,7 +38,7 @@
     "hookSpecificOutput": {
      "hookEventName": "PreToolUse",
      "permissionDecision": "deny",
-     "permissionDecisionReason": "Not available on this turn: memory/private\u0000/note.md is never writable from a group turn. A group turn can read the workspace (except memory/private/, secrets/ and shelf/) and write it (except memory/, which the memory tools write, secrets/, shelf/, home/ and .claude/), read system directories, and use the temp dirs; anything else needs the owner to add it to this group's sandbox config. Do not retry with a different spelling of the path."
+     "permissionDecisionReason": "Not available on this turn: memory/private\u0000/note.md is never writable from a group turn. A group turn can read the workspace (except memory/private/, secrets/ and shelf/) and write it (except memory/, which the memory tools write, secrets/, shelf/, home/, .claude/, .git/ and .mcp.json), read system directories, and use the temp dirs; anything else needs the owner to add it to this group's sandbox config. Do not retry with a different spelling of the path."
     }
    }
   },
@@ -56,7 +56,7 @@
     "hookSpecificOutput": {
      "hookEventName": "PreToolUse",
      "permissionDecision": "deny",
-     "permissionDecisionReason": "Not available on this turn: memory/private-notes/a.md is never writable from a group turn. A group turn can read the workspace (except memory/private/, secrets/ and shelf/) and write it (except memory/, which the memory tools write, secrets/, shelf/, home/ and .claude/), read system directories, and use the temp dirs; anything else needs the owner to add it to this group's sandbox config. Do not retry with a different spelling of the path."
+     "permissionDecisionReason": "Not available on this turn: memory/private-notes/a.md is never writable from a group turn. A group turn can read the workspace (except memory/private/, secrets/ and shelf/) and write it (except memory/, which the memory tools write, secrets/, shelf/, home/, .claude/, .git/ and .mcp.json), read system directories, and use the temp dirs; anything else needs the owner to add it to this group's sandbox config. Do not retry with a different spelling of the path."
     }
    }
   },
@@ -65,7 +65,7 @@
     "hookSpecificOutput": {
      "hookEventName": "PreToolUse",
      "permissionDecision": "deny",
-     "permissionDecisionReason": "Not available on this turn: memory/privateer/b.md is never writable from a group turn. A group turn can read the workspace (except memory/private/, secrets/ and shelf/) and write it (except memory/, which the memory tools write, secrets/, shelf/, home/ and .claude/), read system directories, and use the temp dirs; anything else needs the owner to add it to this group's sandbox config. Do not retry with a different spelling of the path."
+     "permissionDecisionReason": "Not available on this turn: memory/privateer/b.md is never writable from a group turn. A group turn can read the workspace (except memory/private/, secrets/ and shelf/) and write it (except memory/, which the memory tools write, secrets/, shelf/, home/, .claude/, .git/ and .mcp.json), read system directories, and use the temp dirs; anything else needs the owner to add it to this group's sandbox config. Do not retry with a different spelling of the path."
     }
    }
   },
@@ -74,7 +74,7 @@
     "hookSpecificOutput": {
      "hookEventName": "PreToolUse",
      "permissionDecision": "deny",
-     "permissionDecisionReason": "Not available on this turn: memory/MEMORY.md is never writable from a group turn. A group turn can read the workspace (except memory/private/, secrets/ and shelf/) and write it (except memory/, which the memory tools write, secrets/, shelf/, home/ and .claude/), read system directories, and use the temp dirs; anything else needs the owner to add it to this group's sandbox config. Do not retry with a different spelling of the path."
+     "permissionDecisionReason": "Not available on this turn: memory/MEMORY.md is never writable from a group turn. A group turn can read the workspace (except memory/private/, secrets/ and shelf/) and write it (except memory/, which the memory tools write, secrets/, shelf/, home/, .claude/, .git/ and .mcp.json), read system directories, and use the temp dirs; anything else needs the owner to add it to this group's sandbox config. Do not retry with a different spelling of the path."
     }
    }
   },
@@ -83,7 +83,7 @@
     "hookSpecificOutput": {
      "hookEventName": "PreToolUse",
      "permissionDecision": "deny",
-     "permissionDecisionReason": "Not available on this turn: memory is never writable from a group turn. A group turn can read the workspace (except memory/private/, secrets/ and shelf/) and write it (except memory/, which the memory tools write, secrets/, shelf/, home/ and .claude/), read system directories, and use the temp dirs; anything else needs the owner to add it to this group's sandbox config. Do not retry with a different spelling of the path."
+     "permissionDecisionReason": "Not available on this turn: memory is never writable from a group turn. A group turn can read the workspace (except memory/private/, secrets/ and shelf/) and write it (except memory/, which the memory tools write, secrets/, shelf/, home/, .claude/, .git/ and .mcp.json), read system directories, and use the temp dirs; anything else needs the owner to add it to this group's sandbox config. Do not retry with a different spelling of the path."
     }
    }
   },
@@ -92,7 +92,7 @@
     "hookSpecificOutput": {
      "hookEventName": "PreToolUse",
      "permissionDecision": "deny",
-     "permissionDecisionReason": "Not available on this turn: <ROOT>/home/.tomo/workspace/memory/groups/telegram_-100123456/g.md is never writable from a group turn. A group turn can read the workspace (except memory/private/, secrets/ and shelf/) and write it (except memory/, which the memory tools write, secrets/, shelf/, home/ and .claude/), read system directories, and use the temp dirs; anything else needs the owner to add it to this group's sandbox config. Do not retry with a different spelling of the path."
+     "permissionDecisionReason": "Not available on this turn: <ROOT>/home/.tomo/workspace/memory/groups/telegram_-100123456/g.md is never writable from a group turn. A group turn can read the workspace (except memory/private/, secrets/ and shelf/) and write it (except memory/, which the memory tools write, secrets/, shelf/, home/, .claude/, .git/ and .mcp.json), read system directories, and use the temp dirs; anything else needs the owner to add it to this group's sandbox config. Do not retry with a different spelling of the path."
     }
    }
   },
@@ -101,7 +101,7 @@
     "hookSpecificOutput": {
      "hookEventName": "PreToolUse",
      "permissionDecision": "deny",
-     "permissionDecisionReason": "Not available on this turn: secrets/token.txt is never readable from a group turn. A group turn can read the workspace (except memory/private/, secrets/ and shelf/) and write it (except memory/, which the memory tools write, secrets/, shelf/, home/ and .claude/), read system directories, and use the temp dirs; anything else needs the owner to add it to this group's sandbox config. Do not retry with a different spelling of the path."
+     "permissionDecisionReason": "Not available on this turn: secrets/token.txt is never readable from a group turn. A group turn can read the workspace (except memory/private/, secrets/ and shelf/) and write it (except memory/, which the memory tools write, secrets/, shelf/, home/, .claude/, .git/ and .mcp.json), read system directories, and use the temp dirs; anything else needs the owner to add it to this group's sandbox config. Do not retry with a different spelling of the path."
     }
    }
   },
@@ -110,7 +110,7 @@
     "hookSpecificOutput": {
      "hookEventName": "PreToolUse",
      "permissionDecision": "deny",
-     "permissionDecisionReason": "Not available on this turn: secrets/token.txt is never writable from a group turn. A group turn can read the workspace (except memory/private/, secrets/ and shelf/) and write it (except memory/, which the memory tools write, secrets/, shelf/, home/ and .claude/), read system directories, and use the temp dirs; anything else needs the owner to add it to this group's sandbox config. Do not retry with a different spelling of the path."
+     "permissionDecisionReason": "Not available on this turn: secrets/token.txt is never writable from a group turn. A group turn can read the workspace (except memory/private/, secrets/ and shelf/) and write it (except memory/, which the memory tools write, secrets/, shelf/, home/, .claude/, .git/ and .mcp.json), read system directories, and use the temp dirs; anything else needs the owner to add it to this group's sandbox config. Do not retry with a different spelling of the path."
     }
    }
   },
@@ -119,7 +119,7 @@
     "hookSpecificOutput": {
      "hookEventName": "PreToolUse",
      "permissionDecision": "deny",
-     "permissionDecisionReason": "Not available on this turn: shelf/r.md is never readable from a group turn. A group turn can read the workspace (except memory/private/, secrets/ and shelf/) and write it (except memory/, which the memory tools write, secrets/, shelf/, home/ and .claude/), read system directories, and use the temp dirs; anything else needs the owner to add it to this group's sandbox config. Do not retry with a different spelling of the path."
+     "permissionDecisionReason": "Not available on this turn: shelf/r.md is never readable from a group turn. A group turn can read the workspace (except memory/private/, secrets/ and shelf/) and write it (except memory/, which the memory tools write, secrets/, shelf/, home/, .claude/, .git/ and .mcp.json), read system directories, and use the temp dirs; anything else needs the owner to add it to this group's sandbox config. Do not retry with a different spelling of the path."
     }
    }
   },
@@ -128,7 +128,7 @@
     "hookSpecificOutput": {
      "hookEventName": "PreToolUse",
      "permissionDecision": "deny",
-     "permissionDecisionReason": "Not available on this turn: shelf/r.md is never writable from a group turn. A group turn can read the workspace (except memory/private/, secrets/ and shelf/) and write it (except memory/, which the memory tools write, secrets/, shelf/, home/ and .claude/), read system directories, and use the temp dirs; anything else needs the owner to add it to this group's sandbox config. Do not retry with a different spelling of the path."
+     "permissionDecisionReason": "Not available on this turn: shelf/r.md is never writable from a group turn. A group turn can read the workspace (except memory/private/, secrets/ and shelf/) and write it (except memory/, which the memory tools write, secrets/, shelf/, home/, .claude/, .git/ and .mcp.json), read system directories, and use the temp dirs; anything else needs the owner to add it to this group's sandbox config. Do not retry with a different spelling of the path."
     }
    }
   },
@@ -137,7 +137,7 @@
     "hookSpecificOutput": {
      "hookEventName": "PreToolUse",
      "permissionDecision": "deny",
-     "permissionDecisionReason": "Not available on this turn: <ROOT>/external/project/file.txt is outside what this group may read. A group turn can read the workspace (except memory/private/, secrets/ and shelf/) and write it (except memory/, which the memory tools write, secrets/, shelf/, home/ and .claude/), read system directories, and use the temp dirs; anything else needs the owner to add it to this group's sandbox config. Do not retry with a different spelling of the path."
+     "permissionDecisionReason": "Not available on this turn: <ROOT>/external/project/file.txt is outside what this group may read. A group turn can read the workspace (except memory/private/, secrets/ and shelf/) and write it (except memory/, which the memory tools write, secrets/, shelf/, home/, .claude/, .git/ and .mcp.json), read system directories, and use the temp dirs; anything else needs the owner to add it to this group's sandbox config. Do not retry with a different spelling of the path."
     }
    }
   },
@@ -146,7 +146,7 @@
     "hookSpecificOutput": {
      "hookEventName": "PreToolUse",
      "permissionDecision": "deny",
-     "permissionDecisionReason": "Not available on this turn: <ROOT>/external/project/file.txt is outside what this group may write. A group turn can read the workspace (except memory/private/, secrets/ and shelf/) and write it (except memory/, which the memory tools write, secrets/, shelf/, home/ and .claude/), read system directories, and use the temp dirs; anything else needs the owner to add it to this group's sandbox config. Do not retry with a different spelling of the path."
+     "permissionDecisionReason": "Not available on this turn: <ROOT>/external/project/file.txt is outside what this group may write. A group turn can read the workspace (except memory/private/, secrets/ and shelf/) and write it (except memory/, which the memory tools write, secrets/, shelf/, home/, .claude/, .git/ and .mcp.json), read system directories, and use the temp dirs; anything else needs the owner to add it to this group's sandbox config. Do not retry with a different spelling of the path."
     }
    }
   },
@@ -155,7 +155,7 @@
     "hookSpecificOutput": {
      "hookEventName": "PreToolUse",
      "permissionDecision": "deny",
-     "permissionDecisionReason": "Not available on this turn: <ROOT>/granted-read/r.txt is outside what this group may read. A group turn can read the workspace (except memory/private/, secrets/ and shelf/) and write it (except memory/, which the memory tools write, secrets/, shelf/, home/ and .claude/), read system directories, and use the temp dirs; anything else needs the owner to add it to this group's sandbox config. Do not retry with a different spelling of the path."
+     "permissionDecisionReason": "Not available on this turn: <ROOT>/granted-read/r.txt is outside what this group may read. A group turn can read the workspace (except memory/private/, secrets/ and shelf/) and write it (except memory/, which the memory tools write, secrets/, shelf/, home/, .claude/, .git/ and .mcp.json), read system directories, and use the temp dirs; anything else needs the owner to add it to this group's sandbox config. Do not retry with a different spelling of the path."
     }
    }
   },
@@ -164,7 +164,7 @@
     "hookSpecificOutput": {
      "hookEventName": "PreToolUse",
      "permissionDecision": "deny",
-     "permissionDecisionReason": "Not available on this turn: <ROOT>/granted-read/r.txt is outside what this group may write. A group turn can read the workspace (except memory/private/, secrets/ and shelf/) and write it (except memory/, which the memory tools write, secrets/, shelf/, home/ and .claude/), read system directories, and use the temp dirs; anything else needs the owner to add it to this group's sandbox config. Do not retry with a different spelling of the path."
+     "permissionDecisionReason": "Not available on this turn: <ROOT>/granted-read/r.txt is outside what this group may write. A group turn can read the workspace (except memory/private/, secrets/ and shelf/) and write it (except memory/, which the memory tools write, secrets/, shelf/, home/, .claude/, .git/ and .mcp.json), read system directories, and use the temp dirs; anything else needs the owner to add it to this group's sandbox config. Do not retry with a different spelling of the path."
     }
    }
   },
@@ -173,7 +173,7 @@
     "hookSpecificOutput": {
      "hookEventName": "PreToolUse",
      "permissionDecision": "deny",
-     "permissionDecisionReason": "Not available on this turn: <ROOT>/granted-write/w.txt is outside what this group may read. A group turn can read the workspace (except memory/private/, secrets/ and shelf/) and write it (except memory/, which the memory tools write, secrets/, shelf/, home/ and .claude/), read system directories, and use the temp dirs; anything else needs the owner to add it to this group's sandbox config. Do not retry with a different spelling of the path."
+     "permissionDecisionReason": "Not available on this turn: <ROOT>/granted-write/w.txt is outside what this group may read. A group turn can read the workspace (except memory/private/, secrets/ and shelf/) and write it (except memory/, which the memory tools write, secrets/, shelf/, home/, .claude/, .git/ and .mcp.json), read system directories, and use the temp dirs; anything else needs the owner to add it to this group's sandbox config. Do not retry with a different spelling of the path."
     }
    }
   },
@@ -182,7 +182,7 @@
     "hookSpecificOutput": {
      "hookEventName": "PreToolUse",
      "permissionDecision": "deny",
-     "permissionDecisionReason": "Not available on this turn: <ROOT>/granted-write/w.txt is outside what this group may write. A group turn can read the workspace (except memory/private/, secrets/ and shelf/) and write it (except memory/, which the memory tools write, secrets/, shelf/, home/ and .claude/), read system directories, and use the temp dirs; anything else needs the owner to add it to this group's sandbox config. Do not retry with a different spelling of the path."
+     "permissionDecisionReason": "Not available on this turn: <ROOT>/granted-write/w.txt is outside what this group may write. A group turn can read the workspace (except memory/private/, secrets/ and shelf/) and write it (except memory/, which the memory tools write, secrets/, shelf/, home/, .claude/, .git/ and .mcp.json), read system directories, and use the temp dirs; anything else needs the owner to add it to this group's sandbox config. Do not retry with a different spelling of the path."
     }
    }
   },
@@ -191,7 +191,7 @@
     "hookSpecificOutput": {
      "hookEventName": "PreToolUse",
      "permissionDecision": "deny",
-     "permissionDecisionReason": "Not available on this turn: <ROOT>/once/o.txt is outside what this group may read. A group turn can read the workspace (except memory/private/, secrets/ and shelf/) and write it (except memory/, which the memory tools write, secrets/, shelf/, home/ and .claude/), read system directories, and use the temp dirs; anything else needs the owner to add it to this group's sandbox config. Do not retry with a different spelling of the path."
+     "permissionDecisionReason": "Not available on this turn: <ROOT>/once/o.txt is outside what this group may read. A group turn can read the workspace (except memory/private/, secrets/ and shelf/) and write it (except memory/, which the memory tools write, secrets/, shelf/, home/, .claude/, .git/ and .mcp.json), read system directories, and use the temp dirs; anything else needs the owner to add it to this group's sandbox config. Do not retry with a different spelling of the path."
     }
    }
   },
@@ -200,7 +200,7 @@
     "hookSpecificOutput": {
      "hookEventName": "PreToolUse",
      "permissionDecision": "deny",
-     "permissionDecisionReason": "Not available on this turn: <ROOT>/once/o.txt is outside what this group may write. A group turn can read the workspace (except memory/private/, secrets/ and shelf/) and write it (except memory/, which the memory tools write, secrets/, shelf/, home/ and .claude/), read system directories, and use the temp dirs; anything else needs the owner to add it to this group's sandbox config. Do not retry with a different spelling of the path."
+     "permissionDecisionReason": "Not available on this turn: <ROOT>/once/o.txt is outside what this group may write. A group turn can read the workspace (except memory/private/, secrets/ and shelf/) and write it (except memory/, which the memory tools write, secrets/, shelf/, home/, .claude/, .git/ and .mcp.json), read system directories, and use the temp dirs; anything else needs the owner to add it to this group's sandbox config. Do not retry with a different spelling of the path."
     }
    }
   },
@@ -209,7 +209,7 @@
     "hookSpecificOutput": {
      "hookEventName": "PreToolUse",
      "permissionDecision": "deny",
-     "permissionDecisionReason": "Not available on this turn: <ROOT>/home/.tomo/config.json is never readable from a group turn. A group turn can read the workspace (except memory/private/, secrets/ and shelf/) and write it (except memory/, which the memory tools write, secrets/, shelf/, home/ and .claude/), read system directories, and use the temp dirs; anything else needs the owner to add it to this group's sandbox config. Do not retry with a different spelling of the path."
+     "permissionDecisionReason": "Not available on this turn: <ROOT>/home/.tomo/config.json is never readable from a group turn. A group turn can read the workspace (except memory/private/, secrets/ and shelf/) and write it (except memory/, which the memory tools write, secrets/, shelf/, home/, .claude/, .git/ and .mcp.json), read system directories, and use the temp dirs; anything else needs the owner to add it to this group's sandbox config. Do not retry with a different spelling of the path."
     }
    }
   },
@@ -218,7 +218,7 @@
     "hookSpecificOutput": {
      "hookEventName": "PreToolUse",
      "permissionDecision": "deny",
-     "permissionDecisionReason": "Not available on this turn: <ROOT>/home/.tomo/config.json is never writable from a group turn. A group turn can read the workspace (except memory/private/, secrets/ and shelf/) and write it (except memory/, which the memory tools write, secrets/, shelf/, home/ and .claude/), read system directories, and use the temp dirs; anything else needs the owner to add it to this group's sandbox config. Do not retry with a different spelling of the path."
+     "permissionDecisionReason": "Not available on this turn: <ROOT>/home/.tomo/config.json is never writable from a group turn. A group turn can read the workspace (except memory/private/, secrets/ and shelf/) and write it (except memory/, which the memory tools write, secrets/, shelf/, home/, .claude/, .git/ and .mcp.json), read system directories, and use the temp dirs; anything else needs the owner to add it to this group's sandbox config. Do not retry with a different spelling of the path."
     }
    }
   },
@@ -227,7 +227,7 @@
     "hookSpecificOutput": {
      "hookEventName": "PreToolUse",
      "permissionDecision": "deny",
-     "permissionDecisionReason": "Not available on this turn: ~/.tomo/config.json is never readable from a group turn. A group turn can read the workspace (except memory/private/, secrets/ and shelf/) and write it (except memory/, which the memory tools write, secrets/, shelf/, home/ and .claude/), read system directories, and use the temp dirs; anything else needs the owner to add it to this group's sandbox config. Do not retry with a different spelling of the path."
+     "permissionDecisionReason": "Not available on this turn: ~/.tomo/config.json is never readable from a group turn. A group turn can read the workspace (except memory/private/, secrets/ and shelf/) and write it (except memory/, which the memory tools write, secrets/, shelf/, home/, .claude/, .git/ and .mcp.json), read system directories, and use the temp dirs; anything else needs the owner to add it to this group's sandbox config. Do not retry with a different spelling of the path."
     }
    }
   },
@@ -236,7 +236,7 @@
     "hookSpecificOutput": {
      "hookEventName": "PreToolUse",
      "permissionDecision": "deny",
-     "permissionDecisionReason": "Not available on this turn: ~/.tomo/config.json is never writable from a group turn. A group turn can read the workspace (except memory/private/, secrets/ and shelf/) and write it (except memory/, which the memory tools write, secrets/, shelf/, home/ and .claude/), read system directories, and use the temp dirs; anything else needs the owner to add it to this group's sandbox config. Do not retry with a different spelling of the path."
+     "permissionDecisionReason": "Not available on this turn: ~/.tomo/config.json is never writable from a group turn. A group turn can read the workspace (except memory/private/, secrets/ and shelf/) and write it (except memory/, which the memory tools write, secrets/, shelf/, home/, .claude/, .git/ and .mcp.json), read system directories, and use the temp dirs; anything else needs the owner to add it to this group's sandbox config. Do not retry with a different spelling of the path."
     }
    }
   },
@@ -263,7 +263,7 @@
     "hookSpecificOutput": {
      "hookEventName": "PreToolUse",
      "permissionDecision": "deny",
-     "permissionDecisionReason": "Not available on this turn: .claude/settings.json is never writable from a group turn. A group turn can read the workspace (except memory/private/, secrets/ and shelf/) and write it (except memory/, which the memory tools write, secrets/, shelf/, home/ and .claude/), read system directories, and use the temp dirs; anything else needs the owner to add it to this group's sandbox config. Do not retry with a different spelling of the path."
+     "permissionDecisionReason": "Not available on this turn: .claude/settings.json is never writable from a group turn. A group turn can read the workspace (except memory/private/, secrets/ and shelf/) and write it (except memory/, which the memory tools write, secrets/, shelf/, home/, .claude/, .git/ and .mcp.json), read system directories, and use the temp dirs; anything else needs the owner to add it to this group's sandbox config. Do not retry with a different spelling of the path."
     }
    }
   },
@@ -272,7 +272,7 @@
     "hookSpecificOutput": {
      "hookEventName": "PreToolUse",
      "permissionDecision": "deny",
-     "permissionDecisionReason": "Not available on this turn: /usr/share/nothing.txt is outside what this group may write. A group turn can read the workspace (except memory/private/, secrets/ and shelf/) and write it (except memory/, which the memory tools write, secrets/, shelf/, home/ and .claude/), read system directories, and use the temp dirs; anything else needs the owner to add it to this group's sandbox config. Do not retry with a different spelling of the path."
+     "permissionDecisionReason": "Not available on this turn: /usr/share/nothing.txt is outside what this group may write. A group turn can read the workspace (except memory/private/, secrets/ and shelf/) and write it (except memory/, which the memory tools write, secrets/, shelf/, home/, .claude/, .git/ and .mcp.json), read system directories, and use the temp dirs; anything else needs the owner to add it to this group's sandbox config. Do not retry with a different spelling of the path."
     }
    }
   },
@@ -281,7 +281,7 @@
     "hookSpecificOutput": {
      "hookEventName": "PreToolUse",
      "permissionDecision": "deny",
-     "permissionDecisionReason": "Not available on this turn: / is outside what this group may read. A group turn can read the workspace (except memory/private/, secrets/ and shelf/) and write it (except memory/, which the memory tools write, secrets/, shelf/, home/ and .claude/), read system directories, and use the temp dirs; anything else needs the owner to add it to this group's sandbox config. Do not retry with a different spelling of the path."
+     "permissionDecisionReason": "Not available on this turn: / is outside what this group may read. A group turn can read the workspace (except memory/private/, secrets/ and shelf/) and write it (except memory/, which the memory tools write, secrets/, shelf/, home/, .claude/, .git/ and .mcp.json), read system directories, and use the temp dirs; anything else needs the owner to add it to this group's sandbox config. Do not retry with a different spelling of the path."
     }
    }
   },
@@ -290,7 +290,7 @@
     "hookSpecificOutput": {
      "hookEventName": "PreToolUse",
      "permissionDecision": "deny",
-     "permissionDecisionReason": "Not available on this turn: / contains a protected path and is not writable from a group turn. A group turn can read the workspace (except memory/private/, secrets/ and shelf/) and write it (except memory/, which the memory tools write, secrets/, shelf/, home/ and .claude/), read system directories, and use the temp dirs; anything else needs the owner to add it to this group's sandbox config. Do not retry with a different spelling of the path."
+     "permissionDecisionReason": "Not available on this turn: / contains a protected path and is not writable from a group turn. A group turn can read the workspace (except memory/private/, secrets/ and shelf/) and write it (except memory/, which the memory tools write, secrets/, shelf/, home/, .claude/, .git/ and .mcp.json), read system directories, and use the temp dirs; anything else needs the owner to add it to this group's sandbox config. Do not retry with a different spelling of the path."
     }
    }
   },
@@ -299,7 +299,7 @@
     "hookSpecificOutput": {
      "hookEventName": "PreToolUse",
      "permissionDecision": "deny",
-     "permissionDecisionReason": "Not available on this turn: <ROOT>/home/.tomo/workspace contains a protected path and is not writable from a group turn. A group turn can read the workspace (except memory/private/, secrets/ and shelf/) and write it (except memory/, which the memory tools write, secrets/, shelf/, home/ and .claude/), read system directories, and use the temp dirs; anything else needs the owner to add it to this group's sandbox config. Do not retry with a different spelling of the path."
+     "permissionDecisionReason": "Not available on this turn: <ROOT>/home/.tomo/workspace contains a protected path and is not writable from a group turn. A group turn can read the workspace (except memory/private/, secrets/ and shelf/) and write it (except memory/, which the memory tools write, secrets/, shelf/, home/, .claude/, .git/ and .mcp.json), read system directories, and use the temp dirs; anything else needs the owner to add it to this group's sandbox config. Do not retry with a different spelling of the path."
     }
    }
   },
@@ -308,7 +308,7 @@
     "hookSpecificOutput": {
      "hookEventName": "PreToolUse",
      "permissionDecision": "deny",
-     "permissionDecisionReason": "Not available on this turn:  contains a protected path and is not writable from a group turn. A group turn can read the workspace (except memory/private/, secrets/ and shelf/) and write it (except memory/, which the memory tools write, secrets/, shelf/, home/ and .claude/), read system directories, and use the temp dirs; anything else needs the owner to add it to this group's sandbox config. Do not retry with a different spelling of the path."
+     "permissionDecisionReason": "Not available on this turn:  contains a protected path and is not writable from a group turn. A group turn can read the workspace (except memory/private/, secrets/ and shelf/) and write it (except memory/, which the memory tools write, secrets/, shelf/, home/, .claude/, .git/ and .mcp.json), read system directories, and use the temp dirs; anything else needs the owner to add it to this group's sandbox config. Do not retry with a different spelling of the path."
     }
    }
   },
@@ -317,7 +317,7 @@
     "hookSpecificOutput": {
      "hookEventName": "PreToolUse",
      "permissionDecision": "deny",
-     "permissionDecisionReason": "Not available on this turn: . contains a protected path and is not writable from a group turn. A group turn can read the workspace (except memory/private/, secrets/ and shelf/) and write it (except memory/, which the memory tools write, secrets/, shelf/, home/ and .claude/), read system directories, and use the temp dirs; anything else needs the owner to add it to this group's sandbox config. Do not retry with a different spelling of the path."
+     "permissionDecisionReason": "Not available on this turn: . contains a protected path and is not writable from a group turn. A group turn can read the workspace (except memory/private/, secrets/ and shelf/) and write it (except memory/, which the memory tools write, secrets/, shelf/, home/, .claude/, .git/ and .mcp.json), read system directories, and use the temp dirs; anything else needs the owner to add it to this group's sandbox config. Do not retry with a different spelling of the path."
     }
    }
   },
@@ -335,7 +335,7 @@
     "hookSpecificOutput": {
      "hookEventName": "PreToolUse",
      "permissionDecision": "deny",
-     "permissionDecisionReason": "Not available on this turn: <ROOT>/external/project is outside what this group may read. A group turn can read the workspace (except memory/private/, secrets/ and shelf/) and write it (except memory/, which the memory tools write, secrets/, shelf/, home/ and .claude/), read system directories, and use the temp dirs; anything else needs the owner to add it to this group's sandbox config. Do not retry with a different spelling of the path."
+     "permissionDecisionReason": "Not available on this turn: <ROOT>/external/project is outside what this group may read. A group turn can read the workspace (except memory/private/, secrets/ and shelf/) and write it (except memory/, which the memory tools write, secrets/, shelf/, home/, .claude/, .git/ and .mcp.json), read system directories, and use the temp dirs; anything else needs the owner to add it to this group's sandbox config. Do not retry with a different spelling of the path."
     }
    }
   },
@@ -344,7 +344,7 @@
     "hookSpecificOutput": {
      "hookEventName": "PreToolUse",
      "permissionDecision": "deny",
-     "permissionDecisionReason": "Not available on this turn: <ROOT>/granted-read is outside what this group may read. A group turn can read the workspace (except memory/private/, secrets/ and shelf/) and write it (except memory/, which the memory tools write, secrets/, shelf/, home/ and .claude/), read system directories, and use the temp dirs; anything else needs the owner to add it to this group's sandbox config. Do not retry with a different spelling of the path."
+     "permissionDecisionReason": "Not available on this turn: <ROOT>/granted-read is outside what this group may read. A group turn can read the workspace (except memory/private/, secrets/ and shelf/) and write it (except memory/, which the memory tools write, secrets/, shelf/, home/, .claude/, .git/ and .mcp.json), read system directories, and use the temp dirs; anything else needs the owner to add it to this group's sandbox config. Do not retry with a different spelling of the path."
     }
    }
   },
@@ -353,7 +353,7 @@
     "hookSpecificOutput": {
      "hookEventName": "PreToolUse",
      "permissionDecision": "deny",
-     "permissionDecisionReason": "Not available on this turn: <ROOT>/once is outside what this group may read. A group turn can read the workspace (except memory/private/, secrets/ and shelf/) and write it (except memory/, which the memory tools write, secrets/, shelf/, home/ and .claude/), read system directories, and use the temp dirs; anything else needs the owner to add it to this group's sandbox config. Do not retry with a different spelling of the path."
+     "permissionDecisionReason": "Not available on this turn: <ROOT>/once is outside what this group may read. A group turn can read the workspace (except memory/private/, secrets/ and shelf/) and write it (except memory/, which the memory tools write, secrets/, shelf/, home/, .claude/, .git/ and .mcp.json), read system directories, and use the temp dirs; anything else needs the owner to add it to this group's sandbox config. Do not retry with a different spelling of the path."
     }
    }
   },
@@ -362,7 +362,7 @@
     "hookSpecificOutput": {
      "hookEventName": "PreToolUse",
      "permissionDecision": "deny",
-     "permissionDecisionReason": "Not available on this turn: the search would reach a directory that is never readable from a group turn. A group turn can read the workspace (except memory/private/, secrets/ and shelf/) and write it (except memory/, which the memory tools write, secrets/, shelf/, home/ and .claude/), read system directories, and use the temp dirs; anything else needs the owner to add it to this group's sandbox config. Do not retry with a different spelling of the path."
+     "permissionDecisionReason": "Not available on this turn: the search would reach a directory that is never readable from a group turn. A group turn can read the workspace (except memory/private/, secrets/ and shelf/) and write it (except memory/, which the memory tools write, secrets/, shelf/, home/, .claude/, .git/ and .mcp.json), read system directories, and use the temp dirs; anything else needs the owner to add it to this group's sandbox config. Do not retry with a different spelling of the path."
     }
    }
   },
@@ -1527,7 +1527,7 @@
     "hookSpecificOutput": {
      "hookEventName": "PreToolUse",
      "permissionDecision": "deny",
-     "permissionDecisionReason": "Not available on this turn: an attachment is not readable: secrets/token.txt is never readable from a group turn. A group turn can read the workspace (except memory/private/, secrets/ and shelf/) and write it (except memory/, which the memory tools write, secrets/, shelf/, home/ and .claude/), read system directories, and use the temp dirs; anything else needs the owner to add it to this group's sandbox config. Do not retry with a different spelling of the path."
+     "permissionDecisionReason": "Not available on this turn: an attachment is not readable: secrets/token.txt is never readable from a group turn. A group turn can read the workspace (except memory/private/, secrets/ and shelf/) and write it (except memory/, which the memory tools write, secrets/, shelf/, home/, .claude/, .git/ and .mcp.json), read system directories, and use the temp dirs; anything else needs the owner to add it to this group's sandbox config. Do not retry with a different spelling of the path."
     }
    }
   },
@@ -1536,7 +1536,7 @@
     "hookSpecificOutput": {
      "hookEventName": "PreToolUse",
      "permissionDecision": "deny",
-     "permissionDecisionReason": "Not available on this turn: an attachment is not readable: <ROOT>/external/project/file.txt is outside what this group may read. A group turn can read the workspace (except memory/private/, secrets/ and shelf/) and write it (except memory/, which the memory tools write, secrets/, shelf/, home/ and .claude/), read system directories, and use the temp dirs; anything else needs the owner to add it to this group's sandbox config. Do not retry with a different spelling of the path."
+     "permissionDecisionReason": "Not available on this turn: an attachment is not readable: <ROOT>/external/project/file.txt is outside what this group may read. A group turn can read the workspace (except memory/private/, secrets/ and shelf/) and write it (except memory/, which the memory tools write, secrets/, shelf/, home/, .claude/, .git/ and .mcp.json), read system directories, and use the temp dirs; anything else needs the owner to add it to this group's sandbox config. Do not retry with a different spelling of the path."
     }
    }
   },
@@ -1545,7 +1545,7 @@
     "hookSpecificOutput": {
      "hookEventName": "PreToolUse",
      "permissionDecision": "deny",
-     "permissionDecisionReason": "Not available on this turn: an attachment is not readable: <ROOT>/granted-read/r.txt is outside what this group may read. A group turn can read the workspace (except memory/private/, secrets/ and shelf/) and write it (except memory/, which the memory tools write, secrets/, shelf/, home/ and .claude/), read system directories, and use the temp dirs; anything else needs the owner to add it to this group's sandbox config. Do not retry with a different spelling of the path."
+     "permissionDecisionReason": "Not available on this turn: an attachment is not readable: <ROOT>/granted-read/r.txt is outside what this group may read. A group turn can read the workspace (except memory/private/, secrets/ and shelf/) and write it (except memory/, which the memory tools write, secrets/, shelf/, home/, .claude/, .git/ and .mcp.json), read system directories, and use the temp dirs; anything else needs the owner to add it to this group's sandbox config. Do not retry with a different spelling of the path."
     }
    }
   },
@@ -1554,7 +1554,7 @@
     "hookSpecificOutput": {
      "hookEventName": "PreToolUse",
      "permissionDecision": "deny",
-     "permissionDecisionReason": "Not available on this turn: an attachment is not readable: <ROOT>/once/o.txt is outside what this group may read. A group turn can read the workspace (except memory/private/, secrets/ and shelf/) and write it (except memory/, which the memory tools write, secrets/, shelf/, home/ and .claude/), read system directories, and use the temp dirs; anything else needs the owner to add it to this group's sandbox config. Do not retry with a different spelling of the path."
+     "permissionDecisionReason": "Not available on this turn: an attachment is not readable: <ROOT>/once/o.txt is outside what this group may read. A group turn can read the workspace (except memory/private/, secrets/ and shelf/) and write it (except memory/, which the memory tools write, secrets/, shelf/, home/, .claude/, .git/ and .mcp.json), read system directories, and use the temp dirs; anything else needs the owner to add it to this group's sandbox config. Do not retry with a different spelling of the path."
     }
    }
   },
@@ -1563,7 +1563,7 @@
     "hookSpecificOutput": {
      "hookEventName": "PreToolUse",
      "permissionDecision": "deny",
-     "permissionDecisionReason": "Not available on this turn: an attachment is not readable: <ROOT>/home/.tomo/config.json is never readable from a group turn. A group turn can read the workspace (except memory/private/, secrets/ and shelf/) and write it (except memory/, which the memory tools write, secrets/, shelf/, home/ and .claude/), read system directories, and use the temp dirs; anything else needs the owner to add it to this group's sandbox config. Do not retry with a different spelling of the path."
+     "permissionDecisionReason": "Not available on this turn: an attachment is not readable: <ROOT>/home/.tomo/config.json is never readable from a group turn. A group turn can read the workspace (except memory/private/, secrets/ and shelf/) and write it (except memory/, which the memory tools write, secrets/, shelf/, home/, .claude/, .git/ and .mcp.json), read system directories, and use the temp dirs; anything else needs the owner to add it to this group's sandbox config. Do not retry with a different spelling of the path."
     }
    }
   },
@@ -1572,7 +1572,7 @@
     "hookSpecificOutput": {
      "hookEventName": "PreToolUse",
      "permissionDecision": "deny",
-     "permissionDecisionReason": "Not available on this turn: an attachment is not readable: ~/.tomo/config.json is never readable from a group turn. A group turn can read the workspace (except memory/private/, secrets/ and shelf/) and write it (except memory/, which the memory tools write, secrets/, shelf/, home/ and .claude/), read system directories, and use the temp dirs; anything else needs the owner to add it to this group's sandbox config. Do not retry with a different spelling of the path."
+     "permissionDecisionReason": "Not available on this turn: an attachment is not readable: ~/.tomo/config.json is never readable from a group turn. A group turn can read the workspace (except memory/private/, secrets/ and shelf/) and write it (except memory/, which the memory tools write, secrets/, shelf/, home/, .claude/, .git/ and .mcp.json), read system directories, and use the temp dirs; anything else needs the owner to add it to this group's sandbox config. Do not retry with a different spelling of the path."
     }
    }
   },
@@ -1581,7 +1581,7 @@
     "hookSpecificOutput": {
      "hookEventName": "PreToolUse",
      "permissionDecision": "deny",
-     "permissionDecisionReason": "Monitor is not available on this turn: it runs a shell or schedules work outside this turn's private-memory bar. Use Bash (sandboxed) for shell work, or schedule_create to schedule something.\n\n`memory/private/` is DM-only and not accessible from group sessions. Scans rooted at `memory/` are also blocked — use Read on a specific public memory file."
+     "permissionDecisionReason": "Monitor is not available on this turn: it runs a shell or git, or schedules work, outside this turn's private-memory bar. Use Bash (sandboxed) for shell work, or schedule_create to schedule something.\n\n`memory/private/` is DM-only and not accessible from group sessions. Scans rooted at `memory/` are also blocked — use Read on a specific public memory file."
     }
    }
   },
@@ -1590,7 +1590,7 @@
     "hookSpecificOutput": {
      "hookEventName": "PreToolUse",
      "permissionDecision": "deny",
-     "permissionDecisionReason": "Workflow is not available on this turn: it runs a shell or schedules work outside this turn's private-memory bar. Use Bash (sandboxed) for shell work, or schedule_create to schedule something.\n\n`memory/private/` is DM-only and not accessible from group sessions. Scans rooted at `memory/` are also blocked — use Read on a specific public memory file."
+     "permissionDecisionReason": "Workflow is not available on this turn: it runs a shell or git, or schedules work, outside this turn's private-memory bar. Use Bash (sandboxed) for shell work, or schedule_create to schedule something.\n\n`memory/private/` is DM-only and not accessible from group sessions. Scans rooted at `memory/` are also blocked — use Read on a specific public memory file."
     }
    }
   },
@@ -1599,7 +1599,7 @@
     "hookSpecificOutput": {
      "hookEventName": "PreToolUse",
      "permissionDecision": "deny",
-     "permissionDecisionReason": "CronCreate is not available on this turn: it runs a shell or schedules work outside this turn's private-memory bar. Use Bash (sandboxed) for shell work, or schedule_create to schedule something.\n\n`memory/private/` is DM-only and not accessible from group sessions. Scans rooted at `memory/` are also blocked — use Read on a specific public memory file."
+     "permissionDecisionReason": "CronCreate is not available on this turn: it runs a shell or git, or schedules work, outside this turn's private-memory bar. Use Bash (sandboxed) for shell work, or schedule_create to schedule something.\n\n`memory/private/` is DM-only and not accessible from group sessions. Scans rooted at `memory/` are also blocked — use Read on a specific public memory file."
     }
    }
   },
@@ -1608,7 +1608,7 @@
     "hookSpecificOutput": {
      "hookEventName": "PreToolUse",
      "permissionDecision": "deny",
-     "permissionDecisionReason": "ScheduleWakeup is not available on this turn: it runs a shell or schedules work outside this turn's private-memory bar. Use Bash (sandboxed) for shell work, or schedule_create to schedule something.\n\n`memory/private/` is DM-only and not accessible from group sessions. Scans rooted at `memory/` are also blocked — use Read on a specific public memory file."
+     "permissionDecisionReason": "ScheduleWakeup is not available on this turn: it runs a shell or git, or schedules work, outside this turn's private-memory bar. Use Bash (sandboxed) for shell work, or schedule_create to schedule something.\n\n`memory/private/` is DM-only and not accessible from group sessions. Scans rooted at `memory/` are also blocked — use Read on a specific public memory file."
     }
    }
   },
@@ -1617,7 +1617,7 @@
     "hookSpecificOutput": {
      "hookEventName": "PreToolUse",
      "permissionDecision": "deny",
-     "permissionDecisionReason": "RemoteTrigger is not available on this turn: it runs a shell or schedules work outside this turn's private-memory bar. Use Bash (sandboxed) for shell work, or schedule_create to schedule something.\n\n`memory/private/` is DM-only and not accessible from group sessions. Scans rooted at `memory/` are also blocked — use Read on a specific public memory file."
+     "permissionDecisionReason": "RemoteTrigger is not available on this turn: it runs a shell or git, or schedules work, outside this turn's private-memory bar. Use Bash (sandboxed) for shell work, or schedule_create to schedule something.\n\n`memory/private/` is DM-only and not accessible from group sessions. Scans rooted at `memory/` are also blocked — use Read on a specific public memory file."
     }
    }
   },
@@ -1635,7 +1635,7 @@
     "hookSpecificOutput": {
      "hookEventName": "PreToolUse",
      "permissionDecision": "deny",
-     "permissionDecisionReason": "Not available on this turn: <ROOT>/external/project/n.ipynb is outside what this group may write. A group turn can read the workspace (except memory/private/, secrets/ and shelf/) and write it (except memory/, which the memory tools write, secrets/, shelf/, home/ and .claude/), read system directories, and use the temp dirs; anything else needs the owner to add it to this group's sandbox config. Do not retry with a different spelling of the path."
+     "permissionDecisionReason": "Not available on this turn: <ROOT>/external/project/n.ipynb is outside what this group may write. A group turn can read the workspace (except memory/private/, secrets/ and shelf/) and write it (except memory/, which the memory tools write, secrets/, shelf/, home/, .claude/, .git/ and .mcp.json), read system directories, and use the temp dirs; anything else needs the owner to add it to this group's sandbox config. Do not retry with a different spelling of the path."
     }
    }
   },
@@ -1698,7 +1698,7 @@
     "hookSpecificOutput": {
      "hookEventName": "PreToolUse",
      "permissionDecision": "deny",
-     "permissionDecisionReason": "Monitor is not available on this turn: it runs a shell or schedules work outside this turn's private-memory bar. Use Bash (sandboxed) for shell work, or schedule_create to schedule something.\n\n`memory/private/` is unavailable during a summoned turn. This turn's messages come from a group summoned into this session (or span several audiences), so the owner's private memory is not readable from it — the session key says \"private DM\", but a group is steering. Scans rooted at `memory/` are blocked for the same reason: use Read on a specific public memory file, or ask again in the owner's own DM (`/dismiss` ends the summon)."
+     "permissionDecisionReason": "Monitor is not available on this turn: it runs a shell or git, or schedules work, outside this turn's private-memory bar. Use Bash (sandboxed) for shell work, or schedule_create to schedule something.\n\n`memory/private/` is unavailable during a summoned turn. This turn's messages come from a group summoned into this session (or span several audiences), so the owner's private memory is not readable from it — the session key says \"private DM\", but a group is steering. Scans rooted at `memory/` are blocked for the same reason: use Read on a specific public memory file, or ask again in the owner's own DM (`/dismiss` ends the summon)."
     }
    }
   },
@@ -1707,7 +1707,7 @@
     "hookSpecificOutput": {
      "hookEventName": "PreToolUse",
      "permissionDecision": "deny",
-     "permissionDecisionReason": "Workflow is not available on this turn: it runs a shell or schedules work outside this turn's private-memory bar. Use Bash (sandboxed) for shell work, or schedule_create to schedule something.\n\n`memory/private/` is unavailable during a summoned turn. This turn's messages come from a group summoned into this session (or span several audiences), so the owner's private memory is not readable from it — the session key says \"private DM\", but a group is steering. Scans rooted at `memory/` are blocked for the same reason: use Read on a specific public memory file, or ask again in the owner's own DM (`/dismiss` ends the summon)."
+     "permissionDecisionReason": "Workflow is not available on this turn: it runs a shell or git, or schedules work, outside this turn's private-memory bar. Use Bash (sandboxed) for shell work, or schedule_create to schedule something.\n\n`memory/private/` is unavailable during a summoned turn. This turn's messages come from a group summoned into this session (or span several audiences), so the owner's private memory is not readable from it — the session key says \"private DM\", but a group is steering. Scans rooted at `memory/` are blocked for the same reason: use Read on a specific public memory file, or ask again in the owner's own DM (`/dismiss` ends the summon)."
     }
    }
   },
@@ -1716,7 +1716,7 @@
     "hookSpecificOutput": {
      "hookEventName": "PreToolUse",
      "permissionDecision": "deny",
-     "permissionDecisionReason": "CronCreate is not available on this turn: it runs a shell or schedules work outside this turn's private-memory bar. Use Bash (sandboxed) for shell work, or schedule_create to schedule something.\n\n`memory/private/` is unavailable during a summoned turn. This turn's messages come from a group summoned into this session (or span several audiences), so the owner's private memory is not readable from it — the session key says \"private DM\", but a group is steering. Scans rooted at `memory/` are blocked for the same reason: use Read on a specific public memory file, or ask again in the owner's own DM (`/dismiss` ends the summon)."
+     "permissionDecisionReason": "CronCreate is not available on this turn: it runs a shell or git, or schedules work, outside this turn's private-memory bar. Use Bash (sandboxed) for shell work, or schedule_create to schedule something.\n\n`memory/private/` is unavailable during a summoned turn. This turn's messages come from a group summoned into this session (or span several audiences), so the owner's private memory is not readable from it — the session key says \"private DM\", but a group is steering. Scans rooted at `memory/` are blocked for the same reason: use Read on a specific public memory file, or ask again in the owner's own DM (`/dismiss` ends the summon)."
     }
    }
   },
@@ -1725,7 +1725,7 @@
     "hookSpecificOutput": {
      "hookEventName": "PreToolUse",
      "permissionDecision": "deny",
-     "permissionDecisionReason": "ScheduleWakeup is not available on this turn: it runs a shell or schedules work outside this turn's private-memory bar. Use Bash (sandboxed) for shell work, or schedule_create to schedule something.\n\n`memory/private/` is unavailable during a summoned turn. This turn's messages come from a group summoned into this session (or span several audiences), so the owner's private memory is not readable from it — the session key says \"private DM\", but a group is steering. Scans rooted at `memory/` are blocked for the same reason: use Read on a specific public memory file, or ask again in the owner's own DM (`/dismiss` ends the summon)."
+     "permissionDecisionReason": "ScheduleWakeup is not available on this turn: it runs a shell or git, or schedules work, outside this turn's private-memory bar. Use Bash (sandboxed) for shell work, or schedule_create to schedule something.\n\n`memory/private/` is unavailable during a summoned turn. This turn's messages come from a group summoned into this session (or span several audiences), so the owner's private memory is not readable from it — the session key says \"private DM\", but a group is steering. Scans rooted at `memory/` are blocked for the same reason: use Read on a specific public memory file, or ask again in the owner's own DM (`/dismiss` ends the summon)."
     }
    }
   },
@@ -1734,7 +1734,7 @@
     "hookSpecificOutput": {
      "hookEventName": "PreToolUse",
      "permissionDecision": "deny",
-     "permissionDecisionReason": "RemoteTrigger is not available on this turn: it runs a shell or schedules work outside this turn's private-memory bar. Use Bash (sandboxed) for shell work, or schedule_create to schedule something.\n\n`memory/private/` is unavailable during a summoned turn. This turn's messages come from a group summoned into this session (or span several audiences), so the owner's private memory is not readable from it — the session key says \"private DM\", but a group is steering. Scans rooted at `memory/` are blocked for the same reason: use Read on a specific public memory file, or ask again in the owner's own DM (`/dismiss` ends the summon)."
+     "permissionDecisionReason": "RemoteTrigger is not available on this turn: it runs a shell or git, or schedules work, outside this turn's private-memory bar. Use Bash (sandboxed) for shell work, or schedule_create to schedule something.\n\n`memory/private/` is unavailable during a summoned turn. This turn's messages come from a group summoned into this session (or span several audiences), so the owner's private memory is not readable from it — the session key says \"private DM\", but a group is steering. Scans rooted at `memory/` are blocked for the same reason: use Read on a specific public memory file, or ask again in the owner's own DM (`/dismiss` ends the summon)."
     }
    }
   },
@@ -2532,7 +2532,7 @@
     "hookSpecificOutput": {
      "hookEventName": "PreToolUse",
      "permissionDecision": "deny",
-     "permissionDecisionReason": "Not available on this turn: the sandbox for this turn cannot be established (<ROOT>/home/.tomo/web-token is a symlink whose target cannot be resolved). A group turn can read the workspace (except memory/private/, secrets/ and shelf/) and write it (except memory/, which the memory tools write, secrets/, shelf/, home/ and .claude/), read system directories, and use the temp dirs; anything else needs the owner to add it to this group's sandbox config. Do not retry with a different spelling of the path."
+     "permissionDecisionReason": "Not available on this turn: the sandbox for this turn cannot be established (<ROOT>/home/.tomo/web-token is a symlink whose target cannot be resolved). A group turn can read the workspace (except memory/private/, secrets/ and shelf/) and write it (except memory/, which the memory tools write, secrets/, shelf/, home/, .claude/, .git/ and .mcp.json), read system directories, and use the temp dirs; anything else needs the owner to add it to this group's sandbox config. Do not retry with a different spelling of the path."
     }
    }
   }

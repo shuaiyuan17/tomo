@@ -111,6 +111,8 @@ export interface GroupPathPolicy {
   denyPrefixes: string[];
   /** Permanent write denies; emitted after every allow. */
   writeDenyDirs: string[];
+  /** Permanent write denies of single files, by name in any case. */
+  writeDenyFiles?: string[];
   /** Set when a protected entry is a symlink whose target cannot be
    *  established: the turn gets no shell and no file tools (fail closed). */
   unresolvable?: string;
@@ -394,7 +396,12 @@ export function groupPathPolicy(input: GroupPathPolicyInput): GroupPathPolicy {
     // memory/ (the private dir's parent) is written by the memory tools, which
     // run in the harness, not in this shell. A group shell that could write it
     // would put its words into the shared core, which goes into the owner's prompt.
-    writeDenyDirs: [dirname(input.privateDir), input.homeSceneDir, join(input.workspaceDir, ".claude")],
+    // .git: the CLI runs git in the workspace itself, outside the sandbox, and
+    // git what a repository's config names. (One in a folder is the group's.)
+    writeDenyDirs: [dirname(input.privateDir), input.homeSceneDir, join(input.workspaceDir, ".claude"), join(input.workspaceDir, ".git")],
+    // The CLI starts the servers this file names, unsandboxed, with every
+    // session in the workspace, the owner's included.
+    writeDenyFiles: [join(input.workspaceDir, ".mcp.json")],
     ...(links.unresolvable ? { unresolvable: links.unresolvable } : {}),
     ...(input.groupsMemoryDir !== undefined ? { otherGroupMemory: otherGroupMemoryDeny(input.groupsMemoryDir, input.ownGroupMemoryDir) } : {}),
   };
@@ -467,7 +474,7 @@ export function resolveGroupPathPolicy(policy: GroupPathPolicy, cwd: string): Re
     write: resolvedAllowDirs(policy.writeDirs, cwd),
     deny: resolvedDenyDirs(policy.denyDirs, cwd),
     denyPrefixes: policy.denyPrefixes.flatMap((p) => resolvedDenyDirs([dirname(p)], cwd).map((d) => foldPath(join(d, basename(p))))),
-    writeDeny: resolvedDenyDirs(policy.writeDenyDirs, cwd),
+    writeDeny: resolvedDenyDirs([...policy.writeDenyDirs, ...(policy.writeDenyFiles ?? [])], cwd),
   };
 }
 
@@ -550,7 +557,7 @@ export function groupPathDenial(
 
 /** Denial text for a file-tool call the group policy refuses. */
 export function groupPathDenialReason(detail: string): string {
-  return `Not available on this turn: ${detail}. A group turn can read the workspace (except memory/private/, secrets/ and ${SHELF_DIR}/) and write it (except memory/, which the memory tools write, secrets/, ${SHELF_DIR}/, home/ and .claude/), read system directories, and use the temp dirs; anything else needs the owner to add it to this group's sandbox config. Do not retry with a different spelling of the path.`;
+  return `Not available on this turn: ${detail}. A group turn can read the workspace (except memory/private/, secrets/ and ${SHELF_DIR}/) and write it (except memory/, which the memory tools write, secrets/, ${SHELF_DIR}/, home/, .claude/, .git/ and .mcp.json), read system directories, and use the temp dirs; anything else needs the owner to add it to this group's sandbox config. Do not retry with a different spelling of the path.`;
 }
 
 /**

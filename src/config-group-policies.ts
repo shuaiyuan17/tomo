@@ -86,7 +86,7 @@ export function parseGroupPolicies(raw: unknown, older: OlderGroupSettings, plac
 }
 
 /** Set when every problem comes from the disk and none from what is written. */
-interface FromDisk { policies: GroupPolicies; found: Array<{ groupKey: string; problem: PolicyProblem }> }
+export interface FromDisk { policies: GroupPolicies; found: Array<{ groupKey: string; problem: PolicyProblem }> }
 
 /** What the start left out because the disk had changed, for the owner. `closed`: the group has no shell and no file tools. */
 export interface WithheldDirectory { groupKey: string; message: string; closed: boolean }
@@ -104,15 +104,20 @@ export function startGroupPolicies(raw: unknown, older: OlderGroupSettings, plac
   const parsed = parseGroupPolicies(raw, older, places);
   if (parsed.ok) return { ...parsed, withheld: [] };
   if (!parsed.fromDisk) return parsed;
-  const policies = structuredClone(parsed.fromDisk.policies);
-  const withheld = parsed.fromDisk.found.map(({ groupKey, problem }): WithheldDirectory => {
+  return { ok: true, ...withoutFromDisk(parsed.fromDisk) };
+}
+
+/** The policies with what the disk makes wrong left out or closed, and the list of it. */
+export function withoutFromDisk(from: FromDisk): { policies: GroupPolicies; withheld: WithheldDirectory[] } {
+  const policies = structuredClone(from.policies);
+  const withheld = from.found.map(({ groupKey, problem }): WithheldDirectory => {
     const entry = policies[groupKey]!;
     const list = problem.settings[0] === "files.read" ? "read" : problem.settings[0] === "files.write" ? "write" : undefined;
     if (list) entry.files![list] = entry.files![list]!.filter((path) => path !== problem.path);
     else entry.closed = true;
     return { groupKey, message: problem.message, closed: list === undefined };
   });
-  return { ok: true, policies, withheld };
+  return { policies, withheld };
 }
 
 /** The groups a policy makes the owner's equal. Decided at the start only, like `groupFullAccess`. */

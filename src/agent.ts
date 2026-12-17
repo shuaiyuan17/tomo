@@ -1103,10 +1103,13 @@ export class Agent {
     const withheld = config.groupPolicyStart?.withheld ?? [];
     if (withheld.length === 0) return;
     const t = ownerT("permissions");
-    const lines = withheld.slice(0, 10).map(({ groupKey, message, closed }) => {
+    // The closed groups first: that is what the owner will notice.
+    const ordered = [...withheld].sort((a, b) => Number(b.closed) - Number(a.closed));
+    const lines: string[] = ordered.slice(0, 10).map(({ groupKey, message, closed }) => {
       const vars = { group: this.sessions.getEntry(groupKey)?.chatTitle || groupKey, problem: message };
       return closed ? t("policyWithheldClosed", vars) : t("policyWithheldDirectory", vars);
     });
+    if (ordered.length > 10) lines.push(t("policyWithheldMore", { number: ordered.length - 10 }));
     log.warn({ withheld }, "Part of groupPolicies does not fit what is on disk and was left out");
     this.sendNotification(t("policyWithheld", { problems: lines.join("\n") }))
       .catch((err) => log.warn({ err }, "Could not tell the owner about groupPolicies"));

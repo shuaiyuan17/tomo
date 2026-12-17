@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { networkInterfaces, tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -304,6 +304,31 @@ describe("a start on a disk that changed", () => {
     save({ groupPolicies: policies(), model: "x" }); // an edit of something else
     expect([await shell(), await reads(join(A, "f.txt"))]).toEqual(["none", false]);
     expect(toOwner(tg)).toHaveLength(1);
+  });
+
+  it("put back after an edit that opened it, the start's setting closes it again; the same setting with a new problem is refused", async () => {
+    const { tg } = await start();
+    save({ groupPolicies: { [GROUP]: { preset: "unsandboxed" } } });
+    expect([await shell(), await reads(join(A, "f.txt"))]).toEqual(["unsandboxed", true]);
+    save({ groupPolicies: policies() });
+    expect([await shell(), await reads(join(A, "f.txt"))]).toEqual(["none", false]);
+    expect(mockConfig.groupPolicies).toMatchObject({ [GROUP]: { closed: true }, [OTHER]: { files: { read: [B] } } });
+    expect(toOwner(tg)).toEqual([]);
+    // Another directory of it goes wrong: not what was told at the start.
+    renameSync(B, join(root, "b2"));
+    symlinkSync(join(root, "nowhere"), B);
+    save({ groupPolicies: policies(), model: "x" });
+    expect(await shell()).toBe("none");
+    await waitFor(() => expect(toOwner(tg)).toHaveLength(1));
+  });
+
+  it("with many, the closed ones are told first, and how many more there are", async () => {
+    const { agent, tg } = await boot();
+    mockConfig.groupPolicyStart = { raw: "x", withheld: [...Array.from({ length: 12 }, (_, i) => ({ groupKey: `telegram:-9${i}`, message: `m${i}`, closed: false })), { groupKey: OTHER, message: "last", closed: true }] };
+    await agent.start();
+    await waitFor(() => expect(toOwner(tg)).toHaveLength(1));
+    expect(toOwner(tg)[0]).toMatch(new RegExp(`:\\n${OTHER}: last\\..*no shell`));
+    expect(toOwner(tg)[0]).toMatch(/and 3 more/);
   });
 
   it("a running Tomo still refuses such an edit whole, and an Always allow with it", async () => {

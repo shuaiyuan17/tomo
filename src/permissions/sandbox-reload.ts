@@ -1,6 +1,6 @@
 import { readFileSync, statSync } from "node:fs";
 import type { GroupSandboxConfig } from "../agent/group-fs-policy.js";
-import { ownerPolicyGroups, parseGroupPolicies, type GroupPolicies } from "../config-group-policies.js";
+import { ownerPolicyGroups, parseGroupPolicies, withoutFromDisk, type GroupPolicies } from "../config-group-policies.js";
 import { configuredPrograms, placesFor, type PlacesConfig } from "./policy-places.js";
 import { groupShellAllowlistSchema, groupSandboxSchema } from "../config-group-sandbox.js";
 import { isRecord } from "../is-record.js";
@@ -103,14 +103,14 @@ export class GroupSandboxReload {
       return;
     }
     const programPaths = [...new Set([...this.startedWith, ...configuredPrograms(file, process.env, undefined, this.live.workspaceDir)])];
-    const policies = parseGroupPolicies(file.groupPolicies, file, placesFor({ ...this.live, programPaths }, { deep: true, file }));
-    // The setting this run started with, still wrong only by the disk: what the
-    // start made of it stays, and it has been told. Anything else is refused.
-    if (!policies.ok && policies.fromDisk && this.live.groupPolicyStart?.withheld.length && JSON.stringify(file.groupPolicies) === this.live.groupPolicyStart.raw) {
-      this.live.programPaths = programPaths;
-      this.live.groupSandbox = sandbox.data;
-      this.live.groupShellAllowlist = allowlist.data;
-      return;
+    let policies: ReturnType<typeof parseGroupPolicies> = parseGroupPolicies(file.groupPolicies, file, placesFor({ ...this.live, programPaths }, { deep: true, file }));
+    // The setting this run started with, wrong by the disk in the very places
+    // the start found and told: again what the start made of it, whatever has
+    // been in force between. Anything else is refused.
+    const start = this.live.groupPolicyStart;
+    if (!policies.ok && policies.fromDisk && start?.withheld.length && JSON.stringify(file.groupPolicies) === start.raw) {
+      const again = withoutFromDisk(policies.fromDisk);
+      if (JSON.stringify(again.withheld) === JSON.stringify(start.withheld)) policies = { ok: true, policies: again.policies };
     }
     if (!policies.ok) {
       log.warn({ issues: policies.problems }, "config.json changed but its groupPolicies cannot be used; the settings in force stay");

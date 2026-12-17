@@ -330,7 +330,8 @@ it("a message that comes just as the conversation has opened glides as any other
   inbound("Early.");
   await browserExpect(page.getByText("Early.", { exact: true })).toBeAttached();
   await browserExpect.poll(() => gliding(page)).toBeGreaterThan(1);
-  expect(await fadedIn(page, "Early.")).toBe(1);
+  // (The browser says that a fade began a frame after the glide did.)
+  await browserExpect.poll(() => fadedIn(page, "Early.")).toBe(1);
 });
 
 it("a reader up in the history is not moved by what comes, nor by a suggestion", async () => {

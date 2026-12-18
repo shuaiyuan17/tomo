@@ -330,7 +330,7 @@ async function startForeground(): Promise<void> {
   const { SayVoiceSynthesizer, createVoiceReplier } = await import("../voice/reply.js");
   const voiceSynth = new SayVoiceSynthesizer({ dir: join(config.tomoHome, "data", "voice-replies") });
   voiceSynth.startSweeping();
-  agent.setVoiceReplier(createVoiceReplier(voiceSynth, () => config.voice.language, () => config.voice.reply));
+  agent.setVoiceReplier(createVoiceReplier(voiceSynth, () => config.voice));
 
   if (config.telegramToken) {
     agent.addChannel(new TelegramChannel(config.telegramToken, { imageStoreBaseDir, fileStoreBaseDir, transcribeVoice }));

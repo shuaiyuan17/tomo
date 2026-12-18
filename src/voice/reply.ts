@@ -28,6 +28,9 @@ import { execWithTimeout, type ExecFn } from "./speech.js";
  * mostly-Chinese reply with an English setting gets a zh-CN voice, a reply
  * with no Chinese at all under a Chinese setting an en-US one.
  *
+ * WHERE: a private chat speaks when `voice.reply` is on (default), a group
+ * only when `voice.replyInGroups` is (default off; `voiceReplyAllowed`).
+ *
  * Silent turns (NO_REPLY), error replies and cut-off replies never speak:
  * TurnRunner only asks for a voice reply after a clean, non-silent reply.
  */
@@ -287,12 +290,21 @@ export interface VoiceReplyTarget {
 /** Speak `response` into `target` (see the module header). Never throws; the audio file sent, or null when none went out. */
 export type VoiceReplier = (target: VoiceReplyTarget, response: string) => Promise<string | null>;
 
-export function createVoiceReplier(synth: VoiceSynthesizer, language: () => string, enabled: () => boolean = () => true): VoiceReplier {
+/** Whether a voice reply may go into a group (`isGroup`) or a private chat, under `voice`. */
+export function voiceReplyAllowed(voice: { reply: boolean; replyInGroups: boolean }, isGroup: boolean): boolean {
+  return isGroup ? voice.replyInGroups : voice.reply;
+}
+
+/** What the replier reads at each reply: the live config's `voice` section. */
+export interface VoiceReplySettings { language: string; reply: boolean; replyInGroups: boolean }
+
+export function createVoiceReplier(synth: VoiceSynthesizer, settings: () => VoiceReplySettings): VoiceReplier {
   return async (target, response) => {
-    if (!enabled() || !target.channel.sendVoice) return null;
+    const voice = settings();
+    if (!voiceReplyAllowed(voice, target.isGroup) || !target.channel.sendVoice) return null;
     const text = speakableText(response, target.isGroup ? GROUP_MAX_SPOKEN_SECONDS : DM_MAX_SPOKEN_SECONDS);
     if (!text) return null;
-    const locale = speechLocaleFor(text, language());
+    const locale = speechLocaleFor(text, voice.language);
     const started = Date.now();
     const audio = await synth.synthesize(text, locale).catch((err: unknown) => {
       log.warn({ err }, "Voice reply not made");

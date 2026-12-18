@@ -132,7 +132,8 @@ export function dismissAfterAcceptedSend(resend: Resend | null, sent: string, se
  */
 export function draftAfterSend(draft: string, sent: string): string {
   const text = sent.trim();
-  if (!text) return draft;
+  // Attachments sent with no text: blank space left in the field went with them.
+  if (!text) return draft.trim() ? draft : "";
   const rest = draft.trimStart();
   return rest.startsWith(text) ? rest.slice(text.length).trimStart() : draft;
 }

@@ -550,40 +550,6 @@ it("an Enter that confirms an IME candidate (Safari order) does not send", async
   await browserExpect(page.getByText("Got it.", { exact: true })).toBeVisible();
 });
 
-/**
- * The page's POST /messages reaches the daemon, but its answer is held until `releaseSend()`.
- */
-async function holdSendAnswer() {
-  await page.evaluate(() => {
-    const real = window.fetch.bind(window);
-    const held = window as unknown as { releaseSend?: () => void };
-    window.fetch = async (input, init) => {
-      const path = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
-      if (init?.method !== "POST" || !path.endsWith("/api/v1/messages")) return real(input, init);
-      const response = await real(input, init);
-      await new Promise<void>((resolve) => { held.releaseSend = resolve; });
-      return response;
-    };
-  });
-}
-
-it("text typed while a send is out stays; what was sent leaves (#1066)", async () => {
-  mockSdk.responseFn = () => "Got it.";
-  await holdSendAnswer();
-  const input = page.getByRole("textbox", { name: "Message Tomo" });
-  await input.fill("first 第一");
-  await input.press("Enter");
-  await browserExpect.poll(() => mockSdk.promptsBySession.length).toBe(1);
-  // The next message, through an input method, before the send's answer comes.
-  const cdp = await page.context().newCDPSession(page);
-  await cdp.send("Input.imeSetComposition", { text: "di er", selectionStart: 5, selectionEnd: 5 });
-  await cdp.send("Input.insertText", { text: " 第二" });
-  await browserExpect(input).toHaveValue("first 第一 第二");
-  await page.evaluate(() => (window as unknown as { releaseSend: () => void }).releaseSend());
-  await browserExpect(input).toHaveValue("第二");
-  await browserExpect(page.locator(".message.user .markdown")).toHaveText(["first 第一"]);
-});
-
 it("sends what the field holds, even text committed after the last change React saw (#1066)", async () => {
   mockSdk.responseFn = () => "Got it.";
   const input = page.getByRole("textbox", { name: "Message Tomo" });

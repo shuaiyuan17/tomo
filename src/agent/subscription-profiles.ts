@@ -1,3 +1,4 @@
+import { childEnv } from "../child-env.js";
 import { execFile } from "node:child_process";
 import { tmpdir } from "node:os";
 import type { SubscriptionProfiles } from "../auth.js";
@@ -87,7 +88,7 @@ export function readProfileUsage(profile: SubscriptionProfile, binary = resolveC
   return new Promise((resolve) => {
     const args = ["-p", "--safe-mode", "--no-session-persistence", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose"];
     const child = execFile(binary, args, {
-      cwd: tmpdir(), env: subscriptionProfileEnv(profile), timeout: 20_000, killSignal: "SIGKILL", maxBuffer: 512_000,
+      cwd: tmpdir(), env: subscriptionProfileEnv(profile, childEnv()), timeout: 20_000, killSignal: "SIGKILL", maxBuffer: 512_000,
     }, (err, stdout) => {
       if (err) return resolve({});
       try { resolve(readControlResponse(stdout)); } catch { resolve({}); }

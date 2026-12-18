@@ -49,6 +49,21 @@ export function shelfPageCsp(origin: string): string {
   return "sandbox allow-scripts allow-forms allow-modals; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; "
     + `img-src data: blob:; media-src data: blob:; font-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors ${origin}`;
 }
+/**
+ * A shelf PDF shown in the page's iframe by the browser's own viewer
+ * (`/api/v1/shelf/pdf`). Sandboxed (an opaque origin, as every other shelf
+ * file), which Chrome's and Firefox's viewers accept, except when the page
+ * asks for `viewer=webkit`: Safari's viewer shows nothing in a sandboxed
+ * document, so there the PDF is in the app's own origin. What keeps that
+ * safe is that it is never a page: served only when the bytes start with
+ * `%PDF-`, always as `application/pdf` with `nosniff`, so a browser either
+ * hands it to its PDF viewer or downloads it; should anything still parse it
+ * as HTML, `default-src 'none'` lets it run, load and submit nothing. Framed
+ * only by the app's own origin (`origin`).
+ */
+export function shelfPdfCsp(origin: string, sandboxed = true): string {
+  return `${sandboxed ? "sandbox; " : ""}default-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors ${origin}`;
+}
 /** A shelf file fetched as bytes is only ever a download. */
 const DOWNLOAD_CSP = "sandbox; default-src 'none'";
 
@@ -276,10 +291,12 @@ export async function startWebHttp(port: number, deps: HttpDependencies) {
     // A Shelf page loads in the page's iframe, a navigation that cannot carry
     // our header either: allowed only as a same-origin iframe navigation of
     // the shelf file route (a sandboxed page navigating itself is cross-site),
-    // and served only for an .html name, with shelfPageCsp. A browser that sends
-    // no Sec-Fetch-Dest (none current: Safari has it since 16.4) is not exempt:
-    // its iframe request is an ordinary API read without the header, refused.
-    const shelfFrame = req.method === "GET" && req.headers["sec-fetch-dest"] === "iframe" && /^\/api\/v1\/shelf\/file\?[^#]*$/.test(req.url ?? "");
+    // and served only for an .html name, with shelfPageCsp. A shelf PDF loads
+    // the same way from its own route (`/api/v1/shelf/pdf`, shelfPdfCsp); a
+    // fetch of that route only learns whether there is one. A browser that sends no Sec-Fetch-Dest (none current:
+    // Safari has it since 16.4) is not exempt: its iframe request is an
+    // ordinary API read without the header, refused.
+    const shelfFrame = req.method === "GET" && req.headers["sec-fetch-dest"] === "iframe" && /^\/api\/v1\/shelf\/(?:file|pdf)\?[^#]*$/.test(req.url ?? "");
     const origin = checkRequest(req, boundPort, api && !mediaRequest && !shelfFrame, externalOrigin);
     if (shelfFrame && (req.headers["sec-fetch-site"] !== "same-origin" || req.headers["sec-fetch-mode"] !== "navigate")) {
       throw new WebError(403, "same_origin_required");
@@ -546,6 +563,16 @@ export async function startWebHttp(port: number, deps: HttpDependencies) {
             res.writeHead(200, { "content-type": "application/octet-stream", "content-length": file.bytes.length, "cache-control": "no-store", "x-content-type-options": "nosniff",
               "content-disposition": contentDisposition(file.name), "content-security-policy": DOWNLOAD_CSP });
           }
+          res.end(file.bytes);
+          return;
+        }
+        if (url.pathname === "/api/v1/shelf/pdf") {
+          const file = deps.data.shelfPdf(url.searchParams.get("name") ?? "");
+          // A fetch (the page's own, with the API header) only asks whether there is a PDF to frame:
+          // 204 or the 404 above, never the bytes (those come from /shelf/file).
+          if (!shelfFrame) { res.writeHead(204); res.end(); return; }
+          res.writeHead(200, { "content-type": "application/pdf", "content-length": file.bytes.length, "cache-control": "no-store", "x-content-type-options": "nosniff",
+            "content-disposition": contentDisposition(file.name, "inline"), "content-security-policy": shelfPdfCsp(origin, url.searchParams.get("viewer") !== "webkit") });
           res.end(file.bytes);
           return;
         }
@@ -1016,14 +1043,15 @@ async function openWithin(dir: string, relative: string): Promise<FileHandle | u
 }
 
 /**
- * `attachment` with the name as given (RFC 6266 / 5987: a UTF-8 `filename*`)
- * and an ASCII stand-in for old clients. A shelf name has no quote, slash or
- * control character (SHELF_NAME), but the stand-in is built to be safe anyway.
+ * `attachment` (or `inline`) with the name as given (RFC 6266 / 5987: a UTF-8
+ * `filename*`) and an ASCII stand-in for old clients. A shelf name has no
+ * quote, slash or control character (SHELF_NAME), but the stand-in is built
+ * to be safe anyway.
  */
-export function contentDisposition(name: string): string {
+export function contentDisposition(name: string, type: "attachment" | "inline" = "attachment"): string {
   const ascii = name.replace(/[^A-Za-z0-9 ._()+,@!~#&-]/g, "_");
   const encoded = encodeURIComponent(name).replace(/['()*!]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
-  return `attachment; filename="${ascii}"; filename*=UTF-8''${encoded}`;
+  return `${type}; filename="${ascii}"; filename*=UTF-8''${encoded}`;
 }
 
 /**

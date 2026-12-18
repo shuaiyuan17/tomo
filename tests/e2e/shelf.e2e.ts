@@ -287,3 +287,72 @@ it("Back from anything opened on the Shelf lands on the list, never out of the S
   await browserExpect(page).toHaveURL(/#shelf$/);
   expect(await page.evaluate(() => (history.state as { shelfFromList?: boolean } | null)?.shelfFromList ?? false)).toBe(false);
 });
+
+it("on a wide screen a PDF shows in the pane, in the browser's own viewer, with a new tab and a download beside it", async () => {
+  const pdf = "%PDF-1.4\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n2 0 obj\n<< /Type /Pages /Kids [] /Count 0 >>\nendobj\ntrailer\n<< /Root 1 0 R >>\n%%EOF\n";
+  put("Reading list.pdf", pdf, 10);
+  await page.setViewportSize({ width: 1600, height: 900 });
+  // This headless browser has no PDF viewer (pdfViewerEnabled is false): with none, the pane offers the new tab.
+  await goShelf("#shelf/Reading%20list.pdf");
+  const pane = page.getByTestId("shelf-pane");
+  await browserExpect(pane.getByRole("button", { name: "Open Reading list.pdf in a new tab" })).toBeVisible();
+  await browserExpect(pane.getByTestId("shelf-pdf")).toHaveCount(0);
+  // A browser with one (every desktop browser by default) frames it.
+  await page.evaluate(() => { Object.defineProperty(Navigator.prototype, "pdfViewerEnabled", { get: () => true }); });
+  await goShelf();
+  const served = page.waitForResponse((r) => r.url().includes("/api/v1/shelf/pdf?name=Reading%20list.pdf") && r.request().resourceType() === "document");
+  await page.getByRole("button", { name: "Open Reading list.pdf" }).click();
+  // In the pane, from the PDF route, as the viewer needs it: no sandbox attribute, application/pdf, inline.
+  const frame = pane.getByTestId("shelf-pdf");
+  await browserExpect(frame).toBeVisible();
+  await browserExpect(frame).toHaveAttribute("src", "/api/v1/shelf/pdf?name=Reading%20list.pdf");
+  await browserExpect(frame).not.toHaveAttribute("sandbox");
+  const response = await served;
+  // Served: the route answers only an iframe navigation of the logged-in page.
+  expect(response.status()).toBe(200);
+  const headers = await response.allHeaders();
+  expect(headers["content-type"]).toBe("application/pdf");
+  expect(headers["content-disposition"]).toMatch(/^inline; /);
+  // Sandboxed: Chrome's viewer accepts it (only Safari's asks for it without, `viewer=webkit`).
+  expect(headers["content-security-policy"]).toMatch(/^sandbox; /);
+  // The app's own CSP lets this frame load (frame-src 'self'), with nothing widened for it.
+  const csp = (await page.request.get(`${base}/`)).headers()["content-security-policy"];
+  expect(csp).toContain("frame-src 'self';");
+  expect(csp).toContain("object-src 'none'");
+  // Full screen takes the frame with it.
+  await pane.getByRole("button", { name: "Full screen" }).click();
+  expect(await pane.boundingBox()).toMatchObject({ x: 0, y: 0, width: 1600, height: 900 });
+  expect((await frame.boundingBox())?.height).toBeGreaterThan(800);
+  await page.keyboard.press("Escape");
+  await browserExpect(pane).not.toHaveAttribute("data-expanded");
+  // A new tab (the browser's viewer on its own) and the download are one click away.
+  // (Pointed at a blob: URL of the bytes once read, as a chat file card's PDF is; this headless browser has no viewer to show it.)
+  const popup = page.waitForEvent("popup");
+  const bytes = page.waitForResponse((r) => r.url().includes("/api/v1/shelf/file?name=Reading%20list.pdf"));
+  await pane.getByRole("button", { name: "Open Reading list.pdf in a new tab" }).click();
+  await popup;
+  expect((await bytes).status()).toBe(200);
+  const download = page.waitForEvent("download");
+  await pane.getByRole("button", { name: "Download Reading list.pdf" }).click();
+  expect((await download).suggestedFilename()).toBe("Reading list.pdf");
+  // A file named .pdf that is not one is never framed: the pane says there is no preview and offers the download.
+  put("not-really.pdf", "<!doctype html><p>not a pdf</p>", 5);
+  await page.getByTestId("shelf").getByRole("button", { name: "Refresh" }).click();
+  await page.getByRole("button", { name: "Open not-really.pdf" }).click();
+  await browserExpect(pane).toContainText("No preview for this kind of file.");
+  await browserExpect(pane.getByTestId("shelf-pdf")).toHaveCount(0);
+  await browserExpect(pane.getByRole("button", { name: "Open not-really.pdf in a new tab" })).toHaveCount(0);
+});
+
+it("on a touch screen a PDF is not framed (iPadOS draws only its first page): the pane offers the new tab", async () => {
+  put("Reading list.pdf", "%PDF-1.4\n%%EOF\n", 10);
+  const touch = await browser.newPage({ viewport: { width: 1600, height: 900 }, hasTouch: true });
+  await touch.addInitScript(() => { Object.defineProperty(Navigator.prototype, "pdfViewerEnabled", { get: () => true }); });
+  await touch.goto(`${base}/?t=${readFileSync(resolve(mockConfig.tomoHome, "web-token"), "utf8").trim()}`);
+  await touch.evaluate(() => { window.location.hash = "#shelf/Reading%20list.pdf"; });
+  expect(await touch.evaluate(() => matchMedia("(pointer: coarse)").matches)).toBe(true);
+  const pane = touch.getByTestId("shelf-pane");
+  await browserExpect(pane.getByRole("button", { name: "Open Reading list.pdf in a new tab" })).toBeVisible();
+  await browserExpect(pane.getByTestId("shelf-pdf")).toHaveCount(0);
+  await browserExpect(pane.getByRole("button", { name: "Download Reading list.pdf" })).toBeVisible();
+});

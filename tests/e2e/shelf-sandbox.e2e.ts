@@ -134,3 +134,48 @@ it("a page cannot open another shelf item in its own frame", async () => {
   expect((await hop).status()).toBe(403);
   await browserExpect(page.frameLocator(selector).locator("#other")).toHaveCount(0);
 });
+
+it("a file named .pdf is never run as a page in the app's origin by the PDF route", async () => {
+  // The PDF route has no sandbox (the browsers' viewers refuse one), so what it serves runs in the app's own
+  // origin. An HTML file renamed .pdf, and one that starts like a PDF, must never run there: one is refused
+  // (its bytes are not a PDF), the other served as application/pdf with nosniff, which no browser renders as HTML.
+  const script = (tag: string) => `<!doctype html><title>${tag}</title><body><script>
+    parent.postMessage({ ran: "${tag}", origin: self.origin, cookie: document.cookie }, "*");
+    fetch("/api/v1/sessions", { headers: { "x-tomo-request": "1" } }).then((r) => parent.postMessage({ ran: "${tag}", fetched: r.status }, "*"));
+  </script></body>`;
+  put("renamed.pdf", script("renamed"));
+  put("polyglot.pdf", `%PDF-1.4\n${script("polyglot")}`);
+  await page.evaluate(() => {
+    (window as unknown as { ran: unknown[] }).ran = [];
+    window.addEventListener("message", (e) => (window as unknown as { ran: unknown[] }).ran.push(e.data));
+  });
+  const served = (name: string) => page.waitForResponse((r) => r.url().includes(`/api/v1/shelf/pdf?name=${name}`));
+  const renamed = served("renamed.pdf");
+  // Unsandboxed, as Safari gets it: only the content type and nosniff stand between it and the app's origin.
+  const polyglot = page.waitForResponse((r) => r.url().includes("/api/v1/shelf/pdf?name=polyglot.pdf&viewer=webkit"));
+  for (const [src, id] of [["renamed.pdf", "renamed"], ["polyglot.pdf&viewer=webkit", "polyglot"]] as const) {
+    await page.evaluate(([url, frameId]) => {
+      const bare = document.createElement("iframe");
+      bare.id = frameId; bare.src = url;
+      document.body.append(bare);
+    }, [`/api/v1/shelf/pdf?name=${src}`, id] as const);
+  }
+  expect((await renamed).status()).toBe(404);
+  const pdf = await polyglot;
+  expect(pdf.status()).toBe(200);
+  // Time for a script to run and post, had either frame been a page.
+  await page.waitForTimeout(1_000);
+  expect(await page.evaluate(() => (window as unknown as { ran: unknown[] }).ran)).toEqual([]);
+  const headers = await pdf.allHeaders();
+  expect(headers["content-type"]).toBe("application/pdf");
+  expect(headers["x-content-type-options"]).toBe("nosniff");
+  expect(headers["content-security-policy"]).toBe(`default-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors ${base}`);
+  // Neither frame holds a page of the app's origin with that script in it.
+  for (const id of ["renamed", "polyglot"]) {
+    const doc = await page.evaluate((frameId) => {
+      try { const d = (document.getElementById(frameId) as HTMLIFrameElement).contentDocument; return d ? { title: d.title, scripts: d.scripts.length } : null; }
+      catch { return "cross-origin"; }
+    }, id);
+    expect(doc === null || doc === "cross-origin" || (doc.title !== id && doc.scripts === 0)).toBe(true);
+  }
+});

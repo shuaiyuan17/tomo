@@ -21,7 +21,7 @@ export const shelf = {
     pick: "在左边选一项，在这里预览。",
     expand: "全屏", collapse: "退出全屏",
     noPreview: "这种文件没法预览。",
-    openPdf: "打开 PDF",
+    newTab: "新标签页", newTabLabel: "在新标签页打开 {{name}}",
     download: "下载",
     loading: "加载中…",
     truncated: "只显示了前 {{shown}}。",

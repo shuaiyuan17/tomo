@@ -19,7 +19,7 @@ export const shelf = {
     pick: "Pick something on the left to see it here.",
     expand: "Full screen", collapse: "Exit full screen",
     noPreview: "No preview for this kind of file.",
-    openPdf: "Open the PDF",
+    newTab: "New tab", newTabLabel: "Open {{name}} in a new tab",
     download: "Download",
     loading: "Loading…",
     truncated: "Showing the first {{shown}}.",

@@ -3,13 +3,25 @@ import { landsInPrivate, globReachesPrivate, grepReachesPrivate, bashTouchesMemo
 import { expandTilde } from "./bash-write-targets.js";
 import { readdirSync } from "node:fs";
 import { dirname, isAbsolute, join, sep } from "node:path";
-import { abs, FILE_WRITE_TOOLS, filePathOf, foldPath, hasTraversalSegment, isInside, realDir, realResolve } from "./permission-paths.js";
+import { abs, foldPath, hasTraversalSegment, isInside, realDir, realResolve, withDataVolumeName, isAmbiguousPath } from "./permission-paths.js";
+import type { ToolCall } from "../runtime/tool-gate.js";
+import { claudeToolCall } from "./claude-tool-call.js";
 
 /*
  * The #464 private-memory predicate for one tool call, in a module free of
  * config and logging so the web process can ask it too (it hides the output
  * of a call that reached memory/private). See private-memory-guard.ts for the
  * full rationale; it re-exports these.
+ *
+ * Each predicate judges a runtime-neutral `ToolCall` (runtime/tool-gate.ts) by
+ * its `kind` and normalized fields. The functions that take a Claude tool name
+ * and input (`isPrivateMemoryAccess`, `barredSearch`, `isHomeWrite`, ...) are
+ * the same predicates behind the Claude adapter (`claudeToolCall`), kept for
+ * the callers that hold a Claude call: the web process, the tests.
+ *
+ * AN EMPTY STRING IS A STRING. The adapter passes `""` through, and each rule
+ * here that reads `""` as "not given" (a search's `path`, a pattern) says so
+ * with its own truthiness test, as it always has.
  */
 
 /**
@@ -23,6 +35,31 @@ import { abs, FILE_WRITE_TOOLS, filePathOf, foldPath, hasTraversalSegment, isIns
  * the two cannot drift apart unnoticed.
  */
 export const SEND_MESSAGE_TOOL = "mcp__tomo-internal__send_message";
+
+/** {@link SEND_MESSAGE_TOOL} as a `ToolCall` carries it: the MCP server and its tool. */
+const SEND_MESSAGE_SERVER = "tomo-internal";
+const SEND_MESSAGE_NAME = "send_message";
+
+/**
+ * Is this call `send_message`? By the normalized MCP server and tool, so the
+ * rule holds whatever a runtime calls the tool. `name` must be a string: the
+ * Claude adapter splits whatever it is handed, and a name that is not a
+ * string was never this tool (the guard has always compared with `===`).
+ */
+export function isSendMessageCall(call: ToolCall): boolean {
+  return call.kind === "mcp" && typeof call.name === "string"
+    && call.server === SEND_MESSAGE_SERVER && call.tool === SEND_MESSAGE_NAME;
+}
+
+/**
+ * The text a `send_message` call would send, or undefined. Read from the raw
+ * input: no normalized field carries a tool's own arguments.
+ */
+export function messageOf(call: ToolCall): string | undefined {
+  if (!call.input || typeof call.input !== "object") return undefined;
+  const message = (call.input as Record<string, unknown>).message;
+  return typeof message === "string" ? message : undefined;
+}
 
 /** Every value a composed message would hand a channel to OPEN AND SHIP: the
  *  `MEDIA:` paths and the `STICKER:` values — the same extraction the delivery
@@ -41,6 +78,22 @@ export function attachmentPathsIn(message: string): string[] {
 }
 
 /**
+ * {@link landsInPrivate} for a path a tool was handed, as spelled AND with a
+ * leading `~` expanded. A file tool expands `~` itself and `path.resolve`
+ * does not: unexpanded, `~/.tomo/workspace/memory/private/x` resolves to
+ * `<cwd>/~/…` and lands nowhere. Both spellings are judged, so the answer
+ * does not depend on which tool expands it, and each goes through the same
+ * three rules (lexical, real path, `..` under the tree). This check stands on
+ * its own: the group path policy also expands `~`, but an unsandboxed group
+ * skips that policy.
+ */
+function toolPathLandsIn(p: string, ctx: { cwd: string; memoryDir: string; privateDir: string }): boolean {
+  if (landsInPrivate(p, ctx)) return true;
+  const expanded = expandTilde(p);
+  return expanded !== p && landsInPrivate(expanded, ctx);
+}
+
+/**
  * Would this file-tool call WRITE at-or-inside Tomo's home (`<ws>/home/`)?
  *
  * The second barred directory, write-only: a scene is not private, so reading
@@ -50,12 +103,14 @@ export function attachmentPathsIn(message: string): string[] {
  * and any `..` under the home refused outright. Shell writes are the sandbox
  * profile's job (`./bash-sandbox.ts`), not this predicate's.
  */
+export function callIsHomeWrite(call: ToolCall, ctx: { cwd: string; homeDir: string }): boolean {
+  if (call.kind !== "write" || typeof call.path !== "string") return false;
+  return toolPathLandsIn(call.path, { cwd: ctx.cwd, memoryDir: ctx.homeDir, privateDir: ctx.homeDir });
+}
+
+/** {@link callIsHomeWrite} for a Claude tool call. */
 export function isHomeWrite(toolName: string, toolInput: unknown, ctx: { cwd: string; homeDir: string }): boolean {
-  if (!FILE_WRITE_TOOLS.has(toolName) || !toolInput || typeof toolInput !== "object") return false;
-  const ti = toolInput as Record<string, unknown>;
-  const p = filePathOf(toolName, ti);
-  if (typeof p !== "string") return false;
-  return landsInPrivate(p, { cwd: ctx.cwd, memoryDir: ctx.homeDir, privateDir: ctx.homeDir });
+  return callIsHomeWrite(claudeToolCall(toolName, toolInput), ctx);
 }
 
 /**
@@ -68,17 +123,29 @@ export function isHomeWrite(toolName: string, toolInput: unknown, ctx: { cwd: st
  * tree and the barred dir (so a scan rooted at or above it is refused, and any
  * `..` under it). Bash is the sandbox profile's job and is not decided here.
  */
+export function callReachesHarnessData(call: ToolCall, ctx: { cwd: string; dataDirs: readonly string[] }): boolean {
+  if (call.kind === "shell") return false;
+  return ctx.dataDirs.some((dir) => callReachesPrivateMemory(call, { cwd: ctx.cwd, memoryDir: dir, privateDir: dir }));
+}
+
+/** {@link callReachesHarnessData} for a Claude tool call. */
 export function isHarnessDataAccess(
   toolName: string,
   toolInput: unknown,
   ctx: { cwd: string; dataDirs: readonly string[] },
 ): boolean {
-  if (toolName === "Bash") return false;
-  return ctx.dataDirs.some((dir) => isPrivateMemoryAccess(toolName, toolInput, { cwd: ctx.cwd, memoryDir: dir, privateDir: dir }));
+  return callReachesHarnessData(claudeToolCall(toolName, toolInput), ctx);
 }
 
-/** Tools that search a tree from a root. */
+/** The Claude tools that search a tree from a root: the `glob`, `grep` and `list` kinds. */
 export const SEARCH_TOOLS: ReadonlySet<string> = new Set(["Glob", "Grep", "LS"]);
+
+/** A call that searches a tree from a root. */
+export type SearchCall = Extract<ToolCall, { kind: "glob" | "grep" | "list" }>;
+
+export function isSearchCall(call: ToolCall): call is SearchCall {
+  return call.kind === "glob" || call.kind === "grep" || call.kind === "list";
+}
 
 /**
  * `p` as spelled (made absolute) and as the kernel resolves it, folded; null
@@ -109,15 +176,15 @@ export function absoluteGlobBaseDir(pattern: string): string {
 
 /**
  * The directory a search really walks, `~`-expanded but not resolved: for a
- * Glob with an absolute pattern, the pattern's base directory (which REPLACES
- * `path`); otherwise `path`, or the cwd.
+ * glob with an absolute pattern, the pattern's base directory (which REPLACES
+ * `path`); otherwise `path`, or the cwd. An empty `path` or pattern counts as
+ * not given.
  */
-export function effectiveSearchRoot(toolName: string, toolInput: unknown, cwd: string): string {
-  const ti = toolInput && typeof toolInput === "object" ? toolInput as Record<string, unknown> : {};
-  const pattern = toolName === "Glob" ? ti.pattern : undefined;
-  const spelledPattern = typeof pattern === "string" && pattern ? expandTilde(pattern) : "";
-  const pathArg = typeof ti.path === "string" && ti.path ? expandTilde(ti.path) : cwd;
-  return toolName === "Glob" && isAbsolute(spelledPattern) ? absoluteGlobBaseDir(spelledPattern) : pathArg;
+export function effectiveSearchRoot(call: SearchCall, cwd: string): string {
+  const pattern = call.kind === "glob" ? call.pattern : undefined;
+  const spelledPattern = pattern ? expandTilde(pattern) : "";
+  const pathArg = call.path ? expandTilde(call.path) : cwd;
+  return call.kind === "glob" && isAbsolute(spelledPattern) ? absoluteGlobBaseDir(spelledPattern) : pathArg;
 }
 
 /**
@@ -138,25 +205,32 @@ export function effectiveSearchRoot(toolName: string, toolInput: unknown, cwd: s
  * pattern that climbs with `..` is refused, and so is a Grep filter whose
  * absolute literal prefix could reach a barred dir.
  */
+export function callIsBarredSearch(call: ToolCall, ctx: { cwd: string; barredDirs: readonly string[] }): boolean {
+  if (!isSearchCall(call)) return false;
+  // The pattern that selects files: a glob's own, a grep's filter. (A grep's
+  // search expression matches file contents and is no part of this.)
+  const pattern = call.kind === "glob" ? call.pattern : call.kind === "grep" ? call.glob : undefined;
+  const spelledPattern = pattern ? expandTilde(pattern) : "";
+  const rootRaw = effectiveSearchRoot(call, ctx.cwd);
+  const roots = spellings(rootRaw, ctx.cwd);
+  if (roots === null) return true;
+  const dirs = ctx.barredDirs.flatMap((dir) => spellings(dir, ctx.cwd) ?? [foldPath(abs(dir, ctx.cwd))])
+    .flatMap((dir) => withDataVolumeName(dir).map(foldPath));
+  if (roots.some((root) => dirs.some((dir) => isInside(root, dir) || isInside(dir, root)))) return true;
+  if (!spelledPattern) return false;
+  if (hasTraversalSegment(spelledPattern)) return true;
+  if (call.kind !== "grep" || !isAbsolute(spelledPattern)) return false;
+  const literal = foldPath(spelledPattern.split(/[*?[{]/, 1)[0]);
+  return dirs.some((dir) => isInside(literal, dir) || dir.startsWith(literal));
+}
+
+/** {@link callIsBarredSearch} for a Claude tool call. */
 export function barredSearch(
   toolName: string,
   toolInput: unknown,
   ctx: { cwd: string; barredDirs: readonly string[] },
 ): boolean {
-  if (!SEARCH_TOOLS.has(toolName)) return false;
-  const ti = toolInput && typeof toolInput === "object" ? toolInput as Record<string, unknown> : {};
-  const pattern = toolName === "Glob" ? ti.pattern : toolName === "Grep" ? ti.glob : undefined;
-  const spelledPattern = typeof pattern === "string" && pattern ? expandTilde(pattern) : "";
-  const rootRaw = effectiveSearchRoot(toolName, toolInput, ctx.cwd);
-  const roots = spellings(rootRaw, ctx.cwd);
-  if (roots === null) return true;
-  const dirs = ctx.barredDirs.flatMap((dir) => spellings(dir, ctx.cwd) ?? [foldPath(abs(dir, ctx.cwd))]);
-  if (roots.some((root) => dirs.some((dir) => isInside(root, dir) || isInside(dir, root)))) return true;
-  if (!spelledPattern) return false;
-  if (hasTraversalSegment(spelledPattern)) return true;
-  if (toolName !== "Grep" || !isAbsolute(spelledPattern)) return false;
-  const literal = foldPath(spelledPattern.split(/[*?[{]/, 1)[0]);
-  return dirs.some((dir) => isInside(literal, dir) || dir.startsWith(literal));
+  return callIsBarredSearch(claudeToolCall(toolName, toolInput), ctx);
 }
 
 /** Per-tool predicate for the private-memory guard. The rules are
@@ -201,45 +275,53 @@ export function isPrivateMemoryAccess(
   toolInput: unknown,
   ctx: { cwd: string; memoryDir: string; privateDir: string },
 ): boolean {
-  if (!toolInput || typeof toolInput !== "object") return false;
-  const ti = toolInput as Record<string, unknown>;
+  return callReachesPrivateMemory(claudeToolCall(toolName, toolInput), ctx);
+}
 
-  switch (toolName) {
-    case "Read":
-    case "Edit":
-    case "Write":
-    case "MultiEdit": {
-      const p = ti.file_path;
-      if (typeof p !== "string") return false;
-      return landsInPrivate(p, ctx);
-    }
-    case "NotebookEdit": {
-      const p = ti.notebook_path;
-      if (typeof p !== "string") return false;
-      return landsInPrivate(p, ctx);
-    }
-    case "Glob": {
-      const rootRaw = typeof ti.path === "string" ? ti.path : ctx.cwd;
+/**
+ * {@link isPrivateMemoryAccess} on a `ToolCall`: the same rules by `kind`
+ * (`read` and `write`: the named path; `glob`, `grep`: root and pattern;
+ * `shell`: the command; `send_message`: its attachments). A `list` is no part
+ * of this predicate: {@link callIsBarredSearch} judges it by its root.
+ */
+export function callReachesPrivateMemory(
+  call: ToolCall,
+  ctx: { cwd: string; memoryDir: string; privateDir: string },
+): boolean {
+  // An input that is not an object names nothing, whatever the tool: read off
+  // the raw input, because the normalized fields are undefined both for that
+  // and for an object without them, and a search with no fields is not
+  // nothing (it searches the cwd).
+  if (!call.input || typeof call.input !== "object") return false;
+
+  switch (call.kind) {
+    case "read":
+    case "write":
+      return typeof call.path === "string" && toolPathLandsIn(call.path, ctx);
+    case "glob": {
+      // `""` is kept here, unlike in the search-root rule: it resolves to the cwd.
+      const rootRaw = typeof call.path === "string" ? call.path : ctx.cwd;
       // A search rooted AT private/ (or reached through a symlink into it) is
       // denied on the root alone, whatever the pattern says.
-      if (landsInPrivate(rootRaw, ctx)) return true;
-      const pattern = typeof ti.pattern === "string" ? ti.pattern : "";
-      return globReachesPrivate(rootRaw, pattern, ctx);
+      if (toolPathLandsIn(rootRaw, ctx)) return true;
+      const pattern = call.pattern ?? "";
+      // Root and pattern as spelled, and each with a leading `~` expanded.
+      return [...new Set([rootRaw, expandTilde(rootRaw)])].some((root) =>
+        [...new Set([pattern, expandTilde(pattern)])].some((spelled) => globReachesPrivate(root, spelled, ctx)));
     }
-    case "Grep": {
-      const rootRaw = typeof ti.path === "string" ? ti.path : ctx.cwd;
-      if (landsInPrivate(rootRaw, ctx)) return true;
-      const glob = typeof ti.glob === "string" ? ti.glob : "";
-      return grepReachesPrivate(rootRaw, glob, ctx);
+    case "grep": {
+      const rootRaw = typeof call.path === "string" ? call.path : ctx.cwd;
+      if (toolPathLandsIn(rootRaw, ctx)) return true;
+      const glob = call.glob ?? "";
+      return [...new Set([rootRaw, expandTilde(rootRaw)])].some((root) =>
+        [...new Set([glob, expandTilde(glob)])].some((spelled) => grepReachesPrivate(root, spelled, ctx)));
     }
-    case "Bash": {
-      const cmd = ti.command;
-      if (typeof cmd !== "string") return false;
-      return bashTouchesMemory(cmd, ctx);
-    }
-    case SEND_MESSAGE_TOOL: {
-      const message = ti.message;
-      if (typeof message !== "string") return false;
+    case "shell":
+      return typeof call.command === "string" && bashTouchesMemory(call.command, ctx);
+    case "mcp": {
+      if (!isSendMessageCall(call)) return false;
+      const message = messageOf(call);
+      if (message === undefined) return false;
       return attachmentPathsIn(message).some((p) => landsInPrivate(expandTilde(p), ctx));
     }
     default:
@@ -247,13 +329,24 @@ export function isPrivateMemoryAccess(
   }
 }
 
+/**
+ * Does the call name a path, a search root or an attachment that is not the
+ * same file to everyone who opens it ({@link isAmbiguousPath})?
+ */
+export function callNamesAmbiguousPath(call: ToolCall, cwd: string): boolean {
+  const pattern = call.kind === "glob" ? call.pattern : call.kind === "grep" ? call.glob : undefined;
+  if (pattern !== undefined && pattern.trim() !== pattern) return true;
+  const paths = isSearchCall(call) ? [effectiveSearchRoot(call, cwd), call.path ?? ""] : namedPaths(call);
+  return paths.some((p) => p !== "" && isAmbiguousPath(expandTilde(p), cwd));
+}
+
 /** The file paths a file-tool call or a composed message names (not search roots). */
-function namedPaths(toolName: string, toolInput: unknown): string[] {
-  if (!toolInput || typeof toolInput !== "object") return [];
-  const ti = toolInput as Record<string, unknown>;
-  if (toolName === SEND_MESSAGE_TOOL) return typeof ti.message === "string" ? attachmentPathsIn(ti.message).map(expandTilde) : [];
-  const p = FILE_WRITE_TOOLS.has(toolName) || toolName === "Read" ? filePathOf(toolName, ti) : undefined;
-  return typeof p === "string" ? [p] : [];
+function namedPaths(call: ToolCall): string[] {
+  if (isSendMessageCall(call)) {
+    const message = messageOf(call);
+    return message === undefined ? [] : attachmentPathsIn(message).map(expandTilde);
+  }
+  return (call.kind === "read" || call.kind === "write") && typeof call.path === "string" ? [call.path] : [];
 }
 
 /**
@@ -297,19 +390,27 @@ export function otherGroupMemoryDirs(memoryDir: string, ownDir: string | undefin
  * memory folder? Each such folder is judged exactly as private/ is (lexical,
  * real path, `..` under memory/, a search rooted at, in or above it), so a
  * link or a scan over groups/ does not get round it. Bash is not decided
- * here: its sandbox closes private/ only, and what another group said is
- * that group's words, not the owner's private matters (accepted).
+ * here: its sandbox profile denies every group's folder but the turn's own
+ * (`OtherGroupMemoryDeny`, ./group-fs-policy.ts).
  */
+export function callReachesOtherGroupMemory(
+  call: ToolCall,
+  ctx: { cwd: string; memoryDir: string; ownGroupDir?: string; otherGroupDirs: readonly string[] },
+): boolean {
+  if (call.kind === "shell") return false;
+  // As spelled, whether or not the folder exists yet: a path under groups/
+  // in a folder not the turn's own (a file the tool would create included).
+  if (namedPaths(call).some((p) => spelledInOtherGroup(p, ctx))) return true;
+  if (ctx.otherGroupDirs.length === 0) return false;
+  if (ctx.otherGroupDirs.some((dir) => callReachesPrivateMemory(call, { cwd: ctx.cwd, memoryDir: ctx.memoryDir, privateDir: dir }))) return true;
+  return callIsBarredSearch(call, { cwd: ctx.cwd, barredDirs: ctx.otherGroupDirs });
+}
+
+/** {@link callReachesOtherGroupMemory} for a Claude tool call. */
 export function isOtherGroupMemoryAccess(
   toolName: string,
   toolInput: unknown,
   ctx: { cwd: string; memoryDir: string; ownGroupDir?: string; otherGroupDirs: readonly string[] },
 ): boolean {
-  if (toolName === "Bash") return false;
-  // As spelled, whether or not the folder exists yet: a path under groups/
-  // in a folder not the turn's own (a file the tool would create included).
-  if (namedPaths(toolName, toolInput).some((p) => spelledInOtherGroup(p, ctx))) return true;
-  if (ctx.otherGroupDirs.length === 0) return false;
-  if (ctx.otherGroupDirs.some((dir) => isPrivateMemoryAccess(toolName, toolInput, { cwd: ctx.cwd, memoryDir: ctx.memoryDir, privateDir: dir }))) return true;
-  return SEARCH_TOOLS.has(toolName) && barredSearch(toolName, toolInput, { cwd: ctx.cwd, barredDirs: ctx.otherGroupDirs });
+  return callReachesOtherGroupMemory(claudeToolCall(toolName, toolInput), ctx);
 }

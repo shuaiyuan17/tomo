@@ -8,6 +8,7 @@ export const cron = {
     job_not_found: "This job no longer exists.",
     unschedulable: "This schedule has no future run left, so it cannot be resumed.",
     epoch_changed: "Tomo restarted since this page loaded. The list has been refreshed; review it and try again.",
+    owner_setup_required: "Tomo has no owner conversation right now, so nothing was changed.",
     cron_unavailable: "The cron store could not be read or written.",
     other: "The change could not be confirmed. Refresh and check the job before trying again.",
   },

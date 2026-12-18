@@ -2,7 +2,7 @@ import { FileIcon, RotateCw, X } from "lucide-react";
 import { AnimatePresence, m, useIsPresent, type HTMLMotionProps } from "motion/react";
 import { Reveal } from "@/components/ui/collapsible";
 import { cn } from "@/lib/utils";
-import { TRAY_ITEM } from "./motion.js";
+import { entrance, TRAY_ITEM } from "./motion.js";
 import { attachmentLabel, formatSize, type Attachment } from "./uploads.js";
 import { i18n } from "./i18n/index.js";
 import { say } from "./i18n/message.js";
@@ -26,7 +26,8 @@ export function AttachmentTray({ items, filesOn, onRetry, onRemove, scope }: { i
         <FileIcon className="size-5 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
         <span className={cn("flex min-w-0 flex-col", item.status !== "done" && "opacity-60")}>
           <span className="truncate text-[13px] text-foreground">{item.file.name || i18n.t("chat:attach.fileN", { n: index + 1 })}</span>
-          <span className="text-[11px] text-muted-foreground tabular-nums">{failed ? error || i18n.t("chat:attach.failed") : formatSize(item.file.size)}</span></span>
+          <span className="text-[11px] text-muted-foreground tabular-nums">{failed ? error || i18n.t("chat:attach.failed")
+            : item.status === "uploading" ? i18n.t("chat:attach.sizeProgress", { size: formatSize(item.file.size), percent: Math.round(item.progress * 100) }) : formatSize(item.file.size)}</span></span>
         {item.status === "uploading" && <UploadProgress progress={item.progress} className="inset-x-3" />}
         {failed && <button type="button" data-press="icon" onClick={() => onRetry(item.key)} title={error || undefined} aria-label={retryLabel}
           className="absolute top-1 right-8 grid size-6 place-items-center rounded-full text-destructive transition-[background-color,scale] hover:bg-background/60 pointer-coarse:after:absolute pointer-coarse:after:-inset-2 pointer-coarse:after:content-['']"><RotateCw className="size-3.5" /></button>}
@@ -47,7 +48,7 @@ export function AttachmentTray({ items, filesOn, onRetry, onRemove, scope }: { i
 /** One attachment: it rises in and, removed, sinks out as the others close up (on its way, hidden from assistive technology and not focusable or clickable). */
 function TrayItem(props: HTMLMotionProps<"li">) {
   const present = useIsPresent();
-  return <m.li {...props} {...TRAY_ITEM} aria-hidden={present ? undefined : true} inert={!present || undefined}
+  return <m.li {...props} {...TRAY_ITEM} initial={entrance(TRAY_ITEM.initial)} aria-hidden={present ? undefined : true} inert={!present || undefined}
     style={present ? props.style : { ...props.style, pointerEvents: "none" }} />;
 }
 

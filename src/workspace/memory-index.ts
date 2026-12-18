@@ -13,7 +13,10 @@ import { PRIVATE_MEMORY_SUBDIR } from "./private-memory.js";
 /**
  * Sizes, as lines or UTF-8 bytes, whichever is reached first (KB = 1024).
  * The two cores (MEMORY.md, private/MEMORY.md) have a soft budget and a hard
- * limit; every other memory file has a hard limit only.
+ * limit; every other memory file has a hard limit only. Over the soft one the
+ * whole core still goes into the prompt, and the owner's DM prompt says so
+ * (memoryBudgetReminder); only past the hard one is it cut, and the cut says
+ * where (fitMemoryIndex).
  */
 export const MEMORY_SOFT_LINES = 200;
 export const MEMORY_SOFT_KB = 16;
@@ -225,8 +228,13 @@ export function readMemoryFile(abs: string, memoryDir: string, excludePrivate: b
     if (headBytes !== undefined) {
       // The first part only (the frontmatter is at the top): one bounded read,
       // whatever the size was at fstat (the file may be growing).
-      const head = Buffer.alloc(headBytes);
-      const n = readSync(fd, head, 0, headBytes, 0);
+      // The buffer is sized by the file, not the bound, unless it grew since.
+      let head = Buffer.alloc(Math.min(headBytes, st.size + 1));
+      let n = readSync(fd, head, 0, head.length, 0);
+      if (n === head.length && n < headBytes) {
+        head = Buffer.alloc(headBytes);
+        n = readSync(fd, head, 0, headBytes, 0);
+      }
       return n === headBytes ? { bytes: head.subarray(0, n), partial: true } : { bytes: head.subarray(0, n) };
     }
     return { bytes: readFileSync(fd) };

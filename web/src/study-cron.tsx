@@ -127,6 +127,7 @@ const CRON_ERRORS: Record<string, `cron:error.${string}`> = {
   job_not_found: "cron:error.job_not_found",
   unschedulable: "cron:error.unschedulable",
   epoch_changed: "cron:error.epoch_changed",
+  owner_setup_required: "cron:error.owner_setup_required",
   cron_unavailable: "cron:error.cron_unavailable",
 };
 

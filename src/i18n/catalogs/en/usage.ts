@@ -54,7 +54,6 @@ export const usage = {
   active: "← active ",
   resetsIn: "· resets in {{countdown}} ({{clock}})",
   extra: "\nExtra usage: {{used}} / {{limit}} this month",
-  gateway: "\n(gateway mode active — these are your Claude subscription limits, not necessarily what this session bills to)",
   countdown: {
     now: "now",
     unknown: "unknown",

@@ -76,6 +76,14 @@ describe("SubsessionStore", () => {
     expect(again.state()).toBe("ok");
   });
 
+  it("keeps the pull requests a task opened, and drops a stored entry that is not one", () => {
+    const store = new SubsessionStore(path);
+    const t = store.create({ parentKey: "dm:owner", title: "a", brief: "b" });
+    const good = { url: "https://github.com/acme/app/pull/1", at: 5 };
+    store.update(t.id, (r) => { r.openedPullRequests = [good, { ...good, url: "https://github.com/acme/app/pull/2", unsure: true }, { url: "https://github.com/acme/app", at: 5 }, { url: good.url, at: NaN }, null as never]; });
+    expect(new SubsessionStore(path).get(t.id)!.openedPullRequests).toEqual([good, { ...good, url: "https://github.com/acme/app/pull/2", unsure: true }]);
+  });
+
   it("writes only the rows that changed", () => {
     const store = new SubsessionStore(path);
     const a = store.create({ parentKey: "dm:owner", title: "a", brief: "b" });

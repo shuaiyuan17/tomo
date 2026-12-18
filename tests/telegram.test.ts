@@ -1,6 +1,6 @@
 import { afterAll, afterEach, beforeEach, describe, it, expect, vi } from "vitest";
 import { GrammyError } from "grammy";
-import { mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { IncomingMessage } from "../src/channels/types.js";
@@ -1197,15 +1197,17 @@ describe("TelegramChannel voice messages", () => {
     dirs.push(dir);
     const { channel, bot } = offlineTelegram({ config: { fileStoreBaseDir: store ? dir : undefined, transcribeVoice } });
     bot.api.getFile = async (fileId: string) => ({ file_id: fileId, file_unique_id: "u", file_path: "voice/file_3.oga" });
-    return { channel, bot, received: receivedBy(channel), dir };
+    // The voice handler runs off grammY's loop (DETACHED in ingest): wait for its work too.
+    const deliver = async (update: Parameters<typeof bot.handleUpdate>[0]) => { await bot.handleUpdate(update); await channel.quiesce(); };
+    return { channel, bot, deliver, received: receivedBy(channel), dir };
   }
   const voiceUpdate = { update_id: 9, message: { message_id: 11, date: 1_700_000_000, chat, from,
     voice: { file_id: "voice-1", file_unique_id: "v1", duration: 3, mime_type: "audio/ogg", file_size: 4 } } };
 
   it("keeps the voice message, transcribes it, and marks the message as voice", async () => {
     const seen: string[] = [];
-    const { bot, received } = makeChannel(async (path) => { seen.push(path); return { text: "remind me at five", locale: "en-US" }; });
-    await bot.handleUpdate(voiceUpdate);
+    const { deliver, received } = makeChannel(async (path) => { seen.push(path); return { text: "remind me at five", locale: "en-US" }; });
+    await deliver(voiceUpdate);
     expect(received).toHaveLength(1);
     expect(seen).toHaveLength(1);
     expect(received[0].text).toContain(`saved to ${seen[0]}`);
@@ -1214,8 +1216,8 @@ describe("TelegramChannel voice messages", () => {
   });
 
   it("delivers the file notice alone when the transcription fails", async () => {
-    const { bot, received } = makeChannel(async () => null);
-    await bot.handleUpdate(voiceUpdate);
+    const { deliver, received } = makeChannel(async () => null);
+    await deliver(voiceUpdate);
     expect(received[0].text).toMatch(/^\[Sent a file: voice-11\.ogg \(audio\/ogg, 4 B\) saved to \//);
     expect(received[0].text).not.toContain("Voice message");
     expect(received[0].voice).toBe(true);
@@ -1223,8 +1225,8 @@ describe("TelegramChannel voice messages", () => {
 
   it("transcribes from a temporary copy when files are not kept, and removes it", async () => {
     const seen: string[] = [];
-    const { bot, received } = makeChannel(async (path) => { seen.push(path); return { text: "hi", locale: "en-US" }; }, false);
-    await bot.handleUpdate(voiceUpdate);
+    const { deliver, received } = makeChannel(async (path) => { seen.push(path); return { text: "hi", locale: "en-US" }; }, false);
+    await deliver(voiceUpdate);
     expect(received[0].text).toContain("NOT saved — inbound attachment storage is disabled");
     expect(received[0].text).toContain('"hi"]');
     const { existsSync } = await import("node:fs");
@@ -1233,11 +1235,11 @@ describe("TelegramChannel voice messages", () => {
 
   it("still delivers the voice message when no temporary copy can be made", async () => {
     const transcribe = vi.fn(async () => ({ text: "hi", locale: "en-US" }));
-    const { bot, received } = makeChannel(transcribe, false);
+    const { deliver, received } = makeChannel(transcribe, false);
     const tmp = process.env.TMPDIR;
     process.env.TMPDIR = "/nonexistent-tomo-tmp/x";
     try {
-      await bot.handleUpdate(voiceUpdate);
+      await deliver(voiceUpdate);
       expect(received).toHaveLength(1);
       expect(received[0].text).toContain("NOT saved");
       expect(transcribe).not.toHaveBeenCalled();
@@ -1261,13 +1263,142 @@ describe("TelegramChannel voice messages", () => {
     expect(received[0].voice).toBe(true);
   });
 
+  it("does not hold up other chats while a voice message is transcribed, and keeps its own chat's later updates after it", async () => {
+    // From the review: grammY waits for each update's handler, so one voice message held every chat, commands included.
+    let finish!: (result: { text: string; locale: string }) => void;
+    const { channel, bot, received } = makeChannel(() => new Promise((resolve) => { finish = resolve; }));
+    const commands: string[] = [];
+    channel.onCommand(async (command, chatId) => { commands.push(`${command}@${chatId}`); });
+    const other = { id: 43, type: "private" as const, first_name: "Bob" };
+    const bob = { id: 8, is_bot: false, first_name: "Bob" };
+
+    // Handled at once, as far as grammY is concerned.
+    await bot.handleUpdate(voiceUpdate);
+    await vi.waitFor(() => expect(finish).toBeTypeOf("function"));
+    // Another chat: its message and its command go through while the transcription runs.
+    await bot.handleUpdate({ update_id: 10, message: { message_id: 1, date: 1_700_000_001, chat: other, from: bob, text: "hello from Bob" } });
+    await bot.handleUpdate({ update_id: 11, message: { message_id: 2, date: 1_700_000_001, chat: other, from: bob, text: "/status",
+      entities: [{ type: "bot_command", offset: 0, length: 7 }] } });
+    expect(received.map((msg) => msg.text)).toEqual(["hello from Bob"]);
+    expect(commands).toEqual(["status@43"]);
+    // The voice message's own chat: a later text waits for it.
+    await bot.handleUpdate({ update_id: 12, message: { message_id: 12, date: 1_700_000_002, chat, from, text: "and one more thing" } });
+    expect(received).toHaveLength(1);
+
+    finish({ text: "remind me at five", locale: "en-US" });
+    await channel.quiesce();
+    expect(received.map((msg) => msg.chatId)).toEqual(["43", "42", "42"]);
+    expect(received[1]!.text).toContain('"remind me at five"]');
+    expect(received[2]!.text).toBe("and one more thing");
+  });
+
+  it("quiesce waits for a voice message still being transcribed", async () => {
+    let finish!: (result: { text: string; locale: string }) => void;
+    const { channel, bot, received } = makeChannel(() => new Promise((resolve) => { finish = resolve; }));
+    await bot.handleUpdate(voiceUpdate);
+    await vi.waitFor(() => expect(finish).toBeTypeOf("function"));
+    let quiesced = false;
+    const quiescing = channel.quiesce().then(() => { quiesced = true; });
+    await new Promise((r) => setTimeout(r, 10));
+    expect(quiesced).toBe(false);
+    finish({ text: "x", locale: "en-US" });
+    await quiescing;
+    expect(received).toHaveLength(1);
+  });
+
   it("transcribes an audio file but does not mark it as voice", async () => {
-    const { bot, received } = makeChannel(async () => ({ text: "a song", locale: "en-US" }));
-    await bot.handleUpdate({ update_id: 10, message: { message_id: 12, date: 1_700_000_000, chat, from,
+    const { deliver, received } = makeChannel(async () => ({ text: "a song", locale: "en-US" }));
+    await deliver({ update_id: 10, message: { message_id: 12, date: 1_700_000_000, chat, from,
       audio: { file_id: "audio-1", file_unique_id: "a1", duration: 3, mime_type: "audio/mpeg", file_name: "track.mp3", file_size: 4 } } });
     expect(received[0].text).toContain("track.mp3");
     expect(received[0].text).toContain('"a song"]');
     expect(received[0].voice).toBeUndefined();
+  });
+});
+
+describe("TelegramChannel videos", () => {
+  const from = { id: 7, is_bot: false, first_name: "Alice" };
+  const dm = { id: 42, type: "private" as const, first_name: "Alice" };
+  const MB = 1024 * 1024;
+  let dir: string;
+  let fetchMock: ReturnType<typeof vi.fn>;
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), "tomo-telegram-video-"));
+    fetchMock = vi.fn(async () => new Response("mp4 bytes"));
+    vi.stubGlobal("fetch", fetchMock);
+  });
+  afterEach(() => { vi.unstubAllGlobals(); rmSync(dir, { recursive: true, force: true }); });
+
+  const limits = { maxFileBytes: 100 * MB, reserveBytes: 1000, reserveShare: 1 };
+  const setup = ({ admit = true, store = true, groupDay, getFile }: { admit?: boolean; store?: boolean; groupDay?: number; getFile?: () => Promise<never> } = {}) => {
+    const { channel, bot } = offlineTelegram({ config: { fileStoreBaseDir: store ? dir : undefined, storagePolicy: {
+      owner: limits, group: { ...limits, maxDayBytes: groupDay }, disk: async () => ({ freeBytes: 1e12, totalBytes: 2e12 }) } } });
+    const asked: string[] = [];
+    bot.api.getFile = async (fileId: string) => { asked.push(fileId); if (getFile) return getFile(); return { file_id: fileId, file_unique_id: "u", file_path: "videos/file_1.mp4" }; };
+    channel.onAdmission(() => admit);
+    const received = receivedBy(channel);
+    const send = async (fields: Record<string, unknown>, id = 5, chat: Record<string, unknown> = dm) => {
+      await bot.handleUpdate({ update_id: id, message: { message_id: id, date: 1_700_000_000, chat, from, ...fields } } as never);
+      await channel.quiesce();
+      return received.at(-1)!;
+    };
+    return { asked, received, send };
+  };
+  const saved = (text: string) => /saved to (\S+)\. /.exec(text)![1];
+  const video = (extra: Record<string, unknown> = {}) => ({ file_id: "v", file_unique_id: "u", width: 1, height: 1, duration: 9, mime_type: "video/mp4", file_size: 9, ...extra });
+
+  it.each([
+    ["a video", { video: video({ file_name: "IMG 1.MOV", mime_type: "video/quicktime" }), caption: "look" }, /^\[Sent a file: IMG_1\.MOV \(video\/quicktime, 9 B\) saved to .*\] look$/],
+    ["a round video message", { video_note: { file_id: "v", file_unique_id: "u", length: 240, duration: 9, file_size: 9 } }, /^\[Sent a file: video-note-5\.mp4 \(video\/mp4, 9 B\) saved to /],
+    ["a GIF, which carries a document too", { animation: video(), document: video() }, /^\[Sent a file: animation-5\.mp4 \(video\/mp4, 9 B\) saved to /],
+    ["a video sent as a file", { document: video({ file_name: "long.mp4" }) }, /^\[Sent a file: long\.mp4 \(video\/mp4, 9 B\) saved to /],
+  ])("keeps %s, and tells the agent where", async (_what, fields, expected) => {
+    const { asked, received, send } = setup();
+    const message = await send(fields);
+    expect(received).toHaveLength(1);
+    expect(asked).toEqual(["v"]);
+    expect(message.text).toMatch(expected);
+    expect(readFileSync(saved(message.text), "utf8")).toBe("mp4 bytes");
+    expect(message.attachmentCount).toBe(1);
+  });
+
+  it("fetches nothing for a stranger, whatever kind it is, and still hands the message over", async () => {
+    const { asked, send } = setup({ admit: false });
+    expect((await send({ video: video({ file_size: 50 * MB }), caption: "hi" })).text).toBe("[Sent a video] hi");
+    expect((await send({ animation: video(), document: video() }, 6)).text).toBe("[Sent an animation]");
+    expect((await send({ video_note: video() }, 7)).text).toBe("[Sent a video]");
+    expect((await send({ document: video() }, 8)).text).toBe("[Sent a video]");
+    expect(asked).toEqual([]);
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(readdirSync(dir)).toEqual([]);
+  });
+
+  it("says how large one is that Telegram will not let a bot download — told up front, or found out on asking", async () => {
+    const { asked, send } = setup();
+    const why = "NOT saved — Telegram does not let a bot download a file over 20.0 MB";
+    expect((await send({ video: video({ file_size: 150 * MB }) })).text).toContain(`(video/mp4, 150.0 MB) ${why}`);
+    expect((await send({ document: { file_id: "d", file_unique_id: "u", file_name: "scan.pdf", mime_type: "application/pdf", file_size: 25 * MB } }, 6)).text).toContain(`scan.pdf (application/pdf, 25.0 MB) ${why}`);
+    expect((await send({ audio: { file_id: "a", file_unique_id: "u", duration: 9, file_name: "talk.mp3", mime_type: "audio/mpeg", file_size: 25 * MB } }, 7)).text).toContain(`talk.mp3 (audio/mpeg, 25.0 MB) ${why}`);
+    expect(asked).toEqual([]);
+    const late = setup({ getFile: async () => { throw new GrammyError("x", { ok: false, error_code: 400, description: "Bad Request: file is too big" }, "getFile", {}); } });
+    expect((await late.send({ video: video({ file_size: undefined }) })).text).toContain(`(video/mp4, unknown size) ${why}`);
+  });
+
+  it("a download that breaks off leaves no half file and says it is not there", async () => {
+    fetchMock.mockImplementation(async () => new Response(new ReadableStream({ start(c) { c.enqueue(Buffer.from("half")); }, pull() { throw new Error("reset"); } })));
+    const { send } = setup();
+    expect((await send({ video: video() })).text).toContain("NOT saved — the channel never provided a local copy to read");
+    expect(readdirSync(dir, { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile())).toEqual([]);
+  });
+
+  it("a group has its share per day; files off means nothing is fetched", async () => {
+    const group = { id: -100, type: "supergroup", title: "g" };
+    const { send } = setup({ groupDay: 12 });
+    expect((await send({ video: video() }, 5, group)).text).toContain("saved to ");
+    expect((await send({ video: video() }, 6, group)).text).toContain("NOT saved — this chat has reached its 12 B a day of stored files");
+    const off = setup({ store: false });
+    expect((await off.send({ video: video() })).text).toContain("NOT saved — inbound attachment storage is disabled");
+    expect(off.asked).toEqual([]);
   });
 });
 

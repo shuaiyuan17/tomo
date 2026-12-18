@@ -12,3 +12,5 @@ export { screen } from "./screen.js";
 export { activity } from "./activity.js";
 export { shelf } from "./shelf.js";
 export { skills } from "./skills.js";
+export { machine } from "./machine.js";
+export { groups } from "./groups.js";

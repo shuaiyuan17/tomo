@@ -1,27 +1,26 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { ChevronRight, FileText, Folder, Lock, MessageSquare, RefreshCw, Search, SlidersHorizontal, X } from "lucide-react";
-import type { WebConfigField, WebConfigView, WebContext, WebMemoryFile, WebMemorySearch, WebMemoryTree,
-  WebSession } from "../../src/web/protocol.js";
+import { useCallback, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { ChevronRight, Lock, MessageSquare, RefreshCw, SlidersHorizontal } from "lucide-react";
+import type { WebConfigField, WebConfigView, WebContext, WebSession } from "../../src/web/protocol.js";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
-import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "@/components/ui/input-group";
-import { ScrollArea } from "@/components/ui/scroll-area";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { m } from "motion/react";
 import { Tip } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import { INTRO_TITLE_AT, useIntro } from "./intro.js";
 import { useAgentName } from "./agent-name.js";
-import { Text } from "./markdown.js";
 import { ContextView } from "./context-page.js";
 import { CostPage } from "./cost-page.js";
 import { Todos } from "./study-todos.js";
+import { Memory } from "./study-memory.js";
 import { Cron } from "./study-cron.js";
 import { ModelPage } from "./study-model.js";
 import { Mcp } from "./study-mcp.js";
 import { Skills } from "./study-skills.js";
-import { formatWhen, memoryPathFromFocus, studyLabel, STUDY_PAGES, useResource, type StudyPage } from "./study-data.js";
+import { Groups } from "./groups/groups-page.js";
+import { Machine } from "./study-machine.js";
+import { formatWhen, studyLabel, STUDY_PAGES, useResource, type StudyPage } from "./study-data.js";
 import { i18n, useTranslation } from "./i18n/index.js";
 
 import { card, Empty, meta, Status, type Mutator } from "./study-ui.js";
@@ -35,7 +34,7 @@ import { SPRING, useArrival } from "./motion.js";
 
 const INTRO = {
   todos: "intro.todos", memory: "intro.memory", context: "intro.context", model: "intro.model",
-  cost: "intro.cost", cron: "intro.cron", mcp: "intro.mcp", skills: "intro.skills", config: "intro.config",
+  cost: "intro.cost", cron: "intro.cron", mcp: "intro.mcp", skills: "intro.skills", machine: "intro.machine", groups: "intro.groups", config: "intro.config",
 } as const satisfies Record<StudyPage, string>;
 
 export function Study({ page, onPage, session, reload, inert, mutator, focus, cronRevision = 0 }: { page: StudyPage; onPage: (page: StudyPage) => void; session?: WebSession; reload: number; inert?: boolean; mutator: Mutator;
@@ -114,19 +113,24 @@ export function Study({ page, onPage, session, reload, inert, mutator, focus, cr
         <Button variant="ghost" size="icon" className="mb-1 size-8 shrink-0 rounded-lg text-muted-foreground max-phone:size-9 pointer-coarse:size-9 hover:bg-foreground/[0.07] hover:text-foreground [&_svg:not([class*='size-'])]:size-4" aria-label={t("refresh")} onClick={triggerRefresh}><RefreshCw strokeWidth={1.75} className={cn(refreshing && "animate-spin")} onAnimationIteration={() => { if (spinAgain.current) spinAgain.current = false; else setRefreshing(false); }} /></Button>
       </Tip>
       </div>
-      <div ref={panelRef} {...intro} className={cn("min-h-0 flex-1 overflow-y-auto pt-5 pb-10 [scrollbar-color:var(--scrollbar)_transparent] [scrollbar-width:thin]", intro.className)} role="tabpanel" aria-label={studyLabel(page)}>
-        <div key={page} className={arrivingPage === page ? "view-fade" : undefined}
-          onAnimationEnd={(event) => { if (event.animationName === "view-fade" && event.target === event.currentTarget) settlePage(); }}>
-          {page === "todos" && <Todos reload={key} />}
-          {page === "memory" && <Memory reload={key} focus={focus ?? null} />}
-          {page === "context" && <Context session={session} reload={key} />}
-          {page === "model" && <ModelPage session={session} reload={key} mutator={mutator} />}
-          {page === "cost" && <CostPage reload={key} focus={focus ?? null} />}
-          {page === "cron" && <Cron reload={key + cronRevision} mutator={mutator} focus={focus ?? null} />}
-          {page === "mcp" && <Mcp reload={key} mutator={mutator} ownerId={mutator.bootstrap?.ownerId} />}
-          {page === "skills" && <Skills reload={key} />}
-          {page === "config" && <Config reload={key} mutator={mutator} />}
+      <div className="relative flex min-h-0 flex-1 flex-col">
+        <div ref={panelRef} {...intro} className={cn("min-h-0 flex-1 overflow-y-auto pt-5 pb-10 [scrollbar-color:var(--scrollbar)_transparent] [scrollbar-width:thin]", intro.className)} role="tabpanel" aria-label={studyLabel(page)}>
+          <div key={page} className={arrivingPage === page ? "view-fade" : undefined}
+            onAnimationEnd={(event) => { if (event.animationName === "view-fade" && event.target === event.currentTarget) settlePage(); }}>
+            {page === "todos" && <Todos reload={key} />}
+            {page === "memory" && <Memory reload={key} focus={focus ?? null} />}
+            {page === "context" && <Context session={session} reload={key} />}
+            {page === "model" && <ModelPage session={session} reload={key} mutator={mutator} />}
+            {page === "cost" && <CostPage reload={key} focus={focus ?? null} />}
+            {page === "cron" && <Cron reload={key + cronRevision} mutator={mutator} focus={focus ?? null} />}
+            {page === "mcp" && <Mcp reload={key} mutator={mutator} ownerId={mutator.bootstrap?.ownerId} />}
+            {page === "skills" && <Skills reload={key} />}
+            {page === "machine" && <Machine reload={key} />}
+            {page === "groups" && <Groups reload={key} mutator={mutator} focus={focus ?? null} />}
+            {page === "config" && <Config reload={key} mutator={mutator} />}
+          </div>
         </div>
+        <div aria-hidden="true" className="pointer-events-none absolute top-0 right-2 left-0 h-4 bg-linear-to-t from-transparent to-background" />
       </div>
     </Tabs>
   </main>;
@@ -141,93 +145,6 @@ export function Study({ page, onPage, session, reload, inert, mutator, focus, cr
 function TabUnderline() {
   return <m.span layoutId="study-tab-underline" aria-hidden="true" data-slot="tabs-indicator" transition={SPRING.glide} style={{ borderRadius: 2 }}
     className="pointer-events-none absolute inset-x-1.5 -bottom-1 h-[2px] bg-primary" />;
-}
-
-/** `focus`: a file a link opened (`#study/memory/<path>`, from an activity card). */
-function Memory({ reload, focus }: { reload: number; focus: string | null }) {
-  const { t } = useTranslation(["study", "common"]);
-  const [tree] = useResource<WebMemoryTree>("/memory/tree", reload);
-  const linked = memoryPathFromFocus(focus);
-  const [selected, setSelected] = useState<string | null>(linked);
-  useEffect(() => { if (linked) setSelected(linked); }, [linked]);
-  const [draft, setDraft] = useState("");
-  const [query, setQuery] = useState("");
-  const [file] = useResource<WebMemoryFile>(selected ? `/memory/file?path=${encodeURIComponent(selected)}` : null, reload);
-  // The last file read stays on screen, dimmed, while the next one loads, so a click in the tree
-  // doesn't drop the page to a short skeleton and back.
-  const [lastFile, setLastFile] = useState<WebMemoryFile | null>(null);
-  if (file.state === "ready" && lastFile !== file.value) setLastFile(file.value);
-  const shownFile = file.state === "ready" ? file.value : file.state === "loading" ? lastFile : null;
-  const [search] = useResource<WebMemorySearch>(query ? `/memory/search?q=${encodeURIComponent(query)}` : null, reload);
-  const entries = useMemo(() => tree.state === "ready" ? tree.value.entries : [], [tree]);
-  useEffect(() => {
-    if (!selected && entries.some((e) => e.path === "MEMORY.md")) setSelected("MEMORY.md");
-  }, [entries, selected]);
-  const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
-  const visible = useMemo(() => {
-    if (query || collapsed.size === 0) return entries;
-    return entries.filter((entry) => !entry.path.split("/").slice(0, -1).some((_, i, parts) => collapsed.has(parts.slice(0, i + 1).join("/"))));
-  }, [entries, collapsed, query]);
-  const submit = (event: FormEvent) => { event.preventDefault(); setQuery(draft.trim()); };
-  if (tree.state === "ready" && tree.value.missing) return <Empty icon={<FileText strokeWidth={1.75} />}>{t("memory.missing")}</Empty>;
-  return <div className="grid min-h-0 grid-cols-[260px_minmax(0,1fr)] gap-6 max-[900px]:grid-cols-1">
-    <div className="flex min-w-0 flex-col gap-3">
-      <form onSubmit={submit} role="search">
-        <label htmlFor="memory-search" className="sr-only">{t("memory.search")}</label>
-        <InputGroup>
-          <InputGroupAddon align="inline-start"><Search strokeWidth={1.75} aria-hidden="true" /></InputGroupAddon>
-          <InputGroupInput id="memory-search" value={draft} onChange={(e) => setDraft(e.target.value)} placeholder={t("memory.search")} maxLength={200}
-            className="px-2 text-[13px] md:text-[13px]" />
-          {query && <InputGroupAddon align="inline-end">
-            <Tip label={t("memory.clearSearch")}>
-              <InputGroupButton aria-label={t("memory.clearSearch")} onClick={() => { setDraft(""); setQuery(""); }}><X /></InputGroupButton>
-            </Tip>
-          </InputGroupAddon>}
-        </InputGroup>
-      </form>
-      <div className={cn(card, "min-h-0 overflow-hidden")}>
-        {/* Radix lays its content out as a table that grows to the longest name; held to the card's width, a row
-            (and its highlight) stays inside and a long name ends in an ellipsis. */}
-        <ScrollArea data-memory-tree className="h-[min(560px,calc(100dvh-340px))] max-[900px]:h-64 [&_[data-slot=scroll-area-viewport]>div]:block!">
-          <div className="p-2">
-            {query ? <Status resource={search} empty={search.state === "ready" && !search.value.results.length ? <p className="m-2 text-[13px] text-muted-foreground">{t("memory.noMatches")}</p> : undefined}>
-              <ul className="m-0 list-none space-y-0.5 p-0">{search.state === "ready" && search.value.results.map((hit, i) =>
-                <li key={`${hit.path}:${hit.line}:${i}`}><button type="button" data-press="row" onClick={() => setSelected(hit.path)}
-                  className={cn("block w-full rounded-lg px-2.5 py-2 text-left hover:bg-foreground/[0.06]", selected === hit.path && "bg-foreground/[0.06]")}>
-                  <span className={cn(meta, "block truncate")} title={hit.path}>{hit.path}:{hit.line}</span>
-                  <span className="block truncate text-[13px]">{hit.text}</span></button></li>)}</ul>
-              {search.state === "ready" && search.value.truncated && <p className={cn(meta, "m-2")}>{t("memory.searchTruncated")}</p>}
-            </Status>
-              : <Status resource={tree}><ul className="m-0 list-none p-0">{visible.map((entry) => {
-                const depth = entry.path.split("/").length - 1;
-                const name = entry.path.split("/").at(-1)!;
-                const isOpen = !collapsed.has(entry.path);
-                return <li key={entry.path}><button type="button" data-press="row" style={{ paddingLeft: 10 + depth * 14 }}
-                  aria-expanded={entry.kind === "directory" ? isOpen : undefined} aria-current={selected === entry.path ? "true" : undefined}
-                  onClick={() => entry.kind === "file" ? setSelected(entry.path) : setCollapsed((old) => { const next = new Set(old); if (next.has(entry.path)) next.delete(entry.path); else next.add(entry.path); return next; })}
-                  className={cn("flex w-full items-center gap-1.5 rounded-lg py-1.5 pr-2 text-left text-[13px] hover:bg-foreground/[0.06]", selected === entry.path && "bg-foreground/[0.08] font-medium")}>
-                  {entry.kind === "directory" ? <><ChevronRight className={cn("size-3.5 shrink-0 text-muted-foreground transition-transform", isOpen && "rotate-90")} /><Folder className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.75} /></>
-                    : <FileText className="ml-5 size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.75} />}
-                  <span className="min-w-0 truncate" title={name}>{name}</span></button></li>;
-              })}</ul>
-              {tree.state === "ready" && tree.value.truncated && <p className={cn(meta, "m-2")}>{t("memory.treeTruncated")}</p>}</Status>}
-          </div>
-        </ScrollArea>
-      </div>
-    </div>
-    <div className="min-w-0">
-      {!selected ? <Empty icon={<FileText strokeWidth={1.75} />}>{t("memory.choose")}</Empty> : <Status resource={shownFile ? { state: "ready", value: shownFile } : file}>
-        {shownFile && <article className={cn(card, "px-7 py-6 transition-opacity duration-150 max-phone:px-5", file.state === "loading" && "opacity-60")}
-          aria-label={shownFile.path} aria-busy={file.state === "loading" || undefined}>
-          <div className="mb-4 flex flex-wrap items-baseline gap-x-3 gap-y-1 border-b pb-3">
-            <h2 className="m-0 font-mono text-[13px] font-medium [overflow-wrap:anywhere]">{shownFile.path}</h2>
-            <span className={cn(meta, "ml-auto")}>{t("memory.updated", { when: formatWhen(shownFile.modifiedAt) })}</span></div>
-          {shownFile.hiddenLines > 0 && <p className={cn(meta, "mt-0 mb-3 flex items-center gap-1.5")}><Lock className="size-3" />{t("memory.hiddenLines", { count: shownFile.hiddenLines })}</p>}
-          <div className="markdown"><Text>{shownFile.content}</Text></div>
-        </article>}
-      </Status>}
-    </div>
-  </div>;
 }
 
 function Context({ session, reload }: { session?: WebSession; reload: number }) {

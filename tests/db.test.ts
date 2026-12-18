@@ -70,7 +70,7 @@ describe("opening the database", () => {
     const path = join(freshDir(), "nested", "deeper", "tomo.db");
     const db = openTomoDb(path);
     expect(db.schemaVersion()).toBe(TOMO_DB_MIGRATIONS.at(-1)!.version);
-    expect(db.all("SELECT name FROM sqlite_schema WHERE type = 'table' ORDER BY name").map((r) => r.name)).toEqual(["cron_jobs", "inbox", "meta", "pending_notes", "subsessions", "subsessions_state"]);
+    expect(db.all("SELECT name FROM sqlite_schema WHERE type = 'table' ORDER BY name").map((r) => r.name)).toEqual(["cron_jobs", "deferred_turns", "inbox", "memory_checks", "memory_file_versions", "memory_outside_scan", "memory_rechecks", "memory_runs", "memory_writes", "meta", "pending_notes", "sqlite_sequence", "subsessions", "subsessions_state"]);
     db.close();
   });
 });

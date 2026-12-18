@@ -118,7 +118,7 @@ describe("copy kept in state follows a language switch", () => {
     expect([permissionError(stored.code), say(stored.upload), modelErrorText("turn_in_flight", "Tomo")].join(" ")).not.toMatch(/[一-鿿]/);
     await i18n.changeLanguage("zh-Hans");
     expect(permissionError(stored.code)).toBe("这个请求已经结束：已回复或已过期。");
-    expect(say(stored.upload)).toContain("太大了");
+    expect(say(stored.upload)).toContain("文件太大");
     expect(modelErrorText("turn_in_flight", "Tomo")).toContain("Tomo 正在回复中");
   });
 

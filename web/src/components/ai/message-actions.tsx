@@ -85,7 +85,7 @@ export function ReactAction({ current, onReact }: { current?: WebReaction; onRea
         <button type="button" aria-label={reaction.label}
           aria-pressed={current === reaction.kind}
           onClick={() => { setOpen(false); if (current !== reaction.kind) onReact(reaction.kind); }}
-          className={cn("grid size-9 place-items-center rounded-full text-[19px] leading-none transition-[background-color,scale] duration-150 hover:scale-[1.18] hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none active:scale-95",
+          className={cn("grid size-9 place-items-center rounded-full text-[19px] leading-none transition-[background-color,scale] duration-150 ease-[cubic-bezier(0.34,1.56,0.64,1)] hover:scale-[1.18] hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none active:scale-95",
             current === reaction.kind && "bg-primary/15 hover:bg-primary/20")}>
           <span aria-hidden="true">{reaction.emoji}</span></button>
       </Tip>)}

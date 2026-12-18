@@ -1,7 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { AnimatePresence, m, useIsPresent } from "motion/react";
-import { BookOpen, Brain, Check, Clock, Coins, Cpu, Gauge, House, Library, ListChecks, ListTodo, MessageCircle, Moon, Pin, Plug, Search, Settings2, Sparkles, Sun, SunMoon, X, type LucideIcon } from "lucide-react";
+import { BookOpen, Brain, Check, Clock, Coins, Cpu, Gauge, House, Library, ListChecks, ListTodo, MessageCircle, Moon, Pin, Plug, Search, Server, Settings2, ShieldCheck, Sparkles, Sun, SunMoon, X, type LucideIcon } from "lucide-react";
 import type { WebSession } from "../../src/web/protocol.js";
 import { Badge } from "@/components/ui/badge";
 import { Kbd } from "@/components/ui/kbd";
@@ -9,14 +9,14 @@ import { cn } from "@/lib/utils";
 import type { View } from "./app-header.js";
 import { createCompositionGuard } from "./compose-keys.js";
 import { trapTab } from "./layers.js";
-import { FADE, popMotion } from "./motion.js";
+import { entrance, FADE, popMotion } from "./motion.js";
 import { pinOwnerFirst } from "./session-order.js";
 import { STUDY_PAGES, studyLabel, type StudyPage } from "./study-data.js";
 import type { Theme } from "./theme.js";
 import { useTranslation } from "./i18n/index.js";
 
 /** Each Study page its own mark, so the eight rows are told apart at a glance. */
-const STUDY_ICONS: Record<StudyPage, LucideIcon> = { todos: ListTodo, memory: Brain, context: Gauge, model: Cpu, cost: Coins, cron: Clock, mcp: Plug, skills: Sparkles, config: Settings2 };
+const STUDY_ICONS: Record<StudyPage, LucideIcon> = { todos: ListTodo, memory: Brain, context: Gauge, model: Cpu, cost: Coins, cron: Clock, mcp: Plug, skills: Sparkles, machine: Server, groups: ShieldCheck, config: Settings2 };
 
 /** Keys this file picks at runtime, from a literal map (tests/i18n-catalogs.test.ts). */
 // i18n-dynamic: common:nav.*
@@ -46,6 +46,18 @@ export function filterCommands(items: readonly CommandItem[], query: string): Co
     const haystack = `${item.label} ${item.keywords ?? ""} ${item.badge ?? ""}`.toLowerCase();
     return terms.every((term) => haystack.includes(term));
   });
+}
+
+/** Highlights matched query terms inside a command label without altering its textContent. */
+function highlightMatch(label: string, query: string): ReactNode {
+  const terms = query.trim().split(/\s+/).filter(Boolean);
+  if (!terms.length) return label;
+  const pattern = new RegExp(`(${terms.map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})`, "gi");
+  const parts = label.split(pattern);
+  if (parts.length === 1) return label;
+  return parts.map((part, i) => i % 2 === 1
+    ? <mark key={i} className="rounded-[3px] bg-primary/15 font-medium text-foreground">{part}</mark>
+    : part);
 }
 
 export interface CommandPaletteProps {
@@ -78,7 +90,7 @@ export function CommandPalette(props: CommandPaletteProps) {
 }
 
 /** The palette's card: drops in a few pixels as it grows. */
-const CARD_MOTION = popMotion(0.97, -8);
+const cardMotion = () => popMotion(0.97, -8);
 
 function CommandPaletteDialog({
   onOpenChange,
@@ -186,11 +198,11 @@ function CommandPaletteDialog({
 
   return (
     <m.div data-slot="command-overlay" data-state={open ? "open" : "closed"} onClick={close}
-      initial={{ opacity: 0 }} animate={{ opacity: 1, transition: FADE.in }} exit={{ opacity: 0, transition: FADE.out }}
-      className="fixed inset-0 z-50 flex items-start justify-center bg-black/45 px-4 pt-[min(16vh,120px)] pb-6 data-[state=closed]:pointer-events-none">
+      initial={entrance({ opacity: 0 })} animate={{ opacity: 1, transition: FADE.in }} exit={{ opacity: 0, transition: FADE.out }}
+      className="fixed inset-0 z-50 flex items-start justify-center bg-[#1a1612]/40 px-4 pt-[min(16vh,120px)] pb-6 backdrop-blur-[2px] dark:bg-black/50 data-[state=closed]:pointer-events-none">
       <m.div ref={dialogRef} role="dialog" aria-modal="true" aria-label={t("command.trigger")}
         data-slot="command-dialog" data-state={open ? "open" : "closed"}
-        onClick={(e) => e.stopPropagation()} {...CARD_MOTION}
+        onClick={(e) => e.stopPropagation()} {...cardMotion()}
         className="flex max-h-[min(480px,72dvh)] w-full max-w-[520px] flex-col overflow-hidden rounded-2xl border bg-popover text-popover-foreground shadow-2xl">
         <div className="flex items-center gap-2.5 border-b px-3.5 py-2.5">
           <Search className="size-4 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
@@ -222,8 +234,8 @@ function CommandPaletteDialog({
                   onClick={item.onSelect}
                   className={cn("flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-[13px] transition-colors",
                     selected ? "bg-accent text-accent-foreground" : "text-foreground/85 hover:bg-accent/60")}>
-                  <span className="flex size-5 shrink-0 items-center justify-center text-muted-foreground" aria-hidden="true">{item.icon}</span>
-                  <span className="min-w-0 flex-1 truncate">{item.label}</span>
+                  <span className={cn("flex size-5 shrink-0 items-center justify-center transition-colors", selected ? "text-foreground" : "text-muted-foreground")} aria-hidden="true">{item.icon}</span>
+                  <span className="min-w-0 flex-1 truncate">{highlightMatch(item.label, query)}</span>
                   {item.badge && <Badge variant="outline" className="rounded-md text-[11px] font-normal text-muted-foreground">{item.badge}</Badge>}
                   {item.active && <Check className="size-3.5 shrink-0 text-primary" strokeWidth={2} aria-hidden="true" />}
                 </button>;

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { WebBootstrap } from "./api.js";
 import { ApiError, discardUpload, readStagedUpload, uploadImage } from "./api.js";
 import type { WebFiledFile } from "../../src/web/protocol.js";
-import { addFiles, filedAttachment, MAX_ATTACHMENTS, type KeptUpload, isAttachableImage, keptUploads, parseKeptUploads, replaceItems, restoredAttachment, restoringAttachment, takeSent, updateAttachment, type Attachment } from "./uploads.js";
+import { addFiles, filedAttachment, MAX_ATTACHMENTS, type KeptUpload, keptUploads, parseKeptUploads, replaceItems, restoredAttachment, restoringAttachment, takeSent, updateAttachment, uploadLimits, type Attachment } from "./uploads.js";
 import { deferred, type Message } from "./i18n/message.js";
 
 const failure = (error: unknown) => {
@@ -10,6 +10,7 @@ const failure = (error: unknown) => {
   switch (error.code) {
     case "not_image": return deferred.t("chat:attach.error.notImage");
     case "too_large": return deferred.t("chat:attach.error.tooLarge");
+    case "no_space": return deferred.t("chat:attach.error.noSpace");
     case "uploads_disabled": return deferred.t("chat:attach.error.disabled");
     case "epoch_changed": return deferred.t("chat:attach.error.restarted");
     case "upload_limit": return deferred.t("chat:attach.error.limit");
@@ -36,14 +37,18 @@ export function useAttachments(bootstrap: WebBootstrap | undefined, refresh: () 
   /** Where this tab keeps its finished uploads across a reload (see KeptUpload). */
   const storageKey = targetId ? `tomo-tray:${targetId}` : undefined;
   const kept = useRef(storageKey);
-  kept.current = storageKey;
+  // A read-only conversation on screen has no tray of its own: this one's uploads are still kept for where they belong.
+  if (storageKey) kept.current = storageKey;
+  /** Whether the last write of the kept uploads went through. */
+  const stored = useRef(true);
   const commit = useCallback((change: (current: readonly Attachment[]) => Attachment[], persist = true) => {
     list.current = change(list.current);
     setItems(list.current);
     if (persist && kept.current) {
       const keep = keptUploads(list.current);
       try { if (keep.length) sessionStorage.setItem(kept.current, JSON.stringify(keep)); else sessionStorage.removeItem(kept.current); }
-      catch { /* Storage can be unavailable: the tray just does not survive a reload. */ }
+      catch { stored.current = false; return; /* Storage can be unavailable: the tray just does not survive a reload. */ }
+      stored.current = true;
     }
   }, []);
   const aborts = useRef(new Map<string, AbortController>());
@@ -104,16 +109,15 @@ export function useAttachments(bootstrap: WebBootstrap | undefined, refresh: () 
   /** Returns the keys of the attachments added. */
   const add = useCallback((files: File[]): string[] => {
     if (!files.length) return [];
-    const { next, added, note: message } = addFiles(list.current, files, (file) => {
-      const image = allow.images && isAttachableImage(file);
+    const { next, added, note: message } = addFiles(list.current, files, (file, image) => {
       return { key: `a${++counter.current}`, file, preview: image ? URL.createObjectURL(file) : "", kind: image ? "image" : "file", status: "uploading", progress: 0 };
-    }, allow);
+    }, allow, uploadLimits(bootstrap?.capabilities));
     commit(() => next);
     setNote(message);
     for (const item of added) upload(item);
     return added.map((item) => item.key);
   // eslint-disable-next-line react-hooks/exhaustive-deps -- `allow` is a fresh object from the caller every render; its two flags are what count
-  }, [upload, commit, allow.images, allow.files]);
+  }, [upload, commit, bootstrap, allow.images, allow.files]);
 
   /**
    * Resend, atomically: the items in `dropKeys` (the previous resend's) leave
@@ -184,5 +188,7 @@ export function useAttachments(bootstrap: WebBootstrap | undefined, refresh: () 
     aborts.current.clear();
     for (const item of list.current) if (item.preview) URL.revokeObjectURL(item.preview);
   }, []);
-  return { items, note, add, replaceAll, remove, retry, take };
+  /** Whether a reload now would bring the whole tray back. */
+  const survivesReload = useCallback(() => !list.current.length || (stored.current && !!kept.current && keptUploads(list.current).length === list.current.length), []);
+  return { items, survivesReload, note, add, replaceAll, remove, retry, take };
 }

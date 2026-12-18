@@ -15,14 +15,16 @@ import { useTranslation } from "./i18n/index.js";
 export function CodeBlock({ language, code, children }: { language?: string; code: string; children: ReactNode }) {
   const pre = useRef<HTMLPreElement>(null);
   const tokens = useMemo(() => highlightCode(code, language), [code, language]);
-  return <div data-slot="code-block" className="group/code relative my-4 max-w-full rounded-xl border bg-card font-sans">
-    {language && <div data-slot="code-block-header" className="flex h-7 items-center px-4 pt-1.5 text-[11px] leading-none tracking-[0.02em] text-muted-foreground">
-      <span data-slot="code-block-title" className="min-w-0 truncate">{language}</span></div>}
-    <div data-slot="code-block-actions" className={cn("absolute right-1.5 z-10 opacity-0 transition-opacity group-hover/code:opacity-100 group-focus-within/code:opacity-100 pointer-coarse:opacity-100",
-      language ? "top-1" : "top-1.5")}>
+  return <div data-slot="code-block" className="group/code relative my-4 max-w-full overflow-hidden rounded-xl border bg-card font-sans shadow-(--shadow-card)">
+    {language ? <div data-slot="code-block-header" className="flex h-8 items-center justify-between gap-2 border-b border-border/60 bg-foreground/[0.025] pr-1.5 pl-4 text-[11px] leading-none tracking-[0.02em] text-muted-foreground">
+      <span data-slot="code-block-title" className="min-w-0 truncate font-mono">{language}</span>
+      <div data-slot="code-block-actions" className="opacity-0 transition-opacity group-hover/code:opacity-100 group-focus-within/code:opacity-100 pointer-coarse:opacity-100">
+        <CopyButton value={code} fallback={pre} />
+      </div>
+    </div> : <div data-slot="code-block-actions" className="absolute top-1.5 right-1.5 z-10 opacity-0 transition-opacity group-hover/code:opacity-100 group-focus-within/code:opacity-100 pointer-coarse:opacity-100">
       <CopyButton value={code} fallback={pre} />
-    </div>
-    <pre ref={pre} className={cn("m-0! bg-transparent!", language ? "pt-2!" : "pr-10!")}>
+    </div>}
+    <pre ref={pre} className={cn("m-0! rounded-none! bg-transparent!", !language && "pr-10!")}>
       {tokens ? <code className={`language-${language}`}>{tokens.map((token, i) => token.kind
         ? <span key={i} className={`tok-${token.kind}`}>{token.text}</span> : token.text)}</code> : children}
     </pre>
@@ -59,9 +61,9 @@ export function CopyButton({ value, fallback, label, text }: { value: string; fa
   return <>
     <button type="button" data-slot="code-block-copy-button" data-press={text ? "control" : "icon"} aria-label={copied ? t("actions.copied") : label ?? t("actions.copyCode")} title={copied ? t("actions.copied") : t("actions.copy")} onClick={copy}
       className={text
-        ? "inline-flex h-6 items-center gap-1 rounded-md bg-background/80 px-2 font-sans text-[11px] text-muted-foreground ring-1 ring-foreground/10 transition-[color,scale] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
-        : "grid size-6 place-items-center rounded-md bg-background/80 text-muted-foreground ring-1 ring-foreground/10 transition-[color,scale] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"}>
-      <IconSwap swap={copied ? "copied" : "copy"}>{copied ? <CheckIcon className="size-3.5" aria-hidden="true" /> : <CopyIcon className="size-3.5" aria-hidden="true" />}</IconSwap>
+        ? "inline-flex h-6 items-center gap-1 rounded-md bg-card/85 px-2 font-sans text-[11px] text-muted-foreground ring-1 ring-foreground/10 backdrop-blur-md transition-[color,scale] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+        : "grid size-6 place-items-center rounded-md bg-card/85 text-muted-foreground ring-1 ring-foreground/10 backdrop-blur-md transition-[color,scale] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"}>
+      <IconSwap swap={copied ? "copied" : "copy"}>{copied ? <CheckIcon className="size-3.5 text-primary" aria-hidden="true" /> : <CopyIcon className="size-3.5" aria-hidden="true" />}</IconSwap>
       {text && <span aria-hidden="true">{copied ? t("actions.copied") : text}</span>}
     </button>
     <span aria-live="polite" className="sr-only">{copied ? t("actions.copied") : ""}</span>

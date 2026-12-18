@@ -6,6 +6,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { log } from "../logger.js";
+import { inheritedEnv } from "../child-env.js";
+import { findFfmpeg } from "../ffmpeg.js";
 
 /**
  * ON-DEVICE SPEECH RECOGNITION (Apple SpeechAnalyzer + SpeechTranscriber).
@@ -19,6 +21,14 @@ import { log } from "../logger.js";
  * Why compile on the owner's Mac rather than ship a binary: no signing or
  * notarization story for a prebuilt executable inside an npm tarball, no
  * architecture matrix, and the Speech framework is the OS's own anyway.
+ *
+ * NEVER THE "INSTALL DEVELOPER TOOLS" DIALOG. `/usr/bin/swiftc` is an `xcrun`
+ * shim: on a Mac without the command line tools (or Xcode) running it opens
+ * macOS's dialog offering to install them. The daemon builds the helper at
+ * start, and a voice message or the web Config tab can ask for it again, so
+ * before the shim is run `developerToolsInstalled` asks `xcode-select -p`
+ * (which opens nothing) and looks for `swiftc` where it points. No tools: no
+ * build, the engine is unavailable, as below.
  *
  * Degrades quietly: on a platform other than macOS, without `swiftc`, on a
  * macOS older than 26 (the helper reports `unsupported-os`), or whenever a
@@ -48,7 +58,7 @@ export type ExecFn = (file: string, args: readonly string[], timeoutMs: number, 
 
 /** Run a program with a hard deadline (SIGKILL), never throwing. */
 export const execWithTimeout: ExecFn = (file, args, timeoutMs, signal) => new Promise((resolve) => {
-  execFile(file, [...args], { timeout: timeoutMs, killSignal: "SIGKILL", maxBuffer: 8 * 1024 * 1024, encoding: "utf8", ...(signal ? { signal } : {}) }, (err, stdout, stderr) => {
+  execFile(file, [...args], { timeout: timeoutMs, killSignal: "SIGKILL", maxBuffer: 8 * 1024 * 1024, encoding: "utf8", env: inheritedEnv(), ...(signal ? { signal } : {}) }, (err, stdout, stderr) => {
     if (!err) { resolve({ code: 0, stdout, stderr, timedOut: false }); return; }
     const e = err as NodeJS.ErrnoException & { killed?: boolean; code?: number | string; signal?: string };
     resolve({
@@ -79,22 +89,36 @@ export interface AppleSpeechEngineOptions {
   platform?: NodeJS.Platform;
   source?: string;
   exec?: ExecFn;
+  /** The compiler. Default: `/usr/bin/swiftc`, the `xcrun` shim (see NEVER THE DIALOG). */
   swiftc?: string;
+  /**
+   * Are the developer tools there, so that `swiftc` compiles instead of
+   * opening the install dialog? Asked before every build. Default: with the
+   * default `swiftc`, `developerToolsInstalled()`; with another, yes.
+   */
+  developerTools?: () => Promise<boolean>;
   /** ffmpeg to retry an unreadable file with; null: none. Default: found on PATH / Homebrew. */
   ffmpeg?: string | null;
   transcribeTimeoutMs?: number;
   now?: () => number;
 }
 
-/** First ffmpeg found in the usual places, or null. */
-export function findFfmpeg(): string | null {
-  for (const candidate of ["/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg", "/usr/bin/ffmpeg"]) {
-    if (existsSync(candidate)) return candidate;
-  }
-  for (const dir of (process.env.PATH ?? "").split(":")) {
-    if (dir && existsSync(join(dir, "ffmpeg"))) return join(dir, "ffmpeg");
-  }
-  return null;
+/** The `xcrun` shim, which opens the install dialog when there are no developer tools. */
+const SWIFTC_SHIM = "/usr/bin/swiftc";
+
+/**
+ * Are Xcode or its command line tools installed? `xcode-select -p` names the
+ * active developer directory (or `DEVELOPER_DIR`) and fails when there is
+ * none; unlike the `swiftc` shim it opens no dialog. The directory it names
+ * may have been deleted since, so `swiftc` must be in it: the command line
+ * tools' `usr/bin`, or Xcode's default toolchain.
+ */
+export async function developerToolsInstalled(run: ExecFn = execWithTimeout): Promise<boolean> {
+  // `execWithTimeout` gives the child its environment from child-env.ts.
+  const result = await run("/usr/bin/xcode-select", ["-p"], 10_000);
+  const dir = result.code === 0 ? result.stdout.trim() : "";
+  if (!dir) return false;
+  return [join(dir, "usr", "bin", "swiftc"), join(dir, "Toolchains", "XcodeDefault.xctoolchain", "usr", "bin", "swiftc")].some((path) => existsSync(path));
 }
 
 const ABORTED = Symbol("aborted");
@@ -120,9 +144,18 @@ function isExecutableFile(path: string): boolean {
   }
 }
 
-/** The helper did not run at all: spawn refused it (ENOENT, EACCES, a bad binary). */
+/**
+ * Spawn errors that say the system was short of a resource at that moment
+ * (processes, file descriptors, memory), not that the helper is bad: this one
+ * call fails, and the helper is neither deleted nor rebuilt (a rebuild under
+ * the same pressure would most likely fail too, and turn transcription off
+ * for COMPILE_RETRY_MS).
+ */
+const TRANSIENT_SPAWN_ERRORS: ReadonlySet<string> = new Set(["EAGAIN", "EMFILE", "ENFILE", "ENOMEM"]);
+
+/** The helper itself would not start (missing, not executable, refused by the system): worth one rebuild. */
 function launchFailed(result: ExecResult): boolean {
-  return result.spawnError !== undefined;
+  return result.spawnError !== undefined && !TRANSIENT_SPAWN_ERRORS.has(result.spawnError);
 }
 
 function parseJsonLine(stdout: string): Record<string, unknown> | null {
@@ -141,6 +174,7 @@ export class AppleSpeechEngine implements SpeechEngine {
   private readonly source: string;
   private readonly exec: ExecFn;
   private readonly swiftc: string;
+  private readonly developerTools: () => Promise<boolean>;
   private readonly ffmpeg: string | null;
   private readonly transcribeTimeoutMs: number;
   private readonly now: () => number;
@@ -160,7 +194,8 @@ export class AppleSpeechEngine implements SpeechEngine {
     this.platform = options.platform ?? process.platform;
     this.source = options.source ?? SPEECH_HELPER_SOURCE;
     this.exec = options.exec ?? execWithTimeout;
-    this.swiftc = options.swiftc ?? "/usr/bin/swiftc";
+    this.swiftc = options.swiftc ?? SWIFTC_SHIM;
+    this.developerTools = options.developerTools ?? (this.swiftc === SWIFTC_SHIM ? () => developerToolsInstalled() : () => Promise.resolve(true));
     this.ffmpeg = options.ffmpeg === undefined ? findFfmpeg() : options.ffmpeg;
     this.transcribeTimeoutMs = options.transcribeTimeoutMs ?? TRANSCRIBE_TIMEOUT_MS;
     this.now = options.now ?? Date.now;
@@ -229,6 +264,11 @@ export class AppleSpeechEngine implements SpeechEngine {
     const dir = join(this.options.tomoHome, "cache", "speech");
     const target = join(dir, `tomo-speech-${hash}`);
     if (isExecutableFile(target)) return target;
+    // Not the shim without the tools: it would open macOS's install dialog (NEVER THE DIALOG).
+    if (!(await this.developerTools().catch(() => false))) {
+      log.info("The Xcode command line tools are not installed, so the speech helper is not built; voice messages will not be transcribed (install them with `xcode-select --install`)");
+      return null;
+    }
     // Something unusable under the helper's name (half a copy, no execute bit): replaced.
     if (existsSync(target)) await rm(target, { force: true }).catch(() => undefined);
     try {

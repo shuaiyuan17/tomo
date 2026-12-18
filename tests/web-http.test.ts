@@ -86,6 +86,8 @@ const MUTATION_ROUTES: MutationRoute[] = [
   { name: "POST mcp/servers", method: "POST", path: () => "/api/v1/mcp/servers", epoch: "daemon" },
   { name: "PATCH mcp/servers/<name>", method: "PATCH", path: () => "/api/v1/mcp/servers/docs", epoch: "daemon" },
   { name: "DELETE mcp/servers/<name>", method: "DELETE", path: () => "/api/v1/mcp/servers/docs", epoch: "daemon" },
+  { name: "PATCH group-policies/<id>", method: "PATCH", path: () => `/api/v1/group-policies/${webSessionId("telegram:-1")}`, epoch: "daemon" },
+  { name: "POST group-policies/<id>/move", method: "POST", path: () => `/api/v1/group-policies/${webSessionId("telegram:-1")}/move`, epoch: "daemon" },
   { name: "POST mcp/login", method: "POST", path: () => "/api/v1/mcp/login", epoch: "daemon" },
   { name: "POST mcp/login/complete", method: "POST", path: () => "/api/v1/mcp/login/complete", epoch: "daemon" },
   { name: "POST home/snapshot", method: "POST", path: () => "/api/v1/home/snapshot", epoch: "daemon" },
@@ -114,6 +116,33 @@ describe("the voice language routes", () => {
     const sent = await post({ language: "zh-CN", confirm: true });
     expect([sent.status, sent.json().error]).toEqual([503, "service_unavailable"]);
     expect(writeRpcs).toEqual(["voice-language"]);
+  });
+});
+
+describe("the group permissions routes", () => {
+  const id = webSessionId("telegram:-1");
+  const rev = "a".repeat(32);
+  it("hand the daemon a well-formed save or move and nothing else: no grant records, no unknown setting, confirmed, one group", async () => {
+    const good = { rev, entry: { files: { write: ["~/garden"] }, mcpServers: ["mail"] }, accepted: [{ kind: "server", name: "mail" }], confirm: true };
+    const bad: unknown[] = [{ ...good, confirm: undefined }, { ...good, rev: "x" }, { ...good, key: "telegram:-1" }, { ...good, accepted: undefined }, { ...good, accepted: [{ kind: "all" }] },
+      { ...good, entry: { grants: {} } }, { ...good, entry: { closed: false } }, { ...good, entry: { files: { denied: ["~/x"] } } }, { ...good, entry: { shell: "on" } }, []];
+    for (const body of bad) {
+      const refused = await web.send("PATCH", `/api/v1/group-policies/${id}`, body);
+      expect([refused.status, refused.json().error], JSON.stringify(body)).toEqual([400, "invalid_group_policy"]);
+    }
+    expect((await web.send("POST", `/api/v1/group-policies/${id}/move`, { rev, confirm: true })).status).toBe(400);
+    expect((await web.send("POST", `/api/v1/group-policies/${id}`, good)).status).toBe(405);
+    expect((await web.send("PATCH", "/api/v1/group-policies/telegram:-1", good)).status).toBe(404);
+    expect(writeRpcs).toEqual([]);
+    expect((await web.send("PATCH", `/api/v1/group-policies/${id}`, good)).status).toBe(200);
+    expect((await web.send("POST", `/api/v1/group-policies/${id}/move`, { rev, move: rev, confirm: true })).status).toBe(200);
+    expect(writeRpcs).toEqual(["group-policy-save", "group-policy-move"]);
+  });
+  it("reading them needs the owner's session as well", async () => {
+    expect((await call("/api/v1/group-policies", { headers: { cookie: undefined } })).status).toBe(401);
+    expect((await call("/api/v1/group-policies", { headers: { "x-tomo-request": undefined } })).status).toBe(403);
+    expect((await call("/api/v1/group-policies", { headers: { "sec-fetch-site": "cross-site" } })).status).toBe(403);
+    expect((await call("/api/v1/group-policies")).status).toBe(200);
   });
 });
 
@@ -152,7 +181,7 @@ describe("the write gate", () => {
     }
     expect(handoff).not.toHaveBeenCalled();
   });
-  it("DELETE uploads/<id> does not check the epoch, by design: CSRF is its only write check", async () => {
+  it("DELETE uploads/<id> does not check the epoch, by design: CSRF and the owner are its only write checks", async () => {
     // Every other write needs the epoch. A discard only removes the browser's
     // own staged file, and refusing it after a daemon restart would leave the
     // file until the TTL sweep, so skipping the epoch here is intended.
@@ -357,7 +386,8 @@ describe("local HTTP boundary", () => {
       `/api/v1/sessions/${bootstrap.ownerId}/tasks/a1/transcript`, `/api/v1/sessions/${bootstrap.ownerId}/tasks/b1/output`, "/api/v1/usage", "/api/v1/cost",
       `/api/v1/uploads/${"a".repeat(32)}`,
       // The Study reads: their feature tests only check the routes behind this gate.
-      "/api/v1/todos", "/api/v1/memory/tree", "/api/v1/memory/file?path=TODO.md", "/api/v1/memory/search?q=test", "/api/v1/cron",
+      "/api/v1/todos", "/api/v1/memory/tree", "/api/v1/memory/file?path=TODO.md", "/api/v1/memory/search?q=test", "/api/v1/memory/overview", "/api/v1/memory/checks",
+      "/api/v1/memory/folder?path=topics", "/api/v1/cron",
       "/api/v1/config", "/api/v1/mcp", "/api/v1/skills", `/api/v1/sessions/${bootstrap.ownerId}/context`];
     for (const path of paths) {
       const result = await call(path, { headers: { cookie: undefined } });
@@ -495,6 +525,12 @@ describe("local HTTP boundary", () => {
       expect([400, 413]).toContain(response.status);
     }
     expect(handoff).not.toHaveBeenCalled();
+  });
+  it("a page's burst of bundle files is served whole: past the limit they wait, none is refused", async () => {
+    // Big enough that its first compression keeps every request at it at once; written now, so it is not made ready at startup.
+    writeFileSync(join(root, "assets", "assets", "big.js"), Array.from({ length: 20_000 }, (_, i) => `export const v${i} = ${(i * 7919) % 10_007};`).join("\n"));
+    const statuses = await Promise.all(Array.from({ length: 40 }, () => call("/assets/big.js", { headers: { "accept-encoding": "br" } }).then((r) => r.status)));
+    expect(statuses).toEqual(Array(40).fill(200));
   });
   it("serves only packaged assets with CSP, and denies preflights and path escapes", async () => {
     const page = await call("/"); expect(page.status).toBe(200);

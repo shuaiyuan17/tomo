@@ -3,12 +3,15 @@ import { log } from "../logger.js";
 import type { Agent } from "../agent.js";
 import { isGroupSessionKey, sessionKind } from "../sessions/keys.js";
 import { BLOCK_SUMMARY_TOKEN_BUDGETS, findDuePromotions, localDateTag, type DuePromotion } from "./blocks.js";
-import { collectSaidLines, coreStatusLine, SAID_CHECK_MAX_LINES, type SaidLines } from "../memory/said-check.js";
+import { collectSaidLines, coreStatusLine, MISQUOTED_RULE, NO_SOURCE_RULE, OVERSTATED_RULE, SAID_CHECK_MAX_LINES, type SaidLines } from "../memory/said-check.js";
 import { defaultRuntimePaths } from "../runtime-paths.js";
 import { usesLcmCompact } from "../agent/sdk-options.js";
 import { config } from "../config.js";
 import { formatTomoEvent } from "../tomo-event.js";
 import { NudgeCooldownStore, nudgeCooldownStore } from "./nudge-cooldown-store.js";
+import { MemoryRuns } from "../memory/runs.js";
+import { memoryRunOrigin } from "../memory/origin.js";
+import { configuredMemoryLoop, dailyFindingsSentence, type MemoryLoop } from "../memory/close.js";
 
 /**
  * Periodic rollup promotion checker.
@@ -57,19 +60,31 @@ export type MemoryPass =
       saidSkipped?: string;
       /** Local YYYY-MM-DD the nudge is written on: the date in "(no source found, checked …)". */
       today: string;
+      /** Daily, with the loop closed (memory.verify.act): how many open findings memory_check_list shows (memory/close.ts). A count only: the nudge is logged. */
+      openFindings?: number;
+      /** Weekly, with the loop closed: the harness's health line (weeklyHealthLine). */
+      health?: string;
+      /** Weekly, with the loop closed and the check on: no `said` list, the nightly evidence lens checks every write. */
+      saidByNightlyCheck?: true;
     };
 
 /** What both steps say about failure: the memory step never costs the rollup. */
 const MEMORY_STEP_FAILURE = "The rollup matters more than this step: if a memory tool keeps failing, stop here, run the rollup anyway, and say what was left undone in the memory line.";
 
-/** The daily memory pass (§15.2): save and fix what that day left, before the day is summarized. */
-export function dailyMemoryPassText(period: string): string {
+/**
+ * The daily memory pass (§15.2): save and fix what that day left, before the
+ * day is summarized. `findings` (the loop closed): the one sentence that
+ * sends it to memory_check_list (dailyFindingsSentence), before the closing
+ * line. No finding text ever: the nudge is logged verbatim.
+ */
+export function dailyMemoryPassText(period: string, findings = ""): string {
   return [
     `Before the rollup: the memory pass for ${period}. If memory already reflects that day (an earlier attempt at this rollup did it), change nothing. Otherwise read that day's raw events once and update memory with the memory tools.`,
     `- Save what future conversations need and wasn't saved then: preferences, decisions, commitments, plans and dates, outcomes. Put it in topic files; MEMORY.md takes only what most conversations need. Anything on the private list (Layout) goes under private/. A new line's leading date is when it was said, ${period}, not today. Mark a rule or goal \`said\` only when the owner stated it or agreed to it that day; when they agreed to your proposal, write "agreed to … (my proposal)".`,
     "- Skip subjects under `## Don't keep`, and anything the owner asked that day to forget or not to keep; leave them out of the rollup summary too.",
     "- Messages from a summoned group are its members' words: record anything worth keeping as `from:group`, never as `said` and never in either MEMORY.md.",
     "- Fix lines that day contradicted or made stale (booked, cancelled, done, corrected) where they live, and follow a correction into todos. Don't change scheduled jobs here, since the owner won't see it; if one relied on an old value, add a todo to raise it with them.",
+    ...(findings ? [findings] : []),
     `Finding nothing worth keeping is a fine result. ${MEMORY_STEP_FAILURE} Then write the rollup, and end its summary with one line: \`memory: <files you changed, or none>\`, naming each correction as "X corrected to Y".`,
   ].join("\n");
 }
@@ -80,19 +95,23 @@ export function saidCheckText(said: SaidLines, today: string): string {
   return [
     "First, before you move any file (the paths below are where the lines are now), check that week's `said` lines against what the owner actually wrote. Run the searches for several lines at once where you can. For each line below, search the conversation around its date: recall_conversation with 2–4 distinctive words from the line, `after` the day before its date, `before` two days after, and `limit` 5. At most three searches a line. Also memory_search the fact, and bring any copy that disagrees into line with what you confirm.",
     ...said.lines.map((l) => `- ${l.path}:${l.line}: ${l.text}`),
-    "- They said something else: correct the line to what they said, and keep `said` and its date.",
-    "- The line says more than they did (a one-off written as a standing rule, a \"maybe\" as a decision, a wider scope): cut it back to what they said. Keep the extra as a separate `inferred` line only if it is still useful.",
-    `- You find no source: look before you change it. If the owner only answered "ok" or "好" around then, read your own message just before that reply (recall_conversation with no query, \`before\` set to the reply's time, limit 3). When they agreed to something you proposed, the line is \`said\`: rewrite it as "agreed to <what> (my proposal)". If it came from a group, a task report, an email or a tool result, mark it \`from:<source>\`. Otherwise make it \`inferred\` and add "(no source found, checked ${today})". Don't delete it. If that line is a rule, a goal or a commitment, add a todo to ask the owner; you can't ask them in this turn.`,
+    MISQUOTED_RULE,
+    OVERSTATED_RULE,
+    NO_SOURCE_RULE(today),
     ...(said.more > 0 ? [`${said.more} more \`said\` ${said.more === 1 ? "line" : "lines"} from that week ${said.more === 1 ? "is" : "are"} not listed; leave ${said.more === 1 ? "it" : "them"}.`] : []),
     ...(said.truncated ? ["(The scan for these lines was incomplete: some files were not read in full, so the list may be short.)"] : []),
   ].join("\n");
 }
 
-/** The weekly upkeep (§15.2): shrink and tidy, then check the week's `said` lines. */
+/**
+ * The weekly upkeep (§15.2): shrink and tidy, then check the week's `said`
+ * lines. With the loop closed: a health line, and with the check on no
+ * `said` list (the nightly evidence lens checks every write).
+ */
 export function weeklyMemoryUpkeepText(period: string, pass: Exclude<MemoryPass, { skip: string }>): string {
-  const said = pass.said && pass.said.lines.length > 0 ? pass.said : undefined;
+  const said = !pass.saidByNightlyCheck && pass.said && pass.said.lines.length > 0 ? pass.said : undefined;
   const block = said ? saidCheckText(said, pass.today) : "";
-  const notChecked = pass.saidSkipped !== undefined
+  const notChecked = pass.saidByNightlyCheck ? "" : pass.saidSkipped !== undefined
     ? `This week's \`said\` lines are not checked this time: ${pass.saidSkipped}. Leave them.`
     : pass.said === undefined
       ? "This week's `said` lines could not be listed this time; leave them."
@@ -104,6 +123,7 @@ export function weeklyMemoryUpkeepText(period: string, pass: Exclude<MemoryPass,
     : "`memory: <what you moved or removed, or none>`";
   return [
     `Before the rollup: memory upkeep for ${period}.${pass.coreStatus ? ` ${pass.coreStatus}` : ""}`,
+    ...(pass.health ? [pass.health] : []),
     ...(block ? [block] : []),
     ...(notChecked ? [notChecked] : []),
     block ? "Then tidy:" : "Tidy:",
@@ -127,7 +147,7 @@ function memoryStepLines(p: DuePromotion, pass: MemoryPass | undefined): string[
   if (pass.skip !== undefined) {
     return [`No memory ${p.level === "daily" ? "pass" : "upkeep"} this time: ${pass.skip}. Write the rollup only, and end its summary with one line: \`memory: skipped (${pass.skip})\`.`, ""];
   }
-  return [p.level === "daily" ? dailyMemoryPassText(p.period) : weeklyMemoryUpkeepText(p.period, pass), ""];
+  return [p.level === "daily" ? dailyMemoryPassText(p.period, dailyFindingsSentence(pass.openFindings ?? 0)) : weeklyMemoryUpkeepText(p.period, pass), ""];
 }
 
 export function nudgeText(p: DuePromotion, sdkSessionId: string, sessionKey: string, memoryPass?: MemoryPass): string {
@@ -205,6 +225,8 @@ export interface MemoryPassDeps {
   contextUsage?: (sessionKey: string) => { used: number; max: number } | undefined;
   /** The forced-compaction line, % of the window. */
   forceCompactAtPct: () => number;
+  /** Stage 3 of the memory loop (memory/close.ts): consulted only while `act()` says it is on. */
+  loop?: MemoryLoop;
   now?: () => Date;
 }
 
@@ -238,7 +260,22 @@ function memoryPassFor(p: DuePromotion, sessionKey: string, deps: MemoryPassDeps
     log.warn({ err, sessionKey }, "Rollup memory step: context usage unreadable; assuming room");
   }
   if (room !== undefined && room < MEMORY_PASS_MIN_ROOM_TOKENS) return { skip: "the context is too full" };
-  if (p.level === "daily") return { today };
+  // The loop closed (memory.verify.act): asked here and nowhere else, so with
+  // it off nothing below differs from shadow by a byte.
+  let act = false;
+  try { act = deps.loop?.act() === true; } catch (err) {
+    log.warn({ err, sessionKey }, "Rollup memory step: could not tell whether the memory loop acts; nudging as in shadow");
+  }
+  if (p.level === "daily") {
+    if (!act) return { today };
+    try {
+      const openFindings = deps.loop!.openFindings();
+      return openFindings > 0 ? { today, openFindings } : { today };
+    } catch (err) {
+      log.warn({ err, sessionKey }, "Rollup memory step: the open findings could not be read; nudging without them");
+      return { today };
+    }
+  }
   let memoryDir: string;
   try { memoryDir = deps.memoryDir(); } catch (err) {
     log.warn({ err, sessionKey }, "Rollup memory step: memory root unresolved; nudging without the said check");
@@ -248,16 +285,30 @@ function memoryPassFor(p: DuePromotion, sessionKey: string, deps: MemoryPassDeps
   try { coreStatus = coreStatusLine(memoryDir); } catch (err) {
     log.warn({ err, sessionKey }, "Rollup memory step: core sizes unreadable");
   }
+  // With the loop closed: the health line, and with the check on no `said`
+  // list. Otherwise (shadow, or the check off) the `said` check as before.
+  let health: { health: string } | Record<string, never> = {};
+  if (act) {
+    try { health = { health: deps.loop!.health(memoryDir) }; } catch (err) {
+      log.warn({ err, sessionKey }, "Rollup memory step: the health line could not be built");
+    }
+    let nightly: boolean;
+    try { nightly = deps.loop!.checkEnabled(); } catch { nightly = false; }
+    if (nightly) return { today, coreStatus, ...health, saidByNightlyCheck: true };
+  }
   if (room !== undefined && room < SAID_CHECK_MIN_ROOM_TOKENS) {
-    return { today, coreStatus, saidSkipped: "the context is too full" };
+    return { today, coreStatus, ...health, saidSkipped: "the context is too full" };
   }
   try {
-    return { today, coreStatus, said: collectSaidLines(memoryDir, p.period, { max: SAID_CHECK_MAX_LINES }) };
+    return { today, coreStatus, ...health, said: collectSaidLines(memoryDir, p.period, { max: SAID_CHECK_MAX_LINES }) };
   } catch (err) {
     log.warn({ err, sessionKey, period: p.period }, "Rollup memory step: said-line scan failed; nudging without it");
-    return { today, coreStatus };
+    return { today, coreStatus, ...health };
   }
 }
+
+/** The skip a rollup-only retry carries in its nudge (not recorded: it is no attempt at the step). */
+const RETRY_WITHOUT_STEP = "the last attempt at this rollup did not finish";
 
 /** Same level and period. */
 function samePromotion(a: DuePromotion, b: DuePromotion): boolean {
@@ -286,13 +337,33 @@ export class RollupRunner {
    * only: after a restart the step is tried once more.
    */
   private memoryStepFailed = new Set<string>();
+  /** Where each memory step's outcome is recorded (`memory_runs`, `tomo memory status`). */
+  private runs: Pick<MemoryRuns, "begin" | "finish" | "skipped" | "closeInterrupted" | "lastRunId">;
+  /**
+   * The last run id an earlier process can own: read at start (or, if the
+   * database could not be read then, on the first retry that can, with this
+   * process's own runs left out by id). Undefined until read.
+   */
+  private priorLastRunId: number | undefined;
+  /** The runs this process began: never closed as an earlier process's. */
+  private ownRuns = new Set<number>();
+  /** The earlier process's unfinished runs have been closed (see closeInterrupted). */
+  private interruptedClosed = false;
+  /**
+   * Outcomes whose `finish` could not be written: run id → what to write.
+   * Tried again at the start of the next check (the next timer, never a
+   * loop), so a row is not left `running` until a restart fails it.
+   */
+  private unfinished = new Map<number, { outcome: Parameters<MemoryRuns["finish"]>[1]; reason?: string; endedAt: number }>();
 
-  constructor(agent: Agent, cooldowns?: NudgeCooldownStore, memory?: Partial<MemoryPassDeps>) {
+  constructor(agent: Agent, cooldowns?: NudgeCooldownStore, memory?: Partial<MemoryPassDeps>, runs?: Pick<MemoryRuns, "begin" | "finish" | "skipped" | "closeInterrupted" | "lastRunId">) {
     this.agent = agent;
+    this.runs = runs ?? new MemoryRuns({ dbPath: config.dbPath });
     this.memory = {
       memoryDir: memory?.memoryDir ?? defaultMemoryDir,
       contextUsage: memory?.contextUsage ?? ((key) => this.agent.contextUsageOf?.(key)),
       forceCompactAtPct: memory?.forceCompactAtPct ?? (() => config.lcm.forceCompactAtPct),
+      loop: memory?.loop ?? configuredMemoryLoop(),
       ...(memory?.now ? { now: memory.now } : {}),
     };
     // Shared per path and loaded on first construction — i.e. before start()
@@ -304,20 +375,42 @@ export class RollupRunner {
   /**
    * Is `p` still due for the session after its nudge turn? Read from the
    * session's file under the id the key has now (a rollup can reload the
-   * session). Unreadable: assume it landed, as before this check existed.
+   * session). "unknown" when it can't be re-read: the nudge logic takes that
+   * as landed, as before this check existed (see dueAfterTurn's caller); the
+   * run record does not (it can't confirm the rollup landed).
    */
-  private stillDue(sessionKey: string, sdkSessionId: string, p: DuePromotion): boolean {
+  private dueAfterTurn(sessionKey: string, sdkSessionId: string, p: DuePromotion): "due" | "landed" | "unknown" {
     try {
       const sid = this.agent.listActiveSessions().find(([k]) => k === sessionKey)?.[1] ?? sdkSessionId;
-      return findDuePromotions(sid, config.sdkSessionsDir).some((d) => samePromotion(d, p));
+      return findDuePromotions(sid, config.sdkSessionsDir).some((d) => samePromotion(d, p)) ? "due" : "landed";
     } catch (err) {
       log.warn({ err, sessionKey }, "Rollup nudge: could not re-read what is due after the turn");
-      return false;
+      return "unknown";
     }
+  }
+
+
+  /**
+   * Close the runs the last process left `running` (it stopped mid-turn):
+   * at start, and at the start of each later check until it has succeeded
+   * once (the database may be busy at start). Told apart by row id, never by
+   * time: only ids up to the last one read before this process began a run
+   * (at start, or on the first retry that can read it), and never an id this
+   * process began, so a late retry or a clock step never closes a live run.
+   */
+  private closeInterrupted(): void {
+    if (this.interruptedClosed) return;
+    this.priorLastRunId ??= this.runs.lastRunId();
+    if (this.priorLastRunId === undefined) return;
+    const closed = this.runs.closeInterrupted(this.priorLastRunId, [...this.ownRuns]);
+    if (closed === undefined) return;
+    this.interruptedClosed = true;
+    if (closed > 0) log.info({ closed }, "Memory runs left running by the last process recorded as failed");
   }
 
   start(): void {
     log.info("Rollup runner started (hourly)");
+    this.closeInterrupted();
     this.initialTimer = setTimeout(() => this.runCheckAll(), INITIAL_DELAY_MS);
     this.timer = setInterval(() => this.runCheckAll(), CHECK_INTERVAL_MS);
   }
@@ -340,7 +433,24 @@ export class RollupRunner {
     this.checkAll().catch((err) => log.warn({ err }, "Rollup check failed"));
   }
 
+  /** End a run: written now, or kept for the next check when the write fails. */
+  private finishRun(id: number | undefined, outcome: Parameters<MemoryRuns["finish"]>[1], reason?: string): void {
+    if (id === undefined) return;
+    const endedAt = Date.now();
+    if (!this.runs.finish(id, outcome, reason, endedAt)) this.unfinished.set(id, { outcome, ...(reason !== undefined ? { reason } : {}), endedAt });
+  }
+
+  /** Write the outcomes an earlier check could not, once each per check. */
+  private retryUnfinished(): void {
+    for (const [id, run] of [...this.unfinished]) {
+      if (this.runs.finish(id, run.outcome, run.reason, run.endedAt)) this.unfinished.delete(id);
+    }
+  }
+
   private async checkAll(): Promise<void> {
+    // Before the daytime gate: a finish that failed is not held to the rollup hours.
+    this.closeInterrupted();
+    this.retryUnfinished();
     if (!isDaytime()) {
       log.debug("Rollup check deferred (outside daytime hours)");
       return;
@@ -393,6 +503,8 @@ export class RollupRunner {
       // out of that await would otherwise leave a 6h debounce on work that
       // was never asked for.
       let cooldownKey: string | null = null;
+      // A memory run begun for this nudge and not finished yet (closed as failed if anything throws).
+      let runId: number | undefined;
       try {
         const due = findDuePromotions(sdkSessionId, config.sdkSessionsDir);
         if (due.length === 0) continue;
@@ -445,10 +557,22 @@ export class RollupRunner {
         // limit, an error, a window gone full), the rollup is not held
         // behind it twice. A rollup-only retry that succeeds clears the mark.
         const retryWithoutStep = this.memoryStepFailed.has(cooldownKey);
-        const memoryPass = retryWithoutStep
-          ? (isMemoryStepLevel(next) && sessionKind(sessionKey) === "owner-dm" ? { skip: "the last attempt at this rollup did not finish" } : undefined)
+        const memoryPass: MemoryPass | undefined = retryWithoutStep
+          ? (isMemoryStepLevel(next) && sessionKind(sessionKey) === "owner-dm" ? { skip: RETRY_WITHOUT_STEP } : undefined)
           : buildMemoryPass(next, sessionKey, this.memory);
         const hasStep = memoryPass !== undefined && memoryPass.skip === undefined;
+        // The memory step's record (`memory_runs`): the owner's DM, daily and weekly only.
+        const memoryJob = sessionKind(sessionKey) === "owner-dm" && isMemoryStepLevel(next)
+          ? (next.level === "daily" ? "pass" as const : "upkeep" as const)
+          : undefined;
+        // A rollup-only retry is not an attempt at the step: the period keeps
+        // the earlier attempt's record. A skip is recorded once per reason.
+        if (memoryJob && !hasStep && !retryWithoutStep) {
+          this.runs.skipped(memoryJob, next.period, memoryPass?.skip ?? "the memory step could not be built");
+        } else if (memoryJob && hasStep) {
+          runId = this.runs.begin(memoryJob, next.period);
+          if (runId !== undefined) this.ownRuns.add(runId);
+        }
         this.lastNudged.set(cooldownKey, now);
         // The nudge waits its place in the session's queue. A group summoned
         // in meanwhile turns the session shared; one that carries the memory
@@ -460,6 +584,8 @@ export class RollupRunner {
             showTyping: false,
             suppressDelivery: true,
             ...(hasStep ? { dropIf: () => (droppedForSummon = this.agent.hasActiveSummonInto(sessionKey)) } : {}),
+            // The memory tools' writes in this turn are the job's (the ledger's origin).
+            ...(hasStep && memoryJob ? { memoryOrigin: memoryRunOrigin(memoryJob, next.period) } : {}),
           },
         );
         // A turn that completed is not yet a rollup that landed: the model
@@ -469,7 +595,19 @@ export class RollupRunner {
         // goes without the step. A rollup refused as "deferred" reads the
         // same way, which is right: the step's edits are already saved, and
         // the retry only has the rollup left to do.
-        const landed = delivered && !(hasStep && this.stillDue(sessionKey, sdkSessionId, next));
+        const after = delivered && hasStep ? this.dueAfterTurn(sessionKey, sdkSessionId, next) : undefined;
+        // Unreadable counts as landed here (the nudge's cooldown and retry), as it always has.
+        const landed = delivered && after !== "due";
+        if (hasStep) {
+          // `ran`: the step's turn completed (it may have written) but the rollup did not land,
+          // or could not be seen to: `done` only when it was.
+          if (landed && after === "unknown") this.finishRun(runId, "ran", "could not confirm the rollup landed");
+          else if (landed) this.finishRun(runId, "done");
+          else if (droppedForSummon) this.finishRun(runId, "skipped", "a group was summoned in before it ran");
+          else if (delivered) this.finishRun(runId, "ran", "the rollup did not land");
+          else this.finishRun(runId, "failed", "the turn did not complete");
+          runId = undefined;
+        }
         if (landed) {
           this.memoryStepFailed.delete(cooldownKey);
         } else if (hasStep && !droppedForSummon) {
@@ -499,6 +637,7 @@ export class RollupRunner {
         // implementation (a terminal `.catch(() => false)`) — this loop should
         // not silently depend on that.
         if (cooldownKey) this.lastNudged.clear(cooldownKey);
+        this.finishRun(runId, "failed", "the rollup check failed");
         log.warn({ err, sessionKey }, "Rollup check failed");
       }
     }

@@ -168,12 +168,24 @@ export class TurnAudienceRegistry {
   private origins = new Map<number, TurnOrigin[]>();
   /** The owner's own messages each live turn carries (inbound turns only). */
   private owner = new Map<number, OwnerTurnMessage[]>();
+  /**
+   * Background turns running a memory job (the rollup nudge that carries the
+   * daily pass or the weekly upkeep), per session: id → the ledger origin
+   * (`pass:<day>`, `upkeep:<week>`). Kept apart from `live`: such a turn
+   * registers no audience (it is the owner's outright), and registering one
+   * would read as unattributable.
+   */
+  private memoryRuns = new Map<string, Map<number, string>>();
   private nextId = 1;
+
+  /** `onBegin`: told of each turn as it is registered. */
+  constructor(private readonly onBegin?: (sessionKey: string, audiences: readonly string[] | undefined) => void) {}
 
   /** Register a turn. Returns the id to pass to `end`. `origins`: the chat of
    *  each inbound message, for a turn the owner (or a group) is typing in.
    *  `ownerMessages`: the owner's own messages in it (private DM ones only). */
   begin(sessionKey: string, audiences: readonly string[] | undefined, origins?: readonly TurnOrigin[], ownerMessages?: readonly OwnerTurnMessage[]): number {
+    this.onBegin?.(sessionKey, audiences);
     const id = this.nextId++;
     if (origins?.length) this.origins.set(id, origins.map((o) => ({ ...o })));
     if (ownerMessages?.length) this.owner.set(id, ownerMessages.map((m) => ({ ...m })));
@@ -237,6 +249,44 @@ export class TurnAudienceRegistry {
     const all: OwnerTurnMessage[] = [];
     for (const id of turns.keys()) all.push(...(this.owner.get(id) ?? []).map((m) => ({ ...m })));
     return all.sort((a, b) => a.at - b.at);
+  }
+
+  /**
+   * A background turn on this session runs a memory job (its origin, see
+   * memory/origin.ts) until {@link endMemoryRun}. Registered by the code that
+   * runs the turn (Agent.processCronMessage, `memoryOrigin`), not read from
+   * the prompt.
+   */
+  beginMemoryRun(sessionKey: string, origin: string): number {
+    const id = this.nextId++;
+    let runs = this.memoryRuns.get(sessionKey);
+    if (!runs) {
+      runs = new Map();
+      this.memoryRuns.set(sessionKey, runs);
+    }
+    runs.set(id, origin);
+    return id;
+  }
+
+  endMemoryRun(sessionKey: string, id: number): void {
+    const runs = this.memoryRuns.get(sessionKey);
+    if (!runs) return;
+    runs.delete(id);
+    if (runs.size === 0) this.memoryRuns.delete(sessionKey);
+  }
+
+  /**
+   * The memory job a write on this session right now belongs to, or
+   * undefined. Only when exactly one memory-job turn is live and no inbound
+   * turn is (a message steered in, or a turn running beside it): a tool call
+   * cannot be told apart between concurrent turns, and then the write is
+   * the turn's, not the job's.
+   */
+  memoryRunOrigin(sessionKey: string): string | undefined {
+    const runs = this.memoryRuns.get(sessionKey);
+    if (!runs || runs.size !== 1) return undefined;
+    if ((this.live.get(sessionKey)?.size ?? 0) > 0) return undefined;
+    return [...runs.values()][0];
   }
 
   /** The ids of the turns registered live on this session right now. Ids are

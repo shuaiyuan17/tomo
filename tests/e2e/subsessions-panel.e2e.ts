@@ -12,7 +12,9 @@ vi.mock("../../src/logger.js", async () => (await import("../helpers/agent-mocks
 import { Agent, MockChannel, installAgentTestHooks, mockConfig, mockSdk, resetConfig } from "../helpers/agent-harness.js";
 import { WebChannel } from "../../src/channels/web.js";
 import { WebSupervisor } from "../../src/web/supervisor.js";
+import { PullRequestClient } from "../../src/agent/subsessions/pull-request-client.js";
 import { watchBus } from "../../src/watch/bus.js";
+import { settledBox } from "../helpers/e2e-box.js";
 
 installAgentTestHooks();
 let agent: Agent;
@@ -26,7 +28,7 @@ beforeEach(async () => {
     subsessions: { ...mockConfig.subsessions, enabled: true }, tomoHome: mockConfig.tomoHome });
   agent = new Agent();
   channel = new WebChannel(mockConfig.owner, undefined, { subsessions: agent.webSubsessions() });
-  supervisor = new WebSupervisor(channel, { ...mockConfig, owner: mockConfig.owner, port: 0 });
+  supervisor = new WebSupervisor(channel, { ...mockConfig, owner: mockConfig.owner, port: 0, subsessionsViewed: () => agent.subsessionsViewed() });
   channel.attach(supervisor); agent.addChannel(channel); agent.addChannel(new MockChannel("telegram"));
   agent.onSubsessionsChanged(() => channel.publishSubsessionsChanged());
   await agent.start();
@@ -129,7 +131,7 @@ it("puts the owner conversation's tasks first, then sub-sessions; an ended one f
   await browserExpect(rail().getByRole("button", { name: /Group work/ })).toBeVisible();
   // Top to bottom: the owner conversation's own tasks, the sub-sessions, then other conversations.
   const tops = async () => Promise.all([rail().getByRole("button", { name: /Review the release/ }), rail().getByTestId("subsessions"), rail().getByRole("button", { name: /Group work/ })]
-    .map(async (part) => (await part.boundingBox())!.y));
+    .map(async (part) => (await settledBox(part)).y));
   const [dm, subs, group] = await tops();
   expect(dm).toBeLessThan(subs);
   expect(subs).toBeLessThan(group);
@@ -338,4 +340,85 @@ it("Done on a task that needs the owner clears what its report asked, as `/s <id
   await browserExpect.poll(() => agent.subsessions!.get("s1")!.ownerAction).toBeUndefined();
   await browserExpect(rail().getByRole("button", { name: "Done", exact: true })).toHaveCount(0);
   await browserExpect(rail().getByTestId("subsession-state")).not.toContainText("Needs you");
+  // Put back by the main conversation under the same report, while the task is still open in the rail: shown again.
+  expect(agent.subsessions!.putBackAsk("dm:owner", "s1", "Merge PR #3 today").ok).toBe(true);
+  await browserExpect(rail().getByTestId("subsession-state")).toContainText("Merge PR #3 today");
+  await browserExpect(rail().getByRole("button", { name: "Done", exact: true })).toBeVisible();
+  // Writing to it is an answer too. Finished long ago, it also leaves the list with that: the open view keeps no stale ask.
+  const old = Date.now() - 80 * 3_600_000;
+  store.update("s1", (r) => { r.endedAt = old; });
+  await rail().getByRole("textbox").fill("merged it");
+  await rail().getByRole("textbox").press("Enter");
+  await browserExpect.poll(() => agent.subsessions!.get("s1")!.ownerAction).toBeUndefined();
+  await browserExpect(rail().getByRole("button", { name: "Done", exact: true })).toHaveCount(0);
+  await browserExpect(rail().getByTestId("subsession-state")).not.toContainText("Needs you");
+});
+
+it("shows the pull requests a task opened: a chip opens the request only, and the opened task lists them", async () => {
+  const asked: number[] = [];
+  const status = vi.spyOn(PullRequestClient.prototype, "status").mockImplementation(async (ref) => {
+    asked.push(ref.number);
+    return { ok: true, status: { state: ref.number === 3 ? "merged" : "open", ...(ref.number === 2 ? { ci: "running" as const } : {}), title: `Change number ${ref.number}`, additions: 12, deletions: 3, createdAt: Date.now() } };
+  });
+  const blocked: string[] = [];
+  page.on("console", (message) => { if (/Content Security Policy/i.test(message.text())) blocked.push(message.text()); });
+  await page.context().route("https://github.com/**", (route) => route.fulfill({ status: 200, contentType: "text/html", body: "<title>request</title>" }));
+  expect(agent.subsessions!.spawn("dm:owner", { title: "Open some pull requests", brief: "x" }).ok).toBe(true);
+  for (const n of [1, 2, 3, 4]) {
+    (agent as unknown as { handleToolResult: (...args: unknown[]) => void }).handleToolResult("task:s1", "Bash", `https://github.com/acme/app/pull/${n}\n`, false, undefined, { command: "gh pr create --fill", startedAt: Date.now() });
+  }
+  await page.getByRole("button", { name: /^Tasks/ }).click();
+  const row = rail().locator('[data-subsession-row="s1"]');
+  // The page's own reads of the list are what had the daemon ask.
+  const chip = row.getByRole("link", { name: "Pull request #2, open, CI running" });
+  await browserExpect(chip).toBeVisible();
+  await browserExpect(row.getByRole("link")).toHaveText(["#1", "#2", "#4"]);
+  await browserExpect(row.getByTestId("pull-requests-more")).toContainText("+1");
+  expect((await settledBox(chip)).height).toBe(20);
+
+  const [opened] = await Promise.all([page.waitForEvent("popup"), chip.click()]);
+  expect(opened.url()).toBe("https://github.com/acme/app/pull/2");
+  await opened.close();
+  await browserExpect(rail().locator('[data-subsession="s1"]')).toHaveCount(0);
+  // By keyboard: the row, then each chip.
+  await row.getByRole("button").focus();
+  await page.keyboard.press("Tab");
+  await browserExpect(row.getByRole("link").first()).toBeFocused();
+  const [typed] = await Promise.all([page.waitForEvent("popup"), page.keyboard.press("Enter")]);
+  expect(typed.url()).toBe("https://github.com/acme/app/pull/1");
+  await typed.close();
+  await browserExpect(rail().locator('[data-subsession="s1"]')).toHaveCount(0);
+
+  await row.getByRole("button").click();
+  const card = rail().locator('[data-subsession="s1"]').getByTestId("subsession-pull-requests");
+  await browserExpect(card.getByRole("link")).toHaveCount(4);
+  await browserExpect(card.getByRole("link").nth(1)).toContainText("Change number 2");
+  await browserExpect(card.getByRole("link").nth(1)).toContainText("CI running");
+  await browserExpect(card.getByRole("link").nth(2)).toContainText("+12 −3");
+  expect(new Set(asked)).toEqual(new Set([1, 2, 3, 4]));
+  expect(blocked).toEqual([]);
+  status.mockRestore();
+});
+
+it("a row says how long ago the task was active, whole at the end of the title's first line, in the narrowest rail too", async () => {
+  const title = "Audit every place a live transcript could be clobbered by a second writer during a restart, and again after it";
+  expect(agent.subsessions!.spawn("dm:owner", { title, brief: "x" }).ok).toBe(true);
+  const task = { id: "s1", title, status: "finished", working: false, createdAt: 1, lastActivityAt: Date.now() - 26 * 3_600_000, endedAt: Date.now(), activeMs: 0, revision: 1, writable: true };
+  await page.route("**/api/v1/subsessions", (route) => route.fulfill({ json: { available: true, tasks: [task] } }));
+  watchBus.publish({ type: "subsessions" } as never);
+  await page.getByRole("button", { name: /^Tasks/ }).click();
+  const row = rail().locator('[data-subsession-row="s1"]');
+  await browserExpect(row.locator("[data-row-last-active]")).toHaveText("1d");
+  for (const width of ["", "280px"]) {
+    await page.locator("#tasks-rail").evaluate((el, w) => { if (w) (el as HTMLElement).style.width = w; }, width);
+    const seen = await row.getByRole("button").evaluate((button) => {
+      const time = button.querySelector<HTMLElement>("[data-row-last-active]")!, name = button.querySelector<HTMLElement>("[data-row-title]")!;
+      const line = document.createRange(); line.selectNodeContents(name);
+      const t = time.getBoundingClientRect(), n = name.getBoundingClientRect(), first = line.getClientRects()[0], b = button.getBoundingClientRect();
+      return { apart: t.left - n.right, end: b.right - t.right, offLine: Math.abs((t.top + t.bottom) / 2 - (first.top + first.bottom) / 2), whole: time.scrollWidth <= Math.ceil(t.width) && t.height < 21,
+        titleLines: Math.round(n.height / 19.5), under: button.querySelector("[data-row-meta]")!.getBoundingClientRect().top >= n.bottom };
+    });
+    expect(seen).toEqual({ apart: 8, end: 10, offLine: expect.any(Number), whole: true, titleLines: 2, under: true });
+    expect(seen.offLine).toBeLessThanOrEqual(1);
+  }
 });

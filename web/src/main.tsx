@@ -16,10 +16,12 @@ import { runningCount } from "./tasks.js";
 import { studyLabel, useStudyRoute, type StudyPage } from "./study-data.js";
 import { applyConfiguredLocale, configuredLocaleUpdate, useTranslation } from "./i18n/index.js";
 import { useHomeRoute } from "./home/route.js";
+import { sideRoomWidth, useSwapGlide } from "./home/swap-glide.js";
 import { useShelfRoute } from "./shelf/route.js";
 import "./styles.css";
 import { useRailWidth } from "./rail-width.js";
 import { AgentNameContext, agentNameOf } from "./agent-name.js";
+import { chunk } from "./chunk.js";
 import { ChunkBoundary } from "./chunk-boundary.js";
 import { AppHeader, type View } from "./app-header.js";
 import { Sidebar } from "./sidebar.js";
@@ -29,16 +31,19 @@ import { BESIDE_ROOM_QUERY, OVERLAY_QUERY, PHONE_QUERY, useMediaQuery, useModalL
 import { useTheme } from "./theme.js";
 
 // Secondary views and overlays stay off the chat's first paint: their own chunks, fetched when opened.
-const Study = lazy(() => import("./study.js").then((m) => ({ default: m.Study })));
-const ShelfPage = lazy(() => import("./shelf/shelf-page.js").then((m) => ({ default: m.ShelfPage })));
-const ScreenWindow = lazy(() => import("./screen.js").then((m) => ({ default: m.ScreenWindow })));
-const loadHome = () => import("./home/home-page.js");
-const loadTasks = () => Promise.all([import("./tasks-panel.js"), import("./scheduled-section.js")]);
-const loadCommand = () => import("./command-palette.js");
+// Each through chunk(): tried again while the daemon restarts or the network drops, then ChunkBoundary.
+const loadStudy = chunk(() => import("./study.js"));
+const loadShelf = chunk(() => import("./shelf/shelf-page.js"));
+const loadScreen = chunk(() => import("./screen.js"));
+const loadHome = chunk(() => import("./home/home-page.js"));
+const loadTasks = chunk(() => Promise.all([import("./tasks-panel.js"), import("./scheduled-section.js")]));
+const loadCommand = chunk(() => import("./command-palette.js"));
+const Study = lazy(() => loadStudy().then((m) => ({ default: m.Study })));
+const ShelfPage = lazy(() => loadShelf().then((m) => ({ default: m.ShelfPage })));
+const ScreenWindow = lazy(() => loadScreen().then((m) => ({ default: m.ScreenWindow })));
 /**
  * Fetched anyway a moment after the page is up: then the first Tasks or ⌘K
- * opens at once, and a tab left open across an upgrade (whose old chunks are
- * gone) still has them. A failure here is silent; opening the view tries again.
+ * opens at once. A failure here is silent; opening the view tries again.
  */
 const PRELOAD_AFTER_MS = 1_500;
 const preload = () => { for (const load of [loadTasks, loadCommand, loadHome]) load().catch(() => {}); };
@@ -56,18 +61,19 @@ const TasksRailContent = lazy(async () => {
 });
 const CommandPalette = lazy(() => loadCommand().then((m) => ({ default: m.CommandPalette })));
 
-const scrim = "fixed inset-0 top-(--app-header) z-20 bg-black/20 dark:bg-black/45";
+const scrim = "fixed inset-0 top-(--app-header) z-20 bg-[#1a1612]/25 backdrop-blur-[2px] dark:bg-black/45";
 const selectRunningTasks = (state: WebState) => runningCount(state.tasks);
 
 /**
  * Connected wrappers keep volatile SSE slices (`home`, `tasks`, `cronRevision`)
  * scoped to the view that reads them so updates never re-render the app shell.
  */
-function ConnectedHome({ store, bootstrap, inert }: { store: WebStore; bootstrap?: WebBootstrap; inert: boolean }) {
+function ConnectedHome({ store, bootstrap, inert, side }: { store: WebStore; bootstrap?: WebBootstrap; inert: boolean; side: boolean }) {
   const { t } = useTranslation();
   const events = useWebSelector(store, (s) => s.home);
-  return <ChunkBoundary what={t("nav.home")} className="min-h-0 min-w-0 flex-1">
-    <HomePage events={events} bootstrap={bootstrap} refresh={store.refreshBootstrap} inert={inert} />
+  // While its chunk loads, the placeholder stands where the room will: a side column when it is one.
+  return <ChunkBoundary what={t("nav.home")} className={side ? "order-1 min-h-0 w-[clamp(280px,28vw,420px)] shrink-0" : "min-h-0 min-w-0 flex-1"}>
+    <HomePage events={events} bootstrap={bootstrap} refresh={store.refreshBootstrap} inert={inert} side={side} />
   </ChunkBoundary>;
 }
 
@@ -188,7 +194,10 @@ export function App() {
   // Going away and coming back (a crowded Home's conversation takes its place) it slides too, while the
   // conversation slides the other way: hidden only once it is out.
   const railBack = useMountedFor(!railAway);
-  const railSize = useRailWidth({ enabled: !overlay && railMounted && railBack.mounted, sidebarRef: sidebar });
+  // The conversation in the middle of Home (below): the rail leaves room for the room's side column too.
+  const [chatMainStored, setChatMain] = useStoredFlag("tomo-home-chat-main");
+  const roomBeside = home && homeChatOpen && chatMainStored;
+  const railSize = useRailWidth({ enabled: !overlay && railMounted && railBack.mounted, sidebarRef: sidebar, reserve: roomBeside ? sideRoomWidth : undefined });
   const railWidth = railSize.width ?? 300;
   // Modal only once it is on screen (back from being away, it is unhidden a render later): its focus goes in then.
   const tasksModal = railOpen && overlay && railMounted && railBack.mounted;
@@ -240,6 +249,13 @@ export function App() {
   const chatModal = chatPanel && overlay;
   const closeChat = useCallback(() => { setHomeChatOpen(false); chatButton.current?.focus(); }, [setHomeChatOpen]);
   const modal = tasksModal || drawer || chatModal;
+  // Wide, the owner can put the conversation in the middle and the room in a side column on the right
+  // (remembered). Narrow there is no room for both side by side (the conversation is a sheet over the room):
+  // no swap there, and the choice waits, kept, for a wider window. The room stays a side column while the
+  // conversation fades out, then takes the page back.
+  const chatMain = chatPanelMounted && !overlay && chatMainStored;
+  const prepareSwap = useSwapGlide(chatMain, chatPanelMounted && !overlay);
+  const toggleChatMain = useCallback(() => { prepareSwap(); setChatMain((main) => !main); }, [prepareSwap, setChatMain]);
 
   // A dot on the button while the conversation is out of sight on Home and a reply has come since it was last on screen.
   const lastMessage = history.history.messages.at(-1);
@@ -323,23 +339,27 @@ export function App() {
   const chatToggle = useMemo(() => home ? { ref: chatButton, pressed: chatPanel, unread: chatUnread, onToggle: toggleChat } : undefined, [home, chatPanel, chatUnread, toggleChat]);
   const tasksToggle = useMemo(() => ({ ref: tasksButton, pressed: railOpen, running, onToggle: toggleTasks }), [railOpen, running, toggleTasks]);
   const screenToggle = useMemo(() => screenAllowed ? { ref: screenButton, pressed: screen, onToggle: toggleScreen } : undefined, [screenAllowed, screen, toggleScreen]);
-  const chatPanelProp = useMemo(() => chatPanelMounted ? { open: chatPanel, modal: chatModal, shown: chatMotion.shown, slide: chatMotion.toggled, onClose: closeChat } : undefined, [chatPanelMounted, chatPanel, chatModal, chatMotion.shown, chatMotion.toggled, closeChat]);
+  const chatPanelProp = useMemo(() => chatPanelMounted ? { open: chatPanel, modal: chatModal, shown: chatMotion.shown, slide: chatMotion.toggled, onClose: closeChat,
+    ...(overlay ? {} : { swap: { main: chatMain, onToggle: toggleChatMain } }) } : undefined,
+  [chatPanelMounted, chatPanel, chatModal, chatMotion.shown, chatMotion.toggled, closeChat, overlay, chatMain, toggleChatMain]);
 
-  const skipTarget = study ? "study" : home ? "home" : shelf ? "shelf" : "conversation";
+  // With the conversation in the middle of Home, "skip to content" goes to it, the main column.
+  const skipTarget = study ? "study" : home && !chatMain ? "home" : shelf ? "shelf" : "conversation";
   return <TooltipProvider delayDuration={350} skipDelayDuration={200}><AgentNameContext.Provider value={agent}><div data-app-shell className="flex h-[var(--app-height,100dvh)] [transform:var(--app-shift,none)] flex-col">
-    <a className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-50 focus:rounded-lg focus:bg-card focus:p-3" href={`#${skipTarget}`} onClick={(e) => { e.preventDefault(); document.getElementById(skipTarget)?.focus(); }}>{study ? t("skip.to", { target: studyLabel(study) }) : home ? t("skip.home") : shelf ? t("skip.shelf") : t("skip.conversation")}</a>
+    <a className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-50 focus:rounded-lg focus:bg-card focus:p-3" href={`#${skipTarget}`} onClick={(e) => { e.preventDefault(); document.getElementById(skipTarget)?.focus(); }}>{study ? t("skip.to", { target: studyLabel(study) }) : home && !chatMain ? t("skip.home") : shelf ? t("skip.shelf") : t("skip.conversation")}</a>
     <AppHeader headerRef={header} connection={connection}
       title={study ? t("nav.study") : home ? t("nav.home") : shelf ? t("nav.shelf") : session?.kind === "group" ? session.title : t("nav.conversation")}
-      menu={menuToggle} chat={chatToggle} tasks={tasksToggle} screen={screenToggle} onCommand={openCommand} />
+      menu={menuToggle} chat={chatToggle} tasks={tasksToggle} screen={screenToggle} onCommand={openCommand}
+      permissions={!study && !home && !shelf && session?.kind === "group" ? `#study/groups/${session.id}` : undefined} />
     <div data-arrive={arriving} onAnimationEnd={arriving ? onArrived : undefined} className="flex min-h-0 flex-1 min-overlay:overflow-hidden">
-      {phone && drawerMotion.mounted && <div aria-hidden="true" onClick={() => closeMenu()} data-state={drawerMotion.shown ? "open" : "closed"}
-        className="fixed inset-0 top-(--app-header) z-20 bg-black/20 transition-opacity dark:bg-black/45 duration-[220ms] data-[state=closed]:pointer-events-none data-[state=closed]:opacity-0" />}
+      {phone && drawerMotion.mounted && <div aria-hidden="true" data-slot="scrim" onClick={() => closeMenu()} data-state={drawerMotion.shown ? "open" : "closed"}
+        className="fixed inset-0 top-(--app-header) z-20 bg-[#1a1612]/25 backdrop-blur-[2px] transition-opacity dark:bg-black/45 duration-[220ms] data-[state=closed]:pointer-events-none data-[state=closed]:opacity-0" />}
       <Sidebar sidebarRef={sidebar} view={view} onNavigate={navigate} drawer={drawer} drawerShown={drawer && drawerMotion.shown} drawerMounted={drawerMotion.mounted} phone={phone} inert={tasksModal || chatModal}
         sessions={sessions} ownerId={ownerId} session={session} onSelect={setSelected} closeDrawer={closeMenu} theme={theme} onTheme={setTheme} store={store} />
       {study && <ConnectedStudy store={store} page={study} onPage={onStudyPage} session={session} reload={revision} inert={modal} focus={studyFocus} bootstrap={bootstrap} live={connection === "live"} />}
-      {home && <ConnectedHome store={store} bootstrap={bootstrap} inert={modal} />}
+      {home && <ConnectedHome store={store} bootstrap={bootstrap} inert={modal} side={chatMain} />}
       {shelf && <ChunkBoundary what={t("nav.shelf")} className="min-h-0 min-w-0 flex-1"><ShelfPage name={shelf.name} inert={modal} /></ChunkBoundary>}
-      {home && overlay && chatMotion.mounted && <div aria-hidden="true" data-testid="chat-scrim" onClick={closeChat} data-state={chatMotion.shown ? "open" : "closed"}
+      {home && overlay && chatMotion.mounted && <div aria-hidden="true" data-slot="scrim" data-testid="chat-scrim" onClick={closeChat} data-state={chatMotion.shown ? "open" : "closed"}
         className={`${scrim} transition-opacity duration-[220ms] data-[state=closed]:pointer-events-none data-[state=closed]:opacity-0`} />}
       <ActivityEnvProvider value={activityEnv}>
       <Conversation store={store} agent={agent} session={session} sessionId={selectedId} ownerConversation={ownerConversation}
@@ -351,18 +371,19 @@ export function App() {
           closing it goes at once, for the same one reflow. Narrow ones: it
           slides over the chat, with a dimmed backdrop, and stays mounted for
           the closing transition. */}
-      {railMotion.mounted && overlay && <div aria-hidden="true" onClick={closeTasks} data-state={railMotion.shown ? "open" : "closed"}
+      {railMotion.mounted && overlay && <div aria-hidden="true" data-slot="scrim" onClick={closeTasks} data-state={railMotion.shown ? "open" : "closed"}
         className={`${scrim} transition-opacity duration-[220ms] data-[state=closed]:pointer-events-none data-[state=closed]:opacity-0`} />}
       {railMounted && <aside ref={rail} id="tasks-rail" aria-label={t("header.tasks")} data-state={railMotion.shown && railBack.shown ? "open" : "closed"} data-slide={railMotion.toggled || railBack.toggled || undefined} inert={!railOpen || undefined} hidden={!railBack.mounted || undefined} {...(tasksModal ? { role: "dialog", "aria-modal": true, tabIndex: -1 } : {})}
         style={overlay ? undefined : { width: railWidth, "--rail-w": `${railWidth}px` } as CSSProperties}
-        className="group/rail relative outline-none flex min-h-0 w-[300px] shrink-0 flex-col overflow-hidden border-l px-3.5 pt-3 pb-4 min-overlay:transition-[margin-right] min-overlay:duration-(--motion-move) min-overlay:ease-(--ease-soft) min-overlay:data-[slide]:starting:-mr-(--rail-w) min-overlay:data-[state=closed]:-mr-(--rail-w) max-overlay:fixed max-overlay:top-(--app-header) max-overlay:right-0 max-overlay:bottom-0 max-overlay:z-30 max-overlay:w-[min(340px,88vw)] max-overlay:bg-background max-overlay:px-3 max-overlay:pt-3 max-overlay:shadow-2xl max-overlay:transition-transform max-overlay:duration-[220ms] max-overlay:data-[state=closed]:translate-x-full max-phone:pb-[max(1rem,env(safe-area-inset-bottom))]">
+        className="group/rail relative order-2 outline-none flex min-h-0 w-[300px] shrink-0 flex-col overflow-hidden border-l px-3.5 pt-3 pb-4 min-overlay:transition-[margin-right] min-overlay:duration-(--motion-move) min-overlay:ease-(--ease-soft) min-overlay:data-[slide]:starting:-mr-(--rail-w) min-overlay:data-[state=closed]:-mr-(--rail-w) max-overlay:fixed max-overlay:top-(--app-header) max-overlay:right-0 max-overlay:bottom-0 max-overlay:z-30 max-overlay:w-[min(340px,88vw)] max-overlay:bg-background max-overlay:px-3 max-overlay:pt-3 max-overlay:shadow-2xl max-overlay:transition-transform max-overlay:duration-[220ms] max-overlay:data-[state=closed]:translate-x-full max-phone:pb-[max(1rem,env(safe-area-inset-bottom))]">
         <div className="flex min-h-0 min-w-[246px] flex-1 flex-col">
           <ConnectedTasksRail store={store} sessions={sessions} onClose={closeTasks} control={taskControl} subsessions={railSubsessions}
             openedSub={openedSub} openSubRequest={openSubRequest} onOpenSub={setOpenedSub} onScheduledNavigate={onScheduledNavigate} onReady={onRailReady} />
         </div>
         {railSize.separator && <div {...railSize.separator}
           className="group/handle absolute inset-y-0 left-0 z-10 w-2 cursor-col-resize touch-none outline-none">
-          <span className="absolute inset-y-0 left-0 w-px transition-colors group-hover/handle:bg-primary/60 group-focus-visible/handle:bg-primary" /></div>}</aside>}
+          <span className="absolute inset-y-0 left-0 w-px transition-colors group-hover/handle:bg-primary/50 group-focus-visible/handle:bg-primary" />
+          <span aria-hidden="true" className="pointer-events-none absolute top-1/2 left-0 h-7 w-[3px] -translate-x-px -translate-y-1/2 rounded-full bg-primary/70 opacity-0 transition-opacity group-hover/handle:opacity-100 group-focus-visible/handle:opacity-100" /></div>}</aside>}
       {/* While dragging only this guide moves (a transform); the rail and the chat resize once, on release. */}
       {railSize.separator && <div ref={railSize.guide} hidden aria-hidden="true" className="pointer-events-none fixed inset-y-0 left-0 z-40 w-0.5 bg-primary/70" />}
     </div>

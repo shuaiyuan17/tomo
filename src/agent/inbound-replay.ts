@@ -2,7 +2,7 @@ import type { Channel, IncomingMessage } from "../channels/types.js";
 import { config } from "../config.js";
 import { log } from "../logger.js";
 import type { OwnerRouter, SessionResolution } from "../router.js";
-import { isTaskSessionKey, taskIdFromSessionKey } from "../sessions/keys.js";
+import { isDmSessionKey, isTaskSessionKey, taskIdFromSessionKey } from "../sessions/keys.js";
 import { formatTomoEvent, markOwnerAudience } from "../tomo-event.js";
 import { INBOX_STALE_NOT_PROCESSED, restoreMessage, type DurableInbox, type InboxRecord } from "./durable-inbox.js";
 import type { InboundItem } from "./inbound-batcher.js";
@@ -20,6 +20,10 @@ export interface InboxReplayDeps {
   queuePendingNote(sessionKey: string, note: string): boolean;
   /** Hand a message on to the session it resolves to (Agent.dispatchInbound). */
   dispatchInbound(channel: Channel, message: IncomingMessage, resolution: SessionResolution, inboxId: string | undefined): boolean;
+  /** A group's message that was waiting for the owner's session goes back to its place in that line (agent/deferred-group-turns.ts), which also decides when it has waited too long. */
+  keepWaiting(channel: Channel, message: IncomingMessage, resolution: SessionResolution, inboxId: string, since: number): void;
+  /** A group's messages to the owner's session that came back too old to run: tell the owner, privately. False when that could be neither told nor put on record. */
+  groupMessagesGivenUp(sessionKey: string, messages: readonly IncomingMessage[], channelName: string): Promise<boolean>;
   /** Write messages to the transcript with a not-processed marker (Agent.recordInboundItems). */
   recordInboundItems(pending: Map<string, Array<Pick<InboundItem, "message" | "inboxId" | "userRecorded"> & { channel: Pick<Channel, "name"> }>>, marker: string): void;
 }
@@ -53,6 +57,7 @@ export class InboxReplay {
    * - `started` → NOT re-run: the turn that was consuming them may already
    *   have called tools or sent part of a reply. The session gets a note to
    *   check before assuming they were answered.
+   * - `received` and waiting for the owner's session → back in that line.
    * - too old (`inboxReplayMaxAgeMinutes`), or their channel is gone → the
    *   transcript records them with a not-processed marker, as a graceful
    *   shutdown would have.
@@ -65,7 +70,7 @@ export class InboxReplay {
     // Per session, and apart: a turn cut short by the `tomo restart` it ran
     // itself gets its own wording (see selfRestartLead).
     const interrupted = new Map<string, { session: string; selfRestart: boolean; recs: InboxRecord[] }>();
-    const stale = new Map<string, Array<{ channel: Pick<Channel, "name">; message: IncomingMessage; inboxId: string }>>();
+    const stale = new Map<string, Array<{ channel: Pick<Channel, "name">; message: IncomingMessage; inboxId: string; userRecorded?: boolean }>>();
     const replay: Array<{ rec: InboxRecord; channel: Channel }> = [];
     for (const rec of records) {
       const key = rec.resolution.sessionKey;
@@ -78,6 +83,10 @@ export class InboxReplay {
         continue;
       }
       const channel = this.getChannel(rec.channel);
+      if (channel && rec.waitingSince !== undefined) {
+        this.deps.keepWaiting(channel, restoreMessage(rec.message), rec.resolution, rec.id, rec.waitingSince);
+        continue;
+      }
       // A message to a sub-session is not answered late in a chat: it waits
       // in the task's own queue like any other input, so the replay window
       // does not apply (ownerMessageIds dedups one handed over before).
@@ -112,7 +121,7 @@ export class InboxReplay {
             continue;
           }
         }
-        stale.set(recordAt, [...(stale.get(recordAt) ?? []), { channel: channel ?? { name: rec.channel }, message, inboxId: rec.id }]);
+        stale.set(recordAt, [...(stale.get(recordAt) ?? []), { channel: channel ?? { name: rec.channel }, message, inboxId: rec.id, ...(rec.waitingSince !== undefined ? { userRecorded: true } : {}) }]);
         continue;
       }
       replay.push({ rec, channel });
@@ -151,6 +160,22 @@ export class InboxReplay {
       }
     }
 
+    // A group's message that was to run on the owner's session: nobody answers
+    // it now, so the owner hears of it, and only then is its record closed.
+    for (const [key, items] of stale) {
+      if (!isDmSessionKey(key)) continue;
+      const byChannel = new Map<string, typeof items>();
+      for (const item of items) {
+        if (item.message.isGroup) byChannel.set(item.channel.name, [...(byChannel.get(item.channel.name) ?? []), item]);
+      }
+      stale.set(key, items.filter((item) => !item.message.isGroup));
+      for (const [channelName, group] of byChannel) {
+        void this.deps.groupMessagesGivenUp(key, group.map((item) => item.message), channelName).then((settled) => {
+          if (settled) this.recordInboundItems(new Map([[key, group]]), INBOX_STALE_NOT_PROCESSED);
+          else log.warn({ sessionKey: key, count: group.length }, "Stale group messages could be neither recorded nor told; kept for the next start");
+        }).catch((err) => log.error({ err, sessionKey: key }, "Could not give up stale group messages"));
+      }
+    }
     if (stale.size > 0) this.recordInboundItems(stale, INBOX_STALE_NOT_PROCESSED);
 
     const perSession = new Map<string, number>();

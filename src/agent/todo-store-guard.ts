@@ -1,7 +1,9 @@
 // PreToolUse guard: the todo store is written by the todo tools only.
 import { isAbsolute, resolve as pathResolve } from "node:path";
 import { log } from "../logger.js";
-import { bashTokens, FILE_WRITE_TOOLS, filePathOf, pathCandidates } from "./permission-paths.js";
+import { ALLOW, deny, type ToolCall, type ToolGate } from "../runtime/tool-gate.js";
+import { asPreToolUseHook, claudeToolCall } from "./claude-tool-call.js";
+import { bashTokens, pathCandidates } from "./permission-paths.js";
 import { landsInPrivate } from "./private-memory-reach.js";
 import { commandSegments, commandWordIndex, expandTilde, landsIn, redirectTargets } from "./bash-write-targets.js";
 
@@ -33,8 +35,13 @@ export { commandWordIndex };
  * against habit, not against an adversary: the owner's DM is trusted, and the
  * adversarial case (a group steering the model) is the kernel sandbox's.
  * When the check itself throws, only a call whose input names the store is
- * denied (see {@link todoGuardDecision}); the hook is also registered with
+ * denied (see {@link todoGateDecision}); the hook is also registered with
  * `onFailure: "block"` for anything that escapes.
+ *
+ * The guard judges a `ToolCall` (runtime/tool-gate.ts), so any runtime's
+ * write or shell call is held to it: {@link writesTodoStore} reads only the
+ * call's kind, `path` and `command`. The `(toolName, toolInput)` functions
+ * are the same judgement for a Claude call.
  */
 
 export const TODO_STORE_WRITE_DENIAL =
@@ -46,20 +53,24 @@ const WRITE_VERBS: ReadonlySet<string> = new Set(["tee", "cp", "mv", "rm", "rmdi
 const DESTRUCTIVE: ReadonlySet<string> = new Set(["rm", "rmdir", "mv"]);
 
 /**
- * Would this tool call write the todo store directly?
- * Exported for tests. An input this cannot read is not a store write (the
- * tool will reject it on its own); only a call that hits the store is denied.
+ * Would this call write the todo store directly? A call without a path or a
+ * command (an input the adapter could not read: it never coerces) is not a
+ * store write, and the tool will reject it on its own; only a call that hits
+ * the store is denied. The db guard and the sub-session memory guard use this
+ * with their own directory as `todosDir`.
  */
-export function isTodoStoreWrite(toolName: string, toolInput: unknown, ctx: { cwd: string; todosDir: string }): boolean {
-  if (!toolInput || typeof toolInput !== "object") return false;
-  const ti = toolInput as Record<string, unknown>;
-  if (FILE_WRITE_TOOLS.has(toolName)) {
-    const p = filePathOf(toolName, ti);
-    if (typeof p !== "string") return false;
-    return landsInPrivate(expandTilde(p), { cwd: ctx.cwd, memoryDir: ctx.todosDir, privateDir: ctx.todosDir });
+export function writesTodoStore(call: ToolCall, ctx: { cwd: string; todosDir: string }): boolean {
+  if (call.kind === "write") {
+    if (call.path === undefined) return false;
+    return landsInPrivate(expandTilde(call.path), { cwd: ctx.cwd, memoryDir: ctx.todosDir, privateDir: ctx.todosDir });
   }
-  if (toolName !== "Bash" || typeof ti.command !== "string") return false;
-  return bashWritesInto(ti.command, ctx);
+  if (call.kind !== "shell" || call.command === undefined) return false;
+  return bashWritesInto(call.command, ctx);
+}
+
+/** {@link writesTodoStore} for a Claude tool call. Exported for tests. */
+export function isTodoStoreWrite(toolName: string, toolInput: unknown, ctx: { cwd: string; todosDir: string }): boolean {
+  return writesTodoStore(claudeToolCall(toolName, toolInput), ctx);
 }
 
 /**
@@ -117,41 +128,48 @@ function destinationsOf(verb: string, args: string[]): string[] | undefined {
  * if its input names the store; everything else goes through, so a bug here
  * cannot shut down every tool.
  */
+export function todoGateDecision(
+  call: ToolCall,
+  ctx: { cwd: string; todosDir: string },
+  judge: typeof writesTodoStore = writesTodoStore,
+): "deny" | "allow" {
+  try {
+    return judge(call, ctx) ? "deny" : "allow";
+  } catch (err) {
+    // The raw input, not the normalized fields: whatever went wrong, a call
+    // that spells the store anywhere in what the runtime sent is refused.
+    let text: string;
+    try { text = JSON.stringify(call.input) ?? ""; } catch { text = String(call.input); }
+    const hits = text.includes(ctx.todosDir) || /data\/todos(?![\w-])/.test(text);
+    log.warn({ err, tool: call.name, denied: hits }, "Todo-store guard failed to judge a tool call");
+    return hits ? "deny" : "allow";
+  }
+}
+
+/** {@link todoGateDecision} for a Claude tool call. Exported for tests. */
 export function todoGuardDecision(
   toolName: string,
   toolInput: unknown,
   ctx: { cwd: string; todosDir: string },
   judge: typeof isTodoStoreWrite = isTodoStoreWrite,
 ): "deny" | "allow" {
-  try {
-    return judge(toolName, toolInput, ctx) ? "deny" : "allow";
-  } catch (err) {
-    let text: string;
-    try { text = JSON.stringify(toolInput) ?? ""; } catch { text = String(toolInput); }
-    const hits = text.includes(ctx.todosDir) || /data\/todos(?![\w-])/.test(text);
-    log.warn({ err, tool: toolName, denied: hits }, "Todo-store guard failed to judge a tool call");
-    return hits ? "deny" : "allow";
-  }
+  return todoGateDecision(claudeToolCall(toolName, toolInput), ctx, (call, at) => judge(call.name, call.input, at));
 }
 
-/** The PreToolUse hook. `todosDir` is resolved per call. */
-export function todoStoreGuardHooks(sessionKey: string | undefined, cwd: string, todosDir: () => string) {
-  return {
-    PreToolUse: [{
-      // Errors inside the decision are handled there; anything that still
-      // escapes (todosDir() throwing) denies rather than lets the call through.
-      onFailure: "block" as const,
-      hooks: [async (input: { tool_name: string; tool_input: unknown }) => {
-        if (todoGuardDecision(input.tool_name, input.tool_input, { cwd, todosDir: todosDir() }) === "allow") return {};
-        log.warn({ key: sessionKey, tool: input.tool_name }, "Blocked a direct write to the todo store");
-        return {
-          hookSpecificOutput: {
-            hookEventName: "PreToolUse" as const,
-            permissionDecision: "deny" as const,
-            permissionDecisionReason: TODO_STORE_WRITE_DENIAL,
-          },
-        };
-      }],
-    }],
+/**
+ * The guard. `todosDir` is resolved per call. Errors inside the decision are
+ * handled there; anything that still escapes (`todosDir()` throwing) refuses
+ * the call rather than lets it through (a gate that throws is a refusal).
+ */
+export function todoStoreGate(sessionKey: string | undefined, cwd: string, todosDir: () => string): ToolGate {
+  return (call) => {
+    if (todoGateDecision(call, { cwd, todosDir: todosDir() }) === "allow") return ALLOW;
+    log.warn({ key: sessionKey, tool: call.name }, "Blocked a direct write to the todo store");
+    return deny(TODO_STORE_WRITE_DENIAL);
   };
+}
+
+/** {@link todoStoreGate} as the PreToolUse hook. */
+export function todoStoreGuardHooks(sessionKey: string | undefined, cwd: string, todosDir: () => string) {
+  return asPreToolUseHook(todoStoreGate(sessionKey, cwd, todosDir));
 }

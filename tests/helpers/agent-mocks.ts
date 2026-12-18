@@ -427,7 +427,10 @@ export const mockConfig = {
   passiveGroups: {} as Record<string, string[]>,
   groupSecret: null as string | null,
   groupShellAllowlist: [] as string[],
+  groupFullAccess: [] as string[],
   groupSandbox: { groups: {} },
+  groupPolicies: {},
+  groupPolicyStart: { withheld: [] as unknown[], raw: undefined as string | undefined },
   steering: true,
   /** Off by default here so the pre-inbox shutdown/recording suites keep
    *  pinning the in-memory path (which is also the fallback when a write to
@@ -446,7 +449,6 @@ export const mockConfig = {
   memory: { storeGuard: "enforce" as "enforce" | "warn" | "off" },
   liveSessionTimeoutMs: 10 * 60 * 1000,
   liveSessionIdleTimeoutMs: 0,
-  litellm: null as { mode: "anthropic-compatible" | "chatgpt-subscription"; baseUrl: string; apiKey: string } | null,
   /** External MCP servers (src/mcp/external-config.ts shape); undefined = none configured. */
   mcpServers: undefined as undefined | Record<string, {
     server: { type: "http"; url: string };
@@ -455,6 +457,7 @@ export const mockConfig = {
   /** Sub-sessions on, as by default (src/config.ts DEFAULT_SUBSESSIONS), so
    *  every agent test runs with them; tests/subsessions-agent.test.ts also turns them off. */
   subsessions: { enabled: true, maxRunning: 2, maxOpen: 5, maxContextTokens: null as number | null, defaultModel: null as string | null, mirror: "turn" as "turn" | "note", maxActiveHours: 24 },
+  runtimes: { opencode: { enabled: false, models: [] as string[] } },
   lcm: {
     nudgeAtPct: 70,
     nudgeResetPct: 60,

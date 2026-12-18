@@ -155,235 +155,153 @@ export function computeContextStats(
 /** Same estimator for the CLI and bounded readers (web Study): no second counting method. */
 export function computeContextStatsFromEvents(sdkEvents: Iterable<TranscriptEvent>): ContextStatsResult {
   const events: ParsedEvent[] = [];
-
   for (const e of sdkEvents) {
-    if (e === null || typeof e !== "object" || Array.isArray(e)) continue;
-    const type = e.type;
-    if (type !== "user" && type !== "assistant") continue;
-
-    const msg = e.message;
-    if (!msg) continue;
-
-    const timestamp = e.timestamp || "";
-    const content = msg.content;
-
-    if (type === "assistant") {
-      if (!Array.isArray(content)) continue;
-
-      const hasToolUse = content.some((c) => c?.type === "tool_use");
-      const hasText = content.some((c) => c?.type === "text" && c.text?.trim());
-      const hasThinking = content.some((c) => c?.type === "thinking" && c.thinking?.trim());
-
-      // Estimate tokens from content
-      let tokens = 0;
-      const toolNames: string[] = [];
-      for (const c of content) {
-        if (c?.type === "text") tokens += estimateTokens(c.text ?? "");
-        else if (c?.type === "tool_use") {
-          tokens += estimateTokens(JSON.stringify(c.input || {}));
-          toolNames.push(c.name || "unknown");
-        }
-        else if (c?.type === "thinking") tokens += estimateTokens(c.thinking ?? "");
-      }
-
-      // ONE event per message, whatever it contains. Pushing one per tool_use
-      // — each carrying the WHOLE message's token count — multiplied a
-      // parallel-tool turn's tokens by its tool count and inflated its share
-      // of every section it touched, so `tomo lcm stats` reported tool-heavy
-      // ranges as far bigger than they are and pointed compaction at the
-      // wrong ones. The per-tool detail lives in `toolNames`, which is what
-      // the section's tool tally reads.
-      if (hasToolUse) {
-        events.push({
-          type: "assistant",
-          timestamp,
-          activity: "tool",
-          tokens,
-          toolNames,
-        });
-      } else if (hasText || hasThinking) {
-        // Thinking-only assistant messages used to be dropped entirely — real
-        // tokens, sitting in the window, missing from every section's total.
-        events.push({
-          type: "assistant",
-          timestamp,
-          activity: "conversation",
-          tokens,
-        });
-      }
-    } else if (type === "user") {
-      // User messages: check if it's a tool_result or actual user input
-      if (Array.isArray(content)) {
-        const hasToolResult = content.some((c) => c?.type === "tool_result");
-        if (hasToolResult) {
-          let tokens = 0;
-          for (const c of content) {
-            const tc = c?.content;
-            if (typeof tc === "string") tokens += estimateTokens(tc);
-            else if (Array.isArray(tc)) {
-              for (const inner of tc) {
-                if (inner?.type === "text") tokens += estimateTokens(inner.text ?? "");
-              }
-            }
-          }
-          events.push({
-            type: "user",
-            timestamp,
-            activity: "tool",
-            tokens,
-          });
-        } else {
-          let tokens = 0;
-          for (const c of content) {
-            if (c?.type === "text") tokens += estimateTokens(c.text ?? "");
-          }
-          events.push({
-            type: "user",
-            timestamp,
-            activity: "conversation",
-            tokens,
-          });
-        }
-      } else if (typeof content === "string") {
-        events.push({
-          type: "user",
-          timestamp,
-          activity: "conversation",
-          tokens: estimateTokens(content),
-        });
-      }
-    }
+    const event = parseEvent(e);
+    if (event) events.push(event);
   }
-
-  if (events.length === 0) return { totalMessages: 0, totalTokens: 0, sections: [] };
-
-  // Segment by activity type transitions
-  const sections: ContextSection[] = [];
-  let sectionStart = 0;
-  let currentActivity = events[0].activity;
-
-  function flushSection(endIdx: number) {
-    const slice = events.slice(sectionStart, endIdx + 1);
-    const toolNames = new Map<string, number>();
-    let toolCallCount = 0;
-    let totalTokens = 0;
-
-    for (const ev of slice) {
-      totalTokens += ev.tokens;
-      for (const name of ev.toolNames ?? []) {
-        toolNames.set(name, (toolNames.get(name) || 0) + 1);
-        toolCallCount++;
-      }
-    }
-
-    const toolRatio = slice.filter(e => e.activity === "tool").length / slice.length;
-    let type: ContextSection["type"];
-    if (toolRatio > 0.6) type = "tool_ops";
-    else if (toolRatio < 0.2) type = "conversation";
-    else type = "mixed";
-
-    sections.push({
-      id: sections.length + 1,
-      fromIdx: sectionStart,
-      toIdx: endIdx,
-      tokens: totalTokens,
-      messageCount: slice.length,
-      type,
-      earliestAt: slice[0].timestamp,
-      latestAt: slice[slice.length - 1].timestamp,
-      toolsUsed: Array.from(toolNames.entries())
-        .sort((a, b) => b[1] - a[1])
-        .map(([name, count]) => `${name}:${count}`),
-      toolCallCount,
-    });
-  }
-
-  for (let i = 1; i < events.length; i++) {
-    const ev = events[i];
-
-    // Detect transition: activity type changed AND we have a real user message
-    // (tool_result → assistant → tool_use is NOT a transition, it's a tool chain)
-    // Transition happens when: user text appears after tool chain, or tool_use starts after conversation
-    if (ev.activity !== currentActivity) {
-      // Only transition on meaningful boundaries:
-      // conversation → tool: when assistant starts using tools
-      // tool → conversation: when assistant replies with text AND next is user text
-      const isToolChainEnd = currentActivity === "tool" &&
-        ev.activity === "conversation" &&
-        ev.type === "user";
-
-      const isToolChainStart = currentActivity === "conversation" &&
-        ev.activity === "tool";
-
-      if (isToolChainEnd || isToolChainStart) {
-        flushSection(i - 1);
-        sectionStart = i;
-        currentActivity = ev.activity;
-      }
-    }
-  }
-
-  // Flush the last section
-  flushSection(events.length - 1);
-
-  // Merge small adjacent sections of the same type to reduce fragmentation.
-  // A section is "small" if it has fewer than 10 messages AND under 2K tokens.
-  const MIN_MESSAGES = 10;
-  const MIN_TOKENS = 2000;
-  const merged: ContextSection[] = [];
-
-  for (const section of sections) {
-    const prev = merged[merged.length - 1];
-    const isSmall = section.messageCount < MIN_MESSAGES && section.tokens < MIN_TOKENS;
-    const prevSmall = prev && prev.messageCount < MIN_MESSAGES && prev.tokens < MIN_TOKENS;
-
-    if (prev && (isSmall || prevSmall) && prev.type === section.type) {
-      // Merge into previous
-      prev.toIdx = section.toIdx;
-      prev.tokens += section.tokens;
-      prev.messageCount += section.messageCount;
-      prev.latestAt = section.latestAt;
-      prev.toolCallCount += section.toolCallCount;
-      // Merge tool names
-      const toolMap = new Map<string, number>();
-      for (const t of [...prev.toolsUsed, ...section.toolsUsed]) {
-        const [name, countStr] = t.split(":");
-        toolMap.set(name, (toolMap.get(name) || 0) + parseInt(countStr || "0"));
-      }
-      prev.toolsUsed = Array.from(toolMap.entries())
-        .sort((a, b) => b[1] - a[1])
-        .map(([name, count]) => `${name}:${count}`);
-    } else if (prev && isSmall && prev.type !== section.type) {
-      // Small section of different type — absorb into previous as "mixed"
-      prev.toIdx = section.toIdx;
-      prev.tokens += section.tokens;
-      prev.messageCount += section.messageCount;
-      prev.latestAt = section.latestAt;
-      prev.toolCallCount += section.toolCallCount;
-      prev.type = "mixed";
-      const toolMap = new Map<string, number>();
-      for (const t of [...prev.toolsUsed, ...section.toolsUsed]) {
-        const [name, countStr] = t.split(":");
-        toolMap.set(name, (toolMap.get(name) || 0) + parseInt(countStr || "0"));
-      }
-      prev.toolsUsed = Array.from(toolMap.entries())
-        .sort((a, b) => b[1] - a[1])
-        .map(([name, count]) => `${name}:${count}`);
-    } else {
-      merged.push({ ...section });
-    }
-  }
-
-  // Re-number section IDs
-  for (let i = 0; i < merged.length; i++) {
-    merged[i].id = i + 1;
-  }
-
-  const totalTokens = events.reduce((sum, e) => sum + e.tokens, 0);
-
   return {
     totalMessages: events.length,
-    totalTokens,
-    sections: merged,
+    totalTokens: events.reduce((sum, e) => sum + e.tokens, 0),
+    sections: mergeSmallSections(splitSections(events)),
   };
+}
+
+/**
+ * ONE event per message, whatever it contains. Pushing one per tool_use
+ * — each carrying the WHOLE message's token count — multiplied a
+ * parallel-tool turn's tokens by its tool count and inflated its share
+ * of every section it touched, so `tomo lcm stats` reported tool-heavy
+ * ranges as far bigger than they are and pointed compaction at the
+ * wrong ones. The per-tool detail lives in `toolNames`, which is what
+ * the section's tool tally reads. Null for a record that is no message,
+ * or an assistant message with no blocks, or none that says anything.
+ */
+function parseEvent(e: TranscriptEvent): ParsedEvent | null {
+  if (e === null || typeof e !== "object" || Array.isArray(e)) return null;
+  if (e.type !== "user" && e.type !== "assistant") return null;
+  if (!e.message) return null;
+  const { type } = e;
+  const content = e.message.content;
+  const timestamp = e.timestamp || "";
+
+  if (typeof content === "string") {
+    return type === "user" ? { type, timestamp, activity: "conversation", tokens: estimateTokens(content) } : null;
+  }
+  if (!Array.isArray(content)) return null;
+
+  let tokens = 0;
+  if (type === "assistant") {
+    const toolNames: string[] = [];
+    for (const c of content) {
+      if (c?.type === "text") tokens += estimateTokens(c.text ?? "");
+      else if (c?.type === "tool_use") {
+        tokens += estimateTokens(JSON.stringify(c.input || {}));
+        toolNames.push(c.name || "unknown");
+      }
+      else if (c?.type === "thinking") tokens += estimateTokens(c.thinking ?? "");
+    }
+    if (toolNames.length > 0) return { type, timestamp, activity: "tool", tokens, toolNames };
+    // Thinking-only assistant messages used to be dropped entirely — real
+    // tokens, sitting in the window, missing from every section's total.
+    const says = content.some((c) => (c?.type === "text" && c.text?.trim()) || (c?.type === "thinking" && c.thinking?.trim()));
+    return says ? { type, timestamp, activity: "conversation", tokens } : null;
+  }
+
+  // A user message is what the user wrote or the results of tools.
+  if (content.some((c) => c?.type === "tool_result")) {
+    for (const c of content) {
+      const result = c?.content;
+      if (typeof result === "string") tokens += estimateTokens(result);
+      else if (Array.isArray(result)) {
+        for (const inner of result) {
+          if (inner?.type === "text") tokens += estimateTokens(inner.text ?? "");
+        }
+      }
+    }
+    return { type, timestamp, activity: "tool", tokens };
+  }
+  for (const c of content) {
+    if (c?.type === "text") tokens += estimateTokens(c.text ?? "");
+  }
+  return { type, timestamp, activity: "conversation", tokens };
+}
+
+/** `name:count` entries added up by name, the most used first. */
+function tallyTools(entries: Iterable<readonly [name: string, count: number]>): string[] {
+  const counts = new Map<string, number>();
+  for (const [name, count] of entries) counts.set(name, (counts.get(name) || 0) + count);
+  return [...counts].sort((a, b) => b[1] - a[1]).map(([name, count]) => `${name}:${count}`);
+}
+
+function toolEntry(used: string): [name: string, count: number] {
+  const [name, count] = used.split(":");
+  return [name, parseInt(count || "0")];
+}
+
+/** The section of `events` from `fromIdx` to `toIdx`, both included. Its `id` is given once the sections are merged. */
+function sectionOf(events: readonly ParsedEvent[], fromIdx: number, toIdx: number): ContextSection {
+  const slice = events.slice(fromIdx, toIdx + 1);
+  const toolNames = slice.flatMap((ev) => ev.toolNames ?? []);
+  const toolRatio = slice.filter((e) => e.activity === "tool").length / slice.length;
+  return {
+    id: 0,
+    fromIdx,
+    toIdx,
+    tokens: slice.reduce((sum, e) => sum + e.tokens, 0),
+    messageCount: slice.length,
+    type: toolRatio > 0.6 ? "tool_ops" : toolRatio < 0.2 ? "conversation" : "mixed",
+    earliestAt: slice[0].timestamp,
+    latestAt: slice[slice.length - 1].timestamp,
+    toolsUsed: tallyTools(toolNames.map((name) => [name, 1])),
+    toolCallCount: toolNames.length,
+  };
+}
+
+/**
+ * Cuts where the activity changes for real: the assistant starts using tools,
+ * or the user writes again after a tool chain. The assistant's own text
+ * between two tool calls is part of the chain.
+ */
+function splitSections(events: readonly ParsedEvent[]): ContextSection[] {
+  if (events.length === 0) return [];
+  const sections: ContextSection[] = [];
+  let start = 0;
+  for (let i = 1; i < events.length; i++) {
+    const { activity, type } = events[i];
+    if (activity === events[start].activity) continue;
+    if (activity === "tool" || type === "user") {
+      sections.push(sectionOf(events, start, i - 1));
+      start = i;
+    }
+  }
+  sections.push(sectionOf(events, start, events.length - 1));
+  return sections;
+}
+
+/** A section is "small" if it has fewer than 10 messages AND under 2K tokens. */
+const isSmall = (section: ContextSection): boolean => section.messageCount < 10 && section.tokens < 2000;
+
+/**
+ * Merges small adjacent sections to reduce fragmentation: two of one type when
+ * either is small, and a small one of another type into the section before it,
+ * which is "mixed" from then on.
+ */
+function mergeSmallSections(sections: readonly ContextSection[]): ContextSection[] {
+  const merged: ContextSection[] = [];
+  for (const section of sections) {
+    const prev = merged.at(-1);
+    const sameType = prev?.type === section.type;
+    if (!prev || !(isSmall(section) || (sameType && isSmall(prev)))) {
+      merged.push({ ...section, id: merged.length + 1 });
+      continue;
+    }
+    if (!sameType) prev.type = "mixed";
+    prev.toIdx = section.toIdx;
+    prev.tokens += section.tokens;
+    prev.messageCount += section.messageCount;
+    prev.latestAt = section.latestAt;
+    prev.toolCallCount += section.toolCallCount;
+    prev.toolsUsed = tallyTools([...prev.toolsUsed, ...section.toolsUsed].map(toolEntry));
+  }
+  return merged;
 }

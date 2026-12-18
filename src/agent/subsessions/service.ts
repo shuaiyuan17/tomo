@@ -1,13 +1,15 @@
 import { log } from "../../logger.js";
 import { ownerT, type OwnerText } from "../../i18n/index.js";
 import { isDmSessionKey, isTaskSessionKey, taskIdFromSessionKey } from "../../sessions/keys.js";
+import { isProviderModelId } from "../../runtime/model-ref.js";
 import { formatTomoEvent } from "../../tomo-event.js";
 import type { QuotaGateReading } from "../../usage/limits-log.js";
 import { MODEL_ALIASES } from "../../models.js";
 import { DbDamagedError } from "../../db/index.js";
 import { SubsessionStoreError, type CreateTaskInput, type SubsessionStore, type TransitionOptions, type TransitionOutcome } from "./store.js";
+import { addOpenedPullRequests, type OpenedPullRequest } from "./pull-request-refs.js";
 import type { SubsessionEvent } from "./state-machine.js";
-import { ACP_TRAITS, LocalBackend, UnavailableBackend, type BackendTraits, type TaskBackend, type TaskBackendKind } from "./backend.js";
+import { ACP_TRAITS, LocalBackend, OPENCODE_TRAITS, UnavailableBackend, type BackendTraits, type TaskBackend, type TaskBackendKind } from "./backend.js";
 import { findSecret } from "../managed/secrets.js";
 import { defuseAttachmentTags, hasAttachmentTag } from "../text-utils.js";
 import { pushBranchFor, type RepoSpawn } from "../managed/repos.js";
@@ -27,18 +29,19 @@ import {
 } from "./prompt.js";
 import type { OwnerTurnMessage } from "../audience.js";
 import { classifyFailure, failureDetail } from "./failure.js";
-import { INPUT_FULL_CAUSE, MESSAGE_NOTE_MARKER, NO_SESSION_CAUSE, askNoteName, isReportNote, formatMessageNote, parseIdleNoteName, formatNoticeNote, messageNoteName, messageNoteNameOf, noticeNoteName, parseMessageNoteName, type NoticeCause, type SpeakKind } from "./notes.js";
+import { ACP_SCOPE_CAUSE, INPUT_FULL_CAUSE, MESSAGE_NOTE_MARKER, NO_SESSION_CAUSE, askNoteName, isReportNote, formatMessageNote, parseIdleNoteName, formatNoticeNote, messageNoteName, messageNoteNameOf, noticeNoteName, parseMessageNoteName, type NoticeCause, type SpeakKind } from "./notes.js";
 import { COMPACTIONS_KEEP, type SubsessionCompaction, MAIN_RELEASABLE_PAUSES, type PauseKind, OPEN_STATUSES, OWNER_ACTION_MAX, PENDING_INPUT_MAX, PENDING_INPUT_OWNER_RESERVE, needsOwner, reportNumber, CHECKPOINT_MAX, PLAN_MAX_STEPS, PLAN_STEP_MAX, PROGRESS_TEXT_MAX, STEP_RESULT_MAX, TERMINAL_STATUSES, joinedLine, oneLine, type SubsessionPlanStep, activeTotalMs, appendInput, HARNESS, type InputOrigin, lastInputSeq, type SubsessionConversationEntry, type SubsessionInput, type SubsessionRecord, type SubsessionTable } from "./types.js";
 
 /** A cloud-hosted task's backend while none is set up. */
 export { MESSAGE_NOTE_MARKER, messageNoteNameOf };
 import type { FinishOutcome, MainRelease, MirrorNote, OwnerMessageResult, PlanOutcome, SpawnResult, SpeakResult, SubsessionServiceDeps, TaskTurnOutcome } from "./service-types.js";
 export type { FinishOutcome, MainRelease, MirrorNote, OwnerMessageResult, PlanOutcome, SpawnResult, SpeakResult, SubsessionServiceDeps, TaskTurnOutcome } from "./service-types.js";
-import { NOT_RELEASABLE, grantQuotaPass, hasNewOwnerInput, hasPendingInput, holdInput, inputQueueFull, isOwnerInput, isOwnerMessageInput, mainMayRelease, newOwnerInputPending, ownerWords, planNeedsReason, pushConversation, sameQuestion, taskNumber, truncate, withoutTimes } from "./record-helpers.js";
+import { NOT_RELEASABLE, grantQuotaPass, hasNewOwnerInput, hasPendingInput, holdInput, inputQueueFull, isOwnerInput, isOwnerMessageInput, mainMayRelease, newOwnerInputPending, ownerWords, planNeedsReason, pushConversation, sameQuestion, taskNumber, truncate, withoutTimes, takeAnsweredAsk } from "./record-helpers.js";
 export { planNeedsReason } from "./record-helpers.js";
 import { REPORT_NOTE_EXCERPT, ReportDelivery } from "./report-delivery.js";
 export { REPORT_RETRY_MAX, REPORT_RETRY_MS } from "./report-delivery.js";
 import { IdleReminder } from "./idle-reminder.js";
+import { SlotWaitLog, unreadMessages, type InputWait, type SlotHolders, type UnreadMessages } from "./input-wait.js";
 import { NotifyWakeLimiter } from "./notify-wake.js";
 export { IDLE_RECHECK_MS, PROMPT_CACHE_TTL_MS } from "./idle-reminder.js";
 
@@ -58,8 +61,8 @@ const SWEEP_INTERVAL_MS = 60 * 60 * 1000;
 export const CRON_RECHECK_MS = 60_000;
 /**
  * While Tomo runs, how often tasks waiting on their check-back are looked at:
- * a job can go away mid-run (a one-shot disabled after an interrupt or after
- * its retries ran out, a bad interval held disabled, a job removed by hand),
+ * a job can go away mid-run (a one-shot disabled after an interrupt, after
+ * its retries ran out, or skipped as too late, a bad interval held disabled, a job removed by hand),
  * and nothing else would wake the task before the next restart.
  */
 export const EXTERNAL_WAIT_CHECK_MS = 5 * 60_000;
@@ -104,12 +107,17 @@ const CONVERSATION_TEXT_MAX = 4000;
 /** While a task's turn runs, how often its `activeSeenAt` is refreshed. */
 export const ACTIVE_HEARTBEAT_MS = 60_000;
 
-/** Models a task may use: aliases opus / sonnet / fable, or any full id that is not a Haiku model. */
-export function validateTaskModel(model: string): string | null {
+/**
+ * Models a task may use: aliases opus / sonnet / fable, or any full id that is not a Haiku model.
+ * `acceptProviderModel` is asked about any other name and says whether it is a
+ * `provider/model` id this task may run on; without it none is.
+ */
+export function validateTaskModel(model: string, acceptProviderModel?: (model: string) => boolean): string | null {
   const name = model.trim();
   if (!name) return "model is empty";
   if (/haiku/i.test(name)) return "Haiku is not offered for sub-sessions: a sub-session means a long task, and the savings don't cover the rework. Use sonnet for routine work.";
   if (name in MODEL_ALIASES || /^claude-/.test(name)) return null;
+  if (acceptProviderModel?.(name)) return null;
   return `unknown model "${name}"; use opus, sonnet or fable`;
 }
 
@@ -281,6 +289,8 @@ export class SubsessionService {
    * cache it was meant to use is gone by then too).
    */
   private readonly compactRequested = new Map<string, { before?: number; reason?: string }>();
+  /** Finished tasks whose messages wait for a slot, for the log only. */
+  private readonly slotWaits = new SlotWaitLog(() => this.now());
   /**
    * Per task, the SDK auto-compactions noted in this process whose task-record
    * reminder no turn has carried to its end yet (noteAutoCompaction). Also
@@ -355,9 +365,13 @@ export class SubsessionService {
    * know about it beyond the TaskBackend calls is its `traits`.
    */
   private readonly backends: Record<TaskBackendKind, () => TaskBackend>;
+  /** The local backend for a task whose session runs on OpenCode: the same session plumbing, other traits. */
+  private readonly opencodeLocal: TaskBackend;
 
   constructor(private readonly deps: SubsessionServiceDeps) {
     const local = new LocalBackend(deps);
+    // Its conversation is an OpenCode one: the registry's Claude-only answer would call it gone.
+    this.opencodeLocal = new LocalBackend({ ...deps, hasSdkSession: (key) => deps.opencode?.hasSession(key) === true }, OPENCODE_TRAITS);
     this.backends = {
       local: () => local,
       managed: () => this.deps.managedBackend?.() ?? MANAGED_OFF,
@@ -365,10 +379,62 @@ export class SubsessionService {
     };
   }
 
-  /** The backend a task's turns run on: the record says, set at spawn. A name it does not know runs locally, as before there was a table. */
+  /**
+   * The backend a task's turns run on: the record says, set at spawn. A name
+   * it does not know runs locally, as before there was a table. A local task
+   * whose session the manager builds on OpenCode gets that runtime's traits.
+   */
   private backendFor(record: Pick<SubsessionRecord, "id" | "sessionKey"> & { backend?: SubsessionRecord["backend"] }): TaskBackend {
     const pick = Object.hasOwn(this.backends, record.backend ?? "local") ? this.backends[record.backend ?? "local"] : this.backends.local;
+    if (pick === this.backends.local && this.runsOnOpencode(record)) return this.opencodeLocal;
     return pick();
+  }
+
+  /**
+   * Is this local task's session built on OpenCode? Asked of the same
+   * selector the session manager asks (`deps.opencode.runsTask`), with the
+   * model as its turns resolve it. False with no record, and, before anything
+   * about the task is read, while the switch is off.
+   */
+  private runsOnOpencode(record: Pick<SubsessionRecord, "id" | "sessionKey">): boolean {
+    const opencode = this.deps.opencode;
+    if (!opencode?.enabled()) return false;
+    const full: Pick<SubsessionRecord, "parentKey" | "model"> | undefined = "parentKey" in record && typeof record.parentKey === "string"
+      ? record as Pick<SubsessionRecord, "parentKey" | "model">
+      : this.safeGet(record.id);
+    if (!full) return false;
+    return opencode.runsTask({ sessionKey: record.sessionKey, parentKey: full.parentKey, model: this.modelOf(full) });
+  }
+
+  /**
+   * A local task's model, checked for spawn: a `provider/model` id is
+   * accepted only when the OpenCode runtime may run a task of `parentKey` on
+   * it. With the switch off the answer is validateTaskModel's alone, so such
+   * an id is an unknown model, as before there was a second runtime.
+   */
+  private localModelProblem(parentKey: string, model: string): string | null {
+    const opencode = this.deps.opencode?.enabled() ? this.deps.opencode : undefined;
+    if (!opencode) return validateTaskModel(model);
+    const name = model.trim();
+    if (!isProviderModelId(name)) return validateTaskModel(model);
+    const refusal = opencode.spawnRefusal(parentKey, name);
+    return refusal === null ? null : `${name} can't run this task: ${refusal.reason}. Use opus, sonnet or fable.`;
+  }
+
+  /**
+   * A local task spawned with no model runs on `subsessions.defaultModel`.
+   * When that is a `provider/model` id the selector would put on OpenCode but
+   * that cannot run there, the task is refused as one naming it would be. An
+   * id the selector turns down (a group's task) is not: such a session runs
+   * on Claude's default model, with one log line. Nothing is asked while the
+   * switch is off, or for a default that is not such an id.
+   */
+  private defaultModelProblem(parentKey: string): string | null {
+    const opencode = this.deps.opencode?.enabled() ? this.deps.opencode : undefined;
+    const name = this.deps.config().defaultModel?.trim();
+    if (!opencode || !name || !isProviderModelId(name)) return null;
+    const refusal = opencode.spawnRefusal(parentKey, name);
+    return refusal === null || refusal.claude ? null : `${name} (subsessions.defaultModel) can't run this task: ${refusal.reason}. Give it model opus, sonnet or fable.`;
   }
 
   /** What the task's backend is like (see BackendTraits). */
@@ -465,30 +531,36 @@ export class SubsessionService {
   // Owning-session side (task_spawn / task_status / task_cancel / task_message)
   // ---------------------------------------------------------------------
 
-  spawn(parentKey: string, input: { title: string; brief: string; quote?: string[]; model?: string; effort?: string; backend?: "local" | "managed" | "acp"; budgetCents?: number; repo?: RepoSpawn; agent?: string; cwd?: string }): SpawnResult {
+  spawn(parentKey: string, input: { title: string; brief: string; quote?: string[]; model?: string; effort?: string; backend?: "local" | "managed" | "acp"; budgetCents?: number; repo?: RepoSpawn; agent?: string; cwd?: string; readOnly?: boolean }): SpawnResult {
     if (!this.available()) return { ok: false, error: "Sub-sessions are not available right now." };
     const cfg = this.deps.config();
     if (input.model !== undefined) {
       // An agent CLI names its own vendor's models.
-      const problem = input.backend === "acp" ? validateAgentModel(input.model) : validateTaskModel(input.model);
+      const problem = input.backend === "acp"
+        ? validateAgentModel(input.model)
+        : input.backend === undefined || input.backend === "local" ? this.localModelProblem(parentKey, input.model) : validateTaskModel(input.model);
+      if (problem) return { ok: false, error: problem };
+    } else if (input.backend === undefined || input.backend === "local") {
+      const problem = this.defaultModelProblem(parentKey);
       if (problem) return { ok: false, error: problem };
     }
     let managed: CreateTaskInput["managed"];
     let acp: CreateTaskInput["acp"];
     if (input.repo && input.backend !== "managed") return { ok: false, error: "A repository is only for a cloud task (backend \"managed\")." };
-    if ((input.agent !== undefined || input.cwd !== undefined) && input.backend !== "acp") return { ok: false, error: "agent and cwd are only for an agent CLI task (backend \"acp\")." };
+    if ((input.agent !== undefined || input.cwd !== undefined || input.readOnly !== undefined) && input.backend !== "acp") return { ok: false, error: "agent, cwd and read_only are only for an agent CLI task (backend \"acp\")." };
     if (input.backend === "acp") {
       if (!this.deps.acpBackend?.() || !this.deps.acpPlace) return { ok: false, error: "Agent CLI tasks are off: they need acp.enabled in the config." };
       // Outside every hook Tomo has on a Claude session (memory guard, group privacy): the owner's own tasks only.
-      if (!isDmSessionKey(parentKey)) return { ok: false, error: "An agent CLI task can only be started from the owner's own conversation." };
+      // A `groupFullAccess` group has the owner's reach (permissions/group-policy.ts).
+      if (!isDmSessionKey(parentKey) && !this.deps.ownerEquivalentScope?.(parentKey)) return { ok: false, error: "An agent CLI task can only be started from the owner's own conversation." };
       if (!input.agent) return { ok: false, error: "An agent CLI task needs `agent` (one of acp.agents)." };
       // The brief goes to the agent's vendor, and stays in its history.
       const problem = this.cloudTextProblem([input.title, input.brief, ...(input.quote ?? [])]);
       if (problem?.reason === "unchecked") return { ok: false, error: `${SECRETS_UNKNOWN}. Turn it on, or try again in a minute.` };
       if (problem) return { ok: false, error: `The brief holds ${problem.what}. An agent CLI task's brief goes to the agent's vendor: take it out and spawn again.` };
-      const place = this.deps.acpPlace(input.agent, input.cwd);
+      const place = this.deps.acpPlace(input.agent, input.cwd, input.readOnly);
       if (!place.ok) return { ok: false, error: place.error };
-      acp = { agent: place.agent, cwd: place.cwd, ...(place.scratch ? { scratch: true } : {}) };
+      acp = { agent: place.agent, cwd: place.cwd, ...(place.scratch ? { scratch: true } : {}), ...(place.readOnly ? { readOnly: true } : {}) };
     }
     if (input.backend === "managed") {
       const limits = this.deps.managedLimits?.();
@@ -603,11 +675,43 @@ export class SubsessionService {
       if (r.status !== "finished" || !r.ownerAction) return;
       if (reportNumber(r) !== seq) { newer = true; return; }
       delete r.ownerAction;
+      delete r.ownerActionAt;
       cleared = true;
     });
     if (updated && newer) return { ok: false, reason: "newer", record: updated };
     if (!updated || !cleared) return { ok: false, reason: "nothing" };
     log.info({ id }, "Sub-session marked done by the owner");
+    return { ok: true, record: updated };
+  }
+
+  /**
+   * The owning session puts a finished task back under "Needs you"
+   * (task_needs_owner): the owner's message took it out, but what its report
+   * asked is not done, or something else is now theirs to do. Its latest
+   * report keeps its number (its note and the kept earlier reports are matched
+   * by it), so a Done already on its way when this lands clears it: that is
+   * the owner saying it is handled. Refused while an ask stands (`asks`).
+   */
+  putBackAsk(scope: string, id: string, action: string): { ok: true; record: SubsessionRecord } | { ok: false; reason: "unknown" | "unreadable" | "empty" } | { ok: false; reason: "status" | "asks"; record: SubsessionRecord } {
+    if (!this.available()) return { ok: false, reason: "unreadable" };
+    const record = this.store.get(id);
+    if (!record || record.parentKey !== scope) return { ok: false, reason: "unknown" };
+    const ask = oneLine(action, OWNER_ACTION_MAX);
+    if (!ask) return { ok: false, reason: "empty" };
+    let refused: "status" | "asks" | undefined;
+    const updated = this.store.update(id, (r) => {
+      refused = r.status !== "finished" ? "status" : needsOwner(r) ? "asks" : undefined;
+      if (refused) return;
+      const now = this.now();
+      r.ownerAction = ask;
+      r.ownerActionAt = now;
+      // Newer than any copy of the task a client holds from its Done, within the same millisecond too.
+      r.lastActivityAt = Math.max(now, r.lastActivityAt + 1);
+      (r.updates ??= []).push({ at: now, text: oneLine(ownerT("subsessions")("askPutBack", { action: ask }), PROGRESS_TEXT_MAX), kind: "release" });
+    });
+    if (!updated) return { ok: false, reason: "unknown" };
+    if (refused) return { ok: false, reason: refused, record: updated };
+    log.info({ id }, "The main session put a sub-session back under Needs you");
     return { ok: true, record: updated };
   }
 
@@ -712,7 +816,7 @@ export class SubsessionService {
     // (an old record's question sent straight to the owner too). A note
     // with none of the owner's words is the session's own (autonomous) work:
     // it queues a task waiting on something external, never past the cap.
-    const outcome = this.deliverInput(id, ownerMessages.length > 0 ? "relay" : "note", (r) => formatRelayEvent(text, r.askViaMain?.text, ownerMessages), origin);
+    const outcome = this.deliverInput(id, ownerMessages.length > 0 ? "relay" : "note", (r, answeredAsk) => formatRelayEvent(text, r.askViaMain?.text, ownerMessages, answeredAsk), origin);
     if (!outcome.ok || !opts.interrupt) return outcome;
     return { ...outcome, interrupted: inFlight !== undefined && this.interruptTurn(id, inFlight) };
   }
@@ -819,10 +923,11 @@ export class SubsessionService {
     if (problem) return { ok: false, reason: problem.reason };
     let outcome: TransitionOutcome;
     try {
-      outcome = this.deliverInput(id, "owner_message", formatOwnerMessageEvent(text, opts.files),
-        { from: "owner", words: ownerWords(text, opts.files), ...(opts.source ? { source: opts.source } : {}), saidAt: opts.saidAt ?? this.now() }, (r) => {
+      outcome = this.deliverInput(id, "owner_message", (_r, answeredAsk) => formatOwnerMessageEvent(text, opts.files, answeredAsk),
+        { from: "owner", words: ownerWords(text, opts.files), ...(opts.source ? { source: opts.source } : {}), saidAt: opts.saidAt ?? this.now() }, (r, answeredAsk) => {
         if (opts.messageId) r.ownerMessageIds.push(opts.messageId);
         pushConversation(r, { at: this.now(), from: "owner", kind: "message", text: truncate(text.trim(), CONVERSATION_TEXT_MAX),
+          ...(answeredAsk ? { answeredAsk } : {}),
           ...(opts.files && opts.files.length > 0 ? { files: opts.files.length } : {}) });
         // In the task's own write (one database transaction): the caller's
         // companion write (the inbox closing the message's record) commits
@@ -1354,8 +1459,8 @@ export class SubsessionService {
         r.report = forced ? withUnreadAtFinish(report.trim(), unread) : report.trim();
         r.reportDelivered = false;
         // Each report says afresh what it asks of the owner: none, and the last one's ask is gone too.
-        if (action) r.ownerAction = action;
-        else delete r.ownerAction;
+        if (action) { r.ownerAction = action; r.ownerActionAt = this.now(); }
+        else { delete r.ownerAction; delete r.ownerActionAt; }
         delete r.restored;
       },
     });
@@ -1870,8 +1975,9 @@ export class SubsessionService {
           // A turn completed, so it did things, and the registry came back
           // without its conversation: it cannot resume, and starting it over
           // without that history could repeat what it did.
-          const failed = this.transition(task.id, "fail", { reason: "its conversation could not be found after a restart" });
-          if (failed.ok) this.reportFailure(failed.record, ownerT("subsessions")("failedNoSession", { id: task.id, title: task.title }), NO_SESSION_CAUSE);
+          const why = this.noConversation(task, "its conversation could not be found after a restart");
+          const failed = this.transition(task.id, "fail", { reason: why.reason });
+          if (failed.ok) this.reportFailure(failed.record, why.notice, NO_SESSION_CAUSE);
           continue;
         }
         // No turn of it ever completed. If its first turn was cut short, the
@@ -2131,6 +2237,13 @@ export class SubsessionService {
    * every driver turn) asks here first.
    */
   private mayRun(record: SubsessionRecord): "run" | "held" | "failed" {
+    // An agent CLI task runs outside Tomo's hooks: only while its scope may
+    // start one. A group taken off `groupFullAccess` since loses its tasks.
+    if (record.backend === "acp" && !isDmSessionKey(record.parentKey) && !this.deps.ownerEquivalentScope?.(record.parentKey)) {
+      const failed = this.transition(record.id, "fail", { reason: ACP_SCOPE_CAUSE.reason });
+      if (failed.ok) this.reportFailure(failed.record, ownerT("subsessions")("failedAcpScope", { id: record.id, title: record.title }), ACP_SCOPE_CAUSE);
+      return "failed";
+    }
     const backend = this.backendFor(record);
     if (backend.hasLiveSession?.(record) === true) return "run";
     if (!this.deps.registryReadable()) {
@@ -2144,8 +2257,9 @@ export class SubsessionService {
       return "held";
     }
     if (record.startDelivered && !backend.hasSession(record)) {
-      const failed = this.transition(record.id, "fail", { reason: "its conversation could not be found" });
-      if (failed.ok) this.reportFailure(failed.record, ownerT("subsessions")("failedNoSession", { id: record.id, title: record.title }), NO_SESSION_CAUSE);
+      const why = this.noConversation(record, "its conversation could not be found");
+      const failed = this.transition(record.id, "fail", { reason: why.reason });
+      if (failed.ok) this.reportFailure(failed.record, why.notice, NO_SESSION_CAUSE);
       return "failed";
     }
     return "run";
@@ -2180,9 +2294,9 @@ export class SubsessionService {
   private deliverInput(
     id: string,
     event: Extract<SubsessionEvent, "relay" | "note" | "owner_message">,
-    prompt: string | ((record: SubsessionRecord) => string),
+    prompt: (record: SubsessionRecord, answeredAsk: string | undefined) => string,
     origin: InputOrigin,
-    extra?: (record: SubsessionRecord) => void,
+    extra?: (record: SubsessionRecord, answeredAsk: string | undefined) => void,
   ): TransitionOutcome {
     const now = this.now();
     const outcome = this.transition(id, event, {
@@ -2191,7 +2305,11 @@ export class SubsessionService {
       // limit: only it wakes the task, which then works the queue down.
       guard: (r) => (origin.from === "owner" && r.status === "waiting" && r.waitingOn === "owner" ? undefined : inputQueueFull(r)),
       patch: (r) => {
-        appendInput(r, typeof prompt === "string" ? prompt : prompt(r), origin);
+        // Their word to a finished task answers what its report asked of them:
+        // out of "Needs you", unless the task or the owning session asks again.
+        const answeredAsk = origin.from === "owner" ? takeAnsweredAsk(r, origin.saidAt) : undefined;
+        if (answeredAsk) (r.updates ??= []).push({ at: now, text: ownerT("subsessions")("askAnswered"), kind: "release" });
+        appendInput(r, prompt(r, answeredAsk), origin);
         // The owner's word: the wall-clock cap counts from here again. A note
         // the main session wrote itself is not their word.
         if (origin.from === "owner") {
@@ -2199,7 +2317,7 @@ export class SubsessionService {
           // Their go-ahead after a usage pause holds past this one turn (see `quotaPass`).
           grantQuotaPass(r, now);
         }
-        extra?.(r);
+        extra?.(r, answeredAsk);
       },
     });
     if (!outcome.ok) return outcome;
@@ -2234,7 +2352,10 @@ export class SubsessionService {
   private kick(id: string): void {
     // Closed until start(): start() kicks every task with a turn owed.
     if (!this.open || this.driving.has(id) || this.settleTimers.has(id) || this.registryHeld.has(id) || this.deps.isStopping()) return;
-    if (this.waitsForSlot(id)) return;
+    if (this.waitsForSlot(id)) {
+      this.logSlotWait(id);
+      return;
+    }
     this.driving.add(id);
     let threw = false;
     void this.drive(id)
@@ -2272,7 +2393,76 @@ export class SubsessionService {
    * finish and reopen the task, which is active again with no new start).
    */
   private busyCount(tasks: readonly SubsessionRecord[]): number {
-    return tasks.filter((t) => t.status === "active" || ((t.status === "finished" || t.status === "waiting") && this.driving.has(t.id))).length;
+    return this.busyTasks(tasks).length;
+  }
+
+  private busyTasks(tasks: readonly SubsessionRecord[]): SubsessionRecord[] {
+    return tasks.filter((t) => t.status === "active" || ((t.status === "finished" || t.status === "waiting") && this.driving.has(t.id)));
+  }
+
+  private logSlotWait(id: string): void {
+    this.safely(() => {
+      const holders = this.busyTasks(this.store.list()).map((t) => t.id).filter((other) => other !== id);
+      this.slotWaits.waiting(id, holders, this.store.get(id)?.pendingInput.length ?? 0);
+    }, "log a wait for a slot");
+  }
+
+  /**
+   * The messages a task has been sent and not read, and what they wait for
+   * (task_message's answer, task_status). Undefined when there are none, or
+   * the task has ended. Display only: nothing is decided on it, and it never
+   * throws (a message already on the task must not be reported as failed).
+   */
+  unread(id: string): UnreadMessages | undefined {
+    try {
+      const record = this.store.get(id);
+      if (!record || TERMINAL_STATUSES.has(record.status)) return undefined;
+      const messages = unreadMessages(record, this.inflight.get(id)?.through ?? 0, this.unsavedSeen.get(id) ?? 0);
+      return messages.length > 0 ? { messages, wait: this.inputWait(record) } : undefined;
+    } catch (err) {
+      log.warn({ err, id }, "Could not tell what a sub-session has not read");
+      return undefined;
+    }
+  }
+
+  private inputWait(record: SubsessionRecord): InputWait {
+    const id = record.id;
+    // Also while the turn that asked still runs: what comes in now is held with the question.
+    if (record.status === "waiting" && record.waitingOn === "owner") {
+      return { on: record.askViaMain ? "answer" : mainMayRelease(record) ? "release" : "owner" };
+    }
+    const turn = this.inflight.get(id);
+    const through = turn?.through ?? 0;
+    // Finished, and all of it held: its turns with them failed or were
+    // stopped, and any newer message brings them back (plan). At a spend cap
+    // only the owner's word does.
+    if (record.status === "finished" && lastInputSeq(record) <= Math.max(record.heldThrough ?? 0, through)) {
+      return { on: record.remote?.budgetPaused || record.remote?.budgetToldAt !== undefined ? "owner" : "message" };
+    }
+    // An interrupted turn's inputs go out again with the new one: the owner's
+    // words among them still get it past the cap.
+    const ahead = this.slotHoldersAhead(record, turn?.interrupted ? 0 : through);
+    const holders = ahead ? { holders: ahead } : {};
+    if (turn?.interruptible) return { on: "turn", ...holders };
+    if (turn || (this.driving.has(id) && this.compactRequested.has(id))) return { on: "compact", ...holders };
+    if (this.registryHeld.has(id) || this.settleTimers.has(id)) return { on: "retry", ...holders };
+    return ahead ? { on: "slot", holders: ahead } : { on: "turn" };
+  }
+
+  /**
+   * Who holds the slots, when every one is taken and the turn that brings the
+   * input past `through` needs one: `waitsForSlot`'s rule, asked of that turn
+   * (the owner's words a turn in flight carries do not get the next one past
+   * the cap).
+   */
+  private slotHoldersAhead(record: SubsessionRecord, through: number): SlotHolders | undefined {
+    if (record.status !== "queued" && record.status !== "finished") return undefined;
+    const from = Math.max(record.heldThrough ?? 0, through);
+    if (record.pendingInput.some((i) => i.seq > from && isOwnerInput(i))) return undefined;
+    const busy = this.busyTasks(this.store.list()).filter((t) => t.id !== record.id);
+    if (busy.length < this.deps.config().maxRunning) return undefined;
+    const own = busy.filter((t) => t.parentKey === record.parentKey);
+    return { ids: own.map((t) => t.id), others: busy.length - own.length };
   }
 
   /**
@@ -2327,7 +2517,10 @@ export class SubsessionService {
       const turn = this.plan(record);
       if (!turn) return;
       // A note that came in during the last turn waits for a slot like any other.
-      if (this.waitsForSlot(id, true)) return;
+      if (this.waitsForSlot(id, true)) {
+        this.logSlotWait(id);
+        return;
+      }
       if (this.mayRun(record) !== "run") return;
       // A turn the task gives itself (a continue, a check-back, its start)
       // first passes the wall-clock cap and the quota gate.
@@ -2347,6 +2540,7 @@ export class SubsessionService {
       // before it: its inputs, and a "continue" owed, leave with the write
       // that records its result (a retry after a failed write finds them).
       this.tally.delete(id);
+      if (turn.kind !== "compact") this.slotWaits.started(id, record.pendingInput.length);
       // A compact asked for while it was idle: not if it got busy since (its
       // own background work, a turn from elsewhere) while this driver waited.
       // A compactPending of its own then waits for a turn the task has anyway.
@@ -2456,17 +2650,17 @@ export class SubsessionService {
   }
 
   /**
-   * An archived or forgotten acp task: its own scratch directory goes (the
+   * An archived or forgotten acp task: its own scratch directory and its agent's home go (the
    * caller checked mayCleanUp). Never while a turn or its agent may still be
    * using it. True when the directory is gone, or was never Tomo's to delete:
    * the record may go; false keeps the record, for the next sweep to try again.
    */
   private removeScratch(record: SubsessionRecord, tasks: readonly SubsessionRecord[] = this.store.list()): boolean {
-    if (record.backend !== "acp" || record.acp?.scratch !== true) return true;
+    if (record.backend !== "acp" || (record.acp?.scratch !== true && record.acp?.home !== true)) return true;
     if (this.driving.has(record.id) || this.inflight.has(record.id)) return false;
     // Another task working in it (a record from before spawn refused that): kept while that record is.
     const dir = record.acp.cwd;
-    if (tasks.some((t) => t.id !== record.id && t.acp && (t.acp.cwd === dir || t.acp.cwd.startsWith(`${dir}/`)))) return false;
+    if (record.acp.scratch && tasks.some((t) => t.id !== record.id && t.acp && (t.acp.cwd === dir || t.acp.cwd.startsWith(`${dir}/`)))) return false;
     const remove = this.deps.acpRemoveScratch;
     if (!remove) return false;
     try {
@@ -3107,6 +3301,7 @@ export class SubsessionService {
       patch: (r) => { ask = r.askViaMain; userPatch?.(r); },
     });
     const after = (): void => {
+      if (outcome.ok && TERMINAL_STATUSES.has(outcome.record.status)) this.slotWaits.forget(id);
       // Out of its usage pause: the timer that would have let it go on goes too.
       if (outcome.ok && outcome.record.pausedBy?.kind !== "quota") this.clearQuotaResume(id);
       // Ended by anything but the relay that answers it, or replaced by a new
@@ -3318,6 +3513,26 @@ export class SubsessionService {
     }
   }
 
+  /** A shell call of the task, or of one of its subagents, opened these (pull-request-refs.ts); `at`: when it started. */
+  noteOpenedPullRequests(sessionKey: string, refs: readonly OpenedPullRequest[], at: number): void {
+    const id = taskIdFromSessionKey(sessionKey);
+    if (!id || refs.length === 0) return;
+    try {
+      this.store.update(id, (r) => addOpenedPullRequests(r, refs, at));
+    } catch (err) {
+      log.warn({ err, id }, "Could not record a sub-session's pull request");
+    }
+  }
+
+  /** A pull request read from the task's shell calls turned out not to be its own (pull-request-watch.ts). */
+  forgetPullRequest(id: string, url: string): void {
+    try {
+      this.store.update(id, (r) => { r.openedPullRequests = r.openedPullRequests?.filter((p) => p.url !== url); });
+    } catch (err) {
+      log.warn({ err, id }, "Could not take a pull request off a sub-session");
+    }
+  }
+
   /**
    * task_compact: a `/compact` of an idle local task now, through the same
    * compact turn as `compactPending`, with nothing else: the task is not
@@ -3434,6 +3649,31 @@ export class SubsessionService {
       void this.deps.noticeOwner(text).then((ok) => { if (ok !== false) sent?.(); else log.warn("Sub-session notice not sent: no reachable owner DM"); },
         (err: unknown) => log.warn({ err }, "Sub-session notice failed"));
     });
+  }
+
+  /**
+   * Why a task that has finished a turn is failed for having no
+   * conversation, and the owner's notice: `reason` and failedNoSession,
+   * except for a conversation on OpenCode while the switch is off, which
+   * says so.
+   */
+  private noConversation(record: SubsessionRecord, reason: string): { reason: string; notice: OwnerText } {
+    let off: boolean;
+    try { off = this.deps.opencode?.strandedWhileOff(record.sessionKey) === true; } catch { off = false; }
+    return off
+      ? { reason: "its conversation is on OpenCode, and runtimes.opencode is off", notice: ownerT("subsessions")("failedOpencodeOff", { id: record.id, title: record.title }) }
+      : { reason, notice: ownerT("subsessions")("failedNoSession", { id: record.id, title: record.title }) };
+  }
+
+  /**
+   * May the task's conversation, which its runtime no longer has, be replaced
+   * by a new one? Only while no turn of it has completed (as restart recovery
+   * decides for a lost link): after one, it would go on without its history
+   * and could repeat what it did. An unknown task: no.
+   */
+  conversationReplaceable(key: string): boolean {
+    const record = this.safeByKey(key);
+    return record !== undefined && !record.startDelivered;
   }
 
   private safeByKey(key: string): SubsessionRecord | undefined {

@@ -134,6 +134,11 @@ export class OwnerNotices {
     return undefined;
   }
 
+  /** The owner's private chat on a running channel, resolved as strictly as for a notice; undefined when there is none. */
+  ownerPrivateChat(): { channel: Channel; chatId: string } | undefined {
+    return this.resolveOwnerNoticeTarget(undefined);
+  }
+
   /** Deliver an owner notice; false (nothing sent) when no owner target. */
   async sendOwnerNotice(text: OwnerText, deliverTo: string | undefined): Promise<boolean> {
     const target = this.resolveOwnerNoticeTarget(deliverTo);

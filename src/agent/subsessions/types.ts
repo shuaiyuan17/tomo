@@ -51,6 +51,8 @@ export interface SubsessionConversationEntry {
   /** owner: "message"; task: the tool that said it, or "fallback". */
   kind: "message" | "notify" | "reply" | "ask" | "fallback";
   text: string;
+  /** The ask of the task's report this owner message answered (it took the task out of "Needs you"). */
+  answeredAsk?: string;
   /** Files the owner sent with it (count only: their paths stay out of the mirror). */
   files?: number;
   /**
@@ -164,7 +166,8 @@ export interface SubsessionDoneStep {
  * A decision or a change the owner should know about (task_update): scope,
  * approach, blocked or unblocked. `kind: "plan"`: the reason task_plan gave
  * for dropping, rewording or reordering steps. `kind: "release"`: the
- * harness's line that the owning session lifted a pause (not the task's).
+ * harness's own line, not the task's: a pause lifted, or an ask of its report
+ * answered by the owner or put back by the owning session.
  */
 export interface SubsessionUpdate {
   at: number;
@@ -270,17 +273,29 @@ export interface SubsessionRecord {
   updates?: SubsessionUpdate[];
   /** Goal, progress, next step and side effects (task_checkpoint). */
   checkpoint?: string;
+  /**
+   * Pull and merge requests its own shell calls opened, oldest first, at most
+   * OPENED_PULL_REQUESTS_KEEP (pull-request-refs.ts). Only the link and when
+   * the call started: their title and state are other people's words, read for
+   * the web UI alone and never kept here. `unsure`: shown only once the host
+   * says this account created it during that call. A cloud task's are in `remote.repo`.
+   */
+  openedPullRequests?: Array<{ url: string; at: number; unsure?: true }>;
   report?: string;
   /**
    * What the owner has to do with the report (task_finish `owner_action`:
    * review and merge a PR, make a choice), one line. A finished task with
    * one is the owner's ("Needs you") until they do it: `/s <id> done` or the
-   * owning session's task_done clears it (that report's ask only), and the
-   * next task_finish sets it afresh or not. A reopen leaves it (the ask
+   * owning session's task_done clears it (that report's ask only), so does the
+   * owner's own message to the task written after it (takeAnsweredAsk), and the
+   * next task_finish sets it afresh or not. The owning session can put one back
+   * (task_needs_owner). A reopen leaves it (the ask
    * stands until a new report says otherwise) but hides it: meaningful only
    * while the task is finished, read through `needsOwner`.
    */
   ownerAction?: string;
+  /** When `ownerAction` was asked (Unix ms): what the owner wrote before that does not answer it. Unset on an older record: `endedAt`. */
+  ownerActionAt?: number;
   /** Counts the task's reports (a finished task can be woken and finish again); its report note is named by it. Read through `reportNumber`. */
   reportSeq?: number;
   /**
@@ -430,6 +445,10 @@ export interface AcpTaskState {
   scratch?: boolean;
   /** Tomo created that scratch directory itself: its identity (device:inode:birth time). Only that very directory is ever deleted. */
   scratchMade?: string;
+  /** The task only reads (`read_only` at spawn, or an agent that is always so): `cwd` is what it reads, and nothing there is writable to it. */
+  readOnly?: boolean;
+  /** Tomo made the agent a directory of its own for this task (`<tomoHome>/data/acp/<id>/`, Antigravity): deleted with the task. */
+  home?: boolean;
   /** The agent's session id: written right after session/new, before anything is sent on it. */
   sessionId?: string;
   /** A prompt went through on this session (it has had its instructions). */
@@ -547,6 +566,7 @@ export const CONVERSATION_KEEP = 40;
 export const DONE_STEPS_KEEP = 20;
 export const COMPACTIONS_KEEP = 10;
 export const UPDATES_KEEP = 40;
+export const OPENED_PULL_REQUESTS_KEEP = 10;
 /** A progress or update line is one line of at most this many characters (an update's lines are joined first). */
 export const PROGRESS_TEXT_MAX = 300;
 /** A plan holds at most this many steps, each one line of at most PLAN_STEP_MAX characters. */

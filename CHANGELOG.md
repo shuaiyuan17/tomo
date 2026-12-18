@@ -1,5 +1,43 @@
 # Changelog
 
+## 0.18.0 (2026-12-14)
+
+**Breaking:** Tomo now needs Node.js 24 or newer (#958). After upgrading Node, run `tomo autostart reinstall`. The LiteLLM gateway is removed (#957): a leftover `litellm` config is ignored with a warning, and gateway-only models fall back to the default. Includes privacy fixes for group chats; upgrading is recommended.
+
+### Features
+
+- **OpenCode runtime** (#969–#980): your own DM and its tasks can run on another provider's model. Off by default (`runtimes.opencode`); installed on demand with `tomo runtime install opencode`, signed in with `tomo login openai`.
+- **Agent CLI tasks** (#911, #912, #919, #929, #931, #948): a task can run in the Codex CLI over ACP, on your Codex subscription. Off by default; `acp.enabled` turns it on.
+- **Voice messages** (#945–#947): transcribed on your Mac (macOS 26+, `voice.language`); a reply to one is also spoken. **On by default**; the spoken reply has no switch yet.
+- **Permissions asked in the group** (#943, #944): **Behaviour change:** a group's permission request is posted in the group and answered by the owner's reply to it.
+- **Setup** (#843–#849, #894): `tomo doctor`, `tomo login`, web-only setup, an iMessage guide; a channel that fails setup no longer stops the others.
+- **Web UI** (#862–#864, #885, #895, #896): a Shelf for files in `<workspace>/shelf/`, file previews, MCP server editing and sign-in, a Skills page, `tomo web --tailscale`. Skills reload without a restart.
+- **Grouped iMessages** (#903, #904): text and pictures go out as one message (imsg 0.22+).
+
+### Bug fixes
+
+- iMessage: a hung `/login` no longer stalls incoming messages (#902); messages arriving at the owner's own address no longer loop (#845).
+- Interrupted replies are delivered with a cut-off mark instead of lost (#936, #937).
+- A failed startup really exits; autostart stops relaunching it (#851, #857).
+- `tomo logs` works offline; read commands no longer delete sessions; `--min-size 2k` no longer prunes almost everything (#826, #913).
+- Invalid `mcpServers` entries are reported, not dropped silently (#891).
+- Web: chat switching, large images and phone layout (#887, #913, #942).
+
+### Security
+
+- Closed four ways a group chat could read the owner's private memory or another group's memory: relative attachment paths (#968), `~` paths in unsandboxed groups (#967), and the sandboxed shell, through other groups' folders (#981) or symlinks (#983). **Behaviour change:** group shells cannot create symlinks.
+- A group approval counts only as the owner's reply to the unedited request (#949).
+- **Behaviour change:** in groups, only the owner's slash commands run (#938).
+
+### Other
+
+- Removed `tomo usage backfill`, `tomo migrate`, `tomo db export subsessions` and `ownerMessages: "direct"` (#830, #837, #839). `subsessions.maxContextTokens` is unset by default (#935).
+
+### Dependencies
+
+- `@anthropic-ai/claude-agent-sdk` 0.3.337 → 0.3.346 (#901, #934); `@anthropic-ai/sdk` 1.16.0 → 1.19.0 (#941). OpenCode (`@opencode/sdk` 2.5.1) is pinned separately, not installed with Tomo.
+- Minor bumps: `vite`, `eslint`, `typescript-eslint`, `i18next`, `lucide-react`, `minimatch`, `tsx`; `motion` replaces `tw-animate-css`. `npm audit`: 0 vulnerabilities.
+
 ## 0.17.2 (2026-12-08)
 
 Includes privacy and hardening fixes; upgrading is recommended.

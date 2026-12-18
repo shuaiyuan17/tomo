@@ -85,21 +85,24 @@ export function sameModel(a: string, b: string): boolean {
 }
 
 const DIRECT_MODEL_RE = /^[a-z0-9][a-z0-9._:-]*(?:\[[a-z0-9_-]+\])?$/i;
-const LITELLM_PROVIDER_MODEL_RE = /^[a-z][a-z0-9_-]*\/[a-z0-9][a-z0-9._:/-]*(?:\[[a-z0-9_-]+\])?$/i;
 
 export function isKnownClaudeModel(model: string): boolean {
   return Object.values(MODEL_ALIASES).includes(model);
-}
-
-export function isLiteLlmProviderModel(model: string): boolean {
-  return LITELLM_PROVIDER_MODEL_RE.test(model);
 }
 
 export function isDirectModelName(model: string): boolean {
   return DIRECT_MODEL_RE.test(model);
 }
 
-export function resolveModelName(input: string): string | null {
+/**
+ * `acceptProviderModel` is asked about a name that is no Claude alias or id,
+ * and says whether it is a `provider/model` id to take (returned as typed,
+ * trimmed). By default none is: a caller that does not pass one answers for
+ * Claude models only, as before the second runtime. A caller passes
+ * `isListedProviderModel` (src/runtime/model-ref.ts) bound to the config, and
+ * to the session where only some sessions may use one.
+ */
+export function resolveModelName(input: string, acceptProviderModel: (model: string) => boolean = () => false): string | null {
   const trimmed = input.trim();
   if (!trimmed) return null;
 
@@ -107,10 +110,9 @@ export function resolveModelName(input: string): string | null {
   if (alias) return alias;
 
   if (isKnownClaudeModel(trimmed)) return trimmed;
-  if (isLiteLlmProviderModel(trimmed)) return trimmed;
   if (isDirectModelName(trimmed)) return normalizeModelId(trimmed);
 
-  return null;
+  return acceptProviderModel(trimmed) ? trimmed : null;
 }
 
 export function modelLabel(model: string): string {

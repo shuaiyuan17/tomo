@@ -1,4 +1,5 @@
-import { tool } from "@anthropic-ai/claude-agent-sdk";
+import { defineTool } from "./define-tool.js";
+import type { RuntimeTool } from "../runtime/types.js";
 import { z } from "zod";
 import { MIXED_AUDIENCE_KEY } from "../agent/audience.js";
 import { isStorableSessionKey } from "../cron/scope.js";
@@ -20,7 +21,7 @@ export const TODO_TOOL_NAMES = ["todo_add", "todo_list", "todo_resolve"] as cons
  * The rules (required fields, limits, the open cap, the snooze cap, four
  * actions) are enforced by `TodoStore`; these handlers only translate.
  */
-export function buildTodoTools(deps: { store?: () => TodoStore; caller?: () => string | undefined } = {}) {
+export function buildTodoTools(deps: { store?: () => TodoStore; caller?: () => string | undefined } = {}): RuntimeTool[] {
   const store = deps.store ?? (() => new TodoStore());
   const callerKey = (): string | undefined => deps.caller?.();
   const visible = (item: TodoItem): boolean => canSeeTodo(item, callerKey());
@@ -33,7 +34,7 @@ export function buildTodoTools(deps: { store?: () => TodoStore; caller?: () => s
   const ok = (text: string) => ({ content: [{ type: "text" as const, text }] });
 
   return [
-    tool(
+    defineTool(
       "todo_add",
       [
         "Record a commitment that must outlive this conversation: one thing that can be finished, whose next step is known, and whose next mover is known.",
@@ -66,7 +67,7 @@ export function buildTodoTools(deps: { store?: () => TodoStore; caller?: () => s
       },
       { searchHint: "todo add commitment follow up later track task waiting on owner" },
     ),
-    tool(
+    defineTool(
       "todo_list",
       [
         "List open todos visible from this conversation, one line each.",
@@ -94,7 +95,7 @@ export function buildTodoTools(deps: { store?: () => TodoStore; caller?: () => s
       },
       { searchHint: "todo list due open commitments waiting on owner" },
     ),
-    tool(
+    defineTool(
       "todo_resolve",
       [
         "Decide what happens to a todo. Exactly one of four actions; there is no way to annotate.",

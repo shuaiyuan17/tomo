@@ -1,5 +1,6 @@
+import { text } from "node:stream/consumers";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { linkSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { linkSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync, truncateSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SessionStore } from "../src/sessions/store.js";
@@ -164,9 +165,12 @@ describe("attachmentFile: an inbound file or document, as a download", () => {
     inbound([], { channel: "web", text: marker([web]) });
     await expect(data.attachmentFile(ownerId, md)).rejects.toMatchObject({ status: 404 });
     await data.history(ownerId);
-    expect(await data.attachmentFile(ownerId, md)).toMatchObject({ name: md.split("/").pop(), bytes: Buffer.from("# Notes\n") });
-    expect((await data.attachmentFile(ownerId, pdf)).bytes.toString()).toBe("%PDF-1.4");
-    expect((await data.attachmentFile(ownerId, web)).bytes.toString()).toBe("# Notes\n");
+    const read = async (path: string) => { const file = await data.attachmentFile(ownerId, path); const body = await text(file.stream); expect(file.size).toBe(body.length); return { name: file.name, body }; };
+    expect(await read(md)).toEqual({ name: md.split("/").pop(), body: "# Notes\n" });
+    expect((await read(pdf)).body).toBe("%PDF-1.4");
+    expect((await read(web)).body).toBe("# Notes\n");
+    save(web, "");
+    expect((await read(web)).body).toBe("");
     await expect(data.attachmentFile(webSessionId("telegram:-1"), md)).rejects.toMatchObject({ status: 404 });
   });
   it("refuses look-alikes, another chat's file, images, traversal, links, private memory and files over the cap", async () => {
@@ -184,7 +188,8 @@ describe("attachmentFile: an inbound file or document, as a download", () => {
     // Written out, not join()ed: join would normalise the "..".
     const traversal = `${workspaceDir}/memory/incoming-files/../private/${secret.split("/").pop()!}`;
     expect(traversal).not.toBe(secret);
-    const huge = save(filePath("telegram_test-owner", "huge.log"), Buffer.alloc(MAX_ATTACHMENT_BYTES + 1));
+    const huge = save(filePath("telegram_test-owner", "huge.log"));
+    truncateSync(huge, MAX_ATTACHMENT_BYTES + 1); // sparse
     inbound([], { text: `see ${marker([typed])}` });
     inbound([], { role: "assistant", text: marker([fromTomo]) });
     inbound([], { text: marker([other, webOnTelegram, image, link, hard, secret, traversal, huge]) });

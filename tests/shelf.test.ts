@@ -2,8 +2,8 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { chmodSync, linkSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, truncateSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { listShelf, MAX_SHELF_FILE_BYTES, shelfKind, ShelfUnreadableError, titleOf } from "../src/shelf/files.js";
-import { contentDisposition } from "../src/web/http.js";
+import { isPdfBytes, listShelf, MAX_SHELF_FILE_BYTES, shelfKind, ShelfUnreadableError, titleOf } from "../src/shelf/files.js";
+import { contentDisposition, shelfPdfCsp } from "../src/web/http.js";
 import { securityHeaders } from "../src/web/security.js";
 import { WebData } from "../src/web/data.js";
 import { WebChannel } from "../src/channels/web.js";
@@ -184,6 +184,89 @@ describe("the Shelf routes", () => {
     // Without the iframe exemption the API header is required as everywhere.
     expect((await file("tool.html", { "x-tomo-request": undefined, "sec-fetch-dest": "document" })).status).toBe(403);
     expect((await file("tool.html", { "x-tomo-request": undefined })).status).toBe(403);
+  });
+
+  const pdf = (name: string, headers: Record<string, string | undefined> = IFRAME) => web.get(`/api/v1/shelf/pdf?name=${encodeURIComponent(name)}`, headers);
+  const PDF = "%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\n%%EOF\n";
+
+  it("serves a real PDF to the page's iframe for the browser's viewer: inline, application/pdf, nosniff, no sandbox", async () => {
+    put("报告 (v2).pdf", PDF);
+    const response = await pdf("报告 (v2).pdf");
+    expect(response.status).toBe(200);
+    expect(response.text).toBe(PDF);
+    expect(response.headers["content-type"]).toBe("application/pdf");
+    expect(response.headers["x-content-type-options"]).toBe("nosniff");
+    expect(response.headers["content-disposition"]).toBe(contentDisposition("报告 (v2).pdf", "inline"));
+    expect(String(response.headers["content-disposition"])).toMatch(/^inline; /);
+    expect(response.headers["cache-control"]).toBe("no-store");
+    // Word for word: sandboxed (Chrome's and Firefox's viewers accept it), nothing allowed to load or run, framed only by the app.
+    expect(response.headers["content-security-policy"]).toBe(`sandbox; default-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors ${web.base}`);
+    expect(response.headers["content-security-policy"]).toBe(shelfPdfCsp(web.base));
+    // Safari's viewer shows nothing sandboxed: for it alone the same, without the sandbox.
+    const webkit = await web.get(`/api/v1/shelf/pdf?name=${encodeURIComponent("报告 (v2).pdf")}&viewer=webkit`, IFRAME);
+    expect(webkit.status).toBe(200);
+    expect(webkit.headers["content-type"]).toBe("application/pdf");
+    expect(webkit.headers["content-security-policy"]).toBe(`default-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors ${web.base}`);
+  });
+
+  it("never serves anything but a real PDF in the app's origin: an HTML file named .pdf is refused", async () => {
+    const html = "<!doctype html><script>fetch('/api/v1/bootstrap')</script>";
+    put("evil.pdf", html);
+    put("leading-space.pdf", ` ${PDF}`);
+    put("bom.pdf", `\uFEFF${PDF}`);
+    put("short.pdf", "%PDF");
+    put("empty.pdf", "");
+    put("page.html", html);
+    put("real-but-named.txt", PDF);
+    put("upper.PDF", PDF);
+    for (const name of ["evil.pdf", "leading-space.pdf", "bom.pdf", "short.pdf", "empty.pdf", "page.html", "real-but-named.txt"]) {
+      for (const query of ["", "&viewer=webkit"]) {
+        const response = await web.get(`/api/v1/shelf/pdf?name=${encodeURIComponent(name)}${query}`, IFRAME);
+        expect({ name, query, status: response.status, type: response.headers["content-type"], text: response.text })
+          .toEqual({ name, query, status: 404, type: "application/json; charset=utf-8", text: JSON.stringify({ error: "shelf_file_not_found" }) });
+      }
+      // The page's own check before it frames one says the same.
+      expect((await pdf(name, {})).status).toBe(404);
+    }
+    // The extension's case does not matter; the bytes do.
+    expect((await pdf("upper.PDF")).status).toBe(200);
+    // The renamed page is still there as a sandboxed download, as before.
+    const download = await file("evil.pdf");
+    expect(download.headers["content-type"]).toBe("application/octet-stream");
+    expect(download.headers["content-security-policy"]).toBe("sandbox; default-src 'none'");
+    expect(isPdfBytes(Buffer.from(PDF))).toBe(true);
+    expect(isPdfBytes(Buffer.from(html))).toBe(false);
+  });
+
+  it("serves the PDF route only to a same-origin iframe of the logged-in app", async () => {
+    put("doc.pdf", PDF);
+    expect((await pdf("doc.pdf", { ...IFRAME, cookie: undefined })).status).toBe(401);
+    expect((await pdf("doc.pdf", { ...IFRAME, "sec-fetch-site": "cross-site" })).status).toBe(403);
+    expect((await pdf("doc.pdf", { ...IFRAME, "sec-fetch-site": "same-site" })).status).toBe(403);
+    expect((await pdf("doc.pdf", { ...IFRAME, "sec-fetch-site": undefined })).status).toBe(403);
+    expect((await pdf("doc.pdf", { ...IFRAME, "sec-fetch-mode": "no-cors" })).status).toBe(403);
+    // A top-level visit (a new tab, a link from elsewhere) is not an iframe: refused like any API read without the header.
+    expect((await pdf("doc.pdf", { "x-tomo-request": undefined, "sec-fetch-dest": "document", "sec-fetch-mode": "navigate", "sec-fetch-site": "same-origin" })).status).toBe(403);
+    // The page's own fetch only learns that there is a PDF to frame, never its bytes (those come from /shelf/file).
+    const check = await pdf("doc.pdf", {});
+    expect({ status: check.status, text: check.text }).toEqual({ status: 204, text: "" });
+    expect((await pdf("doc.pdf")).status).toBe(200);
+  });
+
+  it("refuses traversal and links on the PDF route with the same 404", async () => {
+    const secret = join(workspace, "memory", "private", "secret.pdf");
+    mkdirSync(join(workspace, "memory", "private"), { recursive: true });
+    writeFileSync(secret, PDF);
+    put("ok.pdf", PDF);
+    symlinkSync(secret, join(shelf, "link.pdf"));
+    linkSync(secret, join(shelf, "hard.pdf"));
+    mkdirSync(join(shelf, "folder"));
+    writeFileSync(join(shelf, "folder", "inner.pdf"), PDF);
+    for (const name of ["../memory/private/secret.pdf", "link.pdf", "hard.pdf", "folder/inner.pdf", ".hidden.pdf", "missing.pdf", "", "/etc/passwd", "ok.pdf\u0000"]) {
+      const response = await pdf(name);
+      expect({ name, status: response.status }).toEqual({ name, status: 404 });
+    }
+    expect((await pdf("ok.pdf")).status).toBe(200);
   });
 
   it("the app's own CSP may frame same-origin pages and is never framed itself", () => {

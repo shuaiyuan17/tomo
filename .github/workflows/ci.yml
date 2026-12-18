@@ -19,7 +19,7 @@ jobs:
 
     strategy:
       matrix:
-        node-version: ["22.16.0", 24, 26]
+        node-version: [24, 26]
 
     steps:
       - uses: actions/checkout@v7
@@ -41,15 +41,51 @@ jobs:
       # Coverage is uploaded from one version only, so only that one pays for
       # the instrumentation.
       - run: npm run test:coverage
-        if: matrix.node-version == '22.16.0'
+        if: matrix.node-version == 24
       - run: npm test
-        if: matrix.node-version != '22.16.0'
+        if: matrix.node-version != 24
       - name: Upload coverage
-        if: matrix.node-version == '22.16.0'
+        if: matrix.node-version == 24
         uses: actions/upload-artifact@v7
         with:
           name: coverage
           path: coverage/
+
+  # The OpenCode runtime is not a dependency of tomo-ai: it is installed on
+  # demand from the pin in contrib/opencode-runtime (tomo runtime install
+  # opencode). This job installs that pin the same way and runs the contract
+  # test against the real package, so a bump of the pin says here whether what
+  # Tomo relies on is still there. In the `test` job the same file is skipped.
+  # The sandbox cases of the group contract test (E5, E11, links refused, the
+  # cross-group shell read) need sandbox-exec, so they run on macOS in
+  # opencode-macos.yml; here, on Ubuntu, a group's shell is refused.
+  opencode-contract:
+    name: opencode contract (ubuntu-latest)
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v7
+
+      # The download cache (~/.npm) covers both lockfiles. node_modules is not
+      # cached: `npm ci` always runs, so the test sees what the pin installs today.
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            contrib/opencode-runtime/package-lock.json
+
+      - run: npm ci
+
+      - name: Install the pinned OpenCode runtime
+        working-directory: contrib/opencode-runtime
+        run: npm ci --omit=dev --ignore-scripts --no-audit --no-fund
+
+      - name: Contract test
+        run: npx vitest run tests/opencode-contract.test.ts tests/opencode-plugin-contract.test.ts tests/opencode-plugin-setup-contract.test.ts tests/opencode-session-contract.test.ts tests/opencode-login-contract.test.ts tests/opencode-groups-contract.test.ts tests/opencode-context-contract.test.ts
+        env:
+          TOMO_OPENCODE_CONTRACT: required
 
   # The browser tests run beside the unit tests, split over runners. Each
   # group runs its files one at a time (vitest.e2e.config.ts), and the Home

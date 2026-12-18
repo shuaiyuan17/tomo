@@ -1,6 +1,6 @@
 {
   "name": "tomo-ai",
-  "version": "0.17.2",
+  "version": "0.18.0",
   "description": "Personal assistant powered by Claude Agent SDK",
   "type": "module",
   "bin": {
@@ -14,7 +14,7 @@
     "CHANGELOG.md"
   ],
   "scripts": {
-    "build": "tsc && tsc -p web/tsconfig.json && vite build --config web/vite.config.ts",
+    "build": "tsc && tsc -p web/tsconfig.json && vite build --config web/vite.config.ts && vite build --config web/vite.embed.config.ts",
     "dev": "tsx watch src/cli.ts -- start",
     "start": "node dist/cli.js start",
     "tomo": "tsx src/cli.ts",
@@ -44,12 +44,12 @@
     "url": "https://github.com/shuaiyuan17/tomo/issues"
   },
   "engines": {
-    "node": "^22.16.0 || >=24.0.0"
+    "node": ">=24.0.0"
   },
   "license": "MIT",
   "dependencies": {
-    "@anthropic-ai/claude-agent-sdk": "^0.3.346",
-    "@anthropic-ai/sdk": "1.16.0",
+    "@anthropic-ai/claude-agent-sdk": "^0.3.351",
+    "@anthropic-ai/sdk": "1.19.0",
     "@clack/prompts": "^1.4.0",
     "commander": "^15.0.0",
     "croner": "^10.0.1",
@@ -95,7 +95,7 @@
     "tsx": "^4.19.0",
     "typescript": "^6.0.2",
     "typescript-eslint": "^8.71.2",
-    "vite": "8.4.1",
+    "vite": "8.4.2",
     "vitest": "^5.0.4"
   }
 }

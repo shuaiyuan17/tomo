@@ -194,8 +194,10 @@ export function resetConfig(overrides: Partial<typeof mockConfig> = {}) {
     identities: [],
     channelAllowlists: {},
     sessionModelOverrides: {},
+    runtimes: { opencode: { enabled: false, models: [] } },
     // Fresh per reset: an "Always allow" writes into the live object.
     groupSandbox: { groups: {} },
+    groupFullAccess: [],
     // Fresh per reset too, so a test that mutates it in place cannot leak.
     credentialBroker: { enabled: false },
     memory: { storeGuard: "enforce" },

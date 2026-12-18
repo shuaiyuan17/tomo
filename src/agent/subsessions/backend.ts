@@ -2,8 +2,10 @@
  * Where a task's turns run. The service (./service.ts) owns the lifecycle
  * and never talks to a model runtime itself: everything it needs from the
  * session a task's turns run on goes through a TaskBackend, picked per
- * record. `local` (the default) is the Claude Agent SDK session in this
- * process, through the agent's turn runner and session registry.
+ * record. `local` (the default) is the session in this process, through
+ * the agent's turn runner and session registry: a Claude Agent SDK session,
+ * or, for the owner's task on a `provider/model` the OpenCode runtime serves,
+ * an OpenCode one (the same backend with OPENCODE_TRAITS).
  */
 import type { SubsessionRecord } from "./types.js";
 import type { TaskTurnOutcome } from "./service.js";
@@ -54,6 +56,12 @@ export interface BackendTraits {
 export const LOCAL_TRAITS: BackendTraits = Object.freeze({ claudeQuota: true, harnessCompact: true, localFiles: true });
 /** A session that runs elsewhere and manages itself (Claude Managed Agents). */
 export const CLOUD_TRAITS: BackendTraits = Object.freeze({ claudeQuota: false, harnessCompact: false, localFiles: false });
+/**
+ * A local task whose session runs on the OpenCode runtime (runtime/select.ts):
+ * another vendor's model and quota, and OpenCode compacts its conversation
+ * itself, but the same turn runner, tools and files as a Claude task.
+ */
+export const OPENCODE_TRAITS: BackendTraits = Object.freeze({ claudeQuota: false, harnessCompact: false, localFiles: true });
 /** Another vendor's agent CLI on this machine (src/agent/acp/): its own quota and compaction, but local files. */
 export const ACP_TRAITS: BackendTraits = Object.freeze({ claudeQuota: false, harnessCompact: false, localFiles: true });
 
@@ -108,11 +116,14 @@ export interface LocalBackendDeps {
   contextUsage(key: string): { used: number; estimated: boolean; max?: number } | undefined;
 }
 
-/** The Claude Agent SDK session in this process, keyed by the task's session key. */
+/**
+ * The session in this process, keyed by the task's session key. Which
+ * runtime the session manager builds it on follows the task's model; the
+ * traits say what that runtime is like (LOCAL_TRAITS for Claude).
+ */
 export class LocalBackend implements TaskBackend {
   readonly kind = "local" as const;
-  readonly traits = LOCAL_TRAITS;
-  constructor(private readonly deps: LocalBackendDeps) {}
+  constructor(private readonly deps: LocalBackendDeps, readonly traits: BackendTraits = LOCAL_TRAITS) {}
 
   runTurn(record: BackendRecord, turn: BackendTurn): Promise<TaskTurnOutcome> {
     return this.deps.runTaskTurn(record.sessionKey, turn.prompt, { bare: turn.bare });

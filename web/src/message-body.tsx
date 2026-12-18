@@ -3,15 +3,19 @@ import { createPortal } from "react-dom";
 import { AnimatePresence, m, useIsPresent, useMotionValue, type MotionValue } from "motion/react";
 import { ChevronLeft, ChevronRight, Download, FileIcon, ImageIcon, X } from "lucide-react";
 import { Text } from "./markdown.js";
+import { LinkCards, useHiddenLinks } from "./link-cards.js";
 import { PREVIEW_LIMIT, previewKind, previewText, splitMessage, type SentFile } from "./attachments.js";
 import { formatSize } from "./uploads.js";
 import { trapTab } from "./layers.js";
-import { FADE, pointerVelocity, SPRING, useMountedFor } from "./motion.js";
+import { entrance, FADE, pointerVelocity, SPRING, useMountedFor } from "./motion.js";
 import type { ReplyContext } from "./reply.js";
+import type { SentPicture } from "./sent-pictures.js";
 import { splitThinking } from "./thinking.js";
 import { Thinking } from "./tool-calls.js";
 import { cn } from "@/lib/utils";
 import { i18n, useTranslation } from "./i18n/index.js";
+
+type SentPictures = ReadonlyArray<SentPicture | undefined>;
 
 /**
  * A chat message's body: the reply quote (if any), text with single line
@@ -25,8 +29,8 @@ import { i18n, useTranslation } from "./i18n/index.js";
  * Memoized: the chat re-renders on every keystroke and SSE event; an
  * unchanged body (streamed blocks, the pending bubbles) is skipped.
  */
-export const MessageBody = memo(function MessageBody({ body, reply, sessionId, onQuote, thinking }:
-  { body: string; reply?: ReplyContext; sessionId: string; onQuote?: () => void; thinking?: "block" | "joined" }) {
+export const MessageBody = memo(function MessageBody({ body, reply, sessionId, onQuote, sent, thinking }:
+  { body: string; reply?: ReplyContext; sessionId: string; onQuote?: () => void; /** Its pictures as this tab sent them (sent-pictures.ts). */ sent?: SentPictures; thinking?: "block" | "joined" }) {
   // Memoized: subscribe, so a language switch re-renders the body.
   useTranslation();
   const [viewing, setViewing] = useState<string>();
@@ -37,16 +41,17 @@ export const MessageBody = memo(function MessageBody({ body, reply, sessionId, o
     {reply && <ReplyQuote reply={reply} onClick={onQuote} />}
     {segments.map((segment, at) => segment.kind === "thinking"
       ? <Thinking key={`t${at}`} text={segment.text} className="my-1" />
-      : <ReplyParts key={`r${at}`} body={segment.text} sessionId={sessionId} onView={setViewing} />)}
+      : <ReplyParts key={`r${at}`} body={segment.text} sessionId={sessionId} onView={setViewing} sent={sent} />)}
     <Lightbox src={viewing} pictures={pictures} onShow={setViewing} onClose={() => setViewing(undefined)} />
   </>;
 });
 
-function ReplyParts({ body, sessionId, onView }: { body: string; sessionId: string; onView: (src: string) => void }) {
+function ReplyParts({ body, sessionId, onView, sent }: { body: string; sessionId: string; onView: (src: string) => void; sent?: SentPictures }) {
   const setViewing = onView;
+  const hide = useHiddenLinks(body);
   return <>
     {splitMessage(body).map((part, index) => {
-      if (part.kind === "text") return <Text key={index} breaks>{part.text}</Text>;
+      if (part.kind === "text") return <Text key={index} breaks hide={hide}>{part.text}</Text>;
       if (part.kind === "sent") return <div key={index} className="my-1.5 flex flex-wrap gap-2">
         {part.ids.map((id, i) => id ? <Thumbnail key={`${id}:${i}`} src={sentUrl(sessionId, id)} sticker={false} onOpen={() => setViewing(sentUrl(sessionId, id))} />
           : <Placeholder key={`gone${i}`} label={i18n.t("chat:image.gone")} />)}
@@ -54,7 +59,7 @@ function ReplyParts({ body, sessionId, onView }: { body: string; sessionId: stri
       if (part.kind === "sentFiles") return <div key={index} className="my-1.5 flex flex-wrap gap-2">
         {part.files.map((file, i) => <SentFileCard key={`${file.id}:${i}`} file={file} sessionId={sessionId} />)}</div>;
       if (part.kind === "images") return <div key={index} className="my-1.5 flex flex-wrap gap-2">
-        {part.paths.map((path) => <Thumbnail key={path} src={mediaUrl(sessionId, path)} sticker={part.sticker} onOpen={() => setViewing(mediaUrl(sessionId, path))} />)}
+        {part.paths.map((path, i) => <Thumbnail key={path} src={mediaUrl(sessionId, path)} sent={part.paths.length === sent?.length ? sent[i] : undefined} sticker={part.sticker} onOpen={() => setViewing(mediaUrl(sessionId, path))} />)}
         {Array.from({ length: part.missing }, (_, i) => <Placeholder key={`m${i}`} />)}
         {part.more > 0 && <span className="inline-flex h-16 items-center rounded-xl border bg-muted/50 px-3 text-[12px] text-muted-foreground">{i18n.t("chat:trace.more", { count: part.more })}</span>}
       </div>;
@@ -63,6 +68,7 @@ function ReplyParts({ body, sessionId, onView }: { body: string; sessionId: stri
       return <span key={index} className="my-1 mr-1.5 inline-flex items-center gap-1.5 rounded-lg border bg-card/70 px-2 py-1 text-[12px] text-muted-foreground">
         <FileIcon className="size-3.5" aria-hidden="true" />{part.names.length ? part.names.join(", ") : part.label}</span>;
     })}
+    <LinkCards text={body} />
   </>;
 }
 
@@ -238,21 +244,24 @@ const sentUrl = (sessionId: string, id: string) => `/api/v1/sessions/${sessionId
 const fileUrl = (sessionId: string, path: string) => `/api/v1/sessions/${sessionId}/file?path=${encodeURIComponent(path)}`;
 const mediaUrl = (sessionId: string, path: string) => `/api/v1/sessions/${sessionId}/media?path=${encodeURIComponent(path)}`;
 
-function Thumbnail({ src, sticker, onOpen }: { src: string; sticker: boolean; onOpen: () => void }) {
+function Thumbnail({ src, sticker, sent, onOpen }: { src: string; sticker: boolean; /** Sent from here: its size, and the local copy to show until this one is in. */ sent?: SentPicture; onOpen: () => void }) {
   const [failed, setFailed] = useState(false);
   // Until the picture arrives the button holds a box of its own (not a zero-size sliver that jumps
   // open), and the picture fades in over it instead of popping in line by line.
   const [loaded, setLoaded] = useState(false);
   const seen = useCallback((img: HTMLImageElement | null) => { if (img?.complete && img.naturalWidth > 0) setLoaded(true); }, []);
+  const [preview] = useState(sent?.preview);
   if (failed) return <Placeholder />;
   return <button type="button" onClick={onOpen} aria-label={sticker ? i18n.t("chat:image.openSticker") : i18n.t("chat:image.open")}
     data-loaded={loaded || undefined} data-press="card"
-    className={cn("max-w-full overflow-hidden rounded-xl border bg-muted/40 p-0 transition-[opacity,scale] hover:opacity-90",
-      !loaded && (sticker ? "min-h-20 min-w-20" : "min-h-32 min-w-32"))}>
-    <img ref={seen} src={src} alt={sticker ? i18n.t("chat:image.sticker") : i18n.t("chat:image.alt")} loading="lazy"
+    className={cn("w-fit max-w-[min(280px,100%)] overflow-hidden rounded-xl border bg-muted/40 p-0 transition-[opacity,scale] hover:opacity-90",
+      sticker && "max-w-[140px]", preview && "relative", !loaded && !sent && (sticker ? "min-h-20 min-w-20" : "min-h-32 min-w-32"))}>
+    {preview && !loaded && <img src={preview} alt="" className="absolute inset-0 size-full object-contain" />}
+    <img ref={seen} src={src} width={sent?.width} height={sent?.height} alt={sticker ? i18n.t("chat:image.sticker") : i18n.t("chat:image.alt")} loading={sent ? undefined : "lazy"}
       onLoad={() => setLoaded(true)} onError={() => setFailed(true)}
-      className={cn("block max-h-[280px] max-w-[min(280px,100%)] object-contain transition-opacity duration-[var(--motion-enter)] ease-out",
-        !loaded && "opacity-0", sticker && "max-h-[140px] max-w-[140px]")} /></button>;
+      className={cn("block max-h-[280px] max-w-full object-contain",
+        !preview && "transition-opacity duration-[var(--motion-enter)] ease-out",
+        !loaded && "opacity-0", sticker && "max-h-[140px]")} /></button>;
 }
 
 function Placeholder({ label }: { label?: string }) {
@@ -311,7 +320,7 @@ function Slide({ src, alt, turn, onCurrent, onTap }: { src: string; alt: string;
   const present = useIsPresent();
   useLayoutEffect(() => { if (present) onCurrent(x); }, [present, x, onCurrent]);
   return <m.img src={src} alt={alt} draggable={false} data-current={present || undefined} aria-hidden={present ? undefined : true}
-    variants={SLIDE} custom={turn} initial="enter" animate="center" exit="exit" style={{ x }}
+    variants={SLIDE} custom={turn} initial={entrance("enter")} animate="center" exit="exit" style={{ x }}
     onClick={(e) => { e.stopPropagation(); onTap(); }}
     className="[grid-area:1/1] max-h-[90vh] max-w-[92vw] rounded-lg object-contain shadow-2xl select-none" />;
 }

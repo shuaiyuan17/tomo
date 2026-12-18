@@ -1,0 +1,579 @@
+{
+ "resolveModelName": {
+  "opus": "claude-opus-5-5",
+  "Opus-1M": "claude-opus-5-5",
+  "sonnet": "claude-sonnet-5-5",
+  "haiku": "claude-haiku-5-5",
+  "fable": "claude-fable-5-2",
+  " sonnet ": "claude-sonnet-5-5",
+  "claude-opus-5-5": "claude-opus-5-5",
+  "claude-opus-5-5[1m]": "claude-opus-5-5",
+  "claude-sonnet-5[1m]": "claude-sonnet-5[1m]",
+  "claude-opus-4-8": "claude-opus-4-8",
+  "claude-haiku-4-5": "claude-haiku-4-5",
+  "openai/gpt-6.1-sol": null,
+  "chatgpt/gpt-5.5": null,
+  "openrouter/openai/gpt-4o-mini": null,
+  "openai/gpt-6.1-sol#high": null,
+  " openai/gpt-6.1-sol ": null,
+  "OpenAI/GPT": null,
+  "claude-foo/bar": null,
+  "gpt-5.5": "gpt-5.5",
+  "": null,
+  "   ": null,
+  "/": null,
+  "openai/": null,
+  "/gpt": null,
+  "a b": null,
+  "open ai/gpt": null,
+  "9x/model": null,
+  "-x": null,
+  "openai/gpt 5": null,
+  "x#y": null,
+  "模型": null
+ },
+ "validateModelChoice": {
+  "opus": {
+   "ok": true,
+   "model": "claude-opus-5-5"
+  },
+  "Opus-1M": {
+   "ok": true,
+   "model": "claude-opus-5-5"
+  },
+  "sonnet": {
+   "ok": true,
+   "model": "claude-sonnet-5-5"
+  },
+  "haiku": {
+   "ok": true,
+   "model": "claude-haiku-5-5"
+  },
+  "fable": {
+   "ok": true,
+   "model": "claude-fable-5-2"
+  },
+  " sonnet ": {
+   "ok": true,
+   "model": "claude-sonnet-5-5"
+  },
+  "claude-opus-5-5": {
+   "ok": true,
+   "model": "claude-opus-5-5"
+  },
+  "claude-opus-5-5[1m]": {
+   "ok": true,
+   "model": "claude-opus-5-5"
+  },
+  "claude-sonnet-5[1m]": {
+   "ok": true,
+   "model": "claude-sonnet-5[1m]"
+  },
+  "claude-opus-4-8": {
+   "ok": true,
+   "model": "claude-opus-4-8"
+  },
+  "claude-haiku-4-5": {
+   "ok": true,
+   "model": "claude-haiku-4-5"
+  },
+  "openai/gpt-6.1-sol": {
+   "ok": false,
+   "reason": "unknown_model"
+  },
+  "chatgpt/gpt-5.5": {
+   "ok": false,
+   "reason": "unknown_model"
+  },
+  "openrouter/openai/gpt-4o-mini": {
+   "ok": false,
+   "reason": "unknown_model"
+  },
+  "openai/gpt-6.1-sol#high": {
+   "ok": false,
+   "reason": "unknown_model"
+  },
+  " openai/gpt-6.1-sol ": {
+   "ok": false,
+   "reason": "unknown_model"
+  },
+  "OpenAI/GPT": {
+   "ok": false,
+   "reason": "unknown_model"
+  },
+  "claude-foo/bar": {
+   "ok": false,
+   "reason": "unknown_model"
+  },
+  "gpt-5.5": {
+   "ok": true,
+   "model": "gpt-5.5"
+  },
+  "": {
+   "ok": false,
+   "reason": "unknown_model"
+  },
+  "   ": {
+   "ok": false,
+   "reason": "unknown_model"
+  },
+  "/": {
+   "ok": false,
+   "reason": "unknown_model"
+  },
+  "openai/": {
+   "ok": false,
+   "reason": "unknown_model"
+  },
+  "/gpt": {
+   "ok": false,
+   "reason": "unknown_model"
+  },
+  "a b": {
+   "ok": false,
+   "reason": "unknown_model"
+  },
+  "open ai/gpt": {
+   "ok": false,
+   "reason": "unknown_model"
+  },
+  "9x/model": {
+   "ok": false,
+   "reason": "unknown_model"
+  },
+  "-x": {
+   "ok": false,
+   "reason": "unknown_model"
+  },
+  "openai/gpt 5": {
+   "ok": false,
+   "reason": "unknown_model"
+  },
+  "x#y": {
+   "ok": false,
+   "reason": "unknown_model"
+  },
+  "模型": {
+   "ok": false,
+   "reason": "unknown_model"
+  }
+ },
+ "validateTaskModel": {
+  "opus": null,
+  "Opus-1M": "unknown model \"Opus-1M\"; use opus, sonnet or fable",
+  "sonnet": null,
+  "haiku": "Haiku is not offered for sub-sessions: a sub-session means a long task, and the savings don't cover the rework. Use sonnet for routine work.",
+  "fable": null,
+  " sonnet ": null,
+  "claude-opus-5-5": null,
+  "claude-opus-5-5[1m]": null,
+  "claude-sonnet-5[1m]": null,
+  "claude-opus-4-8": null,
+  "claude-haiku-4-5": "Haiku is not offered for sub-sessions: a sub-session means a long task, and the savings don't cover the rework. Use sonnet for routine work.",
+  "openai/gpt-6.1-sol": "unknown model \"openai/gpt-6.1-sol\"; use opus, sonnet or fable",
+  "chatgpt/gpt-5.5": "unknown model \"chatgpt/gpt-5.5\"; use opus, sonnet or fable",
+  "openrouter/openai/gpt-4o-mini": "unknown model \"openrouter/openai/gpt-4o-mini\"; use opus, sonnet or fable",
+  "openai/gpt-6.1-sol#high": "unknown model \"openai/gpt-6.1-sol#high\"; use opus, sonnet or fable",
+  " openai/gpt-6.1-sol ": "unknown model \"openai/gpt-6.1-sol\"; use opus, sonnet or fable",
+  "OpenAI/GPT": "unknown model \"OpenAI/GPT\"; use opus, sonnet or fable",
+  "claude-foo/bar": null,
+  "gpt-5.5": "unknown model \"gpt-5.5\"; use opus, sonnet or fable",
+  "": "model is empty",
+  "   ": "model is empty",
+  "/": "unknown model \"/\"; use opus, sonnet or fable",
+  "openai/": "unknown model \"openai/\"; use opus, sonnet or fable",
+  "/gpt": "unknown model \"/gpt\"; use opus, sonnet or fable",
+  "a b": "unknown model \"a b\"; use opus, sonnet or fable",
+  "open ai/gpt": "unknown model \"open ai/gpt\"; use opus, sonnet or fable",
+  "9x/model": "unknown model \"9x/model\"; use opus, sonnet or fable",
+  "-x": "unknown model \"-x\"; use opus, sonnet or fable",
+  "openai/gpt 5": "unknown model \"openai/gpt 5\"; use opus, sonnet or fable",
+  "x#y": "unknown model \"x#y\"; use opus, sonnet or fable",
+  "模型": "unknown model \"模型\"; use opus, sonnet or fable"
+ },
+ "modelPicker": {
+  "opus": "claude-opus-5-5",
+  "Opus-1M": "claude-opus-5-5",
+  "sonnet": "claude-sonnet-5-5",
+  "haiku": "claude-haiku-5-5",
+  "fable": "claude-fable-5-2",
+  " sonnet ": "claude-sonnet-5-5",
+  "claude-opus-5-5": "claude-opus-5-5",
+  "claude-opus-5-5[1m]": "claude-opus-5-5",
+  "claude-sonnet-5[1m]": "claude-sonnet-5[1m]",
+  "claude-opus-4-8": "claude-opus-4-8",
+  "claude-haiku-4-5": "claude-haiku-4-5",
+  "openai/gpt-6.1-sol": "refused: Use a Claude alias or model ID.",
+  "chatgpt/gpt-5.5": "refused: Use a Claude alias or model ID.",
+  "openrouter/openai/gpt-4o-mini": "refused: Use a Claude alias or model ID.",
+  "openai/gpt-6.1-sol#high": "refused: Use a Claude alias or model ID.",
+  " openai/gpt-6.1-sol ": "refused: Use a Claude alias or model ID.",
+  "OpenAI/GPT": "refused: Use a Claude alias or model ID.",
+  "claude-foo/bar": "refused: Use a Claude alias or model ID.",
+  "gpt-5.5": "gpt-5.5",
+  "": "refused: Use a Claude alias or model ID.",
+  "   ": "refused: Use a Claude alias or model ID.",
+  "/": "refused: Use a Claude alias or model ID.",
+  "openai/": "refused: Use a Claude alias or model ID.",
+  "/gpt": "refused: Use a Claude alias or model ID.",
+  "a b": "refused: Use a Claude alias or model ID.",
+  "open ai/gpt": "refused: Use a Claude alias or model ID.",
+  "9x/model": "refused: Use a Claude alias or model ID.",
+  "-x": "refused: Use a Claude alias or model ID.",
+  "openai/gpt 5": "refused: Use a Claude alias or model ID.",
+  "x#y": "refused: Use a Claude alias or model ID.",
+  "模型": "refused: Use a Claude alias or model ID."
+ },
+ "config": {
+  "opus": {
+   "model": "opus",
+   "sessionModelOverrides": {
+    "dm:alex": "opus",
+    "telegram:-1001": "opus",
+    "task:abc": "opus"
+   },
+   "subsessionsDefaultModel": "opus",
+   "forceCompactModel": "opus",
+   "retiredNotice": null,
+   "issues": []
+  },
+  "Opus-1M": {
+   "model": "Opus-1M",
+   "sessionModelOverrides": {
+    "dm:alex": "Opus-1M",
+    "telegram:-1001": "Opus-1M",
+    "task:abc": "Opus-1M"
+   },
+   "subsessionsDefaultModel": "Opus-1M",
+   "forceCompactModel": "Opus-1M",
+   "retiredNotice": null,
+   "issues": []
+  },
+  "sonnet": {
+   "model": "sonnet",
+   "sessionModelOverrides": {
+    "dm:alex": "sonnet",
+    "telegram:-1001": "sonnet",
+    "task:abc": "sonnet"
+   },
+   "subsessionsDefaultModel": "sonnet",
+   "forceCompactModel": "sonnet",
+   "retiredNotice": null,
+   "issues": []
+  },
+  "haiku": {
+   "model": "haiku",
+   "sessionModelOverrides": {
+    "dm:alex": "haiku",
+    "telegram:-1001": "haiku",
+    "task:abc": "haiku"
+   },
+   "subsessionsDefaultModel": "haiku",
+   "forceCompactModel": "haiku",
+   "retiredNotice": null,
+   "issues": []
+  },
+  "fable": {
+   "model": "fable",
+   "sessionModelOverrides": {
+    "dm:alex": "fable",
+    "telegram:-1001": "fable",
+    "task:abc": "fable"
+   },
+   "subsessionsDefaultModel": "fable",
+   "forceCompactModel": "fable",
+   "retiredNotice": null,
+   "issues": []
+  },
+  " sonnet ": {
+   "model": " sonnet ",
+   "sessionModelOverrides": {
+    "dm:alex": " sonnet ",
+    "telegram:-1001": " sonnet ",
+    "task:abc": " sonnet "
+   },
+   "subsessionsDefaultModel": "sonnet",
+   "forceCompactModel": " sonnet ",
+   "retiredNotice": null,
+   "issues": []
+  },
+  "claude-opus-5-5": {
+   "model": "claude-opus-5-5",
+   "sessionModelOverrides": {
+    "dm:alex": "claude-opus-5-5",
+    "telegram:-1001": "claude-opus-5-5",
+    "task:abc": "claude-opus-5-5"
+   },
+   "subsessionsDefaultModel": "claude-opus-5-5",
+   "forceCompactModel": "claude-opus-5-5",
+   "retiredNotice": null,
+   "issues": []
+  },
+  "claude-opus-5-5[1m]": {
+   "model": "claude-opus-5-5[1m]",
+   "sessionModelOverrides": {
+    "dm:alex": "claude-opus-5-5[1m]",
+    "telegram:-1001": "claude-opus-5-5[1m]",
+    "task:abc": "claude-opus-5-5[1m]"
+   },
+   "subsessionsDefaultModel": "claude-opus-5-5[1m]",
+   "forceCompactModel": "claude-opus-5-5[1m]",
+   "retiredNotice": null,
+   "issues": []
+  },
+  "claude-sonnet-5[1m]": {
+   "model": "claude-sonnet-5[1m]",
+   "sessionModelOverrides": {
+    "dm:alex": "claude-sonnet-5[1m]",
+    "telegram:-1001": "claude-sonnet-5[1m]",
+    "task:abc": "claude-sonnet-5[1m]"
+   },
+   "subsessionsDefaultModel": "claude-sonnet-5[1m]",
+   "forceCompactModel": "claude-sonnet-5[1m]",
+   "retiredNotice": null,
+   "issues": []
+  },
+  "claude-opus-4-8": {
+   "model": "claude-opus-4-8",
+   "sessionModelOverrides": {
+    "dm:alex": "claude-opus-4-8",
+    "telegram:-1001": "claude-opus-4-8",
+    "task:abc": "claude-opus-4-8"
+   },
+   "subsessionsDefaultModel": "claude-opus-4-8",
+   "forceCompactModel": "claude-opus-4-8",
+   "retiredNotice": null,
+   "issues": []
+  },
+  "claude-haiku-4-5": {
+   "model": "claude-haiku-4-5",
+   "sessionModelOverrides": {
+    "dm:alex": "claude-haiku-4-5",
+    "telegram:-1001": "claude-haiku-4-5",
+    "task:abc": "claude-haiku-4-5"
+   },
+   "subsessionsDefaultModel": "claude-haiku-4-5",
+   "forceCompactModel": "claude-haiku-4-5",
+   "retiredNotice": null,
+   "issues": []
+  },
+  "openai/gpt-6.1-sol": {
+   "model": "claude-opus-5-5",
+   "sessionModelOverrides": {},
+   "subsessionsDefaultModel": null,
+   "forceCompactModel": "sonnet",
+   "retiredNotice": "LiteLLM gateway support was removed; these settings are ignored and model calls go directly to Anthropic (ignoring model \"openai/gpt-6.1-sol\" (using claude-opus-5-5), sessionModelOverrides.dm:alex \"openai/gpt-6.1-sol\", sessionModelOverrides.telegram:-1001 \"openai/gpt-6.1-sol\", sessionModelOverrides.task:abc \"openai/gpt-6.1-sol\", lcm.forceCompactModel \"openai/gpt-6.1-sol\" (using sonnet), subsessions.defaultModel \"openai/gpt-6.1-sol\")",
+   "issues": []
+  },
+  "chatgpt/gpt-5.5": {
+   "model": "claude-opus-5-5",
+   "sessionModelOverrides": {},
+   "subsessionsDefaultModel": null,
+   "forceCompactModel": "sonnet",
+   "retiredNotice": "LiteLLM gateway support was removed; these settings are ignored and model calls go directly to Anthropic (ignoring model \"chatgpt/gpt-5.5\" (using claude-opus-5-5), sessionModelOverrides.dm:alex \"chatgpt/gpt-5.5\", sessionModelOverrides.telegram:-1001 \"chatgpt/gpt-5.5\", sessionModelOverrides.task:abc \"chatgpt/gpt-5.5\", lcm.forceCompactModel \"chatgpt/gpt-5.5\" (using sonnet), subsessions.defaultModel \"chatgpt/gpt-5.5\")",
+   "issues": []
+  },
+  "openrouter/openai/gpt-4o-mini": {
+   "model": "claude-opus-5-5",
+   "sessionModelOverrides": {},
+   "subsessionsDefaultModel": null,
+   "forceCompactModel": "sonnet",
+   "retiredNotice": "LiteLLM gateway support was removed; these settings are ignored and model calls go directly to Anthropic (ignoring model \"openrouter/openai/gpt-4o-mini\" (using claude-opus-5-5), sessionModelOverrides.dm:alex \"openrouter/openai/gpt-4o-mini\", sessionModelOverrides.telegram:-1001 \"openrouter/openai/gpt-4o-mini\", sessionModelOverrides.task:abc \"openrouter/openai/gpt-4o-mini\", lcm.forceCompactModel \"openrouter/openai/gpt-4o-mini\" (using sonnet), subsessions.defaultModel \"openrouter/openai/gpt-4o-mini\")",
+   "issues": []
+  },
+  "openai/gpt-6.1-sol#high": {
+   "model": "claude-opus-5-5",
+   "sessionModelOverrides": {},
+   "subsessionsDefaultModel": null,
+   "forceCompactModel": "sonnet",
+   "retiredNotice": "LiteLLM gateway support was removed; these settings are ignored and model calls go directly to Anthropic (ignoring model \"openai/gpt-6.1-sol#high\" (using claude-opus-5-5), sessionModelOverrides.dm:alex \"openai/gpt-6.1-sol#high\", sessionModelOverrides.telegram:-1001 \"openai/gpt-6.1-sol#high\", sessionModelOverrides.task:abc \"openai/gpt-6.1-sol#high\", lcm.forceCompactModel \"openai/gpt-6.1-sol#high\" (using sonnet), subsessions.defaultModel \"openai/gpt-6.1-sol#high\")",
+   "issues": []
+  },
+  " openai/gpt-6.1-sol ": {
+   "model": "claude-opus-5-5",
+   "sessionModelOverrides": {},
+   "subsessionsDefaultModel": null,
+   "forceCompactModel": "sonnet",
+   "retiredNotice": "LiteLLM gateway support was removed; these settings are ignored and model calls go directly to Anthropic (ignoring model \" openai/gpt-6.1-sol \" (using claude-opus-5-5), sessionModelOverrides.dm:alex \" openai/gpt-6.1-sol \", sessionModelOverrides.telegram:-1001 \" openai/gpt-6.1-sol \", sessionModelOverrides.task:abc \" openai/gpt-6.1-sol \", lcm.forceCompactModel \" openai/gpt-6.1-sol \" (using sonnet), subsessions.defaultModel \"openai/gpt-6.1-sol\")",
+   "issues": []
+  },
+  "OpenAI/GPT": {
+   "model": "claude-opus-5-5",
+   "sessionModelOverrides": {},
+   "subsessionsDefaultModel": null,
+   "forceCompactModel": "sonnet",
+   "retiredNotice": "LiteLLM gateway support was removed; these settings are ignored and model calls go directly to Anthropic (ignoring model \"OpenAI/GPT\" (using claude-opus-5-5), sessionModelOverrides.dm:alex \"OpenAI/GPT\", sessionModelOverrides.telegram:-1001 \"OpenAI/GPT\", sessionModelOverrides.task:abc \"OpenAI/GPT\", lcm.forceCompactModel \"OpenAI/GPT\" (using sonnet), subsessions.defaultModel \"OpenAI/GPT\")",
+   "issues": []
+  },
+  "claude-foo/bar": {
+   "model": "claude-opus-5-5",
+   "sessionModelOverrides": {},
+   "subsessionsDefaultModel": null,
+   "forceCompactModel": "sonnet",
+   "retiredNotice": "LiteLLM gateway support was removed; these settings are ignored and model calls go directly to Anthropic (ignoring model \"claude-foo/bar\" (using claude-opus-5-5), sessionModelOverrides.dm:alex \"claude-foo/bar\", sessionModelOverrides.telegram:-1001 \"claude-foo/bar\", sessionModelOverrides.task:abc \"claude-foo/bar\", lcm.forceCompactModel \"claude-foo/bar\" (using sonnet), subsessions.defaultModel \"claude-foo/bar\")",
+   "issues": []
+  },
+  "gpt-5.5": {
+   "model": "gpt-5.5",
+   "sessionModelOverrides": {
+    "dm:alex": "gpt-5.5",
+    "telegram:-1001": "gpt-5.5",
+    "task:abc": "gpt-5.5"
+   },
+   "subsessionsDefaultModel": "gpt-5.5",
+   "forceCompactModel": "gpt-5.5",
+   "retiredNotice": null,
+   "issues": []
+  },
+  "": {
+   "model": "claude-opus-5-5",
+   "sessionModelOverrides": {
+    "dm:alex": "",
+    "telegram:-1001": "",
+    "task:abc": ""
+   },
+   "subsessionsDefaultModel": null,
+   "forceCompactModel": "sonnet",
+   "retiredNotice": null,
+   "issues": [
+    "model (CLAUDE_MODEL): expected a non-empty model name (got \"\"; using \"claude-opus-5-5\")",
+    "lcm: forceCompactModel: expected a model alias or id (got {\"forceCompactModel\":\"\"}; using defaults)",
+    "subsessions.defaultModel: expected a model name (got \"\"; using null)"
+   ]
+  },
+  "   ": {
+   "model": "   ",
+   "sessionModelOverrides": {
+    "dm:alex": "   ",
+    "telegram:-1001": "   ",
+    "task:abc": "   "
+   },
+   "subsessionsDefaultModel": null,
+   "forceCompactModel": "   ",
+   "retiredNotice": null,
+   "issues": [
+    "subsessions.defaultModel: expected a model name (got \"   \"; using null)"
+   ]
+  },
+  "/": {
+   "model": "/",
+   "sessionModelOverrides": {
+    "dm:alex": "/",
+    "telegram:-1001": "/",
+    "task:abc": "/"
+   },
+   "subsessionsDefaultModel": "/",
+   "forceCompactModel": "/",
+   "retiredNotice": null,
+   "issues": []
+  },
+  "openai/": {
+   "model": "openai/",
+   "sessionModelOverrides": {
+    "dm:alex": "openai/",
+    "telegram:-1001": "openai/",
+    "task:abc": "openai/"
+   },
+   "subsessionsDefaultModel": "openai/",
+   "forceCompactModel": "openai/",
+   "retiredNotice": null,
+   "issues": []
+  },
+  "/gpt": {
+   "model": "/gpt",
+   "sessionModelOverrides": {
+    "dm:alex": "/gpt",
+    "telegram:-1001": "/gpt",
+    "task:abc": "/gpt"
+   },
+   "subsessionsDefaultModel": "/gpt",
+   "forceCompactModel": "/gpt",
+   "retiredNotice": null,
+   "issues": []
+  },
+  "a b": {
+   "model": "a b",
+   "sessionModelOverrides": {
+    "dm:alex": "a b",
+    "telegram:-1001": "a b",
+    "task:abc": "a b"
+   },
+   "subsessionsDefaultModel": "a b",
+   "forceCompactModel": "a b",
+   "retiredNotice": null,
+   "issues": []
+  },
+  "open ai/gpt": {
+   "model": "open ai/gpt",
+   "sessionModelOverrides": {
+    "dm:alex": "open ai/gpt",
+    "telegram:-1001": "open ai/gpt",
+    "task:abc": "open ai/gpt"
+   },
+   "subsessionsDefaultModel": "open ai/gpt",
+   "forceCompactModel": "open ai/gpt",
+   "retiredNotice": null,
+   "issues": []
+  },
+  "9x/model": {
+   "model": "9x/model",
+   "sessionModelOverrides": {
+    "dm:alex": "9x/model",
+    "telegram:-1001": "9x/model",
+    "task:abc": "9x/model"
+   },
+   "subsessionsDefaultModel": "9x/model",
+   "forceCompactModel": "9x/model",
+   "retiredNotice": null,
+   "issues": []
+  },
+  "-x": {
+   "model": "-x",
+   "sessionModelOverrides": {
+    "dm:alex": "-x",
+    "telegram:-1001": "-x",
+    "task:abc": "-x"
+   },
+   "subsessionsDefaultModel": "-x",
+   "forceCompactModel": "-x",
+   "retiredNotice": null,
+   "issues": []
+  },
+  "openai/gpt 5": {
+   "model": "openai/gpt 5",
+   "sessionModelOverrides": {
+    "dm:alex": "openai/gpt 5",
+    "telegram:-1001": "openai/gpt 5",
+    "task:abc": "openai/gpt 5"
+   },
+   "subsessionsDefaultModel": "openai/gpt 5",
+   "forceCompactModel": "openai/gpt 5",
+   "retiredNotice": null,
+   "issues": []
+  },
+  "x#y": {
+   "model": "x#y",
+   "sessionModelOverrides": {
+    "dm:alex": "x#y",
+    "telegram:-1001": "x#y",
+    "task:abc": "x#y"
+   },
+   "subsessionsDefaultModel": "x#y",
+   "forceCompactModel": "x#y",
+   "retiredNotice": null,
+   "issues": []
+  },
+  "模型": {
+   "model": "模型",
+   "sessionModelOverrides": {
+    "dm:alex": "模型",
+    "telegram:-1001": "模型",
+    "task:abc": "模型"
+   },
+   "subsessionsDefaultModel": "模型",
+   "forceCompactModel": "模型",
+   "retiredNotice": null,
+   "issues": []
+  }
+ }
+}

@@ -101,7 +101,7 @@ body:
     attributes:
       label: Operating system and Node version
       description: OS with version, plus `node --version`.
-      placeholder: "macOS 15.4, Node 22.16.0"
+      placeholder: "macOS 15.4, Node 24.11.1"
     validations:
       required: true
   - type: input
@@ -109,7 +109,7 @@ body:
     attributes:
       label: Model and auth mode
       description: The model in use and how Tomo authenticates. Do not paste keys or tokens.
-      placeholder: "claude-sonnet-5-5 via Claude subscription / API key / LiteLLM gateway"
+      placeholder: "claude-sonnet-5-5 via Claude subscription / API key"
   - type: textarea
     id: logs
     attributes:

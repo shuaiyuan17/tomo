@@ -1,4 +1,4 @@
-import type { HomePart, HomeReaction, HomeScene } from "./scene.js";
+import type { HomePart, HomeReaction, HomeScene, HomeShape } from "./scene.js";
 
 /**
  * Where every part of a scene ends up, as the whole-scene check and the floor
@@ -108,6 +108,21 @@ export interface PlacedObject {
   on?: number;
 }
 export interface Placement { objects: PlacedObject[]; truncated: boolean }
+
+/** A rounded box's edge radius, as a share of its shortest side. */
+export const ROUNDED_BOX_EDGE = 0.25;
+/**
+ * The radius of a rounded box's or capsule's round edges, in the units of
+ * `size`. It comes from the shortest side alone, so the edges stay circular
+ * whatever the proportions. A capsule is as round as its size allows: it runs
+ * along its longest side, and its ends are true half-spheres when the other
+ * two sides are equal. With no side longer than the others (too low to stand
+ * up, say) it is a cushion with fully round edges, never a squashed capsule.
+ */
+export function edgeRadius(shape: HomeShape, size: readonly number[]): number {
+  const shortest = Math.min(size[0], size[1], size[2]);
+  return shape === "capsule" ? shortest / 2 : shape === "rounded-box" ? shortest * ROUNDED_BOX_EDGE : 0;
+}
 
 /** The local box of a leaf part (before its frame). */
 export function leafBox(part: HomePart): Box {

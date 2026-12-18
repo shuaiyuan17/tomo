@@ -1,9 +1,11 @@
-import { tool } from "@anthropic-ai/claude-agent-sdk";
+import { defineTool } from "./define-tool.js";
+import type { RuntimeTool } from "../runtime/types.js";
 import { z } from "zod";
 import type { SessionMessage } from "../sessions/types.js";
 import { RECALL_SCAN_BUDGET, type RecallScanBudget, type TranscriptRecall, type TranscriptRecallHit } from "../sessions/store.js";
 import { RECALL_MAX_SCORED_CHARS } from "../sessions/recall-score.js";
 import { shortErrorMessage } from "../error-text.js";
+import { isGroupSessionKey } from "../sessions/keys.js";
 
 /** Cap per-message excerpt length so one giant transcript entry can't blow
  *  the tool result (and the caller's context) up. */
@@ -441,6 +443,20 @@ export function formatRecallAcross(across: RecallAcross, window: RecallWindow, t
   ].join("\n");
 }
 
+/**
+ * The group chats a `scope: "all"` recall reads, from the session registry's
+ * entries: every group session once, with its latest chat title.
+ */
+export function groupRecallSourcesOf(entries: readonly { channelKey: string; chatTitle?: string }[]): RecallGroupSource[] {
+  const titles = new Map<string, string | undefined>();
+  for (const entry of entries) {
+    const key = entry.channelKey;
+    if (!isGroupSessionKey(key)) continue;
+    if (!titles.has(key) || entry.chatTitle) titles.set(key, entry.chatTitle ?? titles.get(key));
+  }
+  return [...titles].map(([key, title]) => ({ key, ...(title ? { title } : {}) }));
+}
+
 /** The phrasings of one call: `queries` then `query`, trimmed, without blanks or repeats. */
 function phrasingsOf(queries: string[] | undefined, query: string | undefined): string[] {
   const all = [...(queries ?? []), ...(query === undefined ? [] : [query])].map((q) => q.trim()).filter((q) => q !== "");
@@ -454,9 +470,9 @@ function phrasingsOf(queries: string[] | undefined, query: string | undefined): 
  * archives — so this is how the agent reaches conversation history that is
  * no longer in its context window.
  */
-export function buildRecallTools(deps: RecallToolDeps) {
+export function buildRecallTools(deps: RecallToolDeps): RuntimeTool[] {
   return [
-    tool(
+    defineTool(
       "recall_conversation",
       [
         "Search this conversation's full message history, including what was compacted out of your context and months archived out of the active transcript.",

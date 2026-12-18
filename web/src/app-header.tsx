@@ -1,5 +1,5 @@
 import { memo, type ReactNode, type Ref } from "react";
-import { ListChecks, MessageCircle, Monitor, PanelLeft, Search } from "lucide-react";
+import { ListChecks, MessageCircle, Monitor, PanelLeft, Search, ShieldCheck } from "lucide-react";
 import { AnimatePresence, m } from "motion/react";
 import { Button } from "@/components/ui/button";
 import { RollingCount } from "@/components/ui/icon-swap";
@@ -8,7 +8,7 @@ import { Separator } from "@/components/ui/separator";
 import { Tip } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import type { useWeb } from "./use-web.js";
-import { BADGE, INSTANT_EXIT, useSettled } from "./motion.js";
+import { badgeMotion, INSTANT_EXIT, useSettled } from "./motion.js";
 import { useTranslation } from "./i18n/index.js";
 
 /** Keys this file picks at runtime, from a literal map (tests/i18n-catalogs.test.ts). */
@@ -44,7 +44,7 @@ const COMMAND_SHORTCUT = typeof navigator !== "undefined" && /Mac|iPhone|iPad/i.
  * (quick jump, the conversation beside Home's room, Tasks, the screen) with
  * the connection state.
  */
-export const AppHeader = memo(function AppHeader({ headerRef, title, menu, chat, tasks, screen, onCommand, connection }: {
+export const AppHeader = memo(function AppHeader({ headerRef, title, menu, chat, tasks, screen, permissions, onCommand, connection }: {
   headerRef: Ref<HTMLElement>;
   /** Where you are: the page's name, or the group being read. */
   title: string;
@@ -54,6 +54,8 @@ export const AppHeader = memo(function AppHeader({ headerRef, title, menu, chat,
   tasks: Toggle & { running: number };
   /** Offered with the owner conversation only. */
   screen?: Toggle;
+  /** While a group is read: where its permissions are set, a link into the Study. */
+  permissions?: string;
   /** Opens the `⌘K` quick-jump command palette. */
   onCommand?: () => void;
   connection: ReturnType<typeof useWeb>["connection"];
@@ -75,24 +77,27 @@ export const AppHeader = memo(function AppHeader({ headerRef, title, menu, chat,
     <div className="ml-auto flex shrink-0 items-center gap-0.5 max-phone:gap-2 pointer-coarse:gap-2">
       {onCommand && <Tip label={<span className="inline-flex items-center gap-1.5">{t("command.trigger")}<Kbd className="h-4 border-background/25 bg-background/15 px-1 text-[10px] text-background">{COMMAND_SHORTCUT}</Kbd></span>} side="bottom">
         <Button type="button" variant="ghost" size="sm" aria-label={t("command.trigger")} onClick={onCommand}
-          className={cn(touchTarget, "relative mr-1 h-7 gap-1.5 rounded-lg border border-transparent px-2 text-xs text-muted-foreground hover:border-border hover:bg-foreground/[0.05] hover:text-foreground max-phone:mr-0 max-phone:size-9 max-phone:px-0 pointer-coarse:size-9 pointer-coarse:px-0")}>
+          className={cn(touchTarget, "relative mr-1 h-7 gap-1.5 rounded-lg border border-border/60 bg-transparent px-2 text-xs text-muted-foreground hover:border-border hover:bg-foreground/[0.05] hover:text-foreground max-phone:mr-0 max-phone:size-9 max-phone:border-transparent max-phone:px-0 pointer-coarse:size-9 pointer-coarse:border-transparent pointer-coarse:px-0")}>
           <Search className="size-3.5 max-phone:size-[18px] pointer-coarse:size-[18px]" strokeWidth={1.75} />
-          <Kbd className="max-phone:hidden pointer-coarse:hidden">{COMMAND_SHORTCUT}</Kbd>
+          <Kbd className="h-auto min-w-0 border-0 bg-transparent p-0 text-[11px] font-normal text-muted-foreground/80 shadow-none max-phone:hidden pointer-coarse:hidden">{COMMAND_SHORTCUT}</Kbd>
         </Button>
       </Tip>}
       {chat && <ToggleButton toggle={chat} controls="conversation" title={t("nav.conversation")} label={chat.unread ? t("header.chatUnread") : t("header.chat")}>
         <MessageCircle strokeWidth={1.75} />
         {chat.unread && <span aria-hidden="true" data-testid="chat-unread" className="absolute top-1 right-1 size-2 rounded-full bg-primary ring-2 ring-background" />}
       </ToggleButton>}
+      {permissions && <Tip label={t("header.permissions")} side="bottom">
+        <Button asChild variant="ghost" size="icon" className={toggleClass}><a href={permissions} aria-label={t("header.permissions")}><ShieldCheck strokeWidth={1.75} /></a></Button>
+      </Tip>}
       <ToggleButton toggle={tasks} controls="tasks-rail" title={t("header.tasks")} label={tasks.running ? t("header.tasksRunning", { count: tasks.running }) : t("header.tasks")}>
         <ListChecks strokeWidth={1.75} />
         <AnimatePresence initial={false}>{tasks.running > 0 && <m.span key="badge" aria-hidden="true" data-testid="tasks-badge"
-          initial={settled ? BADGE.initial : false} animate={BADGE.animate} exit={settled ? BADGE.exit : INSTANT_EXIT}
+          {...badgeMotion()} {...(settled ? undefined : { initial: false, exit: INSTANT_EXIT })}
           className="absolute -top-0.5 -right-0.5 min-w-4 rounded-full bg-primary px-1 text-center text-[10px] leading-4 font-semibold text-primary-foreground ring-2 ring-background"><RollingCount value={tasks.running} quiet={!settled} /></m.span>}</AnimatePresence>
       </ToggleButton>
       {screen && <ToggleButton toggle={screen} controls="screen-window" title={t("header.screen")} label={t("header.screenLabel")}><Monitor strokeWidth={1.75} /></ToggleButton>}
       <span role="status" data-connection={connection} className="ml-1.5 flex items-center gap-2 tracking-[0.02em] text-xs text-muted-foreground max-phone:ml-0.5">
-        <i className={cn("size-1.5 shrink-0 rounded-full border border-muted-foreground", connection === "live" && "border-primary bg-primary", connection !== "live" && connection !== "locked" && "animate-pulse")} />
+        <i className={cn("size-1.5 shrink-0 rounded-full border border-muted-foreground", connection === "live" && "border-primary bg-primary ring-2 ring-primary/20", connection !== "live" && connection !== "locked" && "animate-pulse border-warn bg-warn/40")} />
         {/* Connected, the dot says it (the words stay for screen readers). Otherwise the words show: beside the dot on a wide screen;
             on a phone, which has no room in the bar, they hang just under it, whole, and taps go through them to what is under. */}
         <span data-testid="connection-words" className={cn("whitespace-nowrap", connection === "live" ? "sr-only"

@@ -10,6 +10,8 @@ import type { SummaryBlock } from "../lcm/summary-reader.js";
 import type { MessageReaction } from "../channels/types.js";
 import { WEB_REPLY_TEXT_LIMIT } from "./reply-limits.js";
 import { MCP_LIVE_NAME_RE, SERVER_NAME_RE } from "../mcp/names.js";
+import { groupPolicyEntrySchema } from "../config-group-policies.js";
+import type { GroupPolicyState, PolicySaveResult } from "../permissions/policy-edit.js";
 
 export const WEB_CHAT_ID = "owner";
 // JSON can escape one UTF-16 code unit as six bytes (e.g. a lone surrogate).
@@ -68,6 +70,8 @@ export interface WebSession {
   title: string;
   kind: "dm" | "group";
   writable: boolean;
+  /** Links in it get cards (GET …/link-preview). Absent: they stay links. */
+  linkPreviews?: boolean;
   stats: Pick<SessionStats, "contextUsed" | "contextMax" | "contextEstimated">;
   lastActiveAt: number | null;
 }
@@ -157,6 +161,28 @@ export interface WebSubsession {
    * or the task will not run again.
    */
   context?: { used: number; max?: number };
+  /** The pull and merge requests it opened itself, oldest first (at most 10). Absent when none. */
+  pullRequests?: WebPullRequest[];
+}
+/**
+ * A GitHub pull request or GitLab merge request a task opened. Everything
+ * after `number` is what the host last said, read with the machine's own
+ * `gh` / `glab`: all of it absent while that is not known (not asked yet, the
+ * tool is missing or signed out, no access), when there is only a link.
+ */
+export interface WebPullRequest {
+  /** https, checked: safe to open. */
+  url: string;
+  provider: "github" | "gitlab";
+  /** Shown as #12 (GitHub) or !12 (GitLab). */
+  number: number;
+  state?: "open" | "draft" | "merged" | "closed";
+  /** Its checks (GitHub) or pipeline (GitLab); absent when it has none, and once merged or closed. */
+  ci?: "running" | "passed" | "failed";
+  /** Written by whoever can edit the request: plain text, one line, never markup. */
+  title?: string;
+  additions?: number;
+  deletions?: number;
 }
 /**
  * One compaction of a task's conversation. `by`: "main", its owning session
@@ -284,7 +310,7 @@ export interface TodoEntry { content: string; status: TodoStatus; activeForm?: s
 export type ToolActivity =
   | { kind: "task_spawn"; title: string; brief: string; briefTruncated?: true; model?: string; quoted?: true }
   | { kind: "task_message"; id: string; text: string; textTruncated?: true; withOwner?: true }
-  | { kind: "task_cancel" | "task_done"; id: string; reason?: string }
+  | { kind: "task_cancel" | "task_done" | "task_needs_owner"; id: string; reason?: string }
   | { kind: "task_status"; id?: string }
   /** `text`: the message without its MEDIA:/STICKER: tags (`media`: file names only; `stickers`: how many); `chars`: the whole message's length. */
   /** `toOwner`: to the owner's own conversation; `targetId`: the WebSession.id of the conversation it went to. */
@@ -503,7 +529,10 @@ export interface WebCostCron {
 export interface WebCostModel {
   model: string;
   costUsd: number;
+  /** Turns the model worked in. A turn that used two models counts for both, so these can add up to more than totals.turns. */
   turns: number;
+  /** costUsd by who started the turn, as in totals.byCategory. */
+  byCategory: WebCostSplit;
   tokens: { input: number; output: number; cacheRead: number; cacheCreated: number };
 }
 export interface WebCostTurn {
@@ -573,9 +602,22 @@ export interface WebCost {
   /** The Tasks category, task by task. totals.byCategory.tasks = selfCostUsd + relayCostUsd + unattributedRelayCostUsd. */
   tasks: WebCostTasks;
   crons: WebCostCron[];
-  /** Per model, from rows that carry the split; `unsplitCostUsd` is the rest of the range's cost. */
+  /**
+   * Per model, from rows that carry the split; `unsplitCostUsd` is the rest of
+   * the range's cost, so the two add up to totals.costUsd, and category by
+   * category to totals.byCategory. The rest is negative where a row's models
+   * claim more than the row cost.
+   */
   models: WebCostModel[];
   unsplitCostUsd: number;
+  /**
+   * Turns whose row names no model (history from the activity log, a resume
+   * with no baseline, a turn that used nothing). Not tied to `unsplitCostUsd`
+   * being 0 or not: such a turn may be free, and a split may cover only part
+   * of a row.
+   */
+  unsplitTurns: number;
+  unsplitByCategory: WebCostSplit;
   /**
    * Cloud tasks in the range, costliest first: money billed to the API key.
    * In none of the other figures, which are estimates of subscription use.
@@ -702,7 +744,9 @@ export interface WebBootstrap extends WebCatalog {
   tasks: WebTask[];
   /** Optional features this daemon serves (absent on older daemons). */
   /** `uploads`: images can be attached; `files`: any other file can. */
-  capabilities?: { screen: boolean; uploads?: boolean; files?: boolean };
+  /** `maxImageBytes` / `maxFileBytes`: the largest upload taken as an image / as any other file. */
+  /** `homePage`: the version (SHA-256) of the embedded room page, GET /home/page; absent: none, or an older daemon. */
+  capabilities?: { homePage?: string; screen: boolean; uploads?: boolean; files?: boolean; maxImageBytes?: number; maxFileBytes?: number };
   /** The latest compact request, so a reload still shows it. */
   compact?: WebCompactState;
   rateLimit?: WebRateLimit;
@@ -724,7 +768,113 @@ export interface WebScreenFrame { status: "live" | "locked" | "away" | "unconfir
 // ---- The Study (read-only workspace inspection) ----
 export interface WebMemoryEntry { path: string; kind: "directory" | "file" }
 export interface WebMemoryTree { entries: WebMemoryEntry[]; truncated: boolean; missing: boolean }
-export interface WebMemoryFile { path: string; content: string; modifiedAt: number; hiddenLines: number }
+export interface WebMemoryFile {
+  path: string; content: string; modifiedAt: number; hiddenLines: number;
+  /** The frontmatter `description:`; absent when there is none (and on older daemons). */
+  description?: string;
+  /** Where the Memory page files it (`src/web/memory-view.ts`); absent on older daemons. */
+  category?: WebMemoryCategory;
+  /** The parsed people record, when `category` is `person` or the owner's own card. */
+  person?: WebMemoryPerson;
+  /**
+   * The memory loop on this file (`src/memory/public-marks.ts`): lines changed in the last 7 days (1-based, in
+   * `content`; the newest change per line, by kind of turn only) and the nightly check's findings still to be handled
+   * (lens, verdict, status, time and, when found in `content`, its lines). Never a finding's reason or quoted text.
+   * Absent: no loop data (or an older daemon).
+   */
+  marks?: WebMemoryFileMarks;
+}
+export type WebMemoryWriteOrigin = "turn" | "pass" | "upkeep" | "group" | "task" | "outside" | "other";
+export type WebMemoryCheckStatus = "open" | "parked" | "waiting-owner";
+export interface WebMemoryFileMarks {
+  changed: Array<{ from: number; to: number; at: number; origin: WebMemoryWriteOrigin }>;
+  checks: Array<{ id: number; lens: string; verdict: "fail" | "hold"; status: WebMemoryCheckStatus; createdAt: number; from?: number; to?: number }>;
+}
+/** On a list item: its last change in the last 7 days, and how many findings on it are still to be handled. */
+export interface WebMemoryMarks { changedAt?: number; openChecks: number }
+/** The loop's numbers, over public files only (lower than `tomo memory status` when private files have some). */
+export interface WebMemoryLoop {
+  lastRunAt?: number;
+  /** Changes in the last 7 days the check judged, and those still waiting. */
+  checked: number; waiting: number;
+  open: number; parked: number; waitingOwner: number;
+  /** Files changed today; files changed outside the memory tools in the last 7 days; topics without a usable description. */
+  changedToday: number; outside: number; noDescription: number;
+}
+/** `GET /api/v1/memory/checks`: the findings still to be handled on public files, newest first. What, never why. */
+export interface WebMemoryChecks {
+  checks: Array<{ id: number; path: string; lens: string; verdict: "fail" | "hold"; status: WebMemoryCheckStatus; createdAt: number }>;
+  truncated: boolean;
+}
+/** The Memory page's sections. A client meeting a value it does not know shows the file as `other`. */
+export type WebMemoryCategory = "you" | "person" | "group" | "topic" | "folder" | "journal" | "archive" | "other";
+/** One public memory file as a list shows it. Times are epoch milliseconds. No size: it would tell how long its withheld lines are. */
+export interface WebMemoryFileCard {
+  path: string; description?: string; descriptionProblem?: "missing" | "multi-line" | "too-long"; modifiedAt: number;
+  marks?: WebMemoryMarks;
+}
+/** A public people record (`people/*.md`). `channels`: which chat channels a handle is bound for, never the handle itself. */
+export interface WebMemoryPerson {
+  path: string; name: string; aliases: string[]; timezone?: string; timezoneInvalid?: true; channels: string[];
+  /** The first line of the notes, clipped. */
+  excerpt?: string; modifiedAt: number;
+  marks?: WebMemoryMarks;
+}
+export interface WebMemoryGroup {
+  /** The folder's name under groups/. */
+  dir: string;
+  /** The group's chat title and channel, from the conversation saving there; absent when none is found. */
+  title?: string; channel?: string;
+  /** The web id of that conversation. */
+  sessionId?: string;
+  files: number; modifiedAt: number;
+  /** Over its files. */
+  marks?: WebMemoryMarks;
+}
+export interface WebMemoryFolder {
+  /** A top-level folder, without a trailing slash. */
+  path: string;
+  /** Its `README.md`'s description; absent when it has none. */
+  description?: string;
+  files: number; modifiedAt: number;
+  /** Most of its files are named by date (`YYYY-MM-DD…`): newest first. */
+  dated: boolean;
+  /** Over its files. */
+  marks?: WebMemoryMarks;
+}
+/** `GET /api/v1/memory/overview`: public memory sorted into the page's sections. `private/` is never in it. */
+export interface WebMemoryOverview {
+  you: {
+    /** MEMORY.md: its lines (withheld ones counted) against the prompt's soft budget, and its first lines. */
+    core?: WebMemoryFileCard & { lines: number; softLines: number; softBytes: number; hiddenLines: number; preview: string[];
+      /** What is shown of it, in bytes (withheld lines left out). */
+      bytes: number };
+    /** The owner's own public people record. */
+    person?: WebMemoryPerson;
+  };
+  people: WebMemoryPerson[];
+  groups: WebMemoryGroup[];
+  topics: WebMemoryFileCard[];
+  folders: WebMemoryFolder[];
+  /** Each `journal/` folder: how many notes and the newest few (paths), newest first. */
+  journals: Array<{ path: string; files: number; latest?: string; recent: string[] }>;
+  /** What fits no section: how many files and under which top-level folders; how many are archived. */
+  other: { files: number; folders: string[]; archived: number };
+  /** The memory loop's numbers; absent when there is no loop data (or an older daemon). */
+  loop?: WebMemoryLoop;
+  truncated: boolean; missing: boolean;
+}
+/** `GET /api/v1/memory/folder?path=&cursor=`: one folder's own files (described) and its subfolders, a page at a time. */
+export interface WebMemoryFolderPage {
+  path: string; description?: string; dated: boolean;
+  /** How many files of its own it has, over every page. */
+  total: number;
+  files: WebMemoryFileCard[];
+  folders: Array<{ path: string; files: number; modifiedAt: number }>;
+  /** Pass as `cursor` for the next page of files; absent on the last. */
+  nextCursor?: string;
+  truncated: boolean;
+}
 /** One open todo of the todo store (`src/todos/`). Times are epoch milliseconds. */
 export interface WebTodoItem {
   /** `t-<n>`. */
@@ -760,6 +910,56 @@ export interface WebTodos {
 }
 /** Finished todos one `/todos` response carries. */
 export const MAX_WEB_TODO_RESOLUTIONS = 20;
+/**
+ * `GET /api/v1/machine`: the machine Tomo runs on (src/machine/). A figure this machine does not give is `null`,
+ * never zero, so one missing source never costs the page the rest. Sizes are bytes, times epoch ms, and nothing
+ * here is worded for one client: a label is the client's to write.
+ */
+export interface WebMachine {
+  sampledAt: number;
+  platform: "macos" | "linux" | "other";
+  /** `percent` of the whole machine (0–100, every core busy = 100). */
+  cpu: { percent: number | null; cores: number | null };
+  /** `usedBytes`: what cannot simply be given back (file caches are not counted). */
+  memory: { totalBytes: number | null; usedBytes: number | null; pressure: "normal" | "warning" | "critical" | null };
+  /** `totalBytes` 0: none set up (Linux), or none in use right now (macOS makes it as needed). */
+  swap: { totalBytes: number; usedBytes: number } | null;
+  /** 1, 5 and 15 minute load averages. */
+  load: [number, number, number] | null;
+  uptimeSeconds: number | null;
+  volumes: WebMachineVolume[];
+  /** The processes using the most CPU and the most memory (the union, by CPU); null: the process list could not be read. */
+  processes: WebMachineProcess[] | null;
+  /** Everything Tomo started, itself included, added up. */
+  tomo: { cpuPercent: number; memoryBytes: number; count: number } | null;
+  /** The last hour, oldest first, one point per `stepMs`; kept in memory, so it starts over with Tomo. */
+  history: { stepMs: number; spanMs: number; points: WebMachinePoint[] };
+}
+export interface WebMachinePoint { at: number; cpuPercent: number | null; memoryPercent: number | null }
+/** What a volume is to Tomo: the system's own, or where it keeps its data, its workspace or its backups. */
+export type WebMachineVolumeRole = "system" | "data" | "workspace" | "backup";
+/** One disk volume. Sizes are null when it could not be read (an external disk that is not mounted). */
+export interface WebMachineVolume {
+  /** The mount point's own name ("Claw"), null for the system volume or one that could not be read. */
+  name: string | null;
+  roles: WebMachineVolumeRole[];
+  totalBytes: number | null; usedBytes: number | null; freeBytes: number | null;
+}
+/** One process: its name and what it is to Tomo, never its command line or path. */
+export interface WebMachineProcess {
+  pid: number; name: string;
+  /** Share of the whole machine (0–100), like `cpu.percent`; times `cpu.cores` is the per-core figure `top` shows. */
+  cpuPercent: number;
+  memoryBytes: number;
+  /**
+   * null: not Tomo's. `daemon`: Tomo itself, `web`: the process serving this page, `claude` / `codex`: an agent it
+   * runs, `channel`: a messaging bridge, `helper`: anything else started by one of these (a tool, a build, an MCP server).
+   */
+  kind: "daemon" | "web" | "claude" | "codex" | "channel" | "helper" | null;
+  /** The conversation it works for, when that is known. `taskId` ("s12"): a sub-session. */
+  session: WebMachineSession | null;
+}
+export interface WebMachineSession { kind: "owner" | "group" | "task" | "other"; title: string | null; taskId: string | null }
 export interface WebMemorySearch { results: Array<{ path: string; line: number; text: string }>; truncated: boolean; unreadable: number; missing: boolean }
 export interface WebCronJob {
   /** Hash of the job's intent; a confirmed change must name the revision it reviewed. */
@@ -854,6 +1054,42 @@ export const mcpRemoveSchema = z.object({ rev: z.string().regex(/^[0-9a-f]{32}$/
 export type WebMcpEditResult =
   | { ok: true; names: string[] }
   | { ok: false; error: "config_unreadable" | "config_too_large" | "mcp_exists" | "mcp_changed" | "mcp_not_found" | "mcp_invalid" | "persist_failed"; name?: string; problem?: string };
+/** Where a server a group can be given comes from. `session`: only a live session names it. */
+export interface WebPolicyServer { name: string; from: "config" | "project" | "plugin" | "claudeai" | "session" }
+/** One group's permissions (GET /api/v1/group-policies). `entry`, `problems`, `move`: permissions/policy-edit.ts. */
+export interface WebGroupPolicy extends GroupPolicyState {
+  /** The same id its conversation has in the catalog, when it has one. */
+  id: string;
+  title: string | null;
+  channel: string;
+  /** The end of its chat id, to tell two of one name apart. */
+  tail: string;
+  /** What waits for a restart: whether it is the owner's equal (`access`), or a server of a plugin or `.mcp.json` just opened (`servers`). */
+  restart: "access" | "servers" | null;
+}
+export interface WebGroupPolicies {
+  /** config.json could be read; if not, nothing is listed and nothing can be saved. */
+  readable: boolean;
+  /** False: something in the file keeps all of its group settings from being used, and what was in force before still is. */
+  inForce: boolean;
+  /** Why, as the log has it (English), the groups by their titles. */
+  problems: string[];
+  groups: WebGroupPolicy[];
+  servers: WebPolicyServer[];
+}
+const policyRev = z.string().regex(/^[0-9a-f]{32}$/);
+const policyOpening = z.union([
+  z.strictObject({ kind: z.enum(["mac", "me", "memory", "localhost"]) }),
+  z.strictObject({ kind: z.literal("server"), name: z.string().min(1).max(160) }),
+]);
+/** Save one group's settings (PATCH /api/v1/group-policies/<id>). `rev`: the version the page showed; `accepted`: what the owner confirmed it opens. Grant records are the daemon's, never the page's. */
+export const groupPolicySaveSchema = z.strictObject({ rev: policyRev, entry: groupPolicyEntrySchema.omit({ grants: true }), accepted: z.array(policyOpening).max(110), confirm: z.literal(true) });
+/** Move one group off the older settings (POST /api/v1/group-policies/<id>/move). `move`: the id of the proposal the owner confirmed. */
+export const groupPolicyMoveSchema = z.strictObject({ rev: policyRev, move: policyRev, confirm: z.literal(true) });
+export type GroupPolicySaveInput = Omit<z.infer<typeof groupPolicySaveSchema>, "confirm">;
+export type GroupPolicyMoveInput = Omit<z.infer<typeof groupPolicyMoveSchema>, "confirm">;
+/** `inForce` false: written, but something else in the file keeps all of it from being used. */
+export type WebGroupPolicySaveResult = { ok: true; inForce: boolean } | Extract<PolicySaveResult, { ok: false }> | { ok: false; error: "not_found" | "persist_failed" };
 /** The owner pressed Restart (POST /api/v1/restart), and confirmed it. */
 export const restartSchema = z.object({ confirm: z.literal(true) }).strict();
 /** Its answer: the helper is on its way, or already was. */
@@ -881,14 +1117,12 @@ export interface WebModelView {
   /** The conversation has its own choice (sessionModelOverrides). */
   overridden: boolean;
   /** The reasoning effort the session starts with, and where it comes from (src/agent/effort.ts). */
-  effort: { level: "low" | "medium" | "high" | "xhigh" | "max" | null; source: "session" | "global" | "sdk-default" | "not-supported" };
+  effort: { level: "low" | "medium" | "high" | "xhigh" | "max" | null; source: "session" | "global" | "sdk-default" };
   /** Only the owner's conversation can be switched from the browser; groups are read-only. */
   writable: boolean;
   /** A turn is in flight; a switch is refused (409 turn_in_flight) until it ends. */
   busy: boolean;
   options: WebModelOption[];
-  /** A LiteLLM gateway is configured (provider/model ids are accepted); chatgptOnly: it routes chatgpt/* only. */
-  gateway: { configured: boolean; chatgptOnly: boolean; example: string };
 }
 /** A confirmed model switch of the owner's conversation (POST /models). `from`: the model id the page showed. */
 export const modelChangeSchema = z.object({ sessionId: z.string().regex(/^[A-Za-z0-9_-]{43}$/), model: z.string().trim().min(1).max(200),
@@ -927,6 +1161,7 @@ export function clipSearchQuery(query: string): string {
   return out;
 }
 
+const browserSessionId = z.string().regex(/^[A-Za-z0-9_-]{43}$/);
 /** This is a closed RPC protocol, never a generic method/file/command proxy. */
 export const rpcSchema = z.discriminatedUnion("method", [
   z.object({ method: z.literal("message"), epoch: z.uuid(), input: messageInputSchema }).strict(),
@@ -943,6 +1178,10 @@ export const rpcSchema = z.discriminatedUnion("method", [
   /** Reconnect one MCP server on the owner conversation's live session. */
   z.object({ method: z.literal("mcp-reconnect"), epoch: z.uuid(), server: z.string().regex(MCP_LIVE_NAME_RE) }).strict(),
   z.object({ method: z.literal("restart"), epoch: z.uuid() }).strict(),
+  /** Every group's permissions, and a write of one group's (permissions/policy-edit.ts). */
+  z.object({ method: z.literal("group-policies") }).strict(),
+  z.object({ method: z.literal("group-policy-save"), epoch: z.uuid(), id: browserSessionId, input: groupPolicySaveSchema.omit({ confirm: true }) }).strict(),
+  z.object({ method: z.literal("group-policy-move"), epoch: z.uuid(), id: browserSessionId, input: groupPolicyMoveSchema.omit({ confirm: true }) }).strict(),
   z.object({ method: z.literal("mcp-edit"), epoch: z.uuid(), edit: z.discriminatedUnion("op", [
     z.object({ op: z.literal("add"), servers: z.record(mcpConfigName, z.record(z.string(), z.unknown())) }).strict(),
     z.object({ op: z.literal("set-enabled"), name: mcpConfigName, enabled: z.boolean(), from: z.string() }).strict(),
@@ -1022,3 +1261,20 @@ export interface WebCompactResult { status: "queued" | "already_requested"; requ
  * no drop is visible — Tomo may have skipped it), failed (it did not finish).
  */
 export interface WebCompactState { requestId: string; state: "accepted" | "declined" | "done" | "unverified" | "failed"; at: number }
+
+/**
+ * A link's card (GET /api/v1/sessions/<id>/link-preview?url=…). The server
+ * fetched it; every picture and sound is served by the server too
+ * (`/api/v1/link-assets/<id>`, a same-origin <img> or <audio>), so the page
+ * never connects to the site. Every text field is the site's text, one line,
+ * shown as text. `null` (HTTP 200): nothing to show, the link stays a link.
+ */
+export type WebLinkPreview =
+  | { kind: "page"; url: string; title: string; description?: string; site?: string; image?: string }
+  | { kind: "music"; type: "song" | "album" | "playlist"; url: string; title: string; artist?: string; album?: string;
+    /** Release year. */ year?: number; trackCount?: number; durationMs?: number; image?: string;
+    /** A 30-second preview of a song. */ audio?: string }
+  | { kind: "place"; provider: "apple" | "google"; url: string; name?: string; address?: string;
+    /** Its point: the card draws a map (OpenStreetMap tiles through `/api/v1/link-tiles/<z>/<x>/<y>`). */ lat?: number; lng?: number };
+/** A link-preview asset id, as the route takes it. */
+export const LINK_ASSET_ID = /^[a-f0-9]{32}$/;

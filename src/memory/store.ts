@@ -1,4 +1,4 @@
-// The memory tools' operations: synchronous read → check → keep → write.
+// The memory tools' operations: synchronous read → check → keep → write → record.
 import { linkSync, lstatSync, mkdirSync, readFileSync, realpathSync, unlinkSync } from "node:fs";
 import { basename, dirname, join, relative, sep } from "node:path";
 import { isEnoent, writeFileAtomicSync } from "../fs-utils.js";
@@ -33,6 +33,8 @@ import {
 import { isPrivateIndexLine, PRIVATE_MEMORY_SUBDIR } from "../workspace/private-memory.js";
 import { keepOldVersion, MEMORY_HISTORY_DAYS } from "./history.js";
 import { findIn, RecallScorer } from "../sessions/recall-score.js";
+import { log } from "../logger.js";
+import type { MemoryWriteRecord } from "./ledger.js";
 
 /** A refusal the model should read: the message says what to do instead. */
 export class MemoryToolError extends Error {
@@ -78,6 +80,12 @@ export interface MemoryAccess {
    * writes is marked with its id. No str_replace, move or delete.
    */
   subsession?: string;
+  /**
+   * Who is writing, for the write ledger (`turn`, `pass:<day>`,
+   * `upkeep:<week>`, `group:<key>`, `task:<id>`; see memory/origin.ts).
+   * Resolved per call with the rest of the access. Absent: `unknown`.
+   */
+  origin?: string;
 }
 
 /** The one folder a sub-session writes in. */
@@ -89,6 +97,8 @@ export interface MemoryStoreOptions {
   now?: () => number;
   /** Where `content_file` may read from; absent: content files are refused. */
   contentFileRules?: () => ContentFileRules;
+  /** Records each write that landed (memory/ledger.ts). Must not throw; a throw is caught here anyway. Absent: nothing is recorded. */
+  ledger?: { record(w: MemoryWriteRecord): void };
 }
 
 const KB = 1024;
@@ -240,6 +250,11 @@ interface Current {
  * rename can still be lost, as can a folder swapped for a link in that
  * instant redirect the write. Closing that needs `openat`-style calls Node
  * does not have.
+ *
+ * Every write that landed (write, str_replace, append, move, delete) is then
+ * recorded in the write ledger (`opts.ledger`, memory/ledger.ts) with the
+ * access's `origin`. Recording comes after the write and never undoes or
+ * fails it.
  */
 export class MemoryStore {
   private readonly now: () => number;
@@ -353,10 +368,14 @@ export class MemoryStore {
     return new MemoryToolError(`${rel} changed since you read it (now version ${cur.version}). Read it again with memory_read and retry.`);
   }
 
-  /** Keep the current content before a write that loses some; a failure refuses the write. */
-  private keep(r: Resolved, cur: Current): void {
+  /**
+   * Keep the current content before a write that loses some; a failure
+   * refuses the write. Returns where the copy is, relative to the history dir.
+   */
+  private keep(r: Resolved, cur: Current): string {
     try {
-      keepOldVersion(this.opts.historyDir, r.rel, cur.bytes, cur.version, this.now());
+      const path = keepOldVersion(this.opts.historyDir, r.rel, cur.bytes, cur.version, this.now());
+      return relative(this.opts.historyDir, path).split(sep).join("/");
     } catch (err) {
       const reason = (err as NodeJS.ErrnoException).code ?? (err as Error).message ?? String(err);
       throw new MemoryToolError(`${r.rel} was not changed: its current content could not be kept first (${reason}).`);
@@ -437,6 +456,21 @@ export class MemoryStore {
     // An allowed write outside the group's folder still never lands in another group's.
     if (access.privateBarred && access.outsideGroupAllowed && isOtherGroupMemoryPath(relative(root, real).split(sep).join("/"), access.groupDir)) {
       throw new MemoryToolError(OTHER_GROUP_REFUSAL);
+    }
+  }
+
+  /**
+   * Put a write that landed in the ledger. Never throws: a write the owner
+   * asked for is not failed by its bookkeeping (the ledger counts what it
+   * could not record; this catch is the last guard).
+   */
+  private ledgered(access: MemoryAccess, w: Omit<MemoryWriteRecord, "at" | "origin">): void {
+    const ledger = this.opts.ledger;
+    if (!ledger) return;
+    try {
+      ledger.record({ ...w, at: this.now(), origin: access.origin ?? "unknown" });
+    } catch (err) {
+      log.warn({ err, tool: w.tool }, "Memory ledger threw; the write itself landed");
     }
   }
 
@@ -680,8 +714,10 @@ export class MemoryStore {
     }
     if (isListedMemoryPath(r.rel) && descriptionProblem(content) !== null) throw this.missingDescription(r.rel);
     const note = this.checkSize(r.rel, cur?.text ?? null, content);
-    if (cur) this.keep(r, cur);
-    return this.saved(r.rel, this.write(r, access, cur, content), note, this.provenanceNote(r.rel, cur?.text ?? null, content), this.shareNote(access, r.rel, cur?.text ?? null, content));
+    const kept = cur ? this.keep(r, cur) : undefined;
+    const version = this.write(r, access, cur, content);
+    this.ledgered(access, { tool: "write", path: r.rel, beforeVersion: cur?.version, afterVersion: version, before: cur?.text ?? null, after: content, kept });
+    return this.saved(r.rel, version, note, this.provenanceNote(r.rel, cur?.text ?? null, content), this.shareNote(access, r.rel, cur?.text ?? null, content));
   }
 
   strReplace(access: MemoryAccess, path: unknown, oldText: string, newText: string): string {
@@ -698,8 +734,10 @@ export class MemoryStore {
     const note = this.checkSize(r.rel, cur.text, next);
     // A replacement that shortens the file is the one that loses content worth
     // keeping; so is any rewrite of bytes that weren't valid UTF-8.
-    if (Buffer.byteLength(next, "utf8") < cur.bytes.length || !cur.lossless) this.keep(r, cur);
-    return this.saved(r.rel, this.write(r, access, cur, next), note, this.provenanceNote(r.rel, cur.text, next), this.shareNote(access, r.rel, cur.text, next));
+    const kept = Buffer.byteLength(next, "utf8") < cur.bytes.length || !cur.lossless ? this.keep(r, cur) : undefined;
+    const version = this.write(r, access, cur, next);
+    this.ledgered(access, { tool: "str_replace", path: r.rel, beforeVersion: cur.version, afterVersion: version, before: cur.text, after: next, kept });
+    return this.saved(r.rel, version, note, this.provenanceNote(r.rel, cur.text, next), this.shareNote(access, r.rel, cur.text, next));
   }
 
   append(access: MemoryAccess, path: unknown, content: string, create = false): string {
@@ -718,8 +756,10 @@ export class MemoryStore {
     const next = before === "" || before.endsWith("\n") ? before + body : `${before}\n${body}`;
     const note = this.checkSize(r.rel, cur?.text ?? null, next);
     // The file is rewritten from its decoded text: bytes that weren't UTF-8 would be lost.
-    if (cur && !cur.lossless) this.keep(r, cur);
-    return this.saved(r.rel, this.write(r, access, cur, next), note, this.provenanceNote(r.rel, cur?.text ?? null, next), this.shareNote(access, r.rel, cur?.text ?? null, next));
+    const kept = cur && !cur.lossless ? this.keep(r, cur) : undefined;
+    const version = this.write(r, access, cur, next);
+    this.ledgered(access, { tool: "append", path: r.rel, beforeVersion: cur?.version, afterVersion: version, before: cur?.text ?? null, after: next, kept });
+    return this.saved(r.rel, version, note, this.provenanceNote(r.rel, cur?.text ?? null, next), this.shareNote(access, r.rel, cur?.text ?? null, next));
   }
 
   move(access: MemoryAccess, from: unknown, to: unknown): string {
@@ -760,6 +800,8 @@ export class MemoryStore {
       const reason = (err as NodeJS.ErrnoException).code ?? String(err);
       throw new MemoryToolError(`${a.rel} could not be moved (${reason}); it was left where it was.`);
     }
+    // The content is unchanged: no lines removed or added, the same version at both ends.
+    this.ledgered(access, { tool: "move", path: a.rel, toPath: b.rel, beforeVersion: cur.version, afterVersion: cur.version, before: null, after: null });
     // Out of private/ into a shared place: as much a new shared file as one written there.
     const share = isPrivateMemoryPath(a.rel) ? this.shareNote(access, b.rel, null, cur.text) : undefined;
     return `Moved ${a.rel} to ${b.rel} (version ${cur.version}).${share ? ` ${share}` : ""}`;
@@ -772,10 +814,11 @@ export class MemoryStore {
     const cur = this.current(r, access);
     if (!cur) throw new MemoryToolError(`${r.rel} doesn't exist. memory_list shows what does.`);
     if (cur.version !== ifVersion) throw this.stale(r.rel, cur);
-    this.keep(r, cur);
+    const kept = this.keep(r, cur);
     this.placeOk(r, access);
     this.unchanged(r, cur);
     unlinkSync(r.abs);
+    this.ledgered(access, { tool: "delete", path: r.rel, beforeVersion: cur.version, before: cur.text, after: null, kept });
     return `Deleted ${r.rel}. Its content is kept for ${MEMORY_HISTORY_DAYS} days in Tomo's own data, outside memory.`;
   }
 }

@@ -16,6 +16,14 @@ import { stripLeadingTomoEvents } from "../tomo-event.js";
  */
 export type BlockLevel = "daily" | "weekly" | "monthly" | "yearly";
 
+/** How the `period` of a rollup is written: shown in the error when one matches nothing. */
+export const BLOCK_PERIOD_HINTS: Record<BlockLevel, string> = {
+  daily: "YYYY-MM-DD (defaults to today, local time)",
+  weekly: "YYYY-Www, ISO week (defaults to the last completed week)",
+  monthly: "YYYY-MM (defaults to the last completed month)",
+  yearly: "YYYY (defaults to the last completed year)",
+};
+
 /** Soft token budgets per rollup level (matches the guidance in runner.ts nudge text). */
 export const BLOCK_SUMMARY_TOKEN_BUDGETS: Record<BlockLevel, number> = {
   daily: 1500,
@@ -38,6 +46,18 @@ export function summaryBudgetCheck(level: BlockLevel, summary: string): {
   };
 }
 
+/** What a written rollup says of its summary's size, wherever it was asked for (the two `lcm_rollup` tools, `tomo lcm`). */
+export function summaryBudgetReport(level: BlockLevel, check: ReturnType<typeof summaryBudgetCheck>): { summaryTokens: number; summaryBudget: number; warning?: string } {
+  return {
+    summaryTokens: check.tokens,
+    summaryBudget: check.budget,
+    ...(check.overBudget ? {
+      warning: `summary is ~${check.tokens} tokens (budget ${check.budget} for ${level}); ` +
+        "if the period genuinely has irreducible texture this is fine, otherwise compress harder next time",
+    } : {}),
+  };
+}
+
 export interface ResolvedRange {
   /** The block tag that will be written (e.g. "daily 2026-04-17") */
   blockTag: string;
@@ -51,7 +71,8 @@ export interface ResolvedRange {
   description: string;
 }
 
-interface BlockScanEvent extends TranscriptEvent {
+/** One record as the block logic reads it: `type`, `timestamp`, `uuid`, `message.content`, `blockTag`, `isCompactSummary`. */
+export interface BlockScanEvent extends TranscriptEvent {
   type: string;
   blockTag?: string;
   [k: string]: any;
@@ -262,7 +283,11 @@ export function resolveBlockRange(
   period: string | undefined,
   sdkSessionsDir: string,
 ): ResolvedRange | null {
-  const events = loadEvents(sdkSessionId, sdkSessionsDir);
+  return resolveBlockRangeIn(loadEvents(sdkSessionId, sdkSessionsDir), level, period);
+}
+
+/** `resolveBlockRange` over records already read, in file order: what another store builds from its own history. */
+export function resolveBlockRangeIn(events: BlockScanEvent[], level: BlockLevel, period: string | undefined): ResolvedRange | null {
   if (events.length === 0) return null;
   const convIdxOf = (globalIdx: number): number | null => {
     // Map global index → conversation index (null if not a u/a event)
@@ -517,7 +542,11 @@ export function findDuePromotions(sdkSessionId: string, sdkSessionsDir: string):
 }
 
 function computeDuePromotions(sdkSessionId: string, sdkSessionsDir: string): DuePromotion[] {
-  const events = loadEvents(sdkSessionId, sdkSessionsDir);
+  return duePromotionsIn(loadEvents(sdkSessionId, sdkSessionsDir));
+}
+
+/** `findDuePromotions` over records already read, in file order, uncached. */
+export function duePromotionsIn(events: BlockScanEvent[]): DuePromotion[] {
   if (events.length === 0) return [];
 
   const now = new Date();

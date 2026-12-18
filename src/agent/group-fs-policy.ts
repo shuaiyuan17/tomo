@@ -1,11 +1,16 @@
-import { lstatSync, readdirSync, realpathSync } from "node:fs";
+import { lstatSync, readdirSync, realpathSync, type Dirent } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join } from "node:path";
 import { expandTilde } from "./bash-write-targets.js";
-import { abs, FILE_WRITE_TOOLS, filePathOf, foldPath, isInside, isInsideExact, realResolve } from "./permission-paths.js";
-import { attachmentPathsIn, barredSearch, effectiveSearchRoot, SEARCH_TOOLS, SEND_MESSAGE_TOOL } from "./private-memory-access.js";
+import { abs, foldPath, isInside, isInsideExact, placesOnTheWay, realResolve } from "./permission-paths.js";
+import { attachmentPathsIn, callIsBarredSearch, effectiveSearchRoot, isSearchCall, isSendMessageCall, messageOf } from "./private-memory-access.js";
+import type { ToolCall } from "../runtime/tool-gate.js";
+import { claudeToolCall } from "./claude-tool-call.js";
 import { isEnoent } from "../fs-utils.js";
 import { log } from "../logger.js";
+import { CLAUDE_FOLDER, CLI_LOADED_FILES, pathWithin, policyPathProblem, PROMPT_FILES, type PolicyPlaces } from "../permissions/policy-config.js";
+import { signInPaths } from "../permissions/policy-places.js";
+import { groupTempPrefix, sharedCliTempDirs } from "./group-temp.js";
 import { SHELF_DIR } from "../shelf/files.js";
 
 /**
@@ -14,7 +19,8 @@ import { SHELF_DIR } from "../shelf/files.js";
  *
  * DEFAULT DENY. A group turn may read the system directories a shell needs,
  * read and write the workspace (not write memory/: the memory tools do that;
- * nor home/ or .claude/, below) and the temp dirs, and touch whatever its group
+ * nor home/ or .claude/, below) and its own temp dir (group-temp.ts; summoned
+ * into the owner's session, the shared ones), and touch whatever its group
  * entry in `groupSandbox` adds. Everything else is out of reach — the owner's
  * home directory, Tomo's own config, logs and state, other checkouts.
  *
@@ -34,7 +40,8 @@ import { SHELF_DIR } from "../shelf/files.js";
  * resolve them (the kernel matches resolved paths).
  */
 
-/** One group's entry in `groupSandbox.groups`. */
+/** One group's entry in `groupSandbox.groups`, as stored. What it grants is
+ *  read from the group's policy (permissions/group-policy.ts), not from here. */
 export interface GroupSandboxEntry {
   /** Extra directories the group may read. */
   extraRead: string[];
@@ -58,23 +65,6 @@ export interface GroupGrantRecord {
 
 export interface GroupSandboxConfig {
   groups: Record<string, GroupSandboxEntry>;
-}
-
-/**
- * The group config in force: `groupSandbox`, plus every key of the legacy
- * `groupShellAllowlist` not already listed there, mapped to `unsandboxed: true`
- * — exactly what that list meant. Computed on read, so an old config file keeps
- * working unchanged and nothing is written back.
- */
-export function effectiveGroupSandbox(
-  groupSandbox: GroupSandboxConfig | undefined,
-  legacyAllowlist: readonly string[] | undefined,
-): GroupSandboxConfig {
-  const groups: Record<string, GroupSandboxEntry> = { ...(groupSandbox?.groups ?? {}) };
-  for (const key of legacyAllowlist ?? []) {
-    if (!(key in groups)) groups[key] = { extraRead: [], extraWrite: [], unsandboxed: true };
-  }
-  return { groups };
 }
 
 /** Is `p` acceptable as an extra directory? Absolute (or `~`-rooted), no `..`
@@ -125,8 +115,80 @@ export interface GroupPathPolicy {
   denyPrefixes: string[];
   /** Permanent write denies; emitted after every allow. */
   writeDenyDirs: string[];
+  /** Permanent write denies of single files, by name in any case. */
+  writeDenyFiles?: string[];
+  /** Links that lead to one of the denied places, where they lie: not to be replaced. For the shell; a file tool writes through a link. */
+  writeDenyLinks?: string[];
+  /**
+   * A folder of this name is not a group's to make or write, wherever it is.
+   * `within`: directories a group has that lie under such a folder themselves
+   * (a worktree in `.claude/worktrees/`): there it counts below them only.
+   */
+  writeDenyFolder?: { name: string; within: string[] };
   /** Set when a protected entry is a symlink whose target cannot be
    *  established: the turn gets no shell and no file tools (fail closed). */
+  unresolvable?: string;
+  /** The shell may connect to services on this machine. */
+  localhost?: boolean;
+  /** The group's own temp directory, which its shell is pointed at (group-temp.ts). Absent: the shared ones. */
+  tempDir?: string;
+  /** The temp directories of all groups, by how they begin, and the turn's own among them: the others are closed, also inside a directory the owner listed. Real paths. */
+  otherTemps?: { prefix: string; own?: string };
+  /** Every other group's memory, for the SHELL only; see {@link OtherGroupMemoryDeny}. */
+  otherGroupMemory?: OtherGroupMemoryDeny;
+}
+
+/**
+ * Read + write denies of every group's memory folder but the turn's own: all
+ * of `memory/groups/` (the directory itself, so it cannot be listed, and a
+ * file lying directly in it, which is no group's) except `ownDir`.
+ *
+ * WHY THE SHELL NEEDS ITS OWN. The file tools refuse another group's folder
+ * in the guard (`callReachesOtherGroupMemory`), by name and by real path.
+ * The shell had only this profile, which denied private/ and Tomo's state
+ * but not `memory/groups/<other>/`: `cat`, `grep -r .` or `cp` from a
+ * group's shell returned what another group chat had saved.
+ *
+ * ONE RULE OVER THE DIRECTORY, NEVER A LIST OF ITS FOLDERS. A deny per folder
+ * that exists now misses a group whose folder is created later, by the
+ * memory tools in the harness, while a command started by this turn is still
+ * running. So the rule is "all of groups/ but the own folder", which covers a
+ * folder made at any time. With no single group behind the turn (several
+ * audiences on a summoned turn) `ownDir` is absent and every folder is denied.
+ *
+ * ALIASES. The rule denies paths, so a second name for another group's file
+ * in an allowed place (a hard link, a symlink nested in that folder pointing
+ * out of it) reads through. A group shell cannot make one: memory/ is not
+ * writable from it, and `link(2)` of a file under another group's folder is
+ * denied three times over (the read half, the write half, and an explicit
+ * `file-link` deny, measured). A symlink it makes elsewhere that points into
+ * another group's folder resolves into it and is denied there. Aliases made
+ * by the owner, by an `unsandboxed` group's shell or by any process outside
+ * the sandbox are OUT OF SCOPE, for the same reason an unsandboxed group's
+ * shell is: the owner chose them. A nested symlink that points at an allowed
+ * file shows only what was allowed anyway. Links directly in groups/ are
+ * still followed and their targets denied ({@link linkTargets}), except a
+ * target that is, holds or lies in the turn's own folder: denying it would
+ * take the own folder away, and what lies there is the turn's to read.
+ *
+ * Kept apart from the deny lists above because the file tools judge other
+ * groups' folders in the guard, with their own rules for spelling and case;
+ * this field is read by the sandbox profile alone.
+ */
+export interface OtherGroupMemoryDeny {
+  /** `memory/groups/`, as spelled. */
+  groupsDir: string;
+  /** The turn's own folder in it, as spelled; absent: no folder is the turn's. */
+  ownDir?: string;
+  /** The real targets of the entries in `groupsDir` (the own one excepted)
+   *  that are symlinks: `groups/<other>` opened through a link lands at its
+   *  target, outside the subpath the rule names, so the target is denied by
+   *  its own path. A target overlapping the own folder is left out. A second
+   *  lock: only the owner can make such a link. */
+  linkTargets: string[];
+  /** An entry that is a link whose target cannot be established, a groups/
+   *  that cannot be listed, or an entry that cannot be lstat'd (other than
+   *  ENOENT): the shell is withheld (fail closed). */
   unresolvable?: string;
 }
 
@@ -138,12 +200,24 @@ export interface GroupPathPolicyInput {
   tomoHome?: string;
   /** Tomo's state dirs (data/, sessions), denied even when relocated. */
   dataDirs: readonly string[];
-  entry?: Pick<GroupSandboxEntry, "extraRead" | "extraWrite">;
+  /** The group's extra directories, as configured. */
+  entry?: { extraRead: readonly string[]; extraWrite: readonly string[]; deny?: readonly string[] };
+  /** For a group with a `groupPolicies` entry: its directories pass the
+   *  configuration's own check again, against what is on disk now, and the
+   *  sign-ins in the home directory are closed. */
+  checked?: PolicyPlaces;
   /** The group's session key, named when one of its extras is dropped. */
   groupKey?: string;
   /** Overridable for tests. */
   userHome?: string;
   tempDirs?: readonly string[];
+  /** The group's own temp directory in place of the shared ones; null: it could not be made, and there is none. */
+  ownTempDir?: string | null;
+  /** `memory/groups/`: when given, the policy carries {@link OtherGroupMemoryDeny}. */
+  groupsMemoryDir?: string;
+  /** The turn's own folder under `groupsMemoryDir` (`groupMemoryDir` of its
+   *  group); absent when the turn has no single group. */
+  ownGroupMemoryDir?: string;
 }
 
 /** `/private/tmp` and the per-user temp dir, as the kernel sees them. */
@@ -228,6 +302,68 @@ export function protectedLinkTargets(tomoHome: string | undefined): { targets: s
   return { targets };
 }
 
+/**
+ * {@link OtherGroupMemoryDeny} for `groupsDir`, with the real targets of the
+ * entries that are links. Listing groups/ here is not how the rule is scoped
+ * (that is the one rule over the directory); it only finds links, as
+ * {@link protectedLinkTargets} does for Tomo's home. A missing groups/ has
+ * no entries yet.
+ */
+export function otherGroupMemoryDeny(groupsDir: string, ownDir: string | undefined): OtherGroupMemoryDeny {
+  // An own folder that is not one name directly in groups/ carves nothing
+  // out: every folder is denied, the safe reading of a key we did not expect.
+  const ownName = ownDir === undefined ? undefined : basename(ownDir);
+  const ownOk = ownDir !== undefined && dirname(ownDir) === groupsDir && ownName !== "." && ownName !== ".." && ownName !== "";
+  const deny: OtherGroupMemoryDeny = { groupsDir, ...(ownOk ? { ownDir } : {}), linkTargets: [] };
+  let names: string[];
+  try {
+    names = readdirSync(groupsDir);
+  } catch (err) {
+    if (isEnoent(err)) return deny;
+    return { ...deny, unresolvable: `${groupsDir} cannot be listed` };
+  }
+  const own = ownOk ? ownName : undefined;
+  // The own folder as the kernel sees it, to leave out a link target that
+  // overlaps it. Spelled under the resolved groups/, as the profile names it.
+  let ownReal: string | undefined;
+  if (own !== undefined) {
+    try {
+      ownReal = join(realpathSync.native(groupsDir), own);
+    } catch {
+      return { ...deny, unresolvable: `${groupsDir} cannot be resolved` };
+    }
+  }
+  for (const name of names) {
+    // The own folder as a link is left alone: a link to another group's
+    // folder resolves inside groups/ and is denied there; one elsewhere
+    // opens what the rest of the profile allows there.
+    if (name === own) continue;
+    const entry = join(groupsDir, name);
+    let link: boolean;
+    try {
+      link = lstatSync(entry).isSymbolicLink();
+    } catch (err) {
+      // Only ENOENT means it went away since readdir; anything else means
+      // we cannot say what it is (fail closed).
+      if (isEnoent(err)) continue;
+      return { ...deny, unresolvable: `${entry} cannot be examined` };
+    }
+    if (!link) continue;
+    let target: string;
+    try {
+      target = realpathSync.native(entry);
+    } catch {
+      return { ...deny, unresolvable: `${entry} is a symlink whose target cannot be resolved` };
+    }
+    // Another group's entry that is, holds or lies in the own folder: not
+    // denied, or the turn would lose its own folder. What else such a
+    // target holds under groups/ is still inside the rule.
+    if (ownReal !== undefined && (isInsideExact(target, ownReal) || isInsideExact(ownReal, target))) continue;
+    deny.linkTargets.push(target);
+  }
+  return deny;
+}
+
 /** Group + extra pairs already warned about: the policy is rebuilt on every
  *  guarded call, so the warning goes out once per process. */
 const warnedInvalidExtras = new Set<string>();
@@ -245,6 +381,43 @@ function warnInvalidExtra(groupKey: string | undefined, extra: string): void {
   log.warn({ group: groupKey, extra }, "Ignoring a groupSandbox extra path: not a directory a group can be granted (/, the home directory, relative, or with ..)");
 }
 
+
+/**
+ * Where the links in the workspace's own `.claude/` lead (a skill kept in a
+ * shared folder), and the links in there in turn: what lies at the end is
+ * loaded, and run, as if it lay here.
+ */
+function linkedFromClaudeFolder(dir: string, workspaceDir: string): { ends: string[]; links: string[] } {
+  const out: { ends: string[]; links: string[] } = { ends: [], links: [] };
+  const seen = new Set<string>();
+  const walk = (at: string, depth: number): void => {
+    if (seen.size >= 500 || seen.has(at)) return;
+    seen.add(at);
+    let entries: Dirent[];
+    try { entries = readdirSync(at, { withFileTypes: true }); } catch { return; }
+    for (const e of entries) {
+      const path = join(at, e.name);
+      if (e.isSymbolicLink()) {
+        const way = placesOnTheWay(path);
+        const end = way.at(-1)!;
+        out.links.push(...way.slice(0, -1));
+        // Not the workspace itself or above it: that would close all of it.
+        if (isInside(workspaceDir, end)) continue;
+        out.ends.push(end);
+        if (depth > 0) walk(end, depth - 1);
+      } else if (e.isDirectory() && depth > 0) walk(path, depth - 1);
+    }
+  };
+  walk(dir, 3);
+  return out;
+}
+
+/** Files that may be links: where they lead, and the links on the way. */
+function endsOf(files: readonly string[]): { ends: string[]; links: string[] } {
+  const ways = files.map(placesOnTheWay).filter((way) => way.length > 1);
+  return { ends: ways.map((way) => way.at(-1)!), links: ways.flatMap((way) => way.slice(0, -1)) };
+}
+
 export function groupPathPolicy(input: GroupPathPolicyInput): GroupPathPolicy {
   const home = input.userHome ?? homedir();
   const links = protectedLinkTargets(input.tomoHome);
@@ -255,15 +428,35 @@ export function groupPathPolicy(input: GroupPathPolicyInput): GroupPathPolicy {
     }
     return !reachesTomoHome(expandTilde(p), input.tomoHome, input.workspaceDir);
   };
-  const extraRead = (input.entry?.extraRead ?? []).filter(keep).map(expandTilde);
-  const extraWrite = (input.entry?.extraWrite ?? []).filter(keep).map(expandTilde);
+  // Checked when the configuration was read, and again now: a link may have been moved since.
+  const passes = (access: "read" | "write") => (p: string) => {
+    const problem = input.checked ? policyPathProblem(p, access, input.checked) : null;
+    if (problem) warnInvalidExtra(input.groupKey, p);
+    return problem === null;
+  };
+  const extraRead = (input.entry?.extraRead ?? []).filter(keep).filter(passes("read")).map(expandTilde);
+  const extraWrite = (input.entry?.extraWrite ?? []).filter(keep).filter(passes("write")).map(expandTilde);
+  const fromClaude = linkedFromClaudeFolder(join(input.workspaceDir, CLAUDE_FOLDER), realOrSpelled(input.workspaceDir));
+  const tempDirs = input.ownTempDir !== undefined ? (input.ownTempDir === null ? [] : [input.ownTempDir]) : input.tempDirs ?? defaultTempDirs();
+  const tempPrefix = input.ownTempDir === undefined ? null : groupTempPrefix(input.ownTempDir);
+  const writeDirs = ["/dev", ...tempDirs, input.workspaceDir, ...extraWrite];
+  const above: string[] = [];
+  for (let at = dirname(input.workspaceDir); at !== dirname(at); at = dirname(at)) {
+    if (writeDirs.some((dir) => isInside(realOrSpelled(at), realOrSpelled(dir)))) above.push(at);
+  }
+  const loadedFiles = [
+    ...[input.workspaceDir, ...above].flatMap((dir) => CLI_LOADED_FILES.map((name) => join(dir, name))),
+    ...PROMPT_FILES.map((name) => join(input.workspaceDir, name)),
+  ];
+  const loadedEnds = endsOf(loadedFiles);
+  const underClaude = (dir: string) => foldPath(dir).split("/").includes(CLAUDE_FOLDER);
   return {
     readDirs: [...SYSTEM_READ_DIRS, ...extraRead],
     // Nothing from the owner's home: a login shell's start-up files can export
     // credentials, so the group shell is started without them (`zsh -f`), and
     // git is pointed away from ~/.gitconfig (GIT_CONFIG_GLOBAL=/dev/null).
     readFiles: [],
-    writeDirs: ["/dev", ...(input.tempDirs ?? defaultTempDirs()), input.workspaceDir, ...extraWrite],
+    writeDirs,
     // FIXED PATHS, never an enumeration of what exists now: a deny list built
     // from `readdir` misses whatever is created after it is built. Everything
     // else under Tomo's home is out of reach because nothing grants it (the
@@ -279,21 +472,42 @@ export function groupPathPolicy(input: GroupPathPolicyInput): GroupPathPolicy {
       join(home, "Library", "Keychains"),
       join(home, ".ssh"),
       ...links.targets,
+      // Closed also inside a directory the owner listed: other conversations' command output.
+      ...(input.ownTempDir === undefined ? [] : sharedCliTempDirs().filter((dir) => !(input.ownTempDir && isInside(input.ownTempDir, realOrSpelled(dir))))),
+      ...(input.checked ? signInPaths(home) : []),
+      ...(input.entry?.deny ?? []).map(expandTilde),
     ],
     denyPrefixes: input.tomoHome ? TOMO_HOME_DENY_PREFIXES.map((name) => join(input.tomoHome!, name)) : [],
     // memory/ (the private dir's parent) is written by the memory tools, which
     // run in the harness, not in this shell. A group shell that could write it
     // would put its words into the shared core, which goes into the owner's prompt.
-    writeDenyDirs: [dirname(input.privateDir), input.homeSceneDir, join(input.workspaceDir, ".claude")],
+    // .git: the CLI runs git in the workspace itself, outside the sandbox, and
+    // git what a repository's config names. (One in a folder is the group's.)
+    // For a group with a policy, also what Tomo runs or loads from inside the
+    // workspace: a server's script there.
+    writeDenyDirs: [dirname(input.privateDir), input.homeSceneDir, join(input.workspaceDir, ".claude"), join(input.workspaceDir, ".git"),
+      ...fromClaude.ends,
+      ...(input.checked ? input.checked.runsLater.filter((dir) => pathWithin(dir, input.checked!.workspaceDir) && !pathWithin(input.checked!.workspaceDir, dir)) : [])],
+    writeDenyLinks: [...fromClaude.links, ...loadedEnds.links.filter((link) => !loadedFiles.includes(link))],
+    // Read into the owner's own sessions with no tool call; the servers
+    // `.mcp.json` names are started, unsandboxed.
+    writeDenyFiles: [...loadedFiles, ...loadedEnds.ends],
+    // The CLI finds a skill in `<any folder>/.claude/skills/` once a file
+    // beside it is touched, and runs the commands in it itself, outside the
+    // sandbox and past every gate. Anywhere, not only in the workspace: a
+    // folder made elsewhere can be moved in, and the rename names only the
+    // folder above it.
+    writeDenyFolder: { name: CLAUDE_FOLDER, within: writeDirs.map(realOrSpelled).filter(underClaude) },
+    ...(input.ownTempDir ? { tempDir: input.ownTempDir } : {}),
+    ...(tempPrefix ? { otherTemps: { prefix: tempPrefix, ...(input.ownTempDir ? { own: input.ownTempDir } : {}) } } : {}),
     ...(links.unresolvable ? { unresolvable: links.unresolvable } : {}),
+    ...(input.groupsMemoryDir !== undefined ? { otherGroupMemory: otherGroupMemoryDeny(input.groupsMemoryDir, input.ownGroupMemoryDir) } : {}),
   };
 }
 
 // ---------------------------------------------------------------------------
 // The file-tool side
 // ---------------------------------------------------------------------------
-
-const READ_TOOLS: ReadonlySet<string> = new Set(["Read"]);
 
 /**
  * `p` as spelled (absolute) and as the kernel resolves it; null when it cannot
@@ -349,6 +563,8 @@ export interface ResolvedGroupPathPolicy {
   deny: string[];
   denyPrefixes: string[];
   writeDeny: string[];
+  writeDenyFolder?: { name: string; within: string[] };
+  otherTemps?: { prefix: string; own?: string };
 }
 
 export function resolveGroupPathPolicy(policy: GroupPathPolicy, cwd: string): ResolvedGroupPathPolicy {
@@ -358,8 +574,17 @@ export function resolveGroupPathPolicy(policy: GroupPathPolicy, cwd: string): Re
     write: resolvedAllowDirs(policy.writeDirs, cwd),
     deny: resolvedDenyDirs(policy.denyDirs, cwd),
     denyPrefixes: policy.denyPrefixes.flatMap((p) => resolvedDenyDirs([dirname(p)], cwd).map((d) => foldPath(join(d, basename(p))))),
-    writeDeny: resolvedDenyDirs(policy.writeDenyDirs, cwd),
+    writeDeny: resolvedDenyDirs([...policy.writeDenyDirs, ...(policy.writeDenyFiles ?? [])], cwd),
+    ...(policy.writeDenyFolder ? { writeDenyFolder: policy.writeDenyFolder } : {}),
+    ...(policy.otherTemps ? { otherTemps: policy.otherTemps } : {}),
   };
+}
+
+/** In another group's temp directory, as spelled OR as resolved? */
+function hitsOtherTemp(p: { spelled: string; real: string }, temps: ResolvedGroupPathPolicy["otherTemps"]): boolean {
+  if (!temps) return false;
+  const prefix = foldPath(temps.prefix);
+  return [p.spelled, p.real].some((at) => foldPath(at).startsWith(prefix) && !(temps.own !== undefined && isInside(at, temps.own)));
 }
 
 /** Starts with a denied prefix, as spelled OR as resolved? Case-folded, like
@@ -374,59 +599,63 @@ function hitsDenyPrefix(p: { spelled: string; real: string }, prefixes: readonly
 function readDenial(p: string, cwd: string, r: ResolvedGroupPathPolicy): string | null {
   const s = spellingsOf(p, cwd);
   if (s === null) return `${p} could not be resolved`;
-  if (hitsDeny(s, r.deny) || hitsDenyPrefix(s, r.denyPrefixes)) return `${p} is never readable from a group turn`;
+  if (hitsDeny(s, r.deny) || hitsDenyPrefix(s, r.denyPrefixes) || hitsOtherTemp(s, r.otherTemps)) return `${p} is never readable from a group turn`;
   if (!inAllow(s, r.read, r.readFiles)) return `${p} is outside what this group may read`;
   return null;
+}
+
+/** Does `path` lie in a folder called `folder.name`, not counting the way to one of `folder.within`? */
+function inNamedFolder(path: string, folder: { name: string; within: string[] }): boolean {
+  const base = folder.within.filter((dir) => isInside(path, dir)).sort((a, b) => b.length - a.length)[0] ?? "";
+  return foldPath(path.slice(base.length)).split("/").includes(folder.name);
 }
 
 function writeDenial(p: string, cwd: string, r: ResolvedGroupPathPolicy): string | null {
   const s = spellingsOf(p, cwd);
   if (s === null) return `${p} could not be resolved`;
-  if (hitsDeny(s, r.deny) || hitsDenyPrefix(s, r.denyPrefixes) || hitsDeny(s, r.writeDeny)) return `${p} is never writable from a group turn`;
+  if (hitsDeny(s, r.deny) || hitsDenyPrefix(s, r.denyPrefixes) || hitsOtherTemp(s, r.otherTemps) || hitsDeny(s, r.writeDeny)) return `${p} is never writable from a group turn`;
+  if (r.writeDenyFolder && [s.spelled, s.real].some((at) => inNamedFolder(at, r.writeDenyFolder!))) {
+    return `${p} is in a ${r.writeDenyFolder.name} folder, which is never writable from a group turn`;
+  }
   // Nor is a directory ABOVE a denied path: overwriting or replacing it would
   // move the protected tree out from under its name.
-  if ([...r.deny, ...r.writeDeny].some((d) => isInside(d, s.spelled) || isInside(d, s.real))) return `${p} contains a protected path and is not writable from a group turn`;
+  if ([...r.deny, ...r.writeDeny, ...(r.otherTemps ? [r.otherTemps.prefix] : [])].some((d) => isInside(d, s.spelled) || isInside(d, s.real))) return `${p} contains a protected path and is not writable from a group turn`;
   if (!inAllow(s, r.write)) return `${p} is outside what this group may write`;
   return null;
 }
 
 /**
  * Why this file-tool call is refused on a (sandboxed) group turn, or null when
- * the group policy allows it. Bash is the sandbox profile's job, not this one's.
+ * the group policy allows it. The shell is the sandbox profile's job, not this
+ * one's. By the call's `kind`:
  *
- * - Read: the path must be readable.
- * - Edit / Write / MultiEdit / NotebookEdit: the path must be writable.
- * - Glob / Grep / LS: the search's effective root must be readable, and no
- *   permanent deny may sit at, inside or above it (the same structural rule as
- *   `barredSearch`).
+ * - `read`: the path must be readable.
+ * - `write` (Edit / Write / MultiEdit / NotebookEdit): the path must be writable.
+ * - `glob` / `grep` / `list`: the search's effective root must be readable,
+ *   and no permanent deny may sit at, inside or above it (the same structural
+ *   rule as `barredSearch`).
  * - send_message: every `MEDIA:` / `STICKER:` path must be readable — the
  *   attachment IS a read.
  */
-export function groupPathDenial(
-  toolName: string,
-  toolInput: unknown,
-  cwd: string,
-  policy: GroupPathPolicy,
-): string | null {
-  const ti = toolInput && typeof toolInput === "object" ? toolInput as Record<string, unknown> : {};
-  const pathTool = READ_TOOLS.has(toolName) || FILE_WRITE_TOOLS.has(toolName);
-  const isSearch = SEARCH_TOOLS.has(toolName);
-  if (!pathTool && !isSearch && toolName !== SEND_MESSAGE_TOOL) return null;
+export function callGroupPathDenial(call: ToolCall, cwd: string, policy: GroupPathPolicy): string | null {
+  const pathTool = call.kind === "read" || call.kind === "write";
+  const isSearch = isSearchCall(call);
+  const isMessage = isSendMessageCall(call);
+  if (!pathTool && !isSearch && !isMessage) return null;
   if (policy.unresolvable) return `the sandbox for this turn cannot be established (${policy.unresolvable})`;
   const r = resolveGroupPathPolicy(policy, cwd);
-  if (pathTool) {
-    const p = filePathOf(toolName, ti);
-    if (typeof p !== "string") return null;
-    return FILE_WRITE_TOOLS.has(toolName) ? writeDenial(p, cwd, r) : readDenial(p, cwd, r);
+  if (call.kind === "read" || call.kind === "write") {
+    if (typeof call.path !== "string") return null;
+    return call.kind === "write" ? writeDenial(call.path, cwd, r) : readDenial(call.path, cwd, r);
   }
-  if (isSearch) {
-    if (barredSearch(toolName, toolInput, { cwd, barredDirs: [...policy.denyDirs, ...policy.denyPrefixes] })) {
+  if (isSearchCall(call)) {
+    if (callIsBarredSearch(call, { cwd, barredDirs: [...policy.denyDirs, ...policy.denyPrefixes, ...(policy.otherTemps ? [policy.otherTemps.prefix] : [])] })) {
       return "the search would reach a directory that is never readable from a group turn";
     }
-    return readDenial(effectiveSearchRoot(toolName, toolInput, cwd), cwd, r);
+    return readDenial(effectiveSearchRoot(call, cwd), cwd, r);
   }
-  const message = ti.message;
-  if (typeof message !== "string") return null;
+  const message = messageOf(call);
+  if (message === undefined) return null;
   for (const p of attachmentPathsIn(message)) {
     const denial = readDenial(p, cwd, r);
     if (denial) return `an attachment is not readable: ${denial}`;
@@ -434,9 +663,19 @@ export function groupPathDenial(
   return null;
 }
 
-/** Denial text for a file-tool call the group policy refuses. */
-export function groupPathDenialReason(detail: string): string {
-  return `Not available on this turn: ${detail}. A group turn can read the workspace (except memory/private/, secrets/ and ${SHELF_DIR}/) and write it (except memory/, which the memory tools write, secrets/, ${SHELF_DIR}/, home/ and .claude/), read system directories, and use the temp dirs; anything else needs the owner to add it to this group's sandbox config. Do not retry with a different spelling of the path.`;
+/** {@link callGroupPathDenial} for a Claude tool call (`"Read"`, `{ file_path }`). */
+export function groupPathDenial(
+  toolName: string,
+  toolInput: unknown,
+  cwd: string,
+  policy: GroupPathPolicy,
+): string | null {
+  return callGroupPathDenial(claudeToolCall(toolName, toolInput), cwd, policy);
+}
+
+/** Denial text for a file-tool call the group policy refuses. `tempDir`: the policy's, when the group has its own. */
+export function groupPathDenialReason(detail: string, tempDir?: string): string {
+  return `Not available on this turn: ${detail}. A group turn can read the workspace (except memory/private/, secrets/ and ${SHELF_DIR}/) and write it (except memory/, which the memory tools write, secrets/, ${SHELF_DIR}/, home/, .git/, any .claude/ folder, .mcp.json, and the files loaded into every conversation such as CLAUDE.md, AGENTS.md and SOUL.md), read system directories, and use ${tempDir === undefined ? "the temp dirs" : `its own temp dir (${tempDir}, $TMPDIR in the shell) but not /tmp`}; anything else needs the owner to add it to this group's sandbox config. Do not retry with a different spelling of the path.`;
 }
 
 /**

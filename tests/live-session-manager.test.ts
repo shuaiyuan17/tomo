@@ -4,6 +4,8 @@ import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { createRequire } from "node:module";
 const require = createRequire(import.meta.url);
+import type { RuntimeSession } from "../src/runtime/session.js";
+import type { ClaudeSessionRuntime } from "../src/agent/claude-runtime.js";
 
 // ---------------------------------------------------------------------------
 // Module mocks — a controllable LiveSession double so the manager's lifecycle
@@ -80,6 +82,9 @@ const { mockState } = vi.hoisted(() => ({
 
 vi.mock("../src/agent/live-session.js", () => {
   class FakeLiveSession implements FakeSession {
+    // RuntimeSession's capability groups, as the real LiveSession: its own methods.
+    get tasks() { return this; }
+    get tooling() { return this; }
     key: string;
     closed = false;
     busy = false;
@@ -3516,5 +3521,213 @@ describe("Claude subscription selection at a turn boundary", () => {
       await expect(turn).rejects.toThrow("quota");
       expect(sent).toEqual(["primary"]);
     }
+
+// A runtime whose sessions have the required core only: no `tasks`, no
+// `tooling`. Every capability call site in the manager takes its fallback.
+describe("a session without the optional capabilities (no background tasks, no tooling)", () => {
+  class BareSession implements RuntimeSession {
+    closed = false;
+    busy = false;
+    lastResult: RuntimeSession["lastResult"] = null;
+    compactedSinceLastResult = false;
+    lastActivity = Date.now();
+    sent: string[] = [];
+    stops = 0;
+    interruptedWith: Error | null = null;
+    async send(options: { text: string }) { this.sent.push(options.text); return "ok"; }
+    async steer(options: { text: string }) { this.sent.push(options.text); return "steered"; }
+    async stop() { this.stops++; return true; }
+    interrupt(err: Error) { this.interruptedWith = err; this.closed = true; }
+    close() { this.closed = true; }
+    whenClosed() { return Promise.resolve(); }
+    whenEventLoopDone() { return Promise.resolve(); }
+    isAlive() { return !this.closed; }
+    isBusy() { return this.busy; }
+    isInteractiveTurn() { return false; }
+    getSessionId() { return "bare-1"; }
+    takeUndeliveredReply() { return false; }
+    waitForIdle() { return Promise.resolve(); }
+    waitForTurnStart() { return Promise.resolve(true); }
+    noteActivity() { this.lastActivity = Date.now(); }
+    lastActivityAt() { return this.lastActivity; }
+    steeredRequestCount() { return 0; }
+  }
+
+  function bareManager(overrides: Partial<Deps> = {}) {
+    const opened: BareSession[] = [];
+    const runtime: ClaudeSessionRuntime = {
+      name: "bare",
+      prepareResume: () => {},
+      open: () => { const session = new BareSession(); opened.push(session); return session; },
+    };
+    return { manager: new LiveSessionManager(makeDeps(overrides), runtime), opened };
+  }
+  const warnings = () => [...vi.mocked(log.warn).mock.calls, ...vi.mocked(log.error).mock.calls].map(([, message]) => message);
+
+  // The order the manager promises its runtime (claude-runtime.ts): the
+  // runtime's record is repaired before the first await, and the session is
+  // opened after the last one.
+  it("prepares a resume before the external MCP setup and the usage baseline, and opens the session after both", async () => {
+    const order: string[] = [];
+    const runtime: ClaudeSessionRuntime = {
+      name: "ordered",
+      prepareResume: ({ key, resumeId }) => { order.push(`prepareResume ${key} ${resumeId}`); },
+      open: ({ resumeId }) => { order.push(`open ${resumeId}`); return new BareSession(); },
+    };
+    const manager = new LiveSessionManager(makeDeps({
+      // Each read of the stored id queues a microtask: one that runs before
+      // prepareResume means the manager yielded between choosing the session
+      // to resume and repairing it.
+      getSdkSessionId: () => { order.push("getSdkSessionId"); queueMicrotask(() => order.push("yield")); return "stored-1"; },
+      buildExternalMcpServers: async () => { order.push("buildExternalMcpServers"); await Promise.resolve(); order.push("buildExternalMcpServers done"); return {}; },
+      getUsageBaseline: async () => { order.push("getUsageBaseline"); await Promise.resolve(); order.push("getUsageBaseline done"); return undefined; },
+    }), runtime);
+
+    await expect(manager.runWithRetry({ key: "telegram:1", prompt: "hello" })).resolves.toBe("ok");
+
+    const prepared = order.indexOf("prepareResume telegram:1 stored-1");
+    expect(order[prepared - 1]).toBe("getSdkSessionId");
+    // Nothing but id reads (and their microtasks) before it: no MCP setup, no baseline.
+    expect(order.slice(0, prepared).filter((step) => step !== "yield" && step !== "getSdkSessionId")).toEqual([]);
+    expect(order.slice(prepared).filter((step) => step !== "yield" && step !== "getSdkSessionId")).toEqual([
+      "prepareResume telegram:1 stored-1",
+      "buildExternalMcpServers", "buildExternalMcpServers done",
+      "getUsageBaseline", "getUsageBaseline done",
+      "open stored-1",
+    ]);
+    expect(order.filter((step) => step.startsWith("prepareResume"))).toHaveLength(1);
+  });
+
+  it("does not prepare a resume for a conversation with no stored session", async () => {
+    const order: string[] = [];
+    const runtime: ClaudeSessionRuntime = {
+      name: "ordered",
+      prepareResume: () => { order.push("prepareResume"); },
+      open: () => { order.push("open"); return new BareSession(); },
+    };
+    const manager = new LiveSessionManager(makeDeps({
+      buildExternalMcpServers: async () => { order.push("buildExternalMcpServers"); return {}; },
+    }), runtime);
+
+    await manager.runWithRetry({ key: "telegram:1", prompt: "hello" });
+
+    expect(order).toEqual(["buildExternalMcpServers", "open"]);
+  });
+
+  it("runs a turn, and the pre-turn MCP and skills checks of the next one are skipped without a warning", async () => {
+    const { mkdtempSync, mkdirSync, writeFileSync, rmSync } = require("node:fs") as typeof import("node:fs");
+    const { join } = require("node:path") as typeof import("node:path");
+    const workspace = mkdtempSync(join(require("node:os").tmpdir(), "tomo-lsm-bare-"));
+    const addSkill = (name: string) => {
+      mkdirSync(join(workspace, ".claude", "skills", name), { recursive: true });
+      writeFileSync(join(workspace, ".claude", "skills", name, "SKILL.md"), `---\nname: ${name}\n---\n`);
+    };
+    try {
+      addSkill("one");
+      mockConfig.workspaceDir = workspace;
+      const { manager, opened } = bareManager();
+      await expect(manager.runWithRetry({ key: "telegram:1", prompt: "first" })).resolves.toBe("ok");
+      // Past its first turn, with the skills folder changed: a session with tooling would reload here.
+      opened[0].lastResult = { ok: true } as unknown as RuntimeSession["lastResult"];
+      addSkill("two");
+      await expect(manager.runWithRetry({ key: "telegram:1", prompt: "second" })).resolves.toBe("ok");
+      expect(opened).toHaveLength(1);
+      expect(opened[0].sent).toEqual(["first", "second"]);
+      expect(warnings()).toEqual([]);
+    } finally { rmSync(workspace, { recursive: true, force: true }); }
+  });
+
+  it("is reaped when idle and retired on a prompt change at once, with no background work to wait for", async () => {
+    mockState.groupCompactStyle = "sdk";
+    let identity = "v1";
+    const key = "telegram:-100";
+    const { manager, opened } = bareManager({ buildIdentityPrompt: () => identity });
+    const first = await manager.getOrCreateLiveSession(key);
+    expect(manager.backgroundState(key)).toEqual({ activeBackgroundTasks: 0, awaitingTaskReport: false, backgroundingInFlight: 0 });
+
+    identity = "v2";
+    const second = await manager.getOrCreateLiveSession(key);
+    expect(first.isAlive()).toBe(false);
+    expect(second).not.toBe(first);
+    expect(opened).toHaveLength(2);
+
+    expect(manager.reapIdleSessions(opened[1].lastActivityAt() + 60 * 60 * 1000)).toEqual([key]);
+    expect(second.isAlive()).toBe(false);
+    expect(warnings()).toEqual([]);
+  });
+
+  it("answers the task, MCP and skills calls with their empty answers", async () => {
+    const key = "dm:owner";
+    const { manager, opened } = bareManager();
+    await manager.getOrCreateLiveSession(key);
+
+    expect(await manager.stopTask(key, "t1")).toBe(false);
+    expect(await manager.backgroundTask(key, "tool-1")).toBe(false);
+    expect(manager.backgroundState(key).backgroundingInFlight).toBe(0);
+    expect(await manager.taskOutput(key, "t1")).toBeUndefined();
+    expect(manager.toolCommand(key, "tool-1")).toBeUndefined();
+
+    expect(await manager.readMcpStatus(key)).toBeNull();
+    expect(await manager.readMcpStatuses()).toEqual([{ key, connections: null }]);
+    expect(await manager.readSkills(key)).toBeNull();
+    expect(await manager.reconnectMcpServer(key, "notion")).toBe("failed");
+    expect(manager.hasTurnInFlight(key)).toBe(false);
+
+    // A hot-mount finds a session it cannot update: counted as unsupported, nothing mounted.
+    await expect(manager.hotMountExternalMcpServer("notion", { type: "http", url: "https://example.test/mcp" })).resolves.toBeUndefined();
+    expect(manager.mountedExternalMcpServers(key).size).toBe(0);
+    expect(vi.mocked(log.warn)).toHaveBeenCalledWith({ serverName: "notion", sessions: 1 },
+      "Agent SDK does not support live MCP updates; a later session will mount the server");
+    expect(opened[0].isAlive()).toBe(true);
+  });
+
+  it("stops a running turn softly, closes on /new, and closes everything at shutdown", async () => {
+    const { manager, opened } = bareManager();
+    await manager.getOrCreateLiveSession("dm:owner");
+    expect(await manager.stopTurn("dm:owner")).toBe(false);
+    opened[0].busy = true;
+    expect(await manager.stopTurn("dm:owner")).toBe(true);
+    expect(opened[0].stops).toBe(1);
+    expect(opened[0].isAlive()).toBe(true);
+    opened[0].busy = false;
+
+    manager.closeForNewSession("dm:owner");
+    expect(opened[0].isAlive()).toBe(false);
+    expect(opened[0].interruptedWith?.message).toBe("Turn stopped by /new.");
+    expect(manager.isAlive("dm:owner")).toBe(false);
+
+    await manager.getOrCreateLiveSession("telegram:-5");
+    await manager.stop();
+    expect(opened[1].isAlive()).toBe(false);
+    await expect(manager.runWithRetry({ key: "telegram:-5", prompt: "late" })).resolves.toBe(SHUTDOWN_NOT_PROCESSED);
+  });
+});
+
+describe("LiveSessionManager: the runtime of a published session", () => {
+  const runtimeOf = (manager: LiveSessionManager) => (manager as unknown as { runtimeOf: WeakMap<object, string> }).runtimeOf;
+
+  it("is Claude for every session it publishes, and the link is stored as before", async () => {
+    const deps = makeDeps();
+    const manager = new LiveSessionManager(deps);
+    await manager.runWithRetry({ key: "telegram:1", prompt: "hi" });
+    await manager.runWithRetry({ key: "dm:owner", prompt: "hi" });
+    expect(mockState.instances).toHaveLength(2);
+    for (const session of mockState.instances) expect(runtimeOf(manager).get(session)).toBe("claude");
+    // No runtime argument: the registry writes a Claude link exactly as it did.
+    expect(vi.mocked(deps.setSdkSessionId).mock.calls.map(([key, id]) => [key, id])).toEqual([["telegram:1", "sdk-1"], ["dm:owner", "sdk-1"]]);
+    expect(vi.mocked(deps.setSdkSessionId).mock.calls.every((call) => call.length <= 3)).toBe(true);
+    await manager.stop();
+  });
+
+  it("is not recorded for a session discarded instead of published", async () => {
+    const deps = makeDeps();
+    const manager = new LiveSessionManager(deps);
+    // Shutdown begins while the session is being built.
+    deps.buildExternalMcpServers = vi.fn(async () => { (manager as unknown as { stopping: boolean }).stopping = true; return {}; });
+    await expect(manager.runWithRetry({ key: "telegram:1", prompt: "hi" })).resolves.toBe(SHUTDOWN_NOT_PROCESSED);
+    expect(mockState.instances).toHaveLength(1);
+    expect(mockState.instances[0].isAlive()).toBe(false);
+    expect(runtimeOf(manager).has(mockState.instances[0])).toBe(false);
+    expect(manager.hasLiveSession("telegram:1")).toBe(false);
   });
 });

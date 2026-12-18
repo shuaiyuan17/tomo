@@ -2,8 +2,8 @@ import { fileURLToPath } from "node:url";
 import { configDefaults, defineConfig } from "vitest/config";
 
 /**
- * Deliberately minimal: everything but `env`, the HOME-isolating setup file,
- * one `exclude` entry and the web UI's `@` alias is vitest's default.
+ * Deliberately minimal: everything but `env`, the two setup files (HOME, temp
+ * dir), one `exclude` entry and the web UI's `@` alias is vitest's default.
  */
 export default defineConfig({
   // The web UI's shadcn imports (`@/components/...`), as in web/vite.config.ts,
@@ -17,6 +17,8 @@ export default defineConfig({
     // A temp HOME per test file, so no test can reach the developer's real
     // ~/.tomo — see the file for why.
     setupFiles: ["./tests/setup/isolate-home.ts"],
+    // A temp dir for the whole run, removed when it ends: see the file.
+    globalSetup: ["./tests/setup/run-temp-root.ts"],
     env: {
       // Tell src/logger.ts to log through an in-process destination instead of
       // building a pino transport. A transport is a worker thread plus a

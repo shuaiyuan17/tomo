@@ -3,6 +3,7 @@ import { log } from "../logger.js";
 import { localDateFolder, localTimeStamp, sanitize, writeWithoutOverwrite } from "./attachment-write.js";
 import { documentMimeToExt, MAX_DOCUMENT_BYTES } from "./documentStore.js";
 import { neutralizeMarkerDelimiters } from "./text-utils.js";
+import { findFfmpeg } from "../ffmpeg.js";
 
 /**
  * Third inbound attachment path, alongside images (imageStore.ts) and
@@ -30,9 +31,10 @@ import { neutralizeMarkerDelimiters } from "./text-utils.js";
  */
 
 /**
- * Size cap for stored files. Deliberately the same number as
- * {@link MAX_DOCUMENT_BYTES} (32 MB) — one cap to reason about across all
- * inbound attachment paths, even though nothing here is sent to the API.
+ * Size cap for a file handled whole, as a buffer in memory ({@link saveInboundFile},
+ * the files the agent sends to the web page). What may be KEPT is a separate,
+ * much larger limit, for files that never pass through memory: see
+ * inbound-storage.ts.
  */
 export const MAX_FILE_BYTES = MAX_DOCUMENT_BYTES;
 
@@ -40,8 +42,16 @@ export const MAX_FILE_BYTES = MAX_DOCUMENT_BYTES;
 export type FileNoticeStatus =
   /** Bytes are on disk at `savedPath`. */
   | "saved"
-  /** Over {@link MAX_FILE_BYTES}; nothing was written. */
+  /** Over the limit (`limitBytes`, else {@link MAX_FILE_BYTES}); nothing was written. */
   | "too-large"
+  /** The messaging service does not let Tomo download a file this large (`limitBytes`); nothing was fetched. */
+  | "source-limit"
+  /** Keeping it would leave too little free disk space; nothing was written. */
+  | "no-space"
+  /** The chat has stored its share for today (`limitBytes`); nothing was written. */
+  | "over-day-limit"
+  /** Not complete on disk yet; the channel is watching and will send it as a follow-up. */
+  | "downloading"
   /** Inbound attachment storage is turned off (no baseDir configured). */
   | "storage-disabled"
   /** A read/write error; already logged. */
@@ -94,8 +104,10 @@ export interface SavedFileNotice {
    * read the fallback as a positive identification.
    */
   mimeUnknown?: boolean;
-  /** The limit a `too-large` attachment is over. Defaults to {@link MAX_FILE_BYTES}. */
+  /** The limit a `too-large` (default {@link MAX_FILE_BYTES}) or `over-day-limit` or `source-limit` attachment is over. */
   limitBytes?: number;
+  /** Free disk space when a file was refused for `no-space`, if it could be read. */
+  freeBytes?: number;
   status: FileNoticeStatus;
 }
 
@@ -297,6 +309,14 @@ function describeNotice(notice: SavedFileNotice): string {
       return `${head} saved to ${notice.savedPath}`;
     case "too-large":
       return `${head} NOT saved — over the ${formatBytes(notice.limitBytes ?? MAX_FILE_BYTES)} limit`;
+    case "source-limit":
+      return `${head} NOT saved — Telegram does not let a bot download a file over ${formatBytes(notice.limitBytes)}, so it has to come another way (iMessage, the web page, a link) or smaller`;
+    case "no-space":
+      return `${head} NOT saved — too little free disk space on this machine${notice.freeBytes === undefined ? "" : ` (${formatBytes(notice.freeBytes)} left)`}, and some is always kept free`;
+    case "over-day-limit":
+      return `${head} NOT saved — this chat has reached its ${formatBytes(notice.limitBytes)} a day of stored files`;
+    case "downloading":
+      return `${head} NOT here yet — still downloading, it will follow in a separate message once received (if nothing more is said within half an hour, it was lost: ask for it again)`;
     case "storage-disabled":
       return `${head} NOT saved — inbound attachment storage is disabled`;
     case "save-failed":
@@ -322,14 +342,25 @@ function describeNotice(notice: SavedFileNotice): string {
  * sent to the API automatically. They are not unreachable — the agent has
  * `Read` and `Bash` and can open the path deliberately, which is the entire
  * point of storing the file.
+ *
+ * A saved video gets one more sentence, because the model cannot open one as
+ * it can a picture: what would let it look inside, or that nothing here can.
  */
-export function formatFileMarker(notices: ReadonlyArray<SavedFileNotice>): string {
+export function formatFileMarker(notices: ReadonlyArray<SavedFileNotice>, ffmpeg: () => string | null = findFfmpeg): string {
   if (notices.length === 0) return "";
   const noun = notices.length === 1 ? "a file" : `${notices.length} files`;
   const body = notices.map(describeNotice).join("; ");
-  const anySaved = notices.some((n) => n.status === "saved" && n.savedPath);
-  const tail = anySaved
-    ? " Contents not attached to this message — open the path if you need them."
-    : " Nothing was stored, so there is no path to open.";
+  const saved = notices.filter((n) => n.status === "saved" && n.savedPath);
+  const video = saved.some((n) => formatMimeToken(n.mimeType).toLowerCase().startsWith("video/"));
+  const tail = saved.length > 0
+    ? ` Contents not attached to this message — open the path if you need them.${video ? videoHint(ffmpeg() !== null) : ""}`
+    : notices.some((n) => n.status === "downloading") ? " There is no path to open yet."
+      : " Nothing was stored, so there is no path to open.";
   return `[Sent ${noun}: ${body}.${tail}]`;
+}
+
+function videoHint(ffmpeg: boolean): string {
+  return ffmpeg
+    ? " To look inside a video, extract frames with ffmpeg and read those; its audio track can be extracted the same way and transcribed."
+    : " ffmpeg is not installed on this machine, so a video's frames and audio cannot be extracted here.";
 }

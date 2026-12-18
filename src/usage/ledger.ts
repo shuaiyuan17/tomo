@@ -139,6 +139,12 @@ export interface UsageLedgerRow {
   /** The SDK session the result belongs to. */
   sdkSessionId?: string;
   /**
+   * The runtime that ran the turn, when it was not Claude: `sdkSessionId` is
+   * then that runtime's own id, `costUsd` is what it reported (0 on a
+   * subscription) and there is no `snapshot`. Absent on every Claude row.
+   */
+  runtime?: "opencode";
+  /**
    * The SDK's cumulative counters at the end of this turn (totals and per
    * model): THE baseline a resume of `sdkSessionId` starts from (see
    * UsageLedger.lastSnapshot). Absent when they cannot be trusted as one (the
@@ -161,6 +167,23 @@ export function forceSummaryLedgerRow(sessionKey: string, u: ForceSummaryUsage, 
     v: USAGE_LEDGER_VERSION, ts, sessionKey,
     ...(taskId ? { source: "task" as const, taskId } : { source: "background" as const }),
     trigger: "force-compact",
+    ...(u.subtype !== "success" ? { subtype: u.subtype } : {}),
+    costUsd: u.costUsd, tokens: u.tokens,
+    ...(u.durationMs !== undefined ? { durationMs: u.durationMs } : {}),
+    ...(u.numTurns !== undefined ? { numTurns: u.numTurns } : {}),
+    ...(u.models ? { models: u.models } : {}),
+  };
+}
+
+/**
+ * The ledger row of one nightly memory check session (memory/verify.ts): a
+ * separate CLI, outside every live session, charged as the owner's background
+ * work (`background`, trigger `memory-verify`) under the owner's DM key. Only
+ * the row: the DM session's own totals are not touched, the call was not in it.
+ */
+export function memoryVerifyLedgerRow(ownerKey: string, u: ForceSummaryUsage, ts: number): UsageLedgerRow {
+  return {
+    v: USAGE_LEDGER_VERSION, ts, sessionKey: ownerKey, source: "background", trigger: "memory-verify",
     ...(u.subtype !== "success" ? { subtype: u.subtype } : {}),
     costUsd: u.costUsd, tokens: u.tokens,
     ...(u.durationMs !== undefined ? { durationMs: u.durationMs } : {}),

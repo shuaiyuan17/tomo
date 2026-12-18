@@ -1,6 +1,6 @@
 /**
  * A task whose turns run in another vendor's agent CLI (Codex through
- * codex-acp, for now), driven over the Agent Client Protocol: Tomo starts
+ * codex-acp, or Google's Antigravity), driven over the Agent Client Protocol: Tomo starts
  * the unmodified CLI, which signs in and talks to its vendor itself. One
  * turn is one `session/prompt`. The task's `task_*` tools reach it as a
  * stdio MCP server (`tomo task-bridge`) whose calls run here, in this
@@ -22,15 +22,20 @@
  *   call's exact shape, a known kind; see decidePermission); every other one
  *   is refused, and the refusal is filed as an update the owner can see.
  *
+ * Antigravity needs more than that, and is always read-only: see
+ * antigravity.ts (a directory of its own per task, and a command run in the
+ * sandbox at every start before anything of the task is sent).
+ *
  * `session/cancel` ends a turn but does not stop a shell command the agent
  * started: an interrupt, a stop and a shutdown all kill the agent's whole
  * process group (an interrupted task's next turn resumes its session).
  */
-import { lstatSync, mkdirSync } from "node:fs";
+import { lstatSync, mkdirSync, realpathSync } from "node:fs";
 import { scratchIdentity } from "./scratch.js";
 import { dirname } from "node:path";
 import { log } from "../../logger.js";
-import type { AcpAgentConfig } from "../../config.js";
+import { acpAgentKind, type AcpAgentConfig } from "../../config.js";
+import { antigravityEnv, antigravityHome, fenceProbe, gitDirsFor, prepareAntigravityHome, type AntigravityHome, type ReportedCall } from "./antigravity.js";
 import { truncate } from "../subsessions/record-helpers.js";
 import { formatReopenEvent } from "../subsessions/prompt.js";
 import { ACP_TRAITS, type BackendRecord, type BackendTurn, type TaskBackend } from "../subsessions/backend.js";
@@ -41,10 +46,12 @@ import type { OpenTaskBridge } from "./task-bridge-server.js";
 
 /** How long a stop waits after SIGTERM before SIGKILL. */
 const KILL_GRACE_MS = 3000;
+/** How long the sandbox check at an agent's start may take. */
+const FENCE_CHECK_MS = 120_000;
 /** A refused step's line on the task's updates is cut at this length. */
 const REFUSAL_LINE_MAX = 200;
 /** What the agent saw of a tool call, by id (a permission request may name only the id). */
-interface ToolCallSeen { kind?: string; title?: string; rawInput?: unknown }
+interface ToolCallSeen { kind?: string; title?: string; rawInput?: unknown; refused?: boolean }
 
 export interface AcpBackendDeps {
   /** The configured agents, read at each start (live config). */
@@ -58,11 +65,15 @@ export interface AcpBackendDeps {
   noteToolUse?(key: string): void;
   /** Open (or reopen, with a fresh token) the task's bridge. */
   openBridge(key: string): Promise<OpenTaskBridge>;
-  /** The fixed sub-session prompt. */
-  systemPrompt(): string;
+  /** The fixed sub-session prompt (`readOnly`: for a task that only reads). */
+  systemPrompt(readOnly: boolean): string;
+  /** `<tomoHome>/data`: where an agent that needs a directory of its own per task gets it. */
+  dataDir: string;
   clientVersion: string;
   /** Same prompt inactivity limit as a local turn. */
   promptIdleMs?: number;
+  /** Tests: the sandbox check's time limit. */
+  fenceCheckMs?: number;
   /** Tests: start the agent another way. */
   start?(spec: AcpSpawnSpec, handlers: AcpHandlers): AcpConnection;
 }
@@ -79,6 +90,10 @@ interface Live {
   /** What goes before the next prompt (the system prompt for an agent that takes none, a reopen recap). */
   preface: string[];
   toolCalls: Map<string, ToolCallSeen>;
+  /** Antigravity: the directories Tomo made for it; its sessions are opened in `home.work`, never in the task's cwd. */
+  home?: AntigravityHome;
+  /** While the sandbox check runs: its tool calls, as reported, and what the agent wrote. */
+  fenceCheck?: { calls: Map<string, ReportedCall>; text: string };
   /** session/load replays history as updates: dropped while it runs. */
   replaying: boolean;
   usage?: { used: number; size: number };
@@ -128,14 +143,18 @@ export class AcpBackend implements TaskBackend {
     const current = this.deps.getRecord(record.id) ?? (record as SubsessionRecord);
     const state = current.acp;
     if (!state) return fail("its acp state (agent, working directory) is missing or unreadable on the record");
-    const agent = this.deps.agents()[state.agent];
-    if (!agent) return fail(`the agent "${state.agent}" is not in acp.agents any more`);
+    const configured = this.deps.agents()[state.agent];
+    if (!configured) return fail(`the agent "${state.agent}" is not in acp.agents any more`);
+    const kind = acpAgentKind(state.agent, configured);
+    if (state.readOnly && !kind) return fail(`Tomo knows no read-only mode for the agent "${state.agent}"`);
+    if (kind === "antigravity" && !state.readOnly) return fail("Antigravity runs only read-only tasks, and this one was started with write access; start a new one");
+    const agent = state.readOnly && kind === "codex" ? { ...configured, sessionOptions: { ...configured.sessionOptions, mode: "read-only" } } : configured;
     let live: Live;
     try {
       live = await this.ensureReady(current, state, agent, turn);
     } catch (err) {
       if (err instanceof StoppedError) return ended(err.reason);
-      return fail(describe(err, this.live.get(record.id)?.conn.stderr));
+      return fail(describe(err, this.live.get(record.id)?.conn.stderr, kind));
     }
     if (live.ended) return ended(live.ended);
     const parts = [...live.preface];
@@ -148,7 +167,10 @@ export class AcpBackend implements TaskBackend {
       if (live.violation) return fail(`${live.violation}; the agent was stopped`);
       // A real completion can race a cancel. Only a cancelled response (or
       // a closed pipe below) belongs to the stop, never a completed turn.
-      if (stopReason === "cancelled" && live.ended) return ended(live.ended);
+      // Antigravity answers "end_turn" when it is told to end mid-turn, so
+      // after a stop nothing it answers counts as done (it changes nothing:
+      // doing that turn again is safe).
+      if (live.ended && (stopReason === "cancelled" || kind === "antigravity")) return ended(live.ended);
       // The prompt went through: what it carried once is not carried again, and a resume needs no instructions.
       live.preface = [];
       delete live.refusedNote;
@@ -156,14 +178,15 @@ export class AcpBackend implements TaskBackend {
         live.prompted = true;
         this.safely(record.id, () => this.deps.updateAcp(record.id, (s) => { s.prompted = true; }));
       }
+      // A refused permission can end the turn (Codex: "cancelled", Antigravity: "end_turn"): the next prompt says what was refused.
+      if (t.refusals.length > 0 && (stopReason === "cancelled" || kind === "antigravity")) live.refusedNote = refusedNote(t.refusals, state);
       switch (stopReason) {
         case "end_turn":
         case "max_tokens":
         case "max_turn_requests":
           return { ok: true };
         case "cancelled":
-          // Not ours: the agent ended its turn on a refused permission (Codex's "reject" cancels the turn).
-          if (t.refusals.length > 0) live.refusedNote = refusedNote(t.refusals, state.cwd);
+          // Not ours: the agent ended its turn on a refused permission.
           return { ok: true };
         case "refusal":
           return { ok: false, failure: { refusal: "refusal", detail: "the agent refused to continue" } };
@@ -172,9 +195,9 @@ export class AcpBackend implements TaskBackend {
       }
     } catch (err) {
       if (live.violation) return fail(`${live.violation}; the agent was stopped`);
-      if (live.ended && err instanceof AcpClosedError) return ended(live.ended);
+      if (live.ended && (err instanceof AcpClosedError || kind === "antigravity")) return ended(live.ended);
       if (!live.conn.alive) this.drop(record.id);
-      return fail(describe(err, live.conn.stderr));
+      return fail(describe(err, live.conn.stderr, kind));
     } finally {
       if (live.turn === t) delete live.turn;
       this.settleIdle(record.id);
@@ -307,12 +330,14 @@ export class AcpBackend implements TaskBackend {
     try {
       await setup;
     } catch (err) {
+      if (created.violation) throw new SetupError(`${created.violation}; the agent was stopped`);
       if (created.ended) throw new StoppedError(created.ended);
       await this.end(record.id, KILL_GRACE_MS);
       throw err;
     } finally {
       delete created.starting;
     }
+    if (created.violation) throw new SetupError(`${created.violation}; the agent was stopped`);
     if (created.ended) throw new StoppedError(created.ended);
     return created;
   }
@@ -342,8 +367,17 @@ export class AcpBackend implements TaskBackend {
   private async spawn(record: SubsessionRecord, state: AcpTaskState, agent: AcpAgentConfig, token: Opening): Promise<Live> {
     const id = record.id;
     let bridge: OpenTaskBridge;
+    let home: AntigravityHome | undefined;
     try {
       if (state.scratch) this.makeScratch(id, state);
+      if (acpAgentKind(state.agent, agent) === "antigravity") {
+        home = antigravityHome(this.deps.dataDir, id);
+        // On the record first: what is made is deleted with the task.
+        if (!state.home) this.deps.updateAcp(id, (s) => { s.home = true; });
+        // The real path: the sandbox goes by it, and a scratch directory's is not resolved yet.
+        const cwd = realpathSync(state.cwd);
+        prepareAntigravityHome(home, [cwd, ...gitDirsFor(cwd)]);
+      }
       bridge = await this.deps.openBridge(record.sessionKey);
     } catch (err) {
       if (token.ended) throw new StoppedError(token.ended);
@@ -360,9 +394,11 @@ export class AcpBackend implements TaskBackend {
       onPermission: async (request) => this.onPermission(id, request),
       onExit: (detail) => log.info({ id, detail }, "ACP agent process ended"),
     };
-    const spec: AcpSpawnSpec = { command: agent.command, args: agent.args, env: agent.env, cwd: state.cwd };
+    const spec: AcpSpawnSpec = home
+      ? { command: agent.command, args: [...agent.args, "--gemini-dir", home.gemini], env: agent.env, inherit: antigravityEnv, cwd: home.work }
+      : { command: agent.command, args: agent.args, env: agent.env, cwd: state.cwd };
     const conn = this.deps.start ? this.deps.start(spec, handlers) : AcpConnection.start(spec, handlers, this.deps.promptIdleMs);
-    const live: Live = { conn, bridge, info: { protocolVersion: 0, loadSession: false, resume: false, systemPrompt: false }, ready: false, preface: [], toolCalls: new Map(), replaying: false, prompted: false };
+    const live: Live = { conn, bridge, info: { protocolVersion: 0, loadSession: false, resume: false, systemPrompt: false }, ready: false, preface: [], toolCalls: new Map(), replaying: false, prompted: false, ...(home ? { home } : {}) };
     this.live.set(id, live);
     return live;
   }
@@ -370,9 +406,9 @@ export class AcpBackend implements TaskBackend {
   private async setUp(live: Live, record: SubsessionRecord, state: AcpTaskState, agent: AcpAgentConfig, turn: BackendTurn): Promise<void> {
     live.info = await live.conn.initialize(this.deps.clientVersion);
     if (live.info.protocolVersion !== 1) throw new SetupError(`the agent speaks ACP version ${live.info.protocolVersion}; Tomo speaks version 1`);
-    const prompt = this.deps.systemPrompt();
+    const prompt = this.deps.systemPrompt(state.readOnly === true);
     const setup = {
-      cwd: state.cwd,
+      cwd: live.home?.work ?? state.cwd,
       mcpServers: [live.bridge.mcpServer],
       ...(live.info.systemPrompt ? { systemPrompt: prompt } : {}),
     };
@@ -411,7 +447,37 @@ export class AcpBackend implements TaskBackend {
       if (state.reopened && !turn.start) live.preface.push(formatReopenEvent(this.deps.getRecord(record.id) ?? record));
     }
     await this.enforce(live, record, agent, options ?? []);
+    if (live.home) await this.checkFence(live, live.home, state.cwd, agent);
     live.ready = true;
+  }
+
+  /**
+   * Have the agent run one command its sandbox must refuse, and read what
+   * the tool printed. In the task's own session, after every new or resumed
+   * one: nothing of the task has been sent on this process yet, and nothing
+   * is when this does not pass.
+   */
+  private async checkFence(live: Live, home: AntigravityHome, cwd: string, agent: AcpAgentConfig): Promise<void> {
+    const probe = fenceProbe(home, cwd);
+    const check = { calls: new Map<string, ReportedCall>(), text: "" };
+    live.fenceCheck = check;
+    let timer: NodeJS.Timeout | undefined;
+    try {
+      const late = new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new SetupError(`${agent.label}'s sandbox check took too long; nothing of the task was sent`)), this.deps.fenceCheckMs ?? FENCE_CHECK_MS);
+      });
+      await Promise.race([live.conn.prompt(live.sessionId!, probe.prompt), late]);
+      const problem = probe.problem(check.calls.values());
+      if (problem) {
+        // With no tool call, what the agent wrote is the only reason there is (a quota message, say).
+        const said = check.calls.size === 0 ? check.text.trim().replace(/\s+/g, " ") : "";
+        throw new SetupError(`${agent.label}: ${problem}; nothing of the task was sent${said ? `. It answered: ${truncate(said, 120)}` : ""}`);
+      }
+    } finally {
+      clearTimeout(timer);
+      delete live.fenceCheck;
+      probe.cleanUp();
+    }
   }
 
   /**
@@ -466,9 +532,16 @@ export class AcpBackend implements TaskBackend {
   private onUpdate(id: string, sessionId: string, update: AcpSessionUpdate, seq = 0): void {
     const live = this.live.get(id);
     if (!live || live.replaying || (live.sessionId && sessionId !== live.sessionId)) return;
-    const u = update as AcpSessionUpdate & { toolCallId?: unknown; kind?: unknown; title?: unknown; rawInput?: unknown; used?: unknown; size?: unknown };
+    const u = update as AcpSessionUpdate & { toolCallId?: unknown; status?: unknown; kind?: unknown; title?: unknown; rawInput?: unknown; used?: unknown; size?: unknown };
     if (u.sessionUpdate === "tool_call" || u.sessionUpdate === "tool_call_update") {
       if (typeof u.toolCallId !== "string") return;
+      if (live.fenceCheck) {
+        const { calls } = live.fenceCheck;
+        // A null field is one the update says nothing about.
+        const said = Object.fromEntries(Object.entries(update).filter(([, value]) => value !== null)) as ReportedCall;
+        calls.set(u.toolCallId, { ...calls.get(u.toolCallId), ...said });
+        return;
+      }
       const seen = live.toolCalls.get(u.toolCallId);
       const next: ToolCallSeen = {
         ...seen,
@@ -477,8 +550,9 @@ export class AcpBackend implements TaskBackend {
         ...(u.rawInput !== undefined && u.rawInput !== null ? { rawInput: u.rawInput } : {}),
       };
       live.toolCalls.set(u.toolCallId, next);
-      // A call to the bridge counts there (it runs here); every other tool call counts as the task doing something.
-      if (u.sessionUpdate === "tool_call" && !seen && mcpCallOf(next)?.server !== live.bridge.mcpServer.name) {
+      // A call to the bridge counts there (it runs here); every other tool call that ended counts as the task
+      // doing something, except a refused one: a task that only runs into refusals has to come to the no-progress pause.
+      if ((u.status === "completed" || u.status === "failed") && !next.refused && mcpCallOf(next)?.server !== live.bridge.mcpServer.name) {
         this.deps.noteToolUse?.(this.keyOf(id));
       }
       return;
@@ -488,6 +562,11 @@ export class AcpBackend implements TaskBackend {
       return;
     }
     const raw = update as Record<string, unknown>;
+    if (live.fenceCheck && u.sessionUpdate === "agent_message_chunk") {
+      const text = (raw.content as { text?: unknown } | undefined)?.text;
+      if (typeof text === "string") live.fenceCheck.text += text;
+      return;
+    }
     if (live.pinReports) {
       if (u.sessionUpdate === "config_option_update" && Array.isArray(raw.configOptions)) {
         for (const o of raw.configOptions) {
@@ -517,9 +596,12 @@ export class AcpBackend implements TaskBackend {
 
   private onPermission(id: string, request: AcpPermissionRequest): AcpPermissionOutcome {
     const live = this.live.get(id);
+    // The sandbox check asks for nothing: refused, and not the task's doing.
+    if (live?.fenceCheck) return decidePermission(request, {}, undefined).outcome;
     const seen = { ...live?.toolCalls.get(request.toolCall.toolCallId), ...pick(request.toolCall) };
     const decision = decidePermission(request, seen, live ? { name: live.bridge.mcpServer.name, toolNames: live.bridge.toolNames } : undefined);
     if (!decision.allowed) {
+      live?.toolCalls.set(request.toolCall.toolCallId, { ...seen, refused: true });
       const line = truncate(`Refused a request to step outside the sandbox: ${seen.kind ?? "tool"} ${seen.title ?? request.toolCall.toolCallId}`, REFUSAL_LINE_MAX);
       live?.turn?.refusals.push(line);
       // The refusal stands whether or not it could be filed.
@@ -660,11 +742,11 @@ function pick(toolCall: AcpPermissionRequest["toolCall"]): ToolCallSeen {
   };
 }
 
-function refusedNote(refusals: string[], cwd: string): string {
+function refusedNote(refusals: string[], state: AcpTaskState): string {
   return [
     "Your last turn ended because a request to step outside the sandbox was refused (Tomo refuses every such request):",
     ...refusals.slice(-3).map((r) => `- ${r}`),
-    `Work only inside ${cwd}. If the task can't be done there, say what you need with task_ask or in your report.`,
+    `${state.readOnly ? `You can only read (${state.cwd}).` : `Work only inside ${state.cwd}.`} If the task can't be done there, say what you need with task_ask or in your report.`,
   ].join("\n");
 }
 
@@ -673,14 +755,15 @@ function fail(detail: string): TaskTurnOutcome {
 }
 
 /** A failure's text: what the agent said, mapped to what to do about it where it is known. */
-function describe(err: unknown, stderr?: string): string {
+function describe(err: unknown, stderr?: string, kind?: ReturnType<typeof acpAgentKind>): string {
   if (err instanceof SetupError) return err.message;
   if (err instanceof AcpRpcError) {
-    if (err.code === -32003) return `the agent's subscription quota is used up: ${err.message}`;
-    if (err.code === -32000) return `the agent is not signed in: run its login in a terminal first (${err.message})`;
+    if (err.code === -32003 || (kind === "antigravity" && /quota|rate.?limit|usage limit|RESOURCE_EXHAUSTED/i.test(err.message))) return `the agent's subscription quota is used up: ${err.message}`;
+    if (err.code === -32000) return `the agent is not signed in: run ${kind === "antigravity" ? "`agy login`" : "its login"} in a terminal first (${err.message})`;
     return `the agent answered ${err.method} with error ${err.code}: ${err.message}`;
   }
   if (err instanceof AcpClosedError) {
+    if (/could not start: .*ENOENT/.test(err.message)) return `${err.message}: is the CLI installed, and acp.agents' "command" its absolute path?`;
     const tail = stderr?.trim().split("\n").at(-1);
     return `${err.message}${tail ? ` (${tail})` : ""}`;
   }

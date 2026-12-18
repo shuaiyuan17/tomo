@@ -1,10 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { appendFileSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PRIVATE_HIDDEN, readSessionTools, SessionToolsError, transcriptToken, UNPAIRED_HIDDEN } from "../src/web/session-tools.js";
 import { SessionStore } from "../src/sessions/store.js";
-import { WebData } from "../src/web/data.js";
+import { subagentModelReader, WebData } from "../src/web/data.js";
+import { readSessionContext } from "../src/web/inspection.js";
 import { webSessionId } from "../src/web/owner.js";
 
 let root: string;
@@ -183,5 +184,56 @@ describe("WebData.tools: which conversation is the owner's", () => {
     const result = async (id: string) => (await data.tools(id, { from: 0 })).items.find((i) => i.kind === "result");
     expect(await result(webSessionId("dm:owner"))).toMatchObject({ output: "DEAR DIARY" });
     expect(await result(webSessionId(group))).toMatchObject({ output: PRIVATE_HIDDEN });
+  });
+});
+
+// The registry can hold a link on a runtime other than Claude (sessions/types.ts:
+// `runtime`). Its id names no Claude SDK file, so none is read for it, even
+// when a file with that name exists.
+describe("a session linked on another runtime: the Claude SDK's files are not read for it", () => {
+  const KEY = "dm:owner";
+  const ID = "sdk-owner";
+  const setup = () => {
+    const dirs = { sessionsDir: join(root, "sessions"), sdkSessionsDir: root, workspaceDir: join(root, "ws") };
+    new SessionStore(dirs.sessionsDir, 20, dirs.sdkSessionsDir).setSdkSessionId(KEY, ID);
+    writeFileSync(join(root, `${ID}.jsonl`), call("p1", "Read", { file_path: "/tmp/ok" }, "FILE BODY", 1_000));
+    mkdirSync(join(root, ID, "subagents"), { recursive: true });
+    writeFileSync(join(root, ID, "subagents", "agent-a1.jsonl"),
+      JSON.stringify({ type: "user", timestamp: at(1_000), message: { role: "user", content: [{ type: "text", text: "the brief" }] } }) + "\n" +
+      JSON.stringify({ type: "assistant", timestamp: at(2_000), message: { role: "assistant", model: "a-model", content: [{ type: "text", text: "done" }] } }) + "\n");
+    const data = new WebData({ ...dirs, owner: { name: "owner", telegram: ["1"], imessage: [] } });
+    const registry = join(dirs.sessionsDir, "_sessions.json");
+    const setRuntime = (runtime: string) => {
+      const parsed = JSON.parse(readFileSync(registry, "utf-8")) as { sessions: Array<Record<string, unknown>> };
+      parsed.sessions.find((e) => e.channelKey === KEY)!.runtime = runtime;
+      writeFileSync(registry, JSON.stringify(parsed, null, 2));
+    };
+    const entry = () => SessionStore.readSnapshot(dirs.sessionsDir, dirs.sdkSessionsDir).find((e) => e.channelKey === KEY)!;
+    return { dirs, data, setRuntime, entry };
+  };
+
+  it("reads them for a Claude link, and reads none once the link is on another runtime", async () => {
+    const { dirs, data, setRuntime, entry } = setup();
+    const model = subagentModelReader(dirs);
+
+    // Control: the same files, the link on Claude (the field absent).
+    expect((await data.tools(webSessionId(KEY), { from: 0 })).items.length).toBeGreaterThan(0);
+    expect((await data.subagent(KEY, "a1", {})).items.length).toBeGreaterThan(0);
+    expect((await data.subagentBrief(KEY, "a1")).text).toContain("the brief");
+    expect(await model(KEY, "a1")).toBe("a-model");
+    expect(await readSessionContext(entry(), root)).toMatchObject({ analysisStatus: "available" });
+
+    setRuntime("some-other-runtime");
+    expect(entry().sdkSessionId).toBe(ID);
+
+    expect((await data.tools(webSessionId(KEY), { from: 0 })).items).toEqual([]);
+    await expect(data.subagent(KEY, "a1", {})).rejects.toMatchObject({ code: "transcript_not_found" });
+    await expect(data.subagentBrief(KEY, "a1")).rejects.toMatchObject({ code: "brief_not_found" });
+    expect(await model(KEY, "a1")).toBeUndefined();
+    expect(await readSessionContext(entry(), root)).toMatchObject({ analysisStatus: "unavailable", analysis: null, summaries: [] });
+
+    // An explicit "claude" reads as the default.
+    setRuntime("claude");
+    expect((await data.tools(webSessionId(KEY), { from: 0 })).items.length).toBeGreaterThan(0);
   });
 });

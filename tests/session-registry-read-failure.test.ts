@@ -47,6 +47,10 @@ vi.mock("../src/file-lock.js", async (importOriginal) => {
 });
 import { SessionStore, SessionRegistryReadError } from "../src/sessions/store.js";
 import { makeSessionStore } from "./helpers/session-store-fixtures.js";
+import { claudeSessionId, entryRuntime, setEntryRuntime } from "../src/sessions/store-support.js";
+import { DEFAULT_RUNTIME, parseRuntimeId, type RuntimeId } from "../src/runtime/ids.js";
+import type { SessionEntry } from "../src/sessions/types.js";
+import { log } from "../src/logger.js";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -692,5 +696,223 @@ describe("expired-session cleanup at construction", () => {
     // The SDK file goes first, before the ledger write that failed: TTL'd data,
     // not history, and the entry left behind names a file that is gone.
     expect(existsSync(SDK_FILE)).toBe(false);
+  });
+});
+
+describe("session registry: the runtime a link belongs to", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    rmSync(TEST_DIR, { recursive: true, force: true });
+  });
+
+  type RawEntry = Record<string, unknown> & { channelKey: string };
+  const entriesOn = (file: string): RawEntry[] => (JSON.parse(readFileSync(file, "utf-8")) as { sessions: RawEntry[] }).sessions;
+  const entryOn = (file: string, key: string, active = true): RawEntry | undefined =>
+    entriesOn(file).find((e) => e.channelKey === key && (e.unlinkedAt === null) === active);
+  /** Rewrite the registry as another build would have, in the store's own format. */
+  const editRegistry = (fn: (sessions: RawEntry[]) => void): void => {
+    const data = JSON.parse(readFileSync(REGISTRY, "utf-8")) as { sessions: RawEntry[] };
+    fn(data.sessions);
+    writeFileSync(REGISTRY, `${JSON.stringify(data, null, 2)}\n`);
+  };
+  /** A runtime this build does not know, as a newer build would have written it. */
+  const FOREIGN = "some-later-runtime";
+
+  it("parses only the runtimes this build knows", () => {
+    expect(parseRuntimeId("claude")).toBe("claude");
+    for (const raw of ["Claude", "other", "", null, undefined, 1, {}]) expect(parseRuntimeId(raw)).toBeUndefined();
+  });
+
+  it("reads an absent runtime as the default and an unknown one as unknown", () => {
+    const entry = { sdkSessionId: "s" } as SessionEntry;
+    expect(entryRuntime(entry)).toBe(DEFAULT_RUNTIME);
+    expect(entryRuntime({ ...entry, runtime: "claude" })).toBe("claude");
+    for (const raw of [FOREIGN, "", null, 3]) {
+      expect(entryRuntime({ ...entry, runtime: raw as unknown as RuntimeId })).toBeUndefined();
+    }
+  });
+
+  it("writes a non-default runtime on the entry and never the default", () => {
+    // Only "claude" exists, so no mutator can be handed another runtime yet:
+    // this is the one place every link mutator stores the field through.
+    const entry = { sdkSessionId: "s" } as SessionEntry;
+    setEntryRuntime(entry, FOREIGN as RuntimeId);
+    expect(JSON.parse(JSON.stringify(entry))).toEqual({ sdkSessionId: "s", runtime: FOREIGN });
+    setEntryRuntime(entry, DEFAULT_RUNTIME);
+    expect("runtime" in entry).toBe(false);
+    expect(JSON.stringify(entry)).toBe('{"sdkSessionId":"s"}');
+  });
+
+  it("saves a registry from before the field byte for byte, apart from the change made", () => {
+    seed().setChatTitle("telegram:2", "old title");
+    const before = readFileSync(REGISTRY, "utf-8");
+    expect(before).not.toContain("runtime");
+
+    makeSessionStore(TEST_DIR).setChatTitle("telegram:2", "new title");
+    expect(readFileSync(REGISTRY, "utf-8")).toBe(before.replace('"old title"', '"new title"'));
+  });
+
+  it("never writes the default runtime, whichever mutator sets or swaps the link", () => {
+    const store = seed();
+    store.setSdkSessionId("telegram:1", "sdk-aaa2", undefined, DEFAULT_RUNTIME);
+    store.setSdkSessionId("telegram:1", "sdk-aaa3", "sdk-aaa2", DEFAULT_RUNTIME);
+    store.setChatTitle("telegram:4", "stub first");
+    store.setSdkSessionId("telegram:4", "sdk-ddd", undefined, DEFAULT_RUNTIME);
+    store.replaceSdkSessionId("telegram:2", "sdk-bbb", "sdk-bbb2", DEFAULT_RUNTIME);
+    store.retireSdkSessionId("imessage:3");
+    store.migrateSessionKey("telegram:4", "telegram:5");
+    expect(store.getSdkSessionId("telegram:1")).toBe("sdk-aaa3");
+    expect(readFileSync(REGISTRY, "utf-8")).not.toContain("runtime");
+    expect(readFileSync(BACKUP, "utf-8")).not.toContain("runtime");
+  });
+
+  it("keeps a hand-written default runtime across an unrelated save, and resumes the link", () => {
+    seed();
+    editRegistry((sessions) => { sessions.find((e) => e.channelKey === "telegram:1")!.runtime = "claude"; });
+    const written = entryOn(REGISTRY, "telegram:1");
+
+    const store = makeSessionStore(TEST_DIR);
+    store.touchSession("telegram:2");
+    expect(entryOn(REGISTRY, "telegram:1")).toEqual(written);
+    expect(JSON.stringify(entryOn(REGISTRY, "telegram:1"))).toBe(JSON.stringify(written));
+    expect(store.getSdkSessionId("telegram:1")).toBe("sdk-aaa");
+    expect(store.listSdkSessionIds().map(([key]) => key)).toContain("telegram:1");
+  });
+
+  it("keeps a link on an unknown runtime verbatim, does not resume it and does not expire it", () => {
+    seed();
+    const sdkDir = join(TEST_DIR, "sdk-sessions");
+    mkdirSync(sdkDir, { recursive: true });
+    for (const id of ["later-old", "sdk-old"]) writeFileSync(join(sdkDir, `${id}.jsonl`), "{}\n");
+    editRegistry((sessions) => {
+      const linked = sessions.find((e) => e.channelKey === "telegram:1")!;
+      linked.runtime = FOREIGN;
+      linked.laterField = { kept: true };
+      // Unlinked long ago by the newer build, and past its expiry.
+      sessions.push({ ...structuredClone(linked), channelKey: "telegram:7", sdkSessionId: "later-old", unlinkedAt: 1, expiresAt: 1 });
+      // Control: this build's own expired link, which the same pass removes.
+      sessions.push({ ...structuredClone(sessions.find((e) => e.channelKey === "telegram:2")!), channelKey: "telegram:8", sdkSessionId: "sdk-old", unlinkedAt: 1, expiresAt: 1 });
+    });
+    const linked = JSON.stringify(entryOn(REGISTRY, "telegram:1"));
+    const expired = JSON.stringify(entryOn(REGISTRY, "telegram:7", false));
+    const warn = vi.spyOn(log, "warn").mockImplementation(() => undefined);
+
+    // A start (the expiry sweep runs in the constructor), then bookkeeping.
+    const store = makeSessionStore(TEST_DIR);
+    store.touchSession("telegram:2");
+    store.updateStats("telegram:2", STATS);
+    store.setChatTitle("telegram:2", "a title");
+    store.addParticipant("telegram:2", "Alex");
+
+    expect(JSON.stringify(entryOn(REGISTRY, "telegram:1"))).toBe(linked);
+    expect(JSON.stringify(entryOn(REGISTRY, "telegram:7", false))).toBe(expired);
+    expect(existsSync(join(sdkDir, "later-old.jsonl"))).toBe(true);
+    expect(entryOn(REGISTRY, "telegram:8", false)).toBeUndefined();
+    expect(existsSync(join(sdkDir, "sdk-old.jsonl"))).toBe(false);
+
+    // Not a session of this build's runtime: the key reads as unlinked.
+    expect(store.getSdkSessionId("telegram:1")).toBeUndefined();
+    expect(store.getSdkSessionId("telegram:1")).toBeUndefined();
+    expect(store.getUsageBaseline("telegram:1")).toBeUndefined();
+    expect(store.listSdkSessionIds()).toEqual([["telegram:2", "sdk-bbb"], ["imessage:3", "sdk-ccc"]]);
+    // The entry is still there for whoever lists sessions.
+    expect(store.getEntry("telegram:1")?.sdkSessionId).toBe("sdk-aaa");
+    const foreignWarnings = warn.mock.calls.filter(([fields]) => (fields as { runtime?: unknown }).runtime === FOREIGN);
+    expect(foreignWarnings).toHaveLength(1);
+    expect(foreignWarnings[0][0]).toMatchObject({ key: "telegram:1" });
+    expect(JSON.stringify(entryOn(REGISTRY, "telegram:1"))).toBe(linked);
+  });
+
+  it("carries the runtime through a re-key, an unlink and a retire", () => {
+    seed();
+    editRegistry((sessions) => { for (const e of sessions) e.runtime = e.channelKey === "telegram:2" ? "claude" : FOREIGN; });
+    const store = makeSessionStore(TEST_DIR);
+
+    store.migrateSessionKey("telegram:1", "dm:alex");
+    expect(entryOn(REGISTRY, "dm:alex")).toMatchObject({ sdkSessionId: "sdk-aaa", runtime: FOREIGN, migratedFrom: "telegram:1" });
+
+    store.clearSdkSessionId("imessage:3");
+    expect(entryOn(REGISTRY, "imessage:3", false)).toMatchObject({ sdkSessionId: "sdk-ccc", runtime: FOREIGN });
+
+    expect(store.retireSdkSessionId("telegram:2")).toBe("sdk-bbb");
+    expect(entryOn(REGISTRY, "telegram:2", false)).toMatchObject({ sdkSessionId: "sdk-bbb", runtime: "claude" });
+    // The stub left behind holds no link, so it names no runtime.
+    expect(entryOn(REGISTRY, "telegram:2")).toMatchObject({ sdkSessionId: "" });
+    expect(entryOn(REGISTRY, "telegram:2")).not.toHaveProperty("runtime");
+    expect(entriesOn(BACKUP)).toEqual(entriesOn(REGISTRY));
+  });
+
+  it("replaces the runtime with the link: the retired copy keeps its own", () => {
+    seed();
+    editRegistry((sessions) => { sessions.find((e) => e.channelKey === "telegram:1")!.runtime = FOREIGN; });
+    const store = makeSessionStore(TEST_DIR);
+    store.replaceSdkSessionId("telegram:1", "sdk-aaa", "sdk-new");
+    expect(entryOn(REGISTRY, "telegram:1", false)).toMatchObject({ sdkSessionId: "sdk-aaa", runtime: FOREIGN });
+    expect(entryOn(REGISTRY, "telegram:1")).toMatchObject({ sdkSessionId: "sdk-new" });
+    expect(entryOn(REGISTRY, "telegram:1")).not.toHaveProperty("runtime");
+    expect(store.getSdkSessionId("telegram:1")).toBe("sdk-new");
+  });
+
+  it("keeps the runtime in the backup and through a recovery from it", () => {
+    seed();
+    editRegistry((sessions) => {
+      sessions.find((e) => e.channelKey === "telegram:1")!.runtime = FOREIGN;
+      sessions.find((e) => e.channelKey === "telegram:2")!.runtime = "claude";
+    });
+    // The backup still holds the same ids without the field: a start refreshes it.
+    expect(readFileSync(BACKUP, "utf-8")).not.toContain("runtime");
+    makeSessionStore(TEST_DIR);
+    expect(entriesOn(BACKUP)).toEqual(entriesOn(REGISTRY));
+    const good = entriesOn(REGISTRY);
+
+    writeFileSync(REGISTRY, "");
+    const recovered = makeSessionStore(TEST_DIR);
+    expect(entriesOn(REGISTRY)).toEqual(good);
+    expect(entryOn(REGISTRY, "telegram:1")).toMatchObject({ runtime: FOREIGN });
+    expect(entryOn(REGISTRY, "telegram:2")).toMatchObject({ runtime: "claude" });
+    expect(recovered.getSdkSessionId("telegram:1")).toBeUndefined();
+    expect(recovered.getSdkSessionId("telegram:2")).toBe("sdk-bbb");
+  });
+  it("keeps a file whose id an expired entry of this build shares with a kept unknown-runtime entry", () => {
+    seed();
+    const sdkDir = join(TEST_DIR, "sdk-sessions");
+    mkdirSync(sdkDir, { recursive: true });
+    writeFileSync(join(sdkDir, "shared-id.jsonl"), "{}\n");
+    editRegistry((sessions) => {
+      const base = sessions.find((e) => e.channelKey === "telegram:2")!;
+      sessions.push({ ...structuredClone(base), channelKey: "telegram:7", sdkSessionId: "shared-id", unlinkedAt: 1, expiresAt: 1, runtime: FOREIGN });
+      sessions.push({ ...structuredClone(base), channelKey: "telegram:8", sdkSessionId: "shared-id", unlinkedAt: 1, expiresAt: 1 });
+    });
+
+    makeSessionStore(TEST_DIR);
+
+    expect(entryOn(REGISTRY, "telegram:8", false)).toBeUndefined();
+    expect(entryOn(REGISTRY, "telegram:7", false)).toMatchObject({ runtime: FOREIGN });
+    expect(existsSync(join(sdkDir, "shared-id.jsonl"))).toBe(true);
+  });
+
+  it("refreshes a backup without the field when the registry holds a null runtime", () => {
+    seed();
+    editRegistry((sessions) => { sessions.find((e) => e.channelKey === "telegram:1")!.runtime = null; });
+    expect(readFileSync(BACKUP, "utf-8")).not.toContain("runtime");
+
+    const store = makeSessionStore(TEST_DIR);
+
+    expect(entryOn(BACKUP, "telegram:1")).toHaveProperty("runtime", null);
+    expect(store.getSdkSessionId("telegram:1")).toBeUndefined();
+  });
+
+  it("names a Claude session id only for an entry on the Claude runtime", () => {
+    const entry = (runtime?: unknown) => ({ sdkSessionId: "sdk-aaa", ...(runtime === undefined ? {} : { runtime }) }) as unknown as SessionEntry;
+    expect(claudeSessionId(entry())).toBe("sdk-aaa");
+    expect(claudeSessionId(entry("claude"))).toBe("sdk-aaa");
+    expect(claudeSessionId(entry(FOREIGN))).toBe("");
+    expect(claudeSessionId(entry(null))).toBe("");
+  });
+  it("writes no runtime on the id-less stub a rewind leaves, whatever runtime it was given", () => {
+    const store = seed();
+    store.replaceSdkSessionId("telegram:1", "sdk-aaa", undefined, FOREIGN as RuntimeId);
+    expect(entryOn(REGISTRY, "telegram:1")).toMatchObject({ sdkSessionId: "" });
+    expect(entryOn(REGISTRY, "telegram:1")).not.toHaveProperty("runtime");
   });
 });

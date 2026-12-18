@@ -41,7 +41,7 @@ export function profileQuotaReading(monitor: Monitor): QuotaGateReading | undefi
   return first ? { window: first.group === "weekly" ? "weekly" : "five_hour", percent: first.percent!, resetsAt: first.resetsAt ?? undefined } : undefined;
 }
 
-export function profileUsageReport(monitor: Monitor, gateway: boolean): OwnerText {
+export function profileUsageReport(monitor: Monitor): OwnerText {
   const locale = formatLocale();
   const t = ownerT("usage", locale);
   const now = Date.now();
@@ -57,6 +57,5 @@ export function profileUsageReport(monitor: Monitor, gateway: boolean): OwnerTex
     });
     return joinText([title, ...lines]);
   });
-  if (gateway) blocks.push(t("gateway"));
   return joinText(blocks, "\n\n");
 }

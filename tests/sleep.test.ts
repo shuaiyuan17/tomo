@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { sleepSync } from "../src/sleep.js";
-import { sleepMs } from "../src/lcm/compact.js";
+import { sleepMs } from "../src/lcm/transcript-io.js";
 
 describe("sleepSync", () => {
   it("blocks the calling thread for the requested time", () => {
@@ -24,7 +24,7 @@ describe("sleepSync", () => {
     expect(performance.now() - started).toBeLessThan(1_000);
   });
 
-  it("is still exported from lcm/compact as sleepMs", () => {
+  it("is also exported from lcm/transcript-io as sleepMs", () => {
     const started = performance.now();
     sleepMs(30);
     expect(performance.now() - started).toBeGreaterThanOrEqual(25);

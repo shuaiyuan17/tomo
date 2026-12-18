@@ -74,7 +74,7 @@ function McpReconnect({ server, mutator, onDone }: { server: string; mutator: Mu
  * The note on top when config.json differs from what the running daemon
  * loaded, with a Restart button (confirmed first: it restarts all of Tomo).
  */
-export function McpRestartNotice({ mutator, started, onRestarted }: { mutator: Mutator; started: boolean; onRestarted: () => void }) {
+export function McpRestartNotice({ mutator, started, onRestarted, notice }: { mutator: Mutator; started: boolean; onRestarted: () => void; /** What waits for it, when it is not the MCP servers. */ notice?: string }) {
   const { t } = useTranslation(["study", "common"]);
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -91,7 +91,7 @@ export function McpRestartNotice({ mutator, started, onRestarted }: { mutator: M
   };
   return <Alert className="mb-4 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl">
     <RotateCw aria-hidden="true" />
-    <AlertDescription className="min-w-0 flex-1 text-[13px]">{started ? t("mcp.restart.started") : t("mcp.restart.notice")}</AlertDescription>
+    <AlertDescription className="min-w-0 flex-1 text-[13px]">{started ? t("mcp.restart.started") : notice ?? t("mcp.restart.notice")}</AlertDescription>
     {!started && <Button size="sm" className="h-8 rounded-lg px-3 text-[12px]" disabled={!mutator.bootstrap || !mutator.live} onClick={() => { setError(null); setOpen(true); }}>
       {t("mcp.restart.action")}</Button>}
     <AlertDialog open={open} busy={busy} onOpenChange={(next) => { if (!next && !busy) { setOpen(false); setError(null); } }}>

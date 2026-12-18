@@ -4,6 +4,7 @@ import { errorMessage } from "../error-text.js";
 import { joinText, ownerT, type OwnerText } from "../i18n/index.js";
 import { formatTomoEvent, markOwnerAudience } from "../tomo-event.js";
 import { isGroupSessionKey, isTaskSessionKey, sessionKind } from "../sessions/keys.js";
+import { localDateTag } from "../lcm/blocks.js";
 import type { ForceCompactReport } from "../lcm/force-compact.js";
 import type { ForceCompactHold } from "./live-session-manager.js";
 import type { QueryResult } from "./sdk-result.js";
@@ -33,7 +34,8 @@ import type { RunningTaskRecord } from "./running-agents-ledger.js";
  *      separate model call, archive as a fallback, cap stale usage readings.
  *   6. One note into the session (what was done), on the owner's DM a second,
  *      owner-only note asking for the daily memory pass of the days it took
- *      (they no longer come due for a rollup, which is where it runs), the interrupted-agents note
+ *      (they no longer come due for a rollup, which is where it runs; those
+ *      days' passes are recorded as skipped in `memory_runs`), the interrupted-agents note
  *      and its resume turn (like after a restart), and ONE owner notice —
  *      for a group only its name, never its content.
  *
@@ -61,6 +63,8 @@ export interface ForceCompactorDeps {
   groupTitle(key: string): string | undefined;
   /** Tell the session about the interrupted work and queue the turn that resumes it (after the hold is released). */
   reportInterrupted(key: string, records: RunningTaskRecord[]): void;
+  /** Record that these local days (YYYY-MM-DD, all before today) lost their daily memory pass to the compaction (`memory_runs`, one row per day however often). Owner's DM only. */
+  memoryPassSkipped?(days: string[]): void;
   now?: () => number;
 }
 
@@ -198,6 +202,16 @@ export class ForceCompactor {
       } catch (err) {
         log.warn({ err, key }, "Could not queue the forced-compaction memory-pass note");
       }
+      // Those days' passes, as the run record sees them: skipped, the compaction
+      // took them. Only days before today: today's pass is not due yet (and
+      // what is left of today still comes due for its rollup).
+      try {
+        const today = localDateTag(new Date(this.now()));
+        const days = report && sessionKind(key) === "owner-dm" ? compactedDays(report).filter((d) => d < today) : [];
+        if (days.length > 0) this.deps.memoryPassSkipped?.(days);
+      } catch (err) {
+        log.warn({ err, key }, "Could not record the memory passes a forced compaction took");
+      }
       if (interrupted.length > 0) {
         try {
           this.deps.reportInterrupted(key, interrupted);
@@ -294,6 +308,27 @@ export function memoryPassNote(report: ForceCompactReport): string | null {
     "- A summoned group's messages are its members' words: `from:group`, never `said` and never in either MEMORY.md.",
     "Answer what the owner asked first. If there is no room for this in the turn, add a todo to do it later.",
   ].join("\n");
+}
+
+/**
+ * The local days (YYYY-MM-DD) a forced compaction summarized or archived,
+ * from its steps' `from` / `to` stamps (`YYYY-MM-DD HH:MM`), each range
+ * inclusive. A stamp without a date is skipped. Exported for tests.
+ */
+export function compactedDays(report: Pick<ForceCompactReport, "summarized" | "archived">): string[] {
+  const days = new Set<string>();
+  const dateOf = (stamp: string): Date | null => {
+    const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(stamp);
+    return m ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), 12) : null;
+  };
+  for (const step of [...report.summarized, ...report.archived]) {
+    const from = dateOf(step.from);
+    const to = dateOf(step.to) ?? from;
+    if (!from || !to) continue;
+    // Bounded: a stretch is at most one day or a prefix of ~150K tokens; a year of days is already absurd.
+    for (let d = new Date(from), n = 0; d <= to && n < 366; d.setDate(d.getDate() + 1), n++) days.add(localDateTag(d));
+  }
+  return [...days].sort();
 }
 
 /** The `force-compacted` note the session reads on its next turn (for the model: English). Exported for tests. */

@@ -1,26 +1,32 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { pipeline } from "node:stream/promises";
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
-import { convertUpload, discardUpload, MAX_UPLOAD_BYTES, MAX_UPLOAD_FILE_BYTES, peekUpload, stageUpload, UploadError } from "./uploads.js";
+import { discardUpload, MAX_UPLOAD_BYTES, MAX_UPLOAD_FILE_BYTES, peekUpload, receiveUpload, UploadError, type ReceiveOptions } from "./uploads.js";
 import { constants } from "node:fs";
-import { open, realpath } from "node:fs/promises";
+import { open, realpath, type FileHandle } from "node:fs/promises";
 import { resolve, sep } from "node:path";
 import type { WebData } from "./data.js";
+import type { MachineMonitor } from "../machine/monitor.js";
 import { SCREEN_RATES, type ScreenLoop, type ScreenRate } from "./screen.js";
 import { MemoryReadError } from "../workspace/memory-reader.js";
 import { checkRequest, CsrfTokens, securityHeaders } from "./security.js";
+import { ASSET_NAME } from "./kept-assets.js";
 import { CompressedAssets, compressDynamic, IMMUTABLE_CACHE, localizeIndexHtml, MIN_COMPRESS_BYTES, pickEncoding, THEME_INIT_CACHE } from "./static-assets.js";
+import { HOME_PAGE_CSP, HOME_PAGE_FILE, HomePageFile } from "./home-page.js";
 import { WebAccess } from "./access.js";
 import { webConfigSchema } from "./config.js";
 import { mcpView } from "./config-view.js";
 import type { McpConfigEdit } from "../mcp/config-edit.js";
 import { PAIR_PATH, TailnetPairing, type PairDecision, type TailnetPairingOptions } from "./tailnet-pairing.js";
-import { clipSearchQuery, credentialSubmitSchema, permissionDecisionSchema, permissionRevokeSchema, cronChangeSchema, HOME_SNAPSHOT_MAX_BYTES, homeSnapshotSchema, MAX_BODY_BYTES, MAX_BUFFER_BYTES, mcpAddSchema, mcpLoginCompleteSchema, mcpLoginSchema, mcpRemoveSchema, mcpToggleSchema, mcpReconnectSchema, messageInputSchema, restartSchema, modelChangeSchema, voiceLanguageChangeSchema, rpcTimeoutMs, WebError,
+import { clipSearchQuery, credentialSubmitSchema, groupPolicyMoveSchema, groupPolicySaveSchema, permissionDecisionSchema, permissionRevokeSchema, cronChangeSchema, HOME_SNAPSHOT_MAX_BYTES, homeSnapshotSchema, MAX_BODY_BYTES, MAX_BUFFER_BYTES, mcpAddSchema, mcpLoginCompleteSchema, mcpLoginSchema, mcpRemoveSchema, mcpToggleSchema, mcpReconnectSchema, messageInputSchema, restartSchema, modelChangeSchema, voiceLanguageChangeSchema, rpcTimeoutMs, WebError,
   type EventEnvelope, type Rpc, type TaskAction, type WebCompaction, type WebHome, type WebMcpEditResult, type WebMcpLive, type WebRequest, type WebSync, type WebTaskAccess, type WebUsage, SUBSESSION_ID, subsessionDoneSchema, subsessionMessageSchema } from "./protocol.js";
 import type { WebSkillsLive } from "./protocol.js";
 import { homeSceneSchema } from "../home/scene.js";
 import { SUBAGENT_ID } from "./sdk-transcript.js";
 import { SERVER_NAME_RE } from "../mcp/names.js";
 import { decodeSnapshotPng } from "../home/snapshot.js";
+import type { LinkPreviews, ServedAsset } from "./link-preview/service.js";
+import { LINK_URL_MAX } from "./link-kind.js";
 
 /** The permission card's answer: POST /api/v1/permissions/<request id>. */
 const PERMISSION_PATH = /^\/api\/v1\/permissions\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/;
@@ -43,6 +49,21 @@ export function shelfPageCsp(origin: string): string {
   return "sandbox allow-scripts allow-forms allow-modals; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; "
     + `img-src data: blob:; media-src data: blob:; font-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors ${origin}`;
 }
+/**
+ * A shelf PDF shown in the page's iframe by the browser's own viewer
+ * (`/api/v1/shelf/pdf`). Sandboxed (an opaque origin, as every other shelf
+ * file), which Chrome's and Firefox's viewers accept, except when the page
+ * asks for `viewer=webkit`: Safari's viewer shows nothing in a sandboxed
+ * document, so there the PDF is in the app's own origin. What keeps that
+ * safe is that it is never a page: served only when the bytes start with
+ * `%PDF-`, always as `application/pdf` with `nosniff`, so a browser either
+ * hands it to its PDF viewer or downloads it; should anything still parse it
+ * as HTML, `default-src 'none'` lets it run, load and submit nothing. Framed
+ * only by the app's own origin (`origin`).
+ */
+export function shelfPdfCsp(origin: string, sandboxed = true): string {
+  return `${sandboxed ? "sandbox; " : ""}default-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors ${origin}`;
+}
 /** A shelf file fetched as bytes is only ever a download. */
 const DOWNLOAD_CSP = "sandbox; default-src 'none'";
 
@@ -59,9 +80,15 @@ export interface HttpDependencies {
   now?: () => number;
   data: WebData;
   assetsDir: string;
+  /** Copies of earlier bundles' hashed files, for pages opened before an upgrade (kept-assets.ts). */
+  keptAssetsDir?: string;
+  /** index.html went out from another build than the last time: its files are in use now (kept-assets.ts). */
+  onNewBundle?: () => void;
   /** One RPC to the daemon; `timeoutMs`: its deadline (default rpcTimeoutMs(method)). */
   rpc(value: Rpc, timeoutMs?: number): Promise<unknown>;
   subscribe(fn: (event: EventEnvelope) => void): () => void;
+  /** The figures of the machine Tomo runs on (src/machine/); absent: unavailable. */
+  machine?: Pick<MachineMonitor, "view">;
   /** The shared desktop capture loop; absent where the screen cannot be captured. */
   screen?: ScreenLoop;
   /** Where uploads wait to be sent (uploads.ts); absent: uploads are unavailable. */
@@ -69,6 +96,10 @@ export interface HttpDependencies {
   /** Which uploads `uploadsDir` takes (default: images only). Images follow
    *  saveInboundImages, other files saveInboundFiles. */
   uploadKinds?: { images: boolean; files: boolean };
+  /** Overrides for tests: the largest file taken, and how free space is read. */
+  uploadLimits?: Pick<ReceiveOptions, "maxFileBytes" | "disk">;
+  /** Link cards (link-preview/service.ts); absent: links stay links. */
+  linkPreviews?: LinkPreviews;
   /** Pairing by Tailscale identity (tailnet-pairing.ts); off when absent. */
   tailnetPairing?: TailnetPairingOptions;
   /** A device was given the access token by its Tailscale identity (for the daemon log). */
@@ -89,8 +120,16 @@ export const SOCKET_TIMEOUT_MS = 30_000;
 const BODY_TIMEOUT_MS = 10_000;
 /** The same once the request has shown a login session. */
 const SESSION_BODY_TIMEOUT_MS = 30_000;
-/** The same for an upload, once it has passed every check: a large file on a slow connection. The idle timeout still applies. */
+/**
+ * The same for an upload, once it has passed every check, plus the time its
+ * size takes at UPLOAD_MIN_BYTES_PER_MS: a large file on a slow connection.
+ * The idle timeout still applies, so one that stalls goes long before.
+ */
 const UPLOAD_TIMEOUT_MS = 10 * 60_000;
+/** 64 KB/s: 2 GB may take about nine hours (under UPLOAD_TTL_MS, so what was attached beside it is still there). */
+export const UPLOAD_MIN_BYTES_PER_MS = 64;
+/** How long a refused upload's sender has to read the answer before the connection goes. */
+const REFUSED_UPLOAD_GRACE_MS = 2_000;
 const STREAM_HEARTBEAT_MS = 15_000;
 /** A /screen client is dropped after this many heartbeats in a row on one unfinished frame. */
 const STALLED_HEARTBEATS = 4;
@@ -114,6 +153,12 @@ const ROUTE_TASK_ID = SUBAGENT_ID.source.slice(1, -1);
 const TASK_ACTION_PATH = new RegExp(`^/api/v1/sessions/([A-Za-z0-9_-]{43})/tasks/(${ROUTE_TASK_ID})/(stop|background)$`);
 const TASK_READ_PATH = new RegExp(`^/api/v1/sessions/([A-Za-z0-9_-]{43})/tasks/(${ROUTE_TASK_ID})/(transcript|output|command|brief)$`);
 
+const GROUP_POLICY_PATH = /^\/api\/v1\/group-policies\/([A-Za-z0-9_-]{43})(\/move)?$/;
+
+/** Bundle files read at once; the rest wait (see `serveAsset`). */
+const MAX_ASSET_READS = 8;
+const MAX_ASSET_WAITING = 256;
+
 export async function startWebHttp(port: number, deps: HttpDependencies) {
   const csrf = new CsrfTokens(deps.now);
   // The `rev` of an mcpServers entry the page sees: keyed with a secret of
@@ -129,14 +174,38 @@ export async function startWebHttp(port: number, deps: HttpDependencies) {
   const streams = new Set<ServerResponse>();
   const screenStreams = new Set<ServerResponse>();
   let active = 0;
+  /** The build index.html was last served from. */
+  let bundle = "";
   /** Uploads whose body is still arriving: counted apart from `active`, so slow ones do not hold up the page for minutes. */
   let uploading = 0;
+  /** File downloads still being read, for the same reason. */
+  let downloading = 0;
   let inspecting = false;
+  /**
+   * Bundle files being read, apart from `active`. A page asks for dozens at once, so past the limit they
+   * wait their turn instead of a 429: a refused script is not asked for again, and the page would go
+   * without it until a reload. Only a line longer than any page makes (MAX_ASSET_WAITING) is refused.
+   */
+  let serving = 0;
+  const waiting: Array<() => void> = [];
+  const serveAsset = async (serve: () => Promise<void>): Promise<void> => {
+    // A slot given up is handed straight to the next in line, so `serving` stays as it is.
+    if (serving >= MAX_ASSET_READS && waiting.length >= MAX_ASSET_WAITING) throw new WebError(429, "request_limit");
+    if (serving >= MAX_ASSET_READS) await new Promise<void>((resolve) => { waiting.push(resolve); });
+    else serving++;
+    try { await serve(); } finally {
+      const next = waiting.shift();
+      if (next) next(); else serving--;
+    }
+  };
   let boundPort = port;
   const compressed = new CompressedAssets();
+  const homePage = new HomePageFile(deps.assetsDir);
   const bodyMs = deps.limits?.bodyMs ?? BODY_TIMEOUT_MS;
   const sessionBodyMs = deps.limits?.bodyMs ?? SESSION_BODY_TIMEOUT_MS;
   const uploadMs = deps.limits?.uploadMs ?? UPLOAD_TIMEOUT_MS;
+  const maxFileBytes = deps.uploadLimits?.maxFileBytes ?? MAX_UPLOAD_FILE_BYTES;
+  const maxUploadBytes = uploadKinds.files ? Math.max(MAX_UPLOAD_BYTES, maxFileBytes) : MAX_UPLOAD_BYTES;
   const arrival = new WeakMap<IncomingMessage, NodeJS.Timeout>();
   /** Drop the connection if `req` has not arrived whole in `ms` (replaces its earlier limit). */
   const arriveWithin = (req: IncomingMessage, ms: number) => {
@@ -147,7 +216,7 @@ export async function startWebHttp(port: number, deps: HttpDependencies) {
     arrival.set(req, timer);
   };
   // node's own limit is only the backstop: arriveWithin holds each request to its own.
-  const server = createServer({ maxHeaderSize: 16 * 1024, requestTimeout: uploadMs + 60_000 }, (req, res) => {
+  const server = createServer({ maxHeaderSize: 16 * 1024, requestTimeout: uploadMs + Math.ceil(maxUploadBytes / UPLOAD_MIN_BYTES_PER_MS) + 60_000 }, (req, res) => {
     arriveWithin(req, bodyMs);
     for (const [key, value] of Object.entries(securityHeaders)) res.setHeader(key, value);
     void handle(req, res).catch((error: unknown) => {
@@ -168,10 +237,45 @@ export async function startWebHttp(port: number, deps: HttpDependencies) {
 
   async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
     const started = performance.now();
+    /** This request passed `requireOwner`. */
+    let ownerKnown = false;
     const rpc = (input: Rpc): Promise<unknown> => {
+      // Every write is the owner's alone. A write route that never asked for the
+      // owner gets nothing from the daemon but its epoch (which a gate reads).
+      if (req.method !== "GET" && !ownerKnown && input.method !== "epoch") return Promise.reject(new WebError(503, "service_unavailable"));
       const left = REQUEST_RPC_BUDGET_MS - (performance.now() - started);
       if (left <= 0) return Promise.reject(new WebError(503, "daemon_timeout"));
       return deps.rpc(input, Math.min(rpcTimeoutMs(input.method), left));
+    };
+    // THE GATE OF EVERY WRITE, behind the exact Origin (checkRequest) and the
+    // login cookie (access.require). The login is the owner's, so a write needs
+    // one more thing: an owner conversation, whose id is returned. The routes
+    // differ in what they check first, and so in which refusal a request that
+    // is wrong twice gets: hence the parts beside `ownerWrite`.
+    const requireOwner = (): string => {
+      const { ownerId } = deps.data.catalog();
+      if (!ownerId) throw new WebError(409, "owner_setup_required");
+      ownerKnown = true;
+      return ownerId;
+    };
+    /** The epoch the page was loaded under, checked against the daemon's now. */
+    const currentEpoch = async (): Promise<string> => {
+      const epoch = req.headers["x-tomo-epoch"];
+      if (typeof epoch !== "string" || epoch !== await rpc({ method: "epoch" })) throw new WebError(409, "epoch_changed");
+      return epoch;
+    };
+    /** The epoch the request names, checked for its shape only: the daemon compares it when it takes the RPC. */
+    const namedEpoch = (): string => {
+      const epoch = req.headers["x-tomo-epoch"];
+      if (typeof epoch !== "string" || !/^[a-f0-9-]{36}$/.test(epoch)) throw new WebError(409, "epoch_required");
+      return epoch;
+    };
+    /** The whole gate, the default for a new write: CSRF and JSON, the current epoch, the owner. Returns the epoch. */
+    const ownerWrite = async (): Promise<string> => {
+      csrf.verify(req, session!);
+      const epoch = await currentEpoch();
+      requireOwner();
+      return epoch;
     };
     const api = req.url?.startsWith("/api/") ?? false;
     // An <img> cannot send our x-tomo-request header, so the media endpoint
@@ -181,19 +285,23 @@ export async function startWebHttp(port: number, deps: HttpDependencies) {
     // A home picture (`/home/assets/<name>`) is loaded the same way, by the renderer's image loader.
     const mediaRequest = req.method === "GET" && (/^\/api\/v1\/sessions\/[A-Za-z0-9_-]{43}\/(?:media(?:\?|$)|outgoing\/[a-f0-9]{32}$)/.test(req.url ?? "")
       // The page adds `?r=<revision>` so a replaced picture is fetched again; the query is otherwise ignored.
-      || /^\/api\/v1\/home\/assets\/[^/?#]+(?:\?[^#]*)?$/.test(req.url ?? ""));
+      || /^\/api\/v1\/home\/assets\/[^/?#]+(?:\?[^#]*)?$/.test(req.url ?? "")
+      // A link card's picture, sound or map tile (link-preview/service.ts), fetched by the server for the page.
+      || /^\/api\/v1\/link-(?:assets\/[a-f0-9]{32}|tiles\/\d{1,2}\/\d{1,6}\/\d{1,6})$/.test(req.url ?? ""));
     // A Shelf page loads in the page's iframe, a navigation that cannot carry
     // our header either: allowed only as a same-origin iframe navigation of
     // the shelf file route (a sandboxed page navigating itself is cross-site),
-    // and served only for an .html name, with shelfPageCsp. A browser that sends
-    // no Sec-Fetch-Dest (none current: Safari has it since 16.4) is not exempt:
-    // its iframe request is an ordinary API read without the header, refused.
-    const shelfFrame = req.method === "GET" && req.headers["sec-fetch-dest"] === "iframe" && /^\/api\/v1\/shelf\/file\?[^#]*$/.test(req.url ?? "");
+    // and served only for an .html name, with shelfPageCsp. A shelf PDF loads
+    // the same way from its own route (`/api/v1/shelf/pdf`, shelfPdfCsp); a
+    // fetch of that route only learns whether there is one. A browser that sends no Sec-Fetch-Dest (none current:
+    // Safari has it since 16.4) is not exempt: its iframe request is an
+    // ordinary API read without the header, refused.
+    const shelfFrame = req.method === "GET" && req.headers["sec-fetch-dest"] === "iframe" && /^\/api\/v1\/shelf\/(?:file|pdf)\?[^#]*$/.test(req.url ?? "");
     const origin = checkRequest(req, boundPort, api && !mediaRequest && !shelfFrame, externalOrigin);
     if (shelfFrame && (req.headers["sec-fetch-site"] !== "same-origin" || req.headers["sec-fetch-mode"] !== "navigate")) {
       throw new WebError(403, "same_origin_required");
     }
-    if (mediaRequest && (req.headers["sec-fetch-site"] !== "same-origin" || !["image", "empty"].includes(String(req.headers["sec-fetch-dest"] ?? "")))) {
+    if (mediaRequest && (req.headers["sec-fetch-site"] !== "same-origin" || !["image", "empty", "audio"].includes(String(req.headers["sec-fetch-dest"] ?? "")))) {
       throw new WebError(403, "same_origin_required");
     }
     const url = new URL(req.url!, origin);
@@ -223,6 +331,12 @@ export async function startWebHttp(port: number, deps: HttpDependencies) {
       await screen(url, req, res, origin, rpc);
       return;
     }
+    if (!api) {
+      if (req.method !== "GET") throw new WebError(405, "method_not_allowed");
+      // Nothing is read for a page that left while it waited.
+      await serveAsset(async () => { if (!res.destroyed) await asset(url.pathname, req, res); });
+      return;
+    }
     if (active >= 8) throw new WebError(429, "request_limit");
     // One bounded disk inspection (TODOs, memory, context) at a time across
     // clients; chat, SSE and the other reads stay available meanwhile.
@@ -232,21 +346,23 @@ export async function startWebHttp(port: number, deps: HttpDependencies) {
     if (inspection) inspecting = true;
     active++;
     try {
-      if (!api) {
-        if (req.method !== "GET") throw new WebError(405, "method_not_allowed");
-        await asset(url.pathname, req, res);
-        return;
-      }
       if (req.method === "GET") {
         if (url.pathname === "/api/v1/todos") { json(res, 200, await deps.data.todos()); return; }
         if (url.pathname === "/api/v1/memory/tree") { json(res, 200, await required(deps.data.memory).tree()); return; }
-        if (url.pathname === "/api/v1/memory/file") { json(res, 200, await required(deps.data.memory).file(url.searchParams.get("path") ?? "")); return; }
+        if (url.pathname === "/api/v1/memory/file") { json(res, 200, await required(deps.data.memoryView).file(url.searchParams.get("path") ?? "")); return; }
+        if (url.pathname === "/api/v1/memory/checks") { json(res, 200, await required(deps.data.memoryView).checks()); return; }
+        if (url.pathname === "/api/v1/memory/overview") { json(res, 200, await required(deps.data.memoryView).overview()); return; }
+        if (url.pathname === "/api/v1/memory/folder") {
+          json(res, 200, await required(deps.data.memoryView).folder(url.searchParams.get("path") ?? "", url.searchParams.get("cursor")));
+          return;
+        }
         if (url.pathname === "/api/v1/memory/search") { json(res, 200, await required(deps.data.memory).search(url.searchParams.get("q") ?? "")); return; }
         if (url.pathname === "/api/v1/cron") { json(res, 200, await deps.data.cron.list()); return; }
         if (url.pathname === "/api/v1/cost") {
           json(res, 200, deps.data.cost({ from: url.searchParams.get("from"), to: url.searchParams.get("to"), top: url.searchParams.get("top") }, deps.now?.() ?? Date.now()));
           return;
         }
+        if (url.pathname === "/api/v1/machine") { json(res, 200, await required(deps.machine).view()); return; }
         if (url.pathname === "/api/v1/config") { json(res, 200, await required(deps.data.config).view()); return; }
         if (url.pathname === "/api/v1/mcp") {
           const saved = await required(deps.data.config).mcp();
@@ -254,6 +370,11 @@ export async function startWebHttp(port: number, deps: HttpDependencies) {
           const live = await rpc({ method: "mcp-status" }).then((value) => ({ available: true, ...value as WebMcpLive }),
             (): { available: false } & WebMcpLive => ({ available: false, sessions: [], oauth: [] }));
           json(res, 200, mcpView(saved, live, mcpRev));
+          return;
+        }
+        if (url.pathname === "/api/v1/group-policies") {
+          if (!deps.data.catalog().ownerId) throw new WebError(409, "owner_setup_required");
+          json(res, 200, await rpc({ method: "group-policies" }));
           return;
         }
         if (url.pathname === "/api/v1/skills") {
@@ -273,7 +394,8 @@ export async function startWebHttp(port: number, deps: HttpDependencies) {
           const csrfToken = csrf.bootstrap(session!);
           const { sessions, ownerId, setupRequired } = deps.data.catalog();
           const { snapshot } = await rpc({ method: "snapshot" }) as WebSync;
-          json(res, 200, { sessions, ownerId, setupRequired, ...snapshot, csrfToken, capabilities: { screen: !!deps.screen, uploads: !!deps.uploadsDir && uploadKinds.images, files: !!deps.uploadsDir && uploadKinds.files }, agentName: deps.data.agentName(), locale: deps.data.locale() });
+          const roomPage = await homePage.read();
+          json(res, 200, { sessions, ownerId, setupRequired, ...snapshot, csrfToken, capabilities: { ...(roomPage ? { homePage: roomPage.version } : {}), screen: !!deps.screen, uploads: !!deps.uploadsDir && uploadKinds.images, files: !!deps.uploadsDir && uploadKinds.files, maxImageBytes: MAX_UPLOAD_BYTES, maxFileBytes }, agentName: deps.data.agentName(), locale: deps.data.locale() });
           return;
         }
         if (url.pathname === "/api/v1/sessions") {
@@ -337,6 +459,24 @@ export async function startWebHttp(port: number, deps: HttpDependencies) {
           json(res, 200, await deps.data.subagent(access.sessionKey, taskId, { before: number("before"), after: number("after") }));
           return;
         }
+        const preview = /^\/api\/v1\/sessions\/([A-Za-z0-9_-]{43})\/link-preview$/.exec(url.pathname);
+        if (preview) {
+          const link = url.searchParams.get("url") ?? "";
+          if (!link || link.length > LINK_URL_MAX) throw new WebError(400, "invalid_link");
+          // Only where the catalog offers cards: the owner's conversation and the owner's equals (data.ts, linkPreviewGroups).
+          if (!deps.linkPreviews || !deps.data.catalog().sessions.some((s) => s.id === preview[1] && s.linkPreviews)) throw new WebError(404, "link_previews_off");
+          json(res, 200, await deps.linkPreviews.preview(link));
+          return;
+        }
+        const linkAsset = /^\/api\/v1\/link-assets\/([a-f0-9]{32})$/.exec(url.pathname);
+        const linkTile = /^\/api\/v1\/link-tiles\/(\d{1,2})\/(\d{1,6})\/(\d{1,6})$/.exec(url.pathname);
+        if (linkAsset || linkTile) {
+          const served = !deps.linkPreviews ? undefined : linkAsset ? await deps.linkPreviews.asset(linkAsset[1])
+            : await deps.linkPreviews.tile(Number(linkTile![1]), Number(linkTile![2]), Number(linkTile![3]));
+          if (!served) throw new WebError(404, "not_found");
+          sendLinkAsset(req, res, served);
+          return;
+        }
         const media = /^\/api\/v1\/sessions\/([A-Za-z0-9_-]{43})\/media$/.exec(url.pathname);
         if (media) {
           const path = url.searchParams.get("path") ?? "";
@@ -353,10 +493,13 @@ export async function startWebHttp(port: number, deps: HttpDependencies) {
         if (inboundFile) {
           const path = url.searchParams.get("path") ?? "";
           if (!path || path.length > 1024) throw new WebError(400, "invalid_file");
+          if (downloading >= 8) throw new WebError(429, "request_limit");
           const file = await deps.data.attachmentFile(inboundFile[1], path);
-          res.writeHead(200, { "content-type": "application/octet-stream", "content-length": file.bytes.length, "cache-control": "no-store", "x-content-type-options": "nosniff",
+          res.writeHead(200, { "content-type": "application/octet-stream", "content-length": file.size, "cache-control": "no-store", "x-content-type-options": "nosniff",
             "content-disposition": `attachment; filename="${file.name}"`, "content-security-policy": "sandbox; default-src 'none'" });
-          res.end(file.bytes);
+          // Closes the file too when the reader goes away half-way.
+          downloading++; active--;
+          try { await pipeline(file.stream, res).catch(() => { res.destroy(); }); } finally { downloading--; active++; }
           return;
         }
         // A staged upload, for a page restoring its tray after a reload: an
@@ -389,6 +532,17 @@ export async function startWebHttp(port: number, deps: HttpDependencies) {
           json(res, 200, home);
           return;
         }
+        if (url.pathname === "/api/v1/home/page") {
+          // The room's renderer in one file, for an app's web view: an ordinary API read, like the room it draws.
+          const page = await homePage.read();
+          if (!page) throw new WebError(404, "not_found");
+          const encoding = pickEncoding(req.headers["accept-encoding"]);
+          const bytes = encoding ? await compressed.get(HOME_PAGE_FILE, page.stamp, encoding, page.bytes) : page.bytes;
+          res.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-length": bytes.length, "cache-control": "no-store", "x-content-type-options": "nosniff", vary: "accept-encoding",
+            ...(encoding ? { "content-encoding": encoding } : {}), "content-disposition": `attachment; filename="${HOME_PAGE_FILE}"`, "content-security-policy": HOME_PAGE_CSP });
+          res.end(bytes);
+          return;
+        }
         if (url.pathname === "/api/v1/subsessions") {
           // `?q=`: the tasks matching it, older ones included (a client's search). Cut, not refused: a search field is typed into.
           const query = clipSearchQuery(url.searchParams.get("q")?.trim() ?? "");
@@ -412,6 +566,16 @@ export async function startWebHttp(port: number, deps: HttpDependencies) {
           res.end(file.bytes);
           return;
         }
+        if (url.pathname === "/api/v1/shelf/pdf") {
+          const file = deps.data.shelfPdf(url.searchParams.get("name") ?? "");
+          // A fetch (the page's own, with the API header) only asks whether there is a PDF to frame:
+          // 204 or the 404 above, never the bytes (those come from /shelf/file).
+          if (!shelfFrame) { res.writeHead(204); res.end(); return; }
+          res.writeHead(200, { "content-type": "application/pdf", "content-length": file.bytes.length, "cache-control": "no-store", "x-content-type-options": "nosniff",
+            "content-disposition": contentDisposition(file.name, "inline"), "content-security-policy": shelfPdfCsp(origin, url.searchParams.get("viewer") !== "webkit") });
+          res.end(file.bytes);
+          return;
+        }
         const homeAsset = /^\/api\/v1\/home\/assets\/([^/]+)$/.exec(url.pathname);
         if (homeAsset) {
           const file = deps.data.homeAsset(homeAsset[1]);
@@ -428,10 +592,9 @@ export async function startWebHttp(port: number, deps: HttpDependencies) {
         }
       } else if ((req.method === "PATCH" || req.method === "DELETE") && /^\/api\/v1\/cron\/[A-Za-z0-9-]{1,64}$/.test(url.pathname)) {
         // Same guards as a message: exact Origin (checkRequest), cookie,
-        // CSRF and JSON; plus the daemon epoch the page was loaded under.
-        csrf.verify(req, session!);
-        const epoch = req.headers["x-tomo-epoch"];
-        if (typeof epoch !== "string" || epoch !== await rpc({ method: "epoch" })) throw new WebError(409, "epoch_changed");
+        // CSRF and JSON; plus the daemon epoch the page was loaded under, and a
+        // configured owner.
+        await ownerWrite();
         const parsed = cronChangeSchema.safeParse(await body(req));
         if (!parsed.success || (req.method === "PATCH") !== (parsed.data.enabled !== undefined)) throw new WebError(400, "invalid_cron_change");
         json(res, 200, await deps.data.cron.change(url.pathname.split("/").at(-1)!, parsed.data.revision, parsed.data.enabled));
@@ -441,23 +604,17 @@ export async function startWebHttp(port: number, deps: HttpDependencies) {
         // CSRF, JSON with confirm: true, the current daemon epoch; and only
         // the owner's own conversation (groups are read-only in the browser).
         csrf.verify(req, session!);
-        const epoch = req.headers["x-tomo-epoch"];
-        if (typeof epoch !== "string" || epoch !== await rpc({ method: "epoch" })) throw new WebError(409, "epoch_changed");
+        const epoch = await currentEpoch();
         const parsed = modelChangeSchema.safeParse(await body(req));
         if (!parsed.success) throw new WebError(400, "invalid_model_change");
-        const { ownerId } = deps.data.catalog();
-        if (!ownerId) throw new WebError(409, "owner_setup_required");
+        const ownerId = requireOwner();
         if (parsed.data.sessionId !== ownerId) throw new WebError(403, "owner_dm_only");
         json(res, 200, await rpc({ method: "model-switch", epoch, sessionId: parsed.data.sessionId, model: parsed.data.model, from: parsed.data.from }));
         return;
       } else if (req.method === "POST" && url.pathname === "/api/v1/voice") {
         // The voice language (config voice.language): exact Origin, cookie,
         // CSRF, JSON with confirm: true, the current daemon epoch, a configured owner.
-        csrf.verify(req, session!);
-        const epoch = req.headers["x-tomo-epoch"];
-        if (typeof epoch !== "string" || epoch !== await rpc({ method: "epoch" })) throw new WebError(409, "epoch_changed");
-        const { ownerId } = deps.data.catalog();
-        if (!ownerId) throw new WebError(409, "owner_setup_required");
+        const epoch = await ownerWrite();
         const parsed = voiceLanguageChangeSchema.safeParse(await body(req));
         if (!parsed.success) throw new WebError(400, "invalid_voice_language");
         json(res, 200, await rpc({ method: "voice-language", epoch, language: parsed.data.language }));
@@ -466,11 +623,7 @@ export async function startWebHttp(port: number, deps: HttpDependencies) {
         // Reconnect one MCP server on the owner conversation's live session.
         // The gate of every write: exact Origin (checkRequest), cookie, CSRF,
         // JSON, the current daemon epoch, a configured owner.
-        csrf.verify(req, session!);
-        const epoch = req.headers["x-tomo-epoch"];
-        if (typeof epoch !== "string" || epoch !== await rpc({ method: "epoch" })) throw new WebError(409, "epoch_changed");
-        const { ownerId } = deps.data.catalog();
-        if (!ownerId) throw new WebError(409, "owner_setup_required");
+        const epoch = await ownerWrite();
         const parsed = mcpReconnectSchema.safeParse(await body(req));
         if (!parsed.success) throw new WebError(400, "invalid_mcp_reconnect");
         json(res, 200, await rpc({ method: "mcp-reconnect", epoch, server: parsed.data.server }));
@@ -481,11 +634,7 @@ export async function startWebHttp(port: number, deps: HttpDependencies) {
         // gate of every write: exact Origin, cookie, CSRF, the current daemon
         // epoch, a configured owner. The pasted address carries a one-time
         // code: it is never logged or echoed.
-        csrf.verify(req, session!);
-        const epoch = req.headers["x-tomo-epoch"];
-        if (typeof epoch !== "string" || epoch !== await rpc({ method: "epoch" })) throw new WebError(409, "epoch_changed");
-        const { ownerId } = deps.data.catalog();
-        if (!ownerId) throw new WebError(409, "owner_setup_required");
+        const epoch = await ownerWrite();
         if (url.pathname === "/api/v1/mcp/login") {
           const parsed = mcpLoginSchema.safeParse(await body(req));
           if (!parsed.success) throw new WebError(400, "invalid_mcp_login");
@@ -502,11 +651,7 @@ export async function startWebHttp(port: number, deps: HttpDependencies) {
         // writes config.json (locked, backed up). The gate of every write:
         // exact Origin, cookie, CSRF, the current daemon epoch, a configured
         // owner, a JSON body with confirm: true.
-        csrf.verify(req, session!);
-        const epoch = req.headers["x-tomo-epoch"];
-        if (typeof epoch !== "string" || epoch !== await rpc({ method: "epoch" })) throw new WebError(409, "epoch_changed");
-        const { ownerId } = deps.data.catalog();
-        if (!ownerId) throw new WebError(409, "owner_setup_required");
+        const epoch = await ownerWrite();
         const raw = await body(req);
         let edit: McpConfigEdit;
         if (req.method === "POST") {
@@ -530,25 +675,40 @@ export async function startWebHttp(port: number, deps: HttpDependencies) {
         }
         json(res, 200, await rpc({ method: "mcp-edit", epoch, edit }));
         return;
+      } else if ((req.method === "PATCH" || req.method === "POST") && GROUP_POLICY_PATH.test(url.pathname)) {
+        // What a group may do on this machine: the daemon checks and writes it
+        // (permissions/policy-edit.ts). The gate of every write: exact Origin,
+        // cookie, CSRF, the current daemon epoch, a configured owner, a JSON
+        // body with confirm: true and the version the page showed.
+        csrf.verify(req, session!);
+        const [, id, move] = GROUP_POLICY_PATH.exec(url.pathname)!;
+        if ((req.method === "POST") !== (move !== undefined)) throw new WebError(405, "method_not_allowed");
+        const epoch = await currentEpoch();
+        requireOwner();
+        const raw = await body(req);
+        if (move !== undefined) {
+          const parsed = groupPolicyMoveSchema.safeParse(raw);
+          if (!parsed.success) throw new WebError(400, "invalid_group_policy");
+          json(res, 200, await rpc({ method: "group-policy-move", epoch, id: id!, input: { rev: parsed.data.rev, move: parsed.data.move } }));
+          return;
+        }
+        const parsed = groupPolicySaveSchema.safeParse(raw);
+        if (!parsed.success) throw new WebError(400, "invalid_group_policy");
+        json(res, 200, await rpc({ method: "group-policy-save", epoch, id: id!, input: { rev: parsed.data.rev, entry: parsed.data.entry, accepted: parsed.data.accepted } }));
+        return;
       } else if (req.method === "POST" && url.pathname === "/api/v1/restart") {
         // Restart Tomo (to apply mcpServers changes). The gate of every
         // write: exact Origin, cookie, CSRF, the current daemon epoch, a
         // configured owner; refused while the owner's turn runs.
-        csrf.verify(req, session!);
-        const epoch = req.headers["x-tomo-epoch"];
-        if (typeof epoch !== "string" || epoch !== await rpc({ method: "epoch" })) throw new WebError(409, "epoch_changed");
-        const { ownerId } = deps.data.catalog();
-        if (!ownerId) throw new WebError(409, "owner_setup_required");
+        const epoch = await ownerWrite();
         if (!restartSchema.safeParse(await body(req)).success) throw new WebError(400, "invalid_restart");
         json(res, 200, await rpc({ method: "restart", epoch }));
         return;
       } else if (req.method === "POST" && url.pathname === "/api/v1/home/snapshot") {
         // A picture of the room for Tomo: exact Origin, cookie, CSRF, the
-        // current daemon epoch, a JSON body of at most the schema's size (this
-        // route alone is allowed more than MAX_BODY_BYTES), a real PNG.
-        csrf.verify(req, session!);
-        const epoch = req.headers["x-tomo-epoch"];
-        if (typeof epoch !== "string" || epoch !== await rpc({ method: "epoch" })) throw new WebError(409, "epoch_changed");
+        // current daemon epoch, a configured owner, a JSON body of at most the
+        // schema's size (this route alone is allowed more than MAX_BODY_BYTES), a real PNG.
+        const epoch = await ownerWrite();
         const parsed = homeSnapshotSchema.safeParse(await body(req, HOME_SNAPSHOT_BODY_BYTES));
         if (!parsed.success) throw new WebError(400, "invalid_snapshot");
         decodeSnapshotPng(parsed.data.png);
@@ -560,11 +720,7 @@ export async function startWebHttp(port: number, deps: HttpDependencies) {
         // gate as every write: exact Origin (checkRequest), cookie, CSRF, the
         // current daemon epoch, the owner. Nothing here echoes the body: every
         // refusal is a fixed code, and the value is not logged.
-        csrf.verify(req, session!);
-        const epoch = req.headers["x-tomo-epoch"];
-        if (typeof epoch !== "string" || epoch !== await rpc({ method: "epoch" })) throw new WebError(409, "epoch_changed");
-        const { ownerId } = deps.data.catalog();
-        if (!ownerId) throw new WebError(409, "owner_setup_required");
+        const epoch = await ownerWrite();
         const parsed = credentialSubmitSchema.safeParse(await body(req));
         if (!parsed.success) throw new WebError(400, "invalid_credential");
         const id = CREDENTIAL_PATH.exec(url.pathname)![1];
@@ -572,11 +728,7 @@ export async function startWebHttp(port: number, deps: HttpDependencies) {
         return;
       } else if (req.method === "POST" && url.pathname === "/api/v1/permissions/revoke") {
         // Take back a group's Always allow: the owner only, same gate as the card.
-        csrf.verify(req, session!);
-        const epoch = req.headers["x-tomo-epoch"];
-        if (typeof epoch !== "string" || epoch !== await rpc({ method: "epoch" })) throw new WebError(409, "epoch_changed");
-        const { ownerId } = deps.data.catalog();
-        if (!ownerId) throw new WebError(409, "owner_setup_required");
+        const epoch = await ownerWrite();
         const parsed = permissionRevokeSchema.safeParse(await body(req));
         if (!parsed.success) throw new WebError(400, "invalid_revoke");
         json(res, 200, await rpc({ method: "permission-revoke", epoch, grantId: parsed.data.grantId }));
@@ -584,11 +736,7 @@ export async function startWebHttp(port: number, deps: HttpDependencies) {
       } else if (req.method === "POST" && PERMISSION_PATH.test(url.pathname)) {
         // The permission card's answer: the credential route's gate (Origin,
         // cookie, CSRF, epoch, owner), its own route so nothing is journaled.
-        csrf.verify(req, session!);
-        const epoch = req.headers["x-tomo-epoch"];
-        if (typeof epoch !== "string" || epoch !== await rpc({ method: "epoch" })) throw new WebError(409, "epoch_changed");
-        const { ownerId } = deps.data.catalog();
-        if (!ownerId) throw new WebError(409, "owner_setup_required");
+        const epoch = await ownerWrite();
         const parsed = permissionDecisionSchema.safeParse(await body(req));
         if (!parsed.success) throw new WebError(400, "invalid_decision");
         const id = PERMISSION_PATH.exec(url.pathname)![1];
@@ -598,20 +746,16 @@ export async function startWebHttp(port: number, deps: HttpDependencies) {
         // Same gate as sending a message: CSRF, the owner, the daemon epoch.
         csrf.verify(req, session!);
         await body(req);
-        const { ownerId } = deps.data.catalog();
-        if (!ownerId) throw new WebError(409, "owner_setup_required");
-        const epoch = req.headers["x-tomo-epoch"];
-        if (typeof epoch !== "string" || !/^[a-f0-9-]{36}$/.test(epoch)) throw new WebError(409, "epoch_required");
+        requireOwner();
+        const epoch = namedEpoch();
         json(res, 202, await rpc({ method: "compact", epoch }));
         return;
       } else if (req.method === "POST" && url.pathname === "/api/v1/stop") {
         // Stops the owner conversation's running turn. Same gate as a message.
         csrf.verify(req, session!);
         await body(req);
-        const { ownerId } = deps.data.catalog();
-        if (!ownerId) throw new WebError(409, "owner_setup_required");
-        const epoch = req.headers["x-tomo-epoch"];
-        if (typeof epoch !== "string" || !/^[a-f0-9-]{36}$/.test(epoch)) throw new WebError(409, "epoch_required");
+        requireOwner();
+        const epoch = namedEpoch();
         json(res, 200, await rpc({ method: "stop", epoch }));
         return;
       } else if (req.method === "POST" && TASK_ACTION_PATH.test(url.pathname)) {
@@ -619,11 +763,9 @@ export async function startWebHttp(port: number, deps: HttpDependencies) {
         csrf.verify(req, session!);
         await body(req);
         const [, sessionId, taskId, action] = TASK_ACTION_PATH.exec(url.pathname)!;
-        const { ownerId } = deps.data.catalog();
-        if (!ownerId) throw new WebError(409, "owner_setup_required");
+        const ownerId = requireOwner();
         if (sessionId !== ownerId) throw new WebError(403, "owner_dm_only");
-        const epoch = req.headers["x-tomo-epoch"];
-        if (typeof epoch !== "string" || !/^[a-f0-9-]{36}$/.test(epoch)) throw new WebError(409, "epoch_required");
+        const epoch = namedEpoch();
         json(res, 200, await rpc({ method: "task-action", epoch, sessionId, taskId, action: action as TaskAction }));
         return;
       } else if (req.method === "POST" && SUBSESSION_MESSAGE_PATH.test(url.pathname)) {
@@ -633,10 +775,8 @@ export async function startWebHttp(port: number, deps: HttpDependencies) {
         csrf.verify(req, session!);
         const parsed = subsessionMessageSchema.safeParse(await body(req));
         if (!parsed.success) throw new WebError(400, "invalid_message");
-        const { ownerId } = deps.data.catalog();
-        if (!ownerId) throw new WebError(409, "owner_setup_required");
-        const epoch = req.headers["x-tomo-epoch"];
-        if (typeof epoch !== "string" || !/^[a-f0-9-]{36}$/.test(epoch)) throw new WebError(409, "epoch_required");
+        requireOwner();
+        const epoch = namedEpoch();
         const id = SUBSESSION_MESSAGE_PATH.exec(url.pathname)![1];
         json(res, 200, await rpc({ method: "subsession-message", epoch, id, input: parsed.data }));
         return;
@@ -645,10 +785,8 @@ export async function startWebHttp(port: number, deps: HttpDependencies) {
         csrf.verify(req, session!);
         const parsed = subsessionDoneSchema.safeParse(await body(req));
         if (!parsed.success) throw new WebError(400, "invalid_request");
-        const { ownerId } = deps.data.catalog();
-        if (!ownerId) throw new WebError(409, "owner_setup_required");
-        const epoch = req.headers["x-tomo-epoch"];
-        if (typeof epoch !== "string" || !/^[a-f0-9-]{36}$/.test(epoch)) throw new WebError(409, "epoch_required");
+        requireOwner();
+        const epoch = namedEpoch();
         const id = SUBSESSION_DONE_PATH.exec(url.pathname)![1];
         json(res, 200, await rpc({ method: "subsession-done", epoch, id, input: parsed.data }));
         return;
@@ -656,29 +794,35 @@ export async function startWebHttp(port: number, deps: HttpDependencies) {
         // An image or file for the owner's next message: the same gate as
         // sending one (CSRF, the owner, the daemon epoch), a raw body of at
         // most MAX_UPLOAD_BYTES for an image / MAX_UPLOAD_FILE_BYTES for any
-        // other file, and the kind decided by its leading bytes.
+        // other file, and the kind decided by its leading bytes. A file goes
+        // to disk as it arrives (receiveUpload).
         csrf.verify(req, session!, "application/octet-stream");
-        const { ownerId } = deps.data.catalog();
-        if (!ownerId) throw new WebError(409, "owner_setup_required");
+        const ownerId = requireOwner();
         if (url.searchParams.get("targetId") !== ownerId) throw new WebError(403, "owner_dm_only");
-        const epoch = req.headers["x-tomo-epoch"];
-        if (typeof epoch !== "string" || epoch !== await rpc({ method: "epoch" })) throw new WebError(409, "epoch_changed");
+        await currentEpoch();
         if (!uploadKinds.images && !uploadKinds.files) throw new WebError(409, "uploads_disabled");
         if (uploading >= 8) throw new WebError(429, "request_limit");
-        arriveWithin(req, uploadMs);
-        let bytes: Buffer;
+        const dir = required(deps.uploadsDir);
+        const declaredBytes = req.headers["content-length"] === undefined ? undefined : Number(req.headers["content-length"]);
         uploading++; active--;
-        try { bytes = await rawBody(req, uploadKinds.files ? Math.max(MAX_UPLOAD_BYTES, MAX_UPLOAD_FILE_BYTES) : MAX_UPLOAD_BYTES); }
-        finally { uploading--; active++; }
-        try { json(res, 201, stageUpload(required(deps.uploadsDir), uploadKinds.images ? await convertUpload(bytes) : bytes, Date.now(), uploadKinds.files, uploadKinds.images)); }
-        catch (error) {
+        try {
+          if (declaredBytes !== undefined && declaredBytes > maxUploadBytes) throw new UploadError("too_large");
+          arriveWithin(req, uploadMs + Math.ceil((declaredBytes ?? maxUploadBytes) / UPLOAD_MIN_BYTES_PER_MS));
+          // Not destroyed when refused half-way: the answer still has to go out on this connection.
+          json(res, 201, await receiveUpload(dir, req.iterator({ destroyOnReturn: false }), { ...uploadKinds, declaredBytes, ...deps.uploadLimits }));
+        } catch (error) {
+          // Nothing more of it is wanted: what still comes is dropped unread, and
+          // soon the connection with it. Not closed at once (nor by "Connection:
+          // close"): a sender still writing would be reset before it read why.
+          arriveWithin(req, REFUSED_UPLOAD_GRACE_MS);
           if (!(error instanceof UploadError)) throw error;
-          throw new WebError(error.code === "not_image" ? 415 : error.code === "too_large" ? 413 : 429, error.code);
-        }
+          throw new WebError(({ not_image: 415, too_large: 413, no_space: 507, upload_limit: 429, upload_missing: 409 } as const)[error.code], error.code);
+        } finally { uploading--; active++; }
         return;
       } else if (req.method === "DELETE" && /^\/api\/v1\/uploads\/[a-f0-9]{32}$/.test(url.pathname)) {
         csrf.verify(req, session!);
         await body(req).catch(() => undefined);
+        requireOwner();
         discardUpload(required(deps.uploadsDir), url.pathname.split("/").at(-1)!);
         json(res, 200, {});
         return;
@@ -689,20 +833,18 @@ export async function startWebHttp(port: number, deps: HttpDependencies) {
         if (raw && typeof raw === "object" && !Array.isArray(raw)) delete (raw as Record<string, unknown>).client;
         const parsed = messageInputSchema.safeParse(raw);
         if (!parsed.success) throw new WebError(400, "invalid_message");
-        const { ownerId } = deps.data.catalog();
-        if (!ownerId) throw new WebError(409, "owner_setup_required");
+        const ownerId = requireOwner();
         if (parsed.data.targetId !== undefined && parsed.data.targetId !== ownerId) throw new WebError(403, "owner_dm_only");
-        const epoch = req.headers["x-tomo-epoch"];
-        if (typeof epoch !== "string" || !/^[a-f0-9-]{36}$/.test(epoch)) throw new WebError(409, "epoch_required");
+        const epoch = namedEpoch();
         const input = { ...parsed.data, client: webClient(req.headers["x-tomo-client"]) };
         if (!input.client) delete input.client;
         json(res, 202, await rpc({ method: "message", input, epoch }));
         return;
       } else if (req.method === "POST" && /^\/api\/v1\/messages\/[a-f0-9-]{36}\/dismiss$/.test(url.pathname)) {
         csrf.verify(req, session!);
-        const epoch = req.headers["x-tomo-epoch"];
-        if (typeof epoch !== "string" || !/^[a-f0-9-]{36}$/.test(epoch)) throw new WebError(409, "epoch_required");
+        const epoch = namedEpoch();
         await body(req); // Content is unused; read so the connection stays clean.
+        requireOwner();
         const requestId = url.pathname.split("/")[4];
         json(res, 200, await rpc({ method: "dismiss", requestId, epoch }));
         return;
@@ -819,13 +961,12 @@ export async function startWebHttp(port: number, deps: HttpDependencies) {
   }
 
   async function asset(path: string, req: IncomingMessage, res: ServerResponse): Promise<void> {
-    const relative = path === "/" ? "index.html" : /^\/assets\/[A-Za-z0-9_-]+\.(js|css|woff2)$/.test(path) || ICON_FILES.has(path) ? path.slice(1) : null;
+    const relative = path === "/" ? "index.html" : isBundleFile(path) || ICON_FILES.has(path) ? path.slice(1) : null;
     if (!relative) throw new WebError(404, "not_found");
-    const root = await realpath(deps.assetsDir);
-    const candidate = resolve(root, relative);
-    const canonical = await realpath(candidate);
-    if (canonical !== candidate || !canonical.startsWith(root + sep)) throw new WebError(404, "not_found");
-    const file = await open(candidate, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    // A page opened before an upgrade asks for chunks this package no longer has.
+    const file = await openWithin(deps.assetsDir, relative)
+      ?? (deps.keptAssetsDir && isBundleFile(path) ? await openWithin(deps.keptAssetsDir, path.slice("/assets/".length)) : undefined);
+    if (!file) throw new WebError(404, "not_found");
     try {
       const stat = await file.stat();
       if (!stat.isFile() || stat.size > MAX_BUFFER_BYTES) throw new WebError(404, "not_found");
@@ -839,6 +980,7 @@ export async function startWebHttp(port: number, deps: HttpDependencies) {
         res.end();
         return;
       }
+      if (relative === "index.html" && bundle !== (bundle = `${stat.size}:${stat.mtimeMs}`)) deps.onNewBundle?.();
       const locale = relative === "index.html" ? deps.data.locale() : undefined;
       const version = locale ? `${stat.size}:${stat.mtimeMs}:${locale}` : `${stat.size}:${stat.mtimeMs}`;
       const requestedEncoding = pickEncoding(req.headers["accept-encoding"]);
@@ -884,15 +1026,57 @@ export async function startWebHttp(port: number, deps: HttpDependencies) {
   } };
 }
 
+const isBundleFile = (path: string): boolean => path.startsWith("/assets/") && ASSET_NAME.test(path.slice("/assets/".length));
+
+/** `relative` under `dir`, never through a link; undefined when there is no such file. */
+async function openWithin(dir: string, relative: string): Promise<FileHandle | undefined> {
+  try {
+    const root = await realpath(dir);
+    const candidate = resolve(root, relative);
+    const canonical = await realpath(candidate);
+    if (canonical !== candidate || !canonical.startsWith(root + sep)) return undefined;
+    return await open(candidate, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+    throw error;
+  }
+}
+
 /**
- * `attachment` with the name as given (RFC 6266 / 5987: a UTF-8 `filename*`)
- * and an ASCII stand-in for old clients. A shelf name has no quote, slash or
- * control character (SHELF_NAME), but the stand-in is built to be safe anyway.
+ * `attachment` (or `inline`) with the name as given (RFC 6266 / 5987: a UTF-8
+ * `filename*`) and an ASCII stand-in for old clients. A shelf name has no
+ * quote, slash or control character (SHELF_NAME), but the stand-in is built
+ * to be safe anyway.
  */
-export function contentDisposition(name: string): string {
+export function contentDisposition(name: string, type: "attachment" | "inline" = "attachment"): string {
   const ascii = name.replace(/[^A-Za-z0-9 ._()+,@!~#&-]/g, "_");
   const encoded = encodeURIComponent(name).replace(/['()*!]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
-  return `attachment; filename="${ascii}"; filename*=UTF-8''${encoded}`;
+  return `${type}; filename="${ascii}"; filename*=UTF-8''${encoded}`;
+}
+
+/**
+ * A link card's picture or sound: bytes the server checked (link-preview/media.ts),
+ * never a page. A sound is asked for in ranges (Safari plays nothing otherwise).
+ */
+function sendLinkAsset(req: IncomingMessage, res: ServerResponse, asset: ServedAsset): void {
+  const headers = { "content-type": asset.type, "cache-control": "private, max-age=86400", "x-content-type-options": "nosniff",
+    "content-security-policy": "sandbox; default-src 'none'", "accept-ranges": "bytes" };
+  const total = asset.bytes.length;
+  const range = /^bytes=(\d*)-(\d*)$/.exec(String(req.headers.range ?? ""));
+  if (range && (range[1] || range[2])) {
+    const start = range[1] ? Number(range[1]) : Math.max(0, total - Number(range[2]));
+    const end = range[1] && range[2] ? Math.min(Number(range[2]), total - 1) : total - 1;
+    if (start >= total || start > end) {
+      res.writeHead(416, { ...headers, "content-range": `bytes */${total}` });
+      res.end();
+      return;
+    }
+    res.writeHead(206, { ...headers, "content-range": `bytes ${start}-${end}/${total}`, "content-length": end - start + 1 });
+    res.end(asset.bytes.subarray(start, end + 1));
+    return;
+  }
+  res.writeHead(200, { ...headers, "content-length": total });
+  res.end(asset.bytes);
 }
 
 function json(res: ServerResponse, status: number, value: unknown): void {
@@ -911,18 +1095,6 @@ function json(res: ServerResponse, status: number, value: unknown): void {
 }
 
 /** A raw body of at most `limit` bytes (a larger one is refused before it is read in full). */
-async function rawBody(req: IncomingMessage, limit: number): Promise<Buffer> {
-  if (Number(req.headers["content-length"]) > limit) throw new WebError(413, "too_large");
-  let bytes = 0;
-  const chunks: Buffer[] = [];
-  for await (const chunk of req) {
-    bytes += chunk.length;
-    if (bytes > limit) throw new WebError(413, "too_large");
-    chunks.push(chunk);
-  }
-  return Buffer.concat(chunks);
-}
-
 async function body(req: IncomingMessage, limit = MAX_BODY_BYTES): Promise<unknown> {
   if (Number(req.headers["content-length"]) > limit) throw new WebError(413, "body_too_large");
   let bytes = 0;

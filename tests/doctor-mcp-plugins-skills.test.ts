@@ -6,7 +6,7 @@ const NOW = 10 * 3_600_000;
 
 function env(o: Partial<DoctorEnv> = {}): DoctorEnv {
   return {
-    nodeVersion: "v24.1.0", platform: "darwin", darwinMajor: 24, configIssues: [], authMethod: "subscription", authError: null, liteLlmConfigured: false,
+    nodeVersion: "v24.1.0", platform: "darwin", darwinMajor: 24, configIssues: [], authMethod: "subscription", authError: null,
     owner: { name: "sam", telegram: [], imessage: [] },
     telegramToken: undefined, imessageEnabled: false, imsgCliPath: "imsg", webEnabled: true,
     claudeAuth: async () => ({ kind: "logged-in", method: "Claude account" }),

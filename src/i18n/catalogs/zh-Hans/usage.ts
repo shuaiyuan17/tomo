@@ -56,7 +56,6 @@ export const usage = {
   active: "← 生效中 ",
   resetsIn: "· {{countdown}}后重置（{{clock}}）",
   extra: "\n额外用量：本月 {{used}} / {{limit}}",
-  gateway: "\n（网关模式已开启：这些是你的 Claude 订阅额度，不一定是这个 session 实际计费的地方）",
   countdown: {
     now: "马上",
     unknown: "未知",

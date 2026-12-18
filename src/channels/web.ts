@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { lstatSync, mkdirSync, readFileSync, rmSync } from "node:fs";
+import { link } from "node:fs/promises";
 import { dirname } from "node:path";
 import { writeJsonAtomicSync, isEnoent } from "../fs-utils.js";
 import { log } from "../logger.js";
@@ -21,7 +22,8 @@ import { claimUploads, recoverClaims } from "../web/uploads.js";
 import { buildImageAttachment } from "./attachments.js";
 import { formatImageMarker } from "./imageStore.js";
 import { isAudioAttachment, voiceTranscriptMarkers, WEB_VOICE_MESSAGE_BUDGET_MS, type VoiceTranscriber } from "../voice/inbound.js";
-import { FALLBACK_MIME, formatFileMarker, sanitizeAttachmentFilename, saveInboundFile, type SavedFileNotice } from "./fileStore.js";
+import { FALLBACK_MIME, formatFileMarker, sanitizeAttachmentFilename, type SavedFileNotice } from "./fileStore.js";
+import { cloneFile, storeLocalFile, type CloneFile } from "./inbound-storage.js";
 import type { ImageAttachment } from "./types.js";
 import type { JournalEntry, Resolution, WebRequestJournal } from "../web/request-journal.js";
 import type { ModelSwitchOutcome, ModelSwitchRefusal } from "../agent/model-switch.js";
@@ -120,8 +122,8 @@ export interface WebModelAccess {
 }
 /** HTTP status of each refused model switch; the reason is the error code. */
 const MODEL_REFUSAL_STATUS: Record<ModelSwitchRefusal, number> = {
-  unknown_model: 422, gateway_required: 422, gateway_unroutable: 422,
-  model_changed: 409, turn_in_flight: 409, persist_failed: 503,
+  unknown_model: 422,
+  model_changed: 409, turn_in_flight: 409, persist_failed: 503, summon_active: 409,
 };
 /** HTTP status of each refused voice language change; the reason is the error code. */
 const VOICE_REFUSAL_STATUS: Record<Exclude<VoiceSettingsChange, { ok: true }>["reason"], number> = {
@@ -198,6 +200,17 @@ export interface WebChannelOptions {
   /** Where Tomo's reactions on web messages are kept (JSON); absent: in memory only. */
   reactionsPath?: string;
 }
+
+/**
+ * A staged upload is filed at once, whatever its size, where the two folders
+ * share a disk: as a clone, or else as a second name for the same file. The
+ * staged name goes when the message is recorded (or the new one does, when it
+ * is not), so the two names last only as long as the request.
+ */
+const linkStaged: CloneFile = async (source, dest) => {
+  if (await cloneFile(source, dest)) return true;
+  try { await link(source, dest); return true; } catch { return false; }
+};
 
 /** A real channel: only Agent's registered MessageHandler accepts input, and
  * only the existing delivery pipeline calls send. HTTP is an optional peer. */
@@ -473,7 +486,7 @@ export class WebChannel implements Channel {
    * The staged uploads of one message, filed as Telegram and iMessage file
    * theirs. Images: base64 for the model, and (with saveInboundImages) a copy
    * under memory/incoming-images as `HHMMSS_web_owner_<id8>.<ext>`. Other
-   * files: through the same inbound file store as iMessage's (saveInboundFile:
+   * files: through the same inbound file store as iMessage's (storeLocalFile:
    * memory/incoming-files/<date>/HHMMSS_web_owner_<sanitised name>, its cap,
    * never overwriting), path only — the marker tells the agent where it is.
    * Every id is claimed and checked first (present, unexpired, the kind the
@@ -494,8 +507,9 @@ export class WebChannel implements Channel {
     const claim = claimUploads(this.uploads.dir, [...imageIds, ...fileRefs.map((file) => file.id)], requestId);
     if (!claim) throw new WebError(409, "upload_missing");
     // Each id must be the kind it was sent as: an image id named as a file (or the reverse) is refused.
-    const kinds = claim.files.map((file) => file.kind);
-    if (kinds.some((kind, at) => kind !== (at < imageIds.length ? "image" : "file"))) { claim.release(); throw new WebError(409, "upload_missing"); }
+    // Except a picture staged as a file for its size, which a client that does not read `kind` names as an image.
+    const asSent = claim.files.every((file, at) => (at < imageIds.length ? file.kind === "image" || (file.image && fileDir) : file.kind === "file"));
+    if (!asSent) { claim.release(); throw new WebError(409, "upload_missing"); }
     const list: ImageAttachment[] = [];
     const notices: SavedFileNotice[] = [];
     const undo = () => {
@@ -504,18 +518,20 @@ export class WebChannel implements Channel {
     };
     let unconverted = 0;
     try {
-      for (const [at, { id, bytes, type, kind }] of claim.files.entries()) {
-        if (kind === "file") {
-          const ref = fileRefs[at - imageIds.length];
+      for (const [at, upload] of claim.files.entries()) {
+        if (upload.kind === "file") {
+          const ref = at < imageIds.length ? { name: "image", type: upload.image! } : fileRefs[at - imageIds.length];
           // The browser's type, when it gave one; else the same fallback (flagged unknown) as iMessage's MIME-less files.
           const mimeUnknown = !ref.type.trim();
           const mimeType = mimeUnknown ? FALLBACK_MIME : ref.type.trim();
-          const savedPath = await saveInboundFile(bytes, mimeType, { sessionKey: `web_${WEB_CHAT_ID}`, filename: ref.name, timestamp: new Date() }, fileDir!);
+          const stored = await storeLocalFile(upload.path, mimeType, { sessionKey: `web_${WEB_CHAT_ID}`, filename: ref.name, timestamp: new Date() }, fileDir!, { group: false, clone: linkStaged });
           // Filing was asked for and failed: refuse, keep the uploads staged.
-          if (!savedPath) throw new WebError(503, "persist_failed");
-          notices.push({ filename: sanitizeAttachmentFilename(ref.name, mimeType), mimeType, byteSize: bytes.length, mimeUnknown, savedPath, status: "saved" });
+          if (stored.status === "no-space") throw new WebError(507, "no_space");
+          if (stored.status !== "saved") throw new WebError(503, "persist_failed");
+          notices.push({ filename: sanitizeAttachmentFilename(ref.name, mimeType), mimeType, byteSize: stored.byteSize, mimeUnknown, savedPath: stored.savedPath, status: "saved" });
           continue;
         }
+        const { id, bytes, type } = upload;
         // Still HEIC: the web process could not convert it at upload (see uploads.ts).
         if (type === "image/heic") unconverted++;
         const image = await buildImageAttachment(bytes, type, { sessionKey: `web_${WEB_CHAT_ID}`, guid: id, timestamp: new Date() }, this.uploads.workspaceDir!);

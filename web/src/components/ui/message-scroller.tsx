@@ -20,6 +20,9 @@ import { i18n } from "../../i18n/index.js"
  *   inside its row, and a flashed message's glow cut off.
  * - shadcn's own utilities (`scroll-fade-b`, `scrollbar-thin`, ...) are not
  *   defined here; the scrollbar is styled with plain properties instead.
+ * - The scrollbar stays while the view follows the end (shadcn hides it then): a
+ *   scrollbar that takes room (a mouse's) gave 12px back for 180 ms at each
+ *   message, and the whole conversation hopped sideways.
  * The behaviour lives in @shadcn/react, which sets styles through the DOM
  * (element.style), never a <style> element, so the CSP holds.
  */
@@ -54,7 +57,7 @@ function MessageScrollerViewport({
     <MessageScrollerPrimitive.Viewport
       data-slot="message-scroller-viewport"
       className={cn(
-        "size-full min-h-0 min-w-0 overflow-y-auto overscroll-contain [scrollbar-color:var(--scrollbar)_transparent] [scrollbar-width:thin] data-autoscrolling:[scrollbar-width:none] data-pending-scroll:invisible",
+        "size-full min-h-0 min-w-0 overflow-y-auto overscroll-contain [scrollbar-color:var(--scrollbar)_transparent] [scrollbar-width:thin] data-pending-scroll:invisible",
         className
       )}
       {...props}

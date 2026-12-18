@@ -7,7 +7,6 @@ import { loadNodeSqlite, type SqliteDatabase, type SqliteStatement, type SqliteV
 import { TOMO_DB_MIGRATIONS, type Migration } from "./schema.js";
 
 export type { Migration } from "./schema.js";
-export type { SqliteValue } from "./sqlite.js";
 
 /**
  * Tomo's own database: one SQLite file (`~/.tomo/data/tomo.db`, see

@@ -13,47 +13,43 @@ import type { PauseStore } from "../sessions/pause-store.js";
 import { dmSessionKeyForIdentity, isGroupSessionKey } from "../sessions/keys.js";
 import { writeRestartReasonFile } from "../restart-reason.js";
 import { DEFAULT_MODEL, MODEL_ALIASES, sameModel } from "../models.js";
-import { errorDetail } from "../i18n/error-detail.js";
+import { errorDetail, mcpOAuthNextStep } from "../i18n/error-detail.js";
 import { formatDateTime, formatLocale, formatNumber, joinText, ownerT, raw, type OwnerT, type OwnerText } from "../i18n/index.js";
-import { switchSessionModel, type ModelSwitchRefusal } from "./model-switch.js";
+import { switchSessionModel, type ModelSwitchRefusal, type ProviderModelRules } from "./model-switch.js";
 import { buildSessionCostReport } from "../costs.js";
 import { usageDataDir } from "../usage/dir.js";
-import {
-  CHATGPT_SUBSCRIPTION_DEFAULT_MODEL,
-  liteLlmModeLabel,
-} from "../litellm.js";
 import { log } from "../logger.js";
 import { formatTomoEvent } from "../tomo-event.js";
 import { PetStore, PetUnreadableError, type PetState } from "../mcp/pet-store.js";
 import { petMoodLabel, petStageLabel } from "../mcp/pet-labels.js";
 import type { ExternalMcpServerStatus, McpLoginStart } from "../mcp/oauth.js";
+import { McpOAuthError } from "../mcp/oauth-errors.js";
 import { mergeMcpStatus, type McpLiveRead, type MergedMcpStatus } from "../mcp/status-merge.js";
 import { ClaudeLoginManager } from "./claude-login.js";
 import { getSubscriptionProfileMonitor } from "./subscription-profiles.js";
 import { profileUsageReport } from "./profile-usage.js";
 import { buildUsageReport } from "./usage.js";
 import { limitsLogFor } from "../usage/limits-log.js";
-import { litellmRoutesModel } from "../litellm.js";
 import { TASKS_COMMAND } from "../channels/chat-commands.js";
 import type { SessionTaskList } from "../web/tasks.js";
 import { formatTaskList, startOfLocalDay } from "./tasks-command.js";
 import { parseTodoArgs, runTodoCommand, todoUnavailable, todoUsage } from "./todo-command.js";
 import { TodoStore } from "../todos/store.js";
 import { RELAUNCH_ON_EXIT_ENV } from "../startup-errors.js";
+import { inheritedEnv } from "../child-env.js";
 
 /** Back up ~/.tomo/config.json before a programmatic rewrite. */
 export { backupConfigFile } from "./model-switch.js";
 
 /** The chat reply for a refused /model switch. */
-function modelRefusalText(t: OwnerT<"commands">, reason: ModelSwitchRefusal, arg: string, resolved: string): OwnerText {
+function modelRefusalText(t: OwnerT<"commands">, reason: ModelSwitchRefusal, arg: string): OwnerText {
   switch (reason) {
-    case "unknown_model": return t("model.unknown", { arg, aliases: Object.keys(MODEL_ALIASES).join(", "), direct: DEFAULT_MODEL, gateway: CHATGPT_SUBSCRIPTION_DEFAULT_MODEL });
-    case "gateway_required": return t("model.gatewayRequired", { model: resolved });
-    case "gateway_unroutable": return t("model.gatewayUnroutable", { example: CHATGPT_SUBSCRIPTION_DEFAULT_MODEL });
+    case "unknown_model": return t("model.unknown", { arg, aliases: Object.keys(MODEL_ALIASES).join(", "), direct: DEFAULT_MODEL });
     case "persist_failed": return t("model.persistFailed");
     // Only reachable with options /model does not pass.
     case "turn_in_flight": return t("model.turnInFlight");
     case "model_changed": return t("model.modelChanged");
+    case "summon_active": return t("model.summonActive", { model: arg });
   }
 }
 
@@ -66,6 +62,8 @@ export interface ChatCommandDeps {
   pauses: PauseStore;
   /** Shared with the Agent — per-session model overrides read at session create time. */
   modelOverrides: Map<string, string>;
+  /** `provider/model` ids and what they mean for `/model` and `/summon` (model-switch.ts). Absent: none is accepted. */
+  providerModels?: ProviderModelRules;
   closeForNewSession(key: string): void;
   /** Close a session whose conversation goes on in the next one (LiveSessionManager.closeToResume). */
   closeToResume(key: string): void;
@@ -219,6 +217,16 @@ export class ChatCommandHandler {
     if (command === "new") {
       this.deps.closeForNewSession(key);
       this.deps.sessions.clearSdkSessionId(key);
+      // Where the new conversation begins, for the runtime hand-off's first
+      // switch (SessionEntry.startSeq). Only with the OpenCode runtime on: a
+      // registry that only ever ran Claude is written as it always was.
+      if (config.runtimes.opencode.enabled) {
+        try {
+          this.deps.sessions.markConversationStart(key);
+        } catch (err) {
+          log.warn({ err, key }, "Could not record where the new conversation begins");
+        }
+      }
       log.info({ channel: channel.name, chatId, sender: senderName }, "New session started via /new");
       await this.reply(channel, chatId, t("newSession"));
       return;
@@ -237,8 +245,9 @@ export class ChatCommandHandler {
         for (const [shortName, fullName] of Object.entries(MODEL_ALIASES)) {
           lines.push(sameModel(fullName, current) ? t("model.aliasActive", { alias: shortName, model: fullName }) : t("model.alias", { alias: shortName, model: fullName }));
         }
-        if (config.litellm?.baseUrl) {
-          lines.push(t("model.gatewayModels", { example: CHATGPT_SUBSCRIPTION_DEFAULT_MODEL }));
+        // The models of the other runtime this conversation may be put on (none unless it is the owner's and the runtime is on).
+        for (const model of this.deps.providerModels?.listed(key) ?? []) {
+          lines.push(sameModel(model, current) ? t("model.listedActive", { model }) : t("model.listed", { model }));
         }
         lines.push(t("model.directIds", { example: DEFAULT_MODEL }));
         await this.reply(channel, chatId, joinText(lines));
@@ -247,9 +256,10 @@ export class ChatCommandHandler {
 
       // No turn-in-flight check here: /model has always switched at once.
       const outcome = switchSessionModel({ modelOverrides: this.deps.modelOverrides,
-        closeToResume: (sessionKey) => this.deps.closeToResume(sessionKey) }, key, arg);
+        closeToResume: (sessionKey) => this.deps.closeToResume(sessionKey),
+        ...(this.deps.providerModels ? { providerModels: this.deps.providerModels } : {}) }, key, arg);
       if (!outcome.ok) {
-        await this.reply(channel, chatId, modelRefusalText(t, outcome.reason, arg, outcome.model ?? arg));
+        await this.reply(channel, chatId, modelRefusalText(t, outcome.reason, arg));
         return;
       }
       const resolved = outcome.model;
@@ -311,7 +321,7 @@ export class ChatCommandHandler {
     if (command === "cost") {
       await this.reply(channel, chatId, buildSessionCostReport(key, {
         usageDir: usageDataDir(config.tomoHome),
-        cloud: !isGroupSessionKey(`${channel.name}:${chatId}`) && !!this.ownerFor(channel, senderId),
+        wholeInstall: !isGroupSessionKey(`${channel.name}:${chatId}`) && !!this.ownerFor(channel, senderId),
       }));
       return;
     }
@@ -331,18 +341,14 @@ export class ChatCommandHandler {
         await this.reply(channel, chatId, !config.owner ? t("noOwnerRetry", { command: "usage" }) : t("usage.ownerOnly"));
         return;
       }
-      // Classify gateway routing the same way the SDK does — from the session's
-      // effective model, not merely "is a gateway configured".
-      const effectiveModel = this.deps.modelOverrides.get(key) ?? config.model;
       const monitor = getSubscriptionProfileMonitor();
       if (monitor) {
         await monitor.refresh();
-        await this.reply(channel, chatId, profileUsageReport(monitor, litellmRoutesModel(config.litellm, effectiveModel)));
+        await this.reply(channel, chatId, profileUsageReport(monitor));
         return;
       }
       await this.reply(channel, chatId, await buildUsageReport({
           authMethod: config.auth.method,
-          gatewayActive: litellmRoutesModel(config.litellm, effectiveModel),
           onData: (data) => { void limitsLogFor(config.tomoHome).recordOAuthUsage(data); },
         }));
       return;
@@ -364,9 +370,6 @@ export class ChatCommandHandler {
         lines.push(t("status.paused"));
       }
       lines.push(t("status.model", { model }));
-      if (config.litellm?.baseUrl) {
-        lines.push(t("status.gateway", { mode: liteLlmModeLabel(config.litellm.mode) }));
-      }
       lines.push(this.deps.isSessionLive(key) ? t("status.liveYes") : t("status.liveNo"));
 
       // Count from the transcript file, not session.messages — the in-memory
@@ -553,6 +556,16 @@ export class ChatCommandHandler {
     const already = this.deps.router.getSummonedIdentity(channel.name, chatId);
     if (already) {
       await this.reply(channel, chatId, t("summon.already", { identity: already }));
+      return;
+    }
+
+    // Without `runtimes.opencode.groups`, a session on OpenCode serves the
+    // owner's own turns only: a group's turn would be refused there
+    // (LiveSessionManager.refuseForeignTurn), so the summon is refused here,
+    // where the owner can do something about it.
+    if (this.deps.providerModels?.servesSummons?.() !== true && this.deps.providerModels?.sessionOn(dmSessionKeyForIdentity(identity.name))) {
+      log.info({ channel: channel.name, chatId, identity: identity.name }, "/summon refused (the owner's conversation runs on OpenCode)");
+      await this.reply(channel, chatId, t("summon.otherRuntime"));
       return;
     }
 
@@ -752,7 +765,8 @@ export class ChatCommandHandler {
       ]));
     } catch (err) {
       log.warn({ err, serverName }, "External MCP login command failed");
-      await this.reply(channel, chatId, t("mcp.loginFailed", { error: errorDetail(err) }));
+      const failed = t("mcp.loginFailed", { error: errorDetail(err) });
+      await this.reply(channel, chatId, err instanceof McpOAuthError ? joinText([failed, mcpOAuthNextStep(err, serverName)]) : failed);
     }
   }
 
@@ -783,6 +797,7 @@ export class ChatCommandHandler {
       const child = spawn(process.execPath, [cli, "restart"], {
         detached: true,
         stdio: "ignore",
+        env: inheritedEnv(),
       });
       child.unref();
     }, 100);
@@ -839,11 +854,13 @@ function formatMergedMcpStatus(t: OwnerT<"commands">, row: MergedMcpStatus): Own
     const expiry = row.oauth.expiresAt !== undefined ? formatDateTime(row.oauth.expiresAt) : undefined;
     if (row.oauth.state === "ready") parts.push(expiry ? t("mcp.tokenUntil", { at: expiry }) : t("mcp.tokenReady"));
     else if (row.oauth.state === "auth-pending") parts.push(t("mcp.signInPending"));
-    else if (row.oauth.state === "auth-failed") parts.push(row.oauth.lastError ? t("mcp.authFailedDetail", { error: row.oauth.lastError }) : t("mcp.authFailed"));
+    else if (row.oauth.state === "auth-failed") parts.push(row.oauth.lastError ? t("mcp.authFailedDetail", { error: errorDetail(row.oauth.lastError) }) : t("mcp.authFailed"));
     else parts.push(t("mcp.loginRequired"));
   } else if (row.configured) parts.push(t("mcp.noOAuth"));
   else parts.push(t("mcp.sessionProvided"));
-  if (row.action === "login") parts.push(row.configured ? t("mcp.loginCommand", { name: row.name }) : t("mcp.signInRequired"));
+  const failure = row.oauth?.state === "auth-failed" ? row.oauth.lastError : undefined;
+  if (row.action === "login" && failure) parts.push(mcpOAuthNextStep(failure, row.name));
+  else if (row.action === "login") parts.push(row.configured ? t("mcp.loginCommand", { name: row.name }) : t("mcp.signInRequired"));
   if (row.action === "reconnect") parts.push(t("mcp.reconnectCommand", { name: row.name }));
   return t("mcp.row", { name: row.name, parts: joinText(parts, " · ") });
 }

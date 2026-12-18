@@ -1,5 +1,5 @@
 import { log } from "../logger.js";
-import { formatTomoEvent, isOwnerAudienceNote } from "../tomo-event.js";
+import { formatTomoEvent, isFullPromptNote, isOwnerAudienceNote } from "../tomo-event.js";
 
 export interface DurablePendingNotesStore {
   getPendingNotes(key: string): string[];
@@ -54,12 +54,14 @@ function isPinnedNote(note: string): boolean {
     || note.includes('<tomo-event type="subsession-message"')
     // A failed task's unanswered messages: the record is forgotten once this is on disk.
     || note.includes('<tomo-event type="subsession-handback"')
-    // A group's turn refused for the shared prompt: its inbox record is closed once this is on disk.
+    // Group turns that waited too long for the shared prompt: their inbox records are closed once this is on disk.
     || note.includes('<tomo-event type="summon-busy"')
     // An inbound message the channel gave up on: nothing else says it existed.
     || note.includes('<tomo-event type="skipped-message"')
     // The days a forced compaction took: nothing else asks for their memory pass.
-    || note.includes('<tomo-event type="force-compacted" name="memory-pass"');
+    || note.includes('<tomo-event type="force-compacted" name="memory-pass"')
+    // The nightly check's urgent findings: nothing else brings them up before the next daily pass.
+    || note.includes('<tomo-event type="memory-check"');
 }
 
 /** Drop oldest unpinned notes until `arr` fits the cap (pinned ones always stay). */
@@ -248,12 +250,25 @@ export class PendingNotesQueue {
    * in the durable store until {@link settle} (or {@link restore}) is called
    * with the same prefix.
    */
-  drain(sessionKey: string, opts: { holdOwnerAudience?: boolean } = {}): string {
-    const notes = this.queued(sessionKey);
+  drain(sessionKey: string, opts: { holdOwnerAudience?: boolean; holdFullPrompt?: boolean; drop?: (note: string) => boolean; onDrop?: () => void } = {}): string {
+    let notes = this.queued(sessionKey);
+    // Notes no longer wanted (the memory check's urgent note once its loop
+    // stopped acting) are dropped, never delivered. `onDrop` is written in
+    // the same transaction as their removal; when that write fails they stay
+    // queued, and are held from this turn all the same.
+    const drop = opts.drop;
+    let keepHeld: (n: string) => boolean = () => false;
+    if (drop && notes.some(drop)) {
+      if (this.dropNotes(sessionKey, notes.filter((n) => !drop(n)), opts.onDrop)) notes = this.queued(sessionKey);
+      else keepHeld = drop;
+    }
     // A turn that is not the owner's own (a summoned group on the owner's
     // session) gets no owner-only note: those stay queued for the next one.
-    const held = opts.holdOwnerAudience ? notes.filter(isOwnerAudienceNote) : [];
-    const drained = held.length > 0 ? notes.filter((n) => !isOwnerAudienceNote(n)) : [...notes];
+    // A turn that does not run on the full prompt gets no note marked for it
+    // (markOwnerPrivate), the owner's own included.
+    const hold = (n: string) => keepHeld(n) || (opts.holdOwnerAudience === true && isOwnerAudienceNote(n)) || (opts.holdFullPrompt === true && isFullPromptNote(n));
+    const held = notes.filter(hold);
+    const drained = held.length > 0 ? notes.filter((n) => !hold(n)) : [...notes];
     this.notes.set(sessionKey, held);
 
     const errorNotes = this.errorNotes.get(sessionKey) ?? [];
@@ -278,6 +293,29 @@ export class PendingNotesQueue {
     // On disk they now read as interrupted: true from here unless settle runs.
     if (drained.length > 0) this.persist(sessionKey);
     return prefix;
+  }
+
+  /**
+   * Replace the queued notes with `kept` (some dropped), with `also` in the
+   * same write when given (and the store can). False, with nothing changed,
+   * when that write fails.
+   */
+  private dropNotes(sessionKey: string, kept: string[], also?: () => void): boolean {
+    if (!also) {
+      this.notes.set(sessionKey, kept);
+      this.persist(sessionKey);
+      return true;
+    }
+    if (!this.store.setPendingNotesWith || (this.unloaded.has(sessionKey) && !this.retryLoad(sessionKey))) return false;
+    const all = [...(this.inflight.get(sessionKey) ?? []).flatMap((b) => b.notes.map(markInterrupted)), ...kept];
+    try {
+      this.store.setPendingNotesWith(sessionKey, all, also);
+    } catch (err) {
+      log.warn({ err, sessionKey }, "Could not drop a pending note with its companion write; kept for now");
+      return false;
+    }
+    this.notes.set(sessionKey, kept);
+    return true;
   }
 
   /** Take the in-flight batch drained as `prefix` off the session's list. */
@@ -349,6 +387,25 @@ export class PendingNotesQueue {
     // while in flight. Capping now would drop exactly them (they are the
     // oldest) in favour of notes queued during the turn.
     if (!this.persist(sessionKey)) log.warn({ sessionKey }, "Could not persist restored pending notes");
+  }
+
+  /**
+   * Is a note matching `predicate` queued (not taken by a turn) AND on disk?
+   * One held only in memory after a failed write, or one in flight, does not
+   * count. The store holds in-flight notes too, so it must hold more matching
+   * notes than are in flight.
+   */
+  hasQueuedDurableNote(sessionKey: string, predicate: (note: string) => boolean): boolean {
+    if (!this.queued(sessionKey).some(predicate)) return false;
+    if (this.unloaded.has(sessionKey)) return false;
+    let stored: number;
+    try {
+      stored = this.store.getPendingNotes(sessionKey).filter(predicate).length;
+    } catch {
+      return false;
+    }
+    const inflight = (this.inflight.get(sessionKey) ?? []).reduce((n, b) => n + b.notes.filter(predicate).length, 0);
+    return stored > inflight;
   }
 
   /** Is a note matching `predicate` queued or in flight for the session? */

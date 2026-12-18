@@ -5,14 +5,15 @@ import { compactedHooks } from "./spawn-gate.js";
 import { resumeGateHooks } from "./running-agents-ledger.js";
 import { config } from "../config.js";
 import { log } from "../logger.js";
-import { buildSystemPrompt } from "../workspace/index.js";
 import type { PromptContextLines } from "../workspace/prompt-context-diff.js";
-import { assembleSystemPrompt, renderRuntimeSection, renderSessionSection } from "../workspace/system-prompt-blocks.js";
+import { buildSessionPrompt, promptIsOwners } from "./session-prompt.js";
 import { isDmSessionKey, isGroupSessionKey, isTaskSessionKey } from "../sessions/keys.js";
+import { resolveGroupPolicy, type BarredGroupAccessFor } from "../permissions/group-policy.js";
+import { subagentAudienceHooks, subagentStartHooks, type SubagentScope } from "./subagent-audiences.js";
+import { groupTempDir } from "./group-temp.js";
+import { isPluginMcpServer, mayUseMcpServer, projectMcpServers } from "./mcp-access.js";
 import { TOMO_INTERNAL_MCP_NAME } from "../mcp/internal-server.js";
-import { canonicalModelId, isLiteLlmProviderModel, resolveModelName, modelLabel } from "../models.js";
-import { litellmRoutesModel } from "../litellm.js";
-import { effectiveGroupSandbox, type GroupSandboxConfig } from "./group-fs-policy.js";
+import { canonicalModelId, resolveModelName } from "../models.js";
 import { agentProfileGuardHooks, privateMemoryBarFor, privateMemoryGuardHooks, skillsCanUseTool, todoStoreGuardHooks, type PrivateMemoryBar } from "./permissions.js";
 import { TODO_TOOL_NAMES } from "../mcp/todo-tools.js";
 import { MEMORY_TOOL_NAMES } from "../mcp/memory-tools.js";
@@ -26,7 +27,7 @@ import { SUBSESSION_TASK_TOOL_NAMES } from "../mcp/subsession-tools.js";
 import { effectiveEffort } from "./effort.js";
 import { resolvePlugins } from "./plugins.js";
 import { SDK_SETTING_SOURCES } from "./setting-sources.js";
-import { TOMO_DAEMON_PID_ENV, TOMO_SESSION_KEY_ENV } from "../restart-reason.js";
+import { DAEMON_ONLY_ENV, stampSessionIdentity, withoutDaemonOnlyEnv } from "./session-env.js";
 import { CREDENTIAL_TOOL_NAMES } from "../credentials/names.js";
 import { PERMISSION_TOOL_NAMES } from "../mcp/permission-tools.js";
 import { ensureRedactionReady, redactionReady, scrubDeep, WITHHELD_OUTPUT, withheldFallbackOutput, withholdDeep } from "../credentials/redactor.js";
@@ -37,6 +38,11 @@ import { ensureRedactionReady, redactionReady, scrubDeep, WITHHELD_OUTPUT, withh
 // rollup structure behind our back. Group sessions default to the same
 // hierarchical LCM flow (config.lcm.groupCompactStyle="lcm"); set it to "sdk"
 // to fall back to SDK auto-compact for groups.
+
+/** A `groupFullAccess` group's own session (permissions/group-policy.ts): set at session start, from config. */
+function fullAccessSession(sessionKey: string | undefined): boolean {
+  return sessionKey !== undefined && resolveGroupPolicy(sessionKey, config).own.ownerEquivalent;
+}
 
 /** True when the session uses our custom LCM compaction (DMs always; groups
  *  unless config.lcm.groupCompactStyle="sdk"). When false, SDK auto-compact is
@@ -87,23 +93,34 @@ export interface SessionContext {
    * (tests, callers with no audience notion), every turn counts as the
    * session's own.
    */
-  isOwnAudienceTurn?: () => boolean;
+  isOwnAudienceTurn?: (agentId?: string) => boolean;
+  /**
+   * Does the turn in flight belong to a `groupFullAccess` group
+   * (`Agent.fullAccessGroup`)? Then nothing is barred, as on the owner's own
+   * turn. A getter, read per tool call; undefined: never.
+   */
+  fullAccess?: (agentId?: string) => boolean;
   /**
    * The key the turn in flight is scoped to (`Agent.scopedCallerKey`): the
    * session key for its own turns, the steering group's key on a summoned
    * turn, `MIXED_AUDIENCE_KEY` for a mixed batch. A getter for the same reason
    * as `isOwnAudienceTurn`. Read by the private-memory guard so a summoned turn
-   * inherits its group's `groupSandbox` entry; undefined means it never
-   * does.
+   * inherits its group's access; undefined means it never does.
+   *
+   * These three are asked with the `agentId` of the subagent that makes the
+   * call, if one does: it is judged by the turn that started it
+   * (subagent-audiences.ts).
    */
-  scopedCallerKey?: () => string;
+  scopedCallerKey?: (agentId?: string) => string;
+  /** Keeps whose each subagent is (subagent-audiences.ts). Undefined ⇒ its hooks are not installed. */
+  subagents?: SubagentScope;
   /**
-   * The group sandbox config the private-memory guard applies on this
-   * session, read per tool call: config's `groupSandbox` plus any Allow-once
-   * grants live on this session (`PermissionBroker.withOnceGrants`).
-   * Undefined ⇒ config alone.
+   * What the private-memory guard holds a group's barred turn on this
+   * session to, read per tool call: the group's policy
+   * (permissions/group-policy.ts) plus any Allow-once grants live on this
+   * session (`PermissionBroker.withOnceGrants`). Undefined ⇒ the policy alone.
    */
-  groupSandbox?: (opts: { once: boolean }) => GroupSandboxConfig;
+  groupAccess?: BarredGroupAccessFor;
   /** Told of each sandboxed Bash command and refused file-tool call (the
    *  trigger a later `request_permission` card shows). */
   noteSandboxedCall?: (text: string) => void;
@@ -142,6 +159,11 @@ export interface SessionContext {
     /** The owning scope is a group: the same bar as a group session (private
      *  memory closed, claude.ai connectors off). False for the owner's DM. */
     groupScope: boolean;
+    /** With `groupScope`: the group session that owns the task (its parent
+     *  key), whose memory folder is the task's own under `memory/groups/`.
+     *  Undefined when no group session owns it (an unknown scope): then no
+     *  group's folder is the task's. */
+    groupKey?: string;
     effort?: EffortLevel;
   };
 }
@@ -154,42 +176,11 @@ export function sdkOptions(
   externalMcpServersOverride?: Record<string, McpServerConfig>,
 ) {
   const subsession = sessionContext?.subsession;
-  // A sub-session takes its owning scope's group-ness: privacy follows the
-  // scope that spawned it (parentKey), never the task key itself.
-  const isGroup = subsession ? subsession.groupScope : sessionContext ? isGroupSessionKey(sessionContext.sessionKey) : false;
-  const staticPrompt = subsession
-    ? subsession.staticPrompt
-    : buildSystemPrompt({ isGroup, shared: !isGroup && sessionContext?.sharedPrompt === true, subsessions: config.subsessions.enabled, onContext: sessionContext?.onPromptContext });
-
-  // Why `memory/private/` is closed for the turn in flight — or null when it is
-  // open. INSTALLED FOR EVERY SESSION, and resolved per tool call rather than
-  // here: these options, and the hooks built from them, are assembled once when
-  // the live session is created (live-session-manager.ts), while a dm:
-  // session's entitlement changes turn to turn. The old
-  // `guardPrivateMemory: isGroup` decided it once, at creation, from the
-  // session key alone — and `isGroupSessionKey("dm:owner")` is false for
-  // exactly the turns a SUMMONED group is steering, so the guard was not
-  // installed at all for them.
-  //
-  // The rule itself lives in `privateMemoryBarFor` so the outbound side
-  // (delivery-pipeline.ts, which drops private MEDIA: attachments on a barred
-  // turn) decides it from the same function rather than a second copy.
-  const ownAudienceTurn = sessionContext?.isOwnAudienceTurn;
-  const privateMemoryBar = (): PrivateMemoryBar | null => privateMemoryBarFor(isGroup, ownAudienceTurn);
-
-  // Per-subagent-type permission scoping. Read from config PER TOOL CALL, not
-  // snapshotted here, for the same reason `privateMemoryBar` is a getter: these
-  // options are assembled once when the live session is created and live as
-  // long as the session does. The main thread is unaffected — the guard returns
-  // early when the SDK reports no `agent_id`.
-  const agentProfile = (agentType: string): AgentProfile | undefined => config.agentProfiles[agentType];
-
-  // The small amount of runtime context that cannot live in the user-editable
-  // workspace prompt. It goes AFTER the cache boundary (see
-  // workspace/system-prompt-blocks.ts): it names this one session, so before
-  // the marker it would stop every other session sharing the prefix.
-  const dynamicSections: string[] = [];
-  if (sessionContext) dynamicSections.push(renderSessionSection(sessionContext));
+  // Shared with the other runtime (session-prompt.ts). The static prompt is
+  // built here, first: the build hands the lines it read to
+  // `sessionContext.onPromptContext`.
+  const sessionPrompt = buildSessionPrompt(sessionContext);
+  const { isGroup } = sessionPrompt;
 
   const configuredMcpServers = Object.fromEntries(
     Object.entries(config.mcpServers ?? {}).map(([name, entry]) => [name, entry.server]),
@@ -198,9 +189,19 @@ export function sdkOptions(
   // connector, below): it runs unattended for hours, and those reach the
   // owner's accounts and outside services. Its tools are the internal ones.
   const unattended = subsession !== undefined || (sessionContext !== undefined && isTaskSessionKey(sessionContext.sessionKey));
+  // A group's own session gets the servers its policy names. The gate decides
+  // each call (agent/mcp-access.ts); this keeps the rest, and what each tells
+  // the model about itself, out of the conversation.
+  const groupMcp = isGroup && !unattended && sessionContext ? resolveGroupPolicy(sessionContext.sessionKey, config).own.mcpServers : "all";
+  // What the CLI finds by itself is let in only for a group that lists one of
+  // it: the plugins' servers all together, those of `.mcp.json` one by one.
+  const projectMcp = groupMcp === "all" ? [] : projectMcpServers(config.workspaceDir);
+  const noPluginMcp = unattended || (groupMcp !== "all" && !groupMcp.some(isPluginMcpServer));
+  const strictMcp = unattended || (groupMcp !== "all" && noPluginMcp && !projectMcp.some((name) => mayUseMcpServer(groupMcp, name)));
+  const closedProjectMcp = strictMcp ? [] : projectMcp.filter((name) => !mayUseMcpServer(groupMcp, name));
   const externalMcpServers = unattended ? {} : Object.fromEntries(
     Object.entries(externalMcpServersOverride ?? configuredMcpServers)
-      .filter(([name]) => name !== TOMO_INTERNAL_MCP_NAME),
+      .filter(([name]) => name !== TOMO_INTERNAL_MCP_NAME && mayUseMcpServer(groupMcp, name)),
   );
   const externalMcpAllowedTools = !unattended && Array.isArray(config.mcpAllowedTools) ? config.mcpAllowedTools : [];
   const shouldDisableAutoCompact = Boolean(sessionContext && usesLcmCompact(sessionContext.sessionKey));
@@ -210,32 +211,29 @@ export function sdkOptions(
   // the usage ledger see one id.
   const effectiveModel = canonicalModelId(model ?? config.model);
 
-  // Tell the agent which model is actually serving this session. A model can't
-  // reliably introspect its own identity, so surface it as a fact in the prompt
-  // rather than leaving the agent to guess. Built once per live session: a
-  // /model switch closes the session, so the resume that follows carries the
-  // new line. It names the model Tomo asked for; a gateway that routes the
-  // request to another model is not seen here.
-  const resolvedModel = effectiveModel;
-  const resolvedLabel = modelLabel(resolvedModel);
-  const modelDisplay = resolvedLabel === resolvedModel ? resolvedModel : `${resolvedModel} — ${resolvedLabel}`;
-  dynamicSections.push(renderRuntimeSection(modelDisplay));
-  const promptBlocks = assembleSystemPrompt(staticPrompt, dynamicSections);
+  const promptBlocks = sessionPrompt.blocksFor(effectiveModel);
   // By default the SDK records a conversation's system prompt on its first
   // request and sends that record on every resume, whatever is passed here.
   // The shared variant is normally a resume of the full one, so it opts out:
   // `snapshot: false` sends this prompt and leaves the record alone, which is
   // what the next full session resumes with.
-  const systemPrompt = !isGroup && !sessionContext?.subsession && sessionContext?.sharedPrompt === true
+  // A `groupFullAccess` group's prompt holds private memory: never recorded,
+  // so once the group is taken off the list, a resume cannot bring it back
+  // (what may still be on record is the group prompt from before it was listed).
+  const systemPrompt = sessionPrompt.sharedVariant || promptIsOwners(sessionContext?.sessionKey)
     ? { type: "custom" as const, prompt: promptBlocks, snapshot: false }
     : promptBlocks;
 
+  // A session a group steers, on either prompt made for that.
+  const groupSteered = sessionPrompt.sharedVariant || (isGroup && !fullAccessSession(sessionContext?.sessionKey));
   const sdkEnv = buildSdkEnv({
     disableAutoCompact: shouldDisableAutoCompact,
     model: effectiveModel,
     subscriptionProfile: sessionContext?.subscriptionProfile,
     sessionKey: sessionContext?.sessionKey,
     unattended,
+    groupSteered,
+    ...(isGroup && groupSteered && sessionContext ? { cliTempDir: groupTempDir(subsession?.groupKey ?? sessionContext.sessionKey) ?? undefined } : {}),
   });
   // Thinking DISPLAY is the model-side half of config.showThinking: with
   // `display: "omitted"` the SDK strips the *reasoning* out of `thinking` blocks
@@ -248,15 +246,16 @@ export function sdkOptions(
   // the next session start (daemon restart, or a `/model` switch, which
   // restarts the session). Tomo has no live config edit, so nothing calls
   // `applyFlagSettings({ effortLevel })` mid-session.
-  const effort = subsession?.effort ?? effectiveEffort(config, sessionContext?.sessionKey, effectiveModel).level;
+  const effort = subsession?.effort ?? effectiveEffort(config, sessionContext?.sessionKey).level;
 
   // Resolved at session spawn, not config load: CLI-installed plugin paths are
   // version-pinned and change on `claude plugin update` (old dirs are GC'd),
   // so a long-running daemon must re-resolve rather than cache paths.
   // A sub-session keeps a plugin's skills, hooks and agents, never its MCP
-  // servers (the same fence as externalMcpServers above).
+  // servers (the same fence as externalMcpServers above); so does a group
+  // that was given none of them.
   const plugins = resolvePlugins(config.plugins ?? [], undefined, config.tomoHome || undefined)
-    .map((entry) => (unattended ? { ...entry, skipMcpDiscovery: true } : entry));
+    .map((entry) => (noPluginMcp ? { ...entry, skipMcpDiscovery: true } : entry));
 
   return {
     model: effectiveModel,
@@ -316,7 +315,7 @@ export function sdkOptions(
     mcpServers: { ...externalMcpServers, [TOMO_INTERNAL_MCP_NAME]: internalMcpServer },
     // Nothing the CLI would discover on its own either (project .mcp.json,
     // user settings, plugins, agent frontmatter): only the servers above.
-    ...(unattended ? { strictMcpConfig: true } : {}),
+    ...(strictMcp ? { strictMcpConfig: true } : {}),
     // External entries never reach the CLI's argv: LiveSession sends them
     // over stdin in the initialize request (mcpServersDelivery: "initialize"),
     // because an OAuth server's entry carries its bearer token.
@@ -336,13 +335,21 @@ export function sdkOptions(
       // an unstripped index into group sessions if pointed at ours, and its
       // extract/dream passes are gated by server flags we cannot see.
       autoMemoryEnabled: false,
+      // The commands in a skill (`!`…``) are run by the CLI itself, outside the
+      // sandbox and past the tool hook, with the call's arguments pasted in:
+      // `args: "; …"` to one of the owner's own skills ran anything. The
+      // skill's text still works; its commands are left for the shell.
+      ...(groupSteered ? { disableSkillShellExecution: true } : {}),
       // claude.ai connectors (Gmail, Calendar, Drive, Claude Docs, ...) ride
       // the CLI's claude.ai login, not our mcpServers — `mcpServers: {}`
       // would not drop them. They reach the owner's private accounts, so a
       // group's own session never loads them. Session-level: a group
-      // summoned into the owner's DM keeps them on purpose (owner present).
+      // summoned into the owner's DM leaves them loaded for the owner's own
+      // turns; its turns may use those its policy names (agent/mcp-access.ts).
       // A sub-session never loads them, whatever its scope (see externalMcpServers).
-      ...(isGroup || unattended ? { disableClaudeAiConnectors: true } : {}),
+      // A `groupFullAccess` group's own session has the owner's reach, these included.
+      ...((isGroup && !fullAccessSession(sessionContext?.sessionKey)) || unattended ? { disableClaudeAiConnectors: true } : {}),
+      ...(closedProjectMcp.length > 0 ? { deniedMcpServers: closedProjectMcp.map((serverName) => ({ serverName })) } : {}),
       attribution: {
         commit: "Made by [Tomo](https://github.com/shuaiyuan17/tomo)",
         pr: "Made by [Tomo](https://github.com/shuaiyuan17/tomo)",
@@ -373,34 +380,10 @@ export function sdkOptions(
     // model ends it, or goes silent past the live-session timeout; a task
     // that keeps going is stopped between turns (the active-hours cap, the
     // quota gate, the no-progress / failed-turn pauses).
-    ...buildHooksOption({
-      sessionKey: sessionContext?.sessionKey,
-      privateMemoryBar,
-      agentProfile,
-      undeliveredReply: sessionContext?.undeliveredReply,
-      backgroundLaunchDenial: sessionContext?.backgroundLaunchDenial,
-      spawnDenial: sessionContext?.spawnDenial,
-      onCompacted: sessionContext?.onCompacted,
-      resumeGate: sessionContext?.resumeGate,
-      // Resolved at spawn (above) and handed to the guard as a getter, so the
-      // barred-turn Bash arm can spot a plugin that ships PreToolUse hooks
-      // without re-resolving install paths on every tool call.
-      pluginDirs: () => plugins.map((entry) => entry.path),
-      // Read from config per call, not snapshotted: a config reload mid-session
-      // takes effect on the next tool call rather than the next session.
-      // The legacy `groupShellAllowlist` is folded in on read (unsandboxed).
-      groupSandbox: sessionContext?.groupSandbox ?? (() => effectiveGroupSandbox(config.groupSandbox, config.groupShellAllowlist)),
-      noteCall: sessionContext?.noteSandboxedCall,
-      // Which group is steering a summoned turn, so the group's entry is judged
-      // against that group's key rather than the owner's dm: key.
-      scopedCallerKey: sessionContext?.scopedCallerKey,
-      credentialBroker: config.credentialBroker?.enabled === true,
-      todosDir: () => todosDir(),
-      dbPath: () => config.dbPath,
-      subsessionMemoryGuard: subsession !== undefined,
-      subagentTaskToolGuard: unattended,
-      memoryStoreGuard: () => config.memory?.storeGuard ?? "enforce",
-    }),
+    // Resolved at spawn (above) and handed to the guard as a getter, so the
+    // barred-turn Bash arm can spot a plugin that ships PreToolUse hooks
+    // without re-resolving install paths on every tool call.
+    ...buildHooksOption(sessionHookArgs(sessionContext, { isGroup, pluginDirs: () => plugins.map((entry) => entry.path) })),
     ...(resumeSessionId ? { resume: resumeSessionId } : sessionContext?.newSdkSessionId ? { sessionId: sessionContext.newSdkSessionId } : {}),
     env: sdkEnv,
     // Steering needs the CLI to re-emit consumed user messages as
@@ -432,8 +415,6 @@ function adaptiveThinkingForModel(
   showThinking: boolean,
 ): { type: "adaptive"; display: "summarized" | "omitted" } | undefined {
   const resolved = resolveModelName(model) ?? model;
-  if (isLiteLlmProviderModel(resolved)) return undefined;
-
   const base = resolved.replace(/\[[^\]]+\]$/, "");
   const adaptiveThinkingModel =
     /^claude-sonnet-(?:4-(?:[6-9]|\d{2,})|[5-9](?:-\d+)?|\d{2,}(?:-\d+)?)$/.test(base) ||
@@ -469,21 +450,18 @@ export const SUBSESSION_SDK_ENV = {
   CLAUDE_CODE_SILENT_TURN_REMINDER: "0",
 } as const;
 
-/**
- * Variables that describe THIS daemon process and must not reach a session's
- * shell. `TOMO_LOG_FILE` is the one that bit: launchd sets it for the daemon,
- * every Bash command a session ran inherited it, and a development checkout
- * started from such a shell (`node dist/cli.js start --foreground` in a
- * worktree) wrote its whole log, test bot's fatal errors included, into the
- * production `~/.tomo/logs/tomo.log` — a second writer the log rotation would
- * otherwise have to share the file with.
- */
-export const DAEMON_ONLY_ENV = ["TOMO_LOG_FILE"] as const;
+/** Env vars set on the SDK child of a session a group steers.
+ *
+ *  CLAUDE_CODE_DISABLE_CLAUDE_MDS: the CLI loads `CLAUDE.md` files by itself,
+ *  those beside a file a tool touches included, and expands the `@path`
+ *  imports in them with no tool call. A group can write such a file in the
+ *  workspace, and `@../memory/private/x.md` in it put that note into the
+ *  conversation. */
+export const GROUP_SDK_ENV = {
+  CLAUDE_CODE_DISABLE_CLAUDE_MDS: "1",
+} as const;
 
-function withoutDaemonOnlyEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
-  for (const name of DAEMON_ONLY_ENV) delete env[name];
-  return env;
-}
+export { DAEMON_ONLY_ENV };
 
 export function buildSdkEnv(args: {
   subscriptionProfile?: SubscriptionProfile;
@@ -492,20 +470,16 @@ export function buildSdkEnv(args: {
   sessionKey?: string;
   /** A sub-session (see SUBSESSION_SDK_ENV). */
   unattended?: boolean;
+  /** See GROUP_SDK_ENV. */
+  groupSteered?: boolean;
+  /** A group's own session or task: where the CLI keeps its files, command output above all (group-temp.ts). */
+  cliTempDir?: string;
 }): NodeJS.ProcessEnv {
-  // Decide whether this session routes through the LiteLLM proxy. A generic
-  // anthropic-compatible proxy forwards every model (that's its purpose), so it
-  // routes all sessions. A chatgpt-subscription proxy only serves its LiteLLM
-  // provider/model (e.g. chatgpt/gpt-5.5), so a Claude-model session — such as a
-  // leftover per-session "opus" override — must bypass it and hit Anthropic
-  // directly rather than be sent to a proxy that can't serve Claude.
-  const litellm = config.litellm;
-  const useGateway = litellmRoutesModel(litellm, args.model);
-  const useDirectApiKey = !useGateway && config.auth.method === "api-key";
+  const useDirectApiKey = config.auth.method === "api-key";
 
   // Nothing session-specific to wire: pass the daemon's env through unchanged
   // (credentials included, as before), plus the always-on flags.
-  if (!args.subscriptionProfile && !args.disableAutoCompact && !useGateway && !useDirectApiKey && !args.sessionKey && !args.unattended) {
+  if (!args.subscriptionProfile && !args.disableAutoCompact && !useDirectApiKey && !args.sessionKey && !args.unattended && !args.groupSteered) {
     return withoutDaemonOnlyEnv({ ...process.env, ...ALWAYS_ON_SDK_ENV });
   }
 
@@ -514,24 +488,13 @@ export function buildSdkEnv(args: {
   // child CLI spawns with an empty env and fails to locate its runtime.
   const env: NodeJS.ProcessEnv = withoutDaemonOnlyEnv({ ...process.env });
   Object.assign(env, ALWAYS_ON_SDK_ENV);
-  if (useGateway && litellm) {
-    env.ANTHROPIC_BASE_URL = litellm.baseUrl;
-    // Never forward a direct Anthropic credential inherited by the daemon to
-    // a gateway. Only the gateway's explicitly configured key belongs here.
-    delete env.ANTHROPIC_API_KEY;
-    if (litellm.apiKey) {
-      env.ANTHROPIC_API_KEY = litellm.apiKey;
-    }
+  // A base URL the daemon inherited is not passed on here: model calls go to
+  // Anthropic directly.
+  delete env.ANTHROPIC_BASE_URL;
+  if (useDirectApiKey && config.auth.apiKey) {
+    env.ANTHROPIC_API_KEY = config.auth.apiKey;
   } else {
-    // If the parent daemon was started with ANTHROPIC_BASE_URL pointing at
-    // LiteLLM, a deliberate chatgpt-subscription bypass must scrub it so Claude
-    // models really go to Anthropic direct.
-    delete env.ANTHROPIC_BASE_URL;
-    if (useDirectApiKey && config.auth.apiKey) {
-      env.ANTHROPIC_API_KEY = config.auth.apiKey;
-    } else {
-      delete env.ANTHROPIC_API_KEY;
-    }
+    delete env.ANTHROPIC_API_KEY;
   }
   if (args.disableAutoCompact) {
     env.DISABLE_AUTO_COMPACT = "1";
@@ -545,19 +508,10 @@ export function buildSdkEnv(args: {
     if (window !== null && !args.disableAutoCompact) env.CLAUDE_CODE_AUTO_COMPACT_WINDOW = String(window);
     else delete env.CLAUDE_CODE_AUTO_COMPACT_WINDOW;
   }
-  // Stamp the session's own key into its SDK child env. The Bash tool
-  // inherits it, so CLI commands a session runs (`tomo restart --reason ...`)
-  // can attribute their initiator — that's how a restart reason finds its way
-  // back to the session that asked for the restart instead of a blessed
-  // default session. See src/restart-reason.ts.
-  if (args.sessionKey) {
-    env[TOMO_SESSION_KEY_ENV] = args.sessionKey;
-    // Pair it with our own PID so a `tomo restart` run from this session can
-    // prove the daemon that stamped it is the one still running, rather than
-    // trusting an env var that any descendant shell inherits forever.
-    env[TOMO_DAEMON_PID_ENV] = String(process.pid);
-  }
-  // Preserve the 1-hour prompt-cache TTL under api-key/gateway auth — without
+  if (args.groupSteered) Object.assign(env, GROUP_SDK_ENV);
+  if (args.cliTempDir) env.CLAUDE_CODE_TMPDIR = args.cliTempDir;
+  stampSessionIdentity(env, args.sessionKey);
+  // Preserve the 1-hour prompt-cache TTL under api-key auth — without
   // this flag it silently drops to the 5-minute default, so idle-but-alive
   // sessions re-pay full cache writes on their large system-prompt prefixes.
   // No-op on subscription auth. Respect an explicit user override.
@@ -565,9 +519,77 @@ export function buildSdkEnv(args: {
   if (env.ENABLE_PROMPT_CACHING_1H === undefined) {
     env.ENABLE_PROMPT_CACHING_1H = "1";
   }
-  return args.subscriptionProfile && !useGateway && !useDirectApiKey
+  return args.subscriptionProfile && !useDirectApiKey
     ? subscriptionProfileEnv(args.subscriptionProfile, env)
     : env;
+}
+
+/**
+ * What a session's hooks are built from (`installedHooks`): the one place
+ * that turns a `SessionContext` into `BuildHooksArgs`, for `sdkOptions` here
+ * and for a runtime that takes the same gates as a list (`sessionToolGates`,
+ * tool-gates.ts). `isGroup`: `isGroupSession(sessionContext)`.
+ */
+export function sessionHookArgs(
+  sessionContext: SessionContext | undefined,
+  session: { isGroup: boolean; pluginDirs: () => readonly string[] },
+): BuildHooksArgs {
+  const { isGroup } = session;
+  const subsession = sessionContext?.subsession;
+  const unattended = subsession !== undefined || (sessionContext !== undefined && isTaskSessionKey(sessionContext.sessionKey));
+  // Why `memory/private/` is closed for the turn in flight — or null when it is
+  // open. INSTALLED FOR EVERY SESSION, and resolved per tool call rather than
+  // here: these options, and the hooks built from them, are assembled once when
+  // the live session is created (live-session-manager.ts), while a dm:
+  // session's entitlement changes turn to turn. The old
+  // `guardPrivateMemory: isGroup` decided it once, at creation, from the
+  // session key alone — and `isGroupSessionKey("dm:owner")` is false for
+  // exactly the turns a SUMMONED group is steering, so the guard was not
+  // installed at all for them.
+  //
+  // The rule itself lives in `privateMemoryBarFor` so the outbound side
+  // (delivery-pipeline.ts, which drops private MEDIA: attachments on a barred
+  // turn) decides it from the same function rather than a second copy.
+  const ownAudienceTurn = sessionContext?.isOwnAudienceTurn;
+  const fullAccess = sessionContext?.fullAccess;
+  const privateMemoryBar = (agentId?: string): PrivateMemoryBar | null =>
+    privateMemoryBarFor(isGroup, ownAudienceTurn && (() => ownAudienceTurn(agentId)), fullAccess && (() => fullAccess(agentId)));
+
+  // Per-subagent-type permission scoping. Read from config PER TOOL CALL, not
+  // snapshotted here, for the same reason `privateMemoryBar` is a getter: these
+  // options are assembled once when the live session is created and live as
+  // long as the session does. The main thread is unaffected — the guard returns
+  // early when the SDK reports no `agent_id`.
+  const agentProfile = (agentType: string): AgentProfile | undefined => config.agentProfiles[agentType];
+
+  return {
+    sessionKey: sessionContext?.sessionKey,
+    privateMemoryBar,
+    agentProfile,
+    undeliveredReply: sessionContext?.undeliveredReply,
+    backgroundLaunchDenial: sessionContext?.backgroundLaunchDenial,
+    spawnDenial: sessionContext?.spawnDenial,
+    onCompacted: sessionContext?.onCompacted,
+    resumeGate: sessionContext?.resumeGate,
+    pluginDirs: session.pluginDirs,
+    // Read from config per call, not snapshotted: a config reload mid-session
+    // takes effect on the next tool call rather than the next session.
+    groupAccess: sessionContext?.groupAccess ?? ((groupKey) => resolveGroupPolicy(groupKey, config).barred),
+    noteCall: sessionContext?.noteSandboxedCall,
+    // A group-scoped task's own memory folder is its parent group's, never
+    // one named after the task key.
+    ...(subsession ? { taskGroup: { key: subsession.groupScope ? subsession.groupKey : undefined } } : {}),
+    // Which group is steering a summoned turn, so the group's access is judged
+    // against that group's key rather than the owner's dm: key.
+    scopedCallerKey: sessionContext?.scopedCallerKey,
+    subagents: sessionContext?.subagents,
+    credentialBroker: config.credentialBroker?.enabled === true,
+    todosDir: () => todosDir(),
+    dbPath: () => config.dbPath,
+    subsessionMemoryGuard: subsession !== undefined,
+    subagentTaskToolGuard: unattended,
+    memoryStoreGuard: () => config.memory?.storeGuard ?? "enforce",
+  };
 }
 
 /** Combine the session's hooks (the undelivered-reply nudge, the credential
@@ -579,12 +601,46 @@ export function buildSdkEnv(args: {
  *  case `mergeHooks` exists for — the old `Object.assign` would have dropped
  *  the private-memory bar the moment this second one was added. Exported so a
  *  test can assert both entries are present, and that the private-memory guard
- *  is the LAST of them (see the comment at its registration). */
-export function buildHooksOption(args: {
+ *  is the LAST of them (see the comment at its registration).
+ *
+ *  THE ORDER IS DATA: {@link installedHooks} lists what this session installs,
+ *  in order and by name, and this merges that list. */
+export function buildHooksOption(args: BuildHooksArgs) {
+  const hooks: Record<string, unknown[]> = {};
+  for (const installed of installedHooks(args)) mergeHooks(hooks, installed.hooks);
+  return Object.keys(hooks).length > 0 ? { hooks } : {};
+}
+
+/** One producer of hooks a session installs: a tool gate (a `PreToolUse`
+ *  entry) or one of the other hooks (redaction, the nudge, the compact mark). */
+export interface InstalledHooks {
+  name: string;
+  hooks: Record<string, unknown>;
+}
+
+/** The name of the private-memory gate in {@link installedHooks}. */
+export const PRIVATE_MEMORY_GATE = "private-memory";
+
+/**
+ * The private-memory gate must be the LAST producer of a `PreToolUse` entry
+ * (see the comment at its place in {@link installedHooks}). Checked when the
+ * option is built, so a gate added after it is a session that does not start,
+ * not a sandbox rewrite that is silently dropped. Exported for tests.
+ */
+export function assertPrivateMemoryGateLast(installed: readonly InstalledHooks[]): void {
+  const at = installed.findIndex((entry) => entry.name === PRIVATE_MEMORY_GATE);
+  if (at === -1) return;
+  const after = installed.slice(at + 1).filter((entry) => "PreToolUse" in entry.hooks);
+  if (after.length > 0) {
+    throw new Error(`The private-memory gate must be the last PreToolUse hook; installed after it: ${after.map((entry) => entry.name).join(", ")}`);
+  }
+}
+
+export interface BuildHooksArgs {
   sessionKey?: string;
   /** Per-call reason this session may not reach `memory/private/`, or null
    *  when it may. Undefined ⇒ the guard is not installed. */
-  privateMemoryBar?: () => PrivateMemoryBar | null;
+  privateMemoryBar?: (agentId?: string) => PrivateMemoryBar | null;
   /** Per-call profile lookup by SDK `agent_type`. Undefined ⇒ the guard is not
    *  installed. */
   agentProfile?: (agentType: string) => AgentProfile | undefined;
@@ -592,14 +648,19 @@ export function buildHooksOption(args: {
    *  guard scans them for PreToolUse hooks that could overwrite its Bash
    *  rewrite. */
   pluginDirs?: () => readonly string[];
-  /** Per-group path policy (extra dirs, or unsandboxed). Read per call; a
-   *  missing config means every group gets the default policy. */
-  groupSandbox?: (opts: { once: boolean }) => GroupSandboxConfig | undefined;
+  /** What a group's barred turn is held to (extra dirs, or unsandboxed). Read
+   *  per call; absent, every group gets the default. */
+  groupAccess?: BarredGroupAccessFor;
   /** The key the turn in flight is scoped to (see SessionContext). Lets a
-   *  summoned turn inherit its steering group's allowlist entry. */
-  scopedCallerKey?: () => string;
+   *  summoned turn inherit its steering group's access. */
+  scopedCallerKey?: (agentId?: string) => string;
+  /** See SessionContext.subagents. */
+  subagents?: SubagentScope;
   /** See SessionContext.noteSandboxedCall. */
   noteCall?: (text: string) => void;
+  /** On a sub-session only: the group whose memory folder is the task's own
+   *  (`SessionContext.subsession.groupKey`; undefined: none). */
+  taskGroup?: { key: string | undefined };
   /** Read-and-clear "the model's last message was dropped" flag. Undefined ⇒
    *  the nudge is not installed. */
   undeliveredReply?: () => boolean;
@@ -627,53 +688,69 @@ export function buildHooksOption(args: {
   /** Every other session: memory Markdown is written by the memory tools only
    *  (memory-store-guard.ts). The mode is read per call. */
   memoryStoreGuard?: () => MemoryStoreGuardMode;
-}) {
-  const hooks: Record<string, unknown[]> = {};
+}
+
+/**
+ * What this session installs, IN ORDER: the tool gates (each one `PreToolUse`
+ * entry with one hook) and, between them where they have always been, the
+ * hooks that are not gates (`PostToolUse`, `PostToolBatch`, `PostCompact`).
+ * The order of the gates is tomo's own and is this list; the CLI still runs
+ * every hook and combines their answers (a refusal from any wins, the last
+ * `updatedInput` is kept). Exported for tests.
+ */
+export function installedHooks(args: BuildHooksArgs): InstalledHooks[] {
+  const installed: InstalledHooks[] = [];
+  const install = (name: string, hooks: Record<string, unknown>) => { installed.push({ name, hooks }); };
   if (args.credentialBroker) {
-    mergeHooks(hooks, credentialRedactionHooks());
+    install("credential-redaction", credentialRedactionHooks());
   }
   // Never on a task session: what it writes as text is not delivered to anyone
   // by design (it speaks through its task_* tools), so "your message did not
   // reach the user" is false there, and every block it drops would be nudged.
   if (args.undeliveredReply && !(args.sessionKey && isTaskSessionKey(args.sessionKey))) {
-    mergeHooks(hooks, undeliveredReplyHooks(args.undeliveredReply, args.sessionKey));
+    install("undelivered-reply", undeliveredReplyHooks(args.undeliveredReply, args.sessionKey));
+  }
+  // Deny-only, and the one that learns whose a subagent is: the gates after it ask.
+  if (args.subagents) {
+    install("subagent-audience", subagentAudienceHooks(args.subagents));
+    install("subagent-start", subagentStartHooks(args.subagents));
   }
   if (args.agentProfile) {
-    mergeHooks(hooks, agentProfileGuardHooks(args.sessionKey, args.agentProfile));
+    install("agent-profile", agentProfileGuardHooks(args.sessionKey, args.agentProfile));
   }
   // Deny-only, like the todo guard below.
   if (args.backgroundLaunchDenial || args.spawnDenial) {
-    mergeHooks(hooks, backgroundLaunchGuardHooks(args.sessionKey, args.backgroundLaunchDenial ?? (() => null), args.spawnDenial));
+    install("background-launch", backgroundLaunchGuardHooks(args.sessionKey, args.backgroundLaunchDenial ?? (() => null), args.spawnDenial));
   }
   if (args.onCompacted) {
-    mergeHooks(hooks, compactedHooks(args.onCompacted));
+    install("compacted", compactedHooks(args.onCompacted));
   }
   // Deny-only, like the todo guard below.
   if (args.resumeGate) {
-    mergeHooks(hooks, resumeGateHooks(args.resumeGate));
+    install("resume", resumeGateHooks(args.resumeGate));
   }
   // Deny-only, so its place before the private-memory guard costs nothing.
   if (args.todosDir) {
-    mergeHooks(hooks, todoStoreGuardHooks(args.sessionKey, config.workspaceDir, args.todosDir));
+    install("todo-store", todoStoreGuardHooks(args.sessionKey, config.workspaceDir, args.todosDir));
   }
   // Deny-only, like the todo guard above.
   if (args.dbPath) {
-    mergeHooks(hooks, dbGuardHooks(args.sessionKey, config.workspaceDir, args.dbPath));
+    install("db", dbGuardHooks(args.sessionKey, config.workspaceDir, args.dbPath));
   }
   // Deny-only (or log-only in warn mode), like the todo guard above. Not on a
   // sub-session: its own guard below keeps it out of all of memory/. On a
   // private-memory-barred turn it denies in every mode.
   if (args.memoryStoreGuard && !args.subsessionMemoryGuard) {
     const bar = args.privateMemoryBar;
-    mergeHooks(hooks, memoryStoreGuardHooks(args.sessionKey, config.workspaceDir, () => config.workspaceDir, args.memoryStoreGuard, () => bar?.() != null));
+    install("memory-store", memoryStoreGuardHooks(args.sessionKey, config.workspaceDir, () => config.workspaceDir, args.memoryStoreGuard, (agentId) => bar?.(agentId) != null));
   }
   // Deny-only, like the todo guard above.
   if (args.subsessionMemoryGuard && args.sessionKey) {
-    mergeHooks(hooks, subsessionMemoryGuardHooks(args.sessionKey, config.workspaceDir, config.workspaceDir));
+    install("subsession-memory", subsessionMemoryGuardHooks(args.sessionKey, config.workspaceDir, config.workspaceDir));
   }
   // Deny-only: a task session's subagents never get its task_* tools (subagent-tool-guard.ts).
   if (args.subagentTaskToolGuard || (args.sessionKey && isTaskSessionKey(args.sessionKey))) {
-    mergeHooks(hooks, subagentTaskToolGuardHooks(args.sessionKey ?? "task", TOMO_INTERNAL_MCP_NAME));
+    install("subagent-task-tools", subagentTaskToolGuardHooks(args.sessionKey ?? "task", TOMO_INTERNAL_MCP_NAME));
   }
   // THE PRIVATE-MEMORY GUARD GOES LAST, and the order is load-bearing now that it
   // returns `updatedInput` (the `sandbox-exec` rewrite, see private-memory-guard.ts).
@@ -683,17 +760,20 @@ export function buildHooksOption(args: {
   // this costs nothing today: `agentProfileGuardHooks` only ever denies. It is
   // insurance against the day a hook registered after it starts rewriting input
   // and silently drops the sandbox wrap, which fails OPEN.
+  // `assertPrivateMemoryGateLast` below holds this list to it.
   if (args.privateMemoryBar) {
-    mergeHooks(hooks, privateMemoryGuardHooks(
+    install(PRIVATE_MEMORY_GATE, privateMemoryGuardHooks(
       args.sessionKey,
       args.privateMemoryBar,
       args.pluginDirs,
-      args.groupSandbox,
+      args.groupAccess,
       args.scopedCallerKey,
       args.noteCall,
+      args.taskGroup,
     ));
   }
-  return Object.keys(hooks).length > 0 ? { hooks } : {};
+  assertPrivateMemoryGateLast(installed);
+  return installed;
 }
 
 /** Merge one producer's hooks into the accumulator PER EVENT, concatenating

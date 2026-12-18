@@ -21,6 +21,7 @@ import { WebChannel } from "../../src/channels/web.js";
 import { WebSupervisor } from "../../src/web/supervisor.js";
 import { watchBus } from "../../src/watch/bus.js";
 import { CronStore } from "../../src/cron/store.js";
+import { boxValue } from "../helpers/e2e-box.js";
 
 installAgentTestHooks();
 let agent: Agent;
@@ -122,11 +123,11 @@ it("a collapsible toggled mid-way turns back from where it is (it used to start 
   // Its full height, open.
   const trigger = row.locator("[data-slot=collapsible-trigger]");
   await trigger.click();
-  await browserExpect.poll(async () => (await row.boundingBox())!.height).toBeGreaterThan(before + 10);
+  await browserExpect.poll(() => boxValue(row, "height")).toBeGreaterThan(before + 10);
   await page.waitForTimeout(400);
   const full = (await row.boundingBox())!.height;
   await trigger.click();
-  await browserExpect.poll(async () => (await row.boundingBox())!.height).toBeCloseTo(before, 0);
+  await browserExpect.poll(() => boxValue(row, "height")).toBeCloseTo(before, 0);
   const turned = await sample(page, height("li[id^=cron-job-]"), () => page.evaluate(() => {
     const trigger = document.querySelector<HTMLButtonElement>("li[id^=cron-job-] [data-slot=collapsible-trigger]")!;
     trigger.click(); setTimeout(() => trigger.click(), 80);

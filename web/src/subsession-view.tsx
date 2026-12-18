@@ -10,6 +10,7 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger, Reveal } from "@/c
 import { api, ApiError } from "./api.js";
 import { Text } from "./markdown.js";
 import { formatWhen } from "./study-data.js";
+import { PullRequestCard } from "./pull-requests.js";
 import { ModelBadge } from "./model-badge.js";
 import { IdPill } from "./id-pill.js";
 export { IdPill };
@@ -83,11 +84,12 @@ export function SubsessionView({ summary, revision, onBack, send, done, work }: 
       });
     return () => { controller.abort(); clearTimeout(timer); };
   }, [id, revision, reload]);
-  // The task as Done returned it, while the list still shows the ask it cleared: the list can lag (coalesced),
+  // The task as Done (or a message to it, which answers the ask too) returned it, while the list still shows the ask it cleared: the list can lag (coalesced),
   // or no longer carry the task at all (an old one leaves it once it no longer needs the owner), and the rail
-  // then keeps the summary it was opened with. A list showing anything else (a newer report) wins.
+  // then keeps the summary it was opened with. A list showing anything else wins: a newer report, or the same
+  // one asking again (the main conversation put it back, which is newer activity than Done answered with).
   const [marked, setMarked] = useState<{ task: WebSubsession; report: number }>();
-  const current = marked && summary.ownerAction !== undefined && summary.reportSeq === marked.report ? marked.task : summary;
+  const current = marked && summary.ownerAction !== undefined && summary.reportSeq === marked.report && summary.lastActivityAt <= marked.task.lastActivityAt ? marked.task : summary;
   // What the list says now wins over the last detail read (it is the newer of the two).
   // `background` is dropped, not set false, when it ends: take it from the list alone.
   const shown = withListBackground(detail, current);
@@ -101,7 +103,9 @@ export function SubsessionView({ summary, revision, onBack, send, done, work }: 
   const deliver = (message: PendingSubsessionMessage) => {
     if (!send) return;
     setPending((old) => [...old.filter((m) => m.requestId !== message.requestId), { ...message, state: "sending", error: undefined }]);
+    const asked = summary.ownerAction !== undefined ? summary.reportSeq : undefined;
     void send(id, message.requestId, message.text).then((task) => {
+      if (asked !== undefined && task.ownerAction === undefined) setMarked({ task, report: asked });
       // Kept (as sent) until a read of the conversation has it, so it never blinks out in between.
       setPending((old) => old.map((m) => m.requestId === message.requestId ? { ...m, state: "sent", revision: task.revision } : m));
       setReload((n) => n + 1);
@@ -133,6 +137,8 @@ export function SubsessionView({ summary, revision, onBack, send, done, work }: 
         {isWorkingState(state) ? <span className="shimmer">{subsessionStateLabel(shown)}</span> : <span className={cn(asksOwner(state) && "font-medium text-foreground/80")}>{subsessionStateLabel(shown)}</span>}
         {asksOwner(state) && ownerAsk(shown) ? <> · {ownerAsk(shown)}</> : null}</p>
       <ContextLine context={shownContext(detail, current)} compactions={detail?.compactions} />
+      {/* As the context: the detail's once read, so one opened after it left the list is not stale. */}
+      <PullRequestCard list={(detail ?? current).pullRequests} />
       {done && state === "needsYou" && shown.reportSeq !== undefined
         ? <MarkDone key={shown.reportSeq} id={id} report={shown.reportSeq} done={done} onDone={(task, report) => { setMarked({ task, report }); setReload((n) => n + 1); }} /> : null}
       {work}

@@ -463,7 +463,7 @@ function clone<T>(value: T): T {
  * picked channels' token / provider, the model, the city if one was given,
  * the group secret if a new one was made, and `auth` when the user chose to
  * save an environment API key. Everything else — `auth`, model overrides,
- * LiteLLM, web, allowlists, passive groups, `cliPath`, plugins, MCP servers,
+ * web, allowlists, passive groups, `cliPath`, plugins, MCP servers,
  * an existing group secret… — is carried over untouched.
  */
 export function mergeInitConfig(

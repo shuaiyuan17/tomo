@@ -5,7 +5,7 @@ import { AnimatePresence, m, useIsPresent } from "motion/react"
 import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
 import { trapTab } from "../../layers.js"
-import { FADE, popMotion } from "../../motion.js"
+import { entrance, FADE, popMotion } from "../../motion.js"
 
 /**
  * CSP-safe AlertDialog built on Tomo's portal + `#root` inert + `trapTab`
@@ -117,7 +117,7 @@ function AlertDialogContent(props: React.ComponentProps<"div">) {
   )
 }
 
-const DIALOG_MOTION = popMotion(0.95, 6)
+const dialogMotion = () => popMotion(0.95, 6)
 
 function AlertDialogLayer({
   className,
@@ -132,10 +132,10 @@ function AlertDialogLayer({
       data-slot="alert-dialog-overlay"
       data-state={state}
       onClick={close}
-      initial={{ opacity: 0 }}
+      initial={entrance({ opacity: 0 })}
       animate={{ opacity: 1, transition: FADE.in }}
       exit={{ opacity: 0, transition: FADE.out }}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 data-[state=closed]:pointer-events-none"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-[#1a1612]/40 p-4 backdrop-blur-[2px] dark:bg-black/55 data-[state=closed]:pointer-events-none"
     >
       <m.div
         ref={dialogRef}
@@ -147,7 +147,7 @@ function AlertDialogLayer({
         data-slot="alert-dialog-content"
         data-state={state}
         onClick={(event) => event.stopPropagation()}
-        {...DIALOG_MOTION}
+        {...dialogMotion()}
         className={cn(
           "grid w-full max-w-[calc(100%-2rem)] gap-4 rounded-2xl border bg-card p-6 shadow-lg outline-none sm:max-w-md",
           className

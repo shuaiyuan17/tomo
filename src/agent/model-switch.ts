@@ -3,10 +3,10 @@ import { dirname } from "node:path";
 import { config, CONFIG_BACKUP_PATH, CONFIG_PATH } from "../config.js";
 import { withConfigLockSync } from "../config-file.js";
 import { backupFileIfExistsSync, writeJsonAtomicSync } from "../fs-utils.js";
-import { CHATGPT_SUBSCRIPTION_DEFAULT_MODEL, CHATGPT_SUBSCRIPTION_MODE, isChatGptSubscriptionModel } from "../litellm.js";
 import { log } from "../logger.js";
-import { MODEL_ALIASES, isLiteLlmProviderModel, canonicalModelId, modelLabel, resolveModelName, sameModel } from "../models.js";
+import { MODEL_ALIASES, canonicalModelId, modelLabel, resolveModelName, sameModel } from "../models.js";
 import type { WebModelView } from "../web/protocol.js";
+import { isProviderModelId } from "../runtime/model-ref.js";
 import { effectiveEffort } from "./effort.js";
 
 /**
@@ -14,7 +14,7 @@ import { effectiveEffort } from "./effort.js";
  * the web Study, so validation, persistence and the session restart cannot
  * drift between them:
  *
- *   resolve the name → check LiteLLM routing → persist
+ *   resolve the name → persist
  *   `sessionModelOverrides[key]` to config.json under the config lock → update
  *   the in-memory override map → close the live session, so the next turn
  *   starts a fresh SDK child on the new model (the SDK session id is kept).
@@ -24,18 +24,16 @@ import { effectiveEffort } from "./effort.js";
  */
 
 export type ModelSwitchRefusal =
-  /** Not an alias, a known id, a direct model id or a LiteLLM provider/model name. */
+  /** Not an alias, a known id or a direct model id. */
   | "unknown_model"
-  /** A LiteLLM provider/model name, but no gateway is configured. */
-  | "gateway_required"
-  /** The configured ChatGPT-subscription gateway only routes chatgpt/* models. */
-  | "gateway_unroutable"
   /** `expectedCurrent` was given and the session's model is no longer it. */
   | "model_changed"
   /** `hasTurnInFlight` was given and says a turn is running on the session. */
   | "turn_in_flight"
   /** config.json could not be read or written; the model is unchanged. */
-  | "persist_failed";
+  | "persist_failed"
+  /** A `provider/model` id was asked for while a group is summoned into the conversation. */
+  | "summon_active";
 
 export type ModelSwitchOutcome =
   | { ok: true; model: string; previous: string; changed: boolean }
@@ -52,6 +50,25 @@ export interface ModelSwitchDeps {
    * command does not pass it: `/model` keeps its long-standing behaviour.
    */
   hasTurnInFlight?(key: string): boolean;
+  /** `provider/model` ids (a model of another runtime). Absent: none is accepted, as before there was a second runtime. */
+  providerModels?: ProviderModelRules;
+}
+
+/** What a model picker asks about `provider/model` ids, per session key (Agent.providerModels). */
+export interface ProviderModelRules {
+  /** May `key` be put on `model`? Only the owner's own conversation, on a listed model, with the runtime switched on. */
+  accept(key: string, model: string): boolean;
+  /** The ids `key` may be put on: what a picker lists. */
+  listed(key: string): readonly string[];
+  /** A group is summoned into `key`'s conversation right now. */
+  summonActive(key: string): boolean;
+  /**
+   * A summoned group's turn runs on a session on such a model
+   * (`runtimes.opencode.groups`): a summon then refuses nothing. Absent: false.
+   */
+  servesSummons?(): boolean;
+  /** `key`'s conversation is set to run on such a model now. */
+  sessionOn(key: string): boolean;
 }
 
 export interface ModelSwitchOptions {
@@ -66,21 +83,16 @@ export function currentSessionModel(overrides: ReadonlyMap<string, string>, key:
   return overrides.get(key) ?? config.model;
 }
 
-/** Resolve and validate a model name against the configured gateway, without changing anything. */
-export function validateModelChoice(input: string): { ok: true; model: string } | { ok: false; reason: "unknown_model" | "gateway_required" | "gateway_unroutable"; model?: string } {
-  const resolved = resolveModelName(input);
+/** Resolve and validate a model name, without changing anything. `acceptProviderModel`: see resolveModelName. */
+export function validateModelChoice(input: string, acceptProviderModel?: (model: string) => boolean): { ok: true; model: string } | { ok: false; reason: "unknown_model"; model?: string } {
+  const resolved = resolveModelName(input, acceptProviderModel);
   if (!resolved) return { ok: false, reason: "unknown_model" };
-  if (isLiteLlmProviderModel(resolved)) {
-    if (!config.litellm?.baseUrl) return { ok: false, reason: "gateway_required", model: resolved };
-    if (config.litellm.mode === CHATGPT_SUBSCRIPTION_MODE && !isChatGptSubscriptionModel(resolved)) {
-      return { ok: false, reason: "gateway_unroutable", model: resolved };
-    }
-  }
   return { ok: true, model: resolved };
 }
 
 export function switchSessionModel(deps: ModelSwitchDeps, key: string, input: string, options: ModelSwitchOptions = {}): ModelSwitchOutcome {
-  const target = validateModelChoice(input);
+  const rules = deps.providerModels;
+  const target = validateModelChoice(input, rules && ((model) => rules.accept(key, model)));
   if (!target.ok) return target;
   const previous = currentSessionModel(deps.modelOverrides, key);
   if (options.expectedCurrent !== undefined && !sameModel(previous, options.expectedCurrent)) {
@@ -89,15 +101,18 @@ export function switchSessionModel(deps: ModelSwitchDeps, key: string, input: st
   if (options.unchangedIsNoop && sameModel(previous, target.model)) {
     return { ok: true, model: target.model, previous, changed: false };
   }
+  // Without `runtimes.opencode.groups`, a session on a `provider/model` id
+  // serves the owner's own turns only, and a summoned group's turn may not
+  // run on it (see `/summon`, refused the other way round). Only reachable
+  // with `rules`: no such id validates without them.
+  if (rules && isProviderModelId(target.model) && rules.summonActive(key) && rules.servesSummons?.() !== true) return { ok: false, reason: "summon_active", model: target.model };
   // Checked last, right before the synchronous write and close: no turn can
   // start in between on this (single) event loop.
   if (deps.hasTurnInFlight?.(key)) return { ok: false, reason: "turn_in_flight", model: target.model };
   if (!persistModelOverride(key, target.model)) return { ok: false, reason: "persist_failed", model: target.model };
   deps.modelOverrides.set(key, target.model);
   // Model changes require a fresh SDK child process, but keep the SDK
-  // session ID so continuity survives switching between Claude and LiteLLM.
-  // getOrCreateLiveSession repairs provider-specific JSONL quirks before
-  // resuming.
+  // session ID so continuity survives the switch.
   deps.closeToResume(key);
   return { ok: true, model: target.model, previous, changed: true };
 }
@@ -114,7 +129,7 @@ export function modelChoices(): Array<{ id: string; label: string; aliases: stri
 }
 
 /** What the web Study's Model page shows for a session key (no browser session id or write access: the caller adds those). */
-export function describeSessionModel(overrides: ReadonlyMap<string, string>, key: string, busy: boolean): Omit<WebModelView, "sessionId" | "writable"> {
+export function describeSessionModel(overrides: ReadonlyMap<string, string>, key: string, busy: boolean, providerModels: readonly string[] = []): Omit<WebModelView, "sessionId" | "writable"> {
   // A stored alias or an older config's `claude-opus-5-5[1m]` is shown as the
   // full id the options use, so the picker marks it current.
   const current = canonicalModelId(currentSessionModel(overrides, key));
@@ -123,14 +138,10 @@ export function describeSessionModel(overrides: ReadonlyMap<string, string>, key
     model: { id: current, label: modelLabel(current) },
     defaultModel: { id: defaultModel, label: modelLabel(defaultModel) },
     overridden: overrides.has(key),
-    effort: effectiveEffort(config, key, current),
+    effort: effectiveEffort(config, key),
     busy,
-    options: modelChoices(),
-    gateway: {
-      configured: !!config.litellm?.baseUrl,
-      chatgptOnly: !!config.litellm?.baseUrl && config.litellm.mode === CHATGPT_SUBSCRIPTION_MODE,
-      example: CHATGPT_SUBSCRIPTION_DEFAULT_MODEL,
-    },
+    // After the Claude models: the `provider/model` ids this conversation may be put on (none unless the caller lists them).
+    options: [...modelChoices(), ...providerModels.map((id) => ({ id, label: modelLabel(id), aliases: [] }))],
   };
 }
 

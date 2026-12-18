@@ -3,6 +3,8 @@ import { basename, dirname, join, sep } from "node:path";
 import { log } from "../logger.js";
 import type { GroupPathPolicy } from "./group-fs-policy.js";
 import { isEnoent } from "../fs-utils.js";
+import { groupTempEnv, TOOL_TEMP_FILES } from "./group-temp.js";
+import { hasLookupPrefix, kernelName, placesOnTheWay } from "./permission-paths.js";
 
 /**
  * Kernel-level scoping for the shell on a private-memory-barred turn.
@@ -41,7 +43,8 @@ import { isEnoent } from "../fs-utils.js";
  * keychain and everything else the owner's account can. It is now an
  * allowlist: system directories read-only, the temp dirs and the workspace
  * read-write, plus whatever the group's entry adds, with the permanent denies
- * of `./group-fs-policy.ts` emitted LAST so no allow can reach past them.
+ * of `./group-fs-policy.ts` emitted LAST so no allow can reach past them —
+ * other groups' memory folders among them, as one rule over `memory/groups/`.
  * The same policy decides the file tools, so the two cannot disagree. The
  * write half of every deny is not decoration: with reads denied alone, `mv
  * memory/private /tmp/p && cat /tmp/p/note.txt` walks the files OUT of the
@@ -112,6 +115,23 @@ export interface ResolvedSandboxPolicy {
   /** Read + write denies of every path starting with one of these. */
   denyPrefixes: readonly string[];
   writeDenyDirs: readonly string[];
+  /** Connections to this machine's own services are let through. Absent: refused. */
+  localhost?: boolean;
+  /** `/tmp` is closed, but for making the files some system tools insist on making there (group-temp.ts). */
+  toolTempFiles?: boolean;
+  /** Every path beginning with `prefix`, read + write, except the subpath `own`: the other groups' temp directories. As the kernel sees them. */
+  otherTemps?: { prefix: string; own?: string };
+  /** Links on the way to a denied place. Not to be removed or replaced: the
+   *  deny names where they lead, which would then be somewhere else. */
+  denyLinks?: readonly string[];
+  /** Files not to be made or changed, in any spelling a case-insensitive disk opens them by. */
+  writeDenyNames?: readonly string[];
+  /** A folder name nothing may be written under, wherever it is, nor made or moved into place. */
+  writeDenyFolder?: { name: string; within: readonly string[] };
+  /** Every group's memory folder but the turn's own: `groupsDir` and all
+   *  under it, read + write, except the subpath `ownDir` (absent: none
+   *  excepted). Both as the kernel sees them. */
+  otherGroups?: { groupsDir: string; ownDir?: string };
 }
 
 /**
@@ -123,7 +143,8 @@ export interface ResolvedSandboxPolicy {
  * the workspace and temp dirs, the group's extras) and the permanent denies
  * come last, where no allow can reach past them.
  *
- * NETWORK. Outbound IP is open, except to localhost — which on macOS also
+ * NETWORK. Outbound IP is open, except (unless the group's policy has
+ * `localhost` on) to localhost — which on macOS also
  * covers this machine's own LAN address (measured). Unix sockets are closed
  * except the resolver's. Daemons on this machine (build servers, the web UI,
  * MCP servers, ssh-agent) run OUTSIDE the sandbox, so a socket to one is a
@@ -150,9 +171,10 @@ export function sandboxProfileText(policy: ResolvedSandboxPolicy): string {
     ...policy.readDirs.map((dir) => `(allow file-read* ${sub(dir)})`),
     ...policy.readFiles.map((file) => `(allow file-read* (literal ${sandboxLiteral(file)}))`),
     ...policy.writeDirs.map((dir) => `(allow file-read* file-write* ${sub(dir)})`),
+    ...(policy.toolTempFiles ? [`(allow file-write-create (regex #"${TOOL_TEMP_FILES}"))`] : []),
     `(allow network-outbound (remote ip "*:*"))`,
     `(allow network-outbound (remote unix-socket (path-literal "/private/var/run/mDNSResponder")))`,
-    `(deny network-outbound (remote ip "localhost:*"))`,
+    ...(policy.localhost === true ? [] : [`(deny network-outbound (remote ip "localhost:*"))`]),
     // ---- permanent denies: LAST, so nothing above can re-allow them ----
     ...policy.denyDirs.flatMap((dir) => [
       `(deny file-read* ${sub(dir)})`,
@@ -163,6 +185,27 @@ export function sandboxProfileText(policy: ResolvedSandboxPolicy): string {
       `(deny file-write* (prefix ${sandboxLiteral(prefix)}))`,
     ]),
     ...policy.writeDenyDirs.map((dir) => `(deny file-write* ${sub(dir)})`),
+    ...(policy.denyLinks ?? []).map((link) => `(deny file-write* (literal ${sandboxLiteral(link)}))`),
+    ...(policy.writeDenyFolder ? namedFolderDeny(policy.writeDenyFolder) : []),
+    ...(policy.writeDenyNames ?? []).map((file) => `(deny file-write* (regex #"${anyCaseRegex(file)}"))`),
+    // Other groups' memory: ONE rule over memory/groups/ with the own folder
+    // carved out INSIDE the deny (`require-not`), never an allow of the own
+    // folder — an allow here would come after the denies above and re-open
+    // whatever they cover beneath it. A folder created after this profile was
+    // built is inside the rule; one listed by name would not be.
+    ...(policy.otherGroups ? otherGroupsDeny(policy.otherGroups, sub) : []),
+    ...(policy.otherTemps ? otherTempsDeny(policy.otherTemps) : []),
+    // NO NEW SYMLINKS, anywhere. Creating a link does not read its target, so
+    // the read denies above never see it; and a process started by this
+    // command can outlive the Bash call (`&`, setsid, nohup) and swap a path
+    // between a plain file and a link into memory/private/ while the file
+    // tools look. Their gates resolve a path when they judge it and the file
+    // is opened afterwards, so the swap wins some of the time (measured: 27
+    // reads in 300). With no link creatable from here there is nothing to
+    // swap in. Covers `ln -s`, symlink(2) from any interpreter, and renaming
+    // an existing link (the rename creates the link at its new name).
+    // Costs a group shell every tool that makes links (npm's .bin shims).
+    "(deny file-write-create (vnode-type SYMLINK))",
     // The ANCESTORS of every denied path may not themselves be written —
     // renamed, removed, re-moded — or `mv memory moved && cat moved/private/x`
     // walks the denied tree out from under its path. `literal`, so creating
@@ -173,9 +216,57 @@ export function sandboxProfileText(policy: ResolvedSandboxPolicy): string {
   ].join("\n");
 }
 
+const exactRegex = (s: string) => s.replace(/[\\^$.|?*+()[\]{}"]/g, "\\$&");
+
+/** A file's name in any case, as a profile regex. APFS opens `.mcp.json` by `.mcp.jſon` too. */
+function anyCaseName(name: string): string {
+  return [...name].map((c) => {
+    const [lower, upper] = [c.toLowerCase(), c.toUpperCase()];
+    return lower === upper ? exactRegex(c) : `(${[lower, upper, ...(lower === "s" ? ["\u017f"] : []), ...(lower === "k" ? ["\u212a"] : [])].join("|")})`;
+  }).join("");
+}
+
+/** The write denies of {@link ResolvedSandboxPolicy.writeDenyFolder}. */
+function namedFolderDeny({ name, within }: { name: string; within: readonly string[] }): string[] {
+  const folder = `${anyCaseName(name)}(/|$)`;
+  const anywhere = `(regex #"/${folder}")`;
+  return [
+    within.length === 0 ? `(deny file-write* ${anywhere})`
+      : `(deny file-write* (require-all ${anywhere} ${within.map((dir) => `(require-not (subpath ${sandboxLiteral(dir)}))`).join(" ")}))`,
+    ...within.map((dir) => `(deny file-write* (regex #"^${exactRegex(dir)}/(.*/)?${folder}"))`),
+  ];
+}
+
+/** The file `path` with its name in any case ({@link anyCaseName}). */
+function anyCaseRegex(path: string): string {
+  return `^${exactRegex(dirname(path))}/${anyCaseName(basename(path))}$`;
+}
+
+/** The read, write and link denies of {@link ResolvedSandboxPolicy.otherGroups}. */
+function otherGroupsDeny(
+  groups: NonNullable<ResolvedSandboxPolicy["otherGroups"]>,
+  sub: (dir: string) => string,
+): string[] {
+  const filter = groups.ownDir === undefined
+    ? sub(groups.groupsDir)
+    : `(require-all ${sub(groups.groupsDir)} (require-not ${sub(groups.ownDir)}))`;
+  // `file-link` too: a hard link to another group's file, made in an allowed
+  // place, would be the same file under a path the rule does not name. The
+  // read and write halves already make `link(2)` of such a file fail
+  // (measured); this says so where it is meant, not by side effect.
+  return [`(deny file-read* ${filter})`, `(deny file-write* ${filter})`, `(deny file-link ${filter})`];
+}
+
+/** The denies of {@link ResolvedSandboxPolicy.otherTemps}, one rule as for the groups' memory: a directory made later is in it. */
+function otherTempsDeny({ prefix, own }: NonNullable<ResolvedSandboxPolicy["otherTemps"]>): string[] {
+  const all = `(prefix ${sandboxLiteral(prefix)})`;
+  const filter = own === undefined ? all : `(require-all ${all} (require-not (subpath ${sandboxLiteral(own)})))`;
+  return [`(deny file-read* ${filter})`, `(deny file-write* ${filter})`, `(deny file-link ${filter})`];
+}
+
 /** Every directory above a denied path (prefixes: above their directory, and
  *  that directory itself), deduplicated, `/` included. */
-export function denyAncestors(policy: Pick<ResolvedSandboxPolicy, "denyDirs" | "denyPrefixes" | "writeDenyDirs">): string[] {
+export function denyAncestors(policy: Pick<ResolvedSandboxPolicy, "denyDirs" | "denyPrefixes" | "writeDenyDirs" | "otherGroups" | "otherTemps" | "denyLinks" | "writeDenyNames">): string[] {
   const out = new Set<string>();
   const climb = (start: string) => {
     let cur = start;
@@ -186,11 +277,19 @@ export function denyAncestors(policy: Pick<ResolvedSandboxPolicy, "denyDirs" | "
       cur = parent;
     }
   };
-  for (const dir of [...policy.denyDirs, ...policy.writeDenyDirs]) {
+  for (const dir of [...policy.denyDirs, ...policy.writeDenyDirs, ...(policy.denyLinks ?? []), ...(policy.writeDenyNames ?? [])]) {
     const parent = dirname(dir);
     if (parent !== dir) climb(parent);
   }
   for (const prefix of policy.denyPrefixes) climb(dirname(prefix));
+  // The same for the directory the groups' temp directories lie in, which a group may have been given to write.
+  if (policy.otherTemps) climb(dirname(policy.otherTemps.prefix));
+  // memory/groups/ itself is inside its own deny; what is above it may not be
+  // renamed either, or `mv memory m && cat m/groups/<other>/x` walks out.
+  if (policy.otherGroups) {
+    const parent = dirname(policy.otherGroups.groupsDir);
+    if (parent !== policy.otherGroups.groupsDir) climb(parent);
+  }
   return [...out];
 }
 
@@ -250,7 +349,7 @@ export const ENV_ALLOWLIST_PREFIX = [
 
 /**
  * `command`, rewritten to run under `profileText` with only the allowlisted
- * environment. Pure, and the profile travels as an ARGUMENT — there is no file
+ * environment, its temp files in `tempDir` when one is given. Pure, and the profile travels as an ARGUMENT — there is no file
  * for the sandboxed command to edit.
  *
  * `--` before the command is load-bearing. `zsh -lc '-n …'` is
@@ -258,9 +357,10 @@ export const ENV_ALLOWLIST_PREFIX = [
  * command whose first word starts with a dash died before it ran (verified).
  * `--` ends zsh's option list, and everything after it is the script.
  */
-export function wrapWithSandbox(command: string, profileText: string): string {
+export function wrapWithSandbox(command: string, profileText: string, tempDir?: string): string {
   return [
     ENV_ALLOWLIST_PREFIX,
+    ...(tempDir ? Object.entries(groupTempEnv(tempDir)).map(([name, value]) => shellSingleQuote(`${name}=${value}`)) : []),
     SANDBOX_EXEC_PATH,
     "-p",
     shellSingleQuote(profileText),
@@ -305,7 +405,7 @@ function isSymlink(p: string): boolean {
  * not a deny predicate.
  */
 function realpathNative(p: string): string {
-  return realpathSync.native(p);
+  return kernelName(realpathSync.native(p));
 }
 
 /** Does the spelled path contain a `..` segment? Such a path is refused outright
@@ -345,7 +445,7 @@ function hasDotDotSegment(p: string): boolean {
  * to walk.
  */
 export function kernelRealPath(path: string): string | null {
-  if (hasDotDotSegment(path)) return null;
+  if (hasDotDotSegment(path) || hasLookupPrefix(path)) return null;
   const tail: string[] = [];
   let cur = path;
   for (;;) {
@@ -511,6 +611,33 @@ export function sandboxedBashCommand(
     if (resolved === null) return warnOnce(`cannot resolve the real path of ${dir}, so writes under it cannot be denied`);
     writeDenyDirs.push(resolved);
   }
+  // Other groups' memory. groups/ is resolved like every deny; the own folder
+  // is NOT resolved on its own: it is joined to the resolved groups/ by the
+  // name it is spelled with. Resolving it would follow `groups/<own>` if it
+  // were a link to `groups/<other>`, and carve the OTHER folder out of the
+  // deny. Spelled, a link there resolves into groups/ and is denied.
+  let otherGroups: ResolvedSandboxPolicy["otherGroups"];
+  const og = policy.otherGroupMemory;
+  if (og) {
+    if (og.unresolvable) return warnOnce(og.unresolvable);
+    const groupsDir = kernelRealPath(og.groupsDir);
+    if (groupsDir === null) return warnOnce(`cannot resolve the real path of ${og.groupsDir}, so other groups' memory cannot be denied`);
+    otherGroups = { groupsDir, ...(og.ownDir !== undefined ? { ownDir: join(groupsDir, basename(og.ownDir)) } : {}) };
+    for (const target of og.linkTargets) {
+      const resolved = kernelRealPath(target);
+      if (resolved === null) return warnOnce(`cannot resolve the real path of ${target}, so its subpath cannot be denied`);
+      denyDirs.push(resolved);
+    }
+  }
+  // `kernelRealPath` gave where each of them ends; the links on the way are held too.
+  const denyLinks = [...new Set([...policy.denyDirs, ...policy.writeDenyDirs, ...policy.denyPrefixes.map((p) => dirname(p)), ...(og ? [og.groupsDir] : [])]
+    .flatMap((dir) => placesOnTheWay(dir).slice(0, -1)).concat(policy.writeDenyLinks ?? []))];
+  const writeDenyNames: string[] = [];
+  for (const file of policy.writeDenyFiles ?? []) {
+    const dir = kernelRealPath(dirname(file));
+    if (dir === null) return warnOnce(`cannot resolve the real path of ${dirname(file)}, so writes of ${basename(file)} cannot be denied`);
+    writeDenyNames.push(join(dir, basename(file)));
+  }
   const allow = (dirs: readonly string[]) => dirs.flatMap((dir) => {
     const resolved = kernelRealPath(dir);
     return resolved === null ? [] : [resolved];
@@ -523,7 +650,14 @@ export function sandboxedBashCommand(
       denyDirs,
       denyPrefixes,
       writeDenyDirs,
-    }));
+      ...(policy.localhost === true ? { localhost: true } : {}),
+      ...(policy.tempDir ? { toolTempFiles: true } : {}),
+      denyLinks,
+      writeDenyNames,
+      ...(policy.writeDenyFolder ? { writeDenyFolder: policy.writeDenyFolder } : {}),
+      ...(otherGroups ? { otherGroups } : {}),
+      ...(policy.otherTemps ? { otherTemps: policy.otherTemps } : {}),
+    }), policy.tempDir);
   } catch {
     return warnOnce("could not build the sandboxed command");
   }

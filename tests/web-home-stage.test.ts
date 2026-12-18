@@ -506,3 +506,67 @@ describe("what the room sits on", () => {
     made.dispose();
   });
 });
+
+describe("the frame cap", () => {
+  it("draws no faster than maxFps, ambient motion at half of it, and tells each frame", async () => {
+    const drawnIn = async (maxFps: number, walking: boolean) => {
+      const { made } = await stage();
+      const frames: number[] = [];
+      made.onFrame = (_cpu, since) => frames.push(since);
+      made.maxFps = maxFps;
+      const internals = made as unknown as { tick: (t: number) => void; fast: boolean; stepCharacter: () => boolean; drawWindows: () => boolean };
+      internals.drawWindows = () => true; // rain in the window: ambient motion
+      internals.stepCharacter = () => walking;
+      internals.fast = walking;
+      // One second of a 60 Hz display.
+      for (let i = 0; i < 60; i++) internals.tick(1000_000 + i * 1000 / 60);
+      return frames.length;
+    };
+    expect(await drawnIn(Infinity, true)).toBe(60);
+    expect(await drawnIn(30, true)).toBe(30);
+    expect(await drawnIn(Infinity, false)).toBe(30);
+    expect(await drawnIn(30, false)).toBe(15);
+  });
+  it("holds between moves that each come to rest (a drag under reduced motion)", async () => {
+    const { made } = await stage();
+    let frames = 0;
+    made.onFrame = () => frames++;
+    made.maxFps = 30;
+    const internals = made as unknown as { tick: (t: number) => void; lastTime: number; drawWindows: () => boolean; stepCharacter: () => boolean };
+    internals.drawWindows = () => false; internals.stepCharacter = () => false;
+    for (let i = 0; i < 60; i++) { internals.lastTime = 0; internals.tick(1000_000 + i * 1000 / 60); }
+    expect(frames).toBe(30);
+  });
+});
+
+describe("insets", () => {
+  it("frames the room in what they leave, as a canvas of that size would, and draws to the canvas's own edges", async () => {
+    const { Vector3 } = await import("three");
+    const { made } = await stage();
+    const internals = made as unknown as { camera: import("three").PerspectiveCamera; distance: number };
+    const corner = () => { internals.camera.updateMatrixWorld(); return new Vector3(3, 0, 3).project(internals.camera); };
+    made.resize(390, 570);
+    const small = corner(), distance = internals.distance;
+    made.resize(390, 700);
+    made.setInsets({ top: 50, right: 0, bottom: 80, left: 0 });
+    expect(internals.distance).toBeCloseTo(distance, 5);
+    const large = corner();
+    const px = (ndc: number, side: number) => (1 - ndc) / 2 * side;
+    expect(px(large.y, 700)).toBeCloseTo(50 + px(small.y, 570), 3);
+    expect(large.x).toBeCloseTo(small.x, 5);
+    made.setInsets({ top: 0, right: 0, bottom: 0, left: 0 });
+    expect(internals.camera.view?.enabled ?? false).toBe(false);
+  });
+  it("from the sides too, and pans by what they leave", async () => {
+    const { Vector3 } = await import("three");
+    const { made } = await stage();
+    const internals = made as unknown as { camera: import("three").PerspectiveCamera; controls: { panSpeed: number } };
+    const x = () => { internals.camera.updateMatrixWorld(); return (new Vector3(3, 0, 3).project(internals.camera).x + 1) / 2; };
+    made.resize(500, 400);
+    const small = x() * 500;
+    made.resize(700, 800);
+    made.setInsets({ top: 0, right: 60, bottom: 400, left: 140 });
+    expect(x() * 700).toBeCloseTo(140 + small, 3);
+    expect(internals.controls.panSpeed).toBeCloseTo(2, 5);
+  });
+});

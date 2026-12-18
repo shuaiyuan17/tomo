@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
-import { homedir } from "node:os";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
 import { join, relative } from "node:path";
+import { DEFAULT_MODEL } from "../src/models.js";
 import { configLoader, type ConfigModule } from "./helpers/config-loader.js";
 
 // Every load gets a scratch HOME and a cleared ambient env (see the helper),
@@ -153,6 +155,104 @@ describe("config file validation", () => {
     expect(loaded.config.subsessions).not.toHaveProperty("maxTurns");
     expect(loaded.retiredConfigKeys).toEqual(keys);
     expect(loaded.retiredConfigNotice()).toMatch(/^maxTurns is no longer used; turns are not capped/);
+  });
+
+  // The LiteLLM gateway was removed. A config or environment that still sets
+  // it must start, whatever the block holds, with one warning; nothing of it
+  // reaches the loaded config.
+  const GATEWAY_NOTICE = "LiteLLM gateway support was removed; these settings are ignored and model calls go directly to Anthropic";
+  it.each([
+    ["a full litellm block", { litellm: { mode: "chatgpt-subscription", baseUrl: "http://127.0.0.1:4000", apiKey: "sk-gw" } }, {}, ["litellm"]],
+    ["a litellm block the old schema refused", { litellm: { baseUrl: 42, apiKey: { oops: true } } }, {}, ["litellm"]],
+    ["a litellm value that is not an object", { litellm: "http://127.0.0.1:4000" }, {}, ["litellm"]],
+    ["the env overrides", undefined, { TOMO_LITELLM_BASE_URL: "http://127.0.0.1:4000", TOMO_LITELLM_API_KEY: "sk-gw", TOMO_LITELLM_MODE: "chatgpt" },
+      ["TOMO_LITELLM_BASE_URL", "TOMO_LITELLM_API_KEY", "TOMO_LITELLM_MODE"]],
+    ["both", { litellm: { baseUrl: "http://127.0.0.1:4000" } }, { TOMO_LITELLM_BASE_URL: "http://127.0.0.1:4001" }, ["litellm", "TOMO_LITELLM_BASE_URL"]],
+  ] as const)("accepts and ignores the removed LiteLLM gateway (%s), with one warning", async (_label, file, env, keys) => {
+    const loaded = await load(file as never, env as never);
+    expect(loaded.configIssues).toEqual([]);
+    expect(() => loaded.assertConfigValid()).not.toThrow();
+    expect(loaded.config).not.toHaveProperty("litellm");
+    expect(JSON.stringify(loaded.config)).not.toContain("127.0.0.1:400");
+    expect(loaded.config.model).toBe(DEFAULT_MODEL);
+    expect(loaded.retiredConfigKeys).toEqual(keys);
+    // One line, said once.
+    expect(loaded.retiredConfigNotice()).toBe(`${GATEWAY_NOTICE} (ignoring ${keys.join(", ")})`);
+  });
+
+  it("points no session at the old gateway: buildSdkEnv sets no ANTHROPIC_BASE_URL from it", async () => {
+    // Whatever the runner's shell has, so only the old gateway could set them.
+    vi.stubEnv("ANTHROPIC_BASE_URL", undefined);
+    vi.stubEnv("ANTHROPIC_API_KEY", undefined);
+    await load(
+      { litellm: { mode: "anthropic-compatible", baseUrl: "http://127.0.0.1:4000", apiKey: "sk-gw" } },
+      { TOMO_LITELLM_BASE_URL: "http://127.0.0.1:4001", TOMO_LITELLM_API_KEY: "sk-gw-env" },
+    );
+    // The real sdk-options, reading the config just loaded.
+    const { buildSdkEnv } = await import("../src/agent/sdk-options.js");
+    for (const args of [
+      { disableAutoCompact: false, model: DEFAULT_MODEL },
+      { disableAutoCompact: true, model: DEFAULT_MODEL, sessionKey: "dm:alex" },
+      { disableAutoCompact: false, model: "chatgpt/gpt-5.5", sessionKey: "dm:alex" },
+    ]) {
+      const env = buildSdkEnv(args);
+      expect(env.ANTHROPIC_BASE_URL).toBeUndefined();
+      expect(env.ANTHROPIC_API_KEY).toBeUndefined();
+    }
+  });
+
+  it("says nothing about a null litellm key or blank TOMO_LITELLM_* variables", async () => {
+    const loaded = await load({ litellm: null }, { TOMO_LITELLM_BASE_URL: "", TOMO_LITELLM_MODE: "  " });
+    expect(loaded.retiredConfigKeys).toEqual([]);
+    expect(loaded.retiredConfigNotice()).toBeUndefined();
+  });
+
+  // A `provider/model` id only the gateway could serve would fail every turn
+  // if it were sent to Anthropic: the default model falls back to
+  // DEFAULT_MODEL and a session's override is dropped, in the same warning.
+  it("replaces a LiteLLM-only default model and drops such session overrides", async () => {
+    const loaded = await load({
+      model: "chatgpt/gpt-5.5",
+      litellm: { mode: "chatgpt-subscription", baseUrl: "http://127.0.0.1:4000" },
+      sessionModelOverrides: { "dm:alex": "openrouter/openai/gpt-4o-mini", "telegram:-1001": "claude-sonnet-5" },
+    });
+    expect(loaded.configIssues).toEqual([]);
+    expect(() => loaded.assertConfigValid()).not.toThrow();
+    expect(loaded.config.model).toBe(DEFAULT_MODEL);
+    expect(loaded.config.sessionModelOverrides).toEqual({ "telegram:-1001": "claude-sonnet-5" });
+    expect(loaded.retiredConfigNotice()).toBe(
+      `${GATEWAY_NOTICE} (ignoring litellm, model "chatgpt/gpt-5.5" (using ${DEFAULT_MODEL}), sessionModelOverrides.dm:alex "openrouter/openai/gpt-4o-mini")`,
+    );
+  });
+
+  it("drops a LiteLLM-only subsessions.defaultModel, so tasks follow the default model", async () => {
+    const loaded = await load({ subsessions: { defaultModel: "chatgpt/gpt-5.5" } });
+    expect(loaded.configIssues).toEqual([]);
+    expect(loaded.config.subsessions.defaultModel).toBeNull();
+    expect(loaded.retiredConfigNotice()).toBe(`${GATEWAY_NOTICE} (ignoring subsessions.defaultModel "chatgpt/gpt-5.5")`);
+    const kept = await load({ subsessions: { defaultModel: "claude-sonnet-5" } });
+    expect(kept.config.subsessions.defaultModel).toBe("claude-sonnet-5");
+    expect(kept.retiredConfigNotice()).toBeUndefined();
+  });
+
+  it("replaces a LiteLLM-only lcm.forceCompactModel with its default", async () => {
+    const loaded = await load({ lcm: { forceCompactModel: "chatgpt/gpt-5.5", nudgeAtPct: 60 } });
+    expect(loaded.configIssues).toEqual([]);
+    expect(loaded.config.lcm.forceCompactModel).toBe("sonnet");
+    expect(loaded.config.lcm.nudgeAtPct).toBe(60);
+    expect(loaded.retiredConfigNotice()).toBe(`${GATEWAY_NOTICE} (ignoring lcm.forceCompactModel "chatgpt/gpt-5.5" (using sonnet))`);
+    const kept = await load({ lcm: { forceCompactModel: "haiku" } });
+    expect(kept.config.lcm.forceCompactModel).toBe("haiku");
+    expect(kept.retiredConfigNotice()).toBeUndefined();
+  });
+
+  it("replaces a LiteLLM-only CLAUDE_MODEL too, and joins the notice with other retired keys", async () => {
+    const loaded = await load({ maxTurns: 50, model: "claude-sonnet-5" }, { CLAUDE_MODEL: "chatgpt/gpt-5.5" });
+    expect(loaded.configIssues).toEqual([]);
+    expect(loaded.config.model).toBe(DEFAULT_MODEL);
+    expect(loaded.retiredConfigNotice()).toBe(
+      `${GATEWAY_NOTICE} (ignoring model "chatgpt/gpt-5.5" (using ${DEFAULT_MODEL})); maxTurns is no longer used; turns are not capped (ignoring maxTurns)`,
+    );
   });
 
   it("warns about nothing when no retired key is set", async () => {
@@ -453,6 +553,101 @@ describe("agentProfiles", () => {
   });
 });
 
+describe("groupPolicies", () => {
+  const G = "telegram:-100271";
+
+  it("is empty by default, and is read as written", async () => {
+    expect((await load({})).config.groupPolicies).toEqual({});
+    const { config, configIssues } = await load({ groupPolicies: { [G]: { preset: "work", files: { write: ["/data/garden"] } } } });
+    expect(configIssues).toEqual([]);
+    expect(config.groupPolicies).toEqual({ [G]: { preset: "work", files: { write: ["/data/garden"] } } });
+    expect(config.groupFullAccess).toEqual([]);
+  });
+
+  it("preset owner joins groupFullAccess at the start", async () => {
+    const { config } = await load({ groupFullAccess: ["telegram:-1"], groupPolicies: { [G]: { preset: "owner" } } });
+    expect(config.groupFullAccess).toEqual(["telegram:-1", G]);
+  });
+
+  describe("a disk that changed since the setting was written", () => {
+    const dirs = () => {
+      const root = realpathSync(mkdtempSync(join(tmpdir(), "tomo-start-")));
+      for (const dir of ["a/keys", "b", "agents/Library/LaunchAgents"]) mkdirSync(join(root, dir), { recursive: true });
+      return root;
+    };
+
+    it("starts: a directory to read or write is left out and named, the rest of the setting holds", async () => {
+      const root = dirs();
+      try {
+        symlinkSync("/usr/bin", join(root, "now-a-link"));
+        symlinkSync(join(root, "gone"), join(root, "broken"));
+        const value = { groupPolicies: { [G]: { outside: "refuse", files: { write: [join(root, "a"), join(root, "now-a-link")], read: [join(root, "b"), join(root, "broken")], deny: [join(root, "a", "keys")] } }, "telegram:-2": { shell: "off" } } };
+        const { config, configIssues } = await load(value);
+        expect(configIssues).toEqual([]);
+        expect(config.groupPolicies).toEqual({ [G]: { outside: "refuse", files: { write: [join(root, "a")], read: [join(root, "b")], deny: [join(root, "a", "keys")] } }, "telegram:-2": { shell: "off" } });
+        expect(config.groupPolicyStart.withheld).toEqual([
+          { groupKey: G, closed: false, message: expect.stringContaining(join(root, "broken")) },
+          { groupKey: G, closed: false, message: expect.stringMatching(/now-a-link covers \/usr/) },
+        ]);
+      } finally { rmSync(root, { recursive: true, force: true }); }
+    });
+
+    it("a deny that cannot be held closes the group, and is never dropped", async () => {
+      const root = dirs();
+      try {
+        symlinkSync(join(root, "gone"), join(root, "a", "broken"));
+        symlinkSync(join(root, "b"), join(root, "a", "link"));
+        for (const deny of [join(root, "a", "broken"), join(root, "a", "link")]) {
+          const { config, configIssues } = await load({ groupPolicies: { [G]: { files: { write: [join(root, "a")], deny: [deny] } } } });
+          expect(configIssues, deny).toEqual([]);
+          expect(config.groupPolicies[G], deny).toEqual({ files: { write: [join(root, "a")], deny: [deny] }, closed: true });
+          expect(config.groupPolicyStart.withheld).toEqual([{ groupKey: G, closed: true, message: expect.stringContaining(deny) }]);
+        }
+      } finally { rmSync(root, { recursive: true, force: true }); }
+    });
+
+    it("does not start on what is wrong as written, also beside a changed disk; nor can the file say `closed` itself", async () => {
+      const root = dirs();
+      try {
+        symlinkSync(join(root, "gone"), join(root, "broken"));
+        const files = { read: [join(root, "broken")] };
+        for (const value of [
+          { groupPolicies: { [G]: { files, apps: true } } },
+          { groupPolicies: { [G]: { files }, "telegram:-2": { files: { read: ["~/.ssh"] } } } },
+          { groupPolicies: { [G]: { files } }, groupFullAccess: [G] },
+          { groupPolicies: { [G]: { files: { write: [join(root, "a")], deny: [root] } } } },
+          { groupPolicies: { [G]: { closed: false } } },
+        ]) {
+          const { config, configIssues } = await load(value);
+          expect(configIssues, JSON.stringify(value)).not.toEqual([]);
+          expect(config.groupPolicies).toEqual({});
+        }
+      } finally { rmSync(root, { recursive: true, force: true }); }
+    });
+  });
+
+  it("knows what the same file has Tomo run", async () => {
+    const { config, configIssues } = await load({ groupPolicies: { [G]: { files: { write: ["/data/garden"] } } }, mcpServers: { x: { command: "node", args: ["/data/garden/server.js"] } } });
+    expect(configIssues.join("\n")).toMatch(/files\.write: \/data\/garden covers/);
+    expect(config.programPaths).toEqual(["/data/garden"]);
+  });
+
+  it("refuses to start on settings that contradict each other, a forbidden directory, a misspelling, or a group set in two places", async () => {
+    for (const [value, says] of [
+      [{ groupPolicies: { [G]: { apps: true } } }, /groupPolicies\["telegram:-100271"\]: privateMemory "blocked".*apps true/],
+      [{ groupPolicies: { [G]: { files: { write: ["~/.zshrc"] } } } }, /files\.write: ~\/\.zshrc/],
+      [{ groupPolicies: { [G]: { files: { read: ["~"] } } } }, /whole home directory/],
+      [{ groupPolicies: { [G]: { files: { denny: [] } } } }, /denny/],
+      [{ groupPolicies: { [G]: {} }, groupFullAccess: [G] }, /also named in groupFullAccess/],
+      [{ groupPolicies: null }, /groupPolicies/],
+    ] as const) {
+      const { config, configIssues } = await load(value);
+      expect(configIssues.join("\n"), JSON.stringify(value)).toMatch(says);
+      expect(config.groupPolicies).toEqual({});
+    }
+  });
+});
+
 describe("groupSandbox", () => {
   it("defaults to no groups", async () => {
     const { config, configIssues } = await load({ model: "claude-sonnet-5" });
@@ -479,9 +674,31 @@ describe("groupSandbox", () => {
   it("leaves a legacy groupShellAllowlist in place, read as unsandboxed by the guard", async () => {
     const { config } = await load({ groupShellAllowlist: ["group:test-1"] });
     expect(config.groupShellAllowlist).toEqual(["group:test-1"]);
-    const { effectiveGroupSandbox } = await import("../src/agent/group-fs-policy.js");
-    expect(effectiveGroupSandbox(config.groupSandbox, config.groupShellAllowlist).groups["group:test-1"])
-      .toEqual({ extraRead: [], extraWrite: [], unsandboxed: true });
+    const { resolveGroupPolicy } = await import("../src/permissions/group-policy.js");
+    expect(resolveGroupPolicy("group:test-1", config).barred)
+      .toMatchObject({ files: { everywhere: true, read: [], write: [] }, shell: "unsandboxed" });
+  });
+
+  it("reads groupFullAccess as a list of group keys, empty by default, never widened from groupShellAllowlist", async () => {
+    expect((await load({ groupShellAllowlist: ["group:test-1"] })).config.groupFullAccess).toEqual([]);
+    const { config } = await load({ groupFullAccess: ["telegram:-100222", "imessage:any;+;chat1"] });
+    expect(config.groupFullAccess).toEqual(["telegram:-100222", "imessage:any;+;chat1"]);
+    for (const raw of ["telegram:-100222", ["dm:owner"], ["telegram:-100222", "telegram:12345"]]) {
+      const bad = await load({ groupFullAccess: raw });
+      expect(bad.config.groupFullAccess, JSON.stringify(raw)).toEqual([]);
+      expect(bad.configIssues.join("\n"), JSON.stringify(raw)).toContain("groupFullAccess");
+    }
+  });
+
+  it("a group taken off groupFullAccess is no longer the owner's equal in the config the next start loads", async () => {
+    const [kept, dropped] = ["telegram:-100222", "telegram:-100333"];
+    const { resolveGroupPolicy } = await import("../src/permissions/group-policy.js");
+    const equals = async (groupFullAccess: string[]) => {
+      const { config } = await load({ groupFullAccess });
+      return [kept, dropped].map((key) => resolveGroupPolicy(key, config).own.ownerEquivalent);
+    };
+    expect(await equals([kept, dropped])).toEqual([true, true]);
+    expect(await equals([kept])).toEqual([true, false]);
   });
 });
 
@@ -695,7 +912,7 @@ describe("todos", () => {
 describe("voice", () => {
   it("transcribes in en-US by default", async () => {
     const { config, configIssues } = await load({});
-    expect(config.voice).toEqual({ language: "en-US" });
+    expect(config.voice).toEqual({ language: "en-US", reply: true });
     expect(configIssues.join("\n")).not.toContain("voice");
   });
 
@@ -709,12 +926,26 @@ describe("voice", () => {
     expect(config.voice.language).toBe("en-US");
     expect(configIssues.join("\n")).toContain("voice.language");
   });
+
+  it("turns spoken replies off with voice.reply false, and reports a non-boolean", async () => {
+    expect((await load({ voice: { reply: false } })).config.voice.reply).toBe(false);
+    const { config, configIssues } = await load({ voice: { reply: "maybe" } });
+    expect(config.voice.reply).toBe(true);
+    expect(configIssues.join("\n")).toContain("voice.reply");
+  });
+
+  // Like every other toggle: a boolean-like string is not a startup blocker.
+  it.each(["false", "off", "no", "0"])("takes voice.reply %j as false, with no config issue", async (value) => {
+    const { config, configIssues } = await load({ voice: { reply: value } });
+    expect(config.voice.reply).toBe(false);
+    expect(configIssues.join("\n")).not.toContain("voice.reply");
+  });
 });
 
 describe("memory", () => {
   it("enforces the store guard by default", async () => {
     const { config, configIssues } = await load({});
-    expect(config.memory).toEqual({ storeGuard: "enforce", contentFileRoots: [] });
+    expect(config.memory).toEqual({ storeGuard: "enforce", contentFileRoots: [], verify: { enabled: true, model: "sonnet", act: false } });
     expect(configIssues.join("\n")).not.toContain("memory");
   });
 
@@ -727,6 +958,23 @@ describe("memory", () => {
     const { config, configIssues } = await load({ memory: { storeGuard: "loose" } });
     expect(config.memory.storeGuard).toBe("enforce");
     expect(configIssues.join("\n")).toContain("memory.storeGuard");
+  });
+
+  it("the nightly check: on with sonnet by default; takes enabled and model; a bad value is reported and the default kept", async () => {
+    expect((await load({ memory: { verify: { enabled: false, model: "opus" } } })).config.memory.verify).toEqual({ enabled: false, model: "opus", act: false });
+    expect((await load({ memory: { verify: { act: true } } })).config.memory.verify).toEqual({ enabled: true, model: "sonnet", act: true });
+    const bad = await load({ memory: { verify: { enabled: "maybe", model: "", act: "sometimes" } } });
+    expect(bad.config.memory.verify).toEqual({ enabled: true, model: "sonnet", act: false });
+    expect(bad.configIssues.join("\n")).toContain("memory.verify.enabled");
+    expect(bad.configIssues.join("\n")).toContain("memory.verify.model");
+    expect(bad.configIssues.join("\n")).toContain("memory.verify.act");
+    const notObject = await load({ memory: { verify: "on" } });
+    expect(notObject.config.memory.verify).toEqual({ enabled: true, model: "sonnet", act: false });
+    expect(notObject.configIssues.join("\n")).toContain("memory.verify");
+    // A retired gateway id is not used: the default takes its place.
+    expect((await load({ memory: { verify: { model: "chatgpt/gpt-5.5" } } })).config.memory.verify.model).toBe("sonnet");
+    // The check runs on the Claude SDK only: any provider/model id (an OpenCode one too) gives way to the default.
+    expect((await load({ memory: { verify: { model: "openai/gpt-5.5" } } })).config.memory.verify.model).toBe("sonnet");
   });
 
   it("takes content file roots, absolute or under ~, and drops a bad list whole", async () => {
@@ -807,12 +1055,6 @@ describe("empty-string env overrides", () => {
     ["still lets a non-empty TELEGRAM_BOT_TOKEN override the file",
       { channels: { telegram: { token: "file-token", allowlist: ["1"] } } }, { TELEGRAM_BOT_TOKEN: "env-token" },
       (m) => m.config.telegramToken, "env-token"],
-    // An empty base URL used to return null here: the daemon silently started
-    // against the wrong backend, with no configIssues entry to explain it.
-    ["keeps the configured LiteLLM gateway when TOMO_LITELLM_BASE_URL is empty",
-      { litellm: { baseUrl: "http://127.0.0.1:4000", apiKey: "sk-file" } }, { TOMO_LITELLM_BASE_URL: "", TOMO_LITELLM_API_KEY: "" },
-      (m) => m.config.litellm && { baseUrl: m.config.litellm.baseUrl, apiKey: m.config.litellm.apiKey },
-      { baseUrl: "http://127.0.0.1:4000", apiKey: "sk-file" }],
     ["keeps the configured model when CLAUDE_MODEL is empty, with no config issue",
       { model: "claude-sonnet-5" }, { CLAUDE_MODEL: "" },
       (m) => [m.config.model, m.configIssues.join("\n").includes("model")], ["claude-sonnet-5", false]],
@@ -832,12 +1074,6 @@ describe("empty-string env overrides", () => {
     ["treats a whitespace-only TOMO_CONTINUITY_SCRIPT as unset too",
       { continuityScript: { path: "/tmp/continuity.sh" } }, { TOMO_CONTINUITY_SCRIPT: "   " },
       (m) => m.config.continuityScript?.path, "/tmp/continuity.sh"],
-    // An empty mode used to fall through inferLiteLlmMode's "no explicit
-    // value" branch, which infers from the model — silently routing a
-    // chatgpt-subscription gateway as a generic anthropic-compatible proxy.
-    ["keeps the configured LiteLLM mode when TOMO_LITELLM_MODE is empty",
-      { model: "claude-sonnet-5", litellm: { baseUrl: "http://127.0.0.1:4000", mode: "chatgpt-subscription" } }, { TOMO_LITELLM_MODE: "" },
-      (m) => m.config.litellm?.mode, "chatgpt-subscription"],
     // resolve("") is the CURRENT WORKING DIRECTORY: a blank TOMO_WORKSPACE
     // used to make whatever directory the daemon was launched from the
     // workspace, and sdkSessionsDir is derived from that path.

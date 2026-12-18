@@ -18,7 +18,7 @@ cronCommand
   .requiredOption("--session <key>", "Session key to deliver to (see 'Session key' in the agent system prompt)")
   .option("--once", "Delete after successful run (default: true for one-time 'at' schedules, false for recurring)")
   .option("--stale-after <duration>",
-    'How late a missed run may still fire, e.g. "30m", "6h"; later ones are skipped and the owner is told (one-shots: not retried after an interruption). "0" = always catch up. Default: half the period, at most 12h, for daily-or-shorter jobs; longer periods always catch up; 2h for one-shots')
+    'How late a missed run may still fire, e.g. "30m", "6h"; a run missed by more is skipped and the owner is told (a one-shot is left disabled). "0" = always catch up. Default: half the period, at most 12h, for daily-or-shorter jobs; longer periods always catch up; 2h for one-shots (at least 1m), except a sub-session\'s own, which always catch up')
   .action((opts) => withCronStore(() => {
     let staleAfterMs: number | undefined;
     if (opts.staleAfter !== undefined) {

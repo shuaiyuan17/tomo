@@ -58,6 +58,17 @@ describe("config.json lost updates between `tomo config` and the daemon", () => 
     expect(disk().model).toBe("claude-sonnet-5-5[1m]");
   });
 
+  // The LiteLLM gateway was removed; Tomo ignores the block (config.test.ts).
+  // A save neither refuses the file nor drops what it does not read.
+  it("a save keeps a key Tomo no longer reads (the removed litellm block), untouched", () => {
+    const litellm = { mode: "chatgpt-subscription", baseUrl: "http://localhost:4000", apiKey: "sk-gw" };
+    writeDisk({ model: "chatgpt/gpt-5.5", litellm });
+    const ui = loadConfig();
+    ui.model = "claude-sonnet-5-5";
+    saveConfig(ui);
+    expect(disk()).toEqual({ model: "claude-sonnet-5-5", litellm });
+  });
+
   it("the user's own edit wins on the field they changed, and a field they deleted stays deleted", () => {
     writeDisk({ sessionModelOverrides: { "dm:owner": "a", "telegram:-1": "b" }, groupSecret: "old" });
     const ui = loadConfig();
@@ -96,6 +107,7 @@ describe("threeWayMerge", () => {
     ["my deletion survives", { a: 1, b: 1 }, { b: 1 }, { a: 1, b: 2 }, { b: 2 }],
     ["ordered arrays stay atomic; mine wins when both changed", { args: ["-y"] }, { args: ["-y", "a"] }, { args: ["-y", "b"] }, { args: ["-y", "a"] }],
     ["allowlist: both additions kept", { allowlist: ["x"] }, { allowlist: ["x", "a"] }, { allowlist: ["x", "b"] }, { allowlist: ["x", "b", "a"] }],
+    ["a group's directories: an Always allow beside an edit", { files: { read: ["x"], write: [], deny: ["k"] } }, { files: { read: ["x", "a"], write: ["w"], deny: ["k", "l"] } }, { files: { read: ["x", "b"], write: ["v"], deny: ["k", "m"] } }, { files: { read: ["x", "b", "a"], write: ["v", "w"], deny: ["k", "m", "l"] } }],
     ["allowlist: my removal applied, their addition kept", { allowlist: ["x", "y"] }, { allowlist: ["x"] }, { allowlist: ["x", "y", "b"] }, { allowlist: ["x", "b"] }],
     ["owner handles merge as sets", { owner: { imessage: ["+1"] } }, { owner: { imessage: ["+1", "+2"] } }, { owner: { imessage: ["+1", "+3"] } }, { owner: { imessage: ["+1", "+3", "+2"] } }],
     ["their deletion of a key I left alone survives", { a: 1 }, { a: 1 }, {}, {}],

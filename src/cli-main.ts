@@ -15,11 +15,13 @@ import { backupCommand } from "./cli/backup.js";
 import { updateCommand } from "./cli/update.js";
 import { watchCommand } from "./cli/watch.js";
 import { todoCommand } from "./cli/todo.js";
+import { memoryCommand } from "./cli/memory.js";
 import { dbCommand } from "./cli/db.js";
 import { autostartCommand } from "./cli/autostart.js";
 import { webCommand } from "./cli/web.js";
 import { loginCommand } from "./cli/login.js";
 import { doctorCommand } from "./cli/doctor.js";
+import { runtimeCommand } from "./cli/runtime.js";
 import { welcomeText } from "./cli/welcome.js";
 import { defaultRuntimePaths } from "./runtime-paths.js";
 
@@ -53,8 +55,10 @@ program.addCommand(uninstallCommand);
 program.addCommand(backupCommand);
 program.addCommand(updateCommand);
 program.addCommand(todoCommand);
+program.addCommand(memoryCommand);
 program.addCommand(dbCommand);
 program.addCommand(autostartCommand);
+program.addCommand(runtimeCommand);
 // Dispatched in cli.ts before this file loads; listed here for --help.
 program
   .command("task-bridge")

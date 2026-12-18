@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { ReplyContext, TurnRequest } from "./live-session.js";
-import type { PromptContextTicket } from "./live-session-manager.js";
+import type { HandoffTicket, PromptContextTicket } from "./live-session-manager.js";
 import type { Channel, IncomingMessage, StopTyping } from "../channels/types.js";
 import { log } from "../logger.js";
 import { shortErrorMessage } from "../error-text.js";
@@ -8,7 +8,7 @@ import { watchBus } from "../watch/bus.js";
 import type { TurnSource } from "../watch/protocol.js";
 import { triggerSnippet, type UsageAttribution, type UsageSource } from "../usage/ledger.js";
 import { isGroupSessionKey, isTaskSessionKey } from "../sessions/keys.js";
-import type { SDKMessageOrigin } from "@anthropic-ai/claude-agent-sdk";
+import type { MessageOrigin } from "../runtime/session.js";
 import { EMPTY_REPLY, STEER_MERGED, TurnInterruptedError } from "./live-session.js";
 import { SdkResultError, SharedPromptUnavailableError, SteerDeclinedError } from "./sdk-result.js";
 import { defuseAttachmentTags, endsWithTrailingNoReply, extractAttachments, hasAttachmentTag, stripTrailingNoReply } from "./text-utils.js";
@@ -35,6 +35,11 @@ export interface RunWithRetryRequest {
   /** The memory-change note at the head of `prompt`, if any: dropped from the
    *  prompt if the turn lands on another session than it was written for. */
   contextNote?: PromptContextTicket;
+  /** The manager put a hand-off ahead of the prompt (LiveSessionManager.handoffPrompt):
+   *  the caller settles it with `told` when the turn ends. Absent: none is put. */
+  onHandoff?: (ticket: HandoffTicket) => void;
+  /** The transcript seqs of this turn's own input records: a hand-off does not tell them again. Sent only with `onHandoff`. */
+  transcriptSeqs?: readonly number[];
   replyContext?: ReplyContext;
   onJoined?: TurnRequest["onJoined"];
   /** See SteerJoin.onHandedOff. */
@@ -52,7 +57,7 @@ export interface RunWithRetryRequest {
    *  ReplyTurnDelivery.steerAudience). */
   steerAudience?: string[];
   /** Provenance stamped on the SDK user message (see `originForSource`). */
-  origin?: SDKMessageOrigin;
+  origin?: MessageOrigin;
   /**
    * This turn's own reply text will never reach the chat (`suppressDelivery`).
    * Carried down to the LiveSession so a user message steered INTO this turn
@@ -321,6 +326,8 @@ export interface OwnerNoticeTarget {
 
 export interface TurnSpec {
   replyContext?: ReplyContext;
+  /** The transcript seqs of this turn's own input records (RunWithRetryRequest.transcriptSeqs). */
+  transcriptSeqs?: readonly number[];
   joined?: boolean;
   /** Owner web input reached the SDK's input queue (steer). From then on it
    *  may have run, echo or not: never retried, and a failure is reported as
@@ -405,13 +412,11 @@ export interface TurnSpec {
   /**
    * The turn was refused before anything reached the model: a group is
    * steering it, and the dm: session could not be reloaded with the shared
-   * prompt in time (SharedPromptUnavailableError). When set, this answers the
-   * refusal INSTEAD of the thrown-error policy (which would put an error in
-   * the owner's chat for something the group is waiting on). Answering
-   * `false` (nobody could be told) falls back to that policy, so the refusal
-   * at least becomes a pending error note. The turn returns false either way.
+   * prompt in time (SharedPromptUnavailableError). When set, this takes the
+   * refused turn INSTEAD of the thrown-error policy: the caller keeps it
+   * until it can run (agent/deferred-group-turns.ts). The turn returns false.
    */
-  onSharedPromptUnavailable?: () => void | boolean | Promise<void | boolean>;
+  onSharedPromptUnavailable?: () => void;
   /**
    * Send `prompt` exactly as given: no pending notes, no memory-change note,
    * no stamp in front of it. For an SDK slash command (a sub-session's
@@ -441,6 +446,10 @@ export interface TurnRunnerDeps {
   /** The turn that carried the note ended: `told` when it ran to its normal
    *  result, else the session goes back to its earlier snapshot. */
   settlePromptContextNote?(ticket: PromptContextTicket, told: boolean): void;
+  /** The turn that carried a hand-off from another runtime ended (see
+   *  RunWithRetryRequest.onHandoff): `told` as for the memory note. Absent:
+   *  no turn is handed one. */
+  settleHandoff?(ticket: HandoffTicket, told: boolean): void;
   /** The owning session's view of its sub-sessions' conversations with the
    *  owner (never durable: read from the task table each time), put after the
    *  memory note and ahead of the notes. */
@@ -511,7 +520,7 @@ export interface TurnRunnerDeps {
  * `coordinator` are session-to-session traffic) describes them, so they go
  * out `unclassified`.
  */
-export function originForSource(source: TurnSource): SDKMessageOrigin {
+export function originForSource(source: TurnSource): MessageOrigin {
   return source === "user" ? { kind: "human" } : { kind: "unclassified" };
 }
 
@@ -583,6 +592,8 @@ export class TurnRunner {
     let notes = "";
     let contextNote: PromptContextTicket | undefined;
     let mirrorNote: MirrorTicket | undefined;
+    // Filled by the manager when it puts a hand-off ahead of the prompt.
+    const handoff: { ticket?: HandoffTicket } = {};
     try {
       notes = spec.bare ? "" : this.deps.drainPendingNotes(spec.key);
       contextNote = spec.bare ? undefined : this.deps.takePromptContextNote?.(spec.key);
@@ -593,7 +604,7 @@ export class TurnRunner {
           ? injectTimestamp(spec.prompt, spec.stampChannelName, spec.stampSenderTimeZone)
           : spec.prompt);
 
-      ok = await this.runDelivery(spec, prompt, stopTyping, contextNote);
+      ok = await this.runDelivery(spec, prompt, stopTyping, contextNote, spec.bare ? undefined : handoff);
       return ok;
     } catch (err) {
       // A steer declined before injection never became a turn: the caller
@@ -604,6 +615,7 @@ export class TurnRunner {
         if (notes) this.deps.restorePendingNotes?.(spec.key, notes);
         if (contextNote) this.deps.settlePromptContextNote?.(contextNote, false);
         if (mirrorNote) this.deps.settleMirrorNote?.(mirrorNote, false);
+        if (handoff.ticket) this.deps.settleHandoff?.(handoff.ticket, false);
         await stopTyping({ clear: true });
         if (spec.requestId) watchBus.publish({ type: "turn.requeue", sessionKey: spec.key, requestId: spec.requestId });
         throw err;
@@ -611,13 +623,8 @@ export class TurnRunner {
       if (err instanceof SharedPromptUnavailableError && spec.onSharedPromptUnavailable) {
         log.warn({ sessionKey: spec.key, source: spec.source, blocker: err.blocker }, "Turn refused: no session with the shared prompt in time");
         await stopTyping({ clear: true });
-        let answered = true;
-        try {
-          answered = (await spec.onSharedPromptUnavailable()) !== false;
-        } catch (noticeErr) {
-          log.warn({ err: noticeErr, sessionKey: spec.key }, "Could not answer a turn refused for the shared prompt");
-        }
-        if (answered) return ok;
+        spec.onSharedPromptUnavailable();
+        return ok;
       }
       ok = await this.handleThrownError(spec, err, stopTyping);
       return ok;
@@ -646,6 +653,7 @@ export class TurnRunner {
           && !spec.replyContext?.stopped;
         if (contextNote) this.deps.settlePromptContextNote?.(contextNote, told);
         if (mirrorNote) this.deps.settleMirrorNote?.(mirrorNote, told);
+        if (handoff.ticket) this.deps.settleHandoff?.(handoff.ticket, told);
         this.deps.recordTurnOutcome?.(spec.key, ok);
         watchBus.publish({
           type: "turn.end",
@@ -686,6 +694,7 @@ export class TurnRunner {
     prompt: string,
     stopTyping: StopTyping,
     contextNote?: PromptContextTicket,
+    handoff?: { ticket?: HandoffTicket },
   ): Promise<boolean> {
     const delivery = spec.delivery;
     const reply = delivery.kind === "reply" ? delivery : undefined;
@@ -701,6 +710,10 @@ export class TurnRunner {
         key: spec.key,
         prompt,
         ...(contextNote ? { contextNote } : {}),
+        ...(handoff && this.deps.settleHandoff ? {
+          onHandoff: (ticket: HandoffTicket) => { handoff.ticket = ticket; },
+          ...(spec.transcriptSeqs && spec.transcriptSeqs.length > 0 ? { transcriptSeqs: spec.transcriptSeqs } : {}),
+        } : {}),
         origin: originForSource(spec.source),
         silentDelivery: isSuppressed(delivery),
         onBlock: sink.onBlock,
@@ -954,6 +967,12 @@ export class TurnRunner {
     // is read with the block it marks. Nothing for a stopped turn, nor when a
     // send failed or withheld a piece (the voice would say what the chat
     // does not show).
+    // INSIDE THE TURN, ON PURPOSE: this holds the session queue while `say`
+    // and the upload run (seconds, usually), so a follow-up waits for it.
+    // Detached, the voice could land after the next turn's reply, its MEDIA
+    // record would follow the next turn's records in the transcript (which
+    // the web history and a runtime hand-off read in order), and a web
+    // turn's record and receipt are tied to the request still open here.
     if (reply?.voiceReply && spec.replyContext?.voice === true && this.deps.voiceReply && !spec.replyContext.stopped && !sink.deliveryFailed()) {
       const spoken = sink.handledAny() ? sink.shownText() : (fallbackDelivered ? deliverText : null);
       const audio = spoken ? await this.deps.voiceReply({ channel: reply.channel, chatId: reply.chatId, isGroup: reply.voiceReply.group }, spoken) : null;

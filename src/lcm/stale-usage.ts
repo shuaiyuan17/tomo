@@ -11,8 +11,8 @@ import {
   readWholeFileFromFd,
   sleepMs,
   type SdkEntry,
-} from "./compact.js";
-import type { SdkEvent } from "./transcript-io.js";
+  type SdkEvent,
+} from "./transcript-io.js";
 
 /**
  * STALE USAGE AFTER A REWRITE — why a compacted session can still be refused.

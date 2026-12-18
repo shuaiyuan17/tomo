@@ -32,8 +32,13 @@
  * under the threshold.
  */
 
+import type { ToolCall } from "../runtime/tool-gate.js";
+
 /** Tool names the SDK uses for a subagent launch (`Task` is the older name). */
-const SUBAGENT_TOOLS: ReadonlySet<string> = new Set(["Agent", "Task"]);
+export const SUBAGENT_TOOLS: ReadonlySet<string> = new Set(["Agent", "Task"]);
+
+/** Tools that only ever start background work, whatever their input says. */
+export const ALWAYS_BACKGROUND_TOOLS: ReadonlySet<string> = new Set(["Monitor"]);
 
 /**
  * Does this Agent/Task call start a subagent that runs in the background? The
@@ -48,7 +53,18 @@ export function agentRunsInBackground(toolInput: unknown): boolean {
   return input.run_in_background !== false;
 }
 
-/** Is this tool call the launch of a new background subagent? */
+/** Is this call the launch of a new background subagent? What the gate asks, of any runtime's call. */
+export function isBackgroundSubagentLaunch(call: ToolCall): boolean {
+  return call.kind === "subagent" && call.background;
+}
+
+/**
+ * {@link isBackgroundSubagentLaunch} for a Claude tool call, spelled out on
+ * the raw name and input rather than through `claudeToolCall`: the adapter
+ * (claude-tool-call.ts) imports this module for `SUBAGENT_TOOLS` and
+ * `agentRunsInBackground`, the same two pieces, so it gives a call's kind and
+ * `background` the same answer, and importing it back would be a cycle.
+ */
 export function launchesBackgroundSubagent(toolName: string, toolInput: unknown): boolean {
   return SUBAGENT_TOOLS.has(toolName) && agentRunsInBackground(toolInput);
 }

@@ -1,6 +1,7 @@
-import { memo, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type FormEvent, type Ref } from "react";
+import { memo, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type FormEvent, type Ref } from "react";
+import { flushSync } from "react-dom";
 import { COMPOSER_FIELD, COMPOSER_FORM, COMPOSER_SEND } from "./composer-frame.js";
-import { ArrowUp, Plus, Reply, Sparkles, Square, X } from "lucide-react";
+import { ArrowUp, Plus, Reply, Square, X } from "lucide-react";
 import type { WebReaction, WebRequest, WebSession } from "../../src/web/protocol.js";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -11,6 +12,7 @@ import { Tip } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import { api, ApiError, dismissRequest, sendMessage, stopTurn } from "./api.js";
 import { AttachmentTray } from "./attachment-tray.js";
+import { stillMotion, glideFrom, glideMs, glideSteps } from "./chat-glide.js";
 import { createCompositionGuard } from "./compose-keys.js";
 import { composerStatus, composerStatusIsProblem, composerStatusSpoken, requestMessage, requestStamp, useCompletedSettle, type ComposerNote } from "./composer-status.js";
 import type { SentAttachments } from "./conversation-rows.js";
@@ -19,6 +21,9 @@ import { PermissionCard, PermissionGranted, type GrantedPermission } from "./per
 import { pendingKey } from "./inline-tools.js";
 import { applyRestored, dismissAfterAcceptedSend, missingAttachments, resendAfterDraftChange, resendAfterSend, type Resend } from "./pending.js";
 import { quoteFor } from "./reactions.js";
+import { clearHandedDraft, handedDraft, keepDraft } from "./safe-reload.js";
+import { keepSentPictures } from "./sent-pictures.js";
+import { SuggestionChip } from "./suggestion-chip.js";
 import { canSendWith, captureSend, imageFiles, noteText, pastedFiles } from "./uploads.js";
 import { useAttachments } from "./use-attachments.js";
 import { useNow } from "./use-now.js";
@@ -76,11 +81,12 @@ function reactRefusal(code: Refusal): Message {
 export function sendFailure(err: unknown, unknownLabel: Message): { text: Message; warn: boolean; definite: boolean } {
   const refused = refusal(err);
   if (refused) return { text: sendRefusal(refused), warn: true, definite: true };
-  if (err instanceof ApiError && [400, 401, 403, 409, 413, 415, 429].includes(err.status)) {
+  if (err instanceof ApiError && [400, 401, 403, 409, 413, 415, 429, 507].includes(err.status)) {
     const text = err.status === 413 ? deferred.t("chat:composer.failure.tooLarge")
       : err.status === 401 ? deferred.t("chat:composer.failure.unauthorized")
       : err.code === "owner_dm_only" ? deferred.t("chat:composer.failure.groupReadOnly")
       : err.code === "upload_missing" ? deferred.t("chat:composer.failure.uploadMissing")
+      : err.code === "no_space" ? deferred.t("chat:composer.failure.noSpace")
       : err.code === "uploads_disabled" ? deferred.t("chat:composer.failure.uploadsDisabled")
       : deferred.t("chat:composer.failure.other");
     return { text, warn: err.code !== "owner_dm_only", definite: true };
@@ -111,13 +117,14 @@ function fitComposer(element: HTMLTextAreaElement | null) {
 
 const IMAGE_ACCEPT = "image/png,image/jpeg,image/gif,image/webp,image/heic,image/heif,.heic,.heif";
 
-export const Composer = memo(function Composer({ handle, store, session, sessionId, agent, latest, turnActive, canAttach, uploadsOn, filesOn, claim, onAccepted, onSent, onDismiss, hidden }: {
+export const Composer = memo(function Composer({ handle, store, session, sessionId, agent, latest, turnActive, canAttach, uploadsOn, filesOn, claim, onSending, onAccepted, onSent, onDismiss, hidden }: {
   handle: Ref<ComposerHandle>;
   store: WebStore; session?: WebSession; sessionId: string; agent: string;
   /** The conversation's latest request, and whether a turn is running in it. */
   latest?: WebRequest; turnActive: boolean;
   canAttach: boolean; uploadsOn: boolean; filesOn: boolean;
   /** A send is going out: the chat takes the reader to its bubble. */ claim: (key: string) => void;
+  /** The request being sent, until its answer (null): its bubble waits for the draft to leave the composer. */ onSending: (requestId: string | null) => void;
   /** A request was accepted: the history is read again. */ onAccepted: () => void;
   /** Previews of what a send carried, for its pending bubble. */ onSent: (requestId: string, sent: SentAttachments) => void;
   /** Not shown (the page is locked); kept mounted, so a draft survives. */ hidden?: boolean;
@@ -131,7 +138,9 @@ export const Composer = memo(function Composer({ handle, store, session, session
   const credentialRequest = useWebSelector(store, (s) => s.credentialRequest);
   const live = connection === "live";
   const writable = !!session?.writable;
-  const [draft, setDraft] = useState("");
+  // What was being written when the page had to reload itself (safe-reload.ts).
+  const [draft, setDraft] = useState(handedDraft);
+  useEffect(clearHandedDraft, []);
   /** The message the next send replies to (its quote, as the agent will read it). */
   const [replyingTo, setReplyingTo] = useState<{ id: string; who: Message; text: string } | null>(null);
   // Another conversation: the reply strip is gone with the one it was for (at once: nothing plays on a switch).
@@ -144,6 +153,8 @@ export const Composer = memo(function Composer({ handle, store, session, session
   const fileInput = useRef<HTMLInputElement>(null);
   const ime = useRef(createCompositionGuard());
   const [sending, setSending] = useState(false);
+  /** Counts what was sent: the tray and the reply strip go with it at once (they are in the bubble now), as the list glides. */
+  const [sends, setSends] = useState(0);
   // A send whose answer never came: kept (across a reload) until the owner checks it or keeps the draft.
   const [uncertain, setUncertain] = useState<string | null>(() => {
     try { return sessionStorage.getItem("tomo-pending-request"); } catch { return null; }
@@ -174,7 +185,20 @@ export const Composer = memo(function Composer({ handle, store, session, session
 
   // The composer grows with its text, up to a cap (then it scrolls). Text
   // changes and width changes (window, rail, rotation) both re-measure.
-  useLayoutEffect(() => { fitComposer(input.current); }, [draft]);
+  const form = useRef<HTMLFormElement>(null), frame = useRef<HTMLSpanElement>(null);
+  /** The form's height when a draft was sent: the bar draws in from it (useLayoutEffect below), as the list glides. */
+  const sentFrom = useRef<number | null>(null);
+  useLayoutEffect(() => {
+    fitComposer(input.current);
+    const from = sentFrom.current, bar = form.current, edge = frame.current;
+    sentFrom.current = null;
+    if (from === null || !bar || !edge || typeof edge.animate !== "function" || stillMotion()) return;
+    const by = from - bar.offsetHeight;
+    if (by < 1) return;
+    // The bar has its new height already; only a frame behind it is drawn taller, and comes down.
+    const steps = glideSteps(glideFrom(by, 0));
+    edge.animate(steps.map((y) => ({ top: `${-1 - y}px`, visibility: "visible" })), { duration: glideMs(steps) });
+  }, [draft]);
   useEffect(() => {
     const element = input.current;
     if (!element || typeof ResizeObserver === "undefined") return;
@@ -189,6 +213,12 @@ export const Composer = memo(function Composer({ handle, store, session, session
   }, []);
 
   // (After a reload, kept uploads come back as tray items still "uploading": canSendWith waits for them.)
+  // What a reload would lose (the draft itself is handed over, finished uploads are kept by their ids).
+  const unsafe = sending || !!resending || !!replyingTo;
+  const { survivesReload } = attachments;
+  const reloadState = useRef({ unsafe, draft });
+  useEffect(() => { reloadState.current = { unsafe, draft }; });
+  useEffect(() => keepDraft({ busy: () => reloadState.current.unsafe || !survivesReload(), draft: () => reloadState.current.draft }), [survivesReload]);
   const canSend = writable && canSendWith(draft, attachments.items) && !sending && !restoring && !uncertain && live;
 
   const send = async (event: FormEvent) => {
@@ -205,27 +235,42 @@ export const Composer = memo(function Composer({ handle, store, session, session
     // Sending is the reader's own move: it takes them to the end, wherever they were reading.
     // Claimed before the request goes out: the live stream can show its bubble before the POST returns.
     claim(pendingKey({ requestId }));
+    onSending(requestId);
     try {
       const request = await sendMessage({ requestId, targetId: session.id, text, ...(images.length ? { images } : {}), ...(files.length ? { files } : {}), ...(refiled.length ? { refiled } : {}),
         ...(replyTo ? { reply: { text: replyTo.text } } : {}) }, bootstrap, store.refreshBootstrap);
-      if (sentKeys.length) {
-        const taken = attachments.take(sentKeys);
-        const pictures = taken.filter((item) => item.kind !== "file"), others = taken.filter((item) => item.kind === "file");
-        if (pictures.length || others.length) onSent(requestId, {
-          ...(pictures.length ? { images: pictures.map((item) => item.preview) } : {}),
-          ...(others.length ? { files: others.map((item) => ({ name: item.file.name, size: item.file.size })) } : {}) });
-      }
-      store.acceptRequest({ ...request, text, timestamp: Date.now() });
-      // Accepted, and it really was that message (or the owner's edit of it):
-      // only now does the interrupted one go.
-      const replaced = dismissAfterAcceptedSend(sentAs, text, sentKeys);
-      if (replaced) void dismiss(replaced, true);
-      // Only the resend this was sent as ends; one the owner started while it was sending stays.
-      setResending((old) => resendAfterSend(old, sentAs));
-      setDraft((old) => old.trim() === text ? "" : old);
-      setReplyingTo((old) => old === replyTo ? null : old);
-      setFeedback(null); remember(null); onAccepted();
+      // One commit, so one frame: the draft leaves the composer as its bubble comes, not a frame or two after
+      // (the list would jump up for the one and back down for the other).
+      flushSync(() => {
+        sentFrom.current = text && input.current?.value.trim() === text ? form.current?.offsetHeight ?? null : null;
+        onSending(null); setSends((n) => n + 1);
+        if (sentKeys.length) {
+          const taken = attachments.take(sentKeys);
+          const pictures = taken.filter((item) => item.kind !== "file"), others = taken.filter((item) => item.kind === "file");
+          // Their size, from the tray's own thumbnails (loaded already).
+          const thumbs = [...(form.current?.parentElement?.querySelectorAll<HTMLImageElement>("li img") ?? [])];
+          if (pictures.length) keepSentPictures(requestId, pictures.map(({ preview }) => {
+            const img = thumbs.find((el) => el.src === preview);
+            return { preview, ...(img ? { natural: { width: img.naturalWidth, height: img.naturalHeight } } : {}) };
+          }));
+          if (pictures.length || others.length) onSent(requestId, {
+            ...(pictures.length ? { images: pictures.map((item) => item.preview) } : {}),
+            ...(others.length ? { files: others.map((item) => ({ name: item.file.name, size: item.file.size })) } : {}) });
+        }
+        store.acceptRequest({ ...request, text, timestamp: Date.now() });
+        // Accepted, and it really was that message (or the owner's edit of it):
+        // only now does the interrupted one go.
+        const replaced = dismissAfterAcceptedSend(sentAs, text, sentKeys);
+        if (replaced) void dismiss(replaced, true);
+        // Only the resend this was sent as ends; one the owner started while it was sending stays.
+        setResending((old) => resendAfterSend(old, sentAs));
+        setDraft((old) => old.trim() === text ? "" : old);
+        setReplyingTo((old) => old === replyTo ? null : old);
+        setFeedback(null); remember(null); setSending(false);
+      });
+      onAccepted();
     } catch (err) {
+      onSending(null);
       const failure = sendFailure(err, deferred.t("chat:request.unknown", { agent }));
       if (failure.definite) remember(null);
       setFeedback(failure.text, failure.warn);
@@ -337,22 +382,20 @@ export const Composer = memo(function Composer({ handle, store, session, session
   const showStop = writable && turnActive && live && !canSendWith(draft, attachments.items) && !sending && !uncertain;
   // The SDK's predicted next message: offered only while the composer is empty and idle.
   const suggestion = writable && !turnActive && !draft && !attachments.items.length && !resending && !uncertain ? sessionSuggestion : undefined;
+  const pick = useCallback((text: string) => { setDraft(text); input.current?.focus(); }, []);
   return <div data-intro="shell" className="mx-auto w-full max-w-[740px]" hidden={hidden}>
-    <StatusLine store={store} sessionId={sessionId} note={note} latest={latest} agent={agent} turnActive={turnActive} checked={checked} />
-    <Reveal open={!!suggestion} scope={sessionId} className="pb-2">{suggestion && <button type="button" data-press="control" onClick={() => { setDraft(suggestion); input.current?.focus(); }} title={i18n.t("chat:composer.suggestion")}
-      className="flex max-w-full items-center gap-1.5 rounded-full border bg-card px-3 py-1.5 text-left text-[12.5px] text-muted-foreground shadow-xs transition-[color,border-color,scale] hover:border-muted-foreground/50 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none">
-      <Sparkles className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" /><span className="truncate">{suggestion}</span></button>}</Reveal>
+    <StatusLine store={store} sessionId={sessionId} note={note} latest={latest} agent={agent} turnActive={turnActive} checked={checked} suggestion={suggestion} onPick={pick} />
     {resending && <div className="mb-2 flex items-center gap-2 tracking-[0.02em] text-[11px] text-muted-foreground">
       <Badge variant="outline" className="rounded-md tracking-[0.02em] text-[11px] font-normal text-muted-foreground">{i18n.t("chat:composer.resending")}</Badge>
       <span role="status" className={cn(missingAttachments(resending) > 0 && "text-destructive")}>{restoring ? i18n.t("chat:composer.restoring")
         : missingAttachments(resending) > 0 ? say(missingNote(missingAttachments(resending))) : i18n.t("chat:composer.resendNote")}</span>
       <Button variant="ghost" size="sm" className="h-6 rounded-md px-2 text-[11px]" onClick={endResend}>{i18n.t("chat:composer.notResend")}</Button></div>}
-    <AttachmentTray scope={sessionId} items={attachments.items} filesOn={filesOn} onRetry={attachments.retry} onRemove={attachments.remove} />
+    <AttachmentTray scope={`${sessionId}:${sends}`} items={attachments.items} filesOn={filesOn} onRetry={attachments.retry} onRemove={attachments.remove} />
     {attachments.note.length > 0 && <p className="m-0 mb-2 text-[12px] text-muted-foreground" role="status">{noteText(attachments.note)}</p>}
     {granted && <PermissionGranted granted={granted} onClose={() => setGranted(null)} />}
     {permissionRequests.map((request) => <PermissionCard key={request.id} request={request} bootstrap={bootstrap} refresh={store.refreshBootstrap} onAlways={setGranted} />)}
     {credentialRequest && <CredentialCard key={credentialRequest.id} request={credentialRequest} bootstrap={bootstrap} refresh={store.refreshBootstrap} />}
-    <Reveal open={!!replyingTo && writable} scope={sessionId} className="pb-2" data-testid="reply-strip">{replyingTo && <div className="flex items-center gap-2.5 rounded-2xl border bg-card/70 py-1.5 pr-1.5 pl-3" role="group" aria-label={i18n.t("chat:composer.replying")}>
+    <Reveal open={!!replyingTo && writable} scope={`${sessionId}:${sends}`} className="pb-2" data-testid="reply-strip">{replyingTo && <div className="flex items-center gap-2.5 rounded-2xl border bg-card/70 py-1.5 pr-1.5 pl-3" role="group" aria-label={i18n.t("chat:composer.replying")}>
       <Reply className="size-4 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
       <div className="min-w-0 flex-1 border-l-2 border-muted-foreground/40 pl-2.5">
         <span className="block text-[10.5px] font-medium tracking-[0.02em] text-muted-foreground">{i18n.t("chat:composer.replyingTo", { who: say(replyingTo.who) })}</span>
@@ -361,7 +404,8 @@ export const Composer = memo(function Composer({ handle, store, session, session
         <Button type="button" variant="ghost" size="icon" aria-label={i18n.t("chat:composer.cancelReply")} onClick={() => { setReplyingTo(null); input.current?.focus(); }}
           className="size-7 shrink-0 rounded-full text-muted-foreground hover:text-foreground"><X className="size-3.5" strokeWidth={2} /></Button>
       </Tip></div>}</Reveal>
-    <form onSubmit={(e) => void send(e)} className={cn("composer", COMPOSER_FORM)}>
+    <form ref={form} onSubmit={(e) => void send(e)} className={cn("composer relative isolate", COMPOSER_FORM)}>
+      <span ref={frame} aria-hidden="true" data-slot="composer-frame" className="pointer-events-none invisible absolute -inset-px -z-10 rounded-2xl border border-inherit bg-card" />
       <input ref={fileInput} type="file" {...(filesOn ? {} : { accept: IMAGE_ACCEPT })} multiple hidden
         onChange={(e) => { attachments.add(Array.from(e.target.files ?? [])); e.target.value = ""; input.current?.focus(); }} />
       <Tip label={filesOn ? i18n.t("chat:composer.attachFilesTitle") : uploadsOn ? i18n.t("chat:composer.attachImagesTitle") : i18n.t("chat:composer.uploadsOff")}>
@@ -400,8 +444,9 @@ export const Composer = memo(function Composer({ handle, store, session, session
  * directly and uses the shared 1s clock while a tool runs, so progress updates
  * and ticks re-render only this line, not the composer or conversation.
  */
-const StatusLine = memo(function StatusLine({ store, sessionId, note, latest, agent, turnActive, checked }: {
+const StatusLine = memo(function StatusLine({ store, sessionId, note, latest, agent, turnActive, checked, suggestion, onPick }: {
   store: WebStore; sessionId: string; note: ComposerNote; latest?: WebRequest; agent: string; turnActive: boolean; checked: string | null;
+  suggestion?: string; onPick: (text: string) => void;
 }) {
   useTranslation("chat");
   const activity = useWebSelector(store, (s) => s.activity[sessionId]);
@@ -411,7 +456,10 @@ const StatusLine = memo(function StatusLine({ store, sessionId, note, latest, ag
   const now = useNow(ticking);
   const input = { activity, note, latest, settled: settle.settled, agent, turn, now, checked };
   const spoken = composerStatusSpoken(input);
-  return <div className="flex min-h-7 items-baseline gap-3 pb-2">
-    <div className={cn("feedback min-w-0 flex-1 tracking-[0.02em] text-xs leading-normal text-muted-foreground tabular-nums transition-opacity duration-200 [overflow-wrap:anywhere]", settle.fading && "opacity-0", composerStatusIsProblem(input) && "text-destructive")} role="status" aria-live="polite">{spoken && <span className="sr-only">{spoken} </span>}{composerStatus(input)}</div>
+  const text = composerStatus(input);
+  // The line is always there, as a rule with nothing to say: a suggestion is offered in that empty room.
+  return <div className="relative flex min-h-7 items-baseline gap-3 pb-2">
+    <div className={cn("feedback min-w-0 flex-1 tracking-[0.02em] text-xs leading-normal text-muted-foreground tabular-nums transition-opacity duration-200 [overflow-wrap:anywhere]", settle.fading && "opacity-0", composerStatusIsProblem(input) && "text-destructive")} role="status" aria-live="polite">{spoken && <span className="sr-only">{spoken} </span>}{text}</div>
+    <SuggestionChip text={text ? undefined : suggestion} scope={sessionId} onPick={onPick} />
   </div>;
 });

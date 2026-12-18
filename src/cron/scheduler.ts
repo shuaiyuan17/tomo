@@ -1,5 +1,5 @@
 import { CronStore } from "./store.js";
-import type { StaleSkip } from "./schedule.js";
+import { isSingleFire, type StaleSkip } from "./schedule.js";
 import type { CronJob, CronOutcome, InterruptedRun } from "./types.js";
 import { log } from "../logger.js";
 import type { Agent } from "../agent.js";
@@ -89,9 +89,9 @@ export class CronScheduler {
     // and retry on the next tick; a late job beats a duplicated one.
     if (!this.ensureRecovered()) return;
 
-    // Lateness before the due-scan: after downtime, recurring runs missed by
-    // more than their staleness window move to their next slot instead of
-    // all firing in this one tick. Done BEFORE the owner report below so an
+    // Lateness before the due-scan: after downtime, runs missed by more than
+    // their staleness window do not fire in this one tick: a recurring job
+    // moves to its next slot, a one-shot is parked. Done BEFORE the owner report below so an
     // outage's skips and parked one-shots go out as ONE message.
     try {
       const busy = new Set([...this.inFlight, ...this.pendingAcks.keys()]);
@@ -182,6 +182,7 @@ export class CronScheduler {
    *
    * - recurring runs skipped as stale — so an outage is not discovered weeks
    *   later as "the backup never ran that night";
+   * - one-shots skipped as stale: each named with the time it was due;
    * - one-shots parked after an interruption — a reminder that would
    *   otherwise never arrive. Each job is reported once (interruptNotifiedAt).
    *
@@ -217,10 +218,24 @@ export class CronScheduler {
         t("cron.brokenFooter"),
       ]));
     }
-    if (skips.length > 0) {
+    const skippedOnce = skips.filter(isSingleFire);
+    const skippedRecurring = skips.filter((job) => !isSingleFire(job));
+    if (skippedOnce.length > 0) {
       sections.push(joinText([
-        t("cron.skipped", { count: skips.length }),
-        ...skips.map((job) => {
+        t("cron.skippedOnce", { count: skippedOnce.length }),
+        ...skippedOnce.map((job) => {
+          const { lateByMs, dueAt } = job.skipNotice!;
+          return t("cron.skippedOnceItem", {
+            name: job.name, id: job.id, due: at(dueAt ?? (job.lastSkippedAt ?? Date.now()) - lateByMs), excerpt: excerpt(job.message),
+          });
+        }),
+        t("cron.skippedOnceFooter"),
+      ]));
+    }
+    if (skippedRecurring.length > 0) {
+      sections.push(joinText([
+        t("cron.skipped", { count: skippedRecurring.length }),
+        ...skippedRecurring.map((job) => {
           const { lateByMs, windowMs, count } = job.skipNotice!;
           return t("cron.skipItem", {
             name: job.name, id: job.id, times: count > 1 ? t("cron.skipTimes", { count }) : "",
@@ -326,7 +341,7 @@ export class CronScheduler {
       // as the in-flight guard: a daemon killed at any point from here on
       // leaves an unacknowledged run token, which recovery reads on the next
       // start, and settles it as interrupted (never re-run automatically).
-      const runId = this.store.markStarted(jobId, Date.now());
+      let runId = this.store.markStarted(jobId, Date.now());
       if (runId === undefined) {
         // Removed, disabled or moved to a later slot between the due-scan and
         // dispatch (a concurrent CLI, web or tool call): nothing to run.
@@ -351,6 +366,7 @@ export class CronScheduler {
       let shutdown: "refused" | "interrupted" | undefined;
       let empty = false;
       let stopped = false;
+      let gone = false;
       try {
         // handleCronMessage never rejects — it reports the turn's outcome so
         // real agent failures land in lastStatus instead of reading as "ok".
@@ -361,6 +377,29 @@ export class CronScheduler {
           jobId,
           jobName: name,
           onShutdown: (kind) => { shutdown = kind; },
+          // Waiting for the owner's session, the run has not started: on disk
+          // the job is due (after a crash it runs if still inside its window; it is not parked as interrupted), and this
+          // process keeps it out of the scan through `inFlight`.
+          whileWaiting: {
+            release: () => {
+              try {
+                this.store.rollbackStarted(jobId, runId!, prior);
+              } catch (err) {
+                log.error({ err, jobId, runId }, "Could not give back the claim of a waiting cron run; after a crash it reads as interrupted");
+              }
+            },
+            claim: () => {
+              try {
+                const again = this.store.markStarted(jobId, Date.now());
+                gone = again === undefined;
+                if (again !== undefined) runId = again;
+              } catch (err) {
+                log.error({ err, jobId }, "Could not claim a waiting cron run; it stays due");
+                gone = true;
+              }
+              return !gone;
+            },
+          },
           onEmpty: () => { empty = true; },
           onStopped: () => { stopped = true; },
         });
@@ -368,6 +407,10 @@ export class CronScheduler {
         // Unreachable by contract; a broken contract must not read as success.
         log.error({ err, jobId, runId }, "Cron turn rejected");
         ok = false;
+      }
+      if (gone) {
+        log.info({ jobId, name }, "Cron run dropped while it waited: the job is no longer due, or could not be claimed");
+        return;
       }
       // GRACEFUL SHUTDOWN IS NOT AN OUTCOME (audit P0-6). Before this, a run
       // cut short by `tomo restart`/`update`/`stop` resolved as a successful

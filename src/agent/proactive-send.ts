@@ -3,14 +3,16 @@ import { existsSync } from "node:fs";
 import type { Channel, IncomingMessage, MessageReaction, RecentChatMessage } from "../channels/types.js";
 import { IMESSAGE_SEND_EFFECTS } from "../channels/types.js";
 import { config } from "../config.js";
+import { resolveGroupPolicy } from "../permissions/group-policy.js";
 import { log } from "../logger.js";
 import { shortErrorMessage } from "../error-text.js";
 import type { ReplyTarget, SessionEntry } from "../sessions/types.js";
 import {
   isGroupSessionKey,
   dmIdentityFromSessionKey,
+  isDmSessionKey,
 } from "../sessions/keys.js";
-import { extractAttachments } from "./text-utils.js";
+import { anchorAttachmentPath, extractAttachments } from "./text-utils.js";
 import { isPrivateAttachmentPath } from "./permissions.js";
 import { DELIVERY_FAILED_MARKER } from "./block-transcript.js";
 import { groupParts, provablyNoPartSent, type DeliverySegment } from "./delivery-pipeline.js";
@@ -152,7 +154,13 @@ export class ProactiveSendService {
 
     /** Per-piece outcome in model order, set only when something failed. */
     let segments: DeliverySegment[] | undefined;
-    const { cleanText, mediaPaths, stickerIds } = extractAttachments(text);
+    const { cleanText, mediaPaths: mediaAsWritten, stickerIds } = extractAttachments(text);
+    // A relative MEDIA path means the workspace, and is anchored there before
+    // anything judges, checks or opens it: the guard below, existsSync, the
+    // channel and the web mirror all get this one string (groupParts anchors
+    // the same way). A sticker value stays as written: a Telegram file_id is
+    // not a path, and iMessage refuses a relative one.
+    const mediaPaths = mediaAsWritten.map((p) => anchorAttachmentPath(p, config.workspaceDir));
     // What a non-web send delivered is filed for the web view under this ref,
     // which the transcript record carries (see Channel.mirrorMedia).
     const mediaRef = randomUUID();
@@ -248,7 +256,8 @@ export class ProactiveSendService {
       const attachments: Array<{ label: string; segment: DeliverySegment }> = [];
       const missing = new Set(mediaPaths.filter((p) => !existsSync(p)));
       for (const [index, path] of mediaPaths.entries()) {
-        const segment: DeliverySegment = { text: `MEDIA:"${path}"`, delivered: false };
+        // The transcript keeps the tag's path as the model wrote it.
+        const segment: DeliverySegment = { text: `MEDIA:"${mediaAsWritten[index]}"`, delivered: false };
         attachments.push({ label: path, segment });
         if (groupedFiles.has(index)) {
           segment.delivered = true;
@@ -383,6 +392,32 @@ export class ProactiveSendService {
 
     if (!this.deps.getChannel(replyTarget.channelName)) {
       return { ok: false, error: `Channel "${replyTarget.channelName}" is not connected` };
+    }
+
+    // Only the owner's session and a group's are judged by who is steering
+    // them. Under any other key (a handle nobody owns, a group's key with a
+    // typo) the turn would be nobody's and held by nothing, so a group may
+    // not start one there.
+    if (!isDmSessionKey(sessionKey) && !isGroupSessionKey(sessionKey) && (callerAudiences ?? []).some((a) => a !== "dm")) {
+      return { ok: false, error: `"${target}" is neither the owner nor a group chat, so no turn can be started there from here. Call list_sessions to see the valid targets.` };
+    }
+
+    // A group in `groupFullAccess` has the owner's reach on its own session
+    // (permissions/group-policy.ts). A turn another group started there would
+    // not, but a background agent it launched could outlive that turn and
+    // work with the group's reach. So another group may not start a turn
+    // there; the owner's own delegate ("dm") and the group's own may.
+    if (resolveGroupPolicy(sessionKey, config).own.ownerEquivalent && (callerAudiences ?? []).some((a) => a !== "dm" && a !== sessionKey)) {
+      return { ok: false, error: `delegate mode is unavailable into "${target}" from here: that group has full access, so only its own members or the owner may start a turn in it. Use mode "direct" to send verbatim text instead.` };
+    }
+
+    // The same where a group policy is in play, on either side: what the turn
+    // leaves behind (a schedule, a hand-over to itself, a background agent) is
+    // the target's own, and would be a way past what the caller's policy
+    // closes, or into what the target's gives.
+    const others = (callerAudiences ?? []).filter((a) => a !== "dm" && a !== sessionKey);
+    if (isGroupSessionKey(sessionKey) && others.length > 0 && [sessionKey, ...others].some((key) => Object.hasOwn(config.groupPolicies ?? {}, key))) {
+      return { ok: false, error: `delegate mode is unavailable into "${target}" from here: one of the two groups has its own policy, so neither may start a turn in the other. Use mode "direct" to send verbatim text instead.` };
     }
 
     const systemMsg = formatTomoEvent(

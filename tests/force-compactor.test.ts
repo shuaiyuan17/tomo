@@ -273,3 +273,30 @@ describe("ForceCompactor run", () => {
     expect(note).toContain("still high");
   });
 });
+
+describe("the memory passes a forced compaction took (memory_runs)", () => {
+  it("records only days before today, for the owner's DM only; today stays not due", async () => {
+    const now = new Date(2026, 10, 23, 15, 0).getTime();
+    const report = okReport({
+      summarized: [{ from: "2026-11-21 22:00", to: "2026-11-22 18:00", events: 40 }],
+      archived: [{ from: "2026-11-23 08:00", to: "2026-11-23 09:00", events: 3 }],
+    });
+    const dm = makeDeps({ compact: vi.fn(async () => report), memoryPassSkipped: vi.fn(), now: () => now });
+    const fc = new ForceCompactor(dm.deps);
+    fc.maybeStart("dm:owner", reading(970), "threshold");
+    await fc.running("dm:owner");
+    expect(dm.deps.memoryPassSkipped).toHaveBeenCalledWith(["2026-11-21", "2026-11-22"]);
+
+    const onlyToday = makeDeps({ compact: vi.fn(async () => okReport({ summarized: [{ from: "2026-11-23 08:00", to: "2026-11-23 09:00", events: 3 }] })), memoryPassSkipped: vi.fn(), now: () => now });
+    const ft = new ForceCompactor(onlyToday.deps);
+    ft.maybeStart("dm:owner", reading(970), "threshold");
+    await ft.running("dm:owner");
+    expect(onlyToday.deps.memoryPassSkipped).not.toHaveBeenCalled();
+
+    const group = makeDeps({ compact: vi.fn(async () => report), memoryPassSkipped: vi.fn(), now: () => now });
+    const fg = new ForceCompactor(group.deps);
+    fg.maybeStart("telegram:-100", reading(970), "threshold");
+    await fg.running("telegram:-100");
+    expect(group.deps.memoryPassSkipped).not.toHaveBeenCalled();
+  });
+});

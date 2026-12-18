@@ -14,7 +14,7 @@ import {
   writeFileSync,
   type Stats,
 } from "node:fs";
-import { basename, dirname, join } from "node:path";
+import { basename, dirname, join, relative, sep } from "node:path";
 import { isPidAlive } from "../file-lock.js";
 
 /**
@@ -68,6 +68,14 @@ export interface RestoreLeg {
   dest: string;
   /** Finishes the staged copy once it matches the backup (throws to abort before anything live moves). */
   prepare?: (staging: string) => void;
+  /**
+   * Names directly under `src` that are not staged at all: not copied, not
+   * compared, not counted for free space. What the backup holds under them
+   * never touches the disk the restore writes to.
+   */
+  leaveOut?: string[];
+  /** Trees `prepare` copies into the staged copy, beyond the backup's: counted by the free-space check. One that is not there counts as nothing. */
+  alsoStaged?: string[];
   /** Extra check of the staged copy (throws to abort before anything live moves). */
   verify?: (staging: string) => void;
 }
@@ -78,7 +86,8 @@ export interface RestoreLeg {
  * is not something you can provoke reliably any other way.
  */
 export interface StagedRestoreIo {
-  copy?: (src: string, dest: string) => void;
+  /** `filter` is false for what a leg leaves out (`RestoreLeg.leaveOut`): it must not be copied. */
+  copy?: (src: string, dest: string, filter?: (path: string) => boolean) => void;
   rename?: (from: string, to: string) => void;
   remove?: (path: string) => void;
   /** Bytes free on the volume holding a path; null disables the check. */
@@ -98,8 +107,15 @@ export interface StagedRestoreIo {
 }
 
 /** Copy preserving symlinks — see `measureTree` for why that matters here. */
-function defaultCopy(src: string, dest: string): void {
-  cpSync(src, dest, { recursive: true, dereference: false });
+function defaultCopy(src: string, dest: string, filter?: (path: string) => boolean): void {
+  cpSync(src, dest, { recursive: true, dereference: false, ...(filter ? { filter } : {}) });
+}
+
+/** Whether `path`, inside `root`, is under one of the top-level names in `leaveOut`. */
+function isLeftOut(root: string, path: string, leaveOut: readonly string[]): boolean {
+  if (leaveOut.length === 0) return false;
+  const rel = relative(root, path);
+  return rel !== "" && leaveOut.includes(rel.split(sep)[0]);
 }
 
 /**
@@ -156,7 +172,7 @@ function occupancy(dest: string): RecoveryHint["occupiedBy"] {
  * file), so it is built as a floor: the logical size is taken wherever it
  * exceeds the block count, never the other way round.
  */
-export function measureTree(path: string): { entries: number; bytes: number; allocated: number } {
+export function measureTree(path: string, leaveOut: readonly string[] = []): { entries: number; bytes: number; allocated: number } {
   const st = lstatSync(path);
   if (!st.isDirectory()) return { entries: 1, bytes: st.size, allocated: allocatedSize(st) };
 
@@ -164,6 +180,8 @@ export function measureTree(path: string): { entries: number; bytes: number; all
   let bytes = 0;
   let allocated = DIRECTORY_ALLOWANCE;
   for (const entry of readdirSync(path, { withFileTypes: true })) {
+    // Names a restore leg leaves out are not walked at all: never read, and an unreadable one cannot fail the count.
+    if (leaveOut.includes(entry.name)) continue;
     const child = join(path, entry.name);
     entries += 1;
     if (entry.isDirectory()) {
@@ -214,9 +232,10 @@ function allocatedSize(st: Stats): number {
  * it happened. An aggregate count-and-total, which this replaces, could not
  * tell one missing empty directory from one extra one.
  */
-export function manifestTree(root: string): string[] {
+export function manifestTree(root: string, leaveOut: readonly string[] = []): string[] {
   const out: string[] = [];
   const walk = (path: string, rel: string): void => {
+    if (rel !== "" && !rel.includes("/") && leaveOut.includes(rel)) return;
     const st = lstatSync(path);
     // Path and link target are JSON-quoted so a tab or newline in a name
     // cannot forge a record boundary.
@@ -384,8 +403,13 @@ export function restoreLegsStaged(legs: RestoreLeg[], io: StagedRestoreIo = {}):
     const key = volumeOf(at) ?? "unknown";
     const volume = volumes.get(key) ?? { at, needed: 0 };
     try {
-      volume.needed += measureTree(leg.src).allocated;
+      volume.needed += measureTree(leg.src, leg.leaveOut ?? []).allocated;
     } catch { /* unreadable leg — the copy will report it properly */ }
+    for (const extra of leg.alsoStaged ?? []) {
+      try {
+        volume.needed += measureTree(extra).allocated;
+      } catch { /* not there, or unreadable: `prepare` decides what that means */ }
+    }
     volumes.set(key, volume);
   }
   for (const volume of volumes.values()) {
@@ -408,9 +432,11 @@ export function restoreLegsStaged(legs: RestoreLeg[], io: StagedRestoreIo = {}):
       const staging = `${leg.dest}.restoring-${stamp}`;
       if (pathExists(staging)) remove(staging);
       mkdirSync(dirname(staging), { recursive: true });
-      copy(leg.src, staging);
+      const leaveOut = leg.leaveOut ?? [];
+      if (leaveOut.length > 0) copy(leg.src, staging, (path) => !isLeftOut(leg.src, path, leaveOut));
+      else copy(leg.src, staging);
 
-      const difference = firstDifference(manifestTree(leg.src), manifestTree(staging));
+      const difference = firstDifference(manifestTree(leg.src, leaveOut), manifestTree(staging, leaveOut));
       if (difference !== null) {
         throw new Error(`${leg.label}: staged copy does not match the backup (${difference})`);
       }
@@ -697,6 +723,32 @@ export class RestoreLockHeldError extends Error {
   }
 }
 
+/** The file {@link acquireRestoreLock} holds, in the Tomo home. */
+export function restoreLockPath(dir: string): string {
+  return join(dir, "restore.lock");
+}
+
+/**
+ * The pid of a restore working on `dir` right now, or null. Looks only:
+ * nothing is created. Null only when there is no lock file, or its pid is
+ * gone (the stale lock a restore would itself take over). A lock file that
+ * cannot be read, or holds no pid, throws: a restore always writes its pid
+ * before the file appears, so that is not a lock anyone can vouch for.
+ */
+export function liveRestorePid(dir: string, isAlive: (pid: number) => boolean = isPidAlive): number | null {
+  const path = restoreLockPath(dir);
+  let text: string;
+  try {
+    text = readFileSync(path, "utf-8");
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") return null;
+    throw new Error(`cannot read ${path} (${(err as Error).message})`, { cause: err });
+  }
+  const pid = /^\d+$/.test(text.trim()) ? Number.parseInt(text.trim(), 10) : Number.NaN;
+  if (!Number.isInteger(pid) || pid <= 0) throw new Error(`${path} does not hold a restore's pid`);
+  return isAlive(pid) ? pid : null;
+}
+
 /**
  * Serialize restores on one `~/.tomo`. Returns the release function.
  *
@@ -734,7 +786,7 @@ export function acquireRestoreLock(
   dir: string,
   io: { pid?: number; isAlive?: (pid: number) => boolean } = {},
 ): () => void {
-  const lockPath = join(dir, "restore.lock");
+  const lockPath = restoreLockPath(dir);
   const pid = io.pid ?? process.pid;
   const isAlive = io.isAlive ?? isPidAlive;
   mkdirSync(dir, { recursive: true });

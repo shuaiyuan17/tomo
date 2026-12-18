@@ -9,10 +9,12 @@ import {
   lstatSync,
   mkdirSync,
   readdirSync,
+  readlinkSync,
   realpathSync,
   renameSync,
   rmSync,
   statSync,
+  symlinkSync,
 } from "node:fs";
 import { createInterface } from "node:readline";
 import { config, CONFIG_PATH, type DiskGuardConfig } from "../config.js";
@@ -30,6 +32,7 @@ import {
   type RestoreLeg,
 } from "./backup-restore.js";
 import { defaultRuntimePaths } from "../runtime-paths.js";
+import { acquireOpencodeLock, opencodeLockBusyMessage, opencodeLockPath, opencodeSignInMayBeOpen } from "../runtime/opencode/install.js";
 import { isLiveDbFile, snapshotDb, verifyDbFile } from "../db/backup.js";
 import { isRecordedProcessLive, readPidFileRecord } from "./pidfile.js";
 
@@ -319,6 +322,128 @@ export function isCopyableEntry(src: string): boolean {
   return !(st.isSocket() || st.isFIFO() || st.isCharacterDevice() || st.isBlockDevice());
 }
 
+/**
+ * OpenCode's folder under `data/` (`opencodeDataDir`): the installed runtime
+ * (360 MB that `tomo runtime install opencode` puts back) and its state, which
+ * holds the ChatGPT sign-in as plain JSON. Neither belongs in a backup folder:
+ * a backup leaves the whole folder out, and a restore keeps the one that is
+ * there ({@link keepOpencodeData}).
+ */
+const OPENCODE_DATA = "opencode";
+
+/** Whether `src` is OpenCode's folder under `dataSrc`, or something in it. */
+export function isOpencodeData(src: string, dataSrc: string): boolean {
+  return relative(dataSrc, src).split(sep)[0] === OPENCODE_DATA;
+}
+
+/**
+ * `data/acp`: each Antigravity task's own directory (src/agent/acp/antigravity.ts),
+ * made again at its next start. What is lost with it is that CLI's side of the
+ * conversation: the task then goes on from its brief and record.
+ */
+function isAcpData(src: string, dataSrc: string): boolean {
+  return relative(dataSrc, src).split(sep)[0] === "acp";
+}
+
+/** What of `data/` a backup copies. */
+export function dataBackupFilter(dataSrc: string, dbPath: string): (src: string) => boolean {
+  return (src) => !isLiveDbFile(src, dbPath) && !isOpencodeData(src, dataSrc) && !isAcpData(src, dataSrc);
+}
+
+/**
+ * Whether `tomoHome` has anything of OpenCode's: `data/opencode` (a folder, a
+ * link, anything) or `opencode.lock`. Only "not there" is no; a path that
+ * cannot be looked at counts as there, so the restore takes the lock.
+ */
+export function hasOpencode(tomoHome: string): boolean {
+  return [join(tomoHome, "data", OPENCODE_DATA), opencodeLockPath(tomoHome)].some((path) => {
+    try {
+      lstatSync(path);
+      return true;
+    } catch (err) {
+      return (err as NodeJS.ErrnoException).code !== "ENOENT";
+    }
+  });
+}
+
+/** Whether a backup's `data/` holds `opencode` (anything under that name). One that cannot be looked at counts as there, so it is left out. */
+export function backupHasOpencode(backupData: string): boolean {
+  try {
+    lstatSync(join(backupData, OPENCODE_DATA));
+    return true;
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code !== "ENOENT";
+  }
+}
+
+/** What {@link keepOpencodeData} did, for the restore to say. */
+export interface KeptOpencodeData {
+  /** What of the live `data/opencode` is in the staged tree: the folder, the link it was, or nothing (there was none). */
+  kept: "folder" | "link" | "none";
+  /** The backup held a `data/opencode` of its own, which was not restored. */
+  droppedBackupCopy: boolean;
+}
+
+/**
+ * Make a staged `data/` hold the live `data/opencode`, so that swapping the
+ * staged tree in does not delete the runtime and the sign-in. A copy the
+ * backup itself holds (hand-made, or from before the folder was left out) is
+ * dropped: the sign-in's token rotates, so an older copy is a dead one, and
+ * restoring it would sign the owner out or bring back a sign-in they removed.
+ * A live `data/opencode` that is a link stays the link it is: it is made
+ * again in the staged tree, and never followed. Throws, before anything live
+ * moves, when the live folder cannot be looked at.
+ */
+export function keepOpencodeData(liveData: string, stagedData: string, backupData?: string): KeptOpencodeData {
+  const live = join(liveData, OPENCODE_DATA);
+  const staged = join(stagedData, OPENCODE_DATA);
+  let st;
+  let target: string | null = null;
+  try {
+    st = lstatSync(live);
+    if (st.isSymbolicLink()) target = readlinkSync(live);
+  } catch (err) {
+    // Only "not there" is "nothing to keep": anything else and the swap could delete what was not seen.
+    if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw new Error(`cannot look at ${live}: ${(err as Error).message}`, { cause: err });
+    st = null;
+  }
+  // The restore does not stage the backup's copy at all (`leaveOut`): whether there was one is read in the backup.
+  const there = (path: string): boolean => {
+    try {
+      lstatSync(path);
+      return true;
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw new Error(`cannot look at ${path}: ${(err as Error).message}`, { cause: err });
+      return false;
+    }
+  };
+  const droppedBackupCopy = there(staged) || (backupData !== undefined && there(join(backupData, OPENCODE_DATA)));
+  // Removed as what it is: a link is unlinked, never followed.
+  rmSync(staged, { recursive: true, force: true });
+  if (st === null) return { kept: "none", droppedBackupCopy };
+  if (target !== null) {
+    symlinkSync(target, staged);
+    return { kept: "link", droppedBackupCopy };
+  }
+  if (!st.isDirectory()) throw new Error(`${live} is neither a folder nor a link; move it away and restore again`);
+  // Links inside (node_modules/.bin) are copied as the links they are.
+  cpSync(live, staged, { recursive: true, verbatimSymlinks: true, filter: isCopyableEntry });
+  return { kept: "folder", droppedBackupCopy };
+}
+
+/** What a restore says about `data/opencode`, which is never restored from a backup. Nothing when neither side has one. */
+export function opencodeRestoreLines(result: KeptOpencodeData): string[] {
+  const lines: string[] = [];
+  if (result.kept === "folder") lines.push("  [ok] data/opencode/ (kept as it is: not part of a backup)");
+  if (result.kept === "link") lines.push("  [ok] data/opencode (a link; kept as the link it is: not part of a backup)");
+  if (result.droppedBackupCopy) {
+    lines.push(result.kept === "none"
+      ? "  [--] data/opencode/ in this backup was NOT restored (a backed-up ChatGPT sign-in is out of date). Run `tomo runtime install opencode` and `tomo login openai` if you use the OpenCode runtime."
+      : "  [--] data/opencode/ in this backup was NOT restored: the runtime and sign-in on this machine stay.");
+  }
+  return lines;
+}
+
 export function copyIfExists(src: string, dest: string, opts?: { filter?: (src: string, dest: string) => boolean }): boolean {
   if (!existsSync(src)) return false;
   mkdirSync(dest, { recursive: true });
@@ -604,8 +729,9 @@ backupCommand
       // The database is not file-copied (a copy of a live tomo.db and its -wal
       // can be from two different moments): it is skipped here and written as
       // one consistent snapshot below. A failed snapshot fails the backup.
-      if (copyIfExists(dataSrc, dataDest, { filter: (src) => !isLiveDbFile(src, config.dbPath) })) {
+      if (copyIfExists(dataSrc, dataDest, { filter: dataBackupFilter(dataSrc, config.dbPath) })) {
         console.log("  [ok] data/");
+        if (existsSync(join(dataSrc, OPENCODE_DATA))) console.log("  [--] data/opencode/ (left out: the OpenCode runtime and its ChatGPT sign-in are not backed up)");
         if (isInsideDir(config.dbPath, dataSrc)) {
           const dbDest = join(dataDest, relative(dataSrc, config.dbPath));
           if (snapshotDb(config.dbPath, dbDest)) console.log(`  [ok] data/${relative(dataSrc, config.dbPath)} (consistent snapshot)`);
@@ -739,10 +865,39 @@ backupCommand
     const maintenanceLock = acquireMaintenanceLock(maintenanceLockPath(TOMO_HOME));
     if (!maintenanceLock) {
       releaseRestoreLock();
-      console.error(`Cannot restore: ${maintenanceLockBusyMessage(maintenanceLockPath(TOMO_HOME))}`);
+      console.error(`Cannot restore: ${maintenanceLockBusyMessage(maintenanceLockPath(TOMO_HOME), opencodeSignInMayBeOpen(TOMO_HOME))}`);
       process.exit(1);
       return;
     }
+
+    // And the lock of whoever has data/opencode open or is changing it
+    // (`tomo runtime install | remove`, a ChatGPT sign-in): that folder is
+    // copied into the staged data/ below and must not change between here
+    // and the swap. Taken only when this home has something of OpenCode's
+    // (the folder, as whatever it is, or the lock file itself), so a home
+    // without the runtime gets nothing OpenCode-related from a restore. A
+    // first install that starts during the prompt below is kept out by the
+    // restore lock taken above (refuseDuringRestore, install.ts: why the
+    // order holds). The file is in the Tomo home, outside what is swapped.
+    // Never waited for.
+    let opencodeLock: { release: () => void } | null = null;
+    let opencodeBusy: string | null = null;
+    try {
+      if (hasOpencode(TOMO_HOME)) {
+        opencodeLock = acquireOpencodeLock(TOMO_HOME);
+        if (!opencodeLock) opencodeBusy = opencodeLockBusyMessage(TOMO_HOME).replace("run this again", "restore again");
+      }
+    } catch (err) {
+      opencodeBusy = errorMessage(err);
+    }
+    if (opencodeBusy !== null) {
+      maintenanceLock.release();
+      releaseRestoreLock();
+      console.error(`Cannot restore: ${opencodeBusy}.`);
+      process.exit(1);
+      return;
+    }
+    const heldOpencodeLock = opencodeLock;
 
     try {
       console.log(`Restore from: ${backup.path}`);
@@ -759,6 +914,15 @@ backupCommand
           label: "data/",
           src: dataSrc,
           dest: join(TOMO_HOME, "data"),
+          // A backup leaves data/opencode out: what is installed and signed in here stays.
+          // Never staged from the backup: an older backup's runtime and sign-in database are not written to this disk at all.
+          // Only when the backup has one: without it the copy is main's own (`cpSync` with no filter, which handles links and
+          // special files differently from a filtered copy).
+          ...(backupHasOpencode(dataSrc) ? { leaveOut: [OPENCODE_DATA] } : {}),
+          alsoStaged: [join(TOMO_HOME, "data", OPENCODE_DATA)],
+          prepare: (staging) => {
+            for (const line of opencodeRestoreLines(keepOpencodeData(join(TOMO_HOME, "data"), staging, dataSrc))) console.log(line);
+          },
           // The restored database must pass integrity_check before anything live moves.
           verify: (staging) => {
             const db = join(staging, relative(join(TOMO_HOME, "data"), config.dbPath));
@@ -981,6 +1145,7 @@ backupCommand
 
       console.log("\nRestore complete.");
     } finally {
+      heldOpencodeLock?.release();
       maintenanceLock.release();
       releaseRestoreLock();
     }

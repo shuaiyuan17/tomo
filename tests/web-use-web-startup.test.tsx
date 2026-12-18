@@ -1,0 +1,173 @@
+// @vitest-environment happy-dom
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { act, createElement } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import type { WebBootstrap, WebSnapshot } from "../src/web/protocol.js";
+import type { StreamHandlers } from "../web/src/api.js";
+
+const apiCalls: string[] = [];
+let bootstrapImpl: () => Promise<WebBootstrap>;
+let streamImpl: (cursor: string, signal: AbortSignal, handlers: StreamHandlers) => Promise<void>;
+
+vi.mock("../web/src/api.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../web/src/api.js")>()),
+  api: (path: string) => {
+    apiCalls.push(path);
+    return Promise.resolve({ sessions: [], ownerId: "owner-id", setupRequired: false });
+  },
+  readBootstrap: () => bootstrapImpl(),
+  stream: (cursor: string, signal: AbortSignal, handlers: StreamHandlers) => streamImpl(cursor, signal, handlers),
+}));
+
+const { useWebStore } = await import("../web/src/use-web.js");
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+function makeBootstrap(cursor = "epoch-1:10", epoch = "epoch-1"): WebBootstrap {
+  return {
+    epoch,
+    cursor,
+    csrfToken: "csrf-1",
+    ownerId: "owner-id",
+    setupRequired: false,
+    sessions: [{ id: "owner-id", title: "Owner", kind: "dm", writable: true, lastActiveAt: 1, stats: { contextUsed: 0, contextMax: 0 } }],
+    blocks: [],
+    requests: [],
+    reactions: {},
+    tasks: [],
+    credentialRequest: null,
+    permissionRequests: [],
+    suggestions: {},
+    agentName: "Tomo",
+  };
+}
+
+function makeSnapshot(cursor = "epoch-1:10", epoch = "epoch-1", resync = false): WebSnapshot & { resync: boolean } {
+  return {
+    epoch,
+    cursor,
+    blocks: [],
+    requests: [],
+    reactions: {},
+    tasks: [],
+    credentialRequest: null,
+    permissionRequests: [],
+    suggestions: {},
+    resync,
+  };
+}
+
+let root: Root;
+let host: HTMLElement;
+let store: ReturnType<typeof useWebStore>;
+
+function Probe() {
+  store = useWebStore();
+  return null;
+}
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  apiCalls.length = 0;
+  host = document.createElement("div");
+  root = createRoot(host);
+});
+
+afterEach(() => {
+  act(() => root.unmount());
+  vi.useRealTimers();
+});
+
+describe("useWebStore startup and reconnect snapshot deduplication", () => {
+  it("applies bootstrap + matching initial SSE snapshot once without extra /sessions or revision bumps", async () => {
+    bootstrapImpl = () => Promise.resolve(makeBootstrap("epoch-1:10"));
+    streamImpl = (_cursor, _signal, handlers) => {
+      handlers.snapshot(makeSnapshot("epoch-1:10", "epoch-1", false));
+      return new Promise(() => {});
+    };
+
+    await act(async () => {
+      root.render(createElement(Probe));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    await act(async () => {
+      vi.advanceTimersByTime(250);
+    });
+
+    const state = store.getState();
+    expect(state.connection).toBe("live");
+    expect(state.revision).toBe(0);
+    expect(state.cronRevision).toBe(1);
+    expect(state.subsessionRevision).toBe(1);
+    expect(state.home.revision).toBe(1);
+    expect(apiCalls).toEqual([]);
+  });
+
+  it("refreshes when the initial SSE snapshot moved past bootstrap or requested resync", async () => {
+    bootstrapImpl = () => Promise.resolve(makeBootstrap("epoch-1:10"));
+    streamImpl = (_cursor, _signal, handlers) => {
+      handlers.snapshot(makeSnapshot("epoch-1:11", "epoch-1", false));
+      return new Promise(() => {});
+    };
+
+    await act(async () => {
+      root.render(createElement(Probe));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    await act(async () => {
+      vi.advanceTimersByTime(250);
+    });
+
+    const state = store.getState();
+    expect(state.revision).toBe(1);
+    expect(state.cronRevision).toBe(2);
+    expect(state.subsessionRevision).toBe(2);
+    expect(state.home.revision).toBe(2);
+    expect(apiCalls).toEqual(["/sessions"]);
+  });
+
+  it("bumps revision once on reconnect without re-fetching /sessions when the SSE cursor matches", async () => {
+    let attempt = 0;
+    let dropStream!: (err: Error) => void;
+    bootstrapImpl = () => Promise.resolve(makeBootstrap(attempt === 0 ? "epoch-1:10" : "epoch-1:20"));
+    streamImpl = (_cursor, _signal, handlers) => {
+      const current = attempt++;
+      if (current === 0) {
+        handlers.snapshot(makeSnapshot("epoch-1:10", "epoch-1", false));
+        return new Promise((_resolve, reject) => { dropStream = reject; });
+      }
+      handlers.snapshot(makeSnapshot("epoch-1:20", "epoch-1", false));
+      return new Promise(() => {});
+    };
+
+    await act(async () => {
+      root.render(createElement(Probe));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(store.getState().revision).toBe(0);
+
+    await act(async () => {
+      dropStream(new Error("disconnected"));
+      await Promise.resolve();
+    });
+    expect(store.getState().connection).toBe("reconnecting");
+
+    await act(async () => {
+      vi.advanceTimersByTime(1_000);
+      await Promise.resolve();
+      await Promise.resolve();
+      vi.advanceTimersByTime(250);
+    });
+
+    const state = store.getState();
+    expect(state.connection).toBe("live");
+    expect(state.revision).toBe(1);
+    expect(state.cronRevision).toBe(2);
+    expect(state.subsessionRevision).toBe(2);
+    expect(state.home.revision).toBe(2);
+    expect(apiCalls).toEqual([]);
+  });
+});

@@ -1,4 +1,4 @@
-import { createContext, memo, useContext, useEffect, useImperativeHandle, useMemo, useRef, type CSSProperties, type ReactNode, type Ref } from "react";
+import { createContext, memo, useCallback, useContext, useEffect, useImperativeHandle, useMemo, useRef, type CSSProperties, type ReactNode, type Ref, type RefObject } from "react";
 import { cn } from "@/lib/utils";
 import { ArrowDown } from "lucide-react";
 import {
@@ -7,7 +7,9 @@ import {
 } from "@/components/ui/message-scroller";
 import { openingAnchors, type ChatRow as Row } from "./chat-rows.js";
 import { jumpLabel, jumpVisible, unseenKeys } from "./inline-tools.js";
+import { useChatGlide } from "./chat-glide.js";
 import { useMountedFor } from "./motion.js";
+import { endOf, useRubberBand } from "./rubber-band.js";
 import { i18n, useTranslation } from "./i18n/index.js";
 
 /**
@@ -24,6 +26,9 @@ import { i18n, useTranslation } from "./i18n/index.js";
  * in at the end and, while the reader is there, the view follows the end, so
  * a sent message (and its picture, once loaded) is just fully shown, then the
  * reply as it grows.
+ *
+ * How the rows travel when something changes (a glide, after a layout done at
+ * once) is chat-glide.ts.
  *
  * Mount one per conversation (key it): the opening position is applied once.
  */
@@ -55,32 +60,25 @@ export function ChatScroller(props: { keys: readonly string[]; lastRowId?: strin
 
 function Frame({ keys, lastRowId, busy, top, handle, children, intro }: Parameters<typeof ChatScroller>[0]) {
   useTranslation("chat");
-  const { end } = useMessageScrollerScrollable();
-  const { visibleMessageIds } = useMessageScrollerVisibility();
   const { scrollToEnd, scrollToMessage } = useMessageScroller();
-  const viewport = useRef<HTMLDivElement>(null);
-  // At the end (or following it) the scroller reports nothing to scroll toward.
-  const atEnd = !end;
+  const viewport = useRef<HTMLDivElement>(null), stage = useRef<HTMLDivElement>(null);
+  useRubberBand(viewport);
+  useChatGlide(viewport, stage);
   // What was there when the reader was last at the end; only what came after it counts.
   const baseline = useRef<Set<string> | null>(null);
   if (!baseline.current) baseline.current = new Set(keys);
   const claimed = useRef(new Set<string>());
   const opening = useRef<ReadonlySet<string> | null>(null);
   if (!opening.current && keys.length) opening.current = openingAnchors(keys, claimed.current);
-  const joined = keys.join("\n");
-  // `joined` stands in for `keys`, a fresh array every render.
-  // eslint-disable-next-line react-hooks/exhaustive-deps -- `joined` stands in for `keys`, a fresh array every render
-  const unseen = useMemo(() => atEnd ? NONE : unseenKeys(baseline.current!, keys), [atEnd, joined]);
-  useEffect(() => { if (atEnd) baseline.current = new Set(keys); });
   useImperativeHandle(handle, () => ({
     scrollToRow: (id) => scrollToMessage(id, { align: "center", behavior: reducedMotion() ? "auto" : "smooth" }),
     claim: (key) => { baseline.current?.add(key); claimed.current.add(key); scrollToEnd({ behavior: "auto" }); },
   }), [scrollToMessage, scrollToEnd]);
-  const jump = () => {
+  const jump = useCallback(() => {
     scrollToEnd({ behavior: reducedMotion() ? "auto" : "smooth" });
     // The pill goes away under the pointer; keyboard focus stays in the conversation.
     viewport.current?.focus({ preventScroll: true });
-  };
+  }, [scrollToEnd]);
   // Dragging the scrollbar is a scroll by the reader too, but the scroller
   // only hears wheel, touch and keys: without this, a view anchored to a turn
   // would snap back to it at the next layout change. A synthetic wheel event
@@ -92,12 +90,14 @@ function Frame({ keys, lastRowId, busy, top, handle, children, intro }: Paramete
   // The scroller lets go of the end on any wheel, touch or scroll key, and
   // only takes it back on a scroll that lands there. At the end already, a
   // move further down scrolls nothing, so the view would stop following the
-  // reply under a reader who never left: take the end back for it.
-  const refollow = (el: HTMLElement) => { if (el.scrollHeight - el.scrollTop - el.clientHeight <= 2) scrollToEnd({ behavior: "auto" }); };
+  // reply under a reader who never left: take the end back for it. By telling the
+  // scroller to look where it is, never by scrolling: this is heard at every
+  // event of a flick that goes on past the end, and a write would end Safari's
+  // bounce (rubber-band.ts).
+  const refollow = (el: HTMLElement) => { if (endOf(el) - el.scrollTop <= 2) el.dispatchEvent(new Event("scroll")); };
   const touchY = useRef<number | null>(null);
-  const count = unseen.size;
   return <MessageScroller style={intro?.style} className={cn("-mr-4 min-h-0 w-auto flex-1 self-stretch max-phone:-mr-2", intro?.className)}>
-    <MessageScrollerViewport ref={viewport} aria-label={i18n.t("chat:scroll.history")} className="pt-6 pr-4 pb-6 max-phone:pt-4 max-phone:pr-2"
+    <MessageScrollerViewport ref={viewport} aria-label={i18n.t("chat:scroll.history")} className="pt-6 pr-4 max-phone:pt-4 max-phone:pr-2"
       onPointerDown={(e) => {
         release.current();
         dragging.current = e.target === e.currentTarget;
@@ -115,20 +115,42 @@ function Frame({ keys, lastRowId, busy, top, handle, children, intro }: Paramete
       onTouchMove={(e) => { const y = e.touches[0]?.clientY; if (touchY.current !== null && y !== undefined && y < touchY.current) refollow(e.currentTarget); }}
       onScroll={(e) => { if (dragging.current) { dragging.current = false; e.currentTarget.dispatchEvent(new WheelEvent("wheel", { bubbles: true })); } }}>
       {top}
-      <MessageScrollerContent aria-busy={busy} className="min-h-0 gap-0"><Anchors.Provider value={opening.current ?? NONE}>{children}</Anchors.Provider></MessageScrollerContent>
+      {/* The gap under the last row is the stage's: what comes up from below the end is clipped at the view's own edge. */}
+      <div ref={stage} data-slot="chat-stage" className="-mt-1 overflow-y-clip pt-1 pb-6"><MessageScrollerContent aria-busy={busy} className="min-h-0 gap-0"><Anchors.Provider value={opening.current ?? NONE}>{children}</Anchors.Provider></MessageScrollerContent></div>
     </MessageScrollerViewport>
     {/* The history softens into the composer: an overlay beside the viewport, never a mask on it (an
         ancestor's mask clips fixed descendants such as the image Lightbox). It leaves the scrollbar gutter alone. */}
     <div aria-hidden="true" data-slot="chat-fade-top" className="pointer-events-none absolute top-0 right-4 left-0 h-5 bg-linear-to-t from-transparent to-background max-phone:right-2" />
     <div aria-hidden="true" data-slot="chat-fade" className="pointer-events-none absolute right-4 bottom-0 left-0 h-8 bg-linear-to-b from-transparent to-background max-phone:right-2" />
-    <JumpToLatest visible={jumpVisible({ canScrollEnd: end, lastRowVisible: !lastRowId || visibleMessageIds.includes(lastRowId), unseen: count })} unseen={count} onJump={jump} />
+    <JumpOverlay keys={keys} lastRowId={lastRowId} baseline={baseline} onJump={jump} />
   </MessageScroller>;
 }
 
-/** One transcript row: a scroll anchor only when it is the latest turn of the conversation as it opened. */
+/**
+ * Isolated subscriber for scrollability and visibility: keeps scroll-driven
+ * `visibleMessageIds` updates from re-rendering the scroller frame and list.
+ */
+function JumpOverlay({ keys, lastRowId, baseline, onJump }: {
+  keys: readonly string[]; lastRowId?: string; baseline: RefObject<Set<string> | null>; onJump: () => void;
+}) {
+  const { end } = useMessageScrollerScrollable();
+  const { visibleMessageIds } = useMessageScrollerVisibility();
+  // At the end (or following it) the scroller reports nothing to scroll toward.
+  const atEnd = !end;
+  const joined = keys.join("\n");
+  // `joined` stands in for `keys`, a fresh array every render.
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- `joined` stands in for `keys`, a fresh array every render
+  const unseen = useMemo(() => atEnd ? NONE : unseenKeys(baseline.current!, keys), [atEnd, joined]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- `joined` stands in for `keys`, a fresh array every render
+  useEffect(() => { if (atEnd) baseline.current = new Set(keys); }, [atEnd, joined, baseline]);
+  const count = unseen.size;
+  return <JumpToLatest visible={jumpVisible({ canScrollEnd: end, lastRowVisible: !lastRowId || visibleMessageIds.includes(lastRowId), unseen: count })} unseen={count} onJump={onJump} />;
+}
+
+/** One transcript row (the box inside it is what glides: chat-glide.ts): a scroll anchor only when it is the latest turn of the conversation as it opened. */
 export const ChatRow = memo(function ChatRow({ row, children }: { row: Row; children: ReactNode }) {
   const anchors = useContext(Anchors);
-  return <MessageScrollerItem messageId={row.id} scrollAnchor={row.anchor && anchors.has(row.key)}>{children}</MessageScrollerItem>;
+  return <MessageScrollerItem messageId={row.id} scrollAnchor={row.anchor && anchors.has(row.key)}><div data-slot="chat-row-box">{children}</div></MessageScrollerItem>;
 });
 
 /**
@@ -152,6 +174,6 @@ function JumpToLatest({ visible, unseen, onJump }: { visible: boolean; unseen: n
   const label = kept.current;
   return <button type="button" data-slot="jump-to-latest" data-press="control" onClick={onJump} data-state={motion.shown ? "open" : "closed"} tabIndex={visible ? 0 : -1}
     aria-label={label ? i18n.t("chat:scroll.jumpWith", { label }) : i18n.t("chat:scroll.jump")}
-    className="absolute right-[max(1rem,calc((100%-1rem-740px)/2+1rem))] bottom-3 z-10 max-phone:right-2 flex h-8 items-center gap-1.5 rounded-full border bg-card px-3 text-[12px] text-foreground shadow-md transition-[opacity,translate,scale] duration-[180ms] ease-[var(--ease-soft)] hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none data-[state=closed]:pointer-events-none data-[state=closed]:translate-y-1 data-[state=closed]:opacity-0">
+    className="absolute right-[max(1rem,calc((100%-1rem-740px)/2+1rem))] bottom-5 z-10 max-phone:right-2 flex h-8 items-center gap-1.5 rounded-full border bg-card/85 px-3 text-[12px] text-foreground shadow-md backdrop-blur-md transition-[opacity,translate,scale] duration-[180ms] ease-[var(--ease-soft)] hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none data-[state=closed]:pointer-events-none data-[state=closed]:translate-y-1 data-[state=closed]:opacity-0">
     {label && <span aria-hidden="true">{label}</span>}<ArrowDown className="size-3.5" strokeWidth={2} aria-hidden="true" /></button>;
 }

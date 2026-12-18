@@ -3,7 +3,7 @@
 import { ownerT } from "../i18n/index.js";
 import { endsWithTrailingNoReply } from "./text-utils.js";
 import { filterScaffoldLeak } from "./scaffold-filter.js";
-import { detectFabricatedMarkers, type FabricatedMarker } from "./inbound-markers.js";
+import { detectFabricatedMarkers, markFabricatedText, recordFabricatedMarkers, type FabricatedMarker } from "./inbound-markers.js";
 
 /**
  * Marker prefixed to a thinking block when showThinking is on, so the reader
@@ -145,6 +145,44 @@ export function renderBlock(block: ResponseBlock, showThinking: boolean): BlockR
     // shipBlock, where "delivered" and "recorded in the transcript" part ways.
     fabricatedMarkers: detectFabricatedMarkers(text),
   };
+}
+
+/**
+ * What one block would put on the wire, or null when it ships nothing:
+ * `text` the model's words as rendered (renderBlock), `outgoing` the same
+ * with the fabricated-marker advisory when one is due. The outlet rules
+ * every model-text outlet runs (src/agent/CLAUDE.md "Markers"), whatever
+ * runtime the block came from: it reads no SDK shape.
+ */
+export function prepareReplyBlock(
+  block: ResponseBlock,
+  opts: { showThinking: boolean; sessionKey: string | undefined },
+): { text: string; outgoing: string } | null {
+  if (block.type === "thinking" && !opts.showThinking) return null;
+  // A scaffold leak is reported once per turn at `result`, over the same
+  // per-block filter — not logged again here.
+  const rendered = renderBlock(block, opts.showThinking);
+  if (rendered.kind !== "ship") return null;
+
+  // MARK, DON'T TRUNCATE. The model wrote a line shaped like a fresh inbound
+  // message (`[imessage · …]`, `[group "X"] Sender:`, `<tomo-event …>`,
+  // `System: …`) and, left alone, tends to answer it as if a person had.
+  // The surrounding words are usually a real reply, so the block ships whole
+  // with an advisory on top. Applied HERE and not in renderBlock because
+  // renderBlock also builds the transcript, which must stay verbatim.
+  //
+  // COUNTED AT DETECTION, WHICH IS WHY IT IS RECORDED HERE. This block may
+  // still never reach anybody: there may be no delivery sink (the unowned
+  // -turn drop in LiveSession.shipBlock), the sink may refuse it as
+  // agent-error/silent/NO_REPLY text, or a suppressed turn may throw it away.
+  // The question the counter answers is "how often does the model fabricate a
+  // marker", not "how often did a marked message land", so it fires on the
+  // model's output and the log line says "detected", not "delivered".
+  recordFabricatedMarkers(opts.sessionKey, rendered.fabricatedMarkers);
+  const outgoing = rendered.fabricatedMarkers.length > 0
+    ? markFabricatedText(rendered.text)
+    : rendered.text;
+  return { text: rendered.text, outgoing };
 }
 
 /**

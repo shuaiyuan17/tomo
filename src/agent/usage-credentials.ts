@@ -3,6 +3,7 @@ import type { OwnerT, OwnerText } from "../i18n/index.js";
 import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { inheritedEnv } from "../child-env.js";
 
 const KEYCHAIN_SERVICE = "Claude Code-credentials";
 /** Fallback credentials file used on Linux / non-macOS installs. */
@@ -41,7 +42,7 @@ function readKeychainCredentials(): Promise<ClaudeCredentials> {
     execFile(
       "security",
       ["find-generic-password", "-s", KEYCHAIN_SERVICE, "-w"],
-      { timeout: 5000 },
+      { timeout: 5000, env: inheritedEnv() },
       (err, stdout, stderr) => {
         if (err) {
           const code = err.code;

@@ -1,3 +1,4 @@
+import type { WebMachine } from "../src/web/protocol.js";
 import { afterAll, afterEach, beforeEach, expect, it, vi } from "vitest";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import type { Channel } from "../src/channels/types.js";
@@ -30,6 +31,7 @@ vi.mock("../src/config.js", () => ({
     sdkSessionsDir: `${fixture.root}/sdk`, logsDir: `${fixture.root}/logs`, telegramToken: "synthetic-token",
     metrics: { enabled: false }, continuity: true,
     logs: { maxSizeMB: 50, keep: 5 }, diskGuard: { enabled: false, lowFreeGB: 8, criticalFreeGB: 3, checkMinutes: 5, path: null },
+    backup: { dir: `${fixture.root}/unmounted-disk/backups`, error: null },
   },
   assertSetUp: () => {}, configFileUnreadable: () => false, assertConfigValid: () => {}, assertAuthConfigured: () => {}, assertChannelsConfigured: assertChannels,
   ignoredEnvOverrideNames: [], ignoredEnvOverridesNotice: () => "",
@@ -68,10 +70,16 @@ vi.mock("../src/mcp/pet-scheduler.js", () => ({ PetScheduler: class extends fixt
 vi.mock("../src/continuity.js", () => ({ ContinuityRunner: class extends fixture.part("continuity") {} }));
 vi.mock("../src/version.js", () => ({ VersionChecker: class extends fixture.part("version") {}, getCurrentVersion: () => "test" }));
 vi.mock("../src/lcm/runner.js", () => ({ RollupRunner: class extends fixture.part("rollup") {} }));
+vi.mock("../src/memory/verify.js", () => ({ MemoryVerifyScheduler: class extends fixture.part("memory-verify") {}, memoryVerifyDue: () => false, tidyVerifyRows: () => ({ gaveUp: 0, agedOut: 0 }), runMemoryVerify: async () => undefined }));
+vi.mock("../src/memory/verify-wiring.js", () => ({ configuredVerifyDeps: () => ({}), verifyOwnerKey: () => undefined }));
 vi.mock("../src/watch/server.js", () => ({ WatchServer: class extends fixture.part("watch") {} }));
 vi.mock("../src/disk-guard.js", async (original) => ({ ...await original<typeof import("../src/disk-guard.js")>(), DiskGuard: class extends fixture.part("disk") {} }));
 vi.mock("../src/watch/snapshot.js", () => ({ buildWatchSnapshot: () => ({}) }));
 vi.mock("../src/restart-request.js", () => ({ sweepStaleRestartRequests: () => {} }));
+vi.mock("../src/voice/reply.js", async (original) => ({ ...await original<typeof import("../src/voice/reply.js")>(), SayVoiceSynthesizer: class {
+  startSweeping() { fixture.lifecycle.push("voice-sweep start"); }
+  stopSweeping() { fixture.lifecycle.push("voice-sweep stop"); }
+} }));
 
 import { startCommand } from "../src/cli/start.js";
 import { watchBus } from "../src/watch/bus.js";
@@ -108,10 +116,10 @@ it("starts every background part, and on SIGTERM stops each of them before the a
   const exit = vi.spyOn(process, "exit").mockImplementation((() => { fixture.lifecycle.push("exit"); }) as () => never);
   try {
     await startCommand.parseAsync(["--foreground"], { from: "user" });
-    const parts = ["continuity", "version", "rollup", "disk", "cron", "pets", "watch"];
+    const parts = ["continuity", "version", "rollup", "memory-verify", "disk", "cron", "pets", "watch", "voice-sweep"];
     expect(fixture.lifecycle.filter((line) => line.endsWith(" start")).sort()).toEqual([...parts, "agent"].map((name) => `${name} start`).sort());
     // Jobs may fire the moment a scheduler starts, so the agent is up first.
-    for (const name of ["cron", "pets"]) expect(fixture.lifecycle.indexOf(`${name} start`)).toBeGreaterThan(fixture.lifecycle.indexOf("agent start"));
+    for (const name of ["cron", "pets", "memory-verify"]) expect(fixture.lifecycle.indexOf(`${name} start`)).toBeGreaterThan(fixture.lifecycle.indexOf("agent start"));
 
     fixture.lifecycle = [];
     const added = process.listeners("SIGTERM").filter((listener) => !initialSigterm.includes(listener));
@@ -136,6 +144,9 @@ it("imports the old jobs file at start, and hands the web process the scheduler'
   const boot = await fetch(`${url.origin}/api/v1/bootstrap${url.search}`, { headers });
   expect(boot.status).toBe(200);
   const cookie = boot.headers.getSetCookie()[0].split(";")[0];
+  // The web process can only know of this folder from the daemon: it is not there, so its disk is listed as unread.
+  const machine = await (await fetch(`${url.origin}/api/v1/machine`, { headers: { ...headers, cookie } })).json() as WebMachine;
+  expect(machine.volumes).toContainEqual({ name: null, roles: ["backup"], totalBytes: null, usedBytes: null, freeBytes: null });
   const cron = await fetch(`${url.origin}/api/v1/cron`, { headers: { ...headers, cookie } });
   expect(cron.status).toBe(200);
   expect((await cron.json() as { jobs: Array<{ name: string }> }).jobs.map((job) => job.name)).toEqual(["Startup chain job"]);

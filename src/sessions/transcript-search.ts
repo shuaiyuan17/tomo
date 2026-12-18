@@ -17,8 +17,12 @@ import type { TranscriptReadFile } from "./store-support.js";
 
 /** What a search needs from SessionStore. */
 export interface TranscriptSource {
-  /** The key's files in read order, newest first (SessionStore.transcriptReadSet). */
-  readSet(key: string): { files: TranscriptReadFile[]; hasSidecars: boolean };
+  /**
+   * The key's files in read order, newest first (SessionStore.transcriptReadSet).
+   * `listed: false` when the directory could not be listed: only the active
+   * file is in `files` then, whatever else is on disk.
+   */
+  readSet(key: string): { files: TranscriptReadFile[]; hasSidecars: boolean; listed?: boolean };
   /** The key's transcript may not be read yet (LegacyTranscriptMigration.withholdsTranscript). Asked before `readSet`. */
   withheld(key: string): boolean;
 }
@@ -198,6 +202,62 @@ export function searchTranscript(src: TranscriptSource, key: string, opts: {
   noteSkipped(files[files.length - 1] ?? "");
 
   return results.reverse();
+}
+
+/** `readTranscriptSeqRange`'s answer. */
+export interface TranscriptSeqRange {
+  /** The records found, oldest first: the newest `limit` of the range at most. */
+  records: SessionMessage[];
+  /**
+   * False when part of the transcript could not be read (withheld, a file
+   * that exists and could not be opened or read): `records` may then lack
+   * some of the range, and nothing may be concluded from what is missing.
+   */
+  complete: boolean;
+}
+
+/**
+ * The records whose seq is in [fromSeq, toSeq], for a reader that must know
+ * whether it saw all of them (the runtime hand-off, which records a stretch
+ * as told). Unlike `searchTranscript`, which answers "nothing" for a file it
+ * cannot open, an unreadable file (or a directory that cannot be listed)
+ * makes the answer incomplete.
+ *
+ * READ-ONLY LEGACY SIDECARS ARE NOT READ: their seq numbers are another
+ * run's (see `searchTranscriptUnordered`), so a seq range says nothing about
+ * them; the active file and its rotation archives are in time order, which
+ * is what lets the scan stop at the first record below `fromSeq`. Records
+ * with no usable seq are skipped, as are those without string content.
+ */
+export function readTranscriptSeqRange(src: TranscriptSource, key: string, fromSeq: number, toSeq: number, limit: number): TranscriptSeqRange {
+  if (src.withheld(key)) return { records: [], complete: false };
+  const records: SessionMessage[] = [];
+  const readSet = src.readSet(key);
+  // An unlistable directory hides the archives: not the same as having none.
+  let complete = readSet.listed !== false;
+  if (!complete) log.warn({ key }, "Could not list the transcript's files");
+  outer: for (const file of readSet.files) {
+    if (file.sidecar) continue;
+    const progress: JsonlReadProgress = { bytesRead: 0, maxBytes: Infinity };
+    try {
+      for (const msg of iterateJsonlBackwardsSync<SessionMessage>(file.path, undefined, progress)) {
+        const seq = usableSeq(msg);
+        if (seq == null) continue;
+        if (seq < fromSeq) break outer;
+        if (seq > toSeq || typeof msg.content !== "string") continue;
+        records.push(msg);
+        if (records.length >= limit) break outer;
+      }
+    } catch (err) {
+      log.warn({ err, file: file.path }, "Could not read a transcript file to the end");
+      complete = false;
+    }
+    if (progress.openFailed) {
+      log.warn({ file: file.path }, "Could not open a transcript file");
+      complete = false;
+    }
+  }
+  return { records: records.reverse(), complete };
 }
 
 /**

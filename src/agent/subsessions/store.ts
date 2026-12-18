@@ -4,6 +4,7 @@ import { openTomoDb, sharedTomoDb, type TomoDb } from "../../db/index.js";
 import { deleteMeta, isPlaceholder, metaValue } from "../../db/legacy.js";
 import { log } from "../../logger.js";
 import { taskSessionKey } from "../../sessions/keys.js";
+import { parsePullRequestUrl } from "./pull-request-refs.js";
 import { IllegalTransitionError, nextStatus, type SubsessionEvent } from "./state-machine.js";
 import {
   type AcpTaskState,
@@ -15,6 +16,7 @@ import {
   COMPACTIONS_KEEP,
   CONVERSATION_KEEP,
   DONE_STEPS_KEEP,
+  OPENED_PULL_REQUESTS_KEEP,
   UPDATES_KEEP,
   PLAN_MAX_STEPS,
   PLAN_STEP_MAX,
@@ -84,7 +86,7 @@ export interface CreateTaskInput {
    */
   managed?: { budgetCents: number; repo?: Omit<ManagedRepoState, "pushBranch"> & { pushBranch?: (id: string) => string } };
   /** Run it in another vendor's agent CLI over ACP: the agent, and its working directory (`scratch`: the task's own, made by Tomo under this path with the id appended). */
-  acp?: { agent: string; cwd: string; scratch?: boolean };
+  acp?: { agent: string; cwd: string; scratch?: boolean; readOnly?: boolean };
 }
 
 export interface TransitionOptions {
@@ -185,7 +187,7 @@ export class SubsessionStore {
         ...(input.model ? { model: input.model } : {}),
         ...(input.effort ? { effort: input.effort } : {}),
         ...(input.managed ? { backend: "managed" as const, remote: managedRemote(id, input.managed) } : {}),
-        ...(!input.managed && input.acp ? { backend: "acp" as const, acp: { agent: input.acp.agent, cwd: input.acp.scratch ? join(input.acp.cwd, id) : input.acp.cwd, ...(input.acp.scratch ? { scratch: true } : {}) } } : {}),
+        ...(!input.managed && input.acp ? { backend: "acp" as const, acp: { agent: input.acp.agent, cwd: input.acp.scratch ? join(input.acp.cwd, id) : input.acp.cwd, ...(input.acp.scratch ? { scratch: true } : {}), ...(input.acp.readOnly ? { readOnly: true } : {}) } } : {}),
         createdAt: now,
         lastActivityAt: now,
         activeMs: 0,
@@ -625,9 +627,11 @@ function parseRecord(raw: unknown, index: number): SubsessionRecord {
       : { earlierReports: undefined }),
     ...(r.handedBack === true ? { handedBack: true } : { handedBack: undefined }),
     ...(typeof r.ownerAction === "string" && r.ownerAction.trim() ? { ownerAction: r.ownerAction } : { ownerAction: undefined }),
+    ...(isTimestamp(r.ownerActionAt) ? { ownerActionAt: r.ownerActionAt } : { ownerActionAt: undefined }),
     ...(Array.isArray(r.plan) ? { plan: parsePlan(r.plan) } : { plan: undefined }),
     ...(typeof r.stepsDone === "number" && Number.isSafeInteger(r.stepsDone) && r.stepsDone >= 0 ? { stepsDone: r.stepsDone } : { stepsDone: undefined }),
     ...(Array.isArray(r.doneSteps) ? { doneSteps: parseDoneSteps(r.doneSteps) } : { doneSteps: undefined }),
+    openedPullRequests: Array.isArray(r.openedPullRequests) ? parseOpenedPullRequests(r.openedPullRequests) : undefined,
     ...(Array.isArray(r.updates) ? { updates: parseUpdates(r.updates) } : { updates: undefined }),
     sent: Array.isArray(r.sent) ? r.sent as SubsessionRecord["sent"] : [],
     ...parseAskViaMain(r.askViaMain, status, r.waitingOn),
@@ -657,6 +661,8 @@ function parseAcp(value: unknown): AcpTaskState | undefined {
   return {
     agent: v.agent, cwd: v.cwd,
     ...(v.scratch === true ? { scratch: true } : {}),
+    ...(v.readOnly === true ? { readOnly: true } : {}),
+    ...(v.home === true ? { home: true } : {}),
     ...(typeof v.scratchMade === "string" && v.scratchMade ? { scratchMade: v.scratchMade } : {}),
     ...(typeof v.sessionId === "string" && v.sessionId ? { sessionId: v.sessionId } : {}),
     ...(v.prompted === true ? { prompted: true } : {}),
@@ -859,6 +865,15 @@ function parseUpdates(raw: unknown[]): SubsessionUpdate[] {
     const entry = timedLine(e, PROGRESS_TEXT_MAX);
     return entry ? [{ at: entry.at, text: entry.text, ...(entry.rest.kind === "plan" || entry.rest.kind === "release" ? { kind: entry.rest.kind } : {}) }] : [];
   }).slice(-UPDATES_KEEP);
+}
+
+/** Entries holding a pull request's link and a time, the newest OPENED_PULL_REQUESTS_KEEP. */
+function parseOpenedPullRequests(raw: unknown[]): NonNullable<SubsessionRecord["openedPullRequests"]> {
+  return raw.flatMap((e) => {
+    const { url, at, unsure } = (e ?? {}) as { url?: unknown; at?: unknown; unsure?: unknown };
+    const ref = typeof url === "string" ? parsePullRequestUrl(url) : undefined;
+    return ref && isTimestamp(at) ? [{ url: ref.url, at, ...(unsure ? { unsure: true as const } : {}) }] : [];
+  }).slice(-OPENED_PULL_REQUESTS_KEEP);
 }
 
 /**

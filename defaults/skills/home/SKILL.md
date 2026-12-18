@@ -25,6 +25,7 @@ The room shows what you are doing: who your turn is for, what kind of tool you u
    - **warnings** — it works, but something looks off (two solid things in the same space, a sign too long for its panel).
    - **a floor plan** — a top-down map with a legend, every object in words, the spots, who goes where when. This is how you see the room without a picture.
    - **a picture** — only for the live scene, and only when a browser has the Home page open: a real image of the room as it is drawn. Otherwise the result says there is no picture.
+   While you go back and forth over details, add `brief: true`: only the problems, the warnings and whether the home shows this scene, without the floor plan and the picture (which are long, and mostly the same each time). Finish with one full check to see the result.
 4. Fix what it reports and check again, until there are no problems. Then copy a draft over `scene.json` and check once more.
 
 ## Coordinates
@@ -42,13 +43,39 @@ Metres. +x is right, +y is up, +z is toward the viewer. The room stands on y = 0
 
 Every object, and every part inside one, is exactly one of these (or none of them, which makes it a group of `parts`):
 
-- `shape`: one of {{home:shapes}}. A cylinder or cone stands on its base; a sphere is faceted.
+- `shape`: one of {{home:shapes}}. See Shapes below.
 - `kind`: a reusable group you define under `kinds` (a chair, a plant), placed wherever you use it. A kind may use other kinds, but never itself, directly or in a circle.
 - `picture`: a flat panel showing `home/assets/<name>`. `size` is [width, height, thickness].
 - `sign`: a flat panel showing a short line of text. `color` is the text, `background` the panel.
 - `window`: `"window": true` — a flat panel showing the sky outside. You place and size it (`size` is [width, height, thickness], `color` is the frame); the app draws what is in it: the configured city's time of day and weather, or a clear sky by the viewer's clock when no city is set. You cannot paint into a window.
 
 `id` names a part (top-level ids must be unique) so another object can sit `on` it. `parts` nests (at most {{home:limits-depth}}).
+
+## Shapes
+
+Every shape fills its `size` and stands on its base.
+
+{{home:shape-words}}
+
+`"smooth": true` on a {{home:smoothable}} draws it round instead of faceted (a cylinder's rims and a cone's base stay sharp). `rounded-box` and `capsule` are always smooth. It is set on each part: on a group or kind instance it does nothing. Mix freely: smooth parts for characters and soft things, faceted ones for the low-poly look.
+
+**Example: a plush bear on a soft cushion.**
+
+```json
+"kinds": { "bear": { "parts": [
+  { "shape": "capsule", "size": [0.36, 0.5, 0.36], "color": "#b98a5a" },
+  { "shape": "sphere", "smooth": true, "size": [0.38, 0.34, 0.36], "at": [0, 0.4, 0], "color": "#b98a5a" },
+  { "shape": "sphere", "smooth": true, "size": [0.18, 0.13, 0.12], "at": [0, 0.45, 0.14], "color": "#e6cda8" },
+  { "shape": "sphere", "smooth": true, "size": [0.13, 0.13, 0.08], "at": [-0.14, 0.65, 0], "color": "#a87a4c" },
+  { "shape": "sphere", "smooth": true, "size": [0.13, 0.13, 0.08], "at": [0.14, 0.65, 0], "color": "#a87a4c" },
+  { "shape": "capsule", "size": [0.12, 0.3, 0.12], "at": [-0.14, 0.36, 0.06], "turn": [0, 0, 140], "color": "#a87a4c" },
+  { "shape": "capsule", "size": [0.12, 0.3, 0.12], "at": [0.14, 0.36, 0.06], "turn": [0, 0, -140], "color": "#a87a4c" }
+] } },
+"objects": [
+  { "id": "cushion", "shape": "rounded-box", "size": [0.8, 0.2, 0.7], "color": "#5b8fa8" },
+  { "kind": "bear", "on": "cushion" }
+]
+```
 
 ## Conditions
 

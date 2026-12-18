@@ -16,10 +16,6 @@ import { shortErrorMessage } from "../error-text.js";
 import { watchBus } from "../watch/bus.js";
 import { clip, TOOL_DETAIL_LIMIT } from "../watch/protocol.js";
 import type { sdkOptions } from "./sdk-options.js";
-import {
-  markFabricatedText,
-  recordFabricatedMarkers,
-} from "./inbound-markers.js";
 import { silentTurnSteerNote } from "../continuity-defaults.js";
 import type { UsageBaseline } from "../sessions/types.js";
 import { USAGE_LEDGER_VERSION, type UsageAttribution, type UsageRecorder } from "../usage/ledger.js";
@@ -35,13 +31,14 @@ import {
 import { DELIVERY_TIMEOUT_MS, formatTimeout, normalizeTimeoutMs, queryTimeoutError, withDeliveryTimeout } from "./turn-timeouts.js";
 import { McpAuthRefresher, type McpAuthRefreshOutcome } from "./mcp-auth-refresh.js";
 import { isAgentErrorResponse } from "./delivery-pipeline.js";
-import { renderBlock, renderResponseBlocks, type ResponseBlock } from "./block-render.js";
+import { prepareReplyBlock, renderResponseBlocks, type ResponseBlock } from "./block-render.js";
 import { summarizeToolInput, summarizeToolResult } from "./tool-summary.js";
 import { buildContentBlocks, isTextBlock, isThinkingBlock, isToolUseBlock } from "./content-blocks.js";
 import { isTaskSystemMessage, TaskTracker, type TaskChange, type TaskSystemMessage } from "./task-tracker.js";
 import { sdkSignalOf, type SdkErrorKind, type SdkSignal } from "./sdk-signals.js";
 import { logInformational } from "./sdk-informational.js";
 import { ReadReceiptTracker } from "./read-receipts.js";
+import type { RuntimeSession, SessionBackgroundTasks, SessionTooling, ShellCall } from "../runtime/session.js";
 
 // Re-exported so existing `./live-session.js` imports keep working.
 export {
@@ -280,8 +277,9 @@ export interface LiveSessionSettings {
    * result whose tool_use was issued by that same, still-running turn.
    * Anything that cannot be tied to the turn (background output, subagent
    * calls, a result arriving after its turn ended) carries none.
+   * `call`: the command of a `Bash` result, a subagent's included.
    */
-  onToolResult?: (toolName: string, content: unknown, isError: boolean, turn?: ReplyContext) => void;
+  onToolResult?: (toolName: string, content: unknown, isError: boolean, turn?: ReplyContext, call?: ShellCall) => void;
   /**
    * Set when this session RESUMES an existing SDK session: its id and the
    * usage baseline persisted for it, if any. The SDK's first result on a
@@ -304,6 +302,10 @@ export interface LiveSessionSettings {
    * session). Must not throw (it is caught anyway).
    */
   onInformational?: (message: SDKInformationalMessage) => void;
+  /** The SDK reported a subagent's start or resume: the tool call it came of, and its id. */
+  onAgentStarted?: (callId: string | undefined, agentId: string) => void;
+  /** The stream has the result of this tool call. */
+  onToolAnswered?: (callId: string, failed: boolean) => void;
 }
 
 /**
@@ -325,7 +327,11 @@ function childExited(child: CliChild): Promise<void> {
   });
 }
 
-export class LiveSession {
+/** The Claude runtime's session (see runtime/session.ts for what the manager is owed, claude-runtime.ts for how one is opened). */
+export class LiveSession implements RuntimeSession {
+  /** RuntimeSession's capability groups: this session has both, as its own methods. */
+  get tasks(): SessionBackgroundTasks { return this; }
+  get tooling(): SessionTooling { return this; }
   private q: Query;
   // Input messages waiting for the SDK to pull them through messageGenerator.
   // The SDK pumps this eagerly (writes to the CLI as soon as we yield), which
@@ -475,6 +481,8 @@ export class LiveSession {
   private onInit: LiveSessionSettings["onInit"];
   private readonly onSubscriptionLimit: LiveSessionSettings["onSubscriptionLimit"];
   private onInformational: LiveSessionSettings["onInformational"];
+  private onAgentStarted: LiveSessionSettings["onAgentStarted"];
+  private onToolAnswered: LiveSessionSettings["onToolAnswered"];
   // Maps tool_use_id → tool name so we can label tool_result log lines
   // (the result event only carries the use id, not the original name).
   private pendingToolNames = new Map<string, string>();
@@ -516,6 +524,8 @@ export class LiveSession {
     this.onInit = settings.onInit;
     this.onInformational = settings.onInformational;
     this.onSubscriptionLimit = settings.onSubscriptionLimit;
+    this.onAgentStarted = settings.onAgentStarted;
+    this.onToolAnswered = settings.onToolAnswered;
     this.recordUsage = settings.recordUsage;
     this.seenUsage = initialUsageCounters(settings.resumeFrom);
     this.committedUsage = initialUsageCounters(settings.resumeFrom);
@@ -978,7 +988,7 @@ export class LiveSession {
       }
       return;
     }
-    const rendered = this.prepareBlock(block);
+    const rendered = prepareReplyBlock(block, { showThinking: this.showThinking, sessionKey: this.sessionKey });
     if (!rendered) return;
     const outgoing = rendered.outgoing;
 
@@ -1019,40 +1029,6 @@ export class LiveSession {
       shippedTo?.push({ req: joined, text: rendered.text, outgoing, seq: joinedSeq });
       await this.deliverCompletedBlock(joined, rendered.text, outgoing);
     }
-  }
-
-  /**
-   * What one block would put on the wire, or null when it ships nothing:
-   * `text` the model's words as rendered (renderBlock), `outgoing` the same
-   * with the fabricated-marker advisory when one is due. The outlet rules
-   * every model-text outlet runs (src/agent/CLAUDE.md "Markers").
-   */
-  private prepareBlock(block: ResponseBlock): { text: string; outgoing: string } | null {
-    if (block.type === "thinking" && !this.showThinking) return null;
-    // A scaffold leak is reported once per turn at `result`, over the same
-    // per-block filter — not logged again here.
-    const rendered = renderBlock(block, this.showThinking);
-    if (rendered.kind !== "ship") return null;
-
-    // MARK, DON'T TRUNCATE. The model wrote a line shaped like a fresh inbound
-    // message (`[imessage · …]`, `[group "X"] Sender:`, `<tomo-event …>`,
-    // `System: …`) and, left alone, tends to answer it as if a person had.
-    // The surrounding words are usually a real reply, so the block ships whole
-    // with an advisory on top. Applied HERE and not in renderBlock because
-    // renderBlock also builds the transcript, which must stay verbatim.
-    //
-    // COUNTED AT DETECTION, WHICH IS WHY IT IS RECORDED HERE. This block may
-    // still never reach anybody: there may be no delivery sink (the unowned
-    // -turn drop below), the sink may refuse it as agent-error/silent/NO_REPLY
-    // text, or a suppressed turn may throw it away. The question the counter
-    // answers is "how often does the model fabricate a marker", not "how often
-    // did a marked message land", so it fires on the model's output and the
-    // log line says "detected", not "delivered".
-    recordFabricatedMarkers(this.sessionKey, rendered.fabricatedMarkers);
-    const outgoing = rendered.fabricatedMarkers.length > 0
-      ? markFabricatedText(rendered.text)
-      : rendered.text;
-    return { text: rendered.text, outgoing };
   }
 
   /** This turn's record of the main-thread message `uuid` (turnMessages), started if new. */
@@ -1322,7 +1298,11 @@ export class LiveSession {
    */
   private handleSystemEvent(event: SDKMessage): void {
     if (isTaskSystemMessage(event as { type?: string; subtype?: string })) {
-      this.publishTasks(this.taskTracker.apply(event as unknown as TaskSystemMessage));
+      const task = event as unknown as TaskSystemMessage;
+      if (task.subtype === "task_started" && task.task_type === "local_agent") {
+        try { this.onAgentStarted?.(task.tool_use_id, task.task_id); } catch (err) { log.warn({ err, session: this.sessionKey }, "Agent-started callback threw"); }
+      }
+      this.publishTasks(this.taskTracker.apply(task));
     }
 
     if (event.type === "system" && (event as { subtype?: string }).subtype === "background_tasks_changed") {
@@ -1456,7 +1436,7 @@ export class LiveSession {
       // Without a TurnRunner request behind it (an autonomous turn), it ships here.
       // Prepared only on the hand-off path: shipBlock prepares its own, and
       // preparing twice counts a fabricated marker twice.
-      const prepared = failure && this.currentRequest?.onBlock && turnId ? this.prepareBlock(held.block) : undefined;
+      const prepared = failure && this.currentRequest?.onBlock && turnId ? prepareReplyBlock(held.block, { showThinking: this.showThinking, sessionKey: this.sessionKey }) : undefined;
       if (prepared === null) {
         // Nothing to put on the wire (renderBlock refused it): nothing to hand over either.
       } else if (failure && prepared && turnId) {
@@ -1722,8 +1702,9 @@ export class LiveSession {
           this.pendingToolNames.delete(tr.tool_use_id);
           this.pendingToolStarts.delete(tr.tool_use_id);
           this.subagentTypeById.delete(tr.tool_use_id);
+          try { this.onToolAnswered?.(tr.tool_use_id, tr.is_error === true); } catch (err) { log.warn({ err, session: this.sessionKey }, "Tool-answered callback threw"); }
         }
-        const summary = summarizeToolResult(tr.content);
+        const summary = summarizeToolResult(tr.content, name);
         log.info(
           { tool: name ?? "?", ...(tr.is_error ? { is_error: true } : {}), ...(agent ? { agent } : {}) },
           `${tr.is_error ? "[ERR] " : ""}${name ?? "?"} result: ${summary}`,
@@ -1741,7 +1722,8 @@ export class LiveSession {
         // it and the turn is still the one running.
         const turn = !agent && name === "Bash" && issuer !== undefined && issuer === this.currentRequest?.replyContext
           ? issuer : undefined;
-        this.onToolResult?.(name ?? "?", tr.content, tr.is_error === true, turn);
+        const command = name === "Bash" && tr.tool_use_id ? this.toolCommands.get(tr.tool_use_id) : undefined;
+        this.onToolResult?.(name ?? "?", tr.content, tr.is_error === true, turn, ...(command !== undefined && startedAt !== undefined ? [{ command, startedAt }] : []));
       }
     }
   }

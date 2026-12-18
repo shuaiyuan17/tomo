@@ -5,6 +5,7 @@ import { defaultRuntimePaths } from "../runtime-paths.js";
 import { acquirePidFile, readPidFileRecord, releasePidFile } from "./pidfile.js";
 import { acquireMaintenanceLock, maintenanceLockPath, type MaintenanceLock } from "../db/lock.js";
 import { getRunningPid } from "./status-info.js";
+import { opencodeSignInMayBeOpen } from "../runtime/opencode/install.js";
 import type { AllDeps } from "../all-deps.js";
 import type { CronJob } from "../cron/types.js";
 import { sleep } from "../sleep.js";
@@ -14,6 +15,22 @@ import type { WebChannelOptions } from "../channels/web.js";
 import type { WebSupervisorOptions } from "../web/supervisor.js";
 import { readStartupReport, setupProblemKey, StartupReporter, startupReportPath, type StartupReport } from "../startup-report.js";
 import { explainStartupFailure, RELAUNCH_EXIT_CODE, RELAUNCH_ON_EXIT_ENV, runningUnderLaunchAgent, startupFailureExit, type StartupProblem } from "../startup-errors.js";
+
+/**
+ * What a daemon says when it cannot start because the maintenance lock is
+ * taken. `signInOpen`: this install has the OpenCode runtime and its lock is held too, which a ChatGPT
+ * sign-in (`tomo login openai`) does for as long as it waits; then it is
+ * named, since it is no "maintenance command" and may sit there ten minutes.
+ */
+export function maintenanceLockRefusal(lockPath: string, signInOpen: boolean): { line: string; reason: string } {
+  const what = signInOpen
+    ? "A ChatGPT sign-in (tomo login openai), or a maintenance command (tomo db repair / export, tomo backup restore),"
+    : "A maintenance command (tomo db repair / export, tomo backup restore)";
+  return {
+    line: `${what} is running (${lockPath} is locked). Refusing to start until it finishes.`,
+    reason: `${what} was running.`,
+  };
+}
 
 const TOMO_HOME = defaultRuntimePaths.tomoHome;
 const PID_FILE = defaultRuntimePaths.pidFile;
@@ -126,8 +143,9 @@ async function startForeground(): Promise<void> {
   // (`??=`: a second start in one process, as the start tests do, already holds it.)
   daemonMaintenanceLock ??= acquireMaintenanceLock(maintenanceLockPath(TOMO_HOME), { waitMs: MAINTENANCE_LOCK_WAIT_MS });
   if (!daemonMaintenanceLock) {
-    console.error(`A maintenance command (tomo db repair / export, tomo backup restore) is running (${maintenanceLockPath(TOMO_HOME)} is locked). Refusing to start until it finishes.`);
-    startupReporter?.ended("failed", { reason: "A maintenance command (tomo db repair / export, tomo backup restore) was running.", fix: "Wait for it to finish, then start Tomo again." });
+    const refusal = maintenanceLockRefusal(maintenanceLockPath(TOMO_HOME), opencodeSignInMayBeOpen(TOMO_HOME));
+    console.error(refusal.line);
+    startupReporter?.ended("failed", { reason: refusal.reason, fix: "Wait for it to finish, then start Tomo again." });
     process.exit(1);
   }
 
@@ -150,7 +168,7 @@ async function startForeground(): Promise<void> {
   } = await import("../config.js");
   // An env override that is set but blank is ignored in favour of the config
   // file (config.ts envVar). Say so once, whichever way startup goes: nothing
-  // else prints the effective model/token/gateway, so a mistyped
+  // else prints the effective model/token, so a mistyped
   // `CLAUDE_MODEL=$UNSET` is otherwise indistinguishable from a working
   // override — and on the failure path, "set TELEGRAM_BOT_TOKEN" makes no
   // sense to someone whose shell already has `TELEGRAM_BOT_TOKEN=` in it.
@@ -199,6 +217,7 @@ async function startForeground(): Promise<void> {
     salvageInbound?.();
   } });
   const { TelegramChannel } = await import("../channels/index.js");
+  const { clearPartialFiles } = await import("../channels/inbound-storage.js");
   const { CronScheduler } = await import("../cron/scheduler.js");
   const { PetScheduler } = await import("../mcp/pet-scheduler.js");
 
@@ -295,10 +314,12 @@ async function startForeground(): Promise<void> {
   // `undefined` is load-bearing: it is what turns the store OFF in the channel,
   // which no longer re-derives the value from `imageStoreBaseDir`.
   const fileStoreBaseDir = config.saveInboundFiles ? config.workspaceDir : undefined;
+  await clearPartialFiles(config.workspaceDir);
 
   // Voice messages are transcribed on this Mac (src/voice/), in the language
   // `voice.language` names at the time. The helper is built in the
-  // background now so the first voice message does not wait for it.
+  // background now so the first voice message does not wait for it; without
+  // the developer tools nothing is built and no dialog opens (speech.ts).
   const { AppleSpeechEngine } = await import("../voice/speech.js");
   const { createVoiceTranscriber } = await import("../voice/inbound.js");
   const { createVoiceSettings } = await import("../voice/settings.js");
@@ -309,7 +330,7 @@ async function startForeground(): Promise<void> {
   const { SayVoiceSynthesizer, createVoiceReplier } = await import("../voice/reply.js");
   const voiceSynth = new SayVoiceSynthesizer({ dir: join(config.tomoHome, "data", "voice-replies") });
   voiceSynth.startSweeping();
-  agent.setVoiceReplier(createVoiceReplier(voiceSynth, () => config.voice.language));
+  agent.setVoiceReplier(createVoiceReplier(voiceSynth, () => config.voice.language, () => config.voice.reply));
 
   if (config.telegramToken) {
     agent.addChannel(new TelegramChannel(config.telegramToken, { imageStoreBaseDir, fileStoreBaseDir, transcribeVoice }));
@@ -373,13 +394,11 @@ async function startForeground(): Promise<void> {
   // In single-account mode the gate takes its own usage read when the stored sample gets old.
   if (!profiles) {
     const { fetchUsage } = await import("../agent/usage.js");
-    const { litellmRoutesModel } = await import("../litellm.js");
     agent.setQuotaRefresh(async () => {
       // Settled only once the sample is in limits.ndjson: the gate reads the file right after.
       let written: Promise<void> | undefined;
       await fetchUsage({
         authMethod: config.auth.method,
-        gatewayActive: litellmRoutesModel(config.litellm, config.model),
         onData: (data) => { written = limitsLogFor(config.tomoHome).recordOAuthUsage(data); },
       });
       await written;
@@ -395,10 +414,8 @@ async function startForeground(): Promise<void> {
       const { ownerSessionKeyReader, sessionKeysReader, subagentModelReader } = await import("../web/data.js");
       const { UsageCache, profileWebUsage } = await import("../web/usage.js");
       const { fetchUsage } = await import("../agent/usage.js");
-      const { litellmRoutesModel } = await import("../litellm.js");
       // The same reader as `/usage` (Claude Code's OAuth token from the Keychain).
       const usageCache = new UsageCache(() => fetchUsage({ authMethod: config.auth.method,
-        gatewayActive: litellmRoutesModel(config.litellm, config.model),
         onData: (data) => { void limitsLog.recordOAuthUsage(data); } }));
       const { WebRequestJournal } = await import("../web/request-journal.js");
       const { WEB_CHAT_ID } = await import("../web/protocol.js");
@@ -410,7 +427,7 @@ async function startForeground(): Promise<void> {
         uploads: { dir: uploadsDir(config.tomoHome), workspaceDir: imageStoreBaseDir, fileDir: fileStoreBaseDir },
         transcribeVoice,
         outgoingMedia: config.workspaceDir && guard
-          ? new OutgoingMediaStore(outgoingImagesDir(config.workspaceDir), { isPrivate: guard.isPrivateAttachmentPath }) : undefined,
+          ? new OutgoingMediaStore(outgoingImagesDir(config.workspaceDir), { isPrivate: guard.isPrivateAttachmentPath, workspaceDir: config.workspaceDir }) : undefined,
         journal: new WebRequestJournal(join(config.tomoHome, "data", "web", "requests.jsonl")),
         reactionsPath: join(config.tomoHome, "data", "web", "reactions.json"),
         ownerKey: ownerSessionKeyReader({
@@ -444,8 +461,9 @@ async function startForeground(): Promise<void> {
       const supervisor = new WebSupervisor(web, {
         ...config.web, owner: config.owner,
         sessionsDir: config.sessionsDir, sdkSessionsDir: config.sdkSessionsDir, tomoHome: config.tomoHome,
-        workspaceDir: config.workspaceDir, agentName: config.agentName, locale: config.locale, uploadsEnabled: config.saveInboundImages, fileUploadsEnabled: config.saveInboundFiles, cronDbPath: config.dbPath, todoLimits: config.todos, mcpStatus: () => agent.readMcpStatuses(), mcpLoaded: () => ({ fingerprints: { ...mcpConfigFingerprints }, missingEnv: Object.fromEntries(Object.entries(mcpMissingEnvVars).map(([k, v]) => [k, [...v]])) }), mcpOAuth: () => agent.mcpOAuthStates(), restart: () => agent.restartFromWeb(), mcpEdit: (edit) => agent.editMcpConfig(edit), mcpLogin: { start: (server) => agent.startMcpLoginFromWeb(server), complete: (redirect) => agent.completeMcpLoginFromWeb(redirect) }, mcpReconnect: (server) => agent.reconnectOwnerMcpServer(server),
+        workspaceDir: config.workspaceDir, agentName: config.agentName, locale: config.locale, uploadsEnabled: config.saveInboundImages, fileUploadsEnabled: config.saveInboundFiles, cronDbPath: config.dbPath, backupDir: config.backup.dir ?? undefined, todoLimits: config.todos, linkPreviewGroups: config.groupFullAccess, mcpStatus: () => agent.readMcpStatuses(), mcpLoaded: () => ({ fingerprints: { ...mcpConfigFingerprints }, missingEnv: Object.fromEntries(Object.entries(mcpMissingEnvVars).map(([k, v]) => [k, [...v]])) }), mcpOAuth: () => agent.mcpOAuthStates(), restart: () => agent.restartFromWeb(), mcpEdit: (edit) => agent.editMcpConfig(edit), groupPolicyPage: agent.groupPolicyPage, mcpLogin: { start: (server) => agent.startMcpLoginFromWeb(server), complete: (redirect) => agent.completeMcpLoginFromWeb(redirect) }, mcpReconnect: (server) => agent.reconnectOwnerMcpServer(server),
         skills: () => agent.readOwnerSkills(),
+        subsessionsViewed: () => agent.subsessionsViewed(),
         diagnostic: (message, level = "info") => log[level](message),
       } satisfies AllDeps<WebSupervisorOptions, "externalOrigin" | "tailnetPairing" | "tailnetOwner" | "assetsDir">);
       web.attach(supervisor);
@@ -507,6 +525,42 @@ async function startForeground(): Promise<void> {
   const { RollupRunner } = await import("../lcm/runner.js");
   const rollupRunner = new RollupRunner(agent);
   rollupRunner.start();
+
+  // The nightly memory check (src/memory/verify.ts), in shadow: once a day
+  // from 03:00, an isolated read-only session judges the day's memory writes
+  // and records what it finds in tomo.db; nothing is sent. Started after the
+  // rollup runner (whose closeInterrupted leaves verify rows alone: they are
+  // told live or stale by their heartbeat, here and in the claim), and
+  // started (below) only once the agent is up: its recall reads through it.
+  const { MemoryVerifyScheduler, tidyVerifyRows, memoryVerifyDue, runMemoryVerify } = await import("../memory/verify.js");
+  const { configuredVerifyDeps, verifyOwnerKey } = await import("../memory/verify-wiring.js");
+  const { sharedTomoDb } = await import("../db/index.js");
+  const { configuredUrgentNotifier } = await import("../memory/close.js");
+  const memoryVerify = new MemoryVerifyScheduler({
+    enabled: () => config.memory.verify.enabled,
+    due: () => memoryVerifyDue(sharedTomoDb(config.dbPath), Date.now()),
+    tidy: () => { tidyVerifyRows(sharedTomoDb(config.dbPath), Date.now()); },
+    // Stage 3 (memory.verify.act on): the owner's one note for urgent
+    // findings, fixed text and a count, read from state each tick.
+    notify: configuredUrgentNotifier(agent),
+    run: async (signal) => {
+      const ownerKey = verifyOwnerKey();
+      // Recall bound to the owner's DM key, read through the daemon's own
+      // session store; scope "all" adds the group chats, as on the owner's
+      // own turn. No live session is involved.
+      const { deps, ledger } = configuredVerifyDeps(ownerKey ? {
+        search: (opts) => agent.searchSessionTranscript(ownerKey, opts),
+        recall: (opts) => agent.recallSessionTranscript(ownerKey, opts),
+        groups: () => agent.groupRecallSources(),
+        recallGroup: (key, opts) => agent.recallGroupTranscript(key, opts),
+      } : undefined);
+      try {
+        return await runMemoryVerify({ ...deps, scheduled: true }, signal);
+      } finally {
+        await ledger.idle();
+      }
+    },
+  });
 
   // Free-space guard for the disk holding ~/.tomo (config `diskGuard`): warns
   // in the log and `tomo status` when it runs low, defers heavy optional work,
@@ -582,15 +636,19 @@ async function startForeground(): Promise<void> {
     home.stop();
     versionChecker.stop();
     rollupRunner.stop();
+    // Bounded: an aborted check saves its verdicts and records itself interrupted first.
+    const verifySettled = memoryVerify.stop();
     diskGuard.stop();
     continuity.stop();
     petScheduler.stop();
+    voiceSynth.stopSweeping();
     scheduler.stop();
     // `agent.stop()` bounds and swallows its own steps, but a throw escaping it
     // must still not strand the process: the daemon would sit there with a
     // stale PID file, holding the port and the imsg child, and `tomo restart`
     // would find a pid that never dies. Exit is the one thing that always
     // happens.
+    await verifySettled;
     try {
       await agent.stop();
     } catch (err) {
@@ -608,6 +666,7 @@ async function startForeground(): Promise<void> {
 
   await agent.start();
   scheduler.start();
+  memoryVerify.start();
   petScheduler.start();
   watchServer.start();
   startupReporter?.running();

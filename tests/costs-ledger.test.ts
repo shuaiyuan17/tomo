@@ -53,11 +53,25 @@ describe("readCostEntries (the /cost and tomo watch source)", () => {
     expect(text).not.toContain("$9.0000");
   });
 
+  it("adds the total of all sessions and tasks for the owner only, without cloud spend", () => {
+    const dir = ledgerDir();
+    const cloud = `${JSON.stringify({ v: 1, ts: NOW - 3_600_000, sessionKey: "task:s2", costUsd: 50, source: "task", cloud: true })}\n`;
+    writeFileSync(join(dir, ledgerFileName(NOW)),
+      row(NOW - 3_600_000, "dm:a", 0.25) + row(NOW - 3_600_000, "task:s1", 4) + row(NOW - 3 * DAY, "dm:b", 9) + cloud);
+    const report = (from: string, wholeInstall: boolean) => String(buildSessionCostReport("dm:a", { usageDir: from, now: NOW, locale: "en", wholeInstall }));
+    expect(report(dir, true)).toContain("All sessions and tasks: 1d $4.25 · 7d $13.25 · 1mo $13.25");
+    expect(report(dir, false)).not.toContain("All sessions");
+
+    const alone = ledgerDir();
+    writeFileSync(join(alone, ledgerFileName(NOW)), row(NOW - 3_600_000, "dm:a", 0.25));
+    expect(report(alone, true)).not.toContain("All sessions");
+  });
+
   it("shows cloud tasks' real spend on a line of its own, for the owner only, and out of every estimate", () => {
     const dir = ledgerDir();
     const cloud = (ts: number, costUsd: number) => `${JSON.stringify({ v: 1, ts, sessionKey: "task:s1", costUsd, source: "task", cloud: true })}\n`;
     writeFileSync(join(dir, ledgerFileName(NOW)), row(NOW - 3_600_000, "dm:a", 0.25) + cloud(NOW - 3_600_000, 0.4) + cloud(NOW - 3 * DAY, 2));
-    const text = String(buildSessionCostReport("dm:a", { usageDir: dir, now: NOW, locale: "en", cloud: true }));
+    const text = String(buildSessionCostReport("dm:a", { usageDir: dir, now: NOW, locale: "en", wholeInstall: true }));
     expect(text).toContain("billed to the API key (not in the above): 1d $0.40 · 7d $2.40 · 1mo $2.40");
     expect(String(buildSessionCostReport("dm:a", { usageDir: dir, now: NOW, locale: "en" }))).not.toContain("API key");
     const summary = buildCostSummary(readCostEntries({ usageDir: dir }));

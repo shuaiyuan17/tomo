@@ -122,7 +122,12 @@ export interface OutgoingMessage {
   text: string;
   /** Optional: message ID to reply to */
   replyTo?: string;
-  /** Optional: file path to send as photo */
+  /**
+   * Optional: file path to send as photo. ABSOLUTE: the senders anchor a
+   * relative `MEDIA:` path at the workspace (anchorAttachmentPath) before it
+   * gets here, and a channel refuses one that is still relative rather than
+   * open it against the daemon's cwd.
+   */
   photo?: string;
   /**
    * Optional: sticker to send. The value is channel-bound and discriminated
@@ -130,7 +135,9 @@ export interface OutgoingMessage {
    * never starts with `/` or `~`) resends a sticker Telegram already hosts; a
    * local image path (always starts with `/` or `~`) sends a native iMessage
    * sticker. Each channel routes its own shape and drops the other — a
-   * file_id is only meaningful on the channel it came from.
+   * file_id is only meaningful on the channel it came from. The senders pass
+   * the value on as written: a file_id must not be touched, and iMessage
+   * refuses a value that is not an absolute or `~` path.
    */
   sticker?: string;
   /**

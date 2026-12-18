@@ -1,4 +1,4 @@
-import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { execFileSync } from "node:child_process";
 import {
   existsSync,
@@ -13,6 +13,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { OUTER_TMPDIR_ENV } from "./setup/run-temp-root.js";
 
 // ---------------------------------------------------------------------------
 // The `sandbox-exec` wrap that lets a private-memory-barred turn keep its
@@ -83,9 +84,15 @@ function resolvedProfile(over: Partial<{ readDirs: string[]; readFiles: string[]
   return { readDirs: [], readFiles: [], writeDirs: [], denyDirs: [], denyPrefixes: [], writeDenyDirs: [], ...over };
 }
 
+// The sandbox is granted the machine's temp dir, as for the daemon (see
+// OUTER_TMPDIR_ENV); the scratch dirs stay in the run's own, which is below it.
+const runTemp = tmpdir();
+beforeAll(() => { vi.stubEnv("TMPDIR", process.env[OUTER_TMPDIR_ENV]); });
+afterAll(() => { vi.unstubAllEnvs(); });
+
 const scratch: string[] = [];
 function scratchDir(prefix: string): string {
-  const dir = realpathSync(mkdtempSync(join(tmpdir(), prefix)));
+  const dir = realpathSync(mkdtempSync(join(runTemp, prefix)));
   scratch.push(dir);
   return dir;
 }
@@ -298,11 +305,13 @@ describe("kernelRealPath", () => {
     expect(kernelRealPath(join(root, "a"))).toBeNull();
   });
 
-  // THE `..` FAIL-OPEN. `fs.realpathSync` folds `..` lexically before following
-  // links; `realpath(3)` — and therefore `open(2)` — applies it after. One `..`
-  // behind a symlink makes them disagree, and the JS answer names a directory the
-  // profile would deny while the kernel opens a different one. Red against the JS
-  // resolver: it returns `<root>/secret`, the kernel opens `<root>/target/secret`.
+  // THE `..` FAIL-OPEN. Before Node 26.15, `fs.realpathSync` folds `..` lexically
+  // before following links; `realpath(3)` — and therefore `open(2)` — applies it
+  // after. One `..` behind a symlink makes them disagree, and the JS answer names a
+  // directory the profile would deny while the kernel opens a different one. Red
+  // against that JS resolver: it returns `<root>/secret`, the kernel opens
+  // `<root>/target/secret`. What the JS resolver itself says is not asserted: it
+  // depends on the Node version.
   it("resolves .. the way the kernel does, not the way the JS resolver does", () => {
     const root = scratchDir("tomo-sbx-dotdot-");
     mkdirSync(join(root, "target", "deep"), { recursive: true });
@@ -316,9 +325,6 @@ describe("kernelRealPath", () => {
     // What the kernel will really open, asked of the kernel's own resolver.
     expect(kernelRealPath(spelled)).toBe(realpathSync.native(spelled));
     expect(kernelRealPath(spelled)).toBe(join(root, "target", "secret"));
-    // And NOT what the JS resolver says, which is the whole point.
-    expect(realpathSync(spelled)).toBe(join(root, "secret"));
-    expect(kernelRealPath(spelled)).not.toBe(realpathSync(spelled));
   });
 
   it("refuses a spelled path containing a .. segment outright", () => {

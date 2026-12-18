@@ -129,6 +129,42 @@ describe("the web's access to sub-sessions", () => {
     await agent.stop();
   });
 
+  it("shows the pull requests a task's own commands opened, in its owner's list only, and keeps what they are called out of the task", async () => {
+    const agent = await boot();
+    const { PullRequestClient } = await import("../src/agent/subsessions/pull-request-client.js");
+    const asked = vi.spyOn(PullRequestClient.prototype, "status").mockImplementation(async (ref) => ({ ok: true, status: { state: "open", ci: "passed", title: "OTHER PEOPLE'S WORDS", additions: 1, deletions: 2, createdAt: Date.now() + ref.number } }));
+    agent.subsessions!.spawn("dm:alex", { title: "Mine", brief: "b" });
+    agent.subsessions!.spawn("telegram:-100", { title: "A group's", brief: "b" });
+    const url = (n: number) => `https://github.com/acme/app/pull/${n}`;
+    const result = (key: string, command: string, output: string) => (agent as unknown as { handleToolResult: (...args: unknown[]) => void })
+      .handleToolResult(key, "Bash", output, false, undefined, { command, startedAt: Date.now() });
+    result("task:s1", "gh pr create --fill", url(1));
+    result("task:s1", "gh pr create --fill", url(1));
+    result("task:s1", "gh pr view 2", url(2));
+    result("task:s2", "gh pr create --fill", url(3));
+    result("dm:alex", "gh pr create --fill", url(4));
+    const web = agent.webSubsessions()!;
+    expect(web.list().tasks.map((t) => [t.id, t.pullRequests])).toEqual([["s1", [{ url: url(1), provider: "github", number: 1 }]]]);
+    agent.subsessionsViewed();
+    const full = { url: url(1), provider: "github", number: 1, state: "open", ci: "passed", title: "OTHER PEOPLE'S WORDS", additions: 1, deletions: 2 };
+    await waitFor(() => expect(web.list().tasks[0].pullRequests).toEqual([full]));
+    expect(web.get("s1")!.pullRequests).toEqual([full]);
+    expect(web.get("s2")).toBeUndefined();
+    // Nobody who may look at the group's task: its link is asked about by nobody.
+    expect(asked.mock.calls.map(([ref]) => ref.number)).toEqual([1]);
+    // One the host says was there long before the call is taken off the task, and off the page.
+    asked.mockImplementation(async () => ({ ok: true, status: { state: "open", createdAt: 1 } }));
+    result("task:s1", "gh pr create --fill", url(5));
+    await waitFor(() => expect(agent.subsessions!.get("s1")!.openedPullRequests!.map((p) => p.url)).toEqual([url(1)]));
+    expect(web.list().tasks[0].pullRequests).toEqual([full]);
+    const { buildTaskSelfTools } = await import("../src/mcp/subsession-tools.js");
+    expect(JSON.stringify(agent.subsessions!.get("s1"))).not.toContain("OTHER PEOPLE");
+    const status = buildTaskSelfTools({ key: "task:s1", service: () => agent.subsessions }).find((tool) => tool.name === "task_status")!;
+    expect(JSON.stringify(await status.handler({}, {} as never))).not.toContain("OTHER PEOPLE");
+    await agent.stop();
+    asked.mockRestore();
+  });
+
   it("Done clears what the report asked exactly as `/s <id> done <report>` does, and only for that report", async () => {
     const agent = await boot();
     agent.subsessions!.spawn("dm:alex", { title: "Mine", brief: "b" });

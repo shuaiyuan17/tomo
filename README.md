@@ -29,7 +29,7 @@ Powered by the Claude Agent SDK, Tomo combines the ability to use files, shell, 
 - **A personality of its own.** Edit `SOUL.md`, `AGENT.md` and `IDENTITY.md` to shape how Tomo behaves.
 - **Privacy-aware group chats.** Separate group sessions, scoped memory and permission controls. See the security section for the trust boundaries and limitations.
 - **Built for continuous operation.** Durable inbound messages, persisted task state and transactional task-report recording support recovery after interruptions.
-- **Yours to extend.** Add MCP servers with managed OAuth, Claude Code plugins and skills, or use LiteLLM for other supported model backends.
+- **Yours to extend.** Add MCP servers with managed OAuth, and Claude Code plugins and skills.
 
 ## Quick start
 
@@ -57,8 +57,8 @@ To use Tomo from your iPhone (Tomo for iOS) or another device, share it privatel
 
 ### Requirements
 
-- **Node.js 22.16+ or 24+** (Node 23 is not supported; Tomo keeps its runtime state in the built-in `node:sqlite`)
-- **A Claude login or an Anthropic API key.** Tomo bundles the Claude Code binary through its Agent SDK dependency, so no separate `claude` install is needed; `tomo init` offers to log in, and `tomo login` (or `/login` in your DM) refreshes it later. [LiteLLM gateways](docs/configuration.md#litellm--chatgpt-subscription-models) support other backends.
+- **Node.js 24 or newer** (Tomo keeps its runtime state in the built-in `node:sqlite`)
+- **A Claude login or an Anthropic API key.** Tomo bundles the Claude Code binary through its Agent SDK dependency, so no separate `claude` install is needed; `tomo init` offers to log in, and `tomo login` (or `/login` in your DM) refreshes it later.
 - **Optionally, a messaging channel** (the web UI works without one):
   - **Telegram** — a bot token from [@BotFather](https://t.me/BotFather)
   - **iMessage** — a Mac with its own iMessage address for Tomo, the [imsg CLI](https://github.com/openclaw/imsg), Full Disk Access and Messages automation. Follow the [iMessage setup guide](docs/imessage-setup.md)
@@ -110,7 +110,8 @@ More: [Channels, sessions and groups](docs/channels.md).
 > **Tomo runs the Claude Agent SDK with permissions bypassed.** In your own DM, the model can do almost anything your user account can: read and write files, run commands, reach the network. Run it on a machine and account you're comfortable giving it, and treat every inbound message, attachment and web page as untrusted input.
 
 - **Group turns are fenced.** `memory/private/` and Tomo's own state (`~/.tomo/data/`) never reach a group. Group Bash runs under a deny-by-default `sandbox-exec` profile; **where that sandbox can't be set up (non-macOS hosts, or a `PreToolUse` hook in workspace settings or a plugin), Bash is withheld on group turns** rather than run unsandboxed. Per-group exceptions and on-demand permission requests: [Permissions and privacy](docs/permissions-and-privacy.md).
-- **`unsandboxed: true` for a group is full trust** — that group's shell can read anything you can.
+- **`groupPolicies` sets what each group may do** (directories, shell, localhost, private memory), and refuses combinations that don't hold ([details](docs/permissions-and-privacy.md#group-policies-grouppolicies)).
+- **`unsandboxed: true` for a group is full trust** — that group's shell can read anything you can. `groupFullAccess` goes further: a listed group gets the same access as your DM, private memory included.
 - **The credential broker (off by default) prevents accidents, not a determined model.** See [what it does not stop](SECURITY.md#credential-broker-what-it-does-not-stop).
 - **`agentProfiles` scope subagents by policy, not a sandbox.** They stop an agent accidentally deleting a checkout; they don't contain one that wants out. An agent type with no profile is unconstrained. See [per-agent scoping](docs/permissions-and-privacy.md#per-agent-permission-scoping-agentprofiles).
 - **The web UI binds to loopback only** and needs the private token in `~/.tomo/web-token`. For remote access use [Tailscale Serve with one exact origin](docs/web-ui.md#private-access-through-tailscale-serve) — never Funnel.
@@ -125,7 +126,7 @@ Trust model and vulnerability reporting: [SECURITY.md](SECURITY.md).
 | `tomo status` / `tomo logs -f` | Is it running, and what is it saying? |
 | `tomo doctor` | Something's off? Checks the login, channels and permissions, and says how to fix each problem |
 | `tomo watch` | Live mission-control TUI (activity feed, vitals, log tail) |
-| `tomo config` | Interactive settings: auth, model, LiteLLM, owner, channels, groups |
+| `tomo config` | Interactive settings: auth, model, owner, channels, groups |
 | `tomo restart` / `tomo stop` | Restart or stop the daemon |
 | `tomo update` | Update to the latest version and restart |
 | `tomo backup` | Back up all Tomo data (`list`, `restore <date>`) |
@@ -157,7 +158,7 @@ Full reference: [docs/configuration.md](docs/configuration.md).
 
 | Doc | What's in it |
 |-----|--------------|
-| [Configuration](docs/configuration.md) | `config.json`, environment variables, MCP servers, plugins, LiteLLM, inbox, steering, observability, files on disk |
+| [Configuration](docs/configuration.md) | `config.json`, environment variables, MCP servers, plugins, inbox, steering, observability, files on disk |
 | [Commands](docs/commands.md) | Every CLI and chat command, with details |
 | [Channels, sessions and groups](docs/channels.md) | Owner session, Telegram, iMessage, group activation, people registry |
 | [Permissions and privacy](docs/permissions-and-privacy.md) | Private memory, group sandbox, permission requests, credential broker, `agentProfiles` |

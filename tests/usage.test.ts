@@ -86,15 +86,6 @@ describe("formatUsageReport", () => {
     expect(report).not.toContain("Sonnet");
   });
 
-  it("appends a gateway caveat when gatewayActive is set", () => {
-    const report = formatUsageReport({
-      five_hour: { utilization: 2, resets_at: "2026-07-28T02:59:59+00:00" },
-      seven_day: { utilization: 36, resets_at: "2026-08-02T14:59:59+00:00" },
-    }, NOW, "max_20x", true);
-    expect(report).toContain("gateway mode active");
-    expect(report).toContain("not necessarily what this session bills to");
-  });
-
   it("adds per-model rows when present and omits disabled extra usage", () => {
     const report = formatUsageReport({
       five_hour: { utilization: 0, resets_at: "2026-07-28T02:59:59+00:00" },
@@ -167,13 +158,12 @@ describe("formatUsageReport with the limits array", () => {
     expect(body[1]).toContain("Weekly");
   });
 
-  it("still appends the extra-usage and gateway-caveat lines under the limits path", () => {
+  it("still appends the extra-usage line under the limits path", () => {
     const report = formatUsageReport({
       limits: LIMITS,
       extra_usage: { is_enabled: true, monthly_limit: 5000, used_credits: 1.5, currency: "USD" },
-    }, NOW, "max", true);
+    }, NOW, "max");
     expect(report).toContain("Extra usage: $1.50 / $5000 this month");
-    expect(report).toContain("gateway mode active");
   });
 
   it("falls back to the legacy five_hour/seven_day windows when limits is empty or absent", () => {
@@ -228,21 +218,6 @@ describe("buildUsageReport", () => {
     expect(report).toBe(
       "📊 API-key auth — no subscription limits. Usage is billed per-token; see console.anthropic.com/settings/usage",
     );
-  });
-
-  it("shows subscription numbers with a gateway caveat under gateway mode", async () => {
-    const report = await buildUsageReport({
-      now: () => NOW,
-      authMethod: "subscription",
-      gatewayActive: true,
-      loadCredentials: async () => CREDS,
-      fetchImpl: (async () => okResponse({
-        five_hour: { utilization: 2, resets_at: "2026-07-28T02:59:59+00:00" },
-        seven_day: { utilization: 36, resets_at: "2026-08-02T14:59:59+00:00" },
-      })) as unknown as typeof fetch,
-    });
-    expect(report).toContain("Session (5h):  2%");
-    expect(report).toContain("gateway mode active");
   });
 
   it("reports a friendly message when no credentials exist", async () => {

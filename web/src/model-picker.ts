@@ -8,10 +8,9 @@ registerNamespace("model", enModel, zhModel);
 /** What the Study's Model page says when a switch is refused, by error code. */
 const MODEL_ERRORS: Record<string, `model:error.${string}`> = {
   turn_in_flight: "model:error.turn_in_flight",
+  summon_active: "model:error.summon_active",
   model_changed: "model:error.model_changed",
   unknown_model: "model:error.unknown_model",
-  gateway_required: "model:error.gateway_required",
-  gateway_unroutable: "model:error.gateway_unroutable",
   owner_dm_only: "model:error.owner_dm_only",
   owner_setup_required: "model:error.owner_setup_required",
   epoch_changed: "model:error.epoch_changed",
@@ -57,6 +56,5 @@ export function effortText(effort: WebModelView["effort"]): string {
     case "session": return i18n.t("model:effort.session", { level: effort.level ?? "" });
     case "global": return i18n.t("model:effort.global", { level: effort.level ?? "" });
     case "sdk-default": return i18n.t("model:effort.sdkDefault");
-    case "not-supported": return i18n.t("model:effort.notSupported");
   }
 }

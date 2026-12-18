@@ -41,7 +41,8 @@ import { OutgoingMediaStore, outgoingImagesDir } from "../../src/web/outgoing-me
 import { buildFilePath, formatFileMarker } from "../../src/channels/fileStore.js";
 import { buildDocumentPath, formatDocumentMarker } from "../../src/channels/documentStore.js";
 import { uploadsDir } from "../../src/web/uploads.js";
-import type { WebPermissionRequest, WebSubsession } from "../../src/web/protocol.js";
+import type { WebPermissionRequest, WebPullRequest, WebSubsession } from "../../src/web/protocol.js";
+import { machineFixture } from "../helpers/machine-fixture.js";
 import { mcpEntryFingerprints } from "../../src/mcp/external-config.js";
 
 const OUT = resolve(process.env.GALLERY_DIR || "test-results/gallery");
@@ -166,7 +167,10 @@ function seedWorkspace(store: SessionStore): string {
     notes: { command: "notes-mcp", args: ["--stdio"], timeout: 30 },
     search: { url: "https://search.example/mcp" },
     weather: { cmd: "weather-mcp" },
-  } }));
+  },
+  // The Study's Groups page: one group with a policy, one still on the older settings, one with none.
+  groupPolicies: { "telegram:-100111": { files: { write: ["~/Projects/trip"], read: ["~/Documents/topo"] }, mcpServers: ["calendar"] } },
+  groupSandbox: { groups: { "telegram:-2": { extraRead: ["~/Documents/books"] } } } }));
 
   // The Study's Todos tab: one item per section, one due, one out of snoozes, one of a group, and a short done log.
   const todos = new TodoStore(resolve(mockConfig.tomoHome, "data", "todos"), DEFAULT_TODOS);
@@ -444,14 +448,18 @@ function fullSubsessions(): { available: true; tasks: WebSubsession[] } {
   const at = (minutesAgo: number) => BASE - minutesAgo * 60_000;
   const sub = (id: string, title: string, rest: Partial<WebSubsession>): WebSubsession =>
     ({ id, title, status: "active", working: false, createdAt: at(90), lastActivityAt: at(2), activeMs: 600_000, revision: 1, writable: true, ...rest });
+  const pr = (number: number, rest: Partial<WebPullRequest>): WebPullRequest => ({ url: `https://github.com/acme/app/pull/${number}`, provider: "github", number, ...rest });
   return { available: true, tasks: [
-    sub("s9", "Tasks rail: titles on their own line, one row style, a mark for every state", { working: true, step: "Shooting the before and after gallery", model: "claude-fable-5-2" }),
-    sub("s8", "Release 1.9: bump, changelog, dependency refresh", { status: "finished", ownerAction: "Review and merge the release PR #731, then publish", reportSeq: 1, endedAt: at(12), model: "claude-sonnet-5" }),
-    sub("s7", "Kyoto in June: flights and the ryokan", { status: "waiting", waitingOn: "owner", step: "Pick the outbound flight" }),
+    sub("s9", "Tasks rail: titles on their own line, one row style, a mark for every state", { working: true, step: "Shooting the before and after gallery", model: "claude-fable-5-2", context: { used: 173_000, max: 400_000 }, pullRequests: [
+      pr(728, { state: "open", ci: "passed", title: "Tasks rail: a mark for every state, and one row style", additions: 412, deletions: 38 }),
+      pr(729, { state: "open", ci: "running", title: "Gallery: a full rail", additions: 596, deletions: 121 }),
+      pr(730, { state: "draft", title: "Docs: the rail's rows", additions: 184, deletions: 9 })] }),
+    sub("s8", "Release 1.9: bump, changelog, dependency refresh", { status: "finished", ownerAction: "Review and merge the release PR #731, then publish", reportSeq: 1, endedAt: at(12), lastActivityAt: at(12), model: "claude-sonnet-5", pullRequests: [pr(731, { state: "open", ci: "failed", title: "Release 1.9", additions: 88, deletions: 12 })] }),
+    sub("s7", "Kyoto in June: flights and the ryokan", { status: "waiting", waitingOn: "owner", lastActivityAt: at(3 * 60), step: "Pick the outbound flight" }),
     sub("s6", "Nightly memory audit", { status: "waiting", waitingOn: "external", background: true, step: "Rebuilding the search index" }),
-    sub("s5", "Watch CI on #729", { status: "waiting", waitingOn: "external", step: "Check back when the run ends" }),
-    sub("s4", "Draft the release notes", { status: "queued", model: "claude-sonnet-5" }),
-    sub("s3", "Rename the session stems", { status: "finished", endedAt: at(40), lastActivityAt: at(40) }),
+    sub("s5", "Watch CI on #729", { pullRequests: [{ ...pr(1709, {}), provider: "gitlab", url: "https://gitlab.com/acme/app/-/merge_requests/1709" }], status: "waiting", waitingOn: "external", lastActivityAt: at(26 * 60), step: "Check back when the run ends" }),
+    sub("s4", "Draft the release notes", { status: "queued", lastActivityAt: at(0), model: "claude-sonnet-5" }),
+    sub("s3", "Rename the session stems", { status: "finished", pullRequests: [pr(701, { state: "merged" }), pr(702, { state: "closed" }), pr(703, { state: "merged" }), pr(704, { state: "merged" }), pr(705, { state: "merged" })], endedAt: at(40), lastActivityAt: at(40) }),
     sub("s2", "Import the legacy todo file", { status: "failed", endedAt: at(55), lastActivityAt: at(55), writable: false }),
     sub("s1", "Old spike: FLIP for task cards", { status: "cancelled", endedAt: at(26 * 60), lastActivityAt: at(26 * 60), writable: false }),
     sub("s0", "Old spike: blur on new messages", { status: "finished", endedAt: at(27 * 60), lastActivityAt: at(27 * 60) }),
@@ -508,6 +516,7 @@ async function boot(options: { conversation: boolean }): Promise<void> {
     mcpOAuth: () => [{ name: "calendar", oauth: "login-required" }],
     mcpReconnect: async () => "reconnected",
     mcpLogin: { start: async () => ({ url: "about:blank#authorize", reused: false }), complete: async () => ({ status: "completed", server: "calendar" }) },
+    groupPolicyPage: theAgent.groupPolicyPage,
     // Writes nothing: the gallery's config.json stays as seeded.
     mcpEdit: (edit) => edit.op === "add" ? { ok: true, names: Object.keys(edit.servers) } : { ok: true, names: [edit.name] },
 
@@ -960,7 +969,7 @@ async function chromeSteps(page: Page, vp: Viewport, theme: Theme): Promise<void
       await snap({ target: group });
     } finally { await group.close(); }
   });
-  for (const tab of ["todos", "memory", "context", "model", "cost", "cron", "mcp", "skills", "config"]) {
+  for (const tab of ["todos", "memory", "context", "model", "cost", "cron", "mcp", "skills", "groups", "config"]) {
     await s("study", tab, async (snap) => {
       await page.goto(`${url}/#study/${tab}`);
       await page.waitForTimeout(900);
@@ -969,6 +978,25 @@ async function chromeSteps(page: Page, vp: Viewport, theme: Theme): Promise<void
       await snap();
     });
   }
+  // The machine's own figures are stood in for: the real ones would differ in every run. Tall enough for the whole page.
+  await s("study", "machine", async (snap) => {
+    await page.route("**/api/v1/machine", (route) => route.fulfill({ json: machineFixture(BASE) }));
+    await page.setViewportSize({ width: VIEWPORTS[vp].width, height: phone ? 1560 : 1180 });
+    try {
+      await page.goto(`${url}/#study/machine`);
+      await page.getByTestId("machine-tomo").waitFor();
+      await snap();
+    } finally { await page.unroute("**/api/v1/machine"); await page.setViewportSize(VIEWPORTS[vp]); }
+  });
+  await s("study", "groups-conflict", async (snap) => {
+    await page.goto(`${url}/#study/groups`);
+    const editor = page.getByTestId("group-editor");
+    await editor.getByRole("button", { name: "More" }).click();
+    await editor.getByRole("switch", { name: "Services on this Mac" }).click();
+    await editor.locator("[data-note=memoryLocalhost]").evaluate((el) => el.scrollIntoView({ block: "center" }));
+    await snap();
+    await page.getByRole("button", { name: "Cancel" }).filter({ visible: true }).first().click();
+  });
   await s("study", "mcp-tools", async (snap) => {
     await page.goto(`${url}/#study/mcp`);
     await page.getByText("3 tools").filter({ visible: true }).first().click();
@@ -1138,6 +1166,20 @@ for (const vp of Object.keys(VIEWPORTS) as Viewport[]) for (const theme of THEME
         await page.getByRole("button", { name: /earlier/ }).filter({ visible: true }).first().click();
         await snap();
       } finally { await page.unroute("**/api/v1/subsessions"); publishTasks(); await page.setViewportSize(VIEWPORTS[vp]); }
+    });
+    await step(page, vp, theme, "tasks", "pullrequests", async (snap) => {
+      const list = fullSubsessions();
+      const detail = { ...list.tasks[0], brief: "One row style for the whole rail.", conversation: [], compactions: [{ at: BASE - 30 * 60_000, by: "auto", before: 366_000, after: 15_000 }] };
+      await page.route("**/api/v1/subsessions", (route) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(list) }));
+      await page.route("**/api/v1/subsessions/s9", (route) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(detail) }));
+      try {
+        await reset(page);
+        await openTasks(page);
+        await page.locator('[data-subsession-row="s9"]').filter({ visible: true }).first().getByRole("button").first().click();
+        await page.getByTestId("subsession-pull-requests").filter({ visible: true }).first().waitFor();
+        await page.waitForTimeout(600);
+        await snap();
+      } finally { await page.unroute("**/api/v1/subsessions/s9"); await page.unroute("**/api/v1/subsessions"); }
     });
     await page.close();
     await step(page, vp, theme, "home", "nowebgl", async (snap) => {

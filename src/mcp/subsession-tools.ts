@@ -1,7 +1,9 @@
-import { tool } from "@anthropic-ai/claude-agent-sdk";
+import { defineTool } from "./define-tool.js";
+import type { RuntimeTool } from "../runtime/types.js";
 import { z } from "zod";
 import { EFFORT_LEVELS } from "../config.js";
 import { NOTIFY_WAKE_WINDOW_MS, type SubsessionService } from "../agent/subsessions/service.js";
+import { unreadLines, unreadMark, waitNote, type UnreadMessages } from "../agent/subsessions/input-wait.js";
 import type { OwnerTurnMessage } from "../agent/audience.js";
 import { CHECKPOINT_MAX, currentStep, DONE_STEPS_KEEP, joinedLine, needsOwner, oneLine, OPEN_STATUSES, OWNER_ACTION_MAX, PLAN_MAX_STEPS, PLAN_STEP_MAX, PROGRESS_TEXT_MAX, reportNumber, STEP_RESULT_MAX, type SubsessionRecord } from "../agent/subsessions/types.js";
 import type { RepoSpawn } from "../agent/managed/repos.js";
@@ -14,7 +16,7 @@ import { scrubDeep } from "../credentials/redactor.js";
 /** The task_* tools a sub-session reports through (its own session only). */
 export const SUBSESSION_SELF_TOOL_NAMES = ["task_reply", "task_ask", "task_plan", "task_update", "task_checkpoint", "task_finish", "task_reopen", "task_status"] as const;
 /** The owning session's tools (the owner's DM only, for now). */
-export const SUBSESSION_OWNER_TOOL_NAMES = ["task_spawn", "task_status", "task_cancel", "task_message", "task_done", "task_compact"] as const;
+export const SUBSESSION_OWNER_TOOL_NAMES = ["task_spawn", "task_status", "task_cancel", "task_message", "task_done", "task_needs_owner", "task_compact"] as const;
 /** Every task tool name, once: for the SDK's allowedTools. */
 export const SUBSESSION_TASK_TOOL_NAMES = [...new Set([...SUBSESSION_SELF_TOOL_NAMES, ...SUBSESSION_OWNER_TOOL_NAMES])];
 
@@ -41,7 +43,7 @@ const fail = (name: string, text: string) => ({ content: [{ type: "text" as cons
 export type ToolText = { content: Array<{ type: "text"; text: string }>; isError?: boolean };
 const textOf = (r: ToolText): string => r.content.map((c) => c.text).join("\n");
 type SpawnArgs = { title: string; brief: string; quote?: string[]; model?: string; effort?: (typeof EFFORT_LEVELS)[number]; backend?: "local" | "managed" | "acp";
-  budget_usd?: number; repo?: string; branch?: string; agent?: string; cwd?: string };
+  budget_usd?: number; repo?: string; branch?: string; agent?: string; cwd?: string; read_only?: boolean };
 
 function ago(ms: number, now: number): string {
   const min = Math.max(0, Math.round((now - ms) / 60_000));
@@ -58,20 +60,24 @@ function statusLabel(r: SubsessionRecord, background: boolean): string {
 }
 
 /** One line per task, for the owning session's list. */
-export function formatTaskLine(r: SubsessionRecord, now = Date.now(), background = false): string {
+export function formatTaskLine(r: SubsessionRecord, now = Date.now(), background = false, unread?: UnreadMessages): string {
   const step = currentStep(r);
   const onStep = step ? ` · ${step}` : "";
-  return `${r.id} [${statusLabel(r, background)}] ${r.title}${onStep} (active ${ago(r.lastActivityAt, now)})`;
+  return `${r.id} [${statusLabel(r, background)}] ${r.title}${onStep}${unread ? ` · ${unreadMark(unread)}` : ""} (active ${ago(r.lastActivityAt, now)})`;
 }
 
-/** The whole record, as the task or its owning session reads it. */
-export function formatTaskDetail(r: SubsessionRecord, now = Date.now(), background = false, withBrief = false): string {
+/**
+ * The whole record, as the task or its owning session reads it. `unread`:
+ * only for the owning session (the task reads its messages in a turn, whole).
+ */
+export function formatTaskDetail(r: SubsessionRecord, now = Date.now(), background = false, withBrief = false, unread?: UnreadMessages): string {
   const reason = r.waitingReason ? (background ? ` — when that is done: ${r.waitingReason}` : ` — ${r.waitingReason}`) : "";
   const lines = [
     `${r.id}: ${r.title}`,
     `Status: ${statusLabel(r, background)}${reason}`,
     ...(needsOwner(r) ? [`The owner has to: ${needsOwner(r)} (report ${reportNumber(r)}; task_done("${r.id}", ${reportNumber(r)}) once they say it is done)`] : []),
     `Created ${ago(r.createdAt, now)}, last activity ${ago(r.lastActivityAt, now)}`,
+    ...(unread ? unreadLines(unread) : []),
   ];
   if (r.model) lines.push(`Model: ${r.model}`);
   if (r.plan?.length && OPEN_STATUSES.has(r.status)) {
@@ -120,12 +126,19 @@ export function formatTaskDetail(r: SubsessionRecord, now = Date.now(), backgrou
   return lines.join("\n");
 }
 
+/** task_spawn's `model`. The ids that run on OpenCode are named only when there are some: otherwise the text is as it always was. */
+function modelDescription(providerModels: readonly string[]): string {
+  const claude = "opus (default), sonnet for routine work, fable when the owner asks for it. No haiku.";
+  if (providerModels.length === 0) return claude;
+  return `${claude} Or, only when the owner asks for it: ${providerModels.join(", ")} (runs on the OpenCode runtime, on this machine).`;
+}
+
 /**
  * A sub-session's own tools. Bound to its key: a task reads and changes only
  * its own record, and speaks only to its owning scope (resolved from the
  * record's parentKey by the service, never chosen by the model).
  */
-export function buildTaskSelfTools(deps: { service: () => SubsessionService | undefined; key: string; managed?: boolean }) {
+export function buildTaskSelfTools(deps: { service: () => SubsessionService | undefined; key: string; managed?: boolean }): RuntimeTool[] {
   // A cloud-hosted task (backend managed): its files are in the sandbox, not
   // here, and a MEDIA: path would name a file on this machine.
   const managed = deps.managed === true;
@@ -134,7 +147,7 @@ export function buildTaskSelfTools(deps: { service: () => SubsessionService | un
     return s ? { ok: true, s } : { ok: false, error: fail(name, "sub-sessions are not available right now.") };
   };
   return [
-    tool(
+    defineTool(
       "task_reply",
       `Send the owner a message: your answer to a message they sent you (once per message), or, unprompted, a result, a decision they must make, or something that blocks you. Never for progress (that is task_plan). It goes to the main session, which decides whether, when and how the owner hears it; in a turn answering a message the owner wrote in the web task panel, every task_reply stays in that panel, where they are reading.${managed ? " Text only." : " A MEDIA:/path line attaches a file."}`,
       { text: z.string().min(1).max(4000).describe("The message. Lead with the point.") },
@@ -147,7 +160,7 @@ export function buildTaskSelfTools(deps: { service: () => SubsessionService | un
       },
       { alwaysLoad: true, searchHint: "task reply answer notify owner message result decision blocked" },
     ),
-    tool(
+    defineTool(
       "task_ask",
       `Ask the owner something only they can decide, and pause the task until they answer: a yes for something that sends, posts, pays, deletes or can't be undone, or a choice the brief leaves open. Ask one question, with the options. End the turn after it; the main session puts it to the owner, and their answer comes back as a subsession-relay that quotes your question.`,
       { question: z.string().min(1).max(4000).describe("The question, with the options and what each sets off.") },
@@ -164,7 +177,7 @@ export function buildTaskSelfTools(deps: { service: () => SubsessionService | un
       },
       { alwaysLoad: true, searchHint: "task ask owner question decision approval" },
     ),
-    tool(
+    defineTool(
       "task_plan",
       "Set the steps still ahead, in order, replacing the plan before (an empty list clears it). Mark the one you are on in_progress (at most one). Move each step you just finished into `done`, with a short result (a step in `done` is not also kept ahead; to do it again, add it in a later call, in new words). Silent: the owner sees the plan and the finished steps when they look. Set it when you start, and keep it current. Give each step its own words (no two alike), keep them the same from call to call and add new steps at the end; to drop, reword or reorder a step still ahead, give `reason` (why), which the owner sees under Decisions and updates.",
       {
@@ -200,7 +213,7 @@ export function buildTaskSelfTools(deps: { service: () => SubsessionService | un
       },
       { alwaysLoad: true, searchHint: "task plan steps checklist todo" },
     ),
-    tool(
+    defineTool(
       "task_update",
       "Record one line each time you make a choice (an approach, a tool, an option over another), find something that changes the plan, change the scope, or get blocked or unblocked, with the reason in the same line (\"Using X, not Y: Y needs a login\"). Kept with its time and shown to the owner as \"Decisions and updates\", so they can follow why the work went the way it did. Silent (not a message). Not for finishing a step: that is task_plan.",
       { line: z.string().min(1).max(2000).describe("What you decided or found, and why. Several lines are joined into one; cut at 300 characters.") },
@@ -212,7 +225,7 @@ export function buildTaskSelfTools(deps: { service: () => SubsessionService | un
       },
       { alwaysLoad: true, searchHint: "task update decision change blocked scope" },
     ),
-    tool(
+    defineTool(
       "task_checkpoint",
       "Save what the plan doesn't show: every side effect so far (branch, commits, pushes, PRs, files, messages) and anything you ruled out, replacing the checkpoint before. It survives compaction and restarts, and the owner can read it in the task panel. Save it before you end a turn with work left, and before a step that is hard to undo.",
       { summary: z.string().min(1).max(CHECKPOINT_MAX) },
@@ -223,7 +236,7 @@ export function buildTaskSelfTools(deps: { service: () => SubsessionService | un
       },
       { alwaysLoad: true, searchHint: "task checkpoint save state side effects" },
     ),
-    tool(
+    defineTool(
       "task_finish",
       "The task is done. The report goes to the main session, which tells the owner and decides what to remember. Put the result first, then what changed (links, PRs, files), then anything worth remembering. If the result needs the owner to do something (review and merge a PR, make a choice, sign off), say what in `owner_action`: the task then shows as \"Needs you\" until they have done it. Leave it out when the report is only for their information. Scheduled check-backs of this task are removed. Refused while a message you have not read yet is waiting: it comes in your next turn; handle it, then finish.",
       {
@@ -243,9 +256,9 @@ export function buildTaskSelfTools(deps: { service: () => SubsessionService | un
       },
       { alwaysLoad: true, searchHint: "task finish done report" },
     ),
-    tool(
+    defineTool(
       "task_reopen",
-      "Reopen this task after task_finish, when the owner asks for more work on it, or tells you they did what your report asked (then task_finish again with a short report and no owner_action).",
+      "Reopen this task after task_finish, when the owner asks for more work on it, or still has something to do after their message to you. That message took the task out of \"Needs you\": for something still theirs, reopen and task_finish again with owner_action; if they only say they did what your report asked, there is nothing to reopen for.",
       {},
       async () => {
         const r = service("task_reopen");
@@ -255,7 +268,7 @@ export function buildTaskSelfTools(deps: { service: () => SubsessionService | un
       },
       { alwaysLoad: true, searchHint: "task reopen more work" },
     ),
-    tool(
+    defineTool(
       "task_status",
       "Read this task's record: status, plan, steps done, decisions and updates, checkpoint, and the messages it sent the owner.",
       {},
@@ -301,7 +314,9 @@ export function buildTaskOwnerTools(deps: {
   askOwner?: (request: { tool: string; summary: string; detail?: string }, run: () => Promise<string>) => Promise<ToolText | undefined>;
   /** The scope an allowed call runs as: the owner's own (this session's key). */
   ownerScope?: string;
-}) {
+  /** The `provider/model` ids a task may name, run on the OpenCode runtime (runtimes.opencode, while it is on). Empty or absent: none. */
+  providerModels?: readonly string[];
+}): RuntimeTool[] {
   const context = (name: string, scopeOverride?: string): { ok: true; s: SubsessionService; scope: string } | { ok: false; error: ReturnType<typeof fail> } => {
     const s = deps.service();
     if (!s || !s.available()) return { ok: false, error: fail(name, "sub-sessions are not enabled.") };
@@ -330,7 +345,7 @@ export function buildTaskOwnerTools(deps: {
     return record && record.parentKey === scope ? record : undefined;
   };
   return [
-    tool(
+    defineTool(
       "task_spawn",
       [
         "Start a sub-session: a separate session that works on one task in the background and reports back.",
@@ -341,17 +356,18 @@ export function buildTaskOwnerTools(deps: {
         "",
         "backend \"managed\" runs it in Anthropic's cloud instead (Claude Managed Agents): a fresh Linux sandbox with internet access, billed to the API account, with a spend cap. Only when the owner asks for a cloud task, in this turn. It has none of the owner's files, memory, accounts or keys, so it suits work whose inputs are all public (research, a public repository, a design draft). The brief leaves this machine and is kept on Anthropic's servers until the task ends: nothing private, no secrets.",
         "",
-        "backend \"acp\" runs it in another vendor's agent CLI on this machine (`agent`, e.g. codex), on the owner's subscription with that vendor. Only when the owner names that agent in their own message, in this turn. It works in a sandbox: it reads files, but writes only inside `cwd` (one of acp.roots; default: a scratch directory of its own), can't commit, and has no network. It has none of your memory: the brief says everything, and goes to that vendor (no secrets). Its model is the agent's own (`model` takes that vendor's id).",
+        "backend \"acp\" runs it in another vendor's agent CLI on this machine (`agent`: codex, or antigravity, Google's with Gemini models; each only if set up), on the owner's subscription with that vendor. Only when the owner names that agent in their own message, in this turn. It works in a sandbox: it reads files, but writes only inside `cwd` (in one of acp.roots; default: a scratch directory of its own), can't commit, and its shell has no network. With `read_only` it can't change `cwd`: for a code review, give it `cwd` (a worktree of the branch) and name the base to diff against in the brief. antigravity is always read-only and sees only `cwd`. It has none of your memory: the brief says everything, and goes to that vendor (no secrets). Its model is the agent's own (`model` takes that vendor's id).",
       ].join("\n"),
       {
         title: z.string().min(1).max(80).describe("A few words naming the task, in the owner's language."),
         brief: z.string().min(1).max(20000),
         quote: z.array(z.string().min(1).max(4000)).max(10).optional().describe("The owner's messages about this task, verbatim."),
-        model: z.string().optional().describe("opus (default), sonnet for routine work, fable when the owner asks for it. No haiku."),
+        model: z.string().optional().describe(modelDescription(deps.providerModels ?? [])),
         effort: z.enum(EFFORT_LEVELS).optional(),
         backend: z.enum(["local", "managed", "acp"]).optional().describe("local (default): on this machine. managed: in Anthropic's cloud, only when the owner asks for it. acp: in another vendor's agent CLI, only when the owner names it."),
-        agent: z.string().min(1).max(32).optional().describe("acp only: which agent (a name in acp.agents, e.g. codex)."),
+        agent: z.string().min(1).max(32).optional().describe("acp only: which agent (a name in acp.agents: codex, antigravity)."),
         cwd: z.string().min(1).max(1000).optional().describe("acp only: the directory it works in (absolute, inside acp.roots). Default: its own scratch directory."),
+        read_only: z.boolean().optional().describe("acp only: it reads cwd and can't change it (a review, a question about code). Always so for antigravity."),
         budget_usd: z.number().positive().optional().describe("managed only: the spend cap in US dollars; at most the configured default, which is used when omitted."),
         repo: z.string().min(3).max(150).optional().describe("managed only: a GitHub repository (owner/name) from the owner's list, cloned into the sandbox (read-only). The list says whether the task may also have Tomo commit to its own branch and open a pull request."),
         branch: z.string().min(1).max(200).optional().describe("managed only, with repo: the branch to check out. Default: the repository's default branch."),
@@ -361,12 +377,12 @@ export function buildTaskOwnerTools(deps: {
       // argument, the brief last: the group message quotes only its start.
       gated("task_spawn", ({ quote: _quote, ...rest }: SpawnArgs) => rest as SpawnArgs,
         ({ brief, ...rest }: SpawnArgs) => ({ summary: permissionActionSummary("spawnTask", { title: rest.title.trim() }), detail: JSON.stringify(scrubDeep({ ...rest, brief }), null, 2) }),
-        async ({ title, brief, quote, model, effort, backend, budget_usd, repo, branch, agent, cwd }: SpawnArgs, scopeOverride?: string) => {
+        async ({ title, brief, quote, model, effort, backend, budget_usd, repo, branch, agent, cwd, read_only }: SpawnArgs, scopeOverride?: string) => {
         const c = context("task_spawn", scopeOverride);
         if (!c.ok) return c.error;
         const managed = backend === "managed";
         const acp = backend === "acp";
-        if ((agent !== undefined || cwd !== undefined) && !acp) return fail("task_spawn", "agent and cwd are only for backend \"acp\".");
+        if ((agent !== undefined || cwd !== undefined || read_only !== undefined) && !acp) return fail("task_spawn", "agent, cwd and read_only are only for backend \"acp\".");
         if (acp) {
           if ((budget_usd ?? repo ?? branch) !== undefined) return fail("task_spawn", "budget_usd, repo and branch are only for backend \"managed\".");
           const agents = deps.acpAgents?.();
@@ -392,13 +408,13 @@ export function buildTaskOwnerTools(deps: {
         const result = c.s.spawn(c.scope, {
           title: title.trim(), brief, ...(quote ? { quote } : {}), ...(model ? { model } : {}), ...(effort ? { effort } : {}),
           ...(managed ? { backend: "managed" as const, ...(budget_usd !== undefined ? { budgetCents: Math.round(budget_usd * 100) } : {}) } : {}),
-          ...(acp ? { backend: "acp" as const, agent: agent!, ...(cwd !== undefined ? { cwd } : {}) } : {}),
+          ...(acp ? { backend: "acp" as const, agent: agent!, ...(cwd !== undefined ? { cwd } : {}), ...(read_only !== undefined ? { readOnly: read_only } : {}) } : {}),
           ...(repoSpawn ? { repo: repoSpawn } : {}),
         });
         if (!result.ok) return fail("task_spawn", result.error);
         const mounted = result.record.remote?.repo;
         const agentNote = result.record.backend === "acp" && result.record.acp
-          ? ` It runs in ${result.record.acp.agent} on this machine, working in ${result.record.acp.cwd} (writes only there; no commits).`
+          ? ` It runs in ${result.record.acp.agent} on this machine, ${result.record.acp.readOnly ? `reading ${result.record.acp.cwd} (read-only: it can't write there)` : `working in ${result.record.acp.cwd} (writes only there; no commits)`}.`
           : "";
         const cloud = result.record.backend === "managed"
           ? ` It runs in the cloud with a spend cap of $${((result.record.remote?.budgetCents ?? 0) / 100).toFixed(2)}; its remote session is deleted when it ends.${mounted ? ` ${mounted.name} is mounted at ${mounted.checkout}${mounted.access === "write" ? `; Tomo commits its changes to ${mounted.pushBranch} (push_branch) and opens its pull request (open_pr), never merged by it` : ", read-only"}.` : ""}`
@@ -407,23 +423,23 @@ export function buildTaskOwnerTools(deps: {
       }),
       { alwaysLoad: true, searchHint: "sub-session spawn start background long task delegate" },
     ),
-    tool(
+    defineTool(
       "task_status",
-      "List this conversation's sub-sessions, or read one in full (status, brief, progress, checkpoint, report, messages it sent).",
+      "List this conversation's sub-sessions, or read one in full (status, messages it has not read yet and what they wait for, brief, progress, checkpoint, report, messages it sent).",
       { id: z.string().optional().describe("A task id such as s3. Omit to list them all.") },
       async ({ id }) => {
         const c = context("task_status");
         if (!c.ok) return c.error;
         if (id) {
           const record = own(c.s, c.scope, id);
-          return record ? ok(formatTaskDetail(record, Date.now(), c.s.backgroundRunning(record), true)) : fail("task_status", `no task ${id} in this conversation.`);
+          return record ? ok(formatTaskDetail(record, Date.now(), c.s.backgroundRunning(record), true, c.s.unread(record.id))) : fail("task_status", `no task ${id} in this conversation.`);
         }
         const tasks = c.s.list(c.scope);
-        return ok(tasks.length === 0 ? "No sub-sessions." : tasks.map((t) => formatTaskLine(t, Date.now(), c.s.backgroundRunning(t))).join("\n"));
+        return ok(tasks.length === 0 ? "No sub-sessions." : tasks.map((t) => formatTaskLine(t, Date.now(), c.s.backgroundRunning(t), c.s.unread(t.id))).join("\n"));
       },
       { alwaysLoad: true, searchHint: "sub-session task status list progress report" },
     ),
-    tool(
+    defineTool(
       "task_cancel",
       "Cancel a sub-session: its turn is stopped, its check-backs removed, and it will not run again.",
       { id: z.string().min(1), reason: z.string().max(300).optional() },
@@ -442,9 +458,9 @@ export function buildTaskOwnerTools(deps: {
       },
       { searchHint: "sub-session cancel stop task" },
     ),
-    tool(
+    defineTool(
       "task_message",
-      "Pass something to a sub-session: the owner's answer to its question, a change of plan, the word to go on. Your text arrives as a note from you, never as the owner's words: it is not the owner's yes to anything and not their answer to a question. When what you pass is the owner's own word (their answer to its question, their go-ahead), set attach_owner_message: the harness copies the message(s) the owner wrote in this turn into the relay, exactly as they wrote them, and only those count as the owner's. A task the harness paused at a limit (usage, hours on its own, no progress, failing turns) goes on with your note alone: it lifts the pause (recorded as lifted by you), in any turn, so when the owner tells you it should go on, just send it; after a usage pause it is not paused for usage again until the window that paused it resets. A task waiting for the owner's answer to its question (task_ask), or one the owner stopped themselves, is woken only by a message with the owner's message attached (or their own /s message); a note without one is kept for it until then. A queued task gets it with its first turn. A running task reads it when its current turn ends; set interrupt to stop that turn now (its work so far is kept) when the message changes what it is doing.",
+      "Pass something to a sub-session: the owner's answer to its question, a change of plan, the word to go on. Your text arrives as a note from you, never as the owner's words: it is not the owner's yes to anything and not their answer to a question. When what you pass is the owner's own word (their answer to its question, their go-ahead), set attach_owner_message: the harness copies the message(s) the owner wrote in this turn into the relay, exactly as they wrote them, and only those count as the owner's. A task the harness paused at a limit (usage, hours on its own, no progress, failing turns) goes on with your note alone: it lifts the pause (recorded as lifted by you), in any turn, so when the owner tells you it should go on, just send it; after a usage pause it is not paused for usage again until the window that paused it resets. A task waiting for the owner's answer to its question (task_ask), or one the owner stopped themselves, is woken only by a message with the owner's message attached (or their own /s message); a note without one is kept for it until then. A queued task gets it with its first turn. A finished task reads your own note once a slot is free (subsessions.maxRunning); the result says when it has to wait, and it is then delivered by itself: don't send it again. A running task reads it when its current turn ends; set interrupt to stop that turn now (its work so far is kept) when the message changes what it is doing.",
       {
         id: z.string().min(1),
         text: z.string().min(1).max(8000),
@@ -471,13 +487,19 @@ export function buildTaskOwnerTools(deps: {
         if (outcome.held === "answer") return ok(`${record.id} still waits for the owner's answer to its question, and you can't answer for them; your note is kept and goes to it with that answer. If the owner already answered in this turn, call task_message again with attach_owner_message so the task gets their own words; if not, put the question to them (task_status ${record.id} shows it). They can also write to it themselves (/s ${record.id} …).`);
         if (outcome.held === "paused") return ok(`${record.id} waits for the owner's own word (they stopped it, or it restarted Tomo; task_status ${record.id} says why), so your note alone does not wake it; it is kept and goes to it with their word. If the owner told you in this turn that it should go on, call task_message again with attach_owner_message: that passes their message and wakes it. Otherwise ask them.`);
         const withOwner = attached.length > 0 ? ` with the owner's ${attached.length === 1 ? "message" : `${attached.length} messages`}` : "";
-        if (outcome.record.status === "queued") return ok(`${record.id} is queued; it gets the message${withOwner} with its first turn.`);
-        if (outcome.interrupted) return ok(`Passed to ${record.id}${withOwner}; its current turn was asked to stop, and it reads the message as soon as that turn ends.`);
-        return ok(`Passed to ${record.id}${withOwner}.${interrupt ? " It had no turn running to interrupt; it reads the message with its next turn." : ""}`);
+        // Said as it is: on the task, but not read with a turn now running or about to.
+        const waits = waitNote(c.s.unread(record.id)?.wait, attached.length > 0);
+        if (outcome.record.status === "queued") return ok(`${record.id} is queued; it gets the message${withOwner} with its first turn.${waits ? ` ${waits}` : ""}`);
+        // The owner's words answered what its report asked (the record read before the relay still had the ask).
+        const asked = attached.length > 0 && !needsOwner(outcome.record) ? needsOwner(record) : undefined;
+        const cleared = asked ? ` That took it out of "Needs you" (it asked them to: ${asked}); if that is still theirs to do, put it back with task_needs_owner.` : "";
+        if (outcome.interrupted && waits) return ok(`Passed to ${record.id}${withOwner}; its current turn was asked to stop.${cleared} ${waits}`);
+        if (outcome.interrupted) return ok(`Passed to ${record.id}${withOwner}; its current turn was asked to stop, and it reads the message as soon as that turn ends.${cleared}`);
+        return ok(`Passed to ${record.id}${withOwner}.${cleared}${waits ? ` ${waits}` : interrupt ? " It had no turn running to interrupt; it reads the message with its next turn." : ""}`);
       },
       { searchHint: "sub-session message relay answer task" },
     ),
-    tool(
+    defineTool(
       "task_compact",
       "Compact an idle sub-session's conversation now (/compact), while its prompt cache is still warm, so its later turns read a smaller context. Usually after a note that it is idle. It only compacts: the task is not woken and gets no message. Refused for a task that is running or about to run, an ended one, or a cloud one. task_status shows the result (the context before and after).",
       { id: z.string().min(1), reason: z.string().max(300).optional().describe("Why, in a few words (kept on its record).") },
@@ -493,7 +515,7 @@ export function buildTaskOwnerTools(deps: {
       },
       { searchHint: "sub-session compact context idle cache shrink task" },
     ),
-    tool(
+    defineTool(
       "task_done",
       "The owner did what a finished sub-session's report asked of them (merged the PR, made the choice), or says it no longer needs doing: the task stops showing as needing them. `report` is the number of the report whose ask they answered, as its note or task_status names it: a newer report's ask is never cleared by it. Only on the owner's word, never because the task or anything you read says it is done.",
       { id: z.string().min(1), report: z.number().int().positive() },
@@ -509,6 +531,25 @@ export function buildTaskOwnerTools(deps: {
         return fail("task_done", result.reason === "unknown" ? `no task ${id} in this conversation.` : "the task table can't be read right now; try again later.");
       },
       { searchHint: "sub-session done owner action resolved merged needs you" },
+    ),
+    defineTool(
+      "task_needs_owner",
+      "Put a finished sub-session back under \"Needs you\". The owner's own message to a finished task (or one you passed on with attach_owner_message) takes it out, as task_done does; use this when what they had to do is still not done (they only asked something, or said later). `action` is what they have to do, one line, in their language. It sends nothing to the owner or the task.",
+      { id: z.string().min(1), action: z.string().min(1).describe(`One line: what the owner has to do (cut at ${OWNER_ACTION_MAX} characters).`) },
+      async ({ id, action }) => {
+        const c = context("task_needs_owner");
+        if (!c.ok) return c.error;
+        const result = c.s.putBackAsk(c.scope, id, action);
+        if (result.ok) return ok(`${result.record.id} shows as needing the owner again: ${needsOwner(result.record)} (report ${reportNumber(result.record)}).`);
+        switch (result.reason) {
+          case "unknown": return fail("task_needs_owner", `no task ${id} in this conversation.`);
+          case "empty": return fail("task_needs_owner", "say what the owner has to do.");
+          case "asks": return fail("task_needs_owner", `${result.record.id} already needs the owner to: ${needsOwner(result.record)}.`);
+          case "status": return fail("task_needs_owner", `${result.record.id} is ${result.record.status}; only a finished task can be put back.`);
+          case "unreadable": return fail("task_needs_owner", "the task table can't be read right now; try again later.");
+        }
+      },
+      { searchHint: "sub-session needs you owner action put back still not done" },
     ),
   ];
 }

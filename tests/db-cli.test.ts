@@ -33,6 +33,7 @@ const { makeSessionStore } = await import("./helpers/session-store-fixtures.js")
 const { runBackupCommand } = await import("./helpers/backup-cli.js");
 const { parsePendingNotesFile } = await import("../src/sessions/pending-notes-store.js");
 const { acquireMaintenanceLock, maintenanceLockPath } = await import("../src/db/lock.js");
+const { acquireOpencodeLock, opencodeRuntimeDir } = await import("../src/runtime/opencode/install.js");
 const { legacyCronJobsPath } = await import("../src/cron/store.js");
 
 const sessionsDir = join(paths.tomoHome, "data", "sessions");
@@ -53,7 +54,7 @@ describe("tomo db check", () => {
     store().setPendingNotes("dm:alice", ["a", "b"]);
     const r = await run(["check"]);
     expect(r.exitCodes).toEqual([]);
-    expect(r.logs.join("\n")).toMatch(/Schema version: 4/);
+    expect(r.logs.join("\n")).toMatch(/Schema version: 10/);
     expect(r.logs.join("\n")).toContain("pending_notes: 2 row(s)");
     expect(r.logs.join("\n")).toContain("integrity_check: ok");
   });
@@ -271,5 +272,25 @@ describe("the maintenance lock", () => {
     }
     expect(existsSync(legacyFile)).toBe(false);
     expect(existsSync(legacyCronJobsPath(dbPath))).toBe(false);
+  });
+
+  it("names a ChatGPT sign-in only when the OpenCode runtime is there and its lock is held too, and is word for word what it was otherwise", async () => {
+    store().setPendingNotes("dm:alice", ["a"]);
+    const path = maintenanceLockPath(paths.tomoHome);
+    const OLD = `Tomo is running, or another maintenance command is (${path} is locked). Stop Tomo first (\`tomo stop\`), or wait for the other command to finish.`;
+    const lock = acquireMaintenanceLock(path);
+    // No runtime: OpenCode's lock held (a first install) changes nothing.
+    const opencodeLock = acquireOpencodeLock(paths.tomoHome);
+    try {
+      expect((await run(["repair"])).errors.join("\n")).toContain(OLD);
+      mkdirSync(opencodeRuntimeDir(paths.tomoHome), { recursive: true });
+      const named = (await run(["repair"])).errors.join("\n");
+      expect(named).toContain(`A ChatGPT sign-in (\`tomo login openai\`) is open, or Tomo is running, or another maintenance command is (${path} is locked).`);
+      opencodeLock?.release();
+      expect((await run(["repair"])).errors.join("\n")).toContain(OLD);
+    } finally {
+      opencodeLock?.release();
+      lock!.release();
+    }
   });
 });

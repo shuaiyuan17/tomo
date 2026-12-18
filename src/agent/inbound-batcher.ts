@@ -12,9 +12,13 @@ export interface InboundItem {
   /** The user transcript entry is already written (a declined web steer
    *  handed back to the queue): processing must not record it again. */
   userRecorded?: boolean;
+  /** The seq of that transcript entry, once written: the turn's own input (a runtime hand-off does not repeat it). */
+  recordedSeq?: number;
   /** Durable-inbox record backing this item (see DurableInbox); absent when the
    *  inbox is off or the write failed and the item lives in memory only. */
   inboxId?: string;
+  /** A group's message that could not run on the owner's session yet: its place in line (deferred-group-turns.ts). */
+  deferredSince?: number;
 }
 
 /**

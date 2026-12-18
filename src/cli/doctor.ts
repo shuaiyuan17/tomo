@@ -23,6 +23,7 @@ import type { McpConnectionStatusRecord } from "../mcp/connection-status-file.js
 import type { OAuthTokenStoreSummary } from "../mcp/oauth-token-summary.js";
 import type { PluginResolution } from "../agent/plugins.js";
 import type { CustomSkillsCheck } from "../workspace/skill-check.js";
+import { opencodeEnabledInRawConfig, opencodeRuntimeStatus, type OpencodeRuntimeStatus } from "../runtime/opencode/install.js";
 
 /** `info`: something doctor cannot check by itself; not counted as a problem. */
 export type CheckStatus = "ok" | "info" | "warn" | "fail";
@@ -57,10 +58,11 @@ export interface DoctorEnv {
   /** Darwin kernel major version (macOS 14 = 23); null elsewhere. */
   darwinMajor: number | null;
   configIssues: readonly string[];
+  /** `retiredConfigNotice()`: settings still in the config that no longer do anything. */
+  retiredConfigNotice?: string;
   authMethod: string;
   /** Why the configured Anthropic authentication can't work, or null. */
   authError: string | null;
-  liteLlmConfigured: boolean;
   owner: OwnerConfig | undefined;
   telegramToken: string | undefined;
   imessageEnabled: boolean;
@@ -97,6 +99,8 @@ export interface DoctorEnv {
   plugins?: () => PluginResolution[];
   /** The owner's own skills in <workspace>/.claude/skills/. */
   customSkills?: () => CustomSkillsCheck;
+  /** The installed OpenCode runtime. Set only when config.json has `runtimes.opencode.enabled: true`. */
+  opencodeRuntime?: () => OpencodeRuntimeStatus;
 }
 
 
@@ -111,11 +115,13 @@ export async function runDoctorChecks(env: DoctorEnv): Promise<CheckResult[]> {
   // Node
   add(nodeSupported(env.nodeVersion)
     ? { name: "Node.js", status: "ok", detail: env.nodeVersion }
-    : { name: "Node.js", status: "fail", detail: `${env.nodeVersion} is not supported (needs 22.16+ or 24+)`, fix: "Install Node 24 (brew install node@24), then reinstall Tomo: npm install -g tomo-ai" });
+    : { name: "Node.js", status: "fail", detail: `${env.nodeVersion} is not supported (needs 24 or newer)`, fix: "Install Node 24 (brew install node@24), then reinstall Tomo: npm install -g tomo-ai" });
 
   // Config
   add(env.configIssues.length === 0
-    ? { name: "Config", status: "ok", detail: "valid" }
+    ? env.retiredConfigNotice
+      ? { name: "Config", status: "warn", detail: env.retiredConfigNotice, fix: "Remove the setting from ~/.tomo/config.json (or the environment); Tomo runs the same without it" }
+      : { name: "Config", status: "ok", detail: "valid" }
     : { name: "Config", status: "fail", detail: env.configIssues[0] + (env.configIssues.length > 1 ? ` (and ${env.configIssues.length - 1} more)` : ""), fix: "Fix the value in ~/.tomo/config.json, or change it with `tomo config`" });
 
   // Claude
@@ -131,9 +137,7 @@ export async function runDoctorChecks(env: DoctorEnv): Promise<CheckResult[]> {
     const auth = await env.claudeAuth();
     if (auth.kind === "logged-in") add({ name: "Claude", status: "ok", detail: "a stored login was found (not checked with Anthropic)" });
     else if (auth.kind === "logged-out") {
-      add(env.liteLlmConfigured
-        ? { name: "Claude", status: "warn", detail: "not signed in; fine only if every model goes through LiteLLM", fix: "Run `tomo login` if Tomo should also use Claude" }
-        : { name: "Claude", status: "fail", detail: "no stored Claude login found, so Tomo can't answer", fix: "Run `tomo login`" });
+      add({ name: "Claude", status: "fail", detail: "no stored Claude login found, so Tomo can't answer", fix: "Run `tomo login`" });
     } else if (auth.kind === "missing") {
       add({ name: "Claude", status: "fail", detail: `Tomo's Claude Code program did not run (${auth.detail})`, fix: "Reinstall Tomo: npm install -g tomo-ai" });
     } else {
@@ -254,6 +258,8 @@ export async function runDoctorChecks(env: DoctorEnv): Promise<CheckResult[]> {
   if (plugins) add(plugins);
   const skills = skillsCheck(env);
   if (skills) add(skills);
+  const opencode = opencodeRuntimeCheck(env);
+  if (opencode) add(opencode);
 
   if (!env.telegramToken && !env.imessageEnabled && !env.webEnabled) {
     add({ name: "Channels", status: "fail", detail: "no channel, and the web UI is off", fix: "Run `tomo init`, or turn a channel on in `tomo config` → Channels" });
@@ -392,6 +398,36 @@ export function skillsCheck(env: DoctorEnv): CheckResult | null {
   };
 }
 
+/** The OpenCode runtime: installed, and the version this Tomo runs on. Null unless the owner turned it on. */
+export function opencodeRuntimeCheck(env: DoctorEnv): CheckResult | null {
+  const status = env.opencodeRuntime?.();
+  if (!status) return null;
+  const name = "OpenCode runtime";
+  const fix = "Run `tomo runtime install opencode`, then `tomo restart`";
+  switch (status.state) {
+    case "installed": return { name, status: "ok", detail: `@opencode/sdk ${status.version}` };
+    case "missing": return { name, status: "warn", detail: "runtimes.opencode is on, but the runtime is not installed", fix };
+    case "outdated": return { name, status: "warn", detail: `@opencode/sdk ${status.version} is installed, and this Tomo needs ${status.pinned}`, fix };
+    case "broken": return { name, status: "warn", detail: `the install is not usable (${status.detail})`, fix };
+  }
+}
+
+/**
+ * What `tomo doctor` reads for the OpenCode line, from config.json as written.
+ * Undefined, so no line at all, unless `runtimes.opencode.enabled` is on as
+ * the daemon reads it (`true`, or "yes"/"on"/"true"/"1"); a config that
+ * cannot be read is the Config line's to report.
+ */
+export function opencodeRuntimeProbe(readConfig: () => string, status: () => OpencodeRuntimeStatus): (() => OpencodeRuntimeStatus) | undefined {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(readConfig());
+  } catch {
+    return undefined;
+  }
+  return opencodeEnabledInRawConfig(raw) ? status : undefined;
+}
+
 function describeSeen(state: string): string {
   return state === "failed" ? "failing to connect" : state === "needs-auth" ? "waiting for sign-in" : state === "pending" ? "connecting" : state === "disabled" ? "turned off" : "connected";
 }
@@ -477,7 +513,7 @@ export async function claudeLoginState(
 async function realDoctorEnv(): Promise<DoctorEnv> {
   const { execFile } = await import("node:child_process");
   const { release } = await import("node:os");
-  const { config, configIssues, imessageConfigured } = await import("../config.js");
+  const { config, configIssues, imessageConfigured, retiredConfigNotice } = await import("../config.js");
   const { resolveClaudeExecutable } = await import("../agent/claude-login.js");
   const { readClaudeCredentials } = await import("../agent/usage-credentials.js");
   const { isRecordedProcessLive, readPidFileRecord } = await import("./pidfile.js");
@@ -493,6 +529,8 @@ async function realDoctorEnv(): Promise<DoctorEnv> {
   const { mcpOAuthTokenStorePath } = await import("../mcp/oauth.js");
   const { inspectPlugins } = await import("../agent/plugins.js");
   const { inspectCustomSkills } = await import("../workspace/skill-check.js");
+  const { readFileSync } = await import("node:fs");
+  const opencodeRuntime = opencodeRuntimeProbe(() => readFileSync(join(config.tomoHome, "config.json"), "utf-8"), () => opencodeRuntimeStatus(config.tomoHome));
   // Read the pid file without the lock or stale-file cleanup `tomo status` does: doctor writes nothing.
   const pidRecord = readPidFileRecord();
   const daemonPid = pidRecord && isRecordedProcessLive(pidRecord) ? pidRecord.pid : null;
@@ -503,9 +541,9 @@ async function realDoctorEnv(): Promise<DoctorEnv> {
     platform: process.platform,
     darwinMajor: process.platform === "darwin" ? Number(release().split(".")[0]) : null,
     configIssues,
+    retiredConfigNotice: retiredConfigNotice(),
     authMethod: config.auth.method,
     authError: config.auth.error,
-    liteLlmConfigured: config.litellm !== null,
     owner: config.owner,
     telegramToken: config.telegramToken || undefined,
     imessageEnabled: imessageConfigured(config),
@@ -540,6 +578,7 @@ async function realDoctorEnv(): Promise<DoctorEnv> {
     // The same arguments as the session start (sdk-options.ts), so doctor shows what a session would load.
     plugins: () => inspectPlugins(config.plugins ?? [], undefined, config.tomoHome || undefined),
     customSkills: () => inspectCustomSkills(join(config.workspaceDir, ".claude", "skills")),
+    ...(opencodeRuntime ? { opencodeRuntime } : {}),
   };
 }
 

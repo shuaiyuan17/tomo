@@ -16,7 +16,7 @@ Search open and closed issues and PRs before starting. The tracker sometimes lag
 
 ## Development setup
 
-Requires Node 22.12 or newer and a [Claude Code](https://claude.com/claude-code) login for live runs.
+Requires Node 24 or newer and a [Claude Code](https://claude.com/claude-code) login for live runs.
 
 ```bash
 git clone https://github.com/shuaiyuan17/tomo.git && cd tomo
@@ -34,7 +34,7 @@ npm test                 # vitest, full suite
 npx vitest run tests/<file>   # one file; shared fixtures live in tests/helpers/
 ```
 
-CI runs the build and the tests on Node 22, 24, and 26, and lint and the test type-check on one of them. Runtime data (config, sessions, logs, workspace) lives under `~/.tomo/`, so a dev run shares state with an installed Tomo on the same machine; run `tomo backup` first if that matters to you.
+CI runs the build and the tests on Node 24 and 26, and lint and the test type-check on one of them. Runtime data (config, sessions, logs, workspace) lives under `~/.tomo/`, so a dev run shares state with an installed Tomo on the same machine; run `tomo backup` first if that matters to you.
 
 ## Code conventions
 

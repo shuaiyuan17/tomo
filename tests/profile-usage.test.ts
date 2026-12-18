@@ -25,7 +25,7 @@ describe("usage across the owner's Claude profiles", () => {
     vi.useFakeTimers({ now });
     const monitor = profiles(both(13, 100), both(14, 21));
     await monitor.refresh();
-    expect(profileUsageReport(monitor, false)).toMatch(/primary · limit reached[\s\S]*13%[\s\S]*100%[\s\S]*backup · next turn[\s\S]*14%[\s\S]*21%/);
+    expect(profileUsageReport(monitor)).toMatch(/primary · limit reached[\s\S]*13%[\s\S]*100%[\s\S]*backup · next turn[\s\S]*14%[\s\S]*21%/);
     expect(profileQuotaReading(monitor)).toEqual({ window: "weekly", percent: 21, resetsAt: reset + 1_000_000 });
     const refresh = vi.spyOn(monitor, "refresh");
     const get = profileWebUsage(monitor);
@@ -43,7 +43,7 @@ describe("usage across the owner's Claude profiles", () => {
   it("distinguishes unknown from full and waits for the earliest profile that could recover", async () => {
     const unknown = profiles(undefined, both(10, 12));
     await unknown.refresh();
-    expect(profileUsageReport(unknown, false)).toContain("primary · usage unknown");
+    expect(profileUsageReport(unknown)).toContain("primary · usage unknown");
     // An unreadable primary no longer blocks: new work goes to the readable account.
     expect(profileQuotaReading(unknown)).toEqual({ window: "weekly", percent: 12, resetsAt: reset + 1_000_000 });
     expect(profileUsageViews(unknown)[0].windows[0].percent).toBeNull();

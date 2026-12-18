@@ -6,10 +6,12 @@ import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { Text } from "./markdown.js";
 import { FileCard, MessageBody, ReplyQuote } from "./message-body.js";
+import { LinkCards, useHiddenLinks } from "./link-cards.js";
 import { channelLabel, messageDateTime, messageTime } from "./message-meta.js";
 import { awaitingOwner, historyBadge, pendingLabel, readReceipt, type ReadReceipt } from "./pending.js";
 import { parseTapback, quoteFor, reactionKind, type ShownReaction } from "./reactions.js";
 import { ReadReceiptMark } from "./read-receipt.js";
+import { sentPictures } from "./sent-pictures.js";
 import { findQuoted, messageText, parseReply, type ReplyContext } from "./reply.js";
 import { parseSendMarker, sendMarkerLabel, type SendMarker } from "./send-marker.js";
 import { formatSize } from "./uploads.js";
@@ -103,7 +105,7 @@ function OwnBubble({ receipts, receipt, agent, className, children }: { receipts
     {receipts && <ReadReceiptMark receipt={receipt} agent={agent} />}</div>;
 }
 
-const bubblePadding = "min-w-0 rounded-2xl bg-secondary py-3.5 pr-7 pl-5 max-phone:py-3 max-phone:pr-6 max-phone:pl-4";
+const bubblePadding = "min-w-0 rounded-2xl bg-secondary py-3.5 pr-7 pl-5 ring-1 ring-foreground/[0.045] ring-inset max-phone:py-3 max-phone:pr-6 max-phone:pl-4";
 /** A participant's bubble in a group: under its header, on the left. */
 const userBubble = cn(bubblePadding, "rounded-tl-md");
 /** The owner's bubble on the right, its small corner at the bottom right (toward the meta line under it). */
@@ -124,7 +126,7 @@ function OwnerColumn({ bubble, pills, meta, after }: { bubble: ReactNode; pills:
     <div data-slot="owner-bubble" className="flex min-w-0 max-w-full flex-col items-end">
       {bubble}
       {pills}</div>
-    <div data-slot="owner-meta" className="mt-1 flex min-h-4 items-center justify-end gap-2 tracking-[0.02em] text-[11px] text-muted-foreground">{meta}</div>
+    <div data-slot="owner-meta" className="mt-1 flex min-h-4 items-center justify-end gap-2 tracking-[0.02em] text-[11px] text-muted-foreground [&>[data-slot=badge]]:-my-[3px]">{meta}</div>
     {after}</div>;
 }
 
@@ -195,7 +197,7 @@ export const RecordedMessage = memo(function RecordedMessage(props: RecordedMess
     {silent
       // A turn that ended without a reply (silent by choice, or stopped): said plainly, not as the agent's words.
       ? <p className="m-0 font-sans text-[12.5px] text-muted-foreground">{i18n.t("chat:message.noReply")}</p>
-      : <MessageBody body={body} reply={reply} sessionId={sessionId} onQuote={onQuote} thinking={message.role === "assistant" ? "joined" : undefined} />}</div>;
+      : <MessageBody body={body} reply={reply} sessionId={sessionId} onQuote={onQuote} sent={user ? sentPictures(message.requestId) : undefined} thinking={message.role === "assistant" ? "joined" : undefined} />}</div>;
   const badges = <>
     {/* A message Tomo sent on its own needs no label (it reads like any other); one relayed from another conversation says where from. */}
     {sent?.kind === "summoned" && <Badge variant="outline" className={metaBadge} title={sendMarkerLabel(sent)}><span className="truncate">{sendMarkerLabel(sent)}</span></Badge>}
@@ -237,6 +239,7 @@ export const PendingMessage = memo(function PendingMessage({ request, sent, reac
   agent: string; writable: boolean; sessionId: string; actions: RowActions;
 }) {
   useTranslation("chat");
+  const hide = useHiddenLinks(request.text ?? "");
   const interruptedActions = <InterruptedActions request={awaitingOwner(request) ? request : undefined} agent={agent} writable={writable} confirming={confirming} actions={actions} />;
   const quote = request.reply?.text.replace(/\s+/g, " ").trim() || null;
   if (request.reply?.reaction) return <article className="message user tapback mx-auto mb-5 max-w-[740px]" data-request-id={request.requestId}>
@@ -244,6 +247,7 @@ export const PendingMessage = memo(function PendingMessage({ request, sent, reac
       meta={<Badge variant="outline" className={cn(metaBadge, "shrink-0")}>{pendingLabel(request)}</Badge>} /></OwnerTapback>
     {interruptedActions}</article>;
   const files = sent?.files ?? (request.files ?? []).map((file): { name: string; size?: number } => ({ name: file.name, size: file.size }));
+  const sizes = sentPictures(request.requestId);
   // Laid out as the recorded message will be (MessageBody in the bubble: the quote, the pictures, the
   // files, then the text), so nothing moves when the transcript takes over.
   const media = <>
@@ -251,17 +255,17 @@ export const PendingMessage = memo(function PendingMessage({ request, sent, reac
     {!sent?.images && request.images?.length ? <MessageBody sessionId={sessionId}
       body={`[Sent ${request.images.length === 1 ? "an image" : `${request.images.length} images`}, saved to: ${request.images.join(", ")}]`} /> : null}
     {sent?.images && <div className="my-1.5 flex flex-wrap gap-2">{sent.images.map((src, i) =>
-      <span key={i} className="max-w-full overflow-hidden rounded-xl border bg-muted/40"><img src={src} alt={i18n.t("chat:image.alt")} className="block max-h-[280px] max-w-[min(280px,100%)] object-contain" /></span>)}</div>}
+      <span key={i} className="max-w-full overflow-hidden rounded-xl border bg-muted/40"><img src={src} alt={i18n.t("chat:image.alt")} width={sizes?.[i]?.width} height={sizes?.[i]?.height} className="block max-h-[280px] max-w-[min(280px,100%)] object-contain" /></span>)}</div>}
     {files.length > 0 && <div className="my-1.5 flex flex-wrap gap-2">
       {files.map((file, i) => <FileCard key={i} name={file.name} size={file.size === undefined ? undefined : formatSize(file.size)} />)}</div>}
   </>;
   const hasMedia = !!(sent?.images?.length || request.images?.length || files.length);
   // This tab's sends are the owner's, in their own conversation (groups are read-only): on the right.
   return <article className="message user mx-auto mb-4 max-w-[740px]" data-request-id={request.requestId}>
-    <OwnerColumn bubble={<OwnBubble receipts={receipts} receipt={readReceipt(request.requestId, [request])} agent={agent} className="max-w-full">{request.text || hasMedia ? <div className={cn("markdown opacity-80", ownerBubble)}>
+    <OwnerColumn bubble={<OwnBubble receipts={receipts} receipt={readReceipt(request.requestId, [request])} agent={agent} className="max-w-full">{request.text || hasMedia ? <div className={cn("markdown", ownerBubble)}>
       {request.reply && <ReplyQuote reply={{ verb: "replying", excerpt: quote, truncated: false }} />}
       {media}
-      {request.text && <Text breaks>{request.text}</Text>}</div> : null}</OwnBubble>}
+      {request.text && <><Text breaks hide={hide}>{request.text}</Text><LinkCards text={request.text} /></>}</div> : null}</OwnBubble>}
       pills={<ReactionPills reactions={reactions} agent={agent} className="relative z-[1] -mt-2.5 ml-3 max-w-[calc(100%-0.75rem)] self-start" />}
       meta={<><Badge variant="outline" className={metaBadge}>{pendingLabel(request)}</Badge><span>{channelLabel("web")}</span></>}
       after={interruptedActions} /></article>;

@@ -1,4 +1,5 @@
-import { tool as sdkTool } from "@anthropic-ai/claude-agent-sdk";
+import { defineTool } from "./define-tool.js";
+import type { RuntimeTool } from "../runtime/types.js";
 import { z } from "zod";
 import { CONTENT_FILE_REFUSAL, LIST_MAX_ENTRIES, MemoryStore, MemoryToolError, SUBSESSION_WRITE_FOLDER, type MemoryAccess } from "../memory/store.js";
 import { CONTENT_FILE_MAX_BYTES } from "../memory/content-file.js";
@@ -16,8 +17,8 @@ export const MEMORY_TOOL_NAMES = [...MEMORY_READ_TOOL_NAMES, ...MEMORY_WRITE_TOO
  * `if_version` or `create`) on first use. The eight schemas are about 5.3 KB of JSON, roughly 1.5k tokens
  * a turn, almost all of it in the cached prefix.
  */
-const tool: typeof sdkTool = (name, description, schema, handler, extras) =>
-  sdkTool(name, description, schema, handler, { ...extras, alwaysLoad: true });
+const tool: typeof defineTool = (name, description, schema, handler, extras) =>
+  defineTool(name, description, schema, handler, { ...extras, alwaysLoad: true });
 
 /**
  * The memory tools, on the `tomo-internal` server: the one way the agent
@@ -40,7 +41,7 @@ export function buildMemoryTools(deps: { store: () => MemoryStore; access: () =>
    * refusal stands).
    */
   askOwner?: (request: { tool: string; summary: string; detail?: string }, run: () => Promise<string>) => Promise<ToolText | undefined>;
-}) {
+}): RuntimeTool[] {
   const ok = (text: string) => ({ content: [{ type: "text" as const, text }] });
   const failed = (name: string, err: MemoryToolError) => ({ content: [{ type: "text" as const, text: `${name} failed: ${err.message}` }], isError: true });
   const run = (name: string, fn: () => string) => {

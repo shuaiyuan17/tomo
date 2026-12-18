@@ -6,9 +6,10 @@ export const common = {
   action: { cancel: "Cancel", reload: "Reload" },
   state: { loading: "Loading…" },
   format: { unitPair: "{{first}} {{second}}", separator: " · ", range: "{{from}} – {{to}}", listSeparator: ", " },
-  chunk: { failed: "{{what}} didn't load. Reload the page to try again.", screen: "The screen view" },
+  chunk: { failed: "{{what}} didn't load. Reload the page to try again.", waiting: "Still loading. Tomo may be restarting; this page keeps trying.", screen: "The screen view" },
   connection: { live: "Connected", locked: "Access link required", connecting: "Connecting…", reconnecting: "Reconnecting…" },
   header: {
+    permissions: "This group's permissions",
     menu: "Menu", menuLabel: "Menu: conversations, the Study, usage and theme", homeLink: "Tomo home",
     chat: "Conversation beside the room", chatUnread: "Conversation beside the room, new message",
     tasks: "Tasks", tasksRunning_one: "Tasks, {{count}} running", tasksRunning_other: "Tasks, {{count}} running",

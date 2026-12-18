@@ -38,11 +38,6 @@ Before direct edits, copy `~/.tomo/config.json` to `~/.tomo/config.json.bak`. Ch
   "sessionModelOverrides": {
     "dm:alice": "claude-opus-5-5"
   },
-  "litellm": {
-    "mode": "chatgpt-subscription",
-    "baseUrl": "http://localhost:4000",
-    "apiKey": "sk-tomo-local"
-  },
   "mcpServers": {
     "github-copilot": {
       "type": "http",
@@ -75,8 +70,8 @@ Before direct edits, copy `~/.tomo/config.json` to `~/.tomo/config.json.bak`. Ch
 
 | Field | Type | Allowed values / notes |
 |---|---|---|
-| `model` | string | Claude model IDs/aliases, or a LiteLLM `provider/model` name such as `chatgpt/gpt-5.5`. Default model for every session. |
-| `effort` | string | Optional. `"low"`, `"medium"`, `"high"`, `"xhigh"` or `"max"`: the reasoning effort every session starts with. Unset = the SDK uses the model's default. On a Claude model without effort support, or without that level, the CLI downgrades it (`max` runs as `high`) or sends none; it is not sent to a LiteLLM `provider/model`. **Read at session start only** — `tomo restart` (or a `/model` switch, which restarts that session) applies a change. |
+| `model` | string | Claude model IDs/aliases. Default model for every session. |
+| `effort` | string | Optional. `"low"`, `"medium"`, `"high"`, `"xhigh"` or `"max"`: the reasoning effort every session starts with. Unset = the SDK uses the model's default. On a Claude model without effort support, or without that level, the CLI downgrades it (`max` runs as `high`) or sends none. **Read at session start only** — `tomo restart` (or a `/model` switch, which restarts that session) applies a change. |
 | `city` | string \| null | Any city name (e.g. `"Seattle"`). Used for weather in continuity pings. `null` or missing = no weather. |
 | `continuity` | boolean | `true` / `false`. Enables periodic proactive heartbeats. Off by default. |
 | `continuityIntervalMinutes` | number | Optional. Minutes between scheduled continuity heartbeats. Default `55`; minimum `1`. Ignored for manual `tomo continuity` triggers. |
@@ -96,50 +91,24 @@ Before direct edits, copy `~/.tomo/config.json` to `~/.tomo/config.json.bak`. Ch
 | `identities` | array | Legacy, read-only for compatibility: one identity is read as the owner; with several, `web.ownerIdentity` (else the first) is. Do not add or edit it — write `owner`. `replyPolicy` is ignored: replies go to the channel the owner last used. |
 | `sessionModelOverrides` | object | `{ sessionKey: modelId }` — per-session model override, takes precedence over top-level `model`. Keys are session keys (`dm:alice`, `telegram:12345`, etc.). Written by `/model <name>` for the current chat and by the `tomo config` Sessions menu. |
 | `sessionEffortOverrides` | object | `{ sessionKey: effort }` — per-session `effort`, takes precedence over top-level `effort`. Same levels and keys as above. Edited by hand only. Moves with the session when a legacy owner session is adopted into `dm:`. The web Model page shows each conversation's effective effort and its source. |
-| `litellm.mode` | string | Optional mode label. `"anthropic-compatible"` (default) is a generic proxy; `"chatgpt-subscription"` is the tested OpenAI/ChatGPT subscription path through LiteLLM. Also settable with `TOMO_LITELLM_MODE`. |
-| `litellm.baseUrl` | string | Optional LiteLLM proxy base URL, e.g. `http://localhost:4000`. When set, Tomo still uses Claude Agent SDK but sends SDK model calls to the proxy via `ANTHROPIC_BASE_URL`. |
-| `litellm.apiKey` | string | LiteLLM proxy key sent as `ANTHROPIC_API_KEY`. This is the proxy key, not an Anthropic key. For ChatGPT subscription models, LiteLLM owns the OAuth device flow and token storage. |
 | `maxTurns` | number | **Deprecated, ignored.** Turns are not capped (main session or sub-session); an old config that sets it (or `subsessions.maxTurns`, or `TOMO_MAX_TURNS`) still starts, and the log warns once at startup. Safe to delete. |
 | `steering` | boolean | Optional. Default `true`. User messages that arrive while a turn is in flight bypass the per-session queue and are injected at the next tool-call boundary. If the current turn has no boundary left, the message runs as a follow-up turn. Cron, continuity, and other system-originated turns still queue normally. Set `false` or `TOMO_STEERING=false` to keep mid-turn messages queued behind the active turn. |
 | `showThinking` | boolean | Optional. Default `false`. Deliver the model's `thinking` content blocks to the chat alongside its reply, each prefixed with `💭`. Purely a content-block-type decision — outbound text is never pattern-matched. When the flag is OFF the SDK runs thinking `display: "omitted"`, which leaves thinking blocks empty, and any thinking block is dropped — not delivered, not recorded in the transcript. When a NON-EMPTY one is dropped (an empty one is the normal case and is ignored), what happens next depends on what follows it: if the model then ships a `text` block, nothing more is done; if it makes a tool call, the model is told after that tool batch that its last message did not reach the user, so it can write one as its reply (never on a sub-session, whose text is not delivered by design); if the turn simply ends on the dropped block, the harness runs one follow-up turn saying the same, delivered to the same chat (not for silent housekeeping/heartbeat turns, steered-in messages, or such a follow-up turn itself — at most one repair per dropped block). A turn whose only content was a dropped thinking block is silent rather than sending the "I'm not sure how to respond" fallback. Also settable with `TOMO_SHOW_THINKING`. **Read at session start only.** The flag also sets the SDK's thinking `display` (`omitted` when off, `summarized` when on), and that is fixed when the session spawns — changing it mid-session takes effect on the next session, so run `tomo restart` to apply it now. |
 | `mcpServers` | object | External MCP servers keyed by server name. Supports stdio (`command`, `args`, `env`), HTTP (`type: "http"`, `url`, `headers`), and SSE (`type: "sse"`, `url`, `headers`). Environment variables like `${HOME}` expand in `url`, `headers`, `env`, and `args`. |
 | `mcpServers.<name>.oauth` | object | Optional harness-managed OAuth for HTTP/SSE MCP servers. Supports `authorizationServer` (optional; omitted = discover from the MCP server), `clientId` (optional if dynamic registration is available), `scopes`, `tokenStoreKey`, `redirectUri`, and `clientName`. Tokens are stored outside agent context in `workspace/secrets/mcp-oauth.json` (`0600`). |
 | `plugins` | array | Claude Code plugins loaded into every session. Entries: local plugin-root paths (`~/x`, `./x` — relative resolves against `~/.tomo`), CLI-installed refs (`name` or `name@marketplace` from `claude plugin install`, resolved via `~/.claude/plugins/installed_plugins.json` at session spawn), or `{ "path"\|"name", "skipMcpDiscovery" }` objects. Shape errors refuse startup like any config field; resolution failures (uninstalled, deleted, ambiguous) log a warning and skip the entry. |
+| `groupPolicies` | object | Optional. What one group may do, by group session key: `{ "preset"?: "sandboxed"\|"work"\|"unsandboxed"\|"owner", "files"?: { "read", "write", "deny" }, "shell"?: "off"\|"sandboxed"\|"unsandboxed", "localhost"?: bool, "apps"?: bool, "privateMemory"?: "blocked"\|"not-loaded"\|"open", "outside"?: "ask"\|"refuse" }`. Settings that contradict each other are refused with the two named; so is a group also named in one of the three older settings below. Applies from the group's next tool call (preset `owner`: after a restart). `"work"` needs the project directories in `files.write`. `"blocked"` does NOT hold MCP servers: every configured one is in every group chat, outside the sandbox; say so when the owner asks what "blocked" covers. Only the owner may ask for a change here. |
 | `groupShellAllowlist` | string[] | Optional. Group session keys (`telegram:-100…`, `imessage:any;+;chat…`) whose Bash calls skip the `sandbox-exec` wrapper and run unsandboxed, as in the owner's DM — also while that group is summoned into the owner's session. The `Read`/`Grep`/`Glob`/`MEDIA:` guards for `memory/private/` still apply. Only for groups the owner fully trusts. |
-| `mcpAllowedTools` | string[] | Auto-allowed external MCP tools. If omitted, Tomo defaults to `mcp__<server>__*` for every configured external server. Set this to narrow tool access, e.g. `["mcp__github__list_issues"]`. |
+| `groupFullAccess` | string[] | Optional. Group session keys whose turns get the owner's own DM access, **private memory included**: no sandbox, no guards, no permission requests, the sub-session tools, the DM prompt. Non-owner slash commands stay ignored; `request_credential` stays DM-only. For an instance that keeps nothing private, or a fully trusted group. Separate from `groupShellAllowlist`; empty by default. |
+| `mcpAllowedTools` | string[] | Auto-allowed external MCP tools. If omitted, Tomo defaults to `mcp__<server>__*` for every configured external server. It pre-approves only: a tool not listed still runs, so it keeps nothing away from a group (remove the server or set `"enabled": false` for that), e.g. `["mcp__github__list_issues"]`. |
 | `memory.storeGuard` | string | `"enforce"` (default), `"warn"` or `"off"`. Direct file writes to `memory/**/*.md` (Write/Edit/MultiEdit/NotebookEdit, shell redirections and writers, subagents included) are refused, allowed with a log line, or not checked. Memory is written with the `memory_*` tools; `incoming-*` attachments are not affected. |
 | `lcm.nudgeAtPct` | number | Context-usage % at which the harness nudges the agent to run `tomo lcm daily`. Default `70`. Lower = compact earlier and more often. |
 | `lcm.nudgeResetPct` | number | Hysteresis reset threshold — the "already nudged" flag clears once usage drops below this %. Default `60`. Must be less than `nudgeAtPct`; invalid values fall back to defaults. |
 | `lcm.groupCompactStyle` | string | `"lcm"` (default) or `"sdk"`. `"sdk"` lets the SDK auto-compact group sessions; `"lcm"` opts groups into the same hierarchical LCM flow as DMs (disables SDK auto-compact and fires all three harness nudges: 70% daily, 80% safety net, and the periodic rollup runner). DMs always use LCM regardless. |
 | `lcm.dailyFreshTail` | number | Number of most-recent raw user/assistant events kept outside today's daily rollup so mid-day compacts don't wipe warm short-term texture. Default `32`. Counts SDK events (one tool round = multiple events), not user-typed messages. Set to `0` to compact every event into today's block. Past days are always compacted in full regardless of this value. |
 
-## ChatGPT subscription via LiteLLM
-
-For `litellm.mode: "chatgpt-subscription"`, the matching LiteLLM proxy config should include:
-
-```yaml
-environment_variables:
-  CHATGPT_DEFAULT_INSTRUCTIONS: >-
-    Follow the instructions supplied in this request.
-
-model_list:
-  - model_name: chatgpt/gpt-5.5
-    model_info:
-      mode: responses
-    litellm_params:
-      model: chatgpt/gpt-5.5
-
-litellm_settings:
-  drop_params: true
-
-general_settings:
-  master_key: sk-tomo-local
-```
-
-Start it with `litellm --config ~/litellm-chatgpt.yaml`, then set Tomo's model to `chatgpt/gpt-5.5`. If LiteLLM rejects system messages, use a build with ChatGPT system-role normalization. Tomo uses streaming Anthropic `/v1/messages`, so non-streaming LiteLLM test requests can still fail while Tomo works.
-
 ## Requirements and overrides
 
 - **At least one channel must be configured** — either `channels.telegram.token` or `channels.imessage.provider: "imsg"`. Startup fails otherwise.
-- **Env vars override file values** where they exist: `TELEGRAM_BOT_TOKEN`, `IMESSAGE_PROVIDER`, `IMSG_CLI_PATH`, `IMSG_DB_PATH`, `CLAUDE_MODEL`, `TOMO_LITELLM_BASE_URL`, `TOMO_LITELLM_API_KEY`, `TOMO_LITELLM_MODE`, `TOMO_CITY`, `TOMO_CONTINUITY`, `TOMO_CONTINUITY_INTERVAL_MINUTES`, `TOMO_WORKSPACE`, `SESSIONS_DIR`, `HISTORY_LIMIT`, `TOMO_STEERING`.
+- **Env vars override file values** where they exist: `TELEGRAM_BOT_TOKEN`, `IMESSAGE_PROVIDER`, `IMSG_CLI_PATH`, `IMSG_DB_PATH`, `CLAUDE_MODEL`, `TOMO_CITY`, `TOMO_CONTINUITY`, `TOMO_CONTINUITY_INTERVAL_MINUTES`, `TOMO_WORKSPACE`, `SESSIONS_DIR`, `HISTORY_LIMIT`, `TOMO_STEERING`.
 - `workspaceDir`, `sessionsDir`, `historyLimit` are env-only — they're not read from the JSON file.

@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { HOME_SKILL_VALUES, renderSkillTemplate } from "../src/home/skill.js";
 import { checkHomeScene, PET_MOODS } from "../src/home/check.js";
 import { CONDITIONS, MAX_DEPTH, MAX_OBJECTS, MAX_SIGN_CHARS, REACTIONS, SHAPES, SIGN_VALUES } from "../src/home/scene.js";
+import { ROUNDED_BOX_EDGE } from "../src/home/geometry.js";
 import { STARTER_SCENE } from "../src/home/starter.js";
 import { syncBundledSkills } from "../src/workspace/bundled-skills.js";
 import { buildSystemPrompt, HOME_NOTE } from "../src/workspace/index.js";
@@ -101,6 +102,18 @@ describe("the tomo-home skill", () => {
     expect(fragment.characters.others.dog.kind).toBe("dog");
     expect(JSON.stringify(fragment.kinds.dog)).toContain('"not:walking"');
     const result = checkHomeScene({ version: 1, room: { size: [6, 3, 6], floor: "#a9825b", walls: "#d9cdb6" }, objects: [], ...fragment });
+    expect(result.problems).toEqual([]);
+    expect(result.warnings).toEqual([]);
+  });
+
+  it("explains each shape and smooth, from the constants, and the bear example checks clean", () => {
+    expect(TEMPLATE).toContain("{{home:shape-words}}");
+    for (const shape of SHAPES) expect(RENDERED).toContain(`- \`${shape}\`: `);
+    expect(RENDERED).toContain(`The edge radius is ${ROUNDED_BOX_EDGE * 100}% of its shortest side`);
+    expect(RENDERED).toContain('`"smooth": true` on a `cylinder`, `cone` or `sphere`');
+    expect(RENDERED).toContain("`brief: true`");
+    const example = /\*\*Example: a plush bear[\s\S]*?```json\n([\s\S]*?)```/.exec(RENDERED)![1];
+    const result = checkHomeScene({ version: 1, room: { size: [6, 3, 6], floor: "#a9825b", walls: "#d9cdb6" }, ...JSON.parse(`{${example}}`) });
     expect(result.problems).toEqual([]);
     expect(result.warnings).toEqual([]);
   });

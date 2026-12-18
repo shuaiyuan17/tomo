@@ -13,8 +13,6 @@ import { i18n } from "./i18n/index.js";
  * know (a daemon newer than the page), keeps its plain line.
  */
 
-export const INTERNAL_PREFIX = "mcp__tomo-internal__";
-
 /**
  * The row's activity, when it is one this page knows, and its result (if it
  * has one) was read: a call that finished with an outcome the server could
@@ -27,6 +25,16 @@ export function knownActivity(row: Pick<ToolRow, "activity" | "result">): ToolAc
   return activity && typeof activity === "object" && typeof activity.kind === "string" && activity.kind in KINDS ? activity : undefined;
 }
 
+/**
+ * A call the chat leaves out, done or not: what it does shows on a message
+ * itself (a reaction, on its bubble). One that failed is most often tried
+ * again straight away; one that never went through leaves no reaction, as if
+ * there had been none. By name too, for a call whose input was unreadable.
+ */
+export function shownOnMessage(row: Pick<ToolRow, "name" | "activity">): boolean {
+  return row.activity?.kind === "react_to_message" || row.name === "mcp__tomo-internal__react_to_message";
+}
+
 /** What a call did, for the fold's summary ("fed the pet, checked a task"). */
 export type ActivityKind = "task" | "taskCheck" | "message" | "reaction" | "todo" | "schedule" | "ask" | "recall" | "pet" | "home" | "rollup" | "people" | "lookup"
   | "memory" | "memoryRead" | "memorySearch";
@@ -34,7 +42,7 @@ export type ActivityKind = "task" | "taskCheck" | "message" | "reaction" | "todo
 /** Per tool: its icon and what it counts as in a fold. */
 const KINDS: Record<ToolActivity["kind"], { icon: LucideIcon; kind: ActivityKind }> = {
   task_spawn: { icon: ListChecksIcon, kind: "task" }, task_message: { icon: CornerDownRightIcon, kind: "task" },
-  task_cancel: { icon: BanIcon, kind: "task" }, task_done: { icon: ListChecksIcon, kind: "task" }, task_status: { icon: ListChecksIcon, kind: "taskCheck" },
+  task_cancel: { icon: BanIcon, kind: "task" }, task_done: { icon: ListChecksIcon, kind: "task" }, task_needs_owner: { icon: ListChecksIcon, kind: "task" }, task_status: { icon: ListChecksIcon, kind: "taskCheck" },
   send_message: { icon: SendIcon, kind: "message" }, edit_message: { icon: SendIcon, kind: "message" }, unsend_message: { icon: SendIcon, kind: "message" },
   rename_group_chat: { icon: SendIcon, kind: "message" }, react_to_message: { icon: SmilePlusIcon, kind: "reaction" },
   list_sessions: { icon: ListIcon, kind: "lookup" }, list_people: { icon: UserRoundIcon, kind: "lookup" },
@@ -135,6 +143,7 @@ export function activityLine(row: Pick<ToolRow, "activity" | "result">): { title
     case "task_message": return say(outcome?.delivery === "held" ? t("activity:line.taskMessageHeld", { id: activity.id }) : t("activity:line.taskMessage", { id: activity.id }));
     case "task_cancel": return say(t("activity:line.taskCancel", { id: activity.id }));
     case "task_done": return say(t("activity:line.taskDone", { id: activity.id }));
+    case "task_needs_owner": return say(t("activity:line.taskNeedsOwner", { id: activity.id }));
     case "task_status": return activity.id ? say(t("activity:line.taskStatusOne", { id: activity.id }), outcome?.status)
       : say(t("activity:line.taskStatusAll"), count("activity:detail.tasks"));
     case "send_message": {

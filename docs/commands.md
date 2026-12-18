@@ -8,7 +8,8 @@ Two surfaces: the `tomo` CLI on the machine running the daemon, and slash comman
 tomo init              # First-time setup
 tomo login --profile primary   # Sign in to one of the configured Claude Code accounts (experimental)
 tomo login             # Sign Tomo in to Claude (the same login /login makes in a DM)
-tomo config            # Interactive settings (authentication, model, LiteLLM, owner, channels, groups)
+tomo login openai      # Sign the optional OpenCode runtime in to ChatGPT (opens a browser; --device: a link and a code; --logout: sign out). Signing in or out needs Tomo stopped; --status only reads the stored sign-in and works while Tomo runs.
+tomo config            # Interactive settings (authentication, model, owner, channels, groups)
 tomo start             # Start in background (daemon); waits until each channel is up or says why it is not
 tomo start -f          # Start in foreground (for dev)
 tomo stop              # Stop the daemon
@@ -27,6 +28,9 @@ tomo sessions strip-images [--dry-run] [--days N]  # Blank image bytes in old co
 tomo cron              # Manage scheduled tasks (add / list / edit / enable / disable / remove / run <id>)
 tomo todo due          # Print todos past their review date (max 3; prints nothing when none are due)
 tomo todo list         # Print every open todo
+tomo memory status     # Last 14 days of the daily memory pass (done / skipped and why / failed), memory writes and what the nightly check made of them, the weekly upkeep, whether the check is in shadow or acts, open / parked / waiting-for-you findings, the check backlog, edits made outside the memory tools, the re-check of old content, the owner's corrections by what the check had made of them, writes missing from the ledger, core sizes against budget, topic files without a description (read-only)
+tomo memory checks [--all]  # The nightly memory check's findings still to be handled, in full, with their status and on how many days they were shown; --all adds the closed ones and how they were closed (they quote private memory; read-only)
+tomo memory verify [--dry-run]  # Run the nightly memory check once now (the outside-edit scan, the changes, the re-check of old content); --dry-run prints only the size of tonight's input and counts
 tomo continuity        # Manually trigger a continuity heartbeat
 tomo lcm               # Context tools (stats / blocks / compact / search / prune-tools / daily · weekly · monthly · yearly rollups)
 tomo backup            # Back up all Tomo data (create / list / restore <date>)
@@ -34,6 +38,9 @@ tomo db check          # integrity_check of ~/.tomo/data/tomo.db, schema version
 tomo db dump [table]   # Print a table's rows (--json); no table lists them
 tomo db export <store> # Move a store back to its pre-SQLite file for a rollback (pending-notes; Tomo stopped)
 tomo db repair         # Copy a damaged tomo.db aside and start a fresh one (Tomo stopped)
+tomo runtime install opencode  # Download the optional OpenCode runtime (pinned versions, about 360 MB) into ~/.tomo/data/opencode/runtime, only when you run this; does nothing when it is already there (--force: install again). The pinned tree includes a prebuilt library with LGPL-licensed FFmpeg code (from @opentui/core), and `npm audit` reports advisories in it.
+tomo runtime status    # Say whether it is installed, and which version
+tomo runtime remove opencode   # Delete the installed packages
 tomo update            # Update Tomo to the latest version and restart
 tomo uninstall         # Stop Tomo and remove the login item (keeps your data)
 ```
@@ -46,7 +53,7 @@ These are answered by Tomo itself, without a model call. In a group, only the ow
 |---------|-------------|
 | `/new` | Start a new conversation (resets session). A turn still running is stopped, not run again |
 | `/rewind [N]` | Return to before the last N recorded user messages (default 1; owner's private DM only) |
-| `/model` | Switch model (Claude aliases, direct model IDs, or LiteLLM `provider/model` names) |
+| `/model` | Switch model (Claude aliases or direct model IDs; in your private DM, and in a group with `runtimes.opencode.groups` on, also a `provider/model` id listed under [`runtimes`](configuration.md#other-agent-runtimes-runtimes)) |
 | `/restore` | Restore `config.json` from `config.json.bak` and restart |
 | `/login` | Refresh Claude login from the owner's private DM (`/login cancel` aborts a pending login) |
 | `/mcp` | Show external MCP health; `/mcp login <server>` starts per-server OAuth (owner DM only) |
@@ -54,7 +61,7 @@ These are answered by Tomo itself, without a model call. In a group, only the ow
 | `/s` | Sub-sessions (when `subsessions` is on; owner's Telegram or iMessage DM): `/s` lists them, `/s s3` (or `/s 3`) shows one, `/s s3 <message>` talks to it, `/s s3 stop` / `start` / `done` / `model <name>` |
 | `/tasks` | List this chat's running tasks and the last 5 finished today (`/tasks all`: all of today). `/task` works too |
 | `/todo` | List this chat's open todos; `/todo add <text>`, `/todo done <id>`, `/todo drop <id> [reason]`, `/todo all` |
-| `/cost` | Show current-session cost for 1d / 7d / 1mo |
+| `/cost` | Show current-session cost for 1d / 7d / 1mo; in the owner's DM, also the total of all sessions and tasks |
 | `/usage` | Show Claude subscription usage limits (5-hour and weekly windows + reset countdowns), including every account when [several profiles](configuration.md#several-claude-code-subscriptions-experimental) are enabled |
 | `/pet` | Check Tomo's pet's mood, growth stage, and stats |
 | `/summon` | (groups) Pull your main DM session into this group temporarily |
@@ -78,7 +85,7 @@ Your DM shows your own session's tasks, after the sub-sessions that are working 
 
 ### `/s`
 
-With sub-sessions on (`subsessions.enabled`, see [configuration](configuration.md#sub-sessions)), `/s` in your own Telegram or iMessage DM lists your sub-sessions and `/s s3` shows one (the `s` may be left out everywhere: `/s 3`). `/s s3 <message>` sends that task a message; replying to one of its `[s3 · …]` messages does the same. `/s s3 stop` cancels it, `/s s3 start` starts a queued one now even past `maxRunning`, `/s s3 done` clears a finished task's "Needs you" once you've done what its report asked (`/s s3 done 2`, as `/s s3` shows it, clears only report 2's ask, so a newer report that arrived meanwhile still needs you; a bare `done` means report 1; a task that needs you is not cancelled by `stop`; use `done`), and `/s s3 model <opus|sonnet|fable>` changes its model from its next turn. Only an exact `stop`, `start`, `done` or `model <name>` is a command, so `/s s3 stop the deploy` is a message to the task. Commands answer without a model call. A message to a task that has ended or doesn't exist reaches your main conversation instead, with a note. In groups and the web chat, `/s` is ordinary text.
+With sub-sessions on (`subsessions.enabled`, see [configuration](configuration.md#sub-sessions)), `/s` in your own Telegram or iMessage DM lists your sub-sessions and `/s s3` shows one (the `s` may be left out everywhere: `/s 3`). `/s s3 <message>` sends that task a message; replying to one of its `[s3 · …]` messages does the same. `/s s3 stop` cancels it, `/s s3 start` starts a queued one now even past `maxRunning`, `/s s3 done` clears a finished task's "Needs you" once you've done what its report asked (sending it a message does too; `/s s3 done 2`, as `/s s3` shows it, clears only report 2's ask, so a newer report that arrived meanwhile still needs you; a bare `done` means report 1; a task that needs you is not cancelled by `stop`; use `done`), and `/s s3 model <opus|sonnet|fable>` changes its model from its next turn. Only an exact `stop`, `start`, `done` or `model <name>` is a command, so `/s s3 stop the deploy` is a message to the task. Commands answer without a model call. A message to a task that has ended or doesn't exist reaches your main conversation instead, with a note. In groups and the web chat, `/s` is ordinary text.
 
 ### `/todo`
 

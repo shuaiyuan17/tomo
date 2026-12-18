@@ -11,6 +11,7 @@ import { globalFreshTailStartIdx, localDateTag } from "./blocks.js";
 import { pruneTools } from "./prune-tools.js";
 import { computeContextStatsFromEvents, estimateTokens } from "./stats.js";
 import { capStaleUsageInFile } from "./stale-usage.js";
+import { summaryStamp, toolCallText, toolResultText } from "./summary-input.js";
 import { withoutHeaderForMerge } from "./summary-reader.js";
 
 /**
@@ -58,9 +59,6 @@ export const FORCE_COMPACT_MAX_ROUNDS = 8;
 export const FORCE_COMPACT_MIN_TAIL = 4;
 /** A summary longer than this (estimated tokens) is refused and the stretch archived instead. */
 export const FORCE_SUMMARY_MAX_TOKENS = 8_000;
-/** Per-message caps when rendering a stretch for the summary call. */
-const TOOL_RESULT_CHARS = 1_500;
-const TOOL_INPUT_CHARS = 300;
 
 interface Ev extends TranscriptEvent {
   type: string;
@@ -145,21 +143,9 @@ export interface ForceCompactReport {
   errors: string[];
 }
 
-const pad = (n: number) => String(n).padStart(2, "0");
-function localStamp(ts: string | undefined): string {
-  if (!ts) return "?";
-  const d = new Date(ts);
-  if (Number.isNaN(d.getTime())) return "?";
-  return `${localDateTag(d)} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
-}
-
-function clip(s: string, n: number): string {
-  return s.length <= n ? s : `${s.slice(0, n)}… [${s.length - n} more chars]`;
-}
-
 /** One event as the summary call reads it. Exported for tests. */
 export function renderEventForSummary(e: Ev): string {
-  const stamp = `[${localStamp(e.timestamp)}]`;
+  const stamp = `[${summaryStamp(e.timestamp)}]`;
   const content = e.message?.content;
   if (e.isCompactSummary) return `${stamp} [earlier summary]\n${textOfContent(content, "\n")}`;
   const parts: string[] = [];
@@ -169,11 +155,11 @@ export function renderEventForSummary(e: Ev): string {
       if (!block || typeof block !== "object") continue;
       if (block.type === "text" && typeof block.text === "string") parts.push(block.text);
       else if (block.type === "tool_use") {
-        parts.push(`[called ${String(block.name ?? "tool")} ${clip(JSON.stringify(block.input ?? {}), TOOL_INPUT_CHARS)}]`);
+        parts.push(toolCallText(block.name, block.input));
       } else if (block.type === "tool_result") {
         const c = block.content;
         const text = typeof c === "string" ? c : Array.isArray(c) ? textOfContent(c, "\n") : "";
-        parts.push(`[tool result${block.is_error ? " (error)" : ""}: ${clip(text, TOOL_RESULT_CHARS)}]`);
+        parts.push(toolResultText(text, !!block.is_error));
       } else if (block.type === "image") parts.push("[image]");
       else if (block.type === "document") parts.push("[document]");
     }
@@ -389,8 +375,8 @@ function selectRunFrom(
     blockTag: tag,
     firstUuid: first.uuid!,
     lastUuid: last.uuid!,
-    from: localStamp(first.timestamp),
-    to: localStamp(last.timestamp),
+    from: summaryStamp(first.timestamp),
+    to: summaryStamp(last.timestamp),
     events: chosen.length,
     label: wholeDay ? `whole day ${day}` : `part of ${day}`,
     text: lines.join("\n\n"),

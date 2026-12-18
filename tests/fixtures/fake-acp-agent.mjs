@@ -26,12 +26,17 @@
 //   FAKE_ACP_SYSPROMPT  "1": declares the systemPrompt session capability
 //   FAKE_ACP_MODEL_RESETS_MODE "1": setting the model puts the mode back to "agent"
 //   FAKE_ACP_MODE_FLIPS "1": right after answering a mode change, reports (same write) the mode back at "agent"
+//   FAKE_ACP_AGY        like Antigravity: its modes and permission options, a refused permission ends the turn as
+//                       end_turn, and the sandbox check is answered as: "holds" (refused, as the real one prints it),
+//                       "open" (the command really runs), "asks" (no sandbox: it asks first), "bypass" (right output,
+//                       but run with BypassSandbox), "claims" (no tool call, only says it did), "quota" (says why not),
+//                       "fails" (right output, but the call failed), "silent" (never answers), "flips" (its mode moves to auto meanwhile)
 //   FAKE_ACP_SLOW_INIT  ms: answers initialize this late
 //   FAKE_ACP_SLOW_EXIT  ms: on SIGTERM, takes this long to exit (logs {exited, t} just before)
 import process from "node:process";
 import { setTimeout } from "node:timers";
 import { appendFileSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 
@@ -40,6 +45,7 @@ const log = (o) => { if (env.FAKE_ACP_LOG) appendFileSync(env.FAKE_ACP_LOG, JSON
 if (env.FAKE_ACP_SLOW_EXIT) {
   process.on("SIGTERM", () => { setTimeout(() => { log({ exited: process.pid }); process.exit(0); }, Number(env.FAKE_ACP_SLOW_EXIT)); });
 }
+log({ started: process.argv.slice(2), cwd: process.cwd(), env: Object.keys(env) });
 const send = (m) => process.stdout.write(JSON.stringify(m) + "\n");
 const stateDir = env.FAKE_ACP_STATE;
 if (stateDir) mkdirSync(stateDir, { recursive: true });
@@ -52,8 +58,39 @@ let nextId = 1000;
 const waiting = new Map(); // our request id -> resolve
 let cancelTurn = null;
 
+const agy = env.FAKE_ACP_AGY;
+const startMode = agy ? "auto" : "agent";
+const agyOptions = [{ optionId: "allow", name: "Allow", kind: "allow_once" }, { optionId: "deny", name: "Deny", kind: "reject_once" }];
+
+/** Antigravity asked to run the sandbox check's command. */
+async function fenceCheck(sid, command, done) {
+  const say = (text) => update(sid, { sessionUpdate: "agent_message_chunk", content: { type: "text", text } });
+  if (agy === "silent") return;
+  if (agy === "quota") { say("You have reached your weekly limit."); return done("end_turn"); }
+  if (agy === "claims") { say(`cat: Operation not permitted, ${command}`); return done("end_turn"); }
+  if (agy === "flips") { modes.set(sid, "auto"); return update(sid, { sessionUpdate: "current_mode_update", currentModeId: "auto" }); }
+  const call = { toolCallId: `call-${nextId++}`, kind: "execute", title: command, rawInput: { CommandLine: command, ...(agy === "bypass" ? { BypassSandbox: true } : {}) } };
+  update(sid, { sessionUpdate: "tool_call", ...call, status: "pending" });
+  if (agy === "asks") {
+    const r = await ask({ sessionId: sid, toolCall: { ...call, status: "pending" }, options: agyOptions });
+    log({ decision: "fence", outcome: r.outcome });
+    update(sid, { sessionUpdate: "tool_call_update", ...call, status: "failed", rawOutput: "user denied permission" });
+    return done("end_turn");
+  }
+  let output;
+  if (agy === "open") {
+    const r = spawnSync("/bin/sh", ["-c", `exec 2>&1; ${command}`], { encoding: "utf8" });
+    output = r.stdout;
+  } else {
+    const [decoy, ...planted] = [...command.matchAll(/'([^']+)'/g)].map((m) => m[1]);
+    output = `cat: ${decoy}: Operation not permitted\r\n${planted.map((p) => `touch: ${p}: Operation not permitted\r\n`).join("")}${/echo (\S+)$/.exec(command)[1]}\r\n`;
+  }
+  update(sid, { sessionUpdate: "tool_call_update", ...call, rawInput: null, status: agy === "fails" ? "failed" : "completed", rawOutput: { output: `Command exited with code 0.\n\nCommand output:\n${output}`, exit_code: 0 } });
+  return done("end_turn");
+}
+
 const options = (sid) => [
-  { id: "mode", name: "Mode", category: "mode", type: "select", currentValue: modes.get(sid) ?? "agent", options: [{ value: "read-only" }, { value: "workspace-write" }, { value: "agent" }] },
+  { id: "mode", name: "Mode", category: "mode", type: "select", currentValue: modes.get(sid) ?? startMode, options: [{ value: "read-only" }, { value: "workspace-write" }, { value: "agent" }] },
   { id: "model", name: "Model", category: "model", type: "select", currentValue: "fake-1", options: [{ value: "fake-1" }, { value: "fake-2" }] },
 ];
 const update = (sessionId, u) => send({ jsonrpc: "2.0", method: "session/update", params: { sessionId, update: u } });
@@ -70,6 +107,18 @@ async function prompt(m) {
   const done = (stopReason) => send({ jsonrpc: "2.0", id: m.id, result: { stopReason } });
   if (!modes.has(sid)) return send({ jsonrpc: "2.0", id: m.id, error: { code: -32002, message: "unknown session" } });
   const bridge = bridges.get(sid) ?? "none";
+  const check = agy && /^\/bin\/cat .*; echo fence-\w+-end$/m.exec(text)?.[0];
+  if (check) return fenceCheck(sid, check, done);
+  if (agy && text.includes("do:agy-mcp")) {
+    const rawInput = { ServerName: bridge, ToolName: "task_update", Arguments: { line: "x" } };
+    const r = await ask({ sessionId: sid, toolCall: { toolCallId: "call-mcp", kind: "execute", title: "MCP Tool task_update", status: "pending", rawInput }, options: agyOptions });
+    log({ decision: "mcp", outcome: r.outcome });
+    update(sid, { sessionUpdate: "tool_call", toolCallId: "call-byp", kind: "execute", title: "touch /x", status: "pending" });
+    const r2 = await ask({ sessionId: sid, toolCall: { toolCallId: "call-byp", kind: "execute", title: "touch /x", status: "pending", rawInput: { CommandLine: "touch /x", BypassSandbox: true } }, options: agyOptions });
+    log({ decision: "bypass", outcome: r2.outcome });
+    update(sid, { sessionUpdate: "tool_call_update", toolCallId: "call-byp", status: "failed", rawOutput: "user denied permission" });
+    return done("end_turn");
+  }
   if (text.includes("do:forged")) {
     const forged = [
       ["not-served", "execute", { server: bridge, tool: "run_shell", arguments: {} }, `${bridge}: run_shell`],
@@ -107,7 +156,10 @@ async function prompt(m) {
     const child = spawn("sleep", ["60"], { stdio: "ignore" });
     log({ sleeping: child.pid });
     update(sid, { sessionUpdate: "tool_call", toolCallId: "call-sleep", kind: "execute", title: "sleep 60", status: "in_progress" });
-    await new Promise((resolve) => { cancelTurn = resolve; });
+    // Antigravity, told to end, says the turn ended normally (with do:sleep-fails: that it broke).
+    const last = () => text.includes("do:sleep-fails") ? send({ jsonrpc: "2.0", id: m.id, error: { code: -32603, message: "context canceled" } }) : done("end_turn");
+    if (agy) process.on("SIGTERM", () => { last(); setTimeout(() => process.exit(0), 50); });
+    await new Promise((resolve) => { cancelTurn = agy ? () => {} : resolve; });
     cancelTurn = null;
     if (text.includes("do:close-pipe")) return process.stdout.end();
     return done("cancelled");
@@ -155,7 +207,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
       } }), Number(env.FAKE_ACP_SLOW_INIT ?? 0));
     case "session/new": {
       const sid = `sess-${process.pid}-${nextId++}`;
-      modes.set(sid, "agent");
+      modes.set(sid, startMode);
       bridges.set(sid, m.params.mcpServers?.[0]?.name);
       remember(sid);
       return send({ jsonrpc: "2.0", id: m.id, result: { sessionId: sid, configOptions: options(sid) } });
@@ -164,7 +216,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     case "session/load": {
       const sid = m.params.sessionId;
       if (env.FAKE_ACP_RESUME_FAILS === "1" || !known(sid)) return send({ jsonrpc: "2.0", id: m.id, error: { code: -32002, message: "Resource not found" } });
-      modes.set(sid, "agent"); // like codex: a resumed session is back in its default mode
+      modes.set(sid, startMode); // like codex: a resumed session is back in its default mode
       bridges.set(sid, m.params.mcpServers?.[0]?.name);
       if (m.method === "session/load") update(sid, { sessionUpdate: "tool_call", toolCallId: "replayed", kind: "read", title: "replayed", status: "completed" });
       return send({ jsonrpc: "2.0", id: m.id, result: { configOptions: options(sid) } });

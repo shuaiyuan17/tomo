@@ -4,12 +4,13 @@ import { tmpdir } from "node:os";
 import { resolveClaudeExecutable } from "./claude-login.js";
 import { credentialFailureText, readClaudeCredentials, UsageCredentialError, type ClaudeCredentials } from "./usage-credentials.js";
 import { formatUsageReport, type UsageResponse } from "./usage-format.js";
+import { inheritedEnv } from "../child-env.js";
 
 // The credential readers and the report formatting live in their own modules;
-// everything this module used to export is still exported from here.
+// what is imported from here is passed on.
 export { keychainErrorMessage } from "./usage-credentials.js";
 export { formatCountdown, formatReset, formatUsageReport, subscriptionLabel, usageWindows } from "./usage-format.js";
-export type { UsageResponse, UsageWindowView } from "./usage-format.js";
+export type { UsageResponse } from "./usage-format.js";
 
 const USAGE_ENDPOINT = "https://api.anthropic.com/api/oauth/usage";
 const OAUTH_BETA = "oauth-2025-04-20";
@@ -50,12 +51,6 @@ interface UsageDeps {
    * (a stale token can linger after switching auth modes).
    */
   authMethod?: "subscription" | "api-key";
-  /**
-   * True when a LiteLLM gateway is configured (`config.litellm.baseUrl`). The
-   * subscription numbers still render, but with a caveat that this session may
-   * bill through the gateway rather than the subscription.
-   */
-  gatewayActive?: boolean;
   /** Language of the `/usage` reply (default: config `locale`). */
   locale?: Locale;
 }
@@ -74,7 +69,7 @@ export async function buildUsageReport(deps: UsageDeps = {}): Promise<OwnerText>
   // The format phase must not throw out of the never-throws boundary: malformed
   // endpoint data is guarded per-field, and this catch is the final backstop.
   try {
-    return formatUsageReport(result.data, (deps.now ?? Date.now)(), result.subscriptionType, deps.gatewayActive, locale);
+    return formatUsageReport(result.data, (deps.now ?? Date.now)(), result.subscriptionType, locale);
   } catch {
     return ownerT("usage", locale ?? "en")("failure.badResponse");
   }
@@ -299,6 +294,7 @@ export function runClaudeRefresh(
         cwd: opts.cwd ?? tmpdir(),
         // stdin ignored: `-p` would otherwise wait on an open stdin pipe.
         stdio: ["ignore", "ignore", "ignore"],
+        env: inheritedEnv(),
       });
     } catch {
       settle("failed_to_start");

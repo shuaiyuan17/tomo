@@ -1,7 +1,7 @@
 import type { core } from "zod";
 import {
   ASSET_NAME, CONDITIONS, homeSceneSchema, MAX_DEPTH, MAX_KINDS, MAX_OBJECTS, MAX_OTHERS, MAX_REACTIONS, MAX_SCENE_BYTES, MAX_SIGN_CHARS,
-  MAX_SPOTS, REACTION_DEFAULTS, REACTIONS, SHAPES, SIGN_VALUES, type HomePart, type HomeScene,
+  MAX_SPOTS, REACTION_DEFAULTS, REACTIONS, SHAPES, SIGN_VALUES, SMOOTHABLE, type HomePart, type HomeScene,
 } from "./scene.js";
 import { centre, num, placeScene, roomBox, vec, whatOf, type Box, type Placement } from "./geometry.js";
 import { describeReaction } from "./floor-plan.js";
@@ -41,7 +41,7 @@ export const FAR_OUTSIDE_M = 1;
 /** The pet's mood words; a `pet:` condition naming another can never hold. */
 export { PET_MOODS };
 
-const PART_KEYS = ["id", "shape", "kind", "picture", "sign", "window", "background", "size", "scale", "at", "turn", "color", "on", "reactions", "parts"];
+const PART_KEYS = ["id", "shape", "kind", "picture", "sign", "window", "background", "size", "smooth", "scale", "at", "turn", "color", "on", "reactions", "parts"];
 const KNOWN_KEYS = [...PART_KEYS, "version", "name", "room", "light", "kinds", "objects", "spots", "characters", "floor", "walls", "backdrop",
   "angle", "level", "when", "do", "amount", "speed", "facing", "tomo", "visitors", "pet", "spot", "rules", "overflow", "walk", "wander", "radius", "every", "others", "height"];
 /** The smallest a sign's text is drawn, as a share of the panel's height, before it is cut with an ellipsis. */
@@ -276,6 +276,9 @@ function checkWhole(scene: HomeScene, options: HomeCheckOptions, report: Report)
     }
     if (part.size !== undefined && !what.some((w) => w === "shape" || w === "picture" || w === "sign" || w === "window")) {
       report.warn(`${place}: size means nothing on a ${what.includes("kind") ? "kind instance" : "group"}; to make it bigger or smaller use "scale" (like "scale": 1.5), which grows it and everything in it.`);
+    }
+    if (part.smooth && !(part.shape && (SMOOTHABLE.includes(part.shape) || part.shape === "rounded-box" || part.shape === "capsule"))) {
+      report.warn(`${place}: smooth does nothing on a ${part.shape ?? what[0] ?? "group"}; ${part.shape ? 'for soft edges use "shape": "rounded-box"' : `it works on a ${SMOOTHABLE.join(", ")}, and is not passed on to the parts inside, so set it on those`}. Remove it here.`);
     }
     if (part.background !== undefined && part.sign === undefined) report.warn(`${place}: background only colours a sign's panel, and this part is not a sign; remove it or use color.`);
     if (part.sign !== undefined) checkSign(part, place, kind !== undefined && visitorKinds.has(kind), report);

@@ -49,8 +49,6 @@ const useResultLabel = (name: string, isError: boolean) => {
 /** A tool's trace icon; the Tasks panel marks its subagent and shell tasks with the same ones. */
 export const toolIcon = (name: string) => TOOL_ICONS[name] ?? WrenchIcon;
 
-export { RunningMark } from "./running-mark.js";
-
 /** Said to a screen reader after the title: the state the colour or shimmer shows. */
 function StateText({ status }: { status?: TraceStatus }) {
   const { t } = useTranslation("chat");
@@ -259,6 +257,27 @@ function MoreActivity({ block, running, choices, onChoice }: { block: Extract<Vi
   </TraceCollapsible>;
 }
 
+/** Whether `choices` changed for any key this block (or its open children) reads. */
+function sameTurnBlockChoice(block: TurnStep, a: Readonly<Record<string, boolean>>, b: Readonly<Record<string, boolean>>): boolean {
+  if (a === b) return true;
+  switch (block.kind) {
+    case "tool":
+    case "thinking":
+      return true;
+    case "group":
+    case "todos":
+    case "sources":
+      return a[block.key] === b[block.key];
+    case "card": {
+      const key = `raw:${block.rows[0].toolUseId}`;
+      return a[key] === b[key];
+    }
+    case "more":
+      if (a[block.key] !== b[block.key]) return false;
+      return !a[block.key] || block.blocks.every((inner) => !isTurnStep(inner) || sameTurnBlockChoice(inner, a, b));
+  }
+}
+
 /**
  * One step block of a turn, with its open/closed state: `choices` holds the
  * reader's choice per block key. Groups and Sources start folded; a todo
@@ -278,7 +297,12 @@ export const TurnBlock = memo(function TurnBlock({ block, running, choices, onCh
       onRawOpen={(value) => onChoice(`raw:${block.rows[0].toolUseId}`, value)} />;
     case "more": return <MoreActivity block={block} running={running} choices={choices} onChoice={onChoice} />;
   }
-});
+}, (before, after) =>
+  before.block === after.block
+  && before.running === after.running
+  && before.onChoice === after.onChoice
+  && sameTurnBlockChoice(after.block, before.choices, after.choices),
+);
 
 /** The server met transcript lines it could not read (a changed SDK format, a corrupt line): say so rather than show less in silence. */
 export function UnreadableNote({ children, className }: { children?: string; className?: string }) {

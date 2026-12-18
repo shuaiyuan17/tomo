@@ -230,6 +230,7 @@ describe("tomo lcm compact gate (over the watch socket)", () => {
     const res = await daily();
     expect(res.code, res.stderr).toBe(0);
     expect(JSON.parse(res.stdout)).toMatchObject({ status: "ok", blockTag: "daily 2026-09-08", eventsRemoved: 4 });
+    expect(JSON.parse(res.stdout)).not.toHaveProperty("warning");
     expect(readFileSync(path, "utf8")).toContain("9/8: two exchanges.");
     expect(existsSync(getCompactTriggerPath(sessionId, paths.sdkSessionsDir))).toBe(true);
     // TOCTOU: from the approval until the reload, a new background launch is
@@ -238,6 +239,13 @@ describe("tomo lcm compact gate (over the watch socket)", () => {
     expect(daemon!.reservations.launchDenial(daemon!.KEY)).toContain("pending");
     daemon!.reservations.clear(daemon!.KEY); // the reload
     expect(daemon!.reservations.launchDenial(daemon!.KEY)).toBeNull();
+  });
+
+  it("says when the summary is over its level's budget", async () => {
+    writeSession(sessionId);
+    const res = await daily("a".repeat(8_000));
+    expect(JSON.parse(res.stdout)).toMatchObject({ status: "ok", summaryTokens: 2_000, summaryBudget: 1_500,
+      warning: "summary is ~2000 tokens (budget 1500 for daily); if the period genuinely has irreducible texture this is fine, otherwise compress harder next time" });
   });
 
   it("a rewrite that changes nothing releases the mark right away", async () => {

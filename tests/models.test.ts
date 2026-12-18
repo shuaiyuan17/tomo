@@ -1,15 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { canonicalModelId, DEFAULT_MODEL, MODEL_ALIASES, PICKER_MODELS, modelLabel, normalizeModelId, resolveModelName, sameModel } from "../src/models.js";
-import {
-  CHATGPT_SUBSCRIPTION_DEFAULT_MODEL,
-  inferLiteLlmMode,
-  isChatGptSubscriptionModel,
-  liteLlmModeLabel,
-  parseLiteLlmMode,
-} from "../src/litellm.js";
 
-// Model names: the aliases and pickers (src/models.ts) and the LiteLLM
-// gateway modes they can route through (src/litellm.ts).
+// Model names: the aliases and pickers (src/models.ts).
 
 describe("model resolution", () => {
   it("maps short names to full model IDs, with no [1m] tag", () => {
@@ -67,9 +59,9 @@ describe("model resolution", () => {
     }
   });
 
-  it("accepts LiteLLM provider/model names", () => {
-    expect(resolveModelName(CHATGPT_SUBSCRIPTION_DEFAULT_MODEL)).toBe(CHATGPT_SUBSCRIPTION_DEFAULT_MODEL);
-    expect(resolveModelName("openrouter/openai/gpt-4o-mini")).toBe("openrouter/openai/gpt-4o-mini");
+  it("refuses provider/model names (the LiteLLM gateway that served them was removed)", () => {
+    expect(resolveModelName("chatgpt/gpt-5.5")).toBeNull();
+    expect(resolveModelName("openrouter/openai/gpt-4o-mini")).toBeNull();
   });
 
   it("accepts arbitrary direct model IDs", () => {
@@ -82,30 +74,5 @@ describe("model resolution", () => {
   it("rejects unsafe model names", () => {
     expect(resolveModelName("claude sonnet 5")).toBeNull();
     expect(resolveModelName("../claude-sonnet-5")).toBeNull();
-  });
-});
-
-describe("LiteLLM helpers", () => {
-  it("defaults to a generic Anthropic-compatible proxy mode", () => {
-    expect(parseLiteLlmMode(undefined)).toBe("anthropic-compatible");
-    expect(parseLiteLlmMode("custom")).toBe("anthropic-compatible");
-    expect(liteLlmModeLabel("anthropic-compatible")).toBe("Anthropic-compatible proxy");
-  });
-
-  it("accepts aliases for ChatGPT subscription mode", () => {
-    expect(parseLiteLlmMode("chatgpt")).toBe("chatgpt-subscription");
-    expect(parseLiteLlmMode("openai-subscription")).toBe("chatgpt-subscription");
-    expect(liteLlmModeLabel("chatgpt-subscription")).toBe("ChatGPT subscription");
-  });
-
-  it("infers ChatGPT subscription mode for old chatgpt/* gateway configs", () => {
-    expect(inferLiteLlmMode(undefined, CHATGPT_SUBSCRIPTION_DEFAULT_MODEL)).toBe("chatgpt-subscription");
-    expect(inferLiteLlmMode(undefined, "claude-sonnet-5[1m]")).toBe("anthropic-compatible");
-    expect(inferLiteLlmMode("anthropic-compatible", CHATGPT_SUBSCRIPTION_DEFAULT_MODEL)).toBe("anthropic-compatible");
-  });
-
-  it("detects ChatGPT subscription model names", () => {
-    expect(isChatGptSubscriptionModel(CHATGPT_SUBSCRIPTION_DEFAULT_MODEL)).toBe(true);
-    expect(isChatGptSubscriptionModel("openrouter/openai/gpt-4o-mini")).toBe(false);
   });
 });

@@ -1,4 +1,5 @@
-import { tool } from "@anthropic-ai/claude-agent-sdk";
+import { defineTool } from "./define-tool.js";
+import type { RuntimeTool } from "../runtime/types.js";
 import { z } from "zod";
 import { CronStore, CronStoreReadError } from "../cron/store.js";
 import { parseCreatableSchedule, parseStaleAfter, staleWindowMs, unschedulableReason } from "../cron/schedule.js";
@@ -49,7 +50,7 @@ import { errorMessage } from "../error-text.js";
 export function buildCronTools(
   storePath?: string,
   caller?: string | (() => string | undefined),
-) {
+): RuntimeTool[] {
   /** Resolved per call: a summoned-group turn changes the answer mid-session. */
   const callerKey = (): string | undefined => (typeof caller === "function" ? caller() : caller);
   const manageable = (job: Pick<CronJob, "sessionKey">): boolean => canManageJob(job, callerKey());
@@ -64,7 +65,7 @@ export function buildCronTools(
   /** Every refusal names the way round it, so the model can tell the user. */
   const ELSEWHERE = "this session can only manage scheduled tasks that fire into this conversation — use `tomo cron` on the Mac to see or change the rest.";
   return [
-    tool(
+    defineTool(
       "schedule_create",
       [
         "Create a scheduled task that fires a message back into a session at a future time, on an interval, or on a cron pattern.",
@@ -101,8 +102,8 @@ export function buildCronTools(
           "Override lifecycle. Defaults to true for one-time `at` schedules and false for recurring (`every`/cron). Pass `true` to make a cron expression fire once and auto-delete; pass `false` to keep an `at` job around as a disabled record after firing.",
         ),
         staleAfter: z.string().min(1).max(20).optional().describe(
-          'How late a missed run (Tomo was down) may still fire, e.g. "30m", "6h"; later runs are skipped and the owner is told. "0" = always catch up (use for backups and anything that must not be skipped). '
-            + "Default: half the period, at most 12h, for daily-or-shorter jobs; longer periods always catch up; 2h for one-shots (how long an interrupted one-shot is still retried).",
+          'How late a missed run (Tomo was down) may still fire, e.g. "30m", "6h"; a run missed by more is skipped and the owner is told (a recurring job waits for its next slot; a one-shot does not run and is left disabled). "0" = always catch up (use for backups and anything that must not be skipped). '
+            + "Default: half the period, at most 12h, for daily-or-shorter jobs; longer periods always catch up; 2h for one-shots (at least 1m), except a sub-session's own check-back, which always catches up. An interrupted run is never re-run, whatever this says; a failed one-shot's retries are not affected by it.",
         ),
       },
       async ({ name, schedule, message, session, once, staleAfter }) => {
@@ -207,14 +208,15 @@ export function buildCronTools(
         searchHint: "schedule task reminder cron recurring one-shot future fire trigger ping",
       },
     ),
-    tool(
+    defineTool(
       "schedule_list",
       [
         "List every scheduled task in the store. Use to audit what reminders/recurring jobs exist before adding more, or to find a job's id for removal.",
         "",
-        "Returns an array; each entry includes id, name, lifecycle (`once`|`recurring`), enabled, schedule, message, sessionKey, nextRunAt, lastStartedAt, lastRunAt, lastStatus, and staleAfterMs (the catch-up window: a run missed by more is skipped; 0 = always catch up). Times are ISO-8601 in UTC.",
+        "Returns an array; each entry includes id, name, lifecycle (`once`|`recurring`), enabled, schedule, message, sessionKey, nextRunAt, lastStartedAt, lastRunAt, lastStatus, and staleAfterMs (the catch-up window: a run missed by more is skipped; 0 = always catch up), and lastSkippedAt (when a run was last skipped that way). Times are ISO-8601 in UTC.",
         "",
         "`lastStatus: \"interrupted\"` means a run was dispatched but the daemon restarted before it finished — the work may be partly done. It is not re-fired: a one-shot is left disabled (use `schedule_enable` to run it again, and only after checking whether the task actually completed); a recurring job is not disabled for it and, if still enabled, waits for its next slot.",
+        "A one-shot that is disabled with a `lastSkippedAt` was missed by more than its window and did not run; the owner has been or will be told. If it is still wanted, `schedule_enable` runs a dated one right away; one on a cron pattern waits for its next slot.",
         "`lastStatus: \"empty\"` means the run finished but its turn ended with no reply text (not a deliberate NO_REPLY) — scheduled like ok, worth a look.",
         "",
         "Scoped to this session: only tasks this conversation may manage are listed. If others exist, a trailing line says how many — nothing else about them. A task with an empty `sessionKey` is an orphan that fires into no conversation; it shows up here for the owner's DM so it can be cleaned up rather than staying invisible and still running.",
@@ -246,12 +248,12 @@ export function buildCronTools(
         searchHint: "list scheduled tasks reminders crons jobs audit",
       },
     ),
-    tool(
+    defineTool(
       "schedule_enable",
       [
         "Enable or disable a scheduled task without deleting it.",
         "",
-        "The main use is a one-shot left disabled after an interrupted run (`lastStatus: \"interrupted\"` in `schedule_list`) — the daemon restarted mid-run, so the task may already have done its work. Check that first; enabling it runs it again. (A recurring job is not disabled for an interrupted run; if still enabled, it waits for its next slot.) Enabling clears the interrupted state and recomputes the next run (a one-shot whose time has passed fires on the next poll).",
+        "The main use is a one-shot left disabled after an interrupted run (`lastStatus: \"interrupted\"` in `schedule_list`) — the daemon restarted mid-run, so the task may already have done its work. Check that first; enabling it runs it again. (A recurring job is not disabled for an interrupted run; if still enabled, it waits for its next slot.) The other is a one-shot skipped because Tomo was down past its catch-up window (`lastSkippedAt`): that one did not run. Enabling clears the interrupted state and recomputes the next run (a one-shot whose time has passed fires on the next poll).",
         "",
         "Pass `enabled: false` to park a job you want to keep but not run.",
         "",
@@ -309,7 +311,7 @@ export function buildCronTools(
         searchHint: "enable disable resume pause reactivate scheduled task reminder cron job interrupted",
       },
     ),
-    tool(
+    defineTool(
       "schedule_remove",
       [
         "Remove a scheduled task by id. Use when a reminder is no longer needed, or to clean up a one-shot left disabled by an older code path.",
@@ -368,6 +370,7 @@ interface JobSummary {
   /** Effective catch-up window in ms (0 = always catch up), and whether it was set explicitly. */
   staleAfterMs: number;
   staleAfterSource: "set" | "default";
+  lastSkippedAt: string | null;
 }
 
 function summarizeJob(job: CronJob): JobSummary {
@@ -385,5 +388,6 @@ function summarizeJob(job: CronJob): JobSummary {
     lastStatus: job.lastStatus,
     staleAfterMs: staleWindowMs(job),
     staleAfterSource: job.staleAfterMs === undefined ? "default" : "set",
+    lastSkippedAt: job.lastSkippedAt ? new Date(job.lastSkippedAt).toISOString() : null,
   };
 }

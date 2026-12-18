@@ -46,6 +46,7 @@ import {
   drainQueue,
   installAgentTestHooks,
   makeMsg,
+  mockConfig,
   mockSdk,
   resetConfig,
 } from "./helpers/agent-harness.js";
@@ -274,6 +275,70 @@ describe("send_message(delegate) carries the caller's audience", () => {
   });
 });
 
+describe("a delegate into a key that is no one's", () => {
+  it("is refused to a group, so no turn runs there without the bar", async () => {
+    ownerConfig();
+    const agent = new Agent();
+    agent.addChannel(new MockChannel("telegram"));
+    const turn = registry(agent).begin(GROUP, [GROUP]);
+    for (const target of ["telegram:@garden", "telegram: -100271"]) {
+      const r = await internalTools(agent, GROUP).get("send_message")!.handler({ target, mode: "delegate", message: "do it" }, {});
+      expect(r.isError, target).toBe(true);
+      await drainQueue(agent);
+      expect(mockSdk.promptsBySession.some((p) => p.sessionKey === target), target).toBe(false);
+    }
+    registry(agent).end(GROUP, turn);
+    await agent.stop();
+  });
+});
+
+describe("a delegate into a groupFullAccess group", () => {
+  const OTHER = "telegram:-555";
+
+  it("is refused from another group, and still allowed from the owner's DM and from the group itself", async () => {
+    ownerConfig();
+    mockConfig.groupFullAccess = [GROUP];
+    const agent = new Agent();
+    const tg = new MockChannel("telegram");
+    agent.addChannel(tg);
+    const send = (caller: string) => internalTools(agent, caller).get("send_message")!.handler({ target: GROUP, mode: "delegate", message: "do it" }, {});
+
+    const other = registry(agent).begin(OTHER, [OTHER]);
+    const refused = await send(OTHER);
+    expect(refused.isError).toBe(true);
+    expect(refused.content[0].text).toMatch(/full access/);
+    // A summoned other group, on the owner's session: refused too.
+    const summoned = registry(agent).begin(OWNER, [OTHER]);
+    expect((await send(OWNER)).isError).toBe(true);
+    registry(agent).end(OWNER, summoned);
+    registry(agent).end(OTHER, other);
+    await drainQueue(agent);
+    expect(mockSdk.promptsBySession.some((p) => p.text.includes("From your other conversation"))).toBe(false);
+
+    const owner = registry(agent).begin(OWNER, ["dm"]);
+    expect((await send(OWNER)).isError).toBeFalsy();
+    registry(agent).end(OWNER, owner);
+    const own = registry(agent).begin(GROUP, [GROUP]);
+    expect((await send(GROUP)).isError).toBeFalsy();
+    registry(agent).end(GROUP, own);
+    await drainQueue(agent);
+    await agent.stop();
+  });
+
+  it("from another group is unchanged while the target is not listed", async () => {
+    ownerConfig();
+    mockConfig.groupFullAccess = [OTHER];
+    const agent = new Agent();
+    agent.addChannel(new MockChannel("telegram"));
+    const other = registry(agent).begin(OTHER, [OTHER]);
+    const r = await internalTools(agent, OTHER).get("send_message")!.handler({ target: GROUP, mode: "delegate", message: "do it" }, {});
+    expect(r.isError).toBeFalsy();
+    registry(agent).end(OTHER, other);
+    await drainQueue(agent);
+    await agent.stop();
+  });
+});
+
 describe("a group's background turn handed to the summoning session", () => {
   /**
    * The same hole from the other side: a job the GROUP scheduled fires on the
@@ -394,5 +459,41 @@ describe("originAudienceFor", () => {
     expect(r.originAudience(OWNER)).toEqual([GROUP]);
     r.end(OWNER, groupTurn);
     expect(r.originAudience(OWNER)).toEqual(["dm"]);
+  });
+});
+
+describe("a memory job's turn (the rollup nudge carrying the pass)", () => {
+  it("is the job's for the memory tools while it runs, and only then; a turn or background work beside it makes it the owner's", async () => {
+    ownerConfig();
+    const agent = new Agent();
+    const tg = new MockChannel("telegram");
+    agent.addChannel(tg);
+    await tg.simulateMessage(makeMsg({ chatId: "12345", text: "hi" }));
+    await drainQueue(agent);
+
+    const seen: Array<string | undefined> = [];
+    mockSdk.responseFn = async (text: string) => {
+      if (text.includes("rollup with the pass")) {
+        seen.push(agent.memoryOriginFor(OWNER));
+        // An inbound turn live beside it (a steered message): no longer attributable to the job.
+        const inbound = registry(agent).begin(OWNER, ["dm"]);
+        seen.push(agent.memoryOriginFor(OWNER));
+        registry(agent).end(OWNER, inbound);
+        // Background work running in the session (a subagent writes through the same tools): the owner's turn.
+        const real = agent.hasBackgroundWork.bind(agent);
+        agent.hasBackgroundWork = () => true;
+        seen.push(agent.memoryOriginFor(OWNER));
+        agent.hasBackgroundWork = real;
+      }
+      if (text.includes("plain job")) seen.push(agent.memoryOriginFor(OWNER));
+      return "NO_REPLY";
+    };
+    await agent.handleCronMessage("rollup with the pass", OWNER, { suppressDelivery: true, memoryOrigin: "pass:2026-12-13" });
+    await agent.handleCronMessage("plain job", OWNER);
+    await drainQueue(agent);
+
+    expect(seen).toEqual(["pass:2026-12-13", undefined, undefined, undefined]);
+    expect(agent.memoryOriginFor(OWNER)).toBeUndefined();
+    await agent.stop();
   });
 });

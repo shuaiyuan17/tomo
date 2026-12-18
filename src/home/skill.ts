@@ -1,9 +1,10 @@
 import {
   ASSET_NAME, CONDITIONS, HOME_SCENE_VERSION, MAX_DEPTH, MAX_KINDS, MAX_OBJECTS, MAX_PARTS_PER_NODE, MAX_REACTIONS, MAX_SCENE_BYTES,
-  MAX_SIGN_CHARS, MAX_SPOTS, REACTION_DEFAULTS, REACTIONS, ROOM_MAX, ROOM_MIN, SHAPES, SIGN_VALUES, SIZE_MAX,
+  MAX_SIGN_CHARS, MAX_SPOTS, REACTION_DEFAULTS, REACTIONS, ROOM_MAX, ROOM_MIN, SHAPES, SIGN_VALUES, SIZE_MAX, SMOOTHABLE,
   MAX_OTHERS, WALK_HEIGHT_LIMITS, WALK_RADIUS_LIMITS, WALK_RULE_FACTOR, WALK_SPEED_LIMITS, WANDER_EVERY_LIMITS, WANDER_SPOT_LIMITS,
 } from "./scene.js";
 import { NAV_PET, NAV_WALKER } from "./nav.js";
+import { ROUNDED_BOX_EDGE } from "./geometry.js";
 import { PET_MOODS } from "./check.js";
 import { MAX_ASSET_BYTES } from "./files.js";
 import { STARTER_SCENE } from "./starter.js";
@@ -58,6 +59,14 @@ const REACTION_WORDS: Record<typeof REACTIONS[number], string> = {
   swing: "rocks side to side by `amount` degrees",
   pulse: "grows and shrinks by `amount` (0.1 = 10%)",
 };
+const SHAPE_WORDS: Record<typeof SHAPES[number], string> = {
+  box: "flat sides, sharp edges",
+  cylinder: "stands on its base; faceted round the side unless `smooth`",
+  cone: "stands on its base, point up; faceted unless `smooth`",
+  sphere: "a ball, or an egg when the three sizes differ; faceted unless `smooth`",
+  "rounded-box": `a box with soft edges: cushions, appliances, a chunky body. The edge radius is ${ROUNDED_BOX_EDGE * 100}% of its shortest side and is never stretched, so a long thin one keeps neat edges`,
+  capsule: "a pill: limbs, sausages, bolsters. It runs along its longest side (tall: it stands; wide or deep: it lies down), as thick as its shortest. Make the other two sides equal for true half-sphere ends; when they differ it has a flat strip along it. If no one side is the longest (a standing one made too low, say) it becomes a cushion with fully round edges; it is never squashed",
+};
 const SIGN_WORDS: Record<typeof SIGN_VALUES[number], string> = {
   subagents: "how many subagents are running",
   tasks: "how many background tasks are running",
@@ -84,6 +93,8 @@ const list = (entries: Array<[string, string]>) => entries.map(([name, words]) =
 export const HOME_SKILL_VALUES: Record<string, () => string> = {
   version: () => String(HOME_SCENE_VERSION),
   shapes: () => SHAPES.map((s) => `\`${s}\``).join(", "),
+  "shape-words": () => list(SHAPES.map((s) => [s, SHAPE_WORDS[s]])),
+  smoothable: () => `${SMOOTHABLE.slice(0, -1).map((s) => `\`${s}\``).join(", ")} or \`${SMOOTHABLE.at(-1)}\``,
   conditions: () => list(CONDITIONS.map((c) => [c, CONDITION_WORDS[c]])),
   reactions: () => list(REACTIONS.map((r) => [r, `${REACTION_WORDS[r]}${defaultsOf(r)}`])),
   "scale-range": () => "0.1–10",

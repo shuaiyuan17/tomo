@@ -2,7 +2,7 @@ import { API_CONSTANTS, Bot, GrammyError, type Context } from "grammy";
 import { existsSync } from "node:fs";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { isAbsolute, join } from "node:path";
 import type { LanguageCode, MessageReactionUpdated, ReactionType, ReactionTypeEmoji } from "grammy/types";
 import type { AdmissionPredicate, Channel, IncomingMessage, OutgoingMessage, MessageHandler, CommandHandler, ImageAttachment, DocumentAttachment, MessageReaction, RecentChatMessage, SendResult } from "./types.js";
 import { AttachmentUnreadableError, PartialSendError, markDefiniteFailure, markNothingSent, markPartsSent } from "./types.js";
@@ -18,7 +18,8 @@ import {
 import { log } from "../logger.js";
 import { scrubSecretValues } from "../redact.js";
 import { formatReactionMarker, splitText } from "./text-utils.js";
-import { FALLBACK_MIME, formatFileMarker, formatMimeToken, MAX_FILE_BYTES, sanitizeAttachmentFilename, saveInboundFile, type SavedFileNotice } from "./fileStore.js";
+import { FALLBACK_MIME, formatFileMarker, formatMimeToken, sanitizeAttachmentFilename, type SavedFileNotice } from "./fileStore.js";
+import { storeIncomingFile, type InboundStoragePolicy } from "./inbound-storage.js";
 import { voiceTranscriptMarkers, type VoiceTranscriber } from "../voice/inbound.js";
 import { looksLikeTaskAddress } from "../agent/subsessions/address.js";
 import { CHAT_COMMANDS, CHAT_COMMAND_NAMES, LOCALIZED_CHAT_COMMAND_MENUS, parseTasksCommand, TASKS_COMMAND } from "./chat-commands.js";
@@ -43,8 +44,11 @@ const TELEGRAM_CAPTION_LIMIT = 1024;
 /** grammY types its signal after the abort-controller package; it takes a native one. */
 type GrammySignal = Parameters<Bot["api"]["getFile"]>[1];
 /** For one inbound file, lookup and body together. Updates are handled in
- *  order, so a stalled download holds back every message after it. */
+ *  order, so a stalled photo or document download holds back every message
+ *  after it (a voice message's does not: DETACHED in `ingest`). */
 const DOWNLOAD_TIMEOUT_MS = 60_000;
+/** The Bot API's getFile refuses anything larger. */
+export const TELEGRAM_DOWNLOAD_LIMIT_BYTES = 20 * 1024 * 1024;
 const NOT_DOWNLOADED = "[It could not be downloaded, so its contents are not here. Ask for it again if you need it.]";
 
 /** First restart delay after polling exits. */
@@ -91,6 +95,8 @@ export interface TelegramChannelOptions {
   imageStoreBaseDir?: string;
   /** Base directory of the path-only file store (voice messages, audio). Undefined: not kept. */
   fileStoreBaseDir?: string;
+  /** Test seam: size, daily and free-space limits for stored files. Default DEFAULT_STORAGE_POLICY. */
+  storagePolicy?: InboundStoragePolicy;
   /** Transcribes a voice message on this Mac (src/voice/inbound.ts). Unset: no transcripts. */
   transcribeVoice?: VoiceTranscriber;
 }
@@ -168,6 +174,8 @@ export class TelegramChannel implements Channel {
   private imageStoreBaseDir: string | undefined;
   private readonly fileStoreBaseDir: string | undefined;
   private readonly transcribeVoice: VoiceTranscriber | undefined;
+  private readonly storagePolicy: InboundStoragePolicy | undefined;
+  /** Closing: stops transcriptions, and downloads into the file store. */
   private readonly voiceAbort = new AbortController();
   private pollingRestartDelayMs = POLLING_RESTART_MIN_MS;
   private pollingRestartTimer: ReturnType<typeof setTimeout> | null = null;
@@ -186,11 +194,17 @@ export class TelegramChannel implements Channel {
    * thing that lets `quiesce()` give them somewhere to land.
    */
   private inFlightUpdates = new Set<Promise<void>>();
+  /**
+   * Per chat, the end of the work of its last update (see DETACHED in
+   * `ingest`). Present only while that work is pending.
+   */
+  private readonly chatTails = new Map<string, Promise<void>>();
 
   constructor(token: string, options: TelegramChannelOptions = {}) {
     this.bot = new Bot(token);
     this.imageStoreBaseDir = options.imageStoreBaseDir;
     this.fileStoreBaseDir = options.fileStoreBaseDir;
+    this.storagePolicy = options.storagePolicy;
     this.transcribeVoice = options.transcribeVoice;
 
     this.bot.catch((err) => {
@@ -275,10 +289,19 @@ export class TelegramChannel implements Channel {
       });
     }));
 
+    // Videos, round video messages and GIFs (silent MP4s), and a video sent as
+    // a file: kept in the path-only file store like any other file. Before
+    // `message:document`, because an animation carries a `document` too.
+    // Detached (see `ingest`), as a voice message is: a 20 MB download must not
+    // hold up other chats.
+    this.bot.on(["message:video", "message:video_note", "message:animation"], (ctx) => this.ingestVideo(ctx));
+
     // Document messages (PDFs and other supported document types). Telegram
     // exposes generic file attachments under `message:document`; we ingest
-    // only the MIME types Anthropic accepts as document content blocks.
-    this.bot.on("message:document", (ctx) => this.ingest(String(ctx.chat.id), String(ctx.message.message_id), async () => {
+    // only the MIME types Anthropic accepts as document content blocks, and
+    // videos (above). Over what a bot may download, any of them is announced
+    // with its size and the reason.
+    this.bot.on("message:document", (ctx) => (/^video\//i.test(ctx.message.document.mime_type ?? "") ? this.ingestVideo(ctx) : this.ingest(String(ctx.chat.id), String(ctx.message.message_id), async () => {
       const doc = ctx.message.document;
 
       // Skip silently if it's not a supported document MIME — emit a plain
@@ -299,7 +322,8 @@ export class TelegramChannel implements Channel {
       // Same admission check as the photo path, and for the same reason —
       // this one can pull a 20 MB PDF and persist it.
       const admitted = this.isAdmitted(String(ctx.chat.id));
-      const document = admitted
+      const tooBig = admitted && (doc.file_size ?? 0) > TELEGRAM_DOWNLOAD_LIMIT_BYTES;
+      const document = admitted && !tooBig
         ? await this.downloadDocument(
           doc.file_id,
           doc.mime_type as string,
@@ -311,7 +335,9 @@ export class TelegramChannel implements Channel {
 
       const caption = this.cleanMention(ctx.message.caption ?? "");
       const savedPaths = document?.savedPath ? [document.savedPath] : [];
-      const marker = formatDocumentMarker(1, savedPaths) + (admitted && !document ? ` ${NOT_DOWNLOADED}` : "");
+      const marker = tooBig
+        ? formatFileMarker([{ filename: sanitizeAttachmentFilename(doc.file_name, doc.mime_type), mimeType: doc.mime_type!, byteSize: doc.file_size, limitBytes: TELEGRAM_DOWNLOAD_LIMIT_BYTES, status: "source-limit" }])
+        : formatDocumentMarker(1, savedPaths) + (admitted && !document ? ` ${NOT_DOWNLOADED}` : "");
       const text = caption ? `${marker} ${caption}` : marker;
 
       this.dispatch({
@@ -321,12 +347,14 @@ export class TelegramChannel implements Channel {
         rawText: ctx.message.caption ?? "",
         attachmentCount: 1,
       });
-    }));
+    })));
 
     // Voice messages (the microphone button) and audio files. Kept in the
     // path-only file store like any other file, and transcribed on this Mac
     // (src/voice/inbound.ts). Only a voice message marks the message `voice`
     // (answered with a voice reply too); an audio file is just transcribed.
+    // Detached (see `ingest`): a download plus a transcription (on first use
+    // a helper build or a model download) must not hold up other chats' updates.
     this.bot.on(["message:voice", "message:audio"], (ctx) => this.ingest(String(ctx.chat.id), String(ctx.message.message_id), async () => {
       const isVoice = Boolean(ctx.message.voice);
       const media = ctx.message.voice ?? ctx.message.audio!;
@@ -338,7 +366,7 @@ export class TelegramChannel implements Channel {
       const caption = this.cleanMention(ctx.message.caption ?? "");
       let markers = isVoice ? "[Sent a voice message]" : "[Sent an audio file]";
       if (admitted) {
-        const { notice, transcribePath, cleanup } = await this.downloadAudio(media.file_id, mimeType, filename, media.file_size, chatId);
+        const { notice, transcribePath, cleanup } = await this.downloadAudio(media.file_id, mimeType, filename, media.file_size, chatId, isGroupChatType(ctx.chat.type));
         try {
           const voiceMarker = transcribePath
             ? await voiceTranscriptMarkers([{ savedPath: transcribePath, mimeType, filename: notice.filename }], this.transcribeVoice, { signal: this.voiceAbort.signal })
@@ -355,7 +383,7 @@ export class TelegramChannel implements Channel {
         attachmentCount: 1,
         ...(isVoice ? { voice: true } : {}),
       });
-    }));
+    }, { detach: true }));
 
     // Sticker messages. We do not download sticker artwork here; the file_id
     // is enough for Tomo to understand and resend it later via STICKER:<id>.
@@ -429,17 +457,64 @@ export class TelegramChannel implements Channel {
    * delivered, so abandoning it half-parsed loses it for good. It runs to
    * completion instead, and `quiesce()` is what holds the shutdown open long
    * enough for it to reach the batcher.
+   *
+   * DETACHED. grammY's polling handles updates one at a time and waits for
+   * the promise returned here, so a slow update holds up every chat (and every
+   * command, /status or /pause included). A voice message can take a download
+   * plus up to `VOICE_MESSAGE_BUDGET_MS` of transcription, so its work runs
+   * off that loop (`detach`), and the loop goes on to other updates at once.
+   * Order within a chat is kept: while a chat has detached work pending,
+   * every later update of that chat (messages, commands, reactions) runs
+   * after it, off the loop too, so a text sent after a voice message still
+   * reaches the agent after it. Other chats' updates are not ordered against
+   * it: they are other conversations (a summoned group's voice message may
+   * reach the owner's session after the owner's own later text). The work is
+   * in `inFlightUpdates` all along, so `quiesce()` waits for it as before.
+   * The cost: Telegram counts the update as delivered at the next poll, not
+   * when its work ends, so a crash (not a stop) in that window loses it, as a
+   * stop already would without `quiesce()`.
    */
-  private ingest(chatId: string, updateId: string, work: () => Promise<void>): Promise<void> {
+  private ingest(chatId: string, updateId: string, work: () => Promise<void>, options: { detach?: boolean } = {}): Promise<void> {
     if (this.stopping) {
       log.warn({ chatId, messageId: updateId }, "Telegram update refused: ingestion closed");
       return Promise.resolve();
     }
-    const done = work()
+    // `before` never rejects: each link catches its own error.
+    const before = this.chatTails.get(chatId);
+    const done: Promise<void> = (before ? before.then(work) : work())
       .catch((err) => log.error({ err: this.redactToken(err), chatId }, "Telegram update handling failed"))
-      .finally(() => { this.inFlightUpdates.delete(done); });
+      .finally(() => {
+        this.inFlightUpdates.delete(done);
+        if (this.chatTails.get(chatId) === done) this.chatTails.delete(chatId);
+      });
     this.inFlightUpdates.add(done);
-    return done;
+    this.chatTails.set(chatId, done);
+    return options.detach || before ? Promise.resolve() : done;
+  }
+
+  private ingestVideo(ctx: Context): Promise<void> {
+    const message = ctx.message!;
+    const chat = ctx.chat!;
+    return this.ingest(String(chat.id), String(message.message_id), async () => {
+      const media = message.video ?? message.video_note ?? message.animation ?? message.document!;
+      const kind = message.video_note ? "video-note" : message.animation ? "animation" : "video";
+      // A round video message has neither a type nor a name; it is always MP4.
+      const declared = message.video_note ? undefined : message.video ?? message.animation ?? message.document;
+      const mimeType = declared?.mime_type || "video/mp4";
+      const filename = declared?.file_name || `${kind}-${message.message_id}.mp4`;
+      // Same admission check as the photo path: nothing is fetched for a chat the agent will refuse.
+      let marker = message.animation ? "[Sent an animation]" : "[Sent a video]";
+      if (this.isAdmitted(String(chat.id))) {
+        marker = formatFileMarker([await this.downloadToStore(media.file_id, mimeType, filename, media.file_size, String(chat.id), isGroupChatType(chat.type))]);
+      }
+      const caption = this.cleanMention(message.caption ?? "");
+      this.dispatch({
+        ...this.baseInbound(ctx),
+        text: caption ? `${marker} ${caption}` : marker,
+        rawText: message.caption ?? "",
+        attachmentCount: 1,
+      });
+    }, { detach: true });
   }
 
   private getSenderName(ctx: Context): string {
@@ -574,6 +649,37 @@ export class TelegramChannel implements Channel {
     }
   }
 
+  /** Download a file straight into the file store (never whole in memory), and say how it went. */
+  private async downloadToStore(fileId: string, mimeType: string, filename: string, declaredSize: number | undefined, chatId: string, group: boolean): Promise<SavedFileNotice> {
+    const base = { filename: sanitizeAttachmentFilename(filename, mimeType), mimeType, byteSize: declaredSize };
+    const beyondBots = { ...base, limitBytes: TELEGRAM_DOWNLOAD_LIMIT_BYTES, status: "source-limit" as const };
+    if (declaredSize !== undefined && declaredSize > TELEGRAM_DOWNLOAD_LIMIT_BYTES) {
+      log.warn({ chatId, mimeType, declaredSize }, "Telegram file over what a bot may download; not fetched");
+      return beyondBots;
+    }
+    if (!this.fileStoreBaseDir) return { ...base, status: "storage-disabled" };
+    // Shutdown does not wait for a stalled download: the message goes on without it.
+    const signal = AbortSignal.any([AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS), this.voiceAbort.signal]);
+    try {
+      const file = await this.bot.api.getFile(fileId, signal as GrammySignal);
+      if (!file.file_path) return { ...base, status: "source-unavailable" };
+      const res = await fetch(`https://api.telegram.org/file/bot${this.bot.token}/${file.file_path}`, { signal });
+      if (!res.ok || !res.body) {
+        log.warn({ chatId, status: res.status }, "Telegram file download refused");
+        return { ...base, status: "source-unavailable" };
+      }
+      const stored = await storeIncomingFile(res.body, declaredSize || file.file_size || TELEGRAM_DOWNLOAD_LIMIT_BYTES, mimeType, { sessionKey: `telegram_${chatId}`, filename }, this.fileStoreBaseDir, { group, policy: this.storagePolicy });
+      // Refused before the end: the rest of the body is not wanted.
+      if (stored.status !== "saved" && !res.body.locked) await res.body.cancel().catch(() => undefined);
+      return { ...base, ...stored };
+    } catch (err) {
+      // The size is optional in an update; then this is how it is found out.
+      if (err instanceof GrammyError && /file is too big/i.test(err.description)) return beyondBots;
+      log.error({ err: this.redactToken(err), fileId }, "Failed to download file");
+      return { ...base, status: "source-unavailable" };
+    }
+  }
+
   /**
    * Download a voice message or audio file. Kept in the file store when that
    * is on; otherwise held in a temporary file just long enough to transcribe
@@ -585,11 +691,13 @@ export class TelegramChannel implements Channel {
     filename: string | undefined,
     declaredSize: number | undefined,
     chatId: string,
+    group: boolean,
   ): Promise<{ notice: SavedFileNotice; transcribePath?: string; cleanup: () => Promise<void> }> {
     const base = { filename: sanitizeAttachmentFilename(filename, mimeType), mimeType, byteSize: declaredSize };
     const none = async () => {};
-    if (typeof declaredSize === "number" && declaredSize > MAX_FILE_BYTES) {
-      return { notice: { ...base, status: "too-large" }, cleanup: none };
+    if (this.fileStoreBaseDir || (declaredSize ?? 0) > TELEGRAM_DOWNLOAD_LIMIT_BYTES) {
+      const notice = await this.downloadToStore(fileId, mimeType, filename ?? base.filename, declaredSize, chatId, group);
+      return { notice, transcribePath: notice.savedPath, cleanup: none };
     }
     let buffer: Buffer | null = null;
     // Shutdown does not wait for a stalled download: the message goes on without it.
@@ -605,12 +713,6 @@ export class TelegramChannel implements Channel {
     }
     if (!buffer) return { notice: { ...base, status: "source-unavailable" }, cleanup: none };
     const sized = { ...base, byteSize: buffer.length };
-    if (this.fileStoreBaseDir) {
-      const savedPath = await saveInboundFile(buffer, mimeType, { sessionKey: `telegram_${chatId}`, filename }, this.fileStoreBaseDir);
-      return savedPath
-        ? { notice: { ...sized, savedPath, status: "saved" }, transcribePath: savedPath, cleanup: none }
-        : { notice: { ...sized, status: "save-failed" }, cleanup: none };
-    }
     if (!this.transcribeVoice) return { notice: { ...sized, status: "storage-disabled" }, cleanup: none };
     let dir: string | undefined;
     let tmp: string;
@@ -836,7 +938,10 @@ export class TelegramChannel implements Channel {
       // it can ship the caption by other means without risking a duplicate.
       // grammY would fail too (InputFile reads at request time), but wrapped
       // in an HttpError whose shape is not this channel's to promise.
-      if (!existsSync(message.photo)) throw new AttachmentUnreadableError(message.photo);
+      // A relative path would be read against the daemon's cwd, which is not
+      // what any guard judged (the senders anchor one at the workspace before
+      // it gets here): refused the same way, never opened.
+      if (!isAbsolute(message.photo) || !existsSync(message.photo)) throw new AttachmentUnreadableError(message.photo);
       const { InputFile } = await import("grammy");
       const caption = message.text || undefined;
       // Telegram rejects captions over 1024 chars outright, which would lose

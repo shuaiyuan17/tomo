@@ -1,7 +1,7 @@
 import { activeTotalMs, CHECKPOINT_MAX, currentStep, isTimestamp, joinedLine, needsOwner, OWNER_ACTION_MAX, PLAN_STEP_MAX, PROGRESS_TEXT_MAX, reportNumber, STEP_RESULT_MAX, TRANSITION_LOG_KEEP, UPDATES_KEEP, type SubsessionRecord } from "../agent/subsessions/types.js";
 import type { SubsessionEvent } from "../agent/subsessions/state-machine.js";
 import type { HomeSubsession } from "../home/status-reducer.js";
-import { clipSearchQuery, type WebSubsession, type WebSubsessionCompaction, type WebSubsessionDetail, type WebSubsessionMilestone, type WebSubsessionStatus, type WebSubsessionUpdate } from "./protocol.js";
+import { clipSearchQuery, type WebPullRequest, type WebSubsession, type WebSubsessionCompaction, type WebSubsessionDetail, type WebSubsessionMilestone, type WebSubsessionStatus, type WebSubsessionUpdate } from "./protocol.js";
 
 /**
  * The owner's sub-sessions as the web Tasks rail shows them (daemon side).
@@ -45,7 +45,7 @@ function clip(text: string, limit: number): { text: string; cut: boolean } {
  * the configured default).
  */
 /** What the daemon knows about a task beyond its record: `agent`, an acp task's agent label from the config. */
-export interface SubsessionLive { background?: boolean; model?: string; agent?: string }
+export interface SubsessionLive { background?: boolean; model?: string; agent?: string; pullRequests?: WebPullRequest[] }
 
 /** An acp agent's label is the owner's config text: kept short in the rail. */
 const AGENT_LABEL_LIMIT = 40;
@@ -100,6 +100,7 @@ export function subsessionView(record: SubsessionRecord, scope: string, now: num
     revision: record.conversationSeq,
     writable: WRITABLE.has(status),
     ...(context ? { context } : {}),
+    ...(live.pullRequests?.length ? { pullRequests: live.pullRequests } : {}),
   };
 }
 

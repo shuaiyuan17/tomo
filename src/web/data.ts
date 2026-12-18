@@ -1,15 +1,17 @@
+import { Readable } from "node:stream";
 import { constants, statSync } from "node:fs";
 import { lstat, open, realpath, type FileHandle } from "node:fs/promises";
 import { basename, extname, join, sep } from "node:path";
 import { homedir } from "node:os";
 import { ownerBindings, ownerDisplayName, ownerSessionKey, OWNER_CHANNELS, type OwnerConfig } from "../owner.js";
 import { SessionStore } from "../sessions/store.js";
+import { claudeSessionId } from "../sessions/store-support.js";
 import { readHistoryPage, HistoryReadError } from "../sessions/history-reader.js";
 import { isGroupSessionKey, legacySessionKeysForBinding, normalizeImessageHandle, parseRawSessionKey, taskIdFromSessionKey } from "../sessions/keys.js";
 import { readSubsessionTitles } from "../agent/subsessions/store.js";
 import { webSessionId } from "./owner.js";
 import { imageSessionSegment, isImageFiledFor } from "../channels/imageStore.js";
-import { MAX_FILE_BYTES } from "../channels/fileStore.js";
+import { MAX_STORED_FILE_BYTES } from "../channels/inbound-storage.js";
 import { sniffImageType } from "./image-type.js";
 import { OutgoingMediaStore, outgoingImagesDir } from "./outgoing-media.js";
 import { MAX_UPLOAD_BYTES } from "./uploads.js";
@@ -21,18 +23,21 @@ import type { TodoConfig } from "../todos/limits.js";
 import { readSessionContext, WebCron } from "./inspection.js";
 import { WebConfigReader } from "./config-view.js";
 import { MemoryReader } from "../workspace/memory-reader.js";
+import { groupMemoryDir, GROUPS_MEMORY_SUBDIR } from "../workspace/memory-index.js";
+import { MemoryView, type MemoryViewContext } from "./memory-view.js";
 import { AgentNameReader } from "../workspace/agent-name.js";
 import { readSubagentBrief, readSubagentModel, readSubagentPage, SubagentReadError } from "./subagent-reader.js";
 import { readSessionTools, SessionToolsError } from "./session-tools.js";
 import { readHomeAsset } from "../home/files.js";
-import { listShelf, openShelfFile, readShelfFile, ShelfUnreadableError } from "../shelf/files.js";
+import { isPdfBytes, listShelf, openShelfFile, readShelfFile, shelfKind, ShelfUnreadableError } from "../shelf/files.js";
 import { LedgerReader } from "../usage/ledger-reader.js";
+import { PublicMemoryMarks } from "../memory/public-marks.js";
 import { buildCostReport, DEFAULT_RANGE_DAYS, MAX_RANGE_DAYS, type SessionLabel } from "../usage/cost-report.js";
 import { addDays, daysBetween, isCalendarDate, localParts, systemTimeZone } from "../usage/local-time.js";
 import { usageDataDir } from "../usage/dir.js";
 import { readLatestLimitSample } from "../usage/limits-log.js";
 import { findPersonByName, loadPeople, personTimeZone } from "../people.js";
-import type { WebCost, WebSkillsLive, WebSkillsView } from "./protocol.js";
+import type { WebCost, WebMachineSession, WebSkillsLive, WebSkillsView } from "./protocol.js";
 import { readSkillsFromDisk, workspaceSkillsDir } from "../workspace/skills-dir.js";
 
 /** `path` with the home folder shown as `~`. */
@@ -57,8 +62,17 @@ export interface WebDataOptions {
   locale?: Locale | null;
   /** The scheduler's cron store file, passed by the daemon (the web process never derives it). */
   cronDbPath?: string;
+  /** `backup.dir` from config, when set: its disk is listed on the Machine page. */
+  backupDir?: string;
   /** The todo limits in force (config `todos`), passed by the daemon; absent: the defaults. */
   todoLimits?: Pick<TodoConfig, "maxOpen" | "maxSnoozes">;
+  /**
+   * The groups whose links get cards: the owner's equals (`groupFullAccess`,
+   * preset `owner`), decided at the start like that access. Anyone in a group
+   * can post a link, and a card is a fetch from the owner's machine; every
+   * other group keeps its links as links.
+   */
+  linkPreviewGroups?: readonly string[];
 }
 
 /**
@@ -135,7 +149,7 @@ export function subagentModelReader(options: WebDataOptions): (sessionKey: strin
   return async (sessionKey, taskId) => {
     try {
       const entry = SessionStore.readSnapshot(options.sessionsDir, options.sdkSessionsDir)
-        .find((e) => e.channelKey === sessionKey && e.sdkSessionId);
+        .find((e) => e.channelKey === sessionKey && claudeSessionId(e));
       return entry ? await readSubagentModel(options.sdkSessionsDir, entry.sdkSessionId, taskId) : undefined;
     } catch { return undefined; }
   };
@@ -192,8 +206,8 @@ export function imagePaths(content: string): string[] {
 
 /** Most files taken from one message's markers: past any channel's own per-message count, so every card a message shows opens. */
 export const MAX_MESSAGE_FILES = 100;
-/** Inbound files the web may hand out: the channels' own file cap. */
-export const MAX_ATTACHMENT_BYTES = MAX_FILE_BYTES;
+/** Inbound files the web may hand out: whatever the channels keep. Streamed, never read whole. */
+export const MAX_ATTACHMENT_BYTES = MAX_STORED_FILE_BYTES;
 /** Where the channels file inbound files and documents (channels/fileStore.ts, documentStore.ts). */
 const ATTACHMENT_ROOTS = ["incoming-files", "incoming-documents"];
 
@@ -235,19 +249,50 @@ export function isAttachmentFiledFor(filename: string, sessionKeys: readonly str
 /** Runs in the web process. Never imports the live Agent or starts services. */
 export class WebData {
   readonly memory?: MemoryReader;
+  /** The Memory page's sections, over {@link memory}. */
+  readonly memoryView?: MemoryView;
   readonly cron: WebCron;
   readonly config?: WebConfigReader;
   private readonly outgoing: OutgoingMediaStore;
   private readonly agent: AgentNameReader;
   constructor(private readonly options: WebDataOptions) {
-    this.outgoing = new OutgoingMediaStore(options.workspaceDir ? outgoingImagesDir(options.workspaceDir) : undefined);
+    this.outgoing = new OutgoingMediaStore(options.workspaceDir ? outgoingImagesDir(options.workspaceDir) : undefined, { workspaceDir: options.workspaceDir });
     this.agent = new AgentNameReader({ configured: options.agentName, workspaceDir: options.workspaceDir });
-    if (options.workspaceDir) this.memory = new MemoryReader(options.workspaceDir);
+    if (options.workspaceDir) {
+      this.memory = new MemoryReader(options.workspaceDir);
+      // The loop's marks from tomo.db, through public-marks only (no text, nothing private).
+      const dbPath = options.cronDbPath ?? (options.tomoHome ? join(options.tomoHome, "data", "tomo.db") : undefined);
+      this.memoryView = new MemoryView(this.memory, () => this.memoryContext(), undefined, dbPath ? new PublicMemoryMarks(dbPath) : undefined);
+    }
     if (options.tomoHome) this.config = new WebConfigReader(options.tomoHome);
     this.cron = new WebCron(options.cronDbPath);
   }
 
   private ledger?: LedgerReader;
+
+  /**
+   * Who the owner is and which group conversation saves into which folder
+   * under memory/groups/ (`groupMemoryDir`), for the Memory page. Every group
+   * the registry holds: the sidebar already lists them by these titles.
+   */
+  private memoryContext(): MemoryViewContext {
+    const owner = this.options.owner;
+    return {
+      ownerNames: owner ? [owner.name, ...(owner.displayName ? [owner.displayName] : [])] : [],
+      groups: () => {
+        const groups: ReturnType<MemoryViewContext["groups"]> = new Map();
+        let entries: ReturnType<typeof SessionStore.readSnapshot> = [];
+        try { entries = SessionStore.readSnapshot(this.options.sessionsDir, this.options.sdkSessionsDir); } catch { /* names only: the page shows folders without */ }
+        for (const entry of entries) {
+          if (!isGroupSessionKey(entry.channelKey)) continue;
+          const dir = groupMemoryDir(entry.channelKey).slice(GROUPS_MEMORY_SUBDIR.length + 1);
+          const channel = parseRawSessionKey(entry.channelKey)?.channelName ?? "";
+          groups.set(dir, { ...(entry.chatTitle ? { title: entry.chatTitle } : {}), channel, sessionId: webSessionId(entry.channelKey) });
+        }
+        return groups;
+      },
+    };
+  }
 
   /**
    * The owner's clock, whose midnights split the Cost page's days: the
@@ -349,6 +394,28 @@ export class WebData {
     });
   }
 
+  /**
+   * What the Machine page calls the conversations with these SDK session ids:
+   * the titles the sidebar and the Cost page already show. Unreadable: none.
+   */
+  machineSessions(ids: ReadonlySet<string>): Map<string, WebMachineSession> {
+    const found = new Map<string, WebMachineSession>();
+    const { owner, sessionsDir, sdkSessionsDir, cronDbPath, tomoHome } = this.options;
+    try {
+      const entries = SessionStore.readSnapshot(sessionsDir, sdkSessionsDir);
+      const ownerKey = selectOwnerSessionKey(owner, entries.map((entry) => entry.channelKey));
+      let titles: Map<string, string> | undefined;
+      for (const { sdkSessionId, channelKey, chatTitle } of entries) {
+        if (!sdkSessionId || !ids.has(sdkSessionId)) continue;
+        const taskId = taskIdFromSessionKey(channelKey) ?? null;
+        if (taskId && tomoHome) titles ??= readSubsessionTitles(cronDbPath ?? join(tomoHome, "data", "tomo.db"));
+        found.set(sdkSessionId, taskId ? { kind: "task", taskId, title: titles?.get(taskId) ?? null }
+          : { kind: channelKey === ownerKey ? "owner" : isGroupSessionKey(channelKey) ? "group" : "other", taskId: null, title: channelKey === ownerKey ? null : chatTitle || null });
+      }
+    } catch { /* The page shows the processes without their conversations. */ }
+    return found;
+  }
+
   /** What the UI calls the agent (re-read per call; IDENTITY.md is cached by mtime). */
   agentName(): string { return this.agent.name(); }
   /** The configured locale, if any (the browser falls back to its own language). */
@@ -377,7 +444,7 @@ export class WebData {
       const id = group ? webSessionId(entry.channelKey) : stableOwnerId!;
       keys.set(id, entry.channelKey);
       sessions.push({ id, title: group ? entry.chatTitle || "Group conversation" : ownerTitle,
-        kind: group ? "group" : "dm", writable: !group,
+        kind: group ? "group" : "dm", writable: !group, ...(!group || this.options.linkPreviewGroups?.includes(entry.channelKey) ? { linkPreviews: true } : {}),
         lastActiveAt: entry.lastActiveAt,
         stats: { contextUsed: entry.stats?.contextUsed ?? 0, contextMax: entry.stats?.contextMax ?? 0,
           contextEstimated: entry.stats?.contextEstimated } });
@@ -385,7 +452,7 @@ export class WebData {
     if (ownerKey && !keys.has(stableOwnerId!)) {
       const id = stableOwnerId!;
       keys.set(id, ownerKey);
-      sessions.unshift({ id, title: ownerTitle, kind: "dm", writable: true,
+      sessions.unshift({ id, title: ownerTitle, kind: "dm", writable: true, linkPreviews: true,
         lastActiveAt: null, stats: { contextUsed: 0, contextMax: 0 } });
     }
     return { sessions, keys, ownerId: ownerKey ? stableOwnerId : null, setupRequired: ownerKey ? false : owner ? "ambiguous" : "owner" };
@@ -398,7 +465,7 @@ export class WebData {
    */
   async subagent(sessionKey: string, taskId: string, cursor: { before?: number; after?: number }): Promise<SubagentPage> {
     const entry = SessionStore.readSnapshot(this.options.sessionsDir, this.options.sdkSessionsDir)
-      .find((e) => e.channelKey === sessionKey && e.sdkSessionId);
+      .find((e) => e.channelKey === sessionKey && claudeSessionId(e));
     if (!entry) throw new WebError(404, "transcript_not_found");
     try { return await readSubagentPage(this.options.sdkSessionsDir, entry.sdkSessionId, taskId, cursor); }
     catch (error) {
@@ -510,12 +577,25 @@ export class WebData {
   }
 
   /**
+   * A shelf PDF to be shown by the browser's own viewer: shelfFile's checks,
+   * a `.pdf` name, and bytes that start with `%PDF-` (the name alone is never
+   * trusted: an HTML file named `.pdf` is refused). The same 404 otherwise.
+   */
+  shelfPdf(name: string): { bytes: Buffer; name: string } {
+    if (shelfKind(name) !== "pdf") throw new WebError(404, "shelf_file_not_found");
+    const file = this.shelfFile(name);
+    if (!isPdfBytes(file.bytes)) throw new WebError(404, "shelf_file_not_found");
+    return file;
+  }
+
+  /**
    * An inbound file or document (not a picture), by the absolute path its
    * marker names, as a download: the same gates as mediaFile, under
    * memory/incoming-files or memory/incoming-documents, at most
    * MAX_ATTACHMENT_BYTES, any type (the browser never renders it as served).
+   * The caller reads or destroys `stream`, which closes the file.
    */
-  async attachmentFile(id: string, path: string): Promise<{ bytes: Buffer; name: string }> {
+  async attachmentFile(id: string, path: string): Promise<{ stream: Readable; size: number; name: string }> {
     const refuse = () => new WebError(404, "file_not_found");
     if (!this.catalog().keys.has(id) || !this.files.get(id)?.has(path) || !this.options.workspaceDir) throw refuse();
     let file: FileHandle | undefined;
@@ -531,14 +611,17 @@ export class WebData {
       if (!roots.some((root) => root && real.startsWith(root + sep)) || privateRoots.some((root) => root && real.startsWith(root + sep))) throw refuse();
       file = await open(real, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
       const stat = await file.stat();
-      // The stores never hard-link; a second link could alias a file elsewhere.
+      // A stored file keeps one name once its message is recorded; a second link could alias a file elsewhere.
       if (!stat.isFile() || stat.nlink > 1 || stat.size > MAX_ATTACHMENT_BYTES) throw refuse();
       // What was opened is still the file checked: a directory on the way swapped for a link
       // between the check and the open resolves elsewhere now.
       const again = await realpath(real);
       const there = await lstat(again);
       if (again !== real || there.ino !== stat.ino || there.dev !== stat.dev) throw refuse();
-      return { bytes: await file.readFile(), name: basename(real).replace(/[^A-Za-z0-9._-]/g, "_") };
+      // No more than the size that is announced, should the file be growing.
+      const stream = stat.size ? file.createReadStream({ end: stat.size - 1 }) : Readable.from([]);
+      if (stat.size) file = undefined; // The stream's now.
+      return { stream, size: stat.size, name: basename(real).replace(/[^A-Za-z0-9._-]/g, "_") };
     } catch (error) { throw error instanceof WebError ? error : refuse(); }
     finally { await file?.close(); }
   }
@@ -562,7 +645,7 @@ export class WebData {
     const entry = SessionStore.readSnapshot(this.options.sessionsDir, this.options.sdkSessionsDir).find((e) => e.channelKey === key);
     // The owner's DM shows its calls whole; a group's keep #464's withholding.
     const owner = id === catalog.ownerId && !isGroupSessionKey(key);
-    try { return await readSessionTools(this.options.sdkSessionsDir, entry?.sdkSessionId, query, { workspaceDir: this.options.workspaceDir, owner }); }
+    try { return await readSessionTools(this.options.sdkSessionsDir, (entry && claudeSessionId(entry)) || undefined, query, { workspaceDir: this.options.workspaceDir, owner }); }
     catch (error) {
       if (error instanceof SessionToolsError) throw new WebError(error.code === "invalid_cursor" ? 400 : 409, error.code);
       throw error;
@@ -572,7 +655,7 @@ export class WebData {
   /** The brief of a shown subagent (sessionKey from the daemon's task gate). */
   async subagentBrief(sessionKey: string, taskId: string): Promise<SubagentBrief> {
     const entry = SessionStore.readSnapshot(this.options.sessionsDir, this.options.sdkSessionsDir)
-      .find((e) => e.channelKey === sessionKey && e.sdkSessionId);
+      .find((e) => e.channelKey === sessionKey && claudeSessionId(e));
     const brief = entry ? await readSubagentBrief(this.options.sdkSessionsDir, entry.sdkSessionId, taskId) : undefined;
     if (!brief) throw new WebError(404, "brief_not_found");
     return brief;

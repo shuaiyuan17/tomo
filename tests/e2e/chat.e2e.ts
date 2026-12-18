@@ -18,6 +18,7 @@ import { OutgoingMediaStore, outgoingImagesDir } from "../../src/web/outgoing-me
 import { uploadsDir } from "../../src/web/uploads.js";
 import { solidPng } from "../helpers/png.js";
 import { expectSlide, frames, slideFrames } from "../helpers/motion-frames.js";
+import { settledBox } from "../helpers/e2e-box.js";
 
 installAgentTestHooks();
 let agent: Agent;
@@ -179,9 +180,9 @@ it("silently reloads the first history page after rotation invalidates a cursor"
     if (value.pathname.endsWith("/messages") && !value.search) firstPages++;
   });
   await page.reload();
-  // Wait for the initial snapshot's debounced refresh before introducing a
-  // rotation. Otherwise that unrelated refresh can hide a broken 409 handler.
-  await browserExpect.poll(() => firstPages).toBeGreaterThanOrEqual(2);
+  // Wait for the first page before introducing a rotation. The initial snapshot
+  // no longer reads it a second time, so only the 409 handler can reload it.
+  await browserExpect.poll(() => firstPages).toBeGreaterThanOrEqual(1);
   await browserExpect(page.getByRole("button", { name: "Load earlier messages" })).toBeVisible();
   let staleStatus = 0;
   await page.route("**/messages?cursor=*", async (route) => {
@@ -221,7 +222,8 @@ it("a Study chunk that fails to load shows Reload in its place; the rest of the 
   const input = page.getByRole("textbox", { name: "Message Tomo" });
   await input.fill("a draft that must survive");
   await page.getByRole("button", { name: "The Study" }).first().click();
-  await browserExpect(page.getByText("The Study didn't load. Reload the page to try again.")).toBeVisible();
+  // Only after trying again and reloading once, the draft carried over (web/src/chunk.ts, safe-reload.ts).
+  await browserExpect(page.getByText("The Study didn't load. Reload the page to try again.")).toBeVisible({ timeout: 20_000 });
   await browserExpect(page.getByRole("button", { name: "Reload", exact: true })).toBeVisible();
   // Header, sidebar and the (hidden) chat are still mounted, the stream still live.
   await browserExpect(page.locator("header")).toBeVisible();
@@ -259,9 +261,11 @@ it("the Tasks and quick-jump chunks: fetched soon after load without being opene
   // The note floats (the chat keeps its height), and the shortcut puts it away again.
   const height = () => page.locator("#conversation").evaluate((el) => el.getBoundingClientRect().height);
   const before = await height();
+  // This tab has had its one automatic reload (web/src/safe-reload.ts): what is left is the note.
+  await page.evaluate(() => sessionStorage.setItem("tomo-chunk-reload", String(Date.now())));
   await page.keyboard.press("ControlOrMeta+k");
   const note = page.getByRole("note").filter({ hasText: "Reload the page to try again." });
-  await browserExpect(note).toBeVisible();
+  await browserExpect(note).toBeVisible({ timeout: 15_000 });
   expect(await height()).toBe(before);
   await page.keyboard.press("ControlOrMeta+k");
   await browserExpect(note).toBeHidden();
@@ -272,7 +276,7 @@ it("the Tasks and quick-jump chunks: fetched soon after load without being opene
   await page.reload();
   await page.getByRole("button", { name: /^Tasks/ }).click();
   const rail = page.locator("#tasks-rail");
-  await browserExpect(rail.getByRole("note")).toBeVisible();
+  await browserExpect(rail.getByRole("note")).toBeVisible({ timeout: 15_000 });
   await browserExpect(rail).toBeFocused();
   await page.keyboard.press("Tab");
   await browserExpect(rail.getByRole("button", { name: "Reload", exact: true })).toBeFocused();
@@ -757,8 +761,7 @@ it("motion: only what is new rises in (never the history, on load or reload); do
     // recorded message). Each event reads as both, so a filter sees what was there then and what is there now.
     const record = (into: Seen[]) => (event: AnimationEvent) => {
       const el = event.target as Element;
-      // (A streamed block that leaves mid-rise, replaced by the recorded message, is not a cut: the message carries it on.)
-      if (event.animationName === "motion-enter" && el.matches("[data-slot=message-entrance], article.message") && (event.type === "animationstart" || el.isConnected)) into.push({ el, text: el.textContent ?? "" });
+      if (event.animationName === "motion-enter" && el.matches("[data-slot=message-entrance], article.message")) into.push({ el, text: el.textContent ?? "" });
     };
     document.addEventListener("animationstart", record(w.entrances), true);
     document.addEventListener("animationcancel", record(w.cancelled), true);
@@ -820,8 +823,8 @@ it("motion: only what is new rises in (never the history, on load or reload); do
   await browserExpect(dots).toHaveCount(0);
   await browserExpect(page.locator(".feedback .sr-only")).toHaveText(/Completed/);
   // Each rose once and to the end: the bubble is recorded (pending → history) mid-rise, and that must not restart or cut it.
-  // (The reply's may be carried from its streamed block on to the recorded message: one rise, on two elements.)
-  await browserExpect.poll(async () => (await entrances()).filter((text) => text.includes("A new reply.")).length).toBeGreaterThanOrEqual(1);
+  // So with the reply: its streamed block has risen by the time the recorded message takes over.
+  await browserExpect.poll(async () => (await entrances()).filter((text) => text.includes("A new reply.")).length).toBe(1);
   const seen = await entrances();
   expect(seen.filter((text) => text.includes("a new question"))).toHaveLength(1);
   expect(seen.filter((text) => text.includes("an old question") || text.includes("An old reply."))).toEqual([]);
@@ -1320,14 +1323,13 @@ it("opens at the last turn; a sent message (a tall picture too) is just fully sh
   await sent.evaluate((el) => { const img = document.createElement("img"); img.src = "/late-picture.png"; img.style.display = "block"; img.style.maxHeight = "200px"; el.append(img); });
   await browserExpect.poll(() => sent.evaluate((el) => el.querySelector<HTMLImageElement>("img[src='/late-picture.png']")!.offsetHeight)).toBe(200);
   await browserExpect.poll(gap).toBeLessThan(2);
-  expect((await fit(sent)).below).toBeGreaterThanOrEqual(0);
+  await browserExpect.poll(async () => (await fit(sent)).below).toBeGreaterThanOrEqual(0);
   // A short answer: right under the question, and the view ends at it.
   release("A short answer.\n\nIn two paragraphs.");
   const reply = page.locator("article.message.assistant").filter({ hasText: "In two paragraphs." });
   await browserExpect(reply).toBeVisible();
   await browserExpect.poll(gap).toBeLessThan(2);
-  expect((await fit(reply)).below).toBeGreaterThanOrEqual(0);
-  expect((await fit(reply)).below).toBeLessThan(60);
+  await browserExpect.poll(async () => { const { below } = await fit(reply); return below >= 0 && below < 60; }).toBe(true); // Once it has glided there.
   expect(await spacer()).toBe(0);
 
   // A reply that streams past the screen: the view follows its end, block by block.
@@ -1968,7 +1970,7 @@ it("the top bar is 45px on every screen and holds only the wordmark and where yo
   /** The bar's height, and its text (spaces dropped) with the toggles' and the connection's taken out. */
   const bar = async (p: Page) => {
     const header = p.locator("header");
-    const box = (await header.boundingBox())!;
+    const box = await settledBox(header);
     const text = await header.evaluate((el) => {
       const copy = el.cloneNode(true) as HTMLElement;
       copy.querySelectorAll("button, [role=status], .sr-only").forEach((n) => n.remove());

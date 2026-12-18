@@ -1,7 +1,7 @@
 import { IMESSAGE_SETUP_URL } from "../docs-links.js";
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename } from "node:path";
+import { basename, isAbsolute } from "node:path";
 import type { AdmissionPredicate, Channel, GroupMessage, OwnerNotify, IncomingMessage, OutgoingMessage, SendResult, MessageHandler, CommandHandler, MessageReaction, RecentChatMessage, StopTyping } from "./types.js";
 import { AttachmentUnreadableError, GROUP_MAX_PARTS, PartialSendError, isNothingSent, markNothingSent, markPartsSent } from "./types.js";
 import { RecentMessageRing } from "./recent-messages.js";
@@ -22,18 +22,6 @@ import { loadNodeSqlite } from "../db/sqlite.js";
 import { startTypingLoop } from "./typing-loop.js";
 import { DEFAULT_INBOUND_WATCHDOG_INTERVAL_MS, ImsgInboundWatchdog, newestInboundRowAfter } from "./imsg-inbound-watchdog.js";
 import { composeInboundText, parseWatchRowCommand, readWatchRowFields, type ImsgWatchRowFields } from "./imsg-watch-row.js";
-
-export type { ImsgChannelConfig } from "./imsg-channel-config.js";
-export type { ImsgCapabilities } from "./imsg-rpc.js";
-export {
-  DEFERRED_ATTACHMENT_POLL_INTERVAL_MS,
-  DEFERRED_ATTACHMENT_TIMEOUT_MS,
-  DEFERRED_CHECK_STOP_WAIT_MS,
-  DEFERRED_FOLLOWUP_DISPATCH_TIMEOUT_MS,
-  MAX_DEFERRED_ATTACHMENT_WATCHES,
-  MESSAGE_CONVERSION_BUDGET_MS,
-  shortOfDeclaredSize,
-} from "./imsg-inbound-attachments.js";
 
 const TEXT_CHUNK_LIMIT = 4000;
 /**
@@ -915,16 +903,18 @@ export class ImsgChannel implements Channel {
     // advances as usual.
     const admitted = this.isAdmitted(chatGuid);
     const rawAttachments = admitted && Array.isArray(data.attachments) ? data.attachments as Array<Record<string, unknown>> : [];
-    // `deferred` = image/document attachments whose file is not on disk yet
-    // (still downloading). They are counted in the markers as pending and
-    // re-checked in the background once this row has been dispatched.
-    const { images, documents, files, deferred, oversized } = await this.intake.loadAttachments(rawAttachments, chatGuid);
+    // `deferred` = attachments whose file is not on disk yet (still
+    // downloading). They are announced as pending and re-checked in the
+    // background once this row has been dispatched.
+    const loaded = await this.intake.loadAttachments(rawAttachments, chatGuid, { isGroup });
+    const { images, documents, deferred, waitingFiles, oversized } = loaded;
     // An audio attachment (an Audio Message, a voice memo) is transcribed on
     // this Mac before the staleness check below, like the HEIC conversion
     // inside loadAttachments. Bounded for the whole message
     // (VOICE_MESSAGE_BUDGET_MS); a failure leaves the file notice alone.
-    const voice = files.some((file) => isAudioAttachment(file.mimeType, file.filename));
-    const voiceMarker = voice ? await voiceTranscriptMarkers(files, this.transcribeVoice, { signal: this.voiceAbort.signal }) : "";
+    const heard = [...loaded.files, ...waitingFiles];
+    const voice = heard.some((file) => isAudioAttachment(file.mimeType, file.filename));
+    const voiceMarker = voice ? await voiceTranscriptMarkers(loaded.files, this.transcribeVoice, { signal: this.voiceAbort.signal }) : "";
 
     // Attachment loading may have blocked long enough for a restart + replay to
     // supersede this row. Bail before any side effect (read, dispatch, cursor).
@@ -951,6 +941,7 @@ export class ImsgChannel implements Channel {
     const { stickerMarker, imageMarker, docMarker } = this.intake.attachmentMarkers(rawAttachments.filter((a) => !oversized.includes(a)), images, documents, pendingForMarkers);
     // Path-only marker: unlike the image/document markers this is the ONLY
     // representation of the file the agent gets — no bytes are attached.
+    const files = [...loaded.files, ...this.intake.waitingNotices(waitingFiles, pendingForMarkers.length > 0)];
     const fileMarker = formatFileMarker(files);
 
     // Satellite (iMessageLite) detection. imsg's JSON exposes no message
@@ -1021,7 +1012,8 @@ export class ImsgChannel implements Channel {
       ...(voice ? { voice: true } : {}),
       ...(threadOriginatorGuid ? {
         replyToId: threadOriginatorGuid,
-        ...(isGroup ? { replyToEdited: this.quotedEditStatus(threadOriginatorGuid) } : {}),
+        // In a private chat too: a permission request there is answered by a reply.
+        replyToEdited: this.quotedEditStatus(threadOriginatorGuid),
         // The marker and recent-message ring may be stale or abbreviated. Never use them as proof.
         ...(typeof data.reply_to_text === "string" ? { replyToText: data.reply_to_text } : {}),
       } : {}),
@@ -1239,7 +1231,10 @@ export class ImsgChannel implements Channel {
     caption?: string,
     replyTo?: string,
   ): Promise<SendResult | void> {
-    if (!existsSync(filePath)) {
+    // A relative path would be opened against the daemon's cwd, which is not
+    // what any guard judged: the senders anchor one at the workspace before it
+    // gets here, so one that still arrives relative is refused, never opened.
+    if (!isAbsolute(filePath) || !existsSync(filePath)) {
       // A DEFINITE pre-flight failure, thrown rather than swallowed. This used
       // to log and return normally, which told the caller "delivered" about a
       // picture that never left the machine — and took the caption with it,
@@ -1346,7 +1341,8 @@ export class ImsgChannel implements Channel {
     if (parts.length === 0 || parts.length > GROUP_MAX_PARTS) refuse(`${parts.length} parts (1 to ${GROUP_MAX_PARTS})`);
     for (const part of parts) {
       if ("file" in part) {
-        if (!existsSync(part.file)) throw markNothingSent(new AttachmentUnreadableError(part.file));
+        // Absolute only, as in sendAttachment: never a path read against the daemon's cwd.
+        if (!isAbsolute(part.file) || !existsSync(part.file)) throw markNothingSent(new AttachmentUnreadableError(part.file));
       } else if (!part.text.trim() || part.text.length > TEXT_CHUNK_LIMIT) {
         refuse("a text part is empty or too long for one part");
       }
@@ -1453,7 +1449,9 @@ export class ImsgChannel implements Channel {
     // the fallback plain `send` may not, and our own existence check below
     // certainly doesn't.
     const filePath = sticker.replace(/^~(?=$|\/)/, homedir());
-    if (!existsSync(filePath)) {
+    // Absolute from here on (`~user/…` is not expanded and is not): imsg must
+    // never be handed a path it would resolve against its own cwd.
+    if (!isAbsolute(filePath) || !existsSync(filePath)) {
       log.warn({ path: filePath, chatId: chatGuid }, "Sticker file not found");
       throw new AttachmentUnreadableError(filePath);
     }

@@ -15,7 +15,8 @@ import {
   type TurnRunnerDeps,
   type TurnSpec,
 } from "../src/agent/turn-runner.js";
-import type { PromptContextTicket } from "../src/agent/live-session-manager.js";
+import type { HandoffTicket, PromptContextTicket } from "../src/agent/live-session-manager.js";
+import type { SDKMessageOrigin } from "@anthropic-ai/claude-agent-sdk";
 import { SteerDeclinedError } from "../src/agent/sdk-result.js";
 import { watchBus } from "../src/watch/bus.js";
 import type { WatchEvent } from "../src/watch/protocol.js";
@@ -359,6 +360,11 @@ describe("originForSource", () => {
     expect(originForSource("user")).toEqual({ kind: "human" });
     expect(originForSource("cron")).toEqual({ kind: "unclassified" });
     expect(originForSource("continuity")).toEqual({ kind: "unclassified" });
+  });
+
+  it("returns tomo's MessageOrigin, which the Claude SDK takes as its own origin type (checked by typecheck:tests)", () => {
+    const origin: SDKMessageOrigin = originForSource("user");
+    expect(origin.kind).toBe("human");
   });
 });
 
@@ -863,6 +869,51 @@ describe("TurnRunner: the memory change note", () => {
     const declined = contextHarness(async () => { throw new SteerDeclinedError(); });
     await expect(declined.h.runner.runTurn(replySpec(declined.h))).rejects.toBeInstanceOf(SteerDeclinedError);
     expect(declined.settled).toEqual([false]);
+  });
+});
+
+describe("TurnRunner: a hand-off from another runtime", () => {
+  // The manager puts it ahead of the prompt and reports it through
+  // `onHandoff`; the runner settles it with the memory note's rule.
+  function handoffHarness(respond: (req: RunWithRetryRequest, ticket: HandoffTicket) => Promise<string>, overrides: Partial<TurnRunnerDeps> = {}) {
+    const ticket = { key: "telegram:123", runtime: "opencode", prefix: "[handoff]\n\n" } as HandoffTicket;
+    const settled: Array<[HandoffTicket, boolean]> = [];
+    const h = makeHarness((req) => respond(req, ticket), { settleHandoff: (t, told) => { settled.push([t, told]); }, ...overrides });
+    return { h, ticket, settled };
+  }
+
+  it("is told when the turn that carried it ran to its result", async () => {
+    const { h, ticket, settled } = handoffHarness(async (req, t) => { req.onHandoff!(t); req.onPromptHandedOff?.(); return "ok"; });
+    await h.runner.runTurn(replySpec(h));
+    expect(settled).toEqual([[ticket, true]]);
+  });
+
+  it.each([
+    { name: "failed", respond: async (req: RunWithRetryRequest, t: HandoffTicket) => { req.onHandoff!(t); req.onPromptHandedOff?.(); throw new Error("boom"); } },
+    { name: "was stopped by the owner", respond: async (req: RunWithRetryRequest, t: HandoffTicket) => { req.onHandoff!(t); req.onPromptHandedOff?.(); req.replyContext!.stopped = true; return "NO_REPLY"; } },
+    { name: "was cut by shutdown", respond: async (req: RunWithRetryRequest, t: HandoffTicket) => { req.onHandoff!(t); req.onPromptHandedOff?.(); req.onShutdownInterrupted?.(); return "NO_REPLY"; } },
+    { name: "was declined as a steer", respond: async (req: RunWithRetryRequest, t: HandoffTicket): Promise<string> => { req.onHandoff!(t); throw new SteerDeclinedError(); } },
+  ])("stays owed when the turn $name", async ({ respond }) => {
+    const { h, ticket, settled } = handoffHarness(respond);
+    await h.runner.runTurn(replySpec(h)).catch(() => undefined);
+    expect(settled).toEqual([[ticket, false]]);
+  });
+
+  it("is settled for nothing when none was put ahead of the prompt", async () => {
+    const { h, settled } = handoffHarness(async () => "ok");
+    await h.runner.runTurn(replySpec(h));
+    expect(settled).toEqual([]);
+  });
+
+  it("is offered to no request without a settle dep or on a bare turn: the request is as before", async () => {
+    const plain = makeHarness(async () => "ok");
+    await plain.runner.runTurn(replySpec(plain));
+    expect(plain.prompts[0]).not.toHaveProperty("onHandoff");
+    const { h } = handoffHarness(async () => "ok");
+    await h.runner.runTurn(sendSpec(h, { prompt: "/compact", bare: true }));
+    expect(h.prompts[0]).not.toHaveProperty("onHandoff");
+    await h.runner.runTurn(replySpec(h));
+    expect(h.prompts[1]).toHaveProperty("onHandoff");
   });
 });
 

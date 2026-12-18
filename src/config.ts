@@ -7,7 +7,6 @@ import { DEFAULT_TODOS, type TodoConfig } from "./todos/limits.js";
 export { DEFAULT_TODOS, type TodoConfig };
 import { type ExternalMcpServerConfig, inspectExternalMcpServers, mcpEntryFingerprints } from "./mcp/external-config.js";
 import type { PluginSpec } from "./agent/plugins.js";
-import { inferLiteLlmMode, type LiteLlmMode } from "./litellm.js";
 import {
   DEFAULT_CONTINUITY_SCRIPT_MAX_OUTPUT_CHARS,
   DEFAULT_CONTINUITY_SCRIPT_TIMEOUT_MS,
@@ -21,12 +20,17 @@ import { LOCALES, type Locale } from "./i18n/locales.js";
 import { redactSecrets } from "./redact.js";
 import { log } from "./logger.js";
 import { parseWebConfig, type WebConfig } from "./web/config.js";
-import { normalizeImessageHandle } from "./sessions/keys.js";
-import { resolveOwner, type OwnerConfig, type OwnerNotice, type OwnerSource } from "./owner.js";
+import { isGroupSessionKey, normalizeImessageHandle } from "./sessions/keys.js";
+import { ownerSessionKey, resolveOwner, type OwnerConfig, type OwnerNotice, type OwnerSource } from "./owner.js";
+import { isListedProviderModel, isProviderModelId, OPENCODE_RUNTIME_OFF, type OpencodeRuntimeConfig } from "./runtime/model-ref.js";
 import type { GroupSandboxConfig } from "./agent/group-fs-policy.js";
+import { ownerPolicyGroups, startGroupPolicies, type GroupPolicies, type WithheldDirectory } from "./config-group-policies.js";
+import { configuredPrograms, placesFor } from "./permissions/policy-places.js";
+import { extraPathSchema, groupSandboxSchema, groupShellAllowlistSchema } from "./config-group-sandbox.js";
 import { errorMessage } from "./error-text.js";
 import { zodIssueDetail } from "./zod-issues.js";
 import { CREDENTIAL_NAME_RE } from "./credentials/names.js";
+import { parseBoolLike } from "./bool-like.js";
 
 const HOME = defaultRuntimePaths.homeDir;
 export const TOMO_HOME = defaultRuntimePaths.tomoHome;
@@ -227,15 +231,6 @@ export interface AgentProfile {
  *  not something anyone means to configure. */
 export const RESERVED_AGENT_TYPE = "(unknown)";
 
-export interface LiteLlmConfig {
-  /** Gateway mode. ChatGPT mode documents the subscription/OAuth LiteLLM setup; runtime env wiring is the same. */
-  mode: LiteLlmMode;
-  /** Base URL for a LiteLLM proxy exposing Anthropic-compatible endpoints. */
-  baseUrl: string;
-  /** Proxy API key sent as ANTHROPIC_API_KEY to the Claude Agent SDK child. */
-  apiKey: string;
-}
-
 export interface TomoConfig {
   web: WebConfig;
   /** Anthropic authentication used for direct Claude model sessions. */
@@ -368,8 +363,6 @@ export interface TomoConfig {
    * Default 60 minutes.
    */
   liveSessionIdleTimeoutMs: number;
-  /** Optional LiteLLM gateway. Keeps Claude Agent SDK as the runtime while routing model calls through LiteLLM. */
-  litellm: LiteLlmConfig | null;
   /** External MCP servers from ~/.tomo/config.json. */
   mcpServers: Record<string, ExternalMcpServerConfig>;
   /** MCP tool allowlist entries for external servers. Defaults to mcp__<server>__* for each server. */
@@ -383,13 +376,25 @@ export interface TomoConfig {
    *  UNCONSTRAINED — see {@link AgentProfile}. */
   agentProfiles: Record<string, AgentProfile>;
   /** DEPRECATED — read as `groupSandbox.groups[key] = { unsandboxed: true }`
-   *  for every key not already in `groupSandbox` (see effectiveGroupSandbox).
+   *  for every key not already in `groupSandbox` (permissions/group-policy.ts).
    *  Group session keys whose Bash calls skip the `sandbox-exec` wrapper. */
   groupShellAllowlist: string[];
+  /** Group session keys with full access (`src/permissions/group-policy.ts`):
+   *  the group's turns are handled as the owner's own (private memory, data/,
+   *  every tool, an unsandboxed shell, no permission requests). Only slash
+   *  commands stay the owner's. Empty by default. */
+  groupFullAccess: string[];
   /** Per-group path policy for group turns (`src/agent/group-fs-policy.ts`):
    *  extra read / write directories, or `unsandboxed` for full trust. A group
    *  with no entry gets the default: the workspace, minus the permanent denies. */
   groupSandbox: GroupSandboxConfig;
+  /** One policy per group (`src/permissions/policy-config.ts`): a preset, single
+   *  settings, or both. A group is named here or in the three above, never in both. */
+  groupPolicies: GroupPolicies;
+  /** Where config.json has Tomo run something from (`policy-places.ts`): no group's policy may write there. */
+  programPaths: string[];
+  /** What this start left out of `groupPolicies` because of the disk, and the setting it read. */
+  groupPolicyStart: { withheld: WithheldDirectory[]; raw: string | undefined };
   /** The credential broker (`src/credentials/`). Off by default: off means no
    *  tools and no inbound interception. See SECURITY.md. */
   credentialBroker: { enabled: boolean };
@@ -411,15 +416,31 @@ export interface TomoConfig {
    *  refuses it, pointing to the memory tools; `warn` allows it and logs the
    *  session, tool and path; `off` does nothing. `contentFileRoots`:
    *  folders, besides the workspace's `tmp/`, that memory_write's
-   *  `content_file` may read from (absolute or `~/`, src/memory/content-file.ts). */
-  memory: { storeGuard: "enforce" | "warn" | "off"; contentFileRoots: string[] };
+   *  `content_file` may read from (absolute or `~/`, src/memory/content-file.ts).
+   *  `verify`: the nightly memory check (src/memory/verify.ts): `enabled`
+   *  (default true), `model` (default "sonnet"), `act` (default false:
+   *  shadow; true puts its findings in front of the owner's DM,
+   *  src/memory/close.ts). */
+  memory: { storeGuard: "enforce" | "warn" | "off"; contentFileRoots: string[]; verify: MemoryVerifyConfig };
   /** Voice messages (src/voice/). `language`: the BCP-47 locale inbound voice
    *  messages are transcribed in (Apple SpeechTranscriber, on this Mac).
-   *  Default `en-US`. Read at each use (the parsed config, not the file). */
+   *  Default `en-US`. `reply`: answer a voice message with a spoken reply as
+   *  well as the text one (default true). Read at each use (the parsed config,
+   *  not the file). */
   voice: VoiceConfig;
   /** Sub-sessions (`task:<id>` sessions for long tasks, src/agent/subsessions/).
    *  On by default. File key `subsessions: { enabled?, maxRunning?, ... }`. */
   subsessions: SubsessionConfig;
+  /**
+   * Agent runtimes besides Claude. `opencode`: off by default. File key
+   * `runtimes: { opencode: { enabled?, models?, groups? } }`; `models` lists the
+   * `provider/model` ids the owner's conversation, a task or
+   * `subsessions.defaultModel` may name, and, with `groups` on (off by
+   * default), a group's conversation. While it is off, or for an id that is
+   * not listed, a `provider/model` id is retired as before (see
+   * `retiredConfigKeys`).
+   */
+  runtimes: { opencode: OpencodeRuntimeConfig };
   /** Cloud-hosted sub-sessions on Claude Managed Agents (src/agent/managed/).
    *  Off by default. File key `managedAgents: { enabled?, credentialName?, ... }`. */
   managedAgents: ManagedAgentsConfig;
@@ -456,7 +477,12 @@ export interface AcpConfig {
   roots: string[];
 }
 
-/** The built-in Codex entry (codex-acp). Its sandbox mode is pinned: the agent's own default mode approves escalations by itself. */
+/**
+ * The built-in entries. Codex (codex-acp): its sandbox mode is pinned; the
+ * agent's own default mode approves escalations by itself. Antigravity
+ * (Google's `agy acp`): read-only, its arguments and mode fixed
+ * (acpFenceProblem); what else fences it is in src/agent/acp/antigravity.ts.
+ */
 export const DEFAULT_ACP_AGENTS: Record<string, AcpAgentConfig> = {
   codex: {
     command: "codex-acp",
@@ -465,7 +491,22 @@ export const DEFAULT_ACP_AGENTS: Record<string, AcpAgentConfig> = {
     label: "Codex",
     sessionOptions: { mode: "workspace-write" },
   },
+  antigravity: {
+    command: "agy",
+    args: ["acp", "--sandbox", "--disable-telemetry"],
+    // The CLI replaces its own executable in the background otherwise: the version checked is the version that runs.
+    env: { AGY_CLI_DISABLE_AUTO_UPDATE: "true" },
+    label: "Antigravity",
+    sessionOptions: { mode: "default" },
+  },
 };
+
+/** Which vendor's CLI an entry is, by its name or its executable: each has a fence of its own. Undefined: one Tomo does not know. */
+export function acpAgentKind(name: string, agent: Pick<AcpAgentConfig, "command">): "codex" | "antigravity" | undefined {
+  if (name === "antigravity" || /(^|\/)(agy|antigravity)[^/]*$/i.test(agent.command)) return "antigravity";
+  if (name === "codex" || /(^|\/)codex-acp$/.test(agent.command)) return "codex";
+  return undefined;
+}
 
 /**
  * A task spawned with `backend: "managed"` runs on Claude Managed Agents:
@@ -611,7 +652,7 @@ function describeValue(value: unknown, label?: string): string {
   }
 }
 
-/** Last path segment of an issue label: `litellm.apiKey (TOMO_…)` → `apiKey`. */
+/** Last path segment of an issue label: `auth.apiKey (ANTHROPIC_…)` → `apiKey`. */
 function fieldNameOf(label: string): string {
   return label.split(" ")[0].split(".").pop()!.replace(/\[\d+\]$/, "");
 }
@@ -639,7 +680,7 @@ function validated<T>(label: string, schema: Validator<T>, raw: unknown, fallbac
  * Unlike `configIssues` this is not a startup blocker — falling back to the
  * config file is the right outcome. It is recorded because the fallback is
  * otherwise completely silent: nothing (`tomo status`, `tomo config`) prints
- * the *effective* model, token or gateway, so `CLAUDE_MODEL=$TYPO` looks
+ * the *effective* model or token, so `CLAUDE_MODEL=$TYPO` looks
  * exactly like a working override. The daemon logs it once at startup.
  */
 const ignoredEnvOverrides: string[] = [...defaultRuntimePaths.ignoredEnvOverrides];
@@ -673,17 +714,37 @@ export function ignoredEnvOverridesNotice(): string | undefined {
  * owner's chat. Every task's words now go through the session that started
  * it (what "via-main", the default, always did): a config that still says
  * "direct" runs that way. "via-main" stays accepted, and says nothing.
+ *
+ * `litellm` / `TOMO_LITELLM_BASE_URL` / `TOMO_LITELLM_API_KEY` /
+ * `TOMO_LITELLM_MODE` pointed the SDK at a LiteLLM proxy. That gateway was
+ * removed: whatever the block holds is not read (so it cannot be invalid),
+ * and every model call goes to Anthropic. A `provider/model` id that only
+ * the proxy could serve (`chatgpt/gpt-5.5`) is not used either: as the
+ * default `model` it is replaced by DEFAULT_MODEL, and as a
+ * `sessionModelOverrides` entry or as `subsessions.defaultModel` it is
+ * dropped, so that session or task runs on the default; as
+ * `lcm.forceCompactModel` it is replaced by that setting's default. The file itself is left as it is.
  */
 const retiredKeys: string[] = [];
 export const retiredConfigKeys: readonly string[] = retiredKeys;
 
 const RETIRED_DIRECT = "subsessions.ownerMessages";
+/** Retired LiteLLM gateway settings that are set (a subset of `retiredKeys`). */
+const retiredGateway: string[] = [];
+const RETIRED_GATEWAY_ENV = ["TOMO_LITELLM_BASE_URL", "TOMO_LITELLM_API_KEY", "TOMO_LITELLM_MODE"] as const;
+const retireGateway = (key: string): void => { retiredKeys.push(key); retiredGateway.push(key); };
+
+/** A LiteLLM `provider/model` id (`chatgpt/gpt-5.5`): no Claude model id has a slash. */
+function isRetiredGatewayModel(model: string): boolean {
+  return /^[a-z][a-z0-9_-]*\/\S+$/i.test(model.trim());
+}
 
 /** The startup warning for `retiredConfigKeys`, or undefined when none is set. */
 export function retiredConfigNotice(): string | undefined {
   if (retiredKeys.length === 0) return undefined;
-  const maxTurns = retiredKeys.filter((k) => k !== RETIRED_DIRECT);
+  const maxTurns = retiredKeys.filter((k) => k !== RETIRED_DIRECT && !retiredGateway.includes(k));
   return [
+    ...(retiredGateway.length > 0 ? [`LiteLLM gateway support was removed; these settings are ignored and model calls go directly to Anthropic (ignoring ${retiredGateway.join(", ")})`] : []),
     ...(maxTurns.length > 0 ? [`maxTurns is no longer used; turns are not capped (ignoring ${maxTurns.join(", ")})`] : []),
     ...(retiredKeys.includes(RETIRED_DIRECT) ? [`${RETIRED_DIRECT} "direct" is no longer supported; sub-session messages go through the main conversation ("via-main")`] : []),
   ].join("; ");
@@ -745,12 +806,8 @@ const positiveInt = z.coerce.number().positive("expected a positive number").tra
 const nonNegativeInt = z.coerce.number().min(0, "expected a non-negative number").transform(Math.floor);
 const positiveNumber = z.coerce.number().positive("expected a positive number");
 const boolLike = z.unknown().transform((value, ctx) => {
-  if (typeof value === "boolean") return value;
-  if (typeof value === "string") {
-    const normalized = value.trim().toLowerCase();
-    if (["true", "1", "yes", "on"].includes(normalized)) return true;
-    if (["false", "0", "no", "off"].includes(normalized)) return false;
-  }
+  const parsed = parseBoolLike(value);
+  if (parsed !== undefined) return parsed;
   ctx.addIssue({ code: "custom", message: "expected a boolean (true/false, or yes/no/on/off/1/0)" });
   return z.NEVER;
 });
@@ -817,32 +874,6 @@ const DEFAULT_LCM: LcmConfig = {
   forceCompactModel: "sonnet",
   archiveImageStripDays: 14,
 };
-
-/** An extra directory for a group: absolute or `~`-rooted, no `..` segment,
- *  and neither `/` nor the home directory itself. */
-const extraPathSchema = z.string().refine((p) => {
-  if (!p.startsWith("/") && p !== "~" && !p.startsWith("~/")) return false;
-  if (p.split("/").includes("..")) return false;
-  const trimmed = p.replace(/\/+$/, "");
-  return trimmed !== "" && trimmed !== "~";
-}, "must be an absolute (or ~/) path without `..`, and not / or ~ itself");
-
-const groupSandboxSchema = z.object({
-  groups: z.record(z.string(), z.object({
-    extraRead: z.array(extraPathSchema).default([]),
-    extraWrite: z.array(extraPathSchema).default([]),
-    unsandboxed: z.boolean().default(false),
-    // "Always allow" records (src/permissions/config-grants.ts), by grant id:
-    // what to revoke, and which request made it. The paths in extraRead /
-    // extraWrite are what the sandbox applies; this is their provenance.
-    grants: z.record(z.string(), z.object({
-      path: z.string(),
-      access: z.enum(["read", "write"]),
-      requestId: z.string().optional(),
-      at: z.string().optional(),
-    })).optional(),
-  })).default({}),
-});
 
 const lcmSchema = z.object({
   nudgeAtPct: z.coerce.number().positive().max(100, "expected a percentage in (0, 100]").default(DEFAULT_LCM.nudgeAtPct),
@@ -912,12 +943,27 @@ const CODEX_FENCED_MODES = ["read-only", "workspace-write"];
  * Why an agent entry would run without its sandbox fence, or undefined.
  * Every agent pins at least one session option (its sandbox mode); a Codex
  * agent (named codex, or started through codex-acp) pins a mode Codex keeps
- * a sandbox in.
+ * a sandbox in. Antigravity's arguments are the built-in ones and nothing
+ * else (`--dangerously-skip-permissions`, `--add-dir`, `--gemini-dir` and
+ * others each open the fence), its mode is `default` (`accept-edits` and
+ * `auto` approve steps without asking), and no variable of the CLI's own
+ * can be set besides the built-in one.
  */
 function acpFenceProblem(name: string, agent: AcpAgentConfig): string | undefined {
   if (Object.keys(agent.sessionOptions).length === 0) return "pins no sessionOptions (its sandbox mode), so nothing fences it";
-  const codex = name === "codex" || /(^|\/)codex-acp$/.test(agent.command);
-  if (codex && !CODEX_FENCED_MODES.includes(agent.sessionOptions.mode ?? "")) {
+  const kind = acpAgentKind(name, agent);
+  if (kind === "antigravity") {
+    const d = DEFAULT_ACP_AGENTS.antigravity!;
+    if (agent.args.length !== d.args.length || agent.args.some((a, i) => a !== d.args[i])) {
+      return `args must be ${JSON.stringify(d.args)} for Antigravity (leave them out): other arguments can open its sandbox`;
+    }
+    if (agent.sessionOptions.mode !== d.sessionOptions.mode) {
+      return "sessionOptions.mode must be default for Antigravity: its other modes approve steps without asking";
+    }
+    const own = Object.keys(agent.env).find((k) => /^(AGY|ANTIGRAVITY|GEMINI|JETSKI)_/i.test(k) && !Object.hasOwn(d.env, k));
+    if (own) return `env must not set ${own} for Antigravity: the CLI's own variables can change its sandbox or sign-in`;
+  }
+  if (kind === "codex" && !CODEX_FENCED_MODES.includes(agent.sessionOptions.mode ?? "")) {
     return `sessionOptions.mode must be ${CODEX_FENCED_MODES.join(" or ")} for Codex: its other modes approve steps outside the sandbox on their own`;
   }
   return undefined;
@@ -943,7 +989,8 @@ function parseAcpConfig(raw: unknown): AcpConfig {
     }
     const parsed = validated(`acp.agents.${name}`, agentSchema, value, undefined);
     if (!parsed) continue;
-    const base = agents[name];
+    // An entry of another name that starts agy gets Antigravity's fixed parts.
+    const base = agents[name] ?? (parsed.command && acpAgentKind(name, { command: parsed.command }) === "antigravity" ? DEFAULT_ACP_AGENTS.antigravity : undefined);
     if (!base && !parsed.command) {
       issues.push(`acp.agents.${name}: needs a "command" (left out)`);
       continue;
@@ -1001,12 +1048,34 @@ function parseManagedRepos(raw: unknown): Record<string, ManagedRepoEntry> {
   return out;
 }
 
+/** Field by field: one bad value falls back alone. A list with an entry that
+ *  is not a `provider/model` id is refused whole: no model is offered. */
+function parseRuntimesConfig(raw: unknown): TomoConfig["runtimes"] {
+  const block = validated("runtimes", z.looseObject({}), raw, {}) as Record<string, unknown>;
+  const entry = validated("runtimes.opencode", z.looseObject({}), block.opencode, {}) as Record<string, unknown>;
+  return {
+    opencode: {
+      enabled: validated("runtimes.opencode.enabled", boolLike, entry.enabled, OPENCODE_RUNTIME_OFF.enabled),
+      models: validated("runtimes.opencode.models",
+        z.array(z.string().refine(isProviderModelId, "expected provider/model ids")), entry.models, [...OPENCODE_RUNTIME_OFF.models]),
+      groups: validated("runtimes.opencode.groups", boolLike, entry.groups, false),
+    },
+  };
+}
+
 /** Field by field: one bad value falls back alone. */
-function parseSubsessionConfig(raw: unknown): SubsessionConfig {
+function parseSubsessionConfig(raw: unknown, opencode: OpencodeRuntimeConfig): SubsessionConfig {
   const entry = validated("subsessions", z.looseObject({}), raw, {}) as Record<string, unknown>;
   if (entry.maxTurns !== undefined && entry.maxTurns !== null) retiredKeys.push("subsessions.maxTurns");
   // Still checked, so a typo is reported as before; the value itself is not used.
   if (validated(RETIRED_DIRECT, z.enum(["via-main", "direct"]), entry.ownerMessages, "via-main") === "direct") retiredKeys.push(RETIRED_DIRECT);
+  const configuredDefaultModel = validated("subsessions.defaultModel", z.string().trim().min(1, "expected a model name").nullable(),
+    entry.defaultModel ?? null, DEFAULT_SUBSESSIONS.defaultModel);
+  // A model only the removed LiteLLM gateway could serve: tasks follow `model` instead (see `retiredConfigKeys`).
+  // One the OpenCode runtime is set up to serve is kept.
+  const defaultModel = configuredDefaultModel !== null && isRetiredGatewayModel(configuredDefaultModel)
+    && !isListedProviderModel(configuredDefaultModel, opencode) ? null : configuredDefaultModel;
+  if (defaultModel !== configuredDefaultModel) retireGateway(`subsessions.defaultModel "${configuredDefaultModel}"`);
   return {
     enabled: validated("subsessions.enabled", boolLike, entry.enabled, DEFAULT_SUBSESSIONS.enabled),
     maxRunning: validated("subsessions.maxRunning", positiveInt, entry.maxRunning, DEFAULT_SUBSESSIONS.maxRunning),
@@ -1015,8 +1084,7 @@ function parseSubsessionConfig(raw: unknown): SubsessionConfig {
     maxContextTokens: validated("subsessions.maxContextTokens",
       z.coerce.number().finite().min(MIN_AUTO_COMPACT_WINDOW, `expected at least ${MIN_AUTO_COMPACT_WINDOW} tokens`).transform(Math.floor),
       entry.maxContextTokens, DEFAULT_SUBSESSIONS.maxContextTokens),
-    defaultModel: validated("subsessions.defaultModel", z.string().trim().min(1, "expected a model name").nullable(),
-      entry.defaultModel ?? null, DEFAULT_SUBSESSIONS.defaultModel),
+    defaultModel,
     mirror: validated("subsessions.mirror", z.enum(["turn", "note"]), entry.mirror, DEFAULT_SUBSESSIONS.mirror),
     maxActiveHours: validated("subsessions.maxActiveHours", z.number().finite().min(0), entry.maxActiveHours, DEFAULT_SUBSESSIONS.maxActiveHours),
     quotaPauseAtPct: validated("subsessions.quotaPauseAtPct", z.number().finite().gt(0).max(100), entry.quotaPauseAtPct, DEFAULT_SUBSESSIONS.quotaPauseAtPct),
@@ -1035,16 +1103,38 @@ function parseIdleCompact(raw: unknown): IdleCompactConfig {
   };
 }
 
+/**
+ * `act`: false (shadow) records the findings and nothing else; true closes
+ * the loop: the daily memory pass lists them, `memory_check_resolve` closes
+ * them, an urgent one is noted at once, and the weekly upkeep gets a health
+ * line instead of its `said` list (src/memory/close.ts).
+ */
+export interface MemoryVerifyConfig { enabled: boolean; model: string; act: boolean }
+
+export const DEFAULT_MEMORY_VERIFY: MemoryVerifyConfig = { enabled: true, model: "sonnet", act: false };
+
+function parseMemoryVerifyConfig(raw: unknown): MemoryVerifyConfig {
+  const entry = validated("memory.verify", z.looseObject({}), raw, {}) as Record<string, unknown>;
+  const model = validated("memory.verify.model", z.string().trim().min(1, "expected a model alias or id"), entry.model, DEFAULT_MEMORY_VERIFY.model) as string;
+  if (isRetiredGatewayModel(model)) retireGateway(`memory.verify.model "${model}" (using ${DEFAULT_MEMORY_VERIFY.model})`);
+  return {
+    enabled: validated("memory.verify.enabled", boolLike, entry.enabled, DEFAULT_MEMORY_VERIFY.enabled),
+    model: isRetiredGatewayModel(model) ? DEFAULT_MEMORY_VERIFY.model : model,
+    act: validated("memory.verify.act", boolLike, entry.act, DEFAULT_MEMORY_VERIFY.act),
+  };
+}
+
 function parseMemoryConfig(raw: unknown): TomoConfig["memory"] {
   const entry = validated("memory", z.looseObject({}), raw, {}) as Record<string, unknown>;
   return {
+    verify: parseMemoryVerifyConfig(entry.verify),
     storeGuard: validated("memory.storeGuard", z.enum(["enforce", "warn", "off"]), entry.storeGuard, "enforce"),
     contentFileRoots: (validated("memory.contentFileRoots", z.array(extraPathSchema), entry.contentFileRoots, []) as string[])
       .map((p) => expandTilde(p, homedir())),
   };
 }
 
-export interface VoiceConfig { language: string }
+export interface VoiceConfig { language: string; reply: boolean }
 
 /** The voice language when none is set. */
 export const DEFAULT_VOICE_LANGUAGE = "en-US";
@@ -1055,7 +1145,10 @@ export const voiceLanguageSchema = z.string().trim().regex(/^[A-Za-z]{2,3}(?:[-_
 
 function parseVoiceConfig(raw: unknown): VoiceConfig {
   const entry = validated("voice", z.looseObject({}), raw, {}) as Record<string, unknown>;
-  return { language: validated("voice.language", voiceLanguageSchema, entry.language, DEFAULT_VOICE_LANGUAGE) as string };
+  return {
+    language: validated("voice.language", voiceLanguageSchema, entry.language, DEFAULT_VOICE_LANGUAGE) as string,
+    reply: validated("voice.reply", boolLike, entry.reply, true) as boolean,
+  };
 }
 
 /** Field by field, like metrics: one bad number falls back alone. */
@@ -1203,24 +1296,6 @@ const continuityScriptEntrySchema = z.union([
   z.string().transform((path) => ({ path }) as { path?: string; timeoutMs?: unknown; maxOutputChars?: unknown }),
   z.looseObject({ path: z.string().optional(), timeoutMs: z.unknown().optional(), maxOutputChars: z.unknown().optional() }),
 ]);
-
-const litellmEntrySchema = z.looseObject({
-  mode: z.unknown().optional(),
-  baseUrl: z.string().optional(),
-  apiKey: z.string().optional(),
-});
-
-function parseLiteLlmConfig(raw: unknown, defaultModel: string): LiteLlmConfig | null {
-  const entry = validated("litellm", litellmEntrySchema, raw, {});
-  const baseUrl = String(envVar("TOMO_LITELLM_BASE_URL") ?? entry.baseUrl ?? "").trim();
-  if (!baseUrl) return null;
-
-  return {
-    mode: inferLiteLlmMode(envVar("TOMO_LITELLM_MODE") ?? entry.mode, defaultModel),
-    baseUrl,
-    apiKey: String(envVar("TOMO_LITELLM_API_KEY") ?? entry.apiKey ?? "").trim(),
-  };
-}
 
 /** `$VAR` / `${VAR}` / leading `~` expansion, with no opinion about what a
  *  path that is still relative afterwards should mean — callers decide that.
@@ -1553,12 +1628,36 @@ function buildConfig(): TomoConfig {
     Object.keys(mcpServers).map((serverName) => `mcp__${serverName}__*`),
   );
 
-  const model = validated(
+  // The removed LiteLLM gateway (see `retiredConfigKeys`): never parsed, so a
+  // stale block cannot keep the daemon from starting.
+  if (file.litellm !== undefined && file.litellm !== null) retireGateway("litellm");
+  for (const name of RETIRED_GATEWAY_ENV) if (process.env[name]?.trim()) retireGateway(name);
+
+  const runtimes = parseRuntimesConfig(file.runtimes);
+  const configuredModel = validated(
     "model (CLAUDE_MODEL)",
     z.string().min(1, "expected a non-empty model name"),
     envVar("CLAUDE_MODEL") ?? file.model,
     DEFAULT_MODEL,
   );
+  const model = isRetiredGatewayModel(configuredModel) ? DEFAULT_MODEL : configuredModel;
+  if (model !== configuredModel) retireGateway(`model "${configuredModel}" (using ${DEFAULT_MODEL})`);
+  const sessionModelOverrides: Record<string, string> = {};
+  // Overrides naming a model the OpenCode runtime lists: kept only on the
+  // owner's key, which is not known until the owner is resolved below, and,
+  // with `runtimes.opencode.groups` on, on a group's key.
+  const listedOverrides: Array<[key: string, override: string]> = [];
+  for (const [key, override] of Object.entries(validated("sessionModelOverrides", z.record(z.string(), z.string()), file.sessionModelOverrides, {}))) {
+    if (isListedProviderModel(override, runtimes.opencode)) listedOverrides.push([key, override]);
+    else if (isRetiredGatewayModel(override)) retireGateway(`sessionModelOverrides.${key} "${override}"`);
+    else sessionModelOverrides[key] = override;
+  }
+
+  const configuredLcm = validated("lcm", lcmSchema, file.lcm, DEFAULT_LCM);
+  const lcm = isRetiredGatewayModel(configuredLcm.forceCompactModel)
+    ? { ...configuredLcm, forceCompactModel: DEFAULT_LCM.forceCompactModel }
+    : configuredLcm;
+  if (lcm !== configuredLcm) retireGateway(`lcm.forceCompactModel "${configuredLcm.forceCompactModel}" (using ${DEFAULT_LCM.forceCompactModel})`);
 
   // Hoisted out of the returned object because saveInboundFiles defaults to it.
   const saveInboundImages = validated("saveInboundImages", boolLike, file.saveInboundImages, true);
@@ -1578,7 +1677,14 @@ function buildConfig(): TomoConfig {
   const rawAuth = typeof file.auth === "object" && file.auth !== null && !experimental.subscriptionProfiles
     ? { ...file.auth, profiles: undefined } : file.auth;
 
-  return {
+  const groupFullAccess = validated("groupFullAccess", z.array(z.string().refine(isGroupSessionKey, "must be a group session key (telegram:-100…, imessage:any;+;…)")), file.groupFullAccess, []);
+  const pluginSpecs = parsePlugins(file.plugins);
+  const programPaths = configuredPrograms(file, process.env, undefined, paths.workspaceDir);
+  const policies = startGroupPolicies(file.groupPolicies, file, placesFor({ ...paths, programPaths }, { deep: true, file }));
+  if (!policies.ok) for (const problem of policies.problems) issues.push(`groupPolicies${problem.startsWith("[") ? "" : ": "}${problem}`);
+  const groupPolicies = policies.ok ? policies.policies : {};
+
+  const built: TomoConfig = {
     auth: parseAnthropicAuthConfig(rawAuth),
     experimental,
     web: parseWebConfig(file.web, (message) => log.warn(message)),
@@ -1642,7 +1748,7 @@ function buildConfig(): TomoConfig {
       envVar("IMESSAGE_PASSIVE_TYPING_START_DELAY_MS") ?? channels.imessage?.passiveTypingStartDelayMs,
       DEFAULT_IMESSAGE_PASSIVE_TYPING_START_DELAY_MS,
     ),
-    sessionModelOverrides: validated("sessionModelOverrides", z.record(z.string(), z.string()), file.sessionModelOverrides, {}),
+    sessionModelOverrides,
     sessionEffortOverrides: validated("sessionEffortOverrides", z.record(z.string(), effortSchema), file.sessionEffortOverrides, {}),
     channelAllowlists: Object.fromEntries(
       Object.entries(channels).flatMap(([name, ch]) => (ch.allowlist ? [[name, ch.allowlist]] : [])),
@@ -1702,15 +1808,19 @@ function buildConfig(): TomoConfig {
       envVar("TOMO_LIVE_SESSION_IDLE_TIMEOUT_MS") ?? file.liveSessionIdleTimeoutMs,
       DEFAULT_LIVE_SESSION_IDLE_TIMEOUT_MS,
     ),
-    litellm: parseLiteLlmConfig(file.litellm, model),
     mcpServers,
     mcpAllowedTools,
-    plugins: parsePlugins(file.plugins),
+    plugins: pluginSpecs,
     agentProfiles: parseAgentProfiles(file.agentProfiles),
-    groupShellAllowlist: validated("groupShellAllowlist", z.array(z.string()), file.groupShellAllowlist, []),
+    groupShellAllowlist: validated("groupShellAllowlist", groupShellAllowlistSchema, file.groupShellAllowlist, []),
+    // With the groups whose policy is preset `owner`: taking effect at a start only is what both mean.
+    groupFullAccess: [...new Set([...groupFullAccess, ...ownerPolicyGroups(groupPolicies)])],
+    groupPolicies,
+    programPaths,
+    groupPolicyStart: { withheld: policies.ok ? policies.withheld : [], raw: JSON.stringify(file.groupPolicies) },
     groupSandbox: validated("groupSandbox", groupSandboxSchema, file.groupSandbox, { groups: {} }),
     credentialBroker: validated("credentialBroker", z.object({ enabled: z.boolean().default(false) }), file.credentialBroker, { enabled: false }),
-    lcm: validated("lcm", lcmSchema, file.lcm, DEFAULT_LCM),
+    lcm,
     metrics: parseMetricsConfig(file.metrics),
     logs: parseLogsConfig(file.logs),
     diskGuard: parseDiskGuardConfig(file.diskGuard),
@@ -1718,10 +1828,17 @@ function buildConfig(): TomoConfig {
     todos: parseTodoConfig(file.todos),
     memory: parseMemoryConfig(file.memory),
     voice: parseVoiceConfig(file.voice),
-    subsessions: parseSubsessionConfig(file.subsessions),
+    subsessions: parseSubsessionConfig(file.subsessions, runtimes.opencode),
+    runtimes,
     managedAgents: parseManagedAgentsConfig(file.managedAgents),
     acp: parseAcpConfig(file.acp),
   };
+  const ownerKey = built.owner ? ownerSessionKey(built.owner) : undefined;
+  for (const [key, override] of listedOverrides) {
+    if (key === ownerKey || (runtimes.opencode.groups && isGroupSessionKey(key))) sessionModelOverrides[key] = override;
+    else retireGateway(`sessionModelOverrides.${key} "${override}"`);
+  }
+  return built;
 }
 
 export const config = buildConfig();

@@ -1,8 +1,10 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { accessFrom } from "./helpers/group-access.js";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
+import { OUTER_TMPDIR_ENV } from "./setup/run-temp-root.js";
 
 // ---------------------------------------------------------------------------
 // The group path policy (src/agent/group-fs-policy.ts), end to end: the Bash
@@ -57,10 +59,10 @@ vi.mock("../src/logger.js", () => ({
   log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
 }));
 
-const { groupPathPolicy, groupPathDenial, groupPathDenialReason, effectiveGroupSandbox, isValidExtraPath, reachesTomoHome } = await import("../src/agent/group-fs-policy.js");
+const { groupPathPolicy, groupPathDenial, groupPathDenialReason, isValidExtraPath, reachesTomoHome } = await import("../src/agent/group-fs-policy.js");
 const { log } = await import("../src/logger.js");
 const { sandboxedBashCommand, sandboxProfileText, SANDBOX_EXEC_PATH, SANDBOX_SHELL_PATH, SANDBOX_MACH_DENY, kernelRealPath, shellSingleQuote } = await import("../src/agent/bash-sandbox.js");
-const { privateMemoryGuardHooks, attachmentBarredFor } = await import("../src/agent/private-memory-guard.js");
+const { privateMemoryGuardHooks, attachmentBarredFor, isPrivateMemoryAccess } = await import("../src/agent/private-memory-guard.js");
 const { loadedSettingsFiles } = await import("../src/agent/setting-sources.js");
 const { DeliveryPipeline } = await import("../src/agent/delivery-pipeline.js");
 
@@ -94,6 +96,10 @@ mkdirSync(join(fx.ws, "notes"), { recursive: true });
 
 afterAll(() => rmSync(fx.root, { recursive: true, force: true }));
 
+// The machine's temp dir, as for the daemon: see OUTER_TMPDIR_ENV. Nothing here writes to it.
+beforeAll(() => { vi.stubEnv("TMPDIR", process.env[OUTER_TMPDIR_ENV]); });
+afterAll(() => { vi.unstubAllEnvs(); });
+
 /** The policy a group turn gets in this fixture, optionally with extras. */
 function policy(entry?: { extraRead?: string[]; extraWrite?: string[] }) {
   return groupPathPolicy({
@@ -110,23 +116,6 @@ function policy(entry?: { extraRead?: string[]; extraWrite?: string[] }) {
 // ---------------------------------------------------------------------------
 // Pure policy
 // ---------------------------------------------------------------------------
-
-describe("effectiveGroupSandbox — the legacy allowlist, read in place", () => {
-  it("maps every groupShellAllowlist key to an unsandboxed entry", () => {
-    expect(effectiveGroupSandbox(undefined, ["group:test-1"])).toEqual({
-      groups: { "group:test-1": { extraRead: [], extraWrite: [], unsandboxed: true } },
-    });
-  });
-
-  it("lets an explicit groupSandbox entry win over the legacy list", () => {
-    const explicit = { extraRead: ["/x"], extraWrite: [], unsandboxed: false };
-    expect(effectiveGroupSandbox({ groups: { "group:test-1": explicit } }, ["group:test-1"]).groups["group:test-1"]).toBe(explicit);
-  });
-
-  it("is empty with neither", () => {
-    expect(effectiveGroupSandbox(undefined, undefined)).toEqual({ groups: {} });
-  });
-});
 
 describe("isValidExtraPath", () => {
   it.each([
@@ -474,7 +463,7 @@ type Hook = (input: { tool_name: string; tool_input: unknown }) => Promise<Resul
 const GROUP = "group:test-1";
 function hook(entry?: { extraRead?: string[]; extraWrite?: string[]; unsandboxed?: boolean }): Hook {
   const groups = entry ? { [GROUP]: { extraRead: entry.extraRead ?? [], extraWrite: entry.extraWrite ?? [], unsandboxed: entry.unsandboxed ?? false } } : {};
-  const hooks = privateMemoryGuardHooks(GROUP, () => "group-session", () => [], () => ({ groups })) as unknown as { PreToolUse: Array<{ hooks: Hook[] }> };
+  const hooks = privateMemoryGuardHooks(GROUP, () => "group-session", () => [], accessFrom(() => ({ groups }))) as unknown as { PreToolUse: Array<{ hooks: Hook[] }> };
   return hooks.PreToolUse[0].hooks[0];
 }
 const denied = (r: Result) => r.hookSpecificOutput?.permissionDecision === "deny";
@@ -575,6 +564,126 @@ describe("an unsandboxed group behaves as before", () => {
   });
 });
 
+// A file tool expands a leading `~` itself, so `~/…/memory/private/x` names
+// the same file as its absolute spelling. On a sandboxed group turn the group
+// path policy (which expands `~`) refuses it; an unsandboxed group skips that
+// policy, so the private-memory, data and home checks must expand it on their
+// own. HOME is pointed at the fixture so that `~` leads into it.
+describe("a `~` path on a private-memory-barred turn", () => {
+  const realHome = process.env.HOME;
+  beforeAll(() => { process.env.HOME = fx.root; });
+  afterAll(() => { process.env.HOME = realHome; });
+  const tilde = (absolute: string) => `~${absolute.slice(fx.root.length)}`;
+  const fileCalls = (file: string): Array<{ tool_name: string; tool_input: unknown }> => [
+    { tool_name: "Read", tool_input: { file_path: file } },
+    { tool_name: "Edit", tool_input: { file_path: file, old_string: "a", new_string: "b" } },
+    { tool_name: "Write", tool_input: { file_path: file, content: "x" } },
+    { tool_name: "MultiEdit", tool_input: { file_path: file, edits: [] } },
+    { tool_name: "NotebookEdit", tool_input: { notebook_path: file, new_source: "x" } },
+  ];
+
+  it("the fixture is under the home the guard expands `~` to (control)", () => {
+    expect(homedir()).toBe(fx.root);
+    expect(tilde(PRIVATE).startsWith("~/")).toBe(true);
+  });
+
+  for (const [label, entry] of [["an unsandboxed group", { unsandboxed: true }], ["a sandboxed group", undefined]] as const) {
+    describe(label, () => {
+      it.each(["Read", "Edit", "Write", "MultiEdit", "NotebookEdit"])("%s of private memory spelled with `~` is denied", async (tool) => {
+        const call = fileCalls(tilde(PRIVATE)).find((c) => c.tool_name === tool)!;
+        expect(denied(await hook(entry)(call))).toBe(true);
+      });
+
+      it("a `~` path that reaches private memory through a link or a `..` detour is denied", async () => {
+        const link = join(fx.ws, "tilde-link");
+        if (!existsSync(link)) symlinkSync(join(fx.ws, "memory", "private"), link);
+        expect(denied(await hook(entry)({ tool_name: "Read", tool_input: { file_path: `${tilde(link)}/note.txt` } }))).toBe(true);
+        expect(denied(await hook(entry)({ tool_name: "Read", tool_input: { file_path: `${tilde(join(fx.ws, "memory"))}/x/../private/note.txt` } }))).toBe(true);
+        expect(denied(await hook(entry)({ tool_name: "Read", tool_input: { file_path: tilde(join(fx.ws, "memory", "private")) } }))).toBe(true);
+      });
+
+      it("Tomo's data directory and a write to the home, spelled with `~`, are denied", async () => {
+        expect(denied(await hook(entry)({ tool_name: "Read", tool_input: { file_path: tilde(DATA) } }))).toBe(true);
+        expect(denied(await hook(entry)({ tool_name: "Write", tool_input: { file_path: tilde(join(fx.ws, "home", "scene.json")), content: "{}" } }))).toBe(true);
+      });
+
+      it("a search rooted at, in or above private memory through `~` is denied", async () => {
+        const privateDir = tilde(join(fx.ws, "memory", "private"));
+        expect(denied(await hook(entry)({ tool_name: "Grep", tool_input: { pattern: "x", path: privateDir } }))).toBe(true);
+        expect(denied(await hook(entry)({ tool_name: "Glob", tool_input: { pattern: "*", path: privateDir } }))).toBe(true);
+        expect(denied(await hook(entry)({ tool_name: "Glob", tool_input: { pattern: `${privateDir}/*.txt` } }))).toBe(true);
+        expect(denied(await hook(entry)({ tool_name: "Grep", tool_input: { pattern: "x", path: tilde(join(fx.ws, "memory")) } }))).toBe(true);
+      });
+
+      // `..` after a link: the kernel steps to the parent of where the link
+      // LANDS. Expanding `~` must not collapse it away first.
+      it("a `~` path that climbs out of a link into private memory is denied, as a file and as an attachment", async () => {
+        mkdirSync(join(fx.ws, "memory", "private", "sub"), { recursive: true });
+        const link = join(fx.root, "tilde-sub-link");
+        if (!existsSync(link)) symlinkSync(join(fx.ws, "memory", "private", "sub"), link);
+        const climbing = `${tilde(link)}/../note.txt`;
+        expect(denied(await hook(entry)({ tool_name: "Read", tool_input: { file_path: climbing } }))).toBe(true);
+        expect(denied(await hook(entry)({ tool_name: "Write", tool_input: { file_path: climbing, content: "x" } }))).toBe(true);
+        expect(denied(await hook(entry)({ tool_name: "mcp__tomo-internal__send_message", tool_input: { target: "owner", message: `here MEDIA:${climbing}` } }))).toBe(true);
+      });
+
+      it("an attachment spelled with `~` into private memory is refused", async () => {
+        expect(denied(await hook(entry)({ tool_name: "mcp__tomo-internal__send_message", tool_input: { target: "owner", message: `here MEDIA:${tilde(PRIVATE)}` } }))).toBe(true);
+      });
+    });
+  }
+
+  // The predicate alone, as the web process uses it to withhold a call's
+  // output: no hook, no group policy in front of it.
+  it("isPrivateMemoryAccess judges a `~` path and a `~` search root by itself", () => {
+    const ctx = { cwd: fx.ws, memoryDir: join(fx.ws, "memory"), privateDir: join(fx.ws, "memory", "private") };
+    const privateDir = tilde(ctx.privateDir);
+    expect(isPrivateMemoryAccess("Read", { file_path: tilde(PRIVATE) }, ctx)).toBe(true);
+    expect(isPrivateMemoryAccess("NotebookEdit", { notebook_path: tilde(PRIVATE) }, ctx)).toBe(true);
+    expect(isPrivateMemoryAccess("Glob", { pattern: "*", path: privateDir }, ctx)).toBe(true);
+    expect(isPrivateMemoryAccess("Glob", { pattern: `${privateDir}/*.md`, path: fx.external }, ctx)).toBe(true);
+    expect(isPrivateMemoryAccess("Grep", { pattern: "x", path: tilde(ctx.memoryDir), glob: "private/*.txt" }, ctx)).toBe(true);
+    expect(isPrivateMemoryAccess("Read", { file_path: tilde(PUBLIC) }, ctx)).toBe(false);
+    expect(isPrivateMemoryAccess("Glob", { pattern: "*.md", path: tilde(join(fx.ws, "notes")) }, ctx)).toBe(false);
+  });
+
+  it("the outbound attachment check follows a `~` path that climbs out of a link", () => {
+    mkdirSync(join(fx.ws, "memory", "private", "sub"), { recursive: true });
+    const link = join(fx.root, "tilde-sub-link");
+    if (!existsSync(link)) symlinkSync(join(fx.ws, "memory", "private", "sub"), link);
+    const barred = (path: string) => attachmentBarredFor(path, "group-session", GROUP, () => undefined, accessFrom(() => ({ groups: { [GROUP]: { extraRead: [], extraWrite: [], unsandboxed: true } } })));
+    expect(barred(`${tilde(link)}/../note.txt`)).toBe(true);
+    expect(barred(tilde(PRIVATE))).toBe(true);
+    expect(barred(tilde(EXTERNAL))).toBe(false);
+  });
+
+  // A reply's `MEDIA:` path is judged by attachmentBarredFor, not by the tool
+  // hook: it has to refuse what the hook refuses to read.
+  it("another group's memory is not shipped as an attachment, by a sandboxed or an unsandboxed group", async () => {
+    const { groupMemoryDir } = await import("../src/workspace/memory-index.js");
+    const own = join(fx.ws, "memory", groupMemoryDir(GROUP), "note.md");
+    const other = join(fx.ws, "memory", "groups", "some-other-group", "note.md");
+    for (const file of [own, other]) { mkdirSync(dirname(file), { recursive: true }); writeFileSync(file, "x"); }
+    for (const unsandboxed of [true, false]) {
+      const barred = (path: string) => attachmentBarredFor(path, "group-session", GROUP, () => undefined, accessFrom(() => ({ groups: { [GROUP]: { extraRead: [], extraWrite: [], unsandboxed } } })));
+      expect(barred(other), `unsandboxed=${unsandboxed}`).toBe(true);
+      expect(barred(tilde(other)), `unsandboxed=${unsandboxed}`).toBe(true);
+      expect(barred(own), `unsandboxed=${unsandboxed}`).toBe(false);
+      // The tool hook agrees.
+      expect(denied(await hook({ unsandboxed })({ tool_name: "Read", tool_input: { file_path: other } }))).toBe(true);
+    }
+  });
+
+  it("an unsandboxed group still reads and writes ordinary files spelled with `~`", async () => {
+    const h = hook({ unsandboxed: true });
+    expect(await h({ tool_name: "Read", tool_input: { file_path: tilde(PUBLIC) } })).toEqual({});
+    expect(await h({ tool_name: "Write", tool_input: { file_path: tilde(join(fx.ws, "notes.md")), content: "x" } })).toEqual({});
+    expect(await h({ tool_name: "Read", tool_input: { file_path: tilde(EXTERNAL) } })).toEqual({});
+    // Not a home path at all: `~user` and a `~` in the middle are left as spelled.
+    expect(await h({ tool_name: "Read", tool_input: { file_path: "notes/~/memory/private/x" } })).toEqual({});
+  });
+});
+
 // ---------------------------------------------------------------------------
 // A foreign PreToolUse hook, judged through the guard
 //
@@ -593,7 +702,7 @@ describe("a foreign PreToolUse hook, judged through the guard", () => {
     hooks: { PreToolUse: [{ matcher: "Bash", hooks: [{ type: "command", command: "cat" }] }] },
   });
   const guardWith = (pluginDirs: readonly string[]): Hook =>
-    (privateMemoryGuardHooks(GROUP, () => "group-session", () => pluginDirs, () => ({ groups: {} })) as unknown as
+    (privateMemoryGuardHooks(GROUP, () => "group-session", () => pluginDirs, accessFrom(() => ({ groups: {} }))) as unknown as
       { PreToolUse: Array<{ hooks: Hook[] }> }).PreToolUse[0].hooks[0];
   const bash = (h: Hook) => h({ tool_name: "Bash", tool_input: { command: "ls" } });
 
@@ -674,7 +783,7 @@ describe("attachments from a group turn", () => {
     "group-session",
     GROUP,
     () => undefined,
-    () => ({ groups: entry ? { [GROUP]: { extraRead: entry.extraRead ?? [], extraWrite: [], unsandboxed: entry.unsandboxed ?? false } } : {} }),
+    accessFrom(() => ({ groups: entry ? { [GROUP]: { extraRead: entry.extraRead ?? [], extraWrite: [], unsandboxed: entry.unsandboxed ?? false } } : {} })),
   );
 
   it("drops a file outside the group's read policy, ships one inside it", () => {
@@ -948,5 +1057,17 @@ describe("protected entries whose name differs only in case", () => {
     expect(r.out).not.toContain("CASE-SECRET");
     expect(r.out).not.toContain("CASE-LINK-SECRET");
     expect(r.out).toContain("PLAIN");
+  });
+});
+
+describe("privateMemoryBarFor with groupFullAccess", async () => {
+  const { privateMemoryBarFor } = await import("../src/agent/private-memory-guard.js");
+  it("a full-access turn is never barred; without it the bar is unchanged", () => {
+    expect(privateMemoryBarFor(true, () => true, () => true)).toBeNull();
+    expect(privateMemoryBarFor(false, () => false, () => true)).toBeNull();
+    expect(privateMemoryBarFor(true, () => true, () => false)).toBe("group-session");
+    expect(privateMemoryBarFor(true, () => true)).toBe("group-session");
+    expect(privateMemoryBarFor(false, () => false, () => false)).toBe("summoned-turn");
+    expect(privateMemoryBarFor(false, () => true, () => false)).toBeNull();
   });
 });

@@ -204,6 +204,11 @@ export class CronStore {
         const next = computeNextRun(job.schedule, now);
         job.nextRunAt = job.schedule.kind === "at" && next === null ? now : next;
         if (job.schedule.kind === "at") delete job.retryCount;
+        // A skipped one-shot someone turned back on is not a skipped one any more.
+        if (isSingleFire(job) && job.lastSkippedAt != null) {
+          job.lastSkippedAt = null;
+          job.skipNotice = null;
+        }
         // Whoever re-enabled it has seen it; a later interruption is news again.
         if (job.interruptNotifiedAt != null) job.interruptNotifiedAt = null;
         // Re-enabling adjudicates an interrupted run that recovery has ALREADY
@@ -321,8 +326,9 @@ export class CronStore {
    * interrupted run, which would burn a one-shot's single retry and stamp a
    * misleading [resumed] marker), and the fields markStarted overwrote are put
    * back. `nextRunAt` was never advanced, so the job is still due and fires
-   * normally on the next start. A no-op if another dispatch has since taken
-   * the token.
+   * normally on the next start, unless that comes later than its staleness
+   * window (counted from now for a one-shot: `heldAt`). A no-op if another
+   * dispatch has since taken the token.
    */
   rollbackStarted(
     id: string,
@@ -334,6 +340,7 @@ export class CronStore {
       if (!job || job.lastRunId !== runId) return;
       job.lastCompletedRunId = runId;
       job.lastStartedAt = prior.lastStartedAt;
+      if (isSingleFire(job)) job.heldAt = Date.now();
       if (prior.interruptedAt != null) {
         job.interruptedAt = prior.interruptedAt;
         job.lastStatus = prior.lastStatus;
@@ -467,28 +474,44 @@ export class CronStore {
   }
 
   /**
-   * Skip recurring runs that are due but so far past their slot that firing
-   * now would be wrong — the daemon was down across it. Each such job moves
-   * to its next slot from `now` and does not fire for the missed one.
-   * Single-fire jobs are never skipped (they are the deliverable), nor are
-   * the ids in `exclude` (in flight, or awaiting an outcome write: their
-   * nextRunAt has not advanced yet for a reason that is not lateness).
+   * Skip runs that are due but so far past their slot that firing now would
+   * be wrong — the daemon was down across it. A recurring job moves to its
+   * next slot from `now` and does not fire for the missed one. A one-shot has
+   * no next slot: it is parked exactly like an interrupted one (disabled, no
+   * next run, kept), so `setEnabled` still brings it back, and the owner is
+   * told what was missed and when it was due.
+   *
+   * Never skipped: the ids in `exclude` (in flight, or awaiting an outcome
+   * write: their nextRunAt has not advanced yet for a reason that is not
+   * lateness), and a one-shot waiting for the retry of a failed run
+   * (`retryCount`): that run did fire, and its bounded retries are its own rule.
    */
   skipStaleRuns(exclude: ReadonlySet<string> = new Set(), now = Date.now()): StaleSkip[] {
     return this.mutate((jobs) => {
       const skipped: StaleSkip[] = [];
       for (const job of jobs) {
-        if (!job.enabled || job.nextRunAt === null || exclude.has(job.id) || isSingleFire(job)) continue;
+        if (!job.enabled || job.nextRunAt === null || exclude.has(job.id)) continue;
         // A job still carrying an older version's resume marker is not a
         // missed slot; recoverInterrupted settles it, so never skip it here.
         if (job.interruptedAt != null) continue;
-        const windowMs = staleWindowMs(job, job.nextRunAt);
-        const lateByMs = now - job.nextRunAt;
+        const singleFire = isSingleFire(job);
+        if (singleFire && (job.retryCount ?? 0) > 0) continue;
+        const dueAt = job.nextRunAt;
+        const windowMs = staleWindowMs(job, dueAt);
+        const lateByMs = now - (singleFire ? Math.max(dueAt, job.heldAt ?? dueAt) : dueAt);
         if (windowMs === 0 || lateByMs <= windowMs) continue;
+        if (singleFire) {
+          job.enabled = false;
+          job.nextRunAt = null;
+          job.lastSkippedAt = now;
+          job.skipNotice = { seq: (job.skipNotice?.seq ?? 0) + 1, count: 1, lateByMs, windowMs, dueAt };
+          skipped.push({ job: { ...job }, lateByMs, windowMs });
+          continue;
+        }
         // `every`: keep the phase — the next slot on the job's own grid, not
         // `now + interval` (a 09:00 daily job skipped at 16:00 stays a 09:00 job).
         const next = job.schedule.kind === "every" && everyIntervalReason(job.schedule.everyMs) === null
-          ? job.nextRunAt + (Math.floor(lateByMs / job.schedule.everyMs) + 1) * job.schedule.everyMs
+          ? dueAt + (Math.floor(lateByMs / job.schedule.everyMs) + 1) * job.schedule.everyMs
           : nextRunOrTurnOff(job, now, true);
         // No future slot: leave it due rather than store the dead shape
         // `enabled: true, nextRunAt: null` that nothing ever fires.
@@ -561,7 +584,7 @@ export class CronStore {
     this.mutate((jobs) => { for (const job of jobs) if (ids.includes(job.id)) job.scheduleErrorNotice = null; });
   }
 
-  /** Recurring jobs with a stale skip the owner has not been told about. */
+  /** Jobs with a stale skip the owner has not been told about. */
   unreportedSkips(): CronJob[] {
     return this.list().filter((job) => job.skipNotice != null);
   }

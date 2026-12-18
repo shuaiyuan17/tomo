@@ -8,7 +8,7 @@ import type { WebChannel, WebLifecycle } from "../channels/web.js";
 import type { WebDataOptions } from "./data.js";
 import type { McpConnection, McpTool } from "../mcp/live-status.js";
 import type { McpConfigEdit } from "../mcp/config-edit.js";
-import { MAX_BUFFER_BYTES, rpcSchema, WebError, type WebMcpLive, type WebMcpEditResult, type WebMcpLoginCompleteResult, type WebMcpLoginResult, type WebMcpReconnectResult, type WebRestartResult, type WebSkillsLive } from "./protocol.js";
+import { MAX_BUFFER_BYTES, rpcSchema, WebError, type WebMcpLive, type WebMcpEditResult, type WebMcpLoginCompleteResult, type WebMcpLoginResult, type WebMcpReconnectResult, type WebRestartResult, type WebSkillsLive, type GroupPolicyMoveInput, type GroupPolicySaveInput, type WebGroupPolicies, type WebGroupPolicySaveResult } from "./protocol.js";
 import { validAccessToken } from "./access.js";
 import { errorMessage } from "../error-text.js";
 import { describeUnreadable } from "./sdk-transcript.js";
@@ -37,6 +37,8 @@ export interface WebSupervisorOptions extends WebDataOptions {
   mcpLogin?: { start: (server: string) => Promise<WebMcpLoginResult>; complete: (redirect: string) => Promise<WebMcpLoginCompleteResult> };
   /** Edit `mcpServers` in config.json for the owner (Agent.editMcpConfig). */
   mcpEdit?: (edit: McpConfigEdit) => WebMcpEditResult;
+  /** The group permissions page (agent/group-policy-web.ts). */
+  groupPolicyPage?: { view: () => Promise<WebGroupPolicies>; save: (id: string, input: GroupPolicySaveInput) => WebGroupPolicySaveResult; move: (id: string, input: GroupPolicyMoveInput) => WebGroupPolicySaveResult };
   /** Restart Tomo for the owner (Agent.restartFromWeb). */
   restart?: () => "restarting" | "busy" | "already-restarting" | "stopping" | "failed";
   /** Tomo's own OAuth state of the configured external servers (no secrets). */
@@ -45,6 +47,8 @@ export interface WebSupervisorOptions extends WebDataOptions {
   skills?: () => Promise<WebSkillsLive | undefined>;
   /** Reconnect one MCP server on the owner conversation's live session. */
   mcpReconnect?: (server: string) => Promise<WebMcpReconnectResult["outcome"] | "busy">;
+  /** A browser read the owner's sub-sessions: somebody is looking (Agent.subsessionsViewed). */
+  subsessionsViewed?: () => void;
   diagnostic?: (message: string, level?: DiagnosticLevel) => void;
 }
 /** Internal timing/entry overrides allow real-process failure tests without
@@ -499,6 +503,17 @@ export class WebSupervisor implements WebLifecycle {
             if (!this.options.mcpEdit) throw new WebError(503, "service_unavailable");
             return this.options.mcpEdit(input.edit);
           }
+          if (input.method === "group-policies") {
+            if (!this.channel.ownerId) throw new WebError(409, "owner_setup_required");
+            if (!this.options.groupPolicyPage) throw new WebError(503, "service_unavailable");
+            return this.options.groupPolicyPage.view();
+          }
+          if (input.method === "group-policy-save" || input.method === "group-policy-move") {
+            if (input.epoch !== this.channel.events.epoch) throw new WebError(409, "epoch_changed");
+            if (!this.channel.ownerId) throw new WebError(409, "owner_setup_required");
+            if (!this.options.groupPolicyPage) throw new WebError(503, "service_unavailable");
+            return input.method === "group-policy-save" ? this.options.groupPolicyPage.save(input.id, input.input) : this.options.groupPolicyPage.move(input.id, input.input);
+          }
           if (input.method === "restart") {
             if (input.epoch !== this.channel.events.epoch) throw new WebError(409, "epoch_changed");
             if (!this.channel.ownerId) throw new WebError(409, "owner_setup_required");
@@ -520,8 +535,8 @@ export class WebSupervisor implements WebLifecycle {
           }
           if (input.method === "model") return this.channel.model(input.sessionId);
           if (input.method === "voice") return this.channel.voiceSettings();
-          if (input.method === "subsessions") return this.channel.subsessionList(input.query);
-          if (input.method === "subsession") return this.channel.subsession(input.id);
+          if (input.method === "subsessions") { this.options.subsessionsViewed?.(); return this.channel.subsessionList(input.query); }
+          if (input.method === "subsession") { this.options.subsessionsViewed?.(); return this.channel.subsession(input.id); }
           if (input.method === "subsession-message") {
             if (input.epoch !== this.channel.events.epoch) throw new WebError(409, "epoch_changed");
             return this.channel.messageSubsession(input.id, input.input);
@@ -589,8 +604,8 @@ export class WebSupervisor implements WebLifecycle {
         settle();
       });
       child.once("exit", onGone);
-      const { sessionsDir, sdkSessionsDir, owner, port, tomoHome, externalOrigin, tailnetPairing, tailnetOwner, workspaceDir, cronDbPath, todoLimits, agentName, locale, uploadsEnabled, fileUploadsEnabled } = this.options;
-      send({ type: "init", options: { sessionsDir, sdkSessionsDir, owner, port, tomoHome, externalOrigin, tailnetPairing, tailnetOwner, workspaceDir, cronDbPath, todoLimits, agentName, locale, uploadsEnabled, fileUploadsEnabled,
+      const { sessionsDir, sdkSessionsDir, owner, port, tomoHome, externalOrigin, tailnetPairing, tailnetOwner, workspaceDir, cronDbPath, backupDir, todoLimits, agentName, locale, uploadsEnabled, fileUploadsEnabled, linkPreviewGroups } = this.options;
+      send({ type: "init", options: { sessionsDir, sdkSessionsDir, owner, port, tomoHome, externalOrigin, tailnetPairing, tailnetOwner, workspaceDir, cronDbPath, backupDir, todoLimits, agentName, locale, uploadsEnabled, fileUploadsEnabled, linkPreviewGroups,
         assetsDir: this.options.assetsDir ?? fileURLToPath(new URL("../../dist/web-assets/", import.meta.url)),
         ...(this.runtime.rpcDeadlineScale !== undefined ? { rpcDeadlineScale: this.runtime.rpcDeadlineScale } : {}) } });
     });

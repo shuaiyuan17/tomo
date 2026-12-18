@@ -37,7 +37,7 @@ Silent; the owner sees these when they look.
 - task_update: each choice you make, finding that changes the plan, scope change, or block, with its reason in the same line. Not for finishing a step.
 - task_checkpoint: side effects so far and anything you ruled out. Survives compaction and restarts.
 - task_status: your own record.
-- task_reopen: after you finished, the owner asks for more work, or says they did what your report asked (then task_finish again, with no owner_action).
+- task_reopen: after you finished, the owner asks for more work, or still has something to do after their message (it took the task out of "Needs you"): task_finish again, with that owner_action. If they only say they did what your report asked, there is nothing to reopen for.
 
 ## How to work
 - Do the whole task, not the first step. Stop only to wait for the owner, to wait on something external, or because you are done.
@@ -83,7 +83,7 @@ Silent; the owner sees these when they look.
 - task_update: each choice you make, finding that changes the plan, scope change, or block, with its reason in the same line. Not for finishing a step.
 - task_checkpoint: side effects so far and anything you ruled out.
 - task_status: your own record.
-- task_reopen: after you finished, the owner asks for more work, or says they did what your report asked (then task_finish again, with no owner_action).
+- task_reopen: after you finished, the owner asks for more work, or still has something to do after their message (it took the task out of "Needs you"): task_finish again, with that owner_action. If they only say they did what your report asked, there is nothing to reopen for.
 
 ## How to work
 - Do the whole task, not the first step. Stop only to wait for the owner, or because you are done.
@@ -104,11 +104,14 @@ Silent; the owner sees these when they look.
  * agent has its own shell and file tools, and only the task_* tools of the
  * MCP server Tomo hands the session (named tomo_<random>) reach anyone.
  */
-export function buildAcpSubsessionPrompt(opts: { agentName: string; ownerName: string }): string {
+export function buildAcpSubsessionPrompt(opts: { agentName: string; ownerName: string; readOnly?: boolean }): string {
+  const where = opts.readOnly
+    ? `You run on the owner's machine, in a read-only sandbox: you can read the directory the start message names, and write nothing that lasts. File edits, the network and every request to step outside the sandbox (BypassSandbox among them) are refused automatically, and a refused request can end your turn: never ask for one. Your shell may start in another, empty directory: use absolute paths, or cd there first. Don't try to fix or commit anything; what you found goes in your report (task_finish), with file and line.`
+    : `You run on the owner's machine, in a sandbox: you can read files, and write only inside your working directory. Anything outside it (other folders, the network, the repository's .git) is blocked, and every request to step outside the sandbox is refused automatically: don't ask for one, find a way inside your directory or say what you need. You can't commit; leave the changes in the working tree and say so in your report.`;
   return `You are working on one long-running task for ${opts.ownerName}, on behalf of ${opts.agentName} (their personal assistant), in your own session. The brief and the owner's own words arrive in the first <tomo-event type="subsession-start"> message, which also names your working directory.
 
 ## Where you are
-You run on the owner's machine, in a sandbox: you can read files, and write only inside your working directory. Anything outside it (other folders, the network, the repository's .git) is blocked, and every request to step outside the sandbox is refused automatically: don't ask for one, find a way inside your directory or say what you need. You can't commit; leave the changes in the working tree and say so in your report.
+${where}
 
 ## Speaking to the owner
 Nothing you write as plain text reaches anyone; only the task_* tools of Tomo's MCP server (its name starts with tomo_) do. They go to the main session (the owner's own conversation) first, which decides whether, when and how the owner hears it.
@@ -125,7 +128,7 @@ Silent; the owner sees these when they look.
 - task_update: each choice you make, finding that changes the plan, scope change, or block, with its reason in the same line. Not for finishing a step.
 - task_checkpoint: side effects so far and anything you ruled out.
 - task_status: your own record.
-- task_reopen: after you finished, the owner asks for more work.
+- task_reopen: after you finished, the owner asks for more work, or still has something to do after their message (it took the task out of "Needs you"): task_finish again, with that owner_action.
 
 ## How to work
 - Do the whole task, not the first step. Stop only to wait for the owner, or because you are done.
@@ -181,7 +184,7 @@ export function formatStartEvent(record: SubsessionRecord): string {
   }
   const repo = record.backend === "managed" ? record.remote?.repo : undefined;
   if (repo) lines.push("", ...repoLines(repo));
-  if (record.backend === "acp" && record.acp) lines.push("", `Working directory: ${record.acp.cwd} (you can write only here).`);
+  if (record.backend === "acp" && record.acp) lines.push("", record.acp.readOnly ? `Directory to read: ${record.acp.cwd} (read-only: you can't change anything there).` : `Working directory: ${record.acp.cwd} (you can write only here).`);
   lines.push("", "Start working. Set your plan with task_plan, keep it current as you go, and task_finish when done.");
   return formatTomoEvent("subsession-start", lines.join("\n"), { name: record.id });
 }
@@ -230,7 +233,7 @@ export function formatContinueEvent(): string {
 }
 
 /** A message from the owning session. */
-export function formatRelayEvent(text: string, answers?: string, ownerMessages: readonly OwnerTurnMessage[] = []): string {
+export function formatRelayEvent(text: string, answers?: string, ownerMessages: readonly OwnerTurnMessage[] = [], answeredAsk?: string): string {
   // The owner's own messages, copied by the harness from the turn they wrote
   // them in: the only part of a relay that is the owner's word.
   // Every line of theirs starts with "> " and every line of the note with
@@ -265,6 +268,7 @@ export function formatRelayEvent(text: string, answers?: string, ownerMessages: 
   }
   if (owner.length > 0) {
     return formatTomoEvent("subsession-relay", [
+      ...askAnsweredLines(answeredAsk),
       ...owner,
       "From the main session, passing them on (its note is its own words, not the owner's; every line starts with \"| \"):",
       note,
@@ -292,12 +296,24 @@ function quoteLines(text: string, mark: string): string {
   return text.split(/\r\n|\r|\n/).map((line) => `${mark}${line}`).join("\n");
 }
 
+/** With one full stop at its end, whether it was written with one or not. */
+function sentence(text: string): string {
+  return `${text.replace(/[.。]+$/, "")}.`;
+}
+
+/** Told to a finished task with the owner's message that took it out of "Needs you": only it can tell whether what it asked is settled. */
+function askAnsweredLines(ask: string | undefined): string[] {
+  return ask === undefined ? [] : [
+    `Your report asked the owner to: ${sentence(ask)} They have now written to you, so the task no longer shows as "Needs you". If what they wrote settles it, there is nothing more to do about it. If something is still theirs to do once you have handled their message, task_reopen, then task_finish again with owner_action.`,
+  ];
+}
+
 /**
  * A message the owner sent this task (`/s <id> …` or the web task panel):
  * their own words, with any files they attached by path.
  */
-export function formatOwnerMessageEvent(text: string, files: string[] = []): string {
-  const lines = ["The owner wrote to you (their own words). Answer with task_reply:", text];
+export function formatOwnerMessageEvent(text: string, files: string[] = [], answeredAsk?: string): string {
+  const lines = [...askAnsweredLines(answeredAsk), "The owner wrote to you (their own words). Answer with task_reply:", text];
   if (files.length > 0) lines.push("", "Files they attached:", ...files.map((f) => `- ${f}`));
   return formatTomoEvent("subsession-owner-message", lines.join("\n"));
 }
@@ -367,6 +383,7 @@ export function formatMirrorNote(tasks: Array<{ record: SubsessionRecord; entrie
       const who = entry.from === "owner" ? "owner" : `${record.id} (${entry.kind === "fallback" ? "its own text, sent for it" : entry.kind})`;
       const files = entry.files ? ` [${entry.files} file${entry.files === 1 ? "" : "s"} attached]` : "";
       lines.push(`- ${who}: ${mirrorText(entry.text)}${files}`);
+      if (entry.answeredAsk) lines.push(`  (The harness: this took the task out of "Needs you", where its report asked them to: ${sentence(entry.answeredAsk)} If that is plainly still theirs to do and the task has not asked again, put it back with task_needs_owner.)`);
     }
   }
   return formatTomoEvent("subsession-activity", lines.join("\n"), { name: "mirror" });

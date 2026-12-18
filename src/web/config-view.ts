@@ -7,7 +7,7 @@ import { WebError, type WebConfigField, type WebConfigView, type WebMcpLive, typ
 import { isEnoent } from "../fs-utils.js";
 import { isRecord } from "../is-record.js";
 import { inspectExternalMcpServers, mcpEntryFingerprints } from "../mcp/external-config.js";
-import { SERVER_NAME_RE } from "../mcp/names.js";
+import { MCP_LIVE_NAME_RE, SERVER_NAME_RE } from "../mcp/names.js";
 
 const MAX_FIELDS = 500;
 const MAX_DEPTH = 8;
@@ -65,8 +65,8 @@ const SESSION_KEY = (k: string) => k.length <= 128 && /^[a-z]+:[A-Za-z0-9_.@+:;-
 export const SHOWN_STRING_PATHS: ShownPath[] = [
   shown("model"), shown("effort"), shown("city"), shown("timezone"), shown("workspaceDir"),
   shown("owner.name"), shown("owner.telegram"), shown("owner.imessage"), shown("owner.timezone"),
-  shown("lcm.groupCompactStyle"), shown("litellm.mode"), shown("web.ownerIdentity"), shown("web.externalOrigin"), shown("web.tailnetPairing"), shown("web.tailnetOwner"),
-  shown("writeRoots"), shown("denyPaths"), shown("denyReadPaths"), shown("groupShellAllowlist"), shown("mcpAllowedTools"),
+  shown("lcm.groupCompactStyle"), shown("web.ownerIdentity"), shown("web.externalOrigin"), shown("web.tailnetPairing"), shown("web.tailnetOwner"),
+  shown("writeRoots"), shown("denyPaths"), shown("denyReadPaths"), shown("groupShellAllowlist"), shown("groupFullAccess"), shown("mcpAllowedTools"),
   shown("continuityScript"), shown("continuityScript.path"), shown("plugins"),
   shown("sessionModelOverrides.*", MODEL_ID, SESSION_KEY),
   shown("sessionEffortOverrides.*", EFFORT_LEVEL, SESSION_KEY),
@@ -82,6 +82,14 @@ export const SHOWN_STRING_PATHS: ShownPath[] = [
   shown("agentProfiles.*.writeRoots", FILE_PATH, ANY_INDEX_OR_WORD),
   shown("groupSandbox.groups.*.extraRead", FILE_PATH, SESSION_KEY),
   shown("groupSandbox.groups.*.extraWrite", FILE_PATH, SESSION_KEY),
+  shown("groupPolicies.*.files.read", FILE_PATH, SESSION_KEY),
+  shown("groupPolicies.*.files.write", FILE_PATH, SESSION_KEY),
+  shown("groupPolicies.*.files.deny", FILE_PATH, SESSION_KEY),
+  shown("groupPolicies.*.preset", LOWER_WORD, SESSION_KEY),
+  shown("groupPolicies.*.shell", LOWER_WORD, SESSION_KEY),
+  shown("groupPolicies.*.privateMemory", (v) => ["blocked", "not-loaded", "open"].includes(v), SESSION_KEY),
+  shown("groupPolicies.*.outside", LOWER_WORD, SESSION_KEY),
+  shown("groupPolicies.*.mcpServers", (v) => MCP_LIVE_NAME_RE.test(v), SESSION_KEY),
   shown("agentProfiles.*.denyPaths", FILE_PATH, ANY_INDEX_OR_WORD),
   shown("agentProfiles.*.denyReadPaths", FILE_PATH, ANY_INDEX_OR_WORD),
   shown("plugins.*", (v) => FILE_PATH(v) || PACKAGE_NAME(v), (k) => /^\d{1,4}$/.test(k)),

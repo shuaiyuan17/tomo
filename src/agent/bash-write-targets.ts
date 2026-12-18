@@ -8,7 +8,7 @@
 // followed on this general path; a relative `git -C` / `--work-tree` directory
 // does not repoint a segment; and the verb list is a list, with gaps.
 import { homedir } from "node:os";
-import { join, resolve as pathResolve } from "node:path";
+import { resolve as pathResolve } from "node:path";
 import { type AgentProfile } from "../config.js";
 import { isInsideExact, pathCandidates, abs, isInside, realResolve, realDir, bashTokens } from "./permission-paths.js";
 
@@ -617,7 +617,16 @@ export function pathishTokens(cmd: string): string[] {
  *  anything here produces, and the raw-text pass still sees it. */
 export function expandTilde(p: string): string {
   if (p === "~") return homedir();
-  return p.startsWith("~/") ? join(homedir(), p.slice(2)) : p;
+  // The rest is attached AS SPELLED, not through `path.join`: join collapses
+  // `..` lexically, before any symlink is followed, and the kernel does the
+  // opposite. `~/link/../secret.png` with `link -> memory/private/sub` is
+  // `~/secret.png` to join and `memory/private/secret.png` to open(2). Kept
+  // verbatim, the callers' real-path walk (`realResolve`) sees the `..` and
+  // resolves it in the kernel's order, and their lexical pass collapses it
+  // as before.
+  if (!p.startsWith("~/")) return p;
+  const rest = p.slice(2);
+  return rest ? `${homedir().replace(/\/+$/, "")}/${rest}` : homedir();
 }
 
 /**
@@ -650,8 +659,11 @@ export function landsIn(p: string, roots: string[], cwd: string, includeAncestor
   const expanded = expandTilde(p);
   const lexical = abs(expanded, cwd);
   const real = realResolve(expanded, cwd, true);
+  // A program that trims the path and tidies `..` away before it opens the file lands here instead.
+  const tidy = abs(expandTilde(p.trim()), cwd);
+  const tidied = tidy === expanded ? real : realResolve(tidy, cwd, true);
   return roots.some((root) => rootSpellings(root, cwd, true).some((r) => {
-    if (isInside(lexical, r)) return true;
+    if (isInside(lexical, r) || (tidied !== null && isInside(tidied, r))) return true;
     if (real !== null && isInside(real, r)) return true;
     if (!includeAncestors) return false;
     return isInside(r, lexical) || (real !== null && isInside(r, real));

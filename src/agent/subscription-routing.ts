@@ -2,8 +2,6 @@ import { realpathSync, statSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { config, type TomoConfig } from "../config.js";
 import { ownerT } from "../i18n/index.js";
-import { litellmRoutesModel } from "../litellm.js";
-import { canonicalModelId } from "../models.js";
 import { getSubscriptionProfileMonitor, type SubscriptionProfile, type SubscriptionProfileMonitor } from "./subscription-profiles.js";
 
 // Tests (and old mocked configs) may omit the section: both flags are off unless set.
@@ -12,7 +10,6 @@ export function subscriptionFailoverEnabled(): boolean { return (config as { exp
 
 export function profileMonitorForModel(model: string | undefined): SubscriptionProfileMonitor | undefined {
   if (!subscriptionProfilesEnabled() || !config.auth?.profiles || config.auth.method !== "subscription") return undefined;
-  if (litellmRoutesModel(config.litellm, canonicalModelId(model ?? config.model))) return undefined;
   return getSubscriptionProfileMonitor();
 }
 

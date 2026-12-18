@@ -4,6 +4,7 @@ import { dirname, join } from "node:path";
 import { isEnoent } from "./fs-utils.js";
 import { defaultRuntimePaths } from "./runtime-paths.js";
 import { TOMO_SESSION_KEY_ENV } from "./restart-reason.js";
+import { childEnv } from "./child-env.js";
 
 export const RESTART_REQUEST_MARKER = "TOMO_RESTART_REQUEST:";
 const REQUEST_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -349,7 +350,7 @@ export function restartWorkerInvocation(
   cliPath: string,
   env: NodeJS.ProcessEnv = process.env,
 ): { command: string; args: string[]; env: NodeJS.ProcessEnv } {
-  const workerEnv = { ...env };
+  const workerEnv = childEnv(env);
   delete workerEnv[TOMO_SESSION_KEY_ENV];
   return {
     command: process.execPath,

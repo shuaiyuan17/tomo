@@ -20,13 +20,13 @@ function same(a: unknown, b: unknown): boolean {
 }
 
 /**
- * Arrays that are SETS of chat ids / handles, or of a group's extra sandbox
- * paths: concurrent additions on both sides must survive (the menu adds group
+ * Arrays that are SETS of chat ids / handles, or of a group's extra
+ * directories: concurrent additions on both sides must survive (the menu adds group
  * A while the daemon's group secret activates group B, or an "Always allow"
  * lands while `tomo config` is open). Other arrays (e.g. an MCP server's `args`) are ordered
  * and stay atomic.
  */
-const SET_ARRAY_KEYS = new Set(["allowlist", "passiveGroups", "groupShellAllowlist", "telegram", "imessage", "extraRead", "extraWrite"]);
+const SET_ARRAY_KEYS = new Set(["allowlist", "passiveGroups", "groupShellAllowlist", "groupFullAccess", "telegram", "imessage", "extraRead", "extraWrite", "read", "write", "deny"]);
 
 function isStringArray(value: unknown): value is string[] {
   return Array.isArray(value) && value.every((v) => typeof v === "string");

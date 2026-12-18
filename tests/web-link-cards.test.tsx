@@ -53,11 +53,11 @@ describe("a link its card stands for", () => {
     expect(cjk).toContain(`href="${SONG}"`);
     const two = render(`Listen to ${SONG} or ${B}`, [SONG, B]);
     expect(two).toContain(`href="${SONG}"`);
-    expect(two).toContain(`href="${B.replace("&", "&amp;")}"`);
+    expect(two).toContain(`href="${B.replaceAll("&", "&amp;")}"`);
     expect(render(`Here (${SONG})`, [SONG])).toContain(`href="${SONG}"`);
   });
   it("stays inside a sentence, with words of its own, and when no card stands for it", () => {
-    expect(render(`meet at ${MAP} at six`, [MAP])).toContain(`href="${MAP.replace("&", "&amp;")}"`);
+    expect(render(`meet at ${MAP} at six`, [MAP])).toContain(`href="${MAP.replaceAll("&", "&amp;")}"`);
     expect(render(`[the park](${MAP})`, [MAP])).toContain(">the park</a>");
     expect(render(`Here it is: ${SONG}`, [])).toContain(`href="${SONG}"`);
     expect(render(`Here it is: ${SONG}`)).toContain(`href="${SONG}"`);

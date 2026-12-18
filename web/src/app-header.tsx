@@ -77,9 +77,9 @@ export const AppHeader = memo(function AppHeader({ headerRef, title, menu, chat,
     <div className="ml-auto flex shrink-0 items-center gap-0.5 max-phone:gap-2 pointer-coarse:gap-2">
       {onCommand && <Tip label={<span className="inline-flex items-center gap-1.5">{t("command.trigger")}<Kbd className="h-4 border-background/25 bg-background/15 px-1 text-[10px] text-background">{COMMAND_SHORTCUT}</Kbd></span>} side="bottom">
         <Button type="button" variant="ghost" size="sm" aria-label={t("command.trigger")} onClick={onCommand}
-          className={cn(touchTarget, "relative mr-1 h-7 gap-1.5 rounded-lg border border-border/70 bg-card/50 px-2 text-xs text-muted-foreground hover:border-border hover:bg-card hover:text-foreground max-phone:mr-0 max-phone:size-9 max-phone:border-transparent max-phone:bg-transparent max-phone:px-0 pointer-coarse:size-9 pointer-coarse:border-transparent pointer-coarse:bg-transparent pointer-coarse:px-0")}>
+          className={cn(touchTarget, "relative mr-1 h-7 gap-1.5 rounded-lg border border-border/60 bg-transparent px-2 text-xs text-muted-foreground hover:border-border hover:bg-foreground/[0.05] hover:text-foreground max-phone:mr-0 max-phone:size-9 max-phone:border-transparent max-phone:px-0 pointer-coarse:size-9 pointer-coarse:border-transparent pointer-coarse:px-0")}>
           <Search className="size-3.5 max-phone:size-[18px] pointer-coarse:size-[18px]" strokeWidth={1.75} />
-          <Kbd className="max-phone:hidden pointer-coarse:hidden">{COMMAND_SHORTCUT}</Kbd>
+          <Kbd className="h-auto min-w-0 border-0 bg-transparent p-0 text-[11px] font-normal text-muted-foreground/80 shadow-none max-phone:hidden pointer-coarse:hidden">{COMMAND_SHORTCUT}</Kbd>
         </Button>
       </Tip>}
       {chat && <ToggleButton toggle={chat} controls="conversation" title={t("nav.conversation")} label={chat.unread ? t("header.chatUnread") : t("header.chat")}>

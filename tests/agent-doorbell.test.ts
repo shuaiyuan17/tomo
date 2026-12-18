@@ -94,7 +94,7 @@ describe("proactiveDelivery: app", () => {
 
     // The text never reached the chat; the conversation (what the app reads) has it.
     expect(tg.sent).toEqual([]);
-    expect(lastAssistant()).toMatchObject({ content: "Daily briefing: three meetings", channel: "web" });
+    expect(lastAssistant()).toMatchObject({ content: "Daily briefing: three meetings", channel: "app" });
 
     await ringNow(agent);
     expect(tg.sent).toEqual([expect.objectContaining({ chatId: "12345", text: PING })]);
@@ -123,7 +123,7 @@ describe("proactiveDelivery: app", () => {
     expect(result.ok).toBe(true);
     expect((result as { note?: string }).note).toContain("app and web UI");
     expect(tg.sent).toEqual([]);
-    expect(lastAssistant()).toMatchObject({ content: "[proactive] report: the build is green", channel: "web" });
+    expect(lastAssistant()).toMatchObject({ content: "[proactive] report: the build is green", channel: "app" });
     await ringNow(agent);
     expect(tg.sent.map((m) => m.text)).toEqual([PING]);
     await agent.stop();
@@ -182,7 +182,7 @@ describe("proactiveDelivery: app", () => {
     await expect(agent.notifyOwner("login expired" as never)).resolves.toBe(true);
 
     expect(tg.sent).toEqual([]);
-    expect(lastAssistant()).toMatchObject({ content: "[proactive] login expired", channel: "web" });
+    expect(lastAssistant()).toMatchObject({ content: "[proactive] login expired", channel: "app" });
     await ringNow(agent);
     expect(tg.sent.map((m) => m.text)).toEqual([PING]);
     await agent.stop();
@@ -234,7 +234,7 @@ describe("proactiveDelivery: app", () => {
     await request.resolve("the subagent finished: all tests pass");
 
     expect(tg.sent).toEqual([]);
-    expect(lastAssistant()).toMatchObject({ content: "the subagent finished: all tests pass", channel: "web" });
+    expect(lastAssistant()).toMatchObject({ content: "the subagent finished: all tests pass", channel: "app" });
     await ringNow(agent);
     expect(tg.sent.map((m) => m.text)).toEqual([PING]);
     await agent.stop();
@@ -284,10 +284,12 @@ describe("proactiveDelivery: app", () => {
     vi.spyOn(sessions, "append").mockImplementation(() => { throw new Error("ENOSPC"); });
 
     const result = await agent.sendToSession("owner", "report: the build is green");
+    await ringNow(agent);
 
     expect(result.ok).toBe(true);
     expect((result as { note?: string }).note).toContain("could not be written");
-    expect(tg.sent.map((m) => m.text)).toContain("report: the build is green");
+    // In full, and no ping after it.
+    expect(tg.sent.map((m) => m.text)).toEqual(["report: the build is green"]);
     await agent.stop();
   });
 
@@ -304,6 +306,153 @@ describe("proactiveDelivery: app", () => {
     await ringNow(agent);
 
     expect(tg.sent.map((m) => [m.chatId, m.text])).toEqual([["-100group", "group digest"]]);
+    await agent.stop();
+  });
+
+  it("records a scheduled job's error in the conversation, so the ping points at something", async () => {
+    const { agent, tg } = await setup("app");
+    mockSdk.responseFn = () => "API Error: 529 overloaded";
+
+    await expect(agent.handleCronMessage("Morning briefing", OWNER_KEY)).resolves.toBe(false);
+
+    expect(tg.sent).toEqual([]);
+    expect(lastAssistant()).toMatchObject({ channel: "app" });
+    expect(lastAssistant()!.content).toContain("[error]");
+    await ringNow(agent);
+    expect(tg.sent.map((m) => m.text)).toEqual([PING]);
+    await agent.stop();
+  });
+
+  it("records a background turn's error in the conversation", async () => {
+    const { agent, tg } = await setup("app");
+    const request = (agent as unknown as { createUnownedTurnRequest(key: string): { resolve(r: string): Promise<void> } })
+      .createUnownedTurnRequest(OWNER_KEY);
+
+    await request.resolve("API Error: 529 overloaded");
+
+    expect(lastAssistant()).toMatchObject({ channel: "app" });
+    expect(lastAssistant()!.content).toContain("[error]");
+    await ringNow(agent);
+    expect(tg.sent.map((m) => m.text)).toEqual([PING]);
+    await agent.stop();
+  });
+
+  it("mirrors a scheduled job's picture into the app, as for the chat", async () => {
+    const { agent, tg, web } = await setup("app");
+    const mirrored: string[] = [];
+    (web as unknown as { mirrorMedia: (k: string, r: string, p: string) => void }).mirrorMedia = (_k, _r, p) => { mirrored.push(p); };
+    const imagePath = join(agentEnv.tmpDir, "chart.png");
+    writeFileSync(imagePath, "fake image");
+    mockSdk.responseFn = () => `the chart MEDIA:"${imagePath}"`;
+
+    await agent.handleCronMessage("Weekly chart", OWNER_KEY);
+
+    expect(mirrored).toEqual([imagePath]);
+    expect(tg.delivered.filter((d) => d.photo)).toEqual([{ chatId: "12345", text: "", photo: imagePath, sticker: undefined }]);
+    await agent.stop();
+  });
+
+  it("sends a routed turn's reply to the chat in full, without the ping, when it cannot be recorded", async () => {
+    const { agent, tg } = await setup("app");
+    const sessions = (agent as unknown as { sessions: { append: (...args: unknown[]) => void } }).sessions;
+    vi.spyOn(sessions, "append").mockImplementation(() => { throw new Error("ENOSPC"); });
+    mockSdk.responseFn = () => "Daily briefing";
+
+    await agent.handleCronMessage("Morning briefing", OWNER_KEY);
+    await ringNow(agent);
+
+    expect(tg.sent.map((m) => m.text)).toEqual(["Daily briefing"]);
+    await agent.stop();
+  });
+
+  it("does the same for a background turn, without throwing", async () => {
+    const { agent, tg } = await setup("app");
+    const sessions = (agent as unknown as { sessions: { append: (...args: unknown[]) => void } }).sessions;
+    vi.spyOn(sessions, "append").mockImplementation(() => { throw new Error("ENOSPC"); });
+    const request = (agent as unknown as { createUnownedTurnRequest(key: string): { onBlock(b: string): Promise<void>; resolve(r: string): Promise<void> } })
+      .createUnownedTurnRequest(OWNER_KEY);
+
+    await expect(request.onBlock("the subagent finished")).resolves.toBeUndefined();
+    await request.resolve("the subagent finished");
+    await new Promise((r) => setTimeout(r, 10));
+    await ringNow(agent);
+
+    expect(tg.sent.map((m) => m.text)).toEqual(["the subagent finished"]);
+    await agent.stop();
+  });
+
+  it("refuses a steer at injection while a routed turn is in flight", async () => {
+    const { agent } = await setup("app");
+    const refuses = () => (agent as unknown as { liveSessionManager: { deps: { refusesSteer(k: string): boolean } } })
+      .liveSessionManager.deps.refusesSteer(OWNER_KEY);
+    let during: boolean | undefined;
+    mockSdk.responseFn = () => { during = refuses(); return "Daily briefing"; };
+
+    await agent.handleCronMessage("Morning briefing", OWNER_KEY);
+
+    expect(during).toBe(true);
+    expect(refuses()).toBe(false);
+    await agent.stop();
+  });
+
+  it("never edits or unsends the ping when no match is given", async () => {
+    const { agent, tg } = await setup("app");
+    const edited: string[] = [];
+    Object.assign(tg, {
+      recentMessages: () => [
+        { id: "ping-1", text: PING, fromMe: true, timestamp: 2 },
+        { id: "mine-1", text: "the report", fromMe: true, timestamp: 1 },
+      ],
+      editMessage: async (_chat: string, id: string) => { edited.push(id); },
+      unsendMessage: async (_chat: string, id: string) => { edited.push(`unsend:${id}`); },
+    });
+
+    await agent.editSentMessage("owner", "the corrected report");
+    await agent.unsendMessage("owner");
+
+    expect(edited).toEqual(["mine-1", "unsend:mine-1"]);
+    await agent.stop();
+  });
+
+  it("routes sendNotification like any notice", async () => {
+    const { agent, tg } = await setup("app");
+
+    await agent.sendNotification("a new version is out" as never);
+
+    expect(tg.sent).toEqual([]);
+    expect(lastAssistant()).toMatchObject({ content: "[proactive] a new version is out", channel: "app" });
+    await ringNow(agent);
+    expect(tg.sent.map((m) => m.text)).toEqual([PING]);
+    await agent.stop();
+  });
+
+  it("leaves a job pinned to a chat, and one with a group audience, in the chat", async () => {
+    const { agent, tg } = await setup("app");
+    mockSdk.responseFn = () => "pinned";
+    await agent.handleCronMessage("pinned job", OWNER_KEY, { deliveryTarget: { channelName: "telegram", chatId: "12345" } });
+    mockSdk.responseFn = () => "for the group";
+    await agent.handleCronMessage("group job", OWNER_KEY, { audiences: ["telegram:-100group"] });
+    await ringNow(agent);
+
+    expect(tg.sent.map((m) => m.text)).toEqual(["pinned", "for the group"]);
+    await agent.stop();
+  });
+
+  it("pins nothing for a restatement of a routed turn, so it is routed too", async () => {
+    const { agent } = await setup("app");
+    const calls: Array<{ deliveryTarget?: unknown }> = [];
+    const internals = agent as unknown as {
+      handleCronMessage: (m: string, k: string, o: { deliveryTarget?: unknown }) => Promise<boolean>;
+      restateUndeliveredReply: (k: string, t: unknown) => void;
+      doorbell: { route(t: unknown): { channel: unknown; chatId: string } };
+    };
+    internals.handleCronMessage = async (_m, _k, o) => { calls.push(o); return true; };
+    const tg = new MockChannel("telegram");
+    internals.restateUndeliveredReply(OWNER_KEY, internals.doorbell.route({ channel: tg, chatId: "12345" }));
+    internals.restateUndeliveredReply(OWNER_KEY, { channel: tg, chatId: "12345" });
+
+    expect(calls[0]!.deliveryTarget).toBeUndefined();
+    expect(calls[1]!.deliveryTarget).toEqual({ channelName: "telegram", chatId: "12345" });
     await agent.stop();
   });
 
@@ -328,7 +477,7 @@ describe("proactiveDelivery: app-only", () => {
     await ringNow(agent);
 
     expect(tg.sent).toEqual([]);
-    expect(lastAssistant()).toMatchObject({ content: "[proactive] login expired", channel: "web" });
+    expect(lastAssistant()).toMatchObject({ content: "[proactive] login expired", channel: "app" });
     await agent.stop();
   });
 });

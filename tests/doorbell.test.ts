@@ -39,10 +39,10 @@ describe("Doorbell.route", () => {
     expect(bell.route(web)).toBe(web);
   });
 
-  it("routes to an outlet named web that keeps text out of the chat and passes pictures on", async () => {
+  it("routes to an outlet named app that keeps text out of the chat and passes pictures on", async () => {
     const { bell, chat, advance } = harness("app");
     const routed = bell.route({ channel: chat, chatId: "+1555" });
-    expect(routed.channel.name).toBe("web");
+    expect(routed.channel.name).toBe("app");
     expect(Doorbell.isRouted(routed.channel)).toBe(true);
     expect(Doorbell.underlying(routed).channel).toBe(chat);
 
@@ -99,5 +99,34 @@ describe("Doorbell.ring", () => {
     bell.ring(chat, "+1555");
     await advance(DOORBELL_GATHER_MS);
     expect(chat.sent.map((m) => m.text)).toEqual(["ping"]);
+  });
+
+  it("starts the quiet minute only with a ping that went out", async () => {
+    const { bell, chat, advance } = harness("app");
+    vi.spyOn(chat, "send").mockRejectedValueOnce(new Error("imsg down"));
+    bell.ring(chat, "+1555");
+    await advance(DOORBELL_GATHER_MS);
+    // Failed: the next message rings after the gather delay, not a minute later.
+    bell.ring(chat, "+1555");
+    await advance(DOORBELL_GATHER_MS);
+    expect(chat.sent.map((m) => m.text)).toEqual(["ping"]);
+  });
+
+  it("rings for a caption whose picture failed in the chat", async () => {
+    const { bell, chat, advance } = harness("app");
+    const routed = bell.route({ channel: chat, chatId: "+1555" });
+    vi.spyOn(chat, "send").mockRejectedValueOnce(new Error("timed out"));
+    await expect(routed.channel.send({ chatId: "+1555", text: "the chart", photo: "/tmp/a.png" })).rejects.toThrow("timed out");
+    await advance(DOORBELL_GATHER_MS);
+    expect(chat.sent.map((m) => m.text)).toEqual(["ping"]);
+  });
+
+  it("takes back a waiting ring", async () => {
+    const { bell, chat, advance } = harness("app");
+    bell.ring(chat, "+1555");
+    bell.cancel(chat, "+1555");
+    await advance(DOORBELL_GATHER_MS);
+    await bell.flush();
+    expect(chat.sent).toEqual([]);
   });
 });

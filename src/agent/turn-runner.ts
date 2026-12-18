@@ -16,6 +16,7 @@ import { type BlockSender, DeliveryPipeline, PartialDeliveryError, isAgentErrorR
 import { isNothingSent, partsSent } from "../channels/types.js";
 import { type BlockTranscriptSlot, createOrderedBlockTranscript, DELIVERY_FAILED_MARKER, SHUTDOWN_NOT_PROCESSED } from "./block-transcript.js";
 import { formatInboundStamp } from "./inbound-markers.js";
+import { Doorbell } from "./doorbell.js";
 import type { OwnerText } from "../i18n/index.js";
 import { formatVisibleError, isSafeguardError, type VisibleErrorKind } from "./api-errors.js";
 import { sleep } from "../sleep.js";
@@ -908,7 +909,11 @@ export class TurnRunner {
         return false;
       }
       const target = this.resolveSendTarget(delivery);
-      if (target) await this.sendError(spec, target, visibleError);
+      // Routed to the app (agent/doorbell.ts), the error is only seen once it
+      // is recorded there; a chat shows it as sent, as before.
+      if (target && await this.sendError(spec, target, visibleError) && Doorbell.isRouted(target.channel)) {
+        this.appendTranscript(spec, visibleError, target.channel.name);
+      }
       await stopTyping({ clear: true });
       return false;
     }

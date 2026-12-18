@@ -68,7 +68,7 @@ import { GroupPolicyWeb } from "./agent/group-policy-web.js";
 import { GroupSandboxReload } from "./permissions/sandbox-reload.js";
 import { OwnerRouter, type SessionResolution } from "./router.js";
 import { ignoredAllowlistDmEntries, isOwnerHandle, ownerSessionKey } from "./owner.js";
-import { Doorbell, DOORBELL_SHUTDOWN_TIMEOUT_MS, type DeliveryTarget } from "./agent/doorbell.js";
+import { Doorbell, DOORBELL_CHANNEL_NAME, DOORBELL_SHUTDOWN_TIMEOUT_MS, type DeliveryTarget } from "./agent/doorbell.js";
 import { BlockedInboundLog, redactChatIdForLog } from "./agent/blocked-inbound-log.js";
 import { IgnoredDmRecorder, ignoredDmsPath } from "./ignored-dms.js";
 import {
@@ -95,7 +95,8 @@ import { startChannels } from "./agent/channel-starter.js";
 import type { ChannelHealth } from "./startup-report.js";
 import type { ShellCall } from "./runtime/session.js";
 import { SteerDeclinedError, TurnInterruptedError, type QueryResult, type ReplyContext, type TurnRequest } from "./agent/live-session.js";
-import { isSilentReply } from "./agent/text-utils.js";
+import { extractAttachments, isSilentReply } from "./agent/text-utils.js";
+import { formatVisibleError } from "./agent/api-errors.js";
 import { SubagentAudiences } from "./agent/subagent-audiences.js";
 import { BUILT_IN_MCP_SERVER } from "./permissions/policy-config.js";
 import { audienceOf, audienceSwitchNote, MIXED_AUDIENCE_KEY, TurnAudienceRegistry, type OwnerTurnMessage, type TurnOrigin } from "./agent/audience.js";
@@ -527,15 +528,8 @@ export class Agent {
       },
       runWithRetry: (req) => this.runWithRetry(req),
       mirrorMedia: (sessionKey, ref, path, opts) => this.mirrorMediaToWeb(sessionKey, ref, path, opts),
-      appendAssistantTranscript: (sessionKey, content, channelName, correlation) => {
-        this.sessions.append(sessionKey, {
-          role: "assistant",
-          ...correlation,
-          content,
-          channel: channelName,
-          timestamp: Date.now(),
-        });
-      },
+      appendAssistantTranscript: (sessionKey, content, channelName, correlation) =>
+        this.appendAssistantRecord(sessionKey, content, channelName, correlation),
       queuePendingErrorNote: (sessionKey, visibleError) => this.queuePendingErrorNote(sessionKey, visibleError),
       startTurnTyping: (channel, chatId, passiveListen) => this.startTurnTyping(channel, chatId, passiveListen),
       isPrivateMemoryBarred: (sessionKey) => this.isPrivateMemoryBarred(sessionKey),
@@ -731,6 +725,8 @@ export class Agent {
       groupMcpServers: (key) => this.groupMcpServers(key),
       buildGroupContext: (key) => this.buildGroupContext(key),
       isOwnAudienceTurn: (key, agentId) => this.isOwnAudienceTurn(key, agentId),
+      // Checked again at injection: the batcher's check came before several awaits.
+      refusesSteer: (key) => this.routedTurns.has(key),
       fullAccess: (key, agentId) => this.fullAccessGroup(key, agentId) !== undefined,
       scopedCallerKey: (key, agentId) => this.scopedCallerKey(key, agentId),
       subagents: (key) => this.subagentScope(key),
@@ -814,6 +810,8 @@ export class Agent {
         });
       },
       mirrorMedia: (sessionKey, ref, path) => this.mirrorMediaToWeb(sessionKey, ref, path),
+      cancelPing: (channel, chatId) => this.doorbell.cancel(channel, chatId),
+      isPing: (text) => this.doorbell.isPing(text),
       routeOwnerSend: (sessionKey, callerKey, target, named) =>
         !named && this.isProactiveToOwner(callerKey) ? this.routeProactive(sessionKey, target) : target,
       setChatTitle: (sessionKey, title) => this.sessions.setChatTitle(sessionKey, title),
@@ -1076,8 +1074,13 @@ export class Agent {
       isOwnerSender: (channelName, senderId) => this.router.isOwnerSender(channelName, senderId),
       // Asked where the turn came in on: iMessage, Telegram, or the web card.
       captureChannel: (origin) => captureChannelFor(this.getChannel(origin.channelName), origin.chatId),
-      notifySession: (sessionKey, body) => {
-        this.handleCronMessage(formatTomoEvent("credential", body, { name: "result" }), sessionKey, { showTyping: false })
+      notifySession: (sessionKey, body, origin) => {
+        // The answer turn replies in the chat the request was asked in, never
+        // routed to the app (agent/doorbell.ts): the owner is there, mid-request.
+        // A request asked on the web card has no chat to pin: it is the app already.
+        // With the doorbell off nothing is pinned, as before.
+        const pinned = config.proactiveDelivery !== "chat" && origin.channel !== "web" ? { deliveryTarget: { channelName: origin.channel, chatId: origin.chatId } } : {};
+        this.handleCronMessage(formatTomoEvent("credential", body, { name: "result" }), sessionKey, { showTyping: false, ...pinned })
           .catch((err) => log.error({ err, sessionKey }, "Credential result turn failed to queue"));
       },
       // Deferred: the first load runs in this constructor, before any channel
@@ -2437,6 +2440,32 @@ export class Agent {
     return this.doorbell.route(target);
   }
 
+  /**
+   * Append an assistant record to `sessionKey`'s transcript. A record routed
+   * to the app (agent/doorbell.ts) IS the delivery of its text, so when it
+   * cannot be written the text goes to the owner's chat in full instead, the
+   * waiting ping is taken back, and nothing is thrown (it was delivered).
+   * Every other record throws as before.
+   */
+  private appendAssistantRecord(sessionKey: string, content: string, channelName: string, correlation?: { requestId?: string; turnId?: string; mediaRef?: string }): void {
+    try {
+      this.sessions.append(sessionKey, { role: "assistant", ...correlation, content, channel: channelName, timestamp: Date.now() });
+    } catch (err) {
+      const chat = channelName === DOORBELL_CHANNEL_NAME && sessionKey === this.router.ownerSessionKey()
+        ? this.ownerNotices.ownerPrivateChat()
+        : undefined;
+      if (!chat) throw err;
+      log.warn({ err, sessionKey }, "Doorbell: the message could not be recorded in the app conversation; sending it to the chat in full");
+      this.doorbell.cancel(chat.channel, chat.chatId);
+      // Its pictures and files already went to the chat.
+      const text = extractAttachments(content).cleanText.trim();
+      if (text) {
+        chat.channel.send({ chatId: chat.chatId, text })
+          .catch((sendErr: unknown) => log.error({ err: sendErr, sessionKey }, "Doorbell: the chat fallback failed too; the message is lost"));
+      }
+    }
+  }
+
   /** Count a routed turn in flight on `key`; the returned function ends it (once). */
   private beginRoutedTurn(key: string): () => void {
     this.routedTurns.set(key, (this.routedTurns.get(key) ?? 0) + 1);
@@ -2548,12 +2577,7 @@ export class Agent {
     // taken at dispatch and filled at settle, so an abandoned send cannot let a
     // later block's entry overtake it (see agent/block-transcript.ts).
     const transcript = createOrderedBlockTranscript((entry) => {
-      this.sessions.append(key, {
-        role: "assistant",
-        content: entry,
-        channel: channel.name,
-        timestamp: Date.now(),
-      });
+      this.appendAssistantRecord(key, entry, channel.name);
     });
 
     const stop = async () => {
@@ -2599,6 +2623,8 @@ export class Agent {
           // still needs delivering (and a pending note queued for it).
           if (isAgentErrorResponse(response)) {
             await this.delivery.deliverResponse(key, channel, chatId, response);
+            // Routed to the app, the error is only seen once it is recorded there.
+            if (Doorbell.isRouted(channel)) this.appendAssistantRecord(key, formatVisibleError("reply", response), channel.name);
           }
         } catch (err) {
           log.error({ err, key }, "Background task response delivery failed");

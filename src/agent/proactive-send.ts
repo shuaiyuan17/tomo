@@ -59,6 +59,10 @@ export interface ProactiveSendDeps {
    * agent/doorbell.ts): `target` itself, or an outlet for the app
    * conversation. `named`: the caller named the channel explicitly.
    */
+  /** Take back the doorbell's waiting ping for this chat (Doorbell.cancel). */
+  cancelPing?(channel: Channel, chatId: string): void;
+  /** Is this text the doorbell's fixed ping line (Doorbell.isPing)? */
+  isPing?(text: string): boolean;
   routeOwnerSend?(sessionKey: string, callerSessionKey: string | undefined, target: { channel: Channel; chatId: string }, named: boolean): { channel: Channel; chatId: string };
   listActiveEntries(): SessionEntry[];
   queuePendingNote(sessionKey: string, note: string): void;
@@ -377,6 +381,7 @@ export class ProactiveSendService {
       // pictures and files are already there).
       const fallbackText = mediaPaths.length > 0 || stickerIds.length > 0 ? cleanText : text;
       if (routedNote !== undefined && fallbackText.trim()) {
+        this.deps.cancelPing?.(chatChannel, replyTarget.chatId);
         await chatChannel.send({ chatId: replyTarget.chatId, text: guard(fallbackText) }).catch(logDirectSendFailure);
         routedNote = `Note: the owner's app conversation could not be written, so the text went to their ${replyTarget.channelName} chat in full.`;
       }
@@ -656,7 +661,8 @@ export class ProactiveSendService {
     if (!channel.recentMessages) {
       return { ok: false, error: `Channel "${chatRef.channelName}" does not track recent messages` };
     }
-    const newestOwn = channel.recentMessages(chatRef.chatId).find((m) => m.fromMe);
+    // Not the doorbell's ping (agent/doorbell.ts): it is not a message the model wrote.
+    const newestOwn = channel.recentMessages(chatRef.chatId).find((m) => m.fromMe && !this.deps.isPing?.(m.text));
     if (!newestOwn) {
       return { ok: false, error: `No message sent by Tomo is known in this chat since Tomo started` };
     }

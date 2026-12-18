@@ -19,17 +19,21 @@
  * runs the owner's messages do not steer into it (they get a turn of their
  * own). Groups, and turns a group started, never are either. Interactive
  * prompts that need an answer in the chat (permission, credential and MCP
- * login prompts) have paths of their own and stay in the chat.
+ * login prompts) have paths of their own and stay in the chat, and so does
+ * the turn that answers a credential request (pinned to the chat it was
+ * asked in).
  *
  * Pictures and files are not text: they still go to the chat as before, so
- * nothing the owner needs is held back (the app shows the text, and the
- * attachments `send_message` sends are mirrored into it too).
+ * nothing the owner needs is held back, and are mirrored into the app as
+ * every non-web delivery's are.
  *
  * FALLBACK. The route is taken only while the web UI is serving the owner's
  * conversation (`appReady`). With the web UI off or down, a proactive message
  * goes to the chat in full, as in `"chat"`, so it is never only somewhere the
- * owner cannot open. An owner notice is written to the transcript first and
- * goes to the chat in full when that write fails.
+ * owner cannot open. The transcript record IS the delivery of a routed text:
+ * when it cannot be written, the text goes to the chat in full and the
+ * waiting ping is taken back (`Agent.appendAssistantRecord`, the notice and
+ * `send_message` paths). A routed turn's error text is recorded too.
  *
  * Several messages close together ring once: the first rings after a short
  * gather (so the conversation has the message before the phone does), and
@@ -48,8 +52,14 @@ export const DOORBELL_COOLDOWN_MS = 60_000;
 /** How long a shutdown waits for the pings still waiting to ring. */
 export const DOORBELL_SHUTDOWN_TIMEOUT_MS = 3_000;
 
-/** The name a routed delivery carries: it was delivered to the web/app conversation. */
-export const DOORBELL_CHANNEL_NAME = "web";
+/**
+ * The name a routed delivery carries, and the channel its transcript record
+ * shows (the web UI labels it "App"). NOT "web": code keyed on "web" means
+ * the web channel's own request-bound turns (attachment mirroring, steering,
+ * reply context), which a routed delivery is not. Like "terminal" (watch
+ * chat), it is a record label, never a channel Tomo can look up.
+ */
+export const DOORBELL_CHANNEL_NAME = "app";
 
 export interface DoorbellDeps {
   mode(): ProactiveDeliveryMode;
@@ -118,12 +128,32 @@ export class Doorbell {
     await Promise.all(waiting.map((pending) => pending.fire()));
   }
 
+  /**
+   * Take back the ring waiting for this chat: the message went to the chat in
+   * full after all (its record in the conversation failed), so the phone
+   * rings for that, and a ping after it would point at nothing new.
+   */
+  cancel(channel: Channel, chatId: string): void {
+    const state = this.rings.get(`${channel.name}:${chatId}`);
+    if (!state?.pending) return;
+    (this.deps.clearTimer ?? defaultClearTimer)(state.pending.timer);
+    state.pending = undefined;
+  }
+
+  /** Is this the fixed line a ring sends? (Kept out of edit/unsend without a match.) */
+  isPing(text: string): boolean {
+    if (this.deps.mode() === "chat") return false;
+    return text.trim() === this.deps.pingText().trim();
+  }
+
   private async fire(state: RingState, channel: Channel, chatId: string): Promise<void> {
     if (!state.pending) return;
     state.pending = undefined;
-    state.lastAt = this.now();
     try {
       await channel.send({ chatId, text: this.deps.pingText(), plainText: true });
+      // Only a ping that went out starts the quiet minute: after a failed one
+      // the next message rings again as soon as it can.
+      state.lastAt = this.now();
     } catch (err) {
       log.warn({ err, channel: channel.name }, "Doorbell: the ping could not be sent (the message itself is in the conversation)");
     }
@@ -156,10 +186,14 @@ class DoorbellOutlet implements Channel {
   constructor(readonly chat: Channel, private readonly bell: Doorbell) {}
 
   async send(message: OutgoingMessage): Promise<void> {
+    // The ring first: a caption is the app's whatever becomes of its picture,
+    // so a picture that fails (or times out) in the chat does not take the
+    // ping with it. The caller still hears of the failure, and its record
+    // marks the piece as not known to have arrived.
+    if (message.text.trim()) this.bell.ring(this.chat, message.chatId);
     if (message.photo !== undefined || message.sticker !== undefined) {
       await this.chat.send({ chatId: message.chatId, text: "", ...(message.photo !== undefined ? { photo: message.photo } : {}), ...(message.sticker !== undefined ? { sticker: message.sticker } : {}) });
     }
-    if (message.text.trim()) this.bell.ring(this.chat, message.chatId);
   }
 
   startTyping(): StopTyping {

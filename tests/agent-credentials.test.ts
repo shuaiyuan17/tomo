@@ -225,6 +225,30 @@ describe("credential broker through the Agent", () => {
     expectSecretNowhere([tg.sent, im.sent]);
   });
 
+  it("with proactiveDelivery \"app\", answers in the chat the credential was given in, not the app", async () => {
+    const { agent, tg, call } = setup();
+    mockConfig.proactiveDelivery = "app";
+    const web = Object.assign(new MockChannel("web"), { ownerConversationServing: () => true });
+    agent.addChannel(web);
+    let opened: ToolResult | undefined;
+    mockSdk.responseFn = async (text) => {
+      if (text.includes("set up github")) opened = await call(OWNER_KEY, "request_credential", { name: "github", purpose: "push" });
+      if (text.includes('type="credential"')) return "github is set up";
+      return "ok";
+    };
+    await tg.simulateMessage(makeMsg({ chatId: TG_OWNER, senderId: TG_OWNER, text: "please set up github", rawText: "please set up github", attachmentCount: 0 }));
+    await drainQueue(agent);
+    expect(opened?.isError).toBeUndefined();
+
+    await tg.simulateMessage(makeMsg({ id: "4243", chatId: TG_OWNER, senderId: TG_OWNER, text: FAKE, rawText: FAKE, attachmentCount: 0 }));
+    await drainQueue(agent);
+    await (agent as unknown as { doorbell: { flush(): Promise<void> } }).doorbell.flush();
+
+    expect(tg.sent.map((m) => m.text)).toContain("github is set up");
+    expect(tg.sent.map((m) => m.text)).not.toContain("Something new for you. Open the app to read it.");
+    expectSecretNowhere([tg.sent]);
+  });
+
   it("passes the owner's ordinary Telegram messages through once the request is over", async () => {
     const { agent, tg, call, ownTurn } = setup();
     mockSdk.responseFn = () => "ok";

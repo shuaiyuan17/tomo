@@ -45,7 +45,7 @@ import { buildOpencodeRequest, OpencodeHostService, opencodeContextNotice, openc
 import { OpencodeContextNudger } from "./agent/opencode-context-nudger.js";
 import type { SubsessionRecord } from "./agent/subsessions/types.js";
 import type { WebSubsessionAccess } from "./channels/web.js";
-import type { VoiceReplier } from "./voice/reply.js";
+import { voiceReplyNote, type VoiceReplier } from "./voice/reply.js";
 import { promptIsOwners } from "./agent/session-prompt.js";
 import { buildSubsessionPrompt } from "./agent/subsessions/prompt.js";
 import { createManagedBackend, managedReady, managedRepo } from "./agent/managed/wiring.js";
@@ -3228,6 +3228,14 @@ export class Agent {
     const reminder = summonTargets.length > 0
       ? `\n${this.summonReminder(summonTargets, { withOwnerDm: items.some((it) => !it.message.isGroup) })}`
       : "";
+    // A spoken message whose reply will be spoken too: the model is told to
+    // keep it short and speakable (src/voice/reply.ts). Prompt only. The same
+    // gate as the voice reply: where the reply lands (a summoned group's turn
+    // answers in the DM), and a channel that can send one.
+    const voiceNote = last.message.voice === true && typeof replyChannel.sendVoice === "function"
+      && this.voiceReplier?.speaksIn?.(isGroup && !isDm) === true
+      ? `\n${voiceReplyNote()}`
+      : "";
     // Flag audience hops (DM ↔ group) on a dm: session. Spelled "dm" for a
     // private DM; a summoned group's messages by their raw group key.
     const audiences = items.map((it) => audienceOf(it.channel.name, it.message));
@@ -3246,7 +3254,7 @@ export class Agent {
     try {
       await this.runUserTurn({
         key,
-        promptText: `${switchNote}${turn.body}${reminder}`,
+        promptText: `${switchNote}${turn.body}${reminder}${voiceNote}`,
         ...(transcriptSeqs.length > 0 ? { transcriptSeqs } : {}),
         sourceChannelName: last.channel.name,
         stampSource: stampSource(last.channel.name, last.message.client),

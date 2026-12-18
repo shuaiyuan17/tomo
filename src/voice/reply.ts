@@ -5,6 +5,7 @@ import { log } from "../logger.js";
 import { extractAttachments } from "../agent/text-utils.js";
 import { findFfmpeg } from "../ffmpeg.js";
 import { execWithTimeout, type ExecFn } from "./speech.js";
+import { formatTomoEvent } from "../tomo-event.js";
 
 /**
  * VOICE IN, VOICE OUT. When the message a turn answers was spoken (a voice
@@ -39,6 +40,12 @@ import { execWithTimeout, type ExecFn } from "./speech.js";
  *
  * WHERE: a private chat speaks when `voice.reply` is on (default), a group
  * only when `voice.replyInGroups` is (default off; `voiceReplyAllowed`).
+ *
+ * WHAT THE MODEL IS TOLD: a turn answering a voice message that will be
+ * spoken carries {@link voiceReplyNote} (prompt only): talk, keep it short,
+ * no markdown, and send what cannot be read aloud (links, code, tables, long
+ * lists) with send_message, which is never spoken, saying so in the reply.
+ * The fallbacks above stay for a reply that has such things anyway.
  *
  * Silent turns (NO_REPLY), error replies and cut-off replies never speak:
  * TurnRunner only asks for a voice reply after a clean, non-silent reply.
@@ -303,7 +310,17 @@ export interface VoiceReplyTarget {
  */
 export type VoiceReplier = ((target: VoiceReplyTarget, response: string) => Promise<string | null>) & {
   aloneIn?(target: VoiceReplyTarget): boolean;
+  /** Whether a reply to a voice message is spoken in a group (`isGroup`) or a private chat (unset: never). */
+  speaksIn?(isGroup: boolean): boolean;
 };
+
+/** The prompt note on a turn whose reply will be spoken (see the module header). */
+export function voiceReplyNote(): string {
+  return formatTomoEvent(
+    "voice-reply",
+    "This message was spoken, and your reply will be read aloud as a voice message. Write it the way you would say it: short, conversational, plain sentences, no markdown, headings, lists, links or code. If you need to give something that cannot be read aloud (a link, code, a table, a long list, a file), send it as text with send_message to this chat, which is not read aloud, and mention it in your spoken reply (for example, that you sent the link as text).",
+  );
+}
 
 /**
  * Whether a voice message saying `response` says all of it: no attachment,
@@ -362,5 +379,6 @@ export function createVoiceReplier(synth: VoiceSynthesizer, settings: () => Voic
     }
   };
   replier.aloneIn = (target) => voiceReplyAlone(settings(), target);
+  replier.speaksIn = (isGroup) => voiceReplyAllowed(settings(), isGroup);
   return replier;
 }

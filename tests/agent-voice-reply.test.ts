@@ -93,3 +93,46 @@ describe("voice in, voice out", () => {
     expect(events).toEqual(["voice after 1 text"]);
   });
 });
+
+describe("the model is told a spoken reply should be short and speakable", () => {
+  /** The prompt the model got for `message`, with voice replies spoken where `speaks` says, on a channel that can send one (`sendVoice`). */
+  async function prompt(message: Partial<IncomingMessage>, speaks: (isGroup: boolean) => boolean, sendVoice = true) {
+    const agent = new Agent();
+    const channel = new MockChannel("telegram");
+    if (sendVoice) Object.assign(channel, { sendVoice: async () => {} });
+    agent.addChannel(channel);
+    const appended: string[] = [];
+    const sessions = (agent as unknown as { sessions: { append: (key: string, entry: { content?: unknown }) => unknown } }).sessions;
+    const append = sessions.append.bind(sessions);
+    sessions.append = (key, entry) => { appended.push(String(entry.content)); return append(key, entry); };
+    agent.setVoiceReplier(Object.assign(async () => null, { speaksIn: speaks }));
+    mockSdk.responseFn = () => "Okay.";
+    await channel.simulateMessage(makeMsg({ chatId: "12345", text: "[Voice message …]", ...message }));
+    await drainQueue(agent);
+    await agent.stop();
+    return { text: mockSdk.promptsBySession.map((p) => p.text).join("\n"), appended };
+  }
+  const NOTE = 'type="voice-reply"';
+
+  it("on a private voice message whose reply is spoken, in the prompt only", async () => {
+    const { text, appended } = await prompt({ voice: true }, (isGroup) => !isGroup);
+    expect(text).toContain(NOTE);
+    expect(text).toContain("send_message");
+    expect(appended.join("\n")).not.toContain(NOTE);
+  });
+
+  it("not on a typed message", async () => {
+    expect((await prompt({}, () => true)).text).not.toContain(NOTE);
+  });
+
+  it("not where the reply is not spoken: voice replies off, or a group with voice.replyInGroups off", async () => {
+    expect((await prompt({ voice: true }, () => false)).text).not.toContain(NOTE);
+    const group = { voice: true, isGroup: true, chatId: "-100", senderName: "Alice", isMentioned: true };
+    expect((await prompt(group, (isGroup) => !isGroup)).text).not.toContain(NOTE);
+    expect((await prompt(group, () => true)).text).toContain(NOTE);
+  });
+
+  it("not on a channel that cannot send a voice message", async () => {
+    expect((await prompt({ voice: true }, () => true, false)).text).not.toContain(NOTE);
+  });
+});

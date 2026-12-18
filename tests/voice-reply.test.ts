@@ -246,6 +246,8 @@ describe("voice alone", () => {
     const replier = createVoiceReplier({ synthesize: async () => null, toOggOpus: async () => null }, () => ({ ...settings, replyTextToo: textToo }));
     const dm = { channel: { name: "telegram", ...send }, chatId: "c", isGroup: false };
     expect(replier.aloneIn?.(dm)).toBe(true);
+    expect(replier.speaksIn?.(false)).toBe(true);
+    expect(replier.speaksIn?.(true)).toBe(true);
     textToo = true;
     expect(replier.aloneIn?.(dm)).toBe(false);
   });

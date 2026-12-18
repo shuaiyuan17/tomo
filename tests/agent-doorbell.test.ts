@@ -20,6 +20,7 @@ import {
   ownerIdentity,
   resetConfig,
   seedSession,
+  waitFor,
 } from "./helpers/agent-harness.js";
 
 installAgentTestHooks();
@@ -236,6 +237,57 @@ describe("proactiveDelivery: app", () => {
     expect(lastAssistant()).toMatchObject({ content: "the subagent finished: all tests pass", channel: "web" });
     await ringNow(agent);
     expect(tg.sent.map((m) => m.text)).toEqual([PING]);
+    await agent.stop();
+  });
+
+  it("keeps the owner's own message out of a routed turn: it waits and is answered in the chat", async () => {
+    const { agent, tg } = await setup("app");
+    const live = () => (agent as unknown as { liveSessionManager: { liveSessions: Map<string, { isBusy(): boolean; pendingSteers: unknown[] }> } })
+      .liveSessionManager.liveSessions.get(OWNER_KEY)!;
+    let release!: () => void;
+    const gate = new Promise<void>((r) => { release = r; });
+    mockSdk.responseFn = async (text) => {
+      if (text.includes("Morning briefing")) { await gate; return "Daily briefing"; }
+      return "dinner is at seven";
+    };
+
+    const job = agent.handleCronMessage("Morning briefing", OWNER_KEY);
+    await waitFor(() => expect(live().isBusy()).toBe(true));
+    await tg.simulateMessage(makeMsg({ chatId: "12345", text: "when is dinner?" }));
+    await new Promise((r) => setTimeout(r, 50));
+    expect(live().pendingSteers).toHaveLength(0);
+
+    release();
+    await job;
+    await drainQueue(agent);
+    await ringNow(agent);
+
+    // The briefing went to the app (the ping), the answer to the owner's message to the chat.
+    expect(tg.sent.map((m) => m.text)).toEqual(["dinner is at seven", PING]);
+    await agent.stop();
+  });
+
+  it("stamps a routed scheduled job's prompt with the chat's channel, as before", async () => {
+    const { agent } = await setup("app");
+    let prompt = "";
+    mockSdk.responseFn = (text) => { prompt = text; return "ok"; };
+
+    await agent.handleCronMessage("Morning briefing", OWNER_KEY);
+
+    expect(prompt).toMatch(/\[telegram /);
+    await agent.stop();
+  });
+
+  it("sends a routed send_message to the chat in full when the conversation cannot be written", async () => {
+    const { agent, tg } = await setup("app");
+    const sessions = (agent as unknown as { sessions: { append: (...args: unknown[]) => void } }).sessions;
+    vi.spyOn(sessions, "append").mockImplementation(() => { throw new Error("ENOSPC"); });
+
+    const result = await agent.sendToSession("owner", "report: the build is green");
+
+    expect(result.ok).toBe(true);
+    expect((result as { note?: string }).note).toContain("could not be written");
+    expect(tg.sent.map((m) => m.text)).toContain("report: the build is green");
     await agent.stop();
   });
 

@@ -50,7 +50,7 @@ What a second runtime shares with the Claude path, with no SDK shape in it: the 
 - `scaffold-filter.ts` cuts training-scaffold leaks. `inbound-markers.ts` catches the model WRITING one of the harness's inbound markers: **marked, not cut** (#314), on the delivered copy only; the transcript keeps the model's words.
 - Both outlets for model text run it: reply blocks (`prepareReplyBlock` in `block-render.ts`, which `LiveSession.shipBlock` calls and a second runtime must call too) and `send_message` direct mode. A new outlet must too.
 - Build markers only with `formatInboundStamp` / `formatGroupTag`, so detector and producer cannot drift.
-- **A new path that messages the owner unprompted goes through the doorbell** (`doorbell.ts`, config `proactiveDelivery`): `Agent.routeProactive` for a resolved owner target, `isProactiveToOwner` for a `send_message` caller. A reply to the owner's own message and anything a group started never do.
+- **A new path that messages the owner unprompted goes through the doorbell** (`doorbell.ts`, config `proactiveDelivery`): `Agent.routeProactive` for a resolved owner target, `isProactiveToOwner` for a `send_message` caller. A reply to the owner's own message and a group's own turn never do; a routed turn takes no steering (`routedTurns`).
 
 ## Group turns and private memory
 

@@ -338,7 +338,7 @@ By default, messages you send while Tomo is mid-task are steered into the in-fli
 
 ## Proactive messages
 
-`proactiveDelivery` decides where a message Tomo sends you **on its own** goes: a scheduled job's reply, a background turn that ran after a turn ended, a `send_message` to you from a heartbeat or a sub-session report, and Tomo's notices to you (an expired login, a full disk, a failure kept out of a chat).
+`proactiveDelivery` decides where a message Tomo sends you **on its own** goes: a scheduled job's reply, a background turn that ran after a turn ended, a `send_message` to you from a heartbeat or a sub-session report, and Tomo's notices to you (a full disk, a failure kept out of a chat, a fault in a channel). Prompts that need your answer in the chat (permission, credential and MCP login prompts) stay in the chat.
 
 | Value | What happens |
 |---|---|
@@ -346,9 +346,9 @@ By default, messages you send while Tomo is mid-task are steered into the in-fli
 | `"app"` | The message goes to your conversation in the web UI and the iOS app, and your chat gets one fixed line ("Something new for you. Open the app to read it.") so your phone still rings. The line never contains the message. Several messages close together ring once: the first after about two seconds, then at most once a minute. |
 | `"app-only"` | As `"app"`, without the line in your chat. |
 
-- **Replies are not affected.** A turn answering a message you sent (from any channel, the web included) replies where it always did, and a `send_message` to you during that turn goes to your chat as before. Group chats are not affected, nor is anything a group started (a group's scheduled job, a summoned group's turn). A `send_message` that names a channel explicitly (`imessage:<handle>`) goes there.
+- **Replies are not affected.** A turn answering a message you sent (from any channel, the web included) replies where it always did, and a `send_message` to you during that turn goes to your chat as before. A message you send while a routed turn is running waits for it and gets a reply turn of its own, in your chat, instead of joining it. Group chats are not affected, nor is anything a group started (a group's scheduled job, a summoned group's turn). A `send_message` that names a channel explicitly (`imessage:<handle>`) goes there.
 - **Pictures and files** still go to your chat as before, so nothing is held back; the text is in the app. Those sent with `send_message` show in the app too.
-- **Fallback.** While the web UI is not running (`web` off, or its server down), everything goes to your chat in full, exactly as with `"chat"`. A notice that cannot be written to your conversation (a full disk) also goes to your chat in full. Whether the iOS app is paired cannot be seen from the Mac: with the web UI running, the conversation is where the message is, and the app or a browser shows it when opened.
+- **Fallback.** While the web UI is not running (`web` off, or its server down), everything goes to your chat in full, exactly as with `"chat"`. A notice or `send_message` whose text cannot be written to your conversation (a full disk) also goes to your chat in full. Whether the iOS app is paired cannot be seen from the Mac: with the web UI running, the conversation is where the message is, and the app or a browser shows it when opened.
 - In the app and web UI they show with the channel "Web"; a `send_message` and a notice also carry the "sent on its own" label, as a `send_message` always has.
 - Tomo has no push notifications of its own: the ping in your chat is what makes your phone ring. With `"app-only"` nothing rings.
 

@@ -246,11 +246,15 @@ export class Agent {
    *  browser input joined a running turn (#382); provider batching never
    *  steers into a session while this holds any. */
   private webRequestIds = new Map<string, Set<string>>();
+  /** Turns in flight whose delivery the doorbell routed to the app (agent/doorbell.ts), per session. */
+  private readonly routedTurns = new Map<string, number>();
   private batcher = new InboundBatcher({
     enqueueForSession: (key, task) => this.enqueueForSession(key, task),
     processInboundItems: (items, steer) => this.processInboundItems(items, steer),
     hasBusyLiveSession: (key) => this.liveSessionManager.isBusy(key),
     canSteerIntoSession: (key, items) => !this.webRequestIds.has(key) && !this.steerNeedsSharedPrompt(key, items)
+      // A turn routed to the app delivers there: the owner's own message waits and gets a reply turn of its own.
+      && !this.routedTurns.has(key)
       // Behind the group turns already waiting on this session, never past them.
       && !(this.deferredTurns.holdsSteers(key) && items.some((it) => it.message.isGroup ?? false)),
     enqueueInbound: (key, items) => this.enqueueInboundForSession(key, items),
@@ -2433,6 +2437,19 @@ export class Agent {
     return this.doorbell.route(target);
   }
 
+  /** Count a routed turn in flight on `key`; the returned function ends it (once). */
+  private beginRoutedTurn(key: string): () => void {
+    this.routedTurns.set(key, (this.routedTurns.get(key) ?? 0) + 1);
+    let ended = false;
+    return () => {
+      if (ended) return;
+      ended = true;
+      const left = (this.routedTurns.get(key) ?? 1) - 1;
+      if (left > 0) this.routedTurns.set(key, left);
+      else this.routedTurns.delete(key);
+    };
+  }
+
   /**
    * Is a `send_message` to the owner from `callerKey` proactive? Not while
    * the owner's own message is being answered on their session (a reply,
@@ -2514,6 +2531,7 @@ export class Agent {
     if (!resolved) return undefined;
     // Nobody's message started it: proactive (agent/doorbell.ts).
     const target = this.routeProactive(key, resolved);
+    const endRouted = Doorbell.isRouted(target.channel) ? this.beginRoutedTurn(key) : undefined;
 
     const { channel, chatId } = target;
     const stopTyping = this.startTurnTyping(channel, chatId, this.isPassiveReplyTarget(channel.name, chatId));
@@ -2539,6 +2557,7 @@ export class Agent {
     });
 
     const stop = async () => {
+      endRouted?.();
       try {
         await stopTyping({ clear: true });
       } catch (err) {
@@ -3651,6 +3670,7 @@ export class Agent {
     // narrows them to that group and which `scopedCallerKey` logs at debug.
     const turnId = options.audiences ? this.turnAudiences.begin(key, options.audiences) : undefined;
     if (turnId !== undefined) options.onTurnBegin?.(turnId);
+    const endRouted = Doorbell.isRouted(deliveryChannel) ? this.beginRoutedTurn(key) : undefined;
     // A memory job's turn: its writes go into the ledger under the job (memoryOriginFor).
     const memoryRunId = options.memoryOrigin ? this.turnAudiences.beginMemoryRun(key, options.memoryOrigin) : undefined;
     try {
@@ -3670,7 +3690,8 @@ export class Agent {
         ...(options.onEmpty ? { onEmpty: options.onEmpty } : {}),
         ...(options.onStopped ? { onStopped: options.onStopped } : {}),
         prompt,
-        stampChannelName: deliveryChannel.name,
+        // The chat's name, as before: where the reply is delivered is not what the stamp says.
+        stampChannelName: Doorbell.underlying(delivery).channel.name,
         ...(options.showTyping === false ? {} : {
           typing: {
             channel: deliveryChannel,
@@ -3717,6 +3738,7 @@ export class Agent {
     } finally {
       if (turnId !== undefined) this.turnAudiences.end(key, turnId);
       if (memoryRunId !== undefined) this.turnAudiences.endMemoryRun(key, memoryRunId);
+      endRouted?.();
     }
   }
 

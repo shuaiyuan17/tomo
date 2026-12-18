@@ -39,6 +39,10 @@ export async function configProactiveDelivery(): Promise<void> {
     initialValue: isMode(cfg.proactiveDelivery) ? cfg.proactiveDelivery : "chat",
   });
   if (p.isCancel(choice) || choice === "back" || !isMode(choice)) return;
+  const web = cfg.web as { enabled?: unknown } | undefined;
+  if (choice !== "chat" && web?.enabled === false) {
+    p.log.warn("The web UI is off (web.enabled is false), so until you turn it on these messages still go to your chat in full.");
+  }
   if (choice === "chat") delete cfg.proactiveDelivery;
   else cfg.proactiveDelivery = choice;
   saveConfig(cfg);

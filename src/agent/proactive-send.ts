@@ -372,6 +372,14 @@ export class ProactiveSendService {
       // The channel send already succeeded. Reporting a tool failure here
       // invites the caller to retry and duplicate the user-visible message.
       log.warn({ err, sessionKey }, "Message delivered but transcript persistence failed");
+      // Routed to the app, the record WAS the delivery of the text: without
+      // it the text is nowhere. It goes to the chat in full instead (the
+      // pictures and files are already there).
+      const fallbackText = mediaPaths.length > 0 || stickerIds.length > 0 ? cleanText : text;
+      if (routedNote !== undefined && fallbackText.trim()) {
+        await chatChannel.send({ chatId: replyTarget.chatId, text: guard(fallbackText) }).catch(logDirectSendFailure);
+        routedNote = `Note: the owner's app conversation could not be written, so the text went to their ${replyTarget.channelName} chat in full.`;
+      }
     }
 
     const sendNote = formatTomoEvent("direct-send", fromSummoner

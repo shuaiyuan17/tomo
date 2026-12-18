@@ -13,9 +13,13 @@
  * PROACTIVE means a message no owner message asked for: a scheduled job's or
  * any other harness turn's reply on the owner's session, a background turn
  * the SDK started after a turn ended, a `send_message` to the owner from
- * anything but the owner's own turn (a heartbeat, a sub-session report, a
- * group's turn), and an owner notice. A reply to the owner's own message,
- * on whatever channel, is never routed here; groups never are either.
+ * anything but the owner's own turn or a group's (a heartbeat, a sub-session
+ * report, a scheduled job), and an owner notice. A reply to the owner's own
+ * message, on whatever channel, is never routed here, and while a routed turn
+ * runs the owner's messages do not steer into it (they get a turn of their
+ * own). Groups, and turns a group started, never are either. Interactive
+ * prompts that need an answer in the chat (permission, credential and MCP
+ * login prompts) have paths of their own and stay in the chat.
  *
  * Pictures and files are not text: they still go to the chat as before, so
  * nothing the owner needs is held back (the app shows the text, and the

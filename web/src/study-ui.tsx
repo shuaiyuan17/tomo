@@ -14,7 +14,7 @@ import { useWaitShown } from "./motion.js";
 
 /** What the Study's pages share: card and caption styles, a resource's loading / error state, an empty card, and what a write needs. */
 
-export const card = "rounded-xl border bg-card shadow-xs";
+export const card = "rounded-xl border bg-card shadow-(--shadow-card)";
 export const meta = "text-[11px] tracking-[0.02em] text-muted-foreground";
 
 const ERRORS: Record<string, "error.memory_not_found" | "error.memory_limit" | "error.memory_invalid_path" | "error.cron_unavailable" | "error.config_invalid" | "error.config_unavailable" | "error.session_not_found" | "error.request_limit"> = {

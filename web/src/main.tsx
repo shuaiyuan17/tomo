@@ -60,7 +60,7 @@ const TasksRailContent = lazy(async () => {
 });
 const CommandPalette = lazy(() => loadCommand().then((m) => ({ default: m.CommandPalette })));
 
-const scrim = "fixed inset-0 top-(--app-header) z-20 bg-black/20 dark:bg-black/45";
+const scrim = "fixed inset-0 top-(--app-header) z-20 bg-[#1a1612]/25 backdrop-blur-[2px] dark:bg-black/45";
 const selectRunningTasks = (state: WebState) => runningCount(state.tasks);
 
 /**
@@ -338,7 +338,7 @@ export function App() {
       permissions={!study && !home && !shelf && session?.kind === "group" ? `#study/groups/${session.id}` : undefined} />
     <div data-arrive={arriving} onAnimationEnd={arriving ? onArrived : undefined} className="flex min-h-0 flex-1 min-overlay:overflow-hidden">
       {phone && drawerMotion.mounted && <div aria-hidden="true" onClick={() => closeMenu()} data-state={drawerMotion.shown ? "open" : "closed"}
-        className="fixed inset-0 top-(--app-header) z-20 bg-black/20 transition-opacity dark:bg-black/45 duration-[220ms] data-[state=closed]:pointer-events-none data-[state=closed]:opacity-0" />}
+        className="fixed inset-0 top-(--app-header) z-20 bg-[#1a1612]/25 backdrop-blur-[2px] transition-opacity dark:bg-black/45 duration-[220ms] data-[state=closed]:pointer-events-none data-[state=closed]:opacity-0" />}
       <Sidebar sidebarRef={sidebar} view={view} onNavigate={navigate} drawer={drawer} drawerShown={drawer && drawerMotion.shown} drawerMounted={drawerMotion.mounted} phone={phone} inert={tasksModal || chatModal}
         sessions={sessions} ownerId={ownerId} session={session} onSelect={setSelected} closeDrawer={closeMenu} theme={theme} onTheme={setTheme} store={store} />
       {study && <ConnectedStudy store={store} page={study} onPage={onStudyPage} session={session} reload={revision} inert={modal} focus={studyFocus} bootstrap={bootstrap} live={connection === "live"} />}
@@ -367,7 +367,8 @@ export function App() {
         </div>
         {railSize.separator && <div {...railSize.separator}
           className="group/handle absolute inset-y-0 left-0 z-10 w-2 cursor-col-resize touch-none outline-none">
-          <span className="absolute inset-y-0 left-0 w-px transition-colors group-hover/handle:bg-primary/60 group-focus-visible/handle:bg-primary" /></div>}</aside>}
+          <span className="absolute inset-y-0 left-0 w-px transition-colors group-hover/handle:bg-primary/50 group-focus-visible/handle:bg-primary" />
+          <span aria-hidden="true" className="pointer-events-none absolute top-1/2 left-0 h-7 w-[3px] -translate-x-px -translate-y-1/2 rounded-full bg-primary/70 opacity-0 transition-opacity group-hover/handle:opacity-100 group-focus-visible/handle:opacity-100" /></div>}</aside>}
       {/* While dragging only this guide moves (a transform); the rail and the chat resize once, on release. */}
       {railSize.separator && <div ref={railSize.guide} hidden aria-hidden="true" className="pointer-events-none fixed inset-y-0 left-0 z-40 w-0.5 bg-primary/70" />}
     </div>

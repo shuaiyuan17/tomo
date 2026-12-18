@@ -177,7 +177,8 @@ const ContextWindowView = memo(function ContextWindowView({ session, bootstrap, 
     {usage?.contextMax ? <>
       <p className="mb-2 text-base tabular-nums" title={usage.contextEstimated ? t("context.estimated") : t("context.reported")}>
         {usage.contextEstimated ? "~" : ""}{formatNumber(usage.contextUsed)} <span className="text-xs text-muted-foreground">/ {formatNumber(usage.contextMax)}</span></p>
-      <Progress max={usage.contextMax} value={Math.min(usage.contextUsed, usage.contextMax)} aria-label={t("context.progress")} className="h-1.5 bg-border" />
+      <Progress max={usage.contextMax} value={Math.min(usage.contextUsed, usage.contextMax)} aria-label={t("context.progress")}
+        className={cn("h-1.5 bg-foreground/[0.08]", usage.contextUsed / usage.contextMax >= 0.95 ? "[&>[data-slot=progress-indicator]]:bg-destructive" : usage.contextUsed / usage.contextMax >= 0.8 && "[&>[data-slot=progress-indicator]]:bg-warn")} />
     </> : <>
       <p className="mb-2 text-base tabular-nums">{t("context.unavailable")}</p>
       <p className="mt-2 text-[12.5px] leading-relaxed text-muted-foreground">{t("context.empty")}</p>

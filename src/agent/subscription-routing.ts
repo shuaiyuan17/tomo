@@ -8,7 +8,7 @@ import { getSubscriptionProfileMonitor, type SubscriptionProfile, type Subscript
 export function subscriptionProfilesEnabled(): boolean { return (config as { experimental?: Partial<TomoConfig["experimental"]> }).experimental?.subscriptionProfiles === true; }
 export function subscriptionFailoverEnabled(): boolean { return (config as { experimental?: Partial<TomoConfig["experimental"]> }).experimental?.subscriptionFailover === true; }
 
-export function profileMonitorForModel(model: string | undefined): SubscriptionProfileMonitor | undefined {
+export function profileMonitorForModel(_model?: string): SubscriptionProfileMonitor | undefined {
   if (!subscriptionProfilesEnabled() || !config.auth?.profiles || config.auth.method !== "subscription") return undefined;
   return getSubscriptionProfileMonitor();
 }

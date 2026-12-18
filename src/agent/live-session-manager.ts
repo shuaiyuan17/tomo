@@ -1517,7 +1517,12 @@ export class LiveSessionManager {
     const model = choice ? choice.model : this.deps.getModelOverride(key);
     const monitor = profileMonitorForModel(model);
     if (monitor) assertSharedProfileHistory(config.auth.profiles!, config.sdkSessionsDir);
-    const boundProfile = linkedId ? this.profileBinding.get(key) : undefined;
+    let boundProfile = linkedId ? this.profileBinding.get(key) : undefined;
+    // An account removed or renamed in config no longer exists: such a conversation is adopted like an unbound one.
+    if (boundProfile && !config.auth?.profiles?.some((p) => p.name === boundProfile)) {
+      log.warn({ key, profile: boundProfile }, "The conversation's Claude account is no longer configured; choosing another");
+      boundProfile = undefined;
+    }
     const profile = monitor ? await requireAvailableProfile(monitor, boundProfile) : undefined;
     // Only a conversation with no known account (first run after upgrade) may be moved by the CLI without failover.
     const allowAccountSwitch = !!profile && !!resumeId && (subscriptionFailoverEnabled() || boundProfile === undefined);

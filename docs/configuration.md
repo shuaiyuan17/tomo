@@ -115,6 +115,8 @@ How accounts are assigned:
 Things to know with several accounts:
 
 - Claude.ai connectors (Gmail, Drive and so on) belong to an account. Different accounts can have different connectors, so after a failover the tools in the same conversation can change, and data fetched through one account's connectors stays in the conversation under the other. Without failover a conversation keeps one account's connectors, but a restart or `/new` can assign a different account.
+- Each conversation's account is remembered in `profile-bindings.json` next to the database. If that file is unreadable, or the account was removed or renamed in `auth.profiles`, the conversation is adopted by an account that is configured (a warning is logged); with failover off that is the one time it can move.
+- Leaving the experiment (flag off, or back to one login) leaves conversations that last ran on a non-default account unresumable without `/new`: their saved session belongs to that account.
 - Use `/usage` in your owner conversation to see every profile's limits. Each profile keeps its own sign-in. An API key in the environment takes precedence, and tasks sent through a gateway or to Codex keep their own routing.
 
 ## iMessage

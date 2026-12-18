@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, unlinkSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { createRequire } from "node:module";
@@ -3346,6 +3346,25 @@ describe("Claude subscription selection at a turn boundary", () => {
     expect(ctx.allowAccountSwitch).toBeFalsy();
   });
 
+  it("a conversation bound to an account that was removed or renamed is adopted by a configured one", async () => {
+    const { manager, restart } = await setup({ loads: { backup: 5 } });
+    await manager.runWithRetry({ key, prompt: "first" });
+    mockState.instances[0].sessionId = "original";
+    writeFileSync(join(root, "profile-bindings.json"), JSON.stringify({ [key]: "ghost" }));
+    await restart().runWithRetry({ key, prompt: "second" });
+    const ctx = mockState.sessionContexts.at(-1)!;
+    expect(["primary", "backup"]).toContain(ctx.subscriptionProfile?.name);
+    expect(ctx.allowAccountSwitch).toBe(true);
+  });
+
+  it("a session discarded before it is registered leaves no account binding", async () => {
+    const { manager, deps } = await setup();
+    deps.buildExternalMcpServers = vi.fn(async () => { (manager as unknown as { stopping: boolean }).stopping = true; return {}; });
+    await manager.runWithRetry({ key, prompt: "hi" });
+    expect((manager as unknown as { profileBinding: { get(k: string): string | undefined } }).profileBinding.get(key)).toBeUndefined();
+    expect(existsSync(join(root, "profile-bindings.json"))).toBe(false);
+  });
+
   it("with failover on, a resumed conversation may be moved by the CLI", async () => {
     const { manager, restart } = await setup({ failover: true });
     await manager.runWithRetry({ key, prompt: "first" });
@@ -3521,6 +3540,8 @@ describe("Claude subscription selection at a turn boundary", () => {
       await expect(turn).rejects.toThrow("quota");
       expect(sent).toEqual(["primary"]);
     }
+  });
+});
 
 // A runtime whose sessions have the required core only: no `tasks`, no
 // `tooling`. Every capability call site in the manager takes its fallback.

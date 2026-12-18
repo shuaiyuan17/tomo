@@ -482,6 +482,7 @@ export class Agent {
     // time (tests replace it on the instance).
     this.turnRunner = new TurnRunner({
       voiceReply: (target, response) => this.voiceReplier ? this.voiceReplier(target, response) : Promise.resolve(null),
+      voiceReplyAlone: (target) => this.voiceReplier?.aloneIn?.(target) ?? false,
       drainPendingNotes: (sessionKey) => this.drainPendingNotes(sessionKey),
       restorePendingNotes: (sessionKey, drained) => this.pendingNotesQueue.restore(sessionKey, drained),
       settlePendingNotes: (sessionKey, drained) => this.pendingNotesQueue.settle(sessionKey, drained),

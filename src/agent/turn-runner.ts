@@ -20,6 +20,7 @@ import type { OwnerText } from "../i18n/index.js";
 import { formatVisibleError, isSafeguardError, type VisibleErrorKind } from "./api-errors.js";
 import { sleep } from "../sleep.js";
 import { DELIVERY_TIMEOUT_MS, withDeliveryTimeout } from "./turn-timeouts.js";
+import { speaksWhole } from "../voice/reply.js";
 
 /** A sub-session mirror note in flight (Agent: SubsessionService.mirrorNote). */
 export interface MirrorTicket {
@@ -134,8 +135,9 @@ export interface ReplyTurnDelivery {
   steerAudience?: string[];
   /**
    * Voice in, voice out (src/voice/reply.ts). `spoken`: the message this turn
-   * answers was a voice note, so once the reply has gone out as text it is
-   * also sent as a voice message. A message steered into the turn takes that
+   * answers was a voice note, so the reply is also sent as a voice message:
+   * after the text, or in its place in a private chat (`voiceReplyAlone`,
+   * runDelivery). A message steered into the turn takes that
    * over (ReplyContext.voice): the combined answer is spoken when the latest
    * message it answers was. `group`: where the reply lands is a group (false
    * for a summoned group's turn, which answers in the owner's DM). It picks
@@ -478,6 +480,8 @@ export interface TurnRunnerDeps {
   isAttachmentBarred?(sessionKey: string, path: string): boolean;
   /** Speak a reply into the chat as a voice message (src/voice/reply.ts). Never throws. */
   voiceReply?(target: { channel: Channel; chatId: string; isGroup: boolean }, response: string): Promise<string | null>;
+  /** Does a voice reply into `target` take the place of the text (`VoiceReplier.aloneIn`)? Unset: never. */
+  voiceReplyAlone?(target: { channel: Channel; chatId: string; isGroup: boolean }): boolean;
   delivery: DeliveryPipeline;
   /**
    * Pause before the one re-send of a block whose send put nothing on the
@@ -763,6 +767,8 @@ export class TurnRunner {
       // the `[error] …` entry the thrown-error path records for the failure
       // itself. ("on-delivery" turns have already recorded theirs as they
       // settled; this only closes out anything still in flight.)
+      // Blocks held for a voice reply go out as text: there will be no voice.
+      await sink.releaseHeld();
       await this.deliverCutOffReply(spec, sink, err);
       sink.flushBlockTranscript();
       throw err;
@@ -838,6 +844,25 @@ export class TurnRunner {
     // drives the error checks below so they see the model's literal output.
     const { visible: deliverText, hadTrailingNoReply } = stripTrailingNoReply(response);
     const silent = hadTrailingNoReply || deliverText.length === 0 || spec.silentMatcher(deliverText);
+
+    // VOICE ALONE (src/voice/reply.ts): the blocks held for a voice reply are
+    // spoken instead of sent when the voice says all of them (`speaksWhole`)
+    // and goes out; otherwise they go out as text now, and the voice follows
+    // as below. Decided before anything is recorded, so the transcript sees
+    // the blocks as they went. A failed voice is not tried a second time.
+    let spokenAlone: string | null = null;
+    let voiceTried = false;
+    if (sink.holdingAny()) {
+      const target = reply ? { channel: reply.channel, chatId: reply.chatId, isGroup: false } : undefined;
+      const text = target && this.deps.voiceReply && !silent && !isAgentErrorResponse(response) && !spec.replyContext?.stopped
+        && spec.replyContext?.voice === true && this.deps.voiceReplyAlone?.(target) ? sink.heldText() : null;
+      if (target && text && speaksWhole(text)) {
+        voiceTried = true;
+        spokenAlone = await this.deps.voiceReply!(target, text);
+      }
+      if (spokenAlone) sink.spokeHeld();
+      else await sink.releaseHeld();
+    }
 
     // "always" records the model's literal output even when it never ships
     // (user turns keep silent and error text in the transcript); "on-delivery"
@@ -963,7 +988,8 @@ export class TurnRunner {
       }
     }
     await stopTyping({ clear: true });
-    // VOICE IN, VOICE OUT: the reply has shipped as text; now also spoken.
+    // VOICE IN, VOICE OUT: the reply has shipped as text; now also spoken
+    // (unless the voice already went out alone, above).
     // Spoken from what the chat SHOWS, never from the model's raw text: a
     // block refused as error/silent text is not read, a superseded one is
     // not, and the outlet guard's advisory over a fabricated inbound marker
@@ -976,17 +1002,18 @@ export class TurnRunner {
     // record would follow the next turn's records in the transcript (which
     // the web history and a runtime hand-off read in order), and a web
     // turn's record and receipt are tied to the request still open here.
-    if (reply?.voiceReply && spec.replyContext?.voice === true && this.deps.voiceReply && !spec.replyContext.stopped && !sink.deliveryFailed()) {
+    let audio = spokenAlone;
+    if (!audio && !voiceTried && reply?.voiceReply && spec.replyContext?.voice === true && this.deps.voiceReply && !spec.replyContext.stopped && !sink.deliveryFailed()) {
       const spoken = sink.handledAny() ? sink.shownText() : (fallbackDelivered ? deliverText : null);
-      const audio = spoken ? await this.deps.voiceReply({ channel: reply.channel, chatId: reply.chatId, isGroup: reply.voiceReply.group }, spoken) : null;
-      // Recorded like any attachment this turn sent, so the web history keeps
-      // the voice message after the turn settles and on reload (a non-web
-      // channel's copy is filed for the web view under the turn first).
-      if (audio) {
-        // Tomo's own file under data/: filed as harness-made, past the private-path refusal.
-        if (reply.channel.name !== "web" && spec.replyContext) this.deps.mirrorMedia?.(spec.key, spec.replyContext.turnId, audio, { harnessMade: true });
-        this.appendTranscript(spec, /\s/.test(audio) ? `MEDIA:"${audio}"` : `MEDIA:${audio}`, reply.channel.name);
-      }
+      audio = spoken ? await this.deps.voiceReply({ channel: reply.channel, chatId: reply.chatId, isGroup: reply.voiceReply.group }, spoken) : null;
+    }
+    // Recorded like any attachment this turn sent, so the web history keeps
+    // the voice message after the turn settles and on reload (a non-web
+    // channel's copy is filed for the web view under the turn first).
+    if (reply && audio) {
+      // Tomo's own file under data/: filed as harness-made, past the private-path refusal.
+      if (reply.channel.name !== "web" && spec.replyContext) this.deps.mirrorMedia?.(spec.key, spec.replyContext.turnId, audio, { harnessMade: true });
+      this.appendTranscript(spec, /\s/.test(audio) ? `MEDIA:"${audio}"` : `MEDIA:${audio}`, reply.channel.name);
     }
     this.maybeRequestRestate(spec, delivery);
     return true;
@@ -1030,11 +1057,29 @@ export class TurnRunner {
     withheldAny: () => boolean;
     deliveryFailed: () => boolean;
     shownText: () => string | null;
+    holdingAny: () => boolean;
+    heldText: () => string | null;
+    releaseHeld: () => Promise<void>;
+    spokeHeld: () => void;
     end: () => void;
   } {
     const delivery = spec.delivery;
     const reply = delivery.kind === "reply" ? delivery : undefined;
     const suppressed = isSuppressed(delivery);
+    // VOICE ALONE (src/voice/reply.ts). On a private chat's voice turn whose
+    // voice reply takes the place of the text, blocks are HELD, not sent:
+    // runDelivery decides at the turn's end whether the voice carries them
+    // (spokeHeld) or they go out as text after all (releaseHeld). Asked per
+    // block, since a message steered in can change what the turn answers
+    // (ReplyContext.voice); once any text went out, nothing more is held.
+    let textReleased = false;
+    const holdForVoice = (): boolean => {
+      if (textReleased || suppressed || !reply?.voiceReply || reply.voiceReply.group || spec.replyContext?.voice !== true) return false;
+      return this.deps.voiceReplyAlone?.({ channel: reply.channel, chatId: reply.chatId, isGroup: false }) ?? false;
+    };
+    // What deliverBlock would send at all (the same checks, in the same order).
+    const wouldShip = (block: string): boolean =>
+      !suppressed && !isAgentErrorResponse(block) && !endsWithTrailingNoReply(block) && !spec.silentMatcher(block);
 
     // "This turn's output was the sink's job", not "bytes left the machine" —
     // a block whose MEDIA: path is missing legitimately sends nothing. Set
@@ -1247,11 +1292,44 @@ export class TurnRunner {
     // Every block handed over, in order (onBlockRetract's `seq`): its wire
     // text, and whether it went out whole and is still shown.
     // `slot` and `outcome` are its transcript place and send outcome, when it took one.
-    type Handed = { outgoing: string; shown: boolean; slot?: BlockTranscriptSlot; outcome?: BlockOutcome };
+    // `held`: the model's words of a block held for a voice reply, not sent yet.
+    type Handed = { outgoing: string; shown: boolean; slot?: BlockTranscriptSlot; outcome?: BlockOutcome; held?: string };
     const handed: Handed[] = [];
+    // An abandoned block (blew its delivery budget) is not known to have
+    // landed either: same honesty rule as a send that threw.
+    const onBlockAbandoned = (): void => {
+      if (inFlightOutcome) inFlightOutcome.failed = true;
+      this.queueDeliveryNote(spec.key, undeliveredBlockNote(channelName, inFlightBlock ?? "", undefined));
+      transcript.abandonOldest();
+    };
+    // The held blocks go out as text, in order, each bounded like any block's
+    // delivery (LiveSession bounds the ones it hands over itself).
+    const releaseHeld = async (): Promise<void> => {
+      textReleased = true;
+      for (const entry of handed) {
+        const block = entry.held;
+        if (block === undefined) continue;
+        delete entry.held;
+        try {
+          await withDeliveryTimeout(
+            deliverBlock(block, entry.outgoing, (slot, outcome) => { entry.slot = slot; entry.outcome = outcome; }).then((ok) => { entry.shown = ok; }),
+            DELIVERY_TIMEOUT_MS, `Held block delivery timed out after ${DELIVERY_TIMEOUT_MS / 1000}s`);
+        } catch (timeout) {
+          log.warn({ err: timeout, sessionKey: spec.key }, "Gave up on delivering a held block");
+          onBlockAbandoned();
+        }
+      }
+    };
     const onBlock = async (block: string, outgoing: string = block): Promise<void> => {
       const entry: Handed = { outgoing, shown: false };
       handed.push(entry);
+      if (holdForVoice()) {
+        entry.held = block;
+        // Counts as shipped: a re-run of the turn would hand these blocks over again.
+        shipped = true;
+        return;
+      }
+      await releaseHeld();
       entry.shown = await deliverBlock(block, outgoing, (slot, outcome) => { entry.slot = slot; entry.outcome = outcome; });
     };
     // Only the web view can take a message back quietly; iMessage would show
@@ -1268,6 +1346,11 @@ export class TurnRunner {
     const onBlockRetract = async (_block: string, outgoing: string, seq: number): Promise<void> => {
       const entry = handed[seq];
       if (!entry || entry.outgoing !== outgoing) return;
+      // Never sent: dropping it is all there is to do.
+      if (entry.held !== undefined) {
+        delete entry.held;
+        return;
+      }
       if (spec.transcript !== "on-delivery") {
         entry.slot?.drop();
         if (entry.outcome) entry.outcome.superseded = true;
@@ -1283,13 +1366,7 @@ export class TurnRunner {
       onBlock,
       onBlockRetract,
       deliverBlock,
-      // An abandoned block (blew its delivery budget) is not known to have
-      // landed either: same honesty rule as a send that threw.
-      onBlockAbandoned: () => {
-        if (inFlightOutcome) inFlightOutcome.failed = true;
-        this.queueDeliveryNote(spec.key, undeliveredBlockNote(channelName, inFlightBlock ?? "", undefined));
-        transcript.abandonOldest();
-      },
+      onBlockAbandoned,
       handledAny: () => handledAny,
       hasShipped: () => shipped,
       // Shared by BOTH paths on which the post-turn recording never runs: the
@@ -1308,6 +1385,37 @@ export class TurnRunner {
         const shown = handed.filter((e) => e.shown && !e.outcome?.superseded);
         if (shown.some((e) => e.outcome?.failed || e.outcome?.withheld)) return null;
         return shown.length ? shown.map((e) => e.outgoing).join("\n\n") : null;
+      },
+      holdingAny: () => handed.some((e) => e.held !== undefined),
+      // The wire copy of the held blocks that would go out, joined: what the voice says.
+      heldText: () => {
+        const shipping = handed.filter((e) => e.held !== undefined && wouldShip(e.held));
+        return shipping.length ? shipping.map((e) => e.outgoing).join("\n\n") : null;
+      },
+      releaseHeld,
+      // The voice said the held blocks: recorded as delivered (the transcript
+      // and the web history keep the text), never sent as text.
+      spokeHeld: () => {
+        textReleased = true;
+        for (const entry of handed) {
+          const block = entry.held;
+          if (block === undefined) continue;
+          delete entry.held;
+          if (!wouldShip(block)) continue;
+          if (!channelName) {
+            const target = this.resolveSendTarget(delivery);
+            if (!target) continue;
+            sendTarget = target;
+            channelName = target.channel.name;
+          }
+          handledAny = true;
+          const slot = transcript.reserve(block);
+          const outcome: BlockOutcome = { failed: false, withheld: false, superseded: false };
+          outcomes.push(outcome);
+          entry.slot = slot;
+          entry.outcome = outcome;
+          slot.settle(deliveredEntry(block, undefined));
+        }
       },
       end: () => { ended = true; },
     };

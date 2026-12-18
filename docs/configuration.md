@@ -66,7 +66,7 @@ Security-related settings (`groupPolicies`, `groupSandbox`, `credentialBroker`, 
   },
   "todos": { "maxOpen": 30, "maxSnoozes": 3 },
   "memory": { "storeGuard": "enforce", "contentFileRoots": [], "verify": { "enabled": true, "model": "sonnet", "act": false } },
-  "voice": { "language": "en-US", "reply": true, "replyInGroups": false },
+  "voice": { "language": "en-US", "reply": true, "replyTextToo": false, "replyInGroups": false },
   "web": { "enabled": true, "port": 9465 }
 }
 ```
@@ -323,11 +323,13 @@ A voice message you send (an iMessage audio message, a Telegram voice message or
 - When a transcription cannot be made (another platform, no `swiftc`, an unsupported language, a message's transcripts taking more than 45 seconds), the message still arrives with the file's path, as before, and the reason is in the log.
 
 
-**Voice in, voice out.** When the message Tomo answers was a voice message, the reply comes as text as always and then also as a spoken audio message, made on your Mac with `say` in a system voice for `voice.language` (Tingting for `zh-CN`, Samantha for `en-US`, …; a reply plainly in the other script, Chinese under an English setting or the reverse, gets a voice for that). Only the prose is read: `MEDIA:` lines, code blocks, tables and links are left out (a link's label is read), and a long reply is cut at a sentence end to about 90 seconds of speech (30 seconds in a group). A silent turn, an error, a stopped turn or a reply that did not reach the chat speaks nothing. In a group only the text goes out by default, since a spoken copy there reads as saying everything twice. `voice.reply` turns spoken replies on or off in private chats (default `true`); `voice.replyInGroups` does the same in groups (default `false`). A summoned group's turn answers in your private chat, so `voice.reply` covers it. Changes apply from the next reply after `tomo restart`.
+**Voice in, voice out.** When the message Tomo answers was a voice message, the reply comes as a spoken audio message, made on your Mac with `say` in a system voice for `voice.language` (Tingting for `zh-CN`, Samantha for `en-US`, …; a reply plainly in the other script, Chinese under an English setting or the reverse, gets a voice for that). Only the prose is read: `MEDIA:` lines, code blocks, tables and links are left out (a link's label is read), and a long reply is cut at a sentence end to about 90 seconds of speech (30 seconds in a group). A silent turn, an error, a stopped turn or a reply that did not reach the chat speaks nothing.
+
+In a private chat on iMessage or Telegram the voice message is the whole reply: the text is not sent. It is sent after all, followed by the voice, when the voice could not say all of it (a link, a code block, a table, a picture or file, or more than about 90 seconds of speech), and on its own when the voice could not be made or sent. Either way the text stays in the conversation's history on the web and in the app. `voice.replyTextToo: true` sends the text first and the voice after it, every time (default `false`). In a group only the text goes out by default, since a spoken copy there reads as saying everything twice. `voice.reply` turns spoken replies on or off in private chats (default `true`); `voice.replyInGroups` does the same in groups (default `false`). A summoned group's turn answers in your private chat, so `voice.reply` covers it. Changes apply from the next reply after `tomo restart`.
 
 - iMessage: a native audio message bubble, through imsg's `send.attachment` with `audio: true` (imsg 0.22 or later and the IMCore bridge, `imsg launch`). Without the bridge it goes as an ordinary audio attachment.
 - Telegram: a voice message (`sendVoice`), Ogg/Opus when `ffmpeg` is installed, otherwise M4A, which Telegram also plays as a voice message.
-- Web and the iOS app: an audio file in the reply.
+- Web and the iOS app: an audio file in the reply, under the text.
 - Groups: only when `voice.replyInGroups` is `true` (off by default), and then only when the message Tomo answers is a voice message, never for the rest of the group's chatter.
 
 ## Steering

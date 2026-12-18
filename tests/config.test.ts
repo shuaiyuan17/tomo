@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from "node:
 import { homedir, tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { DEFAULT_MODEL } from "../src/models.js";
-import { voiceReplyAllowed } from "../src/voice/reply.js";
+import { voiceReplyAllowed, voiceReplyAlone } from "../src/voice/reply.js";
 import { configLoader, type ConfigModule } from "./helpers/config-loader.js";
 
 // Every load gets a scratch HOME and a cleared ambient env (see the helper),
@@ -913,7 +913,7 @@ describe("todos", () => {
 describe("voice", () => {
   it("transcribes in en-US by default", async () => {
     const { config, configIssues } = await load({});
-    expect(config.voice).toEqual({ language: "en-US", reply: true, replyInGroups: false });
+    expect(config.voice).toEqual({ language: "en-US", reply: true, replyInGroups: false, replyTextToo: false });
     expect(configIssues.join("\n")).not.toContain("voice");
   });
 
@@ -948,6 +948,16 @@ describe("voice", () => {
     const bad = await load({ voice: { replyInGroups: "maybe" } });
     expect(bad.config.voice.replyInGroups).toBe(false);
     expect(bad.configIssues.join("\n")).toContain("voice.replyInGroups");
+  });
+
+  it("sends the voice alone in a private chat by default, an old config included; voice.replyTextToo brings the text back", async () => {
+    const dm = { channel: { name: "imessage", sendVoice: async () => {} }, chatId: "c", isGroup: false };
+    expect(voiceReplyAlone((await load({ voice: { reply: true, replyInGroups: false } })).config.voice, dm)).toBe(true);
+    expect(voiceReplyAlone((await load({ voice: { replyTextToo: true } })).config.voice, dm)).toBe(false);
+    expect(voiceReplyAlone((await load({ voice: { reply: false } })).config.voice, dm)).toBe(false);
+    const bad = await load({ voice: { replyTextToo: "maybe" } });
+    expect(bad.config.voice.replyTextToo).toBe(false);
+    expect(bad.configIssues.join("\n")).toContain("voice.replyTextToo");
   });
 
   // Like every other toggle: a boolean-like string is not a startup blocker.

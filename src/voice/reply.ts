@@ -8,9 +8,18 @@ import { execWithTimeout, type ExecFn } from "./speech.js";
 
 /**
  * VOICE IN, VOICE OUT. When the message a turn answers was spoken (a voice
- * note: `IncomingMessage.voice`), the reply goes out as text as always, and
- * then also as a spoken audio message, made on this Mac with `say` and
- * `afconvert` (no service, nothing leaves the Mac).
+ * note: `IncomingMessage.voice`), the reply goes out as a spoken audio
+ * message, made on this Mac with `say` and `afconvert` (no service, nothing
+ * leaves the Mac).
+ *
+ * VOICE ALONE OR VOICE AFTER TEXT. In a private chat on iMessage or Telegram
+ * the voice message is the whole reply (`voice.replyTextToo` off, the
+ * default; `VoiceReplier.aloneIn`): TurnRunner holds the text back and sends
+ * it only when the voice cannot carry it (`speaksWhole`: a link, code, a
+ * table, an attachment, or more than the spoken cap) or was not sent. The
+ * transcript, and so the web history, keeps the text either way. Everywhere
+ * else (a group, the web and app, `voice.replyTextToo` on) the reply goes out
+ * as text first and then also as voice.
  *
  * WHAT IS READ ALOUD (`speakableText`): the reply's prose only.
  * - `MEDIA:` / `STICKER:` tags are dropped; so are fenced code blocks and
@@ -287,8 +296,29 @@ export interface VoiceReplyTarget {
   isGroup: boolean;
 }
 
-/** Speak `response` into `target` (see the module header). Never throws; the audio file sent, or null when none went out. */
-export type VoiceReplier = (target: VoiceReplyTarget, response: string) => Promise<string | null>;
+/**
+ * Speak `response` into `target` (see the module header). Never throws; the
+ * audio file sent, or null when none went out. `aloneIn`: whether a voice
+ * reply in `target` takes the place of the text (unset: never).
+ */
+export type VoiceReplier = ((target: VoiceReplyTarget, response: string) => Promise<string | null>) & {
+  aloneIn?(target: VoiceReplyTarget): boolean;
+};
+
+/**
+ * Whether a voice message saying `response` says all of it: no attachment,
+ * code block, table, image or link (bare or `[label](url)`; the label is read,
+ * the address is not), something to say, and nothing cut at `maxSeconds`.
+ */
+export function speaksWhole(response: string, maxSeconds = DM_MAX_SPOKEN_SECONDS): boolean {
+  const { mediaPaths, stickerIds } = extractAttachments(response);
+  if (mediaPaths.length > 0 || stickerIds.length > 0) return false;
+  if (/^[ \t]*(`{3,}|~{3,})/m.test(response)) return false;
+  if (/^[ \t]*\|.*\|[ \t]*$/m.test(response)) return false;
+  if (/\]\(|\bhttps?:\/\/|\bwww\.\S/i.test(response)) return false;
+  const spoken = speakableText(response, Number.POSITIVE_INFINITY);
+  return spoken !== null && estimateSpokenSeconds(spoken) <= maxSeconds;
+}
 
 /** Whether a voice reply may go into a group (`isGroup`) or a private chat, under `voice`. */
 export function voiceReplyAllowed(voice: { reply: boolean; replyInGroups: boolean }, isGroup: boolean): boolean {
@@ -296,10 +326,21 @@ export function voiceReplyAllowed(voice: { reply: boolean; replyInGroups: boolea
 }
 
 /** What the replier reads at each reply: the live config's `voice` section. */
-export interface VoiceReplySettings { language: string; reply: boolean; replyInGroups: boolean }
+export interface VoiceReplySettings { language: string; reply: boolean; replyInGroups: boolean; replyTextToo?: boolean }
+
+/**
+ * Whether a voice reply in `target` goes out alone, without the text: a
+ * private chat on a channel that can send one, voice replies on there, and
+ * `voice.replyTextToo` off. Never in a group or on the web (the web and app
+ * show the text and the audio together).
+ */
+export function voiceReplyAlone(voice: VoiceReplySettings, target: VoiceReplyTarget): boolean {
+  return !target.isGroup && target.channel.name !== "web" && typeof target.channel.sendVoice === "function"
+    && voiceReplyAllowed(voice, false) && !voice.replyTextToo;
+}
 
 export function createVoiceReplier(synth: VoiceSynthesizer, settings: () => VoiceReplySettings): VoiceReplier {
-  return async (target, response) => {
+  const replier: VoiceReplier = async (target, response) => {
     const voice = settings();
     if (!voiceReplyAllowed(voice, target.isGroup) || !target.channel.sendVoice) return null;
     const text = speakableText(response, target.isGroup ? GROUP_MAX_SPOKEN_SECONDS : DM_MAX_SPOKEN_SECONDS);
@@ -316,8 +357,10 @@ export function createVoiceReplier(synth: VoiceSynthesizer, settings: () => Voic
       log.info({ channel: target.channel.name, locale, chars: text.length, ms: Date.now() - started }, "Sent voice reply");
       return audio;
     } catch (err) {
-      log.warn({ err, channel: target.channel.name }, "Voice reply could not be sent; the text reply stands");
+      log.warn({ err, channel: target.channel.name }, "Voice reply could not be sent");
       return null;
     }
   };
+  replier.aloneIn = (target) => voiceReplyAlone(settings(), target);
+  return replier;
 }

@@ -9,7 +9,9 @@ import {
   pickSayVoice,
   SayVoiceSynthesizer,
   speakableText,
+  speaksWhole,
   speechLocaleFor,
+  voiceReplyAlone,
   type VoiceSynthesizer,
 } from "../src/voice/reply.js";
 import type { ExecFn, ExecResult } from "../src/voice/speech.js";
@@ -219,5 +221,49 @@ describe("createVoiceReplier", () => {
     expect(await replier({ channel: { name: "x", sendVoice: async () => {} }, chatId: "c", isGroup: false }, "hi")).toBeNull();
     const failing = createVoiceReplier(synth("/tmp/r.m4a"), () => DM_ON);
     expect(await failing({ channel: { name: "x", sendVoice: async () => { throw new Error("down"); } }, chatId: "c", isGroup: false }, "hi")).toBeNull();
+  });
+});
+
+describe("voice alone", () => {
+  const send = { sendVoice: async () => {} };
+  const settings = { language: "en-US", reply: true, replyInGroups: true };
+  it("goes alone in a private chat on iMessage and Telegram, by default and with an old config", () => {
+    for (const name of ["imessage", "telegram"]) {
+      expect(voiceReplyAlone(settings, { channel: { name, ...send }, chatId: "c", isGroup: false })).toBe(true);
+      expect(voiceReplyAlone({ ...settings, replyTextToo: false }, { channel: { name, ...send }, chatId: "c", isGroup: false })).toBe(true);
+    }
+  });
+  it("never in a group, on the web, without voice replies, without sendVoice, or with voice.replyTextToo on", () => {
+    const dm = { channel: { name: "imessage", ...send }, chatId: "c", isGroup: false };
+    expect(voiceReplyAlone(settings, { ...dm, isGroup: true })).toBe(false);
+    expect(voiceReplyAlone(settings, { ...dm, channel: { name: "web", ...send } })).toBe(false);
+    expect(voiceReplyAlone({ ...settings, reply: false }, dm)).toBe(false);
+    expect(voiceReplyAlone(settings, { ...dm, channel: { name: "imessage" } })).toBe(false);
+    expect(voiceReplyAlone({ ...settings, replyTextToo: true }, dm)).toBe(false);
+  });
+  it("the replier answers by the live settings", () => {
+    let textToo = false;
+    const replier = createVoiceReplier({ synthesize: async () => null, toOggOpus: async () => null }, () => ({ ...settings, replyTextToo: textToo }));
+    const dm = { channel: { name: "telegram", ...send }, chatId: "c", isGroup: false };
+    expect(replier.aloneIn?.(dm)).toBe(true);
+    textToo = true;
+    expect(replier.aloneIn?.(dm)).toBe(false);
+  });
+  it("speaks a plain reply whole", () => {
+    expect(speaksWhole("Sure, merging it now. **Done** by `five`.")).toBe(true);
+    expect(speaksWhole("好的，马上合并。\n\n- 第一\n- 第二")).toBe(true);
+  });
+  it.each([
+    "See https://example.com",
+    "See www.example.com",
+    "See [the PR](https://example.com/1)",
+    "![chart](chart.png)",
+    "```\nnpm test\n```",
+    "| a | b |",
+    "Here.\nMEDIA:/tmp/x.png",
+    "```\nonly code\n```",
+    "长".repeat(400),
+  ])("does not speak %j whole", (reply) => {
+    expect(speaksWhole(reply)).toBe(false);
   });
 });

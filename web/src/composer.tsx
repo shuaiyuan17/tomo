@@ -19,7 +19,7 @@ import type { SentAttachments } from "./conversation-rows.js";
 import { CredentialCard } from "./credential-card.js";
 import { PermissionCard, PermissionGranted, type GrantedPermission } from "./permission-card.js";
 import { pendingKey } from "./inline-tools.js";
-import { applyRestored, dismissAfterAcceptedSend, missingAttachments, resendAfterDraftChange, resendAfterSend, type Resend } from "./pending.js";
+import { applyRestored, dismissAfterAcceptedSend, draftAfterSend, missingAttachments, resendAfterDraftChange, resendAfterSend, streamOutcome, type Resend } from "./pending.js";
 import { quoteFor } from "./reactions.js";
 import { clearHandedDraft, handedDraft, keepDraft } from "./safe-reload.js";
 import { keepSentPictures } from "./sent-pictures.js";
@@ -151,6 +151,8 @@ export const Composer = memo(function Composer({ handle, store, session, session
   const attachments = useAttachments(bootstrap, store.refreshBootstrap, writable ? session!.id : undefined, { images: uploadsOn, files: filesOn });
   const input = useRef<HTMLTextAreaElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
+  /** The draft as the field holds it: an input method can commit text after the last change React saw. */
+  const fieldValue = (state: string) => input.current?.value ?? state;
   const ime = useRef(createCompositionGuard());
   const [sending, setSending] = useState(false);
   /** Counts what was sent: the tray and the reply strip go with it at once (they are in the bubble now), as the list glides. */
@@ -159,6 +161,8 @@ export const Composer = memo(function Composer({ handle, store, session, session
   const [uncertain, setUncertain] = useState<string | null>(() => {
     try { return sessionStorage.getItem("tomo-pending-request"); } catch { return null; }
   });
+  /** What the uncertain send carried, so its text can leave the draft once the stream shows it arrived. */
+  const uncertainText = useRef<{ requestId: string; text: string } | null>(null);
   const remember = (id: string | null) => {
     setUncertain(id);
     try { if (id) sessionStorage.setItem("tomo-pending-request", id); else sessionStorage.removeItem("tomo-pending-request"); } catch { /* Optional recovery hint. */ }
@@ -173,6 +177,16 @@ export const Composer = memo(function Composer({ handle, store, session, session
   const [checked, setChecked] = useState<string | null>(null);
   // Another conversation: the reply and a one-off note belonged to the last one.
   useEffect(() => { setReplyingTo(null); setNote({ text: null, at: "" }); }, [sessionId]);
+  // An uncertain send that the request stream shows the daemon has: it was received, so it is
+  // answered as "Check message status" would answer it (its text leaves the draft, typing since stays).
+  const uncertainRequest = useWebSelector(store, (s) => uncertain ? s.requests.find((r) => r.requestId === uncertain) : undefined);
+  useEffect(() => {
+    if (sending || !uncertainRequest) return;
+    const outcome = streamOutcome(uncertainRequest);
+    const sent = uncertainText.current?.requestId === uncertainRequest.requestId ? uncertainText.current.text : uncertainRequest.text ?? "";
+    if (outcome.cleared) setDraft((old) => draftAfterSend(fieldValue(old), sent));
+    if (outcome.resolved) { uncertainText.current = null; remember(null); setNote({ text: null, at: "" }); }
+  }, [sending, uncertainRequest]);
   /** Interrupted request being resent from the composer (dismissed once the resend is accepted). */
   const [resending, setResending] = useState<Resend | null>(null);
   /** The current restore; bumped whenever the resend is replaced or ends, so a late result is dropped. */
@@ -224,7 +238,9 @@ export const Composer = memo(function Composer({ handle, store, session, session
   const send = async (event: FormEvent) => {
     event.preventDefault();
     if (!canSend || !session || !bootstrap) return;
-    const text = draft.trim();
+    // The field's own value; the draft catches up with it, or the next render would put the stale one back.
+    const typed = fieldValue(draft), text = typed.trim();
+    if (typed !== draft) setDraft(typed);
     // Captured now: images added while this sends stay in the tray.
     const { keys: sentKeys, ids: images, files, refiled } = captureSend(attachments.items);
     // The resend this send is (captured now: the owner may start another while it is in flight).
@@ -264,7 +280,8 @@ export const Composer = memo(function Composer({ handle, store, session, session
         if (replaced) void dismiss(replaced, true);
         // Only the resend this was sent as ends; one the owner started while it was sending stays.
         setResending((old) => resendAfterSend(old, sentAs));
-        setDraft((old) => old.trim() === text ? "" : old);
+        // What was sent leaves; anything typed since (an input method's late commit too) stays.
+        setDraft((old) => draftAfterSend(fieldValue(old), text));
         setReplyingTo((old) => old === replyTo ? null : old);
         setFeedback(null); remember(null); setSending(false);
       });
@@ -273,6 +290,7 @@ export const Composer = memo(function Composer({ handle, store, session, session
       onSending(null);
       const failure = sendFailure(err, deferred.t("chat:request.unknown", { agent }));
       if (failure.definite) remember(null);
+      else uncertainText.current = { requestId, text };
       setFeedback(failure.text, failure.warn);
     } finally { setSending(false); }
   };

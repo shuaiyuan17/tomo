@@ -5,14 +5,14 @@ vi.mock("../src/workspace/index.js", async () => (await import("./helpers/agent-
 vi.mock("@anthropic-ai/claude-agent-sdk", async () => (await import("./helpers/agent-mocks.js")).sdkModuleMock());
 vi.mock("../src/logger.js", async () => (await import("./helpers/agent-mocks.js")).loggerModuleMock());
 
-import { Agent, MockChannel, drainQueue, installAgentTestHooks, makeMsg, mockSdk } from "./helpers/agent-harness.js";
+import { Agent, MockChannel, drainQueue, installAgentTestHooks, makeMsg, mockSdk, resetConfig } from "./helpers/agent-harness.js";
 import type { IncomingMessage } from "../src/channels/types.js";
 import { FABRICATED_MARKER_NOTICE, formatInboundStamp } from "../src/agent/inbound-markers.js";
 
 installAgentTestHooks();
 
 /** One turn answering `response` to `message`; what the voice replier was asked, in order with the text sends. */
-async function run(message: Partial<IncomingMessage>, response: string | string[]) {
+async function run(message: Partial<IncomingMessage>, response: string | string[], before?: (agent: Agent) => void) {
   const agent = new Agent();
   const channel = new MockChannel("telegram");
   agent.addChannel(channel);
@@ -24,6 +24,7 @@ async function run(message: Partial<IncomingMessage>, response: string | string[
     return "/voice/reply.m4a";
   });
   mockSdk.responseFn = () => response;
+  before?.(agent);
   await channel.simulateMessage(makeMsg({ chatId: "12345", text: "[Voice message …]", ...message }));
   await drainQueue(agent);
   await agent.stop();
@@ -49,9 +50,20 @@ describe("voice in, voice out", () => {
     expect(calls).toEqual([]);
   });
 
-  it("speaks in a group too, as a group", async () => {
+  // The replier decides by isGroup (voice.replyInGroups, off by default; tests/voice-reply.test.ts).
+  it("hands a group's voice note to the replier as a group", async () => {
     const { calls } = await run({ voice: true, isGroup: true, chatId: "-100", senderName: "Alice", isMentioned: true }, "Noted.");
     expect(calls).toEqual([{ chatId: "-100", isGroup: true, response: "Noted." }]);
+  });
+
+  it("answers a summoned group's voice note in the owner's DM as a DM: the reply goes there, not to the group", async () => {
+    resetConfig({ identities: [{ name: "shuai", channels: { telegram: "12345" }, replyPolicy: "last-active" }] });
+    const { calls } = await run(
+      { voice: true, isGroup: true, chatId: "-100", senderId: "555", senderName: "Alice", isMentioned: true },
+      "Noted.",
+      (agent) => (agent as unknown as { router: { summonGroup(channel: string, chatId: string): void } }).router.summonGroup("telegram", "-100"),
+    );
+    expect(calls).toEqual([{ chatId: "12345", isGroup: false, response: "Noted." }]);
   });
 
   it("speaks what the chat shows: a fabricated inbound marker comes with its advisory", async () => {

@@ -137,7 +137,10 @@ export interface ReplyTurnDelivery {
    * answers was a voice note, so once the reply has gone out as text it is
    * also sent as a voice message. A message steered into the turn takes that
    * over (ReplyContext.voice): the combined answer is spoken when the latest
-   * message it answers was. `group`: the chat is a group (a shorter spoken cap).
+   * message it answers was. `group`: where the reply lands is a group (false
+   * for a summoned group's turn, which answers in the owner's DM). It picks
+   * the gate (`voice.replyInGroups` for a group, `voice.reply` otherwise;
+   * `voiceReplyAllowed`) and the shorter spoken cap.
    */
   voiceReply?: { group: boolean; spoken: boolean };
 }

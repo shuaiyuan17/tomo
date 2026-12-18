@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from "node:
 import { homedir, tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { DEFAULT_MODEL } from "../src/models.js";
+import { voiceReplyAllowed } from "../src/voice/reply.js";
 import { configLoader, type ConfigModule } from "./helpers/config-loader.js";
 
 // Every load gets a scratch HOME and a cleared ambient env (see the helper),
@@ -912,7 +913,7 @@ describe("todos", () => {
 describe("voice", () => {
   it("transcribes in en-US by default", async () => {
     const { config, configIssues } = await load({});
-    expect(config.voice).toEqual({ language: "en-US", reply: true });
+    expect(config.voice).toEqual({ language: "en-US", reply: true, replyInGroups: false });
     expect(configIssues.join("\n")).not.toContain("voice");
   });
 
@@ -932,6 +933,21 @@ describe("voice", () => {
     const { config, configIssues } = await load({ voice: { reply: "maybe" } });
     expect(config.voice.reply).toBe(true);
     expect(configIssues.join("\n")).toContain("voice.reply");
+  });
+
+  it("speaks in groups only with voice.replyInGroups on; an old voice.reply-only config keeps DMs as they were", async () => {
+    const old = (await load({ voice: { reply: true } })).config.voice;
+    expect(voiceReplyAllowed(old, false)).toBe(true);
+    expect(voiceReplyAllowed(old, true)).toBe(false);
+    const off = (await load({ voice: { reply: false } })).config.voice;
+    expect(voiceReplyAllowed(off, false)).toBe(false);
+    expect(voiceReplyAllowed(off, true)).toBe(false);
+    const groups = await load({ voice: { replyInGroups: true } });
+    expect(voiceReplyAllowed(groups.config.voice, true)).toBe(true);
+    expect(voiceReplyAllowed(groups.config.voice, false)).toBe(true);
+    const bad = await load({ voice: { replyInGroups: "maybe" } });
+    expect(bad.config.voice.replyInGroups).toBe(false);
+    expect(bad.configIssues.join("\n")).toContain("voice.replyInGroups");
   });
 
   // Like every other toggle: a boolean-like string is not a startup blocker.

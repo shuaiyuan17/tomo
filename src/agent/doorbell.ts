@@ -74,7 +74,14 @@ export interface DoorbellDeps {
 
 export interface DeliveryTarget { channel: Channel; chatId: string }
 
-interface RingState { lastAt: number; pending?: { fire(): Promise<void>; timer: unknown } }
+interface RingState {
+  lastAt: number;
+  pending?: { fire(): Promise<void>; timer: unknown };
+  /** A ping is being sent right now: its quiet minute is not known to have started yet. */
+  sending?: boolean;
+  /** A ring came in while one was being sent: it is scheduled once that send settles. */
+  rangWhileSending?: boolean;
+}
 
 export class Doorbell {
   private readonly rings = new Map<string, RingState>();
@@ -115,6 +122,7 @@ export class Doorbell {
     const state = this.rings.get(key) ?? { lastAt: Number.NEGATIVE_INFINITY };
     this.rings.set(key, state);
     if (state.pending) return;
+    if (state.sending) { state.rangWhileSending = true; return; }
     const delay = Math.max(DOORBELL_GATHER_MS, state.lastAt + DOORBELL_COOLDOWN_MS - this.now());
     const pending = { fire: () => this.fire(state, channel, chatId), timer: undefined as unknown };
     pending.timer = (this.deps.setTimer ?? defaultSetTimer)(() => { void pending.fire(); }, delay);
@@ -149,6 +157,7 @@ export class Doorbell {
   private async fire(state: RingState, channel: Channel, chatId: string): Promise<void> {
     if (!state.pending) return;
     state.pending = undefined;
+    state.sending = true;
     try {
       await channel.send({ chatId, text: this.deps.pingText(), plainText: true });
       // Only a ping that went out starts the quiet minute: after a failed one
@@ -156,6 +165,14 @@ export class Doorbell {
       state.lastAt = this.now();
     } catch (err) {
       log.warn({ err, channel: channel.name }, "Doorbell: the ping could not be sent (the message itself is in the conversation)");
+    } finally {
+      state.sending = false;
+    }
+    // A message that came in during the send rings by the rule above, now
+    // that the send's outcome (and so the quiet minute) is known.
+    if (state.rangWhileSending) {
+      state.rangWhileSending = false;
+      this.ring(channel, chatId);
     }
   }
 
@@ -186,6 +203,11 @@ class DoorbellOutlet implements Channel {
   constructor(readonly chat: Channel, private readonly bell: Doorbell) {}
 
   async send(message: OutgoingMessage): Promise<void> {
+    // KNOWN LIMIT: when the picture's send fails ambiguously (a timeout), the
+    // delivery pipeline cannot tell that its caption went elsewhere, and the
+    // record marks the caption as not known to have arrived although the app
+    // shows it. Freeing the caption would mean claiming the picture provably
+    // unsent, which could resend it.
     // The ring first: a caption is the app's whatever becomes of its picture,
     // so a picture that fails (or times out) in the chat does not take the
     // ping with it. The caller still hears of the failure, and its record

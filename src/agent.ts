@@ -121,7 +121,7 @@ import { CredentialBroker } from "./credentials/broker.js";
 import { captureChannelFor } from "./credentials/capture.js";
 import { BrokerStateFile, KeychainBackend } from "./credentials/store.js";
 import { redactionReady } from "./credentials/redactor.js";
-import { createOrderedBlockTranscript, SHUTDOWN_NOT_PROCESSED } from "./agent/block-transcript.js";
+import { createOrderedBlockTranscript, DELIVERY_FAILED_MARKER, SHUTDOWN_NOT_PROCESSED } from "./agent/block-transcript.js";
 import { LiveSessionManager, type LiveSessionManagerDeps, type PromptVariantNeed } from "./agent/live-session-manager.js";
 import { ProactiveSendService, type ProactiveSendDeps, type SendResult, type SessionCatalog } from "./agent/proactive-send.js";
 import { appendToTomoEventBody, formatTomoEvent, isMemoryCheckNote, markOwnerAudience, markOwnerPrivate } from "./tomo-event.js";
@@ -2457,8 +2457,18 @@ export class Agent {
       if (!chat) throw err;
       log.warn({ err, sessionKey }, "Doorbell: the message could not be recorded in the app conversation; sending it to the chat in full");
       this.doorbell.cancel(chat.channel, chat.chatId);
-      // Its pictures and files already went to the chat.
-      const text = extractAttachments(content).cleanText.trim();
+      // Its pictures and files already went to the chat. The record's own
+      // markers are for recall, not the owner: a piece marked as not known to
+      // have arrived is still the text the owner never saw, so it goes too,
+      // without the marker (a marked attachment leaves an empty line).
+      const text = extractAttachments(content).cleanText
+        .split("\n")
+        .map((line) => (line.startsWith(DELIVERY_FAILED_MARKER.trimEnd()) ? line.slice(DELIVERY_FAILED_MARKER.trimEnd().length) : line))
+        .filter((line) => line.trim())
+        .join("\n")
+        .trim();
+      // Not awaited: the transcript writer that calls this is synchronous. The
+      // send settles on its own, and its failure is logged.
       if (text) {
         chat.channel.send({ chatId: chat.chatId, text })
           .catch((sendErr: unknown) => log.error({ err: sendErr, sessionKey }, "Doorbell: the chat fallback failed too; the message is lost"));

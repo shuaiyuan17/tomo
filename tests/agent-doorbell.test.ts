@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { SteerDeclinedError } from "../src/agent/sdk-result.js";
 
 vi.mock("../src/config.js", async () => (await import("./helpers/agent-mocks.js")).configModuleMock());
 vi.mock("../src/workspace/index.js", async () => (await import("./helpers/agent-mocks.js")).workspaceModuleMock());
@@ -392,6 +393,48 @@ describe("proactiveDelivery: app", () => {
 
     expect(during).toBe(true);
     expect(refuses()).toBe(false);
+    await agent.stop();
+  });
+
+  it("sends a fallback without the record's delivery markers", async () => {
+    const { agent, tg } = await setup("app");
+    const internals = agent as unknown as {
+      sessions: { append: (...args: unknown[]) => void };
+      appendAssistantRecord(key: string, content: string, channel: string): void;
+    };
+    vi.spyOn(internals.sessions, "append").mockImplementation(() => { throw new Error("ENOSPC"); });
+
+    internals.appendAssistantRecord(OWNER_KEY, 'the chart\n[delivery failed] MEDIA:"/tmp/chart.png"', "app");
+    internals.appendAssistantRecord(OWNER_KEY, "[delivery failed] a caption", "app");
+    internals.appendAssistantRecord(OWNER_KEY, '[delivery failed] MEDIA:"/tmp/only.png"', "app");
+    await new Promise((r) => setTimeout(r, 10));
+
+    expect(tg.sent.map((m) => m.text)).toEqual(["the chart", "a caption"]);
+    await agent.stop();
+  });
+
+  it("declines a steer that reaches the live session while a routed turn runs", async () => {
+    const { agent } = await setup("app");
+    const manager = (agent as unknown as { liveSessionManager: {
+      runWithRetry(req: { key: string; prompt: string; steer?: boolean }): Promise<string>;
+      liveSessions: Map<string, { isBusy(): boolean; pendingSteers: unknown[] }>;
+    } }).liveSessionManager;
+    let release!: () => void;
+    const gate = new Promise<void>((r) => { release = r; });
+    mockSdk.responseFn = async (text) => {
+      if (text.includes("Morning briefing")) { await gate; return "Daily briefing"; }
+      return "ok";
+    };
+
+    const job = agent.handleCronMessage("Morning briefing", OWNER_KEY);
+    await waitFor(() => expect(manager.liveSessions.get(OWNER_KEY)!.isBusy()).toBe(true));
+    // Past the batcher's check, as a message is after its awaits: refused at injection.
+    await expect(manager.runWithRetry({ key: OWNER_KEY, prompt: "when is dinner?", steer: true }))
+      .rejects.toBeInstanceOf(SteerDeclinedError);
+    expect(manager.liveSessions.get(OWNER_KEY)!.pendingSteers).toHaveLength(0);
+
+    release();
+    await job;
     await agent.stop();
   });
 

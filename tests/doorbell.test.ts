@@ -129,4 +129,22 @@ describe("Doorbell.ring", () => {
     await bell.flush();
     expect(chat.sent).toEqual([]);
   });
+
+  it("keeps the quiet minute for a message that comes in while a ping is still being sent", async () => {
+    const { bell, chat, advance } = harness("app");
+    let finish!: () => void;
+    const original = chat.send.bind(chat);
+    vi.spyOn(chat, "send").mockImplementationOnce(async (m) => { await new Promise<void>((r) => { finish = r; }); return original(m); });
+    bell.ring(chat, "+1555");
+    await advance(DOORBELL_GATHER_MS);
+    // The ping is on its way; another message comes in.
+    bell.ring(chat, "+1555");
+    finish();
+    await advance(0);
+    await advance(0);
+    await advance(DOORBELL_GATHER_MS);
+    expect(chat.sent).toHaveLength(1);
+    await advance(DOORBELL_COOLDOWN_MS - DOORBELL_GATHER_MS);
+    expect(chat.sent).toHaveLength(2);
+  });
 });

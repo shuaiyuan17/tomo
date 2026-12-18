@@ -18,6 +18,8 @@ import { checkAndClearCompactTrigger } from "../lcm/index.js";
 import { getCompactTriggerPath, pendingTriggerIsCompact } from "../lcm/compact.js";
 import { relinkCompactOrphans } from "../lcm/relink.js";
 import { existsSync, lstatSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { ProfileBindings } from "./profile-bindings.js";
 import { CompactReservations, type BackgroundState, type ReserveResult } from "./compact-reservations.js";
 import { TOMO_INTERNAL_MCP_NAME } from "../mcp/internal-server.js";
 import { repairSdkSessionForResume } from "../sessions/repair.js";
@@ -371,7 +373,7 @@ export class LiveSessionManager {
   private readonly subscriptionRoutes = new WeakMap<LiveSession, { profile: SubscriptionProfile; monitor: SubscriptionProfileMonitor; rejections: number; sent: boolean }>();
   /** Which subscription profile each conversation runs on. A conversation keeps its account;
    *  only a new conversation (or, with the failover flag, an exhausted account) picks again. */
-  private readonly profileBinding = new Map<string, string>();
+  private readonly profileBinding = new ProfileBindings(config.dbPath && config.dbPath !== ":memory:" ? join(dirname(config.dbPath), "profile-bindings.json") : undefined);
   /** A first, rejected turn can return its planned id before the CLI has ever written it. */
   private readonly firstQuotaRetry = new Map<string, string>();
   /** What a dm: conversation's full prompt showed (or was last told) when its
@@ -1268,8 +1270,10 @@ export class LiveSessionManager {
     const model = this.deps.getModelOverride(key);
     const monitor = profileMonitorForModel(model);
     if (monitor) assertSharedProfileHistory(config.auth.profiles!, config.sdkSessionsDir);
-    const profile = monitor ? await requireAvailableProfile(monitor, linkedId ? this.profileBinding.get(key) : undefined) : undefined;
-    if (profile) this.profileBinding.set(key, profile.name);
+    const boundProfile = linkedId ? this.profileBinding.get(key) : undefined;
+    const profile = monitor ? await requireAvailableProfile(monitor, boundProfile) : undefined;
+    // Only a conversation with no known account (first run after upgrade) may be moved by the CLI without failover.
+    const allowAccountSwitch = !!profile && !!resumeId && (subscriptionFailoverEnabled() || boundProfile === undefined);
     // What the CLI about to start will find in the skills folder; a later
     // change is reloaded between turns (preTurnSkills).
     const skillsDir = this.skillsDir();
@@ -1285,7 +1289,7 @@ export class LiveSessionManager {
     const subsession = this.deps.subsessionContext?.(key);
     const opts = sdkOptions(internalMcpServer, resumeId ?? undefined, model, {
       sessionKey: key,
-      ...(profile ? { subscriptionProfile: profile } : {}),
+      ...(profile ? { subscriptionProfile: profile, allowAccountSwitch } : {}),
       ...(subsession ? { subsession } : { onPromptContext: (context: PromptContextLines) => { promptContext = context; } }),
       sdkSessionId: resumeId ?? undefined,
       ...(plannedId ? { newSdkSessionId: plannedId } : {}),
@@ -1365,6 +1369,7 @@ export class LiveSessionManager {
     // A dead predecessor's connections went with it.
     if (this.liveSessions.has(key)) this.mcpHealth.sessionClosed(key);
     this.liveSessions.set(key, session);
+    if (profile) this.profileBinding.set(key, profile.name);
     if (sharedPrompt && !subsession) this.sharedPrompt.add(session);
     if (plannedId) this.plannedIds.set(session, plannedId);
     if (promptContext) {
@@ -1871,7 +1876,7 @@ export class LiveSessionManager {
       // ran and the reset-and-retry below must still fire (see isResumeMissing).
       const route = session && this.subscriptionRoutes.get(session);
       const emptyLimitError = !steer && err instanceof SdkResultError && err.apiError?.kind === "rate_limit" && err.apiError.nothingRan;
-      if (route && emptyLimitError && route.rejections === rejectionsAtSend) {
+      if (route && emptyLimitError && route.rejections === rejectionsAtSend && subscriptionFailoverEnabled()) {
         // Some CLI failures end before a rate_limit_event arrives. A generic
         // 429 alone is not enough: ask for this account's actual windows.
         await route.monitor.refresh();

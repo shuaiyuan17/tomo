@@ -3240,6 +3240,7 @@ describe("Claude subscription selection at a turn boundary", () => {
     delete mockConfig.auth;
     delete mockConfig.model;
     delete mockConfig.experimental;
+    delete (mockConfig as { dbPath?: string }).dbPath;
     rmSync(root, { recursive: true, force: true });
   });
 
@@ -3255,6 +3256,7 @@ describe("Claude subscription selection at a turn boundary", () => {
     }
     mockConfig.auth = { method: "subscription", profiles };
     mockConfig.model = "sonnet";
+    (mockConfig as { dbPath?: string }).dbPath = join(root, "tomo.db");
     let primaryPercent = 30;
     let unreadable = new Set<string>();
     const monitor = new api.SubscriptionProfileMonitor(profiles, { read: async (profile) => {
@@ -3269,7 +3271,7 @@ describe("Claude subscription selection at a turn boundary", () => {
     });
     const manager = new LiveSessionManager(deps);
     return {
-      manager, profiles, monitor, deps, loads,
+      manager, profiles, monitor, deps, loads, restart: () => new LiveSessionManager(deps),
       setPrimaryPercent: (percent: number) => { primaryPercent = percent; },
       setUnreadable: (...names: string[]) => { unreadable = new Set(names); },
     };
@@ -3323,6 +3325,28 @@ describe("Claude subscription selection at a turn boundary", () => {
     await manager.runWithRetry({ key, prompt: "second" });
     expect(mockState.sessionContexts.map((c) => c.subscriptionProfile?.name)).toEqual(["primary"]);
     expect(mockState.instances).toHaveLength(1);
+  });
+
+  it("after a restart a conversation stays on its account and the CLI is not told it may switch (failover off)", async () => {
+    const { manager, restart, loads } = await setup({ loads: { backup: 5 } });
+    await manager.runWithRetry({ key, prompt: "first" });
+    mockState.instances[0].sessionId = "original";
+    expect(mockState.sessionContexts[0].subscriptionProfile?.name).toBe("backup");
+    loads.backup = 90; loads.primary = 5; // the other account is now the emptier one
+    const after = restart();
+    await after.runWithRetry({ key, prompt: "second" });
+    const ctx = mockState.sessionContexts.at(-1)!;
+    expect(mockState.resumes.at(-1)).toBeTruthy();
+    expect(ctx.subscriptionProfile?.name).toBe("backup");
+    expect(ctx.allowAccountSwitch).toBeFalsy();
+  });
+
+  it("with failover on, a resumed conversation may be moved by the CLI", async () => {
+    const { manager, restart } = await setup({ failover: true });
+    await manager.runWithRetry({ key, prompt: "first" });
+    mockState.instances[0].sessionId = "original";
+    await restart().runWithRetry({ key, prompt: "second" });
+    expect(mockState.sessionContexts.at(-1)!.allowAccountSwitch).toBe(true);
   });
 
   it("never fails or switches a turn just to go back to a recovered primary, busy or not", async () => {

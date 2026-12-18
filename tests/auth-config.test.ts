@@ -61,6 +61,17 @@ describe("tomo config Anthropic auth", () => {
     });
   });
 
+  it("grows from two accounts to three keeping the first two", async () => {
+    const two = [{ name: "a", configDir: "/p/a" }, { name: "b", configDir: "/p/b" }];
+    mocks.cfg = { auth: { method: "subscription", profiles: two }, experimental: { subscriptionProfiles: true } };
+    mocks.select.mockResolvedValue("profiles");
+    mocks.text.mockResolvedValueOnce("3").mockResolvedValueOnce("/p/a").mockResolvedValueOnce("/p/b").mockResolvedValueOnce("/p/c");
+    await configAnthropicAuth();
+    expect(mocks.saveConfig).toHaveBeenCalledWith(expect.objectContaining({
+      auth: { method: "subscription", profiles: [...two, { name: "account3", configDir: "/p/c" }] },
+    }));
+  });
+
   it("does not activate profiles when the history cannot be shared", async () => {
     mocks.select.mockResolvedValue("profiles");
     mocks.text.mockResolvedValueOnce("2").mockResolvedValueOnce("/profiles/one").mockResolvedValueOnce("/profiles/two");

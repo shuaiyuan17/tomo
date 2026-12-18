@@ -52,6 +52,8 @@ export function usesLcmCompact(sessionKey: string): boolean {
 
 export interface SessionContext {
   subscriptionProfile?: SubscriptionProfile;
+  /** Let the CLI resume a conversation that last ran on another account. */
+  allowAccountSwitch?: boolean;
   sessionKey: string;
   sdkSessionId?: string;
   /**
@@ -406,9 +408,9 @@ export function sdkOptions(
     // message merged into the in-flight turn or spilled to a follow-up
     // turn. The CLI flag defaults to off and the SDK has no typed option
     // for it, so pass it through extraArgs when steering is enabled.
-    ...((config.steering || (resumeSessionId && sessionContext?.subscriptionProfile)) ? { extraArgs: {
+    ...((config.steering || (resumeSessionId && sessionContext?.allowAccountSwitch)) ? { extraArgs: {
       ...(config.steering ? { "replay-user-messages": null } : {}),
-      ...(resumeSessionId && sessionContext?.subscriptionProfile ? { "allow-account-switch": null } : {}),
+      ...(resumeSessionId && sessionContext?.allowAccountSwitch ? { "allow-account-switch": null } : {}),
     } } : {}),
   };
 }

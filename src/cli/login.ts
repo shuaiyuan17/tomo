@@ -32,7 +32,7 @@ export function runLogin(deps: LoginDeps, name?: string): number {
     return 1;
   }
   if (profile) {
-    deps.out(`Signed in to Claude profile ${profile.name}. Check both accounts with /usage in Tomo.`);
+    deps.out(`Signed in to Claude profile ${profile.name}. Check your accounts with /usage in Tomo.`);
     return 0;
   }
   deps.out(deps.runningPid() !== null

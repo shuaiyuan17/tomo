@@ -106,6 +106,13 @@ describe("Claude Code subscription profiles", () => {
     expect(await next).toEqual(primary);
   });
 
+  it("a conversation on a known account does not wait for any probe when failover is off", async () => {
+    const read = vi.fn(() => new Promise<never>(() => {}));
+    const m = new SubscriptionProfileMonitor(profiles, { read });
+    expect(await m.forTurn(backup.name, false)).toEqual(backup);
+    expect(read).not.toHaveBeenCalled();
+  });
+
   it("treats a passed reset followed by no valid reading as unknown", async () => {
     let time = 1000;
     const read = async (p: typeof primary) => p === primary

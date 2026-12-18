@@ -152,6 +152,8 @@ export class SubscriptionProfileMonitor {
   select(): SubscriptionProfile | undefined { return this.choose(); }
 
   async forTurn(current?: string, failover = false): Promise<SubscriptionProfile | undefined> {
+    // Without failover a conversation on a known account keeps it whatever the probe says.
+    if (!failover && current !== undefined && this.rows().some((r) => r.profile.name === current)) return this.choose(current, false);
     const now = this.now();
     // A reset is a reason to re-read, never evidence that the window is now free.
     const resetDue = this.rows().some((r) => [r.fiveHour, r.weekly].some((w) =>

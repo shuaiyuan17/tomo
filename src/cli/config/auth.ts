@@ -54,10 +54,10 @@ export async function configAnthropicAuth(): Promise<void> {
     if (p.isCancel(count)) return;
     const profiles = [];
     for (let i = 0; i < Number(count); i++) {
-      const name = existing?.[i].name ?? `account${i + 1}`;
+      const name = existing?.[i]?.name ?? `account${i + 1}`;
       const configDir = await p.text({
         message: `Claude Code directory for "${name}"`,
-        defaultValue: existing?.[i].configDir ?? `~/.claude-tomo-${name}`,
+        defaultValue: existing?.[i]?.configDir ?? `~/.claude-tomo-${name}`,
       });
       if (p.isCancel(configDir)) return;
       profiles.push({ name, configDir });

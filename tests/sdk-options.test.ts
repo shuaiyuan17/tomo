@@ -604,7 +604,8 @@ describe("subscription profile SDK options", () => {
   const subscriptionProfile = { name: "backup", configDir: "/profile-backup" };
   it("the selected CLI uses its own login and can resume the existing conversation across accounts", () => {
     resetConfig();
-    const context = { sessionKey: "dm:owner", subscriptionProfile };
+    const context = { sessionKey: "dm:owner", subscriptionProfile, allowAccountSwitch: true };
+    expect(sdkOptions(internalServer, "sdk-original", undefined, { sessionKey: "dm:owner", subscriptionProfile }).extraArgs ?? {}).not.toHaveProperty("allow-account-switch");
     const resumed = sdkOptions(internalServer, "sdk-original", undefined, context);
     expect(resumed.env.CLAUDE_CONFIG_DIR).toBe("/profile-backup");
     expect(resumed.extraArgs).toHaveProperty("allow-account-switch", null);

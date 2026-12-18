@@ -1,6 +1,6 @@
 import { memo, useMemo, useCallback, useEffect, useId, useRef, useState, type ComponentType, type Ref } from "react";
 import { createPortal } from "react-dom";
-import { AlertCircle, AppWindow, ArrowLeft, Download, File as FileIcon, FileSpreadsheet, FileText, Image as ImageIcon, Library, Maximize2, Minimize2, Presentation, RefreshCw, ScrollText } from "lucide-react";
+import { AlertCircle, AppWindow, ArrowLeft, Download, ExternalLink, File as FileIcon, FileSpreadsheet, FileText, Image as ImageIcon, Library, Maximize2, Minimize2, Presentation, RefreshCw, ScrollText } from "lucide-react";
 import type { ShelfKind } from "../../../src/shelf/files.js";
 import type { WebShelf, WebShelfItem } from "../../../src/web/protocol.js";
 import { Alert, AlertDescription } from "@/components/ui/alert";
@@ -24,7 +24,7 @@ import { useWaitShown } from "../motion.js";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia } from "@/components/ui/empty";
 import { useToday } from "../subsessions.js";
 import { useItemTime } from "../use-now.js";
-import { trapTab } from "../layers.js";
+import { trapTab, useMediaQuery } from "../layers.js";
 import { shelfHash, shelfRouteOf } from "./route.js";
 import { shelfCategory, shelfChips, shelfFiltered, shelfWeeks, type ShelfCategory } from "./groups.js";
 
@@ -40,6 +40,18 @@ const card = "rounded-xl border bg-card shadow-(--shadow-card)";
 
 /** The route that serves a shelf file: bytes to a fetch, a sandboxed page to the iframe below. */
 export const shelfFileUrl = (name: string) => `/api/v1/shelf/file?name=${encodeURIComponent(name)}`;
+/**
+ * The route that shows a shelf PDF in the pane's iframe with the browser's
+ * own viewer (src/web/http.ts shelfPdfCsp): only for a file whose bytes are a
+ * PDF, only to an iframe of this page.
+ */
+export const shelfPdfUrl = (name: string) => `/api/v1/shelf/pdf?name=${encodeURIComponent(name)}`;
+/**
+ * Where a PDF is not framed: a touch screen. iPadOS Safari draws only a
+ * framed PDF's first page (seen in Safari on iPadOS 27), and Chrome on
+ * Android has no viewer to frame. There the pane offers the new tab instead.
+ */
+const NO_PDF_FRAME_QUERY = "(pointer: coarse)";
 /**
  * The iframe's sandbox. The response carries the same one in its CSP; never
  * allow-same-origin, which would hand the page the app's origin (its cookie,
@@ -369,10 +381,9 @@ function PageView({ item, inert }: { item: WebShelfItem; inert: boolean }) {
 /**
  * The item the address names, beside the list (wide screens): a page in the
  * same doubly sandboxed iframe as PageView, Markdown and text read in place,
- * a picture shown; a PDF opens in the browser's viewer on a click (a frame
- * may not show it: the app's CSP lets frames load only this origin), and the
- * rest offer their download. Full screen covers the window with it; Escape
- * or the button leaves.
+ * a picture shown, a PDF in the browser's own viewer (with a way to open it
+ * in a new tab), and the rest offer their download. Full screen covers the
+ * window with it; Escape or the button leaves.
  */
 function ShelfPane({ item }: { item: WebShelfItem | undefined }) {
   const { t } = useTranslation("shelf");
@@ -408,10 +419,17 @@ function PaneContent({ ref, item, expanded, onExpanded }: { ref: Ref<HTMLElement
   const iconLabel = expanded ? t("pane.collapse") : t("pane.expand");
   const toggle = useRef<HTMLButtonElement>(null);
   useEffect(() => { if (expanded) toggle.current?.focus(); }, [expanded]);
+  const framesPdf = !useMediaQuery(NO_PDF_FRAME_QUERY);
   let content;
   if (item.kind === "page") {
     content = <iframe key={`${item.name}:${item.updatedAt}`} src={url} title={item.title} sandbox={SHELF_FRAME_SANDBOX} referrerPolicy="no-referrer" data-testid="shelf-frame"
       className="size-full rounded-xl border bg-white shadow-xs" />;
+  } else if (item.kind === "pdf" && framesPdf) {
+    // The browser's own viewer, from the PDF route. No sandbox attribute: no browser shows a PDF in a
+    // sandboxed frame. The route serves only bytes that are a PDF, as application/pdf, so this frame
+    // never holds a page of the app's origin (src/web/http.ts shelfPdfCsp).
+    content = <iframe key={`${item.name}:${item.updatedAt}`} src={shelfPdfUrl(item.name)} title={item.title} referrerPolicy="no-referrer" data-testid="shelf-pdf"
+      className="size-full rounded-xl border bg-muted/30 shadow-xs" />;
   } else if (reads && read.state !== "ready") {
     content = <p className={cn("m-0 p-4 text-[13px]", read.state === "failed" ? "text-destructive" : "text-muted-foreground")}>{read.state === "failed" ? t("failed") : t("pane.loading")}</p>;
   } else if (read.state === "ready" && read.picture) {
@@ -428,7 +446,7 @@ function PaneContent({ ref, item, expanded, onExpanded }: { ref: Ref<HTMLElement
       <span className={cn("grid size-12 place-items-center rounded-xl", TINTS[item.kind])} aria-hidden="true"><Icon className="size-6" strokeWidth={1.75} /></span>
       <p className="m-0 text-[13px] text-muted-foreground">{item.kind === "pdf" ? item.name : t("pane.noPreview")}</p>
       {item.kind === "pdf"
-        ? <Button variant="outline" size="sm" onClick={() => void file.open()}>{t("pane.openPdf")}</Button>
+        ? <Button variant="outline" size="sm" onClick={() => void file.open()}><ExternalLink strokeWidth={1.75} />{t("pane.newTabLabel", { name: item.name })}</Button>
         : <Button variant="outline" size="sm" onClick={() => void file.download()}><Download strokeWidth={1.75} />{t("download", { name: item.name })}</Button>}
     </div>;
   }
@@ -443,6 +461,8 @@ function PaneContent({ ref, item, expanded, onExpanded }: { ref: Ref<HTMLElement
       </div>
       <Button ref={toggle} variant="outline" size="sm" aria-pressed={expanded} onClick={() => onExpanded(!expanded)}>
         {expanded ? <Minimize2 strokeWidth={1.75} /> : <Maximize2 strokeWidth={1.75} />}{iconLabel}</Button>
+      {item.kind === "pdf" && framesPdf && <Button variant="outline" size="sm" aria-label={t("pane.newTabLabel", { name: item.name })} onClick={() => void file.open()}>
+        <ExternalLink strokeWidth={1.75} />{t("pane.newTab")}</Button>}
       <Button variant="outline" size="sm" aria-label={t("download", { name: item.name })} onClick={() => void file.download()}>
         <Download strokeWidth={1.75} />{t("pane.download")}</Button>
     </div>

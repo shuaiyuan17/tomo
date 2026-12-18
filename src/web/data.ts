@@ -29,7 +29,7 @@ import { AgentNameReader } from "../workspace/agent-name.js";
 import { readSubagentBrief, readSubagentModel, readSubagentPage, SubagentReadError } from "./subagent-reader.js";
 import { readSessionTools, SessionToolsError } from "./session-tools.js";
 import { readHomeAsset } from "../home/files.js";
-import { listShelf, openShelfFile, readShelfFile, ShelfUnreadableError } from "../shelf/files.js";
+import { isPdfBytes, listShelf, openShelfFile, readShelfFile, shelfKind, ShelfUnreadableError } from "../shelf/files.js";
 import { LedgerReader } from "../usage/ledger-reader.js";
 import { PublicMemoryMarks } from "../memory/public-marks.js";
 import { buildCostReport, DEFAULT_RANGE_DAYS, MAX_RANGE_DAYS, type SessionLabel } from "../usage/cost-report.js";
@@ -574,6 +574,18 @@ export class WebData {
     const bytes = readShelfFile(file);
     if (!bytes) throw refuse();
     return { bytes, name: file.name };
+  }
+
+  /**
+   * A shelf PDF to be shown by the browser's own viewer: shelfFile's checks,
+   * a `.pdf` name, and bytes that start with `%PDF-` (the name alone is never
+   * trusted: an HTML file named `.pdf` is refused). The same 404 otherwise.
+   */
+  shelfPdf(name: string): { bytes: Buffer; name: string } {
+    if (shelfKind(name) !== "pdf") throw new WebError(404, "shelf_file_not_found");
+    const file = this.shelfFile(name);
+    if (!isPdfBytes(file.bytes)) throw new WebError(404, "shelf_file_not_found");
+    return file;
   }
 
   /**

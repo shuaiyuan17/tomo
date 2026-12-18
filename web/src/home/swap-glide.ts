@@ -19,6 +19,11 @@ type Animate = typeof import("../motion-animate.js").animate;
 let animateFn: Animate | undefined;
 const loadAnimate = () => import("../motion-animate.js").then((m) => { animateFn = m.animate; }, () => { /* No glide: the swap still happens. */ });
 const reducedMotion = () => typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
+/**
+ * The room's width as a side column: `w-[clamp(280px,28vw,420px)]` in home-page.tsx, the same numbers.
+ * The Tasks rail leaves this much room for it, so the conversation in the middle is never crushed.
+ */
+export function sideRoomWidth(viewport: number): number { return Math.round(Math.min(420, Math.max(280, viewport * 0.28))); }
 /** The columns that trade places, by id. */
 export const SWAP_COLUMNS = ["home", "conversation"] as const;
 
@@ -43,9 +48,12 @@ export function useSwapGlide(swapped: boolean, enabled: boolean): () => void {
   useLayoutEffect(() => {
     const lefts = before.current;
     before.current = null;
-    if (!lefts) return;
+    // Any change of `swapped` (a press, the conversation closing, a narrower window) ends a glide still running:
+    // its offset was measured for the layout before.
     for (const glide of running.current) glide.stop();
     running.current = [];
+    for (const id of SWAP_COLUMNS) { const element = document.getElementById(id); if (element) element.style.transform = ""; }
+    if (!lefts) return;
     const animate = animateFn;
     for (const id of SWAP_COLUMNS) {
       const element = document.getElementById(id);
@@ -55,10 +63,10 @@ export function useSwapGlide(swapped: boolean, enabled: boolean): () => void {
       if (!animate || reducedMotion() || from === undefined) continue;
       const dx = Math.round(from - element.getBoundingClientRect().left);
       if (!dx) continue;
-      const glide = animate(element, { transform: [`translateX(${dx}px)`, "translateX(0px)"] },
-        { duration: MOTION_MS.grow / 1000, ease: EASE_SOFT });
+      const glide = animate(element, { transform: [`translateX(${dx}px)`, "translateX(0px)"] }, { duration: MOTION_MS.grow / 1000, ease: EASE_SOFT });
       // Nothing left behind: a transform would make the column the containing block of anything fixed inside it.
-      void glide.then(() => { element.style.transform = ""; }, () => {});
+      // Motion writes the last keyframe inline as it finishes (after its promise settles), so it is cleared a frame on.
+      void glide.then(() => requestAnimationFrame(() => { if (element.style.transform === "translateX(0px)") element.style.transform = ""; }), () => {});
       running.current.push(glide);
     }
   }, [swapped]);

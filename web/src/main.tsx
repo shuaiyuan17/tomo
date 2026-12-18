@@ -16,7 +16,7 @@ import { runningCount } from "./tasks.js";
 import { studyLabel, useStudyRoute, type StudyPage } from "./study-data.js";
 import { applyConfiguredLocale, configuredLocaleUpdate, useTranslation } from "./i18n/index.js";
 import { useHomeRoute } from "./home/route.js";
-import { useSwapGlide } from "./home/swap-glide.js";
+import { sideRoomWidth, useSwapGlide } from "./home/swap-glide.js";
 import { useShelfRoute } from "./shelf/route.js";
 import "./styles.css";
 import { useRailWidth } from "./rail-width.js";
@@ -71,7 +71,8 @@ const selectRunningTasks = (state: WebState) => runningCount(state.tasks);
 function ConnectedHome({ store, bootstrap, inert, side }: { store: WebStore; bootstrap?: WebBootstrap; inert: boolean; side: boolean }) {
   const { t } = useTranslation();
   const events = useWebSelector(store, (s) => s.home);
-  return <ChunkBoundary what={t("nav.home")} className="min-h-0 min-w-0 flex-1">
+  // While its chunk loads, the placeholder stands where the room will: a side column when it is one.
+  return <ChunkBoundary what={t("nav.home")} className={side ? "order-1 min-h-0 w-[clamp(280px,28vw,420px)] shrink-0" : "min-h-0 min-w-0 flex-1"}>
     <HomePage events={events} bootstrap={bootstrap} refresh={store.refreshBootstrap} inert={inert} side={side} />
   </ChunkBoundary>;
 }
@@ -193,7 +194,10 @@ export function App() {
   // Going away and coming back (a crowded Home's conversation takes its place) it slides too, while the
   // conversation slides the other way: hidden only once it is out.
   const railBack = useMountedFor(!railAway);
-  const railSize = useRailWidth({ enabled: !overlay && railMounted && railBack.mounted, sidebarRef: sidebar });
+  // The conversation in the middle of Home (below): the rail leaves room for the room's side column too.
+  const [chatMainStored, setChatMain] = useStoredFlag("tomo-home-chat-main");
+  const roomBeside = home && homeChatOpen && chatMainStored;
+  const railSize = useRailWidth({ enabled: !overlay && railMounted && railBack.mounted, sidebarRef: sidebar, reserve: roomBeside ? sideRoomWidth : undefined });
   const railWidth = railSize.width ?? 300;
   // Modal only once it is on screen (back from being away, it is unhidden a render later): its focus goes in then.
   const tasksModal = railOpen && overlay && railMounted && railBack.mounted;
@@ -249,7 +253,6 @@ export function App() {
   // (remembered). Narrow there is no room for both side by side (the conversation is a sheet over the room):
   // no swap there, and the choice waits, kept, for a wider window. The room stays a side column while the
   // conversation fades out, then takes the page back.
-  const [chatMainStored, setChatMain] = useStoredFlag("tomo-home-chat-main");
   const chatMain = chatPanelMounted && !overlay && chatMainStored;
   const prepareSwap = useSwapGlide(chatMain, chatPanelMounted && !overlay);
   const toggleChatMain = useCallback(() => { prepareSwap(); setChatMain((main) => !main); }, [prepareSwap, setChatMain]);
@@ -340,9 +343,10 @@ export function App() {
     ...(overlay ? {} : { swap: { main: chatMain, onToggle: toggleChatMain } }) } : undefined,
   [chatPanelMounted, chatPanel, chatModal, chatMotion.shown, chatMotion.toggled, closeChat, overlay, chatMain, toggleChatMain]);
 
-  const skipTarget = study ? "study" : home ? "home" : shelf ? "shelf" : "conversation";
+  // With the conversation in the middle of Home, "skip to content" goes to it, the main column.
+  const skipTarget = study ? "study" : home && !chatMain ? "home" : shelf ? "shelf" : "conversation";
   return <TooltipProvider delayDuration={350} skipDelayDuration={200}><AgentNameContext.Provider value={agent}><div data-app-shell className="flex h-[var(--app-height,100dvh)] [transform:var(--app-shift,none)] flex-col">
-    <a className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-50 focus:rounded-lg focus:bg-card focus:p-3" href={`#${skipTarget}`} onClick={(e) => { e.preventDefault(); document.getElementById(skipTarget)?.focus(); }}>{study ? t("skip.to", { target: studyLabel(study) }) : home ? t("skip.home") : shelf ? t("skip.shelf") : t("skip.conversation")}</a>
+    <a className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-50 focus:rounded-lg focus:bg-card focus:p-3" href={`#${skipTarget}`} onClick={(e) => { e.preventDefault(); document.getElementById(skipTarget)?.focus(); }}>{study ? t("skip.to", { target: studyLabel(study) }) : home && !chatMain ? t("skip.home") : shelf ? t("skip.shelf") : t("skip.conversation")}</a>
     <AppHeader headerRef={header} connection={connection}
       title={study ? t("nav.study") : home ? t("nav.home") : shelf ? t("nav.shelf") : session?.kind === "group" ? session.title : t("nav.conversation")}
       menu={menuToggle} chat={chatToggle} tasks={tasksToggle} screen={screenToggle} onCommand={openCommand}

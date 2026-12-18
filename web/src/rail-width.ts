@@ -80,7 +80,9 @@ export function railWidthForKey(key: string, shift: boolean, width: number, boun
  * widths; the width is written once, on release, so the conversation
  * reflows once.
  */
-export function useRailWidth(options: { enabled: boolean; sidebarRef?: RefObject<HTMLElement | null>; sidebar?: () => number }) {
+export function useRailWidth(options: { enabled: boolean; sidebarRef?: RefObject<HTMLElement | null>; sidebar?: () => number;
+  /** Another column the rail must leave room for besides the sidebar (Home's room beside a conversation in the middle). */
+  reserve?: (viewport: number) => number }) {
   const [storage] = useState(safeLocalStorage);
   const [stored, setStored] = useState<number | null>(() => readRailWidth(storage));
   const [viewport, setViewport] = useState(() => (typeof window === "undefined" ? 1440 : window.innerWidth));
@@ -129,7 +131,7 @@ export function useRailWidth(options: { enabled: boolean; sidebarRef?: RefObject
     if (dragging.current) document.body.classList.remove("rail-resizing");
     cancelAnimationFrame(frame.current);
   }, []);
-  const bounds = options.enabled ? railBounds(viewport, sidebarWidth) : null;
+  const bounds = options.enabled ? railBounds(viewport, sidebarWidth + (options.reserve?.(viewport) ?? 0)) : null;
   /** The width to apply inline, or null to keep the stylesheet default. */
   const width = bounds && stored !== null ? clampRailWidth(stored, bounds) : null;
   const current = width ?? railDefaultWidth(viewport);

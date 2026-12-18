@@ -575,7 +575,16 @@ export function injectTimestamp(text: string, channelName?: string, senderTimeZo
  * Agent's thin per-path entry points.
  */
 export class TurnRunner {
+  /** The turns in flight on each session key (more than one while a message steers into a running turn). */
+  private readonly running = new Map<string, Set<TurnSpec>>();
+
   constructor(private readonly deps: TurnRunnerDeps) {}
+
+  /** Is a turn a person's message started (`source: "user"`) in flight on `key` right now? */
+  hasUserTurnInFlight(key: string): boolean {
+    for (const spec of this.running.get(key) ?? []) if (spec.source === "user") return true;
+    return false;
+  }
 
   /**
    * Run one turn end to end. Resolves true when the turn ran cleanly, false
@@ -589,6 +598,9 @@ export class TurnRunner {
       : async () => {};
 
     const startedAt = Date.now();
+    const inFlight = this.running.get(spec.key) ?? new Set<TurnSpec>();
+    inFlight.add(spec);
+    this.running.set(spec.key, inFlight);
     watchBus.publish({ type: "turn.start", sessionKey: spec.key, source: spec.source, ...(spec.requestId ? { requestId: spec.requestId } : {}) });
     let ok = false;
     let declined = false;
@@ -632,6 +644,8 @@ export class TurnRunner {
       ok = await this.handleThrownError(spec, err, stopTyping);
       return ok;
     } finally {
+      inFlight.delete(spec);
+      if (inFlight.size === 0 && this.running.get(spec.key) === inFlight) this.running.delete(spec.key);
       if (!declined) {
         // Notes are consumed only by a turn that took them AND ran to its
         // normal result. Never taken (session build failed, refused for

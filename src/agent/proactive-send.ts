@@ -54,6 +54,12 @@ export interface ProactiveSendDeps {
   /** File a delivered attachment for the web view under `ref` (Channel.mirrorMedia, via the agent). */
   mirrorMedia?(sessionKey: string, ref: string, path: string): void;
   setChatTitle(sessionKey: string, title: string): void;
+  /**
+   * Where a direct send to the owner goes when it is proactive (the doorbell,
+   * agent/doorbell.ts): `target` itself, or an outlet for the app
+   * conversation. `named`: the caller named the channel explicitly.
+   */
+  routeOwnerSend?(sessionKey: string, callerSessionKey: string | undefined, target: { channel: Channel; chatId: string }, named: boolean): { channel: Channel; chatId: string };
   listActiveEntries(): SessionEntry[];
   queuePendingNote(sessionKey: string, note: string): void;
   /** Queue a delegate request as a system turn on the target session
@@ -96,10 +102,11 @@ export class ProactiveSendService {
     }
     const { sessionKey, replyTarget } = resolved;
 
-    const channel = this.deps.getChannel(replyTarget.channelName);
-    if (!channel) {
+    const chatChannel = this.deps.getChannel(replyTarget.channelName);
+    if (!chatChannel) {
       return { ok: false, error: `Channel "${replyTarget.channelName}" is not connected` };
     }
+    let channel: Channel = chatChannel;
 
     // The outlet guard, same as for a reply block (inbound-markers.ts): a line
     // that starts with one of Tomo's own inbound marker shapes is the model
@@ -150,6 +157,22 @@ export class ProactiveSendService {
       const found = this.matchRecentMessage(channel, replyTarget.chatId, options.replyTo, { from: "anyone" });
       if (!found.ok) return found;
       replyToId = found.message.id;
+    }
+
+    // A proactive send to the owner may go to the app conversation instead
+    // (config `proactiveDelivery`, agent/doorbell.ts): the text is recorded
+    // there and the chat gets a short ping; pictures and files still go to
+    // the chat. Threading and effects belong to the chat and are dropped.
+    let routedNote: string | undefined;
+    const routed = isDmSessionKey(sessionKey) && this.deps.routeOwnerSend
+      ? this.deps.routeOwnerSend(sessionKey, callerSessionKey, { channel, chatId: replyTarget.chatId }, resolved.rawReplyTarget !== undefined)
+      : undefined;
+    if (routed && routed.channel !== channel) {
+      channel = routed.channel;
+      replyToId = undefined;
+      effect = undefined;
+      effectNote = undefined;
+      routedNote = `Note: this went to the owner's conversation in the app and web UI (proactiveDelivery is "${config.proactiveDelivery}"), not to their ${replyTarget.channelName} chat${config.proactiveDelivery === "app" ? ", which got a short ping without the text" : ""}. Pictures and files still went to that chat.`;
     }
 
     /** Per-piece outcome in model order, set only when something failed. */
@@ -342,7 +365,7 @@ export class ProactiveSendService {
       this.deps.appendAssistantTranscript(
         sessionKey,
         fromSummoner ? `[via dm:${summoned} (summoned)] ${transcriptText}` : `[proactive] ${transcriptText}`,
-        replyTarget.channelName,
+        routedNote !== undefined ? channel.name : replyTarget.channelName,
         ...(mirrored ? [{ mediaRef }] : []),
       );
     } catch (err) {
@@ -359,7 +382,7 @@ export class ProactiveSendService {
     this.deps.queuePendingNote(sessionKey, sendNote);
 
     log.info({ sessionKey, channel: replyTarget.channelName, chars: text.length, effect, fabricatedMarkers: fabricated.length || undefined }, "Message sent (direct)");
-    const note = [fabricatedNote, effectNote, attachmentNote].filter((n): n is string => n !== undefined).join(" ");
+    const note = [fabricatedNote, effectNote, attachmentNote, routedNote].filter((n): n is string => n !== undefined).join(" ");
     return { ok: true, ...(note ? { note } : {}) };
   }
 

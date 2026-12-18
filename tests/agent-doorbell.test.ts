@@ -1,0 +1,282 @@
+import { describe, expect, it, vi } from "vitest";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
+
+vi.mock("../src/config.js", async () => (await import("./helpers/agent-mocks.js")).configModuleMock());
+vi.mock("../src/workspace/index.js", async () => (await import("./helpers/agent-mocks.js")).workspaceModuleMock());
+vi.mock("@anthropic-ai/claude-agent-sdk", async () => (await import("./helpers/agent-mocks.js")).sdkModuleMock());
+vi.mock("../src/logger.js", async () => (await import("./helpers/agent-mocks.js")).loggerModuleMock());
+
+import {
+  Agent,
+  MockChannel,
+  SessionStore,
+  agentEnv,
+  drainQueue,
+  installAgentTestHooks,
+  makeMsg,
+  mockConfig,
+  mockSdk,
+  ownerIdentity,
+  resetConfig,
+  seedSession,
+} from "./helpers/agent-harness.js";
+
+installAgentTestHooks();
+
+const PING = "Something new for you. Open the app to read it.";
+const OWNER_KEY = "dm:shuai";
+
+/** The web channel as the doorbell sees it: serving the owner's conversation, or not. */
+class FakeWeb extends MockChannel {
+  serving = true;
+  constructor() { super("web"); }
+  ownerConversationServing(): boolean { return this.serving; }
+}
+
+async function setup(mode: "chat" | "app" | "app-only", opts: { web?: "serving" | "down" | "absent" } = {}) {
+  resetConfig({ identities: [ownerIdentity("shuai", { telegram: "12345" })], proactiveDelivery: mode });
+  const agent = new Agent();
+  const tg = new MockChannel("telegram");
+  agent.addChannel(tg);
+  const web = new FakeWeb();
+  if (opts.web !== "absent") {
+    web.serving = opts.web !== "down";
+    agent.addChannel(web);
+  }
+  await seedSession(agent, tg);
+  return { agent, tg, web };
+}
+
+function lastAssistant(): { content: string; channel?: string } | undefined {
+  const messages = new SessionStore(mockConfig.sessionsDir, 50, mockConfig.sdkSessionsDir).get(OWNER_KEY).messages;
+  return [...messages].reverse().find((m) => m.role === "assistant") as { content: string; channel?: string } | undefined;
+}
+
+/** Ring what is waiting to ring now, instead of after the gather delay. */
+async function ringNow(agent: Agent): Promise<void> {
+  await (agent as unknown as { doorbell: { flush(): Promise<void> } }).doorbell.flush();
+}
+
+describe("proactiveDelivery: chat (the default)", () => {
+  it("delivers a scheduled job's reply to the chat in full, as before, and never pings", async () => {
+    const { agent, tg, web } = await setup("chat");
+    mockSdk.responseFn = () => "Daily briefing";
+
+    await agent.handleCronMessage("Morning briefing", OWNER_KEY);
+    await ringNow(agent);
+
+    expect(tg.sent.map((m) => m.text)).toEqual(["Daily briefing"]);
+    expect(web.sent).toEqual([]);
+    expect(lastAssistant()).toMatchObject({ content: "Daily briefing", channel: "telegram" });
+    await agent.stop();
+  });
+
+  it("sends a send_message and a notice to the chat in full", async () => {
+    const { agent, tg } = await setup("chat");
+
+    await expect(agent.sendToSession("owner", "heartbeat note")).resolves.toMatchObject({ ok: true });
+    await agent.notifyOwner("login expired" as never);
+    await ringNow(agent);
+
+    expect(tg.sent.map((m) => m.text)).toEqual(["heartbeat note", "login expired"]);
+    await agent.stop();
+  });
+});
+
+describe("proactiveDelivery: app", () => {
+  it("records a scheduled job's reply in the conversation and sends the chat only the ping", async () => {
+    const { agent, tg } = await setup("app");
+    mockSdk.responseFn = () => "Daily briefing: three meetings";
+
+    await agent.handleCronMessage("Morning briefing", OWNER_KEY);
+
+    // The text never reached the chat; the conversation (what the app reads) has it.
+    expect(tg.sent).toEqual([]);
+    expect(lastAssistant()).toMatchObject({ content: "Daily briefing: three meetings", channel: "web" });
+
+    await ringNow(agent);
+    expect(tg.sent).toEqual([expect.objectContaining({ chatId: "12345", text: PING })]);
+    expect(tg.sent[0]!.text).not.toContain("Daily briefing");
+    await agent.stop();
+  });
+
+  it("rings once for several messages close together", async () => {
+    const { agent, tg } = await setup("app");
+    mockSdk.responseFn = () => "one";
+    await agent.handleCronMessage("job one", OWNER_KEY);
+    mockSdk.responseFn = () => "two";
+    await agent.handleCronMessage("job two", OWNER_KEY);
+    await agent.sendToSession("owner", "three");
+
+    await ringNow(agent);
+    expect(tg.sent.map((m) => m.text)).toEqual([PING]);
+    await agent.stop();
+  });
+
+  it("routes a send_message from outside the owner's own turn, and says so in the tool result", async () => {
+    const { agent, tg } = await setup("app");
+
+    const result = await agent.sendToSession("owner", "report: the build is green");
+
+    expect(result.ok).toBe(true);
+    expect((result as { note?: string }).note).toContain("app and web UI");
+    expect(tg.sent).toEqual([]);
+    expect(lastAssistant()).toMatchObject({ content: "[proactive] report: the build is green", channel: "web" });
+    await ringNow(agent);
+    expect(tg.sent.map((m) => m.text)).toEqual([PING]);
+    await agent.stop();
+  });
+
+  it("still sends pictures to the chat, without the text, and mirrors them into the app", async () => {
+    const { agent, tg, web } = await setup("app");
+    const mirrored: string[] = [];
+    (web as unknown as { mirrorMedia: (k: string, r: string, p: string) => void }).mirrorMedia = (_k, _r, p) => { mirrored.push(p); };
+    const imagePath = join(agentEnv.tmpDir, "chart.png");
+    writeFileSync(imagePath, "fake image");
+
+    const result = await agent.sendToSession("owner", `the chart MEDIA:"${imagePath}"`);
+
+    expect(result.ok).toBe(true);
+    expect(tg.delivered).toEqual([{ chatId: "12345", text: "", photo: imagePath, sticker: undefined }]);
+    expect(mirrored).toEqual([imagePath]);
+    expect(lastAssistant()?.content).toBe(`[proactive] the chart MEDIA:"${imagePath}"`);
+    await ringNow(agent);
+    expect(tg.sent.map((m) => m.text)).toEqual(["", PING]);
+    await agent.stop();
+  });
+
+  it("leaves a send_message during the owner's own turn in the chat (a reply, not proactive)", async () => {
+    const { agent, tg } = await setup("app");
+    let sendResult: unknown;
+    mockSdk.responseFn = async () => {
+      sendResult = await agent.sendToSession("owner", "part of my answer", OWNER_KEY);
+      return "and the rest";
+    };
+
+    await tg.simulateMessage(makeMsg({ chatId: "12345", text: "what's up?" }));
+    await drainQueue(agent);
+    await ringNow(agent);
+
+    expect(sendResult).toMatchObject({ ok: true });
+    expect(tg.sent.map((m) => m.text)).toEqual(["part of my answer", "and the rest"]);
+    await agent.stop();
+  });
+
+  it("leaves the reply to the owner's own message in the chat", async () => {
+    const { agent, tg } = await setup("app");
+    mockSdk.responseFn = () => "hello back";
+
+    await tg.simulateMessage(makeMsg({ chatId: "12345", text: "hello" }));
+    await drainQueue(agent);
+    await ringNow(agent);
+
+    expect(tg.sent.map((m) => m.text)).toEqual(["hello back"]);
+    await agent.stop();
+  });
+
+  it("records an owner notice in the conversation and pings", async () => {
+    const { agent, tg } = await setup("app");
+
+    await expect(agent.notifyOwner("login expired" as never)).resolves.toBe(true);
+
+    expect(tg.sent).toEqual([]);
+    expect(lastAssistant()).toMatchObject({ content: "[proactive] login expired", channel: "web" });
+    await ringNow(agent);
+    expect(tg.sent.map((m) => m.text)).toEqual([PING]);
+    await agent.stop();
+  });
+
+  it("sends a notice to the chat in full when it cannot be recorded in the conversation", async () => {
+    const { agent, tg } = await setup("app");
+    const sessions = (agent as unknown as { sessions: { append: (...args: unknown[]) => void } }).sessions;
+    vi.spyOn(sessions, "append").mockImplementation(() => { throw new Error("ENOSPC"); });
+
+    await expect(agent.notifyOwner("disk full" as never)).resolves.toBe(true);
+    await ringNow(agent);
+
+    expect(tg.sent.map((m) => m.text)).toEqual(["disk full"]);
+    await agent.stop();
+  });
+
+  it("falls back to the chat in full while the web UI is not serving", async () => {
+    const { agent, tg } = await setup("app", { web: "down" });
+    mockSdk.responseFn = () => "Daily briefing";
+
+    await agent.handleCronMessage("Morning briefing", OWNER_KEY);
+    await agent.sendToSession("owner", "heartbeat note");
+    await agent.notifyOwner("login expired" as never);
+    await ringNow(agent);
+
+    expect(tg.sent.map((m) => m.text)).toEqual(["Daily briefing", "heartbeat note", "login expired"]);
+    expect(lastAssistant()?.channel).toBe("telegram");
+    await agent.stop();
+  });
+
+  it("falls back to the chat in full with no web channel at all", async () => {
+    const { agent, tg } = await setup("app", { web: "absent" });
+    mockSdk.responseFn = () => "Daily briefing";
+
+    await agent.handleCronMessage("Morning briefing", OWNER_KEY);
+    await ringNow(agent);
+
+    expect(tg.sent.map((m) => m.text)).toEqual(["Daily briefing"]);
+    await agent.stop();
+  });
+
+  it("routes a background turn the SDK started after a turn ended", async () => {
+    const { agent, tg } = await setup("app");
+    const request = (agent as unknown as { createUnownedTurnRequest(key: string): { onBlock(b: string): Promise<void>; resolve(r: string): Promise<void> } })
+      .createUnownedTurnRequest(OWNER_KEY);
+
+    await request.onBlock("the subagent finished: all tests pass");
+    await request.resolve("the subagent finished: all tests pass");
+
+    expect(tg.sent).toEqual([]);
+    expect(lastAssistant()).toMatchObject({ content: "the subagent finished: all tests pass", channel: "web" });
+    await ringNow(agent);
+    expect(tg.sent.map((m) => m.text)).toEqual([PING]);
+    await agent.stop();
+  });
+
+  it("leaves a group's scheduled job in the group", async () => {
+    const { agent, tg } = await setup("app");
+    mockSdk.responseFn = () => "seeded";
+    await tg.simulateMessage(makeMsg({ chatId: "-100group", text: "@tomo hi", isGroup: true, isMentioned: true }));
+    await drainQueue(agent);
+    tg.clearDelivered();
+    tg.sent = [];
+    mockSdk.responseFn = () => "group digest";
+
+    await agent.handleCronMessage("Group digest", "telegram:-100group");
+    await ringNow(agent);
+
+    expect(tg.sent.map((m) => [m.chatId, m.text])).toEqual([["-100group", "group digest"]]);
+    await agent.stop();
+  });
+
+  it("sends a pending ping when Tomo stops", async () => {
+    const { agent, tg } = await setup("app");
+    await agent.sendToSession("owner", "report");
+    expect(tg.sent).toEqual([]);
+
+    await agent.stop();
+
+    expect(tg.sent.map((m) => m.text)).toEqual([PING]);
+  });
+});
+
+describe("proactiveDelivery: app-only", () => {
+  it("records the message in the conversation and sends the chat nothing", async () => {
+    const { agent, tg } = await setup("app-only");
+    mockSdk.responseFn = () => "Daily briefing";
+
+    await agent.handleCronMessage("Morning briefing", OWNER_KEY);
+    await agent.notifyOwner("login expired" as never);
+    await ringNow(agent);
+
+    expect(tg.sent).toEqual([]);
+    expect(lastAssistant()).toMatchObject({ content: "[proactive] login expired", channel: "web" });
+    await agent.stop();
+  });
+});

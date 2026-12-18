@@ -49,6 +49,9 @@ const DEFAULT_LIVE_SESSION_IDLE_TIMEOUT_MS = 60 * 60 * 1000;
 export const EFFORT_LEVELS = ["low", "medium", "high", "xhigh", "max"] as const;
 export type EffortLevel = (typeof EFFORT_LEVELS)[number];
 const effortSchema = z.enum(EFFORT_LEVELS);
+/** `proactiveDelivery` (src/agent/doorbell.ts): where a message Tomo sends the owner on its own goes. */
+export const PROACTIVE_DELIVERY_MODES = ["chat", "app", "app-only"] as const;
+export type ProactiveDeliveryMode = (typeof PROACTIVE_DELIVERY_MODES)[number];
 
 /** Legacy `identities[]` entry. Still read (forever) to derive `owner`; never
  *  consumed at runtime. `replyPolicy` is accepted and ignored. */
@@ -320,6 +323,12 @@ export interface TomoConfig {
   /** Steer messages that arrive while a turn is in flight into that turn at the
    *  next tool-call boundary, instead of queueing them behind it. Default true. */
   steering: boolean;
+  /** Where a message Tomo sends the owner on its own goes (scheduled jobs,
+   *  heartbeats, sub-session reports, notices; src/agent/doorbell.ts):
+   *  "chat" (default) the last active private chat, full text; "app" the
+   *  web/app conversation plus one fixed line in that chat; "app-only" the
+   *  conversation alone. Falls back to "chat" while the web UI is not serving. */
+  proactiveDelivery: ProactiveDeliveryMode;
   /** Persist inbound messages to a durable inbox before acknowledging them, so
    *  messages waiting behind a turn survive a crash or restart and are
    *  replayed on the next start. Default true. */
@@ -1776,6 +1785,12 @@ function buildConfig(): TomoConfig {
       saveInboundImages,
     ),
     steering: validated("steering (TOMO_STEERING)", boolLike, envVar("TOMO_STEERING") ?? file.steering, true),
+    proactiveDelivery: validated(
+      "proactiveDelivery (TOMO_PROACTIVE_DELIVERY)",
+      z.enum(PROACTIVE_DELIVERY_MODES),
+      envVar("TOMO_PROACTIVE_DELIVERY") ?? file.proactiveDelivery,
+      "chat",
+    ),
     inbox: validated("inbox (TOMO_INBOX)", boolLike, envVar("TOMO_INBOX") ?? file.inbox, true),
     inboxReplayMaxAgeMinutes: validated(
       "inboxReplayMaxAgeMinutes (TOMO_INBOX_REPLAY_MAX_AGE_MINUTES)",

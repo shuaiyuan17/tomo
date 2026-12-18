@@ -432,6 +432,8 @@ export const mockConfig = {
   groupPolicies: {},
   groupPolicyStart: { withheld: [] as unknown[], raw: undefined as string | undefined },
   steering: true,
+  /** config `proactiveDelivery`: "chat", as by default (tests/agent-doorbell.test.ts changes it). */
+  proactiveDelivery: "chat" as "chat" | "app" | "app-only",
   /** Off by default here so the pre-inbox shutdown/recording suites keep
    *  pinning the in-memory path (which is also the fallback when a write to
    *  the inbox fails). tests/durable-inbox-agent.test.ts turns it on. */

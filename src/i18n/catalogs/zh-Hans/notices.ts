@@ -35,6 +35,7 @@ export const notices = {
     unreadable: "⚠️ Tomo 读不了你的 OpenCode 对话的摘要记录：{{reason}}。文件（{{file}}）原样保留，现在先用上次读到的摘要（或完整的对话）继续，在文件恢复可读之前不会写入它；在那之前，上下文满了也无法压缩。",
     unreadableTask: "⚠️ Tomo 读不了任务 {{task}} 的 OpenCode 对话的摘要记录：{{reason}}。文件（{{file}}）原样保留，任务先用上次读到的摘要（或完整的对话）继续，在文件恢复可读之前不会写入它；在那之前，上下文满了也无法压缩。",
   },
+  doorbellPing: "有新消息，去 App 里看。",
   diskCritical: "⚠️ 放 Tomo 数据的那块盘快满了：只剩 {{free}} GB（低于 {{critical}} GB 就会提醒）。写满之后 Tomo 会卡住不回，直到腾出空间。备份和归档整理已经先停了，等空间回来再继续。值得先看的大目录：~/.tomo/workspace/tmp、~/.tomo/workspace/memory/incoming-images、~/.claude/projects、~/Library/Caches。",
   databaseDamaged: "⚠️ Tomo 的数据库（{{file}}）没通过启动自检。Tomo 没有动它，待处理笔记暂时只存在内存里，修好之前重启就会丢，子会话也先关着。修复：`tomo stop`，然后 `tomo db repair`（把坏库原样拷到一边、新建一个，并告诉你怎么把旧笔记读出来），再 `tomo start`。",
   imsgLaneBlocked: "⚠️ iMessage 一直拒绝发送（imsg rpc 错误 -32004，mutation lane blocked）。Tomo 在过去 {{minutes}} 分钟里已重启 imsg rpc 进程 {{restarts}} 次，现在暂停重启，在它恢复之前 iMessage 的回复可能会失败。可以先看看 `imsg status`；重启 Messages.app 或 Tomo 通常能解决。",

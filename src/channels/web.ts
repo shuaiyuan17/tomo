@@ -598,6 +598,15 @@ export class WebChannel implements Channel {
     return !!this.permissions && !this.tornDown && this.lifecycle?.isServing?.() === true;
   }
 
+  /**
+   * Is the owner's conversation being served to the browser and the app right
+   * now (the doorbell's fallback check, src/agent/doorbell.ts)? A configured
+   * channel is not proof that its HTTP child is up.
+   */
+  ownerConversationServing(): boolean {
+    return !this.tornDown && !!this.ownerId && this.lifecycle?.isServing?.() === true;
+  }
+
   /** The broker opened or closed a permission request. REPLACE semantics, like the snapshot. */
   publishPermissionRequests(requests: readonly WebPermissionRequest[]): void {
     // Unlike transient indicators, an oversized/dropped approval must fail back to the broker.

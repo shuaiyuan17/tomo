@@ -25,6 +25,10 @@ export interface OwnerNoticesDeps {
   /** End time of each session's last successful turn (owned by the Agent). */
   lastGoodTurnAt: Map<string, number>;
   ownerErrorNotifier: OwnerErrorNotifier;
+  /** The doorbell's route for the owner's private chat (agent/doorbell.ts): the chat itself, or the app conversation. */
+  routeNotice?(target: { channel: Channel; chatId: string }): { channel: Channel; chatId: string };
+  /** Record a routed notice in the owner's conversation (the transcript the app reads). Throws when it could not be written. */
+  recordNotice?(text: string, channelName: string): void;
 }
 
 /**
@@ -146,8 +150,29 @@ export class OwnerNotices {
       log.warn({ deliverTo }, "Owner error notice dropped: no configured owner identity with a reachable DM");
       return false;
     }
-    await target.channel.send({ chatId: target.chatId, text });
+    await this.deliver(target, text);
     return true;
+  }
+
+  /**
+   * Send a notice to the owner's private chat, or, with the doorbell on, to
+   * the app conversation: recorded in the transcript first, then the ping. A
+   * notice that could not be recorded goes to the chat in full.
+   */
+  private async deliver(target: { channel: Channel; chatId: string }, text: OwnerText): Promise<void> {
+    const routed = this.deps.routeNotice?.(target) ?? target;
+    if (routed.channel !== target.channel && this.deps.recordNotice) {
+      try {
+        this.deps.recordNotice(text, routed.channel.name);
+      } catch (err) {
+        log.warn({ err }, "Owner notice could not be recorded in the conversation; sending it to the chat in full");
+        await target.channel.send({ chatId: target.chatId, text });
+        return;
+      }
+      await routed.channel.send({ chatId: routed.chatId, text });
+      return;
+    }
+    await target.channel.send({ chatId: target.chatId, text });
   }
 
   /** Fire-and-forget owner DM for a suppressed error; never throws. */
@@ -197,10 +222,15 @@ export class OwnerNotices {
     if (!channel) {
       // Its channel is not running: reach the owner on one that is.
       const other = config.owner ? this.resolveOwnerNoticeTarget(undefined) : undefined;
-      if (other) await other.channel.send({ chatId: other.chatId, text });
+      if (other) await this.deliver(other, text);
       return;
     }
 
+    // Only the configured owner's own chat takes the doorbell's route.
+    if (config.owner && isOwnerHandle(config.owner, target.channelName, target.chatId)) {
+      await this.deliver({ channel, chatId: target.chatId }, text);
+      return;
+    }
     await channel.send({ chatId: target.chatId, text });
   }
 }

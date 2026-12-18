@@ -34,7 +34,7 @@ const { SubscriptionProfileMonitor } = await import("../src/agent/subscription-p
 describe("force summarizer", () => {
   it("is a clean one-turn call, and reports what it cost for the usage ledger", async () => {
     const onUsage = vi.fn();
-    const text = await sdkForceSummarizer({ model: "sonnet", onUsage })({ from: "a", to: "b", events: 3, label: "whole day x", text: "conversation" });
+    const text = await sdkForceSummarizer({ model: "sonnet", onUsage, boundProfile: () => undefined })({ from: "a", to: "b", events: 3, label: "whole day x", text: "conversation" });
     expect(text).toBe("the summary");
     expect(onUsage).toHaveBeenCalledWith(expect.objectContaining({
       costUsd: 0.42, subtype: "success", tokens: { input: 150_000, output: 900, cacheRead: 0, cacheCreated: 0 },
@@ -54,7 +54,7 @@ describe("force summarizer", () => {
       yield { type: "result", subtype: "error_during_execution", is_error: true, errors: ["overloaded", "gave up"], total_cost_usd: 0.01 };
     };
     const onUsage = vi.fn();
-    await expect(sdkForceSummarizer({ model: "sonnet", onUsage })(stretch))
+    await expect(sdkForceSummarizer({ model: "sonnet", onUsage, boundProfile: () => undefined })(stretch))
       .rejects.toThrow("summary call failed (error_during_execution): overloaded; gave up");
     expect(onUsage).toHaveBeenCalledWith(expect.objectContaining({ costUsd: 0.01, subtype: "error_during_execution" }));
   });
@@ -63,7 +63,7 @@ describe("force summarizer", () => {
     fake.next = async function* () {
       yield { type: "result", subtype: "success", is_error: true, result: "API Error: 529" };
     };
-    await expect(sdkForceSummarizer({ model: "sonnet" })(stretch)).rejects.toThrow("summary call failed (success): API Error: 529");
+    await expect(sdkForceSummarizer({ model: "sonnet", boundProfile: () => undefined })(stretch)).rejects.toThrow("summary call failed (success): API Error: 529");
   });
 
   it("throws when the call outlives its timeout", async () => {
@@ -74,7 +74,7 @@ describe("force summarizer", () => {
       await new Promise((resolve) => signal.addEventListener("abort", resolve, { once: true }));
       throw new Error("aborted");
     };
-    await expect(sdkForceSummarizer({ model: "sonnet", timeoutMs: 10 })(stretch)).rejects.toThrow("aborted");
+    await expect(sdkForceSummarizer({ model: "sonnet", timeoutMs: 10, boundProfile: () => undefined })(stretch)).rejects.toThrow("aborted");
   });
 });
 

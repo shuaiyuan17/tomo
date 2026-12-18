@@ -34,9 +34,10 @@ export interface ForceSummarizerOptions {
    * profiles; asked only when they are on). The call runs on that account:
    * without failover the conversation's text never goes to another account;
    * a full bound account is still the one asked, the call fails there and the
-   * caller archives instead.
+   * caller archives instead. Required, so a caller cannot drop it silently:
+   * one with no conversation to bind passes `() => undefined`.
    */
-  boundProfile?: () => string | undefined;
+  boundProfile: () => string | undefined;
   /** What the call cost, from its SDK result (success or not): for the usage ledger. */
   onUsage?: (u: ForceSummaryUsage) => void;
 }
@@ -63,7 +64,7 @@ export function sdkForceSummarizer(opts: ForceSummarizerOptions): (stretch: Stre
     const prompt = forceSummaryPrompt(stretch);
     try {
       const monitor = profileMonitorForModel(model);
-      const subscriptionProfile = monitor ? await requireAvailableProfile(monitor, opts.boundProfile?.()) : undefined;
+      const subscriptionProfile = monitor ? await requireAvailableProfile(monitor, opts.boundProfile()) : undefined;
       const q = query({
         prompt,
         options: {

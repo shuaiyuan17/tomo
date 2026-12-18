@@ -20,6 +20,14 @@ describe("ProfileBindings", () => {
     expect(warn).not.toHaveBeenCalled();
   });
 
+  it("a first set on a fresh instance keeps the bindings already on disk", () => {
+    const file = join(tmp(), "b.json");
+    new ProfileBindings(file).set("dm:owner", "backup");
+    new ProfileBindings(file).set("task:s1", "primary");
+    const after = new ProfileBindings(file);
+    expect([after.get("dm:owner"), after.get("task:s1")]).toEqual(["backup", "primary"]);
+  });
+
   it("warns when the file is corrupt", () => {
     const warn = vi.spyOn(log, "warn");
     const file = join(tmp(), "b.json");

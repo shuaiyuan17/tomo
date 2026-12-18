@@ -57,14 +57,17 @@ describe("voice in, voice out", () => {
     expect(calls).toEqual([{ chatId: "-100", isGroup: true, response: "Noted." }]);
   });
 
-  it("answers a summoned group's voice note in the owner's DM as a DM: the reply goes there, not to the group", async () => {
+  // Not a voice turn: a summoned group's turn answers in the group with
+  // send_message; its private side-note in the DM is not spoken.
+  it("does not speak a summoned group's voice note: only the owner's own private voice message makes a voice turn", async () => {
     resetConfig({ identities: [{ name: "shuai", channels: { telegram: "12345" }, replyPolicy: "last-active" }] });
     const { calls } = await run(
       { voice: true, isGroup: true, chatId: "-100", senderId: "555", senderName: "Alice", isMentioned: true },
       "Noted.",
       (agent) => (agent as unknown as { router: { summonGroup(channel: string, chatId: string): void } }).router.summonGroup("telegram", "-100"),
     );
-    expect(calls).toEqual([{ chatId: "12345", isGroup: false, response: "Noted." }]);
+    expect(calls).toEqual([]);
+    expect(mockSdk.promptsBySession.map((p) => p.text).join("\n")).not.toContain('type="voice-reply"');
   });
 
   it("speaks what the chat shows: a fabricated inbound marker comes with its advisory", async () => {

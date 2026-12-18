@@ -3228,11 +3228,16 @@ export class Agent {
     const reminder = summonTargets.length > 0
       ? `\n${this.summonReminder(summonTargets, { withOwnerDm: items.some((it) => !it.message.isGroup) })}`
       : "";
-    // A spoken message whose reply will be spoken too: the model is told to
-    // keep it short and speakable (src/voice/reply.ts). Prompt only. The same
-    // gate as the voice reply: where the reply lands (a summoned group's turn
-    // answers in the DM), and a channel that can send one.
-    const voiceNote = last.message.voice === true && typeof replyChannel.sendVoice === "function"
+    // A VOICE TURN: the message the turn answers (the last) was spoken, and
+    // is not a summoned group's: on the dm: session only the owner's own
+    // private voice message makes one (a summoned group's turn answers in the
+    // group with send_message; its private side-note is not spoken). A
+    // group's own session: its message.
+    const spokenTurn = last.message.voice === true && !(isDm && isGroupItem(last));
+    // A voice turn whose reply will be spoken: the model is told to keep it
+    // short and speakable (src/voice/reply.ts). Prompt only. The same gate as
+    // the voice reply, and a channel that can send one.
+    const voiceNote = spokenTurn && typeof replyChannel.sendVoice === "function"
       && this.voiceReplier?.speaksIn?.(isGroup && !isDm) === true
       ? `\n${voiceReplyNote()}`
       : "";
@@ -3295,14 +3300,13 @@ export class Agent {
         // session is necessarily summoned, and must be answered in the group.
         steerAudience: items.map((it) => (isDm && isGroupItem(it) ? `${it.channel.name}:${it.message.chatId}` : key)),
         passiveListen: isPassiveGroup,
-        // Voice in, voice out: when the message the turn answers (the last)
-        // was spoken. `group` is where the reply goes, not where the note came
-        // from: a summoned group's turn answers in the owner's DM, so it gets
-        // the DM's rules (voice.reply), not the group's (voice.replyInGroups,
-        // off by default; src/voice/reply.ts). Set on every chat turn: a voice
-        // note steered into a typed turn turns it on, a typed one steered into
-        // a voice turn turns it off (ReplyContext.voice).
-        voiceReply: { group: isGroup && !isDm, spoken: last.message.voice === true },
+        // Voice in, voice out on a voice turn (spokenTurn). `group` is where
+        // the reply goes: a group's own session (voice.replyInGroups, off by
+        // default) or a private chat (voice.reply; src/voice/reply.ts). Set
+        // on every chat turn: a voice note steered into a typed turn turns it
+        // on, a typed one steered into a voice turn turns it off
+        // (ReplyContext.voice).
+        voiceReply: { group: isGroup && !isDm, spoken: spokenTurn },
         ...(inboxHooks ? { inboxHooks } : {}),
         ...(turn.webRequestId ? { webRequestId: turn.webRequestId } : {}),
       });

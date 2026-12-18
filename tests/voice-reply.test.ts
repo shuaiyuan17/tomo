@@ -241,6 +241,16 @@ describe("voice alone", () => {
     expect(voiceReplyAlone(settings, { ...dm, channel: { name: "imessage" } })).toBe(false);
     expect(voiceReplyAlone({ ...settings, replyTextToo: true }, dm)).toBe(false);
   });
+  it("is never there where no speech can be made (not macOS)", () => {
+    const dm = { channel: { name: "telegram", ...send }, chatId: "c", isGroup: false };
+    const linux = createVoiceReplier(new SayVoiceSynthesizer({ dir: "/nonexistent", platform: "linux", ffmpeg: null }), () => settings);
+    expect(linux.aloneIn?.(dm)).toBe(false);
+    expect(linux.speaksIn?.(false)).toBe(false);
+    const mac = createVoiceReplier(new SayVoiceSynthesizer({ dir: "/nonexistent", platform: "darwin", ffmpeg: null }), () => settings);
+    expect(mac.aloneIn?.(dm)).toBe(true);
+    expect(mac.speaksIn?.(false)).toBe(true);
+  });
+
   it("the replier answers by the live settings", () => {
     let textToo = false;
     const replier = createVoiceReplier({ synthesize: async () => null, toOggOpus: async () => null }, () => ({ ...settings, replyTextToo: textToo }));
@@ -251,6 +261,14 @@ describe("voice alone", () => {
     textToo = true;
     expect(replier.aloneIn?.(dm)).toBe(false);
   });
+  it("reads what only looks like a fence or a table row", () => {
+    expect(speaksWhole("~~~开心~~~ 好的")).toBe(true);
+    expect(speakableText("~~~开心~~~\n好的，马上合并。")).toContain("好的，马上合并。");
+    expect(speaksWhole("The norm |x| is one.")).toBe(true);
+    expect(speakableText("|x|\nis the norm.")).toContain("is the norm.");
+    expect(speaksWhole("Node.js 24, e.g. version 1.2, is fine.")).toBe(true);
+  });
+
   it("speaks a plain reply whole", () => {
     expect(speaksWhole("Sure, merging it now. **Done** by `five`.")).toBe(true);
     expect(speaksWhole("好的，马上合并。\n\n- 第一\n- 第二")).toBe(true);
@@ -261,7 +279,17 @@ describe("voice alone", () => {
     "See [the PR](https://example.com/1)",
     "![chart](chart.png)",
     "```\nnpm test\n```",
-    "| a | b |",
+    "| a | b |\n|---|---|\n| 1 | 2 |",
+    "a | b\n--- | ---\n1 | 2",
+    "| only |\n| :---: |",
+    "> | a | b |\n> |---|---|",
+    "- ```\n  npm test\n  ```",
+    "> ```\n> npm test\n> ```",
+    "It is at github.com/x/y",
+    "Open localhost:9465/chat",
+    "Try 192.168.1.20 now",
+    "Write to mailto:someone",
+    "It is on example.com",
     "Here.\nMEDIA:/tmp/x.png",
     "```\nonly code\n```",
     "长".repeat(400),

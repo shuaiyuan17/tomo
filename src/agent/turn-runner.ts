@@ -13,7 +13,7 @@ import { EMPTY_REPLY, STEER_MERGED, TurnInterruptedError } from "./live-session.
 import { SdkResultError, SharedPromptUnavailableError, SteerDeclinedError } from "./sdk-result.js";
 import { defuseAttachmentTags, endsWithTrailingNoReply, extractAttachments, hasAttachmentTag, stripTrailingNoReply } from "./text-utils.js";
 import { type BlockSender, DeliveryPipeline, PartialDeliveryError, isAgentErrorResponse, deliveredEntry, failedDeliveryEntry } from "./delivery-pipeline.js";
-import { isNothingSent, partsSent } from "../channels/types.js";
+import { isNothingSent, markNothingSent, partsSent } from "../channels/types.js";
 import { type BlockTranscriptSlot, createOrderedBlockTranscript, DELIVERY_FAILED_MARKER, SHUTDOWN_NOT_PROCESSED } from "./block-transcript.js";
 import { formatInboundStamp } from "./inbound-markers.js";
 import type { OwnerText } from "../i18n/index.js";
@@ -1069,12 +1069,18 @@ export class TurnRunner {
     // VOICE ALONE (src/voice/reply.ts). On a private chat's voice turn whose
     // voice reply takes the place of the text, blocks are HELD, not sent:
     // runDelivery decides at the turn's end whether the voice carries them
-    // (spokeHeld) or they go out as text after all (releaseHeld). Asked per
-    // block, since a message steered in can change what the turn answers
-    // (ReplyContext.voice); once any text went out, nothing more is held.
+    // (spokeHeld) or they go out as text after all (releaseHeld), each with
+    // its own delivery budget. Decided at the turn's first block: once one is
+    // held the rest of the turn is held too (a message steered in that turns
+    // the voice off is settled at the end, never by a release mid-turn inside
+    // another block's budget), and once one went out as text nothing is held.
+    // A shutdown cutting the turn records the held blocks as not delivered
+    // (flushBlockTranscript).
     let textReleased = false;
     const holdForVoice = (): boolean => {
-      if (textReleased || suppressed || !reply?.voiceReply || reply.voiceReply.group || spec.replyContext?.voice !== true) return false;
+      if (textReleased) return false;
+      if (handed.some((e) => e.held !== undefined)) return true;
+      if (suppressed || !reply?.voiceReply || reply.voiceReply.group || spec.replyContext?.voice !== true) return false;
       return this.deps.voiceReplyAlone?.({ channel: reply.channel, chatId: reply.chatId, isGroup: false }) ?? false;
     };
     // What deliverBlock would send at all (the same checks, in the same order).
@@ -1142,6 +1148,9 @@ export class TurnRunner {
       block: string,
       outgoing: string = block,
       onSlot?: (slot: BlockTranscriptSlot, outcome: BlockOutcome) => void,
+      // A held block released after the turn ended (releaseHeld): the turn
+      // being over does not make it given up on; only its own budget does.
+      afterTurn = false,
     ): Promise<boolean> => {
       if (suppressed) {
         // A silent turn's text goes nowhere, and neither do the pictures and
@@ -1245,7 +1254,7 @@ export class TurnRunner {
         // /rewind-ed or shut down. Re-sending then would deliver a stale reply
         // after the conversation has continued. Checked before AND after the
         // back-off, since either can happen while we wait.
-        const givenUp = (): boolean => ended || !slot.isOpen();
+        const givenUp = (): boolean => (ended && !afterTurn) || !slot.isOpen();
         let failure: unknown = err;
         if (givenUp()) {
           log.warn({ err, sessionKey: spec.key }, "Late failure for a block already given up on; not re-sending");
@@ -1302,8 +1311,9 @@ export class TurnRunner {
       this.queueDeliveryNote(spec.key, undeliveredBlockNote(channelName, inFlightBlock ?? "", undefined));
       transcript.abandonOldest();
     };
-    // The held blocks go out as text, in order, each bounded like any block's
-    // delivery (LiveSession bounds the ones it hands over itself).
+    // The held blocks go out as text, in order, after the turn, each bounded
+    // like any block's delivery (LiveSession bounds the ones it hands over
+    // itself); one given up on is never re-sent (its slot is closed).
     const releaseHeld = async (): Promise<void> => {
       textReleased = true;
       for (const entry of handed) {
@@ -1312,7 +1322,7 @@ export class TurnRunner {
         delete entry.held;
         try {
           await withDeliveryTimeout(
-            deliverBlock(block, entry.outgoing, (slot, outcome) => { entry.slot = slot; entry.outcome = outcome; }).then((ok) => { entry.shown = ok; }),
+            deliverBlock(block, entry.outgoing, (slot, outcome) => { entry.slot = slot; entry.outcome = outcome; }, true).then((ok) => { entry.shown = ok; }),
             DELIVERY_TIMEOUT_MS, `Held block delivery timed out after ${DELIVERY_TIMEOUT_MS / 1000}s`);
         } catch (timeout) {
           log.warn({ err: timeout, sessionKey: spec.key }, "Gave up on delivering a held block");
@@ -1320,16 +1330,43 @@ export class TurnRunner {
         }
       }
     };
+    // Shutdown cut the turn with blocks still held (the channels are going
+    // down; nothing is sent now): each is recorded as NOT delivered, and the
+    // next turn told, durably, so it can say it again. Never left out, which
+    // would let the turn be recorded as a bare NO_REPLY.
+    const recordHeldUndelivered = (): void => {
+      for (const entry of handed) {
+        const block = entry.held;
+        if (block === undefined) continue;
+        delete entry.held;
+        if (!wouldShip(block)) continue;
+        if (!channelName) {
+          const target = this.resolveSendTarget(delivery);
+          if (!target) continue;
+          sendTarget = target;
+          channelName = target.channel.name;
+        }
+        const err = markNothingSent(new Error("Tomo was shutting down before it was sent"));
+        const slot = transcript.reserve(block);
+        const outcome: BlockOutcome = { failed: true, withheld: false, superseded: false };
+        outcomes.push(outcome);
+        entry.slot = slot;
+        entry.outcome = outcome;
+        slot.settle(failedDeliveryEntry(block, err));
+        this.queueDeliveryNote(spec.key, undeliveredBlockNote(channelName, block, err));
+      }
+    };
     const onBlock = async (block: string, outgoing: string = block): Promise<void> => {
       const entry: Handed = { outgoing, shown: false };
       handed.push(entry);
       if (holdForVoice()) {
         entry.held = block;
-        // Counts as shipped: a re-run of the turn would hand these blocks over again.
-        shipped = true;
+        // One that would go out counts as shipped: a re-run of the turn would
+        // hand it over again. A silent or error one never goes out.
+        if (wouldShip(block)) shipped = true;
         return;
       }
-      await releaseHeld();
+      textReleased = true;
       entry.shown = await deliverBlock(block, outgoing, (slot, outcome) => { entry.slot = slot; entry.outcome = outcome; });
     };
     // Only the web view can take a message back quietly; iMessage would show
@@ -1373,7 +1410,7 @@ export class TurnRunner {
       // turn threw, and shutdown converting its rejection into a bare
       // NO_REPLY. Filled slots are appended in order; still-open ones are
       // closed with the failure marker.
-      flushBlockTranscript: () => { transcript.flushAll(); return recordedAny; },
+      flushBlockTranscript: () => { recordHeldUndelivered(); transcript.flushAll(); return recordedAny; },
       recordedAny: () => recordedAny,
       withheldAny: () => counts((o) => o.withheld),
       deliveryFailed: () => counts((o) => o.failed),

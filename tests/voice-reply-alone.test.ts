@@ -4,6 +4,7 @@ import { DeliveryPipeline } from "../src/agent/delivery-pipeline.js";
 import { isSilentReply } from "../src/agent/text-utils.js";
 import { TurnRunner, type RunWithRetryRequest, type TurnRunnerDeps, type TurnSpec } from "../src/agent/turn-runner.js";
 import { SdkResultError } from "../src/agent/sdk-result.js";
+import { markNothingSent } from "../src/channels/types.js";
 
 vi.mock("../src/logger.js", () => ({ log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() } }));
 
@@ -16,10 +17,18 @@ vi.mock("../src/logger.js", () => ({ log: { info: vi.fn(), warn: vi.fn(), error:
 class FakeChannel implements Channel {
   sent: OutgoingMessage[] = [];
   events: string[] = [];
+  /** Refuse this many sends with nothing on the wire (a Telegram 429) before taking them. */
+  refuse = 0;
   constructor(readonly name = "imessage") {}
   onMessage(): void {}
   onCommand(): void {}
-  async send(message: OutgoingMessage): Promise<void> { this.sent.push(message); this.events.push(`text: ${message.text}`); }
+  async send(message: OutgoingMessage): Promise<void> {
+    if (this.refuse > 0) {
+      this.refuse--;
+      this.events.push(`refused: ${message.text}`);
+      throw markNothingSent(new Error("429 Too Many Requests"));
+    }
+    this.sent.push(message); this.events.push(`text: ${message.text}`); }
   async sendVoice(): Promise<void> {}
   startTyping(): () => void { return () => {}; }
   async start(): Promise<void> {}
@@ -32,7 +41,7 @@ class FakeChannel implements Channel {
 interface Options {
   /** The model's blocks, in order; a function runs instead (retracts, throws). */
   blocks?: string[];
-  run?: (req: RunWithRetryRequest) => Promise<string>;
+  run?: (req: RunWithRetryRequest, channel: FakeChannel) => Promise<string>;
   /** What the voice replier returns (null: TTS failed). */
   audio?: string | null;
   /** voice.replyTextToo off (true) or on (false). */
@@ -40,22 +49,27 @@ interface Options {
   group?: boolean;
   spoken?: boolean;
   transcript?: TurnSpec["transcript"];
+  /** Sends the channel refuses first. */
+  refuse?: number;
 }
 
 async function turn(options: Options = {}) {
   const channel = new FakeChannel();
+  channel.refuse = options.refuse ?? 0;
   const transcript: string[] = [];
+  const notes: string[] = [];
   const voiced: Array<{ text: string; isGroup: boolean }> = [];
   const blocks = options.blocks ?? ["Sure, merging it now."];
   const deps: TurnRunnerDeps = {
     drainPendingNotes: () => "",
-    runWithRetry: options.run ?? (async (req) => {
+    runWithRetry: options.run ? (req) => options.run!(req, channel) : (async (req) => {
       for (const block of blocks) await req.onBlock?.(block);
       return blocks.join("\n\n");
     }),
     appendAssistantTranscript: (_key, content) => { transcript.push(content); },
     queuePendingErrorNote: () => {},
-    queueDeliveryFailureNote: () => {},
+    queueDeliveryFailureNote: (_key, note) => { notes.push(note); },
+    blockRetryDelayMs: 0,
     startTurnTyping: () => () => {},
     isPrivateMemoryBarred: () => false,
     delivery: new DeliveryPipeline({ queuePendingErrorNote: () => {} }),
@@ -80,7 +94,7 @@ async function turn(options: Options = {}) {
   } catch (err) {
     error = err;
   }
-  return { channel, transcript, voiced, result, error, texts: channel.sent.map((m) => m.text) };
+  return { channel, transcript, notes, voiced, result, error, texts: channel.sent.map((m) => m.text) };
 }
 
 describe("voice alone in a private chat", () => {
@@ -179,5 +193,61 @@ describe("voice alone in a private chat", () => {
     const t = await turn({ spoken: false });
     expect(t.texts).toEqual(["Sure, merging it now."]);
     expect(t.voiced).toEqual([]);
+  });
+
+  it("re-sends a held block once when the channel refused it with nothing sent, as for any block", async () => {
+    const t = await turn({ audio: null, refuse: 1 });
+    expect(t.channel.events).toEqual(["voice: Sure, merging it now.", "refused: Sure, merging it now.", "text: Sure, merging it now."]);
+    expect(t.notes).toEqual([]);
+  });
+
+  it("a shutdown cutting the turn records the held blocks as not delivered, tells the next turn, and never records NO_REPLY", async () => {
+    const t = await turn({
+      run: async (req) => {
+        await req.onBlock?.("Checking the build.");
+        req.flushOnShutdown?.();
+        req.onShutdownInterrupted?.();
+        return "NO_REPLY";
+      },
+    });
+    expect(t.texts).toEqual([]);
+    expect(t.voiced).toEqual([]);
+    expect(t.transcript).toHaveLength(1);
+    expect(t.transcript[0]).toContain("Checking the build.");
+    expect(t.transcript[0]).not.toBe("Checking the build.");
+    expect(t.transcript.join("\n")).not.toContain("NO_REPLY");
+    expect(t.notes.join("\n")).toMatch(/NOT delivered/);
+  });
+
+  it("keeps holding after a typed message steers the voice off, and sends it all after the turn, not inside a block's budget", async () => {
+    const sentDuringTurn: number[] = [];
+    const t = await turn({
+      run: async (req, channel) => {
+        await req.onBlock?.("First part.");
+        req.replyContext!.voice = false;
+        await req.onBlock?.("Second part.");
+        sentDuringTurn.push(channel.sent.length);
+        return "First part.\n\nSecond part.";
+      },
+    });
+    expect(sentDuringTurn).toEqual([0]);
+    expect(t.texts).toEqual(["First part.", "Second part."]);
+    expect(t.voiced).toEqual([]);
+  });
+
+  it("a held silent or error block does not count as shipped: the turn may still be re-run", async () => {
+    const shipped: boolean[] = [];
+    await turn({
+      run: async (req) => {
+        await req.onBlock?.("NO_REPLY");
+        shipped.push(req.hasShipped?.() ?? false);
+        await req.onBlock?.("API Error: 500 internal error");
+        shipped.push(req.hasShipped?.() ?? false);
+        await req.onBlock?.("Done.");
+        shipped.push(req.hasShipped?.() ?? false);
+        return "Done.";
+      },
+    });
+    expect(shipped).toEqual([false, false, true]);
   });
 });

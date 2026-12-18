@@ -85,14 +85,36 @@ function cutToSeconds(text: string, maxSeconds: number): string {
   return `${head.trimEnd()}…`;
 }
 
+/** What may stand before a fence or a table row: indentation, quote marks, a list marker. */
+const BLOCK_PREFIX = String.raw`^[ \t]*(?:>[ \t]?)*(?:(?:[-*+]|\d+[.)])[ \t]+)?`;
+/** A fence's opening line: three or more backticks or tildes, then at most an info string without that character. */
+const FENCE = new RegExp(String.raw`${BLOCK_PREFIX}(?:\`{3,}[^\`\n]*|~{3,}[^~\n]*)$`, "m");
+/** A table's delimiter row (GFM requires one): `---|---`, `| :-- | --: |`, `| --- |`. */
+const TABLE_DELIMITER = new RegExp(String.raw`${BLOCK_PREFIX}(?:\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)+\|?|\|[ \t]*:?-+:?[ \t]*\|)[ \t]*$`, "m");
+/** Something a voice cannot give: a markdown link or image, a URL with or without its scheme, a host and port, an address. */
+const ADDRESS = new RegExp([
+  String.raw`\]\(`,
+  String.raw`\b(?:https?|ftp|mailto):`,
+  String.raw`\bwww\.\S`,
+  String.raw`\blocalhost\b`,
+  String.raw`\b\d{1,3}(?:\.\d{1,3}){3}\b`,
+  // A domain followed by a path or port (github.com/x/y, example.dev:8080).
+  String.raw`\b[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*\.[a-z]{2,}(?::\d+)?\/`,
+  String.raw`\b[a-z0-9-]+\.[a-z]{2,}:\d+`,
+  // A bare domain on a common top-level domain (example.com, me@example.org).
+  String.raw`\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:com|org|net|io|dev|app|ai|cn|edu|gov|xyz|info)\b`,
+].join("|"), "i");
+
 /** The part of a reply worth reading aloud (see the module header); null when nothing is. */
 export function speakableText(response: string, maxSeconds = DM_MAX_SPOKEN_SECONDS): string | null {
   let text = extractAttachments(response).cleanText;
+  const hasTable = TABLE_DELIMITER.test(text);
   text = text
-    // Fenced code blocks (``` or ~~~), whole.
-    .replace(/^[ \t]*(`{3,}|~{3,})[^\n]*\n[\s\S]*?(?:^[ \t]*\1[ \t]*$|(?![\s\S]))/gm, " ")
-    // Table rows.
-    .replace(/^[ \t]*\|.*\|[ \t]*$/gm, " ")
+    // Fenced code blocks (``` or ~~~), whole. Not a line that only looks
+    // like one (`~~~yay~~~`: the run comes again on the line).
+    .replace(/^[ \t]*(`{3,}|~{3,})(?![^\n]*\1)[^\n]*\n[\s\S]*?(?:^[ \t]*\1[ \t]*$|(?![\s\S]))/gm, " ")
+    // Table rows, when there is a table (a delimiter row): a lone `|x|` is read.
+    .replace(/^[ \t]*\|.*\|[ \t]*$/gm, (row) => (hasTable ? " " : row))
     // Images, then links: keep a link's label.
     .replace(/!\[[^\]]*\]\([^)]*\)/g, " ")
     .replace(/\[([^\]]+)\]\((?:[^()\s]|\([^)]*\))+\)/g, "$1")
@@ -169,6 +191,8 @@ export interface VoiceSynthesizer {
   synthesize(text: string, locale: string): Promise<string | null>;
   /** An Ogg/Opus copy of `m4aPath` (Telegram voice messages); null without ffmpeg or on failure. */
   toOggOpus(m4aPath: string): Promise<string | null>;
+  /** Whether it can make speech here at all (`say` is macOS only). Unset: yes. */
+  available?(): boolean;
 }
 
 const SAY_TIMEOUT_MS = 60_000;
@@ -213,6 +237,10 @@ export class SayVoiceSynthesizer implements VoiceSynthesizer {
       return voices;
     });
     return this.voices;
+  }
+
+  available(): boolean {
+    return this.platform === "darwin";
   }
 
   async synthesize(text: string, locale: string): Promise<string | null> {
@@ -324,15 +352,14 @@ export function voiceReplyNote(): string {
 
 /**
  * Whether a voice message saying `response` says all of it: no attachment,
- * code block, table, image or link (bare or `[label](url)`; the label is read,
- * the address is not), something to say, and nothing cut at `maxSeconds`.
+ * code block, table, image or address (a link, bare or `[label](url)`, a
+ * domain, a host), also inside a quote or a list, something to say, and
+ * nothing cut at `maxSeconds`.
  */
 export function speaksWhole(response: string, maxSeconds = DM_MAX_SPOKEN_SECONDS): boolean {
   const { mediaPaths, stickerIds } = extractAttachments(response);
   if (mediaPaths.length > 0 || stickerIds.length > 0) return false;
-  if (/^[ \t]*(`{3,}|~{3,})/m.test(response)) return false;
-  if (/^[ \t]*\|.*\|[ \t]*$/m.test(response)) return false;
-  if (/\]\(|\bhttps?:\/\/|\bwww\.\S/i.test(response)) return false;
+  if (FENCE.test(response) || TABLE_DELIMITER.test(response) || ADDRESS.test(response)) return false;
   const spoken = speakableText(response, Number.POSITIVE_INFINITY);
   return spoken !== null && estimateSpokenSeconds(spoken) <= maxSeconds;
 }
@@ -378,7 +405,10 @@ export function createVoiceReplier(synth: VoiceSynthesizer, settings: () => Voic
       return null;
     }
   };
-  replier.aloneIn = (target) => voiceReplyAlone(settings(), target);
-  replier.speaksIn = (isGroup) => voiceReplyAllowed(settings(), isGroup);
+  // Where no speech can be made (not macOS), there is no voice reply: the
+  // text is not held for one, and the model is not told one is coming.
+  const available = (): boolean => synth.available?.() ?? true;
+  replier.aloneIn = (target) => available() && voiceReplyAlone(settings(), target);
+  replier.speaksIn = (isGroup) => available() && voiceReplyAllowed(settings(), isGroup);
   return replier;
 }

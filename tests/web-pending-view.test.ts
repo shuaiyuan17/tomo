@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { awaitingOwner, dismissAfterAcceptedSend, historyBadge, isResendOf, MAX_KEPT_REQUESTS, pendingLabel, pendingUserMessages, readReceipt, recordedReplyIds, resendAfterDraftChange, trimRequests } from "../web/src/pending.js";
+import { awaitingOwner, dismissAfterAcceptedSend, draftAfterSend, historyBadge, isResendOf, MAX_KEPT_REQUESTS, pendingLabel, pendingUserMessages, readReceipt, recordedReplyIds, resendAfterDraftChange, streamOutcome, trimRequests } from "../web/src/pending.js";
 import { readReceiptLabel } from "../web/src/read-receipt.js";
 import type { HistoryMessage, HistoryPage, WebRequest } from "../src/web/protocol.js";
 
@@ -107,5 +107,32 @@ describe("read receipts", () => {
   it("labels name the agent", () => {
     expect(readReceiptLabel("read", "Claw")).toBe("Read by Claw");
     expect(readReceiptLabel("sent", "Claw")).toBe("Sent");
+  });
+});
+
+describe("draftAfterSend (#1066)", () => {
+  it("clears exactly what was sent", () => {
+    expect(draftAfterSend("你好 hello", "你好 hello")).toBe("");
+    expect(draftAfterSend("  你好 hello\n", "你好 hello")).toBe("");
+  });
+  it("keeps what was typed after the send", () => {
+    expect(draftAfterSend("first 第二", "first")).toBe("第二");
+    expect(draftAfterSend("first\nnext line", "first")).toBe("next line");
+  });
+  it("keeps a draft that no longer starts with the sent text, and an empty send changes nothing", () => {
+    expect(draftAfterSend("edited first", "first")).toBe("edited first");
+    expect(draftAfterSend("kept", "  ")).toBe("kept");
+  });
+});
+
+describe("streamOutcome (#1066)", () => {
+  it("a request the stream shows as taken clears the draft and answers the question", () => {
+    for (const state of ["queued", "running", "completed", "failed"] as const) expect(streamOutcome({ requestId: "a", state })).toEqual({ cleared: true, resolved: true });
+  });
+  it("refused and interrupted keep the draft; unknown and unseen leave it open", () => {
+    expect(streamOutcome({ requestId: "a", state: "refused" })).toEqual({ cleared: false, resolved: true });
+    expect(streamOutcome({ requestId: "a", state: "interrupted" })).toEqual({ cleared: false, resolved: true });
+    expect(streamOutcome({ requestId: "a", state: "unknown" })).toEqual({ cleared: false, resolved: false });
+    expect(streamOutcome(undefined)).toEqual({ cleared: false, resolved: false });
   });
 });

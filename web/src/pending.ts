@@ -126,6 +126,28 @@ export function dismissAfterAcceptedSend(resend: Resend | null, sent: string, se
 }
 
 /**
+ * The draft once a message sent from it was accepted: what was sent leaves,
+ * whatever the owner typed after it (while the send was out) stays. A draft
+ * that no longer starts with the sent text (the owner edited it) is kept whole.
+ */
+export function draftAfterSend(draft: string, sent: string): string {
+  const text = sent.trim();
+  if (!text) return draft;
+  const rest = draft.trimStart();
+  return rest.startsWith(text) ? rest.slice(text.length).trimStart() : draft;
+}
+/**
+ * A send whose answer never came, now seen in the request stream: `cleared`,
+ * it was accepted and its text leaves the draft (as `checkOutcome` would);
+ * `resolved`, the "may have arrived" question is answered. Not yet seen:
+ * nothing is known.
+ */
+export function streamOutcome(request: WebRequest | undefined): { cleared: boolean; resolved: boolean } {
+  if (!request) return { cleared: false, resolved: false };
+  return { cleared: !["unknown", "refused", "interrupted"].includes(request.state), resolved: request.state !== "unknown" };
+}
+
+/**
  * The read receipt under one of the owner's own messages, by requestId:
  * "queued" while it waits behind the running turn, "sent" once handed over,
  * "read" when the agent's turn has consumed it. A message with no request

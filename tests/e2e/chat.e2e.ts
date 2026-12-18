@@ -346,23 +346,17 @@ it("preserves a draft after an oversized or an uncertain response and does not a
   await browserExpect(page.locator(".feedback")).toContainText("Shorten it and send again");
   await browserExpect(page.getByRole("textbox", { name: "Message Tomo" })).toHaveValue("Keep this draft");
   expect(mockSdk.promptsBySession).toHaveLength(0);
-  // Accepted, but the answer is lost on the way back: the draft stays until the status is checked.
+  // Accepted, but the answer is lost on the way back: once the stream shows the message arrived,
+  // its text leaves the composer and there is nothing left to check (#1066).
   oversized = false;
   await page.getByRole("textbox", { name: "Message Tomo" }).fill("A single submission");
   await page.getByRole("button", { name: "Send", exact: true }).click();
-  await browserExpect(page.getByRole("button", { name: "Check message status" })).toBeVisible();
+  await browserExpect(page.getByText("The accepted reply.", { exact: true })).toBeVisible();
   expect(interceptedStatus).toBe(202);
-  await browserExpect(page.getByRole("textbox", { name: "Message Tomo" })).toHaveValue("A single submission");
-  // Asked a while after the end: the answer is still shown (its window starts at the check).
-  await browserExpect(page.getByText("The accepted reply.", { exact: true })).toBeVisible();
-  await page.waitForTimeout(2_600);
-  await page.getByRole("button", { name: "Check message status" }).click();
   await browserExpect(page.getByRole("textbox", { name: "Message Tomo" })).toHaveValue("");
+  await browserExpect(page.getByRole("button", { name: "Check message status" })).toHaveCount(0);
+  await page.waitForTimeout(500);
   expect(mockSdk.promptsBySession).toHaveLength(1);
-  await browserExpect(page.getByText("The accepted reply.", { exact: true })).toBeVisible();
-  // The owner asked, so the line answers (a plain finish is otherwise quiet), then settles.
-  await browserExpect(page.locator(".feedback")).toHaveText("Completed");
-  await browserExpect(page.locator(".feedback")).toHaveText("", { timeout: 5_000 });
 });
 
 it("keeps messaging operational when the optional web process dies", async () => {
@@ -554,6 +548,52 @@ it("an Enter that confirms an IME candidate (Safari order) does not send", async
   mockSdk.responseFn = () => "Got it.";
   await input.press("Enter");
   await browserExpect(page.getByText("Got it.", { exact: true })).toBeVisible();
+});
+
+/**
+ * The page's POST /messages reaches the daemon, but its answer is held until `releaseSend()`.
+ */
+async function holdSendAnswer() {
+  await page.evaluate(() => {
+    const real = window.fetch.bind(window);
+    const held = window as unknown as { releaseSend?: () => void };
+    window.fetch = async (input, init) => {
+      const path = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      if (init?.method !== "POST" || !path.endsWith("/api/v1/messages")) return real(input, init);
+      const response = await real(input, init);
+      await new Promise<void>((resolve) => { held.releaseSend = resolve; });
+      return response;
+    };
+  });
+}
+
+it("text typed while a send is out stays; what was sent leaves (#1066)", async () => {
+  mockSdk.responseFn = () => "Got it.";
+  await holdSendAnswer();
+  const input = page.getByRole("textbox", { name: "Message Tomo" });
+  await input.fill("first 第一");
+  await input.press("Enter");
+  await browserExpect.poll(() => mockSdk.promptsBySession.length).toBe(1);
+  // The next message, through an input method, before the send's answer comes.
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send("Input.imeSetComposition", { text: "di er", selectionStart: 5, selectionEnd: 5 });
+  await cdp.send("Input.insertText", { text: " 第二" });
+  await browserExpect(input).toHaveValue("first 第一 第二");
+  await page.evaluate(() => (window as unknown as { releaseSend: () => void }).releaseSend());
+  await browserExpect(input).toHaveValue("第二");
+  await browserExpect(page.locator(".message.user .markdown")).toHaveText(["first 第一"]);
+});
+
+it("sends what the field holds, even text committed after the last change React saw (#1066)", async () => {
+  mockSdk.responseFn = () => "Got it.";
+  const input = page.getByRole("textbox", { name: "Message Tomo" });
+  await input.fill("hello");
+  // A late input-method commit with no input event: the field is ahead of the draft.
+  await input.evaluate((el: HTMLTextAreaElement) => { Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(el, "hello 世界"); });
+  await input.press("Enter");
+  await browserExpect(page.getByText("Got it.", { exact: true })).toBeVisible();
+  await browserExpect(page.locator(".message.user .markdown")).toHaveText(["hello 世界"]);
+  await browserExpect(input).toHaveValue("");
 });
 
 it("renders channel images as thumbnails (never the path), keeps line breaks, and shows reply quotes", async () => {

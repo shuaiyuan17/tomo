@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 type QueryArgs = { options: Record<string, unknown> & { abortController: AbortController } };
 const { calls, fake } = vi.hoisted(() => ({
@@ -18,11 +18,18 @@ vi.mock("@anthropic-ai/claude-agent-sdk", () => ({
     })();
   },
 }));
-vi.mock("../src/agent/sdk-options.js", () => ({ buildSdkEnv: () => ({ PATH: "/bin" }) }));
+const envArgs = vi.hoisted(() => [] as Array<{ subscriptionProfile?: { name: string } }>);
+vi.mock("../src/agent/sdk-options.js", () => ({ buildSdkEnv: (o: { subscriptionProfile?: { name: string } }) => { envArgs.push(o); return { PATH: "/bin" }; } }));
+const routing = vi.hoisted(() => ({ monitor: undefined as unknown }));
+vi.mock("../src/agent/subscription-routing.js", async (importOriginal) => ({
+  ...await importOriginal<typeof import("../src/agent/subscription-routing.js")>(),
+  profileMonitorForModel: () => routing.monitor,
+}));
 vi.mock("../src/logger.js", () => ({ log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() } }));
 const { sdkForceSummarizer, summaryModels } = await import("../src/lcm/force-summarizer.js");
 const { resolveModelName } = await import("../src/models.js");
 const { forceSummaryLedgerRow } = await import("../src/usage/ledger.js");
+const { SubscriptionProfileMonitor } = await import("../src/agent/subscription-profiles.js");
 
 describe("force summarizer", () => {
   it("is a clean one-turn call, and reports what it cost for the usage ledger", async () => {
@@ -68,6 +75,30 @@ describe("force summarizer", () => {
       throw new Error("aborted");
     };
     await expect(sdkForceSummarizer({ model: "sonnet", timeoutMs: 10 })(stretch)).rejects.toThrow("aborted");
+  });
+});
+
+describe("force summarizer with subscription profiles on (failover off)", () => {
+  const stretch = { from: "a", to: "b", events: 3, label: "whole day x", text: "conversation" };
+  const monitorWith = (fullPrimary: boolean) => {
+    const monitor = new SubscriptionProfileMonitor([{ name: "primary", configDir: "/p" }, { name: "backup", configDir: "/b" }], {
+      read: async (p) => ({ fiveHour: { percent: p.name === "backup" ? 5 : 40 }, weekly: { percent: 10 } }),
+    });
+    if (fullPrimary) monitor.reject("primary", "five_hour", Date.now() + 3_600_000);
+    return monitor;
+  };
+  afterEach(() => { routing.monitor = undefined; envArgs.length = 0; calls.length = 0; });
+
+  it("summarizes on the account the conversation is bound to, not the least-used one", async () => {
+    routing.monitor = monitorWith(false);
+    await sdkForceSummarizer({ model: "sonnet", boundProfile: () => "primary" })(stretch);
+    expect(envArgs.at(-1)?.subscriptionProfile?.name).toBe("primary");
+  });
+
+  it("stays on the bound account even when it is full: the call fails there (the caller archives), never moves", async () => {
+    routing.monitor = monitorWith(true);
+    await sdkForceSummarizer({ model: "sonnet", boundProfile: () => "primary" })(stretch);
+    expect(envArgs.at(-1)?.subscriptionProfile?.name).toBe("primary");
   });
 });
 

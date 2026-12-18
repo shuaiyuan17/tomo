@@ -1161,6 +1161,22 @@ export class LiveSessionManager {
   }
 
   /**
+   * The Claude account `key`'s conversation is bound to, while that account is
+   * still configured: one removed or renamed in config no longer exists, and
+   * such a conversation is adopted like an unbound one. Read when a session is
+   * built, and by a forced compaction's summary call, which must run on the
+   * same account.
+   */
+  boundProfile(key: string): string | undefined {
+    const bound = this.profileBinding.get(key);
+    if (bound && !config.auth?.profiles?.some((p) => p.name === bound)) {
+      log.warn({ key, profile: bound }, "The conversation's Claude account is no longer configured; choosing another");
+      return undefined;
+    }
+    return bound;
+  }
+
+  /**
    * FORCED COMPACTION, step 0 (agent/force-compactor.ts): take the key away
    * from every turn, synchronously. Reserves the session's one rewrite slot
    * (`reserveForced`: refused while another compact holds it) and holds the
@@ -1517,12 +1533,7 @@ export class LiveSessionManager {
     const model = choice ? choice.model : this.deps.getModelOverride(key);
     const monitor = profileMonitorForModel(model);
     if (monitor) assertSharedProfileHistory(config.auth.profiles!, config.sdkSessionsDir);
-    let boundProfile = linkedId ? this.profileBinding.get(key) : undefined;
-    // An account removed or renamed in config no longer exists: such a conversation is adopted like an unbound one.
-    if (boundProfile && !config.auth?.profiles?.some((p) => p.name === boundProfile)) {
-      log.warn({ key, profile: boundProfile }, "The conversation's Claude account is no longer configured; choosing another");
-      boundProfile = undefined;
-    }
+    const boundProfile = linkedId ? this.boundProfile(key) : undefined;
     const profile = monitor ? await requireAvailableProfile(monitor, boundProfile) : undefined;
     // Only a conversation with no known account (first run after upgrade) may be moved by the CLI without failover.
     const allowAccountSwitch = !!profile && !!resumeId && (subscriptionFailoverEnabled() || boundProfile === undefined);

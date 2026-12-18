@@ -753,6 +753,7 @@ export class Agent {
         summarize: sdkForceSummarizer({
           model: config.lcm.forceCompactModel,
           signal,
+          boundProfile: () => this.liveSessionManager.boundProfile(key),
           // A separate CLI, outside LiveSession's recorder: its cost lands in
           // the usage ledger under the session it compacted.
           onUsage: (u) => {

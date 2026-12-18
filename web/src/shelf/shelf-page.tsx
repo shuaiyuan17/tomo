@@ -43,15 +43,21 @@ export const shelfFileUrl = (name: string) => `/api/v1/shelf/file?name=${encodeU
 /**
  * The route that shows a shelf PDF in the pane's iframe with the browser's
  * own viewer (src/web/http.ts shelfPdfCsp): only for a file whose bytes are a
- * PDF, only to an iframe of this page.
+ * PDF, only to an iframe of this page. Sandboxed, but for Safari (`webkit`),
+ * whose viewer shows nothing in a sandboxed document. Fetched (with the API
+ * header) it only says whether there is a PDF to frame: 204 or 404.
  */
-export const shelfPdfUrl = (name: string) => `/api/v1/shelf/pdf?name=${encodeURIComponent(name)}`;
+export const shelfPdfUrl = (name: string, webkit = false) => `/api/v1/shelf/pdf?name=${encodeURIComponent(name)}${webkit ? "&viewer=webkit" : ""}`;
+/** Safari, on a Mac or not (Apple's WebKit); every other engine's viewer works sandboxed. */
+const isWebKit = () => navigator.vendor === "Apple Computer, Inc.";
 /**
- * Where a PDF is not framed: a touch screen. iPadOS Safari draws only a
- * framed PDF's first page (seen in Safari on iPadOS 27), and Chrome on
- * Android has no viewer to frame. There the pane offers the new tab instead.
+ * Where a PDF is not framed: a touch screen, since iPadOS Safari draws only a
+ * framed PDF's first page (seen in Safari on iPadOS 27) and Chrome on Android
+ * has no viewer to frame; and a browser whose viewer is off (it would
+ * download the file on each pick). There the pane offers the new tab.
  */
 const NO_PDF_FRAME_QUERY = "(pointer: coarse)";
+
 /**
  * The iframe's sandbox. The response carries the same one in its CSP; never
  * allow-same-origin, which would hand the page the app's origin (its cookie,
@@ -419,19 +425,20 @@ function PaneContent({ ref, item, expanded, onExpanded }: { ref: Ref<HTMLElement
   const iconLabel = expanded ? t("pane.collapse") : t("pane.expand");
   const toggle = useRef<HTMLButtonElement>(null);
   useEffect(() => { if (expanded) toggle.current?.focus(); }, [expanded]);
-  const framesPdf = !useMediaQuery(NO_PDF_FRAME_QUERY);
+  const framesPdf = !useMediaQuery(NO_PDF_FRAME_QUERY) && navigator.pdfViewerEnabled !== false;
+  const pdf = usePdfCheck(item, item.kind === "pdf" && framesPdf);
   let content;
   if (item.kind === "page") {
     content = <iframe key={`${item.name}:${item.updatedAt}`} src={url} title={item.title} sandbox={SHELF_FRAME_SANDBOX} referrerPolicy="no-referrer" data-testid="shelf-frame"
       className="size-full rounded-xl border bg-white shadow-xs" />;
-  } else if (item.kind === "pdf" && framesPdf) {
+  } else if (item.kind === "pdf" && framesPdf && pdf === "pdf") {
     // The browser's own viewer, from the PDF route. No sandbox attribute: no browser shows a PDF in a
-    // sandboxed frame. The route serves only bytes that are a PDF, as application/pdf, so this frame
-    // never holds a page of the app's origin (src/web/http.ts shelfPdfCsp).
-    content = <iframe key={`${item.name}:${item.updatedAt}`} src={shelfPdfUrl(item.name)} title={item.title} referrerPolicy="no-referrer" data-testid="shelf-pdf"
+    // sandboxed frame; the response's CSP sandboxes it where the viewer allows (src/web/http.ts shelfPdfCsp).
+    content = <iframe key={`${item.name}:${item.updatedAt}`} src={shelfPdfUrl(item.name, isWebKit())} title={item.title} referrerPolicy="no-referrer" data-testid="shelf-pdf"
       className="size-full rounded-xl border bg-muted/30 shadow-xs" />;
-  } else if (reads && read.state !== "ready") {
-    content = <p className={cn("m-0 p-4 text-[13px]", read.state === "failed" ? "text-destructive" : "text-muted-foreground")}>{read.state === "failed" ? t("failed") : t("pane.loading")}</p>;
+  } else if ((reads && read.state !== "ready") || (item.kind === "pdf" && framesPdf && pdf !== "other")) {
+    const failed = reads ? read.state === "failed" : pdf === "failed";
+    content = <p className={cn("m-0 p-4 text-[13px]", failed ? "text-destructive" : "text-muted-foreground")}>{failed ? t("failed") : t("pane.loading")}</p>;
   } else if (read.state === "ready" && read.picture) {
     content = <div className="grid size-full place-items-center overflow-auto rounded-xl border bg-muted/30 p-4"><img src={read.picture} alt={item.title} className="max-h-full max-w-full object-contain" /></div>;
   } else if (read.state === "ready") {
@@ -444,9 +451,9 @@ function PaneContent({ ref, item, expanded, onExpanded }: { ref: Ref<HTMLElement
     const Icon = ICONS[item.kind];
     content = <div className={cn(card, "flex size-full flex-col items-center justify-center gap-3 p-6 text-center")}>
       <span className={cn("grid size-12 place-items-center rounded-xl", TINTS[item.kind])} aria-hidden="true"><Icon className="size-6" strokeWidth={1.75} /></span>
-      <p className="m-0 text-[13px] text-muted-foreground">{item.kind === "pdf" ? item.name : t("pane.noPreview")}</p>
-      {item.kind === "pdf"
-        ? <Button variant="outline" size="sm" onClick={() => void file.open()}><ExternalLink strokeWidth={1.75} />{t("pane.newTabLabel", { name: item.name })}</Button>
+      <p className="m-0 text-[13px] text-muted-foreground">{item.kind === "pdf" && !framesPdf ? item.name : t("pane.noPreview")}</p>
+      {item.kind === "pdf" && !framesPdf
+        ? <Button variant="outline" size="sm" aria-label={t("pane.newTabLabel", { name: item.name })} onClick={() => void file.open()}><ExternalLink strokeWidth={1.75} />{t("pane.newTab")}</Button>
         : <Button variant="outline" size="sm" onClick={() => void file.download()}><Download strokeWidth={1.75} />{t("download", { name: item.name })}</Button>}
     </div>;
   }
@@ -461,7 +468,7 @@ function PaneContent({ ref, item, expanded, onExpanded }: { ref: Ref<HTMLElement
       </div>
       <Button ref={toggle} variant="outline" size="sm" aria-pressed={expanded} onClick={() => onExpanded(!expanded)}>
         {expanded ? <Minimize2 strokeWidth={1.75} /> : <Maximize2 strokeWidth={1.75} />}{iconLabel}</Button>
-      {item.kind === "pdf" && framesPdf && <Button variant="outline" size="sm" aria-label={t("pane.newTabLabel", { name: item.name })} onClick={() => void file.open()}>
+      {item.kind === "pdf" && framesPdf && pdf === "pdf" && <Button variant="outline" size="sm" aria-label={t("pane.newTabLabel", { name: item.name })} onClick={() => void file.open()}>
         <ExternalLink strokeWidth={1.75} />{t("pane.newTab")}</Button>}
       <Button variant="outline" size="sm" aria-label={t("download", { name: item.name })} onClick={() => void file.download()}>
         <Download strokeWidth={1.75} />{t("pane.download")}</Button>
@@ -469,6 +476,27 @@ function PaneContent({ ref, item, expanded, onExpanded }: { ref: Ref<HTMLElement
     <div className="min-h-0 flex-1">{content}</div>
     {!expanded && <p className="m-0 truncate text-[11.5px] text-muted-foreground">shelf/{item.name} · {formatSize(item.size)}</p>}
   </section>;
+}
+
+/**
+ * Whether the PDF route has a PDF to frame for this item (it asks before the frame does, so a file named
+ * .pdf that is not one, or one gone since the list, gets the no-preview card and not a browser error page).
+ */
+function usePdfCheck(item: WebShelfItem, wanted: boolean): "checking" | "pdf" | "other" | "failed" {
+  const [state, setState] = useState<"checking" | "pdf" | "other" | "failed">("checking");
+  useEffect(() => {
+    if (!wanted) return;
+    let live = true;
+    setState("checking");
+    void (async () => {
+      try {
+        const response = await fetch(shelfPdfUrl(item.name), { credentials: "same-origin", headers: { "x-tomo-request": "1" } });
+        if (live) setState(response.status === 204 ? "pdf" : response.status === 404 ? "other" : "failed");
+      } catch { if (live) setState("failed"); }
+    })();
+    return () => { live = false; };
+  }, [item.name, item.updatedAt, wanted]);
+  return state;
 }
 
 type ShelfRead = { state: "loading" | "failed" } | { state: "ready"; text?: string; truncated?: boolean; picture?: string };

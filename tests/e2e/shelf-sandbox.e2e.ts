@@ -151,13 +151,14 @@ it("a file named .pdf is never run as a page in the app's origin by the PDF rout
   });
   const served = (name: string) => page.waitForResponse((r) => r.url().includes(`/api/v1/shelf/pdf?name=${name}`));
   const renamed = served("renamed.pdf");
-  const polyglot = served("polyglot.pdf");
-  for (const [name, id] of [["renamed.pdf", "renamed"], ["polyglot.pdf", "polyglot"]] as const) {
-    await page.evaluate(([src, frameId]) => {
+  // Unsandboxed, as Safari gets it: only the content type and nosniff stand between it and the app's origin.
+  const polyglot = page.waitForResponse((r) => r.url().includes("/api/v1/shelf/pdf?name=polyglot.pdf&viewer=webkit"));
+  for (const [src, id] of [["renamed.pdf", "renamed"], ["polyglot.pdf&viewer=webkit", "polyglot"]] as const) {
+    await page.evaluate(([url, frameId]) => {
       const bare = document.createElement("iframe");
-      bare.id = frameId; bare.src = src;
+      bare.id = frameId; bare.src = url;
       document.body.append(bare);
-    }, [`/api/v1/shelf/pdf?name=${encodeURIComponent(name)}`, id] as const);
+    }, [`/api/v1/shelf/pdf?name=${src}`, id] as const);
   }
   expect((await renamed).status()).toBe(404);
   const pdf = await polyglot;

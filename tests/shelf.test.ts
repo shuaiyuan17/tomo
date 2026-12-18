@@ -199,9 +199,14 @@ describe("the Shelf routes", () => {
     expect(response.headers["content-disposition"]).toBe(contentDisposition("报告 (v2).pdf", "inline"));
     expect(String(response.headers["content-disposition"])).toMatch(/^inline; /);
     expect(response.headers["cache-control"]).toBe("no-store");
-    // Word for word: no sandbox (Safari's viewer refuses one), nothing allowed to load or run, framed only by the app.
-    expect(response.headers["content-security-policy"]).toBe(`default-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors ${web.base}`);
+    // Word for word: sandboxed (Chrome's and Firefox's viewers accept it), nothing allowed to load or run, framed only by the app.
+    expect(response.headers["content-security-policy"]).toBe(`sandbox; default-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors ${web.base}`);
     expect(response.headers["content-security-policy"]).toBe(shelfPdfCsp(web.base));
+    // Safari's viewer shows nothing sandboxed: for it alone the same, without the sandbox.
+    const webkit = await web.get(`/api/v1/shelf/pdf?name=${encodeURIComponent("报告 (v2).pdf")}&viewer=webkit`, IFRAME);
+    expect(webkit.status).toBe(200);
+    expect(webkit.headers["content-type"]).toBe("application/pdf");
+    expect(webkit.headers["content-security-policy"]).toBe(`default-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors ${web.base}`);
   });
 
   it("never serves anything but a real PDF in the app's origin: an HTML file named .pdf is refused", async () => {
@@ -215,9 +220,13 @@ describe("the Shelf routes", () => {
     put("real-but-named.txt", PDF);
     put("upper.PDF", PDF);
     for (const name of ["evil.pdf", "leading-space.pdf", "bom.pdf", "short.pdf", "empty.pdf", "page.html", "real-but-named.txt"]) {
-      const response = await pdf(name);
-      expect({ name, status: response.status, type: response.headers["content-type"], text: response.text })
-        .toEqual({ name, status: 404, type: "application/json; charset=utf-8", text: JSON.stringify({ error: "shelf_file_not_found" }) });
+      for (const query of ["", "&viewer=webkit"]) {
+        const response = await web.get(`/api/v1/shelf/pdf?name=${encodeURIComponent(name)}${query}`, IFRAME);
+        expect({ name, query, status: response.status, type: response.headers["content-type"], text: response.text })
+          .toEqual({ name, query, status: 404, type: "application/json; charset=utf-8", text: JSON.stringify({ error: "shelf_file_not_found" }) });
+      }
+      // The page's own check before it frames one says the same.
+      expect((await pdf(name, {})).status).toBe(404);
     }
     // The extension's case does not matter; the bytes do.
     expect((await pdf("upper.PDF")).status).toBe(200);
@@ -238,8 +247,9 @@ describe("the Shelf routes", () => {
     expect((await pdf("doc.pdf", { ...IFRAME, "sec-fetch-mode": "no-cors" })).status).toBe(403);
     // A top-level visit (a new tab, a link from elsewhere) is not an iframe: refused like any API read without the header.
     expect((await pdf("doc.pdf", { "x-tomo-request": undefined, "sec-fetch-dest": "document", "sec-fetch-mode": "navigate", "sec-fetch-site": "same-origin" })).status).toBe(403);
-    // Nor is the page's own fetch, which reads the bytes from /shelf/file instead.
-    expect((await pdf("doc.pdf", {})).status).toBe(404);
+    // The page's own fetch only learns that there is a PDF to frame, never its bytes (those come from /shelf/file).
+    const check = await pdf("doc.pdf", {});
+    expect({ status: check.status, text: check.text }).toEqual({ status: 204, text: "" });
     expect((await pdf("doc.pdf")).status).toBe(200);
   });
 

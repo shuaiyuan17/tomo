@@ -286,7 +286,7 @@ A voice message you send (an iMessage audio message, a Telegram voice message or
 - iMessage: a native audio message bubble, through imsg's `send.attachment` with `audio: true` (imsg 0.22 or later and the IMCore bridge, `imsg launch`). Without the bridge it goes as an ordinary audio attachment.
 - Telegram: a voice message (`sendVoice`), Ogg/Opus when `ffmpeg` is installed, otherwise M4A, which Telegram also plays as a voice message.
 - Web and the iOS app: an audio file in the reply.
-- Groups: the same, when the message Tomo answers is a voice message, never for the rest of the group's chatter.
+- Groups: only when `voice.replyInGroups` is `true` (off by default), and then only when the message Tomo answers is a voice message, never for the rest of the group's chatter.
 
 ## Steering
 

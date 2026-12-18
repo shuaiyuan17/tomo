@@ -195,6 +195,15 @@ describe("createVoiceReplier", () => {
     expect(sendVoice.mock.calls.map((c) => c[0])).toEqual(["1", "-100"]);
   });
 
+  it("keeps the two switches apart: voice.reply off and voice.replyInGroups on speaks in a group only", async () => {
+    const s = synth("/tmp/r.m4a");
+    const sendVoice = vi.fn(async (_chatId: string, _audio: string) => {});
+    const replier = createVoiceReplier(s, () => ({ language: "en-US", reply: false, replyInGroups: true }));
+    expect(await replier({ channel: { name: "telegram", sendVoice }, chatId: "1", isGroup: false }, "hi")).toBeNull();
+    expect(await replier({ channel: { name: "telegram", sendVoice }, chatId: "-100", isGroup: true }, "hi")).toBe("/tmp/r.m4a");
+    expect(sendVoice.mock.calls.map((c) => c[0])).toEqual(["-100"]);
+  });
+
   it("keeps a group's voice reply short", async () => {
     const s = synth("/tmp/r.m4a");
     const long = Array.from({ length: 40 }, () => "This is a fairly long sentence for the group.").join(" ");

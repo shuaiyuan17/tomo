@@ -113,21 +113,24 @@ export function Study({ page, onPage, session, reload, inert, mutator, focus, cr
         <Button variant="ghost" size="icon" className="mb-1 size-8 shrink-0 rounded-lg text-muted-foreground max-phone:size-9 pointer-coarse:size-9 hover:bg-foreground/[0.07] hover:text-foreground [&_svg:not([class*='size-'])]:size-4" aria-label={t("refresh")} onClick={triggerRefresh}><RefreshCw strokeWidth={1.75} className={cn(refreshing && "animate-spin")} onAnimationIteration={() => { if (spinAgain.current) spinAgain.current = false; else setRefreshing(false); }} /></Button>
       </Tip>
       </div>
-      <div ref={panelRef} {...intro} className={cn("min-h-0 flex-1 overflow-y-auto pt-5 pb-10 [scrollbar-color:var(--scrollbar)_transparent] [scrollbar-width:thin]", intro.className)} role="tabpanel" aria-label={studyLabel(page)}>
-        <div key={page} className={arrivingPage === page ? "view-fade" : undefined}
-          onAnimationEnd={(event) => { if (event.animationName === "view-fade" && event.target === event.currentTarget) settlePage(); }}>
-          {page === "todos" && <Todos reload={key} />}
-          {page === "memory" && <Memory reload={key} focus={focus ?? null} />}
-          {page === "context" && <Context session={session} reload={key} />}
-          {page === "model" && <ModelPage session={session} reload={key} mutator={mutator} />}
-          {page === "cost" && <CostPage reload={key} focus={focus ?? null} />}
-          {page === "cron" && <Cron reload={key + cronRevision} mutator={mutator} focus={focus ?? null} />}
-          {page === "mcp" && <Mcp reload={key} mutator={mutator} ownerId={mutator.bootstrap?.ownerId} />}
-          {page === "skills" && <Skills reload={key} />}
-          {page === "machine" && <Machine reload={key} />}
-          {page === "groups" && <Groups reload={key} mutator={mutator} focus={focus ?? null} />}
-          {page === "config" && <Config reload={key} mutator={mutator} />}
+      <div className="relative flex min-h-0 flex-1 flex-col">
+        <div ref={panelRef} {...intro} className={cn("min-h-0 flex-1 overflow-y-auto pt-5 pb-10 [scrollbar-color:var(--scrollbar)_transparent] [scrollbar-width:thin]", intro.className)} role="tabpanel" aria-label={studyLabel(page)}>
+          <div key={page} className={arrivingPage === page ? "view-fade" : undefined}
+            onAnimationEnd={(event) => { if (event.animationName === "view-fade" && event.target === event.currentTarget) settlePage(); }}>
+            {page === "todos" && <Todos reload={key} />}
+            {page === "memory" && <Memory reload={key} focus={focus ?? null} />}
+            {page === "context" && <Context session={session} reload={key} />}
+            {page === "model" && <ModelPage session={session} reload={key} mutator={mutator} />}
+            {page === "cost" && <CostPage reload={key} focus={focus ?? null} />}
+            {page === "cron" && <Cron reload={key + cronRevision} mutator={mutator} focus={focus ?? null} />}
+            {page === "mcp" && <Mcp reload={key} mutator={mutator} ownerId={mutator.bootstrap?.ownerId} />}
+            {page === "skills" && <Skills reload={key} />}
+            {page === "machine" && <Machine reload={key} />}
+            {page === "groups" && <Groups reload={key} mutator={mutator} focus={focus ?? null} />}
+            {page === "config" && <Config reload={key} mutator={mutator} />}
+          </div>
         </div>
+        <div aria-hidden="true" className="pointer-events-none absolute top-0 right-2 left-0 h-4 bg-linear-to-t from-transparent to-background" />
       </div>
     </Tabs>
   </main>;

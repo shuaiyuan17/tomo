@@ -4,7 +4,7 @@
  * are the same height and (both columns ending 1rem above the bottom)
  * share a bottom edge. Change these together, never one bar alone.
  */
-export const COMPOSER_FORM = "flex items-end gap-1 rounded-[14px] border bg-card p-1.5 shadow-xs transition-[border-color,box-shadow] focus-within:border-muted-foreground/50 focus-within:shadow-md";
+export const COMPOSER_FORM = "flex items-end gap-1 rounded-2xl border bg-card p-1.5 shadow-(--shadow-card) transition-[border-color,box-shadow] focus-within:border-primary/45 focus-within:ring-[3px] focus-within:ring-primary/10 focus-within:shadow-(--shadow-float)";
 /**
  * The field: one line is as tall as the buttons beside it (size-9), its line
  * box set in pixels with equal padding above and below, so the placeholder

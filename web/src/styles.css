@@ -62,6 +62,10 @@
   --input: #dbd1bd;
   /* Scrollbar thumbs: the border's colour on paper; in the dark a step brighter than the (receding) hairlines, so a thin bar stays findable. */
   --scrollbar: #dbd1bd;
+  /* Warm paper elevation: cards, floating pills/composer, and modal dialogs. */
+  --shadow-card: 0 1px 2px 0 rgb(74 52 28 / 0.06), 0 1px 3px -1px rgb(74 52 28 / 0.04);
+  --shadow-float: 0 8px 22px -6px rgb(74 52 28 / 0.16), 0 2px 6px -2px rgb(74 52 28 / 0.1);
+  --shadow-modal: 0 20px 48px -12px rgb(74 52 28 / 0.26), 0 4px 12px -4px rgb(74 52 28 / 0.14);
   --ring: #526346;
   --shimmer-base: #70665d;
   --shimmer-glint: #c3cfaf;
@@ -105,6 +109,9 @@
   --border: #342f2a;
   --input: #494138;
   --scrollbar: #4e463c;
+  --shadow-card: inset 0 1px 0 rgb(255 248 235 / 0.04), 0 1px 2px 0 rgb(0 0 0 / 0.28);
+  --shadow-float: inset 0 1px 0 rgb(255 248 235 / 0.06), 0 8px 24px -6px rgb(0 0 0 / 0.48), 0 2px 6px -2px rgb(0 0 0 / 0.35);
+  --shadow-modal: inset 0 1px 0 rgb(255 248 235 / 0.07), 0 24px 56px -12px rgb(0 0 0 / 0.65), 0 4px 14px -4px rgb(0 0 0 / 0.45);
   --ring: #c9a97a;
   --shimmer-base: #6f675c;
   --shimmer-glint: #fbf6ec;
@@ -147,6 +154,9 @@
     --border: #342f2a;
     --input: #494138;
     --scrollbar: #4e463c;
+  --shadow-card: inset 0 1px 0 rgb(255 248 235 / 0.04), 0 1px 2px 0 rgb(0 0 0 / 0.28);
+  --shadow-float: inset 0 1px 0 rgb(255 248 235 / 0.06), 0 8px 24px -6px rgb(0 0 0 / 0.48), 0 2px 6px -2px rgb(0 0 0 / 0.35);
+  --shadow-modal: inset 0 1px 0 rgb(255 248 235 / 0.07), 0 24px 56px -12px rgb(0 0 0 / 0.65), 0 4px 14px -4px rgb(0 0 0 / 0.45);
     --ring: #c9a97a;
     --shimmer-base: #6f675c;
     --shimmer-glint: #fbf6ec;
@@ -267,6 +277,9 @@ html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
 .dark :is([data-slot="popover-content"], [data-slot="dropdown-menu-content"], [data-slot="dropdown-menu-sub-content"]) {
   box-shadow: inset 0 1px 0 rgb(255 248 235 / 0.06), 0 12px 32px -8px rgb(0 0 0 / 0.55), 0 2px 8px -2px rgb(0 0 0 / 0.4);
 }
+[data-slot="card"] { box-shadow: var(--shadow-card); }
+[data-slot="jump-to-latest"] { box-shadow: var(--shadow-float); }
+[data-slot="command-dialog"], [data-slot="alert-dialog-content"] { box-shadow: var(--shadow-modal); }
 
 @layer components {
   /* Eyebrow: the small mono caps used for section labels. */
@@ -284,6 +297,18 @@ html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
   }
   @media (prefers-reduced-motion: reduce) {
     .shimmer, [data-slot="trace-line"][data-status="running"] > [data-slot="trace-title"] { color: var(--shimmer-base); background: none; }
+  }
+
+  /* Skeleton placeholders: a quiet paper shimmer in the same rhythm as Trace, still under reduced motion. */
+  [data-slot="skeleton"] {
+    background-color: color-mix(in srgb, var(--foreground) 6%, transparent);
+    background-image: linear-gradient(100deg, transparent 25%, color-mix(in srgb, var(--foreground) 6%, transparent) 50%, transparent 75%);
+    background-size: 240% 100%;
+    background-repeat: no-repeat;
+    animation: shimmer 1.8s linear infinite;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    [data-slot="skeleton"] { background-image: none; }
   }
 
   /* The halo round a running row's dot (status-mark.tsx). Under reduced motion it stays, still:
@@ -325,6 +350,7 @@ html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
   .markdown table { @apply my-4 block w-fit max-w-full overflow-x-auto rounded-xl border border-separate border-spacing-0 bg-card/50 text-[0.9em] leading-normal; scrollbar-width: thin; scrollbar-color: var(--scrollbar) transparent; }
   .markdown td, .markdown th { @apply border-0 border-r border-b px-3 py-1.5 text-left align-top; overflow-wrap: normal; }
   .markdown tr > :last-child { @apply border-r-0; }
+  .markdown tbody tr { @apply transition-colors hover:bg-foreground/[0.025]; }
   .markdown tbody tr:last-child > td { @apply border-b-0; }
   .markdown th { @apply bg-foreground/[0.04] font-semibold; }
   .markdown blockquote { @apply my-4 border-l-2 border-primary/40 pl-4 text-muted-foreground; }

@@ -135,7 +135,7 @@ function AlertDialogLayer({
       initial={entrance({ opacity: 0 })}
       animate={{ opacity: 1, transition: FADE.in }}
       exit={{ opacity: 0, transition: FADE.out }}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 data-[state=closed]:pointer-events-none"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-[#1a1612]/40 p-4 backdrop-blur-[2px] dark:bg-black/55 data-[state=closed]:pointer-events-none"
     >
       <m.div
         ref={dialogRef}

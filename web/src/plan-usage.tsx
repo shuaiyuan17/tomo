@@ -131,6 +131,6 @@ function UsageRow({ title, window, now, compact }: { title: string; window: WebU
       <span className={cn("text-[13px] tabular-nums", warn ? "font-medium text-warn" : "text-muted-foreground")}>{window.percent === null ? "—" : formatNumber(Math.round(window.percent) / 100, { style: "percent" })}</span>
     </div>
     {window.percent !== null && <Progress max={100} value={Math.min(100, Math.max(0, window.percent))} aria-label={t("usage.rowLabel", { title })}
-      className={cn("h-1.5 bg-border", warn && "[&>[data-slot=progress-indicator]]:bg-warn")} />}
+      className={cn("h-1.5 bg-foreground/[0.08]", warn && "[&>[data-slot=progress-indicator]]:bg-warn")} />}
   </div>;
 }

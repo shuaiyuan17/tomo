@@ -104,7 +104,7 @@ function OwnBubble({ receipts, receipt, agent, className, children }: { receipts
     {receipts && <ReadReceiptMark receipt={receipt} agent={agent} />}</div>;
 }
 
-const bubblePadding = "min-w-0 rounded-2xl bg-secondary py-3.5 pr-7 pl-5 max-phone:py-3 max-phone:pr-6 max-phone:pl-4";
+const bubblePadding = "min-w-0 rounded-2xl bg-secondary py-3.5 pr-7 pl-5 ring-1 ring-foreground/[0.045] ring-inset max-phone:py-3 max-phone:pr-6 max-phone:pl-4";
 /** A participant's bubble in a group: under its header, on the left. */
 const userBubble = cn(bubblePadding, "rounded-tl-md");
 /** The owner's bubble on the right, its small corner at the bottom right (toward the meta line under it). */

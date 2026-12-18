@@ -113,32 +113,35 @@ export function TasksPanel({ tasks, sessions, onClose, footer, control, subsessi
     {ambient && <label className="mb-2.5 flex cursor-pointer items-center justify-between gap-2 px-2.5 text-[11.5px] text-muted-foreground">
       <span>{view.hiddenAmbient ? t("watchersCount", { count: view.hiddenAmbient }) : t("watchers")}</span>
       <Switch size="sm" checked={showAmbient} onCheckedChange={setShowAmbient} /></label>}
-    <div ref={listGutter} className={cn("min-h-0 flex-1 overflow-y-auto focus-visible:outline-offset-0", RAIL_SCROLL)} tabIndex={0} aria-label={t("list")}>
-      {sections.length === 0 ? <Empty className="mx-1 my-2 border-dashed bg-transparent px-4 py-6 shadow-none">
-        <EmptyHeader>
-          <EmptyMedia variant="icon" className="size-8 rounded-lg [&_svg:not([class*='size-'])]:size-4"><ListChecks strokeWidth={1.75} /></EmptyMedia>
-          <EmptyDescription className="text-[12.5px]">{t("empty")}</EmptyDescription>
-        </EmptyHeader>
-      </Empty>
-        : sections.map((group) => group === "subsessions" ? <div className="[&+&]:mt-4" key="subsessions" data-testid="subsessions">
-          <GroupHeading>{t("subsession.group")}</GroupHeading>
-          <ul className="m-0 list-none space-y-0.5 p-0">
-            {subs.shown.map((task) => <SubsessionCard key={task.id} task={task} onOpen={() => setOpenedSub(task.id)} />)}
-            {subs.earlier.length > 0 && <li><button type="button" data-press="row" data-testid="subsessions-earlier" aria-expanded={showEarlier} onClick={() => setShowEarlier((old) => !old)}
-              className={FOLD_ROW}>
-              <ChevronRight aria-hidden="true" className={cn("size-3.5 shrink-0 transition-transform", showEarlier && "rotate-90")} />{t("subsession.earlier", { count: subs.earlier.length, n: formatNumber(subs.earlier.length) })}</button>
-              <Collapsible open={showEarlier}><CollapsibleContent>
-                <ul className="m-0 mt-0.5 list-none space-y-0.5 p-0">
-                  {subs.earlier.map((task) => <SubsessionCard key={task.id} task={task} onOpen={() => setOpenedSub(task.id)} />)}
-                </ul>
-              </CollapsibleContent></Collapsible></li>}
-          </ul>
-        </div> : <div className="[&+&]:mt-4" key={group.sessionId}>
-          <GroupHeading tag={group.kind === "group" ? t("groupTag") : undefined}>{group.title}</GroupHeading>
-          <GroupRows sessionId={group.sessionId} rows={group.rows} openFolds={openFolds} setOpenFolds={setOpenFolds}
-            onOpen={handleOpenTask} />
-        </div>)}
-      {footer}
+    <div className="relative flex min-h-0 flex-1 flex-col">
+      <div ref={listGutter} className={cn("min-h-0 flex-1 overflow-y-auto pt-1 focus-visible:outline-offset-0", RAIL_SCROLL)} tabIndex={0} aria-label={t("list")}>
+        {sections.length === 0 ? <Empty className="mx-1 my-2 border-dashed bg-transparent px-4 py-6 shadow-none">
+          <EmptyHeader>
+            <EmptyMedia variant="icon" className="size-8 rounded-lg [&_svg:not([class*='size-'])]:size-4"><ListChecks strokeWidth={1.75} /></EmptyMedia>
+            <EmptyDescription className="text-[12.5px]">{t("empty")}</EmptyDescription>
+          </EmptyHeader>
+        </Empty>
+          : sections.map((group) => group === "subsessions" ? <div className="[&+&]:mt-4" key="subsessions" data-testid="subsessions">
+            <GroupHeading>{t("subsession.group")}</GroupHeading>
+            <ul className="m-0 list-none space-y-0.5 p-0">
+              {subs.shown.map((task) => <SubsessionCard key={task.id} task={task} onOpen={() => setOpenedSub(task.id)} />)}
+              {subs.earlier.length > 0 && <li><button type="button" data-press="row" data-testid="subsessions-earlier" aria-expanded={showEarlier} onClick={() => setShowEarlier((old) => !old)}
+                className={FOLD_ROW}>
+                <ChevronRight aria-hidden="true" className={cn("size-3.5 shrink-0 transition-transform", showEarlier && "rotate-90")} />{t("subsession.earlier", { count: subs.earlier.length, n: formatNumber(subs.earlier.length) })}</button>
+                <Collapsible open={showEarlier}><CollapsibleContent>
+                  <ul className="m-0 mt-0.5 list-none space-y-0.5 p-0">
+                    {subs.earlier.map((task) => <SubsessionCard key={task.id} task={task} onOpen={() => setOpenedSub(task.id)} />)}
+                  </ul>
+                </CollapsibleContent></Collapsible></li>}
+            </ul>
+          </div> : <div className="[&+&]:mt-4" key={group.sessionId}>
+            <GroupHeading tag={group.kind === "group" ? t("groupTag") : undefined}>{group.title}</GroupHeading>
+            <GroupRows sessionId={group.sessionId} rows={group.rows} openFolds={openFolds} setOpenFolds={setOpenFolds}
+              onOpen={handleOpenTask} />
+          </div>)}
+        {footer}
+      </div>
+      <div aria-hidden="true" className="pointer-events-none absolute top-0 right-2 left-0 h-3 bg-linear-to-t from-transparent to-background" />
     </div>
   </section>;
 }

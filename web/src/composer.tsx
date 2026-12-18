@@ -405,7 +405,7 @@ export const Composer = memo(function Composer({ handle, store, session, session
           className="size-7 shrink-0 rounded-full text-muted-foreground hover:text-foreground"><X className="size-3.5" strokeWidth={2} /></Button>
       </Tip></div>}</Reveal>
     <form ref={form} onSubmit={(e) => void send(e)} className={cn("composer relative isolate", COMPOSER_FORM)}>
-      <span ref={frame} aria-hidden="true" data-slot="composer-frame" className="pointer-events-none invisible absolute -inset-px -z-10 rounded-[14px] border border-inherit bg-card" />
+      <span ref={frame} aria-hidden="true" data-slot="composer-frame" className="pointer-events-none invisible absolute -inset-px -z-10 rounded-2xl border border-inherit bg-card" />
       <input ref={fileInput} type="file" {...(filesOn ? {} : { accept: IMAGE_ACCEPT })} multiple hidden
         onChange={(e) => { attachments.add(Array.from(e.target.files ?? [])); e.target.value = ""; input.current?.focus(); }} />
       <Tip label={filesOn ? i18n.t("chat:composer.attachFilesTitle") : uploadsOn ? i18n.t("chat:composer.attachImagesTitle") : i18n.t("chat:composer.uploadsOff")}>

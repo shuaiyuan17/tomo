@@ -48,6 +48,18 @@ export function filterCommands(items: readonly CommandItem[], query: string): Co
   });
 }
 
+/** Highlights matched query terms inside a command label without altering its textContent. */
+function highlightMatch(label: string, query: string): ReactNode {
+  const terms = query.trim().split(/\s+/).filter(Boolean);
+  if (!terms.length) return label;
+  const pattern = new RegExp(`(${terms.map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})`, "gi");
+  const parts = label.split(pattern);
+  if (parts.length === 1) return label;
+  return parts.map((part, i) => i % 2 === 1
+    ? <mark key={i} className="rounded-[3px] bg-primary/15 font-medium text-foreground">{part}</mark>
+    : part);
+}
+
 export interface CommandPaletteProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -187,7 +199,7 @@ function CommandPaletteDialog({
   return (
     <m.div data-slot="command-overlay" data-state={open ? "open" : "closed"} onClick={close}
       initial={entrance({ opacity: 0 })} animate={{ opacity: 1, transition: FADE.in }} exit={{ opacity: 0, transition: FADE.out }}
-      className="fixed inset-0 z-50 flex items-start justify-center bg-black/45 px-4 pt-[min(16vh,120px)] pb-6 data-[state=closed]:pointer-events-none">
+      className="fixed inset-0 z-50 flex items-start justify-center bg-[#1a1612]/40 px-4 pt-[min(16vh,120px)] pb-6 backdrop-blur-[2px] dark:bg-black/50 data-[state=closed]:pointer-events-none">
       <m.div ref={dialogRef} role="dialog" aria-modal="true" aria-label={t("command.trigger")}
         data-slot="command-dialog" data-state={open ? "open" : "closed"}
         onClick={(e) => e.stopPropagation()} {...cardMotion()}
@@ -222,8 +234,8 @@ function CommandPaletteDialog({
                   onClick={item.onSelect}
                   className={cn("flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-[13px] transition-colors",
                     selected ? "bg-accent text-accent-foreground" : "text-foreground/85 hover:bg-accent/60")}>
-                  <span className="flex size-5 shrink-0 items-center justify-center text-muted-foreground" aria-hidden="true">{item.icon}</span>
-                  <span className="min-w-0 flex-1 truncate">{item.label}</span>
+                  <span className={cn("flex size-5 shrink-0 items-center justify-center transition-colors", selected ? "text-foreground" : "text-muted-foreground")} aria-hidden="true">{item.icon}</span>
+                  <span className="min-w-0 flex-1 truncate">{highlightMatch(item.label, query)}</span>
                   {item.badge && <Badge variant="outline" className="rounded-md text-[11px] font-normal text-muted-foreground">{item.badge}</Badge>}
                   {item.active && <Check className="size-3.5 shrink-0 text-primary" strokeWidth={2} aria-hidden="true" />}
                 </button>;

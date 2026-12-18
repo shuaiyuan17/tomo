@@ -251,14 +251,14 @@ function Thumbnail({ src, sticker, sent, onOpen }: { src: string; sticker: boole
   if (failed) return <Placeholder />;
   return <button type="button" onClick={onOpen} aria-label={sticker ? i18n.t("chat:image.openSticker") : i18n.t("chat:image.open")}
     data-loaded={loaded || undefined} data-press="card"
-    className={cn("max-w-full overflow-hidden rounded-xl border bg-muted/40 p-0 transition-[opacity,scale] hover:opacity-90",
-      preview && "relative", !loaded && !sent && (sticker ? "min-h-20 min-w-20" : "min-h-32 min-w-32"))}>
+    className={cn("w-fit max-w-[min(280px,100%)] overflow-hidden rounded-xl border bg-muted/40 p-0 transition-[opacity,scale] hover:opacity-90",
+      sticker && "max-w-[140px]", preview && "relative", !loaded && !sent && (sticker ? "min-h-20 min-w-20" : "min-h-32 min-w-32"))}>
     {preview && !loaded && <img src={preview} alt="" className="absolute inset-0 size-full object-contain" />}
     <img ref={seen} src={src} width={sent?.width} height={sent?.height} alt={sticker ? i18n.t("chat:image.sticker") : i18n.t("chat:image.alt")} loading={sent ? undefined : "lazy"}
       onLoad={() => setLoaded(true)} onError={() => setFailed(true)}
-      className={cn("block max-h-[280px] max-w-[min(280px,100%)] object-contain",
+      className={cn("block max-h-[280px] max-w-full object-contain",
         !preview && "transition-opacity duration-[var(--motion-enter)] ease-out",
-        !loaded && "opacity-0", sticker && "max-h-[140px] max-w-[140px]")} /></button>;
+        !loaded && "opacity-0", sticker && "max-h-[140px]")} /></button>;
 }
 
 function Placeholder({ label }: { label?: string }) {

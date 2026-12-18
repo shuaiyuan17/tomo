@@ -32,6 +32,7 @@ describe("ProfileBindings", () => {
     const warn = vi.spyOn(log, "warn");
     const file = join(tmp(), "b.json");
     const bindings = new ProfileBindings(file);
+    expect(bindings.get("dm:owner")).toBeUndefined(); // the file is read on first use: before the directory appears
     mkdirSync(file); // a directory where the file should be: the rename fails
     bindings.set("dm:owner", "backup");
     expect(warn).toHaveBeenCalledTimes(1);

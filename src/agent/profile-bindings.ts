@@ -3,18 +3,25 @@ import { dirname } from "node:path";
 import { log } from "../logger.js";
 
 /** Which subscription profile each conversation runs on, kept across restarts so a
- *  resumed conversation stays on its account when failover is off. */
+ *  resumed conversation stays on its account when failover is off. The file is read
+ *  on first use, not at construction: with subscription profiles off it is never used. */
 export class ProfileBindings {
-  private readonly map = new Map<string, string>();
+  private loaded?: Map<string, string>;
 
-  constructor(private readonly file?: string) {
-    if (!file || !existsSync(file)) return;
+  constructor(private readonly file?: string) {}
+
+  private get map(): Map<string, string> {
+    if (this.loaded) return this.loaded;
+    this.loaded = new Map();
+    const file = this.file;
+    if (!file || !existsSync(file)) return this.loaded;
     try {
       const raw = JSON.parse(readFileSync(file, "utf8")) as unknown;
-      if (raw && typeof raw === "object") for (const [k, v] of Object.entries(raw)) if (typeof v === "string") this.map.set(k, v);
+      if (raw && typeof raw === "object") for (const [k, v] of Object.entries(raw)) if (typeof v === "string") this.loaded.set(k, v);
     } catch (error) {
       log.warn({ file, error: String(error) }, "Claude profile bindings are unreadable: conversations will be adopted by whichever account is chosen, even with failover off");
     }
+    return this.loaded;
   }
 
   get(key: string): string | undefined { return this.map.get(key); }

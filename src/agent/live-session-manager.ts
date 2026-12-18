@@ -1165,7 +1165,7 @@ export class LiveSessionManager {
    * still configured: one removed or renamed in config no longer exists, and
    * such a conversation is adopted like an unbound one. Read when a session is
    * built, and by a forced compaction's summary call, which must run on the
-   * same account.
+   * same account. Both ask only with subscription profiles on.
    */
   boundProfile(key: string): string | undefined {
     const bound = this.profileBinding.get(key);
@@ -1533,7 +1533,9 @@ export class LiveSessionManager {
     const model = choice ? choice.model : this.deps.getModelOverride(key);
     const monitor = profileMonitorForModel(model);
     if (monitor) assertSharedProfileHistory(config.auth.profiles!, config.sdkSessionsDir);
-    const boundProfile = linkedId ? this.boundProfile(key) : undefined;
+    // With the experiment off a binding is neither read nor written: a stale one
+    // (left from when it was on) is not this session's business.
+    const boundProfile = linkedId && monitor ? this.boundProfile(key) : undefined;
     const profile = monitor ? await requireAvailableProfile(monitor, boundProfile) : undefined;
     // Only a conversation with no known account (first run after upgrade) may be moved by the CLI without failover.
     const allowAccountSwitch = !!profile && !!resumeId && (subscriptionFailoverEnabled() || boundProfile === undefined);

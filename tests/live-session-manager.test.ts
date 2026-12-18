@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { createRequire } from "node:module";
@@ -3449,6 +3449,24 @@ describe("Claude subscription selection at a turn boundary", () => {
     const { manager } = await setup({ flag: false });
     await manager.runWithRetry({ key, prompt: "first" });
     expect(mockState.sessionContexts.map((c) => c.subscriptionProfile)).toEqual([undefined]);
+  });
+
+  it("with the experiment turned off again, a binding left from before is neither read nor written", async () => {
+    const { manager, restart } = await setup({ flag: false });
+    // Turning the experiment off strips the accounts from the config.
+    mockConfig.auth = { method: "subscription" } as typeof mockConfig.auth;
+    await manager.runWithRetry({ key, prompt: "first" });
+    mockState.instances[0].sessionId = "original";
+    const file = join(root, "profile-bindings.json");
+    const warnings = () => vi.mocked(log.warn).mock.calls.map(([, message]) => String(message));
+    writeFileSync(file, JSON.stringify({ [key]: "primary" }));
+    await restart().runWithRetry({ key, prompt: "second" });
+    expect(warnings().filter((m) => m.includes("no longer configured"))).toEqual([]);
+    writeFileSync(file, "{not json");
+    await restart().runWithRetry({ key, prompt: "third" });
+    expect(warnings().filter((m) => m.includes("bindings are unreadable"))).toEqual([]);
+    expect(readFileSync(file, "utf8")).toBe("{not json");
+    expect(mockState.sessionContexts.map((c) => c.subscriptionProfile)).toEqual([undefined, undefined, undefined]);
   });
 
   it("assigns each new conversation the least-used of N accounts and keeps it there", async () => {

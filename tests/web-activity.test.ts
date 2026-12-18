@@ -187,6 +187,11 @@ describe("toolActivity reads the raw input", () => {
       .toMatchObject({ session: "telegram:-2" });
     expect(toolActivity(I("schedule_create"), { name: "Poll", schedule: "0 18 * * 5", message: "m", session: "hunter2-opaque-value" })).not.toHaveProperty("session");
   });
+  it("react_to_message: where it reacted and the text it matched, for the chat to place the emoji", () => {
+    expect(toolActivity(I("react_to_message"), { target: "dm:owner", reaction: "like" })).toEqual({ kind: "react_to_message", target: "dm:owner", toOwner: true, reaction: "like" });
+    expect(toolActivity(I("react_to_message"), { target: "telegram:-2", reaction: "love", match: "ship it", remove: true }))
+      .toEqual({ kind: "react_to_message", target: "telegram:-2", targetId: webSessionId("telegram:-2"), reaction: "love", remove: true, match: "ship it" });
+  });
   it("send_message: MEDIA lines become file names, never paths", () => {
     const activity = toolActivity(I("send_message"), { target: "dm:owner", mode: "direct", message: "Here it is\nMEDIA:/Users/me/out/chart.png" });
     expect(activity).toMatchObject({ kind: "send_message", mode: "direct", text: "Here it is", media: ["chart.png"], toOwner: true });

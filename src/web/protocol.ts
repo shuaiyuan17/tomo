@@ -316,7 +316,8 @@ export type ToolActivity =
   /** `toOwner`: to the owner's own conversation; `targetId`: the WebSession.id of the conversation it went to. */
   | { kind: "send_message"; target: string; toOwner?: true; targetId?: string; mode: "direct" | "delegate"; text: string; textTruncated?: true; chars: number; media?: string[]; stickers?: number;
     replyTo?: string; effect?: string }
-  | { kind: "react_to_message"; target: string; reaction: string; remove?: true }
+  /** `match`: the text it looked for (absent: the latest inbound message). `toOwner` / `targetId` as on send_message. */
+  | { kind: "react_to_message"; target: string; toOwner?: true; targetId?: string; reaction: string; remove?: true; match?: string }
   | { kind: "edit_message" | "unsend_message"; target: string }
   | { kind: "rename_group_chat"; target: string; title: string }
   | { kind: "list_sessions" | "schedule_list" | "home_check" | "list_people" | "pet_status" }

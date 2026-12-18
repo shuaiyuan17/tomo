@@ -288,6 +288,10 @@ function seedConversation(store: SessionStore): void {
   add("user", `${formatDocumentMarker(1, [pdf])} and the report`, "telegram", day1 + 160_000);
   add("assistant", "Picked up the stale #383 and split it into 3 PRs, the first is merged", "imessage", day1 + 180_000);
   add("user", '[replying to: "Picked up the stale #383 and split it into 3 PRs, the first…"] nice!! and the second?', "imessage", day1 + 240_000);
+  add("assistant", "The second is in review; the third waits on it.", "imessage", day1 + 245_000);
+  // An iMessage Tomo only liked (react_to_message in the SDK transcript below): a 👍 on its bubble, no "No reply".
+  add("user", "ok", "imessage", day1 + 250_000);
+  add("assistant", "NO_REPLY", "imessage", day1 + 252_000);
   const q = BASE - 40 * 60_000;
   add("user", "Walk me through the plan in detail please, with a table of the keys and some code.", "web", q);
   add("assistant", LONG_MD, "web", q + 50_000);
@@ -320,6 +324,8 @@ function seedConversation(store: SessionStore): void {
     + rollup("weekly 2026-W45", BASE - 6 * DAY, 7, "Transcript rotation landed in three PRs; the session picker was reworked.")
     + rollup("daily 2026-11-12", BASE - 2 * DAY + 3_600_000, 184, "Reviewed the rename paths with a subagent, fixed a clobber on rotation, and wrote the tests.\n\n- `moveWithoutClobber` now guards every rename\n- 412 tests pass")
     + rollup("daily 2026-11-13", BASE - DAY + 3_600_000, 236, "Planned the transcript key migration and drafted the table of keys.");
+  body += line("assistant", day1 + 251_000, [{ type: "tool_use", id: "rx", name: "mcp__tomo-internal__react_to_message", input: { target: "dm:owner", reaction: "like" } }]);
+  body += line("user", day1 + 251_100, [{ type: "tool_result", tool_use_id: "rx", content: "OK. Reaction sent." }]);
   body += line("user", q + 100, [{ type: "text", text: "Walk me through" }]);
   const tools: [string, unknown, string, boolean?][] = [
     ["Read", { file_path: "/Users/owner/code/tomo/src/sessions/transcript-names.ts" }, "export function transcriptFileStem(key: string) {\n  ...\n}"],

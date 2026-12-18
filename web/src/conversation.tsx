@@ -17,7 +17,7 @@ import { dayDividers, metaShown, previousShown, type MetaStamp } from "./message
 
 import { useAppeared, useWaitShown } from "./motion.js";
 import { awaitingOwner, pendingUserMessages, recordedReplyIds } from "./pending.js";
-import { reactionState, type ShownReaction } from "./reactions.js";
+import { agentReactCalls, reactedReplies, reactionState, type ShownReaction } from "./reactions.js";
 import { dropSentPreviews } from "./sent-pictures.js";
 import { useSettledHistory } from "./settled-history.js";
 import { ToolsUnreadableNote, TurnBlock } from "./tool-calls.js";
@@ -218,14 +218,18 @@ export const Conversation = memo(function Conversation({ store, agent, session, 
   // Who reacted to what: recorded tapbacks, this page's pending ones, and Tomo's (kept by the daemon).
   // Short quotes are matched for sure only once the whole history is loaded (an older "OK" may be the one).
   const complete = !history.nextCursor;
-  const { pilled, reactions } = useMemo(() => reactionState(history.messages, pendingWithoutSent, webReactions, group, complete),
-    [history.messages, pendingWithoutSent, webReactions, group, complete]);
+  // Tomo's reactions on other channels' messages are read from its react_to_message calls here.
+  const reactCalls = useMemo(() => agentReactCalls(tools.items.filter((item) => (item.ts ?? -1) >= toolsCutoff),
+    (activity) => activity.targetId === sessionId || (ownerConversation && !!activity.toOwner)), [tools.items, toolsCutoff, sessionId, ownerConversation]);
+  const reacted = useMemo(() => reactedReplies(history.messages, reactCalls), [history.messages, reactCalls]);
+  const { pilled, reactions } = useMemo(() => reactionState(history.messages, pendingWithoutSent, webReactions, group, complete, reactCalls),
+    [history.messages, pendingWithoutSent, webReactions, group, complete, reactCalls]);
   // What a row's meta line is compared with: the last row above it that shows (not a hidden tapback or silence).
   const shownBefore = useMemo(() => previousShown(history.messages, (i) => {
     const message = history.messages[i];
     const request = message.requestId ? requestById.get(message.requestId) : undefined;
-    return rowHidden(message.role, parsed[i].parsed, !!parsed[i - 1]?.parsed.tapback, pilled.has(message.id), !!request && awaitingOwner(request));
-  }), [history.messages, parsed, pilled, requestById]);
+    return rowHidden(message.role, parsed[i].parsed, !!parsed[i - 1]?.parsed.tapback, pilled.has(message.id), !!request && awaitingOwner(request), reacted.has(message.id));
+  }), [history.messages, parsed, pilled, requestById, reacted]);
   // Rows of the scroller (see chat-rows.ts); the running turn's calls and reply ride in the last one.
   const hasLiveTail = timeline.trailing.length > 0 || blocks.length > 0;
   const rows = useMemo(() => chatRows(timeline.entries, pendingUsers, hasLiveTail)
@@ -346,7 +350,7 @@ export const Conversation = memo(function Conversation({ store, agent, session, 
             const index = messageIndex.get(message.id)!;
             const request = message.requestId ? requestById.get(message.requestId) : undefined;
             return <RecordedMessage message={message} parsed={parsed[index].parsed} quotedId={parsed[index].quotedId} request={request}
-              reactions={reactions.get(message.id) ?? NO_REACTIONS} afterTapback={!!parsed[index - 1]?.parsed.tapback} pilled={pilled.has(message.id)}
+              reactions={reactions.get(message.id) ?? NO_REACTIONS} afterTapback={!!parsed[index - 1]?.parsed.tapback} reacted={reacted.has(message.id)} pilled={pilled.has(message.id)}
               {...metaProps(shownBefore[index], message)}
               flash={flashId === message.id}
               confirming={!!message.requestId && confirmDismiss === message.requestId} {...rowProps} />;

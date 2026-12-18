@@ -1,4 +1,4 @@
-import type { HistoryMessage, WebReaction, WebRequest } from "../../src/web/protocol.js";
+import type { HistoryMessage, SubagentItem, ToolActivity, WebReaction, WebRequest } from "../../src/web/protocol.js";
 // Not from protocol.ts: a value import from there would bring zod (and its eval probe) into the page.
 import { WEB_REPLY_TEXT_LIMIT } from "../../src/web/reply-limits.js";
 import { parseReply, quotableText, quotedMatches, type ReplyContext } from "./reply.js";
@@ -11,7 +11,9 @@ import { i18n } from "./i18n/index.js";
  *   [reacting to: "<excerpt>"] [tapback: <reaction>]
  *   [tapback: <reaction> on an earlier message]
  * Tomo's own reactions on web messages are not in the transcript: the daemon
- * keeps them by request id (bootstrap `reactions`, `reaction` events).
+ * keeps them by request id (bootstrap `reactions`, `reaction` events). On a
+ * message from another channel (an iMessage, a Telegram message) they are
+ * read from the conversation's own react_to_message calls (agentReactCalls).
  */
 /** `kind`: one of the six (absent: a custom emoji tapback from iMessage). */
 export interface ReactionKind { kind?: WebReaction; emoji: string; label: string; verb: string }
@@ -129,9 +131,60 @@ export function collectReactions(messages: readonly HistoryMessage[], pending: r
   return reactionState(messages, pending, agentReactions, group, complete).reactions;
 }
 
+type ReactActivity = Extract<ToolActivity, { kind: "react_to_message" }>;
+/** One of Tomo's react_to_message calls in this conversation that went through. */
+export interface AgentReactCall { ts: number; reaction: string; remove: boolean; match?: string }
+
+/**
+ * Tomo's react_to_message calls that went through, from a conversation's tool
+ * calls, in time order. `here`: the call reacted in this conversation (not in
+ * another chat it named). A call still running, or one that failed, is left out.
+ */
+export function agentReactCalls(items: readonly SubagentItem[], here: (activity: ReactActivity) => boolean): AgentReactCall[] {
+  const ok = new Set(items.filter((item) => item.kind === "result" && !item.isError).map((item) => (item as { toolUseId: string }).toolUseId));
+  const out: AgentReactCall[] = [];
+  for (const item of items) {
+    if (item.kind !== "tool" || item.ts === undefined || item.activity?.kind !== "react_to_message" || !ok.has(item.toolUseId)) continue;
+    const activity = item.activity;
+    if (!here(activity)) continue;
+    out.push({ ts: item.ts, reaction: activity.reaction, remove: !!activity.remove, ...(activity.match ? { match: activity.match } : {}) });
+  }
+  return out.sort((a, b) => a.ts - b.ts);
+}
+
+/**
+ * The message a call reacted to, as the daemon chose it (proactive-send reactToMessage): the newest
+ * inbound message before the call, or with `match` the newest whose text holds it (any case). Never a
+ * tapback (it names a reaction, not a message) nor Tomo's own. None when it is not loaded.
+ */
+function reactTarget(messages: readonly HistoryMessage[], call: AgentReactCall): HistoryMessage | undefined {
+  const match = call.match?.toLowerCase();
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const message = messages[i];
+    if (message.timestamp >= call.ts || message.role !== "user" || parseTapback(message.content)) continue;
+    if (!match || quotableText("user", message.content).toLowerCase().includes(match)) return message;
+  }
+  return undefined;
+}
+
+/**
+ * The replies of turns that reacted: for each reaction call, the first message Tomo recorded after it, when
+ * no new message came in between (that would be a later turn's). A silence there answered with the emoji on
+ * the bubble; "No reply" under it would say otherwise (rowHidden).
+ */
+export function reactedReplies(messages: readonly HistoryMessage[], calls: readonly AgentReactCall[]): Set<string> {
+  const out = new Set<string>();
+  for (const call of calls) {
+    if (call.remove) continue;
+    const next = messages.find((m) => m.timestamp >= call.ts && (m.role === "assistant" || m.role === "user"));
+    if (next?.role === "assistant") out.add(next.id);
+  }
+  return out;
+}
+
 /** Derive hidden lines and their pills together so each tapback is matched once. */
 export function reactionState(messages: readonly HistoryMessage[], pending: readonly WebRequest[],
-  agentReactions: Readonly<Record<string, WebReaction>>, group: boolean, complete: boolean) {
+  agentReactions: Readonly<Record<string, WebReaction>>, group: boolean, complete: boolean, agentCalls: readonly AgentReactCall[] = []) {
   const recorded = recordedTapbacks(messages, complete);
   const replaced = pendingTapbacks(messages, pending, complete);
   const pilled = new Set<string>();
@@ -146,6 +199,16 @@ export function reactionState(messages: readonly HistoryMessage[], pending: read
     const id = byRequest.get(requestId) ?? (pending.some((r) => r.requestId === requestId) ? requestId : undefined);
     if (id) out.set(id, [...(out.get(id) ?? []), { from: "agent", reaction: reactionKind(kind) }]);
   }
+  // On other channels' messages, from the calls: one per message, the latest winning, a removal taking it back.
+  // A web message's is the daemon's (above), which also knows a call this page cannot place.
+  const called = new Map<string, string>();
+  for (const call of agentCalls) {
+    const target = reactTarget(messages, call);
+    if (!target || target.requestId) continue;
+    called.delete(target.id);
+    if (!call.remove) called.set(target.id, call.reaction);
+  }
+  for (const [id, kind] of called) out.set(id, [...(out.get(id) ?? []), { from: "agent", reaction: reactionKind(kind) }]);
   return { pilled, reactions: out };
 }
 

@@ -127,7 +127,9 @@ export function toolActivity(name: string, input: Record<string, unknown>): Tool
     }
     case "react_to_message": {
       const target = line(input.target); const reaction = line(input.reaction);
-      return target && reaction ? { kind: tool, target, reaction, ...(input.remove === true ? { remove: true } : {}) } : undefined;
+      // Where it reacted and to which message (`match`), so the chat can put the emoji on that bubble.
+      return target && reaction ? { kind: tool, target, ...destination(target), reaction, ...(input.remove === true ? { remove: true } : {}),
+        ...optional("match", line(input.match)) } : undefined;
     }
     case "edit_message": case "unsend_message": {
       const target = line(input.target);

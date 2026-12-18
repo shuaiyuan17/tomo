@@ -514,6 +514,100 @@ it("below 1440px the room is never squeezed between both side columns: the one o
   expect(await widths(page)).toEqual({ roomy: true, chat: true, rail: true, sideways: false });
 }, 90_000);
 
+it("the conversation and the room trade places on wide screens, remembered; never while the conversation is closed or narrow", async () => {
+  const { page } = await open({ viewport: { width: 1440, height: 900 } }, homeOf());
+  await page.evaluate(() => { localStorage.setItem("tomo-home-chat-open", "1"); window.location.hash = "home"; });
+  await page.reload();
+  await drawn(page);
+  const columns = () => page.evaluate(() => {
+    const room = document.querySelector("#home")!.getBoundingClientRect(), chat = document.querySelector("main#conversation")!.getBoundingClientRect();
+    return { chatFirst: chat.left < room.left, room: Math.round(room.width), chat: Math.round(chat.width), side: (document.querySelector("#home") as HTMLElement).dataset.side === "true" };
+  });
+  const swap = page.getByRole("button", { name: "Conversation in the middle" });
+  await browserExpect(swap).toHaveAttribute("aria-pressed", "false");
+  const before = await columns();
+  expect(before.chatFirst).toBe(false);
+  expect(before.chat).toBeLessThanOrEqual(440);
+  // Hovered, it says what it does.
+  await swap.hover();
+  await browserExpect(page.getByRole("tooltip")).toHaveText("Put the conversation in the middle");
+  // A long reply in the narrow column first: the conversation must still be at its end once it is wide.
+  const panel = page.getByRole("main", { name: "Conversation" });
+  const input = panel.getByRole("textbox", { name: "Message Tomo" });
+  mockSdk.responseFn = () => Array.from({ length: 40 }, (_, i) => `Line ${i + 1} of a long answer.`).join("\n\n");
+  await input.fill("A long one, please"); await input.press("Enter");
+  await browserExpect(panel.getByText("Line 40 of a long answer.", { exact: true })).toBeInViewport();
+  // Pressed: the conversation is the middle column and the room a side column on the right. Each glides there
+  // (a transform animation starts on both in the press's own commit, and none is left behind), and the room
+  // re-fits its canvas, unstretched. What started is recorded as it starts (a Web Animation of a transform from
+  // an offset, or the transform written while it plays), so a slow runner cannot miss it: no counting of frames.
+  await page.evaluate(() => {
+    const seen = new Set<string>();
+    (window as unknown as { glides: Set<string> }).glides = seen;
+    const animate = Element.prototype.animate;
+    Element.prototype.animate = function (this: Element, keyframes, options) {
+      if (this.id && /translateX\((?!0px)/.test(JSON.stringify(keyframes))) seen.add(this.id);
+      return animate.call(this, keyframes, options);
+    };
+    for (const id of ["home", "conversation"]) {
+      const element = document.getElementById(id)!;
+      new MutationObserver(() => { if (/translateX\((?!0px)/.test(element.style.transform)) seen.add(id); }).observe(element, { attributeFilter: ["style"] });
+    }
+  });
+  await swap.click();
+  await browserExpect.poll(() => page.evaluate(() => [...(window as unknown as { glides: Set<string> }).glides].sort())).toEqual(["conversation", "home"]);
+  await browserExpect(swap).toHaveAttribute("aria-pressed", "true");
+  await browserExpect.poll(() => page.evaluate(() => ["home", "conversation"].map((id) => document.getElementById(id)!.getAnimations().length + getComputedStyle(document.getElementById(id)!).transform))).toEqual(["0none", "0none"]);
+  await browserExpect(panel.getByText("Line 40 of a long answer.", { exact: true })).toBeInViewport();
+  // No "jump to latest" offered: the view is at the end.
+  expect(await page.evaluate(() => document.querySelector<HTMLElement>('[data-slot="jump-to-latest"]')?.dataset.state ?? "none")).not.toBe("open");
+  const after = await columns();
+  expect(after).toMatchObject({ chatFirst: true, side: true });
+  expect(after.room).toBeGreaterThanOrEqual(280); expect(after.room).toBeLessThanOrEqual(420);
+  expect(after.chat).toBeGreaterThan(after.room);
+  const canvas = page.locator('[data-testid="home-view"] canvas');
+  await browserExpect.poll(() => boxValue(canvas, "width")).toBeLessThan(420);
+  await browserExpect.poll(() => canvas.evaluate((c: HTMLCanvasElement) => Math.abs(c.width / c.clientWidth - c.height / c.clientHeight))).toBeLessThan(0.02);
+  expect(await page.evaluate(() => localStorage.getItem("tomo-home-chat-main"))).toBe("1");
+  // In the middle it is the same conversation: write and read the reply.
+  mockSdk.responseFn = () => "Answered from the middle.";
+  await input.fill("Hello from the middle"); await input.press("Enter");
+  await browserExpect(panel.getByText("Answered from the middle.", { exact: true })).toBeVisible();
+  // Reloaded: still traded.
+  await page.reload();
+  await drawn(page);
+  await browserExpect(page.getByRole("button", { name: "Conversation in the middle" })).toHaveAttribute("aria-pressed", "true");
+  expect(await columns()).toMatchObject({ chatFirst: true, side: true });
+  // The conversation closed: no swap button, and the room takes the page back.
+  await page.keyboard.press("Escape");
+  await browserExpect(page.getByRole("main", { name: "Conversation" })).toBeHidden();
+  await browserExpect(page.getByRole("button", { name: "Conversation in the middle" })).toHaveCount(0);
+  await browserExpect(page.locator("#home")).not.toHaveAttribute("data-side");
+  // Opened again, it comes back in the middle.
+  await page.getByRole("button", { name: /^Conversation beside the room/ }).click();
+  await browserExpect.poll(columns).toMatchObject({ chatFirst: true, side: true });
+  // From the keyboard, back to the room in the middle.
+  await page.getByRole("button", { name: "Conversation in the middle" }).focus();
+  await page.keyboard.press("Enter");
+  await browserExpect.poll(columns).toMatchObject({ chatFirst: false, side: false });
+  expect(await page.evaluate(() => localStorage.getItem("tomo-home-chat-main"))).toBe("0");
+  // With the Tasks rail dragged as wide as it goes, the conversation in the middle keeps a usable width.
+  await page.evaluate(() => { localStorage.setItem("tomo.tasksRailWidth", "720"); localStorage.setItem("tomo-tasks-open", "1"); localStorage.setItem("tomo-home-chat-main", "1"); });
+  await page.reload();
+  await browserExpect(page.locator("#tasks-rail")).toBeVisible();
+  await browserExpect.poll(columns).toMatchObject({ chatFirst: true, side: true });
+  expect((await columns()).chat).toBeGreaterThanOrEqual(480);
+  await page.close();
+
+  // Narrow, the conversation is a sheet over the room: nothing to trade, so no button, even with the choice stored.
+  const narrow = await open({ viewport: { width: 820, height: 900 } }, homeOf());
+  await narrow.page.evaluate(() => { localStorage.setItem("tomo-home-chat-main", "1"); window.location.hash = "home"; });
+  await narrow.page.getByRole("button", { name: /^Conversation beside the room/ }).click();
+  await browserExpect(narrow.page.getByRole("dialog", { name: "Conversation" })).toBeVisible();
+  await browserExpect(narrow.page.getByRole("button", { name: "Conversation in the middle" })).toHaveCount(0);
+  await browserExpect(narrow.page.locator("#home")).not.toHaveAttribute("data-side");
+}, ROOM_TEST_TIMEOUT_MS);
+
 it("the embedded page draws the same room from messages alone, with no request and no policy violation", async () => {
   const context = await browser.newContext({ viewport: { width: 390, height: 700 }, deviceScaleFactor: 2 });
   const page = await context.newPage();

@@ -53,7 +53,7 @@ const shell = () => page.evaluate(() => {
   const sidebar = document.getElementById("sidebar")!;
   const menu = document.querySelector<HTMLElement>("[aria-controls=sidebar]")!;
   const rail = document.getElementById("tasks-rail");
-  const scrims = [...document.querySelectorAll<HTMLElement>("div[aria-hidden=true]")].filter((d) => d.className.includes("bg-black/20")).length;
+  const scrims = document.querySelectorAll("[data-slot=scrim]").length;
   return { sidebarDrawer: getComputedStyle(sidebar).position === "fixed", sidebarInert: sidebar.inert, menuShown: getComputedStyle(menu).display !== "none",
     rail: rail && { fixed: getComputedStyle(rail).position === "fixed", modal: rail.getAttribute("aria-modal") === "true" }, scrims };
 });

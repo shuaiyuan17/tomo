@@ -15,10 +15,13 @@ const profile = z.object({
     .transform((p) => resolve(p.startsWith("~/") ? join(homedir(), p.slice(2)) : p)),
 }).strict();
 
-const profilePair = z.tuple([profile, profile]).refine(([a, b]) =>
-  a.name !== b.name && a.configDir !== b.configDir, "profiles need different names and directories");
+export const MAX_SUBSCRIPTION_PROFILES = 8;
 
-export type SubscriptionProfiles = z.infer<typeof profilePair>;
+const profileList = z.array(profile).min(2).max(MAX_SUBSCRIPTION_PROFILES).refine((list) =>
+  new Set(list.map((p) => p.name)).size === list.length && new Set(list.map((p) => p.configDir)).size === list.length,
+"profiles need different names and directories");
+
+export type SubscriptionProfiles = z.infer<typeof profileList>;
 
 export interface AnthropicAuthConfig {
   method: AnthropicAuthMethod;
@@ -75,12 +78,12 @@ export function parseAnthropicAuthConfig(
     : null;
 
   if (method === "subscription" && configured.profiles !== undefined) {
-    const pair = profilePair.safeParse(configured.profiles);
+    const list = profileList.safeParse(configured.profiles);
     return {
       method, apiKey: null, apiKeySource: null,
-      ...(pair.success
-        ? { profiles: pair.data, error: null }
-        : { error: "Invalid auth.profiles. Configure exactly two named Claude Code profiles with different names and absolute directories." }),
+      ...(list.success
+        ? { profiles: list.data, error: null }
+        : { error: "Invalid auth.profiles. Configure two to eight named Claude Code profiles with different names and absolute directories." }),
     };
   }
 

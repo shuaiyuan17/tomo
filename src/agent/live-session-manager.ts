@@ -36,7 +36,7 @@ import type { RunWithRetryRequest } from "./turn-runner.js";
 import { flattenSystemPrompt } from "../workspace/system-prompt-blocks.js";
 import { classifyPromptContextChange, rereadNote, type PromptContextLines } from "../workspace/prompt-context-diff.js";
 import { formatTomoEvent } from "../tomo-event.js";
-import { assertSharedProfileHistory, profileMonitorForModel, requireAvailableProfile } from "./subscription-routing.js";
+import { assertSharedProfileHistory, profileMonitorForModel, requireAvailableProfile, subscriptionFailoverEnabled } from "./subscription-routing.js";
 import type { SubscriptionProfileMonitor, SubscriptionProfile } from "./subscription-profiles.js";
 import { errorMessage } from "../error-text.js";
 import { isContextOverflowError } from "./api-errors.js";
@@ -369,6 +369,9 @@ export class LiveSessionManager {
   /** Live sessions built with the SHARED prompt variant (dm: keys only). Absent: the full prompt. */
   private sharedPrompt = new WeakSet<LiveSession>();
   private readonly subscriptionRoutes = new WeakMap<LiveSession, { profile: SubscriptionProfile; monitor: SubscriptionProfileMonitor; rejections: number; sent: boolean }>();
+  /** Which subscription profile each conversation runs on. A conversation keeps its account;
+   *  only a new conversation (or, with the failover flag, an exhausted account) picks again. */
+  private readonly profileBinding = new Map<string, string>();
   /** A first, rejected turn can return its planned id before the CLI has ever written it. */
   private readonly firstQuotaRetry = new Map<string, string>();
   /** What a dm: conversation's full prompt showed (or was last told) when its
@@ -1265,7 +1268,8 @@ export class LiveSessionManager {
     const model = this.deps.getModelOverride(key);
     const monitor = profileMonitorForModel(model);
     if (monitor) assertSharedProfileHistory(config.auth.profiles!, config.sdkSessionsDir);
-    const profile = monitor ? await requireAvailableProfile(monitor) : undefined;
+    const profile = monitor ? await requireAvailableProfile(monitor, linkedId ? this.profileBinding.get(key) : undefined) : undefined;
+    if (profile) this.profileBinding.set(key, profile.name);
     // What the CLI about to start will find in the skills folder; a later
     // change is reloaded between turns (preTurnSkills).
     const skillsDir = this.skillsDir();
@@ -1797,6 +1801,7 @@ export class LiveSessionManager {
     const onPromptHandedOff = () => { handedOff = true; req.onPromptHandedOff?.(); };
 
     let session: LiveSession | undefined;
+    let profileRechecks = 0;
     let rejectionsAtSend = 0;
     let firstPlannedId: string | undefined;
     try {
@@ -1823,7 +1828,9 @@ export class LiveSessionManager {
         // compact may have rewritten the file, and a group's turn may have
         // registered on the key, during the waits above.
         const route = this.subscriptionRoutes.get(session);
-        if (route && route.monitor.select()?.name !== route.profile.name) {
+        // Re-checked at most twice: a busy session that cannot switch right now must not spin here.
+        if (route && profileRechecks < 2 && route.monitor.choose(route.profile.name, subscriptionFailoverEnabled())?.name !== route.profile.name) {
+          profileRechecks++;
           if (steer) throw new SteerDeclinedError();
           continue;
         }
@@ -1869,7 +1876,7 @@ export class LiveSessionManager {
         // 429 alone is not enough: ask for this account's actual windows.
         await route.monitor.refresh();
       }
-      const alternative = emptyLimitError && route?.monitor.select();
+      const alternative = emptyLimitError && route?.monitor.choose(route.profile.name, subscriptionFailoverEnabled());
       const quotaRetry = route && alternative && alternative.name !== route.profile.name
         && route.monitor.rows().some((row) => row.profile.name === route.profile.name && row.state === "exhausted");
       if (err instanceof SdkResultError && !err.isResumeMissing && !quotaRetry) throw err;
@@ -1898,9 +1905,6 @@ export class LiveSessionManager {
 
       // Session error — reset and retry once
       if (quotaRetry || isRecoverableSessionError(errMsg)) {
-        // A profile resume must never discard the conversation. A transport
-        // loss after handoff may have run tools even if no reply was shipped.
-        if (route && !quotaRetry && (errMsg.includes("No conversation found") || handedOff)) throw err;
         // Shutdown closes live sessions while turns may still be in flight
         // (e.g. the agent restarting itself via Bash). That "Session is
         // closed" is not corruption — resetting here is what used to unlink
@@ -1969,7 +1973,7 @@ export class LiveSessionManager {
         if (quotaRetry) {
           const retryRoute = this.subscriptionRoutes.get(retrySession);
           if (!retryRoute || retryRoute.profile.name === route.profile.name
-            || retryRoute.monitor.select()?.name !== retryRoute.profile.name) throw err;
+            || retryRoute.monitor.choose(retryRoute.profile.name, subscriptionFailoverEnabled())?.name !== retryRoute.profile.name) throw err;
         }
         if (this.lacksRequiredSharedPrompt(key, retrySession)) {
           log.warn({ key }, "Not retrying a group's turn: the replacement session has the full prompt");
@@ -2047,14 +2051,17 @@ export class LiveSessionManager {
       if (token.interrupted || !session.isAlive()) return session;
       const route = this.subscriptionRoutes.get(session);
       if (route) {
-        const next = await requireAvailableProfile(route.monitor);
+        // Stays on the conversation's own account unless it is exhausted and failover is on.
+        const next = await requireAvailableProfile(route.monitor, route.profile.name);
         if (token.interrupted || !session.isAlive()) return session;
         if (next.name !== route.profile.name) {
           if (steer) throw new SteerDeclinedError();
           // Reuse the same barriers as a prompt switch: do not kill background
           // work, race a compact, or lose an SDK id that failed to persist.
+          // A busy session just stays where it is: its turn runs on the current account
+          // (and reports the limit if it is really full). A turn never fails to switch.
           const blocker = this.variantSwitchBlocker(key, session, token);
-          if (blocker) throw new Error(ownerT("usage")("routeBusy"));
+          if (blocker) return session;
           if (session === retry?.session && retry.firstPlannedId && this.deps.getSdkSessionId(key) === retry.firstPlannedId) {
             this.firstQuotaRetry.set(key, retry.firstPlannedId);
           }

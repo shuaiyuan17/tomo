@@ -131,20 +131,33 @@ export class SubscriptionProfileMonitor {
     });
   }
 
-  select(): SubscriptionProfile | undefined {
-    const [primary, backup] = this.rows();
-    if (primary?.state === "available") return primary.profile;
-    if (primary?.state === "exhausted" && backup?.state === "available") return backup.profile;
-    return undefined;
+  /**
+   * Which profile a conversation uses.
+   * - It keeps `current` unless that profile is exhausted and `failover` is on. An unreadable
+   *   or unknown reading is never a reason to move (or to block): keep what we have.
+   * - A new conversation (or a failover) takes the least-used profile that is not exhausted,
+   *   readable ones first, then list order. Only "every profile is exhausted" returns nothing.
+   */
+  choose(current?: string, failover = false): SubscriptionProfile | undefined {
+    const rows = this.rows();
+    const own = current === undefined ? undefined : rows.find((r) => r.profile.name === current);
+    if (own && (own.state !== "exhausted" || !failover)) return own.profile;
+    const load = (r: SubscriptionProfileRow) => Math.max(r.fiveHour?.percent ?? 0, r.weekly?.percent ?? 0);
+    const open = rows.filter((r) => r.state !== "exhausted" && r.profile.name !== current);
+    const best = [...open.filter((r) => r.state === "available").sort((a, b) => load(a) - load(b)), ...open.filter((r) => r.state === "unknown")][0];
+    return best?.profile;
   }
 
-  async forTurn(): Promise<SubscriptionProfile | undefined> {
+  /** The profile a brand-new conversation would get now (for display). */
+  select(): SubscriptionProfile | undefined { return this.choose(); }
+
+  async forTurn(current?: string, failover = false): Promise<SubscriptionProfile | undefined> {
     const now = this.now();
     // A reset is a reason to re-read, never evidence that the window is now free.
     const resetDue = this.rows().some((r) => [r.fiveHour, r.weekly].some((w) =>
       w?.percent === 100 && w.resetsAt !== undefined && w.resetsAt <= now && w.resetsAt > (this.lastRefresh ?? -Infinity)));
     if (this.pending || this.lastRefresh === undefined || now - this.lastRefresh >= POLL_MS || resetDue) await this.refresh();
-    return this.select();
+    return this.choose(current, failover);
   }
 
   reject(profileName: string, window: QuotaWindow, resetsAt?: number): void {

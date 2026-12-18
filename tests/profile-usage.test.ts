@@ -44,7 +44,8 @@ describe("usage across the owner's Claude profiles", () => {
     const unknown = profiles(undefined, both(10, 12));
     await unknown.refresh();
     expect(profileUsageReport(unknown, false)).toContain("primary · usage unknown");
-    expect(profileQuotaReading(unknown)).toBeUndefined();
+    // An unreadable primary no longer blocks: new work goes to the readable account.
+    expect(profileQuotaReading(unknown)).toEqual({ window: "weekly", percent: 12, resetsAt: reset + 1_000_000 });
     expect(profileUsageViews(unknown)[0].windows[0].percent).toBeNull();
     const full = profiles(both(100, 100), both(100, 80));
     await full.refresh();

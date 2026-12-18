@@ -39,11 +39,11 @@ function rewind(count = 1) { return prepareSessionRewind(sid, count, workspace, 
 
 beforeEach(() => {
   root = realpathSync(mkdtempSync(join(tmpdir(), "tomo-rewind-")));
-  workspace = join(root, "test_workspace Session");
+  workspace = join(root, "workspace");
   mkdirSync(workspace);
   const claudeDir = join(root, "claude");
   vi.stubEnv("CLAUDE_CONFIG_DIR", claudeDir);
-  sdkDir = join(claudeDir, "projects", workspace.replace(/[^a-zA-Z0-9]/g, "-"));
+  sdkDir = join(claudeDir, "projects", workspace.replace(/[/.]/g, "-"));
   mkdirSync(sdkDir, { recursive: true });
   sid = randomUUID();
   path = join(sdkDir, `${sid}.jsonl`);

@@ -64,6 +64,7 @@ const { mockState } = vi.hoisted(() => ({
     onInterrupt: null as null | ((err: Error, session: FakeSession) => void),
     /** When set, every closed session's whenClosed() waits on it (the CLI child still exiting). */
     closeGate: null as null | Promise<void>,
+    onReadMcpStatus: null as null | (() => void),
     /** The resume id each built session was given (sdkOptions' second argument). */
     resumes: [] as unknown[],
     /** When set, reconnectMcpServer() waits on it (a reconnect still running). */
@@ -125,7 +126,7 @@ vi.mock("../src/agent/live-session.js", () => {
     whenEventLoopDone() { return Promise.resolve(); }
     whenClosed() { return mockState.closeGate ?? Promise.resolve(); }
     async reconnectMcpServer(_name: string) { await mockState.reconnectGate; }
-    async readMcpStatus() { return null; }
+    async readMcpStatus() { mockState.onReadMcpStatus?.(); return null; }
     async reloadSkills() {
       mockState.skillReloads.push({ session: this, busy: this.busy });
       return mockState.reloadSkillsImpl ? mockState.reloadSkillsImpl() : true;
@@ -213,7 +214,7 @@ vi.mock("../src/logger.js", () => ({
   log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
 }));
 
-const { config: mockConfig } = await import("../src/config.js") as unknown as { config: { liveSessionIdleTimeoutMs: number; sdkSessionsDir: string; workspaceDir?: string; auth?: { method: "subscription"; profiles: { name: string; configDir: string }[] }; model?: string } };
+const { config: mockConfig } = await import("../src/config.js") as unknown as { config: { liveSessionIdleTimeoutMs: number; sdkSessionsDir: string; workspaceDir?: string; auth?: { method: "subscription"; profiles: { name: string; configDir: string }[] }; model?: string; experimental?: { subscriptionProfiles: boolean; subscriptionFailover: boolean } } };
 afterAll(async () => {
   const { rmSync } = await import("node:fs");
   rmSync(mockConfig.sdkSessionsDir, { recursive: true, force: true });
@@ -269,6 +270,7 @@ beforeEach(() => {
   mockState.buildContext = null;
   mockState.onInterrupt = null;
   mockState.closeGate = null;
+  mockState.onReadMcpStatus = null;
   mockState.reconnectGate = null;
   mockState.resumes = [];
   mockState.groupCompactStyle = "lcm";
@@ -3237,12 +3239,15 @@ describe("Claude subscription selection at a turn boundary", () => {
     monitorSpy?.mockRestore();
     delete mockConfig.auth;
     delete mockConfig.model;
+    delete mockConfig.experimental;
     rmSync(root, { recursive: true, force: true });
   });
 
-  async function setup() {
+  async function setup(opts: { failover?: boolean; names?: string[]; flag?: boolean; loads?: Record<string, number> } = {}) {
     const api = await import("../src/agent/subscription-profiles.js");
-    const profiles = ["primary", "backup"].map((name) => ({ name, configDir: join(root, name) }));
+    const profiles = (opts.names ?? ["primary", "backup"]).map((name) => ({ name, configDir: join(root, name) }));
+    mockConfig.experimental = { subscriptionProfiles: opts.flag ?? true, subscriptionFailover: opts.failover ?? false };
+    const loads: Record<string, number> = { primary: 30, backup: 30, ...opts.loads };
     for (const profile of profiles) {
       const projects = join(profile.configDir, "projects");
       mkdirSync(projects, { recursive: true });
@@ -3251,9 +3256,11 @@ describe("Claude subscription selection at a turn boundary", () => {
     mockConfig.auth = { method: "subscription", profiles };
     mockConfig.model = "sonnet";
     let primaryPercent = 30;
-    const monitor = new api.SubscriptionProfileMonitor(profiles, { read: async (profile) => ({
-      fiveHour: { percent: profile.name === "primary" ? primaryPercent : 30 }, weekly: { percent: 20 },
-    }) });
+    let unreadable = new Set<string>();
+    const monitor = new api.SubscriptionProfileMonitor(profiles, { read: async (profile) => {
+      if (unreadable.has(profile.name)) return {};
+      return { fiveHour: { percent: profile.name === "primary" ? primaryPercent : loads[profile.name] ?? 30 }, weekly: { percent: 20 } };
+    } });
     monitorSpy = vi.spyOn(api, "getSubscriptionProfileMonitor").mockReturnValue(monitor);
     let sid: string | undefined;
     const deps = makeDeps({
@@ -3261,11 +3268,15 @@ describe("Claude subscription selection at a turn boundary", () => {
       clearSdkSessionId: vi.fn(() => { sid = undefined; }),
     });
     const manager = new LiveSessionManager(deps);
-    return { manager, profiles, monitor, deps, setPrimaryPercent: (percent: number) => { primaryPercent = percent; } };
+    return {
+      manager, profiles, monitor, deps, loads,
+      setPrimaryPercent: (percent: number) => { primaryPercent = percent; },
+      setUnreadable: (...names: string[]) => { unreadable = new Set(names); },
+    };
   }
 
   it("a live owner's next prompt runs once on the backup and resumes the same SDK conversation", async () => {
-    const { manager, monitor } = await setup();
+    const { manager, monitor } = await setup({ failover: true });
     await manager.runWithRetry({ key, prompt: "first" });
     mockState.instances[0].sessionId = "original";
     monitor.reject("primary", "seven_day", Date.now() + 86_400_000);
@@ -3278,7 +3289,7 @@ describe("Claude subscription selection at a turn boundary", () => {
   it("a stuck old CLI cannot write beside the replacement, even after the normal close deadline", async () => {
     vi.useFakeTimers();
     try {
-      const { manager, monitor } = await setup();
+      const { manager, monitor } = await setup({ failover: true });
       await manager.runWithRetry({ key, prompt: "first" });
       let exited!: () => void;
       mockState.closeGate = new Promise<void>((resolve) => { exited = resolve; });
@@ -3294,14 +3305,127 @@ describe("Claude subscription selection at a turn boundary", () => {
     } finally { vi.useRealTimers(); }
   });
 
-  it("never swaps under a running background task", async () => {
-    const { manager, monitor } = await setup();
+  it("never swaps under a running background task, and the turn still runs on the current account", async () => {
+    const { manager, monitor } = await setup({ failover: true });
     await manager.runWithRetry({ key, prompt: "first" });
     mockState.instances[0].background = true;
     monitor.reject("primary", "five_hour", Date.now() + 3_600_000);
-    await expect(manager.runWithRetry({ key, prompt: "second" })).rejects.toThrow(/active work/);
+    await expect(manager.runWithRetry({ key, prompt: "second" })).resolves.toBe("ok");
     expect(mockState.instances).toHaveLength(1);
     expect(mockState.instances[0].closed).toBe(false);
+    expect(mockState.instances[0].sendArgs.map((r) => r.text)).toEqual(["first", "second"]);
+  });
+
+  it("without the failover flag a conversation stays on its account even when that account is full", async () => {
+    const { manager, monitor } = await setup();
+    await manager.runWithRetry({ key, prompt: "first" });
+    monitor.reject("primary", "seven_day", Date.now() + 86_400_000);
+    await manager.runWithRetry({ key, prompt: "second" });
+    expect(mockState.sessionContexts.map((c) => c.subscriptionProfile?.name)).toEqual(["primary"]);
+    expect(mockState.instances).toHaveLength(1);
+  });
+
+  it("never fails or switches a turn just to go back to a recovered primary, busy or not", async () => {
+    const { manager, monitor, setPrimaryPercent } = await setup({ failover: true });
+    await manager.runWithRetry({ key, prompt: "first" });
+    monitor.reject("primary", "five_hour", Date.now() + 40);
+    await manager.runWithRetry({ key, prompt: "second" }); // moved to backup
+    setPrimaryPercent(5);
+    await new Promise((r) => setTimeout(r, 60)); // the primary's window has reset
+    await monitor.refresh();
+    expect(monitor.rows()[0].state).toBe("available");
+    mockState.instances.at(-1)!.background = true;
+    await expect(manager.runWithRetry({ key, prompt: "third" })).resolves.toBe("ok");
+    expect(mockState.sessionContexts.map((c) => c.subscriptionProfile?.name)).toEqual(["primary", "backup"]);
+    expect(mockState.instances.at(-1)!.closed).toBe(false);
+  });
+
+  it("an unreadable usage probe keeps the current profile and still serves a new conversation", async () => {
+    const { manager, monitor, setUnreadable } = await setup({ failover: true });
+    setUnreadable("primary", "backup");
+    await monitor.refresh();
+    expect(monitor.rows().map((r) => r.state)).toEqual(["unknown", "unknown"]);
+    await manager.runWithRetry({ key, prompt: "first" });
+    await manager.runWithRetry({ key, prompt: "second" });
+    await manager.runWithRetry({ key: "telegram:group", prompt: "other" });
+    expect(mockState.sessionContexts.map((c) => c.subscriptionProfile?.name)).toEqual(["primary", "primary"]);
+    expect(mockState.instances[0].sendArgs).toHaveLength(2);
+  });
+
+  it("a lost conversation still resets and retries on a profile (No conversation found)", async () => {
+    const { manager, deps } = await setup();
+    let calls = 0;
+    mockState.sendImpl = async () => {
+      calls++;
+      if (calls === 1) throw new Error("No conversation found with session ID abc");
+      return "recovered";
+    };
+    await expect(manager.runWithRetry({ key, prompt: "hi" })).resolves.toBe("recovered");
+    expect(deps.clearSdkSessionId).toHaveBeenCalledWith(key);
+    expect(mockState.instances).toHaveLength(2);
+  });
+
+  it("a transport loss after the prompt was handed over resets and retries on a profile too", async () => {
+    const { manager } = await setup();
+    let calls = 0;
+    mockState.sendImpl = async () => {
+      calls++;
+      if (calls === 1) throw new Error("Session is closed");
+      return "recovered";
+    };
+    await expect(manager.runWithRetry({ key, prompt: "hi" })).resolves.toBe("recovered");
+    expect(mockState.instances).toHaveLength(2);
+  });
+
+  it("a steered message is declined, not retried, when its account has to change", async () => {
+    const { manager, monitor } = await setup({ failover: true });
+    await manager.runWithRetry({ key, prompt: "first" });
+    monitor.reject("primary", "five_hour", Date.now() + 3_600_000);
+    await expect(manager.runWithRetry({ key, prompt: "steer", steer: true })).rejects.toThrow(/Steer|decline/i);
+    expect(mockState.instances).toHaveLength(1);
+    expect(mockState.instances[0].closed).toBe(false);
+  });
+
+  it("re-checks the account after the pre-turn waits: a limit hit in the meantime moves the turn before it is sent", async () => {
+    const { manager, monitor } = await setup({ failover: true });
+    await manager.runWithRetry({ key, prompt: "first" });
+    mockState.instances[0].lastResult = { contextUsed: 1, contextMax: 100 };
+    mockState.onReadMcpStatus = () => { monitor.reject("primary", "five_hour", Date.now() + 3_600_000); };
+    await manager.runWithRetry({ key, prompt: "second" });
+    expect(mockState.instances[0].sendArgs.map((r) => r.text)).toEqual(["first"]);
+    expect(mockState.sessionContexts.map((c) => c.subscriptionProfile?.name)).toEqual(["primary", "backup"]);
+    expect(mockState.instances[1].sendArgs.map((r) => r.text)).toEqual(["second"]);
+  });
+
+  it("with the experiment off the default login is used and no profile is chosen", async () => {
+    const { manager } = await setup({ flag: false });
+    await manager.runWithRetry({ key, prompt: "first" });
+    expect(mockState.sessionContexts.map((c) => c.subscriptionProfile)).toEqual([undefined]);
+  });
+
+  it("assigns each new conversation the least-used of N accounts and keeps it there", async () => {
+    const { manager, monitor, loads } = await setup({ names: ["a", "b", "c"], loads: { a: 50, b: 10, c: 30 } });
+    Object.assign(loads, { primary: 0 });
+    await manager.runWithRetry({ key: "dm:one", prompt: "x" });
+    monitor.reject("b", "five_hour", Date.now() + 3_600_000); // b is now full
+    await manager.runWithRetry({ key: "dm:two", prompt: "x" });
+    loads.a = 0; // a becomes the least used, but dm:one stays where it started
+    await monitor.refresh();
+    await manager.runWithRetry({ key: "dm:one", prompt: "y" });
+    expect(mockState.sessionContexts.map((c) => [c.sessionKey, c.subscriptionProfile?.name])).toEqual([["dm:one", "b"], ["dm:two", "c"]]);
+    expect(mockState.instances).toHaveLength(2);
+  });
+
+  it("fails over across N accounts in least-used order and reports when all are full", async () => {
+    const { manager, monitor } = await setup({ failover: true, names: ["a", "b", "c"], loads: { a: 10, b: 60, c: 20 } });
+    await manager.runWithRetry({ key, prompt: "1" });
+    monitor.reject("a", "five_hour", Date.now() + 3_600_000);
+    await manager.runWithRetry({ key, prompt: "2" });
+    monitor.reject("c", "five_hour", Date.now() + 3_600_000);
+    await manager.runWithRetry({ key, prompt: "3" });
+    monitor.reject("b", "five_hour", Date.now() + 3_600_000);
+    await expect(manager.runWithRetry({ key, prompt: "4" })).rejects.toThrow(/out of quota/);
+    expect(mockState.sessionContexts.map((c) => c.subscriptionProfile?.name)).toEqual(["a", "c", "b"]);
   });
 
   it("refuses even the primary when the second directory cannot resume the owner's history", async () => {
@@ -3321,7 +3445,7 @@ describe("Claude subscription selection at a turn boundary", () => {
   });
 
   it("reuses the unwritten id of a first turn refused before any work", async () => {
-    const { manager, deps } = await setup();
+    const { manager, deps } = await setup({ failover: true });
     mockState.sendImpl = async (_prompt, session) => {
       if (session === mockState.instances[1]) return "ok";
       session.sessionId = mockState.sessionContexts[0].newSdkSessionId!;
@@ -3335,7 +3459,7 @@ describe("Claude subscription selection at a turn boundary", () => {
   });
 
   it.each([true, false])("an empty 429 without a window event needs a confirmed exhausted window (%s)", async (exhausted) => {
-    const { manager, setPrimaryPercent } = await setup();
+    const { manager, setPrimaryPercent } = await setup({ failover: true });
     mockState.sendImpl = async (_prompt, session) => {
       if (session === mockState.instances[1]) return "ok";
       if (exhausted) setPrimaryPercent(100);
@@ -3348,7 +3472,7 @@ describe("Claude subscription selection at a turn boundary", () => {
   });
 
   it.each([true, false])("retries a rejected window once only when the SDK confirms no work ran (%s)", async (nothingRan) => {
-    const { manager, deps } = await setup();
+    const { manager, deps } = await setup({ failover: true });
     const sent: string[] = [];
     mockState.sendImpl = async (_prompt, session) => {
       const name = mockState.sessionContexts.at(-1)?.subscriptionProfile?.name;

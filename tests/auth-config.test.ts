@@ -48,18 +48,22 @@ describe("tomo config Anthropic auth", () => {
     vi.unstubAllEnvs();
   });
 
-  it("sets up history and saves the primary and secondary in order", async () => {
+  it("sets up history and saves N accounts in order, turning on only the profiles experiment", async () => {
     mocks.select.mockResolvedValue("profiles");
-    mocks.text.mockResolvedValueOnce("/profiles/one").mockResolvedValueOnce("/profiles/two");
+    mocks.text.mockResolvedValueOnce("3").mockResolvedValueOnce("/profiles/one").mockResolvedValueOnce("/profiles/two").mockResolvedValueOnce("/profiles/three");
     await configAnthropicAuth();
-    const expected = [{ name: "primary", configDir: "/profiles/one" }, { name: "secondary", configDir: "/profiles/two" }];
+    const expected = [
+      { name: "account1", configDir: "/profiles/one" }, { name: "account2", configDir: "/profiles/two" }, { name: "account3", configDir: "/profiles/three" },
+    ];
     expect(mocks.prepare).toHaveBeenCalledWith(expected, "/tomo-history");
-    expect(mocks.saveConfig).toHaveBeenCalledWith({ auth: { method: "subscription", profiles: expected } });
+    expect(mocks.saveConfig).toHaveBeenCalledWith({
+      auth: { method: "subscription", profiles: expected }, experimental: { subscriptionProfiles: true },
+    });
   });
 
   it("does not activate profiles when the history cannot be shared", async () => {
     mocks.select.mockResolvedValue("profiles");
-    mocks.text.mockResolvedValueOnce("/profiles/one").mockResolvedValueOnce("/profiles/two");
+    mocks.text.mockResolvedValueOnce("2").mockResolvedValueOnce("/profiles/one").mockResolvedValueOnce("/profiles/two");
     mocks.prepare.mockRejectedValue(new Error("existing history"));
     await expect(configAnthropicAuth()).rejects.toThrow("existing history");
     expect(mocks.saveConfig).not.toHaveBeenCalled();

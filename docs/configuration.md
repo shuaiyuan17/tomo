@@ -83,33 +83,45 @@ Direct Claude models use your Claude subscription login by default. Tomo runs th
 
 To use Anthropic API billing instead, run `tomo config`, choose **Anthropic authentication**, and enter an API key. Tomo stores the selected method under `auth` and passes the key only to direct Claude Agent SDK child processes. `ANTHROPIC_API_KEY` remains supported and takes precedence over the saved setting.
 
-### Two Claude Code subscriptions
+### Several Claude Code subscriptions (experimental)
 
-If you use two Claude Code subscriptions of your own, choose **Anthropic authentication → Two Claude subscriptions** in `tomo config`. Enter a private Claude Code directory for each account. The first is the primary. Use directories outside the workspace, temporary folders and backups you share. The setup links just this Tomo workspace's session history into both profiles so a conversation can resume with the same ID. If a directory already has different history for this workspace, choose a fresh directory.
+If you use several Claude Code subscriptions of your own (two to eight), Tomo can spread conversations over them. It is **off by default** and needs the flag `experimental.subscriptionProfiles`. Choose **Anthropic authentication → Several Claude subscriptions** in `tomo config` (this turns the flag on), enter how many accounts you have, then a private Claude Code directory for each. Use directories outside the workspace, temporary folders and backups you share. The setup links just this Tomo workspace's session history into every profile so a conversation can resume with the same ID. If a directory already has different history for this workspace, choose a fresh directory.
 
 Sign in to each profile through the bundled Claude Code CLI, then restart Tomo:
 
 ```sh
-tomo login --profile primary
-tomo login --profile secondary
+tomo login --profile account1
+tomo login --profile account2
 tomo restart
 ```
 
-The menu saves this setting in `~/.tomo/config.json`. For custom names, pass the configured name to `tomo login --profile`.
-
 ```json
 {
+  "experimental": { "subscriptionProfiles": true },
   "auth": {
     "method": "subscription",
     "profiles": [
-      { "name": "primary", "configDir": "~/.claude-tomo-primary" },
-      { "name": "secondary", "configDir": "~/.claude-tomo-secondary" }
+      { "name": "account1", "configDir": "~/.claude-tomo-account1" },
+      { "name": "account2", "configDir": "~/.claude-tomo-account2" },
+      { "name": "account3", "configDir": "~/.claude-tomo-account3" }
     ]
   }
 }
 ```
 
-Use `/usage` in your owner conversation to see both profiles' five-hour and weekly limits. A direct Claude turn uses the primary until either window is full. The secondary can take over when its two windows have capacity. Tomo checks the primary again after reset. Unreadable usage is reported separately; a login or network failure does not trigger a switch. A turn that has already produced output or run tools is never replayed on the other account. Each profile keeps its own sign-in. An API key in the environment takes precedence, and tasks sent through a gateway or to Codex keep their own routing.
+How accounts are assigned:
+
+- **One account per conversation.** A new conversation (an owner chat, a group, a task) takes the account with the most room (the lower of its five-hour and weekly use), then stays on it. It does not move back and forth as usage changes, and it never moves just because another account recovered.
+- **A full account is not swapped away by default.** If a conversation's own account runs out, its turns report the limit until the window resets, or you start a new conversation (`/new`) that gets assigned again. Only when every account is full does Tomo refuse a new conversation.
+- **Unreadable usage never blocks work.** A failed or changed usage probe leaves a conversation on its current account; for a new conversation, accounts with a readable reading come first.
+- A turn that already produced output or ran tools is never replayed on another account.
+
+`experimental.subscriptionFailover` (default `false`, only read when the profiles flag is on) additionally lets a conversation move to the account with the most room when its own is full and nothing is running in it, resuming the same conversation. Think before enabling it. Anthropic's terms allow one person to hold several accounts, but running one conversation until an account is full and then continuing it on the next is the pattern most likely to look like limit evasion and risk the accounts. The default assignment per conversation avoids it.
+
+Things to know with several accounts:
+
+- Claude.ai connectors (Gmail, Drive and so on) belong to an account. Different accounts can have different connectors, so after a failover the tools in the same conversation can change, and data fetched through one account's connectors stays in the conversation under the other. Without failover a conversation keeps one account's connectors, but a restart or `/new` can assign a different account.
+- Use `/usage` in your owner conversation to see every profile's limits. Each profile keeps its own sign-in. An API key in the environment takes precedence, and tasks sent through a gateway or to Codex keep their own routing.
 
 ## iMessage
 

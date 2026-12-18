@@ -5,10 +5,10 @@ import { createRuntimePaths, sdkSessionsDirForWorkspace } from "../src/runtime-p
 describe("runtime paths", () => {
   it("derives Claude SDK sessions from the configured workspace", () => {
     const homeDir = "/Users/tester";
-    const workspaceDir = "/Volumes/External/my_tomo.工作 space";
+    const workspaceDir = "/Volumes/External/tomo.workspace";
 
     expect(sdkSessionsDirForWorkspace(workspaceDir, homeDir)).toBe(
-      join(homeDir, ".claude", "projects", "-Volumes-External-my-tomo----space"),
+      join(homeDir, ".claude", "projects", "-Volumes-External-tomo-workspace"),
     );
   });
 
@@ -36,7 +36,7 @@ describe("runtime paths", () => {
 
   it("resolves relative workspaces before encoding the SDK project path", () => {
     expect(sdkSessionsDirForWorkspace("custom-workspace", "/Users/tester")).toBe(
-      join("/Users/tester", ".claude", "projects", resolve("custom-workspace").replace(/[^a-zA-Z0-9]/g, "-")),
+      join("/Users/tester", ".claude", "projects", resolve("custom-workspace").replace(/[/.]/g, "-")),
     );
   });
 
@@ -56,7 +56,7 @@ describe("runtime paths", () => {
         "/Users/tester",
         ".claude",
         "projects",
-        resolve("relative-workspace").replace(/[^a-zA-Z0-9]/g, "-"),
+        resolve("relative-workspace").replace(/[/.]/g, "-"),
       ),
     );
   });

@@ -7,9 +7,8 @@ export async function prepareProfileHistory(profiles: SubscriptionProfiles, sdkS
   await mkdir(sdkSessionsDir, { recursive: true, mode: 0o700 });
   const canonical = await realpath(sdkSessionsDir);
   for (const profile of profiles) await mkdir(profile.configDir, { recursive: true, mode: 0o700 });
-  if (await realpath(profiles[0].configDir) === await realpath(profiles[1].configDir)) {
-    throw new Error("Both Claude Code directories point to the same profile.");
-  }
+  const real = await Promise.all(profiles.map((p) => realpath(p.configDir)));
+  if (new Set(real).size !== real.length) throw new Error("Two Claude Code directories point to the same profile.");
   for (const { configDir } of profiles) {
     const projects = join(configDir, "projects");
     await mkdir(projects, { recursive: true, mode: 0o700 });

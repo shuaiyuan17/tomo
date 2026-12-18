@@ -12,17 +12,15 @@ const usage = (session: number, weekly: number) => ({ fiveHour: { percent: sessi
 afterEach(() => vi.useRealTimers());
 
 describe("Claude Code subscription profiles", () => {
-  it("honours either window, prefers primary again when restored and pauses with no capacity", async () => {
+  it("honours either window and, for a new conversation, picks the least-used account that has room", async () => {
     const readings = [usage(2, 99), usage(20, 80)];
     const read = vi.fn(async (p: typeof primary) => readings[profiles.indexOf(p)]);
     const m = new SubscriptionProfileMonitor(profiles, { read });
-    expect(await m.forTurn()).toEqual(primary);
-    expect(await m.forTurn()).toEqual(primary);
-    expect(read).toHaveBeenCalledTimes(2);
-    readings[0] = usage(100, 4);
+    expect(await m.forTurn()).toEqual(backup); // either window counts: primary's 99% weekly makes it the fuller one
+    readings[0] = usage(2, 30);
     await m.refresh();
-    expect(m.select()).toEqual(backup);
-    readings[0] = usage(3, 100);
+    expect(m.select()).toEqual(primary);
+    readings[0] = usage(100, 4);
     await m.refresh();
     expect(m.select()).toEqual(backup);
     readings[1] = usage(100, 60);
@@ -33,7 +31,19 @@ describe("Claude Code subscription profiles", () => {
     expect(m.select()).toEqual(primary);
   });
 
-  it("never routes on an auth/network failure or assumes an unreadable window is free", async () => {
+  it("an account keeps its conversation until it is exhausted AND failover is on; it never moves back on its own", async () => {
+    const readings = [usage(100, 10), usage(20, 20)];
+    const m = new SubscriptionProfileMonitor(profiles, { read: async (p) => readings[profiles.indexOf(p)] });
+    await m.refresh();
+    expect(m.choose(primary.name, false)).toEqual(primary); // full, but failover is off: stay
+    expect(m.choose(primary.name, true)).toEqual(backup);
+    readings[0] = usage(1, 1);
+    await m.refresh();
+    expect(m.choose(backup.name, true)).toEqual(backup); // primary recovered: no reason to switch back
+    expect(m.choose(undefined)).toEqual(primary);        // a new conversation takes the emptier one
+  });
+
+  it("an unreadable usage probe never stops work: the current profile is kept and new work still gets one", async () => {
     let primaryFailed = false;
     const read = vi.fn(async (p: typeof primary) => {
       if (p === backup) return usage(0, 0);
@@ -41,12 +51,32 @@ describe("Claude Code subscription profiles", () => {
       return { fiveHour: { percent: 2 } };
     });
     const m = new SubscriptionProfileMonitor(profiles, { read });
-    expect(await m.forTurn()).toBeUndefined();
+    expect(await m.forTurn(primary.name, true)).toEqual(primary);
     expect(m.rows()[0]).toMatchObject({ state: "unknown", fiveHour: { percent: 2 } });
     primaryFailed = true;
     await m.refresh();
-    expect(m.select()).toBeUndefined();
+    expect(m.choose(primary.name, true)).toEqual(primary);
+    expect(m.choose(undefined)).toEqual(backup); // readable beats unreadable for new work
     expect(m.rows()[0]).toEqual({ profile: primary, state: "unknown" });
+    const none = new SubscriptionProfileMonitor(profiles, { read: async () => { throw new Error("down"); } });
+    await none.refresh();
+    expect(none.choose(undefined)).toEqual(primary);
+  });
+
+  it("spreads new conversations over any number of accounts and skips the full ones", async () => {
+    const three = [primary, backup, { name: "Third", configDir: "/profiles/three" }];
+    const load = [50, 10, 30];
+    const m = new SubscriptionProfileMonitor(three, { read: async (p) => usage(load[three.indexOf(p)], 5) });
+    await m.refresh();
+    expect(m.choose()).toEqual(backup);
+    m.reject(backup.name, "five_hour", Date.now() + 60_000);
+    expect(m.choose()).toEqual(three[2]);
+    expect(m.choose(backup.name, true)).toEqual(three[2]);
+    m.reject("Third", "seven_day", Date.now() + 60_000);
+    expect(m.choose()).toEqual(primary);
+    m.reject(primary.name, "five_hour", Date.now() + 60_000);
+    expect(m.choose()).toBeUndefined();
+    expect(m.choose(primary.name, true)).toBeUndefined();
   });
 
   it("joins parallel samples and keeps a newer rejection across a stale read until a verified reset", async () => {
@@ -85,7 +115,7 @@ describe("Claude Code subscription profiles", () => {
     expect(await m.forTurn()).toEqual(backup);
     m.reject(primary.name, "five_hour", 1500);
     time = 1600;
-    expect(await m.forTurn()).toBeUndefined();
+    expect(await m.forTurn()).toEqual(backup);
     expect(m.rows()[0].state).toBe("unknown");
   });
 

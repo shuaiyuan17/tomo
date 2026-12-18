@@ -765,6 +765,23 @@ describe("credentialBroker", () => {
   });
 });
 
+describe("experimental subscription profiles", () => {
+  const profiles = [1, 2, 3].map((n) => ({ name: `acct${n}`, configDir: `/profiles/${n}` }));
+
+  it("are off by default, and configured profiles are ignored until the flag is on", async () => {
+    const { config } = await load({ auth: { method: "subscription", profiles } });
+    expect(config.experimental).toEqual({ subscriptionProfiles: false, subscriptionFailover: false });
+    expect(config.auth.profiles).toBeUndefined();
+    expect(config.auth.error).toBeNull();
+  });
+
+  it("route over any number of profiles once enabled; failover stays a separate switch", async () => {
+    const { config } = await load({ auth: { method: "subscription", profiles }, experimental: { subscriptionProfiles: true } });
+    expect(config.experimental).toEqual({ subscriptionProfiles: true, subscriptionFailover: false });
+    expect(config.auth.profiles?.map((p) => p.name)).toEqual(["acct1", "acct2", "acct3"]);
+  });
+});
+
 /**
  * `FOO=` is how a shell, a launchd plist or a `.env` file blanks a variable
  * out. It must not beat the config file: `process.env.FOO ?? file.foo` only

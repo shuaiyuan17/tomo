@@ -52,13 +52,17 @@ describe("Anthropic auth config", () => {
     { name: "backup", configDir: "/profiles/backup" },
   ];
 
-  it("keeps both subscription profiles in priority order", () => {
+  it("keeps the subscription profiles in the listed order, from two up to eight", () => {
     expect(parseAnthropicAuthConfig({ profiles }, {})).toMatchObject({ method: "subscription", profiles, error: null });
     expect(parseAnthropicAuthConfig({ profiles }, { ANTHROPIC_API_KEY: "test" }).profiles).toBeUndefined();
+    const many = Array.from({ length: 5 }, (_, i) => ({ name: `acct${i}`, configDir: `/profiles/${i}` }));
+    expect(parseAnthropicAuthConfig({ profiles: many }, {})).toMatchObject({ profiles: many, error: null });
+    const tooMany = Array.from({ length: 9 }, (_, i) => ({ name: `acct${i}`, configDir: `/profiles/${i}` }));
+    expect(parseAnthropicAuthConfig({ profiles: tooMany }, {}).error).toContain("auth.profiles");
   });
 
   it.each([
-    { value: [profiles[0]] }, { value: [...profiles, profiles[1]] }, { value: [profiles[0], profiles[0]] },
+    { value: [profiles[0]] }, { value: [...profiles, profiles[1]] }, { value: [...profiles, { name: "third", configDir: "/profiles/main" }] }, { value: [profiles[0], profiles[0]] },
     { value: [profiles[0], { name: "backup", configDir: "/profiles/../profiles/main" }] },
     { value: [profiles[0], { name: "backup", configDir: "relative/path" }] },
     { value: [profiles[0], { name: "a\nb", configDir: "/profiles/backup" }] },

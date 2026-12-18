@@ -1,5 +1,6 @@
 import type { HistoryMessage, SessionTools, SubagentItem } from "../../src/web/protocol.js";
 import { groupRows, viewRows, type ViewBlock } from "./subagent.js";
+import { shownOnMessage } from "./activity.js";
 import { appendedIds } from "./motion.js";
 import { i18n } from "./i18n/index.js";
 
@@ -48,13 +49,15 @@ const isToolBlock = (block: ViewBlock): block is ToolBlock => block.kind === "to
  * text is never folded; the turn's todo list and the pages it used are their
  * own rows (groupRows). Calls after the last message are `trailing` (the
  * turn still running). Calls before `since` (the oldest loaded message, when
- * older history is not loaded yet) and calls without a time are left out.
+ * older history is not loaded yet), calls without a time and calls whose
+ * effect shows on a message itself (a reaction: shownOnMessage) are left out.
  */
 export function interleave(messages: readonly HistoryMessage[], items: readonly SubagentItem[], since = 0):
   { entries: TimelineEntry[]; trailing: ToolBlock[] } {
   const times = new Map<string, number>();
   for (const item of items) if ((item.kind === "tool" || item.kind === "todos") && item.ts !== undefined) times.set(item.id, item.ts);
-  const rows = viewRows([...items]).filter((row) => (row.kind === "tool" || row.kind === "todos") && (times.get(row.id) ?? -1) >= since);
+  const rows = viewRows([...items]).filter((row) => (row.kind === "tool" || row.kind === "todos") && (times.get(row.id) ?? -1) >= since
+    && !(row.kind === "tool" && shownOnMessage(row)));
   const entries: TimelineEntry[] = [];
   let next = 0;
   for (const message of messages) {

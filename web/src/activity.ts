@@ -25,6 +25,16 @@ export function knownActivity(row: Pick<ToolRow, "activity" | "result">): ToolAc
   return activity && typeof activity === "object" && typeof activity.kind === "string" && activity.kind in KINDS ? activity : undefined;
 }
 
+/**
+ * A call the chat leaves out, done or not: what it does shows on a message
+ * itself (a reaction, on its bubble). One that failed is most often tried
+ * again straight away; one that never went through leaves no reaction, as if
+ * there had been none. By name too, for a call whose input was unreadable.
+ */
+export function shownOnMessage(row: Pick<ToolRow, "name" | "activity">): boolean {
+  return row.activity?.kind === "react_to_message" || row.name === "mcp__tomo-internal__react_to_message";
+}
+
 /** What a call did, for the fold's summary ("fed the pet, checked a task"). */
 export type ActivityKind = "task" | "taskCheck" | "message" | "reaction" | "todo" | "schedule" | "ask" | "recall" | "pet" | "home" | "rollup" | "people" | "lookup"
   | "memory" | "memoryRead" | "memorySearch";

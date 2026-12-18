@@ -1,4 +1,5 @@
 import type { ElicitationRequest, ElicitationResult, McpSdkServerConfigWithInstance, McpServerConfig } from "@anthropic-ai/claude-agent-sdk";
+import { subscriptionProfileEnv, type SubscriptionProfile } from "./subscription-profiles.js";
 import { backgroundLaunchGuardHooks } from "./compact-reservations.js";
 import { compactedHooks } from "./spawn-gate.js";
 import { resumeGateHooks } from "./running-agents-ledger.js";
@@ -56,6 +57,9 @@ export function usesLcmCompact(sessionKey: string): boolean {
 }
 
 export interface SessionContext {
+  subscriptionProfile?: SubscriptionProfile;
+  /** Let the CLI resume a conversation that last ran on another account. */
+  allowAccountSwitch?: boolean;
   sessionKey: string;
   sdkSessionId?: string;
   /**
@@ -225,6 +229,7 @@ export function sdkOptions(
   const sdkEnv = buildSdkEnv({
     disableAutoCompact: shouldDisableAutoCompact,
     model: effectiveModel,
+    subscriptionProfile: sessionContext?.subscriptionProfile,
     sessionKey: sessionContext?.sessionKey,
     unattended,
     groupSteered,
@@ -386,7 +391,10 @@ export function sdkOptions(
     // message merged into the in-flight turn or spilled to a follow-up
     // turn. The CLI flag defaults to off and the SDK has no typed option
     // for it, so pass it through extraArgs when steering is enabled.
-    ...(config.steering ? { extraArgs: { "replay-user-messages": null } } : {}),
+    ...((config.steering || (resumeSessionId && sessionContext?.allowAccountSwitch)) ? { extraArgs: {
+      ...(config.steering ? { "replay-user-messages": null } : {}),
+      ...(resumeSessionId && sessionContext?.allowAccountSwitch ? { "allow-account-switch": null } : {}),
+    } } : {}),
   };
 }
 
@@ -456,6 +464,7 @@ export const GROUP_SDK_ENV = {
 export { DAEMON_ONLY_ENV };
 
 export function buildSdkEnv(args: {
+  subscriptionProfile?: SubscriptionProfile;
   disableAutoCompact: boolean;
   model: string;
   sessionKey?: string;
@@ -470,7 +479,7 @@ export function buildSdkEnv(args: {
 
   // Nothing session-specific to wire: pass the daemon's env through unchanged
   // (credentials included, as before), plus the always-on flags.
-  if (!args.disableAutoCompact && !useDirectApiKey && !args.sessionKey && !args.unattended && !args.groupSteered) {
+  if (!args.subscriptionProfile && !args.disableAutoCompact && !useDirectApiKey && !args.sessionKey && !args.unattended && !args.groupSteered) {
     return withoutDaemonOnlyEnv({ ...process.env, ...ALWAYS_ON_SDK_ENV });
   }
 
@@ -510,7 +519,9 @@ export function buildSdkEnv(args: {
   if (env.ENABLE_PROMPT_CACHING_1H === undefined) {
     env.ENABLE_PROMPT_CACHING_1H = "1";
   }
-  return env;
+  return args.subscriptionProfile && !useDirectApiKey
+    ? subscriptionProfileEnv(args.subscriptionProfile, env)
+    : env;
 }
 
 /**

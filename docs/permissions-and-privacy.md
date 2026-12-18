@@ -38,6 +38,8 @@ While a group is part of your DM session (a `/summon` is active, or a group's re
 
 The same path policy applies to `Read`/`Write`/`Edit`/`Grep`/`Glob` and to `MEDIA:` attachments on those turns, including the attachments in a group's final reply.
 
+Configured Claude Code subscription directories are private on group and summoned turns, including when a group has access to a parent directory. Only the owner should sign in to these accounts. Enabling several profiles (experimental) assigns each Tomo conversation to one account; with the separate failover flag the same conversation can move to another account.
+
 **Commands in a skill are not run** on those sessions (`` !`…` ``, which the CLI runs itself, outside the sandbox, with the call's arguments pasted in). The skill's text still works.
 
 **`CLAUDE.md` files are not loaded** in a group's session, its tasks, or your DM session while a group is summoned in, the one at the workspace's root included. A group can write such a file, and the files it imports (`@path`) are read without a tool call. A group with full access loads them as you do. What Tomo should know in a group goes in its workspace prompt files or memory.

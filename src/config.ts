@@ -398,6 +398,11 @@ export interface TomoConfig {
   /** The credential broker (`src/credentials/`). Off by default: off means no
    *  tools and no inbound interception. See SECURITY.md. */
   credentialBroker: { enabled: boolean };
+  /** Experimental, off by default. `subscriptionProfiles` turns on routing over `auth.profiles`
+   *  (several Claude subscriptions of your own, one assigned per conversation). `subscriptionFailover`
+   *  additionally lets a conversation move to another account when its own is full (higher
+   *  terms-of-service risk; see docs/configuration.md). */
+  experimental: { subscriptionProfiles: boolean; subscriptionFailover: boolean };
   lcm: LcmConfig;
   metrics: MetricsConfig;
   /** Daemon log rotation. File key `logs: { maxSizeMB?, keep? }`. */
@@ -1666,6 +1671,14 @@ function buildConfig(): TomoConfig {
     DEFAULT_CONTINUITY_INTERVAL_MINUTES,
   );
 
+  const experimental = validated("experimental", z.object({
+    subscriptionProfiles: z.boolean().default(false),
+    subscriptionFailover: z.boolean().default(false),
+  }), file.experimental, { subscriptionProfiles: false, subscriptionFailover: false });
+  // Profiles are inert unless the experiment is on: the default login is used.
+  const rawAuth = typeof file.auth === "object" && file.auth !== null && !experimental.subscriptionProfiles
+    ? { ...file.auth, profiles: undefined } : file.auth;
+
   const groupFullAccess = validated("groupFullAccess", z.array(z.string().refine(isGroupSessionKey, "must be a group session key (telegram:-100…, imessage:any;+;…)")), file.groupFullAccess, []);
   const pluginSpecs = parsePlugins(file.plugins);
   const programPaths = configuredPrograms(file, process.env, undefined, paths.workspaceDir);
@@ -1674,7 +1687,8 @@ function buildConfig(): TomoConfig {
   const groupPolicies = policies.ok ? policies.policies : {};
 
   const built: TomoConfig = {
-    auth: parseAnthropicAuthConfig(file.auth),
+    auth: parseAnthropicAuthConfig(rawAuth),
+    experimental,
     web: parseWebConfig(file.web, (message) => log.warn(message)),
     telegramToken: envVar("TELEGRAM_BOT_TOKEN") ?? channels.telegram?.token ?? "",
     model,

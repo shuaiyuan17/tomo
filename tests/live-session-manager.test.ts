@@ -1,4 +1,7 @@
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { basename, join } from "node:path";
 import { createRequire } from "node:module";
 const require = createRequire(import.meta.url);
 import type { RuntimeSession } from "../src/runtime/session.js";
@@ -57,12 +60,13 @@ const { mockState } = vi.hoisted(() => ({
       errors: Record<string, string>;
     } | null>),
     compactTriggered: false,
-    sessionContexts: [] as Array<{ sessionKey: string; sharedPrompt?: boolean; backgroundLaunchDenial?: () => string | null; spawnDenial?: () => string | null; onCompacted?: () => void }>,
+    sessionContexts: [] as Array<{ sessionKey: string; subscriptionProfile?: { name: string }; newSdkSessionId?: string; sharedPrompt?: boolean; backgroundLaunchDenial?: () => string | null; spawnDenial?: () => string | null; onCompacted?: () => void }>,
     /** What the (mocked) prompt build hands the session as its snapshot. */
     buildContext: null as null | ((key: string) => { memory: string[]; people: string[] }),
     onInterrupt: null as null | ((err: Error, session: FakeSession) => void),
     /** When set, every closed session's whenClosed() waits on it (the CLI child still exiting). */
     closeGate: null as null | Promise<void>,
+    onReadMcpStatus: null as null | (() => void),
     /** The resume id each built session was given (sdkOptions' second argument). */
     resumes: [] as unknown[],
     /** When set, reconnectMcpServer() waits on it (a reconnect still running). */
@@ -127,7 +131,7 @@ vi.mock("../src/agent/live-session.js", () => {
     whenEventLoopDone() { return Promise.resolve(); }
     whenClosed() { return mockState.closeGate ?? Promise.resolve(); }
     async reconnectMcpServer(_name: string) { await mockState.reconnectGate; }
-    async readMcpStatus() { return null; }
+    async readMcpStatus() { mockState.onReadMcpStatus?.(); return null; }
     async reloadSkills() {
       mockState.skillReloads.push({ session: this, busy: this.busy });
       return mockState.reloadSkillsImpl ? mockState.reloadSkillsImpl() : true;
@@ -166,7 +170,7 @@ vi.mock("../src/agent/live-session.js", () => {
       }
     },
     SdkResultError: class SdkResultError extends Error {
-      constructor(message: string, readonly subtype: string, readonly errors: string[] = [], readonly numTurns?: number) {
+      constructor(message: string, readonly subtype: string, readonly errors: string[] = [], readonly numTurns?: number, readonly apiError?: { kind: string; nothingRan: boolean }) {
         super(message);
         this.name = "SdkResultError";
       }
@@ -215,7 +219,7 @@ vi.mock("../src/logger.js", () => ({
   log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
 }));
 
-const { config: mockConfig } = await import("../src/config.js") as unknown as { config: { liveSessionIdleTimeoutMs: number; sdkSessionsDir: string; workspaceDir?: string } };
+const { config: mockConfig } = await import("../src/config.js") as unknown as { config: { liveSessionIdleTimeoutMs: number; sdkSessionsDir: string; workspaceDir?: string; auth?: { method: "subscription"; profiles: { name: string; configDir: string }[] }; model?: string; experimental?: { subscriptionProfiles: boolean; subscriptionFailover: boolean } } };
 afterAll(async () => {
   const { rmSync } = await import("node:fs");
   rmSync(mockConfig.sdkSessionsDir, { recursive: true, force: true });
@@ -271,6 +275,7 @@ beforeEach(() => {
   mockState.buildContext = null;
   mockState.onInterrupt = null;
   mockState.closeGate = null;
+  mockState.onReadMcpStatus = null;
   mockState.reconnectGate = null;
   mockState.resumes = [];
   mockState.groupCompactStyle = "lcm";
@@ -3227,6 +3232,332 @@ describe("skills reload between turns", () => {
     } finally { vi.useRealTimers(); }
     expect(session.sendArgs.map((a: { text: string }) => a.text)).toEqual(["first", "failing", "retried", "settled", "hung", "while hung"]);
     expect(mockState.skillReloads).toHaveLength(3);
+  });
+});
+
+describe("Claude subscription selection at a turn boundary", () => {
+  let root: string;
+  let monitorSpy: { mockRestore(): void } | undefined;
+  const key = "dm:owner";
+  beforeEach(() => { root = mkdtempSync(join(tmpdir(), "tomo-profiles-")); });
+  afterEach(() => {
+    monitorSpy?.mockRestore();
+    delete mockConfig.auth;
+    delete mockConfig.model;
+    delete mockConfig.experimental;
+    delete (mockConfig as { dbPath?: string }).dbPath;
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  async function setup(opts: { failover?: boolean; names?: string[]; flag?: boolean; loads?: Record<string, number> } = {}) {
+    const api = await import("../src/agent/subscription-profiles.js");
+    const profiles = (opts.names ?? ["primary", "backup"]).map((name) => ({ name, configDir: join(root, name) }));
+    mockConfig.experimental = { subscriptionProfiles: opts.flag ?? true, subscriptionFailover: opts.failover ?? false };
+    const loads: Record<string, number> = { primary: 30, backup: 30, ...opts.loads };
+    for (const profile of profiles) {
+      const projects = join(profile.configDir, "projects");
+      mkdirSync(projects, { recursive: true });
+      symlinkSync(mockConfig.sdkSessionsDir, join(projects, basename(mockConfig.sdkSessionsDir)));
+    }
+    mockConfig.auth = { method: "subscription", profiles };
+    mockConfig.model = "sonnet";
+    (mockConfig as { dbPath?: string }).dbPath = join(root, "tomo.db");
+    let primaryPercent = 30;
+    let unreadable = new Set<string>();
+    const monitor = new api.SubscriptionProfileMonitor(profiles, { read: async (profile) => {
+      if (unreadable.has(profile.name)) return {};
+      return { fiveHour: { percent: profile.name === "primary" ? primaryPercent : loads[profile.name] ?? 30 }, weekly: { percent: 20 } };
+    } });
+    monitorSpy = vi.spyOn(api, "getSubscriptionProfileMonitor").mockReturnValue(monitor);
+    let sid: string | undefined;
+    const deps = makeDeps({
+      getSdkSessionId: () => sid, setSdkSessionId: (_key, id) => { sid = id; },
+      clearSdkSessionId: vi.fn(() => { sid = undefined; }),
+    });
+    const manager = new LiveSessionManager(deps);
+    return {
+      manager, profiles, monitor, deps, loads, restart: () => new LiveSessionManager(deps),
+      setPrimaryPercent: (percent: number) => { primaryPercent = percent; },
+      setUnreadable: (...names: string[]) => { unreadable = new Set(names); },
+    };
+  }
+
+  it("a live owner's next prompt runs once on the backup and resumes the same SDK conversation", async () => {
+    const { manager, monitor } = await setup({ failover: true });
+    await manager.runWithRetry({ key, prompt: "first" });
+    mockState.instances[0].sessionId = "original";
+    monitor.reject("primary", "seven_day", Date.now() + 86_400_000);
+    await manager.runWithRetry({ key, prompt: "second" });
+    expect(mockState.sessionContexts.map((c) => c.subscriptionProfile?.name)).toEqual(["primary", "backup"]);
+    expect(mockState.resumes[1]).toBe("original");
+    expect(mockState.instances.map((s) => s.sendArgs.map((r) => r.text))).toEqual([["first"], ["second"]]);
+  });
+
+  it("a stuck old CLI cannot write beside the replacement, even after the normal close deadline", async () => {
+    vi.useFakeTimers();
+    try {
+      const { manager, monitor } = await setup({ failover: true });
+      await manager.runWithRetry({ key, prompt: "first" });
+      let exited!: () => void;
+      mockState.closeGate = new Promise<void>((resolve) => { exited = resolve; });
+      monitor.reject("primary", "five_hour", Date.now() + 3_600_000);
+      const stopped = expect(manager.runWithRetry({ key, prompt: "blocked" })).rejects.toThrow(/safely resume/);
+      await vi.advanceTimersByTimeAsync(IDLE_REAP_CLOSE_WAIT_MS + 1);
+      await stopped;
+      expect(mockState.instances).toHaveLength(1);
+      exited();
+      await flushMicrotasks();
+      await manager.runWithRetry({ key, prompt: "after exit" });
+      expect(mockState.instances[1].sendArgs.map((r) => r.text)).toEqual(["after exit"]);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("never swaps under a running background task, and the turn still runs on the current account", async () => {
+    const { manager, monitor } = await setup({ failover: true });
+    await manager.runWithRetry({ key, prompt: "first" });
+    mockState.instances[0].background = true;
+    monitor.reject("primary", "five_hour", Date.now() + 3_600_000);
+    await expect(manager.runWithRetry({ key, prompt: "second" })).resolves.toBe("ok");
+    expect(mockState.instances).toHaveLength(1);
+    expect(mockState.instances[0].closed).toBe(false);
+    expect(mockState.instances[0].sendArgs.map((r) => r.text)).toEqual(["first", "second"]);
+  });
+
+  it("without the failover flag a conversation stays on its account even when that account is full", async () => {
+    const { manager, monitor } = await setup();
+    await manager.runWithRetry({ key, prompt: "first" });
+    monitor.reject("primary", "seven_day", Date.now() + 86_400_000);
+    await manager.runWithRetry({ key, prompt: "second" });
+    expect(mockState.sessionContexts.map((c) => c.subscriptionProfile?.name)).toEqual(["primary"]);
+    expect(mockState.instances).toHaveLength(1);
+  });
+
+  it("after a restart a conversation stays on its account and the CLI is not told it may switch (failover off)", async () => {
+    const { manager, restart, loads } = await setup({ loads: { backup: 5 } });
+    await manager.runWithRetry({ key, prompt: "first" });
+    mockState.instances[0].sessionId = "original";
+    expect(mockState.sessionContexts[0].subscriptionProfile?.name).toBe("backup");
+    loads.backup = 90; loads.primary = 5; // the other account is now the emptier one
+    const after = restart();
+    await after.runWithRetry({ key, prompt: "second" });
+    const ctx = mockState.sessionContexts.at(-1)!;
+    expect(mockState.resumes.at(-1)).toBeTruthy();
+    expect(ctx.subscriptionProfile?.name).toBe("backup");
+    expect(ctx.allowAccountSwitch).toBeFalsy();
+  });
+
+  it("a conversation bound to an account that was removed or renamed is adopted by a configured one", async () => {
+    const { manager, restart } = await setup({ loads: { backup: 5 } });
+    await manager.runWithRetry({ key, prompt: "first" });
+    mockState.instances[0].sessionId = "original";
+    writeFileSync(join(root, "profile-bindings.json"), JSON.stringify({ [key]: "ghost" }));
+    await restart().runWithRetry({ key, prompt: "second" });
+    const ctx = mockState.sessionContexts.at(-1)!;
+    expect(["primary", "backup"]).toContain(ctx.subscriptionProfile?.name);
+    expect(ctx.allowAccountSwitch).toBe(true);
+  });
+
+  it("a session discarded before it is registered leaves no account binding", async () => {
+    const { manager, deps } = await setup();
+    deps.buildExternalMcpServers = vi.fn(async () => { (manager as unknown as { stopping: boolean }).stopping = true; return {}; });
+    await manager.runWithRetry({ key, prompt: "hi" });
+    expect((manager as unknown as { profileBinding: { get(k: string): string | undefined } }).profileBinding.get(key)).toBeUndefined();
+    expect(existsSync(join(root, "profile-bindings.json"))).toBe(false);
+  });
+
+  it("with failover on, a resumed conversation may be moved by the CLI", async () => {
+    const { manager, restart } = await setup({ failover: true });
+    await manager.runWithRetry({ key, prompt: "first" });
+    mockState.instances[0].sessionId = "original";
+    await restart().runWithRetry({ key, prompt: "second" });
+    expect(mockState.sessionContexts.at(-1)!.allowAccountSwitch).toBe(true);
+  });
+
+  it("never fails or switches a turn just to go back to a recovered primary, busy or not", async () => {
+    const { manager, monitor, setPrimaryPercent } = await setup({ failover: true });
+    await manager.runWithRetry({ key, prompt: "first" });
+    monitor.reject("primary", "five_hour", Date.now() + 40);
+    await manager.runWithRetry({ key, prompt: "second" }); // moved to backup
+    setPrimaryPercent(5);
+    await new Promise((r) => setTimeout(r, 60)); // the primary's window has reset
+    await monitor.refresh();
+    expect(monitor.rows()[0].state).toBe("available");
+    mockState.instances.at(-1)!.background = true;
+    await expect(manager.runWithRetry({ key, prompt: "third" })).resolves.toBe("ok");
+    expect(mockState.sessionContexts.map((c) => c.subscriptionProfile?.name)).toEqual(["primary", "backup"]);
+    expect(mockState.instances.at(-1)!.closed).toBe(false);
+  });
+
+  it("an unreadable usage probe keeps the current profile and still serves a new conversation", async () => {
+    const { manager, monitor, setUnreadable } = await setup({ failover: true });
+    setUnreadable("primary", "backup");
+    await monitor.refresh();
+    expect(monitor.rows().map((r) => r.state)).toEqual(["unknown", "unknown"]);
+    await manager.runWithRetry({ key, prompt: "first" });
+    await manager.runWithRetry({ key, prompt: "second" });
+    await manager.runWithRetry({ key: "telegram:group", prompt: "other" });
+    expect(mockState.sessionContexts.map((c) => c.subscriptionProfile?.name)).toEqual(["primary", "primary"]);
+    expect(mockState.instances[0].sendArgs).toHaveLength(2);
+  });
+
+  it("a lost conversation still resets and retries on a profile (No conversation found)", async () => {
+    const { manager, deps } = await setup();
+    let calls = 0;
+    mockState.sendImpl = async () => {
+      calls++;
+      if (calls === 1) throw new Error("No conversation found with session ID abc");
+      return "recovered";
+    };
+    await expect(manager.runWithRetry({ key, prompt: "hi" })).resolves.toBe("recovered");
+    expect(deps.clearSdkSessionId).toHaveBeenCalledWith(key);
+    expect(mockState.instances).toHaveLength(2);
+  });
+
+  it("a transport loss after the prompt was handed over resets and retries on a profile too", async () => {
+    const { manager } = await setup();
+    let calls = 0;
+    mockState.sendImpl = async () => {
+      calls++;
+      if (calls === 1) throw new Error("Session is closed");
+      return "recovered";
+    };
+    await expect(manager.runWithRetry({ key, prompt: "hi" })).resolves.toBe("recovered");
+    expect(mockState.instances).toHaveLength(2);
+  });
+
+  it("a steered message is declined, not retried, when its account has to change", async () => {
+    const { manager, monitor } = await setup({ failover: true });
+    await manager.runWithRetry({ key, prompt: "first" });
+    monitor.reject("primary", "five_hour", Date.now() + 3_600_000);
+    await expect(manager.runWithRetry({ key, prompt: "steer", steer: true })).rejects.toThrow(/Steer|decline/i);
+    expect(mockState.instances).toHaveLength(1);
+    expect(mockState.instances[0].closed).toBe(false);
+  });
+
+  it("re-checks the account after the pre-turn waits: a limit hit in the meantime moves the turn before it is sent", async () => {
+    const { manager, monitor } = await setup({ failover: true });
+    await manager.runWithRetry({ key, prompt: "first" });
+    mockState.instances[0].lastResult = { contextUsed: 1, contextMax: 100 };
+    mockState.onReadMcpStatus = () => { monitor.reject("primary", "five_hour", Date.now() + 3_600_000); };
+    await manager.runWithRetry({ key, prompt: "second" });
+    expect(mockState.instances[0].sendArgs.map((r) => r.text)).toEqual(["first"]);
+    expect(mockState.sessionContexts.map((c) => c.subscriptionProfile?.name)).toEqual(["primary", "backup"]);
+    expect(mockState.instances[1].sendArgs.map((r) => r.text)).toEqual(["second"]);
+  });
+
+  it("with the experiment off the default login is used and no profile is chosen", async () => {
+    const { manager } = await setup({ flag: false });
+    await manager.runWithRetry({ key, prompt: "first" });
+    expect(mockState.sessionContexts.map((c) => c.subscriptionProfile)).toEqual([undefined]);
+  });
+
+  it("with the experiment turned off again, a binding left from before is neither read nor written", async () => {
+    const { manager, restart } = await setup({ flag: false });
+    // Turning the experiment off strips the accounts from the config.
+    mockConfig.auth = { method: "subscription" } as typeof mockConfig.auth;
+    await manager.runWithRetry({ key, prompt: "first" });
+    mockState.instances[0].sessionId = "original";
+    const file = join(root, "profile-bindings.json");
+    const warnings = () => vi.mocked(log.warn).mock.calls.map(([, message]) => String(message));
+    writeFileSync(file, JSON.stringify({ [key]: "primary" }));
+    await restart().runWithRetry({ key, prompt: "second" });
+    expect(warnings().filter((m) => m.includes("no longer configured"))).toEqual([]);
+    writeFileSync(file, "{not json");
+    await restart().runWithRetry({ key, prompt: "third" });
+    expect(warnings().filter((m) => m.includes("bindings are unreadable"))).toEqual([]);
+    expect(readFileSync(file, "utf8")).toBe("{not json");
+    expect(mockState.sessionContexts.map((c) => c.subscriptionProfile)).toEqual([undefined, undefined, undefined]);
+  });
+
+  it("assigns each new conversation the least-used of N accounts and keeps it there", async () => {
+    const { manager, monitor, loads } = await setup({ names: ["a", "b", "c"], loads: { a: 50, b: 10, c: 30 } });
+    Object.assign(loads, { primary: 0 });
+    await manager.runWithRetry({ key: "dm:one", prompt: "x" });
+    monitor.reject("b", "five_hour", Date.now() + 3_600_000); // b is now full
+    await manager.runWithRetry({ key: "dm:two", prompt: "x" });
+    loads.a = 0; // a becomes the least used, but dm:one stays where it started
+    await monitor.refresh();
+    await manager.runWithRetry({ key: "dm:one", prompt: "y" });
+    expect(mockState.sessionContexts.map((c) => [c.sessionKey, c.subscriptionProfile?.name])).toEqual([["dm:one", "b"], ["dm:two", "c"]]);
+    expect(mockState.instances).toHaveLength(2);
+  });
+
+  it("fails over across N accounts in least-used order and reports when all are full", async () => {
+    const { manager, monitor } = await setup({ failover: true, names: ["a", "b", "c"], loads: { a: 10, b: 60, c: 20 } });
+    await manager.runWithRetry({ key, prompt: "1" });
+    monitor.reject("a", "five_hour", Date.now() + 3_600_000);
+    await manager.runWithRetry({ key, prompt: "2" });
+    monitor.reject("c", "five_hour", Date.now() + 3_600_000);
+    await manager.runWithRetry({ key, prompt: "3" });
+    monitor.reject("b", "five_hour", Date.now() + 3_600_000);
+    await expect(manager.runWithRetry({ key, prompt: "4" })).rejects.toThrow(/out of quota/);
+    expect(mockState.sessionContexts.map((c) => c.subscriptionProfile?.name)).toEqual(["a", "c", "b"]);
+  });
+
+  it("refuses even the primary when the second directory cannot resume the owner's history", async () => {
+    const { manager, profiles } = await setup();
+    unlinkSync(join(profiles[1].configDir, "projects", basename(mockConfig.sdkSessionsDir)));
+    await expect(manager.runWithRetry({ key, prompt: "one" })).rejects.toThrow(/session history/);
+    expect(mockState.instances).toHaveLength(0);
+  });
+
+  it("refuses two aliases of the same Claude login directory", async () => {
+    const { manager, profiles } = await setup();
+    const alias = join(root, "alias");
+    symlinkSync(profiles[0].configDir, alias);
+    profiles[1].configDir = alias;
+    await expect(manager.runWithRetry({ key, prompt: "one" })).rejects.toThrow(/same configuration directory/);
+    expect(mockState.instances).toHaveLength(0);
+  });
+
+  it("reuses the unwritten id of a first turn refused before any work", async () => {
+    const { manager, deps } = await setup({ failover: true });
+    mockState.sendImpl = async (_prompt, session) => {
+      if (session === mockState.instances[1]) return "ok";
+      session.sessionId = mockState.sessionContexts[0].newSdkSessionId!;
+      (session.settings.onSubscriptionLimit as (kind: string, reset: number) => void)("seven_day", Date.now() + 86_400_000);
+      throw new SdkResultError("quota", "error_during_execution", [], 0, { kind: "rate_limit", nothingRan: true });
+    };
+    await expect(manager.runWithRetry({ key, prompt: "first" })).resolves.toBe("ok");
+    expect(mockState.resumes).toEqual([undefined, undefined]);
+    expect(mockState.sessionContexts[1].newSdkSessionId).toBe(mockState.sessionContexts[0].newSdkSessionId);
+    expect(deps.clearSdkSessionId).not.toHaveBeenCalled();
+  });
+
+  it.each([true, false])("an empty 429 without a window event needs a confirmed exhausted window (%s)", async (exhausted) => {
+    const { manager, setPrimaryPercent } = await setup({ failover: true });
+    mockState.sendImpl = async (_prompt, session) => {
+      if (session === mockState.instances[1]) return "ok";
+      if (exhausted) setPrimaryPercent(100);
+      throw new SdkResultError("quota", "success", [], 1, { kind: "rate_limit", nothingRan: true });
+    };
+    const turn = manager.runWithRetry({ key, prompt: "first" });
+    if (exhausted) await expect(turn).resolves.toBe("ok");
+    else await expect(turn).rejects.toThrow("quota");
+    expect(mockState.instances).toHaveLength(exhausted ? 2 : 1);
+  });
+
+  it.each([true, false])("retries a rejected window once only when the SDK confirms no work ran (%s)", async (nothingRan) => {
+    const { manager, deps } = await setup({ failover: true });
+    const sent: string[] = [];
+    mockState.sendImpl = async (_prompt, session) => {
+      const name = mockState.sessionContexts.at(-1)?.subscriptionProfile?.name;
+      sent.push(name!);
+      if (name === "backup") return "ok";
+      session.sessionId = "original";
+      (session.settings.onSubscriptionLimit as (kind: string, reset: number) => void)("five_hour", Date.now() + 3_600_000);
+      throw new SdkResultError("quota", "error_during_execution", [], 1, { kind: "rate_limit", nothingRan });
+    };
+    const turn = manager.runWithRetry({ key, prompt: "only once" });
+    if (nothingRan) {
+      await expect(turn).resolves.toBe("ok");
+      expect(sent).toEqual(["primary", "backup"]);
+      expect(deps.clearSdkSessionId).not.toHaveBeenCalled();
+      expect(mockState.resumes[1]).toBe("original");
+    } else {
+      await expect(turn).rejects.toThrow("quota");
+      expect(sent).toEqual(["primary"]);
+    }
   });
 });
 

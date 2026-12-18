@@ -1,3 +1,4 @@
+import type { WebUsageProfile } from "../web/protocol.js";
 import { closeSync, fstatSync, openSync, readSync } from "node:fs";
 import { join } from "node:path";
 import type { SdkSignal } from "../agent/sdk-signals.js";
@@ -13,7 +14,7 @@ export const LIMITS_LOG_VERSION = 1;
 /** An unchanged sample is written again at most this often. */
 export const LIMITS_REPEAT_MS = 10 * 60_000;
 
-export type LimitSource = "oauth-usage" | "rate-limit-event";
+export type LimitSource = "oauth-usage" | "rate-limit-event" | "profile-usage";
 
 /** One quota window in a sample. Fields the source did not give are left out. */
 export interface LimitWindowSample {
@@ -42,6 +43,8 @@ export interface LimitSample {
   ts: string;
   source: LimitSource;
   windows: LimitWindowSample[];
+  /** Isolated profile samples. windows above belongs only to the selected profile. */
+  profiles?: WebUsageProfile[];
 }
 
 const iso = (ms: number | null | undefined) => (typeof ms === "number" && Number.isFinite(ms) ? new Date(ms).toISOString() : undefined);
@@ -103,6 +106,14 @@ export class LimitsLog {
     }
   }
 
+  recordProfiles(profiles: WebUsageProfile[]): Promise<void> {
+    const windows = profiles.find((p) => p.selected)?.windows.map((w) => defined({
+      window: w.id, label: w.label, group: w.group, scoped: w.scoped,
+      percent: w.percent ?? undefined, resetsAt: iso(w.resetsAt),
+    })) ?? [];
+    return this.record("profile-usage", "profile-usage", windows, profiles);
+  }
+
   recordSignal(signal: SdkSignal): Promise<void> {
     if (signal.kind !== "rate_limit") return Promise.resolve();
     try {
@@ -113,9 +124,9 @@ export class LimitsLog {
     }
   }
 
-  private async record(source: LimitSource, stream: string, windows: LimitWindowSample[]): Promise<void> {
+  private async record(source: LimitSource, stream: string, windows: LimitWindowSample[], profiles?: WebUsageProfile[]): Promise<void> {
     const now = this.now();
-    const key = JSON.stringify(windows);
+    const key = JSON.stringify(profiles ?? windows, (field, value) => field === "observedAt" ? undefined : value);
     try {
       // Serialized per file, and the dedup decision is made at write time against
       // what actually landed: so the last line and `last` always agree, and a
@@ -123,7 +134,7 @@ export class LimitsLog {
       await appendLineSerial(this.path, () => {
         const previous = this.last.get(stream);
         if (previous && previous.key === key && now - previous.at < LIMITS_REPEAT_MS) return undefined;
-        const sample: LimitSample = { v: LIMITS_LOG_VERSION, ts: new Date(now).toISOString(), source, windows };
+        const sample: LimitSample = { v: LIMITS_LOG_VERSION, ts: new Date(now).toISOString(), source, windows, ...(profiles ? { profiles } : {}) };
         return JSON.stringify(sample);
       }, () => this.last.set(stream, { key, at: now }));
     } catch (err) {
@@ -162,6 +173,7 @@ export function readLatestLimitSample(path: string): LimitSample | undefined {
   }
   let fallback: LimitSample | undefined;
   for (const sample of samples) {
+    if (sample.source === "profile-usage") return fallback ?? sample;
     if (sample.source === "oauth-usage") return sample;
     fallback ??= sample;
   }
@@ -236,7 +248,9 @@ export function readQuotaGateReading(path: string, now = Date.now()): QuotaGateR
   // Only recent samples speak: an old one may be from another login (a
   // switch to API-key auth leaves the last subscription reading behind),
   // and with none recent the gate holds nothing.
-  const samples = readTailSamples(path).filter((s) => {
+  const tail = readTailSamples(path);
+  const boundary = tail.findIndex((s) => s.source === "profile-usage");
+  const samples = (boundary < 0 ? tail : tail.slice(0, boundary)).filter((s) => {
     const at = Date.parse(s.ts);
     return Number.isFinite(at) && now - at < QUOTA_GATE_SAMPLE_MAX_AGE_MS;
   });
@@ -256,6 +270,7 @@ export function readQuotaGateReading(path: string, now = Date.now()): QuotaGateR
 export function newestOAuthSampleAt(path: string): number | undefined {
   try {
     for (const sample of readTailSamples(path)) {
+      if (sample.source === "profile-usage") break; // A different authentication configuration.
       if (sample.source !== "oauth-usage") continue;
       const gated = sample.windows.filter((w) => !w.scoped && (w.group === "session" || w.group === "weekly"));
       if (!gated.every((w) => typeof w.percent === "number" && Number.isFinite(w.percent))) continue;

@@ -89,6 +89,9 @@ export function harnessDataDirs(): string[] {
   const dirs = new Set<string>();
   if (config.tomoHome) dirs.add(join(config.tomoHome, "data"));
   if (config.sessionsDir) dirs.add(config.sessionsDir);
+  // A named profile can keep its Claude login on disk. A group grant to a
+  // parent directory must not expose or let the group modify those files.
+  for (const profile of config.auth?.profiles ?? []) dirs.add(profile.configDir);
   return [...dirs];
 }
 

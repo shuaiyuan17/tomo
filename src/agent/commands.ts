@@ -26,6 +26,8 @@ import type { ExternalMcpServerStatus, McpLoginStart } from "../mcp/oauth.js";
 import { McpOAuthError } from "../mcp/oauth-errors.js";
 import { mergeMcpStatus, type McpLiveRead, type MergedMcpStatus } from "../mcp/status-merge.js";
 import { ClaudeLoginManager } from "./claude-login.js";
+import { getSubscriptionProfileMonitor } from "./subscription-profiles.js";
+import { profileUsageReport } from "./profile-usage.js";
 import { buildUsageReport } from "./usage.js";
 import { limitsLogFor } from "../usage/limits-log.js";
 import { TASKS_COMMAND } from "../channels/chat-commands.js";
@@ -339,6 +341,12 @@ export class ChatCommandHandler {
         await this.reply(channel, chatId, !config.owner ? t("noOwnerRetry", { command: "usage" }) : t("usage.ownerOnly"));
         return;
       }
+      const monitor = getSubscriptionProfileMonitor();
+      if (monitor) {
+        await monitor.refresh();
+        await this.reply(channel, chatId, profileUsageReport(monitor));
+        return;
+      }
       await this.reply(channel, chatId, await buildUsageReport({
           authMethod: config.auth.method,
           onData: (data) => { void limitsLogFor(config.tomoHome).recordOAuthUsage(data); },
@@ -649,6 +657,12 @@ export class ChatCommandHandler {
       // /login mutates Claude credentials: only the owner, and with no owner
       // configured nobody — the reply then points at the setup path.
       await this.reply(channel, chatId, !config.owner ? t("noOwnerRetry", { command: "login" }) : t("login.ownerOnly"));
+      return;
+    }
+
+    if (config.auth.profiles) {
+      const commands = config.auth.profiles.map(({ name }) => `tomo login --profile '${name}'`).join("\n");
+      await this.reply(channel, chatId, t("login.profiles", { commands }));
       return;
     }
 

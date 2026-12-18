@@ -1,5 +1,6 @@
 import { query } from "@anthropic-ai/claude-agent-sdk";
 import { tmpdir } from "node:os";
+import { profileMonitorForModel, requireAvailableProfile } from "../agent/subscription-routing.js";
 import { buildSdkEnv } from "../agent/sdk-options.js";
 import { resolveModelName } from "../models.js";
 import { cumulativeModelCounters, type ModelTurnUsage, type SdkResultLike } from "../agent/sdk-result.js";
@@ -28,6 +29,15 @@ export interface ForceSummarizerOptions {
   timeoutMs?: number;
   /** Shutdown: aborts the call. */
   signal?: AbortSignal;
+  /**
+   * The Claude account the compacted conversation is bound to (subscription
+   * profiles; asked only when they are on). The call runs on that account:
+   * without failover the conversation's text never goes to another account;
+   * a full bound account is still the one asked, the call fails there and the
+   * caller archives instead. Required, so a caller cannot drop it silently:
+   * one with no conversation to bind passes `() => undefined`.
+   */
+  boundProfile: () => string | undefined;
   /** What the call cost, from its SDK result (success or not): for the usage ledger. */
   onUsage?: (u: ForceSummaryUsage) => void;
 }
@@ -53,6 +63,8 @@ export function sdkForceSummarizer(opts: ForceSummarizerOptions): (stretch: Stre
     opts.signal?.addEventListener("abort", onAbort, { once: true });
     const prompt = forceSummaryPrompt(stretch);
     try {
+      const monitor = profileMonitorForModel(model);
+      const subscriptionProfile = monitor ? await requireAvailableProfile(monitor, opts.boundProfile()) : undefined;
       const q = query({
         prompt,
         options: {
@@ -76,7 +88,7 @@ export function sdkForceSummarizer(opts: ForceSummarizerOptions): (stretch: Stre
           // overloaded API while the session is held; this call has a
           // fallback (archiving), so two retries are enough.
           env: {
-            ...buildSdkEnv({ disableAutoCompact: true, model }),
+            ...buildSdkEnv({ disableAutoCompact: true, model, subscriptionProfile }),
             CLAUDE_CODE_DISABLE_TERMINAL_TITLE: "1",
             CLAUDE_CODE_MAX_RETRIES: "2",
           },

@@ -95,6 +95,7 @@ export const commands = {
     resumed: "▶️ Tomo is back. Messages sent while paused were ignored; new messages will be handled normally.",
   },
   login: {
+    profiles: "To sign in to a Claude Code profile, run its command on the Tomo host:\n{{commands}}",
     ownerOnly: "⚠️ Only the owner can refresh Claude login.",
     cancelled: "🔑 Claude login cancelled.",
     noneWaiting: "⚠️ No Claude login is currently waiting.",

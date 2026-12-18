@@ -555,6 +555,46 @@ describe("chat commands", () => {
     await agent.stop();
   });
 
+  it("reads both profiles for the owner's /usage and keeps their names out of groups", async () => {
+    const primary = { name: "primary", configDir: "/test/primary" };
+    const backup = { name: "backup", configDir: "/test/backup" };
+    const auth = { ...mockConfig.auth, profiles: [primary, backup] };
+    resetConfig({ auth, identities: [ownerIdentity("owner", { telegram: "12345" })] });
+    const { getSubscriptionProfileMonitor } = await import("../src/agent/subscription-profiles.js");
+    const monitor = getSubscriptionProfileMonitor()!;
+    const refresh = vi.spyOn(monitor, "refresh").mockResolvedValue();
+    vi.spyOn(monitor, "rows").mockReturnValue([
+      { profile: primary, state: "exhausted", fiveHour: { percent: 100 }, weekly: { percent: 71 } },
+      { profile: backup, state: "available", fiveHour: { percent: 2 }, weekly: { percent: 8 } },
+    ]);
+    const agent = new Agent();
+    const tg = new MockChannel("telegram");
+    agent.addChannel(tg);
+    await tg.simulateCommand("usage", "-10033", "Test 01", undefined, "12345");
+    expect(tg.sent[0].text).toContain("private DM");
+    expect(tg.sent[0].text).not.toContain("primary");
+    expect(refresh).not.toHaveBeenCalled();
+    await tg.simulateCommand("usage", "12345", "Test 01", undefined, "12345");
+    expect(tg.sent[1].text).toContain("primary · limit reached");
+    expect(tg.sent[1].text).toContain("backup · next turn");
+    expect(refresh).toHaveBeenCalledOnce();
+    await agent.stop();
+  });
+
+  it("points the owner at the profile-specific login command without starting a default login", async () => {
+    const auth = { ...mockConfig.auth, profiles: [
+      { name: "first account", configDir: "/private/primary" }, { name: "backup", configDir: "/private/backup" },
+    ] };
+    resetConfig({ auth, identities: [ownerIdentity("owner", { telegram: "12345" })] });
+    const agent = new Agent();
+    const tg = new MockChannel("telegram");
+    agent.addChannel(tg);
+    await tg.simulateCommand("login", "12345", "Test 01", undefined, "12345");
+    expect(tg.sent[0].text).toContain("tomo login --profile 'first account'\ntomo login --profile 'backup'");
+    expect(tg.sent[0].text).not.toContain("/private");
+    await agent.stop();
+  });
+
   it("/usage refuses in a group chat (owner DM only)", async () => {
     resetConfig({
       identities: [ownerIdentity("shuai", { telegram: "12345" })],

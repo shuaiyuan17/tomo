@@ -47,6 +47,32 @@ describe("Anthropic auth config", () => {
     expect(auth.error).toContain("Invalid Anthropic auth method");
   });
 
+  const profiles = [
+    { name: "main", configDir: "/profiles/main" },
+    { name: "backup", configDir: "/profiles/backup" },
+  ];
+
+  it("keeps the subscription profiles in the listed order, from two up to eight", () => {
+    expect(parseAnthropicAuthConfig({ profiles }, {})).toMatchObject({ method: "subscription", profiles, error: null });
+    expect(parseAnthropicAuthConfig({ profiles }, { ANTHROPIC_API_KEY: "test" }).profiles).toBeUndefined();
+    const many = Array.from({ length: 5 }, (_, i) => ({ name: `acct${i}`, configDir: `/profiles/${i}` }));
+    expect(parseAnthropicAuthConfig({ profiles: many }, {})).toMatchObject({ profiles: many, error: null });
+    const tooMany = Array.from({ length: 9 }, (_, i) => ({ name: `acct${i}`, configDir: `/profiles/${i}` }));
+    expect(parseAnthropicAuthConfig({ profiles: tooMany }, {}).error).toContain("auth.profiles");
+  });
+
+  it.each([
+    { value: [profiles[0]] }, { value: [...profiles, profiles[1]] }, { value: [...profiles, { name: "third", configDir: "/profiles/main" }] }, { value: [profiles[0], profiles[0]] },
+    { value: [profiles[0], { name: "backup", configDir: "/profiles/../profiles/main" }] },
+    { value: [profiles[0], { name: "backup", configDir: "relative/path" }] },
+    { value: [profiles[0], { name: "a\nb", configDir: "/profiles/backup" }] },
+    { value: null },
+  ])("reports an invalid profile pair without throwing or enabling it", ({ value }) => {
+    const auth = parseAnthropicAuthConfig({ profiles: value }, {});
+    expect(auth.error).toContain("auth.profiles");
+    expect(auth.profiles).toBeUndefined();
+  });
+
   it("provides user-facing method labels", () => {
     expect(anthropicAuthLabel("subscription")).toBe("Claude subscription");
     expect(anthropicAuthLabel("api-key")).toBe("Anthropic API key");

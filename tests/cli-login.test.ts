@@ -25,6 +25,19 @@ describe("tomo login", () => {
     expect(running.out[0]).toContain("tomo restart");
   });
 
+  it("requires an explicit configured name and signs in only that profile", () => {
+    const login = vi.fn(() => true);
+    const profiles: NonNullable<LoginDeps["profiles"]> = [
+      { name: "one", configDir: "/profiles/one" }, { name: "two", configDir: "/profiles/two" },
+    ];
+    const d = deps({ login, profiles });
+    expect(runLogin(d.deps)).toBe(1);
+    expect(runLogin(d.deps, "absent")).toBe(1);
+    expect(login).not.toHaveBeenCalled();
+    expect(runLogin(d.deps, "two")).toBe(0);
+    expect(login).toHaveBeenCalledExactlyOnceWith(profiles[1]);
+  });
+
   it("fails when the login does not finish", () => {
     const d = deps({ login: () => false });
     expect(runLogin(d.deps)).toBe(1);

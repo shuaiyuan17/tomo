@@ -6,6 +6,7 @@ Two surfaces: the `tomo` CLI on the machine running the daemon, and slash comman
 
 ```bash
 tomo init              # First-time setup
+tomo login --profile primary   # Sign in to one of the configured Claude Code accounts (experimental)
 tomo login             # Sign Tomo in to Claude (the same login /login makes in a DM)
 tomo login openai      # Sign the optional OpenCode runtime in to ChatGPT (opens a browser; --device: a link and a code; --logout: sign out). Signing in or out needs Tomo stopped; --status only reads the stored sign-in and works while Tomo runs.
 tomo config            # Interactive settings (authentication, model, owner, channels, groups)
@@ -61,7 +62,7 @@ These are answered by Tomo itself, without a model call. In a group, only the ow
 | `/tasks` | List this chat's running tasks and the last 5 finished today (`/tasks all`: all of today). `/task` works too |
 | `/todo` | List this chat's open todos; `/todo add <text>`, `/todo done <id>`, `/todo drop <id> [reason]`, `/todo all` |
 | `/cost` | Show current-session cost for 1d / 7d / 1mo; in the owner's DM, also the total of all sessions and tasks |
-| `/usage` | Show Claude subscription usage limits (5-hour and weekly windows + reset countdowns) |
+| `/usage` | Show Claude subscription usage limits (5-hour and weekly windows + reset countdowns), including every account when [several profiles](configuration.md#several-claude-code-subscriptions-experimental) are enabled |
 | `/pet` | Check Tomo's pet's mood, growth stage, and stats |
 | `/summon` | (groups) Pull your main DM session into this group temporarily |
 | `/dismiss` | (groups) Hand the group back to its own Tomo session |

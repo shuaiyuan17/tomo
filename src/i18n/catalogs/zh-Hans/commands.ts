@@ -94,6 +94,7 @@ export const commands = {
     resumed: "▶️ Tomo 回来了。暂停期间的消息已被忽略，新消息会正常处理。",
   },
   login: {
+    profiles: "请在运行 Tomo 的机器上，执行要登录的账号对应的命令：\n{{commands}}",
     ownerOnly: "⚠️ 只有 owner 能刷新 Claude 登录。",
     cancelled: "🔑 已取消 Claude 登录。",
     noneWaiting: "⚠️ 当前没有等待中的 Claude 登录。",

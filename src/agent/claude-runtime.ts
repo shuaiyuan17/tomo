@@ -30,6 +30,7 @@ import { repairSdkSessionForResume } from "../sessions/repair.js";
 import type { SessionMessage, UsageBaseline } from "../sessions/types.js";
 import { LiveSession, type LiveSessionSettings, type UnownedTurnFactory } from "./live-session.js";
 import { sdkOptions, type SessionContext } from "./sdk-options.js";
+import type { SubscriptionProfile } from "./subscription-profiles.js";
 
 /** What `ClaudeRuntime.prepareResume` needs: the conversation about to be resumed. */
 export interface ClaudeResumeRequest {
@@ -93,6 +94,12 @@ export interface ClaudeOpenRequest {
   recordUsage?: LiveSessionSettings["recordUsage"];
   /** Delivery plumbing for turns the SDK starts on its own. */
   unownedTurnRequest: UnownedTurnFactory;
+  /** The subscription account this conversation runs on (experimental; absent when profiles are off). */
+  subscriptionProfile?: SubscriptionProfile;
+  /** Let the CLI resume a conversation that last ran on another account. */
+  allowAccountSwitch?: boolean;
+  /** A confirmed account-wide rejection on this account. */
+  onSubscriptionLimit?: LiveSessionSettings["onSubscriptionLimit"];
   /** Told, before the session exists, which model the SDK options name (the manager logs it). */
   onModel: (model: ReturnType<typeof sdkOptions>["model"]) => void;
 }
@@ -132,6 +139,7 @@ export class ClaudeRuntime implements ClaudeSessionRuntime {
     const { key, resumeId, plannedId, subsession, sharedPrompt, resumeBaseline } = request;
     const opts = sdkOptions(request.internalMcpServer, resumeId ?? undefined, request.model, {
       sessionKey: key,
+      ...(request.subscriptionProfile ? { subscriptionProfile: request.subscriptionProfile, allowAccountSwitch: request.allowAccountSwitch } : {}),
       ...(subsession ? { subsession } : { onPromptContext: request.onPromptContext }),
       sdkSessionId: resumeId ?? undefined,
       ...(plannedId ? { newSdkSessionId: plannedId } : {}),
@@ -159,6 +167,7 @@ export class ClaudeRuntime implements ClaudeSessionRuntime {
       onInit: request.onInit,
       onMcpStatus: request.onMcpStatus,
       onInformational: request.onInformational,
+      ...(request.onSubscriptionLimit ? { onSubscriptionLimit: request.onSubscriptionLimit } : {}),
       ...(request.onAgentStarted ? { onAgentStarted: request.onAgentStarted } : {}),
       ...(request.onToolAnswered ? { onToolAnswered: request.onToolAnswered } : {}),
       onToolResult: request.onToolResult,

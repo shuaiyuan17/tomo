@@ -414,8 +414,8 @@ export async function checkClaudeRuntime(deps: {
 }
 
 /** Run `claude auth login` through the bundled binary, interactively. */
-export function runInteractiveClaudeLogin(): boolean {
-  const res = spawnSync(resolveClaudeExecutable(), ["auth", "login"], { stdio: "inherit" });
+export function runInteractiveClaudeLogin(env?: NodeJS.ProcessEnv): boolean {
+  const res = spawnSync(resolveClaudeExecutable(), ["auth", "login"], { stdio: "inherit", ...(env && { env }) });
   return res.status === 0;
 }
 

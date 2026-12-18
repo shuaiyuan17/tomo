@@ -1,3 +1,5 @@
+import { profileUsageViews } from "../agent/profile-usage.js";
+import type { SubscriptionProfileMonitor } from "../agent/subscription-profiles.js";
 import { requestFailure, subscriptionLabel, usageWindows, type UsageResult } from "../agent/usage.js";
 import type { WebUsage } from "./protocol.js";
 
@@ -82,4 +84,22 @@ export class UsageCache {
   private decorate(value: WebUsage, now: number, expiresAt = this.validUntil): WebUsage {
     return { ...value, nextRefreshAt: Math.max(now, this.lastAttemptAt + USAGE_REFRESH_MIN_MS), expiresAt, serverNow: now };
   }
+}
+
+
+/** The profile monitor already polls while the page is closed. A manual refresh joins one bounded probe. */
+export function profileWebUsage(monitor: Pick<SubscriptionProfileMonitor, "rows" | "select" | "refresh">): (refresh?: boolean) => Promise<WebUsage> {
+  let lastRequest = -Infinity;
+  return async (refresh = false) => {
+    if (refresh && Date.now() - lastRequest >= USAGE_REFRESH_MIN_MS) {
+      lastRequest = Date.now();
+      await monitor.refresh();
+    }
+    const profiles = profileUsageViews(monitor);
+    const now = Date.now();
+    const observedAt = Math.max(...profiles.map((p) => p.observedAt ?? 0));
+    return { state: "ok", profiles, windows: [], updatedAt: observedAt || null,
+      fetchedAt: observedAt || now, nextRefreshAt: Math.max(now, lastRequest + USAGE_REFRESH_MIN_MS),
+      expiresAt: now + USAGE_FAILURE_TTL_MS, serverNow: now };
+  };
 }

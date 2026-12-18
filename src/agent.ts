@@ -125,6 +125,8 @@ import { ProactiveSendService, type ProactiveSendDeps, type SendResult, type Ses
 import { appendToTomoEventBody, formatTomoEvent, isMemoryCheckNote, markOwnerAudience, markOwnerPrivate } from "./tomo-event.js";
 import { forceSummaryLedgerRow, UsageLedger, triggerSnippet, type UsageLedgerRow, type UsageSource } from "./usage/ledger.js";
 import { usageDataDir } from "./usage/dir.js";
+import { getSubscriptionProfileMonitor } from "./agent/subscription-profiles.js";
+import { profileQuotaReading } from "./agent/profile-usage.js";
 import { QuotaGateReader } from "./usage/limits-log.js";
 import { consumeRestartReasonFile } from "./restart-reason.js";
 import { watchBus } from "./watch/bus.js";
@@ -751,6 +753,7 @@ export class Agent {
         summarize: sdkForceSummarizer({
           model: config.lcm.forceCompactModel,
           signal,
+          boundProfile: () => this.liveSessionManager.boundProfile(key),
           // A separate CLI, outside LiveSession's recorder: its cost lands in
           // the usage ledger under the session it compacted.
           onUsage: (u) => {
@@ -912,8 +915,16 @@ export class Agent {
       registryTaskKeys: () => this.sessions.listActiveEntries().map((e) => e.channelKey).filter(isTaskSessionKey),
       isStopping: () => this.stopping,
       // API-key auth has no subscription windows: any sample on disk is an earlier login's.
-      quotaReading: () => (config.auth.method === "api-key" ? undefined : this.quotaGate.read()),
-      freshenQuota: () => this.quotaGate.ensureFresh(),
+      quotaReading: () => {
+        if (config.auth.method === "api-key") return undefined;
+        const profiles = getSubscriptionProfileMonitor();
+        return profiles ? profileQuotaReading(profiles) : this.quotaGate.read();
+      },
+      freshenQuota: async () => {
+        const profiles = getSubscriptionProfileMonitor();
+        if (profiles) await profiles.forTurn();
+        else await this.quotaGate.ensureFresh();
+      },
       mirrorWake: (parentKey) => this.wakes.mirror(parentKey),
       messageWake: (parentKey) => this.wakes.message(parentKey),
       opencode: this.taskOpencode,

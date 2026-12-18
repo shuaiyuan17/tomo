@@ -9,6 +9,7 @@ import { Mark } from "./app-header.js";
 import { ChatRow, ChatScroller, type ChatScrollerHandle } from "./chat-scroller.js";
 import { awaitingOutput, chatRows, rowId } from "./chat-rows.js";
 import { Composer, type ComposerHandle } from "./composer.js";
+import { LinkCardsEnabled } from "./link-cards.js";
 import { DayDivider, HistorySkeleton, LiveReply, parseHistory, PendingMessage, RecordedMessage, rowHidden, ThinkingDots, type RowActions, type SentAttachments } from "./conversation-rows.js";
 import { blockKey, interleave, messageKey, NO_TOOLS, pendingKey, type ToolBlock } from "./inline-tools.js";
 import { trapTab } from "./layers.js";
@@ -64,6 +65,7 @@ export const Conversation = memo(function Conversation({ store, agent, session, 
 }) {
   const { i18n: activeI18n } = useTranslation(["chat", "common", "home"]);
   const bootstrap = useWebSelector(store, (s) => s.bootstrap);
+  const linkCards = useMemo(() => session?.linkPreviews ? { sessionId } : null, [session?.linkPreviews, sessionId]);
   const connection = useWebSelector(store, (s) => s.connection);
   const allBlocks = useWebSelector(store, (s) => s.blocks);
   const requests = useWebSelector(store, (s) => s.requests);
@@ -318,6 +320,7 @@ export const Conversation = memo(function Conversation({ store, agent, session, 
       ? <Trans ns="chat" i18nKey="notice.ambiguous" components={{ code: <code /> }} />
       : <Trans ns="chat" i18nKey="notice.setup" components={{ code: <code /> }} />}</div>}
     {/* A conversation (and a rewritten history) opens afresh: at its last turn. */}
+    <LinkCardsEnabled.Provider value={linkCards}>
     <ChatScroller key={scope} handle={scroller} busy={turnActive} lastRowId={rows.at(-1)?.id} intro={arrival}
       keys={scrollerKeys} top={<>
       {history.nextCursor && <Button variant="outline" size="sm" className="mx-auto mb-6 flex rounded-full text-xs" onClick={() => void loadOlder()} disabled={historyStatus === "loading-older"}>{historyStatus === "loading-older" ? i18n.t("common:state.loading") : i18n.t("chat:history.earlier")}</Button>}
@@ -357,6 +360,7 @@ export const Conversation = memo(function Conversation({ store, agent, session, 
         {/* A change of day: at the END of the earlier row, so no row ever changes at its top. */}
         {dividers.after[rowIndex] && <DayDivider label={dividers.after[rowIndex]!} />}</ChatRow>)}
     </ChatScroller>
+    </LinkCardsEnabled.Provider>
     <Composer handle={composer} store={store} session={session} sessionId={sessionId} agent={agent} latest={latest} turnActive={turnActive}
       canAttach={canAttach} uploadsOn={uploadsOn} filesOn={filesOn} claim={claim} onSending={onSending} onAccepted={reload}
       onSent={onSent} onDismiss={onDismiss} hidden={locked} />

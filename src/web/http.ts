@@ -25,6 +25,8 @@ import { homeSceneSchema } from "../home/scene.js";
 import { SUBAGENT_ID } from "./sdk-transcript.js";
 import { SERVER_NAME_RE } from "../mcp/names.js";
 import { decodeSnapshotPng } from "../home/snapshot.js";
+import type { LinkPreviews, ServedAsset } from "./link-preview/service.js";
+import { LINK_URL_MAX } from "./link-kind.js";
 
 /** The permission card's answer: POST /api/v1/permissions/<request id>. */
 const PERMISSION_PATH = /^\/api\/v1\/permissions\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/;
@@ -81,6 +83,8 @@ export interface HttpDependencies {
   uploadKinds?: { images: boolean; files: boolean };
   /** Overrides for tests: the largest file taken, and how free space is read. */
   uploadLimits?: Pick<ReceiveOptions, "maxFileBytes" | "disk">;
+  /** Link cards (link-preview/service.ts); absent: links stay links. */
+  linkPreviews?: LinkPreviews;
   /** Pairing by Tailscale identity (tailnet-pairing.ts); off when absent. */
   tailnetPairing?: TailnetPairingOptions;
   /** A device was given the access token by its Tailscale identity (for the daemon log). */
@@ -266,7 +270,9 @@ export async function startWebHttp(port: number, deps: HttpDependencies) {
     // A home picture (`/home/assets/<name>`) is loaded the same way, by the renderer's image loader.
     const mediaRequest = req.method === "GET" && (/^\/api\/v1\/sessions\/[A-Za-z0-9_-]{43}\/(?:media(?:\?|$)|outgoing\/[a-f0-9]{32}$)/.test(req.url ?? "")
       // The page adds `?r=<revision>` so a replaced picture is fetched again; the query is otherwise ignored.
-      || /^\/api\/v1\/home\/assets\/[^/?#]+(?:\?[^#]*)?$/.test(req.url ?? ""));
+      || /^\/api\/v1\/home\/assets\/[^/?#]+(?:\?[^#]*)?$/.test(req.url ?? "")
+      // A link card's picture, sound or map tile (link-preview/service.ts), fetched by the server for the page.
+      || /^\/api\/v1\/link-(?:assets\/[a-f0-9]{32}|tiles\/\d{1,2}\/\d{1,6}\/\d{1,6})$/.test(req.url ?? ""));
     // A Shelf page loads in the page's iframe, a navigation that cannot carry
     // our header either: allowed only as a same-origin iframe navigation of
     // the shelf file route (a sandboxed page navigating itself is cross-site),
@@ -278,7 +284,7 @@ export async function startWebHttp(port: number, deps: HttpDependencies) {
     if (shelfFrame && (req.headers["sec-fetch-site"] !== "same-origin" || req.headers["sec-fetch-mode"] !== "navigate")) {
       throw new WebError(403, "same_origin_required");
     }
-    if (mediaRequest && (req.headers["sec-fetch-site"] !== "same-origin" || !["image", "empty"].includes(String(req.headers["sec-fetch-dest"] ?? "")))) {
+    if (mediaRequest && (req.headers["sec-fetch-site"] !== "same-origin" || !["image", "empty", "audio"].includes(String(req.headers["sec-fetch-dest"] ?? "")))) {
       throw new WebError(403, "same_origin_required");
     }
     const url = new URL(req.url!, origin);
@@ -434,6 +440,24 @@ export async function startWebHttp(port: number, deps: HttpDependencies) {
             return Number(raw);
           };
           json(res, 200, await deps.data.subagent(access.sessionKey, taskId, { before: number("before"), after: number("after") }));
+          return;
+        }
+        const preview = /^\/api\/v1\/sessions\/([A-Za-z0-9_-]{43})\/link-preview$/.exec(url.pathname);
+        if (preview) {
+          const link = url.searchParams.get("url") ?? "";
+          if (!link || link.length > LINK_URL_MAX) throw new WebError(400, "invalid_link");
+          // Only where the catalog offers cards: the owner's conversation and the owner's equals (data.ts, linkPreviewGroups).
+          if (!deps.linkPreviews || !deps.data.catalog().sessions.some((s) => s.id === preview[1] && s.linkPreviews)) throw new WebError(404, "link_previews_off");
+          json(res, 200, await deps.linkPreviews.preview(link));
+          return;
+        }
+        const linkAsset = /^\/api\/v1\/link-assets\/([a-f0-9]{32})$/.exec(url.pathname);
+        const linkTile = /^\/api\/v1\/link-tiles\/(\d{1,2})\/(\d{1,6})\/(\d{1,6})$/.exec(url.pathname);
+        if (linkAsset || linkTile) {
+          const served = !deps.linkPreviews ? undefined : linkAsset ? await deps.linkPreviews.asset(linkAsset[1])
+            : await deps.linkPreviews.tile(Number(linkTile![1]), Number(linkTile![2]), Number(linkTile![3]));
+          if (!served) throw new WebError(404, "not_found");
+          sendLinkAsset(req, res, served);
           return;
         }
         const media = /^\/api\/v1\/sessions\/([A-Za-z0-9_-]{43})\/media$/.exec(url.pathname);
@@ -1000,6 +1024,31 @@ export function contentDisposition(name: string): string {
   const ascii = name.replace(/[^A-Za-z0-9 ._()+,@!~#&-]/g, "_");
   const encoded = encodeURIComponent(name).replace(/['()*!]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
   return `attachment; filename="${ascii}"; filename*=UTF-8''${encoded}`;
+}
+
+/**
+ * A link card's picture or sound: bytes the server checked (link-preview/media.ts),
+ * never a page. A sound is asked for in ranges (Safari plays nothing otherwise).
+ */
+function sendLinkAsset(req: IncomingMessage, res: ServerResponse, asset: ServedAsset): void {
+  const headers = { "content-type": asset.type, "cache-control": "private, max-age=86400", "x-content-type-options": "nosniff",
+    "content-security-policy": "sandbox; default-src 'none'", "accept-ranges": "bytes" };
+  const total = asset.bytes.length;
+  const range = /^bytes=(\d*)-(\d*)$/.exec(String(req.headers.range ?? ""));
+  if (range && (range[1] || range[2])) {
+    const start = range[1] ? Number(range[1]) : Math.max(0, total - Number(range[2]));
+    const end = range[1] && range[2] ? Math.min(Number(range[2]), total - 1) : total - 1;
+    if (start >= total || start > end) {
+      res.writeHead(416, { ...headers, "content-range": `bytes */${total}` });
+      res.end();
+      return;
+    }
+    res.writeHead(206, { ...headers, "content-range": `bytes ${start}-${end}/${total}`, "content-length": end - start + 1 });
+    res.end(asset.bytes.subarray(start, end + 1));
+    return;
+  }
+  res.writeHead(200, { ...headers, "content-length": total });
+  res.end(asset.bytes);
 }
 
 function json(res: ServerResponse, status: number, value: unknown): void {

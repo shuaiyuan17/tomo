@@ -159,6 +159,17 @@ export const chat = {
   receipt: { read: "Read by {{agent}}" },
   history: { earlier: "Load earlier messages", olderTools: "Older tool calls not shown", unavailable: "History is unavailable.", opening: "Opening your conversation…" },
   empty: { heading: "Start wherever you are.", group: "There are no recorded messages in this group yet.", body: "A question, a half-formed idea, or something on your mind." },
+  linkCard: {
+    loading: "Loading a preview of {{host}}",
+    open: "Open {{title}} on {{site}}",
+    appleMusic: "Apple Music", appleMaps: "Apple Maps", googleMaps: "Google Maps",
+    album: "Album", playlist: "Playlist",
+    albumMeta: "Album · {{year}}", songs_one: "{{count}} song", songs_other: "{{count}} songs",
+    play: "Play a preview of {{title}}", pause: "Pause {{title}}",
+    map: "Map of {{place}}", mapNoPoint: "No map for this place",
+    osm: "© OpenStreetMap contributors",
+    unnamedPlace: "Pinned location",
+  },
   markdown: { done: "Completed task", open: "Incomplete task", image: "[Image: {{alt}}]", imageNotLoaded: "[Image: not loaded]" },
   composerWho: { earlier: "an earlier message", self: "yourself", agent: "{{agent}}" },
 } as const;

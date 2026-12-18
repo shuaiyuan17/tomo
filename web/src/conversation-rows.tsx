@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { Text } from "./markdown.js";
 import { FileCard, MessageBody, ReplyQuote } from "./message-body.js";
+import { LinkCards, useHiddenLinks } from "./link-cards.js";
 import { channelLabel, messageDateTime, messageTime } from "./message-meta.js";
 import { awaitingOwner, historyBadge, pendingLabel, readReceipt, type ReadReceipt } from "./pending.js";
 import { parseTapback, quoteFor, reactionKind, type ShownReaction } from "./reactions.js";
@@ -238,6 +239,7 @@ export const PendingMessage = memo(function PendingMessage({ request, sent, reac
   agent: string; writable: boolean; sessionId: string; actions: RowActions;
 }) {
   useTranslation("chat");
+  const hide = useHiddenLinks(request.text ?? "");
   const interruptedActions = <InterruptedActions request={awaitingOwner(request) ? request : undefined} agent={agent} writable={writable} confirming={confirming} actions={actions} />;
   const quote = request.reply?.text.replace(/\s+/g, " ").trim() || null;
   if (request.reply?.reaction) return <article className="message user tapback mx-auto mb-5 max-w-[740px]" data-request-id={request.requestId}>
@@ -263,7 +265,7 @@ export const PendingMessage = memo(function PendingMessage({ request, sent, reac
     <OwnerColumn bubble={<OwnBubble receipts={receipts} receipt={readReceipt(request.requestId, [request])} agent={agent} className="max-w-full">{request.text || hasMedia ? <div className={cn("markdown", ownerBubble)}>
       {request.reply && <ReplyQuote reply={{ verb: "replying", excerpt: quote, truncated: false }} />}
       {media}
-      {request.text && <Text breaks>{request.text}</Text>}</div> : null}</OwnBubble>}
+      {request.text && <><Text breaks hide={hide}>{request.text}</Text><LinkCards text={request.text} /></>}</div> : null}</OwnBubble>}
       pills={<ReactionPills reactions={reactions} agent={agent} className="relative z-[1] -mt-2.5 ml-3 max-w-[calc(100%-0.75rem)] self-start" />}
       meta={<><Badge variant="outline" className={metaBadge}>{pendingLabel(request)}</Badge><span>{channelLabel("web")}</span></>}
       after={interruptedActions} /></article>;

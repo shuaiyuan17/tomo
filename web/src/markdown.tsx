@@ -1,4 +1,4 @@
-import { memo } from "react";
+import { memo, useMemo } from "react";
 import type { Nodes, Parent, Root, Text as MdText } from "mdast";
 import Markdown, { type Components } from "react-markdown";
 import remarkBreaks from "remark-breaks";
@@ -44,11 +44,64 @@ const markdownComponents: Components = {
  * keystroke and SSE event, and a message whose text did not change is not
  * parsed again.
  */
-export const Text = memo(function Text({ children, breaks = false }: { children: string; breaks?: boolean }) {
+export const Text = memo(function Text({ children, breaks = false, hide }: { children: string; breaks?: boolean;
+  /** Bare links a card stands for (link-cards.tsx), one per line: left out where they end a line. */ hide?: string }) {
   // Subscribed, so a language switch re-words its image and checkbox labels and the code copy button.
   useTranslation();
-  return <Markdown remarkPlugins={breaks ? PLUGINS_WITH_BREAKS : PLUGINS} skipHtml components={markdownComponents}>{children}</Markdown>;
+  const base = breaks ? PLUGINS_WITH_BREAKS : PLUGINS;
+  const plugins = useMemo(() => hide ? [...base, remarkHideLinks(new Set(hide.split("\n")))] : base, [base, hide]);
+  return <Markdown remarkPlugins={plugins} skipHtml components={markdownComponents}>{children}</Markdown>;
 });
+
+/** What may follow a hidden link on its line: closing punctuation and space. */
+const LINE_REST = /^[\s.,;:!?。，；：！？…)）]*$/u;
+/**
+ * Leaves out a bare link (its text is its address) that a card under the
+ * message stands for, where it ends its line: "Here it is: <link>" reads
+ * "Here it is", and a link on a line of its own takes the line with it. A
+ * link inside a sentence ("meet at <link> at six") stays, since the sentence
+ * would not read without it; so does a link with words of its own.
+ */
+export function remarkHideLinks(urls: ReadonlySet<string>) {
+  return () => (tree: Root) => {
+    const visit = (parent: Parent) => {
+      parent.children = parent.children.filter((child) => {
+        if (child.type === "paragraph") { hideIn(child); return child.children.length > 0; }
+        if ("children" in child) visit(child as Parent);
+        return true;
+      }) as Parent["children"];
+    };
+    const hideIn = (paragraph: Parent) => {
+      const list = paragraph.children as Nodes[];
+      for (let i = list.length - 1; i >= 0; i = Math.min(i, list.length) - 1) {
+        const node = list[i];
+        if (node?.type !== "link" || !urls.has(node.url)) continue;
+        const [only] = node.children;
+        if (node.children.length !== 1 || only.type !== "text" || only.value !== node.url) continue;
+        let end = i + 1;
+        while (end < list.length && list[end].type === "text" && LINE_REST.test((list[end] as MdText).value)) end++;
+        if (end < list.length && list[end].type !== "break") continue;
+        list.splice(i, end - i);
+        const before = list[i - 1];
+        if (before?.type === "text") {
+          before.value = before.value.replace(/\s+$/u, "").replace(/[:：]$/u, "").replace(/\s+$/u, "");
+          if (!before.value) list.splice(--i, 1);
+        }
+        // A line now empty: one of the breaks around it goes too.
+        const lineStart = i === 0 || list[i - 1]?.type === "break";
+        if (!lineStart) continue;
+        if (list[i]?.type === "break") { list.splice(i, 1); continue; }
+        if (i > 0 && i === list.length) {
+          // It was the last line: the line above now ends the paragraph, its colon pointing at the card.
+          list.splice(--i, 1);
+          const above = list[i - 1];
+          if (above?.type === "text") above.value = above.value.replace(/\s*[:：]\s*$/u, "");
+        }
+      }
+    };
+    visit(tree);
+  };
+}
 
 /**
  * Memory's own marks, as small labels: the source tags the memory rules

@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { AnimatePresence, m, useIsPresent, useMotionValue, type MotionValue } from "motion/react";
 import { ChevronLeft, ChevronRight, Download, FileIcon, ImageIcon, X } from "lucide-react";
 import { Text } from "./markdown.js";
+import { LinkCards, useHiddenLinks } from "./link-cards.js";
 import { PREVIEW_LIMIT, previewKind, previewText, splitMessage, type SentFile } from "./attachments.js";
 import { formatSize } from "./uploads.js";
 import { trapTab } from "./layers.js";
@@ -47,9 +48,10 @@ export const MessageBody = memo(function MessageBody({ body, reply, sessionId, o
 
 function ReplyParts({ body, sessionId, onView, sent }: { body: string; sessionId: string; onView: (src: string) => void; sent?: SentPictures }) {
   const setViewing = onView;
+  const hide = useHiddenLinks(body);
   return <>
     {splitMessage(body).map((part, index) => {
-      if (part.kind === "text") return <Text key={index} breaks>{part.text}</Text>;
+      if (part.kind === "text") return <Text key={index} breaks hide={hide}>{part.text}</Text>;
       if (part.kind === "sent") return <div key={index} className="my-1.5 flex flex-wrap gap-2">
         {part.ids.map((id, i) => id ? <Thumbnail key={`${id}:${i}`} src={sentUrl(sessionId, id)} sticker={false} onOpen={() => setViewing(sentUrl(sessionId, id))} />
           : <Placeholder key={`gone${i}`} label={i18n.t("chat:image.gone")} />)}
@@ -66,6 +68,7 @@ function ReplyParts({ body, sessionId, onView, sent }: { body: string; sessionId
       return <span key={index} className="my-1 mr-1.5 inline-flex items-center gap-1.5 rounded-lg border bg-card/70 px-2 py-1 text-[12px] text-muted-foreground">
         <FileIcon className="size-3.5" aria-hidden="true" />{part.names.length ? part.names.join(", ") : part.label}</span>;
     })}
+    <LinkCards text={body} />
   </>;
 }
 

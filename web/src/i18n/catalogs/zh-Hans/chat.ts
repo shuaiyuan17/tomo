@@ -160,6 +160,17 @@ export const chat = {
   receipt: { read: "{{agent}} 已读" },
   history: { earlier: "加载更早的消息", olderTools: "更早的工具调用未显示", unavailable: "聊天记录暂时不可用。", opening: "正在打开对话…" },
   empty: { heading: "从哪儿开始都行。", group: "这个群还没有记录的消息。", body: "一个问题、一个没想清楚的念头，或者随便想到的事。" },
+  linkCard: {
+    loading: "正在加载 {{host}} 的预览",
+    open: "在{{site}}打开「{{title}}」",
+    appleMusic: "Apple Music", appleMaps: "Apple 地图", googleMaps: "Google 地图",
+    album: "专辑", playlist: "歌单",
+    albumMeta: "专辑 · {{year}}", songs_other: "{{count}} 首",
+    play: "试听「{{title}}」", pause: "暂停「{{title}}」",
+    map: "{{place}}的地图", mapNoPoint: "这个地点没有地图",
+    osm: "© OpenStreetMap 贡献者",
+    unnamedPlace: "标记的位置",
+  },
   markdown: { done: "已完成的任务", open: "未完成的任务", image: "［图片：{{alt}}］", imageNotLoaded: "［图片：未加载］" },
   composerWho: { earlier: "之前的一条消息", self: "你自己", agent: "{{agent}}" },
 } satisfies Translation<typeof en>;

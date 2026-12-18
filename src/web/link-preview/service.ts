@@ -8,8 +8,9 @@ import { LinkFetchError, safeFetch, type SafeFetchOptions, type SafeFetchResult 
 
 /**
  * Link cards, server side: what a link's card shows, fetched once and kept,
- * and the pictures and sounds it names, served from here so the page never
- * connects to the site (and the site never learns when the owner looks).
+ * and the pictures and sounds it names, served from here so the browser never
+ * connects to the site. The server's own fetch does: a site learns this
+ * machine's address, and roughly when a card for its link was first shown.
  *
  * Every fetch goes through safeFetch (safe-fetch.ts). A failure of any kind
  * is an answer like any other, "nothing to show", kept for a while like a
@@ -21,6 +22,7 @@ export const PAGE_MAX_BYTES = 512 * 1024;
 const JSON_MAX_BYTES = 256 * 1024;
 const PREVIEW_TTL_MS = 24 * 3_600_000;
 const FAILURE_TTL_MS = 10 * 60_000;
+const TRANSIENT_TTL_MS = 30_000;
 const PREVIEWS_KEPT = 500;
 const ASSETS_NAMED = 2_000;
 /** Bytes of pictures and sounds kept in memory, together. */
@@ -47,7 +49,7 @@ interface Asset { url: string; kind: "image" | "audio" | "tile" }
 export interface ServedAsset { type: string; bytes: Buffer }
 
 export class LinkPreviews {
-  private readonly previews = new Map<string, { at: number; value: WebLinkPreview | null }>();
+  private readonly previews = new Map<string, { until: number; value: WebLinkPreview | null }>();
   private readonly pending = new Map<string, Promise<WebLinkPreview | null>>();
   private readonly named = new Map<string, Asset>();
   private readonly bytes = new ByteCache(ASSET_CACHE_BYTES);
@@ -66,14 +68,18 @@ export class LinkPreviews {
   async preview(url: string): Promise<WebLinkPreview | null> {
     if (url.length > LINK_URL_MAX || !linkKind(url)) return null;
     const kept = this.previews.get(url);
-    if (kept && this.now() - kept.at < (kept.value ? PREVIEW_TTL_MS : FAILURE_TTL_MS)) {
+    if (kept && this.now() < kept.until) {
       this.previews.delete(url); this.previews.set(url, kept);
       return kept.value;
     }
     const running = this.pending.get(url);
     if (running) return running;
-    const work = this.build(url).catch(() => null).then((value) => {
-      this.previews.set(url, { at: this.now(), value });
+    const work = this.build(url).then((value) => ({ value, ttl: value ? PREVIEW_TTL_MS : FAILURE_TTL_MS }), (error: unknown) => ({
+      value: null,
+      // A link that answered wrongly is kept a while; a busy moment (a full queue, a timeout, the network) only briefly.
+      ttl: error instanceof LinkFetchError && !["network", "timeout"].includes(error.code) ? FAILURE_TTL_MS : TRANSIENT_TTL_MS,
+    })).then(({ value, ttl }) => {
+      this.previews.set(url, { until: this.now() + ttl, value });
       while (this.previews.size > PREVIEWS_KEPT) this.previews.delete(this.previews.keys().next().value!);
       return value;
     }).finally(() => this.pending.delete(url));
@@ -121,7 +127,10 @@ export class LinkPreviews {
     return type ? { type, bytes: got.body } : undefined;
   }
 
-  /** The route for a picture or sound, named so the page can ask for it (and only for what a card named). */
+  /**
+   * The route for a picture or sound, named so the page can ask for it (and only for what a card
+   * named). ASSETS_NAMED is over twice PREVIEWS_KEPT: a kept card's names outlast it.
+   */
   private name(url: string | undefined, kind: "image" | "audio"): string | undefined {
     if (!url) return undefined;
     const id = createHash("sha256").update(`${kind}\n${url}`).digest("hex").slice(0, 32);
@@ -139,7 +148,7 @@ export class LinkPreviews {
     const page = await this.page(url);
     if (!page.meta.title) return null;
     return dropEmpty({ kind: "page", url, title: page.meta.title, description: page.meta.description,
-      site: page.meta.siteName ?? hostOf(page.url), image: this.name(page.meta.image, "image") });
+      site: hostOf(url), image: this.name(page.meta.image, "image") });
   }
 
   private async music(url: string, link: AppleMusicLink): Promise<WebLinkPreview | null> {
@@ -198,11 +207,15 @@ export class LinkPreviews {
   private async get(url: string, options: Omit<SafeFetchOptions, "userAgent">): Promise<SafeFetchResult> {
     if (this.running >= CONCURRENT) {
       if (this.waiting.length >= QUEUE_MAX) throw new LinkFetchError("network");
+      // A finished fetch hands its place straight to the next in line (running stays counted).
       await new Promise<void>((resolve) => this.waiting.push(resolve));
-    }
-    this.running++;
+    } else this.running++;
     try { return await this.fetcher(url, { ...options, userAgent: this.options.userAgent }); }
-    finally { this.running--; this.waiting.shift()?.(); }
+    finally {
+      const next = this.waiting.shift();
+      if (next) next();
+      else this.running--;
+    }
   }
 }
 

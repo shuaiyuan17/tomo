@@ -1,5 +1,6 @@
 import { createContext, memo, useContext, useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
-import { Globe, MapPin, Music2, Pause, Play } from "lucide-react";
+import { Check, Globe, Link2, MapPin, Music2, Pause, Play } from "lucide-react";
+import { IconSwap } from "@/components/ui/icon-swap";
 import { linkKind, type LinkKind } from "../../src/web/link-kind.js";
 import type { WebLinkPreview } from "../../src/web/protocol.js";
 import { api } from "./api.js";
@@ -11,12 +12,13 @@ import { i18n, useTranslation } from "./i18n/index.js";
 /**
  * Link cards: under a message, a card for a link in it. The server fetches
  * what a card shows (src/web/link-preview/), and every picture and sound
- * comes from the server too, so opening the page tells no site anything.
+ * comes from the server too, so the browser never connects to the site.
  *
  * A card's size is known from the link alone (link-kind.ts), before anything
  * has come back: its room is held from the first frame and nothing moves when
- * it fills in. A link with nothing to show (the site could not be read, a
- * conversation without cards) gets no card: it stays the link in the text.
+ * it fills in. A link with nothing to show (the site could not be read) gets a
+ * plain card of the same size, its address in full, so the chat still does not
+ * move. In a conversation without cards, links stay in the text.
  *
  * Which links get one: an Apple Music or map link always (up to
  * MAX_CARDS a message); any other page only when it is the message's only
@@ -33,7 +35,7 @@ export function messageLinks(text: string): string[] {
   // Code, and a markdown picture's address (never fetched, never a link), are not links.
   const prose = text.replace(/```[\s\S]*?(?:```|$)/g, " ").replace(/`[^`\n]*`/g, " ").replace(/!\[[^\]\n]*\]\([^)\n]*\)/g, " ");
   const found: string[] = [];
-  for (const match of prose.matchAll(/\]\((https?:\/\/[^\s)]+)\)|<(https?:\/\/[^\s>]+)>|(https?:\/\/[^\s<>"'`\])]+(?:\([^\s<>()]*\)[^\s<>"'`\])]*)*)/g)) {
+  for (const match of prose.matchAll(/\]\((https?:\/\/[^\s)]+)\)|<(https?:\/\/[^\s>]+)>|(https?:\/\/[^\s<>"'`\])\u3000-\u303f\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af\uff00-\uffef]+(?:\([^\s<>()]*\)[^\s<>"'`\])]*)*)/gu)) {
     const raw = (match[1] ?? match[2] ?? match[3] ?? "").replace(/[.,;:!?*_~'"”’）。，；：！？]+$/u, "");
     if (safeHref(raw) && !found.includes(raw)) found.push(raw);
   }
@@ -62,44 +64,55 @@ export const LinkCards = memo(function LinkCards({ text }: { text: string }) {
 
 // ---- the server's answers, kept for the page's life -------------------------------------------
 
-type Answer = { state: "loading" } | { state: "none" } | { state: "shown"; preview: WebLinkPreview };
+/** `retry`: when a failed request (not the server's "nothing to show") may be made again. */
+type Answer = { state: "loading" } | { state: "none"; retry?: number } | { state: "shown"; preview: WebLinkPreview };
 const answers = new Map<string, Answer>();
 const listeners = new Set<() => void>();
 const ANSWERS_KEPT = 300;
+const RETRY_MS = 30_000;
 
 const subscribe = (fn: () => void) => { listeners.add(fn); return () => { listeners.delete(fn); }; };
+const tellAll = () => { for (const fn of listeners) fn(); };
 
-function ask(sessionId: string, url: string): void {
-  if (answers.has(url)) return;
-  answers.set(url, { state: "loading" });
-  if (answers.size > ANSWERS_KEPT) answers.delete(answers.keys().next().value!);
-  const done = (answer: Answer) => { answers.set(url, answer); for (const fn of listeners) fn(); };
-  api<WebLinkPreview | null>(`/sessions/${encodeURIComponent(sessionId)}/link-preview?url=${encodeURIComponent(url)}`)
-    .then((preview) => done(preview ? { state: "shown", preview } : { state: "none" }), () => {
-      // Not kept: a later look (the server back, a reload) may do better.
-      answers.delete(url);
-      done({ state: "none" });
-    });
+/** Asks the server for a link's card, unless the answer is in (a failed request, after a while, is asked again). */
+export function ask(sessionId: string, url: string, now = Date.now()): Promise<void> {
+  const known = answers.get(url);
+  if (known && !(known.state === "none" && known.retry !== undefined && known.retry <= now)) return Promise.resolve();
+  // A card asked again keeps what it shows until something better comes.
+  if (!known) answers.set(url, { state: "loading" });
+  if (answers.size > ANSWERS_KEPT) {
+    // The oldest goes; a card still showing it asks again (useAnswer).
+    answers.delete(answers.keys().next().value!);
+    tellAll();
+  }
+  const done = (answer: Answer) => { answers.set(url, answer); tellAll(); };
+  return api<WebLinkPreview | null>(`/sessions/${encodeURIComponent(sessionId)}/link-preview?url=${encodeURIComponent(url)}`)
+    .then((preview) => done(preview ? { state: "shown", preview } : { state: "none" }),
+      () => done({ state: "none", retry: Date.now() + RETRY_MS }));
 }
+
+/** Tests: what the page knows of a link. */
+export function linkAnswer(url: string): Answer | undefined { return answers.get(url); }
 
 function useAnswer(sessionId: string, url: string): Answer {
   const read = () => answers.get(url);
   const answer = useSyncExternalStore(subscribe, read, read);
-  useEffect(() => { ask(sessionId, url); }, [sessionId, url]);
+  const missing = answer === undefined;
+  useEffect(() => { if (missing) void ask(sessionId, url); }, [sessionId, url, missing]);
+  // Shown again (a scroll, a switch back): a failed request may be tried again.
+  useEffect(() => { void ask(sessionId, url); }, [sessionId, url]);
   return answer ?? { state: "loading" };
 }
 
 /**
  * The links of `text` a card stands for, one per line, for the text to leave
- * out (markdown.tsx, remarkHideLinks): while its card loads and once it shows.
- * A link whose card has nothing to show comes back.
+ * out (markdown.tsx, remarkHideLinks). Known from the text alone, so the text
+ * never changes size later: a card with nothing to show still shows its link.
  */
 export function useHiddenLinks(text: string): string | undefined {
   const enabled = useContext(LinkCardsEnabled);
-  const links = enabled ? cardLinks(text).map((link) => link.url) : [];
-  const read = () => links.filter((url) => answers.get(url)?.state !== "none").join("\n");
-  const hidden = useSyncExternalStore(subscribe, read, read);
-  return hidden || undefined;
+  if (!enabled) return undefined;
+  return cardLinks(text).map((link) => link.url).join("\n") || undefined;
 }
 
 /** Tests: forget every answer. */
@@ -114,10 +127,12 @@ function LinkCard({ url, kind, sessionId }: { url: string; kind: LinkKind; sessi
   useTranslation("chat");
   const answer = useAnswer(sessionId, url);
   const fade = useWaitShown(answer.state === "loading");
-  if (answer.state === "none") return null;
   const height = HEIGHT[kind.kind];
   if (answer.state === "loading") return <div role="status" aria-label={i18n.t("chat:linkCard.loading", { host: sourceHost(url) })} data-link-card="loading"
     className={cn(CARD, height, "motion-wait")}><Skeleton kind={kind.kind} /></div>;
+  if (answer.state === "none") return <div data-link-card="plain" className={cn("max-w-full", fade && "motion-fade")}>
+    <PlainCard url={url} kind={kind.kind} className={height} />
+  </div>;
   const preview = answer.preview;
   return <div data-link-card={preview.kind} className={cn("max-w-full", fade && "motion-fade")}>
     {preview.kind === "music" ? <MusicCard preview={preview} className={height} />
@@ -145,17 +160,62 @@ function CardImage({ src, className, children }: { src?: string; className?: str
   </span>;
 }
 
+/** A link with nothing to show: the card it would have had, with the address in full where the title goes. */
+function PlainCard({ url, kind, className }: { url: string; kind: LinkKind["kind"]; className: string }) {
+  const host = sourceHost(url);
+  const icon = kind === "music" ? <Music2 className="size-6" strokeWidth={1.5} /> : kind === "place" ? <MapPin className="size-6" strokeWidth={1.5} /> : <Globe className="size-6" strokeWidth={1.5} />;
+  return <div className={cn(CARD, className, "group/card flex", kind === "place" && "flex-col")}>
+    <a href={url} {...LINK_PROPS} data-press="card" aria-label={i18n.t("chat:linkCard.open", { title: url, site: host })}
+      className={cn("flex min-h-0 min-w-0 flex-1 text-inherit no-underline transition-[background-color,scale] hover:bg-foreground/[0.025]", kind === "place" && "flex-col")}>
+      <span aria-hidden="true" className={cn("grid shrink-0 place-items-center bg-foreground/[0.05] text-muted-foreground/60", kind === "place" ? "h-[128px] border-b" : "aspect-square h-full border-r")}>{icon}</span>
+      <span className="flex min-w-0 flex-1 flex-col justify-center gap-0.5 py-2 pr-10 pl-3.5">
+        <span className="truncate text-[13px] leading-snug font-medium">{host}</span>
+        <span className="line-clamp-2 text-[12px] leading-snug break-all text-muted-foreground">{url}</span>
+      </span>
+    </a>
+    <CopyLink url={url} />
+  </div>;
+}
+
 function PageCard({ preview, className }: { preview: Extract<WebLinkPreview, { kind: "page" }>; className: string }) {
   const site = preview.site ?? sourceHost(preview.url);
-  return <a href={preview.url} {...LINK_PROPS} data-press="card" aria-label={i18n.t("chat:linkCard.open", { title: preview.title, site })}
-    className={cn(CARD, className, "flex transition-[background-color,scale] hover:bg-foreground/[0.025]")}>
-    <CardImage src={preview.image} className="aspect-square h-full border-r"><Globe className="size-6" strokeWidth={1.5} /></CardImage>
-    <span className="flex min-w-0 flex-1 flex-col justify-center gap-0.5 px-3.5 py-2">
-      <span className="line-clamp-2 text-[13px] leading-[1.35] font-medium">{preview.title}</span>
-      {preview.description && <span className="truncate text-[12px] leading-snug text-muted-foreground">{preview.description}</span>}
-      <span className="truncate text-[11px] leading-snug text-muted-foreground/80">{site}</span>
-    </span>
-  </a>;
+  return <div className={cn(CARD, className, "group/card flex")}>
+    <a href={preview.url} {...LINK_PROPS} data-press="card" aria-label={i18n.t("chat:linkCard.open", { title: preview.title, site })}
+      className="flex min-w-0 flex-1 text-inherit no-underline transition-[background-color,scale] hover:bg-foreground/[0.025]">
+      <CardImage src={preview.image} className="aspect-square h-full border-r"><Globe className="size-6" strokeWidth={1.5} /></CardImage>
+      <span className="flex min-w-0 flex-1 flex-col justify-center gap-0.5 py-2 pr-10 pl-3.5">
+        <span className="line-clamp-2 text-[13px] leading-[1.35] font-medium">{preview.title}</span>
+        {preview.description && <span className="truncate text-[12px] leading-snug text-muted-foreground">{preview.description}</span>}
+        <span className="truncate text-[11px] leading-snug text-muted-foreground/80">{site}</span>
+      </span>
+    </a>
+    <CopyLink url={preview.url} />
+  </div>;
+}
+
+/**
+ * The card's own link, copied: its text may leave the link out (remarkHideLinks), so the card
+ * offers it. Shown on hover and on keyboard focus, always on a touch screen; a right click on
+ * the card is the browser's own (the card is a real link).
+ */
+function CopyLink({ url, className }: { url: string; className?: string }) {
+  const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    if (!copied) return;
+    const timer = setTimeout(() => setCopied(false), 1600);
+    return () => clearTimeout(timer);
+  }, [copied]);
+  if (typeof navigator === "undefined" || !navigator.clipboard?.writeText) return null;
+  const label = copied ? i18n.t("chat:linkCard.copied") : i18n.t("chat:linkCard.copy");
+  return <>
+    <button type="button" data-press="icon" data-copy-link="" aria-label={label} title={label}
+      onClick={() => { navigator.clipboard.writeText(url).then(() => setCopied(true), () => {}); }}
+      className={cn("absolute top-2 right-2 z-[1] grid size-7 place-items-center rounded-lg bg-card/90 text-muted-foreground opacity-0 shadow-[0_0_0_1px_var(--border)] transition-[opacity,color,scale] hover:text-foreground focus-visible:opacity-100 group-hover/card:opacity-100 group-focus-within/card:opacity-100 [@media(hover:none)]:opacity-100",
+        copied && "opacity-100", className)}>
+      <IconSwap swap={copied ? "copied" : "copy"}>{copied ? <Check className="size-3.5" strokeWidth={2} /> : <Link2 className="size-3.5" strokeWidth={1.75} />}</IconSwap>
+    </button>
+    <span aria-live="polite" className="sr-only">{copied ? i18n.t("chat:linkCard.copied") : ""}</span>
+  </>;
 }
 
 function MusicCard({ preview, className }: { preview: Extract<WebLinkPreview, { kind: "music" }>; className: string }) {
@@ -164,7 +224,7 @@ function MusicCard({ preview, className }: { preview: Extract<WebLinkPreview, { 
     : preview.type === "album" ? [preview.artist, preview.year ? i18n.t("chat:linkCard.albumMeta", { year: String(preview.year) }) : i18n.t("chat:linkCard.album"),
       preview.trackCount ? i18n.t("chat:linkCard.songs", { count: preview.trackCount }) : undefined].filter(Boolean).join(" · ")
       : [i18n.t("chat:linkCard.playlist"), preview.artist].filter(Boolean).join(" · ");
-  return <div className={cn(CARD, className, "flex")}>
+  return <div className={cn(CARD, className, "group/card flex")}>
     <a href={preview.url} {...LINK_PROPS} data-press="card" aria-label={i18n.t("chat:linkCard.open", { title: preview.title, site })}
       className="flex min-w-0 flex-1 text-inherit no-underline transition-[background-color,scale] hover:bg-foreground/[0.025]">
       <CardImage src={preview.image} className="aspect-square h-full border-r"><Music2 className="size-6" strokeWidth={1.5} /></CardImage>
@@ -175,6 +235,7 @@ function MusicCard({ preview, className }: { preview: Extract<WebLinkPreview, { 
       </span>
     </a>
     {preview.audio && <PreviewButton src={preview.audio} title={preview.title} />}
+    <CopyLink url={preview.url} className={preview.audio ? "top-1.5 right-1.5" : undefined} />
   </div>;
 }
 
@@ -209,7 +270,7 @@ function PreviewButton({ src, title }: { src: string; title: string }) {
   const { on, progress } = usePlayer(src);
   const ring = 2 * Math.PI * 17;
   useEffect(() => () => { if (playing === src) player?.pause(); }, [src]);
-  return <button type="button" data-press="icon" onClick={() => toggle(src)} aria-pressed={on}
+  return <button type="button" data-press="icon" onClick={() => toggle(src)}
     aria-label={on ? i18n.t("chat:linkCard.pause", { title }) : i18n.t("chat:linkCard.play", { title })} title={on ? i18n.t("chat:linkCard.pause", { title }) : i18n.t("chat:linkCard.play", { title })}
     className="absolute top-1/2 right-3 grid size-10 -translate-y-1/2 place-items-center rounded-full text-foreground transition-[background-color,scale] hover:bg-foreground/[0.06]">
     <svg aria-hidden="true" viewBox="0 0 40 40" className="absolute inset-0 size-10 -rotate-90">
@@ -227,10 +288,10 @@ function PlaceCard({ preview, className }: { preview: Extract<WebLinkPreview, { 
   const name = preview.name ?? preview.address ?? i18n.t("chat:linkCard.unnamedPlace");
   const address = preview.name ? preview.address : undefined;
   const point = preview.lat !== undefined && preview.lng !== undefined ? { lat: preview.lat, lng: preview.lng } : undefined;
-  return <div className={cn(CARD, className, "flex flex-col")}>
+  return <div className={cn(CARD, className, "group/card flex flex-col")}>
     <a href={preview.url} {...LINK_PROPS} data-press="card" aria-label={i18n.t("chat:linkCard.open", { title: name, site })}
       className="flex min-h-0 flex-1 flex-col text-inherit no-underline transition-[background-color,scale] hover:bg-foreground/[0.025]">
-      <span role="img" aria-label={point ? i18n.t("chat:linkCard.map", { place: name }) : i18n.t("chat:linkCard.mapNoPoint")} className="relative block h-[128px] shrink-0 overflow-hidden border-b bg-foreground/[0.05]">
+      <span aria-hidden="true" className="relative block h-[128px] shrink-0 overflow-hidden border-b bg-foreground/[0.05]">
         {point ? <><Tiles lat={point.lat} lng={point.lng} /><Pin /></>
           : <span aria-hidden="true" className="absolute inset-0 grid place-items-center text-muted-foreground/60"><MapPin className="size-6" strokeWidth={1.5} /></span>}
       </span>
@@ -242,6 +303,7 @@ function PlaceCard({ preview, className }: { preview: Extract<WebLinkPreview, { 
     {/* OpenStreetMap's licence: the credit is on the map, and links to it. */}
     {point && <a href="https://www.openstreetmap.org/copyright" {...LINK_PROPS}
       className="absolute top-[108px] right-1 rounded-[4px] bg-card/80 px-1 text-[10.5px] leading-[15px] text-muted-foreground no-underline hover:text-foreground">{i18n.t("chat:linkCard.osm")}</a>}
+    <CopyLink url={preview.url} />
   </div>;
 }
 

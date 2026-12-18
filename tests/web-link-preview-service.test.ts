@@ -20,6 +20,8 @@ describe("which card a link gets", () => {
       expect(linkKind(url), url).toMatchObject({ kind: "place" });
     }
     expect(linkKind("https://www.google.com/search?q=maps")).toEqual({ kind: "page" });
+    // Only Google's own hosts get a Google Maps card.
+    for (const url of ["https://maps.google.evil.test/?q=1,2", "https://google.xyz/maps/place/x", "https://maps.google.com.evil.test/"]) expect(linkKind(url), url).toEqual({ kind: "page" });
     for (const url of ["ftp://x.test/", "javascript:alert(1)", "https://a:b@x.test/", "https://x.test:8443/", `https://x.test/${"a".repeat(3000)}`]) expect(linkKind(url), url).toBeUndefined();
   });
 });
@@ -113,6 +115,22 @@ describe("link previews", () => {
     now += 11 * 60_000;
     await previews.preview("https://site.test/dead"); await previews.preview("https://site.test/a");
     expect(asked).toEqual(["https://site.test/a", "https://site.test/dead", "https://site.test/dead"]);
+  });
+
+  it("names the link's own host as the site, not what the page says it is", async () => {
+    const { fetch } = fake({ "https://evil.test/login": () => html(`<meta property="og:title" content="Sign in"><meta property="og:site_name" content="bank.example">`) });
+    const previews = new LinkPreviews({ userAgent: "t", fetch });
+    expect(await previews.preview("https://evil.test/login")).toMatchObject({ site: "evil.test" });
+  });
+
+  it("tries a link again soon after a busy moment (a timeout, a full queue), later after a wrong answer", async () => {
+    let now = 0;
+    const { asked, fetch } = fake({ "https://slow.test/": () => new LinkFetchError("timeout"), "https://gone.test/": () => new LinkFetchError("status") });
+    const previews = new LinkPreviews({ userAgent: "t", fetch, now: () => now });
+    await previews.preview("https://slow.test/"); await previews.preview("https://gone.test/");
+    now += 31_000;
+    await previews.preview("https://slow.test/"); await previews.preview("https://gone.test/");
+    expect(asked).toEqual(["https://slow.test/", "https://gone.test/", "https://slow.test/"]);
   });
 
   it("serves only the pictures a card named, never an address the page makes up", async () => {

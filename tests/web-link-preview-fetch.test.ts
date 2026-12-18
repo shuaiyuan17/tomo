@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { gzipSync } from "node:zlib";
 import type { AddressInfo } from "node:net";
-import { isPublicAddress } from "../src/web/link-preview/address.js";
+import { isPublicAddress, networksOf } from "../src/web/link-preview/address.js";
 import { LinkFetchError, safeFetch, type SafeFetchOptions } from "../src/web/link-preview/safe-fetch.js";
 
 /**
@@ -21,6 +21,23 @@ describe("which addresses a preview may reach", () => {
   ])("refuses %s", (address) => { expect(isPublicAddress(address)).toBe(false); });
   it.each(["8.8.8.8", "1.1.1.1", "172.32.0.1", "93.184.216.34", "2606:4700:4700::1111", "2a00:1450:4001:80b::200e"])("allows %s", (address) => {
     expect(isPublicAddress(address)).toBe(true);
+  });
+});
+
+describe("the machine's own networks", () => {
+  const own = networksOf({
+    en0: [
+      { address: "2601:646:8000:1::42", netmask: "ffff:ffff:ffff:ffff::", family: "IPv6", mac: "00:00:00:00:00:00", internal: false, cidr: "2601:646:8000:1::42/64", scopeid: 0 },
+      { address: "81.2.69.160", netmask: "255.255.255.0", family: "IPv4", mac: "00:00:00:00:00:00", internal: false, cidr: "81.2.69.160/24" },
+    ],
+  });
+  it("refuses a global address on a network this machine is on", () => {
+    expect(isPublicAddress("2601:646:8000:1::1", own)).toBe(false);
+    expect(isPublicAddress("81.2.69.1", own)).toBe(false);
+  });
+  it("allows the same kind of address elsewhere", () => {
+    expect(isPublicAddress("2601:646:8000:2::1", own)).toBe(true);
+    expect(isPublicAddress("81.2.70.1", own)).toBe(true);
   });
 });
 
@@ -83,7 +100,7 @@ describe("safeFetch", () => {
   it("refuses loopback, private and metadata addresses, written as literals in any form", async () => {
     const real = options({ allowAddress: undefined, allowPort: undefined, resolve: undefined });
     for (const url of ["http://127.0.0.1/", "http://localhost./", "http://[::1]/", "http://169.254.169.254/latest/meta-data/", "http://2130706433/", "http://0x7f.0.0.1/", "http://0177.0.0.1/",
-      "http://[::ffff:127.0.0.1]/", "http://10.0.0.1/", "http://192.168.1.1/", "http://100.100.100.100/", "http://0.0.0.0/"]) {
+      "http://[::ffff:127.0.0.1]/", "http://[::127.0.0.1]/", "http://[64:ff9b::7f00:1]/", "http://[2002:7f00:1::]/", "http://[fd7a:115c:a1e0::1]/", "http://10.0.0.1/", "http://192.168.1.1/", "http://100.100.100.100/", "http://0.0.0.0/"]) {
       expect(await refusal(safeFetch(url, real)), url).toBe("address");
     }
   });
@@ -149,6 +166,16 @@ describe("safeFetch", () => {
   it("gives up at its deadline while a body trickles in", async () => {
     handler = (_req, res) => { res.writeHead(200); const timer = setInterval(() => res.write("."), 50); res.on("close", () => clearInterval(timer)); };
     expect(await refusal(safeFetch(at("public.test"), options({ timeoutMs: 400 })))).toBe("timeout");
+  });
+
+  it("gives up at its deadline when a compressed body stalls", async () => {
+    handler = (_req, res) => {
+      res.writeHead(200, { "content-encoding": "gzip" });
+      res.write(gzipSync(Buffer.alloc(4096)).subarray(0, 100)); /* and then nothing */
+    };
+    const started = Date.now();
+    expect(await refusal(safeFetch(at("public.test"), options({ timeoutMs: 400 })))).toBe("timeout");
+    expect(Date.now() - started).toBeLessThan(1_500);
   });
 
   it("stops reading once the head is in, however long the page", async () => {

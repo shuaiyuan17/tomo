@@ -66,6 +66,13 @@ export interface WebDataOptions {
   backupDir?: string;
   /** The todo limits in force (config `todos`), passed by the daemon; absent: the defaults. */
   todoLimits?: Pick<TodoConfig, "maxOpen" | "maxSnoozes">;
+  /**
+   * The groups whose links get cards: the owner's equals (`groupFullAccess`,
+   * preset `owner`), decided at the start like that access. Anyone in a group
+   * can post a link, and a card is a fetch from the owner's machine; every
+   * other group keeps its links as links.
+   */
+  linkPreviewGroups?: readonly string[];
 }
 
 /**
@@ -437,7 +444,7 @@ export class WebData {
       const id = group ? webSessionId(entry.channelKey) : stableOwnerId!;
       keys.set(id, entry.channelKey);
       sessions.push({ id, title: group ? entry.chatTitle || "Group conversation" : ownerTitle,
-        kind: group ? "group" : "dm", writable: !group,
+        kind: group ? "group" : "dm", writable: !group, ...(!group || this.options.linkPreviewGroups?.includes(entry.channelKey) ? { linkPreviews: true } : {}),
         lastActiveAt: entry.lastActiveAt,
         stats: { contextUsed: entry.stats?.contextUsed ?? 0, contextMax: entry.stats?.contextMax ?? 0,
           contextEstimated: entry.stats?.contextEstimated } });
@@ -445,7 +452,7 @@ export class WebData {
     if (ownerKey && !keys.has(stableOwnerId!)) {
       const id = stableOwnerId!;
       keys.set(id, ownerKey);
-      sessions.unshift({ id, title: ownerTitle, kind: "dm", writable: true,
+      sessions.unshift({ id, title: ownerTitle, kind: "dm", writable: true, linkPreviews: true,
         lastActiveAt: null, stats: { contextUsed: 0, contextMax: 0 } });
     }
     return { sessions, keys, ownerId: ownerKey ? stableOwnerId : null, setupRequired: ownerKey ? false : owner ? "ambiguous" : "owner" };

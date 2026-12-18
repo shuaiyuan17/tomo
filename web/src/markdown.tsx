@@ -1,4 +1,4 @@
-import { memo } from "react";
+import { memo, useMemo } from "react";
 import type { Nodes, Parent, Root, Text as MdText } from "mdast";
 import Markdown, { type Components } from "react-markdown";
 import remarkBreaks from "remark-breaks";
@@ -44,11 +44,105 @@ const markdownComponents: Components = {
  * keystroke and SSE event, and a message whose text did not change is not
  * parsed again.
  */
-export const Text = memo(function Text({ children, breaks = false }: { children: string; breaks?: boolean }) {
+export const Text = memo(function Text({ children, breaks = false, hide }: { children: string; breaks?: boolean;
+  /** Bare links a card stands for (link-cards.tsx), one per line: left out where they end a line. */ hide?: string }) {
   // Subscribed, so a language switch re-words its image and checkbox labels and the code copy button.
   useTranslation();
-  return <Markdown remarkPlugins={breaks ? PLUGINS_WITH_BREAKS : PLUGINS} skipHtml components={markdownComponents}>{children}</Markdown>;
+  const base = breaks ? PLUGINS_WITH_BREAKS : PLUGINS;
+  const plugins = useMemo(() => hide ? [...base, remarkHideLinks(new Set(hide.split("\n")))] : base, [base, hide]);
+  return <Markdown remarkPlugins={plugins} skipHtml components={markdownComponents}>{children}</Markdown>;
 });
+
+/** What may follow a hidden link on its line: closing punctuation and space (not a bracket: its opening half would stay). */
+const LINE_REST = /^[\s.,;:!?。，；：！？…]*$/u;
+/** Where a bare link stops when CJK text runs into it (GFM's autolinker would carry on through "。下次见"). */
+const CJK = /[\u3000-\u303f\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af\uff00-\uffef]/u;
+/**
+ * Leaves out a bare link (its text is its address) that a card under the
+ * message stands for, where it is the only link on its line and ends it:
+ * "Here it is: <link>" reads "Here it is", and a link on a line of its own
+ * takes the line with it (a list item or quote left empty goes too). A link
+ * inside a sentence ("meet at <link> at six", "<a> or <b>") stays, since the
+ * sentence would not read without it; so does a link with words of its own.
+ */
+export function remarkHideLinks(urls: ReadonlySet<string>) {
+  return () => (tree: Root) => {
+    const visit = (parent: Parent) => {
+      const kept: Parent["children"] = [];
+      let droppedLast = false;
+      for (const child of parent.children) {
+        let keep = true;
+        if (child.type === "paragraph") { hideIn(child); keep = child.children.length > 0; }
+        else if ("children" in child) {
+          const had = child.children.length > 0;
+          visit(child as Parent);
+          keep = !had || (child as Parent).children.length > 0;
+        }
+        if (keep) kept.push(child);
+        droppedLast = !keep;
+      }
+      parent.children = kept;
+      // What ended the block is gone: the line above no longer points at anything below it.
+      if (droppedLast) dropColon(kept.at(-1));
+    };
+    const hideIn = (paragraph: Parent) => {
+      const list = paragraph.children as Nodes[];
+      splitCjk(list, urls);
+      for (let i = list.length - 1; i >= 0; i = Math.min(i, list.length) - 1) {
+        const node = list[i];
+        if (node?.type !== "link" || !urls.has(node.url)) continue;
+        const [only] = node.children;
+        if (node.children.length !== 1 || only.type !== "text" || only.value !== node.url) continue;
+        let end = i + 1;
+        while (end < list.length && list[end].type === "text" && LINE_REST.test((list[end] as MdText).value)) end++;
+        if (end < list.length && list[end].type !== "break") continue;
+        let start = i;
+        while (start > 0 && list[start - 1].type !== "break") start--;
+        if (list.slice(start, i).some((other) => hasLink(other))) continue;
+        list.splice(i, end - i);
+        const before = list[i - 1];
+        if (before?.type === "text") { dropColon(before); if (!before.value) list.splice(--i, 1); }
+        if (list[i - 1] && list[i - 1].type !== "break") dropColon(list[i - 1]);
+        // A line now empty: one of the breaks around it goes too.
+        const lineStart = i === 0 || list[i - 1]?.type === "break";
+        if (!lineStart) continue;
+        if (list[i]?.type === "break") { list.splice(i, 1); continue; }
+        if (i > 0 && i === list.length) {
+          // It was the last line: the line above now ends the paragraph, its colon pointing at the card.
+          list.splice(--i, 1);
+          dropColon(list[i - 1]);
+        }
+      }
+    };
+    visit(tree);
+  };
+}
+
+function hasLink(node: Nodes): boolean {
+  return node.type === "link" || ("children" in node && (node.children as Nodes[]).some(hasLink));
+}
+
+/** A trailing colon (and the space around it) off the last words of `node`, inside emphasis too. */
+function dropColon(node: Nodes | undefined): void {
+  let last = node;
+  while (last && last.type !== "text" && "children" in last) last = (last.children as Nodes[]).at(-1);
+  if (last?.type === "text") last.value = last.value.replace(/\s*[:：]?\s*$/u, "");
+}
+
+/** A bare link to a card's address that GFM ran on into CJK text: the link stops where the address does. */
+function splitCjk(list: Nodes[], urls: ReadonlySet<string>): void {
+  for (let i = list.length - 1; i >= 0; i--) {
+    const node = list[i];
+    if (node.type !== "link" || node.children.length !== 1 || node.children[0].type !== "text" || node.children[0].value !== node.url) continue;
+    const at = node.url.search(CJK);
+    if (at <= 0 || !urls.has(node.url.slice(0, at))) continue;
+    const url = node.url.slice(0, at);
+    const rest = node.url.slice(at);
+    list.splice(i, 1, { ...node, url, children: [{ type: "text", value: url }] }, { type: "text", value: rest });
+    const after = list[i + 2];
+    if (after?.type === "text") { (list[i + 1] as MdText).value += after.value; list.splice(i + 2, 1); }
+  }
+}
 
 /**
  * Memory's own marks, as small labels: the source tags the memory rules

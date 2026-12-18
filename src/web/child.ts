@@ -2,6 +2,7 @@ import { WebData, type WebDataOptions } from "./data.js";
 import { clearPartialUploads, sweepUploads, uploadsDir } from "./uploads.js";
 import { keepAssets, keptAssetsDir } from "./kept-assets.js";
 import { startWebHttp } from "./http.js";
+import { LinkPreviews } from "./link-preview/service.js";
 import { MachineMonitor } from "../machine/monitor.js";
 import { systemSource } from "../machine/source.js";
 import { MachineSessions } from "./machine-sessions.js";
@@ -95,6 +96,7 @@ process.on("message", (value: Message) => {
       if (pairRefusals.fresh(JSON.stringify([reason, cause, clean]), performance.now())) send({ type: "tailnet_pair_refused", reason, login: clean, cause });
     },
     data, machine,
+    linkPreviews: new LinkPreviews({ userAgent: "tomo-ai (+https://github.com/shuaiyuan17/tomo)" }),
     ...(value.options.uploadsEnabled !== false || value.options.fileUploadsEnabled === true ? { uploadsDir: uploadsDir(value.options.tomoHome),
       uploadKinds: { images: value.options.uploadsEnabled !== false, files: value.options.fileUploadsEnabled === true } } : {}),
     // Captured here, in the web process, so frames never cross the daemon IPC

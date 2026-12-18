@@ -383,6 +383,9 @@ html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
   .markdown .memory-line-badge-check { @apply bg-warn/[0.18] text-warn; }
   .markdown .memory-line-note { @apply block text-[11.5px] text-muted-foreground; }
   .markdown a { @apply underline decoration-primary/40 decoration-1 underline-offset-[3px] transition-colors hover:decoration-primary; }
+  /* A link card's map (link-cards.tsx): OpenStreetMap's tiles toned down to the paper palette, and in the dark the same map inverted to match. */
+  .link-map { filter: saturate(0.28) sepia(0.28) brightness(1.02) contrast(0.92); }
+  .dark .link-map { filter: invert(1) hue-rotate(180deg) saturate(0.22) sepia(0.3) brightness(0.78) contrast(0.88); }
 }
 
 /* Text inside a shimmering line that brings its own colour (a name in bold, a word in another tone)

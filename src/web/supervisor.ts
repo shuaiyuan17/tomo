@@ -604,8 +604,8 @@ export class WebSupervisor implements WebLifecycle {
         settle();
       });
       child.once("exit", onGone);
-      const { sessionsDir, sdkSessionsDir, owner, port, tomoHome, externalOrigin, tailnetPairing, tailnetOwner, workspaceDir, cronDbPath, backupDir, todoLimits, agentName, locale, uploadsEnabled, fileUploadsEnabled } = this.options;
-      send({ type: "init", options: { sessionsDir, sdkSessionsDir, owner, port, tomoHome, externalOrigin, tailnetPairing, tailnetOwner, workspaceDir, cronDbPath, backupDir, todoLimits, agentName, locale, uploadsEnabled, fileUploadsEnabled,
+      const { sessionsDir, sdkSessionsDir, owner, port, tomoHome, externalOrigin, tailnetPairing, tailnetOwner, workspaceDir, cronDbPath, backupDir, todoLimits, agentName, locale, uploadsEnabled, fileUploadsEnabled, linkPreviewGroups } = this.options;
+      send({ type: "init", options: { sessionsDir, sdkSessionsDir, owner, port, tomoHome, externalOrigin, tailnetPairing, tailnetOwner, workspaceDir, cronDbPath, backupDir, todoLimits, agentName, locale, uploadsEnabled, fileUploadsEnabled, linkPreviewGroups,
         assetsDir: this.options.assetsDir ?? fileURLToPath(new URL("../../dist/web-assets/", import.meta.url)),
         ...(this.runtime.rpcDeadlineScale !== undefined ? { rpcDeadlineScale: this.runtime.rpcDeadlineScale } : {}) } });
     });

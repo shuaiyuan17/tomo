@@ -70,6 +70,8 @@ export interface WebSession {
   title: string;
   kind: "dm" | "group";
   writable: boolean;
+  /** Links in it get cards (GET …/link-preview). Absent: they stay links. */
+  linkPreviews?: boolean;
   stats: Pick<SessionStats, "contextUsed" | "contextMax" | "contextEstimated">;
   lastActiveAt: number | null;
 }
@@ -1250,3 +1252,20 @@ export interface WebCompactResult { status: "queued" | "already_requested"; requ
  * no drop is visible — Tomo may have skipped it), failed (it did not finish).
  */
 export interface WebCompactState { requestId: string; state: "accepted" | "declined" | "done" | "unverified" | "failed"; at: number }
+
+/**
+ * A link's card (GET /api/v1/sessions/<id>/link-preview?url=…). The server
+ * fetched it; every picture and sound is served by the server too
+ * (`/api/v1/link-assets/<id>`, a same-origin <img> or <audio>), so the page
+ * never connects to the site. Every text field is the site's text, one line,
+ * shown as text. `null` (HTTP 200): nothing to show, the link stays a link.
+ */
+export type WebLinkPreview =
+  | { kind: "page"; url: string; title: string; description?: string; site?: string; image?: string }
+  | { kind: "music"; type: "song" | "album" | "playlist"; url: string; title: string; artist?: string; album?: string;
+    /** Release year. */ year?: number; trackCount?: number; durationMs?: number; image?: string;
+    /** A 30-second preview of a song. */ audio?: string }
+  | { kind: "place"; provider: "apple" | "google"; url: string; name?: string; address?: string;
+    /** Its point: the card draws a map (OpenStreetMap tiles through `/api/v1/link-tiles/<z>/<x>/<y>`). */ lat?: number; lng?: number };
+/** A link-preview asset id, as the route takes it. */
+export const LINK_ASSET_ID = /^[a-f0-9]{32}$/;

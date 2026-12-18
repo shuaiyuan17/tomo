@@ -123,6 +123,9 @@ describe("draftAfterSend (#1066)", () => {
     expect(draftAfterSend("edited first", "first")).toBe("edited first");
     expect(draftAfterSend("kept", "  ")).toBe("kept");
   });
+  it("blank space sent along with attachments leaves too", () => {
+    expect(draftAfterSend("  \n", "")).toBe("");
+  });
 });
 
 describe("streamOutcome (#1066)", () => {

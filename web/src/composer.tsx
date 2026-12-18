@@ -108,6 +108,11 @@ const agentMessage = (agent: string) => deferred.t("chat:composerWho.agent", { a
 
 const missingNote = (missing: number) => deferred.t("chat:composer.missing", { count: missing });
 
+/** sessionStorage: the uncertain send's request id, and its text. */
+const PENDING_KEY = "tomo-pending-request", PENDING_TEXT_KEY = "tomo-pending-request-text";
+/** A send, with what it took from the composer. `done`: it was accepted and finished, by whichever answer came first. */
+interface Outgoing { requestId: string; text: string; sentKeys: string[]; sentAs: Resend | null; replyTo: { id: string; who: Message; text: string } | null; done?: boolean }
+
 const COMPOSER_MAX_HEIGHT = 240;
 function fitComposer(element: HTMLTextAreaElement | null) {
   if (!element) return;
@@ -157,16 +162,26 @@ export const Composer = memo(function Composer({ handle, store, session, session
   const [sending, setSending] = useState(false);
   /** Counts what was sent: the tray and the reply strip go with it at once (they are in the bubble now), as the list glides. */
   const [sends, setSends] = useState(0);
+  /** The send on its way, or the uncertain one, with what it took from the composer: whichever answer comes first finishes it, once. */
+  const outgoing = useRef<Outgoing | null>(null);
   // A send whose answer never came: kept (across a reload) until the owner checks it or keeps the draft.
+  // Its text is kept beside it: once settled, the daemon no longer has it, and it is what leaves the draft.
   const [uncertain, setUncertain] = useState<string | null>(() => {
-    try { return sessionStorage.getItem("tomo-pending-request"); } catch { return null; }
+    try { return sessionStorage.getItem(PENDING_KEY); } catch { return null; }
   });
-  /** What the uncertain send carried, so its text can leave the draft once the stream shows it arrived. */
-  const uncertainText = useRef<{ requestId: string; text: string } | null>(null);
-  const remember = (id: string | null) => {
+  const remember = (id: string | null, text = "") => {
     setUncertain(id);
-    try { if (id) sessionStorage.setItem("tomo-pending-request", id); else sessionStorage.removeItem("tomo-pending-request"); } catch { /* Optional recovery hint. */ }
+    // No longer uncertain (answered, kept as a draft, refused): nothing is on its way.
+    if (!id) outgoing.current = null;
+    try {
+      if (id) { sessionStorage.setItem(PENDING_KEY, id); sessionStorage.setItem(PENDING_TEXT_KEY, text); }
+      else { sessionStorage.removeItem(PENDING_KEY); sessionStorage.removeItem(PENDING_TEXT_KEY); }
+    } catch { /* Optional recovery hint. */ }
   };
+  /** An input method is composing: changing the field's value now would break its composition. */
+  const composing = useRef(false);
+  /** Sent text to take out of the draft once the composition in progress ends. */
+  const trimAfterComposition = useRef<string[]>([]);
   // One-off notes for the status line, stamped with where the latest request
   // stood; composerStatus drops a note as soon as the request moves on.
   const [note, setNote] = useState<ComposerNote>({ text: null, at: "" });
@@ -177,16 +192,6 @@ export const Composer = memo(function Composer({ handle, store, session, session
   const [checked, setChecked] = useState<string | null>(null);
   // Another conversation: the reply and a one-off note belonged to the last one.
   useEffect(() => { setReplyingTo(null); setNote({ text: null, at: "" }); }, [sessionId]);
-  // An uncertain send that the request stream shows the daemon has: it was received, so it is
-  // answered as "Check message status" would answer it (its text leaves the draft, typing since stays).
-  const uncertainRequest = useWebSelector(store, (s) => uncertain ? s.requests.find((r) => r.requestId === uncertain) : undefined);
-  useEffect(() => {
-    if (sending || !uncertainRequest) return;
-    const outcome = streamOutcome(uncertainRequest);
-    const sent = uncertainText.current?.requestId === uncertainRequest.requestId ? uncertainText.current.text : uncertainRequest.text ?? "";
-    if (outcome.cleared) setDraft((old) => draftAfterSend(fieldValue(old), sent));
-    if (outcome.resolved) { uncertainText.current = null; remember(null); setNote({ text: null, at: "" }); }
-  }, [sending, uncertainRequest]);
   /** Interrupted request being resent from the composer (dismissed once the resend is accepted). */
   const [resending, setResending] = useState<Resend | null>(null);
   /** The current restore; bumped whenever the resend is replaced or ends, so a late result is dropped. */
@@ -235,65 +240,113 @@ export const Composer = memo(function Composer({ handle, store, session, session
   useEffect(() => keepDraft({ busy: () => reloadState.current.unsafe || !survivesReload(), draft: () => reloadState.current.draft }), [survivesReload]);
   const canSend = writable && canSendWith(draft, attachments.items) && !sending && !restoring && !uncertain && live;
 
+  /** Takes the sent text out of the draft, keeping whatever was typed since; never mid-composition. */
+  const trimDraft = (text: string) => {
+    if (composing.current) { trimAfterComposition.current.push(text); return; }
+    setDraft((old) => {
+      const next = draftAfterSend(fieldValue(old), text);
+      // The state may already hold `next` while the field does not (it was ahead): React would not touch it.
+      if (next === old && input.current && input.current.value !== next) input.current.value = next;
+      return next;
+    });
+  };
+
+  /**
+   * A send was accepted: by its POST's answer (`request`), by the request stream, or by
+   * "Check message status". Its text, attachments, reply and resend leave the composer, once
+   * (a later answer for the same send finds it done).
+   */
+  const finishSend = (sent: Outgoing, request?: WebRequest) => {
+    if (sent.done) return;
+    sent.done = true;
+    if (outgoing.current === sent) outgoing.current = null;
+    const { requestId, text, sentKeys, sentAs, replyTo } = sent;
+    sentFrom.current = text && input.current?.value.trim() === text ? form.current?.offsetHeight ?? null : null;
+    onSending(null); setSends((n) => n + 1);
+    if (sentKeys.length) {
+      const taken = attachments.take(sentKeys);
+      const pictures = taken.filter((item) => item.kind !== "file"), others = taken.filter((item) => item.kind === "file");
+      // Their size, from the tray's own thumbnails (loaded already).
+      const thumbs = [...(form.current?.parentElement?.querySelectorAll<HTMLImageElement>("li img") ?? [])];
+      if (pictures.length) keepSentPictures(requestId, pictures.map(({ preview }) => {
+        const img = thumbs.find((el) => el.src === preview);
+        return { preview, ...(img ? { natural: { width: img.naturalWidth, height: img.naturalHeight } } : {}) };
+      }));
+      if (pictures.length || others.length) onSent(requestId, {
+        ...(pictures.length ? { images: pictures.map((item) => item.preview) } : {}),
+        ...(others.length ? { files: others.map((item) => ({ name: item.file.name, size: item.file.size })) } : {}) });
+    }
+    if (request) store.acceptRequest({ ...request, text, timestamp: Date.now() });
+    // Accepted, and it really was that message (or the owner's edit of it):
+    // only now does the interrupted one go.
+    const replaced = dismissAfterAcceptedSend(sentAs, text, sentKeys);
+    if (replaced) void dismiss(replaced, true);
+    // Only the resend this was sent as ends; one the owner started while it was sending stays.
+    setResending((old) => resendAfterSend(old, sentAs));
+    // What was sent leaves; anything typed since (an input method's late commit too) stays.
+    trimDraft(text);
+    setReplyingTo((old) => old && old === replyTo ? null : old);
+    setFeedback(null); remember(null); setSending(false);
+  };
+  /** The send `requestId` was, as far as this page still knows it (after a reload: only its text). */
+  const outgoingFor = (requestId: string, fallbackText?: string): Outgoing => outgoing.current?.requestId === requestId ? outgoing.current
+    : { requestId, text: (() => { try { return sessionStorage.getItem(PENDING_TEXT_KEY) ?? ""; } catch { return ""; } })() || fallbackText || "", sentKeys: [], sentAs: null, replyTo: null };
+
   const send = async (event: FormEvent) => {
     event.preventDefault();
-    if (!canSend || !session || !bootstrap) return;
-    // The field's own value; the draft catches up with it, or the next render would put the stale one back.
+    // The field's own value: an input method can commit text the draft has not seen yet (it may even look empty).
     const typed = fieldValue(draft), text = typed.trim();
+    // One send at a time, even for two submits before a render (`sending` would still read false).
+    if (outgoing.current && !outgoing.current.done) return;
+    if (!(writable && canSendWith(typed, attachments.items) && !restoring && !uncertain && live) || !session || !bootstrap) return;
+    // The draft catches up with the field, or the next render would put the stale one back.
     if (typed !== draft) setDraft(typed);
     // Captured now: images added while this sends stay in the tray.
     const { keys: sentKeys, ids: images, files, refiled } = captureSend(attachments.items);
-    // The resend this send is (captured now: the owner may start another while it is in flight).
-    const sentAs = resending;
-    const replyTo = replyingTo;
     const requestId = crypto.randomUUID();
-    setSending(true); setFeedback(deferred.t("chat:composer.sending")); remember(requestId);
+    // The resend this send is and the reply it carries (captured now: the owner may start another while it is in flight).
+    const mine: Outgoing = { requestId, text, sentKeys, sentAs: resending, replyTo: replyingTo };
+    outgoing.current = mine;
+    setSending(true); setFeedback(deferred.t("chat:composer.sending")); remember(requestId, text);
     // Sending is the reader's own move: it takes them to the end, wherever they were reading.
     // Claimed before the request goes out: the live stream can show its bubble before the POST returns.
     claim(pendingKey({ requestId }));
     onSending(requestId);
     try {
       const request = await sendMessage({ requestId, targetId: session.id, text, ...(images.length ? { images } : {}), ...(files.length ? { files } : {}), ...(refiled.length ? { refiled } : {}),
-        ...(replyTo ? { reply: { text: replyTo.text } } : {}) }, bootstrap, store.refreshBootstrap);
+        ...(mine.replyTo ? { reply: { text: mine.replyTo.text } } : {}) }, bootstrap, store.refreshBootstrap);
+      if (mine.done) { store.acceptRequest({ ...request, text, timestamp: Date.now() }); return; }
       // One commit, so one frame: the draft leaves the composer as its bubble comes, not a frame or two after
       // (the list would jump up for the one and back down for the other).
-      flushSync(() => {
-        sentFrom.current = text && input.current?.value.trim() === text ? form.current?.offsetHeight ?? null : null;
-        onSending(null); setSends((n) => n + 1);
-        if (sentKeys.length) {
-          const taken = attachments.take(sentKeys);
-          const pictures = taken.filter((item) => item.kind !== "file"), others = taken.filter((item) => item.kind === "file");
-          // Their size, from the tray's own thumbnails (loaded already).
-          const thumbs = [...(form.current?.parentElement?.querySelectorAll<HTMLImageElement>("li img") ?? [])];
-          if (pictures.length) keepSentPictures(requestId, pictures.map(({ preview }) => {
-            const img = thumbs.find((el) => el.src === preview);
-            return { preview, ...(img ? { natural: { width: img.naturalWidth, height: img.naturalHeight } } : {}) };
-          }));
-          if (pictures.length || others.length) onSent(requestId, {
-            ...(pictures.length ? { images: pictures.map((item) => item.preview) } : {}),
-            ...(others.length ? { files: others.map((item) => ({ name: item.file.name, size: item.file.size })) } : {}) });
-        }
-        store.acceptRequest({ ...request, text, timestamp: Date.now() });
-        // Accepted, and it really was that message (or the owner's edit of it):
-        // only now does the interrupted one go.
-        const replaced = dismissAfterAcceptedSend(sentAs, text, sentKeys);
-        if (replaced) void dismiss(replaced, true);
-        // Only the resend this was sent as ends; one the owner started while it was sending stays.
-        setResending((old) => resendAfterSend(old, sentAs));
-        // What was sent leaves; anything typed since (an input method's late commit too) stays.
-        setDraft((old) => draftAfterSend(fieldValue(old), text));
-        setReplyingTo((old) => old === replyTo ? null : old);
-        setFeedback(null); remember(null); setSending(false);
-      });
+      flushSync(() => finishSend(mine, request));
       onAccepted();
     } catch (err) {
+      // The stream already showed it arrived: the error was only the answer lost.
+      if (mine.done) return;
       onSending(null);
       const failure = sendFailure(err, deferred.t("chat:request.unknown", { agent }));
+      // Kept as uncertain (with what it took), for the stream or "Check message status" to finish.
       if (failure.definite) remember(null);
-      else uncertainText.current = { requestId, text };
       setFeedback(failure.text, failure.warn);
-    } finally { setSending(false); }
+      setSending(false);
+    }
   };
+
+  // The request stream shows the daemon has the send on its way or the uncertain one: it was
+  // received, even if the POST has not answered (or never will). It is finished as its answer
+  // would finish it; refused or interrupted, it is only no longer uncertain (the draft stays).
+  const uncertainRequest = useWebSelector(store, (s) => uncertain ? s.requests.find((r) => r.requestId === uncertain) : undefined);
+  const onStreamed = useRef<(request: WebRequest) => void>(() => {});
+  useEffect(() => {
+    onStreamed.current = (request) => {
+      const outcome = streamOutcome(request);
+      if (outcome.cleared) { finishSend(outgoingFor(request.requestId, request.text)); onAccepted(); return; }
+      // While its POST is still out, that answer says the rest.
+      if (sending || !outcome.resolved) return;
+      remember(null); setNote({ text: null, at: "" });
+    };
+  });
+  useEffect(() => { if (uncertainRequest) onStreamed.current(uncertainRequest); }, [sending, uncertainRequest]);
 
   const dismiss = async (requestId: string, quiet = false) => {
     if (!bootstrap) return;
@@ -367,10 +420,13 @@ export const Composer = memo(function Composer({ handle, store, session, session
       // A plain completion shows nothing on its own; marking it checked makes
       // the line answer "Completed" (an outcome like Stopped still wins, and
       // it settles like any other end).
+      // Answered as the stream would answer it: taken, what was sent leaves (typing since stays);
+      // unknown stays unresolved; refused and interrupted were not answered, so the draft is kept.
+      const outcome = streamOutcome(request);
+      if (outcome.cleared) finishSend(outgoingFor(request.requestId, request.text));
+      else if (outcome.resolved) remember(null);
       if (request.sessionId) { setChecked(request.requestId); store.acceptRequest(request); setFeedback(null); }
       else setFeedback(requestMessage(request.state, agent), request.state !== "completed" && request.state !== "running" && request.state !== "queued");
-      // Unknown stays unresolved; refused and interrupted were not answered, so the draft is kept.
-      if (request.state !== "unknown") { remember(null); if (request.state !== "refused" && request.state !== "interrupted") setDraft(""); }
       onAccepted();
     } catch { setFeedback(deferred.t("chat:composer.checkFailed"), true); }
   };
@@ -442,7 +498,13 @@ export const Composer = memo(function Composer({ handle, store, session, session
           attachments.add(files);
           // A file on the clipboard is attached; text that came with it still pastes.
           if (!Array.from(e.clipboardData.types).includes("text/plain")) e.preventDefault();
-        }} onCompositionStart={() => ime.current.start()} onCompositionEnd={() => ime.current.end()}
+        }} onCompositionStart={() => { composing.current = true; ime.current.start(); }}
+        onCompositionEnd={() => {
+          composing.current = false; ime.current.end();
+          // A send was accepted mid-composition: its text leaves now, after the commit's own input event.
+          const held = trimAfterComposition.current.splice(0);
+          if (held.length) setTimeout(() => { if (!composing.current) held.forEach(trimDraft); else trimAfterComposition.current.unshift(...held); }, 0);
+        }}
         onKeyDown={(e) => {
           if (e.key === "Escape" && replyingTo && !e.nativeEvent.isComposing) { e.preventDefault(); e.stopPropagation(); setReplyingTo(null); return; }
           if (ime.current.shouldSubmit({ key: e.key, shiftKey: e.shiftKey, isComposing: e.nativeEvent.isComposing, keyCode: e.keyCode })) { e.preventDefault(); e.currentTarget.form?.requestSubmit(); } }} />

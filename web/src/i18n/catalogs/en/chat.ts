@@ -52,7 +52,7 @@ export const chat = {
     history: "Conversation history", jump: "Jump to latest", jumpWith: "{{label}}, jump to latest", toEnd: "Scroll to end", toStart: "Scroll to start",
     newMessages_one: "{{count}} new message", newMessages_other: "{{count}} new messages",
   },
-  panel: { close: "Close conversation", closeTitle: "Close (Esc)" },
+  panel: { close: "Close conversation", closeTitle: "Close (Esc)", swap: "Conversation in the middle", chatMiddle: "Put the conversation in the middle", roomMiddle: "Put the room back in the middle" },
   notice: {
     setup: "Tomo doesn't know who you are yet. In a terminal on the Mac running Tomo, run <code>tomo config</code> → Owner (on a new install, <code>tomo init</code>), then <code>tomo restart</code>.",
     ambiguous: "Tomo found more than one older conversation of yours and can't tell which one to show here. Send Tomo a message in Telegram or iMessage, then reload this page.",

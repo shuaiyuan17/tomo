@@ -10,7 +10,7 @@ vi.mock("../../src/logger.js", async () => (await import("../helpers/agent-mocks
 
 import { Agent, MockChannel, installAgentTestHooks, mockConfig, mockSdk } from "../helpers/agent-harness.js";
 import { WebChannel } from "../../src/channels/web.js";
-import { expectSlide, slideFrames } from "../helpers/motion-frames.js";
+import { expectSlide, frames, slideFrames } from "../helpers/motion-frames.js";
 import { WebSupervisor } from "../../src/web/supervisor.js";
 import { watchBus } from "../../src/watch/bus.js";
 import { STARTER_SCENE } from "../../src/home/starter.js";
@@ -513,6 +513,72 @@ it("below 1440px the room is never squeezed between both side columns: the one o
   await browserExpect(page.getByTestId("home-room")).toBeVisible();
   expect(await widths(page)).toEqual({ roomy: true, chat: true, rail: true, sideways: false });
 }, 90_000);
+
+it("the conversation and the room trade places on wide screens, remembered; never while the conversation is closed or narrow", async () => {
+  const { page } = await open({ viewport: { width: 1440, height: 900 } }, homeOf());
+  mockSdk.responseFn = () => "Answered from the middle.";
+  await page.evaluate(() => { localStorage.setItem("tomo-home-chat-open", "1"); window.location.hash = "home"; });
+  await page.reload();
+  await drawn(page);
+  const columns = () => page.evaluate(() => {
+    const room = document.querySelector("#home")!.getBoundingClientRect(), chat = document.querySelector("main#conversation")!.getBoundingClientRect();
+    return { chatFirst: chat.left < room.left, room: Math.round(room.width), chat: Math.round(chat.width), side: (document.querySelector("#home") as HTMLElement).dataset.side === "true" };
+  });
+  const swap = page.getByRole("button", { name: "Conversation in the middle" });
+  await browserExpect(swap).toHaveAttribute("aria-pressed", "false");
+  const before = await columns();
+  expect(before.chatFirst).toBe(false);
+  expect(before.chat).toBeLessThanOrEqual(440);
+  // Hovered, it says what it does.
+  await swap.hover();
+  await browserExpect(page.getByRole("tooltip")).toHaveText("Put the conversation in the middle");
+  // Pressed: the conversation is the middle column and the room a side column on the right. Each glides
+  // there (a transform on some frames, none left behind), and the room re-fits its canvas, unstretched.
+  const moved = await frames(page, "#home", "(el) => { const t = getComputedStyle(el).transform; return t !== 'none' && t !== 'matrix(1, 0, 0, 1, 0, 0)' ? 1 : 0; }", () => swap.click(), 0);
+  expect(moved.filter((frame) => frame === 1).length, moved.join(",")).toBeGreaterThan(0);
+  await browserExpect(swap).toHaveAttribute("aria-pressed", "true");
+  const after = await columns();
+  expect(after).toMatchObject({ chatFirst: true, side: true });
+  expect(after.room).toBeGreaterThanOrEqual(280); expect(after.room).toBeLessThanOrEqual(420);
+  expect(after.chat).toBeGreaterThan(after.room);
+  const canvas = page.locator('[data-testid="home-view"] canvas');
+  await browserExpect.poll(() => boxValue(canvas, "width")).toBeLessThan(420);
+  await browserExpect.poll(() => canvas.evaluate((c: HTMLCanvasElement) => Math.abs(c.width / c.clientWidth - c.height / c.clientHeight))).toBeLessThan(0.02);
+  expect(await page.evaluate(() => localStorage.getItem("tomo-home-chat-main"))).toBe("1");
+  // In the middle it is the same conversation: write, read the reply, and stay at the end.
+  const panel = page.getByRole("main", { name: "Conversation" });
+  const input = panel.getByRole("textbox", { name: "Message Tomo" });
+  await input.fill("Hello from the middle"); await input.press("Enter");
+  await browserExpect(panel.getByText("Answered from the middle.", { exact: true })).toBeVisible();
+  // Reloaded: still traded.
+  await page.reload();
+  await drawn(page);
+  await browserExpect(page.getByRole("button", { name: "Conversation in the middle" })).toHaveAttribute("aria-pressed", "true");
+  expect(await columns()).toMatchObject({ chatFirst: true, side: true });
+  // The conversation closed: no swap button, and the room takes the page back.
+  await page.keyboard.press("Escape");
+  await browserExpect(page.getByRole("main", { name: "Conversation" })).toBeHidden();
+  await browserExpect(page.getByRole("button", { name: "Conversation in the middle" })).toHaveCount(0);
+  await browserExpect(page.locator("#home")).not.toHaveAttribute("data-side");
+  // Opened again, it comes back in the middle.
+  await page.getByRole("button", { name: /^Conversation beside the room/ }).click();
+  await browserExpect.poll(columns).toMatchObject({ chatFirst: true, side: true });
+  // From the keyboard, back to the room in the middle.
+  await page.getByRole("button", { name: "Conversation in the middle" }).focus();
+  await page.keyboard.press("Enter");
+  await browserExpect.poll(columns).toMatchObject({ chatFirst: false, side: false });
+  expect(await page.evaluate(() => localStorage.getItem("tomo-home-chat-main"))).toBe("0");
+  await page.evaluate(() => localStorage.setItem("tomo-home-chat-main", "1"));
+  await page.close();
+
+  // Narrow, the conversation is a sheet over the room: nothing to trade, so no button, even with the choice stored.
+  const narrow = await open({ viewport: { width: 820, height: 900 } }, homeOf());
+  await narrow.page.evaluate(() => { localStorage.setItem("tomo-home-chat-main", "1"); window.location.hash = "home"; });
+  await narrow.page.getByRole("button", { name: /^Conversation beside the room/ }).click();
+  await browserExpect(narrow.page.getByRole("dialog", { name: "Conversation" })).toBeVisible();
+  await browserExpect(narrow.page.getByRole("button", { name: "Conversation in the middle" })).toHaveCount(0);
+  await browserExpect(narrow.page.locator("#home")).not.toHaveAttribute("data-side");
+}, ROOM_TEST_TIMEOUT_MS);
 
 it("the embedded page draws the same room from messages alone, with no request and no policy violation", async () => {
   const context = await browser.newContext({ viewport: { width: 390, height: 700 }, deviceScaleFactor: 2 });

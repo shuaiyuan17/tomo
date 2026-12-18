@@ -1,7 +1,8 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ImagePlus, KeyRound, X } from "lucide-react";
+import { ArrowLeftRight, ImagePlus, KeyRound, X } from "lucide-react";
 import type { WebRequest, WebSession } from "../../src/web/protocol.js";
 import { Button } from "@/components/ui/button";
+import { Tip } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import { useIntro } from "./intro.js";
 import { Mark } from "./app-header.js";
@@ -57,7 +58,9 @@ export const Conversation = memo(function Conversation({ store, agent, session, 
   history: ReturnType<typeof useHistory>;
   hidden: boolean;
   /** Another modal layer (Tasks overlay, phone drawer) is over it. */ inert: boolean;
-  panel?: { open: boolean; modal: boolean; shown: boolean; /** Opened or closed since the page loaded: it slides in when shown. */ slide?: boolean; onClose: () => void };
+  panel?: { open: boolean; modal: boolean; shown: boolean; /** Opened or closed since the page loaded: it slides in when shown. */ slide?: boolean; onClose: () => void;
+    /** Wide screens only: the conversation can trade places with the room (`main`: it is the middle column, the room a side one). */
+    swap?: { main: boolean; onToggle: () => void } };
 }) {
   const { i18n: activeI18n } = useTranslation(["chat", "common", "home"]);
   const bootstrap = useWebSelector(store, (s) => s.bootstrap);
@@ -294,13 +297,21 @@ export const Conversation = memo(function Conversation({ store, agent, session, 
     // Beside the room: a column on the right that slides in and out at its full width (a negative margin), the
     // canvas re-fitting to what is left each frame by its own ResizeObserver;
     // narrow, a sheet over the room from the right, and on a phone a drawer up from the bottom.
-    className={panel
+    className={panel?.swap?.main
+      // Traded places with the room: the middle column, laid out as on the Conversation page. It fades in and out
+      // where it stands (a slide from the window's edge would cross the room), and the room beside it re-fits once.
+      ? "relative mx-auto flex min-h-0 min-w-0 max-w-[980px] flex-1 flex-col px-10 pt-2 pb-4 transition-opacity duration-(--motion-move) ease-(--ease-soft) data-[slide]:starting:opacity-0 data-[state=closed]:opacity-0 max-[1180px]:px-6"
+      : panel
       ? "relative flex min-h-0 w-[400px] shrink-0 flex-col overscroll-contain border-l px-4 pt-2 pb-4 min-overlay:transition-[margin-right] min-overlay:duration-(--motion-move) min-overlay:ease-(--ease-soft) min-overlay:data-[slide]:starting:-mr-[400px] min-overlay:data-[state=closed]:-mr-[400px] max-overlay:fixed max-overlay:top-(--app-header) max-overlay:right-0 max-overlay:bottom-0 max-overlay:z-30 max-overlay:w-[min(440px,92vw)] max-overlay:bg-background max-overlay:shadow-2xl max-overlay:transition-transform max-overlay:duration-[220ms] max-overlay:data-[state=closed]:translate-x-full max-phone:top-auto max-phone:left-0 max-phone:h-[min(85dvh,calc(var(--app-height,100dvh)-3rem-env(safe-area-inset-top)-1rem))] max-phone:w-full max-phone:rounded-t-2xl max-phone:border-t max-phone:border-l-0 max-phone:px-3.5 max-phone:pb-[max(0.625rem,env(safe-area-inset-bottom))] max-phone:data-[state=closed]:translate-x-0 max-phone:data-[state=closed]:translate-y-full"
       : "relative mx-auto flex min-w-0 max-w-[980px] flex-1 flex-col px-10 pt-0 pb-4 max-overlay:px-6 max-[800px]:px-5 max-phone:min-h-0 max-phone:w-full max-phone:px-3.5 max-phone:pt-0 max-phone:pb-[max(0.625rem,env(safe-area-inset-bottom))]"}>
     {panel && <div className="flex shrink-0 items-center justify-between pb-2">
       <h2 className="m-0 text-[13px] font-medium text-muted-foreground">{group ? session!.title : i18n.t("common:nav.conversation")}</h2>
+      <div className="flex items-center gap-0.5">
+      {panel.swap && <Tip label={panel.swap.main ? i18n.t("chat:panel.roomMiddle") : i18n.t("chat:panel.chatMiddle")} side="bottom">
+        <Button variant="ghost" size="icon" data-chat-swap aria-pressed={panel.swap.main} aria-label={i18n.t("chat:panel.swap")} onClick={panel.swap.onToggle}
+          className="size-8 rounded-lg text-muted-foreground hover:text-foreground aria-pressed:text-foreground"><ArrowLeftRight className="size-4" strokeWidth={1.75} /></Button></Tip>}
       <Button variant="ghost" size="icon" data-chat-close aria-label={i18n.t("chat:panel.close")} title={i18n.t("chat:panel.closeTitle")} onClick={panel.onClose}
-        className="size-8 rounded-lg text-muted-foreground hover:text-foreground"><X strokeWidth={1.75} /></Button></div>}
+        className="size-8 rounded-lg text-muted-foreground hover:text-foreground"><X strokeWidth={1.75} /></Button></div></div>}
     {dragging && <div aria-hidden="true" className="pointer-events-none absolute inset-3 z-20 flex items-center justify-center rounded-2xl border-2 border-dashed border-primary/60 bg-background/80 text-[15px] font-medium text-foreground motion-enter">
       <span className="flex items-center gap-2"><ImagePlus className="size-5" strokeWidth={1.75} />{i18n.t("chat:composer.drop")}</span></div>}
     {bootstrap?.setupRequired && <div className={cn(notice, "mx-auto mb-4 w-full max-w-[740px]")} role="alert">{bootstrap.setupRequired === "ambiguous"

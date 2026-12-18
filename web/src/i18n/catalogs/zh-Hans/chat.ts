@@ -54,7 +54,7 @@ export const chat = {
     history: "聊天记录", jump: "跳到最新", jumpWith: "{{label}}，跳到最新", toEnd: "滚动到底部", toStart: "滚动到顶部",
     newMessages_other: "{{count}} 条新消息",
   },
-  panel: { close: "关闭对话", closeTitle: "关闭（Esc）" },
+  panel: { close: "关闭对话", closeTitle: "关闭（Esc）", swap: "对话放中间", chatMiddle: "把对话放到中间", roomMiddle: "把小屋放回中间" },
   notice: {
     setup: "Tomo 还不知道你是谁。在运行 Tomo 的 Mac 上打开终端，运行 <code>tomo config</code> → Owner（新装的话运行 <code>tomo init</code>），再运行 <code>tomo restart</code>。",
     ambiguous: "Tomo 找到了你的好几段旧对话，分不清这里该显示哪一段。在 Telegram 或 iMessage 里给 Tomo 发一条消息，然后刷新这个页面。",

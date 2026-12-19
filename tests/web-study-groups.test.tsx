@@ -301,3 +301,88 @@ describe("the page's rules", () => {
     expect(policyOpenings(work, there)).toEqual([]);
   });
 });
+
+describe("spending, Tomo's own tools, file writes and shared memory", () => {
+  const picker = (label: string) => host.querySelector<HTMLElement>(`button[aria-label^="${label}:"]`)!;
+  async function pick(label: string, option: string) {
+    await act(async () => { picker(label).dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0, pointerType: "mouse" })); });
+    const item = [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')].find((i) => i.textContent === option)!;
+    await click(item);
+  }
+  const type = (input: HTMLInputElement, value: string) => act(async () => {
+    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(input), "value")!.set!.call(input, value); input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  const budget = () => host.querySelector<HTMLInputElement>('input[aria-label="Daily budget"]')!;
+
+  it("unset: no limit, all tools on, all of memory, changing files on; nothing to save", async () => {
+    await show([group("g1", "Garden", {})]);
+    await click(named("More", host));
+    expect(budget().value).toBe("");
+    expect(picker("Model").textContent).toBe("Same as yours");
+    expect(picker("Tomo's own tools").textContent).toBe("All on");
+    expect(picker("Shared memory").textContent).toBe("All of it");
+    expect(toggle("Change files").getAttribute("aria-checked")).toBe("true");
+    expect(toggle("Main memory file").getAttribute("aria-checked")).toBe("true");
+    expect(bar()).toBeNull();
+  });
+
+  it("a budget and a model are sent as typed and picked, on the owner's level too, and kept across a level change", async () => {
+    await show([group("g1", "Garden", { preset: "owner" })]);
+    await type(budget(), "2.5");
+    await pick("Model", "Haiku");
+    await click(named("Save", host));
+    expect(mutated).toEqual([["/group-policies/g1", "PATCH", { rev: REV, entry: { preset: "owner", budget: { dailyUsd: 2.5 }, model: "haiku" }, accepted: [], confirm: true }]]);
+    expect(withLevel({ preset: "owner", budget: { dailyUsd: 1 }, model: "haiku" }, "basic", {})).toEqual({ budget: { dailyUsd: 1 }, model: "haiku" });
+    // A changed budget is something to save, though no access changed.
+    expect(samePolicy({ budget: { dailyUsd: 1 } }, {})).toBe(false);
+    expect(samePolicy({ model: "haiku" }, {})).toBe(false);
+  });
+
+  it("an amount that is no amount shows at the budget, not as a mix, and cannot be saved", async () => {
+    await show([group("g1", "Garden", {})]);
+    await type(budget(), "0");
+    const note = host.querySelector("[data-note]")!;
+    expect([note.closest("[data-setting]")!.querySelector("p")!.textContent, note.getAttribute("data-note")]).toEqual(["Daily budget", "budgetAmount"]);
+    expect((named("Save", host) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("only answering, no file writes, chosen memory folders and no MEMORY.md are sent as the config's keys", async () => {
+    await show([group("g1", "Garden", {})]);
+    await click(named("More", host));
+    await pick("Tomo's own tools", "Only answering");
+    await click(toggle("Change files"));
+    await pick("Shared memory", "Chosen folders");
+    expect(host.textContent).toContain("Only its own folder");
+    await click(named("Add folder: Shared memory", host));
+    await type(host.querySelector<HTMLInputElement>('input[aria-label^="Shared memory"]')!, "work/");
+    await act(async () => { host.querySelector<HTMLInputElement>('input[aria-label^="Shared memory"]')!.closest("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })); });
+    await click(toggle("Main memory file"));
+    await click(named("Save", host));
+    const { QA_DENIED_TOMO_TOOLS } = await import("../src/permissions/policy-config.js");
+    expect(mutated).toEqual([["/group-policies/g1", "PATCH", { rev: REV, entry: { tomoTools: { deny: [...QA_DENIED_TOMO_TOOLS] }, fileWrite: false, memory: { visible: ["work"], core: false } }, accepted: [], confirm: true }]]);
+  });
+
+  it("a tool is turned back on one by one, and preset qa says all on as an empty list", async () => {
+    await show([group("g1", "Garden", { tomoTools: { deny: ["send_message", "todo_add"] } })]);
+    expect(picker("Tomo's own tools").textContent).toBe("2 off");
+    await click(named("Turn send_message back on", host));
+    await click(named("Save", host));
+    expect(mutated.at(-1)![2].entry).toEqual({ tomoTools: { deny: ["todo_add"] } });
+    await show([group("g1", "Garden", { preset: "qa" })]);
+    await pick("Tomo's own tools", "All on");
+    await click(named("Save", host));
+    expect(mutated.at(-1)![2].entry).toEqual({ preset: "qa", tomoTools: { deny: [] } });
+  });
+
+  it("file writes off beside a folder to write in shows at both, each with its way out", async () => {
+    const entry: GroupPolicyEntry = { files: { write: ["~/g"] }, fileWrite: false };
+    expect(groupPolicyProblems(entry).flatMap((p) => notesFor(p, entry)).map((n) => [n.row, n.kind])).toEqual([["folders", "folderNoWrite"], ["writing", "noWriteFolder"]]);
+    await show([group("g1", "Garden", {})]);
+    await addFolder("~/g");
+    await click(named("More", host));
+    await click(toggle("Change files"));
+    expect((named("Save", host) as HTMLButtonElement).disabled).toBe(true);
+    await click(named("Turn on", host));
+    expect(host.querySelector("[data-note]")).toBeNull();
+  });
+});

@@ -115,6 +115,19 @@ describe("config view", () => {
     expect(at(`sessionEffortOverrides.${key}`)).toMatchObject({ secret: false, value: "low" });
     expect(at("sessionEffortOverrides.dm:owner")).toMatchObject({ secret: true });
   });
+  it("shows a server's passSender, and a group policy's turned-off tools, memory folders and model", () => {
+    const { fields } = configFields({
+      mcpServers: { told: { command: "srv", passSender: true } },
+      groupPolicies: { "telegram:-100271": { tomoTools: { deny: ["send_message"] }, memory: { visible: ["work/"], core: false }, model: "claude-sonnet-4-6", budget: { dailyUsd: 5 }, fileWrite: false } },
+    });
+    const at = (path: string) => fields.find((f) => f.path.join(".") === path)!;
+    expect(at("mcpServers.told.passSender")).toMatchObject({ secret: false, value: true });
+    expect(at("mcpServers.told.command")).toMatchObject({ secret: true });
+    for (const [path, value] of Object.entries({ "tomoTools.deny": ["send_message"], "memory.visible": ["work/"], "memory.core": false, model: "claude-sonnet-4-6", "budget.dailyUsd": 5, fileWrite: false })) {
+      expect(at(`groupPolicies.telegram:-100271.${path}`), path).toMatchObject({ secret: false, value });
+    }
+  });
+
   it("shows the MCP servers of a group's policy by name", () => {
     const shown = JSON.stringify(configFields({ groupPolicies: { "telegram:-100271": { mcpServers: ["weather", "claude.ai Gmail"] } } }));
     expect(shown).toContain("weather");

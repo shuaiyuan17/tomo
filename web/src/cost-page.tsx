@@ -256,7 +256,7 @@ function GroupsCard({ groups, range }: { groups: NonNullable<WebCost["groups"]>;
       const note = group.dailyUsd === undefined ? t("period.groupToday", { turns, today })
         : group.todayUsd >= group.dailyUsd ? t("period.groupOver", { turns, today, limit: usd(group.dailyUsd, true) })
         : t("period.groupBudget", { turns, today, limit: usd(group.dailyUsd, true) });
-      return { name: group.label, value: group.costUsd, note };
+      return { name: group.label, value: group.costUsd, detail: note };
     })} />
   </Section>;
 }

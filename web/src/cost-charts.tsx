@@ -92,13 +92,14 @@ export function Columns({ columns, colors, names, height = 150, format = usd, la
 }
 
 /** Ranked horizontal bars, largest first: name, bar and figure per row. */
-export function Ranked({ rows, color = "var(--series-1)", format = usd, label }: { rows: { name: string; value: number; note?: string; swatch?: string; hint?: string }[]; color?: string; format?: (v: number) => string; label?: string }) {
+export function Ranked({ rows, color = "var(--series-1)", format = usd, label }: { rows: { name: string; value: number; note?: string; /** A line under the bar: what must not be cut with a long name. */ detail?: string; swatch?: string; hint?: string }[]; color?: string; format?: (v: number) => string; label?: string }) {
   const top = Math.max(...rows.map((r) => r.value), 1e-9);
   return <ul aria-label={label} className="m-0 list-none space-y-3 p-0">{rows.map((row, index) => <li key={row.name} title={row.hint ?? `${row.name}: ${format(row.value)}`}>
     <div className="mb-1 flex items-baseline justify-between gap-3">
       <span className="min-w-0 truncate text-[13px]">{row.name}{row.note && <span className="ml-2 text-[11px] text-muted-foreground">{row.note}</span>}</span>
       <span className="shrink-0 text-[13px] tabular-nums">{format(row.value)}</span></div>
     <div className="h-1.5 rounded-full bg-foreground/[0.06]"><div className="growx h-full rounded-full" style={{ width: `${row.value > 0 ? Math.max(0.6, (row.value / top) * 100) : 0}%`, background: row.swatch ?? color, animationDelay: `${index * 30}ms` }} /></div>
+    {row.detail && <p className="m-0 mt-1 text-[11px] text-muted-foreground tabular-nums">{row.detail}</p>}
   </li>)}</ul>;
 }
 

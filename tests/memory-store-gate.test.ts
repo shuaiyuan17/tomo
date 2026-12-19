@@ -28,7 +28,7 @@ vi.mock("../src/logger.js", () => ({
   },
 }));
 
-const { memoryGuardCallTarget, memoryGuardTarget, memoryStoreGate, memoryStoreGuardHooks, MEMORY_STORE_WRITE_DENIAL } = await import("../src/agent/memory-store-guard.js");
+const { memoryGuardCallTarget, memoryStoreGate, memoryStoreGuardHooks, MEMORY_STORE_WRITE_DENIAL } = await import("../src/agent/memory-store-guard.js");
 const { claudeToolCall } = await import("../src/agent/claude-tool-call.js");
 
 type Mode = "enforce" | "warn" | "off";
@@ -92,7 +92,7 @@ const SHAPES: Record<string, { tool_name: string; tool_input: unknown }> = {
   "an array input": { tool_name: "Bash", tool_input: ["echo x > memory/a.md"] },
 };
 
-/** `memoryGuardTarget` with a judge that throws: the text-search fallback. */
+/** `memoryGuardCallTarget` with a judge that throws: the text-search fallback. */
 const circular: Record<string, unknown> = { command: "echo > memory/a.md" };
 circular.self = circular;
 const FALLBACK: Record<string, [toolName: string, toolInput: unknown]> = {
@@ -109,11 +109,7 @@ const FALLBACK: Record<string, [toolName: string, toolInput: unknown]> = {
 
 const DENIED = { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: MEMORY_STORE_WRITE_DENIAL } };
 
-/**
- * What the hook returned and logged BEFORE it was moved onto `ToolCall`:
- * recorded by running these cases against the old `memoryStoreGuardHooks`
- * and `memoryGuardTarget`, not written by hand.
- */
+/** Recorded outputs and logs from the original Claude hook, before the ToolCall migration. */
 const RECORDED: Record<string, { out: unknown; logs: unknown[] }> = {
   'enforce | main | Write a note': {
     out: {
@@ -553,7 +549,7 @@ async function runHook(mode: Mode, barred: boolean, input: HookInput) {
 function runFallback(toolName: string, toolInput: unknown) {
   logged.calls.length = 0;
   const input = toolInput !== null && typeof toolInput === "object" && "file_path" in toolInput && toolInput.file_path === "<MEM>/a.md" ? { file_path: `${tree.mem}/a.md` } : toolInput;
-  const out = memoryGuardTarget(toolName, input, { cwd: tree.ws, memoryDir: tree.mem }, () => { throw new Error("boom"); });
+  const out = memoryGuardCallTarget(claudeToolCall(toolName, input), { cwd: tree.ws, memoryDir: tree.mem }, () => { throw new Error("boom"); });
   // The error object is logged as it is; its message is what a literal can hold.
   const logs = logged.calls.map(([level, fields, message]) => {
     const { err, ...rest } = fields as { err: Error };

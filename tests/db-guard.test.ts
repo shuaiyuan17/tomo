@@ -32,13 +32,14 @@ vi.mock("../src/workspace/index.js", () => ({
 }));
 vi.mock("../src/logger.js", () => ({ log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() } }));
 
-const { isDbWrite, dbGate, dbGuardHooks, DB_WRITE_DENIAL } = await import("../src/agent/db-guard.js");
+const { claudeToolCall } = await import("../src/agent/claude-tool-call.js");
+const { writesDb, dbGate, dbGuardHooks, DB_WRITE_DENIAL } = await import("../src/agent/db-guard.js");
 const { buildHooksOption } = await import("../src/agent/sdk-options.js");
 
 afterAll(() => rmSync(tree.home, { recursive: true, force: true }));
 const ctx = { cwd: tree.ws, dbPath: tree.db };
 
-describe("isDbWrite", () => {
+describe("writesDb", () => {
   it("denies file tools and shell writers aimed at the database or its sidecars, however spelled", () => {
     for (const [tool, input] of [
       ["Write", { file_path: tree.db, content: "" }],
@@ -54,7 +55,7 @@ describe("isDbWrite", () => {
       ["Bash", { command: "cd innocent && sqlite3 tomo.db 'update meta set value = 1'" }],
       ["Bash", { command: `/usr/bin/sqlite3 -cmd '.timeout 1' ${tree.db}` }],
     ] as const) {
-      expect(isDbWrite(tool, input, ctx), JSON.stringify(input)).toBe(true);
+      expect(writesDb(claudeToolCall(tool, input), ctx), JSON.stringify(input)).toBe(true);
     }
   });
 
@@ -67,9 +68,9 @@ describe("isDbWrite", () => {
       ["Bash", { command: "cd ~/.tomo && mv tomo.lock x" }],
       ["Bash", { command: `rm ${lock}-journal` }],
     ] as const) {
-      expect(isDbWrite(tool, input, ctx), JSON.stringify(input)).toBe(true);
+      expect(writesDb(claudeToolCall(tool, input), ctx), JSON.stringify(input)).toBe(true);
     }
-    expect(isDbWrite("Bash", { command: `ls -la ${tree.tomoHome}` }, ctx)).toBe(false);
+    expect(writesDb(claudeToolCall("Bash", { command: `ls -la ${tree.tomoHome}` }), ctx)).toBe(false);
   });
 
   it("lets reads through", () => {
@@ -81,9 +82,9 @@ describe("isDbWrite", () => {
       `grep -c note ${tree.db}`,
       `sqlite3 /tmp/other.db 'delete from t'`,
     ]) {
-      expect(isDbWrite("Bash", { command }, ctx), command).toBe(false);
+      expect(writesDb(claudeToolCall("Bash", { command }), ctx), command).toBe(false);
     }
-    expect(isDbWrite("Read", { file_path: tree.db }, ctx)).toBe(false);
+    expect(writesDb(claudeToolCall("Read", { file_path: tree.db }), ctx)).toBe(false);
   });
 });
 

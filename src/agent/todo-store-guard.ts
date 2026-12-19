@@ -1,7 +1,7 @@
 // PreToolUse guard: the todo store is written by the todo tools only.
 import { log } from "../logger.js";
 import { ALLOW, deny, type ToolCall, type ToolGate } from "../runtime/tool-gate.js";
-import { asPreToolUseHook, claudeToolCall } from "./claude-tool-call.js";
+import { asPreToolUseHook } from "./claude-tool-call.js";
 import { pathCandidates } from "./permission-paths.js";
 import { landsInPrivate } from "./private-memory-reach.js";
 import { storeCommandSegments, commandWordIndex, expandTilde, landsIn, redirectTargets } from "./bash-write-targets.js";
@@ -63,11 +63,6 @@ export function writesTodoStore(call: ToolCall, ctx: { cwd: string; todosDir: st
   }
   if (call.kind !== "shell" || call.command === undefined) return false;
   return bashWritesInto(call.command, ctx);
-}
-
-/** {@link writesTodoStore} for a Claude tool call. Exported for tests. */
-export function isTodoStoreWrite(toolName: string, toolInput: unknown, ctx: { cwd: string; todosDir: string }): boolean {
-  return writesTodoStore(claudeToolCall(toolName, toolInput), ctx);
 }
 
 /**
@@ -132,16 +127,6 @@ export function todoGateDecision(
     log.warn({ err, tool: call.name, denied: hits }, "Todo-store guard failed to judge a tool call");
     return hits ? "deny" : "allow";
   }
-}
-
-/** {@link todoGateDecision} for a Claude tool call. Exported for tests. */
-export function todoGuardDecision(
-  toolName: string,
-  toolInput: unknown,
-  ctx: { cwd: string; todosDir: string },
-  judge: typeof isTodoStoreWrite = isTodoStoreWrite,
-): "deny" | "allow" {
-  return todoGateDecision(claudeToolCall(toolName, toolInput), ctx, (call, at) => judge(call.name, call.input, at));
 }
 
 /**

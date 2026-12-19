@@ -139,6 +139,17 @@ describe("ProactiveSendService.sendToSession", () => {
     );
   });
 
+  it("sends, records and notes nothing when the whole text is NO_REPLY, as a silent reply block", async () => {
+    const h = makeHarness();
+
+    const result = await h.service.sendToSession("telegram:-100", " no_reply \n", "dm:alice");
+
+    expect(result).toMatchObject({ ok: true });
+    expect(h.channel.sent).toEqual([]);
+    expect(h.transcript).toEqual([]);
+    expect(h.notes).toEqual([]);
+  });
+
   describe("the outlet guard on direct mode", () => {
     // Direct mode was the one outlet that shipped model text without the
     // fabricated-marker guard every reply block gets (inbound-markers.ts).

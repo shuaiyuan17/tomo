@@ -12,7 +12,7 @@ import {
   dmIdentityFromSessionKey,
   isDmSessionKey,
 } from "../sessions/keys.js";
-import { anchorAttachmentPath, extractAttachments } from "./text-utils.js";
+import { anchorAttachmentPath, extractAttachments, isSilentReply } from "./text-utils.js";
 import { isPrivateAttachmentPath } from "./permissions.js";
 import { DELIVERY_FAILED_MARKER } from "./block-transcript.js";
 import { groupParts, provablyNoPartSent, type DeliverySegment } from "./delivery-pipeline.js";
@@ -115,6 +115,17 @@ export class ProactiveSendService {
    */
   async sendToSession(target: string, rawText: string, callerSessionKey?: string, options?: { replyTo?: string; effect?: string }): Promise<SendResult> {
     const text = rawText;
+    // A text that is NO_REPLY and nothing else is the model choosing silence,
+    // exactly as on a reply block (TurnRunner's `silentMatcher`): nothing is
+    // sent, recorded, noted or rung. Direct mode is the one outlet for model
+    // text that did not apply it, so a sub-session or job writing a lone
+    // NO_REPLY to the owner had it shown verbatim, most visibly in the app
+    // when the doorbell routed it there. Only the whole text: one that merely
+    // mentions NO_REPLY, or ends with it after real words, is sent as written.
+    if (isSilentReply(text)) {
+      log.info({ target, callerSessionKey }, "Direct send skipped: the text is NO_REPLY");
+      return { ok: true, note: "Note: the message was NO_REPLY, so nothing was sent and nothing was recorded." };
+    }
     const resolved = this.resolveSendTarget(target);
     if (!resolved) {
       return { ok: false, error: `Unknown target "${target}". Call list_sessions to see the owner and valid groups.` };

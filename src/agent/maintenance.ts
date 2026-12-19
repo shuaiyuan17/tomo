@@ -38,8 +38,12 @@ export class AgentMaintenance {
   private migration?: ReturnType<typeof setTimeout>;
   private archives?: ArchiveImageStripSweep;
   private refreshing?: Promise<void>;
+  private started = false;
 
+  /** Starts once: a second start before stop() is ignored, so no timer is left running unowned. */
   start(sessions: SessionStore, oauth: McpOAuthManager, isLive: (sdkSessionId: string) => boolean): void {
+    if (this.started) return;
+    this.started = true;
     const servers = config.mcpServers ?? {};
     if (Object.values(servers).some((entry) => entry.oauth)) {
       // A refresh also updates the authorization header of already mounted servers.
@@ -82,6 +86,10 @@ export class AgentMaintenance {
     clearInterval(this.history);
     this.archives?.stop();
     clearTimeout(this.migration);
-    return this.refreshing;
+    this.tokens = this.history = this.migration = this.archives = undefined;
+    this.started = false;
+    const refreshing = this.refreshing;
+    this.refreshing = undefined;
+    return refreshing;
   }
 }

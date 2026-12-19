@@ -4,8 +4,18 @@
  * task did since its turn began (TurnTally). Per-turn state lives on these,
  * never in a new collection keyed by task.
  */
-import { compactInstructions } from "./prompt.js";
-import type { SubsessionRecord } from "./types.js";
+import {
+  compactInstructions,
+  formatContinueEvent,
+  formatLostAnswerNote,
+  formatPostCompactReminder,
+  formatNewInputNote,
+  formatRedeliveryNote,
+  formatResumeEvent,
+  formatStartEvent,
+} from "./prompt.js";
+import { isOwnerInput, isOwnerMessageInput } from "./record-helpers.js";
+import { lastInputSeq, TERMINAL_STATUSES, type SubsessionRecord } from "./types.js";
 
 /** A turn whose result could not be written: how soon the task gets its next turn. */
 export const SETTLE_RETRY_MS = 60_000;
@@ -100,6 +110,84 @@ export interface PlannedTurn {
 }
 
 /** The `/compact` turn: the prompt goes as is, carries no input and wakes nothing. */
-export function compactTurn(record: SubsessionRecord): PlannedTurn {
+function compactTurn(record: Readonly<SubsessionRecord>): PlannedTurn {
   return { kind: "compact", prompt: `/compact ${compactInstructions(record)}`, throughSeq: 0, afterCompact: false, fromOwner: false, ownerMessage: false, resume: false, start: false };
+}
+
+interface PlanningContext {
+  now: Date;
+  compactRequested: boolean;
+  autoCompactsSeen?: number;
+  continueOwed: boolean;
+  unsavedSeen?: number;
+  lostAnswer?: readonly string[];
+  lastTurnFailed: boolean;
+}
+
+export function planNextTurn(record: Readonly<SubsessionRecord>, context: Readonly<PlanningContext>): PlannedTurn | undefined {
+  if (record.status === "queued" || TERMINAL_STATUSES.has(record.status)) return;
+  // An explicit compact can run alone, even while waiting. An automatic one
+  // only precedes a turn the task already has.
+  if (context.compactRequested) return compactTurn(record);
+  if (record.status === "waiting") return;
+
+  const inputs = record.pendingInput;
+  const throughSeq = lastInputSeq(record);
+  const active = record.status === "active";
+  const held = record.heldThrough ?? 0;
+  if (!active && throughSeq <= held) return;
+  const start = active && !record.startDelivered;
+  const resume = active && record.resumeNeeded;
+  const kind = start || resume || inputs.length > 0 ? "wake" : "continue";
+  if (kind === "continue" && !(active && context.continueOwed)) return;
+  if (record.compactPending) return compactTurn(record);
+
+  const { now, autoCompactsSeen, lostAnswer } = context;
+  const afterCompact = record.postCompactReminder || autoCompactsSeen !== undefined;
+  const parts: string[] = [];
+  if (afterCompact) parts.push(formatPostCompactReminder(record, now));
+  const common = {
+    kind, throughSeq, start, resume, afterCompact,
+    ...(autoCompactsSeen !== undefined ? { autoCompactsSeen } : {}),
+  } as const;
+  const retry = resume || context.lastTurnFailed;
+
+  if (record.backend === "managed") {
+    // A restart picks up the remote session. Only send what it has not received.
+    const remote = record.remote;
+    const fresh = inputs.filter((i) => i.seq > (remote?.deliveredThrough ?? 0));
+    if (start && !remote?.startSent) parts.push(formatStartEvent(record, now));
+    parts.push(...fresh.map((i) => i.text));
+    if (lostAnswer && fresh.length < inputs.length) parts.push(formatLostAnswerNote(lostAnswer, now));
+    if (kind === "continue") parts.push(formatContinueEvent(now));
+
+    // An earlier go-ahead cannot raise the cap twice. A delayed relay can
+    // arrive after the budget notice even though the owner spoke before it.
+    const ownerInputs = fresh.filter((i) => i.seq > held && isOwnerInput(i));
+    const toldAt = remote?.budgetToldAt;
+    const approval = toldAt === undefined ? undefined : ownerInputs.filter((i) => (i.saidAt ?? toldAt) >= toldAt).at(-1);
+    return {
+      ...common, prompt: parts.join("\n\n"), retry,
+      fromOwner: ownerInputs.length > 0, ownerMessage: ownerInputs.some(isOwnerMessageInput),
+      ...(approval ? { approvalSeq: approval.seq } : {}),
+      resumeOnly: kind === "wake" && parts.length === 0,
+    };
+  }
+
+  // A first turn cut short needs both the original brief and the resume warning.
+  if (start) parts.push(formatStartEvent(record, now));
+  if (resume) parts.push(formatResumeEvent(record, now));
+  const seenThrough = Math.max(record.seenThrough, context.unsavedSeen ?? 0);
+  const seen = inputs.filter((i) => i.seq <= seenThrough).length;
+  if (seen) parts.push(formatRedeliveryNote(seen, now));
+  for (const [index, input] of inputs.entries()) {
+    if (seen && index === seen) parts.push(formatNewInputNote(now));
+    parts.push(input.text);
+  }
+  if (lostAnswer && seen) parts.push(formatLostAnswerNote(lostAnswer, now));
+  if (kind === "continue") parts.push(formatContinueEvent(now));
+  return {
+    ...common, prompt: parts.join("\n\n"), retry: retry || seen > 0,
+    fromOwner: inputs.some(isOwnerInput), ownerMessage: inputs.some(isOwnerMessageInput),
+  };
 }

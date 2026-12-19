@@ -172,7 +172,7 @@ function repoLines(repo: ManagedRepoState): string[] {
 }
 
 /** The first message a task gets: its brief and the owner's words. */
-export function formatStartEvent(record: SubsessionRecord): string {
+export function formatStartEvent(record: SubsessionRecord, ts?: Date): string {
   const lines = [
     `Task ${record.id}: ${record.title}`,
     "",
@@ -191,50 +191,51 @@ export function formatStartEvent(record: SubsessionRecord): string {
   if (repo) lines.push("", ...repoLines(repo));
   if (record.backend === "acp" && record.acp) lines.push("", record.acp.readOnly ? `Directory to read: ${record.acp.cwd} (read-only: you can't change anything there).` : `Working directory: ${record.acp.cwd} (you can write only here).`);
   lines.push("", "Start working. Set your plan with task_plan, keep it current as you go, and task_finish when done.");
-  return formatTomoEvent("subsession-start", lines.join("\n"), { name: record.id });
+  return formatTomoEvent("subsession-start", lines.join("\n"), { ts, name: record.id });
 }
 
 /** A restart cut the work short. */
-export function formatResumeEvent(record: SubsessionRecord): string {
+export function formatResumeEvent(record: SubsessionRecord, ts: Date): string {
   return formatTomoEvent("subsession-resume", [
     `Tomo was restarted while you were working on ${record.id} (${record.title}).`,
     "Before anything else, check how far you got and which side effects (commits, pushes, PRs, messages sent, files changed) already happened, then continue without redoing them.",
     "",
     recordReminder(record),
-  ].join("\n"), { name: record.id });
+  ].join("\n"), { ts, name: record.id });
 }
 
 /**
  * Inputs are delivered at least once: the `count` messages that follow went
  * out before, in a turn a restart or a failure cut short.
  */
-export function formatRedeliveryNote(count: number): string {
+export function formatRedeliveryNote(count: number, ts: Date): string {
   return formatTomoEvent("subsession-redelivery", count === 1
     ? "The next message was already sent to you once, in a turn that did not complete (cut short by a restart, failed, or its result could not be saved). You may have acted on it: check before doing it again."
-    : `The next ${count} messages were already sent to you once, in a turn that did not complete (cut short by a restart, failed, or its result could not be saved). You may have acted on them: check before doing anything twice.`);
+    : `The next ${count} messages were already sent to you once, in a turn that did not complete (cut short by a restart, failed, or its result could not be saved). You may have acted on them: check before doing anything twice.`, { ts });
 }
 
 /**
- * The owner has not seen the last turn's answer: its messages (each cut to
- * `excerpt` characters) could not be sent, or, with none, it gave no answer.
+ * The owner has not seen the last turn's answer: its messages could not
+ * be sent, or it gave no answer.
  */
-export function formatLostAnswerNote(texts: string[], excerpt = 1500): string {
+export function formatLostAnswerNote(texts: readonly string[], ts: Date): string {
   if (texts.length === 0) {
-    return formatTomoEvent("subsession-redelivery", "The owner has not seen an answer from you: your last turn gave none. Answer them now with task_reply.", { name: "answer" });
+    return formatTomoEvent("subsession-redelivery", "The owner has not seen an answer from you: your last turn gave none. Answer them now with task_reply.", { ts, name: "answer" });
   }
+  const excerpt = 1500;
   const quoted = texts.map((t) => (t.length > excerpt ? `${t.slice(0, excerpt)}…` : t)).join("\n\n");
   return formatTomoEvent("subsession-redelivery", texts.length === 1
     ? `Your last turn's message to the owner could not be sent: they have not seen it. Send it again with task_reply. It was:\n\n${quoted}`
-    : `Your last turn's ${texts.length} messages to the owner could not be sent: they have not seen them. Send them again with task_reply. They were:\n\n${quoted}`, { name: "answer" });
+    : `Your last turn's ${texts.length} messages to the owner could not be sent: they have not seen them. Send them again with task_reply. They were:\n\n${quoted}`, { ts, name: "answer" });
 }
 
 /** Separates redelivered inputs from the ones that are new. */
-export function formatNewInputNote(): string {
-  return formatTomoEvent("subsession-redelivery", "Messages after this point are new.", { name: "new" });
+export function formatNewInputNote(ts: Date): string {
+  return formatTomoEvent("subsession-redelivery", "Messages after this point are new.", { ts, name: "new" });
 }
 
-export function formatContinueEvent(): string {
-  return formatTomoEvent("subsession-continue", "Continue with the task. If it is done, call task_finish. If you are waiting on something external, schedule a check-back and end the turn.");
+export function formatContinueEvent(ts: Date): string {
+  return formatTomoEvent("subsession-continue", "Continue with the task. If it is done, call task_finish. If you are waiting on something external, schedule a check-back and end the turn.", { ts });
 }
 
 /** A message from the owning session. */
@@ -324,12 +325,12 @@ export function formatOwnerMessageEvent(text: string, files: string[] = [], answ
 }
 
 /** After a /compact: the task record, which outranks the summary. */
-export function formatPostCompactReminder(record: SubsessionRecord): string {
+export function formatPostCompactReminder(record: SubsessionRecord, ts?: Date): string {
   return formatTomoEvent("subsession-record", [
     "Your context was just compacted. This is the task record; trust it over your memory of earlier turns.",
     "",
     recordReminder(record),
-  ].join("\n"), { name: record.id });
+  ].join("\n"), { ts, name: record.id });
 }
 
 /** The instructions sent with `/compact`. */

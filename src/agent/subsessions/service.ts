@@ -7,24 +7,15 @@ import { SubsessionStoreError, type SubsessionStore, type TransitionOptions, typ
 import { addOpenedPullRequests, type OpenedPullRequest } from "./pull-request-refs.js";
 import type { SubsessionEvent } from "./state-machine.js";
 import type { BackendTraits, TaskBackend } from "./backend.js";
-import {
-  formatContinueEvent,
-  formatLostAnswerNote,
-  formatPostCompactReminder,
-  formatNewInputNote,
-  formatRedeliveryNote,
-  formatResumeEvent,
-  formatStartEvent,
-} from "./prompt.js";
 import type { OwnerTurnMessage } from "../audience.js";
 import { classifyFailure, failureDetail } from "./failure.js";
 import { ACP_SCOPE_CAUSE, MESSAGE_NOTE_MARKER, NO_SESSION_CAUSE, parseIdleNoteName, messageNoteNameOf } from "./notes.js";
-import { COMPACTIONS_KEEP, type SubsessionCompaction, MAIN_RELEASABLE_PAUSES, type PauseKind, TERMINAL_STATUSES, activeTotalMs, appendInput, HARNESS, lastInputSeq, type SubsessionInput, type SubsessionRecord } from "./types.js";
+import { COMPACTIONS_KEEP, type SubsessionCompaction, MAIN_RELEASABLE_PAUSES, type PauseKind, TERMINAL_STATUSES, activeTotalMs, appendInput, HARNESS, lastInputSeq, type SubsessionRecord } from "./types.js";
 
 export { MESSAGE_NOTE_MARKER, messageNoteNameOf };
 import type { FinishOutcome, MirrorNote, OwnerMessageResult, PlanOutcome, SpawnResult, SpeakResult, SubsessionServiceDeps, TaskTurnOutcome } from "./service-types.js";
 export type { FinishOutcome, MainRelease, MirrorNote, OwnerMessageResult, PlanOutcome, SpawnResult, SpeakResult, SubsessionServiceDeps, TaskTurnOutcome } from "./service-types.js";
-import { hasNewOwnerInput, hasPendingInput, isOwnerInput, isOwnerMessageInput, mainMayRelease, sameQuestion, truncate } from "./record-helpers.js";
+import { hasNewOwnerInput, hasPendingInput, isOwnerInput, mainMayRelease, sameQuestion, truncate } from "./record-helpers.js";
 export { planNeedsReason } from "./record-helpers.js";
 import { ReportDelivery } from "./report-delivery.js";
 export { REPORT_RETRY_MAX, REPORT_RETRY_MS } from "./report-delivery.js";
@@ -33,7 +24,7 @@ import { SlotWaitLog, unreadMessages, type InputWait, type SlotHolders, type Unr
 export { IDLE_RECHECK_MS, PROMPT_CACHE_TTL_MS } from "./idle-reminder.js";
 export { NOTIFY_WAKE_WINDOW_MS } from "./notify-wake.js";
 import type { ServiceHost, TaskRef } from "./service-host.js";
-import { SETTLE_RETRY_MS, compactTurn, type PlannedTurn, type TurnInFlight, type TurnTally } from "./turn-plan.js";
+import { SETTLE_RETRY_MS, planNextTurn, type PlannedTurn, type TurnInFlight, type TurnTally } from "./turn-plan.js";
 export { SETTLE_RETRY_MS };
 import { TaskBackends } from "./task-backends.js";
 import { SpawnAdmission, validateAgentModel, validateTaskModel, type SpawnInput } from "./spawn-admission.js";
@@ -69,8 +60,6 @@ export const MAX_FAIL_STREAK = 2;
 const FALLBACK_MAX = 3500;
 /** Turns held while the session registry cannot be read: how soon it is looked at again. */
 export const REGISTRY_RECHECK_MS = 60_000;
-/** How much of an undelivered message the next turn is shown. */
-const LOST_ANSWER_EXCERPT = 1500;
 /** While a task's turn runs, how often its `activeSeenAt` is refreshed. */
 export const ACTIVE_HEARTBEAT_MS = 60_000;
 
@@ -1124,7 +1113,7 @@ export class SubsessionService {
    * owner, and only what they say after that raises the cap. What it holds by
    * then, the owner's own messages included, is kept and goes out with that
    * word. `budgetToldAt` is written once the notice went out: without it
-   * nothing raises the cap (see planRemote), so after a crash or a failed
+   * nothing raises the cap (see planNextTurn), so after a crash or a failed
    * notice their next word stops it and tells them again, and a task that is queued or waits on something
    * external here needs nothing: its next turn finds the cap and stops.
    */
@@ -1186,106 +1175,17 @@ export class SubsessionService {
     return { ...outcome, answerUndelivered: true };
   }
 
-  /** What the task's next turn is, if it has one. */
   private plan(record: SubsessionRecord): PlannedTurn | undefined {
-    if (record.status === "queued" || TERMINAL_STATUSES.has(record.status)) return undefined;
-    // Waiting: only the events that wake it (and move it out of waiting) give
-    // it a turn, and a compact the owning session asked for (task_compact),
-    // which wakes nothing and leaves it waiting.
-    if (record.status === "waiting") return this.compaction.compactRequested.has(record.id) && this.traitsOf(record).harnessCompact ? compactTurn(record) : undefined;
-    // Finished: it answers what it is sent (a message, a relay), nothing more.
-    const active = record.status === "active";
-    const start = active && !record.startDelivered;
-    // A first turn cut short gets both: the start event (it never completed)
-    // and the resume warning (it may have done things before it was cut).
-    const resume = active && record.resumeNeeded;
-    const inputs = record.pendingInput;
-    // A cloud task: what already reached its remote session is never sent
-    // again (a restart did not cut the remote turn short; it is picked up).
-    const remote = record.backend === "managed" ? record.remote ?? { budgetCents: 0 } : undefined;
-    const throughSeq = inputs.at(-1)?.seq ?? 0;
-    const compact = compactTurn(record);
-    // The owning session asked for a compact (task_compact): that turn alone,
-    // with nothing else owed. It wakes nothing: the task gets no prompt.
-    const requested = this.compaction.compactRequested.has(record.id) && this.traitsOf(record).harnessCompact;
-    // A finished task's inputs it gave up answering are kept, held for the
-    // owner's next message, which brings them all back.
-    if (!active && throughSeq <= (record.heldThrough ?? 0)) return requested ? compact : undefined;
-    const owed = record.status === "active" && this.continueOwed.has(record.id);
-    if (!start && !resume && inputs.length === 0 && !owed) return requested ? compact : undefined;
-    // Compact first, but only ahead of a turn the task has anyway: an idle or
-    // finished task is not woken just to be compacted (task_compact aside).
-    if (record.compactPending || requested) return compact;
-    const autoCompactsSeen = this.compaction.autoCompacts.get(record.id);
-    const afterCompact = record.postCompactReminder || autoCompactsSeen !== undefined;
-    if (remote) return this.planRemote(record, remote, { start, resume, inputs, throughSeq, afterCompact, ...(autoCompactsSeen !== undefined ? { autoCompactsSeen } : {}) });
-    const parts: string[] = [];
-    if (afterCompact) parts.push(formatPostCompactReminder(record));
-    if (start) parts.push(formatStartEvent(record));
-    if (resume) parts.push(formatResumeEvent(record));
-    // Seq order: the inputs that may have been seen are a prefix.
-    const seenThrough = Math.max(record.seenThrough, this.unsavedSeen.get(record.id) ?? 0);
-    const seen = inputs.filter((i) => i.seq <= seenThrough).length;
-    if (seen > 0) {
-      parts.push(formatRedeliveryNote(seen));
-      parts.push(...inputs.slice(0, seen).map((i) => i.text));
-      if (inputs.length > seen) parts.push(formatNewInputNote(), ...inputs.slice(seen).map((i) => i.text));
-    } else {
-      parts.push(...inputs.map((i) => i.text));
-    }
-    const lostAnswer = this.answerLost.get(record.id);
-    if (lostAnswer && seen > 0) parts.push(formatLostAnswerNote(lostAnswer, LOST_ANSWER_EXCERPT));
-    const kind = start || resume || inputs.length > 0 ? "wake" : "continue";
-    if (kind === "continue") parts.push(formatContinueEvent());
-    // From each input's stored origin, never from its text: only the owner's
-    // own words (a message to the task, or theirs attached to a relay).
-    const ownerMessage = inputs.some(isOwnerMessageInput);
-    const fromOwner = ownerMessage || inputs.some(isOwnerInput);
-    return { kind, prompt: parts.join("\n\n"), throughSeq, afterCompact, ...(autoCompactsSeen !== undefined ? { autoCompactsSeen } : {}),
-      fromOwner, ownerMessage, resume, start, retry: seen > 0 || resume || this.lastTurnFailed.has(record.id) };
-  }
-
-  /**
-   * plan() for a cloud task: only what has not reached its remote session
-   * goes into the prompt (the start event, inputs past `deliveredThrough`).
-   * With nothing new, the turn is resumeOnly: it picks up the remote work.
-   */
-  private planRemote(
-    record: SubsessionRecord,
-    remote: NonNullable<SubsessionRecord["remote"]>,
-    t: { start: boolean; resume: boolean; inputs: SubsessionInput[]; throughSeq: number; afterCompact: boolean; autoCompactsSeen?: number },
-  ): PlannedTurn {
-    const fresh = t.inputs.filter((i) => i.seq > (remote.deliveredThrough ?? 0));
-    const sendStart = t.start && !remote.startSent;
-    const parts: string[] = [];
-    if (t.afterCompact) parts.push(formatPostCompactReminder(record));
-    if (sendStart) parts.push(formatStartEvent(record));
-    parts.push(...fresh.map((i) => i.text));
-    const lostAnswer = this.answerLost.get(record.id);
-    if (lostAnswer && fresh.length < t.inputs.length) parts.push(formatLostAnswerNote(lostAnswer, LOST_ANSWER_EXCERPT));
-    const kind = t.start || t.resume || t.inputs.length > 0 ? "wake" : "continue";
-    if (kind === "continue") parts.push(formatContinueEvent());
-    // The owner's words count for this turn only when they go out in it,
-    // and not when a pause already held them (a go-ahead spent on a raise
-    // that was used up): only their next word approves again.
-    const held = record.heldThrough ?? 0;
-    const ownerMessage = fresh.some((i) => i.seq > held && isOwnerMessageInput(i));
-    const said = fresh.filter((i) => i.seq > held && isOwnerInput(i));
-    const fromOwner = said.length > 0;
-    // They raise the spend cap only if said after the task stopped there and
-    // told the owner (a relay, or a message replayed after a restart, can carry words written before that).
-    // Telegram's times are whole seconds: a reply in the notice's own second
-    // counts as before it, which costs one more notice, never money.
-    const toldAt = remote.budgetToldAt;
-    const approving = toldAt === undefined ? [] : said.filter((i) => (i.saidAt ?? toldAt) >= toldAt);
-    return {
-      kind, prompt: parts.join("\n\n"), throughSeq: t.throughSeq, afterCompact: t.afterCompact,
-      ...(t.autoCompactsSeen !== undefined ? { autoCompactsSeen: t.autoCompactsSeen } : {}),
-      fromOwner, ownerMessage, resume: t.resume, start: t.start,
-      ...(approving.length > 0 ? { approvalSeq: approving.at(-1)!.seq } : {}),
-      resumeOnly: kind === "wake" && parts.length === 0,
-      retry: t.resume || this.lastTurnFailed.has(record.id),
-    };
+    const { id } = record;
+    return planNextTurn(record, {
+      now: new Date(),
+      compactRequested: this.compaction.compactRequested.has(id) && this.traitsOf(record).harnessCompact,
+      autoCompactsSeen: this.compaction.autoCompacts.get(id),
+      continueOwed: this.continueOwed.has(id),
+      unsavedSeen: this.unsavedSeen.get(id),
+      lostAnswer: this.answerLost.get(id),
+      lastTurnFailed: this.lastTurnFailed.has(id),
+    });
   }
 
   /**

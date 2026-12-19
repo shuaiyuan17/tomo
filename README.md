@@ -182,4 +182,4 @@ Issues and pull requests welcome at [github.com/shuaiyuan17/tomo](https://github
 
 ## License
 
-[MIT](LICENSE)
+[PolyForm Noncommercial 1.0.0](LICENSE): free for personal and other noncommercial use. Commercial use needs a separate license; see [LICENSING.md](LICENSING.md). Releases up to and including tomo-ai 0.18.0 remain under the MIT License.

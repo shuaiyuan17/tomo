@@ -46,6 +46,14 @@ The authoritative reference is [CLAUDE.md](CLAUDE.md): the rules that hold every
 - Anything that rewrites a session JSONL file must preserve unparseable lines (see [src/lcm/CLAUDE.md](src/lcm/CLAUDE.md)).
 - Tests live in `tests/` and mirror `src/`. Behavior changes need a test; bug fixes need one that fails before the fix.
 
+## License and the CLA
+
+Tomo is licensed under the [PolyForm Noncommercial License 1.0.0](LICENSE), and the Maintainer can also grant commercial licenses ([LICENSING.md](LICENSING.md)). For that to work, every contribution is made under the [Contributor License Agreement](CLA.md). Before your first pull request is merged, sign it by adding this line as a comment on the pull request:
+
+> I have read the CLA Document and I hereby sign the CLA
+
+You only sign once. You keep the copyright in your work; the CLA gives the project the right to distribute it under its noncommercial and commercial licenses.
+
 ## Pull requests
 
 - One concern per PR. Split unrelated changes.

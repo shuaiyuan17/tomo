@@ -44,7 +44,7 @@ describe("a recorded tapback", () => {
   const actions: RowActions = { startReply() {}, react() {}, resend() {}, dismiss() {}, confirmDismiss() {}, showMessage() {} };
   const parsed = parseHistory(history);
   const render = (index: number, pilled: boolean) => renderToStaticMarkup(createElement(RecordedMessage, {
-    message: history[index], parsed: parsed[index].parsed, quotedId: parsed[index].quotedId, reactions: [], afterTapback: false, pilled,
+    message: history[index], parsed: parsed[index].parsed, quotedId: parsed[index].quotedId, reactions: [], pilled,
     showTime: true, showChannel: true, flash: false, confirming: false, receipts: true, agent: "Tomo", group: false, writable: true, live: true, sessionId: "dm:owner", actions,
   } as Parameters<typeof RecordedMessage>[0]));
   it("has no line of its own when its pill shows it", () => {

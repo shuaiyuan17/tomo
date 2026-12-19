@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { agentReactCalls, collectReactions, reactedReplies, reactionState } from "../web/src/reactions.js";
+import { agentReactCalls, collectReactions, reactionState } from "../web/src/reactions.js";
 import { parseHistory, rowHidden } from "../web/src/conversation-rows.js";
 import { formatReactionMarker } from "../src/channels/text-utils.js";
 import type { HistoryMessage, SubagentItem, WebRequest } from "../src/web/protocol.js";
@@ -42,14 +42,8 @@ describe("Tomo's reactions on another channel's messages, from its react_to_mess
 
   it("an iMessage 'ok' that Tomo only liked: the 👍 is on its bubble and the silence after it shows nothing", () => {
     const history = [im("100", "assistant", "Deployed."), im("200", "user", "ok"), im("400", "assistant", "NO_REPLY")];
-    const calls = agentReactCalls(react("x", 300, {}), here);
     expect(shownFor(history, react("x", 300, {})).get("200")).toEqual([{ from: "agent", reaction: expect.objectContaining({ kind: "like", emoji: "👍" }) }]);
-    const reacted = reactedReplies(history, calls);
-    expect([...reacted]).toEqual(["400"]);
-    const parsed = parseHistory(history);
-    expect(rowHidden("assistant", parsed[2].parsed, false, false, false, reacted.has("400"))).toBe(true);
-    // A silence with no reaction keeps its "No reply" line.
-    expect(rowHidden("assistant", parsed[2].parsed, false, false, false, false)).toBe(false);
+    expect(rowHidden("assistant", parseHistory(history)[2].parsed, false, false)).toBe(true);
   });
 
   it("`match` picks the newest inbound message holding it; a tapback or Tomo's own text is never the target", () => {
@@ -68,15 +62,11 @@ describe("Tomo's reactions on another channel's messages, from its react_to_mess
     expect(shownFor(history, react("a", 200, {}, true)).get("100")).toBeUndefined();
     const elsewhere = react("a", 200, { target: "telegram:-5", toOwner: undefined, targetId: "other" });
     expect(shownFor(history, elsewhere).get("100")).toBeUndefined();
-    expect(reactedReplies(history, agentReactCalls(react("a", 200, {}, true), here)).size).toBe(0);
   });
 
-  it("a web message's reaction stays the daemon's (no second pill); a later turn's silence is not the reacting turn's", () => {
+  it("a web message's reaction stays the daemon's (no second pill)", () => {
     const history = [msg("100", "user", "ok", { requestId: "r1" }), msg("150", "assistant", "NO_REPLY")];
     const items = react("a", 120, {});
     expect(reactionState(history, [], { r1: "like" }, false, true, agentReactCalls(items, here)).reactions.get("100")).toHaveLength(1);
-    expect([...reactedReplies(history, agentReactCalls(items, here))]).toEqual(["150"]);
-    const later = [im("100", "user", "ok"), im("200", "assistant", "Sure."), im("300", "user", "and now?"), im("400", "assistant", "NO_REPLY")];
-    expect([...reactedReplies(later, agentReactCalls(react("a", 250, {}), here))]).toEqual([]);
   });
 });

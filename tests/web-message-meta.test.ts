@@ -2,7 +2,9 @@ import { describe, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { channelLabel, dayDividers, dayLabel, messageDateTime, messageTime, metaShown, previousShown } from "../web/src/message-meta.js";
-import { parseHistory, rowHidden } from "../web/src/conversation-rows.js";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { parseHistory, RecordedMessage, rowHidden } from "../web/src/conversation-rows.js";
 import { pilledTapbacks } from "../web/src/reactions.js";
 import { formatReactionMarker } from "../src/channels/text-utils.js";
 import type { HistoryMessage } from "../src/web/protocol.js";
@@ -122,7 +124,7 @@ describe("meta compares with the row above that shows", () => {
   const shown = (messages: HistoryMessage[]) => {
     const parsed = parseHistory(messages);
     const pilled = pilledTapbacks(messages);
-    const before = previousShown(messages, (i) => rowHidden(messages[i].role, parsed[i].parsed, !!parsed[i - 1]?.parsed.tapback, pilled.has(messages[i].id), false));
+    const before = previousShown(messages, (i) => rowHidden(messages[i].role, parsed[i].parsed, pilled.has(messages[i].id), false));
     return messages.map((message, i) => metaShown(before[i], message));
   };
   it("a tapback said by its pill does not count: the next message on its channel still names it", () => {
@@ -145,5 +147,29 @@ describe("meta compares with the row above that shows", () => {
   it("a tapback that shows (its message not loaded) still counts", () => {
     const list = [m("1", "user", formatReactionMarker("like", "Something long ago"), 0, "imessage"), m("2", "user", "and the hotel?", 1, "imessage")];
     expect(shown(list)[1]).toEqual({ time: false, channel: false });
+  });
+});
+
+describe("Tomo's silence shows nothing", () => {
+  const noop = () => {};
+  const actions = { startReply: noop, react: noop, resend: noop, dismiss: noop, confirmDismiss: noop, showMessage: noop };
+  const render = (content: string, role: HistoryMessage["role"] = "assistant") => {
+    const message: HistoryMessage = { id: "1", role, content, channel: "imessage", timestamp: 0 };
+    return renderToStaticMarkup(createElement(RecordedMessage, { message, parsed: parseHistory([message])[0].parsed, reactions: [], showTime: true, showChannel: true,
+      pilled: false, flash: false, confirming: false, receipts: false, agent: "Tomo", group: false, writable: true, live: false, sessionId: "s", actions }));
+  };
+  it("a plain NO_REPLY (after an ordinary message, nothing done) is no row, not a \"No reply\" line", () => {
+    expect(render("NO_REPLY")).toBe("");
+    expect(render("  NO_REPLY\n")).toBe("");
+    expect(rowHidden("assistant", parseHistory([{ id: "1", role: "assistant", content: "NO_REPLY", channel: "web", timestamp: 0 }])[0].parsed, false, false)).toBe(true);
+  });
+  it("what a turn said still shows: a reply, an error it recorded, and the owner's own \"NO_REPLY\"", () => {
+    expect(render("Sure, done.")).toContain("Sure, done.");
+    expect(render("Sorry, something went wrong: overloaded")).toContain("overloaded");
+    expect(render("NO_REPLY", "user")).toContain("NO_REPLY");
+  });
+  it("a silence never counts as a new message for the jump pill", () => {
+    const source = readFileSync(resolve(import.meta.dirname, "../web/src/conversation.tsx"), "utf8");
+    expect(source).toMatch(/history\.messages\.filter\(\(m, i\) => !\(m\.role === "assistant" && hiddenRows\[i\]\)\)\.map\(messageKey\)/);
   });
 });

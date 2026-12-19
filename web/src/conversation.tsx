@@ -17,7 +17,7 @@ import { dayDividers, metaShown, previousShown, type MetaStamp } from "./message
 
 import { useAppeared, useWaitShown } from "./motion.js";
 import { awaitingOwner, pendingUserMessages, recordedReplyIds } from "./pending.js";
-import { agentReactCalls, reactedReplies, reactionState, type ShownReaction } from "./reactions.js";
+import { agentReactCalls, reactionState, type ShownReaction } from "./reactions.js";
 import { dropSentPreviews } from "./sent-pictures.js";
 import { useSettledHistory } from "./settled-history.js";
 import { ToolsUnreadableNote, TurnBlock } from "./tool-calls.js";
@@ -221,15 +221,15 @@ export const Conversation = memo(function Conversation({ store, agent, session, 
   // Tomo's reactions on other channels' messages are read from its react_to_message calls here.
   const reactCalls = useMemo(() => agentReactCalls(tools.items.filter((item) => (item.ts ?? -1) >= toolsCutoff),
     (activity) => activity.targetId === sessionId || (ownerConversation && !!activity.toOwner)), [tools.items, toolsCutoff, sessionId, ownerConversation]);
-  const reacted = useMemo(() => reactedReplies(history.messages, reactCalls), [history.messages, reactCalls]);
   const { pilled, reactions } = useMemo(() => reactionState(history.messages, pendingWithoutSent, webReactions, group, complete, reactCalls),
     [history.messages, pendingWithoutSent, webReactions, group, complete, reactCalls]);
-  // What a row's meta line is compared with: the last row above it that shows (not a hidden tapback or silence).
-  const shownBefore = useMemo(() => previousShown(history.messages, (i) => {
-    const message = history.messages[i];
+  // The recorded messages that show nothing (a tapback its pill says, a silence), by index.
+  const hiddenRows = useMemo(() => history.messages.map((message, i) => {
     const request = message.requestId ? requestById.get(message.requestId) : undefined;
-    return rowHidden(message.role, parsed[i].parsed, !!parsed[i - 1]?.parsed.tapback, pilled.has(message.id), !!request && awaitingOwner(request), reacted.has(message.id));
-  }), [history.messages, parsed, pilled, requestById, reacted]);
+    return rowHidden(message.role, parsed[i].parsed, pilled.has(message.id), !!request && awaitingOwner(request));
+  }), [history.messages, parsed, pilled, requestById]);
+  // What a row's meta line is compared with: the last row above it that shows.
+  const shownBefore = useMemo(() => previousShown(history.messages, (i) => hiddenRows[i]), [history.messages, hiddenRows]);
   // Rows of the scroller (see chat-rows.ts); the running turn's calls and reply ride in the last one.
   const hasLiveTail = timeline.trailing.length > 0 || blocks.length > 0;
   const rows = useMemo(() => chatRows(timeline.entries, pendingUsers, hasLiveTail)
@@ -266,9 +266,10 @@ export const Conversation = memo(function Conversation({ store, agent, session, 
     // eslint-disable-next-line react-hooks/exhaustive-deps -- day labels ("Today", "Yesterday", weekday) depend on the active language and on what day it is
     [rows, activeI18n.language, today],
   );
+  // A silence is no message: it never counts as a new one below the view ("1 new message" over nothing).
   const scrollerKeys = useMemo(
-    () => [...history.messages.map(messageKey), ...pendingUsers.map(pendingKey), ...blocks.map(blockKey)],
-    [history.messages, pendingUsers, blocks],
+    () => [...history.messages.filter((m, i) => !(m.role === "assistant" && hiddenRows[i])).map(messageKey), ...pendingUsers.map(pendingKey), ...blocks.map(blockKey)],
+    [history.messages, hiddenRows, pendingUsers, blocks],
   );
 
   const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({});
@@ -350,7 +351,7 @@ export const Conversation = memo(function Conversation({ store, agent, session, 
             const index = messageIndex.get(message.id)!;
             const request = message.requestId ? requestById.get(message.requestId) : undefined;
             return <RecordedMessage message={message} parsed={parsed[index].parsed} quotedId={parsed[index].quotedId} request={request}
-              reactions={reactions.get(message.id) ?? NO_REACTIONS} afterTapback={!!parsed[index - 1]?.parsed.tapback} reacted={reacted.has(message.id)} pilled={pilled.has(message.id)}
+              reactions={reactions.get(message.id) ?? NO_REACTIONS} pilled={pilled.has(message.id)}
               {...metaProps(shownBefore[index], message)}
               flash={flashId === message.id}
               confirming={!!message.requestId && confirmDismiss === message.requestId} {...rowProps} />;

@@ -1368,6 +1368,18 @@ it("Load earlier does not move the first shown message when the earlier page end
   expect(Math.abs(await top() - before)).toBeLessThanOrEqual(1);
 });
 
+it("Tomo's silence first on the page, from an earlier day, announces no day: one divider, the shown message's", async () => {
+  const store = new SessionStore(mockConfig.sessionsDir, 20, mockConfig.sdkSessionsDir, { dbPath: mockConfig.dbPath });
+  const now = Date.now();
+  store.append("dm:owner", { role: "assistant", channel: "imessage", content: "NO_REPLY", timestamp: now - 3 * 86_400_000 });
+  store.append("dm:owner", { role: "user", channel: "imessage", content: "Morning", timestamp: now - 60_000 });
+  await page.reload();
+  const history = page.getByLabel("Conversation history");
+  await browserExpect(history).toContainText("Morning");
+  await browserExpect(history.getByRole("separator")).toHaveCount(1);
+  await browserExpect(history.getByRole("separator")).toHaveAttribute("aria-label", "Today");
+});
+
 it("Load earlier keeps the reader's place, and a row growing above the view does not move it", async () => {
   const store = new SessionStore(mockConfig.sessionsDir, 20, mockConfig.sdkSessionsDir, { dbPath: mockConfig.dbPath });
   const t = Date.now() - 600_000;

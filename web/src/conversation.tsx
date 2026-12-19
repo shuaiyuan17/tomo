@@ -7,7 +7,7 @@ import { cn } from "@/lib/utils";
 import { useIntro } from "./intro.js";
 import { Mark } from "./app-header.js";
 import { ChatRow, ChatScroller, type ChatScrollerHandle } from "./chat-scroller.js";
-import { awaitingOutput, chatRows, rowId } from "./chat-rows.js";
+import { awaitingOutput, chatRows, rowId, rowStamps } from "./chat-rows.js";
 import { Composer, type ComposerHandle } from "./composer.js";
 import { LinkCardsEnabled } from "./link-cards.js";
 import { DayDivider, HistorySkeleton, LiveReply, parseHistory, PendingMessage, RecordedMessage, rowHidden, ThinkingDots, type RowActions, type SentAttachments } from "./conversation-rows.js";
@@ -267,9 +267,7 @@ export const Conversation = memo(function Conversation({ store, agent, session, 
     && !(row.kind === "message" && row.message.role === "assistant" && streamed.current.keys.has(row.key));
   const today = useToday();
   const dividers = useMemo(
-    () => dayDividers(rows.map((row) => row.kind === "message"
-      ? { at: row.message.timestamp, empty: !row.tools.length && hiddenRows[messageIndex.get(row.message.id)!] }
-      : { at: row.kind === "pending" ? row.request.timestamp : undefined, late: true })),
+    () => dayDividers(rowStamps(rows, (message) => !!hiddenRows[messageIndex.get(message.id) ?? -1])),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- day labels ("Today", "Yesterday", weekday) depend on the active language and on what day it is
     [rows, hiddenRows, messageIndex, activeI18n.language, today],
   );

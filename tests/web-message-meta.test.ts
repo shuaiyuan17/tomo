@@ -8,6 +8,8 @@ import { parseHistory, RecordedMessage, rowHidden } from "../web/src/conversatio
 import { pilledTapbacks } from "../web/src/reactions.js";
 import { formatReactionMarker } from "../src/channels/text-utils.js";
 import type { HistoryMessage } from "../src/web/protocol.js";
+import { rowStamps, type ChatRow } from "../web/src/chat-rows.js";
+import type { ToolBlock } from "../web/src/inline-tools.js";
 
 const at = (y: number, m: number, d: number, h = 12, min = 0) => new Date(y, m - 1, d, h, min).getTime();
 const now = at(2026, 11, 15, 10);
@@ -183,5 +185,33 @@ describe("an empty row announces no day", () => {
     expect(dayDividers(stamps.slice(0, 2), now, "en-US").after).toEqual([null, null]);
     // Without `empty` it would have been announced.
     expect(dayDividers([stamps[0], { at: stamps[1].at }], now, "en-US").after).toEqual(["Yesterday", null]);
+  });
+
+  it("first on the page, it takes the day of the first row that shows: one divider above the rows, none stacked after it", () => {
+    const now = at(2026, 11, 15, 10);
+    const stamps = [{ at: at(2026, 11, 13, 23, 50), empty: true }, { at: at(2026, 11, 15, 9) }, { at: at(2026, 11, 15, 9, 5) }];
+    expect(dayDividers(stamps, now, "en-US")).toEqual({ first: "Today", after: [null, null, null] });
+    // Two of them, then a late row.
+    expect(dayDividers([stamps[0], { ...stamps[0] }, { late: true }], now, "en-US")).toEqual({ first: "Today", after: [null, null, null] });
+  });
+
+  it("a page of nothing but empty rows announces no day at all", () => {
+    const now = at(2026, 11, 15, 10);
+    expect(dayDividers([{ at: at(2026, 11, 13, 9), empty: true }, { at: at(2026, 11, 14, 9), empty: true }], now, "en-US")).toEqual({ first: null, after: [null, null] });
+  });
+
+  it("the chat's rows: Tomo's silence with no tool calls is empty, one that carries tool calls or a message that shows is not", () => {
+    const row = (id: string, role: HistoryMessage["role"], content: string, timestamp: number, tools = 0): ChatRow => ({
+      kind: "message", id, key: id, anchor: false, tools: Array.from({ length: tools }, () => ({}) as ToolBlock),
+      message: { id, role, content, timestamp, channel: "imessage" },
+    });
+    const now = at(2026, 11, 15, 10);
+    const rows = [row("1", "assistant", "NO_REPLY", at(2026, 11, 13, 23, 50)), row("2", "user", "ok", at(2026, 11, 15, 9)),
+      row("3", "assistant", "NO_REPLY", at(2026, 11, 15, 9, 1), 1)];
+    const hidden = (message: HistoryMessage) => rowHidden(message.role, parseHistory([message])[0].parsed, false, false);
+    const stamps = rowStamps(rows, hidden);
+    expect(stamps.map((stamp) => !!stamp.empty)).toEqual([true, false, false]);
+    expect(dayDividers(stamps, now, "en-US")).toEqual({ first: "Today", after: [null, null, null] });
+    expect(rowStamps([{ kind: "live", id: "live", key: "live", anchor: false }], hidden)).toEqual([{ at: undefined, late: true }]);
   });
 });

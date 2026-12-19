@@ -97,7 +97,7 @@ export function dayLabel(timestamp: number, now = Date.now(), locale: string = a
 }
 
 /** A scroller row's time: `late` rows (pending / live, always rendered after the history) never date earlier than the row before them. */
-/** `empty`: a row that shows nothing (a silence with no tool rows): it takes the day of the row before it, never a divider of its own. */
+/** `empty`: a row that shows nothing (a silence with no tool rows): it announces no day of its own. It takes the day of the row before it, or, first, of the shown row after it. */
 export interface DayStamp { at?: number; late?: boolean; empty?: boolean }
 
 /**
@@ -108,15 +108,17 @@ export interface DayStamp { at?: number; late?: boolean; empty?: boolean }
  * A row without a time takes the next timed row's day (else `now`). A late
  * row (an old interrupted request is kept, and shown, after newer history)
  * is moved up to the previous row's day instead of announcing an earlier one,
- * and so is an `empty` row (nothing on screen to announce).
+ * and so is an `empty` row (nothing on screen to announce). An `empty` first row
+ * takes the day of the first row that shows (so `first` names that one, and no
+ * divider follows the empty row); a page of nothing but empty rows has no `first`.
  */
 export function dayDividers(stamps: readonly DayStamp[], now = Date.now(), locale?: string): { first: string | null; after: (string | null)[] } {
   const days = new Array<number>(stamps.length);
   let upcoming = now;
-  for (let i = stamps.length - 1; i >= 0; i--) { upcoming = stamps[i].at ?? upcoming; days[i] = upcoming; }
+  for (let i = stamps.length - 1; i >= 0; i--) { if (!stamps[i].empty) upcoming = stamps[i].at ?? upcoming; days[i] = upcoming; }
   for (let i = 1; i < days.length; i++) if ((stamps[i].late && days[i] < days[i - 1]) || stamps[i].empty) days[i] = days[i - 1];
   return {
-    first: days.length ? dayLabel(days[0], now, locale) : null,
+    first: stamps.some((stamp) => !stamp.empty) ? dayLabel(days[0], now, locale) : null,
     after: days.map((day, i) => i + 1 < days.length && differentDay(day, days[i + 1]) ? dayLabel(days[i + 1], now, locale) : null),
   };
 }

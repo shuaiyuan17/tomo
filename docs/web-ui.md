@@ -179,6 +179,8 @@ Form fields render at 16px on touch devices (iOS Safari zooms the whole page, an
 
 ## Reconnection and limits
 
+A client that has seen `capabilities.streamBootstrap` and holds a valid cookie can reconnect with `GET /api/v1/events?bootstrap=1` and an optional `cursor`. The first SSE event is `bootstrap`. It contains the normal bootstrap fields and the stream snapshot's `resync` flag at a single cursor. Transient replay and live updates follow as usual. This mode sends heartbeats every 5 seconds. Ordinary streams retain their initial `snapshot` and 15-second heartbeat. Only the bootstrap endpoint accepts a token for login.
+
 An acknowledgment means the Agent accepted custody; completion is separate. A browser disconnect never cancels accepted work. The daemon retains a bounded mailbox and replay ring across web-process restarts. A replay gap reloads authoritative history. A daemon restart creates a new epoch and invalidates old mutations.
 
 If a response is lost, use **Check message status**. The draft remains available and is never automatically resubmitted. After a daemon crash the outcome can be unknown, even when input appears in history; review the conversation before choosing to send again. Exactly-once execution across daemon crashes is not promised.

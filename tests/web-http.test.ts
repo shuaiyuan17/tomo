@@ -21,6 +21,7 @@ let handoff: ReturnType<typeof vi.fn>;
 /** Every write RPC that reached the daemon (one carrying the page's epoch): a refused write must send none. The cron and upload routes write without an RPC, so for them only the response guards the refusal. */
 let writeRpcs: string[];
 let bootstrap: WebBootstrap;
+let snapshots = 0;
 const accessToken = WEB_TEST_TOKEN;
 const externalOrigin = "https://test-node.test-tailnet.ts.net";
 let now: number;
@@ -61,6 +62,7 @@ beforeEach(async () => {
       if (input.method === "subsession") return channel.subsession(input.id);
       if (input.method === "subsession-message") return channel.messageSubsession(input.id, input.input);
       if (input.method === "subsession-done") return channel.markSubsessionDone(input.id, input.input);
+      snapshots++;
       return { snapshot: channel.snapshot(), replay: input.cursor ? channel.events.after(input.cursor) : null };
     } });
   bootstrap = web.boot;
@@ -194,6 +196,27 @@ describe("local HTTP boundary", () => {
   it("refuses to listen with an external origin and no access token", async () => {
     await expect(startWebHttp(0, { accessToken: "", externalOrigin, assetsDir: root,
       data: {} as WebData, rpc: async () => ({}), subscribe: () => () => {} })).rejects.toThrow("Web access token required");
+  });
+  it("never trades an access token for a login on the events route", async () => {
+    const result = await call(`/api/v1/events?bootstrap=1&t=${accessToken}`, { headers: { cookie: undefined } });
+    expect(result.status).toBe(401);
+    expect(result.headers["set-cookie"]).toBeUndefined();
+  });
+  it("bootstraps a cookie session and replays transient events with one snapshot", async () => {
+    expect(bootstrap.capabilities?.streamBootstrap).toBe(true);
+    const before = snapshots;
+    channel.events.publish({ type: "invalidate" });
+    const cursor = channel.events.cursor();
+    channel.events.publish({ type: "tool", sessionId: bootstrap.ownerId!, tool: "Read", state: "completed" });
+    const text = await web.readSse(`/api/v1/events?bootstrap=1&cursor=${cursor}`, read => read.includes('"tool":"Read"'));
+    expect(snapshots - before).toBe(1);
+    expect(text).not.toContain("event: snapshot");
+    expect(text.indexOf("event: bootstrap")).toBeLessThan(text.indexOf("event: update"));
+    expect(text).toContain("event: bootstrap");
+    expect(JSON.parse(text.split("data: ")[1]!.split("\n")[0]!)).toMatchObject({
+      csrfToken: bootstrap.csrfToken, ownerId: bootstrap.ownerId, epoch: bootstrap.epoch,
+      cursor: channel.events.cursor(), capabilities: bootstrap.capabilities, resync: false,
+    });
   });
   it("delivers snapshot before transient replay without resurrecting settled blocks", async () => {
     channel.events.publish({ type: "invalidate" });

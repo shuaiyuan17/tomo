@@ -137,6 +137,7 @@ export const UPLOAD_MIN_BYTES_PER_MS = 64;
 /** How long a refused upload's sender has to read the answer before the connection goes. */
 const REFUSED_UPLOAD_GRACE_MS = 2_000;
 const STREAM_HEARTBEAT_MS = 15_000;
+const MOBILE_HEARTBEAT_MS = 5_000;
 /** A /screen client is dropped after this many heartbeats in a row on one unfinished frame. */
 const STALLED_HEARTBEATS = 4;
 /**
@@ -335,7 +336,7 @@ export async function startWebHttp(port: number, deps: HttpDependencies) {
     const session = api ? (bootstrap ? access.bootstrap(req, res, url, origin) : access.require(req, origin)) : undefined;
     if (session !== undefined && !bootstrap) arriveWithin(req, sessionBodyMs);
     if (session !== undefined && url.pathname === "/api/v1/events" && req.method === "GET") {
-      await events(url, req, res, origin, rpc);
+      await events(url, req, res, origin, rpc, session);
       return;
     }
     if (session !== undefined && url.pathname === "/api/v1/screen" && req.method === "GET") {
@@ -403,11 +404,9 @@ export async function startWebHttp(port: number, deps: HttpDependencies) {
           return;
         }
         if (url.pathname === "/api/v1/bootstrap") {
-          const csrfToken = csrf.bootstrap(session!);
-          const { sessions, ownerId, setupRequired } = deps.data.catalog();
+          const info = await bootstrapInfo(session!);
           const { snapshot } = await rpc({ method: "snapshot" }) as WebSync;
-          const roomPage = await homePage.read();
-          json(res, 200, { sessions, ownerId, setupRequired, ...snapshot, csrfToken, capabilities: { ...(roomPage ? { homePage: roomPage.version } : {}), screen: !!deps.screen, uploads: !!deps.uploadsDir && uploadKinds.images, files: !!deps.uploadsDir && uploadKinds.files, maxImageBytes: MAX_UPLOAD_BYTES, maxFileBytes }, agentName: deps.data.agentName(), locale: deps.data.locale() });
+          json(res, 200, { ...info, ...snapshot });
           return;
         }
         if (url.pathname === "/api/v1/sessions") {
@@ -902,7 +901,21 @@ export async function startWebHttp(port: number, deps: HttpDependencies) {
     } finally { active--; if (inspection) inspecting = false; }
   }
 
-  async function events(url: URL, req: IncomingMessage, res: ServerResponse, origin: string, rpc: (input: Rpc) => Promise<unknown>): Promise<void> {
+  async function bootstrapInfo(session: string) {
+    const csrfToken = csrf.bootstrap(session);
+    const { sessions, ownerId, setupRequired } = deps.data.catalog();
+    const roomPage = await homePage.read();
+    return {
+      sessions, ownerId, setupRequired, csrfToken, agentName: deps.data.agentName(), locale: deps.data.locale(),
+      capabilities: {
+        streamBootstrap: true, ...(roomPage ? { homePage: roomPage.version } : {}), screen: !!deps.screen,
+        uploads: !!deps.uploadsDir && uploadKinds.images, files: !!deps.uploadsDir && uploadKinds.files,
+        maxImageBytes: MAX_UPLOAD_BYTES, maxFileBytes,
+      },
+    };
+  }
+
+  async function events(url: URL, req: IncomingMessage, res: ServerResponse, origin: string, rpc: (input: Rpc) => Promise<unknown>, session: string): Promise<void> {
     if (streams.size >= 16) throw new WebError(429, "stream_limit");
     const cursor = url.searchParams.get("cursor") ?? undefined;
     if (cursor && cursor.length > 128) throw new WebError(400, "invalid_cursor");
@@ -933,6 +946,10 @@ export async function startWebHttp(port: number, deps: HttpDependencies) {
     const cleanup = () => { unsubscribe(); if (!waiting) streams.delete(res); clearInterval(heartbeat); };
     res.once("close", cleanup);
     try {
+      // Cookie-authenticated only. The first frame replaces both GET /bootstrap
+      // and the initial snapshot, at the same watermark as transient replay.
+      const info = url.searchParams.get("bootstrap") === "1" ? await bootstrapInfo(session) : undefined;
+      if (res.destroyed) { streams.delete(res); return; }
       let sync: WebSync;
       try { sync = await rpc({ method: "snapshot", cursor }) as WebSync; }
       finally { waiting = false; if (res.destroyed) streams.delete(res); }
@@ -940,7 +957,9 @@ export async function startWebHttp(port: number, deps: HttpDependencies) {
       req.socket.setTimeout(0);
       res.writeHead(200, { "content-type": "text/event-stream", "x-accel-buffering": "no" });
       res.flushHeaders();
-      write("snapshot", { ...sync.snapshot, resync: sync.replay === null } satisfies WebStreamSnapshot, sync.snapshot.cursor);
+      const snapshot = { ...sync.snapshot, resync: sync.replay === null } satisfies WebStreamSnapshot;
+      if (info) write("bootstrap", { ...info, ...snapshot }, snapshot.cursor);
+      else write("snapshot", snapshot, snapshot.cursor);
       // Durable blocks/receipts come from the snapshot. Replaying old blocks
       // would resurrect settled work; only transient activity needs replay.
       for (const item of sync.replay ?? []) {
@@ -956,9 +975,9 @@ export async function startWebHttp(port: number, deps: HttpDependencies) {
         try { access.require(req, origin); } catch { res.destroy(); return; }
         if (res.writableLength > 0) res.destroy();
         else res.write(": heartbeat\n\n");
-      }, deps.limits?.heartbeatMs ?? STREAM_HEARTBEAT_MS);
+      }, deps.limits?.heartbeatMs ?? (info ? MOBILE_HEARTBEAT_MS : STREAM_HEARTBEAT_MS));
       heartbeat.unref();
-    } catch (error) { cleanup(); throw error; }
+    } catch (error) { waiting = false; cleanup(); throw error; }
   }
 
   /**

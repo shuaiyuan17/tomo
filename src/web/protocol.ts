@@ -784,7 +784,7 @@ export interface WebBootstrap extends WebCatalog {
   /** `uploads`: images can be attached; `files`: any other file can. */
   /** `maxImageBytes` / `maxFileBytes`: the largest upload taken as an image / as any other file. */
   /** `homePage`: the version (SHA-256) of the embedded room page, GET /home/page; absent: none, or an older daemon. */
-  capabilities?: { homePage?: string; screen: boolean; uploads?: boolean; files?: boolean; maxImageBytes?: number; maxFileBytes?: number };
+  capabilities?: { streamBootstrap?: boolean; homePage?: string; screen: boolean; uploads?: boolean; files?: boolean; maxImageBytes?: number; maxFileBytes?: number };
   /** The latest compact request, so a reload still shows it. */
   compact?: WebCompactState;
   rateLimit?: WebRateLimit;

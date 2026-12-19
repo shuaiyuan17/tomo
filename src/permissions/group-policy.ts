@@ -229,11 +229,15 @@ export function resolveGroupPolicy(groupKey: string, settings: GroupPolicySettin
   return { groupKey, own, barred, tasks: full || subsessionsOn(groupKey, settings) };
 }
 
-/** A `groupPolicies` entry turns the sub-session tools on, and is not closed. */
+/**
+ * A `groupPolicies` entry turns the sub-session tools on, and is not closed.
+ * Preset `owner` gives them through `groupFullAccess`, decided at the start
+ * only (as `barredAccess` reads it): written in since, it gives nothing yet.
+ */
 function subsessionsOn(groupKey: string, settings: GroupPolicySettings): boolean {
   const policies = settings.groupPolicies;
   const policy = isGroupSessionKey(groupKey) && policies && Object.hasOwn(policies, groupKey) ? policies[groupKey] : undefined;
-  return policy !== undefined && policy.closed !== true && policySettings(policy).subsessions;
+  return policy !== undefined && policy.preset !== "owner" && policy.closed !== true && policySettings(policy).subsessions;
 }
 
 /**

@@ -453,9 +453,7 @@ export function buildTomoInternalTools(agent: Agent, callerSessionKey: string): 
     // on it may not by itself (scope undefined): task_spawn becomes a
     // request to the owner in that group (askOwner), and runs as the
     // owner's own once allowed. The others stay refused: their answers
-    // would show the owner's tasks to the group. Group-scoped spawning (a
-    // group's own session) is future work: the records already carry their
-    // owning scope (parentKey). A `groupFullAccess` group's own session gets
+    // would show the owner's tasks to the group. A `groupFullAccess` group's own session gets
     // them too, scoped to the group: its tasks report back to it. So does a
     // group whose policy has `subsessions` on, for its own turns only; its
     // tasks get the group's limits (group-policy.ts taskAccess), and no
@@ -472,7 +470,8 @@ export function buildTomoInternalTools(agent: Agent, callerSessionKey: string): 
       // A summoned group's turn asks the owner in that group; allowed, the call runs as the owner's own.
       // Not for a `subsessions` group: a turn it may not manage them on is refused.
       ...(taskGroupSession ? {} : { askOwner, ownerScope: callerSessionKey }),
-      providerModels: config.runtimes.opencode.enabled ? config.runtimes.opencode.models : [],
+      // A group's task runs on Claude only (runtime/select.ts): no OpenCode model is offered to it.
+      providerModels: config.runtimes.opencode.enabled && !taskGroupSession ? config.runtimes.opencode.models : [],
     }) : []),
     ...buildPetTools(),
     ...buildLcmTools({

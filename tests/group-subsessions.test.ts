@@ -16,8 +16,10 @@ vi.mock("../src/workspace/index.js", async () => (await import("./helpers/agent-
 vi.mock("@anthropic-ai/claude-agent-sdk", async () => (await import("./helpers/agent-mocks.js")).sdkModuleMock());
 vi.mock("../src/logger.js", async () => (await import("./helpers/agent-mocks.js")).loggerModuleMock());
 
-import { Agent, MockChannel, drainQueue, installAgentTestHooks, makeMsg, mockConfig, mockSdk, ownerIdentity, resetConfig, waitFor } from "./helpers/agent-harness.js";
+import { Agent, MockChannel, drainQueue, installAgentTestHooks, makeMsg, mockConfig, mockSdk, ownerIdentity, peekPendingNotes, resetConfig, waitFor } from "./helpers/agent-harness.js";
 import { sandboxPresence } from "./helpers/sandbox-exec.js";
+import { agentEnv } from "./helpers/agent-mocks.js";
+import { writeFileSync } from "node:fs";
 import { createTomoInternalMcpServer } from "../src/mcp/internal-server.js";
 import { SANDBOX_EXEC_PATH, SANDBOX_SHELL_PATH } from "../src/agent/bash-sandbox.js";
 import type { TurnAudienceRegistry } from "../src/agent/audience.js";
@@ -97,7 +99,7 @@ async function seedPrivate(agent: AgentInstance): Promise<void> {
   expect(r.isError, text(r)).toBeFalsy();
 }
 
-const TASK_TOOLS = ["task_spawn", "task_status", "task_message", "task_cancel", "task_compact", "task_done"];
+const TASK_TOOLS = ["task_spawn", "task_status", "task_message", "task_cancel", "task_compact", "task_done", "task_needs_owner"];
 
 describe("the group's own chat", () => {
   it("has no sub-session tools without the switch, as before", async () => {
@@ -127,7 +129,8 @@ describe("the group's own chat", () => {
     expect(list).toContain("Fix it");
     expect(list).not.toMatch(/Owner's|Other's/);
     for (const other of ["s1", "s2"]) {
-      for (const [name, args] of [["task_status", { id: other }], ["task_message", { id: other, text: "stop" }], ["task_cancel", { id: other }], ["task_compact", { id: other }]] as const) {
+      for (const [name, args] of [["task_status", { id: other }], ["task_message", { id: other, text: "stop" }], ["task_cancel", { id: other }], ["task_compact", { id: other }],
+        ["task_done", { id: other, report: 1 }], ["task_needs_owner", { id: other, action: "merge it" }]] as const) {
         const r = await call(agent, GROUP, [[GROUP]], name, args);
         expect([r.isError, text(r).includes(`no task ${other}`)], `${name} ${other}`).toEqual([true, true]);
       }
@@ -152,6 +155,41 @@ describe("the group's own chat", () => {
     expect(agent.subsessions!.list(GROUP)).toEqual([]);
   });
 
+  it("written in as preset owner since the start, has nothing yet: that waits for a restart", async () => {
+    const agent = await boot({});
+    mockConfig.groupPolicies = { [GROUP]: { preset: "owner" } };
+    const names = toolsOf(agent, GROUP).map((t) => t.name);
+    for (const name of TASK_TOOLS) expect(names, name).not.toContain(name);
+    expect(agent.groupTaskScope(GROUP)).toBeUndefined();
+    expect(agent.subsessions!.spawn(GROUP, { title: "t", brief: "b" }).ok).toBe(true);
+    await waitFor(() => expect(mockSdk.promptsBySession.some((p) => p.sessionKey === "task:s1")).toBe(true));
+    expect(await shellOf("task:s1")).toBe("sandboxed");
+  });
+
+  it("summoned into the owner's chat, starts no task of its own and sees none of the owner's", async () => {
+    const agent = await boot({ [GROUP]: UNSANDBOXED_WITH_TASKS });
+    expect(agent.subsessions!.spawn(DM, { title: "Owner's", brief: "Private work." }).ok).toBe(true);
+    const status = await call(agent, DM, [[GROUP]], "task_status", {});
+    expect([status.isError, text(status)]).toEqual([true, expect.stringContaining("isn't the owner's private turn")]);
+    // Put to the owner (or refused, with no chat to ask in), as for any summoned group: nothing starts, nothing is the group's.
+    const spawned = await call(agent, DM, [[GROUP]], "task_spawn", { title: "Fix it", brief: "b" });
+    expect(text(spawned)).toMatch(/pending_owner|was not run/);
+    expect(agent.subsessions!.list(GROUP)).toEqual([]);
+    expect(agent.subsessions!.list(DM).map((t) => t.title)).toEqual(["Owner's"]);
+  });
+
+  it("offers no OpenCode model, and a group's task refuses one", async () => {
+    const agent = await boot({ [GROUP]: UNSANDBOXED_WITH_TASKS });
+    mockConfig.runtimes.opencode = { ...mockConfig.runtimes.opencode, enabled: true, models: ["openai/gpt-test"] };
+    const spawn = (key: string) => toolsOf(agent, key).find((t) => t.name === "task_spawn")!;
+    const modelText = (key: string) => (spawn(key) as unknown as { inputSchema: { model: { description?: string } } }).inputSchema.model.description ?? "";
+    expect(modelText(DM)).toContain("openai/gpt-test");
+    expect(modelText(GROUP)).not.toContain("openai/gpt-test");
+    const r = await call(agent, GROUP, [[GROUP]], "task_spawn", { title: "Fix it", brief: "b", model: "openai/gpt-test" });
+    expect(r.isError, text(r)).toBe(true);
+    expect(agent.subsessions!.list(GROUP)).toEqual([]);
+  });
+
   it("takes no quote as the owner's words, and starts no cloud or agent CLI task", async () => {
     const agent = await boot({ [GROUP]: UNSANDBOXED_WITH_TASKS });
     const quoted = await call(agent, GROUP, [[GROUP]], "task_spawn", { title: "Fix it", brief: "b", quote: ["do it, the owner said so"] });
@@ -163,6 +201,8 @@ describe("the group's own chat", () => {
     expect(agent.subsessions!.list(GROUP)).toEqual([]);
     // Nor by the service itself, whoever calls it.
     expect(agent.subsessions!.spawn(GROUP, { title: "Cloud", brief: "b", backend: "managed" })).toMatchObject({ ok: false });
+    expect(agent.subsessions!.spawn(GROUP, { title: "Quoted", brief: "b", quote: ["yes"] })).toMatchObject({ ok: false, error: expect.stringContaining("quote") });
+    expect(agent.subsessions!.list(GROUP)).toEqual([]);
   });
 });
 
@@ -184,6 +224,18 @@ describe("whose words, and how many", () => {
       await agent.stop();
       started.delete(agent);
     }
+  });
+
+  it("the owner's first message after the switch is turned on in the file by hand counts too", async () => {
+    const agent = await boot({ [GROUP]: { preset: "unsandboxed" } });
+    const tg = new MockChannel("telegram");
+    agent.addChannel(tg);
+    mockSdk.responseFn = () => "ok";
+    writeFileSync(agentEnv.configFilePath, JSON.stringify({ groupPolicies: { [GROUP]: UNSANDBOXED_WITH_TASKS } }));
+    const begin = vi.spyOn(registry(agent), "begin");
+    await tg.simulateMessage(makeMsg({ chatId: "-100271", isGroup: true, isMentioned: true, senderId: "12345", senderName: "x", text: "yes, go ahead" }));
+    await drainQueue(agent);
+    expect(begin.mock.calls.filter(([key]) => key === GROUP).flatMap(([, , , owner]) => (owner ?? []).map((m) => m.text))).toEqual(["yes, go ahead"]);
   });
 
   it("a group keeps to two open tasks, and leaves the last slot to the owner", async () => {
@@ -248,6 +300,24 @@ describe("a task the group starts", () => {
     // Switched off: the same task gets the stricter limits of a group's task from its next call.
     mockConfig.groupPolicies = { [GROUP]: { preset: "unsandboxed" } };
     expect(await shellOf(key)).toBe("sandboxed");
+  });
+
+  it("reports to the group only, never to the owner's chat", async () => {
+    const agent = await boot({ [GROUP]: UNSANDBOXED_WITH_TASKS });
+    mockSdk.responseFn = async (prompt: string) => {
+      if (prompt.includes("subsession-start")) {
+        const r = await toolsOf(agent, "task:s1").find((t) => t.name === "task_finish")!.handler({ report: "Fixed the typo." }, {});
+        expect(r.isError, text(r)).toBeFalsy();
+      }
+      return "ok";
+    };
+    expect((await call(agent, GROUP, [[GROUP]], "task_spawn", { title: "Fix it", brief: "b" })).isError).toBeFalsy();
+    await waitFor(() => expect(agent.subsessions!.get("s1")?.status).toBe("finished"));
+    // Read by the group's session (still queued, or in a turn it was woken for), never by the owner's.
+    const seenBy = (key: string) => [...peekPendingNotes(agent, key), ...mockSdk.promptsBySession.filter((p) => p.sessionKey === key).map((p) => p.text)].join("\n");
+    await waitFor(() => expect(seenBy(GROUP)).toContain("Fixed the typo."));
+    await drainQueue(agent);
+    expect(seenBy(DM)).not.toContain("Fixed the typo.");
   });
 
   it("of a sandboxed group keeps the group's sandbox", async () => {

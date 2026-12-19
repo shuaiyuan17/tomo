@@ -550,6 +550,10 @@ export class SubsessionService {
     let managed: CreateTaskInput["managed"];
     let acp: CreateTaskInput["acp"];
     if (input.repo && input.backend !== "managed") return { ok: false, error: "A repository is only for a cloud task (backend \"managed\")." };
+    // No message of a group that is not the owner's equal is the owner's own words (task_spawn refuses it there too).
+    if (input.quote?.length && isGroupSessionKey(parentKey) && !this.deps.ownerEquivalentScope?.(parentKey)) {
+      return { ok: false, error: "A quote is the owner's own words, and no message of this group counts as that. Put what was asked into the brief instead." };
+    }
     if ((input.agent !== undefined || input.cwd !== undefined || input.readOnly !== undefined) && input.backend !== "acp") return { ok: false, error: "agent, cwd and read_only are only for an agent CLI task (backend \"acp\")." };
     if (input.backend === "acp") {
       if (!this.deps.acpBackend?.() || !this.deps.acpPlace) return { ok: false, error: "Agent CLI tasks are off: they need acp.enabled in the config." };

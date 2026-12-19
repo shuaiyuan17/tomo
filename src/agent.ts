@@ -3386,6 +3386,8 @@ export class Agent {
     // sender with a time zone and one without) drops the segment entirely.
     const senderZones = new Set(items.map((it) => this.senderTimeZone(it.channel, it.message, people)));
     const senderTimeZone = senderZones.size === 1 ? [...senderZones][0] : undefined;
+    // Whether the owner's own messages in a group count as theirs follows the file as the tools do (`groupTaskScope`).
+    if (!isDm && isGroupSessionKey(key)) this.sandboxReload.refresh();
 
     try {
       await this.runUserTurn({

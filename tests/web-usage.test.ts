@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { fetchUsage, usageWindows, type UsageResult } from "../src/agent/usage.js";
-import { USAGE_DEADLINE_MS, USAGE_FAILURE_TTL_MS, USAGE_REFRESH_MIN_MS, USAGE_TIMEOUT_RETRY_MS, USAGE_TTL_MS, UsageCache } from "../src/web/usage.js";
+import { USAGE_BACKOFF_MAX_MS, USAGE_BACKOFF_MIN_MS, USAGE_DEADLINE_MS, USAGE_FAILURE_TTL_MS, USAGE_REFRESH_MIN_MS, USAGE_TIMEOUT_RETRY_MS, USAGE_TTL_MS, UsageCache } from "../src/web/usage.js";
 import { USAGE_RPC_TIMEOUT_MS } from "../src/web/protocol.js";
 import { SOCKET_TIMEOUT_MS } from "../src/web/http.js";
 import { formatSpan, isWarn, localizeUsage, nextUsageDelay, planName, RequestGate, USAGE_MARGIN_MS, USAGE_MIN_GAP_MS, USAGE_RETRY_MS, resetLabel, splitWindows, updatedLabel, usageNotice, windowTitle } from "../web/src/usage.js";
@@ -51,7 +51,7 @@ describe("usageWindows", () => {
 
 describe("UsageCache", () => {
   const ok = (percent: number): UsageResult => ({ ok: true, data: { five_hour: { utilization: percent } } });
-  it("serves from cache for 30 minutes; refresh is debounced to once per 30 s; one request at a time", async () => {
+  it("serves from cache for 10 minutes; refresh is debounced to once per 30 s; one request at a time", async () => {
     let now = 0, calls = 0;
     const cache = new UsageCache(async () => { calls++; return ok(calls * 10); }, () => now);
     const [a, b] = await Promise.all([cache.get(), cache.get()]);
@@ -107,7 +107,8 @@ describe("usage deadlines", () => {
 });
 
 describe("failed reads and request ordering", () => {
-  it("the server caches a failed read for a minute, not thirty", async () => {
+  it("the server caches a failed read as long as a good one, never shorter", async () => {
+    expect(USAGE_FAILURE_TTL_MS).toBeGreaterThanOrEqual(USAGE_TTL_MS);
     let now = 0, calls = 0;
     const cache = new UsageCache(async () => { calls++; return { ok: false, reason: "network", message: "m" }; }, () => now);
     const first = await cache.get();
@@ -117,9 +118,33 @@ describe("failed reads and request ordering", () => {
     now = USAGE_FAILURE_TTL_MS; await cache.get();
     expect(calls).toBe(2);
   });
-  it("the card treats a failed state as a failure (60 s from the attempt), not as fresh data", () => {
+  it("the card asks again about a failed read when the server's cache of it expires, not sooner", () => {
     const failedAnswer: WebUsage = { state: "http_error", windows: [], fetchedAt: 0, updatedAt: null, nextRefreshAt: 0, expiresAt: 10 * 60_000, serverNow: 0 };
-    expect(nextUsageDelay({ usage: failedAnswer, failed: false, lastAttemptAt: 0 }, 0)).toBe(USAGE_RETRY_MS);
+    expect(nextUsageDelay({ usage: failedAnswer, failed: false, lastAttemptAt: 0 }, 0)).toBe(10 * 60_000 + USAGE_MARGIN_MS);
+  });
+  it("a 429 backs the endpoint off, a forced refresh too: never less than the cache, doubled each time in a row up to 30 minutes, or Retry-After within that; a good read ends it", async () => {
+    let now = 0, calls = 0;
+    const results: UsageResult[] = [];
+    const limited = (retryAfterMs?: number): UsageResult => ({ ok: false, reason: "http_error", message: "429", render: () => "429" as never, rateLimited: retryAfterMs === undefined ? {} : { retryAfterMs } });
+    const cache = new UsageCache(async () => { calls++; return results.shift()!; }, () => now);
+    const backedOff = async (ms: number) => {
+      const start = now;
+      expect((await cache.get(true)).expiresAt - start).toBe(ms);
+      const seen = calls;
+      now = start + ms - 1;
+      await cache.get(true);
+      expect(calls, "asked inside the backoff").toBe(seen);
+      now = start + ms;
+    };
+    // A 429 never makes the card or the daemon ask sooner than a good read would.
+    expect(USAGE_BACKOFF_MIN_MS).toBeGreaterThanOrEqual(USAGE_TTL_MS);
+    results.push(limited()); await backedOff(10 * 60_000);
+    results.push(limited()); await backedOff(20 * 60_000);
+    results.push(limited()); await backedOff(USAGE_BACKOFF_MAX_MS);
+    results.push(limited(3 * 3_600_000)); await backedOff(USAGE_BACKOFF_MAX_MS);
+    results.push({ ok: true, data: { five_hour: { utilization: 5 } } }); expect(await cache.get(true)).toMatchObject({ state: "ok", expiresAt: now + USAGE_TTL_MS });
+    now += USAGE_TTL_MS;
+    results.push(limited(15 * 60_000)); await backedOff(15 * 60_000);
   });
   it("one request at a time; only the latest answer counts", () => {
     const gate = new RequestGate();
@@ -135,10 +160,13 @@ describe("failed reads and request ordering", () => {
 
 describe("Plan usage scheduling", () => {
   const answer = (o: Partial<WebUsage>): WebUsage => ({ state: "ok", windows: [], fetchedAt: 0, updatedAt: 0, nextRefreshAt: 0, expiresAt: 0, serverNow: 0, ...o });
-  it("asks again at the server's expiry plus a margin, not 30 minutes after the request", () => {
-    // The server's cache was filled 20 minutes before this request: it expires in 10.
-    const local = localizeUsage(answer({ serverNow: 20 * 60_000, expiresAt: USAGE_TTL_MS }), 20 * 60_000);
-    expect(nextUsageDelay({ usage: local, failed: false, lastAttemptAt: 20 * 60_000 }, 20 * 60_000)).toBe(10 * 60_000 + USAGE_MARGIN_MS);
+  it("asks again at the server's expiry plus a margin, never on a clock of its own", () => {
+    // The server's cache was filled 2 minutes before this request: it expires in 8.
+    const local = localizeUsage(answer({ serverNow: 2 * 60_000, expiresAt: USAGE_TTL_MS }), 2 * 60_000);
+    expect(nextUsageDelay({ usage: local, failed: false, lastAttemptAt: 2 * 60_000 }, 2 * 60_000)).toBe(8 * 60_000 + USAGE_MARGIN_MS);
+    expect(nextUsageDelay({ usage: answer({ expiresAt: 30_000 }), failed: false, lastAttemptAt: 0 }, 0)).toBe(30_000 + USAGE_MARGIN_MS);
+    // The server keeps the endpoint to one read in ten minutes, whatever the pages ask.
+    expect(USAGE_TTL_MS).toBe(10 * 60_000);
   });
   it.each([60_000, -60_000])("is unaffected by a browser clock off by %i ms", (skew) => {
     const server = 1_000_000;
@@ -146,6 +174,7 @@ describe("Plan usage scheduling", () => {
     const local = localizeUsage(answer({ serverNow: server, expiresAt: server + 600_000, updatedAt: server - 120_000,
       windows: [{ id: "s", label: "Session (5h)", group: "session", scoped: false, percent: 1, resetsAt: server + 3_600_000, active: false, elevated: false }] }), browser);
     expect(nextUsageDelay({ usage: local, failed: false, lastAttemptAt: browser }, browser)).toBe(600_000 + USAGE_MARGIN_MS);
+    expect(nextUsageDelay({ usage: { ...local, expiresAt: local.expiresAt - 600_000 + 20_000 }, failed: false, lastAttemptAt: browser }, browser)).toBe(20_000 + USAGE_MARGIN_MS);
     expect(updatedLabel(local.updatedAt, browser)).toBe("Updated 2m ago");
     expect(resetLabel(local.windows[0], browser)).toBe("Resets in 1h 0m");
   });
@@ -153,6 +182,7 @@ describe("Plan usage scheduling", () => {
     const usage = answer({ expiresAt: 1_000 });
     expect(nextUsageDelay({ usage, failed: false, lastAttemptAt: 0 }, 50_000)).toBe(0);
     expect(nextUsageDelay({ usage: answer({ expiresAt: 100_000 }), failed: false, lastAttemptAt: 0 }, 50_000)).toBe(50_000 + USAGE_MARGIN_MS);
+    expect(nextUsageDelay({ usage: answer({ expiresAt: 40_000 }), failed: false, lastAttemptAt: 0 }, 30_000)).toBe(10_000 + USAGE_MARGIN_MS);
   });
   it("never asks again sooner than the minimum gap, even if the cache already expired", () => {
     expect(nextUsageDelay({ usage: answer({ expiresAt: 0 }), failed: false, lastAttemptAt: 10_000 }, 10_000)).toBe(USAGE_MIN_GAP_MS);

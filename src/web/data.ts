@@ -8,7 +8,10 @@ import { SessionStore } from "../sessions/store.js";
 import { claudeSessionId } from "../sessions/store-support.js";
 import { readHistoryPage, HistoryReadError } from "../sessions/history-reader.js";
 import { isGroupSessionKey, legacySessionKeysForBinding, normalizeImessageHandle, parseRawSessionKey, taskIdFromSessionKey } from "../sessions/keys.js";
-import { readSubsessionTitles } from "../agent/subsessions/store.js";
+import { readSubsessionParents, readSubsessionTitles } from "../agent/subsessions/store.js";
+import { groupPolicyEntrySchema } from "../config-group-policies.js";
+import { isRecord } from "../is-record.js";
+import { groupSpending } from "../permissions/group-policy.js";
 import { webSessionId } from "./owner.js";
 import { imageSessionSegment, isImageFiledFor } from "../channels/imageStore.js";
 import { MAX_STORED_FILE_BYTES } from "../channels/inbound-storage.js";
@@ -33,10 +36,10 @@ import { isPdfBytes, openShelfFile, readShelf, readShelfFile, shelfKind, ShelfUn
 import { LedgerReader } from "../usage/ledger-reader.js";
 import { PublicMemoryMarks } from "../memory/public-marks.js";
 import { buildCostReport, DEFAULT_RANGE_DAYS, MAX_RANGE_DAYS, type SessionLabel } from "../usage/cost-report.js";
-import { addDays, daysBetween, isCalendarDate, localParts, systemTimeZone } from "../usage/local-time.js";
+import { addDays, daysBetween, isCalendarDate, localParts } from "../usage/local-time.js";
 import { usageDataDir } from "../usage/dir.js";
 import { readLatestLimitSample } from "../usage/limits-log.js";
-import { findPersonByName, loadPeople, personTimeZone } from "../people.js";
+import { ownerTimeZone } from "../usage/owner-zone.js";
 import type { WebCost, WebMachineSession, WebSkillsLive, WebSkillsView } from "./protocol.js";
 import { readSkillsFromDisk, workspaceSkillsDir } from "../workspace/skills-dir.js";
 
@@ -301,15 +304,7 @@ export class WebData {
    * edited because he travelled moves the days at once.
    */
   ownerTimeZone(): string {
-    const { owner, workspaceDir } = this.options;
-    if (owner && workspaceDir) {
-      try {
-        const people = loadPeople({ includePrivate: false, dirs: { publicDir: join(workspaceDir, "memory", "people"), privateDir: join(workspaceDir, "memory", "private", "people") } });
-        const zone = personTimeZone(findPersonByName(people, owner.name) ?? (owner.displayName ? findPersonByName(people, owner.displayName) : undefined));
-        if (zone) return zone;
-      } catch { /* fall back */ }
-    }
-    return systemTimeZone();
+    return ownerTimeZone(this.options.owner, this.options.workspaceDir);
   }
 
   /** Fill the ledger cache with the last 13 month files (the default view and its year); never throws. */
@@ -326,7 +321,7 @@ export class WebData {
    * last 30 days). Reads the usage ledger through a per-file cache (see
    * LedgerReader), so a repeat request reads only rows appended since.
    */
-  cost(query: { from?: string | null; to?: string | null; top?: string | null }, now = Date.now()): WebCost {
+  async cost(query: { from?: string | null; to?: string | null; top?: string | null }, now = Date.now()): Promise<WebCost> {
     if (!this.options.tomoHome) throw new WebError(503, "cost_unavailable");
     const timeZone = this.ownerTimeZone();
     const today = localParts(now, timeZone).date;
@@ -376,7 +371,34 @@ export class WebData {
       windows: sample.windows.map(({ window, label, group, scoped, percent, resetsAt, status }) =>
         ({ window, label, group, scoped, percent, resetsAt, status })),
     } : null;
-    return buildCostReport(this.ledger, { from, to, timeZone, now, top, describeSession, limits });
+    // Spend by group: its own conversation and the sub-sessions it owns (read once per report, best-effort).
+    let taskParents: Map<string, string> | undefined;
+    const groupOf = (key: string): string | undefined => {
+      if (isGroupSessionKey(key)) return key;
+      const taskId = taskIdFromSessionKey(key);
+      if (!taskId) return undefined;
+      taskParents ??= readSubsessionParents(this.options.cronDbPath ?? join(this.options.tomoHome!, "data", "tomo.db"));
+      const parent = taskParents.get(taskId);
+      return parent !== undefined && isGroupSessionKey(parent) ? parent : undefined;
+    };
+    const dailyBudgets = await this.groupDailyBudgets();
+    return buildCostReport(this.ledger, { from, to, timeZone, now, top, describeSession, limits, groupOf, dailyBudgets });
+  }
+
+  /** Each group's `budget.dailyUsd` in the saved config.json, as the daemon reads it; none when it can't be read. */
+  private async groupDailyBudgets(): Promise<Map<string, number>> {
+    const budgets = new Map<string, number>();
+    let value: Record<string, unknown> | null;
+    try { value = (await this.config?.read())?.value ?? null; } catch { return budgets; }
+    const policies = value?.groupPolicies;
+    if (!isRecord(policies)) return budgets;
+    for (const [key, raw] of Object.entries(policies)) {
+      const entry = groupPolicyEntrySchema.safeParse(raw);
+      if (!entry.success) continue;
+      const { dailyUsd } = groupSpending(key, { groupPolicies: { [key]: entry.data } });
+      if (dailyUsd !== undefined) budgets.set(key, dailyUsd);
+    }
+    return budgets;
   }
 
   /**

@@ -80,6 +80,11 @@ What one group may do, in one place (set it here, or in the web UI under Study â
 | `privateMemory` | `"blocked"`: no file tool, shell command, prompt or memory tool of the group reaches it. **An MCP server you open in `mcpServers` is not covered**; `"not-loaded"`: left out of the prompt and refused by the tools, but something else you allowed could read it; `"open"` | `"blocked"` |
 | `outside` | a request for something the policy does not cover: `"ask"` you, or `"refuse"` it without asking | `"ask"` |
 | `subsessions` | the group's own chat may start background tasks (sub-sessions) and manage its own; each task gets the group's limits, never more. See [below](#background-tasks-in-a-group-subsessions) | `false` (preset `owner` has them) |
+| `tomoTools.deny` | Tomo's own tools turned off for the group, by name (`["send_message", "task_spawn"]`); see [below](#tomos-own-tools-and-file-writes-tomotools-filewrite) | none |
+| `fileWrite` | `false`: the file tools may not write or edit, and the sandboxed shell writes only its temp folder | `true` |
+| `memory.visible`, `memory.core` | the shared memory folders the group sees, and whether `MEMORY.md` is one of them; see [below](#shared-memory-memory) | all of memory, `MEMORY.md` included |
+| `budget.dailyUsd` | what the group may spend in a day, in US dollars; see [below](#spending-budget-model) | no limit |
+| `model` | the model the group runs on, a Claude alias or id | Tomo's `model` |
 
 > [!WARNING]
 > **`privateMemory: "blocked"` does not hold an MCP server you open to the group.** A server runs outside the sandbox with your access, and nothing else in the policy holds it either: one that can read files can read private memory for the group, and one that reads mail or controls the screen does that for it too. Opening a weather server to a blocked group is fine, so Tomo does not refuse the two together; what a server can do is yours to judge.
@@ -90,8 +95,9 @@ What one group may do, in one place (set it here, or in the web UI under Study â
 | `work` | `sandboxed`, for a group that works in directories you list in `files.write`; refused without one | sandboxed | off | blocked |
 | `unsandboxed` | `groupSandbox` with `unsandboxed: true` | unsandboxed | on | not-loaded |
 | `owner` | `groupFullAccess` | unsandboxed | on | open |
+| `qa` | `sandboxed` for a group that only asks and gets answers: `shell: "off"`, `outside: "refuse"`, `fileWrite: false`, and Tomo's tools that act beyond the chat turned off (a message to another chat, an edit, unsend or reaction, which can name a message in any chat, a schedule made or removed, a to-do, a memory or people write, a task) | off | off | blocked |
 
-`owner` stands alone: no other setting can go with it, and no other setting reaches `"open"`.
+`owner` stands alone: no other setting can go with it but `budget` and `model`, and no other setting reaches `"open"`.
 
 ### MCP servers in groups
 
@@ -130,6 +136,34 @@ What a task started there may do:
 
 **When it counts.** Turned on, the tools are there from the group's next message (its conversation is resumed with the new tool list). Turned off, every call is refused from the next one, and the group's tasks already running go on to their report with the stricter limits below.
 
+### Tomo's own tools and file writes (`tomoTools`, `fileWrite`)
+
+```json
+{ "groupPolicies": { "telegram:-1001234567890": { "tomoTools": { "deny": ["send_message", "task_spawn"] }, "fileWrite": false } } }
+```
+
+A tool in `tomoTools.deny` is left out of the group's tool list, so the model does not see it, and a call to it is refused anyway (a turn several chats share, a conversation resumed from before the change). The names are those of Tomo's own `tomo-internal` tools; a name that is not one of them is refused by the check, so a typo cannot leave a tool on. Preset `qa` turns off a fixed set (above); `tomoTools.deny` beside it replaces that set, and `"deny": []` turns them all back on.
+
+`fileWrite: false` refuses Write, Edit and NotebookEdit everywhere, and leaves the sandboxed shell only the group's temp folder to write. It cannot go with a `files.write` directory or an unsandboxed shell. Both settings apply from the group's next message (its conversation is resumed with the new tool list).
+
+### Shared memory (`memory`)
+
+```json
+{ "groupPolicies": { "telegram:-1001234567890": { "memory": { "visible": ["work/", "projects/garden/"], "core": false } } } }
+```
+
+`memory.visible` lists folders under `memory/`, written relative to it; the group sees those and its own folder under `memory/groups/`, nothing else of shared memory. `memory.core: false` takes `MEMORY.md` away too. What is not visible is left out of the memory index in the prompt, refused by the memory tools, the file tools and the sandboxed shell (the sandbox denies it to reads), and people records are hidden. Private memory and other groups' folders cannot be named: they have their own rules. A limit here cannot go with an unsandboxed shell or `localhost`, which would read around it. A group that has one is not summoned: `/summon` says so, since your session's prompt holds all of memory, and a summon from before the limit ends at the group's next message, which goes to its own chat's session.
+
+### Spending (`budget`, `model`)
+
+```json
+{ "groupPolicies": { "telegram:-1001234567890": { "budget": { "dailyUsd": 2 }, "model": "sonnet" } } }
+```
+
+`budget.dailyUsd` caps what the group's own chat and the background tasks it started spend in a day, from midnight to midnight in your time zone (the person record's, or the machine's). Spend is the usage ledger's estimate at list price, as the Cost page shows it (the page lists each group's spend, today and over the period, beside its budget). Once over, the next message gets one fixed short line ("This chat has used up today's allowance. I'll be back tomorrow.") and you get one private notice; every other message that day is recorded and left unanswered, and nothing is said twice, a restart included. A turn already running finishes, and so do background tasks already started (their reports still come back); a scheduled job of the group is skipped until the next day. A summoned group's turns run in your own conversation and count as yours, not the group's. If the ledger cannot be read, the day counts as spent.
+
+`model` is the model the group runs on unless someone sets one in it with `/model`; `/status` and `/model` show it. An idle conversation picks a change up at its next message. Both settings go with any preset, `owner` too, and are not access: the web page saves them without asking.
+
 **Settings that make each other untrue are refused**, with the two named and what to change:
 
 | Refused | Because |
@@ -143,6 +177,8 @@ What a task started there may do:
 | `files.deny` over Tomo's memory | the prompt and the memory tools carry it, not files. Keep it under `memory/private/` |
 | `files.deny` over Tomo's prompt files or `.claude/` in the workspace | they are loaded into every conversation |
 | `files.deny` through a symbolic link | the group might be able to remove the link, and the deny with it. Name the real path |
+| `fileWrite: false` with a `files.write` directory or an unsandboxed shell | the directory could not be written; that shell writes anything |
+| `memory.visible` or `memory.core: false` with an unsandboxed shell or `localhost` | each reads all of memory |
 
 **Directories that cannot be listed.** Judged by where the path really leads (links followed, case ignored), when the config is read and again on every call, so a link changed later opens nothing:
 

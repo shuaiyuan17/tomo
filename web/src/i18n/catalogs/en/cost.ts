@@ -62,6 +62,10 @@ export const cost = {
     taskRelay: "{{turns}} · {{relay}} from the main conversation",
     tasksUnattributed: "{{cost}} of the main conversation's turns for sub-sessions were for several at once, or are from before turns named their task; that is in the total, not under one task.",
     tasksMore_one: "Show {{count}} more", tasksMore_other: "Show {{count}} more", tasksLess: "Show fewer",
+    groups: "Groups", groupsLabel: "Cost by group",
+    groupsNote: "Each group's own conversation and the sub-sessions it owns.",
+    groupToday: "{{turns}} · today {{today}}", groupBudget: "{{turns}} · today {{today}} of {{limit}}",
+    groupOver: "{{turns}} · today {{today}} of {{limit}}, used up",
     runs_one: "{{count}} run", runs_other: "{{count}} runs", runsEach_one: "{{count}} run · {{each}} each", runsEach_other: "{{count}} runs · {{each}} each",
   },
 } as const;

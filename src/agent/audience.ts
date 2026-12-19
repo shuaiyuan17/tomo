@@ -143,6 +143,18 @@ export interface OwnerTurnMessage {
 }
 
 /**
+ * Who sent one inbound message, as tomo resolved it: the channel and the
+ * sender id the channel gave (never anything from the message's text), and
+ * the person the people registry binds that handle to, if any. What an MCP
+ * server that opted in is told on each call (`tomo/sender`).
+ */
+export interface TurnSender {
+  channel: string;
+  id: string;
+  person?: string;
+}
+
+/**
  * Which turns are live on which session, and therefore what a session-scoped
  * MCP tool should be judged against right now.
  *
@@ -168,6 +180,8 @@ export class TurnAudienceRegistry {
   private origins = new Map<number, TurnOrigin[]>();
   /** The owner's own messages each live turn carries (inbound turns only). */
   private owner = new Map<number, OwnerTurnMessage[]>();
+  /** Who sent each live turn's messages, one per message (inbound turns only). */
+  private senders = new Map<number, TurnSender[]>();
   /**
    * Background turns running a memory job (the rollup nudge that carries the
    * daily pass or the weekly upkeep), per session: id → the ledger origin
@@ -176,6 +190,8 @@ export class TurnAudienceRegistry {
    * would read as unattributable.
    */
   private memoryRuns = new Map<string, Map<number, string>>();
+  /** Turns nobody sent (a cron job, a heartbeat, continuity), per session: while one runs, the session's turns have no sole sender. */
+  private unsent = new Map<string, Set<number>>();
   private nextId = 1;
 
   /** `onBegin`: told of each turn as it is registered. */
@@ -184,9 +200,10 @@ export class TurnAudienceRegistry {
   /** Register a turn. Returns the id to pass to `end`. `origins`: the chat of
    *  each inbound message, for a turn the owner (or a group) is typing in.
    *  `ownerMessages`: the owner's own messages in it (private DM ones only). */
-  begin(sessionKey: string, audiences: readonly string[] | undefined, origins?: readonly TurnOrigin[], ownerMessages?: readonly OwnerTurnMessage[]): number {
+  begin(sessionKey: string, audiences: readonly string[] | undefined, origins?: readonly TurnOrigin[], ownerMessages?: readonly OwnerTurnMessage[], senders?: readonly TurnSender[]): number {
     this.onBegin?.(sessionKey, audiences);
     const id = this.nextId++;
+    if (senders?.length) this.senders.set(id, senders.map((s) => ({ ...s })));
     if (origins?.length) this.origins.set(id, origins.map((o) => ({ ...o })));
     if (ownerMessages?.length) this.owner.set(id, ownerMessages.map((m) => ({ ...m })));
     let turns = this.live.get(sessionKey);
@@ -209,6 +226,7 @@ export class TurnAudienceRegistry {
 
   end(sessionKey: string, id: number): void {
     this.origins.delete(id);
+    this.senders.delete(id);
     this.owner.delete(id);
     const turns = this.live.get(sessionKey);
     if (!turns) return;
@@ -237,6 +255,31 @@ export class TurnAudienceRegistry {
   }
 
   /**
+   * The one person who sent every message of the turns live on this session,
+   * or undefined. Undefined when no turn is live (a cron job, a heartbeat, a
+   * task: nobody sent anything), when a live turn registered no senders (a
+   * delegated or background turn), when the messages came from more than one
+   * sender, and when any live turn's audience is not the session's own (a
+   * summoned group on the owner's DM, a mixed batch). The union-of-live-turns
+   * rule again: concurrent turns that disagree give nobody.
+   */
+  soleSender(sessionKey: string): TurnSender | undefined {
+    const turns = this.live.get(sessionKey);
+    if (!turns || turns.size === 0) return undefined;
+    if (this.unsent.get(sessionKey)?.size) return undefined;
+    const own = sessionKey.startsWith("dm:") ? "dm" : sessionKey;
+    const all: TurnSender[] = [];
+    for (const [id, audiences] of turns) {
+      if (audiences.some((a) => a !== own)) return undefined;
+      const senders = this.senders.get(id);
+      if (!senders) return undefined;
+      all.push(...senders);
+    }
+    const distinct = new Set(all.map((s) => `${s.channel}\u0000${s.id}\u0000${s.person ?? ""}`));
+    return distinct.size === 1 ? { ...all[0]! } : undefined;
+  }
+
+  /**
    * The owner's own messages in the turns live on this session, oldest first.
    * Empty unless the session's live turns are the owner's own (the same
    * fail-closed rule as `isOwnAudienceTurn`: never while a summoned group or
@@ -249,6 +292,22 @@ export class TurnAudienceRegistry {
     const all: OwnerTurnMessage[] = [];
     for (const id of turns.keys()) all.push(...(this.owner.get(id) ?? []).map((m) => ({ ...m })));
     return all.sort((a, b) => a.at - b.at);
+  }
+
+  /** A turn nobody sent runs on this session until {@link endUnsent}: {@link soleSender} names nobody meanwhile. */
+  beginUnsent(sessionKey: string): number {
+    const id = this.nextId++;
+    let ids = this.unsent.get(sessionKey);
+    if (!ids) this.unsent.set(sessionKey, ids = new Set());
+    ids.add(id);
+    return id;
+  }
+
+  endUnsent(sessionKey: string, id: number): void {
+    const ids = this.unsent.get(sessionKey);
+    if (!ids) return;
+    ids.delete(id);
+    if (ids.size === 0) this.unsent.delete(sessionKey);
   }
 
   /**

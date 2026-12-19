@@ -17,7 +17,38 @@
 export type PolicyShell = "off" | "sandboxed" | "unsandboxed";
 export type PolicyPrivateMemory = "blocked" | "not-loaded" | "open";
 export type PolicyOutside = "ask" | "refuse";
-export type GroupPolicyPreset = "sandboxed" | "work" | "unsandboxed" | "owner";
+export type GroupPolicyPreset = "sandboxed" | "work" | "unsandboxed" | "owner" | "qa";
+
+/**
+ * Tomo's own tools a policy may turn off (`tomoTools.deny`): every tool the
+ * `tomo-internal` server can give a group's session, by name. A name not here
+ * is refused by the check, so a typo cannot leave a tool on in silence
+ * (`tests/group-tomo-tools.test.ts` holds this list to what the server builds).
+ */
+export const TOMO_TOOL_NAMES = [
+  "list_sessions", "send_message", "rename_group_chat", "react_to_message", "edit_message", "unsend_message",
+  "schedule_create", "schedule_list", "schedule_enable", "schedule_remove",
+  "todo_add", "todo_list", "todo_resolve",
+  "memory_list", "memory_read", "memory_search", "memory_write", "memory_str_replace", "memory_append", "memory_move", "memory_delete",
+  "task_spawn", "task_status", "task_cancel", "task_message", "task_compact", "task_done", "task_needs_owner",
+  "pet_status", "pet_hatch", "pet_feed", "pet_play", "pet_sleep",
+  "lcm_rollup", "lcm_prune", "list_people", "upsert_person", "recall_conversation",
+  "request_permission", "request_credential",
+] as const;
+export type TomoToolName = (typeof TOMO_TOOL_NAMES)[number];
+
+/**
+ * What preset `qa` turns off: everything that acts beyond answering in the
+ * chat. Starting a task (the owner's quota), a message to another chat, an
+ * edit, unsend or reaction (they can name a message in any chat), a schedule
+ * made, turned on or removed, a to-do, a memory or people write.
+ */
+export const QA_DENIED_TOMO_TOOLS: readonly TomoToolName[] = [
+  "send_message", "rename_group_chat", "edit_message", "unsend_message", "react_to_message",
+  "schedule_create", "schedule_enable", "schedule_remove", "todo_add", "todo_resolve",
+  "memory_write", "memory_str_replace", "memory_append", "memory_move", "memory_delete",
+  "task_spawn", "task_message", "task_cancel", "task_compact", "upsert_person",
+];
 
 /** Every setting of a group, decided. */
 export interface PolicySettings {
@@ -34,6 +65,16 @@ export interface PolicySettings {
   mcpServers: "all" | string[];
   /** The group's own chat may start and manage sub-sessions, which work within the group's limits (permissions/group-policy.ts). */
   subsessions: boolean;
+  /** Tomo's own tools turned off: not offered to the session, and refused if called. */
+  tomoToolsDeny: string[];
+  /** The file tools may write (Write, Edit, NotebookEdit); false also leaves the sandboxed shell only its temp directory to write. */
+  fileWrite: boolean;
+  /**
+   * The shared memory the group sees (`memory`): `visible`, the folders under
+   * memory/ (as written, without a trailing slash), or `"all"` as today; and
+   * whether MEMORY.md is in it. Its own folder under groups/ always is.
+   */
+  memory: { visible: "all" | string[]; core: boolean };
 }
 
 /** One group's entry, as written: a preset, settings over it, or both. */
@@ -47,14 +88,25 @@ export interface GroupPolicyEntry {
   outside?: PolicyOutside;
   mcpServers?: string[];
   subsessions?: boolean;
+  /** Names the check holds to {@link TOMO_TOOL_NAMES}. */
+  tomoTools?: { deny?: string[] };
+  fileWrite?: boolean;
+  memory?: { visible?: string[]; core?: boolean };
+  /**
+   * Spending, not access: what the group may spend in a day (estimated at list
+   * price, the owner's day), past which it gets one short reply and no turn.
+   */
+  budget?: { dailyUsd?: number };
+  /** The model the group runs on when no `/model` has been set in it: a Claude alias or id. */
+  model?: string;
   /** "Always allow" records by grant id. Provenance only; the paths in `files` are what counts. */
   grants?: Record<string, { path: string; access: "read" | "write"; requestId?: string; at?: string }>;
   /** Never in the file (its schema refuses it): set at a start when a deny could not be held (config-group-policies.ts). No shell, no file tools. */
   closed?: boolean;
 }
 
-const BOXED = { shell: "sandboxed", localhost: false, apps: false, privateMemory: "blocked", outside: "ask", subsessions: false } as const;
-const OPEN = { shell: "unsandboxed", localhost: true, apps: true, outside: "ask" } as const;
+const BOXED = { shell: "sandboxed", localhost: false, apps: false, privateMemory: "blocked", outside: "ask", subsessions: false, tomoToolsDeny: [], fileWrite: true } as const;
+const OPEN = { shell: "unsandboxed", localhost: true, apps: true, outside: "ask", tomoToolsDeny: [], fileWrite: true } as const;
 
 /**
  * - `sandboxed`: a group with no setting at all. Also what an entry without a
@@ -63,12 +115,16 @@ const OPEN = { shell: "unsandboxed", localhost: true, apps: true, outside: "ask"
  *   lists. It opens none by itself, and is refused without one.
  * - `unsandboxed`: `groupSandbox`'s `unsandboxed`. Full trust in the shell.
  * - `owner`: `groupFullAccess`. The owner's equal.
+ * - `qa`: a group that only asks and is answered: no shell, no file writes,
+ *   requests outside the policy refused, and {@link QA_DENIED_TOMO_TOOLS} off.
+ *   Its settings can be set over it like any preset's.
  */
-export const GROUP_POLICY_PRESETS: Readonly<Record<GroupPolicyPreset, Omit<PolicySettings, "files" | "mcpServers">>> = {
+export const GROUP_POLICY_PRESETS: Readonly<Record<GroupPolicyPreset, Readonly<Omit<PolicySettings, "files" | "mcpServers" | "tomoToolsDeny" | "memory">> & { tomoToolsDeny: readonly string[] }>> = {
   sandboxed: BOXED,
   work: BOXED,
   unsandboxed: { ...OPEN, privateMemory: "not-loaded", subsessions: false },
   owner: { ...OPEN, privateMemory: "open", subsessions: true },
+  qa: { ...BOXED, shell: "off", outside: "refuse", fileWrite: false, tomoToolsDeny: QA_DENIED_TOMO_TOOLS },
 };
 
 /** The entry's settings: its preset's, with what it sets itself on top. */
@@ -84,11 +140,49 @@ export function policySettings(entry: GroupPolicyEntry): PolicySettings {
     outside: entry.outside ?? base.outside,
     mcpServers: shell === "unsandboxed" ? "all" : [...(entry.mcpServers ?? [])],
     subsessions: entry.subsessions ?? base.subsessions,
+    tomoToolsDeny: [...new Set(entry.tomoTools?.deny ?? base.tomoToolsDeny)],
+    fileWrite: entry.fileWrite ?? base.fileWrite,
+    memory: {
+      visible: entry.memory?.visible === undefined ? "all" : [...new Set(entry.memory.visible.map(memoryFolderName))],
+      core: entry.memory?.core ?? true,
+    },
   };
 }
 
+/** A folder of `memory.visible` as it is compared: `work/` and `work` are one. */
+export function memoryFolderName(folder: string): string {
+  return folder.replace(/\/+$/, "");
+}
+
+/** Folders under memory/ that no `memory.visible` may name: private memory, and every group's folder (a group always sees its own). */
+const UNNAMEABLE_MEMORY = ["private", "groups"];
+
+/** What is wrong with one folder of `memory.visible`, or null. */
+function memoryFolderProblem(folder: string): PolicyProblem | null {
+  const problem = (code: string, message: string): PolicyProblem => ({ code, settings: ["memory"], path: folder, message: `memory.visible: ${JSON.stringify(folder)} ${message}` });
+  const name = memoryFolderName(folder);
+  const parts = name.split("/");
+  if (name === "" || name.startsWith("/") || name.startsWith("~") || /[\\\p{C}]/u.test(name) || parts.some((p) => p === "" || p === "." || p === ".." || p.startsWith("."))) {
+    return problem("memory_folder", "is not a folder under memory/: write it relative to memory/, like \"work/\"");
+  }
+  if (/^memory$/i.test(parts[0]!)) return problem("memory_folder", `is written with memory/ in front: write ${JSON.stringify(parts.slice(1).join("/") + "/")}`);
+  if (UNNAMEABLE_MEMORY.includes(parts[0]!.toLowerCase())) return problem("memory_closed", "is private memory or a group's folder, which no policy opens (a group always sees its own folder); remove it");
+  return null;
+}
+
 export type PolicySettingName =
-  | "preset" | "files.read" | "files.write" | "files.deny" | "shell" | "localhost" | "apps" | "privateMemory" | "outside" | "mcpServers" | "subsessions";
+  | "preset" | "files.read" | "files.write" | "files.deny" | "shell" | "localhost" | "apps" | "privateMemory" | "outside" | "mcpServers" | "subsessions"
+  | "tomoTools" | "fileWrite" | "memory" | "budget" | "model";
+
+/**
+ * A model `/model` takes for a Claude session: an alias or a model id, never a
+ * `provider/model` id. The same pattern as models.ts (this file imports
+ * nothing; tests/group-budget.test.ts holds the two together).
+ */
+export const POLICY_MODEL_RE = /^[a-z0-9][a-z0-9._:-]*(?:\[[a-z0-9_-]+\])?$/i;
+
+/** The highest `budget.dailyUsd` taken: past it a typo (an extra zero or three) is likelier than a wish. */
+export const MAX_DAILY_USD = 10_000;
 
 export interface PolicyProblem {
   /** Stable: a UI can look up its own words by it. */
@@ -281,14 +375,23 @@ export function groupPolicyProblems(entry: GroupPolicyEntry, places: PolicyPlace
     `${name} ${JSON.stringify(s[name])}${entry[name] === undefined ? (entry.preset ? ` (from preset "${entry.preset}")` : " (the default)") : ""}`;
   const conflict = (code: string, a: PolicySettingName, b: PolicySettingName, message: string) => out.push({ code, settings: [a, b], message });
 
+  // Spending and the model are no limit on access: an owner's equal takes them too.
+  const daily = entry.budget?.dailyUsd;
+  if (daily !== undefined && !(Number.isFinite(daily) && daily > 0 && daily <= MAX_DAILY_USD)) {
+    out.push({ code: "budget_amount", settings: ["budget"], message: `budget.dailyUsd: ${JSON.stringify(daily)} is not an amount from more than 0 to ${MAX_DAILY_USD} US dollars` });
+  }
+  if (entry.model !== undefined && !POLICY_MODEL_RE.test(entry.model.trim())) {
+    out.push({ code: "model_unknown", settings: ["model"], message: `model: ${JSON.stringify(entry.model)} is not a Claude model or alias (like "sonnet" or "claude-sonnet-4-6"); fix the name or remove model` });
+  }
+
   if (entry.preset === "owner") {
-    const set = (["files", "shell", "localhost", "apps", "privateMemory", "outside", "mcpServers", "subsessions"] as const).find((name) => entry[name] !== undefined);
+    const set = (["files", "shell", "localhost", "apps", "privateMemory", "outside", "mcpServers", "subsessions", "tomoTools", "fileWrite", "memory"] as const).find((name) => entry[name] !== undefined);
     if (set) {
       const name: PolicySettingName = set === "files" ? "files.read" : set;
-      return [{ code: "owner_alone", settings: ["preset", name],
+      return [...out, { code: "owner_alone", settings: ["preset", name],
         message: `preset "owner" and ${set}: the owner's equal has no limits to set. Remove ${set}, or choose another preset` }];
     }
-    return [];
+    return out;
   }
   if (s.privateMemory === "open") {
     conflict("open_needs_owner", "privateMemory", "preset", `privateMemory "open" comes only with preset "owner". Use that preset alone, or set privateMemory to "blocked" or "not-loaded"`);
@@ -326,6 +429,26 @@ export function groupPolicyProblems(entry: GroupPolicyEntry, places: PolicyPlace
   }
   if (s.shell === "sandboxed" && s.localhost && s.files.deny.length > 0) {
     conflict("localhost_deny", "files.deny", "localhost", `files.deny conflicts with ${value("localhost")}: a service on this machine runs outside the sandbox and can read a denied directory for the group. Set localhost to false, or remove files.deny`);
+  }
+  if (!s.fileWrite && s.files.write.length > 0) {
+    conflict("filewrite_write", "files.write", "fileWrite", `files.write conflicts with fileWrite false: a directory to write in, and no way to write. Remove files.write, or set fileWrite to true`);
+  }
+  if (!s.fileWrite && unsandboxed) {
+    conflict("filewrite_unsandboxed", "fileWrite", "shell", `fileWrite false conflicts with ${value("shell")}: that shell writes any file. Set shell to "sandboxed" or "off", or fileWrite to true`);
+  }
+  if (s.memory.visible !== "all" || !s.memory.core) {
+    const limited = s.memory.visible !== "all" ? "memory.visible" : "memory.core false";
+    if (unsandboxed) conflict("memory_unsandboxed", "memory", "shell", `${limited} conflicts with ${value("shell")}: that shell reads all of memory. Set shell to "sandboxed" or "off", or remove memory`);
+    if (s.localhost) conflict("memory_localhost", "memory", "localhost", `${limited} conflicts with ${value("localhost")}: a service on this machine runs outside the sandbox and can read memory for the group. Set localhost to false, or remove memory`);
+    for (const folder of entry.memory?.visible ?? []) {
+      const problem = memoryFolderProblem(folder);
+      if (problem) out.push(problem);
+    }
+  }
+  for (const name of entry.tomoTools?.deny ?? []) {
+    if (!(TOMO_TOOL_NAMES as readonly string[]).includes(name)) {
+      out.push({ code: "tomo_tool_name", settings: ["tomoTools"], message: `tomoTools.deny: ${JSON.stringify(name)} is not one of Tomo's own tools; remove it or fix the name` });
+    }
   }
   if (entry.preset === "work" && s.files.write.length === 0) {
     conflict("work_needs_directory", "preset", "files.write", `preset "work" opens no directory by itself: list the project directories in files.write`);

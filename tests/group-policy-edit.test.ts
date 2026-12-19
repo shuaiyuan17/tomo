@@ -296,6 +296,13 @@ describe("a move from the older settings", () => {
     expect(read()).toEqual(before);
   });
 
+  it("names the setting a malformed new key is under, not the preset", () => {
+    for (const [entry, setting] of [[{ tomoTools: { deny: "send_message" } }, "tomoTools"], [{ fileWrite: "no" }, "fileWrite"], [{ memory: { visible: "work" } }, "memory"], [{ budget: { dailyUsd: "5" } }, "budget"], [{ model: 5 }, "model"]] as const) {
+      put({ groupPolicies: { [GROUP]: entry } });
+      expect(state().problems, setting).toMatchObject([{ code: "shape", settings: [setting] }]);
+    }
+  });
+
   it("takes nothing out of older settings it cannot read", () => {
     const before = { groupSandbox: { groups: { [GROUP]: { extraRead: "~/books" } } } };
     put(before);

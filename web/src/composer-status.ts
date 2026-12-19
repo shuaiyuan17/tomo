@@ -115,12 +115,19 @@ export function resetsIn(resetsAt: number | undefined, now: number): string {
   return i18n.t("chat:limit.inDays", { count: Math.round(minutes / 1440) });
 }
 /** The live rate-limit line for the Plan usage card; "" while all is well. `shift`: daemon clock → local. */
-export function rateLimitNotice(limit: WebRateLimit | undefined, now: number): string {
+/**
+ * `bare`: the percentage and the reset time are left out, because a bar
+ * beside it already says them (the Plan usage card): the line and the bar are
+ * two readings taken at different times, and would show two numbers for one
+ * limit.
+ */
+export function rateLimitNotice(limit: WebRateLimit | undefined, now: number, bare = false): string {
   if (!limit || limit.status === "allowed") return "";
   // i18n-dynamic: chat:limit.*
   const name = i18n.t(((limit.limit && LIMIT_NAMES[limit.limit]) || "chat:limit.usage") as "chat:limit.usage");
   const reset = resetsIn(limit.resetsAt, now);
   const parts: string[] = [limit.status === "rejected" ? i18n.t("chat:limit.reached", { name }) : i18n.t("chat:limit.almost", { name })];
+  if (bare) return parts[0]!;
   if (limit.status !== "rejected" && limit.utilization !== undefined) parts.push(`${limit.utilization}%`);
   if (reset) parts.push(i18n.t("chat:limit.resets", { when: reset }));
   return parts.join(" · ");

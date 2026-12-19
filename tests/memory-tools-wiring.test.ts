@@ -40,6 +40,8 @@ function server(key: string, barred: () => boolean, steering?: () => string, par
     ownToolRefusal: () => null,
     scopedCallerKey: (k: string) => steering?.() ?? k,
     fullAccessGroup: () => undefined,
+    barredGroupAccess: () => ({ memory: { visible: "all", core: true }, tomoToolsDeny: [] }),
+    taskToolsDenied: () => [],
     turnOwnerMessages: () => [],
     memoryOriginFor: () => memoryRun,
     sdkSessionIdFor: () => undefined,

@@ -9,7 +9,7 @@ import { formatRelative, formatUnit, formatUnitPair } from "./i18n/format.js";
 
 /** Asked again this long after the server's cache expires (it refreshes on that request). */
 export const USAGE_MARGIN_MS = 5_000;
-/** After a failed request to Tomo, try again this long after that attempt. */
+/** After a failed request to Tomo (no answer at all), try again this long after that attempt. */
 export const USAGE_RETRY_MS = 60_000;
 /** Never ask again sooner than this after the last attempt (no zero-delay loops). */
 export const USAGE_MIN_GAP_MS = 5_000;
@@ -39,16 +39,14 @@ export interface UsageSchedule {
   lastAttemptAt: number;
 }
 /**
- * How long until the next read, all on the local clock: the cache's expiry
- * plus a margin; after a failed request, 60 s after that attempt (so a tab
- * coming back later retries at once); never sooner than USAGE_MIN_GAP_MS
- * after the last attempt.
+ * How long until the next read, all on the local clock: when the server's
+ * cache expires, plus a margin (a failed read's too, and a 429's backoff:
+ * asking sooner would only get the same answer); when Tomo did not answer,
+ * 60 s after that attempt (so a tab coming back later retries at once); never
+ * sooner than USAGE_MIN_GAP_MS after the last attempt.
  */
 export function nextUsageDelay(schedule: UsageSchedule, now: number): number {
-  // A failed answer (any state but ok/empty) counts as a failure: retry on
-  // the 60 s rule, not at its cache expiry.
-  const failed = schedule.failed || !schedule.usage || !usageOk(schedule.usage);
-  const due = failed ? schedule.lastAttemptAt + USAGE_RETRY_MS : schedule.usage!.expiresAt + USAGE_MARGIN_MS;
+  const due = schedule.failed || !schedule.usage ? schedule.lastAttemptAt + USAGE_RETRY_MS : schedule.usage.expiresAt + USAGE_MARGIN_MS;
   return Math.max(0, due - now, schedule.lastAttemptAt + USAGE_MIN_GAP_MS - now);
 }
 
@@ -85,6 +83,16 @@ export function updatedLabel(updatedAt: number | null, now: number): string {
   // Whole minutes below an hour, whole hours above.
   const rounded = ms < 3_600_000 ? Math.floor(ms / 60_000) * 60_000 : Math.floor(ms / 3_600_000) * 3_600_000;
   return i18n.t("common:usage.updated", { when: formatRelative(-rounded, "narrow") });
+}
+
+/**
+ * The main row (5-hour or 7-day) a pushed rate limit (`five_hour`,
+ * `seven_day`, …) is about, when it has a bar; undefined for a per-model or
+ * unknown limit, whose row is folded away or not there.
+ */
+export function windowForLimit(limit: string | undefined, main: readonly WebUsageWindow[]): WebUsageWindow | undefined {
+  const group = limit === "five_hour" ? "session" : limit === "seven_day" || limit === "seven_day_overage_included" ? "weekly" : undefined;
+  return group ? main.find((w) => !w.scoped && w.group === group && w.percent !== null) : undefined;
 }
 
 /** Main rows (5-hour, 7-day) and per-model rows (shown folded). */

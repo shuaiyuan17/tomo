@@ -15,7 +15,7 @@ import { writeRestartReasonFile } from "../restart-reason.js";
 import { DEFAULT_MODEL, MODEL_ALIASES, sameModel } from "../models.js";
 import { errorDetail, mcpOAuthNextStep } from "../i18n/error-detail.js";
 import { formatDateTime, formatLocale, formatNumber, joinText, ownerT, raw, type OwnerT, type OwnerText } from "../i18n/index.js";
-import { switchSessionModel, type ModelSwitchRefusal, type ProviderModelRules } from "./model-switch.js";
+import { currentSessionModel, switchSessionModel, type ModelSwitchRefusal, type ProviderModelRules } from "./model-switch.js";
 import { buildSessionCostReport } from "../costs.js";
 import { usageDataDir } from "../usage/dir.js";
 import { log } from "../logger.js";
@@ -37,6 +37,8 @@ import { parseTodoArgs, runTodoCommand, todoUnavailable, todoUsage } from "./tod
 import { TodoStore } from "../todos/store.js";
 import { RELAUNCH_ON_EXIT_ENV } from "../startup-errors.js";
 import { inheritedEnv } from "../child-env.js";
+import { resolveGroupPolicy } from "../permissions/group-policy.js";
+import { seesAllMemory } from "../workspace/memory-index.js";
 
 /** Back up ~/.tomo/config.json before a programmatic rewrite. */
 export { backupConfigFile } from "./model-switch.js";
@@ -87,6 +89,8 @@ export interface ChatCommandDeps {
   sendToOwnerDm(owner: OwnerConfig, text: OwnerText): Promise<boolean>;
   /** The todo store `/todo` reads and writes (tests); defaults to `<tomoHome>/data/todos`. */
   todoStore?: () => TodoStore;
+  /** Read `groupPolicies` from the file again, as the guards do before they ask (sandbox-reload.ts). */
+  refreshPolicies: () => void;
 }
 
 /**
@@ -240,7 +244,7 @@ export class ChatCommandHandler {
       }
       const arg = args?.trim();
       if (!arg) {
-        const current = this.deps.modelOverrides.get(key) ?? config.model;
+        const current = currentSessionModel(this.deps.modelOverrides, key);
         const lines = [t("model.current", { model: current })];
         for (const [shortName, fullName] of Object.entries(MODEL_ALIASES)) {
           lines.push(sameModel(fullName, current) ? t("model.aliasActive", { alias: shortName, model: fullName }) : t("model.alias", { alias: shortName, model: fullName }));
@@ -355,7 +359,7 @@ export class ChatCommandHandler {
     }
 
     if (command === "status") {
-      const model = this.deps.modelOverrides.get(key) ?? config.model;
+      const model = currentSessionModel(this.deps.modelOverrides, key);
       const session = this.deps.sessions.get(key);
       const entry = this.deps.sessions.getEntry(key);
 
@@ -566,6 +570,15 @@ export class ChatCommandHandler {
     if (this.deps.providerModels?.servesSummons?.() !== true && this.deps.providerModels?.sessionOn(dmSessionKeyForIdentity(identity.name))) {
       log.info({ channel: channel.name, chatId, identity: identity.name }, "/summon refused (the owner's conversation runs on OpenCode)");
       await this.reply(channel, chatId, t("summon.otherRuntime"));
+      return;
+    }
+
+    // The owner's DM shows a group all of shared memory (its shared prompt):
+    // a group whose policy opens only part of it is not summoned there.
+    this.deps.refreshPolicies();
+    if (!seesAllMemory(resolveGroupPolicy(rawKey, config).barred.memory)) {
+      log.info({ channel: channel.name, chatId }, "/summon refused (the group's policy limits which memory it sees)");
+      await this.reply(channel, chatId, t("summon.memoryLimited"));
       return;
     }
 

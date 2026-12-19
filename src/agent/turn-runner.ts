@@ -461,6 +461,13 @@ export interface TurnRunnerDeps {
    *  owner (never durable: read from the task table each time), put after the
    *  memory note and ahead of the notes. */
   takeMirrorNote?(sessionKey: string): MirrorTicket | undefined;
+  /**
+   * A turn nobody sent (cron, heartbeat, continuity, a task's) is starting on
+   * the session; the returned function is called when it ends. While one
+   * runs, no turn on the session has a sole sender (TurnAudienceRegistry
+   * .beginUnsent): a member's message steered into it is not all it does.
+   */
+  beginUnsentTurn?(sessionKey: string): () => void;
   /** `told` exactly as for the memory note: the turn ran to its normal result. */
   settleMirrorNote?(ticket: MirrorTicket, told: boolean): void;
   runWithRetry(req: RunWithRetryRequest): Promise<string>;
@@ -607,6 +614,7 @@ export class TurnRunner {
     const inFlight = this.running.get(spec.key) ?? new Set<TurnSpec>();
     inFlight.add(spec);
     this.running.set(spec.key, inFlight);
+    const endUnsent = spec.source === "user" ? undefined : this.deps.beginUnsentTurn?.(spec.key);
     watchBus.publish({ type: "turn.start", sessionKey: spec.key, source: spec.source, ...(spec.requestId ? { requestId: spec.requestId } : {}) });
     let ok = false;
     let declined = false;
@@ -650,6 +658,7 @@ export class TurnRunner {
       ok = await this.handleThrownError(spec, err, stopTyping);
       return ok;
     } finally {
+      endUnsent?.();
       inFlight.delete(spec);
       if (inFlight.size === 0 && this.running.get(spec.key) === inFlight) this.running.delete(spec.key);
       if (!declined) {

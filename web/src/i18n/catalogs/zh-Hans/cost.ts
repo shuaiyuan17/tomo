@@ -63,6 +63,10 @@ export const cost = {
     taskRelay: "{{turns}} · 主对话 {{relay}}",
     tasksUnattributed: "主对话为子会话花的钱里有 {{cost}} 是同时为几个子会话的，或者来自对话还不记任务的时候；它算在总数里，不归到某一个子会话。",
     tasksMore_other: "再显示 {{count}} 个", tasksLess: "收起",
+    groups: "群", groupsLabel: "按群的费用",
+    groupsNote: "每个群自己的对话，加上它名下的子会话。",
+    groupToday: "{{turns}} · 今天 {{today}}", groupBudget: "{{turns}} · 今天 {{today}} / {{limit}}",
+    groupOver: "{{turns}} · 今天 {{today}} / {{limit}}，已用完",
     runs_other: "{{count}} 次运行", runsEach_other: "{{count}} 次运行 · 每次 {{each}}",
   },
 } satisfies Translation<typeof en>;

@@ -359,7 +359,7 @@ export async function startWebHttp(port: number, deps: HttpDependencies) {
         if (url.pathname === "/api/v1/memory/search") { json(res, 200, await required(deps.data.memory).search(url.searchParams.get("q") ?? "")); return; }
         if (url.pathname === "/api/v1/cron") { json(res, 200, await deps.data.cron.list()); return; }
         if (url.pathname === "/api/v1/cost") {
-          json(res, 200, deps.data.cost({ from: url.searchParams.get("from"), to: url.searchParams.get("to"), top: url.searchParams.get("top") }, deps.now?.() ?? Date.now()));
+          json(res, 200, await deps.data.cost({ from: url.searchParams.get("from"), to: url.searchParams.get("to"), top: url.searchParams.get("top") }, deps.now?.() ?? Date.now()));
           return;
         }
         if (url.pathname === "/api/v1/machine") { json(res, 200, await required(deps.machine).view()); return; }

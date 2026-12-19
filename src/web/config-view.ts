@@ -14,7 +14,9 @@ const MAX_DEPTH = 8;
 /** MCP server keys whose values are shown. Everything else in a server entry
  *  (command, args, env, headers, url, oauth, unknown extensions) can carry a
  *  credential under any name, so it is only ever "set" / "not set". */
-const SAFE_MCP_KEYS = new Set(["type", "enabled", "disabled", "timeout", "alwaysLoad"]);
+const SAFE_MCP_KEYS = new Set(["type", "enabled", "disabled", "timeout", "alwaysLoad", "passSender"]);
+/** Setting names the credential pattern below would match that name no credential. */
+const NOT_SECRET_NAMES = new Set(["passSender"]);
 const MCP_TYPES = new Set(["stdio", "http", "sse", "streamable-http"]);
 
 function scalar(value: unknown): value is string | number | boolean | null {
@@ -90,6 +92,9 @@ export const SHOWN_STRING_PATHS: ShownPath[] = [
   shown("groupPolicies.*.privateMemory", (v) => ["blocked", "not-loaded", "open"].includes(v), SESSION_KEY),
   shown("groupPolicies.*.outside", LOWER_WORD, SESSION_KEY),
   shown("groupPolicies.*.mcpServers", (v) => MCP_LIVE_NAME_RE.test(v), SESSION_KEY),
+  shown("groupPolicies.*.tomoTools.deny", (v) => /^[a-z_]{1,40}$/.test(v), SESSION_KEY),
+  shown("groupPolicies.*.memory.visible", FILE_PATH, SESSION_KEY),
+  shown("groupPolicies.*.model", MODEL_ID, SESSION_KEY),
   shown("agentProfiles.*.denyPaths", FILE_PATH, ANY_INDEX_OR_WORD),
   shown("agentProfiles.*.denyReadPaths", FILE_PATH, ANY_INDEX_OR_WORD),
   shown("plugins.*", (v) => FILE_PATH(v) || PACKAGE_NAME(v), (k) => /^\d{1,4}$/.test(k)),
@@ -110,6 +115,7 @@ export function showsStringAt(path: string[], values: string[]): boolean {
 }
 /** A credential-looking name: numbers and booleans under such a name stay masked too. */
 function secretName(segment: string): boolean {
+  if (NOT_SECRET_NAMES.has(segment)) return false;
   return isSecretFieldName(segment) || /key|token|secret|pass|pwd|auth|credential|cookie|dsn|signature|bearer/i.test(segment);
 }
 /** Per leaf. Strings: shown only on an allowlisted path and not credential-shaped.

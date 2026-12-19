@@ -169,7 +169,7 @@ function seedWorkspace(store: SessionStore): string {
     weather: { cmd: "weather-mcp" },
   },
   // The Study's Groups page: one group with a policy, one still on the older settings, one with none.
-  groupPolicies: { "telegram:-100111": { files: { write: ["~/Projects/trip"], read: ["~/Documents/topo"] }, mcpServers: ["calendar"] } },
+  groupPolicies: { "telegram:-100111": { files: { write: ["~/Projects/trip"], read: ["~/Documents/topo"] }, mcpServers: ["calendar"], budget: { dailyUsd: 3 } } },
   groupSandbox: { groups: { "telegram:-2": { extraRead: ["~/Documents/books"] } } } }));
 
   // The Study's Todos tab: one item per section, one due, one out of snoozes, one of a group, and a short done log.
@@ -994,12 +994,39 @@ async function chromeSteps(page: Page, vp: Viewport, theme: Theme): Promise<void
       await snap();
     } finally { await page.unroute("**/api/v1/machine"); await page.setViewportSize(VIEWPORTS[vp]); }
   });
+  // A group's spend over the period and today, against its daily budget.
+  await s("study", "cost-groups", async (snap) => {
+    await page.goto(`${url}/#study/cost`);
+    await page.locator('[data-testid="day-cost"]').waitFor();
+    await page.getByRole("region", { name: "Groups", exact: true }).evaluate((el) => el.scrollIntoView({ block: "center" }));
+    await page.waitForTimeout(300);
+    await snap();
+  });
   await s("study", "groups-conflict", async (snap) => {
     await page.goto(`${url}/#study/groups`);
     const editor = page.getByTestId("group-editor");
     await editor.getByRole("button", { name: "More" }).click();
     await editor.getByRole("switch", { name: "Services on this Mac" }).click();
     await editor.locator("[data-note=memoryLocalhost]").evaluate((el) => el.scrollIntoView({ block: "center" }));
+    await snap();
+    await page.getByRole("button", { name: "Cancel" }).filter({ visible: true }).first().click();
+  });
+  // Everything under "More": Tomo's own tools down to answering, shared memory down to one folder, not saved yet.
+  await s("study", "groups-more", async (snap) => {
+    await page.goto(`${url}/#study/groups`);
+    const editor = page.getByTestId("group-editor");
+    // Left open by the shot before, when it was.
+    const more = editor.getByRole("button", { name: "More" });
+    if (await more.getAttribute("aria-expanded") !== "true") await more.click();
+    await editor.getByRole("button", { name: /^Tomo's own tools:/ }).click();
+    await page.getByRole("menuitemradio", { name: "Only answering" }).click();
+    await editor.getByRole("button", { name: /^Shared memory:/ }).click();
+    await page.getByRole("menuitemradio", { name: "Chosen folders" }).click();
+    await editor.getByRole("button", { name: "Add folder: Shared memory" }).click();
+    await editor.getByRole("textbox", { name: /^Shared memory/ }).fill("work");
+    await editor.getByRole("textbox", { name: /^Shared memory/ }).press("Enter");
+    await editor.locator("[data-setting$=-tools]").evaluate((el) => el.scrollIntoView({ block: "center" }));
+    await page.waitForTimeout(400);
     await snap();
     await page.getByRole("button", { name: "Cancel" }).filter({ visible: true }).first().click();
   });

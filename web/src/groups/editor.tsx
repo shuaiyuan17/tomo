@@ -1,6 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { ChevronDown, ChevronRight, CircleAlert, Folder as FolderIcon, FolderLock, Plug, Plus, X } from "lucide-react";
-import { groupPolicyProblems, policySettings, type GroupPolicyEntry, type PolicyProblem } from "../../../src/permissions/policy-config.js";
+import { ChevronDown, ChevronRight, CircleAlert, Folder as FolderIcon, FolderLock, Plug, Plus, Wrench, X } from "lucide-react";
+import { groupPolicyProblems, memoryFolderName, policySettings, TOMO_TOOL_NAMES, type GroupPolicyEntry, type PolicyProblem } from "../../../src/permissions/policy-config.js";
 import { POLICY_LEVELS, policyLevel, policyOpenings, type PolicyLevel, type PolicyOpening } from "../../../src/permissions/policy-levels.js";
 import type { PolicyMoveChange } from "../../../src/permissions/policy-edit.js";
 import type { WebGroupPolicy, WebPolicyServer } from "../../../src/web/protocol.js";
@@ -17,7 +17,7 @@ import { cn } from "@/lib/utils";
 import { useTranslation } from "../i18n/index.js";
 import "../i18n/ns-groups.js";
 import { say, type Message } from "../i18n/message.js";
-import { foldersOf, MORE, notesFor, nothingToSave, untangled, withFolder, withLevel, withList, withServers, withSubsessions, type Note, type Row } from "./draft.js";
+import { ANSWER_ONLY, foldersOf, MORE, notesFor, nothingToSave, untangled, withBudget, withFileWrite, withFolder, withLevel, withList, withMemory, withModel, withServers, withSubsessions, withTools, type Note, type Row } from "./draft.js";
 
 /** Keys this file picks at runtime, from a literal map (tests/i18n-catalogs.test.ts). */
 // i18n-dynamic: groups:level.*
@@ -31,6 +31,10 @@ import { foldersOf, MORE, notesFor, nothingToSave, untangled, withFolder, withLe
 // i18n-dynamic: groups:memory.*
 
 const EXAMPLE_PATH = "~/Projects/garden";
+const EXAMPLE_MEMORY = "work/";
+/** What the model picker offers: Claude's aliases, which follow each new model. */
+const MODEL_CHOICES = ["opus", "sonnet", "haiku", "fable"] as const;
+const MODEL_NAMES: Record<string, string> = { opus: "Opus", sonnet: "Sonnet", haiku: "Haiku", fable: "Fable" };
 
 
 const addButton = "-mr-2 h-7 gap-1 rounded-lg px-2 text-[12px] font-normal text-muted-foreground hover:bg-foreground/[0.06] hover:text-foreground max-phone:h-9 max-phone:text-[13px]";
@@ -91,7 +95,7 @@ function Item({ icon, name, mono, aside, removeLabel, onRemove, notes, edit }: {
 }
 
 /** "Add folder": a line that opens in place; Enter adds, Escape closes it. */
-function AddFolder({ label, path, onPath, onAdd, onClose }: { label: string; path: string; onPath: (path: string) => void; onAdd: (path: string) => void; onClose: () => void }) {
+function AddFolder({ label, path, onPath, onAdd, onClose, example = EXAMPLE_PATH }: { label: string; path: string; onPath: (path: string) => void; onAdd: (path: string) => void; onClose: () => void; example?: string }) {
   const { t } = useTranslation("groups");
   const input = useRef<HTMLInputElement>(null);
   // Opened just now, not come back to with something in it: typing goes there.
@@ -99,7 +103,7 @@ function AddFolder({ label, path, onPath, onAdd, onClose }: { label: string; pat
   useEffect(() => { if (opened.current) input.current?.focus(); }, []);
   const submit = (event: FormEvent) => { event.preventDefault(); const value = path.trim().replace(/(.)\/+$/, "$1"); if (!value) return; onAdd(value); onClose(); };
   return <form onSubmit={submit} className="flex items-center gap-2 pt-1.5" onKeyDown={(e) => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); onClose(); } }}>
-    <Input ref={input} value={path} onChange={(e) => onPath(e.target.value)} aria-label={`${label}: ${t("add.path")}`} placeholder={EXAMPLE_PATH} maxLength={1024} autoComplete="off" autoCapitalize="off" spellCheck={false}
+    <Input ref={input} value={path} onChange={(e) => onPath(e.target.value)} aria-label={`${label}: ${t("add.path")}`} placeholder={example} maxLength={1024} autoComplete="off" autoCapitalize="off" spellCheck={false}
       className="h-8 flex-1 rounded-lg font-mono text-[12.5px] max-phone:h-10 max-phone:text-[16px]" />
     <Button type="submit" size="sm" variant="outline" className="h-8 rounded-lg px-3 text-[12px] max-phone:h-10" disabled={!path.trim()}>{t("add.submit")}</Button>
     <Button type="button" variant="ghost" size="icon" className={removeButton} aria-label={t("save.cancel")} onClick={onClose}><X strokeWidth={1.75} /></Button>
@@ -125,6 +129,35 @@ function AddServer({ servers, taken, onAdd }: { servers: WebPolicyServer[]; take
       </form>
     </PopoverContent>
   </Popover>;
+}
+
+/** "Limit tools": Tomo's own tools not off yet, by name. */
+function AddTool({ taken, onAdd }: { taken: readonly string[]; onAdd: (name: string) => void }) {
+  const { t } = useTranslation("groups");
+  const [open, setOpen] = useState(false);
+  const left = TOMO_TOOL_NAMES.filter((name) => !taken.includes(name));
+  return <Popover open={open} onOpenChange={setOpen}>
+    <PopoverTrigger asChild><Button variant="ghost" className={addButton} disabled={left.length === 0}><Plus className="size-3.5" />{t("add.tool")}</Button></PopoverTrigger>
+    <PopoverContent align="end" className="w-64 rounded-xl p-1.5" aria-label={t("add.tool")}>
+      <ul className="m-0 max-h-60 list-none overflow-y-auto p-0">{left.map((name) => <li key={name}>
+        <button type="button" data-press="row" onClick={() => { onAdd(name); setOpen(false); }} className="flex min-h-9 w-full cursor-pointer items-center rounded-lg border-0 bg-transparent px-2.5 text-left font-mono text-[12.5px] text-foreground hover:bg-foreground/[0.06]">
+          <span className="min-w-0 flex-1 truncate">{name}</span></button></li>)}</ul>
+    </PopoverContent>
+  </Popover>;
+}
+
+/** A daily amount in US dollars: what is typed is kept as typed, and goes into the entry once it is a number (empty: no budget). */
+function Budget({ value, label, describedBy, onAmount }: { value: number | undefined; label: string; describedBy: string; onAmount: (amount: number | null) => void }) {
+  const { t } = useTranslation("groups");
+  const [text, setText] = useState(value === undefined ? "" : String(value));
+  // Changed from outside (Cancel, another group's save): show that.
+  useEffect(() => { setText((typed) => (Number(typed) === value || (typed === "" && value === undefined) ? typed : value === undefined ? "" : String(value))); }, [value]);
+  return <label className="flex items-center gap-1 text-[13px] text-muted-foreground">
+    <span aria-hidden="true">$</span>
+    <Input type="number" inputMode="decimal" min={0} step="any" value={text} placeholder={t("budget.none")} aria-label={label} aria-describedby={describedBy}
+      onChange={(e) => { const typed = e.target.value; setText(typed); if (typed.trim() === "") onAmount(null); else if (Number.isFinite(Number(typed))) onAmount(Number(typed)); }}
+      className="h-8 w-28 rounded-lg text-right text-[13px] tabular-nums max-phone:h-10 max-phone:text-[16px]" />
+  </label>;
 }
 
 /** `plugin:deploy:status` → `status`, `claude.ai Gmail` → `Gmail`: where it comes from is said beside it. */
@@ -156,7 +189,7 @@ function Levels({ level, onLevel, notes, edit }: { level: PolicyLevel | null; on
 /** What is being changed, kept by the page while another group is looked at. `rev`: the version it was started from. */
 export interface Draft { entry: GroupPolicyEntry; from: GroupPolicyEntry; rev: string; /** What the first level held, for coming back to it before a save. */ basic?: GroupPolicyEntry; /** Written, but the groups could not be read again since: shown as it is, not changed. */ saved?: boolean }
 /** A folder being typed, not added yet: kept as a draft is. */
-export interface Typed { row: "folders" | "blocked"; path: string }
+export interface Typed { row: "folders" | "blocked" | "shared"; path: string }
 /** What the daemon said no to, for that very entry: the openings to confirm, or the problems it found; or a line. */
 export interface Refused { entry: GroupPolicyEntry; problems?: PolicyProblem[]; openings?: PolicyOpening[]; message?: Message }
 
@@ -190,7 +223,7 @@ export function GroupEditor({ group, title, servers, draft, onDraft, typed, onTy
   const adding = typed?.row ?? null;
   const setAdding = (row: Typed["row"] | null) => { if (row !== adding) onTyped(row ? { row, path: "" } : undefined); };
   const field = (row: Typed["row"]) => ({ path: adding === row ? typed!.path : "", onPath: (path: string) => onTyped({ row, path }), onClose: () => setAdding(null) });
-  const [more, setMore] = useState(() => typed?.row === "blocked" || MORE.some((row) => differs(row, entry)));
+  const [more, setMore] = useState(() => typed?.row === "blocked" || typed?.row === "shared" || MORE.some((row) => differs(row, entry)));
   // What was set somewhere else meanwhile is not left folded away.
   useEffect(() => { if (MORE.some((row) => differs(row, group.entry))) setMore(true); }, [group.rev, group.entry]);
   const [confirm, setConfirm] = useState<"save" | "move" | null>(null);
@@ -230,12 +263,24 @@ export function GroupEditor({ group, title, servers, draft, onDraft, typed, onTy
     last.current = null;
   }, [entry, adding, busy]);
   const id = (row: string) => `${uid}-${row}`;
-  const toggle = (row: "ask" | "commands" | "localhost" | "subsessions", on: boolean, change: (on: boolean) => (entry: GroupPolicyEntry) => GroupPolicyEntry) =>
+  const toggle = (row: "ask" | "commands" | "localhost" | "subsessions" | "fileWrite" | "core", on: boolean, change: (on: boolean) => (entry: GroupPolicyEntry) => GroupPolicyEntry) =>
     <Switch checked={on} onCheckedChange={(next) => edit(change(next))} aria-labelledby={`${id(row)}-name`} aria-describedby={`${id(row)}-hint`} />;
   const without = (key: "shell" | "localhost" | "outside" | "privateMemory", value?: unknown) => (e: GroupPolicyEntry): GroupPolicyEntry => {
     const next = { ...e }; delete next[key]; return value === undefined ? next : { ...next, [key]: value };
   };
   const folders = foldersOf(entry);
+  const tools = settings.tomoToolsDeny;
+  const toolsMode = tools.length === 0 ? "all" : tools.length === ANSWER_ONLY.length && ANSWER_ONLY.every((n) => tools.includes(n)) ? "answer" : "chosen";
+  const visible = settings.memory.visible;
+  const models = entry.model === undefined || (MODEL_CHOICES as readonly string[]).includes(entry.model) ? MODEL_CHOICES : [...MODEL_CHOICES, entry.model];
+
+  const spending = <div className={cn("divide-y", level === "basic" && "border-b")}>
+    <Setting id={id("budget")} title={t("row.budget")} hint={t("hint.budget")} notes={at("budget")} edit={edit}
+      control={<Budget value={entry.budget?.dailyUsd} label={t("row.budget")} describedBy={`${id("budget")}-hint`} onAmount={(amount) => edit((e) => withBudget(e, amount))} />} />
+    <Setting id={id("model")} title={t("row.model")} notes={at("model")} edit={edit}
+      control={<Pick flush value={entry.model ?? ""} label={t("row.model")} options={[["", t("model.default")], ...models.map((m) => [m, MODEL_NAMES[m] ?? m] as const)]}
+        onPick={(v) => edit((e) => withModel(e, v === "" ? null : v))} />} />
+  </div>;
 
   const listed = <div className={"divide-y"}>
     <Setting id={id("folders")} title={t("row.folders")} notes={at("folders")} edit={edit}
@@ -277,6 +322,30 @@ export function GroupEditor({ group, title, servers, draft, onDraft, typed, onTy
           notes={at("blocked").filter((n) => n.item === path)} onRemove={() => edit((e) => withList(e, "deny", (e.files?.deny ?? []).filter((p) => p !== path)))} />)}</ul>}
         <Reveal open={adding === "blocked"}><AddFolder {...field("blocked")} label={t("row.blocked")} onAdd={(path) => edit((e) => withList(e, "deny", [...(e.files?.deny ?? []).filter((p) => p !== path), path]))} /></Reveal>
       </Setting>
+      <Setting id={id("fileWrite")} title={t("row.fileWrite")} hint={t("hint.fileWrite")} notes={at("writing")} edit={edit}
+        control={toggle("fileWrite", settings.fileWrite, (on) => (e) => withFileWrite(e, on))} />
+      <Setting id={id("tools")} title={t("row.tools")} hint={t("hint.tools")} notes={at("tools")} edit={edit}
+        control={<Pick flush value={toolsMode} label={t("row.tools")} options={[["all", t("tools.all")], ["answer", t("tools.answer")], ...(toolsMode === "chosen" ? [["chosen", t("tools.chosen", { count: tools.length })] as const] : [])]}
+          onPick={(v) => { if (v !== "chosen") edit((e) => withTools(e, v === "all" ? [] : ANSWER_ONLY)); }} />}>
+        {/* "Only answering" is one known set: named by its choice, not listed. */}
+        {toolsMode === "chosen" && <ul className="m-0 mt-1 list-none p-0">{tools.map((name) => <Item key={name} icon={<Wrench strokeWidth={1.75} />} mono name={name} removeLabel={t("tools.turnOn", { name })} edit={edit}
+          notes={at("tools").filter((n) => n.item === name)} onRemove={() => edit((e) => withTools(e, tools.filter((n) => n !== name)))} />)}</ul>}
+        {toolsMode !== "answer" && <div className="flex justify-end pt-1"><AddTool taken={tools} onAdd={(name) => edit((e) => withTools(e, [...tools, name]))} /></div>}
+      </Setting>
+      <Setting id={id("shared")} title={t("row.shared")} hint={t("hint.shared")} notes={at("shared")} edit={edit}
+        control={<Pick flush value={visible === "all" ? "all" : "chosen"} label={t("row.shared")} options={[["all", t("shared.all")], ["chosen", t("shared.chosen")]]}
+          onPick={(v) => edit((e) => withMemory(e, v === "all" ? null : (e.memory?.visible ?? []), policySettings(e).memory.core))} />}>
+        {visible !== "all" && <>
+          {visible.length > 0 && <ul className="m-0 mt-1 list-none p-0">{(entry.memory?.visible ?? []).map((folder) => <Item key={folder} icon={<FolderIcon strokeWidth={1.75} />} mono name={folder} removeLabel={t("remove", { name: folder })} edit={edit}
+            notes={at("shared").filter((n) => n.item === folder)} onRemove={() => edit((e) => withMemory(e, (e.memory?.visible ?? []).filter((f) => f !== folder), policySettings(e).memory.core))} />)}</ul>}
+          {visible.length === 0 && <p className="m-0 mt-1 text-[12px] text-muted-foreground">{t("shared.none")}</p>}
+          {adding !== "shared" && <div className="flex justify-end pt-1"><Button variant="ghost" className={addButton} aria-label={`${t("add.folder")}: ${t("row.shared")}`} onClick={() => setAdding("shared")}><Plus className="size-3.5" />{t("add.folder")}</Button></div>}
+          <Reveal open={adding === "shared"}><AddFolder {...field("shared")} label={t("row.shared")} example={EXAMPLE_MEMORY}
+            onAdd={(folder) => edit((e) => withMemory(e, [...(e.memory?.visible ?? []).filter((f) => memoryFolderName(f) !== memoryFolderName(folder)), folder], policySettings(e).memory.core))} /></Reveal>
+        </>}
+      </Setting>
+      <Setting id={id("core")} title={t("row.core")} hint={t("hint.core")} notes={at("core")} edit={edit}
+        control={toggle("core", settings.memory.core, (on) => (e) => withMemory(e, policySettings(e).memory.visible === "all" ? null : (e.memory?.visible ?? []), on))} />
     </div></CollapsibleContent>
   </Collapsible>;
 
@@ -294,10 +363,12 @@ export function GroupEditor({ group, title, servers, draft, onDraft, typed, onTy
         else if (next !== level) edit((e) => withLevel(e, next, basic));
       }} />
       {/* On both levels with limits: "me" has them anyway. Its tasks get the level's limits, so it sits with the level. */}
-      <Reveal open={!mixed && level !== "me"}><div className={cn(level === "basic" && "border-b")}>
+      <Reveal open={!mixed && level !== "me"}><div className="border-b">
         <Setting id={id("subsessions")} title={t("row.subsessions")} hint={t("hint.subsessions")} notes={at("subsessions")} edit={edit}
           control={toggle("subsessions", settings.subsessions, (on) => (e) => withSubsessions(e, on))} />
       </div></Reveal>
+      {/* Spending, not access: on every level, the owner's equal's too. */}
+      <Reveal open={!mixed}>{spending}</Reveal>
       <Reveal open={level === "basic"}>{listed}{folded}</Reveal>
     </fieldset>
     {/* In reach wherever the page is scrolled to; the settings end above it. */}
@@ -325,7 +396,16 @@ export function GroupEditor({ group, title, servers, draft, onDraft, typed, onTy
 function differs(row: Row, entry: GroupPolicyEntry): boolean {
   const s = policySettings(entry);
   if (s.shell === "unsandboxed") return false;
-  return row === "commands" ? s.shell === "off" : row === "localhost" ? s.localhost : row === "memory" ? s.privateMemory !== "blocked" : s.files.deny.length > 0;
+  switch (row) {
+    case "commands": return s.shell === "off";
+    case "localhost": return s.localhost;
+    case "memory": return s.privateMemory !== "blocked";
+    case "writing": return !s.fileWrite;
+    case "tools": return s.tomoToolsDeny.length > 0;
+    case "shared": return s.memory.visible !== "all";
+    case "core": return !s.memory.core;
+    default: return s.files.deny.length > 0;
+  }
 }
 
 /** What a question is about, line by line: in the dialog's description, so it is read out with it. */

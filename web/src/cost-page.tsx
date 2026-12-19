@@ -227,6 +227,7 @@ const PeriodCards = memo(function PeriodCards({ resource, range, onRange }: { re
       <Ranked label={t("period.scheduledLabel")} color="var(--series-3)" rows={value.crons.slice(0, 6).map((cron) => ({ name: cron.name, value: cron.costUsd,
         note: cron.runs > 1 ? t("period.runsEach", { count: cron.runs, each: usd(cron.costUsd / cron.runs, true) }) : t("period.runs", { count: cron.runs }) }))} />
     </Section>}
+    {value && value.groups && value.groups.length > 0 && <GroupsCard groups={value.groups} range={range} />}
     {value && (value.tasks.list.length > 0 || value.tasks.unattributedRelayCostUsd > 0) && <TasksCard tasks={value.tasks} range={range} />}
     {value && value.cloud.costUsd > 0 && <CloudCard cloud={value.cloud} range={range} />}
   </div>;
@@ -243,6 +244,22 @@ export function CloudCard({ cloud, range }: { cloud: WebCost["cloud"]; range: Ra
 
 /** Shown before "Show more". */
 const TASKS_SHOWN = 6;
+
+/** Spend group by group in the range, with today's against its daily budget when it has one. */
+function GroupsCard({ groups, range }: { groups: NonNullable<WebCost["groups"]>; range: Range }) {
+  const { t } = useTranslation("cost");
+  return <Section title={t("period.groups")} aside={t("period.last", { count: Number(range) })}>
+    <p className={cn(meta, "mt-0 mb-3 leading-relaxed")}>{t("period.groupsNote")}</p>
+    <Ranked label={t("period.groupsLabel")} color="var(--series-2)" rows={groups.slice(0, TASKS_SHOWN).map((group) => {
+      const turns = t("period.turns", { count: group.turns });
+      const today = usd(group.todayUsd, true);
+      const note = group.dailyUsd === undefined ? t("period.groupToday", { turns, today })
+        : group.todayUsd >= group.dailyUsd ? t("period.groupOver", { turns, today, limit: usd(group.dailyUsd, true) })
+        : t("period.groupBudget", { turns, today, limit: usd(group.dailyUsd, true) });
+      return { name: group.label, value: group.costUsd, detail: note };
+    })} />
+  </Section>;
+}
 
 /**
  * Every sub-session in the range: its own turns plus what the main

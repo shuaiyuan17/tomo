@@ -7,6 +7,8 @@ import { log } from "../logger.js";
 import { MODEL_ALIASES, canonicalModelId, modelLabel, resolveModelName, sameModel } from "../models.js";
 import type { WebModelView } from "../web/protocol.js";
 import { isProviderModelId } from "../runtime/model-ref.js";
+import { isGroupSessionKey } from "../sessions/keys.js";
+import { groupSpending } from "../permissions/group-policy.js";
 import { effectiveEffort } from "./effort.js";
 
 /**
@@ -78,9 +80,14 @@ export interface ModelSwitchOptions {
   unchangedIsNoop?: boolean;
 }
 
-/** The model a session key runs on: its override, else config.model. */
+/** The model a session key runs on: its override, else its group policy's `model`, else config.model. */
 export function currentSessionModel(overrides: ReadonlyMap<string, string>, key: string): string {
-  return overrides.get(key) ?? config.model;
+  return overrides.get(key) ?? policyModel(key) ?? config.model;
+}
+
+/** A group's `model` from its policy, read as config holds it now; undefined for any other key or none set. */
+export function policyModel(key: string): string | undefined {
+  return isGroupSessionKey(key) ? groupSpending(key, config).model : undefined;
 }
 
 /** Resolve and validate a model name, without changing anything. `acceptProviderModel`: see resolveModelName. */
@@ -133,7 +140,8 @@ export function describeSessionModel(overrides: ReadonlyMap<string, string>, key
   // A stored alias or an older config's `claude-opus-5-5[1m]` is shown as the
   // full id the options use, so the picker marks it current.
   const current = canonicalModelId(currentSessionModel(overrides, key));
-  const defaultModel = canonicalModelId(config.model);
+  // What the conversation falls back to without its own choice: a group's policy model, else the default.
+  const defaultModel = canonicalModelId(policyModel(key) ?? config.model);
   return {
     model: { id: current, label: modelLabel(current) },
     defaultModel: { id: defaultModel, label: modelLabel(defaultModel) },

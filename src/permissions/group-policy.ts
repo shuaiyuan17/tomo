@@ -1,7 +1,8 @@
 import type { GroupSandboxConfig } from "../agent/group-fs-policy.js";
 import type { GroupPolicies } from "../config-group-policies.js";
 import { isGroupSessionKey } from "../sessions/keys.js";
-import { policySettings, type PolicyOutside, type PolicyShell } from "./policy-config.js";
+import { MAX_DAILY_USD, policySettings, type PolicyOutside, type PolicyShell } from "./policy-config.js";
+import { resolveModelName } from "../models.js";
 
 /**
  * One resolved policy per group (#1028): the ONE reader of the settings
@@ -135,6 +136,28 @@ export interface GroupAccess {
   mcpServers: GroupMcpServers;
   /** Treated as the owner: their tools, tasks and connectors, and no guard at all. */
   ownerEquivalent: boolean;
+  /** Tomo's own tools turned off (`tomoTools.deny`): left out of the session's list, and refused by the gate on every call. */
+  tomoToolsDeny: readonly string[];
+  /** The file tools may write; false: Write, Edit and NotebookEdit are refused, and the sandboxed shell writes only its temp directory. */
+  fileWrite: boolean;
+  /**
+   * The shared memory it sees (`memory`): the folders under memory/, or all of
+   * them; whether MEMORY.md is in it. Held by the prompt's memory index, the
+   * memory tools, the file tools, attachments and the sandboxed shell alike.
+   */
+  memory: MemoryView;
+}
+
+/** {@link GroupAccess.memory}. */
+export interface MemoryView { visible: "all" | readonly string[]; core: boolean }
+/** What every group saw before `memory` was a setting. */
+export const ALL_MEMORY: MemoryView = Object.freeze({ visible: "all", core: true });
+
+/** What all of `views` see: the folders each one names, MEMORY.md when each has it. */
+function sharedMemory(views: readonly MemoryView[]): MemoryView {
+  const lists = views.map((v) => v.visible).filter((v): v is readonly string[] => v !== "all");
+  const visible = lists.length === 0 ? "all" : lists.reduce((a, b) => a.filter((f) => b.includes(f)));
+  return { visible, core: views.every((v) => v.core) };
 }
 
 export type GroupMcpServers = "all" | readonly string[];
@@ -172,6 +195,7 @@ function barredAccess(groupKey: string, settings: GroupPolicySettings): BarredGr
       return {
         files: { everywhere: false, read: [], write: [], deny: ["/"], checked: true },
         shell: "off", localhost: false, outside: "refuse", privateMemory: "blocked", mcpServers: [], ownerEquivalent: false,
+        tomoToolsDeny: s.tomoToolsDeny, fileWrite: false, memory: { visible: [], core: false },
       };
     }
     const unsandboxed = s.shell === "unsandboxed";
@@ -184,6 +208,9 @@ function barredAccess(groupKey: string, settings: GroupPolicySettings): BarredGr
       privateMemory: s.privateMemory === "not-loaded" ? "not-loaded" : "blocked",
       mcpServers: s.mcpServers,
       ownerEquivalent: false,
+      tomoToolsDeny: s.tomoToolsDeny,
+      fileWrite: s.fileWrite,
+      memory: s.memory,
     };
   }
   const entry = settings.groupSandbox?.groups?.[groupKey];
@@ -198,6 +225,9 @@ function barredAccess(groupKey: string, settings: GroupPolicySettings): BarredGr
     privateMemory: unsandboxed ? "not-loaded" : "blocked",
     mcpServers: unsandboxed ? "all" : [],
     ownerEquivalent: false,
+    tomoToolsDeny: [],
+    fileWrite: true,
+    memory: ALL_MEMORY,
   };
 }
 
@@ -217,6 +247,10 @@ export function limitsOnly(groupKeys: readonly string[], settings: GroupPolicySe
     privateMemory: "blocked",
     mcpServers: sharedMcpServers(parts.map((p) => p.mcpServers)),
     ownerEquivalent: false,
+    // What any of them turns off stays off.
+    tomoToolsDeny: [...new Set(parts.flatMap((p) => p.tomoToolsDeny))],
+    fileWrite: parts.every((p) => p.fileWrite),
+    memory: parts.length === 0 ? ALL_MEMORY : sharedMemory(parts.map((p) => p.memory)),
   };
 }
 
@@ -224,7 +258,7 @@ export function resolveGroupPolicy(groupKey: string, settings: GroupPolicySettin
   const barred = barredAccess(groupKey, settings);
   const full = isGroupSessionKey(groupKey) && Array.isArray(settings.groupFullAccess) && settings.groupFullAccess.includes(groupKey);
   const own: GroupAccess = full
-    ? { files: { everywhere: true, read: [], write: [], deny: [], checked: false }, shell: "unsandboxed", localhost: true, outside: "ask", privateMemory: "open", mcpServers: "all", ownerEquivalent: true }
+    ? { files: { everywhere: true, read: [], write: [], deny: [], checked: false }, shell: "unsandboxed", localhost: true, outside: "ask", privateMemory: "open", mcpServers: "all", ownerEquivalent: true, tomoToolsDeny: [], fileWrite: true, memory: ALL_MEMORY }
     : barred;
   return { groupKey, own, barred, tasks: full || subsessionsOn(groupKey, settings) };
 }
@@ -251,4 +285,30 @@ function subsessionsOn(groupKey: string, settings: GroupPolicySettings): boolean
 export function taskAccess(parentKey: string, settings: GroupPolicySettings): BarredGroupAccess {
   if (!subsessionsOn(parentKey, settings)) return limitsOnly(isGroupSessionKey(parentKey) ? [parentKey] : [], settings);
   return { ...barredAccess(parentKey, settings), mcpServers: [] };
+}
+
+/** {@link groupSpending}. */
+export interface GroupSpending {
+  /** Its daily cap in US dollars (list-price estimate); undefined: none, as before. 0: nothing may be spent. */
+  dailyUsd?: number;
+  /** The model it runs on unless `/model` was set in it; undefined: the default. */
+  model?: string;
+}
+
+/**
+ * A group's `budget` and `model`: what it may spend in a day and what it runs
+ * on. Not access, so read for any entry, closed or the owner's equal. A cap the
+ * check would refuse (only a hand-edited file that skipped it) reads as 0:
+ * nothing to spend, never no cap.
+ */
+export function groupSpending(groupKey: string, settings: GroupPolicySettings): GroupSpending {
+  const policies = settings.groupPolicies;
+  const policy = isGroupSessionKey(groupKey) && policies && Object.hasOwn(policies, groupKey) ? policies[groupKey] : undefined;
+  if (!policy) return {};
+  const daily = policy.budget?.dailyUsd;
+  const model = policy.model === undefined ? null : resolveModelName(policy.model);
+  return {
+    ...(daily !== undefined ? { dailyUsd: Number.isFinite(daily) && daily > 0 && daily <= MAX_DAILY_USD ? daily : 0 } : {}),
+    ...(model ? { model } : {}),
+  };
 }

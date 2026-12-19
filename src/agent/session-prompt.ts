@@ -11,7 +11,8 @@ import type { PromptContextLines } from "../workspace/prompt-context-diff.js";
 import { assembleSystemPrompt, renderRuntimeSection, renderSessionSection, type SessionPromptContext } from "../workspace/system-prompt-blocks.js";
 import { isGroupSessionKey } from "../sessions/keys.js";
 import { modelLabel } from "../models.js";
-import { resolveGroupPolicy } from "../permissions/group-policy.js";
+import { resolveGroupPolicy, type MemoryView } from "../permissions/group-policy.js";
+import { seesAllMemory } from "../workspace/memory-index.js";
 
 /** What of a session the prompt is built from (`SessionContext` has all of it). */
 export interface SessionPromptInput extends SessionPromptContext {
@@ -42,6 +43,11 @@ export function promptIsOwners(groupKey: string | undefined): boolean {
   return groupKey !== undefined && resolveGroupPolicy(groupKey, config).own.privateMemory === "open";
 }
 
+/** The shared memory a group's own session sees (its `memory` policy); undefined for any other key. Fixed when the session is built: a change resumes it (live-session-manager.ts `groupSessionLimits`). */
+export function groupMemoryView(sessionKey: string | undefined): MemoryView | undefined {
+  return sessionKey !== undefined && isGroupSessionKey(sessionKey) ? resolveGroupPolicy(sessionKey, config).own.memory : undefined;
+}
+
 /** Is the session's audience a group? */
 export function isGroupSession(sessionContext: SessionPromptInput | undefined): boolean {
   const subsession = sessionContext?.subsession;
@@ -63,7 +69,8 @@ export function buildSessionPrompt(sessionContext: SessionPromptInput | undefine
     // A `groupFullAccess` group's own session gets the owner's prompt, private
     // memory included (permissions/group-policy.ts); its group block (title,
     // participants) is still added below.
-    : buildSystemPrompt({ isGroup: isGroup && !promptIsOwners(sessionContext?.sessionKey), shared: !isGroup && sessionContext?.sharedPrompt === true, subsessions: config.subsessions.enabled, onContext: sessionContext?.onPromptContext });
+    : buildSystemPrompt({ isGroup: isGroup && !promptIsOwners(sessionContext?.sessionKey), shared: !isGroup && sessionContext?.sharedPrompt === true, subsessions: config.subsessions.enabled,
+      ...(isGroup && !seesAllMemory(groupMemoryView(sessionContext?.sessionKey)) ? { memoryView: groupMemoryView(sessionContext?.sessionKey) } : {}), onContext: sessionContext?.onPromptContext });
 
   // The small amount of runtime context that cannot live in the user-editable
   // workspace prompt. It goes AFTER the cache boundary (see

@@ -15,6 +15,8 @@ import {
   isInsideMemoryFolder,
   isJournalMemoryPath,
   isOtherGroupMemoryPath,
+  isMemoryPathVisible,
+  type MemoryViewLike,
   isListedMemoryPath,
   isPeopleMemoryPath,
   isPrivateMemoryPath,
@@ -81,6 +83,12 @@ export interface MemoryAccess {
    */
   subsession?: string;
   /**
+   * With `privateBarred`: the shared memory the turn's group sees (its
+   * `memory` policy). A path outside it is refused like private memory, and
+   * memory_list and memory_search leave it out. Absent: all of it.
+   */
+  view?: MemoryViewLike;
+  /**
    * Who is writing, for the write ledger (`turn`, `pass:<day>`,
    * `upkeep:<week>`, `group:<key>`, `task:<id>`; see memory/origin.ts).
    * Resolved per call with the rest of the access. Absent: `unknown`.
@@ -118,6 +126,8 @@ export function groupWriteRefusal(groupDir: string): string {
 }
 export const MIXED_WRITE_REFUSAL =
   "This turn's messages come from more than one chat, so nothing can be saved to memory from it. Save it on a turn from a single chat.";
+export const HIDDEN_MEMORY_REFUSAL =
+  "That part of memory is not open to this group: the owner's policy for it names the folders it sees. Answer from what it can read, or say that the owner can look in their own chat.";
 export const OTHER_GROUP_REFUSAL =
   "That folder holds what another group chat saved; it is not available on this turn.";
 /** After an owner's write that put something new where group chats can read it (§8.2 of the design). */
@@ -301,6 +311,7 @@ export class MemoryStore {
     }
     if (mode === "write" && access.canWrite && access.privateBarred && access.groupDir === undefined) throw new MemoryToolError(MIXED_WRITE_REFUSAL);
     if (access.privateBarred && isOtherGroupMemoryPath(rel, access.groupDir)) throw new MemoryToolError(OTHER_GROUP_REFUSAL);
+    if (access.privateBarred && access.view && !isMemoryPathVisible(rel, access.view, access.groupDir)) throw new MemoryToolError(HIDDEN_MEMORY_REFUSAL);
     if (mode === "write") {
       if (!access.canWrite) throw new MemoryToolError(READ_ONLY_REFUSAL);
       if (access.subsession !== undefined && (!isInsideMemoryFolder(rel, SUBSESSION_WRITE_FOLDER) || isCoreMemoryPath(rel))) throw new MemoryToolError(SUBSESSION_WRITE_REFUSAL);
@@ -570,12 +581,26 @@ export class MemoryStore {
       }
       if (access.privateBarred && isPrivateMemoryPath(folder)) throw new MemoryToolError(PRIVATE_BARRED_REFUSAL);
       if (access.privateBarred && isOtherGroupMemoryPath(folder, access.groupDir, true)) throw new MemoryToolError(OTHER_GROUP_REFUSAL);
+      if (access.privateBarred && access.view && !isMemoryPathVisible(folder, access.view, access.groupDir)) {
+        // A folder above a visible one (or the group's own) may be listed: only what is visible in it shows.
+        const above = (access.view.visible !== "all" && access.view.visible.some((v) => isInsideMemoryFolder(v, folder!)))
+          || (access.groupDir !== undefined && isInsideMemoryFolder(access.groupDir, folder));
+        if (!above) throw new MemoryToolError(HIDDEN_MEMORY_REFUSAL);
+      }
     }
     const root = this.root();
-    const all = collectMemoryFiles({ memoryDir: root, excludePrivate: access.privateBarred, ownGroupDir: access.groupDir, prefix: folder, includeUnlisted: true, now: this.now });
+    const collected = collectMemoryFiles({ memoryDir: root, excludePrivate: access.privateBarred, ownGroupDir: access.groupDir, prefix: folder, includeUnlisted: true, now: this.now });
+    const all = { ...collected, entries: this.visibleOnly(access, collected.entries) };
     // Without a folder: what the memory files list shows. With one: everything in it.
     const entries = folder ? all.entries : all.entries.filter((e) => e.listed);
     return { entries, truncated: all.truncated, unlisted: all.entries.length - entries.length };
+  }
+
+  /** `entries` without what the turn's view leaves out (MemoryAccess.view). */
+  private visibleOnly<T extends { path: string }>(access: MemoryAccess, entries: T[]): T[] {
+    const view = access.view;
+    if (!access.privateBarred || !view) return entries;
+    return entries.filter((e) => isMemoryPathVisible(e.path, view, access.groupDir));
   }
 
   read(access: MemoryAccess, path: unknown, offset?: number, limit?: number): string {
@@ -641,6 +666,7 @@ export class MemoryStore {
       budgetMs: MEMORY_SCAN_BUDGET_MS,
       now: this.now,
     });
+    all.entries = this.visibleOnly(access, all.entries);
     // The cores first: they are what every conversation holds.
     const files = [...all.entries.filter((e) => isCoreMemoryPath(e.path)), ...all.entries.filter((e) => !isCoreMemoryPath(e.path))];
     const needle = phrase.toLocaleLowerCase();

@@ -39,6 +39,13 @@ export class OwnerRouter {
    *  Guard reads (`/summon`, `/status`, `/dismiss`) pass false: they still need
    *  the dm-side state update, but must not emit a group message. */
   onSummonExpired?: (channelName: string, chatId: string, identityName: string, notifyGroup: boolean) => void;
+  /**
+   * May the group (its raw key) still be summoned? Asked on each of its
+   * messages: a summon its policy no longer allows (one that limits the shared
+   * memory it sees, set after the summon) ends, and the message goes to the
+   * group's own session.
+   */
+  summonAllowed: (groupKey: string) => boolean = () => true;
 
   constructor(
     private readonly ownerConfig: OwnerConfig | undefined,
@@ -204,7 +211,12 @@ export class OwnerRouter {
     // NO_REPLY), and group-facing replies happen only via an explicit
     // send_message tool call. Nothing auto-posts to the group.
     if (isGroup) {
-      const summoned = this.resolveSummon(channelName, chatId, true);
+      let summoned = this.resolveSummon(channelName, chatId, true);
+      if (summoned && !this.summonAllowed(`${channelName}:${chatId}`)) {
+        this.summons.delete(`${channelName}:${chatId}`);
+        log.info({ channel: channelName, chatId }, "Ended a summon: the group's policy no longer allows one");
+        summoned = undefined;
+      }
       if (summoned) {
         const isOwners = owner !== undefined && summoned === owner.name.toLowerCase();
         const replyTarget = isOwners

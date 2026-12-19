@@ -150,5 +150,8 @@ export const notices = {
     waitingOwner: "{{group}}: {{count}} requests from the group are waiting. This conversation has work running, so it cannot be reloaded without your private context. They run by themselves, in order, once it can; nothing was posted in the group.",
     waitingOwnerModel: "{{group}}: {{count}} requests from the group are waiting. This conversation is on a model that always carries your private context, so they cannot run on it. They run once you switch to a Claude model; nothing was posted in the group.",
     gaveUpOwner: "{{group}}: {{count}} requests from the group were given up after waiting too long (this conversation could not be reloaded without your private context, or Tomo was down). None of them ran, and nothing was posted in the group; messages from the group are in the transcript.",
+    budgetReply: "This chat has used up today's allowance. I'll be back tomorrow.",
+    budgetOwner: "{{group}} has used up its daily budget (${{spent}} of ${{limit}}, estimated at list price). It got one short reply and no answers until tomorrow. To change it: Study → Groups, or budget.dailyUsd in its policy.",
+    budgetOwnerUnknown: "{{group}} has a daily budget of ${{limit}}, but Tomo could not read today's spend, so it counts as used up: the group got one short reply and no answers until tomorrow. Check the usage ledger under ~/.tomo/data/usage.",
   },
 } as const;

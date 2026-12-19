@@ -400,13 +400,13 @@ describe("proactiveDelivery: app", () => {
     const { agent, tg } = await setup("app");
     const internals = agent as unknown as {
       sessions: { append: (...args: unknown[]) => void };
-      appendAssistantRecord(key: string, content: string, channel: string): void;
+      deliveryRouting: { appendAssistantRecord(key: string, content: string, channel: string): void };
     };
     vi.spyOn(internals.sessions, "append").mockImplementation(() => { throw new Error("ENOSPC"); });
 
-    internals.appendAssistantRecord(OWNER_KEY, 'the chart\n[delivery failed] MEDIA:"/tmp/chart.png"', "app");
-    internals.appendAssistantRecord(OWNER_KEY, "[delivery failed] a caption", "app");
-    internals.appendAssistantRecord(OWNER_KEY, '[delivery failed] MEDIA:"/tmp/only.png"', "app");
+    internals.deliveryRouting.appendAssistantRecord(OWNER_KEY, 'the chart\n[delivery failed] MEDIA:"/tmp/chart.png"', "app");
+    internals.deliveryRouting.appendAssistantRecord(OWNER_KEY, "[delivery failed] a caption", "app");
+    internals.deliveryRouting.appendAssistantRecord(OWNER_KEY, '[delivery failed] MEDIA:"/tmp/only.png"', "app");
     await new Promise((r) => setTimeout(r, 10));
 
     expect(tg.sent.map((m) => m.text)).toEqual(["the chart", "a caption"]);
@@ -486,13 +486,14 @@ describe("proactiveDelivery: app", () => {
     const calls: Array<{ deliveryTarget?: unknown }> = [];
     const internals = agent as unknown as {
       handleCronMessage: (m: string, k: string, o: { deliveryTarget?: unknown }) => Promise<boolean>;
-      restateUndeliveredReply: (k: string, t: unknown) => void;
+      backgroundTurns: { restateUndeliveredReply: (k: string, t: unknown) => void };
       doorbell: { route(t: unknown): { channel: unknown; chatId: string } };
     };
+    // The restate turn goes through the agent's own entry, as every other scheduled turn does.
     internals.handleCronMessage = async (_m, _k, o) => { calls.push(o); return true; };
     const tg = new MockChannel("telegram");
-    internals.restateUndeliveredReply(OWNER_KEY, internals.doorbell.route({ channel: tg, chatId: "12345" }));
-    internals.restateUndeliveredReply(OWNER_KEY, { channel: tg, chatId: "12345" });
+    internals.backgroundTurns.restateUndeliveredReply(OWNER_KEY, internals.doorbell.route({ channel: tg, chatId: "12345" }));
+    internals.backgroundTurns.restateUndeliveredReply(OWNER_KEY, { channel: tg, chatId: "12345" });
 
     expect(calls[0]!.deliveryTarget).toBeUndefined();
     expect(calls[1]!.deliveryTarget).toEqual({ channelName: "telegram", chatId: "12345" });
@@ -527,8 +528,8 @@ describe("proactiveDelivery: app", () => {
       return "NO_REPLY";
     };
 
-    await (agent as unknown as { processContinuity(prompt: string, key: string, audiences: undefined, turnKind: string, usageSource: string): Promise<unknown> })
-      .processContinuity("a sub-session sent a message", OWNER_KEY, undefined, "relay", "task-relay");
+    await (agent as unknown as { backgroundTurns: { processContinuity(prompt: string, key: string, audiences: undefined, turnKind: string, usageSource: string): Promise<unknown> } })
+      .backgroundTurns.processContinuity("a sub-session sent a message", OWNER_KEY, undefined, "relay", "task-relay");
     await drainQueue(agent);
     await ringNow(agent);
 

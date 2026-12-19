@@ -319,7 +319,7 @@ describe("a mixed-audience batch steered into a silent turn", () => {
         summonGroup(channel: string, chatId: string, identity: string): void;
         resolve(channel: string, chatId: string, isGroup: boolean): unknown;
       };
-      processInboundItems(items: unknown[], steer: boolean): Promise<void>;
+      inboundDispatcher: { processInboundItems(items: unknown[], steer: boolean): Promise<void> };
     };
     internals.router.summonGroup("telegram", "-100270", "shuai");
 
@@ -340,7 +340,7 @@ describe("a mixed-audience batch steered into a silent turn", () => {
     );
     await waitFor(() => expect(getLiveSession(agent, "dm:shuai").isBusy()).toBe(true));
 
-    void internals.processInboundItems([
+    void internals.inboundDispatcher.processInboundItems([
       {
         channel: tg,
         message: makeMsg({ chatId: "12345", text: dmText }),

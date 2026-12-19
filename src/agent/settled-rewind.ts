@@ -3,6 +3,7 @@ import { getSdkSessionPath } from "../sessions/index.js";
 import { log } from "../logger.js";
 import { prepareSessionRewind, RewindError, rewindFailureMessage, SessionHistoryChangedError, type PreparedRewind } from "./session-rewind.js";
 import { sleep } from "../sleep.js";
+import type { RewindOutcome } from "./agent-turn-types.js";
 
 export interface SettleOptions {
   /** The transcript must be unchanged for this long before it is read. */
@@ -100,6 +101,77 @@ export async function prepareSettledSessionRewind(
         throw new SessionHistoryChangedError("kept_changing");
       }
       log.info({ sessionId, attempt }, "Rewind: transcript changed while preparing; retrying");
+    }
+  }
+}
+
+export interface RewindCoordinatorDeps {
+  getSdkSessionId: (key: string) => string | undefined;
+  replaceSdkSessionId: (key: string, expectedId: string, nextId: string | undefined) => void;
+  suspendForRewind: (key: string) => Promise<{ stoppedTurn: boolean; droppedMessages: number; release(): void }>;
+  isStopping: () => boolean;
+  workspaceDir: () => string;
+  sdkSessionsDir: () => string;
+}
+
+/**
+ * Serializes `/rewind` per session key and coordinates shutdown abort/drain.
+ * Not on the session queue (the owner reaches for it when a turn is stuck).
+ */
+export class RewindCoordinator {
+  private readonly rewinds = new Map<string, Promise<void>>();
+  private readonly activeRewinds = new Set<Promise<unknown>>();
+  private readonly abortController = new AbortController();
+
+  constructor(private readonly deps: RewindCoordinatorDeps) {}
+
+  rewind(key: string, count: number): Promise<RewindOutcome> {
+    const previous = this.rewinds.get(key) ?? Promise.resolve();
+    const run = previous.then(() => this.rewindNow(key, count));
+    const settled = run.then(() => {}, () => {});
+    this.rewinds.set(key, settled);
+    this.activeRewinds.add(settled);
+    void settled.then(() => {
+      this.activeRewinds.delete(settled);
+      if (this.rewinds.get(key) === settled) this.rewinds.delete(key);
+    });
+    return run;
+  }
+
+  /** Abort in-flight rewinds and wait for them under the caller's bounded shutdown step. */
+  async stop(runBounded: (run: () => Promise<unknown>) => Promise<void>): Promise<void> {
+    this.abortController.abort();
+    if (this.activeRewinds.size === 0) return;
+    const rewinds = [...this.activeRewinds];
+    await runBounded(() => Promise.allSettled(rewinds));
+  }
+
+  private async rewindNow(key: string, count: number): Promise<RewindOutcome> {
+    const stopping = () => new RewindError({ kind: "stopping" });
+    if (this.deps.isStopping()) throw stopping();
+    // A brand-new conversation has no stored SDK id until its first turn
+    // returns a result — so a FIRST turn that is stuck has none either. There
+    // is nothing to fork, but the owner still needs the turn stopped.
+    // Always suspended, even then: the first turn may still be building its
+    // session (not yet busy), and only the hold plus the interrupt stop it.
+    const stopOnly = !this.deps.getSdkSessionId(key);
+    const suspension = await this.deps.suspendForRewind(key);
+    try {
+      if (this.deps.isStopping()) throw stopping();
+      const sid = this.deps.getSdkSessionId(key);
+      if (stopOnly && !sid) {
+        if (!suspension.stoppedTurn) throw new RewindError({ kind: "no_conversation" });
+        return { count: 0, preview: "", stoppedTurn: suspension.stoppedTurn, droppedMessages: suspension.droppedMessages, nothingToRewind: true };
+      }
+      if (!sid) throw new RewindError({ kind: "no_conversation" });
+      const rewind = await prepareSettledSessionRewind(sid, count, this.deps.workspaceDir(), this.deps.sdkSessionsDir(), (prepared) => {
+        if (this.deps.isStopping()) throw stopping();
+        prepared.assertUnchanged();
+        this.deps.replaceSdkSessionId(key, sid, prepared.sessionId);
+      }, { signal: this.abortController.signal });
+      return { count: rewind.count, preview: rewind.preview, stoppedTurn: suspension.stoppedTurn, droppedMessages: suspension.droppedMessages };
+    } finally {
+      suspension.release();
     }
   }
 }

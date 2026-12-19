@@ -1,0 +1,361 @@
+import { join } from "node:path";
+import type { AllDeps } from "../../all-deps.js";
+import type { Channel } from "../../channels/types.js";
+import type { WebSubsessionAccess } from "../../channels/web.js";
+import { config, EFFORT_LEVELS, type EffortLevel } from "../../config.js";
+import { CONTINUITY_DELIVERY_NOTE } from "../../continuity-defaults.js";
+import { redactionReady } from "../../credentials/redactor.js";
+import { ownerT, type OwnerText } from "../../i18n/index.js";
+import { log } from "../../logger.js";
+import { resolveModelName } from "../../models.js";
+import { resolveGroupPolicy } from "../../permissions/group-policy.js";
+import type { OwnerRouter } from "../../router.js";
+import type { SessionStore } from "../../sessions/index.js";
+import { isDmSessionKey, isGroupSessionKey, isTaskSessionKey, taskIdFromSessionKey } from "../../sessions/keys.js";
+import { appendToTomoEventBody, markOwnerAudience } from "../../tomo-event.js";
+import type { UsageLedger } from "../../usage/ledger.js";
+import type { QuotaGateReader } from "../../usage/limits-log.js";
+import { watchBus } from "../../watch/bus.js";
+import { subsessionDetail, subsessionList, subsessionSearch, subsessionView, type SubsessionLive } from "../../web/subsessions-view.js";
+import type { AcpBackend } from "../acp/backend.js";
+import type { TaskBridgeHost } from "../acp/task-bridge-server.js";
+import { createTaskBridgeHost } from "../acp/task-bridge-wiring.js";
+import { acpPlaceNow, createAcpBackend, removeAcpScratchNow } from "../acp/wiring.js";
+import type { LiveSessionManager } from "../live-session-manager.js";
+import { createManagedBackend } from "../managed/wiring.js";
+import type { PendingNotesQueue } from "../pending-notes-queue.js";
+import { profileQuotaReading } from "../profile-usage.js";
+import type { SessionContext } from "../sdk-options.js";
+import type { createSessionRuntime } from "../session-runtime.js";
+import { getSubscriptionProfileMonitor } from "../subscription-profiles.js";
+import { isSilentReply } from "../text-utils.js";
+import type { TurnRunner } from "../turn-runner.js";
+import { createTaskCronLink } from "./cron-link.js";
+import type { TurnFailure } from "./failure.js";
+import { buildSubsessionPrompt } from "./prompt.js";
+import { PullRequestClient } from "./pull-request-client.js";
+import { PullRequestWatch } from "./pull-request-watch.js";
+import { SubsessionService, type TaskTurnOutcome } from "./service.js";
+import type { SubsessionServiceDeps } from "./service-types.js";
+import { SubsessionStore } from "./store.js";
+import type { SubsessionRecord } from "./types.js";
+import type { SubsessionWakes } from "./wakes.js";
+
+export interface SubsessionWiringDeps {
+  sessions: Pick<SessionStore, "registryReadable" | "hasSessionLink" | "ensureEntry" | "clearSdkSessionId" | "listActiveEntries">;
+  router: Pick<OwnerRouter, "ownerSessionKey">;
+  usageLedger: UsageLedger;
+  quotaGate: QuotaGateReader;
+  turnRunner: Pick<TurnRunner, "runTurn">;
+  liveSessionManager: Pick<LiveSessionManager, "lastResult" | "stopTurn" | "hasTurnInFlight" | "closeToResume" | "hasLiveSession" | "closeLiveSession">;
+  pendingNotesQueue: Pick<PendingNotesQueue, "queueNoteWith" | "withdrawNote" | "hasNote" | "persistNow">;
+  wakes: Pick<SubsessionWakes, "mirror" | "message">;
+  opencodeTasks: ReturnType<typeof createSessionRuntime>["tasks"];
+  taskScopeIsGroup: (key: string) => boolean;
+  /** A task's parent key, read where `taskScopeIsGroup` reads it (`Agent.subsessions`), so the two never disagree. */
+  parentKeyOf: (taskKey: string) => string | undefined;
+  enqueueForSession: <T>(key: string, task: () => Promise<T>) => Promise<T>;
+  resolveDeliveryTargetForSession: (sessionKey: string, source: string) => { channel: Channel; chatId: string } | undefined;
+  notifyOwner: (text: OwnerText) => Promise<boolean>;
+  queuePendingNote: (key: string, note: string) => boolean;
+  runRelayTurn: (body: string, parentKey: string, turnKind: OwnerText, taskId?: string) => Promise<void>;
+  hasBackgroundWork: (key: string) => boolean;
+  isStopping: () => boolean;
+}
+
+/**
+ * Wires `SubsessionService`, its managed/ACP backends, pull-request watch,
+ * task-turn execution, and the owner-scoped web Tasks rail adapter.
+ */
+export class SubsessionWiring {
+  readonly service: SubsessionService | undefined;
+  private acpTasks: { backend: AcpBackend; bridges: TaskBridgeHost } | undefined;
+  private pullRequests: PullRequestWatch | undefined;
+  private detachTaskCompactions: (() => void) | undefined;
+  private readonly listeners = new Set<() => void>();
+
+  constructor(private readonly deps: SubsessionWiringDeps) {
+    if (!config.subsessions.enabled) return;
+    const service = this.createService();
+    this.service = service;
+    this.pullRequests = new PullRequestWatch({
+      tasks: () => {
+        const scope = this.deps.router.ownerSessionKey();
+        if (!scope) return [];
+        if (!service.available()) throw new Error("the sub-session table is not available");
+        const records = service.list(scope);
+        const shown = new Set(subsessionList(records, scope, Date.now(), () => false).map((task) => task.id));
+        return records.filter((record) => shown.has(record.id));
+      },
+      client: new PullRequestClient(),
+      changed: () => this.tellListeners(),
+      notTheTasks: (id, url) => service.forgetPullRequest(id, url),
+    });
+    this.detachTaskCompactions = watchBus.subscribe((event) => {
+      if (event.type !== "compact" || event.trigger !== "auto" || !event.sessionKey || !isTaskSessionKey(event.sessionKey)) return;
+      service.noteAutoCompaction(event.sessionKey, { before: event.preTokens, after: event.postTokens });
+    });
+  }
+
+  private tellListeners(): void {
+    for (const listener of this.listeners) listener();
+  }
+
+  /** A browser just read the sub-sessions. */
+  viewed(): void {
+    this.pullRequests?.viewed();
+  }
+
+  /** A tool result just opened a PR for a sub-session. */
+  pullRequestsNoted(): void {
+    this.pullRequests?.noted();
+  }
+
+  /** Be told whenever the sub-session table changes; returns the unsubscribe. */
+  onChanged(listener: () => void): () => void {
+    this.listeners.add(listener);
+    return () => { this.listeners.delete(listener); };
+  }
+
+  /** A sub-session's prompt and limits; undefined for every other key (see LiveSessionManager). */
+  subsessionContext(key: string): SessionContext["subsession"] {
+    if (!isTaskSessionKey(key)) return undefined;
+    const effort = this.service?.effortFor(key);
+    const groupScope = this.deps.taskScopeIsGroup(key);
+    const parent = groupScope ? this.deps.parentKeyOf(key) : undefined;
+    return {
+      staticPrompt: buildSubsessionPrompt({
+        agentName: config.agentName ?? "Tomo",
+        ownerName: config.owner?.displayName ?? config.owner?.name ?? "the owner",
+      }),
+      groupScope,
+      ...(parent !== undefined && isGroupSessionKey(parent) ? { groupKey: parent } : {}),
+      ...(effort && (EFFORT_LEVELS as readonly string[]).includes(effort) ? { effort: effort as EffortLevel } : {}),
+    };
+  }
+
+  /** The owner's sub-sessions as the web UI reaches them. Undefined while sub-sessions are off. */
+  webSubsessions(): WebSubsessionAccess | undefined {
+    const service = this.service;
+    if (!service) return undefined;
+    const working = (key: string) => this.deps.liveSessionManager.hasTurnInFlight(key);
+    const modelAndBackground = (record: SubsessionRecord): SubsessionLive => {
+      if (record.backend === "acp") {
+        const agent = record.acp?.agent;
+        const label = agent && Object.hasOwn(config.acp.agents, agent) ? config.acp.agents[agent].label : agent;
+        return { background: false, ...(record.model ? { model: record.model } : {}), ...(label ? { agent: label } : {}) };
+      }
+      const chosen = record.backend === "managed"
+        ? record.remote?.model ?? record.model ?? config.managedAgents.defaultModel
+        : service.modelOf(record) ?? config.model;
+      return { background: service.backgroundRunning(record), model: resolveModelName(chosen) ?? chosen };
+    };
+    const live = (record: SubsessionRecord): SubsessionLive => ({
+      ...modelAndBackground(record),
+      pullRequests: this.pullRequests?.view(record),
+    });
+    return {
+      owns: (id, ownerKey) => {
+        const scope = this.deps.router.ownerSessionKey();
+        if (!scope || !service.available()) return undefined;
+        if (ownerKey !== scope) return false;
+        try { return service.get(id)?.parentKey === scope; } catch { return undefined; }
+      },
+      list: (query) => {
+        const scope = this.deps.router.ownerSessionKey();
+        if (!scope || !service.available()) return { available: false, tasks: [] };
+        try {
+          const records = service.list(scope);
+          if (query === undefined) return { available: true, tasks: subsessionList(records, scope, Date.now(), working, live) };
+          return { available: true, searched: true, tasks: subsessionSearch(records, scope, Date.now(), query, working, live) };
+        } catch {
+          return { available: false, tasks: [] };
+        }
+      },
+      get: (id) => {
+        const scope = this.deps.router.ownerSessionKey();
+        if (!scope || !service.available()) return null;
+        let record;
+        try { record = service.get(id); } catch { return null; }
+        return record ? subsessionDetail(record, scope, Date.now(), working(record.sessionKey), live(record)) : undefined;
+      },
+      message: (id, text, requestId) => {
+        const scope = this.deps.router.ownerSessionKey();
+        if (!scope) return { ok: false, reason: "unknown" };
+        const result = service.ownerMessage(scope, id, text, { messageId: `web:${requestId}`, source: "panel" });
+        if (!result.ok) return { ok: false, reason: result.reason };
+        if (!result.duplicate) log.info({ channel: "web", task: result.record.id, status: result.record.status }, "Owner message handed to a sub-session");
+        const task = subsessionView(result.record, scope, Date.now(), working(result.record.sessionKey), live(result.record));
+        return task ? { ok: true, duplicate: result.duplicate, task } : { ok: false, reason: "unknown" };
+      },
+      done: (id, report) => {
+        const scope = this.deps.router.ownerSessionKey();
+        if (!scope) return { ok: false, reason: "unknown" };
+        const result = service.markDone(scope, id, report);
+        if (!result.ok) return { ok: false, reason: result.reason };
+        log.info({ channel: "web", task: result.record.id, report }, "Owner marked a sub-session done");
+        const task = subsessionView(result.record, scope, Date.now(), working(result.record.sessionKey), live(result.record));
+        return task ? { ok: true, task } : { ok: false, reason: "unknown" };
+      },
+    };
+  }
+
+  /** Stop the service timers synchronously (first part of shutdown). */
+  stopService(): void {
+    this.service?.stop();
+  }
+
+  /** Stop PR watch, compaction listener, and ACP agent processes/bridges. */
+  async stopBackends(): Promise<void> {
+    this.pullRequests?.stop();
+    this.detachTaskCompactions?.();
+    this.detachTaskCompactions = undefined;
+    if (this.acpTasks) {
+      await this.acpTasks.backend.shutdown().catch((err) => log.warn({ err }, "Could not end every ACP agent"));
+      await this.acpTasks.bridges.closeAll().catch((err) => log.warn({ err }, "Could not close every task bridge"));
+    }
+  }
+
+  private createService(): SubsessionService {
+    const cron = createTaskCronLink(config.dbPath);
+    const store = new SubsessionStore(join(config.tomoHome, "data", "subsessions.json"), {
+      dbPath: config.dbPath,
+      onChange: () => { this.tellListeners(); this.pullRequests?.tableChanged(); },
+    });
+    const managed = createManagedBackend(store, () => this.service, this.deps.usageLedger);
+    const bridges = createTaskBridgeHost(() => this.service, config.tomoHome);
+    const acp = createAcpBackend(store, () => this.service, bridges);
+    this.acpTasks = { backend: acp, bridges };
+    return new SubsessionService({
+      store,
+      config: () => config.subsessions,
+      managedBackend: () => (config.managedAgents.enabled ? managed : undefined),
+      managedLimits: () => (config.managedAgents.enabled ? { budgetCents: Math.round(config.managedAgents.perTaskBudgetUsd * 100) } : undefined),
+      managedCleanup: () => managed,
+      managedSecretsKnown: () => config.credentialBroker.enabled && redactionReady(),
+      acpBackend: () => (config.acp.enabled ? acp : undefined),
+      acpPlace: (agent, cwd, readOnly) => acpPlaceNow(agent, cwd, readOnly),
+      ownerEquivalentScope: (parentKey) => resolveGroupPolicy(parentKey, config).own.ownerEquivalent,
+      acpRemoveScratch: (record) => (this.acpTasks?.backend.holdsWorkdir(record) ? "busy" : removeAcpScratchNow(record)),
+      runTaskTurn: (key, prompt, opts) => this.runTaskTurn(key, prompt, opts),
+      noticeToScope: async (parentKey, text) => {
+        if (parentKey === this.deps.router.ownerSessionKey()) {
+          if (!await this.deps.notifyOwner(text)) throw new Error("no owner chat took the notice");
+          return;
+        }
+        const target = this.deps.resolveDeliveryTargetForSession(parentKey, "Sub-session notice");
+        if (!target) throw new Error("no chat to send the notice to");
+        await target.channel.send({ chatId: target.chatId, text });
+      },
+      noticeOwner: (text) => this.deps.notifyOwner(text),
+      ownerKey: () => this.deps.router.ownerSessionKey(),
+      queuePendingNote: (key, note) => this.deps.queuePendingNote(key, isDmSessionKey(key) ? markOwnerAudience(note) : note),
+      queuePendingNoteWith: (key, note, also) => this.deps.pendingNotesQueue.queueNoteWith(key, isDmSessionKey(key) ? markOwnerAudience(note) : note, also),
+      withdrawPendingNote: (key, match) => this.deps.pendingNotesQueue.withdrawNote(key, match),
+      hasPendingNote: (key, predicate) => this.deps.pendingNotesQueue.hasNote(key, predicate),
+      persistPendingNotes: (key) => this.deps.pendingNotesQueue.persistNow(key),
+      wakeScope: (parentKey, prompt, taskId) => {
+        const body = appendToTomoEventBody(prompt, CONTINUITY_DELIVERY_NOTE);
+        this.deps.enqueueForSession(parentKey, () => this.deps.runRelayTurn(body, parentKey, ownerT("notices")("suppressed.turn.subsessionReport"), taskId))
+          .catch((err) => log.error({ err, sessionKey: parentKey }, "Sub-session report turn failed in queue"));
+      },
+      contextUsage: (key) => {
+        const last = this.deps.liveSessionManager.lastResult(key);
+        return last ? { used: last.contextUsed, estimated: last.contextEstimated === true, ...(last.contextMax > 0 ? { max: last.contextMax } : {}) } : undefined;
+      },
+      cronJobCount: (key) => cron.count(key),
+      removeCronJobs: (key) => cron.removeAll(key),
+      stopSession: (key, timeoutMs) => this.stopTaskSession(key, timeoutMs),
+      stopTurn: (key) => this.deps.liveSessionManager.stopTurn(key),
+      hasTurnInFlight: (key) => this.deps.liveSessionManager.hasTurnInFlight(key),
+      hasBackgroundWork: (key) => this.deps.hasBackgroundWork(key),
+      closeSession: (key) => this.deps.liveSessionManager.closeToResume(key),
+      registryReadable: () => this.deps.sessions.registryReadable(),
+      hasSdkSession: (key) => this.deps.sessions.hasSessionLink(key),
+      hasLiveSession: (key) => this.deps.liveSessionManager.hasLiveSession(key),
+      ensureRegistryEntry: (key) => this.deps.sessions.ensureEntry(key),
+      unlinkRegistryEntry: (key) => this.deps.sessions.clearSdkSessionId(key),
+      registryTaskKeys: () => this.deps.sessions.listActiveEntries().map((e) => e.channelKey).filter(isTaskSessionKey),
+      isStopping: () => this.deps.isStopping(),
+      quotaReading: () => {
+        if (config.auth.method === "api-key") return undefined;
+        const profiles = getSubscriptionProfileMonitor();
+        return profiles ? profileQuotaReading(profiles) : this.deps.quotaGate.read();
+      },
+      freshenQuota: async () => {
+        const profiles = getSubscriptionProfileMonitor();
+        if (profiles) await profiles.forTurn();
+        else await this.deps.quotaGate.ensureFresh();
+      },
+      mirrorWake: (parentKey) => this.deps.wakes.mirror(parentKey),
+      messageWake: (parentKey) => this.deps.wakes.message(parentKey),
+      opencode: this.deps.opencodeTasks,
+    } satisfies AllDeps<SubsessionServiceDeps, "now">);
+  }
+
+  private runTaskTurn(key: string, prompt: string, opts: { bare: boolean }): Promise<TaskTurnOutcome> {
+    return this.deps.enqueueForSession(key, async () => {
+      let stopped = false;
+      let shutdown = false;
+      let response: string | undefined;
+      const failure: TurnFailure = {};
+      const unsubscribe = watchBus.subscribe((event) => {
+        if (event.type !== "sdk" || event.sessionKey !== key) return;
+        if (event.signal.kind === "refusal" && event.signal.category) failure.refusal = event.signal.category;
+        else if (event.signal.kind === "error" && event.signal.error !== "unknown") failure.errorKind = event.signal.error;
+      });
+      let ok: boolean;
+      try {
+        ok = await this.deps.turnRunner.runTurn({
+          key,
+          source: "continuity",
+          usage: { source: "task", ...(taskIdFromSessionKey(key) ? { taskId: taskIdFromSessionKey(key) } : {}) },
+          prompt,
+          bare: opts.bare,
+          delivery: {
+            kind: "deferred-send",
+            suppressDelivery: true,
+            suppressedLog: "Sub-session output kept out of chat (a task speaks through its task_* tools)",
+            resolveTarget: () => undefined,
+            onSuppressedResponse: (text) => { response = text; },
+          },
+          silentMatcher: isSilentReply,
+          transcript: "on-delivery",
+          errors: {
+            visibleError: "continuity",
+            response: "note-only",
+            responseSuppressedLog: "Sub-session turn returned an agent error response",
+            thrown: "ignore",
+            thrownLogMessage: "Sub-session turn failed",
+            onSuppressedError: (detail) => { failure.detail = detail; },
+          },
+          onShutdown: () => { shutdown = true; },
+          onStopped: () => { stopped = true; },
+        });
+      } finally {
+        unsubscribe();
+      }
+      const failed = !ok && !stopped && !shutdown;
+      return {
+        ok: ok && !stopped && !shutdown,
+        stopped,
+        shutdown,
+        ...(response !== undefined ? { response } : {}),
+        ...(failed && (failure.refusal || failure.errorKind || failure.detail) ? { failure } : {}),
+      };
+    }).catch((err): TaskTurnOutcome => {
+      log.error({ err, sessionKey: key }, "Sub-session turn failed in queue");
+      return { ok: false, shutdown: this.deps.isStopping() };
+    });
+  }
+
+  private async stopTaskSession(key: string, timeoutMs: number): Promise<void> {
+    await this.deps.liveSessionManager.stopTurn(key).catch(() => false);
+    const deadline = Date.now() + timeoutMs;
+    while (this.deps.liveSessionManager.hasTurnInFlight(key) && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 250));
+    }
+    if (this.deps.liveSessionManager.hasTurnInFlight(key)) log.warn({ key }, "Sub-session did not stop in time; closing its session");
+    this.deps.liveSessionManager.closeLiveSession(key);
+  }
+}

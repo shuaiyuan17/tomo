@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
+import { InboundDispatcher } from "../src/agent/inbound-dispatcher.js";
 
 vi.mock("../src/config.js", async () => (await import("./helpers/agent-mocks.js")).configModuleMock());
 vi.mock("../src/workspace/index.js", async () => (await import("./helpers/agent-mocks.js")).workspaceModuleMock());
@@ -273,7 +274,7 @@ describe("a group's message while the owner's session is busy", () => {
     await drainQueue(first.agent);
     await first.agent.stop();
     sharedTomoDb(mockConfig.dbPath).run("UPDATE inbox SET record = json_remove(record, '$.waitingSince'), received_at = received_at - ? WHERE status = 'received'", 7 * 3600_000);
-    const giveUp = vi.spyOn(Agent.prototype as unknown as { tellDeferredGivenUp(): Promise<boolean> }, "tellDeferredGivenUp").mockResolvedValue(false);
+    const giveUp = vi.spyOn(InboundDispatcher.prototype, "tellDeferredGivenUp").mockResolvedValue(false);
     const second = await boot();
     await drainQueue(second.agent);
     expect(giveUp).toHaveBeenCalled();

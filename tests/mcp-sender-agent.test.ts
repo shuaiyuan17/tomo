@@ -20,7 +20,7 @@ import type { ToolCall } from "../src/runtime/tool-gate.js";
 installAgentTestHooks();
 
 /** The session's side of whose each call is: its PreToolUse gate. */
-const scope = (agent: unknown) => (agent as { subagentScope(key: string): { gate: (call: ToolCall) => unknown } }).subagentScope(GROUP);
+const scope = (agent: unknown) => (agent as { turnScope: { subagentScope(key: string): { gate: (call: ToolCall) => unknown } } }).turnScope.subagentScope(GROUP);
 type Hook = (input: Record<string, unknown>, id: string, opts: { signal: AbortSignal }) => Promise<unknown>;
 /** The group session's PreToolUse hooks on one call, as the CLI runs them before the call goes out. */
 async function preToolUse(tool_name: string, tool_use_id: string, agent_id?: string, key = GROUP): Promise<void> {

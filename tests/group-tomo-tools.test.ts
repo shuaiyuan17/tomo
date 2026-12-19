@@ -163,7 +163,7 @@ describe("fileWrite: false", () => {
   it("no write is put to the owner (request_permission): the grant would sit beside a setting that says no", async () => {
     const agent = await boot({ [GROUP]: { fileWrite: false }, [OTHER]: {} });
     const assess = (key: string, access: "read" | "write") =>
-      (agent as unknown as { assessPermission(g: string, s: string, p: string, a: string): { verdict: string } }).assessPermission(key, key, join(tmpdir(), "x.md"), access).verdict;
+      (agent as unknown as { sessionAccess: { assessPermission(g: string, s: string, p: string, a: string): { verdict: string } } }).sessionAccess.assessPermission(key, key, join(tmpdir(), "x.md"), access).verdict;
     expect(assess(GROUP, "write")).toBe("never");
     expect(assess(GROUP, "read")).not.toBe("never");
     expect(assess(OTHER, "write")).not.toBe("never");

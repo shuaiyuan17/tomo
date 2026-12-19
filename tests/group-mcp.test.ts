@@ -293,10 +293,10 @@ describe("what a group's own session is given", () => {
 
   it("a server that has just signed in is not put into a group that does not have it", async () => {
     const { agent } = await boot({ [GROUP]: { mcpServers: ["weather"] } });
-    const manager = (agent as unknown as { liveSessionManager: { hotMountExternalMcpServer(name: string, server: unknown): Promise<void> } }).liveSessionManager;
-    await manager.hotMountExternalMcpServer("mail", { type: "http", url: "https://mail.example/mcp", headers: { a: "b" } });
+    const manager = agent["liveSessionManager"];
+    await manager.mcp.hotMountExternalMcpServer("mail", { type: "http", url: "https://mail.example/mcp", headers: { a: "b" } });
     expect(mockSdk.mcpServerSets).toHaveLength(1); // the owner's
-    await manager.hotMountExternalMcpServer("weather", { type: "http", url: "https://weather.example/mcp", headers: { a: "b" } });
+    await manager.mcp.hotMountExternalMcpServer("weather", { type: "http", url: "https://weather.example/mcp", headers: { a: "b" } });
     expect(mockSdk.mcpServerSets).toHaveLength(3);
   });
 });

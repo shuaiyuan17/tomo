@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { ReplyContext, TurnRequest } from "./live-session.js";
-import type { HandoffTicket, PromptContextTicket } from "./live-session-manager.js";
+import type { HandoffTicket } from "./session-links.js";
+import type { PromptContextTicket } from "./live-session-manager.js";
 import type { Channel, IncomingMessage, StopTyping } from "../channels/types.js";
 import { log } from "../logger.js";
 import { shortErrorMessage } from "../error-text.js";
@@ -37,7 +38,7 @@ export interface RunWithRetryRequest {
   /** The memory-change note at the head of `prompt`, if any: dropped from the
    *  prompt if the turn lands on another session than it was written for. */
   contextNote?: PromptContextTicket;
-  /** The manager put a hand-off ahead of the prompt (LiveSessionManager.handoffPrompt):
+  /** The manager put a hand-off ahead of the prompt (SessionLinks.handoffPrompt):
    *  the caller settles it with `told` when the turn ends. Absent: none is put. */
   onHandoff?: (ticket: HandoffTicket) => void;
   /** The transcript seqs of this turn's own input records: a hand-off does not tell them again. Sent only with `onHandoff`. */

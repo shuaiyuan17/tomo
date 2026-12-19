@@ -15,7 +15,8 @@ import {
   type TurnRunnerDeps,
   type TurnSpec,
 } from "../src/agent/turn-runner.js";
-import type { HandoffTicket, PromptContextTicket } from "../src/agent/live-session-manager.js";
+import type { HandoffTicket } from "../src/agent/session-links.js";
+import type { PromptContextTicket } from "../src/agent/live-session-manager.js";
 import type { SDKMessageOrigin } from "@anthropic-ai/claude-agent-sdk";
 import { SteerDeclinedError } from "../src/agent/sdk-result.js";
 import { watchBus } from "../src/watch/bus.js";

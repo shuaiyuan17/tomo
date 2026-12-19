@@ -8,8 +8,7 @@
  *
  * Only the human's and the assistant's text: tool calls and their results are
  * not in Tomo's transcript, and the model can read a file again. Nothing here
- * decides WHEN a hand-off is given; that is the manager's (HandoffTicket in
- * live-session-manager.ts).
+ * decides WHEN a hand-off is given; see SessionLinks in session-links.ts.
  *
  * SPEAKER LINES ARE THE HARNESS'S, AND ONLY THE HARNESS'S. A record's text
  * is the sender's: a summoned group's member writes into the owner's

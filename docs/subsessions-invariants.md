@@ -1,6 +1,6 @@
 # Sub-sessions: state and invariants
 
-What `SubsessionService` (`src/agent/subsessions/service.ts`) keeps true, where the code keeps it, which test would notice if it stopped, and what the owner would see if it broke. Written from the code as it is; when the two disagree, the code is right and this file needs a fix.
+What `SubsessionService` (`src/agent/subsessions/service.ts`, with the collaborators it builds from the files beside it) keeps true, where the code keeps it, which test would notice if it stopped, and what the owner would see if it broke. Written from the code as it is; when the two disagree, the code is right and this file needs a fix.
 
 For what sub-sessions are and how to configure them, see [configuration.md](configuration.md#sub-sessions).
 
@@ -10,7 +10,7 @@ Three places, with one source of truth:
 
 - **The task table** (tables `subsessions` and `subsessions_state` in `~/.tomo/data/tomo.db`, `store.ts`): one `SubsessionRecord` per task, one row each. Every read-modify-write is one database transaction (`BEGIN IMMEDIATE`). It is the only source of truth for a task's lifecycle. A `subsessions.json` (or `.bak`) beside it, from a pre-0.16 development build or an earlier version's rollback export, is never read for tasks: the store logs a warning and leaves it as it is, and clears that export's mark. A table recovered from `.bak` by the one-time import that earlier versions ran keeps its marks until `/s trust`.
 - **What follows the table**: the session registry entry and SDK session of `task:<id>`, the task's cron jobs, and the pending notes of the owning session. The table is written first; the startup reconcile brings the others back in line.
-- **Memory of the running process** (private fields of `SubsessionService`): which task has a driver, what the turn in flight carries, retry timers. None of it is persisted. After a restart, the table plus `resumeNeeded` is all that is needed.
+- **Memory of the running process** (private fields of `SubsessionService` and of its collaborators): which task has a driver, what the turn in flight carries, retry timers. None of it is persisted. After a restart, the table plus `resumeNeeded` is all that is needed.
 
 ## State dimensions
 
@@ -224,7 +224,7 @@ When a run fails, first decide which side is wrong. The model's own bookkeeping 
 
 ### Mutation check
 
-Each line is a change made to `service.ts`, `store.ts` or `state-machine.ts` by hand, to see whether the model test (100 runs, the fixed seed) notices. The unit tests were not run for this: it measures the model test alone.
+Each line is a change made to `service.ts` (as it was then: one file, since split into the service and its collaborators), `store.ts` or `state-machine.ts` by hand, to see whether the model test (100 runs, the fixed seed) notices. The unit tests were not run for this: it measures the model test alone.
 
 | Invariant | The change | Model test |
 |---|---|---|

@@ -2,7 +2,7 @@
  * Sub-sessions: one long task per `task:<id>` session. The task table
  * (rows in tomo.db, ./store.ts) is the one source of truth for a
  * task's lifecycle; the registry, the SDK session file, pending notes and
- * cron jobs follow it (see ./service.ts for the reconcile rules).
+ * cron jobs follow it (see ./table-upkeep.ts for the reconcile rules).
  *
  * The persisted status is LIFECYCLE ONLY. Whether a turn is in flight is
  * runtime state, read from the live session, and never written here.
@@ -39,7 +39,7 @@ export interface SubsessionSentMessage {
 
 /**
  * One line of the conversation between the owner and the task, as the owning
- * session sees it mirrored (service.ts, "mirror"): what the owner wrote to
+ * session sees it mirrored (task-mirror.ts): what the owner wrote to
  * the task, and what the task said back through its tools. Turns the task
  * ran on its own without speaking add nothing.
  */

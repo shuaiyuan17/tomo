@@ -1138,7 +1138,10 @@ describe("superseded blocks", () => {
     let calls = 0;
     h.channel.send = async (message) => { if (calls++ === 1) throw new Error("channel down"); h.channel.sent.push(message); };
     await h.runner.runTurn(replySpec(h));
-    expect(h.transcript.map((t) => t.content)).toEqual(["working\nNO_REPLY"]);
+    // The joined response, not per-block entries marking a failure: the failed
+    // send was the superseded block's. Its closing NO_REPLY shipped nothing, so
+    // it is not recorded after "working", which did.
+    expect(h.transcript.map((t) => t.content)).toEqual(["working"]);
   });
 
   it("count a block as shown when its caption went out, even one that begins like a cut-off tag", async () => {

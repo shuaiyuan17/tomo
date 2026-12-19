@@ -895,7 +895,14 @@ export class TurnRunner {
       // Should that leave nothing (every such block was superseded), the
       // response is recorded after all.
       const recordedPerBlock = (sink.withheldAny() || sink.deliveryFailed()) && sink.flushBlockTranscript();
-      if (!recordedPerBlock) this.appendTranscript(spec, response, reply.channel.name);
+      // A trailing bare NO_REPLY block shipped nothing (renderBlock drops it),
+      // but the joined response keeps one NO_REPLY at its end for the silence
+      // check above. In a turn whose earlier blocks did go out, recording it
+      // would put the token after them, and the web history and the app,
+      // which read this record, would show it as text. Recorded is what the
+      // blocks said. A turn that said nothing keeps its literal NO_REPLY.
+      const recorded = hadTrailingNoReply && deliverText && sink.handledAny() ? deliverText : response;
+      if (!recordedPerBlock) this.appendTranscript(spec, recorded, reply.channel.name);
     }
     // The blocks that went out as voice (makeBlockSink): their audio, after the text.
     this.recordSpokenBlocks(spec, sink.spokenAudio());

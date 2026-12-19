@@ -152,6 +152,7 @@ export function ShelfPage({ folder, name, inert }: { folder: string | null; name
     {resource.state === "loading" && <ShelfSkeleton />}
     {resource.state === "error" && <Alert variant="destructive" className={cn(waited && "motion-fade")}><AlertCircle aria-hidden="true" />
       <AlertDescription>{resource.code === "shelf_unreadable" ? t("error.unreadable") : t("error.other")}</AlertDescription></Alert>}
+    {listing?.truncated && <p data-shelf-truncated="" className="m-0 mb-3 px-0.5 text-[12px] text-muted-foreground">{t("truncated")}</p>}
     {folderGone && <p role="status" className="m-0 mb-4 rounded-lg border bg-muted/40 px-3 py-2 text-[13px] text-muted-foreground">{t("folder.missing", { name: folder })}</p>}
     {!wide && items && name && !item && !folderGone && <Missing name={name} />}
     {items && !items.length && !folder && !folders.length && <Empty className={cn(card, waited && "motion-fade")}><EmptyHeader><EmptyMedia variant="icon"><Library strokeWidth={1.75} /></EmptyMedia><EmptyDescription><EmptyText /></EmptyDescription></EmptyHeader></Empty>}
@@ -249,6 +250,10 @@ const WEEKS = ["thisWeek", "earlier"] as const;
  */
 const FROM_LIST = { shelfFromList: true } as const;
 const fromList = () => (history.state as { shelfFromList?: unknown } | null)?.shelfFromList === true;
+/** An item over a folder's list that was itself a step over the top list (FROM_TOP): leaving the folder from it is two steps back. */
+const FROM_LIST_OVER_FOLDER = { shelfFromList: true, shelfFolderFromTop: true } as const;
+const folderFromTop = () => (history.state as { shelfFolderFromTop?: unknown } | null)?.shelfFolderFromTop === true;
+type ShelfState = typeof FROM_LIST | typeof FROM_LIST_OVER_FOLDER | typeof FROM_TOP | null;
 const onList = () => shelfRouteOf(window.location.hash)?.name == null;
 /** A folder opened from the top list is a step over it, as an item is over its list: its back button is Back. */
 const FROM_TOP = { shelfFromTop: true } as const;
@@ -256,9 +261,11 @@ const fromTop = () => (history.state as { shelfFromTop?: unknown } | null)?.shel
 const currentFolder = () => shelfRouteOf(window.location.hash)?.folder ?? null;
 /** A history.back() asked for and not yet arrived: a second close in the meantime (a click that bubbles to two handlers) does nothing. */
 let backPending = false;
-window.addEventListener("popstate", () => { backPending = false; });
+/** What to do once that Back has arrived (leaving a folder opened from a link, from one of its items). */
+let afterBack: (() => void) | undefined;
+window.addEventListener("popstate", () => { backPending = false; const then = afterBack; afterBack = undefined; then?.(); });
 
-function setShelfHash(name: string | null, how: "push" | "replace", state: typeof FROM_LIST | typeof FROM_TOP | null, folder: string | null) {
+function setShelfHash(name: string | null, how: "push" | "replace", state: ShelfState, folder: string | null) {
   if (how === "push") history.pushState(state, "", shelfHash(name, folder));
   else history.replaceState(state, "", shelfHash(name, folder));
   window.dispatchEvent(new HashChangeEvent("hashchange"));
@@ -268,9 +275,10 @@ function setShelfHash(name: string | null, how: "push" | "replace", state: typeo
 function openShelfItem(name: string, folder: string | null) {
   const route = shelfRouteOf(window.location.hash);
   if (route?.name === name && route.folder === folder) return;
-  if (route?.folder === folder && !onList() && fromList()) { setShelfHash(name, "replace", FROM_LIST, folder); return; } // A change of pick: still one step.
+  // A change of pick: still one step, over the same list as before.
+  if (route?.folder === folder && !onList() && fromList()) { setShelfHash(name, "replace", folderFromTop() ? FROM_LIST_OVER_FOLDER : FROM_LIST, folder); return; }
   if (!onList() || route?.folder !== folder) setShelfHash(null, "replace", null, folder);
-  setShelfHash(name, "push", FROM_LIST, folder);
+  setShelfHash(name, "push", folder !== null && fromTop() ? FROM_LIST_OVER_FOLDER : FROM_LIST, folder);
 }
 
 /** Closes the open item onto its list (the folder's, inside one). */
@@ -286,10 +294,26 @@ function enterFolder(folder: string) {
   setShelfHash(null, "push", FROM_TOP, folder);
 }
 
-/** Leaves the open folder for the top list: Back when the folder was opened from it, else the top list in its place. */
+/**
+ * Leaves the open folder for the top list, whether its list or one of its
+ * items (beside the list, on a wide screen) is showing: back over the steps
+ * taken into it, so no entry of the folder is left ahead in the history; the
+ * top list in its place where the folder was not opened from it (a link).
+ */
 function leaveFolder() {
   if (backPending || currentFolder() === null) return;
-  if (onList() && fromTop()) { backPending = true; history.back(); return; }
+  if (onList()) {
+    if (fromTop()) { backPending = true; history.back(); return; }
+    setShelfHash(null, "replace", null, null);
+    return;
+  }
+  if (fromList()) {
+    backPending = true;
+    if (folderFromTop()) { history.go(-2); return; }
+    afterBack = () => setShelfHash(null, "replace", null, null);
+    history.back();
+    return;
+  }
   setShelfHash(null, "replace", null, null);
 }
 

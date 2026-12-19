@@ -552,9 +552,9 @@ export class WebData {
    * that is there but cannot be read is an error (503 shelf_unreadable),
    * never an empty shelf.
    */
-  shelf(): WebShelf {
+  async shelf(): Promise<WebShelf> {
     if (!this.options.workspaceDir) throw new WebError(503, "shelf_unreadable");
-    try { return readShelf(this.options.workspaceDir); }
+    try { return await readShelf(this.options.workspaceDir); }
     catch (error) {
       if (error instanceof ShelfUnreadableError) throw new WebError(503, "shelf_unreadable");
       throw error;

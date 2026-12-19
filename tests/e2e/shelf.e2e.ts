@@ -206,6 +206,87 @@ it("shows folders, opens one at its own address (kept across a reload), filters 
   await browserExpect(page.getByText("There's no folder “Gone” on the shelf any more.")).toBeVisible();
 });
 
+it("on a wide screen, leaving a folder with one of its items open leaves no step of the folder behind", async () => {
+  put("top.md", "# Top note\n", 30);
+  put("F/a.md", "# Alpha\n", 20);
+  put("F/b.md", "# Beta\n", 10);
+  await page.setViewportSize({ width: 1600, height: 900 });
+  await goShelf();
+  await browserExpect(page.getByTestId("shelf")).toHaveAttribute("data-layout", "split");
+  await page.getByRole("button", { name: "Open folder F" }).click();
+  await browserExpect(page).toHaveURL(/#shelf\/F\/$/);
+  await page.getByRole("button", { name: "Open Alpha" }).click();
+  await browserExpect(page).toHaveURL(/#shelf\/F\/a\.md$/);
+  await browserExpect(page.getByTestId("shelf-pane")).toContainText("Alpha");
+  // A change of pick replaces, as at the top.
+  await page.getByRole("button", { name: "Open Beta" }).click();
+  await browserExpect(page).toHaveURL(/#shelf\/F\/b\.md$/);
+  await page.getByRole("button", { name: "Back to the shelf" }).click();
+  await browserExpect(page).toHaveURL(/#shelf$/);
+  await browserExpect(page.locator('[data-shelf-folder="F"]')).toBeVisible();
+  await browserExpect(page.getByTestId("shelf-pane")).toContainText("Pick something on the left");
+  // Back from the top list leaves the Shelf: nothing of the folder is left in between.
+  await page.goBack();
+  await browserExpect(page).not.toHaveURL(/#shelf/);
+  // From an item's own link (no list behind it): the same, the top list in its place.
+  await goShelf("#shelf/F/a.md");
+  await browserExpect(page.getByTestId("shelf-pane")).toContainText("Alpha");
+  await page.getByRole("button", { name: "Back to the shelf" }).click();
+  await browserExpect(page).toHaveURL(/#shelf$/);
+  await page.goBack();
+  await browserExpect(page).not.toHaveURL(/#shelf\/F/);
+});
+
+it("leaving a folder opened from a link, from one of its items on a wide screen, leaves no step of the folder behind", async () => {
+  put("F/a.md", "# Alpha\n", 20);
+  await page.setViewportSize({ width: 1600, height: 900 });
+  await goShelf("#shelf/F/");
+  await page.getByRole("button", { name: "Open Alpha" }).click();
+  await browserExpect(page).toHaveURL(/#shelf\/F\/a\.md$/);
+  // Back to the folder's own entry, which then becomes the top list.
+  await page.getByRole("button", { name: "Back to the shelf" }).click();
+  await browserExpect(page).toHaveURL(/#shelf$/);
+  await browserExpect(page.locator('[data-shelf-folder="F"]')).toBeVisible();
+  await page.goBack();
+  await browserExpect(page).not.toHaveURL(/#shelf/);
+});
+
+it("says there is more when a list was cut, at the top and inside that folder only", async () => {
+  mkdirSync(join(shelf, "Big"), { recursive: true });
+  for (let i = 0; i < 501; i++) writeFileSync(join(shelf, "Big", `n${i}.txt`), "x");
+  put("Small/one.md", "# One\n");
+  const more = page.getByText("There is more on the shelf than this list shows.");
+  await goShelf();
+  await browserExpect(page.locator('[data-shelf-folder="Big"]')).toContainText("501 files");
+  await browserExpect(more).toBeVisible();
+  await page.getByRole("button", { name: "Open folder Big" }).click();
+  await browserExpect(page.getByRole("heading", { level: 1 })).toContainText("501 things");
+  await browserExpect(more).toBeVisible();
+  await browserExpect(page.locator("[data-shelf-item]")).toHaveCount(500);
+  await page.getByRole("button", { name: "Back to the shelf" }).click();
+  await page.getByRole("button", { name: "Open folder Small" }).click();
+  await browserExpect(page.locator('[data-shelf-item="one.md"]')).toBeVisible();
+  await browserExpect(more).toHaveCount(0);
+});
+
+it("a folder whose name needs encoding opens, keeps its place across a reload, and serves its files", async () => {
+  const folder = "Trip #1 & 50%? 旅行";
+  put(`${folder}/plan.md`, "# Kyoto plan\n", 10);
+  await goShelf();
+  await page.getByRole("button", { name: `Open folder ${folder}` }).click();
+  await browserExpect(page).toHaveURL(new RegExp(`#shelf/${encodeURIComponent(folder).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}/$`));
+  await browserExpect(page.getByRole("heading", { level: 1 })).toContainText(folder);
+  await page.reload();
+  await browserExpect(page.getByRole("heading", { level: 1 })).toContainText(folder);
+  const served = page.waitForResponse((r) => r.url().includes(`/api/v1/shelf/file?name=${encodeURIComponent(`${folder}/plan.md`)}`));
+  await page.getByRole("button", { name: "Open Kyoto plan" }).click();
+  expect((await served).status()).toBe(200);
+  await browserExpect(page.locator("[data-file-preview] [data-preview-markdown] h1")).toHaveText("Kyoto plan");
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "Back to the shelf" }).click();
+  await browserExpect(page).toHaveURL(/#shelf$/);
+});
+
 it("filters by kind and puts this week's things apart from earlier ones", async () => {
   // Dated from this week's Monday (a minute or two after it: at worst just ahead of the clock, which
   // counts as this week), so the test holds at any hour, Monday midnight too.

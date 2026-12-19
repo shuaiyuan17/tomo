@@ -668,14 +668,16 @@ export interface WebRateLimit {
  * `<folder>/<name>` (shelfPath). `updatedAt`: epoch ms.
  */
 export interface WebShelfItem { name: string; folder?: string; kind: ShelfKind; title: string; size: number; updatedAt: number }
-/** A folder on the Shelf (one level only): how many files it has, its newest file's time (absent when empty), its files. */
-export interface WebShelfFolder { name: string; count: number; updatedAt?: number; items: WebShelfItem[] }
+/** A folder on the Shelf (one level only): how many files it has, its newest file's time (absent when empty), its files; `truncated` when fewer are listed than it holds. */
+export interface WebShelfFolder { name: string; count: number; updatedAt?: number; items: WebShelfItem[]; truncated?: true }
 /**
  * GET /api/v1/shelf: the files at the top, newest first, at most 500; and
  * the folders (added later: a client that predates them reads `items` only),
  * most recently changed first, at most 200, each with at most 500 files.
+ * At most 10,000 directory entries are looked at and 2,000 items listed in
+ * all; `truncated` (added later, absent otherwise) says a limit cut something.
  */
-export interface WebShelf { items: WebShelfItem[]; folders: WebShelfFolder[] }
+export interface WebShelf { items: WebShelfItem[]; folders: WebShelfFolder[]; truncated?: true }
 
 /**
  * The scene the page draws: always a valid one. `problems` is set when the

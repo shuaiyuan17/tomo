@@ -551,7 +551,7 @@ export async function startWebHttp(port: number, deps: HttpDependencies) {
         }
         const subsession = SUBSESSION_PATH.exec(url.pathname);
         if (subsession) { json(res, 200, await rpc({ method: "subsession", id: subsession[1] })); return; }
-        if (url.pathname === "/api/v1/shelf") { json(res, 200, deps.data.shelf()); return; }
+        if (url.pathname === "/api/v1/shelf") { json(res, 200, await deps.data.shelf()); return; }
         if (url.pathname === "/api/v1/shelf/file") {
           const name = url.searchParams.get("name") ?? "";
           if (shelfFrame && !/\.html?$/i.test(name)) throw new WebError(404, "shelf_file_not_found");

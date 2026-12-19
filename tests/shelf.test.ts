@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { chmodSync, linkSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, truncateSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, linkSync, mkdirSync, mkdtempSync, renameSync, rmSync, symlinkSync, truncateSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { isPdfBytes, listShelf, MAX_SHELF_FILE_BYTES, parseShelfPath, readShelf, shelfKind, shelfPath, ShelfUnreadableError, titleOf } from "../src/shelf/files.js";
@@ -33,17 +33,17 @@ function put(name: string, body: string | Buffer, ageS = 0) {
 }
 
 describe("listShelf", () => {
-  it("is empty when nothing was made yet (no shelf folder)", () => {
-    expect(listShelf(workspace)).toEqual([]);
+  it("is empty when nothing was made yet (no shelf folder)", async () => {
+    expect(await listShelf(workspace)).toEqual([]);
   });
 
-  it("lists files newest first with kind, title, size and time", () => {
+  it("lists files newest first with kind, title, size and time", async () => {
     put("notes.md", "---\ntitle: x\n---\n\nIntro\n# Weekly report\n\ntext", 30);
     put("tool.html", "<!doctype html><html><head><title> Tip &amp; split\n calculator </title></head></html>", 10);
     put("plain.txt", "hello", 20);
     put("deck.pptx", "PK", 40);
     put("data.bin", "x", 50);
-    const items = listShelf(workspace);
+    const items = await listShelf(workspace);
     expect(items.map((i) => i.name)).toEqual(["tool.html", "plain.txt", "notes.md", "deck.pptx", "data.bin"]);
     expect(items[0]).toMatchObject({ kind: "page", title: "Tip & split calculator", size: expect.any(Number) });
     expect(items[2]).toMatchObject({ kind: "markdown", title: "Weekly report" });
@@ -53,13 +53,13 @@ describe("listShelf", () => {
     expect(Math.abs(items[0].updatedAt - (Date.now() - 10_000))).toBeLessThan(2_000);
   });
 
-  it("falls back to the file name without a title", () => {
+  it("falls back to the file name without a title", async () => {
     put("a.html", "<p>no title</p>");
     put("b.md", "no heading\n## only h2");
-    expect(listShelf(workspace).map((i) => i.title).sort()).toEqual(["a.html", "b.md"]);
+    expect((await listShelf(workspace)).map((i) => i.title).sort()).toEqual(["a.html", "b.md"]);
   });
 
-  it("leaves out of the top dot files, folders, links, hard links and names outside the pattern", () => {
+  it("leaves out of the top dot files, folders, links, hard links and names outside the pattern", async () => {
     put("kept.md", "# Kept");
     put(".hidden.md", "# Hidden");
     mkdirSync(join(shelf, "folder"));
@@ -68,35 +68,35 @@ describe("listShelf", () => {
     linkSync(join(workspace, "memory", "private", "secret.md"), join(shelf, "hard.md"));
     put(" leading-space.md", "# Space");
     put("evil\u202egpj.md", "# Bidi");
-    expect(listShelf(workspace).map((i) => i.name)).toEqual(["kept.md"]);
+    expect((await listShelf(workspace)).map((i) => i.name)).toEqual(["kept.md"]);
   });
 
-  it("leaves out a file too large to serve", () => {
+  it("leaves out a file too large to serve", async () => {
     put("small.md", "# Small");
     truncateSync(put("huge.pdf", ""), MAX_SHELF_FILE_BYTES + 1);
-    expect(listShelf(workspace).map((i) => i.name)).toEqual(["small.md"]);
+    expect((await listShelf(workspace)).map((i) => i.name)).toEqual(["small.md"]);
   });
 
-  it("takes the names people write: other scripts, dashes, quotes, emoji", () => {
+  it("takes the names people write: other scripts, dashes, quotes, emoji", async () => {
     put("周报 12月.md", "# 十二月周报", 30);
     put("Quarterly report — December.pdf", "%PDF", 20);
     put("Mom's \"plan\" 🎉.html", "<title>Plan</title>", 10);
-    expect(listShelf(workspace).map((i) => i.name)).toEqual(["Mom's \"plan\" 🎉.html", "Quarterly report — December.pdf", "周报 12月.md"]);
-    expect(listShelf(workspace)[2]).toMatchObject({ title: "十二月周报" });
+    expect((await listShelf(workspace)).map((i) => i.name)).toEqual(["Mom's \"plan\" 🎉.html", "Quarterly report — December.pdf", "周报 12月.md"]);
+    expect((await listShelf(workspace))[2]).toMatchObject({ title: "十二月周报" });
   });
 
-  it("refuses (never shows empty) a shelf that is there but cannot be read", () => {
+  it("refuses (never shows empty) a shelf that is there but cannot be read", async () => {
     mkdirSync(join(root, "elsewhere"));
     symlinkSync(join(root, "elsewhere"), shelf);
-    expect(() => listShelf(workspace)).toThrow(ShelfUnreadableError);
+    await expect(listShelf(workspace)).rejects.toThrow(ShelfUnreadableError);
     rmSync(shelf);
     writeFileSync(shelf, "a file");
-    expect(() => listShelf(workspace)).toThrow(ShelfUnreadableError);
+    await expect(listShelf(workspace)).rejects.toThrow(ShelfUnreadableError);
     rmSync(shelf);
     if (process.getuid?.() !== 0) {
       put("x.md", "# x");
       chmodSync(shelf, 0o000);
-      expect(() => listShelf(workspace)).toThrow(ShelfUnreadableError);
+      await expect(listShelf(workspace)).rejects.toThrow(ShelfUnreadableError);
     }
   });
 
@@ -357,6 +357,35 @@ describe("the Shelf routes", () => {
     expect((await file("ok.md")).text).toBe("# ok");
   });
 
+  it("serves a PDF in a folder inline under its own name, and refuses one that is not a PDF", async () => {
+    mkdirSync(join(shelf, "旅行 #1"), { recursive: true });
+    writeFileSync(join(shelf, "旅行 #1", "rail pass.pdf"), PDF);
+    writeFileSync(join(shelf, "旅行 #1", "fake.pdf"), "<!doctype html><script>fetch('/api/v1/bootstrap')</script>");
+    const real = await pdf("旅行 #1/rail pass.pdf");
+    expect(real.status).toBe(200);
+    expect(real.headers["content-type"]).toBe("application/pdf");
+    expect(real.headers["content-disposition"]).toBe(contentDisposition("rail pass.pdf", "inline"));
+    expect(real.headers["content-security-policy"]).toBe(shelfPdfCsp(web.base));
+    const download = await file("旅行 #1/rail pass.pdf");
+    expect(download.headers["content-disposition"]).toBe(contentDisposition("rail pass.pdf"));
+    for (const query of ["", "&viewer=webkit"]) {
+      const fake = await web.get(`/api/v1/shelf/pdf?name=${encodeURIComponent("旅行 #1/fake.pdf")}${query}`, IFRAME);
+      expect({ query, status: fake.status, type: fake.headers["content-type"] }).toEqual({ query, status: 404, type: "application/json; charset=utf-8" });
+    }
+    expect((await pdf("旅行 #1/fake.pdf", {})).status).toBe(404);
+    // Still a sandboxed download, as at the top.
+    expect((await file("旅行 #1/fake.pdf")).headers["content-security-policy"]).toBe("sandbox; default-src 'none'");
+  });
+
+  it("says when a listing limit cut something", async () => {
+    put("a.md", "# A");
+    expect((await web.get("/api/v1/shelf")).json<WebShelf>()).not.toHaveProperty("truncated");
+    for (let i = 0; i < 501; i++) writeFileSync(join(shelf, `n${i}.txt`), "x");
+    const listing = (await web.get("/api/v1/shelf")).json<WebShelf>();
+    expect(listing.items).toHaveLength(500);
+    expect(listing.truncated).toBe(true);
+  });
+
   it("refuses a folder that is a link, and a link in a folder, to outside or inside the shelf", async () => {
     const secret = join(workspace, "memory", "private", "secret.md");
     mkdirSync(join(shelf, "real"), { recursive: true });
@@ -377,7 +406,7 @@ describe("the Shelf routes", () => {
 });
 
 describe("shelf folders", () => {
-  it("lists one level of folders: newest first, counts, the newest file's time; deeper, dot, linked and unreadable folders not shown", () => {
+  it("lists one level of folders: newest first, counts, the newest file's time; deeper, dot, linked and unreadable folders not shown", async () => {
     put("top.md", "# Top", 5);
     mkdirSync(join(shelf, "Old"));
     writeFileSync(join(shelf, "Old", "a.md"), "# A");
@@ -395,19 +424,23 @@ describe("shelf folders", () => {
     mkdirSync(join(root, "elsewhere"));
     writeFileSync(join(root, "elsewhere", "x.md"), "# Elsewhere");
     symlinkSync(join(root, "elsewhere"), join(shelf, "Linked"));
-    mkdirSync(join(shelf, "Locked"));
-    writeFileSync(join(shelf, "Locked", "x.md"), "# Locked");
-    chmodSync(join(shelf, "Locked"), 0);
+    // Root reads a folder whatever its mode: there the unreadable case cannot be made.
+    const asRoot = process.getuid?.() === 0;
+    if (!asRoot) {
+      mkdirSync(join(shelf, "Locked"));
+      writeFileSync(join(shelf, "Locked", "x.md"), "# Locked");
+      chmodSync(join(shelf, "Locked"), 0);
+    }
     try {
-      const { items, folders } = readShelf(workspace);
+      const { items, folders } = await readShelf(workspace);
       expect(items.map((i) => i.name)).toEqual(["top.md"]);
       expect(items[0]).not.toHaveProperty("folder");
       expect(folders.map((f) => f.name)).toEqual(["New", "Old", "Empty"]);
       expect(folders[0]).toMatchObject({ count: 2, items: [{ name: "c.html", folder: "New", title: "C" }, { name: "b.txt", folder: "New" }] });
       expect(Math.abs(folders[0].updatedAt! - (Date.now() - 10_000))).toBeLessThan(2_000);
       expect(folders[2]).toEqual({ name: "Empty", count: 0, items: [] });
-      expect(listShelf(workspace)).toEqual(items);
-    } finally { chmodSync(join(shelf, "Locked"), 0o755); }
+      expect(await listShelf(workspace)).toEqual(items);
+    } finally { if (!asRoot) chmodSync(join(shelf, "Locked"), 0o755); }
   });
 
   it("takes a path only as `<name>` or `<folder>/<name>`", () => {
@@ -418,5 +451,73 @@ describe("shelf folders", () => {
     }
     expect(shelfPath({ name: "a.md" })).toBe("a.md");
     expect(shelfPath({ name: "a.md", folder: "F" })).toBe("F/a.md");
+  });
+});
+
+describe("reading the shelf without holding the process", () => {
+  it("does not block: other work runs while a listing is read", async () => {
+    put("a.md", "# A");
+    mkdirSync(join(shelf, "F"));
+    writeFileSync(join(shelf, "F", "b.md"), "# B");
+    let ran = false;
+    setImmediate(() => { ran = true; });
+    const reading = readShelf(workspace);
+    expect(ran).toBe(false);
+    await reading;
+    expect(ran).toBe(true);
+  });
+
+  it("looks at no more directory entries than its budget, and says it cut", async () => {
+    for (let i = 0; i < 4; i++) put(`top${i}.md`, "# t", i);
+    mkdirSync(join(shelf, "F"));
+    for (let i = 0; i < 6; i++) writeFileSync(join(shelf, "F", `f${i}.md`), "# f");
+    // 5 top entries (4 files and the folder), then 3 of the folder's 6.
+    const cut = await readShelf(workspace, { scanned: 8 });
+    expect(cut.truncated).toBe(true);
+    expect(cut.items.length + cut.folders.reduce((n, f) => n + f.count, 0)).toBe(7);
+    expect(cut.folders[0]).toMatchObject({ name: "F", count: 3, truncated: true });
+    // Spent on the top alone: the folder is not listed as an empty shell, it is left out.
+    const spent = await readShelf(workspace, { scanned: 5 });
+    expect(spent.items).toHaveLength(4);
+    expect(spent.folders).toEqual([]);
+    expect(spent.truncated).toBe(true);
+    const whole = await readShelf(workspace, { scanned: 11 });
+    expect(whole).not.toHaveProperty("truncated");
+    expect(whole.folders[0].count).toBe(6);
+  });
+
+  it("lists no more items than its budget in all, top first, and says it cut", async () => {
+    for (let i = 0; i < 3; i++) put(`top${i}.md`, "# t");
+    mkdirSync(join(shelf, "F"));
+    for (let i = 0; i < 3; i++) writeFileSync(join(shelf, "F", `f${i}.md`), "# f");
+    const cut = await readShelf(workspace, { listed: 4 });
+    expect(cut.items).toHaveLength(3);
+    expect(cut.folders[0]).toMatchObject({ count: 3 });
+    expect(cut.folders[0].items).toHaveLength(1);
+    expect(cut.folders[0].truncated).toBe(true);
+    expect(cut.truncated).toBe(true);
+    // A folder listed whole says nothing.
+    const whole = await readShelf(workspace, { listed: 6 });
+    expect(whole.folders[0]).not.toHaveProperty("truncated");
+  });
+
+  it("leaves out a folder swapped for another directory while it was read", async () => {
+    mkdirSync(join(shelf, "F"), { recursive: true });
+    writeFileSync(join(shelf, "F", "mine.md"), "# Mine");
+    mkdirSync(join(shelf, "Other"));
+    writeFileSync(join(shelf, "Other", "theirs.md"), "# Theirs");
+    let swapped = false;
+    const listing = await readShelf(workspace, {
+      afterFolderRead: (path) => {
+        if (swapped || !path.endsWith(`${"/"}F`)) return;
+        swapped = true;
+        // Same name, same real path, another directory: only its inode tells.
+        renameSync(join(shelf, "F"), join(root, "F-gone"));
+        mkdirSync(join(shelf, "F"));
+        writeFileSync(join(shelf, "F", "new.md"), "# New");
+      },
+    });
+    expect(swapped).toBe(true);
+    expect(listing.folders.map((f) => f.name)).toEqual(["Other"]);
   });
 });

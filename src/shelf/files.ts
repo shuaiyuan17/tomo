@@ -1,4 +1,5 @@
-import { closeSync, fstatSync, lstatSync, readdirSync, readSync, realpathSync, type Dirent } from "node:fs";
+import { closeSync, constants, fstatSync, lstatSync, readSync, realpathSync, type Dir, type Dirent } from "node:fs";
+import { lstat, open, opendir, realpath, type FileHandle } from "node:fs/promises";
 import { join, sep } from "node:path";
 import { openNoFollow } from "../home/files.js";
 import { isEnoent } from "../fs-utils.js";
@@ -32,6 +33,10 @@ export const SHELF_DIR = "shelf";
 export const MAX_SHELF_ITEMS = 500;
 /** Most folders a listing returns (the most recently changed). */
 export const MAX_SHELF_FOLDERS = 200;
+/** Most directory entries a listing looks at, the top's and every folder's together. */
+export const MAX_SHELF_SCANNED = 10_000;
+/** Most items a listing returns (and reads titles for), the top's and every folder's together. */
+export const MAX_SHELF_LISTED = 2_000;
 /** Largest file served. */
 export const MAX_SHELF_FILE_BYTES = 50 * 1024 * 1024;
 /** How much of an HTML or Markdown file is read for its title. */
@@ -79,6 +84,8 @@ export interface ShelfFolder {
   updatedAt?: number;
   /** Newest first, at most MAX_SHELF_ITEMS. */
   items: ShelfItem[];
+  /** Fewer listed than it holds (a listing limit, readShelf): its page says there is more. */
+  truncated?: true;
 }
 
 export interface ShelfListing {
@@ -86,6 +93,8 @@ export interface ShelfListing {
   items: ShelfItem[];
   /** Its folders, most recently changed first (an empty one last). */
   folders: ShelfFolder[];
+  /** A listing limit cut something (readShelf): not everything on the shelf is here. */
+  truncated?: true;
 }
 
 /** The shelf folder exists but cannot be read (not a directory, a symlink, no permission): never shown as empty. */
@@ -144,8 +153,8 @@ export function shelfDirectory(workspaceDir: string): string | null {
  * What is at the top of the shelf, newest first, at most MAX_SHELF_ITEMS
  * (readShelf has the folders too).
  */
-export function listShelf(workspaceDir: string): ShelfItem[] {
-  return readShelf(workspaceDir).items;
+export async function listShelf(workspaceDir: string): Promise<ShelfItem[]> {
+  return (await readShelf(workspaceDir)).items;
 }
 
 /**
@@ -156,40 +165,95 @@ export function listShelf(workspaceDir: string): ShelfItem[] {
  * link, a dot folder, one that cannot be read, and anything deeper. Throws
  * ShelfUnreadableError when the shelf itself cannot be read: unreadable is
  * not empty.
+ *
+ * Asynchronous and bounded, so a huge shelf never holds the web process:
+ * at most MAX_SHELF_SCANNED directory entries are looked at in all, and at
+ * most MAX_SHELF_LISTED items listed (their titles read) in all. Whatever a
+ * limit cut (those two, MAX_SHELF_ITEMS, MAX_SHELF_FOLDERS) sets
+ * `truncated`; a folder's `count` is then what was seen.
  */
-export function readShelf(workspaceDir: string): ShelfListing {
+export async function readShelf(workspaceDir: string, options: ShelfReadOptions = {}): Promise<ShelfListing> {
   const dir = shelfDirectory(workspaceDir);
   if (!dir) return { items: [], folders: [] };
+  const budget = { scan: options.scanned ?? MAX_SHELF_SCANNED, truncated: false };
   // The folder read must be the one checked: the same inode before and after
   // (a shelf swapped for a link mid-way lists nothing of where it points).
-  const identity = () => { try { const stat = lstatSync(dir); return stat.isDirectory() ? `${stat.dev}:${stat.ino}` : undefined; } catch { return undefined; } };
-  const before = identity();
-  let entries: Dirent[];
-  try { entries = readdirSync(dir, { withFileTypes: true }); } catch { throw new ShelfUnreadableError(); }
-  const top = servableFiles(dir, entries);
-  const folders: { name: string; path: string; files: Found[] }[] = [];
+  const before = await directoryIdentity(dir);
+  const read = await scan(dir, budget);
+  if (!read) throw new ShelfUnreadableError();
+  const entries = read.entries;
+  const top = await servableFiles(dir, entries);
+  const folders: { name: string; path: string; files: Found[]; cut: boolean }[] = [];
   for (const entry of entries) {
     if (!entry.isDirectory() || !isShelfName(entry.name)) continue;
-    const path = folderPath(dir, entry.name);
-    if (!path) continue;
-    let inner: Dirent[];
-    try { inner = readdirSync(path, { withFileTypes: true }); } catch { continue; /* unreadable: not shown */ }
-    // Still the folder checked (not swapped for a link while it was read).
-    if (folderPath(dir, entry.name) !== path) continue;
-    folders.push({ name: entry.name, path, files: servableFiles(path, inner) });
+    // The scan budget spent: no more folders (an unread one would only be an empty shell).
+    if (budget.scan <= 0) { budget.truncated = true; break; }
+    const folder = await checkedFolder(dir, entry.name);
+    if (!folder) continue;
+    const inner = await scan(folder.path, budget);
+    if (!inner) continue; // unreadable: not shown
+    const files = await servableFiles(folder.path, inner.entries);
+    await options.afterFolderRead?.(folder.path);
+    // Still the folder checked, after everything in it was looked at: the
+    // same real path and the same inode (not swapped for a link or another
+    // directory meanwhile); otherwise it is left out.
+    const after = await checkedFolder(dir, entry.name);
+    if (!after || after.path !== folder.path || after.identity !== folder.identity) continue;
+    folders.push({ name: entry.name, path: folder.path, files, cut: inner.cut });
   }
-  if (!before || identity() !== before || shelfDirectory(workspaceDir) !== dir) throw new ShelfUnreadableError();
+  if (!before || (await directoryIdentity(dir)) !== before || shelfDirectory(workspaceDir) !== dir) throw new ShelfUnreadableError();
   const newest = (files: Found[]) => files[0]?.mtimeMs ?? -Infinity;
   folders.sort((a, b) => newest(b.files) - newest(a.files) || a.name.localeCompare(b.name));
-  return {
-    items: toItems(dir, top),
-    folders: folders.slice(0, MAX_SHELF_FOLDERS).map(({ name, path, files }) => ({
-      name, count: files.length, ...(files.length ? { updatedAt: Math.round(files[0].mtimeMs) } : {}), items: toItems(path, files, name),
-    })),
+  if (folders.length > MAX_SHELF_FOLDERS) budget.truncated = true;
+  let listed = options.listed ?? MAX_SHELF_LISTED;
+  const take = (found: Found[]) => {
+    const n = Math.min(found.length, MAX_SHELF_ITEMS, listed);
+    if (n < found.length) budget.truncated = true;
+    listed -= n;
+    return found.slice(0, n);
   };
+  const items = await toItems(dir, take(top));
+  const shown: ShelfFolder[] = [];
+  for (const { name, path, files, cut } of folders.slice(0, MAX_SHELF_FOLDERS)) {
+    const listedHere = take(files);
+    // `count` is what was seen; `truncated` when its list is shorter than that, or it was not read to the end.
+    shown.push({ name, count: files.length, ...(files.length ? { updatedAt: Math.round(files[0].mtimeMs) } : {}), items: await toItems(path, listedHere, name),
+      ...(cut || listedHere.length < files.length ? { truncated: true as const } : {}) });
+  }
+  return { items, folders: shown, ...(budget.truncated ? { truncated: true as const } : {}) };
 }
 
+/** Smaller limits, and a step between reading a folder and checking it again: for tests only. */
+export interface ShelfReadOptions { scanned?: number; listed?: number; afterFolderRead?: (path: string) => void | Promise<void> }
+
 type Found = { name: string; size: number; mtimeMs: number };
+
+async function directoryIdentity(path: string): Promise<string | undefined> {
+  try { const stat = await lstat(path); return stat.isDirectory() ? `${stat.dev}:${stat.ino}` : undefined; } catch { return undefined; }
+}
+
+/**
+ * A directory's entries, at most what is left of the scan budget (an
+ * opendir walk stops there: a huge folder is never read whole); undefined
+ * when it cannot be read.
+ */
+async function scan(path: string, budget: { scan: number; truncated: boolean }): Promise<{ entries: Dirent[]; cut: boolean } | undefined> {
+  const entries: Dirent[] = [];
+  let cut = false;
+  let handle: Dir;
+  try { handle = await opendir(path); } catch { return undefined; }
+  try {
+    for (;;) {
+      const entry = await handle.read();
+      if (!entry) break;
+      if (budget.scan <= 0) { budget.truncated = true; cut = true; break; }
+      budget.scan--;
+      entries.push(entry);
+    }
+  } catch { return undefined; }
+  finally { await handle.close().catch(() => {}); }
+  return { entries, cut };
+}
 
 /**
  * The real path of `<shelf>/<name>` when it is a real directory exactly
@@ -205,13 +269,25 @@ function folderPath(dir: string, name: string): string | undefined {
   } catch { return undefined; }
 }
 
+/** folderPath's checks, asynchronously, with the folder's identity (dev:ino) for a check after it was read. */
+async function checkedFolder(dir: string, name: string): Promise<{ path: string; identity: string } | undefined> {
+  if (!isShelfName(name)) return undefined;
+  const want = join(dir, name);
+  try {
+    const stat = await lstat(want);
+    if (!stat.isDirectory()) return undefined;
+    const real = await realpath(want);
+    return real === want && real.startsWith(dir + sep) ? { path: real, identity: `${stat.dev}:${stat.ino}` } : undefined;
+  } catch { return undefined; }
+}
+
 /** The entries of `dir` that can be served, newest first: an ordinary single-link file within the size limit. */
-function servableFiles(dir: string, entries: Dirent[]): Found[] {
+async function servableFiles(dir: string, entries: Dirent[]): Promise<Found[]> {
   const found: Found[] = [];
   for (const entry of entries) {
     if (!entry.isFile() || !isShelfName(entry.name)) continue;
     try {
-      const stat = lstatSync(join(dir, entry.name));
+      const stat = await lstat(join(dir, entry.name));
       if (!stat.isFile() || stat.nlink !== 1 || stat.size > MAX_SHELF_FILE_BYTES) continue;
       found.push({ name: entry.name, size: stat.size, mtimeMs: stat.mtimeMs });
     } catch { /* gone since the listing, or unreadable: left out */ }
@@ -219,27 +295,35 @@ function servableFiles(dir: string, entries: Dirent[]): Found[] {
   return found.sort((a, b) => b.mtimeMs - a.mtimeMs || a.name.localeCompare(b.name));
 }
 
-function toItems(dir: string, found: Found[], folder?: string): ShelfItem[] {
-  return found.slice(0, MAX_SHELF_ITEMS).map(({ name, size, mtimeMs }) => {
+async function toItems(dir: string, found: Found[], folder?: string): Promise<ShelfItem[]> {
+  const items: ShelfItem[] = [];
+  for (const { name, size, mtimeMs } of found) {
     const kind = shelfKind(name);
-    const title = kind === "page" || kind === "markdown" ? readTitle(join(dir, name), kind) : undefined;
-    return { name, ...(folder ? { folder } : {}), kind, title: title || name, size, updatedAt: Math.round(mtimeMs) };
-  });
+    const title = kind === "page" || kind === "markdown" ? await readTitle(join(dir, name), kind) : undefined;
+    items.push({ name, ...(folder ? { folder } : {}), kind, title: title || name, size, updatedAt: Math.round(mtimeMs) });
+  }
+  return items;
 }
 
-/** An HTML file's `<title>` or a Markdown file's first `# ` heading, from its first bytes. */
-function readTitle(path: string, kind: "page" | "markdown"): string | undefined {
-  let fd: number;
-  try { fd = openNoFollow(path); } catch { return undefined; }
+/**
+ * An HTML file's `<title>` or a Markdown file's first `# ` heading, from its
+ * first bytes. Opened as openNoFollow does (O_NOFOLLOW, then the same inode
+ * and real path as asked), asynchronously.
+ */
+async function readTitle(path: string, kind: "page" | "markdown"): Promise<string | undefined> {
+  let handle: FileHandle;
+  try { handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK); } catch { return undefined; }
   try {
-    const stat = fstatSync(fd);
+    const stat = await handle.stat();
     if (!stat.isFile() || stat.nlink !== 1) return undefined;
+    const now = await lstat(path);
+    if (now.ino !== stat.ino || now.dev !== stat.dev || (await realpath(path)) !== path) return undefined;
     const head = Buffer.alloc(Math.min(TITLE_HEAD_BYTES, stat.size));
     let length = 0;
-    while (length < head.length) { const n = readSync(fd, head, length, head.length - length, null); if (n === 0) break; length += n; }
+    while (length < head.length) { const { bytesRead } = await handle.read(head, length, head.length - length, length); if (bytesRead === 0) break; length += bytesRead; }
     return titleOf(head.subarray(0, length).toString("utf8"), kind);
   } catch { return undefined; }
-  finally { closeSync(fd); }
+  finally { await handle.close().catch(() => {}); }
 }
 
 export function titleOf(text: string, kind: "page" | "markdown"): string | undefined {

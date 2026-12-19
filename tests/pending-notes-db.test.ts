@@ -6,6 +6,7 @@ import { openTomoDb, TomoDb } from "../src/db/index.js";
 import { PendingNotesQueue } from "../src/agent/pending-notes-queue.js";
 import { EXPORTED_KEY, EXPORT_WRITING_PREFIX, exportPendingNotesToFile, parsePendingNotesFile, stagedExportPath } from "../src/sessions/pending-notes-store.js";
 import * as fsUtils from "../src/fs-utils.js";
+import { TranscriptFiles } from "../src/sessions/transcript-files.js";
 import { makeSessionStore } from "./helpers/session-store-fixtures.js";
 
 // ---------------------------------------------------------------------------
@@ -28,9 +29,8 @@ const filesLike = (dir: string, prefix: string) => readdirSync(dir).filter((f) =
 const asidesIn = (dir: string): string[] => filesLike(dir, "_pending_notes.json.corrupt-");
 const markerPath = (dir: string): string => join(dir, "_pending_notes.quarantined.json");
 /** Make the store's move of the pending notes file fail (an immutable file, say). */
-function failPendingNotesMove(store: unknown): () => void {
-  const proto = Object.getPrototypeOf(store) as { moveWithoutClobber(from: string, to: string): string };
-  const spy = vi.spyOn(proto, "moveWithoutClobber").mockImplementation(() => { throw Object.assign(new Error("EACCES"), { code: "EACCES" }); });
+function failPendingNotesMove(): () => void {
+  const spy = vi.spyOn(TranscriptFiles.prototype, "moveWithoutClobber").mockImplementation(() => { throw Object.assign(new Error("EACCES"), { code: "EACCES" }); });
   return () => spy.mockRestore();
 }
 function writeLegacy(dir: string, notes: Record<string, string[]>): string {
@@ -70,8 +70,7 @@ describe("importing _pending_notes.json", () => {
     writeLegacy(dir, { "dm:alice": ["only once"] });
     const first = makeSessionStore(dir);
     // The rename fails (a crash at that point leaves the same state).
-    const proto = Object.getPrototypeOf(first) as { moveWithoutClobber(from: string, to: string): string };
-    const spy = vi.spyOn(proto, "moveWithoutClobber").mockImplementation(() => { throw new Error("EIO"); });
+    const spy = vi.spyOn(TranscriptFiles.prototype, "moveWithoutClobber").mockImplementation(() => { throw new Error("EIO"); });
     expect(first.getPendingNotes("dm:alice")).toEqual(["only once"]);
     expect(existsSync(legacy(dir))).toBe(true);
     // The note was delivered and settled before the restart.
@@ -177,7 +176,7 @@ describe("importing _pending_notes.json", () => {
     const dir = freshDir();
     writeFileSync(legacy(dir), "{not json");
     const store = makeSessionStore(dir);
-    const restore = failPendingNotesMove(store);
+    const restore = failPendingNotesMove();
     try {
       expect(() => store.getPendingNotes("dm:alice")).toThrow();
       expect(() => store.setPendingNotes("dm:alice", ["new"])).toThrow();
@@ -194,7 +193,7 @@ describe("importing _pending_notes.json", () => {
     writeFileSync(legacy(dir), "{not json");
     writeFileSync(markerPath(dir), JSON.stringify({ asides: ["/x/_pending_notes.json.corrupt-1"] }));
     const store = makeSessionStore(dir);
-    const restore = failPendingNotesMove(store);
+    const restore = failPendingNotesMove();
     try {
       expect(() => store.getPendingNotes("dm:alice")).toThrow();
     } finally {
@@ -373,8 +372,7 @@ describe("the rollback export (t-67: the mark commits before the file is written
     writeFileSync(legacy(dir), "{truncated");
     const store = makeSessionStore(dir);
     // The move aside fails (a crash at that point leaves the same state).
-    const proto = Object.getPrototypeOf(store) as { moveWithoutClobber(from: string, to: string): string };
-    vi.spyOn(proto, "moveWithoutClobber").mockImplementation(() => { throw new Error("EIO"); });
+    vi.spyOn(TranscriptFiles.prototype, "moveWithoutClobber").mockImplementation(() => { throw new Error("EIO"); });
     expect(() => store.getPendingNotes("dm:alice")).toThrow("EIO");
     vi.restoreAllMocks();
     expect(metaMark(dir)).toBeUndefined();
@@ -544,7 +542,7 @@ describe("re-keying a session", () => {
     const dir = freshDir();
     const store = linked(dir);
     writeFileSync(legacy(dir), "{not json");
-    const restore = failPendingNotesMove(store);
+    const restore = failPendingNotesMove();
     try {
       expect(() => store.migrateSessionKey("telegram:111", "dm:alice")).toThrow();
     } finally {

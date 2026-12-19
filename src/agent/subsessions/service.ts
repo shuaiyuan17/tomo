@@ -8,9 +8,9 @@ import { addOpenedPullRequests, type OpenedPullRequest } from "./pull-request-re
 import type { SubsessionEvent } from "./state-machine.js";
 import type { BackendTraits, TaskBackend } from "./backend.js";
 import type { OwnerTurnMessage } from "../audience.js";
-import { classifyFailure, failureDetail } from "./failure.js";
+import { compactResult, MAX_FAIL_STREAK, settleTurn, turnProgress, turnResult, type TurnResult } from "./turn-settlement.js";
 import { ACP_SCOPE_CAUSE, MESSAGE_NOTE_MARKER, NO_SESSION_CAUSE, parseIdleNoteName, messageNoteNameOf } from "./notes.js";
-import { COMPACTIONS_KEEP, type SubsessionCompaction, MAIN_RELEASABLE_PAUSES, type PauseKind, TERMINAL_STATUSES, activeTotalMs, appendInput, HARNESS, lastInputSeq, type SubsessionRecord } from "./types.js";
+import { COMPACTIONS_KEEP, MAIN_RELEASABLE_PAUSES, type PauseKind, TERMINAL_STATUSES, activeTotalMs, appendInput, HARNESS, lastInputSeq, type SubsessionRecord } from "./types.js";
 
 export { MESSAGE_NOTE_MARKER, messageNoteNameOf };
 import type { FinishOutcome, MirrorNote, OwnerMessageResult, PlanOutcome, SpawnResult, SpeakResult, SubsessionServiceDeps, TaskTurnOutcome } from "./service-types.js";
@@ -55,7 +55,7 @@ const SWEEP_INTERVAL_MS = 60 * 60 * 1000;
  */
 export const EXTERNAL_WAIT_CHECK_MS = 5 * 60_000;
 export const MAX_TURNS_WITHOUT_PROGRESS = 3;
-export const MAX_FAIL_STREAK = 2;
+export { MAX_FAIL_STREAK };
 /** The fallback send of an unanswered owner message is cut at this length. */
 const FALLBACK_MAX = 3500;
 /** Turns held while the session registry cannot be read: how soon it is looked at again. */
@@ -1200,8 +1200,7 @@ export class SubsessionService {
       return false;
     }
     const tally = this.tally.get(id);
-    const tools = tally?.tools ?? 0;
-    const progressed = tools > 0 || tally?.progressChanged === true;
+    const progressed = turnProgress(turn, tally);
     if (tally) {
       tally.tools = 0;
       tally.progressChanged = false;
@@ -1217,18 +1216,11 @@ export class SubsessionService {
         this.store.update(id, (r) => {
           r.compactPending = false;
           if (outcome.ok) r.postCompactReminder = true;
-          // Kept on the record (task_status): when, who asked, and the
-          // context before and after. `after` only from a fresh reading the
-          // compact itself gave (smaller than before); an unchanged one is
-          // the turn before it.
-          const before = asked ? asked.before : r.lastContextTokens;
           const usage = this.backendFor(r).contextUsage(r);
-          const after = outcome.ok && usage && !usage.estimated && (before === undefined || usage.used < before) ? usage.used : undefined;
-          const entry: SubsessionCompaction = { at: this.now(), by: asked ? "main" : "limit", ok: outcome.ok,
-            ...(before !== undefined ? { before } : {}), ...(after !== undefined ? { after } : {}), ...(asked?.reason ? { reason: asked.reason } : {}) };
+          const entry = compactResult(this.now(), outcome.ok, r.lastContextTokens, usage, asked);
           r.compactions = [...(r.compactions ?? []), entry].slice(-COMPACTIONS_KEEP);
           if (outcome.ok) {
-            if (after !== undefined) r.lastContextTokens = after;
+            if (entry.after !== undefined) r.lastContextTokens = entry.after;
             else delete r.lastContextTokens;
           }
         });
@@ -1242,23 +1234,11 @@ export class SubsessionService {
     }
 
     let record: SubsessionRecord | undefined;
-    // A completed turn whose message (or fallback answer) could not be
-    // delivered, or that gave the owner no answer at all, did not answer
-    // what it carried: like a failed turn, it keeps its inputs. A turn that
-    // carried none has nothing to keep.
     const failedTexts = [...(this.tally.get(id)?.undelivered ?? [])];
-    // The SDK compacted on its own since this turn was planned: the reminder is owed again.
     const compactsNow = this.compaction.autoCompacts.get(id);
-    const compactedSincePlan = compactsNow !== undefined && compactsNow !== turn.autoCompactsSeen;
-    // A reminder only owed in memory still owed after this turn goes on the record with its result.
-    const reminderAnswered = outcome.ok && turn.afterCompact && !compactedSincePlan;
-    const lost = (failedTexts.length > 0 && turn.throughSeq > 0) || outcome.answerUndelivered === true;
+    const result = turnResult(turn, outcome, failedTexts, compactsNow);
+    const { lost, keep, reminderAnswered } = result;
     this.tally.delete(id);
-    const keep = !outcome.ok || lost;
-    // A finished task's answer that keeps failing (or that the owner
-    // stopped) is held, never deleted: plan() would run a finished task
-    // again at once while its input is pending, so it waits for the owner's
-    // next message, which brings the held inputs back with it.
     let held: string[] = [];
     try {
       record = this.store.update(id, (r) => {
@@ -1271,51 +1251,9 @@ export class SubsessionService {
         else delete r.lastContextTokens;
         // The window outlives a turn whose reading failed: the model did not change.
         if (reading?.max !== undefined && reading.max > 0) r.lastContextMax = reading.max;
-        if (outcome.ok) {
-          r.interruptStreak = 0;
-          if (turn.start) r.startDelivered = true;
-          if (turn.resume) r.resumeNeeded = false;
-          if (reminderAnswered) r.postCompactReminder = false;
-        }
-        if (compactsNow !== undefined && !reminderAnswered) r.postCompactReminder = true;
-        if (!keep) {
-          r.failStreak = 0;
-          r.lastFailure = undefined;
-          r.pendingInput = r.pendingInput.filter((i) => i.seq > turn.throughSeq);
-        } else if (outcome.interrupted) {
-          // Stopped for newer input: no failure. What it carried goes out
-          // again with that input, marked as possibly seen.
-          r.seenThrough = Math.max(r.seenThrough, turn.throughSeq);
-        } else {
-          r.failStreak += 1;
-          if (!outcome.ok && !outcome.stopped) {
-            const { category, refused } = classifyFailure(outcome.failure);
-            // A refusal is not tried again on the same conversation: it
-            // would be refused again, and billed again (failure.ts REFUSED).
-            if (refused) r.failStreak = Math.max(r.failStreak, MAX_FAIL_STREAK);
-            const detail = failureDetail(outcome.failure);
-            r.lastFailure = { at: this.now(), ...(category ? { category } : {}), ...(refused ? { refused } : {}), ...(detail ? { detail } : {}) };
-          } else if (outcome.ok) {
-            r.lastFailure = { at: this.now(), category: "answer_undelivered", detail: "its answer to the owner could not be delivered" };
-          }
-          // They stay first in line, marked as possibly seen: the turn may
-          // have acted on part of them.
-          r.seenThrough = Math.max(r.seenThrough, turn.throughSeq);
-          if (r.status === "finished" && (outcome.stopped || r.failStreak >= MAX_FAIL_STREAK)) {
-            r.failStreak = 0;
-            // What this turn carried, and nothing newer: input that arrived
-            // during it was never part of the failing answer and gets a turn.
-            held = r.pendingInput.filter((i) => i.seq <= turn.throughSeq).map((i) => (i.words ?? i.text).trim());
-            r.heldThrough = Math.max(r.heldThrough ?? 0, turn.throughSeq);
-          }
-        }
-        // The turn ended waiting for the owner (task_ask). What is still
-        // pending waits for their wake too: input that landed after the wait
-        // began (a check-back, a note), and what this turn carried when it
-        // failed or was stopped after asking. Held, so recovery does not take
-        // a wait whose turn ended for a turn cut short, and requeue the task
-        // without their answer (a restart is not the owner).
-        if (r.status === "waiting" && r.waitingOn === "owner" && (keep || r.pendingInput.length > 0)) r.heldThrough = Math.max(r.heldThrough ?? 0, lastInputSeq(r));
+        const settlement = settleTurn(r, result, r.lastTurnAt);
+        Object.assign(r, settlement.changes);
+        held = settlement.held;
       });
     } catch (err) {
       // Nothing was consumed: the inputs go out again, said to be possibly
@@ -1345,7 +1283,7 @@ export class SubsessionService {
     // active with no driver and nothing planned.
     this.continueOwed.add(id);
     try {
-      this.afterActiveTurn(record, turn, keep, outcome.stopped === true, progressed);
+      this.afterActiveTurn(record, result, progressed);
     } catch (err) {
       log.error({ err, id }, "Could not record what follows a sub-session turn; it stays active and continues");
     }
@@ -1353,14 +1291,14 @@ export class SubsessionService {
   }
 
   /** The rest of a completed active turn's result: a pause, a wait, or nothing (it continues). */
-  private afterActiveTurn(record: SubsessionRecord, turn: PlannedTurn, keep: boolean, stopped: boolean, progressed: boolean): void {
+  private afterActiveTurn(record: SubsessionRecord, result: TurnResult, progressed: boolean | undefined): void {
     const id = record.id;
     // Input that arrived during the turn (a relay, a check-back) was not
     // part of what was stopped or failed: it gets its turn first.
-    const carried = turn.throughSeq;
+    const carried = result.turn.throughSeq;
     const newInput = (why: string) => (r: SubsessionRecord) => (r.pendingInput.some((i) => i.seq > carried) ? why : undefined);
-    if (keep) {
-      if (stopped) {
+    if (result.keep) {
+      if (result.outcome.stopped) {
         this.pause(record, { kind: "stopped_by_owner", reason: "stopped by the owner" }, ownerT("subsessions")("stopped", { id: record.id, title: record.title }),
           newInput("new input arrived during the stopped turn"));
       } else if (record.failStreak >= MAX_FAIL_STREAK) {
@@ -1380,15 +1318,16 @@ export class SubsessionService {
     // between this read and the transition.
     if (record.pendingInput.length > 0) return;
     const jobs = this.deps.cronJobCount(record.sessionKey);
-    if (jobs === undefined || jobs > 0) {
-      // Unknown (the cron store cannot be read) parks it too: auto-continuing
-      // could spin on a check-back that exists. A fire wakes it, or, once
-      // the store reads again and the job is gone, checkExternalWaits (the
-      // cron recheck, the periodic check, the next start).
+    // An unreadable cron store may still have a check-back. Polling it with
+    // more turns could spin. Only waiting on background work resets progress.
+    const checkBack = jobs === undefined || jobs > 0;
+    if (checkBack || this.backendFor(record).hasBackgroundWork?.(record) === true) {
       const waited = this.transition(id, "wait_external", {
-        reason: jobs === undefined ? "waiting for its check-back (the cron store could not be read)" : "waiting for its scheduled check-back",
+        reason: jobs === undefined ? "waiting for its check-back (the cron store could not be read)"
+          : checkBack ? "waiting for its scheduled check-back" : BACKGROUND_WAIT_REASON,
         expectFrom: ["active"],
         guard: hasPendingInput,
+        patch: checkBack ? undefined : (r) => { r.turnsWithoutProgress = 0; },
       });
       if (!waited.ok) return;
       this.continueOwed.delete(id);
@@ -1396,27 +1335,10 @@ export class SubsessionService {
       this.schedule();
       return;
     }
-    if (this.backendFor(record).hasBackgroundWork?.(record) === true) {
-      // No check-back, and its own background work (a subagent, a background
-      // command) is still running: the task waits for it, and its report wakes it
-      // (onBackgroundReport). Neither a "continue" that could only poll, nor
-      // a turn toward the no-progress pause: waiting on its own work is not
-      // being stuck.
-      const waited = this.transition(id, "wait_external", {
-        reason: BACKGROUND_WAIT_REASON,
-        expectFrom: ["active"],
-        guard: hasPendingInput,
-        patch: (r) => { r.turnsWithoutProgress = 0; },
-      });
-      if (!waited.ok) return;
-      this.continueOwed.delete(id);
-      this.schedule();
-      return;
-    }
-    if (!turn.afterCompact) {
-      const streak = progressed ? 0 : record.turnsWithoutProgress + 1;
-      this.store.update(id, (r) => { r.turnsWithoutProgress = streak; });
-      if (streak >= MAX_TURNS_WITHOUT_PROGRESS) {
+    if (progressed !== undefined) {
+      const updated = this.store.update(id, (r) => { r.turnsWithoutProgress = progressed ? 0 : r.turnsWithoutProgress + 1; });
+      const streak = updated?.turnsWithoutProgress;
+      if (streak !== undefined && streak >= MAX_TURNS_WITHOUT_PROGRESS) {
         this.pause(record, { kind: "no_progress", reason: `${streak} turns in a row without progress` }, ownerT("subsessions")("stuck", { id: record.id, title: record.title, turns: streak }), hasPendingInput);
       }
     }

@@ -126,6 +126,20 @@ describe("SubsessionService", () => {
     expect(h.notices).toEqual([]);
   });
 
+  it("counts a quiet turn from the streak in the write transaction", async () => {
+    const h = harness();
+    h.onCronCount = () => {
+      if (h.turns.length !== 1) return;
+      h.onCronCount = undefined;
+      h.store.update("s1", (r) => { r.turnsWithoutProgress = 2; });
+    };
+    h.service.start();
+    const task = spawn(h);
+    await flush();
+    expect(h.turns).toHaveLength(1);
+    expect(h.store.get(task.id)).toMatchObject({ turnsWithoutProgress: 3, pausedBy: { kind: "no_progress" } });
+  });
+
   it("waits on its cron check-back, and the check-back goes through the scheduler", async () => {
     let calls = 0;
     const h = harness({}, working((turn, hh) => {

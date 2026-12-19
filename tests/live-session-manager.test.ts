@@ -1342,21 +1342,21 @@ describe("LiveSessionManager memory change notes", () => {
     const { manager, set } = setup(mem("- [Travel](travel.md)"));
     const dm = fake(await manager.getOrCreateLiveSession("dm:owner"));
     const group = fake(await manager.getOrCreateLiveSession("telegram:-1"));
-    expect(manager.takePromptContextNote("dm:owner")).toBeUndefined();
+    expect(manager.promptNotes.take("dm:owner")).toBeUndefined();
 
     set(mem("- [Travel](travel.md)", "- [Coffee](coffee.md)"));
     expect(await manager.getOrCreateLiveSession("dm:owner")).toBe(dm);
-    const ticket = manager.takePromptContextNote("dm:owner")!;
+    const ticket = manager.promptNotes.take("dm:owner")!;
     expect(ticket.prefix).toContain('<tomo-event type="memory" name="changed"');
     expect(ticket.prefix).toContain("+ - [Coffee](coffee.md)");
     expect(ticket.prefix.endsWith("\n\n")).toBe(true);
-    manager.settlePromptContextNote(ticket);
-    expect(manager.takePromptContextNote("dm:owner")).toBeUndefined();
-    expect(manager.takePromptContextNote("telegram:-1")?.prefix).toContain("Coffee");
+    manager.promptNotes.settle(ticket);
+    expect(manager.promptNotes.take("dm:owner")).toBeUndefined();
+    expect(manager.promptNotes.take("telegram:-1")?.prefix).toContain("Coffee");
     expect(dm.closed).toBe(false);
     expect(group.closed).toBe(false);
     // No live session for the key: the next one is built with the current text.
-    expect(manager.takePromptContextNote("telegram:2")).toBeUndefined();
+    expect(manager.promptNotes.take("telegram:2")).toBeUndefined();
   });
 
   it("snapshots the lines the prompt was built from, not a second read", async () => {
@@ -1368,47 +1368,47 @@ describe("LiveSessionManager memory change notes", () => {
     await manager.getOrCreateLiveSession("dm:owner");
     built = mem("- a", "- b");
     // The prompt holds only "- a": "- b" must be told.
-    expect(manager.takePromptContextNote("dm:owner")?.prefix).toContain("+ - b");
+    expect(manager.promptNotes.take("dm:owner")?.prefix).toContain("+ - b");
   });
 
   it("tells a change again when its turn did not complete; stale tickets cross nothing", async () => {
     const { manager, set } = setup(mem("- a"));
     await manager.getOrCreateLiveSession("dm:owner");
     set(mem("- a", "- b"));
-    const t1 = manager.takePromptContextNote("dm:owner")!;
-    manager.restorePromptContextNote(t1);
-    const t2 = manager.takePromptContextNote("dm:owner")!;
+    const t1 = manager.promptNotes.take("dm:owner")!;
+    manager.promptNotes.restore(t1);
+    const t2 = manager.promptNotes.take("dm:owner")!;
     expect(t2.prefix).toContain("+ - b");
     set(mem("- a", "- b", "- c"));
     // One note in flight: a steered turn gets none, and t1's late settle
     // does not release t2.
-    manager.settlePromptContextNote(t1);
-    expect(manager.takePromptContextNote("dm:owner")).toBeUndefined();
-    manager.settlePromptContextNote(t2);
-    const t3 = manager.takePromptContextNote("dm:owner")!;
+    manager.promptNotes.settle(t1);
+    expect(manager.promptNotes.take("dm:owner")).toBeUndefined();
+    manager.promptNotes.settle(t2);
+    const t3 = manager.promptNotes.take("dm:owner")!;
     expect(t3.prefix).toContain("+ - c");
     expect(t3.prefix).not.toContain("+ - b");
     // A stale restore must not roll t3 back to the snapshot before b.
-    manager.restorePromptContextNote(t1);
-    manager.restorePromptContextNote(t2);
-    manager.settlePromptContextNote(t3);
-    expect(manager.takePromptContextNote("dm:owner")).toBeUndefined();
+    manager.promptNotes.restore(t1);
+    manager.promptNotes.restore(t2);
+    manager.promptNotes.settle(t3);
+    expect(manager.promptNotes.take("dm:owner")).toBeUndefined();
   });
 
   it("a ticket from a replaced session does not touch its replacement", async () => {
     const { manager, set } = setup(mem("- a"));
     const old = fake(await manager.getOrCreateLiveSession("dm:owner"));
     set(mem("- a", "- b"));
-    const stale = manager.takePromptContextNote("dm:owner")!;
+    const stale = manager.promptNotes.take("dm:owner")!;
     old.closed = true;
     await manager.getOrCreateLiveSession("dm:owner");
     set(mem("- a", "- b", "- c"));
-    const fresh = manager.takePromptContextNote("dm:owner")!;
+    const fresh = manager.promptNotes.take("dm:owner")!;
     expect(fresh.prefix).toContain("+ - c");
     expect(fresh.prefix).not.toContain("+ - b");
-    manager.settlePromptContextNote(stale);
-    manager.restorePromptContextNote(fresh);
-    expect(manager.takePromptContextNote("dm:owner")?.prefix).toContain("+ - c");
+    manager.promptNotes.settle(stale);
+    manager.promptNotes.restore(fresh);
+    expect(manager.promptNotes.take("dm:owner")?.prefix).toContain("+ - c");
   });
 
   it.each([
@@ -1421,11 +1421,11 @@ describe("LiveSessionManager memory change notes", () => {
     const { manager, set } = setup(before);
     const first = fake(await manager.getOrCreateLiveSession("dm:owner"));
     set(after);
-    const ticket = manager.takePromptContextNote("dm:owner")!;
+    const ticket = manager.promptNotes.take("dm:owner")!;
     expect(ticket.prefix).toContain("read the current version: memory_read for MEMORY.md and private/MEMORY.md");
     expect(ticket.prefix).not.toContain("- a");
-    manager.settlePromptContextNote(ticket);
-    expect(manager.takePromptContextNote("dm:owner")).toBeUndefined();
+    manager.promptNotes.settle(ticket);
+    expect(manager.promptNotes.take("dm:owner")).toBeUndefined();
     expect(first.closed).toBe(false);
     expect(await manager.getOrCreateLiveSession("dm:owner")).toBe(first);
   });
@@ -1434,7 +1434,7 @@ describe("LiveSessionManager memory change notes", () => {
     const { manager, set } = setup(mem("- a"));
     await manager.getOrCreateLiveSession("telegram:-1");
     set(mem("- a", "# Heading"));
-    const { prefix } = manager.takePromptContextNote("telegram:-1")!;
+    const { prefix } = manager.promptNotes.take("telegram:-1")!;
     expect(prefix).toContain("read the current version");
     expect(prefix).not.toContain("private/");
   });
@@ -1450,16 +1450,16 @@ describe("LiveSessionManager memory change notes", () => {
     await manager.getOrCreateLiveSession("dm:owner");
     files = mem("- a", "- [Secret](private/secret.md)");
     own = false;
-    expect(manager.takePromptContextNote("dm:owner")).toBeUndefined();
+    expect(manager.promptNotes.take("dm:owner")).toBeUndefined();
     own = true;
-    expect(manager.takePromptContextNote("dm:owner")?.prefix).toContain("+ - [Secret](private/secret.md)");
+    expect(manager.promptNotes.take("dm:owner")?.prefix).toContain("+ - [Secret](private/secret.md)");
   });
 
   it("notes up to the line limit", async () => {
     const { manager, set } = setup(mem("- a"));
     const first = fake(await manager.getOrCreateLiveSession("dm:owner"));
     set(mem("- a", ...Array.from({ length: 10 }, (_, i) => `- n${i}`)));
-    expect(manager.takePromptContextNote("dm:owner")?.prefix).toContain("+ - n9");
+    expect(manager.promptNotes.take("dm:owner")?.prefix).toContain("+ - n9");
     expect(first.closed).toBe(false);
   });
 
@@ -1467,8 +1467,8 @@ describe("LiveSessionManager memory change notes", () => {
     const { manager, set } = setup(mem("- a"));
     await manager.getOrCreateLiveSession("dm:owner");
     set(mem("- a", "# Heading"));
-    manager.restorePromptContextNote(manager.takePromptContextNote("dm:owner")!);
-    expect(manager.takePromptContextNote("dm:owner")?.prefix).toContain("read the current version");
+    manager.promptNotes.restore(manager.promptNotes.take("dm:owner")!);
+    expect(manager.promptNotes.take("dm:owner")?.prefix).toContain("read the current version");
   });
 
   // A prompt-stale session takes no note (it is about to be replaced). The DM
@@ -1482,7 +1482,7 @@ describe("LiveSessionManager memory change notes", () => {
     identity = "identity-v2";
     expect(await manager.getOrCreateLiveSession("dm:owner")).toBe(dm);
     set(mem("- a", "- b"));
-    expect(manager.takePromptContextNote("dm:owner")?.prefix).toContain("+ - b");
+    expect(manager.promptNotes.take("dm:owner")?.prefix).toContain("+ - b");
   });
 
   describe("when the strict re-read fails", () => {
@@ -1491,8 +1491,8 @@ describe("LiveSessionManager memory change notes", () => {
     it("sends no note, and keeps the session when a rebuilt prompt would be the same", async () => {
       const { manager } = setup(mem("- a"), { strictRead: failing });
       const first = fake(await manager.getOrCreateLiveSession("dm:owner"));
-      expect(manager.takePromptContextNote("dm:owner")).toBeUndefined();
-      expect(manager.takePromptContextNote("dm:owner")).toBeUndefined();
+      expect(manager.promptNotes.take("dm:owner")).toBeUndefined();
+      expect(manager.promptNotes.take("dm:owner")).toBeUndefined();
       expect(first.closed).toBe(false);
     });
 
@@ -1500,11 +1500,11 @@ describe("LiveSessionManager memory change notes", () => {
       const { manager, set } = setup(mem("- a"), { strictRead: failing });
       const first = fake(await manager.getOrCreateLiveSession("dm:owner"));
       set(mem("- a", "- b"));
-      const ticket = manager.takePromptContextNote("dm:owner")!;
+      const ticket = manager.promptNotes.take("dm:owner")!;
       expect(ticket.prefix).toContain("read the current version");
       expect(ticket.prefix).not.toContain("- b");
-      manager.settlePromptContextNote(ticket);
-      expect(manager.takePromptContextNote("dm:owner")).toBeUndefined();
+      manager.promptNotes.settle(ticket);
+      expect(manager.promptNotes.take("dm:owner")).toBeUndefined();
       expect(first.closed).toBe(false);
     });
   });
@@ -1519,7 +1519,7 @@ describe("LiveSessionManager memory change notes", () => {
       const { manager, set } = setup(mem("- a"));
       await manager.getOrCreateLiveSession("dm:owner");
       set(mem("- a", "- b"));
-      const ticket = manager.takePromptContextNote("dm:owner")!;
+      const ticket = manager.promptNotes.take("dm:owner")!;
       const sent = recordSends();
       mockState.sendImpl = async (prompt, session) => { sent.push({ prompt, session }); return "ok"; };
       await manager.runWithRetry({ key: "dm:owner", prompt: `${ticket.prefix}hi`, contextNote: ticket });
@@ -1533,7 +1533,7 @@ describe("LiveSessionManager memory change notes", () => {
       const old = fake(await manager.getOrCreateLiveSession("telegram:-1"));
       set(mem("- a", "- b"));
       identity = "identity-v2";
-      const ticket = manager.takePromptContextNote("telegram:-1")!;
+      const ticket = manager.promptNotes.take("telegram:-1")!;
       const sent = recordSends();
       mockState.sendImpl = async (prompt, session) => { sent.push({ prompt, session }); return "ok"; };
       await manager.runWithRetry({ key: "telegram:-1", prompt: `${ticket.prefix}hi`, contextNote: ticket });
@@ -1546,7 +1546,7 @@ describe("LiveSessionManager memory change notes", () => {
       const { manager, set } = setup(mem("- a"));
       await manager.getOrCreateLiveSession("dm:owner");
       set(mem("- a", "- b"));
-      const ticket = manager.takePromptContextNote("dm:owner")!;
+      const ticket = manager.promptNotes.take("dm:owner")!;
       const sent = recordSends();
       mockState.sendImpl = async (prompt, session) => {
         sent.push({ prompt, session });
@@ -3065,9 +3065,9 @@ describe("LiveSessionManager prompt variants (the dm: session's full and shared 
     want(OWNER_WANTS_SHARED);
     // Small enough to note, then far too large to: neither reaches it.
     files = { memory: ["- a", "- [Secret](private/secret.md)"], people: [] };
-    expect(manager.takePromptContextNote("dm:owner")).toBeUndefined();
+    expect(manager.promptNotes.take("dm:owner")).toBeUndefined();
     files = { memory: Array.from({ length: 40 }, (_, i) => `- line ${i}`), people: [] };
-    expect(manager.takePromptContextNote("dm:owner")).toBeUndefined();
+    expect(manager.promptNotes.take("dm:owner")).toBeUndefined();
     await manager.runWithRetry({ key: "dm:owner", prompt: "owner, summon still on" });
     expect(mockState.instances).toHaveLength(1);
     expect(mockState.instances[0].closed).toBe(false);
@@ -3076,9 +3076,9 @@ describe("LiveSessionManager prompt variants (the dm: session's full and shared 
     want(FULL);
     await manager.runWithRetry({ key: "dm:owner", prompt: "owner 2" });
     expect(builtShared()).toEqual([true, false]);
-    expect(manager.takePromptContextNote("dm:owner")).toBeUndefined();
+    expect(manager.promptNotes.take("dm:owner")).toBeUndefined();
     files = { memory: [...files.memory, "- one more"], people: [] };
-    expect(manager.takePromptContextNote("dm:owner")?.prefix).toContain("+ - one more");
+    expect(manager.promptNotes.take("dm:owner")?.prefix).toContain("+ - one more");
   });
 
   it("after a switch to shared and back, the owner is told what changed since the full prompt, the dropped note's lines included", async () => {
@@ -3087,19 +3087,19 @@ describe("LiveSessionManager prompt variants (the dm: session's full and shared 
     const { manager, want } = setup({ promptContextSnapshot: () => files });
     await manager.runWithRetry({ key: "dm:owner", prompt: "owner 1" });
     files = { memory: ["- a", "- b"], people: [] };
-    const dropped = manager.takePromptContextNote("dm:owner")!;
+    const dropped = manager.promptNotes.take("dm:owner")!;
     want(OWNER_WANTS_SHARED);
     await manager.runWithRetry({ key: "dm:owner", prompt: `${dropped.prefix}owner 2`, contextNote: dropped });
-    manager.settlePromptContextNote(dropped);
+    manager.promptNotes.settle(dropped);
     files = { memory: ["- a", "- b", "- c"], people: [] };
     want(FULL);
     await manager.runWithRetry({ key: "dm:owner", prompt: "owner 3" });
     expect(builtShared()).toEqual([false, true, false]);
-    const told = manager.takePromptContextNote("dm:owner")!;
+    const told = manager.promptNotes.take("dm:owner")!;
     expect(told.prefix).toContain("+ - b");
     expect(told.prefix).toContain("+ - c");
-    manager.settlePromptContextNote(told);
-    expect(manager.takePromptContextNote("dm:owner")).toBeUndefined();
+    manager.promptNotes.settle(told);
+    expect(manager.promptNotes.take("dm:owner")).toBeUndefined();
   });
 
   it("a conversation replaced while on the shared variant is not compared with the old one's prompt", async () => {
@@ -3114,7 +3114,7 @@ describe("LiveSessionManager prompt variants (the dm: session's full and shared 
     deps.setSdkSessionId("dm:owner", "another-conversation");
     want(FULL);
     await manager.runWithRetry({ key: "dm:owner", prompt: "owner 3" });
-    expect(manager.takePromptContextNote("dm:owner")).toBeUndefined();
+    expect(manager.promptNotes.take("dm:owner")).toBeUndefined();
   });
 
   it("a memory note written for the full session is dropped when the turn is reloaded onto the shared one", async () => {
@@ -3123,7 +3123,7 @@ describe("LiveSessionManager prompt variants (the dm: session's full and shared 
     const { manager, sent, want } = setup({ promptContextSnapshot: () => files });
     await manager.runWithRetry({ key: "dm:owner", prompt: "owner 1" });
     files = { memory: ["- a", "- [Secret](private/secret.md)"], people: [] };
-    const ticket = manager.takePromptContextNote("dm:owner")!;
+    const ticket = manager.promptNotes.take("dm:owner")!;
     expect(ticket.prefix).toContain("private/secret.md");
     want(OWNER_WANTS_SHARED);
     await manager.runWithRetry({ key: "dm:owner", prompt: `${ticket.prefix}owner 2`, contextNote: ticket });

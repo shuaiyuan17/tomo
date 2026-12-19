@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { ReplyContext, TurnRequest } from "./live-session.js";
 import type { HandoffTicket } from "./session-links.js";
-import type { PromptContextTicket } from "./live-session-manager.js";
+import type { PromptContextTicket } from "./live-session-manager-deps.js";
 import type { Channel, IncomingMessage, StopTyping } from "../channels/types.js";
 import { log } from "../logger.js";
 import { shortErrorMessage } from "../error-text.js";

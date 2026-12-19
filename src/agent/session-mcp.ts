@@ -7,7 +7,7 @@ import { TOMO_INTERNAL_MCP_NAME } from "../mcp/internal-server.js";
 import type { RuntimeSession, ToolServersUpdate } from "../runtime/session.js";
 import { isTaskSessionKey } from "../sessions/keys.js";
 import { getCurrentVersion } from "../version.js";
-import type { LiveSessionManagerDeps } from "./live-session-manager.js";
+import type { LiveSessionManagerDeps } from "./live-session-manager-deps.js";
 import { McpHealthMonitor, MCP_PRE_TURN_WAIT_MS } from "./mcp-health.js";
 import { SenderProxies, senderProxy } from "./sender-proxy.js";
 import { withTimeout } from "./with-timeout.js";

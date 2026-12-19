@@ -115,14 +115,14 @@ type Deps = ConstructorParameters<typeof LiveSessionManager>[0];
 interface Internals {
   liveSessions: Map<string, unknown>;
   closing: WeakMap<object, Promise<void>>;
-  promptStale: Set<unknown>;
+  promptRetirement: { promptStale: Set<unknown> };
   mcp: {
     externalMcpServersBySession: Map<string, unknown>;
     mcpServerConfigsBySession: Map<string, unknown>;
     mcpHealth: { sessionClosed(key: string): void };
   };
-  fullPromptContext: Map<string, unknown>;
-  unpersistedLinks: Set<string>;
+  promptNotes: { fullPromptContext: Map<string, unknown> };
+  linkStore: { unpersistedLinks: Set<string> };
   sessionForTurn(key: string, steer: boolean, token: { interrupted: boolean }): Promise<unknown>;
 }
 
@@ -191,7 +191,7 @@ async function world(link: Link, opts: { rebuild?: boolean } = {}): Promise<Worl
   const session = await manager.getOrCreateLiveSession(KEY) as unknown as FakeSession;
   session.sessionId = LIVE_ID;
   const internals = manager as unknown as Internals;
-  if (link !== "stored") internals.unpersistedLinks.add(KEY);
+  if (link !== "stored") internals.linkStore.unpersistedLinks.add(KEY);
   return {
     manager, internals, session, setSdkSessionId,
     setIdentity: (text) => { identity = text; },
@@ -258,8 +258,8 @@ async function runCell(row: Row, link: Link, child: Child): Promise<Cell> {
   if (child === "running") mockState.closeGate = new Promise<void>((r) => { exit = r; });
   const w = await world(link);
   const { internals, session } = w;
-  if (row.seedStale) internals.promptStale.add(session);
-  internals.fullPromptContext.set(KEY, { sdkSessionId: LIVE_ID, lines: { memory: [], people: [] } });
+  if (row.seedStale) internals.promptRetirement.promptStale.add(session);
+  internals.promptNotes.fullPromptContext.set(KEY, { sdkSessionId: LIVE_ID, lines: { memory: [], people: [] } });
   const sessionClosed = vi.spyOn(internals.mcp.mcpHealth, "sessionClosed");
   w.setSdkSessionId.mockClear();
 
@@ -279,13 +279,13 @@ async function runCell(row: Row, link: Link, child: Child): Promise<Cell> {
   const health = sessionClosed.mock.calls.some(([k]) => k === KEY);
   const mcp = !ext && !cfg && health ? "cleared" : ext && cfg && !health ? "kept" : `mixed(ext=${ext},cfg=${cfg},health=${health})`;
   const promptStale = row.seedStale || row.name.startsWith("prompt-change")
-    ? (internals.promptStale.has(session) ? "kept" : "cleared")
+    ? (internals.promptRetirement.promptStale.has(session) ? "kept" : "cleared")
     : "-";
-  const fullPromptContext = internals.fullPromptContext.has(KEY) ? "kept" : "cleared";
+  const fullPromptContext = internals.promptNotes.fullPromptContext.has(KEY) ? "kept" : "cleared";
   const writes = w.setSdkSessionId.mock.calls.filter(([k, id]) => k === KEY && id === LIVE_ID).length;
   const persist = writes === 0 ? "none" : link === "unstored-write-fails" ? "write-failed" : "stored";
   const failedPersist = persist === "write-failed" ? (ended === "open" ? "refused" : "logged-and-continued") : "-";
-  const unpersisted = internals.unpersistedLinks.has(KEY);
+  const unpersisted = internals.linkStore.unpersistedLinks.has(KEY);
 
   let entryAtCap = "-";
   if (child === "running") {

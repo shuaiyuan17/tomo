@@ -3089,7 +3089,7 @@ describe("SubsessionService: the task_finish refusal streak (after #635)", () =>
     expect(h.store.get(t.id)?.status).toBe("waiting");
     // Not counted toward the streak: refusing it again and again never forces it.
     for (let i = 0; i < MAX_FINISH_REFUSALS + 1; i++) expect(h.service.finish(t.sessionKey, "done")).toMatchObject({ ok: false, unread: 1 });
-    const refusals = (h.service as unknown as { finishRefusals: Map<string, unknown> }).finishRefusals;
+    const refusals = (h.service as unknown as { finishing: { finishRefusals: Map<string, unknown> } }).finishing.finishRefusals;
     expect(refusals.has(t.id)).toBe(false);
     // Once nothing is unread, it finishes.
     h.store.update(t.id, (r) => { r.pendingInput = []; });

@@ -36,6 +36,9 @@ export function takeAnsweredAsk(r: SubsessionRecord, saidAt: number | undefined)
   return ask;
 }
 
+/** What an owner message keeps in the conversation log. */
+export const CONVERSATION_TEXT_MAX = 4000;
+
 export function pushConversation(record: SubsessionRecord, entry: Omit<SubsessionConversationEntry, "seq">): void {
   record.conversationSeq += 1;
   record.conversation.push({ seq: record.conversationSeq, ...entry });

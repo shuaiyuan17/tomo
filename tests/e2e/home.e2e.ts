@@ -519,13 +519,17 @@ it("the conversation and the room trade places on wide screens, remembered; neve
   await page.evaluate(() => { localStorage.setItem("tomo-home-chat-open", "1"); window.location.hash = "home"; });
   await page.reload();
   await drawn(page);
+  // Null until both columns are on the page: right after a reload the room view may not have rendered yet (#1082).
   const columns = () => page.evaluate(() => {
-    const room = document.querySelector("#home")!.getBoundingClientRect(), chat = document.querySelector("main#conversation")!.getBoundingClientRect();
-    return { chatFirst: chat.left < room.left, room: Math.round(room.width), chat: Math.round(chat.width), side: (document.querySelector("#home") as HTMLElement).dataset.side === "true" };
+    const home = document.querySelector<HTMLElement>("#home"), main = document.querySelector("main#conversation");
+    if (!home || !main) return null;
+    const room = home.getBoundingClientRect(), chat = main.getBoundingClientRect();
+    return { chatFirst: chat.left < room.left, room: Math.round(room.width), chat: Math.round(chat.width), side: home.dataset.side === "true" };
   });
+  const laidOut = async () => { await browserExpect.poll(columns).not.toBeNull(); return (await columns())!; };
   const swap = page.getByRole("button", { name: "Conversation in the middle" });
   await browserExpect(swap).toHaveAttribute("aria-pressed", "false");
-  const before = await columns();
+  const before = await laidOut();
   expect(before.chatFirst).toBe(false);
   expect(before.chat).toBeLessThanOrEqual(440);
   // Hovered, it says what it does.
@@ -561,7 +565,7 @@ it("the conversation and the room trade places on wide screens, remembered; neve
   await browserExpect(panel.getByText("Line 40 of a long answer.", { exact: true })).toBeInViewport();
   // No "jump to latest" offered: the view is at the end.
   expect(await page.evaluate(() => document.querySelector<HTMLElement>('[data-slot="jump-to-latest"]')?.dataset.state ?? "none")).not.toBe("open");
-  const after = await columns();
+  const after = await laidOut();
   expect(after).toMatchObject({ chatFirst: true, side: true });
   expect(after.room).toBeGreaterThanOrEqual(280); expect(after.room).toBeLessThanOrEqual(420);
   expect(after.chat).toBeGreaterThan(after.room);
@@ -577,7 +581,7 @@ it("the conversation and the room trade places on wide screens, remembered; neve
   await page.reload();
   await drawn(page);
   await browserExpect(page.getByRole("button", { name: "Conversation in the middle" })).toHaveAttribute("aria-pressed", "true");
-  expect(await columns()).toMatchObject({ chatFirst: true, side: true });
+  expect(await laidOut()).toMatchObject({ chatFirst: true, side: true });
   // The conversation closed: no swap button, and the room takes the page back.
   await page.keyboard.press("Escape");
   await browserExpect(page.getByRole("main", { name: "Conversation" })).toBeHidden();
@@ -596,7 +600,7 @@ it("the conversation and the room trade places on wide screens, remembered; neve
   await page.reload();
   await browserExpect(page.locator("#tasks-rail")).toBeVisible();
   await browserExpect.poll(columns).toMatchObject({ chatFirst: true, side: true });
-  expect((await columns()).chat).toBeGreaterThanOrEqual(480);
+  expect((await laidOut()).chat).toBeGreaterThanOrEqual(480);
   await page.close();
 
   // Narrow, the conversation is a sheet over the room: nothing to trade, so no button, even with the choice stored.

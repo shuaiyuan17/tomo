@@ -3,7 +3,7 @@ import type { ForceSummaryUsage } from "../lcm/force-summarizer.js";
 import type { SessionStore } from "../sessions/index.js";
 import { forceSummaryLedgerRow, type UsageLedger, type UsageLedgerRow } from "../usage/ledger.js";
 import { watchBus } from "../watch/bus.js";
-import type { LiveSessionManagerDeps } from "./live-session-manager.js";
+import type { LiveSessionManagerDeps } from "./live-session-manager-deps.js";
 
 /** One turn can produce several rows. Only committed rows advance costs and resume counters. */
 export function sessionUsage(sessions: SessionStore, ledger: UsageLedger) {

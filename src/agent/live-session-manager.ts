@@ -1,15 +1,8 @@
 import { RewindError } from "./session-rewind.js";
-import { ownerT, type OwnerText } from "../i18n/index.js";
-import { createHash, randomUUID } from "node:crypto";
-import type {
-  ElicitationRequest,
-  ElicitationResult,
-  McpSdkServerConfigWithInstance,
-  McpServerConfig,
-} from "@anthropic-ai/claude-agent-sdk";
+import { ownerT } from "../i18n/index.js";
+import { randomUUID } from "node:crypto";
 import { config } from "../config.js";
 import { log } from "../logger.js";
-import type { McpServerSeen } from "../mcp/connection-status-file.js";
 import { SessionMcp } from "./session-mcp.js";
 import { withTimeout } from "./with-timeout.js";
 import { InformationalNotices } from "./sdk-informational.js";
@@ -19,61 +12,38 @@ import { existsSync, lstatSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { ProfileBindings } from "./profile-bindings.js";
 import { CompactReservations, type BackgroundState, type ReserveResult } from "./compact-reservations.js";
-import type { SubagentScope } from "./subagent-audiences.js";
-import type { TurnSender } from "./audience.js";
 import { getSdkSessionPath } from "../sessions/store.js";
-import type { OwedHandoff, SessionMessage, UsageBaseline } from "../sessions/types.js";
-import { isDmSessionKey, isTaskSessionKey } from "../sessions/keys.js";
-import { skillsDirSignature, workspaceSkillsDir, type SkillList } from "../workspace/skills-dir.js";
+import { isDmSessionKey } from "../sessions/keys.js";
+import type { SkillList } from "../workspace/skills-dir.js";
 import type { UsageLedgerRow } from "../usage/ledger.js";
 import { SHUTDOWN_NOT_PROCESSED } from "./block-transcript.js";
-import { DELIVERY_TIMEOUT_MS, QUERY_TIMEOUT_ERROR_PREFIX, STEER_MERGED, SdkResultError, TurnInterruptedError, type McpAuthRefreshOutcome, type QueryResult, type ReplyContext, type TurnRequest } from "./live-session.js";
+import { DELIVERY_TIMEOUT_MS, QUERY_TIMEOUT_ERROR_PREFIX, STEER_MERGED, SdkResultError, TurnInterruptedError, type QueryResult } from "./live-session.js";
 import { SharedPromptUnavailableError, SteerDeclinedError } from "./sdk-result.js";
 import { spawnDenial } from "./spawn-gate.js";
-import type { BarredGroupAccess, BarredGroupAccessFor } from "../permissions/group-policy.js";
-import { usesLcmCompact, type SessionContext } from "./sdk-options.js";
+import { usesLcmCompact } from "./sdk-options.js";
 import { ClaudeRuntime, type ClaudeSessionRuntime } from "./claude-runtime.js";
 import type { RuntimeId } from "../runtime/ids.js";
 import type { ModelRef } from "../runtime/model-ref.js";
-import type { RuntimeChoice } from "../runtime/select.js";
-import type { OpencodeOpenRequest, OpencodePrepareRequest, OpencodeSessionRuntime, PreparedOpencodeSession } from "../runtime/opencode/index.js";
-import type { RuntimeSession, ShellCall } from "../runtime/session.js";
+import type { PreparedOpencodeSession } from "../runtime/opencode/index.js";
+import type { RuntimeSession } from "../runtime/session.js";
 import type { RunWithRetryRequest } from "./turn-runner.js";
-import { flattenSystemPrompt } from "../workspace/system-prompt-blocks.js";
-import { classifyPromptContextChange, rereadNote, type PromptContextLines } from "../workspace/prompt-context-diff.js";
-import { formatTomoEvent } from "../tomo-event.js";
+import type { PromptContextLines } from "../workspace/prompt-context-diff.js";
 import { assertSharedProfileHistory, profileMonitorForModel, requireAvailableProfile, subscriptionFailoverEnabled } from "./subscription-routing.js";
 import type { SubscriptionProfileMonitor, SubscriptionProfile } from "./subscription-profiles.js";
 import { errorMessage } from "../error-text.js";
 import { isContextOverflowError } from "./api-errors.js";
 import { SessionLinks } from "./session-links.js";
+import { GroupSessionBuild } from "./group-session-build.js";
+import { PromptContextNotes } from "./prompt-context-notes.js";
+import { PromptRetirement, TASK_REPORT_WAIT_MS } from "./prompt-retirement.js";
+import { SessionLinkStore } from "./session-link-store.js";
+import { SessionSkills } from "./session-skills.js";
 
-/**
- * How long a prompt-stale session may wait for its background tasks before it
- * is retired anyway. Long enough for a typical subagent run, short enough that
- * a hung task cannot pin a stale system prompt for the rest of the day.
- */
-export const PROMPT_RETIRE_BACKGROUND_WAIT_MS = 2 * 60 * 60 * 1000;
+export type { ForceCompactHold, LiveSessionManagerDeps, OpencodeSessionDeps, OpencodeSessionHooks, OpencodeSessionRequest, PromptContextTicket, PromptVariantNeed } from "./live-session-manager-deps.js";
+import type { ForceCompactHold, LiveSessionManagerDeps } from "./live-session-manager-deps.js";
 
-/**
- * After the background set drains, how long the follow-up turn that reports
- * the finished task counts as still due: a prompt-stale retirement waits this
- * long for it, and the idle reaper, a compact reservation and the
- * prompt-variant switch hold off for this long.
- */
-export const TASK_REPORT_WAIT_MS = 10 * 60 * 1000;
-
-/**
- * Whether the session on `key` compacts inside its live process (SDK
- * auto-compaction is on for it: a group with `lcm.groupCompactStyle = "sdk"`)
- * rather than through tomo's LCM (an on-disk rewrite and a reload). Task
- * sessions compact in-process too (`/compact`), but are not counted here:
- * only the identity sweep asks, and a task's prompt has no identity parts.
- * See sweepPromptChanges.
- */
-function compactsInProcess(key: string): boolean {
-  return !isTaskSessionKey(key) && !usesLcmCompact(key);
-}
+export { PROMPT_RETIRE_BACKGROUND_WAIT_MS, TASK_REPORT_WAIT_MS } from "./prompt-retirement.js";
+export { SKILLS_RELOAD_WAIT_MS } from "./session-skills.js";
 
 /**
  * How long a turn that MUST run on the shared prompt variant (a group is
@@ -87,38 +57,10 @@ export const PROMPT_VARIANT_SWITCH_WAIT_MS = 5 * 60_000;
 /** How often that wait looks again when nothing it can listen for will wake it. */
 export const PROMPT_VARIANT_SWITCH_POLL_MS = 1_000;
 
-/** Which system-prompt variant a turn on a key needs (see LiveSessionManagerDeps.promptVariant). */
-export interface PromptVariantNeed {
-  /** The shared variant: the dm: prompt without private index lines and private people. */
-  shared: boolean;
-  /**
-   * The turn may run on nothing else. True for a turn a group is steering,
-   * which must never see the full prompt. False for the owner's own turn: it
-   * moves to the wanted variant when the session can be closed right now, and
-   * otherwise runs on the one that is live (their own private context is
-   * theirs to see; a shared prompt only shows them less).
-   */
-  required: boolean;
-}
-
-/**
- * How long a turn waits for the SDK to reload changed skills before it goes
- * ahead anyway (the reload is then left to finish on its own).
- */
-export const SKILLS_RELOAD_WAIT_MS = 5_000;
-
 /** Upper bound on how long /rewind waits for a stopped session to wind down. */
 export const REWIND_SUSPEND_TIMEOUT_MS = 10_000;
 /** How long a forced compaction lets a turn already running on the session finish before interrupting it. */
 export const FORCE_COMPACT_IDLE_WAIT_MS = 5 * 60_000;
-
-/** A key held for a forced compaction (`holdForForceCompact`). `release` MUST be called (finally). */
-export interface ForceCompactHold {
-  key: string;
-  release: () => void;
-  /** Set when the closed session's CLI outlived the wait: the hold is kept until it exits. */
-  untilExit?: Promise<void>;
-}
 
 /** How often the idle reaper looks (capped by the timeout itself). */
 export const IDLE_REAP_SWEEP_MS = 60_000;
@@ -171,278 +113,6 @@ export const SHUTDOWN_FLUSH_TIMEOUT_MS = Math.min(DELIVERY_TIMEOUT_MS, 5_000);
  *  free. */
 export { SHUTDOWN_NOT_PROCESSED } from "./block-transcript.js";
 
-/** One change note in flight (see LiveSessionManager.takePromptContextNote). */
-export interface PromptContextTicket {
-  readonly session: RuntimeSession;
-  /** The snapshot before the note: restored if its turn did not complete. */
-  readonly before: PromptContextLines;
-  /** What goes ahead of the turn's prompt: the note and a blank line. */
-  readonly prefix: string;
-}
-
-/** What the gates and the prompt of an OpenCode session read from the manager, per call. */
-export interface OpencodeSessionHooks {
-  /** The lines the prompt was built from (as `SessionContext.onPromptContext`). */
-  onPromptContext(context: PromptContextLines): void;
-  isOwnAudienceTurn(): boolean;
-  fullAccess?: () => boolean;
-  scopedCallerKey(): string;
-  groupAccess?: BarredGroupAccessFor;
-  noteSandboxedCall?: (text: string) => void;
-  backgroundLaunchDenial(): string | null;
-  spawnDenial(): string | null;
-  resumeGate?: (taskId: string) => string | null;
-  /**
-   * A group's title, participants and listen mode as the session is built
-   * (`buildGroupContext`, as the Claude path's `SessionContext.group`): the
-   * prompt's Group Chat Context block. Absent for a key that is not a group's.
-   */
-  group?: SessionContext["group"];
-}
-
-/** One OpenCode session to build: what `prepare()` and `open()` take, less what the manager itself adds. */
-export interface OpencodeSessionRequest {
-  prepare: Omit<OpencodePrepareRequest, "resumeId">;
-  open: Omit<OpencodeOpenRequest, "prepared" | "onToolResult" | "recordUsage">;
-}
-
-/**
- * What the manager needs to run a key's session on OpenCode. With the switch
- * off (`enabled()` false) the only thing asked is `getSessionLink`, for a
- * key that has no Claude conversation to resume or whose resume failed: a
- * key left on OpenCode keeps its conversations when the switch is turned off.
- * With it on, `chooseRuntime` is asked for every session built, and the rest
- * is used after it answered "opencode" or for a key linked on OpenCode.
- */
-export interface OpencodeSessionDeps {
-  /** `runtimes.opencode.enabled`, read each time. */
-  enabled(): boolean;
-  /**
-   * `runtimes.opencode.groups`, read each time: a `dm:` session on OpenCode
-   * serves a turn that is not the owner's own (a summoned group's) with its
-   * shared prompt (`foreignTurnOnOpencode`). Absent: false.
-   */
-  groups?(): boolean;
-  /**
-   * Retire the key's Claude conversation and keep the links parked on its
-   * entry with the key, in one registry write (the store's
-   * `retireSdkSessionId`). Throws when the write fails, with nothing changed.
-   */
-  retireKeepingParked(key: string): void;
-  /** Which runtime a new session for `key` runs on, and on which model (runtime/select.ts), from the model chosen for the key. */
-  chooseRuntime(key: string): RuntimeChoice;
-  /**
-   * The OpenCode host, started on first use. Rejects, with a message the
-   * owner is shown, when it is not installed or does not load: the turn
-   * fails with it and nothing runs. `key`: the session it is for (the message
-   * says how to switch that one back).
-   */
-  runtime(key: string): Promise<OpencodeSessionRuntime>;
-  buildRequest(key: string, model: ModelRef, hooks: OpencodeSessionHooks): OpencodeSessionRequest;
-  /**
-   * OpenCode no longer has `sessionId`, the key's conversation: may a new one
-   * take its place? Absent: yes. No for a task that has finished a turn: it
-   * would go on without its history and could repeat what it did.
-   */
-  mayStartOver?(key: string, sessionId: string): boolean;
-  /** The key's active registry link and its runtime. */
-  getSessionLink(key: string): { runtime: RuntimeId; id: string } | undefined;
-  /** The OpenCode conversation the key resumes: its active link when that is an OpenCode one, else the one set aside. */
-  resumeId(key: string): string | undefined;
-  /**
-   * Make `to` the runtime of the key's active link, setting the other
-   * runtime's link aside with `seenSeq`, the last transcript seq its session
-   * has seen (SessionStore.switchRuntimeLink), and recording `handoff`, what
-   * the session of `to` is owed, in the same write when it is a switch.
-   * Returns the id now active for `to`, if any. `startId`: the session `to`
-   * starts on.
-   */
-  switchRuntimeLink(key: string, to: RuntimeId, seenSeq: number, startId?: string, handoff?: { sinceSeq: number; untilSeq: number; skip?: readonly number[] }): { id: string | undefined };
-  /** A turn of `key` on OpenCode completed (or failed): Tomo's context check for it (agent/opencode-context-nudger.ts). */
-  afterTurn?(key: string, reading: QueryResult | null): void;
-  /** The last seq the session of `runtime` set aside on the key had seen, when one is set aside. */
-  parkedSeenSeq(key: string, runtime: RuntimeId): number | undefined;
-  /** The hand-off the key's entry records as owed (SessionStore.owedHandoff). */
-  owedHandoff(key: string): OwedHandoff | undefined;
-  /** That hand-off was told (SessionStore.settleHandoff). */
-  settleHandoff(key: string, told: OwedHandoff): void;
-  /** The switching turn's records reached its session: that hand-off leaves them out (SessionStore.skipHandoffInput). */
-  skipHandoffInput(key: string, owed: OwedHandoff, skip: readonly number[]): void;
-  /** The last transcript seq before the key's current conversation began, if on record (SessionStore.conversationStartSeq). */
-  conversationStartSeq(key: string): number | undefined;
-  /**
-   * The key's transcript records with seq in [fromSeq, toSeq], oldest first,
-   * read from the whole transcript (archives included, not only the tail held
-   * in memory), at most the newest `limit`, and whether every file could be
-   * read (SessionStore.readTranscriptRange).
-   */
-  transcriptRange(key: string, fromSeq: number, toSeq: number, limit: number): { records: SessionMessage[]; complete: boolean };
-}
-
-/**
- * The narrow surface the session lifecycle needs from the Agent: the durable
- * SDK-session registry, per-session option assembly (MCP wiring, group
- * context), and the post-turn context-pressure hook.
- */
-export interface LiveSessionManagerDeps {
-  /**
-   * The workspace prompt parts whose change retires the live sessions that
-   * compact in-process (SOUL, AGENT, IDENTITY, harness rules; see
-   * sweepPromptChanges) — hashed to detect a change. NOT MEMORY.md
-   * or the people roster: those reach a live session as a note instead (see
-   * `promptContextSnapshot` and `takePromptContextNote`). Per-session blocks
-   * and the SDK cache-boundary marker do not belong here either. A block array
-   * is accepted and flattened, so the marker itself never moves the hash.
-   */
-  buildIdentityPrompt(): string | readonly string[];
-  /**
-   * MEMORY.md and roster lines as a prompt built now for `key` would hold
-   * (`promptContextSnapshot` in workspace/index.ts), re-read before each turn
-   * and compared with the lines the session's prompt was built from (handed
-   * over by the prompt build itself, `SessionContext.onPromptContext`).
-   * `strict: true` throws rather than return a partial read; `strict: false`
-   * reads as the prompt builder does. Optional: without it a live session is
-   * never told of a memory change.
-   */
-  promptContextSnapshot?(key: string, opts: { strict: boolean }): PromptContextLines;
-  getSdkSessionId(key: string): string | undefined;
-  /**
-   * `replaces`: the id stored before the conversation's first turn, when the SDK ran it under another (corrected in place).
-   * `runtime`: passed for a session that is not a Claude one, and only then.
-   */
-  setSdkSessionId(key: string, sessionId: string, replaces?: string, runtime?: RuntimeId): void;
-  clearSdkSessionId(key: string): void;
-  /**
-   * The persisted SDK usage baseline for the session `key` links to — what a
-   * resumed session's cumulative cost/token totals are differenced against.
-   */
-  getUsageBaseline(key: string, sdkSessionId: string): UsageBaseline | undefined | Promise<UsageBaseline | undefined>;
-  updateStats(key: string, result: QueryResult): void;
-  /**
-   * One SDK result's usage-ledger row (see UsageRecorder), for every result,
-   * background turns included. The row also carries the cumulative snapshot
-   * that `getUsageBaseline` reads back first on the next resume.
-   */
-  recordUsage?(key: string, build: () => UsageLedgerRow | undefined, onWritten: () => void): void;
-  /** Transcript messages for pre-resume repair. */
-  getSessionMessages(key: string): SessionMessage[];
-  /** Per-session model override, if any. */
-  getModelOverride(key: string): string | undefined;
-  /** Without this dependency all sessions run on Claude. */
-  opencode?: OpencodeSessionDeps;
-  /** Per-session internal MCP server bound to the caller's session key. */
-  createInternalMcpServer(key: string): McpSdkServerConfigWithInstance;
-  /** The resume cap's SendMessage gate for a session (see sdk-options resumeGate). Undefined ⇒ not installed. */
-  resumeGate?: (key: string, taskId: string) => string | null;
-  /** Is this agent id one of the key's resumable subagents from an earlier process (sdk-options subagentFromBefore)? Undefined ⇒ none is. */
-  subagentFromBefore?: (key: string, agentId: string) => boolean;
-  /** External MCP servers with OAuth, authorize-URL forwarding bound to the key. */
-  buildExternalMcpServers(key: string): Promise<Record<string, McpServerConfig>>;
-  /**
-   * For a group's own session: the configured MCP servers its policy names
-   * now, which can change while the session is live. Undefined for every other
-   * key: no limit.
-   */
-  groupMcpServers?(key: string): readonly string[] | undefined;
-  /**
-   * For a group's own session (not the owner's equal's): whether its policy
-   * gives it the sub-session tools now (`subsessions`). Its tool list is fixed
-   * when the session is built, so an idle session built the other way is closed
-   * before a turn and resumed with the new list. Undefined for every other key.
-   */
-  groupTasksOn?(key: string): boolean | undefined;
-  /**
-   * For a group's own session (not the owner's equal's): what else of its
-   * policy is fixed into the session when it is built (Tomo's tools it turns
-   * off, file writes), as one comparable string. Handled like `groupTasksOn`.
-   */
-  groupSessionLimits?(key: string): string | undefined;
-  /**
-   * For a group's own session, the owner's equal's too: its policy's `model`
-   * (null: none), which it is opened with. Changed, an idle session is
-   * resumed as for `groupSessionLimits`. Undefined for any other key.
-   */
-  groupSessionModel?(key: string): string | null | undefined;
-  /** Group metadata snapshot for the system prompt — undefined for non-groups. */
-  buildGroupContext(key: string): SessionContext["group"];
-  /**
-   * A sub-session's own prompt and limits — undefined for every other key.
-   * Such a session gets no MEMORY.md / roster snapshot (its prompt has
-   * neither), so it never takes memory-change notes, and an identity-prompt
-   * change does not retire it (its prompt does not include the identity).
-   */
-  subsessionContext?(key: string): SessionContext["subsession"];
-  /**
-   * The prompt variant the turn being dispatched on `key` needs, read at
-   * dispatch (and when a session is built) from what is live then: the
-   * audiences of every turn registered on the key, and whether a group is
-   * summoned into it. Only a dm: key ever answers `shared`. Absent: every
-   * session has the full prompt, as before.
-   */
-  promptVariant?(key: string): PromptVariantNeed;
-  /**
-   * Does the turn currently in flight on `key` belong to that session?
-   * (`Agent.isOwnAudienceTurn`.) False while a summoned group is steering a
-   * dm: session, and for a batch spanning several audiences. Read per tool
-   * call by the private-memory PreToolUse guard, so it must be a live query
-   * and not a value snapshotted at session creation.
-   */
-  isOwnAudienceTurn(key: string, agentId?: string): boolean;
-  /** Who sent the turn in flight on `key`, when one person did (Agent.soleSender). Read per MCP call. */
-  soleSender?(key: string, callId: string | undefined): TurnSender | undefined;
-  /** Must a message not steer into what is running on `key` now (a turn routed to the app, agent/doorbell.ts)? Asked at injection. */
-  refusesSteer?(key: string): boolean;
-  /** Does the turn in flight on `key` belong to a `groupFullAccess` group? (`Agent.fullAccessGroup`.) A live query, like the one above. */
-  fullAccess?(key: string, agentId?: string): boolean;
-  /**
-   * The key the turn in flight on `key` is scoped to (`Agent.scopedCallerKey`),
-   * which is the steering group's key on a summoned turn. Read per tool call by
-   * the private-memory guard so a summoned turn inherits its group's
-   * access; a live query for the same reason as above.
-   */
-  scopedCallerKey(key: string, agentId?: string): string;
-  /** Whose the key's subagents are (subagent-audiences.ts). Undefined for a key that needs none of it. */
-  subagents?(key: string): (SubagentScope & { matched(callId: string | undefined, agentId: string): void; answered(callId: string, failed: boolean): void }) | undefined;
-  /** What the guard holds a barred turn of `groupKey` on session `key` to, per
-   *  tool call (its policy plus live Allow-once grants). Optional: absent ⇒
-   *  the policy alone. */
-  groupAccess?(key: string, groupKey: string, opts: { once: boolean; agentId?: string }): BarredGroupAccess;
-  /** A sandboxed call on `key`, for a later permission card's trigger line. */
-  noteSandboxedCall?(key: string, text: string): void;
-  handleMcpElicitation(key: string, request: ElicitationRequest): Promise<ElicitationResult>;
-  /** Delivery plumbing for SDK-initiated (unowned) turns. */
-  createUnownedTurnRequest(key: string): TurnRequest | undefined;
-  /** Observe persisted SDK tool-result events for daemon control handshakes. */
-  handleToolResult?(key: string, toolName: string, content: unknown, isError: boolean, turn?: ReplyContext, call?: ShellCall): void;
-  /** A turn on this session just finished (successfully or with an SDK error). */
-  handleTurnComplete?(key: string): void;
-  /** A compact ran on the session during the turn that just ended. */
-  onCompacted?(key: string): void;
-  /** Post-turn context-pressure check (Agent.maybeNudgeCompact). */
-  maybeNudgeCompact(key: string, ctx: QueryResult | null): void;
-  /**
-   * After a turn: is the context full enough (or did the turn end on "Prompt
-   * is too long") for the harness to compact the session itself
-   * (agent/force-compactor.ts)? True when a forced compaction was started —
-   * then the nudge ladder is skipped for this turn. Absent: never.
-   */
-  onContextOverflow?(key: string, reading: QueryResult | null, reason: "threshold" | "prompt-too-long" | "turn-failed"): boolean;
-  /**
-   * A mounted external MCP server rejected a tool call for authorization
-   * reasons: refresh its OAuth token (non-interactively) so the refreshed
-   * config comes back through hotMountExternalMcpServer. The outcome feeds
-   * the reporting session's retry budget.
-   */
-  refreshExternalMcpToken(serverName: string): Promise<McpAuthRefreshOutcome>;
-  /**
-   * The owner-notice path (Agent.notifyOwner), for an MCP server automatic
-   * reconnects could not bring back. Absent: logged only.
-   */
-  notifyOwner?(text: OwnerText): Promise<boolean>;
-  /** The last MCP state seen per server, on change (`McpHealthMonitorDeps.onServerStates`). Absent: not recorded. */
-  recordMcpServerStates?(servers: Record<string, McpServerSeen>): boolean;
-}
-
 /**
  * Owns the LiveSession lifecycle: creation (with SDK-session resume and
  * pre-resume repair), the system-prompt-hash sweep that retires stale
@@ -461,30 +131,18 @@ export class LiveSessionManager {
   });
   /** Per key: web "move to background" requests still waiting on the SDK. */
   private backgroundingInFlight = new Map<string, number>();
-  /** Keys whose current SDK session id could not be written to the registry; retried on the next turn completion. */
-  private unpersistedLinks = new Set<string>();
-  /** The id each session started as a NEW conversation was given (sdkOptions newSdkSessionId). */
-  private readonly plannedIds = new WeakMap<RuntimeSession, string>();
   /** The runtime each published session runs on. */
   private readonly runtimeOf = new WeakMap<RuntimeSession, RuntimeId>();
-  /** Whether a group's session was built with the sub-session tools (`groupTasksOn`), by session. */
-  private groupTasksGiven = new WeakMap<RuntimeSession, boolean>();
-  /** What else of a group's policy its session was built with (`groupSessionLimits`), by session. */
-  private groupLimitsGiven = new WeakMap<RuntimeSession, string>();
-  /** The policy model each group session was opened with (`groupSessionModel`). */
-  private groupModelGiven = new WeakMap<RuntimeSession, string | null>();
-  // Sessions whose system prompt is out of date (workspace changed since they
-  // were built). They STAY in liveSessions so in-flight conversations keep
-  // their steering target; each is retired at its next idle boundary instead
-  // of all at once — see sweepPromptChanges().
-  private promptStale = new Set<RuntimeSession>();
-  /** The memory index and roster each live session was built with (or last told about). */
-  private promptContext = new WeakMap<RuntimeSession, PromptContextLines>();
-  /** The change note in flight for a session, at most one: put back (its
-   *  `before` restored) if the turn carrying it did not complete, so the
-   *  change is told again. Keyed by the session, so a replacement session
-   *  never inherits it. */
-  private promptContextUntold = new WeakMap<RuntimeSession, PromptContextTicket>();
+  /** Which sessions run on an out-of-date identity prompt, and their retirement (prompt-retirement.ts). */
+  private readonly promptRetirement: PromptRetirement;
+  /** What each session's prompt showed of the memory index and roster, and the change notes (prompt-context-notes.ts). */
+  readonly promptNotes: PromptContextNotes;
+  /** What of its group's policy each group session was built with (group-session-build.ts). */
+  private readonly groupBuild: GroupSessionBuild;
+  /** Getting a session's id into the registry (session-link-store.ts). */
+  private readonly linkStore: SessionLinkStore;
+  /** The skills folder each session has loaded, and its reload between turns (session-skills.ts). */
+  private readonly skills: SessionSkills;
   readonly links: SessionLinks;
   /** Live sessions built with the SHARED prompt variant (dm: keys only). Absent: the full prompt. */
   private sharedPrompt = new WeakSet<RuntimeSession>();
@@ -494,14 +152,7 @@ export class LiveSessionManager {
   private readonly profileBinding = new ProfileBindings(config.dbPath && config.dbPath !== ":memory:" ? join(dirname(config.dbPath), "profile-bindings.json") : undefined);
   /** A first, rejected turn can return its planned id before the CLI has ever written it. */
   private readonly firstQuotaRetry = new Map<string, string>();
-  /** What a dm: conversation's full prompt showed (or was last told) when its
-   *  session was closed for the shared variant. The full session that resumes
-   *  the same conversation sends the SDK's record of that prompt, not the
-   *  files as they are by then, so it is compared against this. Dropped when
-   *  the conversation is compacted: the record goes with it. */
-  private fullPromptContext = new Map<string, { sdkSessionId: string; lines: PromptContextLines }>();
   private liveSessionCreates = new Map<string, Promise<RuntimeSession>>();
-  private lastPromptHash: string = "";
   private stopping = false;
   /**
    * Turns currently inside runWithRetry. Shutdown waits on these (bounded) so
@@ -548,10 +199,6 @@ export class LiveSessionManager {
   readonly mcp: SessionMcp;
   /** Owner notices for SDK informational warnings, deduped per tag and session. */
   private readonly informationalNotices: InformationalNotices;
-  /** The skills-folder fingerprint each live session last loaded (preTurnSkills). */
-  private readonly skillsLoaded = new WeakMap<RuntimeSession, string | null>();
-  /** A reload still out (it outlived SKILLS_RELOAD_WAIT_MS): no second one meanwhile. */
-  private readonly skillsReloading = new WeakMap<RuntimeSession, Promise<void>>();
 
   /**
    * `runtime`: what opens a session (runtime/session.ts). The Claude runtime
@@ -560,6 +207,25 @@ export class LiveSessionManager {
    */
   constructor(private readonly deps: LiveSessionManagerDeps, private readonly runtime: ClaudeSessionRuntime = new ClaudeRuntime()) {
     this.links = new SessionLinks(deps, (session) => this.sharedPrompt.has(session) ? undefined : this.runtimeOf.get(session));
+    const isCurrent = (key: string, session: RuntimeSession): boolean => this.liveSessions.get(key) === session;
+    this.promptRetirement = new PromptRetirement(deps, {
+      sessions: () => this.liveSessions,
+      isClosing: (session) => this.closing.has(session),
+      isCurrent,
+      closeToResume: (key, session) => this.closeToResume(key, session),
+    });
+    this.promptNotes = new PromptContextNotes(deps, {
+      liveSession: (key) => this.liveSessions.get(key),
+      isPromptStale: (session) => this.promptRetirement.has(session),
+      hasSharedPrompt: (session) => this.sharedPrompt.has(session),
+    });
+    this.groupBuild = new GroupSessionBuild(deps);
+    this.linkStore = new SessionLinkStore(deps, {
+      setOpencodeLink: (key, sessionId) => this.links.setOpencodeLink(key, sessionId),
+      runtimeOf: (session) => this.runtimeOf.get(session),
+      isCurrent,
+    });
+    this.skills = new SessionSkills({ isCurrent });
     this.mcp = new SessionMcp(deps, {
       liveSessions: this.liveSessions,
       liveSessionCreates: this.liveSessionCreates,
@@ -726,47 +392,6 @@ export class LiveSessionManager {
     return this.liveSessions.get(key)?.isAlive() ?? false;
   }
 
-  /** The workspace skills folder every session loads from (undefined without a workspace). */
-  private skillsDir(): string | undefined {
-    const dir = (config as { workspaceDir?: unknown }).workspaceDir;
-    return typeof dir === "string" && dir ? workspaceSkillsDir(dir) : undefined;
-  }
-
-  /**
-   * Before a turn, holding the session (never during one): when the skills
-   * folder changed since this session last loaded it, ask the SDK to reload
-   * its skills, so a skill added or edited is there from the next message
-   * without a new session. Skipped on a session's first turn (its CLI may
-   * still be starting; the change is caught on the next one). An unreadable
-   * folder is no reason to reload. The new state counts as loaded only once
-   * the SDK confirms it (or cannot reload at all): a reload that failed is
-   * tried again before the next turn, never in a loop. A reload that does not
-   * answer within SKILLS_RELOAD_WAIT_MS is left to finish and the turn goes
-   * ahead (a hung SDK call must not hold the conversation); no second one
-   * starts while it is out. Never throws.
-   */
-  private async preTurnSkills(key: string, session: RuntimeSession): Promise<void> {
-    try {
-      const dir = this.skillsDir();
-      // No tooling: the runtime cannot reload skills, so a change is not looked for.
-      const tooling = session.tooling;
-      if (!tooling || !dir || session.lastResult === null || !this.skillsLoaded.has(session) || this.skillsReloading.has(session)) return;
-      const current = skillsDirSignature(dir);
-      if (current === null || current === this.skillsLoaded.get(session)) return;
-      if (this.liveSessions.get(key) !== session || !session.isAlive() || session.isBusy()) return;
-      const reload = tooling.reloadSkills().then((done) => {
-        this.skillsLoaded.set(session, current);
-        if (done) log.info({ key }, "Skills folder changed; reloaded the session's skills");
-      }, (err: unknown) => {
-        log.warn({ key, err }, "Reloading skills failed; the session keeps the skills it had, and it is tried again before the next turn");
-      }).finally(() => { this.skillsReloading.delete(session); });
-      this.skillsReloading.set(session, reload);
-      if (!await withTimeout(reload, SKILLS_RELOAD_WAIT_MS)) log.warn({ key }, "Reloading skills is taking long; starting the turn anyway");
-    } catch (err) {
-      log.warn({ key, err }, "Pre-turn skills check failed; starting the turn anyway");
-    }
-  }
-
   /**
    * The skills the key's live session has loaded (web Study): `undefined`
    * when it has no live session (never creates one), null when it did not
@@ -821,7 +446,7 @@ export class LiveSessionManager {
       // Checked on every message (not just on creation): a lone session that is
       // only ever reused would otherwise never notice a workspace change and
       // serve a stale prompt indefinitely.
-      this.sweepPromptChanges();
+      this.promptRetirement.sweep();
       // The sweep retired this key's own idle session: it is closing now,
       // so wait for its CLI to exit like any other closing entry.
       if (this.closingWait(key)) continue;
@@ -1033,7 +658,7 @@ export class LiveSessionManager {
     const stillBusy = !!session?.isAlive() && session.isBusy() && !await withTimeout(session.waitForIdle(), idleTimeoutMs);
     // The compacted file must be the one the next session resumes: an SDK id
     // the registry has not stored yet is stored now, or nothing is rewritten.
-    if (session && this.storeLink(key, session, "differs", (err) => {
+    if (session && this.linkStore.storeLink(key, session, "differs", (err) => {
       log.error({ err, key }, "Forced compaction: the session's SDK id is not stored in the registry; not compacting");
     }) === "failed") return null;
     // Recorded while the session (and so its task set) is still intact:
@@ -1044,7 +669,7 @@ export class LiveSessionManager {
       session.interrupt(new TurnInterruptedError());
     }
     const sdkSessionId = session?.getSessionId() ?? this.deps.getSdkSessionId(key) ?? null;
-    this.fullPromptContext.delete(key);
+    this.promptNotes.forgetFull(key);
     if (session) {
       // Dropped now: the hold, not a closing entry, keeps the key until the CLI has exited.
       this.dropSession(key, session);
@@ -1058,231 +683,6 @@ export class LiveSessionManager {
       }
     }
     return sdkSessionId;
-  }
-
-  /**
-   * Detect changes to the prompt's IDENTITY parts (SOUL, AGENT, IDENTITY,
-   * harness rules — `buildIdentityPrompt`) and mark the live sessions that
-   * compact IN-PROCESS prompt-stale (`compactsInProcess`). MEMORY.md and
-   * people-roster edits do not count: a live session is told about those as a
-   * note before its next turn (`takePromptContextNote`).
-   *
-   * WHY ONLY THOSE. The SDK records a conversation's system prompt and every
-   * resume sends that record, whatever prompt it is handed. A compaction
-   * inside a live process (SDK auto-compaction, `/compact`) writes a new
-   * record: the prompt THAT PROCESS was started with (checked on SDK
-   * 0.3.337). So for a session that compacts in-process, closing a stale
-   * process before its compaction is what lets the compaction record the new
-   * text. A session tomo's LCM compacts (on disk, then a reload: a new process
-   * built from the current files) gains nothing from a retirement — the
-   * resume replays the record either way — and lost its background work, MCP
-   * connections and warm process for it. Those are left alone.
-   *
-   * A task session (`task:`) compacts in-process too, but is left out: its
-   * prompt does not include the identity parts.
-   *
-   * A stale session is not retired on the spot: yanking a busy one out of the
-   * map orphaned its in-flight turn as a steering target. Each is retired at
-   * its own next idle boundary (no turn in flight, no queued/steered work) by
-   * retireWhenIdle, so active conversations finish undisturbed.
-   */
-  private sweepPromptChanges(): void {
-    const currentHash = this.hashString(flattenSystemPrompt(this.deps.buildIdentityPrompt()));
-    if (this.lastPromptHash && currentHash !== this.lastPromptHash) {
-      log.info("System prompt changed; retiring live sessions that compact in-process at their next idle boundary");
-      for (const [key, session] of this.liveSessions) {
-        // A closing (reaped) entry is already on its way out; retiring it
-        // would drop it from the map before its CLI has exited.
-        if (this.promptStale.has(session) || this.closing.has(session)) continue;
-        if (!compactsInProcess(key)) continue;
-        this.markPromptStale(key, session);
-      }
-    }
-    this.lastPromptHash = currentHash;
-  }
-
-  /** Retire `session` at its next idle boundary (now, if it is idle). */
-  private markPromptStale(key: string, session: RuntimeSession): void {
-    this.promptStale.add(session);
-    void this.retireWhenIdle(key, session);
-  }
-
-  /** The key's current memory index and roster, or undefined (no dep, or unreadable). */
-  private readPromptContext(key: string, strict: boolean): PromptContextLines | undefined {
-    if (!this.deps.promptContextSnapshot) return undefined;
-    try {
-      return this.deps.promptContextSnapshot(key, { strict });
-    } catch (err) {
-      log.warn({ err, key }, "Could not read the memory index / people roster for the change check");
-      return undefined;
-    }
-  }
-
-  /**
-   * Before a turn on the key's live session: what changed in MEMORY.md and the
-   * people roster since its prompt was built (or since it was last told).
-   *
-   * - Nothing: undefined.
-   * - A small change of whole lines that a note can describe exactly
-   *   (classifyPromptContextChange): the note, and a ticket for
-   *   settle/restorePromptContextNote. The snapshot moves on, so each change
-   *   is told once.
-   * - Anything else (lines reordered, a heading added or removed, too many
-   *   lines): a note that lists nothing and says to read the files again.
-   *   The session is NOT retired for it: a resumed conversation goes on with
-   *   the system prompt the SDK recorded on its first request (`snapshot` in
-   *   the SDK's `systemPrompt` option), until it is compacted, so a new
-   *   session would show the old text too, and nobody would tell it.
-   * - The strict re-read failed: no lines are listed, never a guess. The same
-   *   "read them again" note goes out only if the lenient read the prompt
-   *   builder does differs from the snapshot, so a persistently unreadable
-   *   record is not told on every turn.
-   *
-   * Undefined too when no live session will take the turn (the next one is
-   * built from the current files anyway), when it is already being retired,
-   * and when the turn is not the session's own audience (below).
-   *
-   * ONE NOTE IN FLIGHT PER SESSION. Turns for one key overlap (a steer joins
-   * the turn running), and two notes in flight could not be rolled back
-   * independently: one snapshot cannot say "the first change is untold, the
-   * second is told". While a note is in flight a later turn gets none; what
-   * changed meanwhile is handled by the first turn after it ends.
-   */
-  takePromptContextNote(key: string): PromptContextTicket | undefined {
-    // Only a turn of the session's own audience: a summoned group's turn (or
-    // a mixed batch) on a dm: session must not be handed private index lines
-    // or private people. Nothing is read and the snapshot stays, so the
-    // change waits for the owner's next turn.
-    if (!this.deps.isOwnAudienceTurn(key)) return undefined;
-    const session = this.liveSessions.get(key);
-    if (!session?.isAlive() || this.promptStale.has(session)) return undefined;
-    // A session on the shared variant is told nothing and is not retired for
-    // a memory change: a group is part of it, and after the switch back to
-    // the full prompt the change is told from there (fullPromptContext).
-    if (this.sharedPrompt.has(session)) return undefined;
-    if (this.promptContextUntold.has(session)) return undefined;
-    const before = this.promptContext.get(session);
-    if (!before) return undefined;
-    const strict = this.readPromptContext(key, true);
-    const now = strict ?? this.readPromptContext(key, false);
-    if (!now) return undefined;
-    const change = classifyPromptContextChange(before, now);
-    if (change.kind === "none") return undefined;
-    const listed = strict && change.kind === "note" ? change.body : undefined;
-    if (!listed) {
-      log.info({ key, reason: change.kind === "reread" ? change.reason : "unreadable" }, "Memory index / roster change not listed in a note; telling the session to read it again");
-    }
-    const note = formatTomoEvent("memory", listed ?? rereadNote(isDmSessionKey(key)), { name: "changed" });
-    const ticket: PromptContextTicket = { session, before, prefix: `${note}\n\n` };
-    this.promptContextUntold.set(session, ticket);
-    this.promptContext.set(session, now);
-    return ticket;
-  }
-
-  /**
-   * The prompt as `session` should get it. The change note is taken before
-   * the turn has its session, and the session can still be replaced after
-   * that (an identity change retires one that compacts in-process in
-   * getOrCreateLiveSession, a session error retries on a new one). A replacement is built from the current
-   * files, so a note written for its predecessor would tell it its prompt
-   * shows text it does not: strip it. The ticket travels with the request
-   * (`RunWithRetryRequest.contextNote`), so this never matches notes by text.
-   */
-  private promptForSession(key: string, ticket: PromptContextTicket | undefined, session: RuntimeSession, prompt: string): string {
-    if (!ticket || ticket.session === session || !prompt.startsWith(ticket.prefix)) return prompt;
-    log.info({ key }, "Dropping a memory change note written for a session that was replaced");
-    return prompt.slice(ticket.prefix.length);
-  }
-
-  /** The turn that carried this change note completed: it is told. */
-  settlePromptContextNote(ticket: PromptContextTicket): void {
-    if (this.promptContextUntold.get(ticket.session) === ticket) this.promptContextUntold.delete(ticket.session);
-  }
-
-  /**
-   * The turn that carried the last change note did not complete. The note is
-   * not kept anywhere durable: it describes one session's prompt, and replayed
-   * to a replacement session (built from the current files) it would claim
-   * lines that may since have changed again. Instead, the same live session
-   * goes back to its earlier snapshot, and its next turn describes the change
-   * again from the files as they are then. A replaced session has nothing to
-   * roll back.
-   */
-  restorePromptContextNote(ticket: PromptContextTicket): void {
-    const { session } = ticket;
-    if (this.promptContextUntold.get(session) !== ticket) return;
-    this.promptContextUntold.delete(session);
-    if (session.isAlive()) this.promptContext.set(session, ticket.before);
-  }
-
-  /**
-   * Close a prompt-stale session once it is truly idle — the next message for
-   * its key then starts a process with the new prompt, which the session's
-   * next in-process compaction records. An already-idle
-   * session closes synchronously (its idle boundary is now). Closing a busy
-   * session instead would reject its in-flight turn, and runWithRetry's
-   * reset-and-retry branch would re-run the whole turn, repeating side effects
-   * its first half already performed — so the close waits for true idleness.
-   *
-   * Closed like any session whose conversation goes on (closeToResume): an
-   * SDK id the registry has not stored yet is stored first (a refused write
-   * is logged, and the session closes anyway), and the entry stays, closing,
-   * until the CLI child has exited. Retiring used to drop the entry at once
-   * and skip the store, so the next session could resume another
-   * conversation than this one, next to a child still writing.
-   */
-  private async retireWhenIdle(key: string, session: RuntimeSession): Promise<void> {
-    // waitForIdle resolves when no turn is in flight, but a queued send()
-    // woken by the same turn-completion can start a new turn before this
-    // continuation runs — re-check so a live conversation is never cut.
-    //
-    // Background tasks count too. A turn that launched a background subagent
-    // ends while the subagent keeps working, and close() kills it mid-run —
-    // so an edit to a prompt file (SOUL.md…) during a long agent run used to
-    // cut the agent off. Wait for the SDK to report the
-    // background set empty, but only up to a cap: a hung task must not keep
-    // a stale prompt alive forever.
-    // The cap starts at the first foreground-idle moment with background work,
-    // not when retirement was scheduled: a long turn must not use it up and
-    // leave a subagent it launched at the very end with no wait at all.
-    let backgroundDeadline: number | null = null;
-    let backgroundCapHit = false;
-    // Every exit from a wait re-checks isBusy(): a new turn can start while
-    // we wait on background work, and retiring then would reject it.
-    // A runtime with no background tasks is never waited on: idle is idle.
-    const tasks = session.tasks;
-    const waitingOnBackground = () =>
-      !!tasks && (tasks.hasActiveBackgroundTasks() || tasks.isAwaitingTaskReport());
-    while (session.isAlive() && (session.isBusy() || (waitingOnBackground() && !backgroundCapHit))) {
-      if (session.isBusy()) {
-        await session.waitForIdle();
-        continue;
-      }
-      backgroundDeadline ??= Date.now() + PROMPT_RETIRE_BACKGROUND_WAIT_MS;
-      const remaining = backgroundDeadline - Date.now();
-      if (remaining <= 0) {
-        backgroundCapHit = true;
-      } else if (tasks?.hasActiveBackgroundTasks()) {
-        log.info({ key }, "Prompt-stale session has live background tasks; deferring retirement");
-        if (!(await tasks.waitForBackgroundIdle(remaining))) backgroundCapHit = true;
-      } else {
-        // Drained: wait for the follow-up turn that reports the task's
-        // result. Bounded separately, since the result may instead have been
-        // folded into a turn that was already running.
-        if (!(await session.waitForTurnStart(Math.min(remaining, TASK_REPORT_WAIT_MS)))) {
-          backgroundCapHit = true;
-        }
-      }
-      if (backgroundCapHit) {
-        log.warn({ key }, "Prompt-stale session's background work outlasted the wait; retiring at the next idle boundary");
-      }
-    }
-    this.promptStale.delete(session);
-    // Replaced or closed by another path (error reset, compact reload,
-    // shutdown) while we waited — nothing left to retire.
-    if (this.liveSessions.get(key) !== session) return;
-    this.closeToResume(key, session);
-    log.info({ key }, "Prompt-stale session retired at idle boundary");
   }
 
   private async createLiveSession(key: string): Promise<RuntimeSession> {
@@ -1328,13 +728,10 @@ export class LiveSessionManager {
     const allowAccountSwitch = !!profile && !!resumeId && (subscriptionFailoverEnabled() || boundProfile === undefined);
     // What the CLI about to start will find in the skills folder; a later
     // change is reloaded between turns (preTurnSkills).
-    const skillsDir = this.skillsDir();
-    const skillsAtStart = skillsDir ? skillsDirSignature(skillsDir) : null;
+    const skillsAtStart = this.skills.signatureAtStart();
     const mcp = await this.mcp.prepare(key);
     // Read where the tools are: the internal server below decides from the same config.
-    const groupTasks = this.deps.groupTasksOn?.(key);
-    const groupLimits = this.deps.groupSessionLimits?.(key);
-    const groupModel = this.deps.groupSessionModel?.(key);
+    const groupBuilt = this.groupBuild.now(key);
     const resumeBaseline = resumeId ? await this.deps.getUsageBaseline(key, resumeId) : undefined;
     // Per-session server instance: binds the caller's session key so tool
     // handlers (e.g. send_message) can attribute cross-session sends.
@@ -1386,7 +783,7 @@ export class LiveSessionManager {
         route.monitor.reject(route.profile.name, window, resetsAt);
       } } : {}),
       onMcpAuthError: (serverName) => this.deps.refreshExternalMcpToken(serverName),
-      onInit: () => { if (session) this.linkAtInit(key, session); },
+      onInit: () => { if (session) this.linkStore.linkAtInit(key, session); },
       onMcpStatus: (connections) => {
         // Only the key's current session speaks for it.
         if (session) this.mcp.observeMcpStatus(key, session, connections, "init");
@@ -1402,22 +799,16 @@ export class LiveSessionManager {
       onModel: (resolved) => { builtModel = resolved; },
     });
     if (route) this.subscriptionRoutes.set(session, route);
-    if (skillsDir) this.skillsLoaded.set(session, skillsAtStart);
+    this.skills.loadedAtStart(session, skillsAtStart);
     const published = this.publishOrDiscard(key, session, generation, linkedId, () => {
       this.runtimeOf.set(session, "claude");
       this.mcp.published(key, session, mcp, internalMcpServer);
       if (profile) this.profileBinding.set(key, profile.name);
       if (sharedPrompt && !subsession) this.sharedPrompt.add(session);
-      if (plannedId) this.plannedIds.set(session, plannedId);
-      if (promptContext) {
-        const kept = sharedPrompt ? undefined : this.fullPromptContext.get(key);
-        if (!sharedPrompt) this.fullPromptContext.delete(key);
-        this.promptContext.set(session, kept && kept.sdkSessionId === resumeId ? kept.lines : promptContext);
-      }
+      if (plannedId) this.linkStore.plan(session, plannedId);
+      if (promptContext) this.promptNotes.rememberResumed(key, session, promptContext, { sharedPrompt, resumeId });
       this.armIdleReaper();
-      if (groupTasks !== undefined) this.groupTasksGiven.set(session!, groupTasks);
-      if (groupLimits !== undefined) this.groupLimitsGiven.set(session!, groupLimits);
-      if (groupModel !== undefined) this.groupModelGiven.set(session!, groupModel);
+      this.groupBuild.record(session!, groupBuilt);
     });
     if (!published) {
       void mcp.proxies.close();
@@ -1464,9 +855,7 @@ export class LiveSessionManager {
     const opencode = this.deps.opencode!;
     const linkedId = opencode.resumeId(key);
     // As on the Claude branch: the tool list built below follows the same config.
-    const groupTasks = this.deps.groupTasksOn?.(key);
-    const groupLimits = this.deps.groupSessionLimits?.(key);
-    const groupModel = this.deps.groupSessionModel?.(key);
+    const groupBuilt = this.groupBuild.now(key);
     const runtime = await opencode.runtime(key);
     let promptContext: PromptContextLines | undefined;
     const group = this.deps.buildGroupContext(key);
@@ -1517,18 +906,16 @@ export class LiveSessionManager {
     // A session that is discarded is closed, which also takes its binding away.
     const published = this.publishOrDiscard(key, session, generation, linkedId, () => {
       this.runtimeOf.set(session, "opencode");
-      if (promptContext) this.promptContext.set(session, promptContext);
-      if (groupTasks !== undefined) this.groupTasksGiven.set(session, groupTasks);
-      if (groupLimits !== undefined) this.groupLimitsGiven.set(session, groupLimits);
-      if (groupModel !== undefined) this.groupModelGiven.set(session, groupModel);
+      if (promptContext) this.promptNotes.remember(session, promptContext);
+      this.groupBuild.record(session, groupBuilt);
       this.armIdleReaper();
       // The conversation exists already (prepare made or found it), so its
       // link is stored now, not at the first turn's end.
       try {
         this.links.setOpencodeLink(key, prepared.sessionID);
-        this.unpersistedLinks.delete(key);
+        this.linkStore.setUnpersisted(key, false);
       } catch (err) {
-        this.unpersistedLinks.add(key);
+        this.linkStore.setUnpersisted(key, true);
         log.error({ err, sessionId: prepared.sessionID, key }, "Could not persist the OpenCode session link; will retry after the next turn");
       }
     }, () => opencode.resumeId(key));
@@ -1659,14 +1046,14 @@ export class LiveSessionManager {
     if (this.stopping || !timeoutMs || timeoutMs <= 0) return [];
     const reaped: string[] = [];
     for (const [key, session] of [...this.liveSessions]) {
-      if (!session.isAlive() || this.promptStale.has(session)) continue;
+      if (!session.isAlive() || this.promptRetirement.has(session)) continue;
       // The report wait is BOUNDED, as in backgroundState(): a result folded
       // into a turn that was already running never clears the flag, and an
       // unbounded check would keep such a session alive forever.
       // unpersistedLinks: the registry refused this session's id, so the live
       // session holds the only usable one until a later turn stores it.
       // Not variantSwitchBlocker: see there for how the two differ.
-      if (this.hasTurnInFlight(key) || this.unpersistedLinks.has(key) || this.workBlocker(key, session)) {
+      if (this.hasTurnInFlight(key) || this.linkStore.isUnpersisted(key) || this.workBlocker(key, session)) {
         session.noteActivity();
         continue;
       }
@@ -1700,7 +1087,7 @@ export class LiveSessionManager {
     // The live session may hold the only usable id (a link the registry
     // refused after an earlier turn). Persist it before the session goes;
     // a refused write is logged and the session closes anyway.
-    this.storeLink(key, session, "owed", (err) => {
+    this.linkStore.storeLink(key, session, "owed", (err) => {
       log.error({ err, sessionId: session.getSessionId(), key }, "Could not persist the SDK session link of a session being closed");
     });
     // Only the key's current entry: a session already replaced is not closed
@@ -1715,7 +1102,7 @@ export class LiveSessionManager {
    * drops every session).
    */
   private forgetSessionState(key: string, session: RuntimeSession): void {
-    this.promptStale.delete(session);
+    this.promptRetirement.forget(session);
     this.mcp.sessionClosed(key, session);
   }
 
@@ -1795,10 +1182,6 @@ export class LiveSessionManager {
       session.close();
       this.dropSession(key, session);
     }
-  }
-
-  private hashString(s: string): string {
-    return createHash("sha256").update(s).digest("hex");
   }
 
   /**
@@ -1951,7 +1334,7 @@ export class LiveSessionManager {
         // A steer joins a turn already running; a fresh turn first settles MCP.
         if (!steer && session.isAlive() && !session.isBusy()) {
           await this.mcp.beforeTurn(key, session);
-          await this.preTurnSkills(key, session);
+          await this.skills.preTurn(key, session);
         }
         if (token.interrupted) throw new TurnInterruptedError();
         // Both checked again with NO await before the prompt is handed over: a
@@ -1974,10 +1357,10 @@ export class LiveSessionManager {
       const bound = this.subscriptionRoutes.get(session);
       if (bound) {
         rejectionsAtSend = bound.rejections;
-        if (!bound.sent) firstPlannedId = this.plannedIds.get(session);
+        if (!bound.sent) firstPlannedId = this.linkStore.plannedId(session);
         bound.sent = true;
       }
-      const sessionPrompt = this.links.handoffPrompt(req, session, this.promptForSession(key, req.contextNote, session, prompt));
+      const sessionPrompt = this.links.handoffPrompt(req, session, this.promptNotes.promptFor(key, req.contextNote, session, prompt));
       return await this.runTurnOnSession(key, session, steer, () => (steer
         ? session!.steer({ text: sessionPrompt, images, documents, onBlock, onBlockAbandoned, onBlockRetract, origin, audience: steerAudience, join: {
           replyContext: req.replyContext, onJoined: req.onJoined, onHandedOff: req.onHandedOff,
@@ -2116,7 +1499,7 @@ export class LiveSessionManager {
         // nothing, so this retry is the first and only delivery of the turn.
         // Same bookkeeping as the first attempt — a retry that ends on an SDK
         // error result still ran, and its (new) session id must be kept.
-        const retryPrompt = this.links.handoffPrompt(req, retrySession, this.promptForSession(key, req.contextNote, retrySession, prompt));
+        const retryPrompt = this.links.handoffPrompt(req, retrySession, this.promptNotes.promptFor(key, req.contextNote, retrySession, prompt));
         const earlierCalls = blockCalls;
         const retryRetract = onBlockRetract && ((block: string, outgoing: string, seq: number) => onBlockRetract(block, outgoing, seq + earlierCalls));
         try {
@@ -2223,7 +1606,7 @@ export class LiveSessionManager {
       const blocker = this.variantSwitchBlocker(key, session, token);
       if (!blocker) {
         log.info({ key, to: need.shared ? "shared" : "full" }, "Reloading the live session with the other prompt variant for this turn");
-        if (need.shared) this.keepFullPromptContext(key, session);
+        if (need.shared) this.promptNotes.keepFull(key, session);
         this.closeUntilExit(key, session);
         continue;
       }
@@ -2255,28 +1638,16 @@ export class LiveSessionManager {
    * parented on uuids the compact removed (#665). A busy session is left to
    * the end of its turn (recordTurnCompletion).
    */
-  /** An idle group session was built with the sub-session tools and its policy no longer gives them, or the other way round. */
-  private groupToolsChanged(key: string, session: RuntimeSession): boolean {
-    if (this.stopping || this.liveSessions.get(key) !== session || !session.isAlive() || session.isBusy()) return false;
-    if (this.groupTasksGiven.has(session)) {
-      const now = this.deps.groupTasksOn?.(key);
-      if (now !== undefined && now !== this.groupTasksGiven.get(session)) return true;
-    }
-    if (this.groupLimitsGiven.has(session)) {
-      const now = this.deps.groupSessionLimits?.(key);
-      if (now !== undefined && now !== this.groupLimitsGiven.get(session)) return true;
-    }
-    if (this.groupModelGiven.has(session)) {
-      const now = this.deps.groupSessionModel?.(key);
-      if (now !== undefined && now !== this.groupModelGiven.get(session)) return true;
-    }
-    return false;
-  }
-
   private reloadDueBeforeTurn(key: string, session: RuntimeSession): boolean {
     if (this.stopping || this.liveSessions.get(key) !== session || !session.isAlive() || session.isBusy()) return false;
     const sid = this.sdkIdOf(key, session);
     return !!sid && existsSync(getCompactTriggerPath(sid, config.sdkSessionsDir));
+  }
+
+  /** An idle group session was built with the sub-session tools and its policy no longer gives them, or the other way round. */
+  private groupToolsChanged(key: string, session: RuntimeSession): boolean {
+    if (this.stopping || this.liveSessions.get(key) !== session || !session.isAlive() || session.isBusy()) return false;
+    return this.groupBuild.changed(key, session);
   }
 
   /** Take the reload trigger a rewrite left for `sid`, with what a compact means for the key. True if there was one. */
@@ -2284,15 +1655,8 @@ export class LiveSessionManager {
     if (!sid) return false;
     if (pendingTriggerIsCompact(sid, config.sdkSessionsDir)) this.deps.onCompacted?.(key);
     if (!checkAndClearCompactTrigger(sid, config.sdkSessionsDir)) return false;
-    this.fullPromptContext.delete(key);
+    this.promptNotes.forgetFull(key);
     return true;
-  }
-
-  /** See `fullPromptContext`. A note in flight is dropped by the switch (promptForSession), so it counts as untold. */
-  private keepFullPromptContext(key: string, session: RuntimeSession): void {
-    const lines = this.promptContextUntold.get(session)?.before ?? this.promptContext.get(session);
-    const sdkSessionId = session.getSessionId() ?? this.deps.getSdkSessionId(key);
-    if (lines && sdkSessionId) this.fullPromptContext.set(key, { sdkSessionId, lines });
   }
 
   /**
@@ -2317,8 +1681,8 @@ export class LiveSessionManager {
     const work = this.workBlocker(key, session);
     if (work) return work;
     // The next session resumes from the registry's id: it must be this one's.
-    if (this.storeLink(key, session, "differs", (err) => {
-      this.unpersistedLinks.add(key);
+    if (this.linkStore.storeLink(key, session, "differs", (err) => {
+      this.linkStore.setUnpersisted(key, true);
       log.error({ err, key }, "The session's SDK id is not stored in the registry; not reloading it for a prompt variant");
     }) === "failed") return "its SDK session id is not stored yet";
     return undefined;
@@ -2378,101 +1742,6 @@ export class LiveSessionManager {
   }
 
   /**
-   * Store a new conversation's link when the SDK's `init` event of its first
-   * turn arrives. Until then the registry learned the id only from that
-   * turn's result, so a daemon that died in the middle of a first turn
-   * started the next one on a blank conversation, and what the lost turn had
-   * already done could be done again. The id is ours (createLiveSession).
-   *
-   * At `init`, not at the send: the CLI has written the transcript by then
-   * (checked here), and no tool call has run yet. A link stored earlier
-   * could point at a conversation that was never written.
-   *
-   * A registry that cannot be written must not fail the turn: the result's
-   * capture (recordTurnCompletion) is still there.
-   */
-  private linkAtInit(key: string, session: RuntimeSession): void {
-    const planned = this.plannedIds.get(session);
-    if (!planned || this.liveSessions.get(key) !== session) return;
-    try {
-      if (this.deps.getSdkSessionId(key)) return;
-      if (!existsSync(getSdkSessionPath(planned, config.sdkSessionsDir))) return;
-      this.deps.setSdkSessionId(key, planned);
-      log.info({ sessionId: planned, key }, "Session ID stored at the first turn's start");
-    } catch (err) {
-      log.warn({ err, sessionId: planned, key }, "Could not store the SDK session link at the first turn's start; the turn's result stores it");
-    }
-  }
-
-  /**
-   * Store the session's id. When the registry holds the id this conversation
-   * was given (stored at its first turn's start) and the SDK ran it under
-   * another, that entry is corrected in place.
-   */
-  private setLink(key: string, session: RuntimeSession, sid: string): void {
-    const planned = this.plannedIds.get(session);
-    if (planned !== undefined && planned !== sid && this.deps.getSdkSessionId(key) === planned) {
-      log.warn({ key, planned, sessionId: sid }, "The SDK ran a new conversation under another id than the one it was given; storing the SDK's");
-      this.deps.setSdkSessionId(key, sid, planned);
-    } else {
-      this.deps.setSdkSessionId(key, sid);
-    }
-  }
-
-  /**
-   * Whether the registry still has to learn this session's id: it has none,
-   * an earlier write failed, or it holds the id stored at the first turn's
-   * start and the SDK ran the conversation under another (the SDK's is the
-   * one that can be resumed).
-   */
-  private linkOwed(key: string, session: RuntimeSession, sid: string): boolean {
-    if (this.unpersistedLinks.has(key)) return true;
-    const linked = this.deps.getSdkSessionId(key);
-    if (!linked) return true;
-    const planned = this.plannedIds.get(session);
-    return planned !== undefined && linked === planned && sid !== planned;
-  }
-
-  /**
-   * Store the session's SDK id in the registry when `due` says it still
-   * lacks it. The one place the link is written for a session about to be
-   * closed or after a turn; WHAT A REFUSED WRITE MEANS IS THE CALLER'S, in
-   * `onFailure`: forced compaction and the prompt-variant switch refuse to
-   * go on, a close to resume logs and closes anyway, a turn's completion
-   * remembers it for the next one. Success takes the key out of
-   * `unpersistedLinks`; a failure leaves the set to `onFailure`.
-   *
-   * `due`:
-   * - "owed" (`linkOwed`): the registry has no id, an earlier write failed,
-   *   or it holds the id the conversation was planned with and the SDK ran
-   *   it under another. A different id the registry holds is left alone.
-   * - "differs": an earlier write failed, or the registry holds anything but
-   *   this id. For a path whose next step reads the registry's id (the
-   *   compaction's file, the session that resumes the other prompt variant).
-   */
-  private storeLink(key: string, session: RuntimeSession, due: "owed" | "differs", onFailure: (err: unknown) => void): "not-due" | "stored" | "failed" {
-    const sid = session.getSessionId();
-    if (!sid) return "not-due";
-    // An OpenCode session's link is stored when it is published; this is the retry of a write that failed.
-    const opencode = this.runtimeOf.get(session) === "opencode";
-    const owed = opencode
-      ? this.unpersistedLinks.has(key) || this.deps.opencode?.resumeId(key) !== sid
-      : due === "owed"
-        ? this.linkOwed(key, session, sid)
-        : this.unpersistedLinks.has(key) || this.deps.getSdkSessionId(key) !== sid;
-    if (!owed) return "not-due";
-    try {
-      if (opencode) this.links.setOpencodeLink(key, sid);
-      else this.setLink(key, session, sid);
-    } catch (err) {
-      onFailure(err);
-      return "failed";
-    }
-    this.unpersistedLinks.delete(key);
-    return "stored";
-  }
-
-  /**
    * Post-turn bookkeeping shared by runWithRetry's first attempt and its
    * session-error retry: capture a new SDK session id, persist stats,
    * reload after an external compact, and run the context-pressure check.
@@ -2485,9 +1754,9 @@ export class LiveSessionManager {
     // and try again after the next turn; until then the live session keeps
     // working and only the durable link is missing.
     const sid = session.getSessionId();
-    const retry = this.unpersistedLinks.has(key);
-    const link = this.storeLink(key, session, "owed", (err) => {
-      this.unpersistedLinks.add(key);
+    const retry = this.linkStore.isUnpersisted(key);
+    const link = this.linkStore.storeLink(key, session, "owed", (err) => {
+      this.linkStore.setUnpersisted(key, true);
       log.error({ err, sessionId: sid, key }, "Could not persist the SDK session link; will retry after the next turn");
     });
     if (link === "stored") log.info({ sessionId: sid, key }, retry ? "Session ID persisted on retry" : "Session ID captured");
@@ -2600,7 +1869,7 @@ export class LiveSessionManager {
       this.dropSession(key, s);
     }
     // Also a mark a waiting retirement still holds on a session no longer mapped.
-    this.promptStale.clear();
+    this.promptRetirement.clear();
     await this.awaitInFlightFlush();
   }
 

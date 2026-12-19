@@ -6,7 +6,7 @@ import { formatTomoEvent, markOwnerAudience } from "../tomo-event.js";
 import { isGroupSessionKey, isTaskSessionKey, sessionKind } from "../sessions/keys.js";
 import { localDateTag } from "../lcm/blocks.js";
 import type { ForceCompactReport } from "../lcm/force-compact.js";
-import type { ForceCompactHold } from "./live-session-manager.js";
+import type { ForceCompactHold } from "./live-session-manager-deps.js";
 import type { QueryResult } from "./sdk-result.js";
 import type { RunningTaskRecord } from "./running-agents-ledger.js";
 

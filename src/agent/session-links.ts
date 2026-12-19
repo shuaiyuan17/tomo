@@ -2,7 +2,7 @@ import { log } from "../logger.js";
 import type { RuntimeId } from "../runtime/ids.js";
 import type { RuntimeSession } from "../runtime/session.js";
 import type { OwedHandoff } from "../sessions/types.js";
-import type { LiveSessionManagerDeps } from "./live-session-manager.js";
+import type { LiveSessionManagerDeps } from "./live-session-manager-deps.js";
 import { buildHandoff, HANDOFF_MAX_AGE_MS, recentTurnsSince, seenBoundary } from "./runtime-handoff.js";
 import type { RunWithRetryRequest } from "./turn-runner.js";
 

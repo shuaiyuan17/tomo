@@ -1114,7 +1114,7 @@ describe("what a session on OpenCode is built from", () => {
     const w = world({ deps: { promptContextSnapshot: snapshot } });
     await ownerTurn(w);
     // The session's own lines (the mocked workspace: none) differ from what is on disk now.
-    const noted = w.manager.takePromptContextNote(OWNER);
+    const noted = w.manager.promptNotes.take(OWNER);
     expect(noted?.prefix).toContain("travel.md");
   });
 });

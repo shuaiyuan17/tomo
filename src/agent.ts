@@ -399,10 +399,10 @@ export class Agent {
       // queue: replayed after a restart it would describe a prompt the new
       // session does not have. A turn that did not complete rolls the
       // session's snapshot back instead.
-      takePromptContextNote: (sessionKey) => this.liveSessionManager.takePromptContextNote(sessionKey),
+      takePromptContextNote: (sessionKey) => this.liveSessionManager.promptNotes.take(sessionKey),
       settlePromptContextNote: (ticket, told) => {
-        if (told) this.liveSessionManager.settlePromptContextNote(ticket);
-        else this.liveSessionManager.restorePromptContextNote(ticket);
+        if (told) this.liveSessionManager.promptNotes.settle(ticket);
+        else this.liveSessionManager.promptNotes.restore(ticket);
       },
       settleHandoff: (ticket, told) => this.liveSessionManager.links.settleHandoff(ticket, told),
       // A cron job's, a heartbeat's: no sole sender while it runs (passSender).

@@ -23,7 +23,7 @@ const CLAUDE_SDK_ALLOWLIST = [
 ];
 // Types only (MCP server configs, and elicitation in the manager's deps): no SDK value.
 const CLAUDE_SDK_TYPES_ONLY = [
-  "src/agent/live-session-manager.ts",
+  "src/agent/live-session-manager-deps.ts",
   // The Claude session's request types and its `tooling` capability (its Query's control requests).
   "src/agent/query-tooling.ts",
   "src/agent/turn-request.ts",

@@ -45,7 +45,7 @@ import type { ModelRef } from "../runtime/model-ref.js";
 import type { RuntimeTool } from "../runtime/types.js";
 import { SYSTEM_PROMPT_DYNAMIC_BOUNDARY } from "../workspace/system-prompt-blocks.js";
 import { prepareReplyBlock } from "./block-render.js";
-import type { OpencodeSessionHooks, OpencodeSessionRequest } from "./live-session-manager.js";
+import type { OpencodeSessionHooks, OpencodeSessionRequest } from "./live-session-manager-deps.js";
 import { sessionHookArgs, type SessionContext } from "./sdk-options.js";
 import { sessionShellEnv } from "./session-env.js";
 import { buildSessionPrompt, type SessionPrompt } from "./session-prompt.js";

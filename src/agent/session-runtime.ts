@@ -9,7 +9,7 @@ import type { RuntimeTool } from "../runtime/types.js";
 import type { SessionStore } from "../sessions/index.js";
 import { isGroupSessionKey, isTaskSessionKey, taskSessionKey } from "../sessions/keys.js";
 import type { CronTurnOptions } from "./agent-turn-types.js";
-import type { LiveSessionManagerDeps, OpencodeSessionDeps } from "./live-session-manager.js";
+import type { LiveSessionManagerDeps, OpencodeSessionDeps } from "./live-session-manager-deps.js";
 import { policyModel, type ProviderModelRules } from "./model-switch.js";
 import { OpencodeContextNudger } from "./opencode-context-nudger.js";
 import { buildOpencodeRequest, opencodeErrorFor, type OpencodeHostService } from "./opencode-wiring.js";

@@ -84,6 +84,7 @@ import {
 import { SummonStore } from "./sessions/summon-store.js";
 import { PauseStore } from "./sessions/pause-store.js";
 import { buildTomoInternalTools, createTomoInternalMcpServer, ownerTaskToolCatalog } from "./mcp/internal-server.js";
+import { SUBSESSION_SELF_TOOL_NAMES } from "./mcp/task-tool-names.js";
 import { McpLoginError, McpOAuthManager, TOKEN_REFRESH_SWEEP_INTERVAL_MS, type McpLoginFailure } from "./mcp/oauth.js";
 import { mcpConnectionStatusPath, seenMcpServerNames, writeMcpConnectionStatus } from "./mcp/connection-status-file.js";
 import { mcpSecretLiterals } from "./mcp/external-config.js";
@@ -725,6 +726,7 @@ export class Agent {
       ),
       groupMcpServers: (key) => this.groupMcpServers(key),
       groupTasksOn: (key) => this.groupTasksOn(key),
+      groupSessionLimits: (key) => this.groupSessionLimits(key),
       buildGroupContext: (key) => this.buildGroupContext(key),
       isOwnAudienceTurn: (key, agentId) => this.isOwnAudienceTurn(key, agentId),
       // Checked again at injection: the batcher's check came before several awaits.
@@ -1180,6 +1182,27 @@ export class Agent {
     this.sandboxReload.refresh();
     const policy = resolveGroupPolicy(key, config);
     return policy.own.ownerEquivalent ? undefined : policy.tasks;
+  }
+
+  /**
+   * What of a group's policy is fixed into its own session when the session is
+   * built (its tool list), as one comparable string: the live-session manager
+   * resumes an idle session built under another. Undefined for any other key,
+   * and for the owner's equal, whose session waits for a restart.
+   */
+  private groupSessionLimits(key: string): string | undefined {
+    if (!isGroupSessionKey(key)) return undefined;
+    this.sandboxReload.refresh();
+    const { own } = resolveGroupPolicy(key, config);
+    if (own.ownerEquivalent) return undefined;
+    return JSON.stringify({ deny: [...own.tomoToolsDeny].sort(), fileWrite: own.fileWrite });
+  }
+
+  /** Tomo's own tools a group's task may not have (`tomoTools.deny` of the group, read as the gate reads it), its reporting tools aside. None for the owner's tasks. */
+  taskToolsDenied(taskKey: string): readonly string[] {
+    if (!this.isPrivateMemoryBarred(taskKey)) return [];
+    const self: readonly string[] = SUBSESSION_SELF_TOOL_NAMES;
+    return this.barredGroupAccess(taskKey, taskKey, { once: false }).tomoToolsDeny.filter((name) => !self.includes(name));
   }
 
   /** The configured MCP servers a group's own session is given: those its policy names. Undefined for any other key. */

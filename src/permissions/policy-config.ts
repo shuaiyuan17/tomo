@@ -17,7 +17,38 @@
 export type PolicyShell = "off" | "sandboxed" | "unsandboxed";
 export type PolicyPrivateMemory = "blocked" | "not-loaded" | "open";
 export type PolicyOutside = "ask" | "refuse";
-export type GroupPolicyPreset = "sandboxed" | "work" | "unsandboxed" | "owner";
+export type GroupPolicyPreset = "sandboxed" | "work" | "unsandboxed" | "owner" | "qa";
+
+/**
+ * Tomo's own tools a policy may turn off (`tomoTools.deny`): every tool the
+ * `tomo-internal` server can give a group's session, by name. A name not here
+ * is refused by the check, so a typo cannot leave a tool on in silence
+ * (`tests/group-tomo-tools.test.ts` holds this list to what the server builds).
+ */
+export const TOMO_TOOL_NAMES = [
+  "list_sessions", "send_message", "rename_group_chat", "react_to_message", "edit_message", "unsend_message",
+  "schedule_create", "schedule_list", "schedule_enable", "schedule_remove",
+  "todo_add", "todo_list", "todo_resolve",
+  "memory_list", "memory_read", "memory_search", "memory_write", "memory_str_replace", "memory_append", "memory_move", "memory_delete",
+  "task_spawn", "task_status", "task_cancel", "task_message", "task_compact", "task_done", "task_needs_owner",
+  "pet_status", "pet_hatch", "pet_feed", "pet_play", "pet_sleep",
+  "lcm_rollup", "lcm_prune", "list_people", "upsert_person", "recall_conversation",
+  "request_permission", "request_credential",
+] as const;
+export type TomoToolName = (typeof TOMO_TOOL_NAMES)[number];
+
+/**
+ * What preset `qa` turns off: everything that acts beyond answering in the
+ * chat. Starting a task (the owner's quota), a message to another chat, an
+ * edit, unsend or reaction (they can name a message in any chat), a schedule
+ * made, turned on or removed, a to-do, a memory or people write.
+ */
+export const QA_DENIED_TOMO_TOOLS: readonly TomoToolName[] = [
+  "send_message", "rename_group_chat", "edit_message", "unsend_message", "react_to_message",
+  "schedule_create", "schedule_enable", "schedule_remove", "todo_add", "todo_resolve",
+  "memory_write", "memory_str_replace", "memory_append", "memory_move", "memory_delete",
+  "task_spawn", "task_message", "task_cancel", "task_compact", "upsert_person",
+];
 
 /** Every setting of a group, decided. */
 export interface PolicySettings {
@@ -34,6 +65,10 @@ export interface PolicySettings {
   mcpServers: "all" | string[];
   /** The group's own chat may start and manage sub-sessions, which work within the group's limits (permissions/group-policy.ts). */
   subsessions: boolean;
+  /** Tomo's own tools turned off: not offered to the session, and refused if called. */
+  tomoToolsDeny: string[];
+  /** The file tools may write (Write, Edit, NotebookEdit); false also leaves the sandboxed shell only its temp directory to write. */
+  fileWrite: boolean;
 }
 
 /** One group's entry, as written: a preset, settings over it, or both. */
@@ -47,14 +82,17 @@ export interface GroupPolicyEntry {
   outside?: PolicyOutside;
   mcpServers?: string[];
   subsessions?: boolean;
+  /** Names the check holds to {@link TOMO_TOOL_NAMES}. */
+  tomoTools?: { deny?: string[] };
+  fileWrite?: boolean;
   /** "Always allow" records by grant id. Provenance only; the paths in `files` are what counts. */
   grants?: Record<string, { path: string; access: "read" | "write"; requestId?: string; at?: string }>;
   /** Never in the file (its schema refuses it): set at a start when a deny could not be held (config-group-policies.ts). No shell, no file tools. */
   closed?: boolean;
 }
 
-const BOXED = { shell: "sandboxed", localhost: false, apps: false, privateMemory: "blocked", outside: "ask", subsessions: false } as const;
-const OPEN = { shell: "unsandboxed", localhost: true, apps: true, outside: "ask" } as const;
+const BOXED = { shell: "sandboxed", localhost: false, apps: false, privateMemory: "blocked", outside: "ask", subsessions: false, tomoToolsDeny: [], fileWrite: true } as const;
+const OPEN = { shell: "unsandboxed", localhost: true, apps: true, outside: "ask", tomoToolsDeny: [], fileWrite: true } as const;
 
 /**
  * - `sandboxed`: a group with no setting at all. Also what an entry without a
@@ -63,12 +101,16 @@ const OPEN = { shell: "unsandboxed", localhost: true, apps: true, outside: "ask"
  *   lists. It opens none by itself, and is refused without one.
  * - `unsandboxed`: `groupSandbox`'s `unsandboxed`. Full trust in the shell.
  * - `owner`: `groupFullAccess`. The owner's equal.
+ * - `qa`: a group that only asks and is answered: no shell, no file writes,
+ *   requests outside the policy refused, and {@link QA_DENIED_TOMO_TOOLS} off.
+ *   Its settings can be set over it like any preset's.
  */
-export const GROUP_POLICY_PRESETS: Readonly<Record<GroupPolicyPreset, Omit<PolicySettings, "files" | "mcpServers">>> = {
+export const GROUP_POLICY_PRESETS: Readonly<Record<GroupPolicyPreset, Readonly<Omit<PolicySettings, "files" | "mcpServers" | "tomoToolsDeny">> & { tomoToolsDeny: readonly string[] }>> = {
   sandboxed: BOXED,
   work: BOXED,
   unsandboxed: { ...OPEN, privateMemory: "not-loaded", subsessions: false },
   owner: { ...OPEN, privateMemory: "open", subsessions: true },
+  qa: { ...BOXED, shell: "off", outside: "refuse", fileWrite: false, tomoToolsDeny: QA_DENIED_TOMO_TOOLS },
 };
 
 /** The entry's settings: its preset's, with what it sets itself on top. */
@@ -84,11 +126,14 @@ export function policySettings(entry: GroupPolicyEntry): PolicySettings {
     outside: entry.outside ?? base.outside,
     mcpServers: shell === "unsandboxed" ? "all" : [...(entry.mcpServers ?? [])],
     subsessions: entry.subsessions ?? base.subsessions,
+    tomoToolsDeny: [...new Set(entry.tomoTools?.deny ?? base.tomoToolsDeny)],
+    fileWrite: entry.fileWrite ?? base.fileWrite,
   };
 }
 
 export type PolicySettingName =
-  | "preset" | "files.read" | "files.write" | "files.deny" | "shell" | "localhost" | "apps" | "privateMemory" | "outside" | "mcpServers" | "subsessions";
+  | "preset" | "files.read" | "files.write" | "files.deny" | "shell" | "localhost" | "apps" | "privateMemory" | "outside" | "mcpServers" | "subsessions"
+  | "tomoTools" | "fileWrite";
 
 export interface PolicyProblem {
   /** Stable: a UI can look up its own words by it. */
@@ -282,7 +327,7 @@ export function groupPolicyProblems(entry: GroupPolicyEntry, places: PolicyPlace
   const conflict = (code: string, a: PolicySettingName, b: PolicySettingName, message: string) => out.push({ code, settings: [a, b], message });
 
   if (entry.preset === "owner") {
-    const set = (["files", "shell", "localhost", "apps", "privateMemory", "outside", "mcpServers", "subsessions"] as const).find((name) => entry[name] !== undefined);
+    const set = (["files", "shell", "localhost", "apps", "privateMemory", "outside", "mcpServers", "subsessions", "tomoTools", "fileWrite"] as const).find((name) => entry[name] !== undefined);
     if (set) {
       const name: PolicySettingName = set === "files" ? "files.read" : set;
       return [{ code: "owner_alone", settings: ["preset", name],
@@ -326,6 +371,17 @@ export function groupPolicyProblems(entry: GroupPolicyEntry, places: PolicyPlace
   }
   if (s.shell === "sandboxed" && s.localhost && s.files.deny.length > 0) {
     conflict("localhost_deny", "files.deny", "localhost", `files.deny conflicts with ${value("localhost")}: a service on this machine runs outside the sandbox and can read a denied directory for the group. Set localhost to false, or remove files.deny`);
+  }
+  if (!s.fileWrite && s.files.write.length > 0) {
+    conflict("filewrite_write", "files.write", "fileWrite", `files.write conflicts with fileWrite false: a directory to write in, and no way to write. Remove files.write, or set fileWrite to true`);
+  }
+  if (!s.fileWrite && unsandboxed) {
+    conflict("filewrite_unsandboxed", "fileWrite", "shell", `fileWrite false conflicts with ${value("shell")}: that shell writes any file. Set shell to "sandboxed" or "off", or fileWrite to true`);
+  }
+  for (const name of entry.tomoTools?.deny ?? []) {
+    if (!(TOMO_TOOL_NAMES as readonly string[]).includes(name)) {
+      out.push({ code: "tomo_tool_name", settings: ["tomoTools"], message: `tomoTools.deny: ${JSON.stringify(name)} is not one of Tomo's own tools; remove it or fix the name` });
+    }
   }
   if (entry.preset === "work" && s.files.write.length === 0) {
     conflict("work_needs_directory", "preset", "files.write", `preset "work" opens no directory by itself: list the project directories in files.write`);

@@ -218,6 +218,8 @@ export interface GroupPathPolicyInput {
   /** The turn's own folder under `groupsMemoryDir` (`groupMemoryDir` of its
    *  group); absent when the turn has no single group. */
   ownGroupMemoryDir?: string;
+  /** The group's policy says `fileWrite: false`: the workspace is read-only and the group's write directories are not given; only the temp directory is written. */
+  readOnly?: boolean;
 }
 
 /** `/private/tmp` and the per-user temp dir, as the kernel sees them. */
@@ -439,7 +441,7 @@ export function groupPathPolicy(input: GroupPathPolicyInput): GroupPathPolicy {
   const fromClaude = linkedFromClaudeFolder(join(input.workspaceDir, CLAUDE_FOLDER), realOrSpelled(input.workspaceDir));
   const tempDirs = input.ownTempDir !== undefined ? (input.ownTempDir === null ? [] : [input.ownTempDir]) : input.tempDirs ?? defaultTempDirs();
   const tempPrefix = input.ownTempDir === undefined ? null : groupTempPrefix(input.ownTempDir);
-  const writeDirs = ["/dev", ...tempDirs, input.workspaceDir, ...extraWrite];
+  const writeDirs = ["/dev", ...tempDirs, ...(input.readOnly ? [] : [input.workspaceDir, ...extraWrite])];
   const above: string[] = [];
   for (let at = dirname(input.workspaceDir); at !== dirname(at); at = dirname(at)) {
     if (writeDirs.some((dir) => isInside(realOrSpelled(at), realOrSpelled(dir)))) above.push(at);
@@ -451,7 +453,7 @@ export function groupPathPolicy(input: GroupPathPolicyInput): GroupPathPolicy {
   const loadedEnds = endsOf(loadedFiles);
   const underClaude = (dir: string) => foldPath(dir).split("/").includes(CLAUDE_FOLDER);
   return {
-    readDirs: [...SYSTEM_READ_DIRS, ...extraRead],
+    readDirs: [...SYSTEM_READ_DIRS, ...extraRead, ...(input.readOnly ? [input.workspaceDir, ...extraWrite] : [])],
     // Nothing from the owner's home: a login shell's start-up files can export
     // credentials, so the group shell is started without them (`zsh -f`), and
     // git is pointed away from ~/.gitconfig (GIT_CONFIG_GLOBAL=/dev/null).

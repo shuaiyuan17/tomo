@@ -403,6 +403,12 @@ export interface LiveSessionManagerDeps {
    * before a turn and resumed with the new list. Undefined for every other key.
    */
   groupTasksOn?(key: string): boolean | undefined;
+  /**
+   * For a group's own session (not the owner's equal's): what else of its
+   * policy is fixed into the session when it is built (Tomo's tools it turns
+   * off, file writes), as one comparable string. Handled like `groupTasksOn`.
+   */
+  groupSessionLimits?(key: string): string | undefined;
   /** Group metadata snapshot for the system prompt — undefined for non-groups. */
   buildGroupContext(key: string): SessionContext["group"];
   /**
@@ -515,6 +521,8 @@ export class LiveSessionManager {
   private groupMcpGiven = new WeakMap<RuntimeSession, string>();
   /** Whether a group's session was built with the sub-session tools (`groupTasksOn`), by session. */
   private groupTasksGiven = new WeakMap<RuntimeSession, boolean>();
+  /** What else of a group's policy its session was built with (`groupSessionLimits`), by session. */
+  private groupLimitsGiven = new WeakMap<RuntimeSession, string>();
   // Sessions whose system prompt is out of date (workspace changed since they
   // were built). They STAY in liveSessions so in-flight conversations keep
   // their steering target; each is retired at its next idle boundary instead
@@ -1064,7 +1072,7 @@ export class LiveSessionManager {
       }
       if (session && this.groupToolsChanged(key, session)) {
         this.closeToResume(key, session);
-        log.info({ key }, "The sub-session tools were turned on or off for this group; resuming its conversation with the new tool list");
+        log.info({ key }, "This group's policy changed what its session is built with (its tools); resuming its conversation with the new tool list");
         continue;
       }
       if (session?.isAlive()) { session.noteActivity(); return session; }
@@ -1563,6 +1571,7 @@ export class LiveSessionManager {
     const externalMcpServers = await this.deps.buildExternalMcpServers(key);
     // Read where the tools are: the internal server below decides from the same config.
     const groupTasks = this.deps.groupTasksOn?.(key);
+    const groupLimits = this.deps.groupSessionLimits?.(key);
     const resumeBaseline = resumeId ? await this.deps.getUsageBaseline(key, resumeId) : undefined;
     // Per-session server instance: binds the caller's session key so tool
     // handlers (e.g. send_message) can attribute cross-session sends.
@@ -1644,6 +1653,7 @@ export class LiveSessionManager {
       this.externalMcpServersBySession.set(key, new Set(Object.keys(externalMcpServers)));
       if (groupMcp !== undefined) this.groupMcpGiven.set(session!, groupMcp);
       if (groupTasks !== undefined) this.groupTasksGiven.set(session!, groupTasks);
+      if (groupLimits !== undefined) this.groupLimitsGiven.set(session!, groupLimits);
       this.mcpServerConfigsBySession.set(key, {
         ...externalMcpServers,
         [TOMO_INTERNAL_MCP_NAME]: internalMcpServer,
@@ -1923,6 +1933,7 @@ export class LiveSessionManager {
     const linkedId = opencode.resumeId(key);
     // As on the Claude branch: the tool list built below follows the same config.
     const groupTasks = this.deps.groupTasksOn?.(key);
+    const groupLimits = this.deps.groupSessionLimits?.(key);
     const runtime = await opencode.runtime(key);
     let promptContext: PromptContextLines | undefined;
     const group = this.deps.buildGroupContext(key);
@@ -1975,6 +1986,7 @@ export class LiveSessionManager {
       this.runtimeOf.set(session, "opencode");
       if (promptContext) this.promptContext.set(session, promptContext);
       if (groupTasks !== undefined) this.groupTasksGiven.set(session, groupTasks);
+      if (groupLimits !== undefined) this.groupLimitsGiven.set(session, groupLimits);
       // What the key's last Claude session had mounted is not this session's.
       this.externalMcpServersBySession.delete(key);
       this.mcpServerConfigsBySession.delete(key);
@@ -2880,9 +2892,16 @@ export class LiveSessionManager {
    */
   /** An idle group session was built with the sub-session tools and its policy no longer gives them, or the other way round. */
   private groupToolsChanged(key: string, session: RuntimeSession): boolean {
-    if (!this.groupTasksGiven.has(session) || this.stopping || this.liveSessions.get(key) !== session || !session.isAlive() || session.isBusy()) return false;
-    const now = this.deps.groupTasksOn?.(key);
-    return now !== undefined && now !== this.groupTasksGiven.get(session);
+    if (this.stopping || this.liveSessions.get(key) !== session || !session.isAlive() || session.isBusy()) return false;
+    if (this.groupTasksGiven.has(session)) {
+      const now = this.deps.groupTasksOn?.(key);
+      if (now !== undefined && now !== this.groupTasksGiven.get(session)) return true;
+    }
+    if (this.groupLimitsGiven.has(session)) {
+      const now = this.deps.groupSessionLimits?.(key);
+      if (now !== undefined && now !== this.groupLimitsGiven.get(session)) return true;
+    }
+    return false;
   }
 
   private reloadDueBeforeTurn(key: string, session: RuntimeSession): boolean {

@@ -146,9 +146,18 @@ export function buildTomoInternalTools(agent: Agent, callerSessionKey: string): 
     }) }] };
   };
 
-  if (isTaskSessionKey(callerSessionKey)) return buildSubsessionTools(agent, callerSessionKey);
+  if (isTaskSessionKey(callerSessionKey)) return withoutDenied(buildSubsessionTools(agent, callerSessionKey), agent.taskToolsDenied(callerSessionKey));
 
-  return [
+  /**
+   * What a group's own session's policy turns off (`tomoTools.deny`), left out
+   * of its list. Decided when the session is built, like `taskGroupSession`; a
+   * change resumes an idle session with the new list (live-session-manager.ts
+   * `groupToolLimits`), and the gate refuses a call by the policy as it is now
+   * (private-memory-guard.ts `policyToolDenial`).
+   */
+  const denied = isGroupSessionKey(callerSessionKey) && !fullAccessSession ? resolveGroupPolicy(callerSessionKey, config).own.tomoToolsDeny : [];
+
+  return withoutDenied([
     defineTool(
       "list_sessions",
       [
@@ -555,7 +564,12 @@ export function buildTomoInternalTools(agent: Agent, callerSessionKey: string): 
         return agent.mayAskOwner(callerSessionKey, groupKey) ? { groupKey } : { refusal: PERMISSION_NOT_ASKED };
       },
     }),
-  ];
+  ], denied);
+}
+
+/** `tools` without those named in `denied`. */
+function withoutDenied(tools: RuntimeTool[], denied: readonly string[]): RuntimeTool[] {
+  return denied.length === 0 ? tools : tools.filter((tool) => !denied.includes(tool.name));
 }
 
 /**

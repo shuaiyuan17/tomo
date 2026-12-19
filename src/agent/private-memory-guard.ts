@@ -18,7 +18,9 @@ import { callGroupPathDenial, groupPathDenial, groupPathDenialReason, groupPathP
 import type { BarredGroupAccess, BarredGroupAccessFor } from "../permissions/group-policy.js";
 import { isMcpCall, mcpDenial, projectMcpServers } from "./mcp-access.js";
 import { groupTempDir } from "./group-temp.js";
-import { policyPathProblem } from "../permissions/policy-config.js";
+import { BUILT_IN_MCP_SERVER, policyPathProblem } from "../permissions/policy-config.js";
+import { isTaskSessionKey } from "../sessions/keys.js";
+import { SUBSESSION_SELF_TOOL_NAMES } from "../mcp/task-tool-names.js";
 import { placesFor } from "../permissions/policy-places.js";
 import type { PermissionAssessment } from "../permissions/broker.js";
 import { ALLOW, deny, type GateDecision, type ToolCall, type ToolGate } from "../runtime/tool-gate.js";
@@ -184,6 +186,38 @@ async function webFetchDecision(call: ToolCall): Promise<GateDecision> {
 export const SHELL_OFF_DENIAL =
   "This group has no shell: the owner turned it off in the group's policy, so no command runs here and asking for a permission does not change that. Use the file tools for what they can do.";
 
+/** Denial text for a file-tool write of a group whose policy says `fileWrite: false`. */
+export const FILE_WRITE_OFF_DENIAL =
+  "This group cannot write files: the owner turned file writes off in the group's policy, so Write, Edit and NotebookEdit are refused here, and asking for a permission does not change that. Answer in the chat instead.";
+
+/** Denial text for one of Tomo's own tools that a group's policy turns off (`tomoTools.deny`). */
+export function tomoToolOffDenial(tool: string): string {
+  return `${tool} is turned off for this group: the owner left it out of the group's policy, so it does not run here, and asking for a permission does not change that. Do without it, or say that the owner can do it in their own chat.`;
+}
+
+/**
+ * The tool of Tomo's own server that `call` is, by its name there, or
+ * undefined. Every runtime names it as an MCP call of `tomo-internal`
+ * (claude-tool-call.ts; opencode/tool-call.ts).
+ */
+export function tomoToolOf(call: ToolCall): string | undefined {
+  return call.kind === "mcp" && call.server === BUILT_IN_MCP_SERVER ? call.tool : undefined;
+}
+
+/**
+ * Why a group's policy refuses this call outright (`fileWrite: false`, a tool in
+ * `tomoTools.deny`), or null. On a task session its own reporting tools
+ * (task_reply, task_finish, …) are never refused: they are how it ends.
+ */
+export function policyToolDenial(call: ToolCall, access: Pick<BarredGroupAccess, "tomoToolsDeny" | "fileWrite"> | undefined, sessionKey: string | undefined): string | null {
+  if (!access) return null;
+  if (call.kind === "write" && !access.fileWrite) return FILE_WRITE_OFF_DENIAL;
+  const tool = tomoToolOf(call);
+  if (tool === undefined || !access.tomoToolsDeny.includes(tool)) return null;
+  if (sessionKey !== undefined && isTaskSessionKey(sessionKey) && (SUBSESSION_SELF_TOOL_NAMES as readonly string[]).includes(tool)) return null;
+  return tomoToolOffDenial(tool);
+}
+
 /** The reason handed back for a denied Bash call: why the shell is gone, then
  *  why this turn is barred at all (and, for a summoned turn, the way round). */
 export function privateMemoryBashDenial(bar: PrivateMemoryBar): string {
@@ -339,6 +373,13 @@ export function privateMemoryGate(
       log.warn({ key: sessionKey, tool: call.name, bar: reason }, "Blocked a subagent with its own worktree on a private-memory-barred turn");
       return deny(WORKTREE_DENIAL);
     }
+    // What the group's policy turns off outright: file writes, and Tomo's own tools it names.
+    const limits = groupAccessFor(reason, sessionKey, (groupKey) => groupAccess(groupKey, { once: false, agentId }), steering)?.access;
+    const off = policyToolDenial(call, limits, sessionKey);
+    if (off) {
+      log.warn({ key: sessionKey, tool: call.name, bar: reason }, "Blocked a tool this group's policy turns off");
+      return deny(off);
+    }
     // Outside the sandbox, so no rule below holds an MCP server: it is the group's, or it is refused.
     if (isMcpCall(call)) {
       const access = groupAccessFor(reason, sessionKey, (groupKey) => groupAccess(groupKey, { once: false, agentId }), steering)?.access;
@@ -381,7 +422,7 @@ export function privateMemoryGate(
       const sandboxed = sandboxedShellInput(call, {
         settingsFiles,
         pluginDirs: pluginDirs(),
-      }, groupPolicy(group?.access.files, dataCtx.dataDirs, group?.key, { ownGroupKey: ownGroup, localhost: group?.access.localhost === true }, ownTempDirFor(reason, ownGroup ?? sessionKey)));
+      }, groupPolicy(group?.access.files, dataCtx.dataDirs, group?.key, { ownGroupKey: ownGroup, localhost: group?.access.localhost === true, readOnly: group?.access.fileWrite === false }, ownTempDirFor(reason, ownGroup ?? sessionKey)));
       if (sandboxed) {
         noteCall(sandboxed.original);
         log.info(
@@ -495,6 +536,7 @@ function groupAccessFor(
       files: { everywhere: false, read: [], write: [], deny: shared.files.deny, checked: shared.files.checked },
       shell: shared.shell === "off" ? "off" : "sandboxed",
       localhost: false, outside: shared.outside, privateMemory: "blocked", mcpServers: shared.mcpServers, ownerEquivalent: false,
+      tomoToolsDeny: shared.tomoToolsDeny, fileWrite: shared.fileWrite,
     } };
   }
   const access = accessOf(key);
@@ -616,6 +658,11 @@ export function assessGroupPermission(groupAccess: BarredGroupAccess | undefined
   if (!isOwnDir && isOtherGroupMemoryAccess(access === "write" ? "Write" : "Read", { file_path: path }, groupCtx)) {
     return { verdict: "never", reason: `${path} is another group chat's memory folder, which no group may be granted` };
   }
+  // What the group's own policy closes is not the owner's to open from here: a
+  // grant would be written beside a setting that says otherwise.
+  if (groupAccess && access === "write" && !groupAccess.fileWrite) {
+    return { verdict: "never", reason: "this group chat's policy turns file changes off (fileWrite: false)" };
+  }
   if (groupAccess?.files.everywhere) return { verdict: "allowed" };
   const policy = groupPolicy(groupAccess?.files, undefined, groupKey, undefined, onItsOwnSession ? ownTempDirFor("group-session", groupKey) : undefined);
   // What could never be saved is not put to the owner.
@@ -640,7 +687,7 @@ export function groupPolicy(
   /** For the shell: with it given, the policy denies every group's memory
    *  folder but `ownGroupKey`'s (all of them when it is undefined). The
    *  file tools judge other groups' folders in the guard instead. */
-  shell?: { ownGroupKey: string | undefined; localhost?: boolean },
+  shell?: { ownGroupKey: string | undefined; localhost?: boolean; readOnly?: boolean },
   /** {@link ownTempDirFor}. */
   ownTempDir?: string | null,
 ): GroupPathPolicy {
@@ -654,6 +701,7 @@ export function groupPolicy(
     ...(files?.checked ? { checked: placesFor(config) } : {}),
     groupKey,
     ...(ownTempDir !== undefined ? { ownTempDir } : {}),
+    ...(shell?.readOnly ? { readOnly: true } : {}),
     ...(shell ? {
       groupsMemoryDir: join(MEMORY_DIR, GROUPS_MEMORY_SUBDIR),
       ...(shell.ownGroupKey !== undefined ? { ownGroupMemoryDir: join(MEMORY_DIR, groupMemoryDir(shell.ownGroupKey)) } : {}),

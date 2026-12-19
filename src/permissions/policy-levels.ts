@@ -29,8 +29,8 @@ export function canonicalPolicy(entry: GroupPolicyEntry): GroupPolicyEntry {
   const level = policyLevel(entry);
   if (level === "me") return { preset: "owner", ...grants };
   const s = policySettings(entry);
-  const preset = level === "mac" ? "unsandboxed" : entry.preset === "work" ? "work" : undefined;
-  const base: Partial<PolicySettings> = GROUP_POLICY_PRESETS[preset ?? "sandboxed"];
+  const preset = level === "mac" ? "unsandboxed" : entry.preset === "work" || entry.preset === "qa" ? entry.preset : undefined;
+  const base: Omit<PolicySettings, "files" | "mcpServers" | "tomoToolsDeny"> & { tomoToolsDeny: readonly string[] } = GROUP_POLICY_PRESETS[preset ?? "sandboxed"];
   const out: GroupPolicyEntry = preset ? { preset } : {};
   const files = Object.fromEntries((["read", "write", "deny"] as const).flatMap((list) => (s.files[list].length ? [[list, s.files[list]]] : [])));
   if (Object.keys(files).length) out.files = files;
@@ -41,7 +41,14 @@ export function canonicalPolicy(entry: GroupPolicyEntry): GroupPolicyEntry {
   if (s.outside !== base.outside) out.outside = s.outside;
   if (s.mcpServers !== "all" && s.mcpServers.length) out.mcpServers = s.mcpServers;
   if (s.subsessions !== base.subsessions) out.subsessions = s.subsessions;
+  if (!sameNames(s.tomoToolsDeny, base.tomoToolsDeny)) out.tomoTools = { deny: s.tomoToolsDeny };
+  if (s.fileWrite !== base.fileWrite) out.fileWrite = s.fileWrite;
   return { ...out, ...grants };
+}
+
+/** The same names, in any order. */
+function sameNames(a: readonly string[], b: readonly string[]): boolean {
+  return a.length === b.length && a.every((name) => b.includes(name));
 }
 
 /**

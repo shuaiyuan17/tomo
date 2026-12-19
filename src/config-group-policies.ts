@@ -16,7 +16,7 @@ export type GroupPolicies = Record<string, GroupPolicyEntry>;
 const paths = z.array(z.string().min(1).max(1024)).max(200);
 /** One entry, its shape alone. */
 export const groupPolicyEntrySchema = z.strictObject({
-  preset: z.enum(["sandboxed", "work", "unsandboxed", "owner"]).optional(),
+  preset: z.enum(["sandboxed", "work", "unsandboxed", "owner", "qa"]).optional(),
   files: z.strictObject({ read: paths.optional(), write: paths.optional(), deny: paths.optional() }).optional(),
   shell: z.enum(["off", "sandboxed", "unsandboxed"]).optional(),
   localhost: z.boolean().optional(),
@@ -25,6 +25,9 @@ export const groupPolicyEntrySchema = z.strictObject({
   outside: z.enum(["ask", "refuse"]).optional(),
   mcpServers: z.array(z.string().min(1).max(160)).max(100).optional(),
   subsessions: z.boolean().optional(),
+  // Any string here: an unknown name is refused by the check, with a message that names it.
+  tomoTools: z.strictObject({ deny: z.array(z.string().min(1).max(80)).max(100).optional() }).optional(),
+  fileWrite: z.boolean().optional(),
   grants: z.record(z.string(), z.strictObject({
     path: z.string(),
     access: z.enum(["read", "write"]),

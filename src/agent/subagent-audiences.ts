@@ -273,9 +273,9 @@ export class SubagentAudiences {
     return named.length > 0 && named.every((e) => e.audiences.every((a) => caller.includes(a)) && groups.every((g) => g !== MIXED_AUDIENCE_KEY && e.audiences.includes(g)));
   }
 
-  /** Is `to` (an id, or a name an agent was started with) one of the session's agents on record? */
-  knows(sessionKey: string, to: string): boolean {
-    return this.addressed(sessionKey, to).length > 0;
+  /** The ids of the session's agents on record started with this name, oldest first. */
+  idsNamed(sessionKey: string, name: string): string[] {
+    return [...this.agents.values()].filter((e) => e.sessionKey === sessionKey && e.name === name).map((e) => e.agentId);
   }
 
   /** The known agents `to` can mean: the one of that id, else those of that name. */

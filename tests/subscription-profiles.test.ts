@@ -185,6 +185,8 @@ describe("Claude Code subscription profiles", () => {
         "const request = JSON.parse(fs.readFileSync(0, 'utf8'));",
         "if (request.type !== 'control_request' || request.request.subtype !== 'get_usage' || !request.request.skip_behaviors) process.exit(1);",
         "if (!process.argv.includes('--safe-mode') || !process.argv.includes('--no-session-persistence')) process.exit(2);",
+        // No message from another session reaches it (agent/cross-session-guard.ts).
+        "if (process.argv[process.argv.indexOf('--settings') + 1] !== JSON.stringify({ crossSessionInbound: 'refuse' })) process.exit(3);",
         "const emit = (id, data) => console.log(JSON.stringify({type:'control_response',response:{request_id:id,subtype:'success',response:data}}));",
         "emit('irrelevant', {rate_limits_available: true, rate_limits: { five_hour: {utilization: 78} }});",
         "const dir = process.env.CLAUDE_CONFIG_DIR;",

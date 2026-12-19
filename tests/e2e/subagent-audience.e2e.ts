@@ -1,5 +1,5 @@
 import { createServer, type Server, type ServerResponse } from "node:http";
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from "vitest";
@@ -20,6 +20,7 @@ import { config } from "../../src/config.js";
 import { TurnAudienceRegistry } from "../../src/agent/audience.js";
 import { sdkOptions } from "../../src/agent/sdk-options.js";
 import { SubagentAudiences } from "../../src/agent/subagent-audiences.js";
+import { subagentFromBefore } from "../../src/agent/cross-session-guard.js";
 import { resolveGroupPolicy } from "../../src/permissions/group-policy.js";
 
 const DM = "dm:owner";
@@ -109,8 +110,13 @@ function open(resume?: string): Session {
   })] });
   const options = sdkOptions(internal, resume, "claude-sonnet-4-6", {
     sessionKey: DM, sharedPrompt: true, subagents: scope,
-    // As Agent.knownSubagent: SendMessage may name an agent of an earlier process that is on the record.
-    knownSubagent: (to) => subagents.knows(DM, to),
+    // As Agent.subagentFromBefore: an agent of an earlier process, on the record and in this conversation's folder.
+    // As Agent.subagentFromBefore: an agent of an earlier process, on the record and in this conversation's folder.
+    // (The CLI's one project folder under the test's config dir: it spells the workspace path its own way.)
+    subagentFromBefore: (to) => {
+      const projects = join(home, "cfg", "projects");
+      return subagentFromBefore(join(projects, readdirSync(projects)[0] ?? ""), resume ?? sessionId, to, (name) => subagents.idsNamed(DM, name));
+    },
     isOwnAudienceTurn: (agentId) => of(agentId).isOwnAudienceTurn(DM),
     scopedCallerKey: (agentId) => of(agentId).scopedCallerKey(DM),
     groupAccess: (groupKey) => resolveGroupPolicy(groupKey, config).barred,

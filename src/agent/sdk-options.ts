@@ -153,12 +153,12 @@ export interface SessionContext {
    */
   resumeGate?: (taskId: string) => string | null;
   /**
-   * Is `to` (an agent id, or the name an agent was started with) one of this
-   * session's subagents from before this process: a restart, a new CLI?
-   * Asked by the SendMessage gate for a target this process has not seen
-   * (cross-session-guard.ts). Undefined: none is known from before.
+   * The id of the session's subagent from before this process (a restart, a
+   * new CLI) that `to` (an id, or the name it was started with) stands for,
+   * or undefined. Asked by the SendMessage gate for a target this process has
+   * not seen (cross-session-guard.ts). Undefined: none is known from before.
    */
-  knownSubagent?: (to: string) => boolean;
+  subagentFromBefore?: (to: string) => string | undefined;
   /**
    * Present on a sub-session (`task:` key) only. Its prompt is the fixed
    * sub-session prompt, not buildSystemPrompt(): no SOUL/AGENT/IDENTITY, no
@@ -599,7 +599,7 @@ export function sessionHookArgs(
     spawnDenial: sessionContext?.spawnDenial,
     onCompacted: sessionContext?.onCompacted,
     resumeGate: sessionContext?.resumeGate,
-    crossSession: { own: new OwnSubagents(), knownBefore: sessionContext?.knownSubagent },
+    crossSession: { own: new OwnSubagents(), fromBefore: sessionContext?.subagentFromBefore },
     pluginDirs: session.pluginDirs,
     // Read from config per call, not snapshotted: a config reload mid-session
     // takes effect on the next tool call rather than the next session.
@@ -714,7 +714,7 @@ export interface BuildHooksArgs {
    * (cross-session-guard.ts). Absent: the gate is not installed (sessionHookArgs
    * always gives it).
    */
-  crossSession?: { own: OwnSubagents; knownBefore?: (to: string) => boolean };
+  crossSession?: { own: OwnSubagents; fromBefore?: (to: string) => string | undefined };
   /** A sub-session: memory and the workspace prompt files are read-only to it. */
   subsessionMemoryGuard?: boolean;
   /** A sub-session: its subagents may not call its task_* tools. Also on for
@@ -768,7 +768,7 @@ export function installedHooks(args: BuildHooksArgs): InstalledHooks[] {
   // reaches this session's own subagents and nothing else (cross-session-guard.ts).
   if (args.crossSession) {
     install("own-subagents", ownSubagentHooks(args.crossSession.own));
-    install("cross-session", sendMessageTargetHooks(args.crossSession.own, args.crossSession.knownBefore));
+    install("cross-session", sendMessageTargetHooks(args.crossSession.own, args.crossSession.fromBefore));
   }
   // Deny-only, so its place before the private-memory guard costs nothing.
   if (args.todosDir) {

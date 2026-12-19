@@ -95,7 +95,7 @@ import type { ShellCall } from "./runtime/session.js";
 import { SteerDeclinedError, TurnInterruptedError, type QueryResult, type ReplyContext, type TurnRequest } from "./agent/live-session.js";
 import { extractAttachments, isSilentReply } from "./agent/text-utils.js";
 import { formatVisibleError } from "./agent/api-errors.js";
-import { subagentTranscriptExists } from "./agent/cross-session-guard.js";
+import { subagentFromBefore } from "./agent/cross-session-guard.js";
 import { SubagentAudiences } from "./agent/subagent-audiences.js";
 import { BUILT_IN_MCP_SERVER } from "./permissions/policy-config.js";
 import { audienceOf, audienceSwitchNote, MIXED_AUDIENCE_KEY, TurnAudienceRegistry, type OwnerTurnMessage, type TurnOrigin, type TurnSender } from "./agent/audience.js";
@@ -639,7 +639,7 @@ export class Agent {
       scopedCallerKey: (key, agentId) => this.scopedCallerKey(key, agentId),
       soleSender: (key, callId) => this.soleSender(key, callId),
       subagents: (key) => this.subagentScope(key),
-      knownSubagent: (key, to) => this.knownSubagent(key, to),
+      subagentFromBefore: (key, to) => this.subagentFromBefore(key, to),
       groupAccess: (key, groupKey, opts) => this.barredGroupAccess(key, groupKey, opts),
       noteSandboxedCall: (key, text) => this.permissionBroker.noteCall(key, text),
       handleMcpElicitation: (key, request) => this.mcpAuthPrompts.handleMcpElicitation(key, request),
@@ -2726,13 +2726,12 @@ export class Agent {
   }
 
   /**
-   * Is `to` one of the session's subagents from an earlier process: on its
-   * record (not kept for a task), or an id whose transcript is in the
-   * session's own SDK folder? For the SendMessage gate (cross-session-guard.ts).
+   * The id of the session's subagent from an earlier process that `to`
+   * stands for: an id, or a name on its record, whose transcript is in the
+   * session's current SDK conversation (cross-session-guard.ts).
    */
-  private knownSubagent(sessionKey: string, to: string): boolean {
-    return this.subagentAudiences.knows(sessionKey, to)
-      || subagentTranscriptExists(config.sdkSessionsDir, this.sessions.getSdkSessionId(sessionKey), to);
+  private subagentFromBefore(sessionKey: string, to: string): string | undefined {
+    return subagentFromBefore(config.sdkSessionsDir, this.sessions.getSdkSessionId(sessionKey), to, (name) => this.subagentAudiences.idsNamed(sessionKey, name));
   }
 
   /** A session's side of `subagentAudiences`. None for a task: its one scope never changes. */

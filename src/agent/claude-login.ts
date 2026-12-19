@@ -4,6 +4,7 @@ import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { errorMessage } from "../error-text.js";
 import { childEnv, inheritedEnv } from "../child-env.js";
+import { CROSS_SESSION_CLI_ARGS } from "./cross-session-guard.js";
 
 const LOGIN_TIMEOUT_MS = 10 * 60 * 1000;
 /**
@@ -309,11 +310,14 @@ export function claudeLoginEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.Pro
   return { ...childEnv(env), [FULL_SIGN_IN_LINK_ENV]: "1", BROWSER: "true" };
 }
 
+/** The verification call's arguments; exported for tests. */
+export const CLAUDE_VERIFY_ARGS = ["-p", "Reply with exactly OK.", "--safe-mode", "--no-session-persistence", "--tools", "", ...CROSS_SESSION_CLI_ARGS] as const;
+
 export function verifyClaudeLogin(): Promise<void> {
   return new Promise((resolve, reject) => {
     execFile(
       resolveClaudeExecutable(),
-      ["-p", "Reply with exactly OK.", "--safe-mode", "--no-session-persistence", "--tools", ""],
+      [...CLAUDE_VERIFY_ARGS],
       { timeout: 60_000, env: inheritedEnv() },
       (err, stdout, stderr) => {
         if (!err) {

@@ -6,6 +6,7 @@ import {
   PRIVATE_MEMORY_GATE,
   type BuildHooksArgs,
 } from "../src/agent/sdk-options.js";
+import { OwnSubagents } from "../src/agent/cross-session-guard.js";
 
 /**
  * The order of the tool gates is tomo's own, as data (`installedHooks`), and
@@ -30,6 +31,7 @@ const CHAT: BuildHooksArgs = {
   spawnDenial: () => null,
   onCompacted: () => {},
   resumeGate: () => null,
+  crossSession: { own: new OwnSubagents() },
   memoryStoreGuard: () => "enforce",
 };
 
@@ -45,6 +47,7 @@ describe("the ordered list of installed hooks", () => {
       "agent-profile",
       "background-launch",
       "resume",
+      "cross-session",
       "todo-store",
       "db",
       "memory-store",
@@ -57,6 +60,8 @@ describe("the ordered list of installed hooks", () => {
       "background-launch",
       "compacted",
       "resume",
+      "own-subagents",
+      "cross-session",
       "todo-store",
       "db",
       "memory-store",
@@ -69,6 +74,7 @@ describe("the ordered list of installed hooks", () => {
       "agent-profile",
       "background-launch",
       "resume",
+      "cross-session",
       "todo-store",
       "db",
       "subsession-memory",
@@ -92,9 +98,11 @@ describe("the ordered list of installed hooks", () => {
   it("the hooks option is that list merged in order: same events, same entries, the private-memory entry last", () => {
     const { hooks } = buildHooksOption(CHAT) as { hooks: Record<string, Array<{ hooks: unknown[] }>> };
     // Events appear in the order their first producer does.
-    expect(Object.keys(hooks)).toEqual(["PostToolUse", "PostToolBatch", "PreToolUse", "PostCompact"]);
+    expect(Object.keys(hooks)).toEqual(["PostToolUse", "PostToolBatch", "PreToolUse", "PostCompact", "SubagentStart"]);
     expect(hooks.PreToolUse).toHaveLength(gateNames(CHAT).length);
-    expect(hooks.PostToolUse).toHaveLength(1);
+    // The credential redactor's, and the own-subagents record's (on Agent results).
+    expect(hooks.PostToolUse).toHaveLength(2);
+    expect(hooks.SubagentStart).toHaveLength(1);
     expect(hooks.PostToolBatch).toHaveLength(1);
     expect(hooks.PostCompact).toHaveLength(1);
     expect((buildHooksOption(TASK) as { hooks: Record<string, unknown[]> }).hooks.PreToolUse).toHaveLength(gateNames(TASK).length);

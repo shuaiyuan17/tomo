@@ -472,7 +472,7 @@ describe("buildUsageReport", () => {
         expect(outcome).toBe("completed");
         const seen = JSON.parse(readFileSync(`${bin}.args`, "utf-8"));
         expect(seen.args).toEqual([...CLAUDE_REFRESH_ARGS]);
-        expect(seen.args).toEqual(["-p", "/usage", "--safe-mode", "--no-session-persistence"]);
+        expect(seen.args).toEqual(["-p", "/usage", "--safe-mode", "--no-session-persistence", "--settings", '{"crossSessionInbound":"refuse"}']);
         // stdin must not be an open pipe, or `claude -p` would wait on it.
         expect(seen.stdinIsPipe).toBe(false);
       } finally {

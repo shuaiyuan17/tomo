@@ -268,6 +268,8 @@ export class SubagentAudiences {
 
   private mayMessage(sessionKey: string, caller: readonly string[], groups: readonly string[], call: ToolCall): boolean {
     const to = isRecord(call.input) ? text(call.input.to) : undefined;
+    // The conversation itself: a message starts a turn there that is the owner's (see gate()).
+    if (to === "main") return false;
     const named = to === undefined ? [] : this.addressed(sessionKey, to);
     // A name may have been used twice: each of them has to be the group's, and nobody's who is not asking.
     return named.length > 0 && named.every((e) => e.audiences.every((a) => caller.includes(a)) && groups.every((g) => g !== MIXED_AUDIENCE_KEY && e.audiences.includes(g)));

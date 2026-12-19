@@ -5,6 +5,7 @@ import { resolveClaudeExecutable } from "./claude-login.js";
 import { credentialFailureText, readClaudeCredentials, UsageCredentialError, type ClaudeCredentials } from "./usage-credentials.js";
 import { formatUsageReport, type UsageResponse } from "./usage-format.js";
 import { inheritedEnv } from "../child-env.js";
+import { CROSS_SESSION_CLI_ARGS } from "./cross-session-guard.js";
 
 // The credential readers and the report formatting live in their own modules;
 // what is imported from here is passed on.
@@ -272,7 +273,7 @@ async function refreshAndReload(
 }
 
 /** Arguments for the delegated refresh; exported for tests. */
-export const CLAUDE_REFRESH_ARGS = ["-p", "/usage", "--safe-mode", "--no-session-persistence"] as const;
+export const CLAUDE_REFRESH_ARGS = ["-p", "/usage", "--safe-mode", "--no-session-persistence", ...CROSS_SESSION_CLI_ARGS] as const;
 
 /**
  * Delegate the OAuth refresh to Claude Code: `claude -p /usage` refreshes an

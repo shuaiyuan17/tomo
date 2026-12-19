@@ -85,6 +85,7 @@ export interface ClaudeOpenRequest {
   /** Late-bound: marks the session this request opens. */
   onCompacted: NonNullable<SessionContext["onCompacted"]>;
   resumeGate?: SessionContext["resumeGate"];
+  subagentFromBefore?: SessionContext["subagentFromBefore"];
   onMcpAuthError: NonNullable<LiveSessionSettings["onMcpAuthError"]>;
   /** Late-bound, as is `onMcpStatus`: both act on the session this request opens. */
   onInit: NonNullable<LiveSessionSettings["onInit"]>;
@@ -157,6 +158,7 @@ export class ClaudeRuntime implements ClaudeSessionRuntime {
       spawnDenial: request.spawnDenial,
       onCompacted: request.onCompacted,
       ...(request.resumeGate ? { resumeGate: request.resumeGate } : {}),
+      ...(request.subagentFromBefore ? { subagentFromBefore: request.subagentFromBefore } : {}),
     }, request.externalMcpServers);
     request.onModel(opts.model);
 

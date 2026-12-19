@@ -5,6 +5,7 @@ import type { SubscriptionProfiles } from "../auth.js";
 import { config } from "../config.js";
 import { isRecord } from "../is-record.js";
 import { resolveClaudeExecutable } from "./claude-login.js";
+import { CROSS_SESSION_CLI_ARGS } from "./cross-session-guard.js";
 
 export type SubscriptionProfile = SubscriptionProfiles[number];
 
@@ -86,7 +87,7 @@ function readControlResponse(stdout: string): ProfileUsage {
 /** The bundled CLI's structured get_usage control request. No model turn, transcript scan, token access or localized text parsing. */
 export function readProfileUsage(profile: SubscriptionProfile, binary = resolveClaudeExecutable()): Promise<ProfileUsage> {
   return new Promise((resolve) => {
-    const args = ["-p", "--safe-mode", "--no-session-persistence", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose"];
+    const args = ["-p", "--safe-mode", "--no-session-persistence", ...CROSS_SESSION_CLI_ARGS, "--input-format", "stream-json", "--output-format", "stream-json", "--verbose"];
     const child = execFile(binary, args, {
       cwd: tmpdir(), env: subscriptionProfileEnv(profile, childEnv()), timeout: 20_000, killSignal: "SIGKILL", maxBuffer: 512_000,
     }, (err, stdout) => {

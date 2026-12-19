@@ -7,6 +7,7 @@ import { toClaudeMcpServer } from "../mcp/claude-server.js";
 import { resolveModelName } from "../models.js";
 import { sdkCallUsage, type ForceSummaryUsage } from "../lcm/force-summarizer.js";
 import type { RuntimeTool } from "../runtime/types.js";
+import { CROSS_SESSION_SETTINGS } from "../agent/cross-session-guard.js";
 
 /**
  * One session of the nightly memory check (memory/verify.ts), the way
@@ -130,6 +131,10 @@ export function sdkVerifySession(opts: SdkVerifySessionOptions): VerifySession {
           mcpServers: { [VERIFY_MCP_NAME]: toClaudeMcpServer(VERIFY_MCP_NAME, "0.1.0", tools) },
           strictMcpConfig: true,
           settingSources: [],
+          // No message from another Claude session on the machine reaches it
+          // (agent/cross-session-guard.ts). Over stdin, as on the live sessions.
+          settingsDelivery: "initialize",
+          settings: { ...CROSS_SESSION_SETTINGS },
           plugins: [],
           skills: [],
           agents: {},

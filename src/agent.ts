@@ -95,6 +95,7 @@ import type { ShellCall } from "./runtime/session.js";
 import { SteerDeclinedError, TurnInterruptedError, type QueryResult, type ReplyContext, type TurnRequest } from "./agent/live-session.js";
 import { extractAttachments, isSilentReply } from "./agent/text-utils.js";
 import { formatVisibleError } from "./agent/api-errors.js";
+import { subagentTranscriptExists } from "./agent/cross-session-guard.js";
 import { SubagentAudiences } from "./agent/subagent-audiences.js";
 import { BUILT_IN_MCP_SERVER } from "./permissions/policy-config.js";
 import { audienceOf, audienceSwitchNote, MIXED_AUDIENCE_KEY, TurnAudienceRegistry, type OwnerTurnMessage, type TurnOrigin, type TurnSender } from "./agent/audience.js";
@@ -638,6 +639,7 @@ export class Agent {
       scopedCallerKey: (key, agentId) => this.scopedCallerKey(key, agentId),
       soleSender: (key, callId) => this.soleSender(key, callId),
       subagents: (key) => this.subagentScope(key),
+      subagentFromBefore: (key, to) => this.subagentFromBefore(key, to),
       groupAccess: (key, groupKey, opts) => this.barredGroupAccess(key, groupKey, opts),
       noteSandboxedCall: (key, text) => this.permissionBroker.noteCall(key, text),
       handleMcpElicitation: (key, request) => this.mcpAuthPrompts.handleMcpElicitation(key, request),
@@ -2721,6 +2723,15 @@ export class Agent {
   /** The turns a call on this session is judged by: those live on it, but for a group's subagent the turn that started it. */
   private turnsFor(sessionKey: string, agentId: string | undefined): TurnAudienceRegistry {
     return (agentId !== undefined ? this.subagentAudiences.registryFor(sessionKey, agentId) : undefined) ?? this.turnAudiences;
+  }
+
+  /**
+   * Is this agent id one of the session's resumable subagents from an earlier
+   * process: its transcript is in the session's current SDK conversation
+   * (cross-session-guard.ts)?
+   */
+  private subagentFromBefore(sessionKey: string, agentId: string): boolean {
+    return subagentTranscriptExists(config.sdkSessionsDir, this.sessions.getSdkSessionId(sessionKey), agentId);
   }
 
   /** A session's side of `subagentAudiences`. None for a task: its one scope never changes. */

@@ -3,6 +3,7 @@ import { subscriptionProfileEnv, type SubscriptionProfile } from "./subscription
 import { backgroundLaunchGuardHooks } from "./compact-reservations.js";
 import { compactedHooks } from "./spawn-gate.js";
 import { resumeGateHooks } from "./running-agents-ledger.js";
+import { CROSS_SESSION_DISALLOWED_TOOLS, CROSS_SESSION_SETTINGS, OwnSubagents, ownSubagentHooks, sendMessageTargetHooks } from "./cross-session-guard.js";
 import { config } from "../config.js";
 import { log } from "../logger.js";
 import type { PromptContextLines } from "../workspace/prompt-context-diff.js";
@@ -151,6 +152,13 @@ export interface SessionContext {
    * not installed.
    */
   resumeGate?: (taskId: string) => string | null;
+  /**
+   * Is this agent id one of the session's resumable subagents from before
+   * this process (a restart, a new CLI)? Asked by the SendMessage gate for an
+   * id this process has not seen (cross-session-guard.ts). Undefined: none is
+   * known from before.
+   */
+  subagentFromBefore?: (agentId: string) => boolean;
   /**
    * Present on a sub-session (`task:` key) only. Its prompt is the fixed
    * sub-session prompt, not buildSystemPrompt(): no SOUL/AGENT/IDENTITY, no
@@ -320,7 +328,8 @@ export function sdkOptions(
     // A group whose policy says `fileWrite: false`, and its tasks, are not
     // offered the file tools that write; the gate refuses them as well
     // (private-memory-guard.ts).
-    disallowedTools: ["AskUserQuestion", "ScheduleWakeup", ...(writesOffFor(sessionContext, isGroup && !unattended) ? [...FILE_WRITE_TOOLS] : [])],
+    // ListAgents lists other Claude sessions on the machine (cross-session-guard.ts).
+    disallowedTools: ["AskUserQuestion", "ScheduleWakeup", ...CROSS_SESSION_DISALLOWED_TOOLS, ...(writesOffFor(sessionContext, isGroup && !unattended) ? [...FILE_WRITE_TOOLS] : [])],
     // SDK v0.2.133 deprecated passing "Skill" in allowedTools — the new path
     // is the top-level `skills` option. The SDK appends `"Skill"` (or
     // `"Skill(name)"` per entry) to the spawned CLI's --allowedTools only when
@@ -344,6 +353,9 @@ export function sdkOptions(
     // the session, and tomo passes neither.
     settingsDelivery: "initialize" as const,
     settings: {
+      // No session takes a message from another Claude session on the
+      // machine: the CLI drops each one (cross-session-guard.ts).
+      ...CROSS_SESSION_SETTINGS,
       // Tomo keeps its own memory (workspace/memory, written into the system
       // prompt with private/ lines stripped for groups). The SDK's auto memory
       // is a second, separate store under ~/.claude/projects/<cwd>/memory: it
@@ -587,6 +599,7 @@ export function sessionHookArgs(
     spawnDenial: sessionContext?.spawnDenial,
     onCompacted: sessionContext?.onCompacted,
     resumeGate: sessionContext?.resumeGate,
+    crossSession: { own: new OwnSubagents(), fromBefore: sessionContext?.subagentFromBefore },
     pluginDirs: session.pluginDirs,
     // Read from config per call, not snapshotted: a config reload mid-session
     // takes effect on the next tool call rather than the next session.
@@ -696,6 +709,12 @@ export interface BuildHooksArgs {
   onCompacted?: () => void;
   /** Per-SendMessage reason to deny a resume (the resume cap), or null. */
   resumeGate?: (taskId: string) => string | null;
+  /**
+   * The session's own subagents, for the SendMessage gate
+   * (cross-session-guard.ts). Absent: the gate is not installed (sessionHookArgs
+   * always gives it).
+   */
+  crossSession?: { own: OwnSubagents; fromBefore?: (agentId: string) => boolean };
   /** A sub-session: memory and the workspace prompt files are read-only to it. */
   subsessionMemoryGuard?: boolean;
   /** A sub-session: its subagents may not call its task_* tools. Also on for
@@ -744,6 +763,12 @@ export function installedHooks(args: BuildHooksArgs): InstalledHooks[] {
   // Deny-only, like the todo guard below.
   if (args.resumeGate) {
     install("resume", resumeGateHooks(args.resumeGate));
+  }
+  // Deny-only. sessionHookArgs asks for it on every session: SendMessage
+  // reaches this session's own subagents and nothing else (cross-session-guard.ts).
+  if (args.crossSession) {
+    install("own-subagents", ownSubagentHooks(args.crossSession.own));
+    install("cross-session", sendMessageTargetHooks(args.crossSession.own, args.crossSession.fromBefore));
   }
   // Deny-only, so its place before the private-memory guard costs nothing.
   if (args.todosDir) {

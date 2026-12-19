@@ -90,7 +90,7 @@ export interface RunningAgentsLedgerOptions {
 }
 
 /** Subagent types the SDK cannot resume from their transcript. */
-const NOT_RESUMABLE_SUBAGENTS = new Set(["Explore", "Plan"]);
+export const NOT_RESUMABLE_SUBAGENTS: ReadonlySet<string> = new Set(["Explore", "Plan"]);
 
 function kindOf(task: WatchTask): InterruptedKind | undefined {
   if (task.ambient || task.status || task.parentTaskId) return undefined;

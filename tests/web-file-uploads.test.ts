@@ -618,6 +618,96 @@ describe("GET /sessions/<id>/file: a file the owner sent, by its marker's path, 
   });
 });
 
+describe("GET /sessions/<id>/pdf: a chat's PDF for the browser's own viewer, only in the page's iframe, only when it is a PDF", () => {
+  const PDF = "%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\n%%EOF\n";
+  const IFRAME = { "sec-fetch-site": "same-origin", "sec-fetch-dest": "iframe", "sec-fetch-mode": "navigate" };
+  it("serves a PDF the agent or the owner sent to the iframe (application/pdf, inline, nosniff, the Shelf's PDF CSP); a fetch learns only 204 or 404; never a page", async () => {
+    const sessionsDir = join(root, "sessions"), sdkSessionsDir = join(root, "sdk"), assetsDir = join(root, "assets"), workspace = join(root, "workspace");
+    mkdirSync(assetsDir, { recursive: true }); writeFileSync(join(assetsDir, "index.html"), "<!doctype html>");
+    const { SessionStore } = await import("../src/sessions/store.js");
+    const sessions = new SessionStore(sessionsDir, 20, sdkSessionsDir);
+    sessions.setSdkSessionId("dm:owner", "sdk-1");
+    const { OutgoingMediaStore, outgoingImagesDir } = await import("../src/web/outgoing-media.js");
+    const { shelfPdfCsp } = await import("../src/web/http.js");
+    const store = new OutgoingMediaStore(outgoingImagesDir(workspace));
+    writeFileSync(join(root, "report.pdf"), PDF);
+    const sentPdf = store.file("dm:owner", ["r"], join(root, "report.pdf"));
+    writeFileSync(join(root, "evil.pdf"), "<!doctype html><script>fetch('/api/v1/bootstrap')</script>");
+    const sentFake = store.file("dm:owner", ["r"], join(root, "evil.pdf"));
+    writeFileSync(join(root, "notes.md"), PDF);
+    const sentMd = store.file("dm:owner", ["r"], join(root, "notes.md"));
+    const inbound = buildFilePath(workspace, "application/pdf", { sessionKey: "telegram_test-owner", filename: "scan.pdf" }).fullPath;
+    const inboundFake = buildFilePath(workspace, "application/pdf", { sessionKey: "telegram_test-owner", filename: "fake.pdf" }).fullPath;
+    mkdirSync(join(inbound, ".."), { recursive: true });
+    writeFileSync(inbound, PDF); writeFileSync(inboundFake, "<!doctype html><p>no</p>");
+    sessions.append("dm:owner", { role: "user", channel: "telegram", timestamp: Date.now(),
+      content: formatFileMarker([{ filename: "scan.pdf", mimeType: "application/pdf", byteSize: PDF.length, status: "saved", savedPath: inbound },
+        { filename: "fake.pdf", mimeType: "application/pdf", byteSize: 24, status: "saved", savedPath: inboundFake }]) });
+    const accessToken = "tomo_web_" + "e".repeat(64);
+    const service = await startWebHttp(0, { accessToken, assetsDir, data: new WebData({ sessionsDir, sdkSessionsDir, workspaceDir: workspace, owner: { name: "owner", telegram: ["test-owner"], imessage: [] } }),
+      subscribe: () => () => {}, rpc: async () => ({ snapshot: { requests: [], blocks: [] }, replay: null }) });
+    const call = (path: string, headers: Record<string, string | undefined> = {}) => new Promise<{ status: number; body: Buffer; headers: HttpIncoming["headers"] }>((resolve, reject) => {
+      const all = Object.fromEntries(Object.entries({ "sec-fetch-site": "same-origin", "sec-fetch-dest": "empty", "x-tomo-request": "1", ...headers }).filter(([, v]) => v !== undefined)) as Record<string, string>;
+      const req = request({ host: "127.0.0.1", port: service.port, path, headers: all }, (res) => {
+        const parts: Buffer[] = []; res.on("data", (part: Buffer) => parts.push(part));
+        res.on("end", () => resolve({ status: res.statusCode!, body: Buffer.concat(parts), headers: res.headers }));
+      });
+      req.on("error", reject); req.end();
+    });
+    try {
+      const boot = await call(`/api/v1/bootstrap?t=${accessToken}`);
+      const cookie = String(boot.headers["set-cookie"]![0]).split(";")[0];
+      const sid = webSessionId("dm:owner");
+      const frame = (query: string, headers: Record<string, string | undefined> = {}) => call(`/api/v1/sessions/${sid}/pdf?${query}`, { cookie, "x-tomo-request": undefined, ...IFRAME, ...headers });
+      const ask = (query: string) => call(`/api/v1/sessions/${sid}/pdf?${query}`, { cookie });
+      const base = `http://127.0.0.1:${service.port}`;
+      // One the agent sent: framed as the Shelf's PDF route frames one.
+      const got = await frame(`sent=${sentPdf.id}`);
+      expect(got.status).toBe(200);
+      expect(got.body.toString()).toBe(PDF);
+      expect(got.headers["content-type"]).toBe("application/pdf");
+      expect(got.headers["x-content-type-options"]).toBe("nosniff");
+      expect(got.headers["cache-control"]).toBe("no-store");
+      expect(String(got.headers["content-disposition"])).toMatch(/^inline; filename="report\.pdf"/);
+      expect(got.headers["content-security-policy"]).toBe(shelfPdfCsp(base));
+      expect(got.headers["content-security-policy"]).toMatch(/^sandbox; /);
+      expect((await frame(`sent=${sentPdf.id}&viewer=webkit`)).headers["content-security-policy"]).toBe(shelfPdfCsp(base, false));
+      // Asked by the page's fetch: whether there is one, never the bytes.
+      const asked = await ask(`sent=${sentPdf.id}`);
+      expect(asked.status).toBe(204);
+      expect(asked.body.length).toBe(0);
+      // Never anything but a PDF: an HTML file named .pdf, or a PDF's bytes under another name.
+      for (const id of [sentFake.id, sentMd.id]) {
+        expect((await frame(`sent=${id}`)).status).toBe(404);
+        expect((await ask(`sent=${id}`)).status).toBe(404);
+      }
+      // One the owner sent: only once a served history page named it (the file route's gate).
+      expect((await frame(`path=${encodeURIComponent(inbound)}`)).status).toBe(404);
+      expect((await call(`/api/v1/sessions/${sid}/messages`, { cookie })).status).toBe(200);
+      const owner = await frame(`path=${encodeURIComponent(inbound)}`);
+      expect(owner.status).toBe(200);
+      expect(owner.body.toString()).toBe(PDF);
+      expect(owner.headers["content-type"]).toBe("application/pdf");
+      expect(owner.headers["content-security-policy"]).toBe(shelfPdfCsp(base));
+      expect((await ask(`path=${encodeURIComponent(inbound)}`)).status).toBe(204);
+      expect((await frame(`path=${encodeURIComponent(inboundFake)}`)).status).toBe(404);
+      expect((await ask(`path=${encodeURIComponent(inboundFake)}`)).status).toBe(404);
+      expect((await frame(`path=${encodeURIComponent(join(workspace, "memory", "private", "x.pdf"))}`)).status).toBe(404);
+      // Only the page's own iframe navigation is exempt from the API header: not a top-level visit,
+      // another site's frame, a frame that is not a navigation, or no cookie; nor another session.
+      expect((await frame(`sent=${sentPdf.id}`, { "sec-fetch-dest": "document" })).status).toBe(403);
+      expect((await frame(`sent=${sentPdf.id}`, { "sec-fetch-site": "cross-site" })).status).toBe(403);
+      expect((await frame(`sent=${sentPdf.id}`, { "sec-fetch-mode": "no-cors" })).status).toBe(403);
+      expect((await frame(`sent=${sentPdf.id}`, { cookie: undefined })).status).toBe(401);
+      expect((await call(`/api/v1/sessions/${webSessionId("telegram:-1")}/pdf?sent=${sentPdf.id}`, { cookie, "x-tomo-request": undefined, ...IFRAME })).status).toBe(404);
+      // Bent requests.
+      expect((await frame("")).status).toBe(400);
+      expect((await frame(`sent=${sentPdf.id}&path=${encodeURIComponent(inbound)}`)).status).toBe(400);
+      expect((await frame("sent=..%2Findex")).status).toBe(404);
+    } finally { await service.close(); }
+  });
+});
+
 describe("the page's side", () => {
   const file = (name: string, type: string, size = 10) => ({ name, type, size }) as File;
   it("with files on, any file may be attached (images still as images); the caps are the server's", () => {

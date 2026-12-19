@@ -14,6 +14,7 @@ import { splitThinking } from "./thinking.js";
 import { Thinking } from "./tool-calls.js";
 import { cn } from "@/lib/utils";
 import { i18n, useTranslation } from "./i18n/index.js";
+import { framesPdf, pdfFrameSrc } from "./pdf-frame.js";
 
 type SentPictures = ReadonlyArray<SentPicture | undefined>;
 
@@ -64,7 +65,8 @@ function ReplyParts({ body, sessionId, onView, sent }: { body: string; sessionId
         {part.more > 0 && <span className="inline-flex h-16 items-center rounded-xl border bg-muted/50 px-3 text-[12px] text-muted-foreground">{i18n.t("chat:trace.more", { count: part.more })}</span>}
       </div>;
       if (part.files) return <div key={index} className="my-1.5 flex flex-wrap gap-2">
-        {part.files.map((file, i) => <FileCard key={`${file.name}:${i}`} name={file.name} size={file.size} url={file.path ? fileUrl(sessionId, file.path) : undefined} />)}</div>;
+        {part.files.map((file, i) => <FileCard key={`${file.name}:${i}`} name={file.name} size={file.size} url={file.path ? fileUrl(sessionId, file.path) : undefined}
+          pdfUrl={file.path ? filePdfUrl(sessionId, file.path) : undefined} />)}</div>;
       return <span key={index} className="my-1 mr-1.5 inline-flex items-center gap-1.5 rounded-lg border bg-card/70 px-2 py-1 text-[12px] text-muted-foreground">
         <FileIcon className="size-3.5" aria-hidden="true" />{part.names.length ? part.names.join(", ") : part.label}</span>;
     })}
@@ -76,13 +78,14 @@ function ReplyParts({ body, sessionId, onView, sent }: { body: string; sessionId
  * A file in a message (not an image): icon, name, size — never the path.
  * With `url` (the session's route for it) the card opens it: Markdown and
  * other text in an overlay like the Lightbox, a PDF in the browser's own
- * viewer (a new tab), anything else as a download; Download is always there.
+ * viewer in that overlay (`pdfUrl`, useFileOpener), anything else as a
+ * download; Download is always there.
  * The bytes are read with fetch (same origin, the session's cookie and the
  * API header), never by navigating to the route: they stay opaque to the
  * page until the owner asks, and are handed over as a blob.
  */
-export function FileCard({ name, size, url }: { name: string; size?: string; url?: string }) {
-  const file = useFileOpener(name, url);
+export function FileCard({ name, size, url, pdfUrl }: { name: string; size?: string; url?: string; /** The session's PDF route for it, to frame a PDF. */ pdfUrl?: string }) {
+  const file = useFileOpener(name, url, undefined, pdfUrl);
   const label = size ? i18n.t("chat:file.labelSize", { name, size }) : i18n.t("chat:file.label", { name });
   const icon = <FileIcon className="size-5 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />;
   const caption = <span className="flex min-w-0 flex-1 flex-col leading-tight">
@@ -108,13 +111,20 @@ export function FileCard({ name, size, url }: { name: string; size?: string; url
 /**
  * Opening a file the server holds (a chat attachment, a Shelf item) by its
  * route: Markdown and other text in an overlay like the Lightbox, a PDF in
- * the browser's own viewer (a new tab), anything else as a download. The
+ * the browser's own viewer, anything else as a download. The
  * bytes are read with fetch (same origin, the session's cookie and the API
  * header), never by navigating to the route: they stay opaque to the page
  * until the owner asks, and are handed over as a blob. `overlay` is the
  * preview; render it where the opener lives.
+ *
+ * A PDF with `pdfUrl` (a PDF route, as the Shelf's pane frames one) shows in
+ * that overlay, in an iframe of the route, once the route says it is a PDF;
+ * a file named .pdf that is not one says there is no preview. Without
+ * `pdfUrl`, or where a PDF is not framed (framesPdf: a touch screen, or the
+ * browser's viewer off), it opens in a new tab from a `blob:` URL of the
+ * bytes, as the Shelf's pane does there.
  */
-export function useFileOpener(name: string, url: string | undefined, onPreviewClosed?: () => void) {
+export function useFileOpener(name: string, url: string | undefined, onPreviewClosed?: () => void, pdfUrl?: string) {
   const [preview, setPreview] = useState<FilePreviewState | null>(null);
   const [failed, setFailed] = useState(false);
   // Which opening a read belongs to: one that answers after its preview was closed does not open it again.
@@ -134,6 +144,18 @@ export function useFileOpener(name: string, url: string | undefined, onPreviewCl
   const kind = previewKind(name);
   const open = async () => {
     if (!kind) { await download(); return; }
+    if (kind === "pdf" && pdfUrl && framesPdf()) {
+      const mine = ++opening.current;
+      setPreview({ kind });
+      let next: FilePreviewState;
+      try {
+        // The route answers a fetch with whether there is a PDF to frame (204 or 404), never the bytes.
+        const response = await fetch(pdfUrl, { credentials: "same-origin", headers: { "x-tomo-request": "1" } });
+        next = response.status === 204 ? { kind, frame: pdfFrameSrc(pdfUrl) } : response.status === 404 ? { kind, noPreview: true } : { kind, failed: true };
+      } catch { next = { kind, failed: true }; }
+      if (opening.current === mine) setPreview(next);
+      return;
+    }
     if (kind === "pdf") {
       // Opened now, in the click, or a browser takes it for a pop-up; it is pointed at the file once read.
       // No tab (a pop-up blocker): downloaded instead, never opened over the chat.
@@ -174,10 +196,14 @@ export function saveBlob(blob: Blob, name: string): void {
 
 /** A file the agent sent, by its outgoing-store id. */
 export function SentFileCard({ file, sessionId }: { file: SentFile; sessionId: string }) {
-  return <FileCard name={file.name} size={formatSize(file.size)} url={sentUrl(sessionId, file.id)} />;
+  return <FileCard name={file.name} size={formatSize(file.size)} url={sentUrl(sessionId, file.id)} pdfUrl={sentPdfUrl(sessionId, file.id)} />;
 }
 
-interface FilePreviewState { kind: "markdown" | "text"; blob?: Blob; text?: string; truncated?: boolean; failed?: boolean }
+interface FilePreviewState {
+  kind: "markdown" | "text" | "pdf"; blob?: Blob; text?: string; truncated?: boolean; failed?: boolean;
+  /** A PDF: the PDF route's address for the frame, once it said there is one; `noPreview` when it is not a PDF. */
+  frame?: string; noPreview?: boolean;
+}
 
 /**
  * An overlay's keyboard contract: focus moves to its close button, Tab stays
@@ -207,7 +233,10 @@ function useOverlayFocus(open: boolean, mounted: boolean, onClose: () => void) {
  * A text file read in place, in an overlay like the Lightbox: Markdown
  * rendered as chat messages are (no raw HTML, no remote images, safe links
  * only), anything else as plain monospaced text. A file past PREVIEW_LIMIT
- * shows its beginning and says so.
+ * shows its beginning and says so. A PDF fills a taller box with the
+ * browser's own viewer, in an iframe of its PDF route (no sandbox attribute:
+ * no browser shows a PDF in a sandboxed frame; the response's CSP sandboxes
+ * it where the viewer allows, src/web/http.ts shelfPdfCsp).
  */
 function FilePreview({ name, preview, onClose, onDownload }: { name: string; preview: FilePreviewState | null; onClose: () => void; onDownload: (blob?: Blob) => void }) {
   const open = preview !== null;
@@ -217,8 +246,11 @@ function FilePreview({ name, preview, onClose, onDownload }: { name: string; pre
   const { dialog, close } = useOverlayFocus(open, motion.mounted, onClose);
   if (!motion.mounted) return null;
   const shown = preview ?? last.current;
+  const pdf = shown?.kind === "pdf";
   const body = shown?.failed ? <p className="m-0 p-4 text-[13px] text-destructive">{i18n.t("chat:file.failed")}</p>
-    : shown?.text === undefined ? <p className="m-0 p-4 text-[13px] text-muted-foreground">{i18n.t("chat:file.loading")}</p>
+    : shown?.noPreview ? <p className="m-0 p-4 text-[13px] text-muted-foreground" data-preview-none="">{i18n.t("chat:file.noPreview")}</p>
+    : pdf && shown.frame ? <iframe src={shown.frame} title={name} referrerPolicy="no-referrer" data-preview-pdf="" className="block size-full border-0 bg-muted/30" />
+    : pdf || shown?.text === undefined ? <p className="m-0 p-4 text-[13px] text-muted-foreground">{i18n.t("chat:file.loading")}</p>
     : shown.kind === "markdown" ? <div className="markdown px-6 py-5 max-phone:px-4" data-preview-markdown=""><Text>{shown.text}</Text></div>
     : <pre className="!m-0 !rounded-none !bg-transparent !p-4 font-mono !text-[12.5px] !leading-relaxed break-words whitespace-pre-wrap text-foreground" data-preview-text="">{shown.text}</pre>;
   const iconButton = "grid size-8 place-items-center rounded-lg text-muted-foreground transition-[color,background-color,scale] hover:bg-foreground/[0.06] hover:text-foreground";
@@ -226,7 +258,8 @@ function FilePreview({ name, preview, onClose, onDownload }: { name: string; pre
     data-state={motion.shown ? "open" : "closed"}
     className="group/dialog fixed inset-0 z-50 flex items-center justify-center overscroll-contain bg-black/60 p-4 transition-opacity duration-[180ms] data-[state=closed]:pointer-events-none data-[state=closed]:opacity-0 sm:p-8">
     <div onClick={(e) => e.stopPropagation()}
-      className="flex max-h-[88vh] w-full max-w-[860px] flex-col overflow-hidden rounded-xl border bg-background shadow-2xl transition-[opacity,scale] duration-[180ms] group-data-[state=closed]/dialog:scale-95 group-data-[state=closed]/dialog:opacity-0">
+      className={cn("flex max-h-[88vh] w-full max-w-[860px] flex-col overflow-hidden rounded-xl border bg-background shadow-2xl transition-[opacity,scale] duration-[180ms] group-data-[state=closed]/dialog:scale-95 group-data-[state=closed]/dialog:opacity-0",
+        pdf && "h-[88vh] max-w-[1100px]")}>
       <div className="flex shrink-0 items-center gap-2 border-b py-2 pr-2 pl-4">
         <FileIcon className="size-4 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
         <span className="min-w-0 flex-1 truncate text-[13px] font-medium">{name}</span>
@@ -235,13 +268,16 @@ function FilePreview({ name, preview, onClose, onDownload }: { name: string; pre
           className={iconButton}><Download className="size-4" strokeWidth={1.75} /></button></div>
       {shown?.truncated && <p className="m-0 shrink-0 border-b bg-muted/40 px-4 py-1.5 text-[12px] text-muted-foreground" data-preview-truncated="">
         {i18n.t("chat:file.truncated", { shown: formatSize(PREVIEW_LIMIT), size: formatSize(shown.blob?.size ?? 0) })}</p>}
-      <div className="min-h-24 flex-1 overflow-auto">{body}</div>
+      <div className={cn("min-h-24 flex-1", pdf && shown.frame ? "overflow-hidden" : "overflow-auto")}>{body}</div>
     </div>
   </div>;
 }
 
 const sentUrl = (sessionId: string, id: string) => `/api/v1/sessions/${sessionId}/outgoing/${id}`;
 const fileUrl = (sessionId: string, path: string) => `/api/v1/sessions/${sessionId}/file?path=${encodeURIComponent(path)}`;
+/** A chat's PDF route (src/web/http.ts): the frame's address for one the agent sent (`sent`) or the owner sent (`path`). */
+const sentPdfUrl = (sessionId: string, id: string) => `/api/v1/sessions/${sessionId}/pdf?sent=${id}`;
+const filePdfUrl = (sessionId: string, path: string) => `/api/v1/sessions/${sessionId}/pdf?path=${encodeURIComponent(path)}`;
 const mediaUrl = (sessionId: string, path: string) => `/api/v1/sessions/${sessionId}/media?path=${encodeURIComponent(path)}`;
 
 function Thumbnail({ src, sticker, sent, onOpen }: { src: string; sticker: boolean; /** Sent from here: its size, and the local copy to show until this one is in. */ sent?: SentPicture; onOpen: () => void }) {

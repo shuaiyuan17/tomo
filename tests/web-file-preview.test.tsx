@@ -24,6 +24,8 @@ afterEach(() => {
   act(() => root.unmount());
   host.remove();
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+  delete (navigator as { pdfViewerEnabled?: boolean }).pdfViewerEnabled;
 });
 const render = (element: ReturnType<typeof createElement>) => act(async () => root.render(element));
 const openFirst = () => act(async () => { host.querySelector<HTMLButtonElement>("[data-file-card] button")!.click(); await new Promise((r) => setTimeout(r, 20)); });
@@ -82,8 +84,61 @@ describe("a file in a message opens in the page", () => {
     expect(host.querySelector("[data-file-card]")).not.toBeNull();
     expect(host.querySelector("[data-file-card] button")).toBeNull();
   });
-  it("a PDF opens in a new tab, in the browser's own viewer, as a PDF blob", async () => {
-    serve("%PDF-1.4");
+  /** A PDF route that says there is a PDF (204) or not (404); every other route serves `bytes`. */
+  const servePdf = (status: 204 | 404 | 500, bytes = "%PDF-1.4") => vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+    fetched.push({ url, headers: (init?.headers ?? {}) as Record<string, string> });
+    return url.includes("/pdf?") ? new Response(status === 204 ? null : "{}", { status }) : new Response(bytes);
+  });
+  /** Where a PDF is not framed (pdf-frame.ts): a touch screen. */
+  const touchScreen = () => vi.stubGlobal("matchMedia", (query: string) => ({ matches: query === "(pointer: coarse)", media: query, addEventListener() {}, removeEventListener() {} }));
+  it("a PDF opens in the page, in the browser's own viewer from the session's PDF route — never a new tab or a blob: URL", async () => {
+    servePdf(204);
+    const opened = vi.fn();
+    vi.stubGlobal("open", opened);
+    const blobs = vi.spyOn(URL, "createObjectURL");
+    await render(createElement(SentFileCard, { file: { id: "d".repeat(32), name: "report.pdf", size: 8 }, sessionId: "s1" }));
+    await openFirst();
+    expect(opened).not.toHaveBeenCalled();
+    expect(blobs).not.toHaveBeenCalled();
+    // Asked first (a fetch with the API header: 204 or 404), then framed; the bytes are not read for it.
+    expect(fetched).toEqual([{ url: `/api/v1/sessions/s1/pdf?sent=${"d".repeat(32)}`, headers: { "x-tomo-request": "1" } }]);
+    const frame = dialog()!.querySelector<HTMLIFrameElement>("iframe[data-preview-pdf]")!;
+    expect(frame.getAttribute("src")).toBe(`/api/v1/sessions/s1/pdf?sent=${"d".repeat(32)}`);
+    expect(frame.hasAttribute("sandbox")).toBe(false);
+    expect(frame.getAttribute("title")).toBe("report.pdf");
+    // Download is in the preview too: the file's own route, saved under its name.
+    const clicks: string[] = [];
+    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) { clicks.push(this.download); });
+    blobs.mockReturnValue("blob:save");
+    await act(async () => { dialog()!.querySelector<HTMLButtonElement>('button[aria-label="Download report.pdf"]')!.click(); await new Promise((r) => setTimeout(r, 20)); });
+    expect(clicks).toEqual(["report.pdf"]);
+    expect(fetched.at(-1)!.url).toBe(`/api/v1/sessions/s1/outgoing/${"d".repeat(32)}`);
+  });
+  it("in Safari the frame asks for the PDF unsandboxed (its viewer shows nothing sandboxed), as the Shelf's pane does", async () => {
+    servePdf(204);
+    vi.spyOn(navigator, "vendor", "get").mockReturnValue("Apple Computer, Inc.");
+    await render(createElement(SentFileCard, { file: { id: "d".repeat(32), name: "report.pdf", size: 8 }, sessionId: "s1" }));
+    await openFirst();
+    expect(dialog()!.querySelector("iframe[data-preview-pdf]")!.getAttribute("src")).toBe(`/api/v1/sessions/s1/pdf?sent=${"d".repeat(32)}&viewer=webkit`);
+  });
+  it("a PDF the owner sent is framed by its marker's path", async () => {
+    servePdf(204);
+    const path = "/w/memory/incoming-files/2026-11-15/101010_telegram_1_report.pdf";
+    await render(createElement(MessageBody, { body: `[Sent a file: report.pdf (application/pdf, 8 B) saved to ${path}. Contents not attached to this message — open the path if you need them.]`, sessionId: "s1" }));
+    await openFirst();
+    expect(dialog()!.querySelector("iframe[data-preview-pdf]")!.getAttribute("src")).toBe(`/api/v1/sessions/s1/pdf?path=${encodeURIComponent(path)}`);
+  });
+  it("a file named .pdf that is not one is never framed: the preview says so and offers the download", async () => {
+    servePdf(404);
+    await render(createElement(SentFileCard, { file: { id: "d".repeat(32), name: "fake.pdf", size: 8 }, sessionId: "s1" }));
+    await openFirst();
+    expect(dialog()!.querySelector("iframe")).toBeNull();
+    expect(dialog()!.querySelector("[data-preview-none]")).not.toBeNull();
+    expect(dialog()!.querySelector('button[aria-label="Download fake.pdf"]')).not.toBeNull();
+  });
+  it("on a touch screen a PDF is not framed (iPadOS draws only its first page): a new tab, as the Shelf's pane does", async () => {
+    servePdf(204);
+    touchScreen();
     const tab = { opener: {} as unknown, location: { href: "" }, close: vi.fn() };
     const opened = vi.fn(() => tab);
     vi.stubGlobal("open", opened);
@@ -97,8 +152,20 @@ describe("a file in a message opens in the page", () => {
     expect(blobs[0].type).toBe("application/pdf");
     expect(dialog()).toBeNull();
   });
+  it("with the browser's PDF viewer off a PDF is not framed either", async () => {
+    servePdf(204);
+    Object.defineProperty(navigator, "pdfViewerEnabled", { value: false, configurable: true });
+    const opened = vi.fn(() => ({ opener: {}, location: { href: "" }, close: vi.fn() }));
+    vi.stubGlobal("open", opened);
+    vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:pdf");
+    await render(createElement(SentFileCard, { file: { id: "d".repeat(32), name: "report.pdf", size: 8 }, sessionId: "s1" }));
+    await openFirst();
+    expect(opened).toHaveBeenCalled();
+    expect(dialog()).toBeNull();
+  });
   it("a PDF whose tab a pop-up blocker refused is downloaded, never opened over the chat", async () => {
-    serve("%PDF-1.4");
+    servePdf(204);
+    touchScreen();
     vi.stubGlobal("open", vi.fn(() => null));
     const assign = vi.spyOn(window.location, "assign").mockImplementation(() => undefined);
     const clicks: string[] = [];

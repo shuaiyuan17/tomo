@@ -16,7 +16,6 @@ import {
   isGroupSessionKey,
   isDmSessionKey,
   parseRawSessionKey,
-  replyTargetFromRawSessionKey,
   isTaskSessionKey,
 } from "./sessions/keys.js";
 import type { SubsessionService } from "./agent/subsessions/service.js";
@@ -36,8 +35,8 @@ import { groupMemoryView, promptIsOwners } from "./agent/session-prompt.js";
 import { managedReady, managedRepo } from "./agent/managed/wiring.js";
 import type { RepoSpawn } from "./agent/managed/repos.js";
 import { resolveGroupPolicy, type BarredGroupAccess } from "./permissions/group-policy.js";
-import { PermissionBroker, PermissionLedger, permissionLedgerPath, type PermissionRequestView } from "./permissions/broker.js";
-import { findGrant, grantForRequest, newGrantId, persistGroupGrant, revokeGroupGrant } from "./permissions/config-grants.js";
+import type { PermissionBroker } from "./permissions/broker.js";
+import { createCredentialBroker, createPermissionBroker, type CredentialBrokerWiringDeps, type PermissionBrokerWiringDeps } from "./agent/broker-wiring.js";
 import { GroupPolicyWeb } from "./agent/group-policy-web.js";
 import { GroupSandboxReload } from "./permissions/sandbox-reload.js";
 import { OwnerRouter, type SessionResolution } from "./router.js";
@@ -52,11 +51,10 @@ import {
 import { SummonStore } from "./sessions/summon-store.js";
 import { PauseStore } from "./sessions/pause-store.js";
 import { buildTomoInternalTools, createTomoInternalMcpServer, ownerTaskToolCatalog } from "./mcp/internal-server.js";
-import { McpLoginError, McpOAuthManager, type McpLoginFailure } from "./mcp/oauth.js";
+import { McpOAuthManager } from "./mcp/oauth.js";
 import { mcpConnectionStatusPath, seenMcpServerNames, writeMcpConnectionStatus } from "./mcp/connection-status-file.js";
-import { mcpSecretLiterals } from "./mcp/external-config.js";
-import { editMcpServers, type McpConfigEdit, type McpConfigEditResult } from "./mcp/config-edit.js";
-import { MAX_MCP_TOOL_DESCRIPTION_CHARS, scrubMcpError, scrubMcpText, type McpConnection } from "./mcp/live-status.js";
+import type { McpConfigEdit } from "./mcp/config-edit.js";
+import { McpWebAdmin, type McpWebAdminDeps } from "./agent/mcp-web-admin.js";
 import { log } from "./logger.js";
 import { startChannels } from "./agent/channel-starter.js";
 import type { ChannelHealth } from "./startup-report.js";
@@ -80,9 +78,7 @@ import { PendingNotesQueue } from "./agent/pending-notes-queue.js";
 import { DeliveryPipeline } from "./agent/delivery-pipeline.js";
 import { TurnRunner, type OwnerNoticeTarget, type RunWithRetryRequest, type TurnRunnerDeps } from "./agent/turn-runner.js";
 import { OwnerErrorNotifier } from "./agent/owner-error-notice.js";
-import { CredentialBroker } from "./credentials/broker.js";
-import { captureChannelFor } from "./credentials/capture.js";
-import { BrokerStateFile, KeychainBackend } from "./credentials/store.js";
+import type { CredentialBroker } from "./credentials/broker.js";
 import { LiveSessionManager, type LiveSessionManagerDeps, type PromptVariantNeed } from "./agent/live-session-manager.js";
 import { ProactiveSendService, type ProactiveSendDeps, type SendResult, type SessionCatalog } from "./agent/proactive-send.js";
 import { formatTomoEvent, isMemoryCheckNote, markOwnerAudience, markOwnerPrivate } from "./tomo-event.js";
@@ -103,7 +99,6 @@ import { OwnerAdoption } from "./agent/owner-adoption.js";
 import { ContextNudger } from "./agent/context-nudger.js";
 import { RestartCoordinator, type RestartCoordinatorDeps } from "./agent/restart-coordinator.js";
 import { OwnerNotices } from "./agent/owner-notices.js";
-import { oauthLabel, type McpOAuthLabel } from "./mcp/status-merge.js";
 import { McpAuthPrompts } from "./agent/mcp-auth-prompts.js";
 import { AgentMaintenance } from "./agent/maintenance.js";
 import { clearUrgentMemoryChecksNotified } from "./memory/checks.js";
@@ -317,6 +312,7 @@ export class Agent {
   private get turnAudiences() { return this.turnScope.turnAudiences; }
   private get subagentAudiences() { return this.turnScope.subagentAudiences; }
   private readonly mcpOAuthManager: McpOAuthManager;
+  private readonly mcpWeb: McpWebAdmin;
   private readonly maintenance = new AgentMaintenance();
   /** Speaks replies to voice messages (setVoiceReplier); unset: none. */
   private voiceReplier: VoiceReplier | undefined;
@@ -555,6 +551,13 @@ export class Agent {
       onServerAuthReady: (serverName, server) =>
         this.liveSessionManager.mcp.hotMountExternalMcpServer(serverName, server),
     });
+    this.mcpWeb = new McpWebAdmin({
+      oauth: this.mcpOAuthManager,
+      liveMcp: () => this.liveSessionManager.mcp,
+      liveSessions: () => this.liveSessionManager,
+      ownerSessionKey: () => this.router.ownerSessionKey(),
+      requestRestart: (key, reason) => this.restarts.requestRestart(key, reason),
+    } satisfies AllDeps<McpWebAdminDeps>);
     const usage = sessionUsage(this.sessions, this.usageLedger);
     this.liveSessionManager = new LiveSessionManager({
       buildIdentityPrompt: () => buildIdentityPrompt({ subsessions: config.subsessions.enabled }),
@@ -751,8 +754,22 @@ export class Agent {
       handleCronMessage: (message, sessionKey, options) => this.handleCronMessage(message, sessionKey, options),
     } satisfies AllDeps<BackgroundTurnsDeps>);
 
-    this.credentialBroker = this.createCredentialBroker();
-    this.permissionBroker = this.createPermissionBroker();
+    this.credentialBroker = createCredentialBroker({
+      isOwnerSender: (channelName, senderId) => this.router.isOwnerSender(channelName, senderId),
+      getChannel: (name) => this.getChannel(name),
+      handleCronMessage: (message, sessionKey, options) => this.handleCronMessage(message, sessionKey, options),
+      sendNotification: (text) => this.sendNotification(text),
+    } satisfies AllDeps<CredentialBrokerWiringDeps>);
+    this.permissionBroker = createPermissionBroker({
+      assess: (groupKey, sessionKey, path, access) => this.sessionAccess.assessPermission(groupKey, sessionKey, path, access),
+      ownerChat: () => this.ownerNotices.ownerPrivateChat(),
+      isOwnerSender: (channelName, senderId) => this.router.isOwnerSender(channelName, senderId),
+      getChannel: (name) => this.getChannel(name),
+      sandboxReload: this.sandboxReload,
+      handleCronMessage: (message, sessionKey, options) => this.handleCronMessage(message, sessionKey, options),
+      turnAudiences: () => this.turnScope.turnAudiences,
+      groupTitle: (groupKey) => this.sessions.getEntry(groupKey)?.chatTitle,
+    } satisfies AllDeps<PermissionBrokerWiringDeps>);
 
     // Load persistent per-session model overrides
     for (const [key, model] of Object.entries(config.sessionModelOverrides)) {
@@ -792,83 +809,6 @@ export class Agent {
     return managedRepo(repo, branch);
   }
 
-  /** The broker when `credentialBroker.enabled`, else null. */
-  private createCredentialBroker(): CredentialBroker | null {
-    if (!config.credentialBroker?.enabled) return null;
-    const broker = new CredentialBroker({
-      backend: new KeychainBackend(),
-      stateFile: new BrokerStateFile(join(config.tomoHome, "data", "credentials", "state.json")),
-      isOwnerSender: (channelName, senderId) => this.router.isOwnerSender(channelName, senderId),
-      // Asked where the turn came in on: iMessage, Telegram, or the web card.
-      captureChannel: (origin) => captureChannelFor(this.getChannel(origin.channelName), origin.chatId),
-      notifySession: (sessionKey, body, origin) => {
-        // The answer turn replies in the chat the request was asked in, never
-        // routed to the app (agent/doorbell.ts): the owner is there, mid-request.
-        // A request asked on the web card has no chat to pin: it is the app already.
-        // With the doorbell off nothing is pinned, as before.
-        const pinned = config.proactiveDelivery !== "chat" && origin.channel !== "web" ? { deliveryTarget: { channelName: origin.channel, chatId: origin.chatId } } : {};
-        this.handleCronMessage(formatTomoEvent("credential", body, { name: "result" }), sessionKey, { showTyping: false, ...pinned })
-          .catch((err) => log.error({ err, sessionKey }, "Credential result turn failed to queue"));
-      },
-      // Deferred: the first load runs in this constructor, before any channel
-      // is added, and the notice would have nowhere to go.
-      notifyOwner: (text) => {
-        setTimeout(() => {
-          this.sendNotification(text).catch((err) => log.warn({ err }, "Could not tell the owner about credential redaction"));
-        }, 15_000).unref?.();
-      },
-    });
-    void broker.primeRedaction();
-    return broker;
-  }
-
-  /** The permission broker, always on: it only acts when a group turn calls `request_permission`. */
-  private createPermissionBroker(): PermissionBroker {
-    return new PermissionBroker({
-      ledger: new PermissionLedger(permissionLedgerPath(config.tomoHome)),
-      workspaceDir: config.workspaceDir,
-      assess: (groupKey, sessionKey, path, access) => this.sessionAccess.assessPermission(groupKey, sessionKey, path, access),
-      groupChat: (groupKey) => this.permissionGroupChat(groupKey),
-      ownerChat: () => this.ownerNotices.ownerPrivateChat(),
-      card: () => {
-        const web = this.getChannel("web") as (Channel & { permissionSurfaceReady?(): boolean; publishPermissionRequests?: (r: PermissionRequestView[]) => void }) | undefined;
-        return web?.permissionSurfaceReady?.() && typeof web.publishPermissionRequests === "function"
-          ? { publish: (requests) => web.publishPermissionRequests!(requests) } : undefined;
-      },
-      isOwnerSender: (channelName, senderId) => this.router.isOwnerSender(channelName, senderId),
-      // Both write on top of the file as the owner last saved it: an edit not looked at yet counts first.
-      persistAlways: (groupKey, access, path, grant) => {
-        this.sandboxReload.refresh();
-        return persistGroupGrant(groupKey, access, path, this.grantTarget(), { ...grant, at: new Date().toISOString() });
-      },
-      newGrantId: () => newGrantId(config),
-      findGrant: (grantId) => {
-        const found = findGrant(config, grantId);
-        return found ? { groupKey: found.groupKey, path: found.grant.path } : undefined;
-      },
-      grantForRequest: (requestId) => grantForRequest(config, requestId)?.grantId,
-      revokeAlways: (groupKey, path) => {
-        this.sandboxReload.refresh();
-        return revokeGroupGrant(groupKey, path, this.grantTarget());
-      },
-      notifySession: (sessionKey, groupKey, outcome, body, onTurnBegin) => {
-        // Registered with the group as its audience, so a summoned group's
-        // answer turn stays scoped to that group; its turn id is handed back
-        // so an Allow once binds to this one turn (PermissionBroker.withOnceGrants).
-        this.handleCronMessage(formatTomoEvent("permission", body, { name: outcome }), sessionKey,
-          { showTyping: false, audiences: [groupKey], ...(onTurnBegin ? { onTurnBegin } : {}) })
-          .catch((err) => log.error({ err, sessionKey }, "Permission result turn failed to queue"));
-      },
-      liveTurnIds: (sessionKey) => this.turnScope.turnAudiences.liveTurnIds(sessionKey),
-      isTurnLive: (id) => this.turnScope.turnAudiences.isLive(id),
-      groupTitle: (groupKey) => this.sessions.getEntry(groupKey)?.chatTitle,
-    });
-  }
-
-  private grantTarget() {
-    return { configPath: CONFIG_PATH, backupPath: CONFIG_BACKUP_PATH, live: config };
-  }
-
   barredGroupAccess(sessionKey: string, groupKey: string, opts: { once: boolean; agentId?: string } = { once: true }): BarredGroupAccess {
     return this.sessionAccess.barredGroupAccess(sessionKey, groupKey, opts);
   }
@@ -887,17 +827,6 @@ export class Agent {
 
   fullAccessGroup(sessionKey: string, agentId?: string): string | undefined {
     return this.sessionAccess.fullAccessGroup(sessionKey, agentId);
-  }
-
-  /**
-   * The group's own chat for a permission request's one line (the owner may
-   * answer by replying to it): a group key whose channel is running.
-   */
-  private permissionGroupChat(groupKey: string): { channel: Channel; chatId: string } | undefined {
-    if (!isGroupSessionKey(groupKey)) return undefined;
-    const target = replyTargetFromRawSessionKey(groupKey);
-    const channel = target && this.getChannel(target.channelName);
-    return channel && target ? { channel, chatId: target.chatId } : undefined;
   }
 
   /** An attachment delivered on another channel, filed for the web view (Channel.mirrorMedia); best effort. */
@@ -1566,101 +1495,15 @@ export class Agent {
     }
   }
 
-  /** Read-only: SDK-reported MCP connection state of live sessions (web Study). */
-  async readMcpStatuses(): Promise<Array<{ key: string; connections: McpConnection[] | null }>> {
-    const statuses = await this.liveSessionManager.mcp.readMcpStatuses();
-    // The SDK's error text was scrubbed of credential-shaped values; also of
-    // the configured header and env values, whatever their shape.
-    const literals = mcpSecretLiterals(config.mcpServers ?? {});
-    return statuses.map(({ key, connections }) => ({
-      key,
-      connections: connections?.map((c) => ({
-        ...c,
-        ...(c.error ? { error: scrubMcpError(c.error, literals) } : {}),
-        ...(c.tools ? { tools: c.tools.map((tool) => tool.description
-          ? { ...tool, description: scrubMcpText(tool.description, literals, MAX_MCP_TOOL_DESCRIPTION_CHARS) } : tool) } : {}),
-      })) ?? null,
-    }));
-  }
-
-  /**
-   * Tomo's own OAuth state of the configured external servers (no secrets,
-   * no error text), for the web Study to show beside the SDK's live state.
-   */
-  mcpOAuthStates(): Array<{ name: string; oauth: McpOAuthLabel }> {
-    return this.mcpOAuthManager.getServerStatuses(config.mcpServers ?? {}, new Set())
-      .filter((status) => status.oauth)
-      .map((status) => ({ name: status.name, oauth: oauthLabel(status) }));
-  }
-
-  /**
-   * Start (or reuse) the OAuth sign-in of one configured server for the web
-   * page, which opens the authorize URL in a new tab: the same flow as
-   * `/mcp login`. The callback lands on Tomo's own 127.0.0.1 listener; a
-   * browser on another device pastes the address it ended on
-   * (`completeMcpLoginFromWeb`). A failure is a fixed kind, never error text.
-   */
-  async startMcpLoginFromWeb(serverName: string): Promise<{ url: string; reused: boolean } | { error: McpLoginFailure | "failed" }> {
-    try {
-      const login = await this.mcpOAuthManager.startLogin(serverName, config.mcpServers ?? {});
-      return { url: login.url, reused: login.reused };
-    } catch (err) {
-      if (err instanceof McpLoginError) return { error: err.kind };
-      log.warn({ err, serverName }, "External MCP login from the web failed");
-      return { error: "failed" };
-    }
-  }
-
-  /** The address a browser on another device ended on after signing in (see `startMcpLoginFromWeb`). */
-  async completeMcpLoginFromWeb(redirect: string): Promise<{ status: "completed" | "already-completed" | "not-matched" | "unknown-state" | "ambiguous" | "failed"; server?: string }> {
-    const result = await this.mcpOAuthManager.completeAuthorizationFromChat(redirect);
-    // Our own classified reason (src/mcp/oauth-errors.ts); the page sends the owner to the log for it.
-    if (result.status === "failed") log.warn({ server: result.serverName, reason: result.error.message }, "MCP sign-in pasted on the web failed");
-    return { status: result.status, ...("serverName" in result ? { server: result.serverName } : {}) };
-  }
-
-  /**
-   * Add, turn on or off, or remove a `mcpServers` entry in config.json for
-   * the web page (backed up to config.json.bak first). Takes effect after a
-   * restart, which the page offers.
-   */
-  editMcpConfig(edit: McpConfigEdit): McpConfigEditResult | { ok: false; error: "persist_failed" } {
-    try {
-      const result = editMcpServers(CONFIG_PATH, CONFIG_BACKUP_PATH, edit);
-      if (result.ok) log.info({ op: edit.op, servers: result.names }, "mcpServers changed from the web page; takes effect after a restart");
-      return result;
-    } catch (err) {
-      log.error({ err, op: edit.op }, "Could not write config.json for an MCP change from the web page");
-      return { ok: false, error: "persist_failed" };
-    }
-  }
-
-  /**
-   * Restart Tomo from the web page, so `mcpServers` changes take effect.
-   * Refused while the owner's conversation has a turn running (it would be
-   * cut off); the reason goes back to that conversation after the restart.
-   */
-  restartFromWeb(): "restarting" | "busy" | "already-restarting" | "stopping" | "failed" {
-    const key = this.router.ownerSessionKey();
-    if (key && this.liveSessionManager.hasTurnInFlight(key)) return "busy";
-    return this.restarts.requestRestart(key ?? "", "The owner restarted Tomo from the web page so changes in config.json take effect.");
-  }
-
-  /**
-   * Read-only: the skills the owner's live session has loaded (web Study).
-   * `undefined` without one (never starts one), null when it did not answer.
-   */
-  readOwnerSkills() {
-    const key = this.router.ownerSessionKey();
-    return key ? this.liveSessionManager.readSkills(key) : Promise.resolve(undefined);
-  }
-
-  /** An explicit reconnect of one MCP server on the owner's live session (web Study). */
-  reconnectOwnerMcpServer(serverName: string): Promise<"reconnected" | "failed" | "busy" | "no-live-session"> {
-    const key = this.router.ownerSessionKey();
-    if (!key) return Promise.resolve("no-live-session");
-    return this.liveSessionManager.mcp.reconnectMcpServer(key, serverName);
-  }
+  // The web Study's MCP view and actions (agent/mcp-web-admin.ts).
+  readMcpStatuses(): ReturnType<McpWebAdmin["readMcpStatuses"]> { return this.mcpWeb.readMcpStatuses(); }
+  mcpOAuthStates(): ReturnType<McpWebAdmin["mcpOAuthStates"]> { return this.mcpWeb.mcpOAuthStates(); }
+  startMcpLoginFromWeb(serverName: string): ReturnType<McpWebAdmin["startLogin"]> { return this.mcpWeb.startLogin(serverName); }
+  completeMcpLoginFromWeb(redirect: string): ReturnType<McpWebAdmin["completeLogin"]> { return this.mcpWeb.completeLogin(redirect); }
+  editMcpConfig(edit: McpConfigEdit): ReturnType<McpWebAdmin["editConfig"]> { return this.mcpWeb.editConfig(edit); }
+  restartFromWeb(): ReturnType<McpWebAdmin["restart"]> { return this.mcpWeb.restart(); }
+  readOwnerSkills(): ReturnType<McpWebAdmin["readOwnerSkills"]> { return this.mcpWeb.readOwnerSkills(); }
+  reconnectOwnerMcpServer(serverName: string): ReturnType<McpWebAdmin["reconnectOwnerServer"]> { return this.mcpWeb.reconnectOwnerServer(serverName); }
 
   /** Channel + per-session vitals snapshot for the watch server. */
   watchOverview(): { channels: string[]; sessions: WatchSessionInfo[] } {

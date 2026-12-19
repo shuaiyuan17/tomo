@@ -18,13 +18,14 @@ import { webConfigSchema } from "./config.js";
 import { mcpView } from "./config-view.js";
 import type { McpConfigEdit } from "../mcp/config-edit.js";
 import { PAIR_PATH, TailnetPairing, type PairDecision, type TailnetPairingOptions } from "./tailnet-pairing.js";
-import { clipSearchQuery, credentialSubmitSchema, groupPolicyMoveSchema, groupPolicySaveSchema, permissionDecisionSchema, permissionRevokeSchema, cronChangeSchema, HOME_SNAPSHOT_MAX_BYTES, homeSnapshotSchema, MAX_BODY_BYTES, MAX_BUFFER_BYTES, mcpAddSchema, mcpLoginCompleteSchema, mcpLoginSchema, mcpRemoveSchema, mcpToggleSchema, mcpReconnectSchema, messageInputSchema, restartSchema, modelChangeSchema, voiceLanguageChangeSchema, rpcTimeoutMs, WebError,
+import { clipSearchQuery, credentialSubmitSchema, groupPolicyMoveSchema, groupPolicySaveSchema, permissionDecisionSchema, permissionRevokeSchema, personaWriteSchema, cronChangeSchema, HOME_SNAPSHOT_MAX_BYTES, homeSnapshotSchema, MAX_BODY_BYTES, MAX_BUFFER_BYTES, mcpAddSchema, mcpLoginCompleteSchema, mcpLoginSchema, mcpRemoveSchema, mcpToggleSchema, mcpReconnectSchema, messageInputSchema, restartSchema, modelChangeSchema, voiceLanguageChangeSchema, rpcTimeoutMs, WebError,
   type EventEnvelope, type Rpc, type TaskAction, type WebCompaction, type WebHome, type WebMcpEditResult, type WebMcpLive, type WebRequest, type WebStreamSnapshot, type WebSync, type WebTaskAccess, type WebUsage, SUBSESSION_ID, subsessionDoneSchema, subsessionMessageSchema } from "./protocol.js";
 import type { WebSkillsLive } from "./protocol.js";
 import { homeSceneSchema } from "../home/scene.js";
 import { SUBAGENT_ID } from "./sdk-transcript.js";
 import { SERVER_NAME_RE } from "../mcp/names.js";
 import { decodeSnapshotPng } from "../home/snapshot.js";
+import { PERSONA_MAX_BYTES } from "./persona-files.js";
 import type { LinkPreviews, ServedAsset } from "./link-preview/service.js";
 import { LINK_URL_MAX } from "./link-kind.js";
 
@@ -32,6 +33,10 @@ import { LINK_URL_MAX } from "./link-kind.js";
 const PERMISSION_PATH = /^\/api\/v1\/permissions\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/;
 /** The credential card's answer: POST /api/v1/credentials/<request id>. */
 const CREDENTIAL_PATH = /^\/api\/v1\/credentials\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/;
+/** A persona file's save: PUT /api/v1/persona/<name> (the name is checked against the four in persona-files.ts). */
+const PERSONA_PATH = /^\/api\/v1\/persona\/([A-Z]{1,16}\.md)$/;
+/** Its body: the file's cap, every byte escaped at worst as a two-character JSON escape, and the envelope. */
+const PERSONA_BODY_BYTES = PERSONA_MAX_BYTES * 2 + 1024;
 /** The snapshot route's body: the schema's base64 bound plus the JSON envelope around it. */
 export const HOME_SNAPSHOT_BODY_BYTES = Math.ceil(HOME_SNAPSHOT_MAX_BYTES * 4 / 3) + 4 + 1024;
 /** A home picture is served with a CSP of its own: an SVG opened directly can run, fetch and embed nothing. */
@@ -363,6 +368,7 @@ export async function startWebHttp(port: number, deps: HttpDependencies) {
           return;
         }
         if (url.pathname === "/api/v1/memory/search") { json(res, 200, await required(deps.data.memory).search(url.searchParams.get("q") ?? "")); return; }
+        if (url.pathname === "/api/v1/persona") { json(res, 200, required(deps.data.persona).list()); return; }
         if (url.pathname === "/api/v1/cron") { json(res, 200, await deps.data.cron.list()); return; }
         if (url.pathname === "/api/v1/cost") {
           json(res, 200, await deps.data.cost({ from: url.searchParams.get("from"), to: url.searchParams.get("to"), top: url.searchParams.get("top") }, deps.now?.() ?? Date.now()));
@@ -632,6 +638,15 @@ export async function startWebHttp(port: number, deps: HttpDependencies) {
         const parsed = cronChangeSchema.safeParse(await body(req));
         if (!parsed.success || (req.method === "PATCH") !== (parsed.data.enabled !== undefined)) throw new WebError(400, "invalid_cron_change");
         json(res, 200, await deps.data.cron.change(url.pathname.split("/").at(-1)!, parsed.data.revision, parsed.data.enabled));
+        return;
+      } else if (req.method === "PUT" && PERSONA_PATH.test(url.pathname)) {
+        // A persona file saved whole (Memory → Core self): the gate of every
+        // write, then written here, in the web process (src/web/persona-files.ts).
+        // The daemon sees the new text by itself; no RPC.
+        await ownerWrite();
+        const parsed = personaWriteSchema.safeParse(await body(req, PERSONA_BODY_BYTES));
+        if (!parsed.success) throw new WebError(400, "invalid_persona_write");
+        json(res, 200, required(deps.data.persona).write(PERSONA_PATH.exec(url.pathname)![1], parsed.data.content, parsed.data.rev));
         return;
       } else if (req.method === "POST" && url.pathname === "/api/v1/models") {
         // A model switch, guarded like a cron action: exact Origin, cookie,

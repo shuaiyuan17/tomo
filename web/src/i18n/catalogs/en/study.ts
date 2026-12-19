@@ -39,6 +39,20 @@ export const study = {
       other: "What fits no section", people_one: "{{count}} person", people_other: "{{count}} people",
       topics_one: "{{count}} file · newest first", topics_other: "{{count}} files · newest first",
     },
+    self: {
+      title: "Core self", note: "What every conversation is built from",
+      role: { soul: "{{agent}}'s personality and values", agent: "How {{agent}} works", identity: "Name and who {{agent}} is", continuity: "What {{agent}} does with free time" },
+      missing: "Not created yet · the built-in default is used", unreadable: "Can't be opened here: it is a link, not a file", tooLarge: "Too large to edit here",
+      empty: "This file is empty.", edit: "Edit", editing: "Editing {{name}}", save: "Save", saving: "Saving…", saved: "Saved",
+      keys: "⌘S to save · Esc to cancel", loadLatest: "Load the latest version",
+      reloadNote: "Saving reloads conversations at their next idle point (up to 2 hours if an agent is still running).",
+      continuityNote: "Saved changes apply from the next free-time run.",
+      error: {
+        persona_changed: "This file changed since you opened it. Copy your edits if you need them, then load the latest version.",
+        persona_too_large: "Too large: a persona file can be at most 256 KB.", persona_unreadable: "This file can't be written from here.",
+        epoch_changed: "Tomo restarted. Reload the page, then save again.", owner_setup_required: "Set up the owner first.", failed: "Couldn't save. Try again.",
+      },
+    },
     you: {
       title: "What {{agent}} remembers about you", lines: "{{lines}} / {{soft}} lines · {{size}} / {{softSize}} KB",
       private: "Private memory is not shown on the web", ownCard: "Your own people record", budget: "Lines used of the core's budget",

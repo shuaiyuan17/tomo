@@ -26,6 +26,7 @@ import type { TodoConfig } from "../todos/limits.js";
 import { readSessionContext, WebCron } from "./inspection.js";
 import { WebConfigReader } from "./config-view.js";
 import { MemoryReader } from "../workspace/memory-reader.js";
+import { PersonaFiles } from "./persona-files.js";
 import { groupMemoryDir, GROUPS_MEMORY_SUBDIR } from "../workspace/memory-index.js";
 import { MemoryView, type MemoryViewContext } from "./memory-view.js";
 import { AgentNameReader } from "../workspace/agent-name.js";
@@ -254,6 +255,8 @@ export class WebData {
   readonly memory?: MemoryReader;
   /** The Memory page's sections, over {@link memory}. */
   readonly memoryView?: MemoryView;
+  /** The workspace's persona files (SOUL.md, AGENT.md, IDENTITY.md, CONTINUITY.md): read, and saved by the owner. */
+  readonly persona?: PersonaFiles;
   readonly cron: WebCron;
   readonly config?: WebConfigReader;
   private readonly outgoing: OutgoingMediaStore;
@@ -263,6 +266,7 @@ export class WebData {
     this.agent = new AgentNameReader({ configured: options.agentName, workspaceDir: options.workspaceDir });
     if (options.workspaceDir) {
       this.memory = new MemoryReader(options.workspaceDir);
+      this.persona = new PersonaFiles(options.workspaceDir);
       // The loop's marks from tomo.db, through public-marks only (no text, nothing private).
       const dbPath = options.cronDbPath ?? (options.tomoHome ? join(options.tomoHome, "data", "tomo.db") : undefined);
       this.memoryView = new MemoryView(this.memory, () => this.memoryContext(), undefined, dbPath ? new PublicMemoryMarks(dbPath) : undefined);

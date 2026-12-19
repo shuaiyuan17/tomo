@@ -160,6 +160,10 @@ function seedWorkspace(store: SessionStore): string {
   mkdirSync(resolve(mem, "topics"), { recursive: true });
   writeFileSync(resolve(mem, "MEMORY.md"), "# Memory\n\n- Prefers mornings\n- [Garden](topics/garden.md)\n");
   writeFileSync(resolve(mem, "topics", "garden.md"), "# Garden\n\nThree raised beds.\n");
+  // The persona files for Memory's Core self (CONTINUITY.md left out: not created yet).
+  writeFileSync(resolve(mockConfig.workspaceDir, "SOUL.md"), "# Soul\n\nCurious, warm and brief. Says so when unsure.\n\n## Values\n\n- Be useful before being clever\n- Keep what is private private\n");
+  writeFileSync(resolve(mockConfig.workspaceDir, "AGENT.md"), "# How I work\n\n- Read before writing\n- Ask once, with a recommendation\n");
+  writeFileSync(resolve(mockConfig.workspaceDir, "IDENTITY.md"), "Name: Tomo\nPronouns: they\n");
   // External MCP servers for the Study's MCP page (synthetic; their live state is the supervisor fixture below).
   writeFileSync(resolve(mockConfig.tomoHome, "config.json"), JSON.stringify({ mcpServers: {
     docs: { type: "http", url: "https://docs.example/mcp", headers: { Authorization: "Bearer synthetic" } },
@@ -984,6 +988,13 @@ async function chromeSteps(page: Page, vp: Viewport, theme: Theme): Promise<void
       await snap();
     });
   }
+  // A persona file open in the editor: the reload note above the whole file.
+  await s("study", "memory-self-edit", async (snap) => {
+    await page.goto(`${url}/#study/memory/~self~SOUL.md`);
+    await page.locator("[data-memory-self-edit]").click();
+    await page.locator("[data-memory-self-note]").waitFor();
+    await snap();
+  });
   // The machine's own figures are stood in for: the real ones would differ in every run. Tall enough for the whole page.
   await s("study", "machine", async (snap) => {
     await page.route("**/api/v1/machine", (route) => route.fulfill({ json: machineFixture(BASE) }));

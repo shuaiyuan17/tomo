@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Archive, ChevronLeft, ChevronRight, Clock, FileText, Folder, FolderTree, Lock, MessageCircle, Search, ShieldCheck, TriangleAlert, X } from "lucide-react";
 import type { WebMemoryCategory, WebMemoryChecks, WebMemoryFile, WebMemoryFileCard, WebMemoryFileMarks, WebMemoryFolderPage, WebMemoryGroup, WebMemoryLoop,
-  WebMemoryMarks, WebMemoryOverview, WebMemoryPerson, WebMemorySearch, WebMemoryTree } from "../../src/web/protocol.js";
+  WebMemoryMarks, WebMemoryOverview, WebMemoryPerson, WebMemorySearch, WebMemoryTree, WebPersonaList, WebPersonaName } from "../../src/web/protocol.js";
 import { Badge } from "@/components/ui/badge";
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "@/components/ui/input-group";
 import { Tip } from "@/components/ui/tooltip";
@@ -11,7 +11,8 @@ import { MemoryText, type MemoryLineMark } from "./markdown.js";
 import { formatWhen, memoryFileHash, memoryPathFromFocus, useResource } from "./study-data.js";
 import { formatDate, formatList, formatNumber } from "./i18n/format.js";
 import { useTranslation } from "./i18n/index.js";
-import { card, Empty, meta, Status } from "./study-ui.js";
+import { card, Empty, meta, Status, type Mutator } from "./study-ui.js";
+import { CoreSelf, CoreSelfSide, isPersonaFile, PersonaFileView } from "./study-persona.js";
 
 /** Keys this file picks at runtime, from a literal map (tests/i18n-catalogs.test.ts). */
 // i18n-dynamic: study:memory.section.*
@@ -28,6 +29,8 @@ import { card, Empty, meta, Status } from "./study-ui.js";
  * opens in a reader with the rest of its section beside it on a wide screen.
  * A file is `#study/memory/<path>` (links from activity cards open it the
  * same way); the browser's Back, or the crumbs, return to where the page was.
+ * Above it all, Core self: the workspace's persona files (`study-persona.tsx`),
+ * which the owner can edit here.
  */
 
 type Section = "you" | "people" | "groups" | "topics" | "folders" | "journals" | "other" | "tree";
@@ -83,13 +86,16 @@ function scrollPanel(element: HTMLElement | null): HTMLElement | null {
  * it: `#study/memory` (home), `#study/memory/<file path>` (a file: it ends in
  * `.md`), `#study/memory/~people` (a section's whole list), `~tree`, and
  * `~d<folder path>/` (a folder: it ends in `/`, so a folder named `x.md` is
- * still a folder) and `~long<n>` (a file whose path is too long for a link).
+ * still a folder), `~long<n>` (a file whose path is too long for a link) and
+ * `~self~SOUL.md` (a persona file, at the workspace root, not in memory/).
  */
-type Place = View | { kind: "file"; path: string };
+type Place = View | { kind: "file"; path: string } | { kind: "self"; name: WebPersonaName };
 const SECTION_ITEMS = ["people", "groups", "topics", "folders"] as const;
 export function placeOf(focus: string | null): Place {
   const item = memoryPathFromFocus(focus);
   if (!item) return { kind: "home" };
+  const self = /^~self~(.+)$/.exec(item)?.[1];
+  if (self !== undefined && isPersonaFile(self)) return { kind: "self", name: self };
   if (item.startsWith("~d") && item.endsWith("/") && item.length > 3) return { kind: "folder", path: item.slice(2, -1), section: folderSection(item.slice(2, -1)) };
   if (/\.md$/i.test(item)) return { kind: "file", path: item };
   if (item === "~tree") return { kind: "tree" };
@@ -118,6 +124,7 @@ export function placeHash(place: Place): string {
     return longHash(place);
   }
   if (place.kind === "home") return "#study/memory";
+  if (place.kind === "self") return `#study/memory/~self~${place.name}`;
   const item = place.kind === "tree" ? "~tree" : place.kind === "checks" ? "~checks" : place.kind === "section" ? `~${place.section}` : `~d${place.path}/`;
   let encoded: string;
   try { encoded = encodeURIComponent(item); } catch { return place.kind === "folder" ? longHash(place) : "#study/memory"; }
@@ -126,6 +133,7 @@ export function placeHash(place: Place): string {
 }
 /** Where a place goes back to when there is no page behind it in this tab: its section, else home. */
 function parentPlace(place: Place, section: Section): Place {
+  if (place.kind === "self") return { kind: "home" };
   if (place.kind === "file") return section === "you" || section === "other" ? { kind: "home" } : section === "people" || section === "topics" ? { kind: "section", section } : { kind: "folder", path: parentOf(place.path), section };
   if (place.kind === "folder") {
     const up = parentOf(place.path);
@@ -139,9 +147,11 @@ const USER_SCROLL = ["wheel", "touchstart", "keydown", "pointerdown"] as const;
 const trail: string[] = [];
 
 /** `focus`: the place the hash names (`#study/memory/<…>`). */
-export function Memory({ reload, focus }: { reload: number; focus: string | null }) {
+export function Memory({ reload, focus, mutator }: { reload: number; focus: string | null; mutator: Mutator }) {
   const { t } = useTranslation(["study", "common"]);
   const [overview] = useResource<WebMemoryOverview>("/memory/overview", reload);
+  // An older daemon has no persona route: the section is left out.
+  const [persona, refetchPersona] = useResource<WebPersonaList>("/persona", reload);
   const value = overview.state === "ready" ? overview.value : undefined;
   const place = placeOf(focus);
   const key = placeHash(place);
@@ -196,11 +206,20 @@ export function Memory({ reload, focus }: { reload: number; focus: string | null
   };
   const submit = (event: FormEvent) => { event.preventDefault(); setQuery(draft.trim()); };
 
+  if (place.kind === "self") return <div ref={anchor}>
+    <Crumbs items={[{ label: t("memory.home"), onClick: () => go({ kind: "home" }) }, { label: t("memory.self.title"), onClick: () => go({ kind: "home" }) }, { label: place.name, mono: true }]}
+      onBack={() => back("you")} />
+    <div className="grid grid-cols-[220px_minmax(0,1fr)] items-start gap-5 max-[900px]:grid-cols-1">
+      <aside className="max-[900px]:hidden" data-memory-side>{persona.state === "ready" && <CoreSelfSide list={persona.value} current={place.name} onOpen={(name) => to({ kind: "self", name })} />}</aside>
+      <PersonaFileView name={place.name} persona={persona} refetch={refetchPersona} mutator={mutator} />
+    </div>
+  </div>;
   if (value?.missing) return <Empty icon={<FileText strokeWidth={1.75} />}>{t("memory.missing")}</Empty>;
   if (place.kind === "file") return <div ref={anchor}><Reader path={place.path} reload={reload} overview={value} onOpen={open} onBack={back}
     onSection={(section) => go(section === "people" || section === "topics" || section === "folders" || section === "groups" ? { kind: "section", section } : { kind: "home" })} /></div>;
   const view: View = place;
   return <div ref={anchor} className="min-w-0" data-memory-view={view.kind}>
+    {view.kind === "home" && persona.state === "ready" && <SelfSection list={persona.value} onOpen={(name) => to({ kind: "self", name })} />}
     {view.kind === "home" && <form onSubmit={submit} role="search" className="mb-3">
       <label htmlFor="memory-search" className="sr-only">{t("memory.search")}</label>
       <InputGroup className="bg-card">
@@ -259,6 +278,16 @@ function SectionHead({ title, note, onAll, allLabel }: { title: string; note?: s
     {note && <span className={meta}>{note}</span>}
     {onAll && <button type="button" onClick={onAll} aria-label={t("memory.allOf", { section: title })} className="ml-auto inline-flex items-center gap-0.5 text-[12px] text-primary hover:underline">{allLabel ?? t("memory.all")}<ChevronRight className="size-3" aria-hidden="true" /></button>}
   </div>;
+}
+
+/** Core self, above the rest of the page: the persona files every conversation is built from. */
+function SelfSection({ list, onOpen }: { list: WebPersonaList; onOpen: (name: WebPersonaName) => void }) {
+  const { t } = useTranslation("study");
+  const when = useShortWhen();
+  return <section data-memory-section="self" className="mt-1 mb-6">
+    <SectionHead title={t("memory.self.title")} note={t("memory.self.note")} />
+    <CoreSelf list={list} onOpen={onOpen} when={when} />
+  </section>;
 }
 
 function Home({ overview, onOpen, onGo }: { overview: WebMemoryOverview; onOpen: (path: string) => void; onGo: (view: View) => void }) {

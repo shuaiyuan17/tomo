@@ -29,7 +29,7 @@ export async function readBootstrap(signal?: AbortSignal): Promise<WebBootstrap>
 
 /** Only a definite, pre-admission CSRF rejection may be retried. Preserve the
  * request id and epoch; an uncertain transport failure must never resubmit. */
-export async function mutate<T>(path: string, method: "POST" | "PATCH" | "DELETE", input: unknown,
+export async function mutate<T>(path: string, method: "POST" | "PUT" | "PATCH" | "DELETE", input: unknown,
   bootstrap: WebBootstrap, refresh: () => Promise<WebBootstrap>): Promise<T> {
   const send = (csrfToken: string) => api<T>(path, { method, headers: {
     "content-type": "application/json", "x-tomo-csrf": csrfToken, "x-tomo-epoch": bootstrap.epoch,

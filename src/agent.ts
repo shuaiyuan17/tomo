@@ -639,7 +639,7 @@ export class Agent {
       scopedCallerKey: (key, agentId) => this.scopedCallerKey(key, agentId),
       soleSender: (key, callId) => this.soleSender(key, callId),
       subagents: (key) => this.subagentScope(key),
-      subagentFromBefore: (key, to) => this.subagentFromBefore(key, to),
+      subagentFromBefore: (key, agentId) => this.subagentFromBefore(key, agentId),
       groupAccess: (key, groupKey, opts) => this.barredGroupAccess(key, groupKey, opts),
       noteSandboxedCall: (key, text) => this.permissionBroker.noteCall(key, text),
       handleMcpElicitation: (key, request) => this.mcpAuthPrompts.handleMcpElicitation(key, request),

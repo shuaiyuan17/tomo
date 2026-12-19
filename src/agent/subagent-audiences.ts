@@ -10,7 +10,8 @@
  * HOW AN AGENT IS RECOGNISED (checked on CLI 2.1.346, held by
  * tests/e2e/subagent-audience.e2e.ts). Each tool call of a subagent carries
  * its `agent_id`, the same one for its whole life: moved to the background,
- * resumed with SendMessage (by id or by name), resumed by a new process after a restart.
+ * resumed with SendMessage (by id; a name the CLI would also take is refused
+ * before it, cross-session-guard.ts), resumed by a new process after a restart.
  * The order of events at a start is
  *   1. PreToolUse of the launching call (`Agent`, a `Skill` that forks, `SendMessage`);
  *   2. `task_started` on the stream: that call's id and the agent's;
@@ -46,7 +47,7 @@ interface AgentEntry {
   sessionKey: string;
   agentId: string;
   audiences: string[];
-  /** The name it was started with: SendMessage takes it in place of the id. */
+  /** The name it was started with. The CLI takes it in place of the id; Tomo's SendMessage gate does not (cross-session-guard.ts), so this only says which agent a name meant. */
   name?: string;
   at: number;
 }

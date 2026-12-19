@@ -61,18 +61,30 @@ export const NOT_OWN_SUBAGENT =
   + "Other sessions are out of reach. If the work is still needed and you have no agentId for it, start a new subagent.";
 
 const text = (value: unknown): string | undefined => (typeof value === "string" && value !== "" ? value : undefined);
-const resumable = (agentType: unknown): boolean => typeof agentType !== "string" || !NOT_RESUMABLE_SUBAGENTS.has(agentType);
+/** No type given is the default agent; anything but a string naming a type the CLI can resume is not. */
+const resumable = (agentType: unknown): boolean => agentType === undefined || (typeof agentType === "string" && !NOT_RESUMABLE_SUBAGENTS.has(agentType));
 
 /** One session's resumable subagents, by id, as this process has seen the CLI start them. */
 export class OwnSubagents {
   private readonly ids = new Set<string>();
+  /** Agents seen to start that the CLI cannot resume (Explore, Plan): refused, whatever a record from before says. */
+  private readonly notResumable = new Set<string>();
 
   noteId(agentId: string): void {
-    this.ids.add(agentId);
+    if (!this.notResumable.has(agentId)) this.ids.add(agentId);
+  }
+
+  noteNotResumable(agentId: string): void {
+    this.notResumable.add(agentId);
+    this.ids.delete(agentId);
   }
 
   knows(agentId: string): boolean {
     return this.ids.has(agentId);
+  }
+
+  cannotResume(agentId: string): boolean {
+    return this.notResumable.has(agentId);
   }
 }
 
@@ -87,6 +99,7 @@ export function sendMessageTargetGate(own: OwnSubagents, fromBefore?: (agentId: 
     const to = isRecord(call.input) ? text(call.input.to) : undefined;
     if (to === undefined) return deny(NOT_OWN_SUBAGENT);
     if (to === PARENT) return call.caller?.agentId !== undefined ? ALLOW : deny(NOT_OWN_SUBAGENT);
+    if (own.cannotResume(to)) return deny(NOT_OWN_SUBAGENT);
     return own.knows(to) || knownFromBefore(fromBefore, to) ? ALLOW : deny(NOT_OWN_SUBAGENT);
   };
 }
@@ -111,7 +124,9 @@ export function ownSubagentHooks(own: OwnSubagents) {
     SubagentStart: [{
       hooks: [async (input: { agent_id?: unknown; agent_type?: unknown }) => {
         const id = text(input.agent_id);
-        if (id && resumable(input.agent_type)) own.noteId(id);
+        if (!id) return {};
+        if (resumable(input.agent_type)) own.noteId(id);
+        else own.noteNotResumable(id);
         return {};
       }],
     }],
@@ -122,7 +137,9 @@ export function ownSubagentHooks(own: OwnSubagents) {
         const response = isRecord(input.tool_response) ? input.tool_response : undefined;
         const id = response ? text(response.agentId) : undefined;
         const request = isRecord(input.tool_input) ? input.tool_input : {};
-        if (id && resumable(response?.agentType) && resumable(request.subagent_type)) own.noteId(id);
+        if (!id) return {};
+        if (resumable(response?.agentType) && resumable(request.subagent_type)) own.noteId(id);
+        else own.noteNotResumable(id);
         return {};
       }],
     }],
@@ -132,8 +149,9 @@ export function ownSubagentHooks(own: OwnSubagents) {
 /**
  * Is `agentId` a resumable subagent of the SDK conversation `sdkSessionId`:
  * is `agent-<id>.jsonl` in its `subagents/` folder, by its exact name (the
- * disk may not tell case apart), and is its meta file, when there is one, an
- * object that names no agent type the CLI cannot resume?
+ * disk may not tell case apart), and is its meta file there, an object that
+ * names no agent type the CLI cannot resume? No meta file: not known to be
+ * resumable, so no.
  */
 export function subagentTranscriptExists(sdkSessionsDir: string, sdkSessionId: string | undefined, agentId: string): boolean {
   const file = sdkSessionId ? subagentTranscriptFile(sdkSessionsDir, sdkSessionId, agentId) : undefined;
@@ -149,8 +167,8 @@ export function subagentTranscriptExists(sdkSessionsDir: string, sdkSessionId: s
     const meta = JSON.parse(readFileSync(subagentMetaFile(file), "utf8")) as unknown;
     // Only a meta file that is an object and names a type that can be resumed.
     return isRecord(meta) && resumable(meta.agentType);
-  } catch (err) {
-    // No meta file: nothing says it cannot be resumed. One that cannot be read: refused.
-    return (err as NodeJS.ErrnoException).code === "ENOENT";
+  } catch {
+    // Missing or unreadable: nothing says it can be resumed.
+    return false;
   }
 }

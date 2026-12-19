@@ -6,6 +6,7 @@ import { extractAttachments } from "../agent/text-utils.js";
 import { findFfmpeg } from "../ffmpeg.js";
 import { execWithTimeout, type ExecFn } from "./speech.js";
 import { formatTomoEvent } from "../tomo-event.js";
+import type { SendVoiceOptions } from "../channels/types.js";
 
 /**
  * VOICE IN, VOICE OUT. When the message a turn answers was spoken (a voice
@@ -106,19 +107,21 @@ const ADDRESS = new RegExp([
   // A domain followed by a path or port (github.com/x/y, example.dev:8080).
   String.raw`\b[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*\.[a-z]{2,}(?::\d+)?\/`,
   String.raw`\b[a-z0-9-]+\.[a-z]{2,}:\d+`,
-  // A bare domain on a common top-level domain (example.com, me@example.org).
+  // An email address.
+  String.raw`\b[\w.+-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+\b`,
+  // A bare domain on a common top-level domain (example.com).
   String.raw`\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:com|org|net|io|dev|app|ai|cn|edu|gov|xyz|info)\b`,
 ].join("|"), "i");
 
 /** The part of a reply worth reading aloud (see the module header); null when nothing is. */
 export function speakableText(response: string, maxSeconds = DM_MAX_SPOKEN_SECONDS): string | null {
-  let text = extractAttachments(response).cleanText;
+  // Fenced code blocks (``` or ~~~), whole, also inside a quote or a list
+  // (the same openings speaksWhole sees). Not a line that only looks like
+  // one (`~~~yay~~~`: the run comes again on the line). First, so a table
+  // inside a code block is not taken for one in the prose.
+  let text = extractAttachments(response).cleanText.replace(FENCED_BLOCK, " ");
   const hasTable = TABLE_DELIMITER.test(text);
   text = text
-    // Fenced code blocks (``` or ~~~), whole, also inside a quote or a list
-    // (the same openings speaksWhole sees). Not a line that only looks like
-    // one (`~~~yay~~~`: the run comes again on the line).
-    .replace(FENCED_BLOCK, " ")
     // Table rows, with or without outer pipes, when there is a table (a
     // delimiter row): a lone `|x|` is read.
     .replace(/^.*\|.*$/gm, (row) => (hasTable ? " " : row))
@@ -333,7 +336,7 @@ export class SayVoiceSynthesizer implements VoiceSynthesizer {
 
 /** Where a voice reply goes: a channel that can send one, and the chat. */
 export interface VoiceReplyTarget {
-  channel: { name: string; sendVoice?(chatId: string, audioPath: string, options?: { toOggOpus?: (m4aPath: string) => Promise<string | null> }): Promise<void> };
+  channel: { name: string; sendVoice?(chatId: string, audioPath: string, options?: SendVoiceOptions): Promise<void> };
   chatId: string;
   isGroup: boolean;
 }
@@ -345,10 +348,12 @@ export interface VoiceReplyTarget {
 export const VOICE_BLOCK_SYNTH_TIMEOUT_MS = 20_000;
 
 /**
- * `synthTimeoutMs`: give up on the voice (null) when it is not made in time;
- * the audio made later is deleted, never sent.
+ * `synthTimeoutMs`: give up on the voice (null) when it is not made in time
+ * (the synthesis and any Ogg/Opus copy); the audio made later is deleted,
+ * never sent. `shouldSend`: whether it is still wanted, asked while it is
+ * made and right before the upload; false sends nothing (null).
  */
-export interface VoiceReplyOptions { synthTimeoutMs?: number }
+export interface VoiceReplyOptions { synthTimeoutMs?: number; shouldSend?: () => boolean }
 
 /**
  * Speak `response` into `target` (see the module header). Never throws; the
@@ -402,22 +407,38 @@ export function voiceReplyAlone(voice: VoiceReplySettings, target: VoiceReplyTar
     && voiceReplyAllowed(voice, false) && !voice.replyTextToo;
 }
 
-/** `making`'s result, or null when it takes longer than `ms`; a file it makes later is deleted. */
-async function withinTime(making: Promise<string | null>, ms: number): Promise<string | null> {
+/**
+ * `making`'s result, or null when it is not there within `ms` or
+ * `shouldSend` turns false first (checked every {@link GIVE_UP_POLL_MS}, so a
+ * reply given up on does not wait out the cap). A file it makes later is
+ * deleted.
+ */
+async function withinTime(making: Promise<string | null>, ms: number, shouldSend: () => boolean = () => true): Promise<string | null> {
   let late = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
-  const timeout = new Promise<null>((resolve) => { timer = setTimeout(() => { late = true; resolve(null); }, ms); });
+  let poll: ReturnType<typeof setInterval> | undefined;
+  const timeout = new Promise<null>((resolve) => {
+    const giveUp = (): void => { late = true; resolve(null); };
+    timer = setTimeout(giveUp, Math.max(0, ms));
+    timer.unref?.();
+    poll = setInterval(() => { if (!shouldSend()) giveUp(); }, GIVE_UP_POLL_MS);
+    poll.unref?.();
+  });
   void making.then((path) => {
     if (late && path) void rm(path, { force: true }).catch(() => undefined);
   });
   try {
-    const audio = await Promise.race([making, timeout]);
-    if (audio === null && late) log.warn({ ms }, "Voice reply not made in time; the text goes out instead");
-    return audio;
+    const result = await Promise.race([making, timeout]);
+    if (result === null && late) log.warn({ ms }, "Voice reply not made in time or no longer wanted");
+    return result;
   } finally {
     clearTimeout(timer);
+    clearInterval(poll);
   }
 }
+
+/** How often a voice reply being made asks whether it is still wanted. */
+const GIVE_UP_POLL_MS = 250;
 
 export function createVoiceReplier(synth: VoiceSynthesizer, settings: () => VoiceReplySettings): VoiceReplier {
   const replier: VoiceReplier = async (target, response, options) => {
@@ -431,10 +452,22 @@ export function createVoiceReplier(synth: VoiceSynthesizer, settings: () => Voic
       log.warn({ err }, "Voice reply not made");
       return null;
     });
-    const audio = options?.synthTimeoutMs === undefined ? await making : await withinTime(making, options.synthTimeoutMs);
+    // The cap covers the whole making: the synthesis and, for a channel that
+    // wants it, the Ogg/Opus copy (past the cap the M4A goes as it is).
+    const deadline = options?.synthTimeoutMs === undefined ? undefined : started + options.synthTimeoutMs;
+    const shouldSend = options?.shouldSend ?? (() => true);
+    const audio = deadline === undefined ? await making : await withinTime(making, deadline - Date.now(), shouldSend);
     if (!audio) return null;
+    // Given up on while it was made (the block's budget, the turn's end): not sent.
+    if (!shouldSend()) {
+      await rm(audio, { force: true }).catch(() => undefined);
+      log.info({ channel: target.channel.name }, "Voice reply no longer wanted; not sent");
+      return null;
+    }
+    const toOggOpus = (path: string): Promise<string | null> =>
+      deadline === undefined ? synth.toOggOpus(path) : withinTime(synth.toOggOpus(path), deadline - Date.now(), shouldSend);
     try {
-      await target.channel.sendVoice(target.chatId, audio, { toOggOpus: (path) => synth.toOggOpus(path) });
+      await target.channel.sendVoice(target.chatId, audio, { toOggOpus, ...(options?.shouldSend ? { shouldSend: options.shouldSend } : {}) });
       log.info({ channel: target.channel.name, locale, chars: text.length, ms: Date.now() - started }, "Sent voice reply");
       return audio;
     } catch (err) {

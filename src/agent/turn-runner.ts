@@ -136,10 +136,11 @@ export interface ReplyTurnDelivery {
   /**
    * Voice in, voice out (src/voice/reply.ts). `spoken`: the message this turn
    * answers was a voice note, so the reply is spoken too: block by block in
-   * place of the text in a private chat (`voiceReplyAlone`, makeBlockSink),
-   * otherwise after the text, once the turn is over (runDelivery). A message steered into the turn takes that
-   * over (ReplyContext.voice): the combined answer is spoken when the latest
-   * message it answers was. `group`: where the reply lands is a group (false
+   * place of the text in a private chat (`voiceReplyAlone`, deliverBlock),
+   * otherwise after the text, once the turn is over (runDelivery). A message
+   * steered into the turn takes that over (ReplyContext.voice): from then on
+   * each block (in a private chat), or the combined answer (otherwise), is
+   * spoken when the latest message it answers was. `group`: where the reply lands is a group (false
    * for a summoned group's turn, which answers in the owner's DM). It picks
    * the gate (`voice.replyInGroups` for a group, `voice.reply` otherwise;
    * `voiceReplyAllowed`) and the shorter spoken cap.
@@ -1196,14 +1197,17 @@ export class TurnRunner {
       // the block's entry. No voice (not made in time, not sent): the text,
       // unless the block was given up on meanwhile.
       if (maySpeak && speakAlone(outgoing)) {
+        // Not once the block is given up on (its budget, the turn's end:
+        // a /rewind, /new, shutdown): neither the voice nor, below, the text.
+        const wanted = (): boolean => !ended && slot.isOpen();
         const audio = await this.deps.voiceReply!(
-          { channel: reply!.channel, chatId: reply!.chatId, isGroup: false }, outgoing, { synthTimeoutMs: VOICE_BLOCK_SYNTH_TIMEOUT_MS });
+          { channel: reply!.channel, chatId: reply!.chatId, isGroup: false }, outgoing, { synthTimeoutMs: VOICE_BLOCK_SYNTH_TIMEOUT_MS, shouldSend: wanted });
+        if (!wanted()) return false;
         if (audio) {
           spoken.push(audio);
           slot.settle(deliveredEntry(block, undefined));
           return true;
         }
-        if (ended || !slot.isOpen()) return false;
       }
       let delivered = false;
       try {

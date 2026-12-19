@@ -3,6 +3,7 @@ import type { Channel, OutgoingMessage } from "../src/channels/types.js";
 import { DeliveryPipeline } from "../src/agent/delivery-pipeline.js";
 import { isSilentReply } from "../src/agent/text-utils.js";
 import { TurnRunner, type RunWithRetryRequest, type TurnRunnerDeps, type TurnSpec } from "../src/agent/turn-runner.js";
+import { SdkResultError, TurnInterruptedError } from "../src/agent/sdk-result.js";
 import { VOICE_BLOCK_SYNTH_TIMEOUT_MS, type VoiceReplyOptions } from "../src/voice/reply.js";
 
 vi.mock("../src/logger.js", () => ({ log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() } }));
@@ -36,6 +37,8 @@ interface Options {
   run?: (req: RunWithRetryRequest) => Promise<string>;
   /** What the voice replier returns for a text (null: not made or not sent). */
   audio?: (text: string) => string | null;
+  /** Awaited while the voice is being made; the replier then honours shouldSend, as the real one does. */
+  making?: Promise<void>;
   /** voice.replyTextToo off (true, the default) or on (false). */
   alone?: boolean;
   group?: boolean;
@@ -63,6 +66,10 @@ async function turn(options: Options = {}) {
     delivery: new DeliveryPipeline({ queuePendingErrorNote: () => {} }),
     voiceReply: async (_target, text, opts) => {
       voiceOptions.push(opts);
+      if (options.making) {
+        await options.making;
+        if (opts?.shouldSend && !opts.shouldSend()) { channel.events.push(`given up: ${text}`); return null; }
+      }
       const audio = options.audio ? options.audio(text) : `/voice/${++n}.m4a`;
       channel.events.push(audio ? `voice: ${text}` : `no voice: ${text}`);
       return audio;
@@ -90,7 +97,7 @@ describe("voice instead of text in a private chat, block by block", () => {
 
   it("caps the voice's making well inside the block's delivery budget", async () => {
     const t = await turn();
-    expect(t.voiceOptions).toEqual([{ synthTimeoutMs: VOICE_BLOCK_SYNTH_TIMEOUT_MS }]);
+    expect(t.voiceOptions).toEqual([{ synthTimeoutMs: VOICE_BLOCK_SYNTH_TIMEOUT_MS, shouldSend: expect.any(Function) }]);
     expect(VOICE_BLOCK_SYNTH_TIMEOUT_MS).toBeLessThanOrEqual(20_000);
   });
 
@@ -168,4 +175,57 @@ describe("voice instead of text in a private chat, block by block", () => {
     const t = await turn({ spoken: false });
     expect(t.events).toEqual(["text: Sure, merging it now."]);
   });
+
+  it("a block given up on while its voice is made (its budget) sends neither the voice nor the text", async () => {
+    let made!: () => void;
+    const making = new Promise<void>((r) => { made = r; });
+    let shipping: Promise<void> | undefined;
+    const t = await turn({
+      making,
+      run: async (req) => {
+        shipping = req.onBlock?.("Sure, merging it now.");
+        await new Promise((r) => setTimeout(r, 5));
+        req.onBlockAbandoned?.();
+        made();
+        await shipping;
+        return "Sure, merging it now.";
+      },
+    });
+    expect(t.events).toEqual(["given up: Sure, merging it now."]);
+    expect(t.texts).toEqual([]);
+    expect(t.transcript.join("\n")).not.toContain("MEDIA:");
+  });
+
+  it("a turn stopped (/rewind, /new) while a block's voice is made sends neither the voice nor the text", async () => {
+    let made!: () => void;
+    const making = new Promise<void>((r) => { made = r; });
+    let shipping: Promise<void> | undefined;
+    const t = await turn({
+      making,
+      run: async (req) => {
+        shipping = req.onBlock?.("Sure, merging it now.");
+        await new Promise((r) => setTimeout(r, 5));
+        throw new TurnInterruptedError();
+      },
+    });
+    made();
+    await shipping;
+    expect(t.result).toBe(false);
+    expect(t.events).toEqual(["given up: Sure, merging it now."]);
+    expect(t.texts).toEqual([]);
+  });
+
+  it("a turn that fails after a block went out as voice keeps that block's text and audio in the transcript, then says the error", async () => {
+    const t = await turn({
+      run: async (req) => {
+        await req.onBlock?.("Checking.");
+        throw new SdkResultError("boom", "error_during_execution");
+      },
+    });
+    expect(t.result).toBe(false);
+    expect(t.events[0]).toBe("voice: Checking.");
+    expect(t.texts.join("\n")).toContain("boom");
+    expect(t.transcript.slice(0, 2)).toEqual(["Checking.", "MEDIA:/voice/1.m4a"]);
+  });
 });
+

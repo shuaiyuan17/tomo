@@ -228,6 +228,17 @@ export function markNothingSent<T>(err: T): T {
   return err;
 }
 
+/**
+ * `toOggOpus`: an Ogg/Opus copy of the file, for a channel that wants one
+ * (null: cannot). `shouldSend`: asked after any conversion, right before the
+ * upload; false makes the channel throw with nothing sent (the reply was
+ * given up on meanwhile).
+ */
+export interface SendVoiceOptions {
+  toOggOpus?: (m4aPath: string) => Promise<string | null>;
+  shouldSend?: () => boolean;
+}
+
 /** Did the channel vouch that the failed `send()` put nothing on the wire? */
 export function isNothingSent(err: unknown): boolean {
   return err !== null && typeof err === "object" && (err as Record<symbol, unknown>)[NOTHING_SENT] === true;
@@ -490,7 +501,7 @@ export interface Channel {
    * converts the file for a channel that wants Ogg/Opus (null: cannot).
    * Throws when nothing could be sent.
    */
-  sendVoice?(chatId: string, audioPath: string, options?: { toOggOpus?: (m4aPath: string) => Promise<string | null> }): Promise<void>;
+  sendVoice?(chatId: string, audioPath: string, options?: SendVoiceOptions): Promise<void>;
 
   /** Rename a group chat/conversation, if supported by the channel. */
   setChatTitle?(chatId: string, title: string): Promise<void>;

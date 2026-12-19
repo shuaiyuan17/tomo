@@ -1420,6 +1420,10 @@ describe("TelegramChannel voice replies", () => {
       await channel.sendVoice("42", m4a, { toOggOpus: async () => null });
       expect(sent).toEqual([ogg, m4a]);
       await expect(channel.sendVoice("42", join(dir, "gone.m4a"))).rejects.toThrow("Attachment file not found");
+      // Given up on while it was converted: nothing uploaded, and the caller told.
+      let wanted = true;
+      await expect(channel.sendVoice("42", m4a, { toOggOpus: async () => { wanted = false; return ogg; }, shouldSend: () => wanted })).rejects.toThrow("no longer wanted");
+      expect(sent).toEqual([ogg, m4a]);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

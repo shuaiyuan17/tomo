@@ -18,6 +18,7 @@ vi.mock("../web/src/api.js", async (importOriginal) => ({
   api: (_path: string, init?: { signal?: AbortSignal }) => { asked++; return answer(init?.signal); },
 }));
 const { Machine } = await import("../web/src/study-machine.js");
+const { POLL_DEADLINE_MS } = await import("../web/src/study-data.js");
 const { bytes, duration, sortProcesses, traces, volumePercent } = await import("../web/src/machine.js");
 const { i18n } = await import("../web/src/i18n/index.js");
 
@@ -75,7 +76,7 @@ describe("the Machine page", () => {
     await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
     expect(asked).toBe(2);
     answer = async () => ({ ...machineFixture(NOW), cpu: { percent: 7, cores: 10 } });
-    await act(async () => { await vi.advanceTimersByTimeAsync(20_000); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(POLL_DEADLINE_MS + 5_000); });
     expect(host.querySelector('[data-testid="machine-cpu"]')!.textContent).toBe("7%");
   });
 

@@ -1921,6 +1921,8 @@ export class LiveSessionManager {
   private async createOpencodeSession(key: string, generation: number, model: ModelRef): Promise<RuntimeSession> {
     const opencode = this.deps.opencode!;
     const linkedId = opencode.resumeId(key);
+    // As on the Claude branch: the tool list built below follows the same config.
+    const groupTasks = this.deps.groupTasksOn?.(key);
     const runtime = await opencode.runtime(key);
     let promptContext: PromptContextLines | undefined;
     const group = this.deps.buildGroupContext(key);
@@ -1972,6 +1974,7 @@ export class LiveSessionManager {
     const published = this.publishOrDiscard(key, session, generation, linkedId, () => {
       this.runtimeOf.set(session, "opencode");
       if (promptContext) this.promptContext.set(session, promptContext);
+      if (groupTasks !== undefined) this.groupTasksGiven.set(session, groupTasks);
       // What the key's last Claude session had mounted is not this session's.
       this.externalMcpServersBySession.delete(key);
       this.mcpServerConfigsBySession.delete(key);

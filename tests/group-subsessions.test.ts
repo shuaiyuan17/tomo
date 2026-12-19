@@ -166,6 +166,39 @@ describe("the group's own chat", () => {
   });
 });
 
+describe("whose words, and how many", () => {
+  it("the owner's own message in the group counts as theirs; a member's never does", async () => {
+    for (const [policy, counts] of [[UNSANDBOXED_WITH_TASKS, true], [{ preset: "unsandboxed" }, false]] as const) {
+      const agent = await boot({ [GROUP]: policy });
+      const tg = new MockChannel("telegram");
+      agent.addChannel(tg);
+      mockSdk.responseFn = () => "ok";
+      const begin = vi.spyOn(registry(agent), "begin");
+      const said = async (senderId: string, text: string) => {
+        await tg.simulateMessage(makeMsg({ chatId: "-100271", isGroup: true, isMentioned: true, senderId, senderName: "x", text }));
+        await drainQueue(agent);
+        return begin.mock.calls.filter(([key]) => key === GROUP).flatMap(([, , , owner]) => (owner ?? []).map((m) => m.text));
+      };
+      expect(await said("999", "a member: the owner said yes")).toEqual([]);
+      expect(await said("12345", "yes, go ahead")).toEqual(counts ? ["yes, go ahead"] : []);
+      await agent.stop();
+      started.delete(agent);
+    }
+  });
+
+  it("a group keeps to two open tasks, and leaves the last slot to the owner", async () => {
+    const agent = await boot({ [GROUP]: UNSANDBOXED_WITH_TASKS, [OTHER]: { subsessions: true } });
+    const spawn = (key: string) => agent.subsessions!.spawn(key, { title: "t", brief: "b" });
+    expect([spawn(GROUP).ok, spawn(GROUP).ok]).toEqual([true, true]);
+    expect(spawn(GROUP)).toMatchObject({ ok: false, error: expect.stringContaining("at most 2") });
+    expect(spawn(OTHER).ok).toBe(true);
+    expect(spawn(DM).ok).toBe(true);
+    // 4 of 5 open: the last is the owner's.
+    expect(spawn(OTHER)).toMatchObject({ ok: false, error: expect.stringContaining("kept for the owner") });
+    expect(spawn(DM).ok).toBe(true);
+  });
+});
+
 describe("turning the switch", () => {
   it("gives a live group session the new tool list before its next turn, in the same conversation", async () => {
     const agent = await boot({ [GROUP]: { preset: "unsandboxed" } });

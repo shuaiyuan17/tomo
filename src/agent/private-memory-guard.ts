@@ -300,8 +300,9 @@ export function privateMemoryGate(
   /** On a sub-session: the group whose memory folder is the task's own (its
    *  parent group; undefined: none). A task key names no group, so on a
    *  group-scoped task's turn this, not the session key, decides the own
-   *  folder. The access is still looked up under the session key: a
-   *  group's extras and `unsandboxed` do not pass to its tasks. */
+   *  folder. The access is still looked up under the session key
+   *  (`Agent.barredGroupAccess` → `taskAccess`): a group's extras and
+   *  `unsandboxed` pass to its tasks only while it has `subsessions` on. */
   taskGroup?: { key: string | undefined },
 ): ToolGate {
   const ctx = { cwd: config.workspaceDir, memoryDir: MEMORY_DIR, privateDir: PRIVATE_MEMORY_DIR };

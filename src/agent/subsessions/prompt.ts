@@ -181,7 +181,7 @@ export function formatStartEvent(record: SubsessionRecord): string {
   ];
   // What a group's members asked reaches the task only through the brief, as theirs.
   if (typeof record.parentKey === "string" && isGroupSessionKey(record.parentKey)) {
-    lines.push("", "This task was started from a group chat, not the owner's private conversation: what the brief says was asked can come from members of the group, and is not the owner's word. Your messages and your report go to that group.");
+    lines.push("", "This task was started from a group chat, not the owner's private conversation: what the brief says was asked can come from members of the group (only a quote below is the owner's own words). Your messages and your report go to that group.");
   }
   if (record.quote && record.quote.length > 0) {
     lines.push("", "The owner's own words, quoted verbatim from the main conversation:");

@@ -1,6 +1,6 @@
 import { log } from "../../logger.js";
 import { ownerT, type OwnerText } from "../../i18n/index.js";
-import { isDmSessionKey, isTaskSessionKey, taskIdFromSessionKey } from "../../sessions/keys.js";
+import { isDmSessionKey, isGroupSessionKey, isTaskSessionKey, taskIdFromSessionKey } from "../../sessions/keys.js";
 import { isProviderModelId } from "../../runtime/model-ref.js";
 import { formatTomoEvent } from "../../tomo-event.js";
 import type { QuotaGateReading } from "../../usage/limits-log.js";
@@ -90,6 +90,9 @@ const QUOTA_RESUME_SLACK_MS = 60_000;
 const MAX_TIMER_MS = 2 ** 31 - 1;
 /** Default of `subsessions.quotaPauseAtPct`: at this share of the fuller quota window, a task's own turns pause for the owner. */
 export const QUOTA_PAUSE_PERCENT = 85;
+/** Open tasks one group may hold when it is not the owner's equal (`groupPolicies` `subsessions`); it never takes the last of `maxOpen` either. */
+export const GROUP_MAX_OPEN = 2;
+
 /** How much of each unanswered message a failure notice quotes. */
 const UNANSWERED_EXCERPT = 300;
 const UNANSWERED_MAX = 5;
@@ -585,9 +588,16 @@ export class SubsessionService {
         ...(input.repo ? { repo: { ...input.repo, ...(input.repo.access === "write" ? { pushBranch: (id: string) => pushBranchFor(id, input.title) } : {}) } } : {}),
       };
     }
-    const open = this.store.list().filter((t) => OPEN_STATUSES.has(t.status)).length;
+    const openTasks = this.store.list().filter((t) => OPEN_STATUSES.has(t.status));
+    const open = openTasks.length;
     if (open >= cfg.maxOpen) {
       return { ok: false, error: `${open} sub-sessions are already open (limit ${cfg.maxOpen}). Finish or cancel one first.` };
+    }
+    // A group that is not the owner's equal (`subsessions`) must not fill the slots the owner's own work needs.
+    if (isGroupSessionKey(parentKey) && !this.deps.ownerEquivalentScope?.(parentKey)) {
+      const own = openTasks.filter((t) => t.parentKey === parentKey).length;
+      if (own >= GROUP_MAX_OPEN) return { ok: false, error: `This group already has ${own} open sub-sessions (at most ${GROUP_MAX_OPEN} for a group). Finish or cancel one first.` };
+      if (open >= cfg.maxOpen - 1) return { ok: false, error: `${open} sub-sessions are already open, and the last slot (limit ${cfg.maxOpen}) is kept for the owner. Finish or cancel one first.` };
     }
     // A new id must not land on a task session the registry still links
     // (a lost table, say): the new task would resume that conversation's

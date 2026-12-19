@@ -3405,9 +3405,11 @@ export class Agent {
         audiences,
         origins: items.map((it) => ({ channelName: it.channel.name, chatId: it.message.chatId })),
         ...(isDm ? { ownerMessages: items.filter((it) => !isGroupItem(it)).map((it) => ownerTurnMessage(it.channel, it.message)) } : {}),
-        // A `groupFullAccess` group's chat is the owner's equal: the owner's own
-        // messages there count as their words (task_message attach_owner_message).
-        ...(!isDm && resolveGroupPolicy(key, config).own.ownerEquivalent
+        // In a group whose chat has the sub-session tools (the owner's equal, or
+        // `subsessions` on), the owner's own messages there count as their words
+        // (task_message attach_owner_message): that is who sent them, not access.
+        // A member's never do.
+        ...(!isDm && resolveGroupPolicy(key, config).tasks
           ? { ownerMessages: items.filter((it) => this.router.isOwnerSender(it.channel.name, it.message.senderId)).map((it) => ownerTurnMessage(it.channel, it.message)) }
           : {}),
         onSharedPromptUnavailable: () => {

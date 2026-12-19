@@ -127,9 +127,7 @@ export function toolActivity(name: string, input: Record<string, unknown>): Tool
     }
     case "react_to_message": {
       const target = line(input.target); const reaction = line(input.reaction);
-      // Where it reacted and to which message (`match`), so the chat can put the emoji on that bubble.
-      return target && reaction ? { kind: tool, target, ...destination(target), reaction, ...(input.remove === true ? { remove: true } : {}),
-        ...optional("match", line(input.match)) } : undefined;
+      return target && reaction ? { kind: tool, target, reaction, ...(input.remove === true ? { remove: true } : {}) } : undefined;
     }
     case "edit_message": case "unsend_message": {
       const target = line(input.target);
@@ -287,6 +285,17 @@ const count = (n: number): ToolOutcome => ({ count: n });
  * returned normally but nothing happened (a note held for the owner's word, a
  * job not found, a pet asleep); its value is the tool's own sentence.
  */
+/** react_to_message's `Target: {"channel","at","text"}` line (src/mcp/internal-server.ts), read strictly: anything off is none. */
+function reactedTarget(text: string): ToolOutcome["reacted"] {
+  const found = /^Target: (\{.*\})$/m.exec(text);
+  if (!found) return undefined;
+  try {
+    const { channel, at, text: said } = JSON.parse(found[1]) as Record<string, unknown>;
+    if (typeof channel !== "string" || !/^[a-z]{1,32}$/.test(channel) || typeof at !== "number" || !Number.isFinite(at) || typeof said !== "string") return undefined;
+    return { channel, at, text: clean(said, ACTIVITY_LINE_LIMIT).text };
+  } catch { return undefined; }
+}
+
 export function toolOutcome(name: string, output: string): ToolOutcome | undefined {
   const tool = internalToolName(name);
   if (!tool) return undefined;
@@ -317,7 +326,12 @@ export function toolOutcome(name: string, output: string): ToolOutcome | undefin
     case "send_message":
       if (((m = /^OK \((direct|delegate)\)\.(?: (.+))?$/s.exec(text)))) return m[2] ? { note: clean(m[2].replace(/\s+/g, " "), ACTIVITY_LINE_LIMIT).text } : {};
       return undefined;
-    case "react_to_message": case "edit_message": case "unsend_message": case "rename_group_chat":
+    case "react_to_message": {
+      if (!/^OK\./.test(text)) return undefined;
+      const reacted = reactedTarget(text);
+      return reacted ? { reacted } : {};
+    }
+    case "edit_message": case "unsend_message": case "rename_group_chat":
       return /^OK\./.test(text) ? {} : undefined;
     case "todo_add":
       return ((m = new RegExp(`^Added (${TODO_ID}) `).exec(text))) ? { id: m[1], ...todoLine(first.slice("Added ".length)) } : undefined;

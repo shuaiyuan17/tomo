@@ -17,7 +17,7 @@ import { dayDividers, metaShown, previousShown, type MetaStamp } from "./message
 
 import { useAppeared, useWaitShown } from "./motion.js";
 import { awaitingOwner, pendingUserMessages, recordedReplyIds } from "./pending.js";
-import { agentReactCalls, reactionState, type ShownReaction } from "./reactions.js";
+import { agentReactCalls, reactionState, sameReactCalls, type AgentReactCall, type ShownReaction } from "./reactions.js";
 import { dropSentPreviews } from "./sent-pictures.js";
 import { useSettledHistory } from "./settled-history.js";
 import { ToolsUnreadableNote, TurnBlock } from "./tool-calls.js";
@@ -218,9 +218,14 @@ export const Conversation = memo(function Conversation({ store, agent, session, 
   // Who reacted to what: recorded tapbacks, this page's pending ones, and Tomo's (kept by the daemon).
   // Short quotes are matched for sure only once the whole history is loaded (an older "OK" may be the one).
   const complete = !history.nextCursor;
-  // Tomo's reactions on other channels' messages are read from its react_to_message calls here.
-  const reactCalls = useMemo(() => agentReactCalls(tools.items.filter((item) => (item.ts ?? -1) >= toolsCutoff),
-    (activity) => activity.targetId === sessionId || (ownerConversation && !!activity.toOwner)), [tools.items, toolsCutoff, sessionId, ownerConversation]);
+  // Tomo's reactions on other channels' messages are read from its react_to_message calls here. The same calls
+  // keep the same list, so a poll that brings other tool calls recomputes none of the reactions.
+  const lastReactCalls = useRef<AgentReactCall[]>([]);
+  const reactCalls = useMemo(() => {
+    const next = agentReactCalls(tools.items);
+    if (!sameReactCalls(lastReactCalls.current, next)) lastReactCalls.current = next;
+    return lastReactCalls.current;
+  }, [tools.items]);
   const { pilled, reactions } = useMemo(() => reactionState(history.messages, pendingWithoutSent, webReactions, group, complete, reactCalls),
     [history.messages, pendingWithoutSent, webReactions, group, complete, reactCalls]);
   // The recorded messages that show nothing (a tapback its pill says, a silence), by index.

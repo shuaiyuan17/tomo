@@ -297,8 +297,13 @@ export function buildTomoInternalTools(agent: Agent, callerSessionKey: string): 
         const result = await agent.reactToMessage(target, reaction, remove, match);
 
         if (result.ok) {
+          // `Target:` names the message for the chat views (src/web/activity.ts toolOutcome), which show the
+          // reaction on it. Only for a message in this conversation's own transcript: another one's words
+          // never come back into this one (a group reacting in the owner's chat learns nothing of it).
+          const reacted = result.reacted?.session === callerSessionKey ? result.reacted : undefined;
+          const target = reacted ? `\nTarget: ${JSON.stringify({ channel: reacted.channel, at: reacted.at, text: reacted.text })}` : "";
           return {
-            content: [{ type: "text" as const, text: remove ? "OK. Reaction removed." : "OK. Reaction sent." }],
+            content: [{ type: "text" as const, text: (remove ? "OK. Reaction removed." : "OK. Reaction sent.") + target }],
           };
         }
         return {

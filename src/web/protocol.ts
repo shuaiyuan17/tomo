@@ -316,8 +316,7 @@ export type ToolActivity =
   /** `toOwner`: to the owner's own conversation; `targetId`: the WebSession.id of the conversation it went to. */
   | { kind: "send_message"; target: string; toOwner?: true; targetId?: string; mode: "direct" | "delegate"; text: string; textTruncated?: true; chars: number; media?: string[]; stickers?: number;
     replyTo?: string; effect?: string }
-  /** `match`: the text it looked for (absent: the latest inbound message). `toOwner` / `targetId` as on send_message. */
-  | { kind: "react_to_message"; target: string; toOwner?: true; targetId?: string; reaction: string; remove?: true; match?: string }
+  | { kind: "react_to_message"; target: string; reaction: string; remove?: true }
   | { kind: "edit_message" | "unsend_message"; target: string }
   | { kind: "rename_group_chat"; target: string; title: string }
   | { kind: "list_sessions" | "schedule_list" | "home_check" | "list_people" | "pet_status" }
@@ -370,6 +369,12 @@ export interface ToolOutcome {
   firesOnce?: true;
   /** request_credential: the channel the owner was asked on. */
   channel?: string;
+  /**
+   * react_to_message: the message of this conversation it went on, as the daemon picked it (absent: older
+   * records, or one that came in before tomo started): its channel, its `timestamp` in the transcript, and
+   * the start of its text. A client shows the reaction on the one message that has all three, or nowhere.
+   */
+  reacted?: { channel: string; at: number; text: string };
 }
 /** One entry of a subagent's transcript, as the read-only task view shows it. */
 export type SubagentItem =

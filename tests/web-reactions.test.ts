@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { agentReactCalls, collectReactions, reactionState } from "../web/src/reactions.js";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { agentReactCalls, collectReactions, reactionState, sameReactCalls } from "../web/src/reactions.js";
 import { parseHistory, rowHidden } from "../web/src/conversation-rows.js";
 import { formatReactionMarker } from "../src/channels/text-utils.js";
 import type { HistoryMessage, SubagentItem, WebRequest } from "../src/web/protocol.js";
@@ -30,43 +32,79 @@ describe("collectReactions", () => {
   });
 });
 
-describe("Tomo's reactions on another channel's messages, from its react_to_message calls", () => {
-  const im = (id: string, role: HistoryMessage["role"], content: string): HistoryMessage => msg(id, role, content, { channel: "imessage" });
-  const react = (id: string, ts: number, activity: Record<string, unknown>, isError = false): SubagentItem[] => [
+describe("Tomo's reactions on another channel's messages, from the message the daemon named", () => {
+  const im = (id: string, role: HistoryMessage["role"], content: string, extra: Partial<HistoryMessage> = {}): HistoryMessage =>
+    msg(id, role, content, { channel: "imessage", ...extra });
+  /** A react_to_message call and its result, naming the message by channel, timestamp and text (as the daemon does). */
+  const react = (id: string, ts: number, target: { channel?: string; at: number; text: string } | null, activity: Record<string, unknown> = {}, isError = false): SubagentItem[] => [
     { kind: "tool", id: `t${id}`, toolUseId: id, name: "mcp__tomo-internal__react_to_message", summary: "", input: "{}", inputTruncated: false, ts,
-      activity: { kind: "react_to_message", target: "dm:owner", toOwner: true, reaction: "like", ...activity } } as SubagentItem,
-    { kind: "result", id: `r${id}`, toolUseId: id, output: isError ? "react_to_message failed: x" : "OK. Reaction sent.", truncated: false, isError, ts: ts + 1 },
+      activity: { kind: "react_to_message", target: "dm:owner", reaction: "like", ...activity } } as SubagentItem,
+    { kind: "result", id: `r${id}`, toolUseId: id, output: "", truncated: false, isError, ts: ts + 1,
+      ...(target && !isError ? { outcome: { reacted: { channel: "imessage", ...target } } } : {}) } as SubagentItem,
   ];
-  const here = (a: { toOwner?: true }) => !!a.toOwner;
-  const shownFor = (history: HistoryMessage[], items: SubagentItem[]) => reactionState(history, [], {}, false, true, agentReactCalls(items, here)).reactions;
+  const shownFor = (history: HistoryMessage[], items: SubagentItem[]) => reactionState(history, [], {}, false, true, agentReactCalls(items)).reactions;
+  const agent = (kind: string) => [{ from: "agent", reaction: expect.objectContaining({ kind }) }];
 
-  it("an iMessage 'ok' that Tomo only liked: the 👍 is on its bubble and the silence after it shows nothing", () => {
+  it("an iMessage 'ok' that Tomo only liked: the 👍 is on its bubble, and the silence after it shows nothing", () => {
     const history = [im("100", "assistant", "Deployed."), im("200", "user", "ok"), im("400", "assistant", "NO_REPLY")];
-    expect(shownFor(history, react("x", 300, {})).get("200")).toEqual([{ from: "agent", reaction: expect.objectContaining({ kind: "like", emoji: "👍" }) }]);
+    expect(shownFor(history, react("x", 300, { at: 200, text: "ok" })).get("200")).toEqual([{ from: "agent", reaction: expect.objectContaining({ kind: "like", emoji: "👍" }) }]);
     expect(rowHidden("assistant", parseHistory(history)[2].parsed, false, false)).toBe(true);
   });
 
-  it("`match` picks the newest inbound message holding it; a tapback or Tomo's own text is never the target", () => {
-    const history = [im("100", "user", "ship the build"), im("200", "assistant", "ship the build too?"), im("300", "user", "thanks"),
-      im("400", "user", formatReactionMarker("love", "ship the build too?"))];
-    const shown = shownFor(history, react("x", 500, { match: "SHIP", reaction: "love" }));
-    expect(shown.get("100")).toEqual([{ from: "agent", reaction: expect.objectContaining({ kind: "love" }) }]);
-    // Without match: the latest inbound message, skipping the owner's tapback.
-    expect(shownFor(history, react("y", 500, {})).get("300")?.[0].from).toBe("agent");
+  it("a group line (its sender in front) and a summoned one are found by their channel, time and words", () => {
+    const history = [im("200", "user", "Alice ✨ (Alice Example): see you at 8"), im("300", "user", "[group Family] Bob: dinner?")];
+    expect(shownFor(history, react("x", 400, { at: 200, text: "see you at 8" })).get("200")).toEqual(agent("like"));
+    expect(shownFor(history, react("y", 400, { at: 300, text: "dinner?" })).get("300")).toEqual(agent("like"));
   });
 
-  it("the latest call wins, a removal takes it back, failed calls and other chats' calls count for nothing", () => {
+  it("the channel and time must both fit: the same words on another channel, or at another time, get nothing", () => {
+    const history = [msg("200", "user", "ok", { channel: "telegram" }), im("250", "user", "ok")];
+    const shown = shownFor(history, react("x", 300, { at: 250, text: "ok" }));
+    expect(shown.get("250")).toEqual(agent("like"));
+    expect(shown.get("200")).toBeUndefined();
+    expect(shownFor(history, react("y", 300, { channel: "telegram", at: 250, text: "ok" })).size).toBe(0);
+    // Not loaded (an old message the call matched), or words that do not fit: no pill, no error.
+    expect(shownFor(history, react("z", 300, { at: 5, text: "ok" })).size).toBe(0);
+    expect(shownFor(history, react("w", 300, { at: 250, text: "something else" })).size).toBe(0);
+  });
+
+  it("whatever the call named as its target (a bare handle, an identity), the message is the one the daemon named", () => {
+    const history = [im("200", "user", "ok")];
+    expect(shownFor(history, react("x", 300, { at: 200, text: "ok" }, { target: "imessage:+15550100" })).get("200")).toEqual(agent("like"));
+  });
+
+  it("two messages of one millisecond and channel: the words decide, and if they cannot, nothing shows", () => {
+    const history = [im("200", "user", "ok"), msg("201", "user", "ok too", { channel: "imessage", timestamp: 200 })];
+    expect(shownFor(history, react("x", 300, { at: 200, text: "ok too" })).get("201")).toEqual(agent("like"));
+    expect(shownFor(history, react("y", 300, { at: 200, text: "ok" })).size).toBe(0);
+  });
+
+  it("the latest call wins, a removal takes it back; failed calls and older records (no target) count for nothing", () => {
     const history = [im("100", "user", "ok"), im("400", "assistant", "NO_REPLY")];
-    expect(shownFor(history, [...react("a", 200, {}), ...react("b", 250, { reaction: "laugh" })]).get("100")?.map((r) => r.reaction.kind)).toEqual(["laugh"]);
-    expect(shownFor(history, [...react("a", 200, {}), ...react("b", 250, { remove: true })]).get("100")).toBeUndefined();
-    expect(shownFor(history, react("a", 200, {}, true)).get("100")).toBeUndefined();
-    const elsewhere = react("a", 200, { target: "telegram:-5", toOwner: undefined, targetId: "other" });
-    expect(shownFor(history, elsewhere).get("100")).toBeUndefined();
+    const at = { at: 100, text: "ok" };
+    expect(shownFor(history, [...react("a", 200, at), ...react("b", 250, at, { reaction: "laugh" })]).get("100")).toEqual(agent("laugh"));
+    expect(shownFor(history, [...react("a", 200, at), ...react("b", 250, at, { remove: true })]).get("100")).toBeUndefined();
+    expect(shownFor(history, react("a", 200, at, {}, true)).get("100")).toBeUndefined();
+    expect(shownFor(history, react("a", 200, null)).get("100")).toBeUndefined();
   });
 
-  it("a web message's reaction stays the daemon's (no second pill)", () => {
-    const history = [msg("100", "user", "ok", { requestId: "r1" }), msg("150", "assistant", "NO_REPLY")];
-    const items = react("a", 120, {});
-    expect(reactionState(history, [], { r1: "like" }, false, true, agentReactCalls(items, here)).reactions.get("100")).toHaveLength(1);
+  it("reacted, then answered in words: the answer shows", () => {
+    const history = [im("100", "user", "ok"), im("300", "assistant", "Done, it's merged.")];
+    expect(shownFor(history, react("a", 200, { at: 100, text: "ok" })).get("100")).toEqual(agent("like"));
+    expect(rowHidden("assistant", parseHistory(history)[1].parsed, false, false)).toBe(false);
+  });
+
+  it("a web message's reaction stays the daemon's record (no second pill)", () => {
+    const history = [msg("100", "user", "ok", { requestId: "r1" })];
+    const items = react("a", 120, { channel: "web", at: 100, text: "ok" });
+    expect(reactionState(history, [], { r1: "like" }, false, true, agentReactCalls(items)).reactions.get("100")).toHaveLength(1);
+  });
+
+  it("the same calls keep the same list: a poll bringing other tool calls recomputes nothing", () => {
+    const one = agentReactCalls(react("a", 200, { at: 100, text: "ok" }));
+    expect(sameReactCalls(one, agentReactCalls([...react("a", 200, { at: 100, text: "ok" })]))).toBe(true);
+    expect(sameReactCalls(one, agentReactCalls([...react("a", 200, { at: 100, text: "ok" }), ...react("b", 300, { at: 100, text: "ok" })]))).toBe(false);
+    const source = readFileSync(resolve(import.meta.dirname, "../web/src/conversation.tsx"), "utf8");
+    expect(source).toMatch(/if \(!sameReactCalls\(lastReactCalls\.current, next\)\) lastReactCalls\.current = next;/);
   });
 });

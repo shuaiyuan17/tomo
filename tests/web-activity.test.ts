@@ -187,10 +187,15 @@ describe("toolActivity reads the raw input", () => {
       .toMatchObject({ session: "telegram:-2" });
     expect(toolActivity(I("schedule_create"), { name: "Poll", schedule: "0 18 * * 5", message: "m", session: "hunter2-opaque-value" })).not.toHaveProperty("session");
   });
-  it("react_to_message: where it reacted and the text it matched, for the chat to place the emoji", () => {
-    expect(toolActivity(I("react_to_message"), { target: "dm:owner", reaction: "like" })).toEqual({ kind: "react_to_message", target: "dm:owner", toOwner: true, reaction: "like" });
-    expect(toolActivity(I("react_to_message"), { target: "telegram:-2", reaction: "love", match: "ship it", remove: true }))
-      .toEqual({ kind: "react_to_message", target: "telegram:-2", targetId: webSessionId("telegram:-2"), reaction: "love", remove: true, match: "ship it" });
+  it("react_to_message: the Target line names the message it went on; anything off names none", () => {
+    const tool = I("react_to_message");
+    expect(toolActivity(tool, { target: "dm:owner", reaction: "like", match: "x" })).toEqual({ kind: "react_to_message", target: "dm:owner", reaction: "like" });
+    expect(toolOutcome(tool, 'OK. Reaction sent.\nTarget: {"channel":"imessage","at":1700000000123,"text":"ok"}')).toEqual({ reacted: { channel: "imessage", at: 1700000000123, text: "ok" } });
+    expect(toolOutcome(tool, "OK. Reaction sent.")).toEqual({});
+    for (const bad of ['{"channel":"imessage","at":"1","text":"ok"}', '{"channel":"../x","at":1,"text":"ok"}', '{"channel":"imessage","at":1}', "{not json}"]) {
+      expect(toolOutcome(tool, `OK. Reaction sent.\nTarget: ${bad}`)).toEqual({});
+    }
+    expect(toolOutcome(tool, "react_to_message failed: nope")).toBeUndefined();
   });
   it("send_message: MEDIA lines become file names, never paths", () => {
     const activity = toolActivity(I("send_message"), { target: "dm:owner", mode: "direct", message: "Here it is\nMEDIA:/Users/me/out/chart.png" });

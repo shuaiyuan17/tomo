@@ -325,7 +325,7 @@ function seedConversation(store: SessionStore): void {
     + rollup("daily 2026-11-12", BASE - 2 * DAY + 3_600_000, 184, "Reviewed the rename paths with a subagent, fixed a clobber on rotation, and wrote the tests.\n\n- `moveWithoutClobber` now guards every rename\n- 412 tests pass")
     + rollup("daily 2026-11-13", BASE - DAY + 3_600_000, 236, "Planned the transcript key migration and drafted the table of keys.");
   body += line("assistant", day1 + 251_000, [{ type: "tool_use", id: "rx", name: "mcp__tomo-internal__react_to_message", input: { target: "dm:owner", reaction: "like" } }]);
-  body += line("user", day1 + 251_100, [{ type: "tool_result", tool_use_id: "rx", content: "OK. Reaction sent." }]);
+  body += line("user", day1 + 251_100, [{ type: "tool_result", tool_use_id: "rx", content: `OK. Reaction sent.\nTarget: ${JSON.stringify({ channel: "imessage", at: day1 + 250_000, text: "ok" })}` }]);
   body += line("user", q + 100, [{ type: "text", text: "Walk me through" }]);
   const tools: [string, unknown, string, boolean?][] = [
     ["Read", { file_path: "/Users/owner/code/tomo/src/sessions/transcript-names.ts" }, "export function transcriptFileStem(key: string) {\n  ...\n}"],

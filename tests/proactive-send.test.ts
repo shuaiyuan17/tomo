@@ -515,7 +515,7 @@ describe("ProactiveSendService.reactToMessage", () => {
 
     const result = await h.service.reactToMessage("telegram:12345", "like");
 
-    expect(result).toEqual({ ok: true });
+    expect(result).toEqual({ ok: true, reacted: { session: "telegram:12345", channel: "telegram", at: 1, text: "hello" } });
     expect(h.channel.reacted).toEqual([
       { chatId: "12345", messageId: "latest", reaction: "like", remove: false },
     ]);
@@ -528,7 +528,7 @@ describe("ProactiveSendService.reactToMessage", () => {
 
     const result = await h.service.reactToMessage("telegram:12345", "like");
 
-    expect(result).toEqual({ ok: true });
+    expect(result).toEqual({ ok: true, reacted: { session: "telegram:12345", channel: "telegram", at: 1, text: "hello" } });
     expect(h.channel.reacted).toEqual([
       { chatId: "12345", messageId: "real", reaction: "like", remove: false },
     ]);
@@ -595,7 +595,7 @@ describe("ProactiveSendService.reactToMessage", () => {
 
     const result = await h.service.reactToMessage("telegram:12345", "love", false, "dinner friday");
 
-    expect(result).toEqual({ ok: true });
+    expect(result).toEqual({ ok: true, reacted: { session: "telegram:12345", channel: "telegram", at: 1, text: "hello" } });
     expect(h.channel.reacted).toEqual([
       { chatId: "12345", messageId: "theirs", reaction: "love", remove: false },
     ]);

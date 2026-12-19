@@ -109,6 +109,8 @@ function open(resume?: string): Session {
   })] });
   const options = sdkOptions(internal, resume, "claude-sonnet-4-6", {
     sessionKey: DM, sharedPrompt: true, subagents: scope,
+    // As Agent.knownSubagent: SendMessage may name an agent of an earlier process that is on the record.
+    knownSubagent: (to) => subagents.knows(DM, to),
     isOwnAudienceTurn: (agentId) => of(agentId).isOwnAudienceTurn(DM),
     scopedCallerKey: (agentId) => of(agentId).scopedCallerKey(DM),
     groupAccess: (groupKey) => resolveGroupPolicy(groupKey, config).barred,

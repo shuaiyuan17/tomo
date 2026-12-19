@@ -195,9 +195,16 @@ describe("request_permission through the Agent", () => {
     expect(result.status).toBe("pending");
     const posted = im.sent.findIndex((m) => m.chatId === GROUP_CHAT && m.text.startsWith("🔐"));
     expect(posted).toBeGreaterThanOrEqual(0);
+    // The answer's turn runs on the owner's session for the group: no private memory, and not the owner's own turn.
+    const seen: Array<{ barred: boolean; own: boolean }> = [];
+    mockSdk.responseFn = () => {
+      seen.push({ barred: agent.isPrivateMemoryBarred(OWNER_KEY), own: agent.isOwnAudienceTurn(OWNER_KEY) });
+      return "ok";
+    };
     await im.simulateMessage(ownerReply(im, "ok", `sent-${posted + 1}`));
     await drainQueue(agent);
     expect(permissionPrompts().map((p) => p.sessionKey)).toEqual([OWNER_KEY]);
+    expect(seen).toEqual([{ barred: true, own: false }]);
   });
 });
 

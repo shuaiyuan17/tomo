@@ -19,6 +19,8 @@ import { createSdkMcpServer, query, tool, type Query, type SDKUserMessage } from
 import { config } from "../../src/config.js";
 import { sdkOptions, type SessionContext } from "../../src/agent/sdk-options.js";
 import { resolveGroupPolicy } from "../../src/permissions/group-policy.js";
+import { parseExternalMcpServers } from "../../src/mcp/external-config.js";
+import { closeSenderProxy, senderProxy } from "../../src/agent/sender-proxy.js";
 
 const GROUP = "telegram:-100271";
 const PROBE = fileURLToPath(new URL("../fixtures/mcp-probe-server.mjs", import.meta.url));
@@ -156,6 +158,31 @@ it("a group's own session: the one it was given, and a plugin's by its name", as
   sent = await turn(GROUP, EVERY);
   expect([got(sent, "tool"), got(sent, "about")]).toEqual([["tomo"], []]);
 }, 120_000);
+
+it("every kind of server Tomo pushes to a live session has a type the CLI takes", async () => {
+  // Since SDK 0.3.352 setMcpServers refuses a server whose `type` is empty or
+  // null. What Tomo pushes: config entries as parsed (a stdio one written
+  // with no `type` stays without one, which is the CLI's default), a
+  // `passSender` proxy (an SDK server) and its own server.
+  const parsed = parseExternalMcpServers({
+    plain: { command: process.execPath, args: [PROBE, "mail"] },
+    typed: { type: "stdio", command: process.execPath, args: [PROBE, "weather"] },
+  });
+  const proxied = senderProxy("proxied", probe("project"), { sender: () => undefined, version: "0.0.1" });
+  const internal = createSdkMcpServer({ name: "tomo-internal", version: "0.0.1", tools: [] });
+  try {
+    await turn("dm:owner", [WAIT], { live: async (run) => {
+      const pushed = await run.setMcpServers({ plain: parsed.plain!.server, typed: parsed.typed!.server, proxied, "tomo-internal": internal });
+      expect(pushed.errors).toEqual({});
+      expect(pushed.added.sort()).toEqual(["plain", "proxied", "typed"]);
+      // What the check is about: a null type is refused.
+      const refused = await run.setMcpServers({ bad: { type: null, command: process.execPath, args: [PROBE, "mail"] } as never, "tomo-internal": internal });
+      expect(Object.keys(refused.errors)).toEqual(["bad"]);
+    } });
+  } finally {
+    await closeSenderProxy(proxied);
+  }
+}, 60_000);
 
 it("a server opened while a group's session is live can be given to it, and taken away", async () => {
   const sent = await turn(GROUP, [WAIT], { live: async (run) => {

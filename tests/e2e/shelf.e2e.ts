@@ -237,6 +237,38 @@ it("on a wide screen, leaving a folder with one of its items open leaves no step
   await browserExpect(page).not.toHaveURL(/#shelf\/F/);
 });
 
+it("leaving a folder opened from a link, from one of its items on a wide screen, leaves no step of the folder behind", async () => {
+  put("F/a.md", "# Alpha\n", 20);
+  await page.setViewportSize({ width: 1600, height: 900 });
+  await goShelf("#shelf/F/");
+  await page.getByRole("button", { name: "Open Alpha" }).click();
+  await browserExpect(page).toHaveURL(/#shelf\/F\/a\.md$/);
+  // Back to the folder's own entry, which then becomes the top list.
+  await page.getByRole("button", { name: "Back to the shelf" }).click();
+  await browserExpect(page).toHaveURL(/#shelf$/);
+  await browserExpect(page.locator('[data-shelf-folder="F"]')).toBeVisible();
+  await page.goBack();
+  await browserExpect(page).not.toHaveURL(/#shelf/);
+});
+
+it("says there is more when a list was cut, at the top and inside that folder only", async () => {
+  mkdirSync(join(shelf, "Big"), { recursive: true });
+  for (let i = 0; i < 501; i++) writeFileSync(join(shelf, "Big", `n${i}.txt`), "x");
+  put("Small/one.md", "# One\n");
+  const more = page.getByText("There is more on the shelf than this list shows.");
+  await goShelf();
+  await browserExpect(page.locator('[data-shelf-folder="Big"]')).toContainText("501 files");
+  await browserExpect(more).toBeVisible();
+  await page.getByRole("button", { name: "Open folder Big" }).click();
+  await browserExpect(page.getByRole("heading", { level: 1 })).toContainText("501 things");
+  await browserExpect(more).toBeVisible();
+  await browserExpect(page.locator("[data-shelf-item]")).toHaveCount(500);
+  await page.getByRole("button", { name: "Back to the shelf" }).click();
+  await page.getByRole("button", { name: "Open folder Small" }).click();
+  await browserExpect(page.locator('[data-shelf-item="one.md"]')).toBeVisible();
+  await browserExpect(more).toHaveCount(0);
+});
+
 it("a folder whose name needs encoding opens, keeps its place across a reload, and serves its files", async () => {
   const folder = "Trip #1 & 50%? 旅行";
   put(`${folder}/plan.md`, "# Kyoto plan\n", 10);

@@ -475,6 +475,12 @@ describe("reading the shelf without holding the process", () => {
     const cut = await readShelf(workspace, { scanned: 8 });
     expect(cut.truncated).toBe(true);
     expect(cut.items.length + cut.folders.reduce((n, f) => n + f.count, 0)).toBe(7);
+    expect(cut.folders[0]).toMatchObject({ name: "F", count: 3, truncated: true });
+    // Spent on the top alone: the folder is not listed as an empty shell, it is left out.
+    const spent = await readShelf(workspace, { scanned: 5 });
+    expect(spent.items).toHaveLength(4);
+    expect(spent.folders).toEqual([]);
+    expect(spent.truncated).toBe(true);
     const whole = await readShelf(workspace, { scanned: 11 });
     expect(whole).not.toHaveProperty("truncated");
     expect(whole.folders[0].count).toBe(6);
@@ -488,7 +494,11 @@ describe("reading the shelf without holding the process", () => {
     expect(cut.items).toHaveLength(3);
     expect(cut.folders[0]).toMatchObject({ count: 3 });
     expect(cut.folders[0].items).toHaveLength(1);
+    expect(cut.folders[0].truncated).toBe(true);
     expect(cut.truncated).toBe(true);
+    // A folder listed whole says nothing.
+    const whole = await readShelf(workspace, { listed: 6 });
+    expect(whole.folders[0]).not.toHaveProperty("truncated");
   });
 
   it("leaves out a folder swapped for another directory while it was read", async () => {

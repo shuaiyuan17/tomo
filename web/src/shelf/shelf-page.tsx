@@ -139,7 +139,7 @@ export function ShelfPage({ folder, name, inert }: { folder: string | null; name
     {folder
       ? <h1 className="m-0 flex min-w-0 flex-1 items-baseline gap-2 px-0.5 leading-9">
         <span className="truncate text-[14px] font-medium text-foreground">{folder}</span>
-        {items && !folderGone && <span className="shrink-0 text-[12px] text-muted-foreground">{t("count", { count: items.length })}</span>}</h1>
+        {inFolder && <span className="shrink-0 text-[12px] text-muted-foreground">{t("count", { count: inFolder.count })}</span>}</h1>
       : <h1 className="m-0 min-w-0 flex-1 truncate px-0.5 text-[13px] leading-9 font-medium text-muted-foreground">
         {items ? t("count", { count: items.length + folders.length }) : t("label")}</h1>}
     <Tip label={t("refresh")} side="bottom">
@@ -152,11 +152,11 @@ export function ShelfPage({ folder, name, inert }: { folder: string | null; name
     {resource.state === "loading" && <ShelfSkeleton />}
     {resource.state === "error" && <Alert variant="destructive" className={cn(waited && "motion-fade")}><AlertCircle aria-hidden="true" />
       <AlertDescription>{resource.code === "shelf_unreadable" ? t("error.unreadable") : t("error.other")}</AlertDescription></Alert>}
-    {listing?.truncated && <p data-shelf-truncated="" className="m-0 mb-3 px-0.5 text-[12px] text-muted-foreground">{t("truncated")}</p>}
+    {(folder ? inFolder?.truncated : listing?.truncated) && <p data-shelf-truncated="" className="m-0 mb-3 px-0.5 text-[12px] text-muted-foreground">{t("truncated")}</p>}
     {folderGone && <p role="status" className="m-0 mb-4 rounded-lg border bg-muted/40 px-3 py-2 text-[13px] text-muted-foreground">{t("folder.missing", { name: folder })}</p>}
     {!wide && items && name && !item && !folderGone && <Missing name={name} />}
     {items && !items.length && !folder && !folders.length && <Empty className={cn(card, waited && "motion-fade")}><EmptyHeader><EmptyMedia variant="icon"><Library strokeWidth={1.75} /></EmptyMedia><EmptyDescription><EmptyText /></EmptyDescription></EmptyHeader></Empty>}
-    {items && !items.length && inFolder && <p role="status" className={cn("m-0 px-0.5 text-[13px] text-muted-foreground", waited && "motion-fade")}>{t("folder.nothing")}</p>}
+    {items && !items.length && inFolder && !inFolder.count && <p role="status" className={cn("m-0 px-0.5 text-[13px] text-muted-foreground", waited && "motion-fade")}>{t("folder.nothing")}</p>}
     {items && (items.length > 0 || (!folder && folders.length > 0)) && <ShelfList key={folder ?? ""} items={items} folders={folder ? [] : folders} chip={chip} onChip={setChip} name={name} select={wide} enter={waited} />}
   </div>;
   let body;

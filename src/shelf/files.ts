@@ -84,6 +84,8 @@ export interface ShelfFolder {
   updatedAt?: number;
   /** Newest first, at most MAX_SHELF_ITEMS. */
   items: ShelfItem[];
+  /** Fewer listed than it holds (a listing limit, readShelf): its page says there is more. */
+  truncated?: true;
 }
 
 export interface ShelfListing {
@@ -177,24 +179,27 @@ export async function readShelf(workspaceDir: string, options: ShelfReadOptions 
   // The folder read must be the one checked: the same inode before and after
   // (a shelf swapped for a link mid-way lists nothing of where it points).
   const before = await directoryIdentity(dir);
-  const entries = await scan(dir, budget);
-  if (!entries) throw new ShelfUnreadableError();
+  const read = await scan(dir, budget);
+  if (!read) throw new ShelfUnreadableError();
+  const entries = read.entries;
   const top = await servableFiles(dir, entries);
-  const folders: { name: string; path: string; files: Found[] }[] = [];
+  const folders: { name: string; path: string; files: Found[]; cut: boolean }[] = [];
   for (const entry of entries) {
     if (!entry.isDirectory() || !isShelfName(entry.name)) continue;
+    // The scan budget spent: no more folders (an unread one would only be an empty shell).
+    if (budget.scan <= 0) { budget.truncated = true; break; }
     const folder = await checkedFolder(dir, entry.name);
     if (!folder) continue;
     const inner = await scan(folder.path, budget);
     if (!inner) continue; // unreadable: not shown
-    const files = await servableFiles(folder.path, inner);
+    const files = await servableFiles(folder.path, inner.entries);
     await options.afterFolderRead?.(folder.path);
     // Still the folder checked, after everything in it was looked at: the
     // same real path and the same inode (not swapped for a link or another
     // directory meanwhile); otherwise it is left out.
     const after = await checkedFolder(dir, entry.name);
     if (!after || after.path !== folder.path || after.identity !== folder.identity) continue;
-    folders.push({ name: entry.name, path: folder.path, files });
+    folders.push({ name: entry.name, path: folder.path, files, cut: inner.cut });
   }
   if (!before || (await directoryIdentity(dir)) !== before || shelfDirectory(workspaceDir) !== dir) throw new ShelfUnreadableError();
   const newest = (files: Found[]) => files[0]?.mtimeMs ?? -Infinity;
@@ -209,8 +214,11 @@ export async function readShelf(workspaceDir: string, options: ShelfReadOptions 
   };
   const items = await toItems(dir, take(top));
   const shown: ShelfFolder[] = [];
-  for (const { name, path, files } of folders.slice(0, MAX_SHELF_FOLDERS)) {
-    shown.push({ name, count: files.length, ...(files.length ? { updatedAt: Math.round(files[0].mtimeMs) } : {}), items: await toItems(path, take(files), name) });
+  for (const { name, path, files, cut } of folders.slice(0, MAX_SHELF_FOLDERS)) {
+    const listedHere = take(files);
+    // `count` is what was seen; `truncated` when its list is shorter than that, or it was not read to the end.
+    shown.push({ name, count: files.length, ...(files.length ? { updatedAt: Math.round(files[0].mtimeMs) } : {}), items: await toItems(path, listedHere, name),
+      ...(cut || listedHere.length < files.length ? { truncated: true as const } : {}) });
   }
   return { items, folders: shown, ...(budget.truncated ? { truncated: true as const } : {}) };
 }
@@ -229,21 +237,22 @@ async function directoryIdentity(path: string): Promise<string | undefined> {
  * opendir walk stops there: a huge folder is never read whole); undefined
  * when it cannot be read.
  */
-async function scan(path: string, budget: { scan: number; truncated: boolean }): Promise<Dirent[] | undefined> {
+async function scan(path: string, budget: { scan: number; truncated: boolean }): Promise<{ entries: Dirent[]; cut: boolean } | undefined> {
   const entries: Dirent[] = [];
+  let cut = false;
   let handle: Dir;
   try { handle = await opendir(path); } catch { return undefined; }
   try {
     for (;;) {
       const entry = await handle.read();
       if (!entry) break;
-      if (budget.scan <= 0) { budget.truncated = true; break; }
+      if (budget.scan <= 0) { budget.truncated = true; cut = true; break; }
       budget.scan--;
       entries.push(entry);
     }
   } catch { return undefined; }
   finally { await handle.close().catch(() => {}); }
-  return entries;
+  return { entries, cut };
 }
 
 /**

@@ -11,7 +11,7 @@ import { useTranslation } from "../i18n/index.js";
 import { deferred, type Message, type MessageKey } from "../i18n/message.js";
 import "../i18n/ns-groups.js";
 import { holdReload } from "../safe-reload.js";
-import { useResource } from "../study-data.js";
+import { useResource, useRestartPolling } from "../study-data.js";
 import { McpRestartNotice } from "../study-mcp.js";
 import { Empty, Status, type Mutator } from "../study-ui.js";
 import { foldersOf, nothingToSave } from "./draft.js";
@@ -49,13 +49,7 @@ export function Groups({ reload, mutator, focus }: { reload: number; mutator: Mu
   const { t } = useTranslation(["groups", "common"]);
   const [resource, refetch] = useResource<WebGroupPolicies>("/group-policies", reload, { keepLast: true });
   const [drafts, setDrafts] = useState<ReadonlyMap<string, Draft>>(() => new Map(kept));
-  const [restartedAt, setRestartedAt] = useState<number | null>(null);
-  useEffect(() => {
-    if (restartedAt === null) return;
-    const timers = [4_000, 9_000, 16_000, 30_000].map((ms) => setTimeout(refetch, ms));
-    timers.push(setTimeout(() => setRestartedAt(null), 31_000));
-    return () => { for (const timer of timers) clearTimeout(timer); };
-  }, [restartedAt, refetch]);
+  const { restarting, onRestarted } = useRestartPolling(refetch);
   // Read again right after a save, so that its answer and what it changed show together. Newer than `resource` until that is read again.
   const [fresh, setFresh] = useState<{ after: unknown; value: WebGroupPolicies } | null>(null);
   const read = resource.state === "ready" ? resource.value : undefined;
@@ -154,7 +148,7 @@ export function Groups({ reload, mutator, focus }: { reload: number; mutator: Mu
             <span className="block truncate text-[12px] text-muted-foreground">{[summary(g), ...tags(g)].join(" · ")}</span></span></DropdownMenuRadioItem>)}</DropdownMenuRadioGroup></DropdownMenuContent></DropdownMenu>
       {picked ? <section ref={section} aria-label={named(picked)} className="min-w-0 pr-2">
         <h2 className="m-0 mb-3 truncate font-serif text-[22px] leading-snug font-normal max-phone:hidden">{named(picked)}</h2>
-        {(picked.restart || restartedAt !== null) && <McpRestartNotice mutator={mutator} started={restartedAt !== null} onRestarted={() => setRestartedAt(Date.now())} notice={picked.restart ? t(`restart.${picked.restart === "access" && picked.entry.preset !== "owner" ? "stillOwner" : picked.restart}`) : undefined} />}
+        {(picked.restart || restarting) && <McpRestartNotice mutator={mutator} started={restarting} onRestarted={onRestarted} notice={picked.restart ? t(`restart.${picked.restart === "access" && picked.entry.preset !== "owner" ? "stillOwner" : picked.restart}`) : undefined} />}
         {picked.unreadable ? <p role="alert" className="m-0 text-[13px] text-destructive">{t("problem.unreadable")}<span className="mt-1 block font-mono text-[11px] [overflow-wrap:anywhere]">{picked.problems[0]?.message}</span></p>
           : <GroupEditor key={picked.id} group={picked} title={named(picked)} servers={value.servers} draft={draftOf(picked)} onDraft={(draft) => onDraft(picked.id, draft)} typed={typed.get(picked.id)} onTyped={(next) => onTyped(picked.id, next)}
             writable={writable} save={(draft, accepted) => save(picked, draft, accepted)} move={() => move(picked)} />}

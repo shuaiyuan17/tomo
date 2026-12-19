@@ -24,8 +24,6 @@ registerNamespace("machine", enMachine, zhMachine);
 
 /** How often an open page asks again. */
 const POLL_MS = 5_000;
-/** Longer than the server takes at its slowest (two readings, each step with its own limit). */
-const REQUEST_MS = 15_000;
 /** With no new reading for this long, the page says its figures are old. */
 const STALE_MS = 20_000;
 
@@ -42,7 +40,7 @@ const figure = "m-0 font-serif text-[28px] leading-tight tracking-[-0.5px] tabul
  */
 export function Machine({ reload }: { reload: number }) {
   const { t } = useTranslation("machine");
-  const [resource, refetch] = useResource<WebMachine>("/machine", reload, { keepLast: true, timeoutMs: REQUEST_MS });
+  const [resource, refetch] = useResource<WebMachine>("/machine", reload, { keepLast: true });
   useEffect(() => {
     const ask = () => { if (!document.hidden) refetch(); };
     const timer = setInterval(ask, POLL_MS);

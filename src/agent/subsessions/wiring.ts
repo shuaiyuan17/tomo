@@ -52,6 +52,8 @@ export interface SubsessionWiringDeps {
   wakes: Pick<SubsessionWakes, "mirror" | "message">;
   opencodeTasks: ReturnType<typeof createSessionRuntime>["tasks"];
   taskScopeIsGroup: (key: string) => boolean;
+  /** A task's parent key, read where `taskScopeIsGroup` reads it (`Agent.subsessions`), so the two never disagree. */
+  parentKeyOf: (taskKey: string) => string | undefined;
   enqueueForSession: <T>(key: string, task: () => Promise<T>) => Promise<T>;
   resolveDeliveryTargetForSession: (sessionKey: string, source: string) => { channel: Channel; chatId: string } | undefined;
   notifyOwner: (text: OwnerText) => Promise<boolean>;
@@ -120,7 +122,7 @@ export class SubsessionWiring {
     if (!isTaskSessionKey(key)) return undefined;
     const effort = this.service?.effortFor(key);
     const groupScope = this.deps.taskScopeIsGroup(key);
-    const parent = groupScope ? this.service?.parentKeyOf(key) : undefined;
+    const parent = groupScope ? this.deps.parentKeyOf(key) : undefined;
     return {
       staticPrompt: buildSubsessionPrompt({
         agentName: config.agentName ?? "Tomo",

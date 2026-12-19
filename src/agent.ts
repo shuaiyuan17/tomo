@@ -748,6 +748,7 @@ export class Agent {
       maybeNudgeCompact: (key) => this.maybeNudgeCompact(key),
       ownerNoticeTarget: (sessionKey, turnKind, groupKey) => this.ownerNoticeTarget(sessionKey, turnKind, groupKey),
       reportSuppressedError: (sessionKey, target, detail) => this.reportSuppressedError(sessionKey, target, detail),
+      handleCronMessage: (message, sessionKey, options) => this.handleCronMessage(message, sessionKey, options),
     } satisfies AllDeps<BackgroundTurnsDeps>);
 
     this.credentialBroker = this.createCredentialBroker();
@@ -769,6 +770,7 @@ export class Agent {
       wakes: this.wakes,
       opencodeTasks: this.runtime.tasks,
       taskScopeIsGroup: (key) => this.sessionAccess.taskScopeIsGroup(key),
+      parentKeyOf: (taskKey) => this.subsessions?.parentKeyOf(taskKey),
       enqueueForSession: (key, task) => this.enqueueForSession(key, task),
       resolveDeliveryTargetForSession: (sessionKey, source) => this.deliveryRouting.resolveDeliveryTargetForSession(sessionKey, source),
       notifyOwner: (text) => this.notifyOwner(text),

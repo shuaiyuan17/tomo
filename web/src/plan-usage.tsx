@@ -9,7 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Progress } from "@/components/ui/progress";
 import { cn } from "@/lib/utils";
-import { isWarn, localizeUsage, planName, nextUsageDelay, RequestGate, resetLabel, splitWindows, updatedLabel, usageNotice, windowTitle, type UsageSchedule } from "./usage.js";
+import { isWarn, windowForLimit, localizeUsage, planName, nextUsageDelay, RequestGate, resetLabel, splitWindows, updatedLabel, usageNotice, windowTitle, type UsageSchedule } from "./usage.js";
 
 /**
  * Claude subscription usage (the same numbers as `/usage`). Loads on open,
@@ -120,8 +120,9 @@ export const PlanUsage = memo(function PlanUsage({ ready, locked, live, epoch }:
     seenLive.current = liveKey;
     void load(true);
   }, [liveKey, ready, load]);
-  const liveNotice = usage?.profiles ? undefined : rateLimitNotice(live, now);
   const { main, scoped } = useMemo(() => splitWindows(usage?.windows ?? []), [usage?.windows]);
+  // A bar for the same limit says its percentage and reset: the line leaves them to it (one number per limit).
+  const liveNotice = usage?.profiles ? undefined : rateLimitNotice(live, now, !!windowForLimit(live?.limit, main));
   const notice = failed ? t("usage.unreachable") : usage && usageNotice(usage);
   return <section className="mt-7 px-0.5" aria-labelledby="usage-heading">
     <div className="mb-2 flex items-center justify-between gap-2">

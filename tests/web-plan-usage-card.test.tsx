@@ -10,13 +10,18 @@ const asked: string[] = [];
 /** The server's cache, as src/web/usage.ts USAGE_TTL_MS keeps it. */
 const TTL = 10 * 60_000;
 let percent = 10;
+/** A 7-day row too, at this percentage, when set. */
+let weekly: number | undefined;
+/** The request fails. */
+let failing = false;
 vi.mock("../web/src/api.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../web/src/api.js")>()),
   api: (path: string) => {
     asked.push(path);
+    if (failing) return Promise.reject(new Error("away"));
     const now = Date.now();
     return Promise.resolve({ state: "ok", plan: "max", fetchedAt: now, updatedAt: now, nextRefreshAt: now, expiresAt: now + TTL, serverNow: now,
-      windows: [window("five_hour", "session", percent)] } satisfies WebUsage);
+      windows: [window("five_hour", "session", percent), ...(weekly === undefined ? [] : [window("seven_day", "weekly", weekly)])] } satisfies WebUsage);
   },
 }));
 const { PlanUsage } = await import("../web/src/plan-usage.js");
@@ -33,7 +38,7 @@ beforeEach(async () => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] });
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   await i18n.changeLanguage("en");
-  asked.length = 0; percent = 10; hidden = false;
+  asked.length = 0; percent = 10; weekly = undefined; failing = false; hidden = false;
   Object.defineProperty(document, "hidden", { configurable: true, get: () => hidden });
   host = document.createElement("div"); document.body.append(host); root = createRoot(host);
 });
@@ -78,5 +83,28 @@ describe("the Plan usage card reads again by itself", () => {
     expect(asked).toHaveLength(2);
     expect(shown()).toContain("70%");
     expect(shown()).not.toContain("10%");
+  });
+});
+
+describe("the warning line and the bar say one percentage for one limit (#1021)", () => {
+  const live = (utilization: number, limit = "seven_day"): WebRateLimit => ({ status: "allowed_warning", limit, utilization, resetsAt: Date.now() + 3 * 86_400_000, at: Date.now() });
+  const percents = () => host.textContent!.match(/\d+%/g) ?? [];
+
+  it("a live limit at 81 over a 7-day bar at 82: only the bar's 82%", async () => {
+    weekly = 82;
+    await draw({ live: live(81) });
+    const line = host.querySelector("p[role=status]")!.textContent!;
+    expect(line).toBe("Weekly limit almost reached");
+    expect(percents().filter((p) => p === "81%" || p === "82%")).toEqual(["82%"]);
+  });
+
+  it("with no bar for it (usage not loaded, or a per-model limit), the line keeps its percentage and reset", async () => {
+    failing = true;
+    await draw({ live: live(81) });
+    expect(host.textContent).toContain("Weekly limit almost reached · 81% · resets in 3 days");
+    failing = false;
+    weekly = 82;
+    await draw({ live: live(64, "seven_day_opus") });
+    expect(host.textContent).toContain("64%");
   });
 });

@@ -85,6 +85,16 @@ export function updatedLabel(updatedAt: number | null, now: number): string {
   return i18n.t("common:usage.updated", { when: formatRelative(-rounded, "narrow") });
 }
 
+/**
+ * The main row (5-hour or 7-day) a pushed rate limit (`five_hour`,
+ * `seven_day`, …) is about, when it has a bar; undefined for a per-model or
+ * unknown limit, whose row is folded away or not there.
+ */
+export function windowForLimit(limit: string | undefined, main: readonly WebUsageWindow[]): WebUsageWindow | undefined {
+  const group = limit === "five_hour" ? "session" : limit === "seven_day" || limit === "seven_day_overage_included" ? "weekly" : undefined;
+  return group ? main.find((w) => !w.scoped && w.group === group && w.percent !== null) : undefined;
+}
+
 /** Main rows (5-hour, 7-day) and per-model rows (shown folded). */
 export function splitWindows(windows: WebUsageWindow[]): { main: WebUsageWindow[]; scoped: WebUsageWindow[] } {
   return { main: windows.filter((w) => !w.scoped), scoped: windows.filter((w) => w.scoped) };

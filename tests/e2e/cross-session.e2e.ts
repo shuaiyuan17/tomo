@@ -1,5 +1,5 @@
 import { createServer, type Server, type ServerResponse } from "node:http";
-import { mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 
@@ -162,7 +162,15 @@ function peerSession(name: string) {
 }
 
 /** The CLI's one project folder under the test's config dir (it spells the workspace path its own way). */
-const projectDir = () => { const projects = join(home, "cfg", "projects"); return join(projects, readdirSync(projects)[0] ?? ""); };
+const projectDir = () => { const projects = join(home, "cfg", "projects"); return existsSync(projects) ? join(projects, readdirSync(projects)[0] ?? "") : projects; };
+/** Ids of this conversation's subagents of `agentType` whose transcripts the CLI wrote. */
+const subagentIdsOnDisk = (sid: string, agentType: string) => {
+  const dir = join(projectDir(), sid, "subagents");
+  if (!existsSync(dir)) return [];
+  return readdirSync(dir).filter((f) => f.endsWith(".meta.json"))
+    .filter((f) => (JSON.parse(readFileSync(join(dir, f), "utf8")) as { agentType?: unknown }).agentType === agentType)
+    .map((f) => f.slice("agent-".length, -".meta.json".length));
+};
 const NOT_SENT = "Not sent: SendMessage here takes only the agentId of a subagent this session started";
 const agent = (script: string, more: Record<string, unknown> = {}): Step => ["Agent", { description: "x", prompt: `script=${script}`, subagent_type: "general-purpose", run_in_background: false, ...more }];
 /** The id the CLI gave the agent whose result is last in what `who` was sent. */
@@ -250,18 +258,25 @@ it("a subagent named after another session's address: a send to that name is ref
 it("a name with no resumable agent of its own behind it is refused: a failed Agent call, an Explore agent", async () => {
   const peer = peerSession("xs-peer-b");
   await peer.turn("script=pb hello");
-  const tomo = tomoSession("xs-tomo-b");
+  // With the record from before wired in, as Tomo runs it: the Explore agent's transcript is on disk.
+  let exploreId = "";
+  const tomo = tomoSession("xs-tomo-b", { fromBefore: (agentId) => subagentTranscriptExists(projectDir(), tomo.id(), agentId) });
   scripts.tb = [
     agent("never", { name: "xs-peer-b", subagent_type: "no-such-agent-type" }),
     ["SendMessage", { to: "xs-peer-b", message: "xs-mark-failed", summary: "x" }],
     agent("explorer", { name: "xs-peer-b", subagent_type: "Explore" }),
     ["SendMessage", { to: "xs-peer-b", message: "xs-mark-explore", summary: "x" }],
+    // Its id is refused as well: an Explore agent cannot be resumed, in this process or from before.
+    // (Its result carries no agentId, and the CLI keeps only a meta file for it; the id is the one that file has.)
+    () => ["SendMessage", { to: (exploreId = subagentIdsOnDisk(tomo.id(), "Explore")[0] ?? "none"), message: "xs-mark-explore-id", summary: "x" }],
   ];
   scripts.explorer = [];
   await tomo.turn("script=tb go");
+  expect(exploreId).toMatch(/^a[0-9a-f]+$/);
   const refusals = bodies.filter((b) => b.who === "tb").at(-1)!.text.split(NOT_SENT).length - 1;
-  expect(refusals).toBe(2);
+  expect(refusals).toBe(3);
   expect(await until(() => seen("pb", "xs-mark-"), 80)).toBe(false);
+  expect(seen("explorer", "xs-mark-")).toBe(false);
 }, 60_000);
 
 it("after a restart a subagent is resumed by its id (never its name); a new conversation has none of the old ones", async () => {

@@ -57,14 +57,13 @@ function session(ctx: SessionContext | undefined) {
     async send(to: unknown, agentId?: string): Promise<string | null> {
       return (await this.deliver(to, agentId)).denied;
     },
-    /** What the CLI would get: the refusal, or the `to` it sends to (the last hook's rewrite, as the CLI keeps). */
+    /** What the CLI would get: the refusal, or the `to` it sends to. No hook rewrites the call (the gate only refuses). */
     async deliver(to: unknown, agentId?: string): Promise<{ denied: string | null; to: unknown }> {
       const outs = await run("PreToolUse", "SendMessage", { tool_name: "SendMessage", tool_input: { to, message: "hi" }, tool_use_id: "toolu_1", ...(agentId ? { agent_id: agentId, agent_type: "general-purpose" } : {}) });
-      const specific = outs.map((o) => o.hookSpecificOutput as { permissionDecision?: string; permissionDecisionReason?: string; updatedInput?: { to?: unknown; message?: unknown } } | undefined);
+      const specific = outs.map((o) => o.hookSpecificOutput as { permissionDecision?: string; permissionDecisionReason?: string; updatedInput?: unknown } | undefined);
+      for (const o of specific) expect(o?.updatedInput).toBeUndefined();
       const denied = specific.find((o) => o?.permissionDecision === "deny")?.permissionDecisionReason ?? null;
-      const rewritten = specific.filter((o) => o?.updatedInput).at(-1)?.updatedInput;
-      if (rewritten) expect(rewritten.message).toBe("hi");
-      return { denied, to: rewritten ? rewritten.to : to };
+      return { denied, to };
     },
     subagentStarted: (agentId: string, agentType = "general-purpose") => run("SubagentStart", undefined, { agent_id: agentId, agent_type: agentType }),
     agentReturned: (input: Record<string, unknown>, response: unknown) => run("PostToolUse", "Agent", { tool_name: "Agent", tool_input: input, tool_response: response }),
@@ -134,6 +133,28 @@ describe("SendMessage to the session's own subagents", () => {
     for (const to of ["peer-a", "peer-b", "peer-c", "a10", "peer-d", "a11", "a12"]) expect(await s.send(to), to).toBe(NOT_OWN_SUBAGENT);
   });
 
+  it("an Explore or Plan agent seen in this process stays refused, whatever the record from before says", async () => {
+    resetConfig();
+    const s = session({ sessionKey: "dm:shuai", subagentFromBefore: () => true });
+    await s.subagentStarted("aexp", "Explore");
+    await s.agentReturned({ prompt: "x", subagent_type: "Plan" }, { status: "completed", agentId: "aplan", agentType: "Plan", content: [] });
+    expect(await s.send("aexp")).toBe(NOT_OWN_SUBAGENT);
+    expect(await s.send("aplan")).toBe(NOT_OWN_SUBAGENT);
+    // A later SubagentStart of the same id does not make it resumable.
+    await s.subagentStarted("aexp");
+    expect(await s.send("aexp")).toBe(NOT_OWN_SUBAGENT);
+    expect(await s.send("aother")).toBeNull();
+  });
+
+  it("an agent type that is not a string is not taken for a resumable one", async () => {
+    resetConfig();
+    const s = session({ sessionKey: "dm:shuai" });
+    await s.subagentStarted("anum", 42 as unknown as string);
+    await s.agentReturned({ prompt: "x", subagent_type: null }, { status: "completed", agentId: "anull", content: [] });
+    expect(await s.send("anum")).toBe(NOT_OWN_SUBAGENT);
+    expect(await s.send("anull")).toBe(NOT_OWN_SUBAGENT);
+  });
+
   it("lets a subagent reach `main`, its parent", async () => {
     resetConfig();
     (mockConfig as { agentProfiles?: unknown }).agentProfiles = {};
@@ -180,9 +201,12 @@ describe("subagents of an earlier process", () => {
   it("an id counts when its transcript is in the current conversation's folder, by its exact name", () => {
     const f = folder();
     try {
-      f.put("sid-1", "agent-a12.jsonl");
-      f.put("sid-1", "agent-AB9.jsonl");
+      for (const id of ["a12", "AB9"]) {
+        f.put("sid-1", `agent-${id}.jsonl`);
+        f.put("sid-1", `agent-${id}.meta.json`, JSON.stringify({ agentType: "general-purpose" }));
+      }
       f.put("other", "agent-x.jsonl");
+      f.put("other", "agent-x.meta.json", "{}");
       expect(subagentTranscriptExists(f.dir, "sid-1", "a12")).toBe(true);
       expect(subagentTranscriptExists(f.dir, "sid-1", "a13")).toBe(false);
       // A conversation started since (`/new`, a rewind) has none of them.
@@ -200,7 +224,7 @@ describe("subagents of an earlier process", () => {
     }
   });
 
-  it("an agent its meta file says cannot be resumed does not count, nor one whose meta file cannot be read or is not an object", () => {
+  it("an agent its meta file says cannot be resumed does not count, nor one whose meta file is missing, cannot be read or is not an object", () => {
     const f = folder();
     try {
       f.put("sid-1", "agent-a1.jsonl");
@@ -212,6 +236,16 @@ describe("subagents of an earlier process", () => {
       expect(subagentTranscriptExists(f.dir, "sid-1", "a1")).toBe(true);
       expect(subagentTranscriptExists(f.dir, "sid-1", "a2")).toBe(false);
       expect(subagentTranscriptExists(f.dir, "sid-1", "a3")).toBe(false);
+      // No meta file at all: nothing says it can be resumed.
+      f.put("sid-1", "agent-a8.jsonl");
+      expect(subagentTranscriptExists(f.dir, "sid-1", "a8")).toBe(false);
+      // A meta file naming no type is the default agent; a type that is not a string is not.
+      f.put("sid-1", "agent-a9.jsonl");
+      f.put("sid-1", "agent-a9.meta.json", "{}");
+      expect(subagentTranscriptExists(f.dir, "sid-1", "a9")).toBe(true);
+      f.put("sid-1", "agent-b1.jsonl");
+      f.put("sid-1", "agent-b1.meta.json", JSON.stringify({ agentType: 7 }));
+      expect(subagentTranscriptExists(f.dir, "sid-1", "b1")).toBe(false);
       // A meta file that is not an object says nothing it can be trusted for.
       for (const [id, body] of [["a4", "null"], ["a5", "[]"], ["a6", "123"], ["a7", '"general-purpose"']]) {
         f.put("sid-1", `agent-${id}.jsonl`);

@@ -1379,7 +1379,7 @@ export class LiveSessionManager {
       spawnDenial: () => spawnDenial(this.spawnGateReading(key), config.lcm.blockSpawnAtPct, usesLcmCompact(key)),
       onCompacted: () => { if (session) session.compactedSinceLastResult = true; },
       ...(this.deps.resumeGate ? { resumeGate: (taskId: string) => this.deps.resumeGate!(key, taskId) } : {}),
-      ...(this.deps.subagentFromBefore ? { subagentFromBefore: (to: string) => this.deps.subagentFromBefore!(key, to) } : {}),
+      ...(this.deps.subagentFromBefore ? { subagentFromBefore: (agentId: string) => this.deps.subagentFromBefore!(key, agentId) } : {}),
       unownedTurnRequest: () => this.deps.createUnownedTurnRequest(key),
       ...(route ? { onSubscriptionLimit: (window: "five_hour" | "seven_day", resetsAt?: number) => {
         route.rejections++;

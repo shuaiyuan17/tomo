@@ -177,11 +177,14 @@ describe("the record", () => {
     start(r, ["dm"], "o2", { name: "ann" });
     start(r, [OTHER], "h");
     start(r, [GROUP, "dm"], "batch");
+    // A group's agent named "main": the name is still the conversation's, never the agent's, on a group's turn.
+    start(r, [GROUP], "g3", { name: "main" });
     const sends = (who: string[] | undefined, agent?: string) => { live = who; return ["g", "bob", "twin", "o", "ann", "h", "batch", "someone [1]", "main", ""].filter((to) => ask(r, "SendMessage", { to }, agent).allow); };
     expect(sends([GROUP])).toEqual(["g", "bob"]);
     expect(sends([GROUP, "dm"])).toEqual(["g", "bob", "batch"]);
     expect(sends([GROUP, OTHER])).toEqual([]);
     expect(sends(undefined, "g")).toEqual(["g", "bob"]);
+    expect(sends(undefined, "g3")).toEqual(["g", "bob"]);
     expect(sends(["dm"])).toHaveLength(10);
     // The owner's agent, also while the group has the turn.
     expect(sends([GROUP], "o")).toHaveLength(10);

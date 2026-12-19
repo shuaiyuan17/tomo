@@ -287,7 +287,7 @@ export interface OpencodeSessionDeps {
   /** Which runtime a new session for `key` runs on, and on which model (runtime/select.ts), from the model chosen for the key. */
   chooseRuntime(key: string): RuntimeChoice;
   /**
-   * The OpenCode runtime, loaded on first use. Rejects, with a message the
+   * The OpenCode host, started on first use. Rejects, with a message the
    * owner is shown, when it is not installed or does not load: the turn
    * fails with it and nothing runs. `key`: the session it is for (the message
    * says how to switch that one back).
@@ -383,11 +383,7 @@ export interface LiveSessionManagerDeps {
   getSessionMessages(key: string): SessionMessage[];
   /** Per-session model override, if any. */
   getModelOverride(key: string): string | undefined;
-  /**
-   * The second runtime (see OpencodeSessionDeps). Absent: every session is a
-   * Claude one, built exactly as before there was a second runtime, and
-   * nothing of OpenCode is read, loaded or called.
-   */
+  /** Without this dependency all sessions run on Claude. */
   opencode?: OpencodeSessionDeps;
   /** Per-session internal MCP server bound to the caller's session key. */
   createInternalMcpServer(key: string): McpSdkServerConfigWithInstance;
@@ -1581,8 +1577,7 @@ export class LiveSessionManager {
     if (session?.isAlive()) return session;
 
     const generation = this.generations.get(key) ?? 0;
-    // Decided before anything of the Claude runtime is prepared. Without the
-    // dep, or with the switch off, there is no choice to make and nothing is asked.
+    // Select before preparing any Claude resources.
     const choice = this.deps.opencode?.enabled() ? this.deps.opencode.chooseRuntime(key) : undefined;
     if (choice?.runtime === "opencode") return this.createOpencodeSession(key, generation, choice.model);
     // Read before the first await, with the registry as the turn that asked

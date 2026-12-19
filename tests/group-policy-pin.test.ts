@@ -2,13 +2,7 @@ import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vites
 import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-// ---------------------------------------------------------------------------
-// What `groupSandbox`, `groupShellAllowlist` and `groupFullAccess` each mean,
-// alone and together, at every place that acts on them. Written against the
-// code that read the three settings directly and kept word for word since
-// (#1028): it drives only what a session is handed (its SDK options, its tool
-// hooks, its tools) and names none of the modules in between.
-// ---------------------------------------------------------------------------
+// Exercise the combined group settings through SDK options, tools, gates and runtime selection.
 
 const seen = vi.hoisted(() => ({ snapshots: [] as Array<{ isGroup?: boolean }> }));
 
@@ -31,6 +25,7 @@ import { PERMISSION_NO_GROUP, PERMISSION_NOT_SANDBOXED } from "../src/mcp/permis
 import { RECALL_FOREIGN_AUDIENCE_REFUSAL, RECALL_SCOPE_ALL_ELSEWHERE_REFUSAL, RECALL_SCOPE_ALL_SHARED_REFUSAL } from "../src/mcp/recall-tools.js";
 import { SANDBOX_EXEC_PATH, SANDBOX_SHELL_PATH } from "../src/agent/bash-sandbox.js";
 import { composeGates, type NamedGate, type ToolGate } from "../src/runtime/tool-gate.js";
+import * as selector from "../src/runtime/select.js";
 import { opencodeToolCalls } from "../src/runtime/opencode/tool-call.js";
 import type { TurnAudienceRegistry } from "../src/agent/audience.js";
 
@@ -456,11 +451,19 @@ describe.each(COMBINATIONS)("%s", (_name, settings, alone, steered) => {
     expect(handed.text + handed.systemPrompt).not.toContain(PRIVATE_TEXT);
 
     // An agent CLI task, and the runtime a listed model runs on, follow the same line.
-    const scope = agent as unknown as { runtimeChoiceInput(k: string, model: string): { task?: { groupScope: boolean; ownerEquivalent?: boolean } } };
-    mockConfig.runtimes.opencode.enabled = true;
-    expect(scope.runtimeChoiceInput(key, "openai/gpt-test").task).toEqual({ parentKey: GROUP, groupScope: !full, ...(full ? { ownerEquivalent: true } : {}) });
-    const deps = (agent.subsessions as unknown as { deps: { ownerEquivalentScope(k: string): boolean } }).deps;
-    expect([GROUP, OTHER, DM].map((k) => deps.ownerEquivalentScope(k))).toEqual([full, false, false]);
+    const model = "openai/gpt-test";
+    mockConfig.runtimes.opencode = { enabled: true, models: [model] };
+    vi.spyOn(agent.subsessions!, "modelFor").mockReturnValueOnce(model);
+    const choose = vi.spyOn(selector, "chooseRuntime");
+    try {
+      const choice = agent["liveSessionManager"]["deps"].opencode!.chooseRuntime(key);
+      expect(choice.runtime).toBe(full ? "opencode" : "claude");
+      expect(choose.mock.lastCall?.[0].task).toEqual({ parentKey: GROUP, groupScope: !full, ...(full ? { ownerEquivalent: true } : {}) });
+    } finally {
+      choose.mockRestore();
+    }
+    const deps = agent.subsessions!["deps"];
+    expect([GROUP, OTHER, DM].map((k) => deps.ownerEquivalentScope!(k))).toEqual([full, false, false]);
   });
 });
 

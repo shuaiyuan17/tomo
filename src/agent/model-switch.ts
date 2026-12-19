@@ -52,13 +52,13 @@ export interface ModelSwitchDeps {
    * command does not pass it: `/model` keeps its long-standing behaviour.
    */
   hasTurnInFlight?(key: string): boolean;
-  /** `provider/model` ids (a model of another runtime). Absent: none is accepted, as before there was a second runtime. */
+  /** `provider/model` ids (a model of another runtime). Without these rules provider ids are refused. */
   providerModels?: ProviderModelRules;
 }
 
-/** What a model picker asks about `provider/model` ids, per session key (Agent.providerModels). */
+/** What a model picker asks about `provider/model` ids, per session key. */
 export interface ProviderModelRules {
-  /** May `key` be put on `model`? Only the owner's own conversation, on a listed model, with the runtime switched on. */
+  /** May `key` be put on `model`? The model must be listed and the runtime enabled for this audience. */
   accept(key: string, model: string): boolean;
   /** The ids `key` may be put on: what a picker lists. */
   listed(key: string): readonly string[];

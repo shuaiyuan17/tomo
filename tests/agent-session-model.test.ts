@@ -10,7 +10,7 @@ import { Agent, MockChannel, drainQueue, installAgentTestHooks, makeMsg, mockCon
 installAgentTestHooks();
 
 // The model a Claude session is opened with, through the agent's own wiring
-// (the manager's getModelOverride and its runtime selector, Agent.runtimeChoice):
+// (the manager's getModelOverride and its runtime selector in session-runtime.ts):
 // what the SDK's query() is handed for the owner's turn. A listed id on the
 // owner's key is OpenCode's to run: tests/opencode-owner-session.test.ts.
 

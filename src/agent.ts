@@ -45,7 +45,7 @@ import { buildOpencodeRequest, OpencodeHostService, opencodeContextNotice, openc
 import { OpencodeContextNudger } from "./agent/opencode-context-nudger.js";
 import type { SubsessionRecord } from "./agent/subsessions/types.js";
 import type { WebSubsessionAccess } from "./channels/web.js";
-import type { VoiceReplier } from "./voice/reply.js";
+import { voiceReplyNote, type VoiceReplier } from "./voice/reply.js";
 import { promptIsOwners } from "./agent/session-prompt.js";
 import { buildSubsessionPrompt } from "./agent/subsessions/prompt.js";
 import { createManagedBackend, managedReady, managedRepo } from "./agent/managed/wiring.js";
@@ -496,7 +496,8 @@ export class Agent {
     // Late-bound closures: runWithRetry must dispatch through `this` at call
     // time (tests replace it on the instance).
     this.turnRunner = new TurnRunner({
-      voiceReply: (target, response) => this.voiceReplier ? this.voiceReplier(target, response) : Promise.resolve(null),
+      voiceReply: (target, response, options) => this.voiceReplier ? this.voiceReplier(target, response, options) : Promise.resolve(null),
+      voiceReplyAlone: (target) => this.voiceReplier?.aloneIn?.(target) ?? false,
       drainPendingNotes: (sessionKey) => this.drainPendingNotes(sessionKey),
       restorePendingNotes: (sessionKey, drained) => this.pendingNotesQueue.restore(sessionKey, drained),
       settlePendingNotes: (sessionKey, drained) => this.pendingNotesQueue.settle(sessionKey, drained),
@@ -3331,6 +3332,22 @@ export class Agent {
     const reminder = summonTargets.length > 0
       ? `\n${this.summonReminder(summonTargets, { withOwnerDm: items.some((it) => !it.message.isGroup) })}`
       : "";
+    // A VOICE TURN: the message the turn answers was spoken. On the dm:
+    // session that is the owner's own private message, the batch's last one
+    // that is not a summoned group's (a summoned group's turn answers in the
+    // group with send_message; its private side-note is not spoken). A batch
+    // of only summoned groups' messages has none: no voiceReply at all, so
+    // steered into the owner's voice turn it leaves that turn's voice as it
+    // is (ReplyContext.voice). A group's own session: its last message.
+    const ownItem = isDm ? [...items].reverse().find((it) => !isGroupItem(it)) : last;
+    const spokenTurn = ownItem?.message.voice === true;
+    // A voice turn whose reply will be spoken: the model is told to keep it
+    // short and speakable (src/voice/reply.ts). Prompt only. The same gate as
+    // the voice reply, and a channel that can send one.
+    const voiceNote = spokenTurn && typeof replyChannel.sendVoice === "function"
+      && this.voiceReplier?.speaksIn?.(isGroup && !isDm) === true
+      ? `\n${voiceReplyNote()}`
+      : "";
     // Flag audience hops (DM ↔ group) on a dm: session. Spelled "dm" for a
     // private DM; a summoned group's messages by their raw group key.
     const audiences = items.map((it) => audienceOf(it.channel.name, it.message));
@@ -3349,7 +3366,7 @@ export class Agent {
     try {
       await this.runUserTurn({
         key,
-        promptText: `${switchNote}${turn.body}${reminder}`,
+        promptText: `${switchNote}${turn.body}${reminder}${voiceNote}`,
         ...(transcriptSeqs.length > 0 ? { transcriptSeqs } : {}),
         sourceChannelName: last.channel.name,
         stampSource: stampSource(last.channel.name, last.message.client),
@@ -3390,14 +3407,13 @@ export class Agent {
         // session is necessarily summoned, and must be answered in the group.
         steerAudience: items.map((it) => (isDm && isGroupItem(it) ? `${it.channel.name}:${it.message.chatId}` : key)),
         passiveListen: isPassiveGroup,
-        // Voice in, voice out: when the message the turn answers (the last)
-        // was spoken. `group` is where the reply goes, not where the note came
-        // from: a summoned group's turn answers in the owner's DM, so it gets
-        // the DM's rules (voice.reply), not the group's (voice.replyInGroups,
-        // off by default; src/voice/reply.ts). Set on every chat turn: a voice
-        // note steered into a typed turn turns it on, a typed one steered into
-        // a voice turn turns it off (ReplyContext.voice).
-        voiceReply: { group: isGroup && !isDm, spoken: last.message.voice === true },
+        // Voice in, voice out on a voice turn (spokenTurn). `group` is where
+        // the reply goes: a group's own session (voice.replyInGroups, off by
+        // default) or a private chat (voice.reply; src/voice/reply.ts). Set
+        // on every chat turn: a voice note steered into a typed turn turns it
+        // on, a typed one steered into a voice turn turns it off
+        // (ReplyContext.voice).
+        ...(ownItem ? { voiceReply: { group: isGroup && !isDm, spoken: spokenTurn } } : {}),
         ...(inboxHooks ? { inboxHooks } : {}),
         ...(turn.webRequestId ? { webRequestId: turn.webRequestId } : {}),
       });

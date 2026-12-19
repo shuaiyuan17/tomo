@@ -38,6 +38,7 @@ export type TomoEventType =
   | "force-compacted"  // the harness compacted a full session itself (what it did, for the model)
   | "summon"           // summoned into a group chat
   | "summon-reminder"  // per-turn reply-routing reminder on summoned-group messages
+  | "voice-reply"      // per-turn note on a voice message whose reply will be spoken: keep it short and speakable
   | "summon-expired"   // summon lapsed from group inactivity
   | "summon-busy"      // a group's turns were given up: they waited too long for a session with the shared prompt
   | "skipped-message"  // an inbound message the channel gave up on, when the owner could not be told directly

@@ -1,7 +1,7 @@
 import { rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, it, expect, vi } from "vitest";
-import { AttachmentUnreadableError, type OutgoingMessage } from "../src/channels/types.js";
+import { AttachmentUnreadableError, VoiceNotWantedError, type OutgoingMessage } from "../src/channels/types.js";
 import type { ImsgCapabilities } from "../src/channels/imsg-rpc.js";
 import { log } from "../src/logger.js";
 import { DeliveryPipeline, PartialDeliveryError, failedDeliveryEntry } from "../src/agent/delivery-pipeline.js";
@@ -1040,6 +1040,17 @@ describe("imsg voice replies", () => {
       const outbound = outboundMethods(requests);
       expect(outbound.map((r) => r.method)).toEqual(["send.attachment", "send"]);
       expect(outbound[1]!.params).toEqual({ chat_guid: DM_GUID, file });
+      await channel.stop();
+    });
+  });
+
+  it("asks again before the fallback: a reply given up on meanwhile is not sent", async () => {
+    await withFile(async (file) => {
+      const { channel, requests } = makeChannel({ caps: CAPS_ATTACHMENT, responder: refusing("send.attachment", -32602, "Invalid params", "unknown param audio") });
+      await channel.start();
+      let asked = 0;
+      await expect(channel.sendVoice(DM_GUID, file, { shouldSend: () => ++asked < 1 })).rejects.toThrow(VoiceNotWantedError);
+      expect(outboundMethods(requests).map((r) => r.method)).toEqual(["send.attachment"]);
       await channel.stop();
     });
   });

@@ -434,9 +434,11 @@ export interface TomoConfig {
   /** Voice messages (src/voice/). `language`: the BCP-47 locale inbound voice
    *  messages are transcribed in (Apple SpeechTranscriber, on this Mac).
    *  Default `en-US`. `reply`: in a private chat, answer a voice message with
-   *  a spoken reply as well as the text one (default true). `replyInGroups`:
-   *  the same in a group (default false: there the spoken copy reads as saying
-   *  everything twice). Read at each use (the parsed config, not the file). */
+   *  a spoken reply (default true). `replyTextToo`: there, send the text as
+   *  well (default false: the voice alone, unless it cannot carry the reply;
+   *  src/voice/reply.ts). `replyInGroups`: a spoken reply after the text in a
+   *  group (default false: there the spoken copy reads as saying everything
+   *  twice). Read at each use (the parsed config, not the file). */
   voice: VoiceConfig;
   /** Sub-sessions (`task:<id>` sessions for long tasks, src/agent/subsessions/).
    *  On by default. File key `subsessions: { enabled?, maxRunning?, ... }`. */
@@ -1144,7 +1146,7 @@ function parseMemoryConfig(raw: unknown): TomoConfig["memory"] {
   };
 }
 
-export interface VoiceConfig { language: string; reply: boolean; replyInGroups: boolean }
+export interface VoiceConfig { language: string; reply: boolean; replyInGroups: boolean; replyTextToo: boolean }
 
 /** The voice language when none is set. */
 export const DEFAULT_VOICE_LANGUAGE = "en-US";
@@ -1159,6 +1161,7 @@ function parseVoiceConfig(raw: unknown): VoiceConfig {
     language: validated("voice.language", voiceLanguageSchema, entry.language, DEFAULT_VOICE_LANGUAGE) as string,
     reply: validated("voice.reply", boolLike, entry.reply, true) as boolean,
     replyInGroups: validated("voice.replyInGroups", boolLike, entry.replyInGroups, false) as boolean,
+    replyTextToo: validated("voice.replyTextToo", boolLike, entry.replyTextToo, false) as boolean,
   };
 }
 

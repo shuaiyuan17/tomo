@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, utimesSync, wr
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { VoiceNotWantedError, type SendVoiceOptions } from "../src/channels/types.js";
 import {
   createVoiceReplier,
   estimateSpokenSeconds,
@@ -9,7 +10,9 @@ import {
   pickSayVoice,
   SayVoiceSynthesizer,
   speakableText,
+  speaksWhole,
   speechLocaleFor,
+  voiceReplyAlone,
   type VoiceSynthesizer,
 } from "../src/voice/reply.js";
 import type { ExecFn, ExecResult } from "../src/voice/speech.js";
@@ -219,5 +222,205 @@ describe("createVoiceReplier", () => {
     expect(await replier({ channel: { name: "x", sendVoice: async () => {} }, chatId: "c", isGroup: false }, "hi")).toBeNull();
     const failing = createVoiceReplier(synth("/tmp/r.m4a"), () => DM_ON);
     expect(await failing({ channel: { name: "x", sendVoice: async () => { throw new Error("down"); } }, chatId: "c", isGroup: false }, "hi")).toBeNull();
+  });
+});
+
+describe("voice alone", () => {
+  const send = { sendVoice: async () => {} };
+  const settings = { language: "en-US", reply: true, replyInGroups: true };
+  it("goes alone in a private chat on iMessage and Telegram, by default and with an old config", () => {
+    for (const name of ["imessage", "telegram"]) {
+      expect(voiceReplyAlone(settings, { channel: { name, ...send }, chatId: "c", isGroup: false })).toBe(true);
+      expect(voiceReplyAlone({ ...settings, replyTextToo: false }, { channel: { name, ...send }, chatId: "c", isGroup: false })).toBe(true);
+    }
+  });
+  it("never in a group, on the web, without voice replies, without sendVoice, or with voice.replyTextToo on", () => {
+    const dm = { channel: { name: "imessage", ...send }, chatId: "c", isGroup: false };
+    expect(voiceReplyAlone(settings, { ...dm, isGroup: true })).toBe(false);
+    expect(voiceReplyAlone(settings, { ...dm, channel: { name: "web", ...send } })).toBe(false);
+    expect(voiceReplyAlone({ ...settings, reply: false }, dm)).toBe(false);
+    expect(voiceReplyAlone(settings, { ...dm, channel: { name: "imessage" } })).toBe(false);
+    expect(voiceReplyAlone({ ...settings, replyTextToo: true }, dm)).toBe(false);
+  });
+  it("is never there where no speech can be made (not macOS)", () => {
+    const dm = { channel: { name: "telegram", ...send }, chatId: "c", isGroup: false };
+    const linux = createVoiceReplier(new SayVoiceSynthesizer({ dir: "/nonexistent", platform: "linux", ffmpeg: null }), () => settings);
+    expect(linux.aloneIn?.(dm)).toBe(false);
+    expect(linux.speaksIn?.(false)).toBe(false);
+    const mac = createVoiceReplier(new SayVoiceSynthesizer({ dir: "/nonexistent", platform: "darwin", ffmpeg: null }), () => settings);
+    expect(mac.aloneIn?.(dm)).toBe(true);
+    expect(mac.speaksIn?.(false)).toBe(true);
+  });
+
+  it("the replier answers by the live settings", () => {
+    let textToo = false;
+    const replier = createVoiceReplier({ synthesize: async () => null, toOggOpus: async () => null }, () => ({ ...settings, replyTextToo: textToo }));
+    const dm = { channel: { name: "telegram", ...send }, chatId: "c", isGroup: false };
+    expect(replier.aloneIn?.(dm)).toBe(true);
+    expect(replier.speaksIn?.(false)).toBe(true);
+    expect(replier.speaksIn?.(true)).toBe(true);
+    textToo = true;
+    expect(replier.aloneIn?.(dm)).toBe(false);
+  });
+  it("on the text-then-voice fallback, reads no code or table rows inside a quote or a list, nor a table without outer pipes", () => {
+    const text = speakableText("Here:\n> ```\n> rm -rf build\n> ```\n- ```\n  npm test\n  ```\nname | size\n--- | ---\nalpha | 3\nDone.")!;
+    expect(text).toContain("Here:");
+    expect(text).toContain("Done.");
+    expect(text).not.toMatch(/rm -rf|npm test|alpha|\||```/);
+  });
+
+  it("gives up on a voice not made in time (synthTimeoutMs): nothing sent, the late file deleted", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "tomo-voice-late-"));
+    const late = join(dir, "late.m4a");
+    const sendVoice = vi.fn(async () => {});
+    let made!: () => void;
+    const madeNow = new Promise<void>((r) => { made = r; });
+    const replier = createVoiceReplier({
+      synthesize: async () => { await new Promise((r) => setTimeout(r, 60)); writeFileSync(late, "x"); made(); return late; },
+      toOggOpus: async () => null,
+    }, () => ({ language: "en-US", reply: true, replyInGroups: false }));
+    expect(await replier({ channel: { name: "telegram", sendVoice }, chatId: "c", isGroup: false }, "Hi.", { synthTimeoutMs: 10 })).toBeNull();
+    await madeNow;
+    await new Promise((r) => setTimeout(r, 20));
+    expect(sendVoice).not.toHaveBeenCalled();
+    expect(existsSync(late)).toBe(false);
+    // In time: sent as usual.
+    const quick = createVoiceReplier({ synthesize: async () => "/tmp/q.m4a", toOggOpus: async () => null }, () => ({ language: "en-US", reply: true, replyInGroups: false }));
+    expect(await quick({ channel: { name: "telegram", sendVoice }, chatId: "c", isGroup: false }, "Hi.", { synthTimeoutMs: 1000 })).toBe("/tmp/q.m4a");
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("a table inside a code block is not a table of the prose: a |x| line is still read", () => {
+    const text = speakableText("Use this:\n```\n| a | b |\n|---|---|\n```\nThe norm |x| is one.")!;
+    expect(text).toContain("The norm |x| is one.");
+  });
+
+  it("gives up on a voice no longer wanted (shouldSend) without waiting out the cap: nothing sent, the file deleted", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "tomo-voice-gone-"));
+    const file = join(dir, "gone.m4a");
+    const sendVoice = vi.fn(async () => {});
+    let wanted = true;
+    let made!: () => void;
+    const madeNow = new Promise<void>((r) => { made = r; });
+    const replier = createVoiceReplier({
+      synthesize: async () => { await new Promise((r) => setTimeout(r, 700)); writeFileSync(file, "x"); made(); return file; },
+      toOggOpus: async () => null,
+    }, () => ({ language: "en-US", reply: true, replyInGroups: false }));
+    setTimeout(() => { wanted = false; }, 50);
+    const started = Date.now();
+    expect(await replier({ channel: { name: "telegram", sendVoice }, chatId: "c", isGroup: false }, "Hi.", { synthTimeoutMs: 20_000, shouldSend: () => wanted })).toBeNull();
+    expect(Date.now() - started).toBeLessThan(650);
+    await madeNow;
+    await new Promise((r) => setTimeout(r, 20));
+    expect(sendVoice).not.toHaveBeenCalled();
+    expect(existsSync(file)).toBe(false);
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("does not send a voice given up on once it is made; hands shouldSend to the channel for after its conversion", async () => {
+    const sendVoice = vi.fn(async () => {});
+    const replier = createVoiceReplier({ synthesize: async () => "/tmp/made.m4a", toOggOpus: async () => null }, () => ({ language: "en-US", reply: true, replyInGroups: false }));
+    expect(await replier({ channel: { name: "telegram", sendVoice }, chatId: "c", isGroup: false }, "Hi.", { synthTimeoutMs: 1000, shouldSend: () => false })).toBeNull();
+    expect(sendVoice).not.toHaveBeenCalled();
+    const shouldSend = () => true;
+    await replier({ channel: { name: "telegram", sendVoice }, chatId: "c", isGroup: false }, "Hi.", { synthTimeoutMs: 1000, shouldSend });
+    expect(sendVoice).toHaveBeenCalledWith("c", "/tmp/made.m4a", expect.objectContaining({ shouldSend }));
+  });
+
+  it("counts the Ogg/Opus copy in the cap: past it the channel gets null (and sends the M4A)", async () => {
+    let ogg: string | null | undefined;
+    const replier = createVoiceReplier({
+      synthesize: async () => { await new Promise((r) => setTimeout(r, 30)); return "/tmp/made.m4a"; },
+      toOggOpus: async () => { await new Promise((r) => setTimeout(r, 500)); return "/tmp/made.ogg"; },
+    }, () => ({ language: "en-US", reply: true, replyInGroups: false }));
+    const started = Date.now();
+    await replier({ channel: { name: "telegram", sendVoice: async (_c, path, o) => { ogg = await o?.toOggOpus?.(path); } }, chatId: "c", isGroup: false }, "Hi.", { synthTimeoutMs: 100 });
+    expect(ogg).toBeNull();
+    expect(Date.now() - started).toBeLessThan(400);
+  });
+
+  it("a voice given up on during the channel's conversion: the M4A and the Ogg copy deleted, no failure logged", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "tomo-voice-conv-"));
+    const m4a = join(dir, "r.m4a");
+    const ogg = join(dir, "r.ogg");
+    let wanted = true;
+    const replier = createVoiceReplier({
+      synthesize: async () => { writeFileSync(m4a, "m"); return m4a; },
+      toOggOpus: async () => { writeFileSync(ogg, "o"); wanted = false; return ogg; },
+    }, () => ({ language: "en-US", reply: true, replyInGroups: false }));
+    const { log } = await import("../src/logger.js");
+    const warn = vi.spyOn(log, "warn");
+    const channel = {
+      name: "telegram",
+      sendVoice: async (_c: string, path: string, o?: SendVoiceOptions) => {
+        await o?.toOggOpus?.(path);
+        if (o?.shouldSend && !o.shouldSend()) throw new VoiceNotWantedError();
+      },
+    };
+    expect(await replier({ channel, chatId: "c", isGroup: false }, "Hi.", { synthTimeoutMs: 5000, shouldSend: () => wanted })).toBeNull();
+    expect(existsSync(m4a)).toBe(false);
+    expect(existsSync(ogg)).toBe(false);
+    expect(warn.mock.calls.map((c) => String(c[1]))).not.toContain("Voice reply could not be sent");
+    warn.mockRestore();
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("a conversion that rejects inside the cap is no unhandled rejection", async () => {
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown): void => { unhandled.push(reason); };
+    process.on("unhandledRejection", onUnhandled);
+    try {
+      const replier = createVoiceReplier({
+        synthesize: async () => "/tmp/r.m4a",
+        toOggOpus: () => Promise.reject(new Error("ffmpeg died")),
+      }, () => ({ language: "en-US", reply: true, replyInGroups: false }));
+      const channel = { name: "telegram", sendVoice: async (_c: string, path: string, o?: SendVoiceOptions) => { await o?.toOggOpus?.(path).catch(() => null); } };
+      expect(await replier({ channel, chatId: "c", isGroup: false }, "Hi.", { synthTimeoutMs: 5000 })).toBe("/tmp/r.m4a");
+      await new Promise((r) => setTimeout(r, 20));
+      expect(unhandled).toEqual([]);
+    } finally {
+      process.off("unhandledRejection", onUnhandled);
+    }
+  });
+
+  it("refuses an email address and reads an @mention", () => {
+    expect(speaksWhole("Write to someone@example.co.uk about it")).toBe(false);
+    expect(speaksWhole("Ask @alice about it")).toBe(true);
+  });
+
+  it("reads what only looks like a fence or a table row", () => {
+    expect(speaksWhole("~~~开心~~~ 好的")).toBe(true);
+    expect(speakableText("~~~开心~~~\n好的，马上合并。")).toContain("好的，马上合并。");
+    expect(speaksWhole("The norm |x| is one.")).toBe(true);
+    expect(speakableText("|x|\nis the norm.")).toContain("is the norm.");
+    expect(speaksWhole("Node.js 24, e.g. version 1.2, is fine.")).toBe(true);
+  });
+
+  it("speaks a plain reply whole", () => {
+    expect(speaksWhole("Sure, merging it now. **Done** by `five`.")).toBe(true);
+    expect(speaksWhole("好的，马上合并。\n\n- 第一\n- 第二")).toBe(true);
+  });
+  it.each([
+    "See https://example.com",
+    "See www.example.com",
+    "See [the PR](https://example.com/1)",
+    "![chart](chart.png)",
+    "```\nnpm test\n```",
+    "| a | b |\n|---|---|\n| 1 | 2 |",
+    "a | b\n--- | ---\n1 | 2",
+    "| only |\n| :---: |",
+    "> | a | b |\n> |---|---|",
+    "- ```\n  npm test\n  ```",
+    "> ```\n> npm test\n> ```",
+    "It is at github.com/x/y",
+    "Open localhost:9465/chat",
+    "Try 192.168.1.20 now",
+    "Write to mailto:someone",
+    "It is on example.com",
+    "Here.\nMEDIA:/tmp/x.png",
+    "```\nonly code\n```",
+    "长".repeat(400),
+  ])("does not speak %j whole", (reply) => {
+    expect(speaksWhole(reply)).toBe(false);
   });
 });

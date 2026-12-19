@@ -12,7 +12,7 @@ import { groupMemoryDir, seesAllMemory } from "./workspace/memory-index.js";
 import { SessionStore } from "./sessions/index.js";
 import type { TranscriptRecall } from "./sessions/store.js";
 import { groupRecallSourcesOf, type RecallGroupSource } from "./mcp/recall-tools.js";
-import type { ReplyTarget, SessionMessage, UsageBaseline } from "./sessions/types.js";
+import type { ReplyTarget, SessionMessage } from "./sessions/types.js";
 import {
   isGroupSessionKey,
   isDmSessionKey,
@@ -85,7 +85,7 @@ import { SummonStore } from "./sessions/summon-store.js";
 import { PauseStore } from "./sessions/pause-store.js";
 import { buildTomoInternalTools, createTomoInternalMcpServer, ownerTaskToolCatalog } from "./mcp/internal-server.js";
 import { SUBSESSION_SELF_TOOL_NAMES } from "./mcp/task-tool-names.js";
-import { McpLoginError, McpOAuthManager, TOKEN_REFRESH_SWEEP_INTERVAL_MS, type McpLoginFailure } from "./mcp/oauth.js";
+import { McpLoginError, McpOAuthManager, type McpLoginFailure } from "./mcp/oauth.js";
 import { mcpConnectionStatusPath, seenMcpServerNames, writeMcpConnectionStatus } from "./mcp/connection-status-file.js";
 import { mcpSecretLiterals } from "./mcp/external-config.js";
 import { editMcpServers, type McpConfigEdit, type McpConfigEditResult } from "./mcp/config-edit.js";
@@ -127,7 +127,8 @@ import { createOrderedBlockTranscript, DELIVERY_FAILED_MARKER, SHUTDOWN_NOT_PROC
 import { LiveSessionManager, type LiveSessionManagerDeps, type PromptVariantNeed } from "./agent/live-session-manager.js";
 import { ProactiveSendService, type ProactiveSendDeps, type SendResult, type SessionCatalog } from "./agent/proactive-send.js";
 import { appendToTomoEventBody, formatTomoEvent, isMemoryCheckNote, markOwnerAudience, markOwnerPrivate } from "./tomo-event.js";
-import { forceSummaryLedgerRow, UsageLedger, triggerSnippet, type UsageLedgerRow, type UsageSource } from "./usage/ledger.js";
+import { sessionUsage } from "./agent/session-usage.js";
+import { UsageLedger, triggerSnippet, type UsageSource } from "./usage/ledger.js";
 import { usageDataDir } from "./usage/dir.js";
 import { ownerTimeZone } from "./usage/owner-zone.js";
 import { GroupBudget } from "./agent/group-budget.js";
@@ -150,17 +151,10 @@ import { RestartCoordinator, type RestartCoordinatorDeps } from "./agent/restart
 import { OwnerNotices } from "./agent/owner-notices.js";
 import { oauthLabel, type McpOAuthLabel } from "./mcp/status-merge.js";
 import { McpAuthPrompts } from "./agent/mcp-auth-prompts.js";
-import { memoryHistoryDir, sweepMemoryHistory } from "./memory/history.js";
-import { pruneMemoryLedgerText } from "./memory/ledger.js";
-import { clearUrgentMemoryChecksNotified, pruneMemoryCheckText } from "./memory/checks.js";
+import { AgentMaintenance } from "./agent/maintenance.js";
+import { clearUrgentMemoryChecksNotified } from "./memory/checks.js";
 import { MemoryRuns, SKIP_FORCED_COMPACTION } from "./memory/runs.js";
 import { sharedTomoDb } from "./db/index.js";
-import { archiveImageStripStatePath } from "./sessions/archive-image-strip.js";
-import { startArchiveImageStripSweep, type ArchiveImageStripSweep } from "./sessions/archive-image-strip-sweep.js";
-import { diskPressure } from "./disk-guard.js";
-
-/** How often expired memory versions are swept (also once at start). */
-const MEMORY_HISTORY_SWEEP_INTERVAL_MS = 24 * 60 * 60 * 1000;
 
 export type { SendResult, SessionCatalog } from "./agent/proactive-send.js";
 
@@ -202,18 +196,6 @@ function mcpServersNamed(names: readonly string[] | undefined): typeof config.mc
   const all = config.mcpServers ?? {};
   return names ? Object.fromEntries(Object.entries(all).filter(([name]) => names.includes(name))) : all;
 }
-
-/**
- * How long after start the full legacy-transcript migration status is logged
- * again.
- *
- * `settled`/`deferred` only mean something once keys have been touched, and at
- * start none have. Five minutes is past the inbound traffic that follows a
- * restart (the continuity turn, the restart notice, whatever was queued) without
- * being so late that an operator reading the log has moved on. A timer rather
- * than a "first N keys" counter because it needs no hook on the message path.
- */
-const MIGRATION_STATUS_RELOG_MS = 5 * 60_000;
 
 export { MESSAGE_WAKE_RETRY_BASE_MS, MESSAGE_WAKE_RETRY_CAP_MS } from "./agent/subsessions/wakes.js";
 
@@ -409,8 +391,6 @@ export class Agent {
   // summoning, one session interleaves private and group traffic — this is
   // how the harness detects the hop and reminds the model the audience changed.
   private lastAudiences = new Map<string, string>();
-  /** Which turns are live on which session — the basis for scoping MCP tools
-   *  to the audience a turn actually came from. See TurnAudienceRegistry. */
   /** MCP calls the session's own thread made, by the CLI's id, until a `passSender` server asks (soleSender). */
   private readonly mainThreadCalls = new Map<string, Set<string>>();
   private turnAudiences = new TurnAudienceRegistry((key, audiences) => this.subagentAudiences.noteGroupTurn(key, audiences));
@@ -421,16 +401,7 @@ export class Agent {
     ownerEquivalent: (groupKey) => resolveGroupPolicy(groupKey, config).own.ownerEquivalent,
   });
   private readonly mcpOAuthManager: McpOAuthManager;
-  /** Background sweep that refreshes OAuth tokens before they expire (start/stop). */
-  private mcpTokenRefreshTimer: ReturnType<typeof setInterval> | undefined;
-  private memoryHistoryTimer: ReturnType<typeof setInterval> | undefined;
-  /** Daily strip of image bytes from old compaction archives (`lcm.archiveImageStripDays`). */
-  private archiveImageStrip: ArchiveImageStripSweep | undefined;
-  /** Re-logs the full migration status once, after the first keys have been
-   *  touched (see `start`). Unref'd, and cleared by `stop`. */
-  private migrationStatusTimer: ReturnType<typeof setTimeout> | undefined;
-  /** The most recent sweep — awaited (bounded) by stop() so none is abandoned mid-write. */
-  private mcpSweepInFlight: Promise<void> | undefined;
+  private readonly maintenance = new AgentMaintenance();
   /** Speaks replies to voice messages (setVoiceReplier); unset: none. */
   private voiceReplier: VoiceReplier | undefined;
 
@@ -637,6 +608,7 @@ export class Agent {
       onServerAuthReady: (serverName, server) =>
         this.liveSessionManager.hotMountExternalMcpServer(serverName, server),
     });
+    const usage = sessionUsage(this.sessions, this.usageLedger);
     this.liveSessionManager = new LiveSessionManager({
       buildIdentityPrompt: () => buildIdentityPrompt({ subsessions: config.subsessions.enabled }),
       // As the prompt was built (session-prompt.ts): a full-access group's is the owner's.
@@ -645,47 +617,7 @@ export class Agent {
       getSdkSessionId: (key) => this.sessions.getSdkSessionId(key),
       setSdkSessionId: (key, sessionId, replaces, runtime) => this.sessions.setSdkSessionId(key, sessionId, replaces, runtime),
       clearSdkSessionId: (key) => this.sessions.clearSdkSessionId(key),
-      getUsageBaseline: (key, sdkSessionId) => this.resumeUsageBaseline(key, sdkSessionId),
-      updateStats: (key, result) => {
-        // Stats only. The registry's usage baseline is advanced by landed
-        // usage-ledger rows alone (recordUsage below), never by a result
-        // seen: a baseline that ran ahead of the ledger would let a resume
-        // skip a turn whose row failed to land.
-        // Cost and tokens too come from the ledger (recordUsage below), one
-        // landed row at a time: a turn can hold several results (a steered
-        // message, one the CLI started itself) and only the newest is here,
-        // and a result after the turn has no turn at all. Here: the query
-        // count and the context reading.
-        const { usageBaseline: _seen, ...stats } = result;
-        void _seen;
-        this.sessions.updateStats(key, { ...stats, costUsd: 0, inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheCreationTokens: 0 });
-        watchBus.publish({
-          type: "turn.stats",
-          sessionKey: key,
-          costUsd: result.costUsd,
-          contextUsed: result.contextUsed,
-          contextMax: result.contextMax,
-          // Carried so a consumer can mark the reading rather than render a
-          // turn's own token count over the window as the session's pressure —
-          // which is a plausible-looking low percentage, not a missing one.
-          ...(result.contextEstimated ? { contextEstimated: true } : {}),
-        });
-      },
-      recordUsage: (key, build, onWritten) => {
-        let row: UsageLedgerRow | undefined;
-        void this.usageLedger.appendFor(key, () => (row = build()), () => {
-          onWritten();
-          // The registry copy follows the ledger, one landed row at a time:
-          // the resume baseline, and the session's cost and token totals.
-          if (row) {
-            this.sessions.setUsageBaseline(key, row.snapshot ?? null);
-            this.sessions.addOutsideUsage(key, {
-              costUsd: row.costUsd, inputTokens: row.tokens.input, outputTokens: row.tokens.output,
-              cacheReadTokens: row.tokens.cacheRead, cacheCreationTokens: row.tokens.cacheCreated,
-            });
-          }
-        });
-      },
+      ...usage.live,
       getSessionMessages: (key) => this.sessions.get(key).messages,
       // A sub-session runs on the model its task record names (or subsessions.defaultModel).
       getModelOverride: (key) => this.modelForSession(key),
@@ -796,15 +728,7 @@ export class Agent {
           model: config.lcm.forceCompactModel,
           signal,
           boundProfile: () => this.liveSessionManager.boundProfile(key),
-          // A separate CLI, outside LiveSession's recorder: its cost lands in
-          // the usage ledger under the session it compacted.
-          onUsage: (u) => {
-            // The registry's totals follow the ledger here too: added once the row has landed.
-            void this.usageLedger.append(forceSummaryLedgerRow(key, u, Date.now()), () => this.sessions.addOutsideUsage(key, {
-              costUsd: u.costUsd, inputTokens: u.tokens.input, outputTokens: u.tokens.output,
-              cacheReadTokens: u.tokens.cacheRead, cacheCreationTokens: u.tokens.cacheCreated,
-            }));
-          },
+          onUsage: (u) => usage.recordSummary(key, u),
         }),
         signal,
       }),
@@ -2619,28 +2543,6 @@ export class Agent {
     }
 
     return { channel, chatId: target.chatId };
-  }
-
-  /**
-   * The usage baseline a resume of `sdkSessionId` on `key` starts from. The
-   * LEDGER is the source: its last row for that SDK session carries the
-   * cumulative snapshot, written in the same append as the turn's delta, so
-   * the two cannot disagree. Rows still queued land first.
-   *
-   * The registry's copy is the fallback for a session the ledger has no row
-   * for. It is advanced ONLY by landed ledger rows (and starts at zero with a
-   * new SDK session), so it can lag the ledger but never lead it: a session
-   * whose rows have all failed resumes from zero and its first landed row
-   * carries everything, rather than skipping what never landed. Not "no
-   * registry at all": sessions older than the ledger have a registry
-   * baseline and no row, and starting them from zero would charge each one's
-   * whole lifetime to its first row.
-   */
-  private async resumeUsageBaseline(key: string, sdkSessionId: string): Promise<UsageBaseline | undefined> {
-    await this.usageLedger.idle();
-    const fromLedger = this.usageLedger.lastSnapshot(key, sdkSessionId);
-    if (fromLedger !== undefined) return fromLedger ?? undefined;
-    return this.sessions.getUsageBaseline(key);
   }
 
   private createUnownedTurnRequest(key: string): TurnRequest | undefined {
@@ -4693,39 +4595,8 @@ export class Agent {
     }
     this.tellWithheldDirectories();
     this.tellGroupMcpOff(mcpServersSeen).catch((err) => log.warn({ err }, "Could not tell the owner about the groups' MCP servers; tried again at the next start"));
-    this.startMcpTokenRefreshSweep();
-    this.startMemoryHistorySweep();
-    this.archiveImageStrip = startArchiveImageStripSweep({
-      registry: this.sessions,
-      sessionsDir: config.sessionsDir,
-      statePath: archiveImageStripStatePath(config.tomoHome),
-      olderThanDays: config.lcm.archiveImageStripDays,
-      isLive: (sdkSessionId) => this.liveSessionManager.keyForSdkSession(sdkSessionId) !== undefined,
-      // Only on a CRITICALLY full disk: the strip frees space, but each file
-      // it rewrites needs room for a temporary copy first.
-      deferReason: () => (diskPressure() === "critical" ? "disk space critically low" : null),
-    });
+    this.maintenance.start(this.sessions, this.mcpOAuthManager, (id) => this.liveSessionManager.keyForSdkSession(id) !== undefined);
     log.info("Tomo is running");
-
-    // WHAT THE TRANSCRIPT MIGRATION STILL OWES. `ambiguous`, `sidecars` and
-    // `orphans` are read off the sessions directory, so they are accurate here,
-    // before any key has been touched. `settled` and `deferred` ARE NOT: they
-    // count what this process tried and could not finish, and at this point it
-    // has not tried anything — so logging them here always read "clean" no
-    // matter what state the directory was in. They are logged once, later, when
-    // the keys that receive traffic have actually been touched. The prune drops
-    // ledger rows whose stem has nothing left on disk.
-    // TODO(tomo status): surface `migrationStatus()` as a `tomo status` field.
-    this.sessions.pruneLegacyStemLedger();
-    const onDisk = this.sessions.migrationStatus();
-    log.info(
-      { ambiguous: onDisk.ambiguous, sidecars: onDisk.sidecars, orphans: onDisk.orphans },
-      "Legacy transcript migration: what is on disk",
-    );
-    this.migrationStatusTimer = setTimeout(() => {
-      log.info(this.sessions.migrationStatus(), "Legacy transcript migration status");
-    }, MIGRATION_STATUS_RELOG_MS);
-    this.migrationStatusTimer.unref();
 
     // Check for restart reason and notify via continuity-style message.
     // An attributed reason (the restart was initiated from a session — its
@@ -4746,65 +4617,6 @@ export class Agent {
         : this.handleContinuity(prompt);
       delivery.catch((err) => log.error({ err }, "Failed to send restart reason"));
     }
-  }
-
-  /**
-   * Old versions the memory tools keep (data/memory-history/) last
-   * MEMORY_HISTORY_DAYS days: swept at start and then once a day. The write
-   * ledger's text (memory_writes.removed / added) and the memory check's
-   * findings' text (memory_checks) are dropped after MEMORY_LEDGER_TEXT_DAYS
-   * in the same sweep; their metadata stays.
-   */
-  private startMemoryHistorySweep(): void {
-    const dir = memoryHistoryDir(config.tomoHome);
-    const sweep = () => {
-      try {
-        const removed = sweepMemoryHistory(dir, Date.now());
-        if (removed > 0) log.info({ removed }, "Removed expired memory versions");
-      } catch (err) {
-        log.warn({ err }, "Memory history sweep failed");
-      }
-      try {
-        const emptied = pruneMemoryLedgerText(sharedTomoDb(config.dbPath), Date.now());
-        if (emptied > 0) log.info({ emptied }, "Dropped the text of old memory ledger rows");
-        // The nightly check's findings quote the same memory: their text goes after the same time.
-        const findings = pruneMemoryCheckText(sharedTomoDb(config.dbPath), Date.now());
-        if (findings > 0) log.info({ emptied: findings }, "Dropped the text of old memory check findings");
-      } catch (err) {
-        log.warn({ err }, "Memory ledger text prune failed");
-      }
-    };
-    sweep();
-    this.memoryHistoryTimer = setInterval(sweep, MEMORY_HISTORY_SWEEP_INTERVAL_MS);
-    this.memoryHistoryTimer.unref();
-  }
-
-  /**
-   * Keep harness-managed OAuth tokens alive while sessions are running. A
-   * live session's Authorization header is minted once, when the session is
-   * built, so nothing else re-reads the token store — without this sweep an
-   * issuer handing out one-hour tokens breaks the server one hour after every
-   * login. Each refresh notifies onServerAuthReady, which hot-mounts the new
-   * header into the sessions already serving that server.
-   */
-  private startMcpTokenRefreshSweep(): void {
-    const servers = config.mcpServers ?? {};
-    if (!Object.values(servers).some((entry) => entry.oauth)) return;
-    const sweep = () => {
-      // Held (not cleared on completion) so stop() can wait for an exchange
-      // that is still in flight: abandoning one mid-write leaves the token
-      // store to a callback racing process exit, and its hot-mounts land on
-      // sessions shutdown has already closed. Awaiting a settled promise is
-      // free, so there is nothing to gain from clearing it.
-      this.mcpSweepInFlight = this.mcpOAuthManager.refreshExpiringTokens(servers)
-        .then((names) => {
-          if (names.length > 0) log.info({ servers: names }, "Refreshed expiring MCP OAuth tokens");
-        })
-        .catch((err) => log.warn({ err }, "MCP OAuth refresh sweep failed"));
-    };
-    sweep();
-    this.mcpTokenRefreshTimer = setInterval(sweep, TOKEN_REFRESH_SWEEP_INTERVAL_MS);
-    this.mcpTokenRefreshTimer.unref();
   }
 
   /**
@@ -4861,20 +4673,7 @@ export class Agent {
     }
     this.credentialBroker?.shutdown();
     this.permissionBroker.shutdown();
-    if (this.mcpTokenRefreshTimer) {
-      clearInterval(this.mcpTokenRefreshTimer);
-      this.mcpTokenRefreshTimer = undefined;
-    }
-    if (this.memoryHistoryTimer) {
-      clearInterval(this.memoryHistoryTimer);
-      this.memoryHistoryTimer = undefined;
-    }
-    this.archiveImageStrip?.stop();
-    this.archiveImageStrip = undefined;
-    if (this.migrationStatusTimer) {
-      clearTimeout(this.migrationStatusTimer);
-      this.migrationStatusTimer = undefined;
-    }
+    const sweep = this.maintenance.stop();
     this.pendingNotesNotice.stop();
     this.commands.stop();
 
@@ -4888,11 +4687,7 @@ export class Agent {
       }
     }
 
-    // Before the live sessions are torn down, so a refresh that is mid-flight
-    // finishes its store write and its hot-mount against sessions that are
-    // still alive, rather than against ones stop() has just closed.
-    if (this.mcpSweepInFlight) {
-      const sweep = this.mcpSweepInFlight;
+    if (sweep) {
       await this.boundedShutdownStep("mcp token sweep", MCP_SWEEP_SHUTDOWN_TIMEOUT_MS, () => sweep);
     }
 

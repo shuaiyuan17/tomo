@@ -203,13 +203,16 @@ describe("UsageLedger.lastSnapshot — the ledger is where a resume finds its ba
     const order: string[] = [];
     const oct = new Date(2026, 9, 31, 23, 59).getTime();
     const nov = new Date(2026, 10, 1, 0, 1).getTime();
-    let committed = 0;
-    // "slow-first" makes the October write slow (see the fs mock above).
-    void ledger.appendFor("slow-first", () => { order.push(`build1@${committed}`); return row(oct, { sessionKey: "slow-first" }); }, () => { committed = 1; });
-    void ledger.appendFor("slow-first", () => { order.push(`build2@${committed}`); return row(nov, { sessionKey: "slow-first" }); }, () => { committed = 2; });
+    const committed: number[] = [];
+    for (const ts of [oct, nov]) {
+      void ledger.appendFor("slow-first", () => {
+        order.push(`build@${committed.length}`);
+        return row(ts, { sessionKey: "slow-first" });
+      }, (written) => committed.push(written.ts));
+    }
     await ledger.idle();
-    expect(order).toEqual(["build1@0", "build2@1"]);
-    expect(committed).toBe(2);
+    expect(order).toEqual(["build@0", "build@1"]);
+    expect(committed).toEqual([oct, nov]);
   });
 });
 

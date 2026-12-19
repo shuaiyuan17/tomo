@@ -273,7 +273,7 @@ export class UsageLedger {
    * the previous row has landed or failed, and `onWritten` right after this
    * one lands. Never throws and never rejects: callers fire and forget.
    */
-  appendFor(sessionKey: string, build: () => UsageLedgerRow | undefined, onWritten?: () => void): Promise<void> {
+  appendFor(sessionKey: string, build: () => UsageLedgerRow | undefined, onWritten?: (row: UsageLedgerRow) => void): Promise<void> {
     const previous = this.sessionChains.get(sessionKey) ?? Promise.resolve();
     const write = previous.then(() => this.writeOne(build, onWritten));
     this.sessionChains.set(sessionKey, write);
@@ -285,7 +285,7 @@ export class UsageLedger {
     return write;
   }
 
-  private async writeOne(build: () => UsageLedgerRow | undefined, onWritten?: () => void): Promise<void> {
+  private async writeOne(build: () => UsageLedgerRow | undefined, onWritten?: (row: UsageLedgerRow) => void): Promise<void> {
     let row: UsageLedgerRow | undefined;
     let line: string;
     try {
@@ -302,7 +302,7 @@ export class UsageLedger {
       await appendLineSerial(path, () => line, () => {
         this.failing = false;
         if (landedRow.sdkSessionId) this.landed.set(snapshotKey(landedRow.sessionKey, landedRow.sdkSessionId), landedRow.snapshot ?? null);
-        onWritten?.();
+        onWritten?.(landedRow);
       }, { fileMode: LEDGER_FILE_MODE, dirMode: LEDGER_DIR_MODE });
       await this.secureDir();
     } catch (err) {

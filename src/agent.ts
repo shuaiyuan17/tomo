@@ -100,7 +100,7 @@ import { extractAttachments, isSilentReply } from "./agent/text-utils.js";
 import { formatVisibleError } from "./agent/api-errors.js";
 import { SubagentAudiences } from "./agent/subagent-audiences.js";
 import { BUILT_IN_MCP_SERVER } from "./permissions/policy-config.js";
-import { audienceOf, audienceSwitchNote, MIXED_AUDIENCE_KEY, TurnAudienceRegistry, type OwnerTurnMessage, type TurnOrigin } from "./agent/audience.js";
+import { audienceOf, audienceSwitchNote, MIXED_AUDIENCE_KEY, TurnAudienceRegistry, type OwnerTurnMessage, type TurnOrigin, type TurnSender } from "./agent/audience.js";
 import { InboundBatcher, type InboundItem } from "./agent/inbound-batcher.js";
 import { RunningAgentsLedger } from "./agent/running-agents-ledger.js";
 import { InterruptedAgentNotices } from "./agent/interrupted-agent-notices.js";
@@ -109,6 +109,7 @@ import { DurableInbox, LEGACY_INBOX_FILENAME } from "./agent/durable-inbox.js";
 import { ChatCommandHandler, backupConfigFile, type ChatCommandDeps } from "./agent/commands.js";
 import { boundCommandHandoff, isDetachableCommand } from "./agent/command-handoff.js";
 import type { TaskBoard } from "./web/tasks.js";
+import type { ToolCall } from "./runtime/tool-gate.js";
 import { describeSessionModel, policyModel, switchSessionModel, type ModelSwitchOutcome } from "./agent/model-switch.js";
 import { prepareSettledSessionRewind } from "./agent/settled-rewind.js";
 import { RewindError } from "./agent/session-rewind.js";
@@ -410,6 +411,8 @@ export class Agent {
   private lastAudiences = new Map<string, string>();
   /** Which turns are live on which session — the basis for scoping MCP tools
    *  to the audience a turn actually came from. See TurnAudienceRegistry. */
+  /** MCP calls the session's own thread made, by the CLI's id, until a `passSender` server asks (soleSender). */
+  private readonly mainThreadCalls = new Map<string, Set<string>>();
   private turnAudiences = new TurnAudienceRegistry((key, audiences) => this.subagentAudiences.noteGroupTurn(key, audiences));
   /** Whose each subagent is: the turn's that started it, also once that turn is over. */
   private readonly subagentAudiences = new SubagentAudiences({
@@ -518,6 +521,11 @@ export class Agent {
         else this.liveSessionManager.restorePromptContextNote(ticket);
       },
       settleHandoff: (ticket, told) => this.liveSessionManager.settleHandoff(ticket, told),
+      // A cron job's, a heartbeat's: no sole sender while it runs (passSender).
+      beginUnsentTurn: (sessionKey) => {
+        const id = this.turnAudiences.beginUnsent(sessionKey);
+        return () => this.turnAudiences.endUnsent(sessionKey, id);
+      },
       // What the owner and this session's sub-sessions said to each other,
       // read from the task table each time (so never replayed stale after a
       // restart) and marked seen only by a turn that completed.
@@ -746,6 +754,7 @@ export class Agent {
       refusesSteer: (key) => this.routedTurns.has(key),
       fullAccess: (key, agentId) => this.fullAccessGroup(key, agentId) !== undefined,
       scopedCallerKey: (key, agentId) => this.scopedCallerKey(key, agentId),
+      soleSender: (key, callId) => this.soleSender(key, callId),
       subagents: (key) => this.subagentScope(key),
       groupAccess: (key, groupKey, opts) => this.barredGroupAccess(key, groupKey, opts),
       noteSandboxedCall: (key, text) => this.permissionBroker.noteCall(key, text),
@@ -2641,6 +2650,8 @@ export class Agent {
     // Nobody's message started it: proactive (agent/doorbell.ts).
     const target = this.routeProactive(key, resolved);
     const endRouted = Doorbell.isRouted(target.channel) ? this.beginRoutedTurn(key) : undefined;
+    // Nobody sent it either: no sole sender while it runs (passSender), as for TurnRunner's own unsent turns.
+    const unsentId = this.turnAudiences.beginUnsent(key);
 
     const { channel, chatId } = target;
     const stopTyping = this.startTurnTyping(channel, chatId, this.isPassiveReplyTarget(channel.name, chatId));
@@ -2662,6 +2673,7 @@ export class Agent {
 
     const stop = async () => {
       endRouted?.();
+      this.turnAudiences.endUnsent(key, unsentId);
       try {
         await stopTyping({ clear: true });
       } catch (err) {
@@ -2715,14 +2727,17 @@ export class Agent {
       reject: async (err) => {
         if (settled) return;
         settled = true;
-        log.error({ err, key }, "Background task turn failed");
-        // Nothing is delivered for a failed background turn, on any session,
-        // so nobody hears of it unless the owner is told.
-        if (!(err instanceof TurnInterruptedError)) {
-          const target = this.ownerNoticeTarget(key, ownerT("notices")("suppressed.turn.backgroundTask"));
-          if (target) this.reportSuppressedError(key, target, shortErrorMessage(err));
+        try {
+          log.error({ err, key }, "Background task turn failed");
+          // Nothing is delivered for a failed background turn, on any session,
+          // so nobody hears of it unless the owner is told.
+          if (!(err instanceof TurnInterruptedError)) {
+            const target = this.ownerNoticeTarget(key, ownerT("notices")("suppressed.turn.backgroundTask"));
+            if (target) this.reportSuppressedError(key, target, shortErrorMessage(err));
+          }
+        } finally {
+          await stop();
         }
-        await stop();
       },
     };
   }
@@ -2935,7 +2950,7 @@ export class Agent {
     // second one's cleanup unscope the first. Removed afterwards, so a later
     // cron or background turn on the same session is the owner's again and
     // does not inherit a summoned group's narrower scope.
-    const turnId = this.turnAudiences.begin(req.key, req.audiences, req.origins, req.ownerMessages);
+    const turnId = this.turnAudiences.begin(req.key, req.audiences, req.origins, req.ownerMessages, req.senders);
     // Until the SDK takes the prompt, this turn has not consumed its messages.
     req.inboxHooks?.notConsumed();
     try {
@@ -2996,8 +3011,9 @@ export class Agent {
   /** A session's side of `subagentAudiences`. None for a task: its one scope never changes. */
   private subagentScope(sessionKey: string) {
     if (isTaskSessionKey(sessionKey)) return undefined;
+    const gate = this.subagentAudiences.gate(sessionKey, (call) => call.kind === "mcp" && call.server === BUILT_IN_MCP_SERVER);
     return {
-      gate: this.subagentAudiences.gate(sessionKey, (call) => call.kind === "mcp" && call.server === BUILT_IN_MCP_SERVER),
+      gate: (call: ToolCall) => { this.noteMainThreadCall(sessionKey, call); return gate(call); },
       started: (agentId: string) => { this.subagentAudiences.started(sessionKey, agentId); },
       matched: (callId: string | undefined, agentId: string) => { this.subagentAudiences.matched(sessionKey, callId, agentId); },
       answered: (callId: string, failed: boolean) => { this.subagentAudiences.answered(sessionKey, callId, failed); },
@@ -3216,6 +3232,44 @@ export class Agent {
       errorLogMessage: "Error handling message",
       ...(channel.name === "web" ? { webRequestId: message.id } : {}),
     });
+  }
+
+  /**
+   * Who sent each message of an inbound turn, from what the channel gave (its
+   * sender id), never from the text; the person is the public people record
+   * bound to that handle. Nothing when a message has no sender id: the turn
+   * then has no sender to tell (TurnAudienceRegistry.soleSender).
+   */
+  private turnSenders(items: readonly InboundItem[], people: PeopleSnapshot): { senders?: TurnSender[] } {
+    const senders: TurnSender[] = [];
+    for (const { channel, message } of items) {
+      const id = typeof message.senderId === "string" ? message.senderId.trim() : "";
+      if (!id) return {};
+      const person = findPersonByHandle(people.scoped(false), channel.name, id)?.name;
+      senders.push({ channel: channel.name, id, ...(person ? { person } : {}) });
+    }
+    return { senders };
+  }
+
+  /**
+   * Who sent the turn live on this session, when exactly one person did and the
+   * turn is the session's own audience's (TurnAudienceRegistry.soleSender).
+   * What an MCP server with `passSender` is told on each call; resolved per call.
+   */
+  soleSender(sessionKey: string, callId: string | undefined): TurnSender | undefined {
+    // Only a call the session's own thread made: a subagent may have been started by another turn, another sender.
+    const own = this.mainThreadCalls.get(sessionKey);
+    if (callId === undefined || !own?.delete(callId)) return undefined;
+    return this.turnAudiences.soleSender(sessionKey);
+  }
+
+  /** Note an MCP call the session's own thread made (no subagent's), by the CLI's id; at most 100 per session. */
+  private noteMainThreadCall(sessionKey: string, call: ToolCall): void {
+    if (call.kind !== "mcp" || call.callId === undefined || call.caller?.agentId !== undefined) return;
+    const own = this.mainThreadCalls.get(sessionKey) ?? new Set<string>();
+    own.add(call.callId);
+    if (own.size > 100) own.delete(own.values().next().value!);
+    this.mainThreadCalls.set(sessionKey, own);
   }
 
   /**
@@ -3496,6 +3550,7 @@ export class Agent {
         documents: allDocuments.length > 0 ? allDocuments : undefined,
         audiences,
         origins: items.map((it) => ({ channelName: it.channel.name, chatId: it.message.chatId })),
+        ...this.turnSenders(items, people),
         ...(isDm ? { ownerMessages: items.filter((it) => !isGroupItem(it)).map((it) => ownerTurnMessage(it.channel, it.message)) } : {}),
         // In a group whose chat has the sub-session tools (the owner's equal, or
         // `subsessions` on), the owner's own messages there count as their words
@@ -4507,7 +4562,8 @@ export class Agent {
     };
     this.sessions.append(key, record);
 
-    this.enqueueForSession(key, () => this.turnRunner.runTurn({
+    // Typed in the terminal, with no channel sender to name: no sole sender while it runs (passSender).
+    this.enqueueForSession(key, () => this.withUnsentTurn(key, () => this.turnRunner.runTurn({
       key,
       source: "user",
       prompt: text,
@@ -4523,9 +4579,15 @@ export class Agent {
         thrown: "deliver",
         thrownLogMessage: "Watch chat turn failed",
       },
-    })).catch((err) => {
+    }))).catch((err) => {
       log.error({ err, sessionKey: key }, "Watch chat failed in queue");
     });
+  }
+
+  /** `run`, registered as a turn nobody sent (TurnAudienceRegistry.beginUnsent) until it ends. */
+  private async withUnsentTurn<T>(key: string, run: () => Promise<T>): Promise<T> {
+    const id = this.turnAudiences.beginUnsent(key);
+    try { return await run(); } finally { this.turnAudiences.endUnsent(key, id); }
   }
 
   /** See OwnerNotices.ownerNoticeTarget. */

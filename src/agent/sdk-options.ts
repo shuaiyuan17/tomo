@@ -210,6 +210,7 @@ export function sdkOptions(
   const closedProjectMcp = strictMcp ? [] : projectMcp.filter((name) => !mayUseMcpServer(groupMcp, name));
   const externalMcpServers = unattended ? {} : Object.fromEntries(
     Object.entries(externalMcpServersOverride ?? configuredMcpServers)
+      // A `passSender` server comes as its proxy already (live-session-manager.ts senderProxies).
       .filter(([name]) => name !== TOMO_INTERNAL_MCP_NAME && mayUseMcpServer(groupMcp, name)),
   );
   const externalMcpAllowedTools = !unattended && Array.isArray(config.mcpAllowedTools) ? config.mcpAllowedTools : [];

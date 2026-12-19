@@ -1,25 +1,23 @@
 import {
   query,
-  type McpServerConfig,
-  type McpSetServersResult,
   type Query,
   type SDKUserMessage,
   type SDKInformationalMessage,
   type SDKMessage,
-  type SDKMessageOrigin,
 } from "@anthropic-ai/claude-agent-sdk";
 import { randomUUID } from "node:crypto";
 import { log } from "../logger.js";
-import { McpLiveStatus, sanitizeMcpConnections, type McpConnection } from "../mcp/live-status.js";
-import { sanitizeSkillList, type SkillList } from "../workspace/skills-dir.js";
+import { sanitizeMcpConnections, type McpConnection } from "../mcp/live-status.js";
+import { QueryTooling } from "./query-tooling.js";
 import { shortErrorMessage } from "../error-text.js";
 import { watchBus } from "../watch/bus.js";
 import { clip, TOOL_DETAIL_LIMIT } from "../watch/protocol.js";
 import type { sdkOptions } from "./sdk-options.js";
 import { silentTurnSteerNote } from "../continuity-defaults.js";
 import type { UsageBaseline } from "../sessions/types.js";
-import { USAGE_LEDGER_VERSION, type UsageAttribution, type UsageRecorder } from "../usage/ledger.js";
-import { initialUsageCounters, stepUsage, type UsageCounters, type UsageStep } from "./usage-counters.js";
+import type { UsageRecorder } from "../usage/ledger.js";
+import { SessionUsageMeter } from "./session-usage-meter.js";
+export { ESTIMATED_READING_WARN_AFTER } from "./session-usage-meter.js";
 import {
   STEER_MERGED,
   EMPTY_REPLY,
@@ -72,157 +70,8 @@ export {
 } from "./block-render.js";
 export { summarizeToolInput } from "./tool-summary.js";
 
-export interface ReplyContext { turnId: string; channel: string; requestId?: string; webJoined?: boolean; interactive?: boolean;
-  /** Who started this turn, for the usage ledger. Absent: an SDK-initiated turn. */
-  usage?: UsageAttribution;
-  /**
-   * Set when THIS request's turn ended because the owner pressed Stop. The
-   * turn resolves like a finished one (what it had said, or NO_REPLY) so
-   * nothing is reported as an error, but it is not a finished run, and a
-   * caller that records outcomes (cron) must be told. It rides on the
-   * request's own context, never on the session: completion bookkeeping can
-   * close and replace the session (a compact reload) before the caller looks.
-   */
-  stopped?: boolean;
-  /**
-   * Voice in, voice out: the latest message this turn answers was spoken.
-   * A steered message that joins the turn overwrites it with its own, so the
-   * combined answer is spoken exactly when the last message it answers was.
-   */
-  voice?: boolean;
-  /**
-   * Set when this steered request merged into a turn that then failed: it
-   * still resolves STEER_MERGED, but nothing answered it. `shown`: the failed
-   * turn was answering a chat message, so its own error reached the chat, or
-   * another message that joined it says it.
-   */
-  joinedFailure?: { error: Error; shown: boolean };
-  /**
-   * Set when THIS turn's own Bash call ran `tomo restart` and the restart
-   * helper it asked for has launched (RestartCoordinator). The shutdown that
-   * follows still interrupts the turn — work after the restart call may be
-   * unfinished — but the durable inbox words its note as a restart the turn
-   * asked for itself. Rides on the request's context for the same reason as
-   * `stopped`.
-   */
-  initiatedRestart?: { reason?: string } }
-/** How owner web input joins a running turn (see LiveSession.steer). */
-export interface SteerJoin {
-  replyContext?: ReplyContext;
-  onJoined?: TurnRequest["onJoined"];
-  /** Re-checked synchronously right before injection. */
-  canJoin?: () => boolean;
-  /** Called synchronously once the input is in the SDK's input queue: from
-   *  then on it may run even with no echo, so it must never be re-sent. */
-  onHandedOff?: () => void;
-  /** See MessageRequest.onPromptHandedOff (any steered input, not only web). */
-  onPromptHandedOff?: () => void;
-}
-/** The input fields send() and steer() share. */
-interface TurnInputOptions {
-  text: string;
-  images?: Array<{ data: string; mediaType: string }>;
-  documents?: Array<{ data: string; mediaType: string; filename?: string }>;
-  onBlock?: (block: string, outgoing?: string) => void | Promise<void>;
-  onBlockAbandoned?: () => void;
-  /** See TurnRequest.onBlockRetract. */
-  onBlockRetract?: (block: string, outgoing: string, seq: number) => void | Promise<void>;
-  origin?: SDKMessageOrigin;
-}
-/** Arguments to LiveSession.send(). */
-export interface SendOptions extends TurnInputOptions {
-  /** This turn's reply text will not be delivered (see TurnRequest). */
-  silentDelivery?: boolean;
-  replyContext?: ReplyContext;
-  /** See MessageRequest.onPromptHandedOff. */
-  onPromptHandedOff?: () => void;
-}
-/** Arguments to LiveSession.steer(). */
-export interface SteerOptions extends TurnInputOptions {
-  /** Where this message must be ANSWERED when the turn it joins is silent —
-   *  the GROUP key for a summoned-group message, whose turn runs on the
-   *  owner's dm: session. One entry per item, in the batch's own numbering
-   *  order, for a coalesced batch. Defaults to this session's own key. */
-  audience?: string[];
-  /** Defaults to `{}`. */
-  join?: SteerJoin;
-}
-export interface TurnRequest {
-  replyContext?: ReplyContext;
-  /** True opts this joined request into the existing block-delivery pipeline.
-   *  `echoed`: the CLI echoed THIS message's own text into the turn (proof the
-   *  model has it); false when it was assumed batched behind a promoted steer. */
-  onJoined?: (parent: ReplyContext | undefined, echoed: boolean) => boolean;
-  mirrorJoined?: boolean;
-  resolve: (response: string) => void | Promise<void>;
-  reject: (err: Error) => void | Promise<void>;
-  /**
-   * Out-channel for ONE completed delivery unit, called the moment the SDK
-   * closes that content block — WHILE THE TURN IS STILL RUNNING, not after it
-   * ends. That is the whole point: a turn that spends twenty minutes in a
-   * subagent still answers the owner with the text it produced first, twenty
-   * minutes before the turn resolves.
-   *
-   * What this does NOT promise is that the block lands before the tool the
-   * model just announced starts running. It usually does not. See handleEvent.
-   *
-   * Awaited, so the event loop backpressures on delivery and blocks reach the
-   * channel in the order the model produced them. Never rejects — a failed
-   * send is logged by the sink, not allowed to kill the turn.
-   *
-   * TWO ARGUMENTS, TWO JOBS. `block` is the model's words, verbatim — sinks
-   * classify (agent error, silent reply) and TRANSCRIBE from it, so neither
-   * the transcript nor the silence policy ever sees harness commentary.
-   * `outgoing` is what must actually go on the wire: the same text, possibly
-   * with the fabricated-inbound-marker advisory prepended (see
-   * ./inbound-markers.ts). It is omitted when the two are identical, which is
-   * the overwhelmingly common case.
-   */
-  onBlock?: (block: string, outgoing?: string) => void | Promise<void>;
-  /**
-   * The block most recently handed to `onBlock` has been GIVEN UP ON: its
-   * delivery blew the budget (or the sink threw), the turn is moving on, and
-   * the still-running promise must no longer be treated as this block's
-   * outcome.
-   *
-   * Called synchronously, before the next block is handed over, so a sink that
-   * keeps ordered transcript slots can close this one out IN ORDER. The
-   * abandoned send may still complete — there is no cancellation to hand a
-   * channel — but by then its slot is closed and it changes nothing.
-   *
-   * Unambiguous because delivery is serialized: `handleEvent` does not pull the
-   * next SDK event until the current `shipBlock` has returned, so exactly one
-   * block is outstanding when this fires.
-   */
-  onBlockAbandoned?: () => void;
-  /**
-   * A block this turn already handed to `onBlock` was taken back by the SDK
-   * (`supersedes` on a later assistant message: a refusal fallback, or a
-   * response the CLI dropped). Same `block` / `outgoing` pair as was handed
-   * over; `seq` is which call to this request's `onBlock` it was (0-based),
-   * so two blocks with the same text are told apart. A sink takes it back
-   * where its channel can (the web view); on iMessage and Telegram it stays.
-   */
-  onBlockRetract?: (block: string, outgoing: string, seq: number) => void | Promise<void>;
-  /**
-   * This turn's own reply text never reaches a chat (the host ran it with
-   * `suppressDelivery` — a heartbeat, an LCM rollup, a context nudge).
-   *
-   * Read by `steer()`: a user message injected into a turn like this is
-   * answered in reply text that is about to be dropped, so the injected text
-   * carries a note telling the model to answer with `send_message` instead.
-   * Nothing else in the session behaves differently.
-   */
-  silentDelivery?: boolean;
-}
-
-export interface MessageRequest extends TurnRequest {
-  message: SDKUserMessage;
-  /** Called when the SDK takes the prompt from the input generator — the
-   *  first moment the model can act on it. Not called for a prompt still
-   *  queued when the session dies. */
-  onPromptHandedOff?: () => void;
-}
+export type { MessageRequest, ReplyContext, SendOptions, SteerJoin, SteerOptions, TurnRequest, UnownedTurnFactory } from "./turn-request.js";
+import type { MessageRequest, ReplyContext, SendOptions, SteerOptions, TurnRequest, UnownedTurnFactory } from "./turn-request.js";
 
 /**
  * One block's in-flight delivery. `abandoned` is the latch that keeps
@@ -242,15 +91,6 @@ interface OutstandingDelivery {
   req: TurnRequest;
   abandoned: boolean;
 }
-
-export type UnownedTurnFactory = () => TurnRequest | undefined;
-
-/**
- * Consecutive failed context readings before we say so out loud. One or two
- * is a blip worth ignoring; three in a row means the pressure nudges are off
- * for this session and nobody would otherwise find out.
- */
-export const ESTIMATED_READING_WARN_AFTER = 3;
 
 export interface LiveSessionSettings {
   /** Explicit hard subscription-window rejections from this particular CLI process. */
@@ -332,7 +172,7 @@ function childExited(child: CliChild): Promise<void> {
 export class LiveSession implements RuntimeSession {
   /** RuntimeSession's capability groups: this session has both, as its own methods. */
   get tasks(): SessionBackgroundTasks { return this; }
-  get tooling(): SessionTooling { return this; }
+  readonly tooling: SessionTooling;
   private q: Query;
   // Input messages waiting for the SDK to pull them through messageGenerator.
   // The SDK pumps this eagerly (writes to the CLI as soon as we yield), which
@@ -431,28 +271,8 @@ export class LiveSession implements RuntimeSession {
    * (spawn-gate.ts), which treats such a reading as unknown.
    */
   compactedSinceLastResult = false;
-  /**
-   * The last context window the SDK actually reported, carried across turns so
-   * a transient `getContextUsage()` failure reports the real window rather
-   * than a guess. 0 until the first successful reading.
-   */
-  private lastContextMax = 0;
-  /** Consecutive turns whose context reading failed. Reset by any real one. */
-  private estimatedReadingStreak = 0;
-  /**
-   * The SDK's cumulative counters as of the previous result, for the per-turn
-   * figures in QueryResult (session stats). Advanced by every result.
-   */
-  private seenUsage: UsageCounters = initialUsageCounters();
-  /**
-   * The same counters as of the last result whose usage-ledger row is ON
-   * DISK. Advanced only when the row lands, so a row that failed to land
-   * leaves its turn to be counted by the next row.
-   */
-  private committedUsage: UsageCounters = initialUsageCounters();
-  /** Root tool calls since the last result: the usage row's `tools`. */
-  private toolUsesSinceResult = 0;
-  private recordUsage: UsageRecorder | undefined;
+  /** Cost, tokens and context readings of this session (session-usage-meter.ts). */
+  private readonly usage: SessionUsageMeter;
   private eventLoopDone: Promise<void>;
   private sessionKey: string | undefined;
   private unownedTurnDropLogged = false;
@@ -527,13 +347,18 @@ export class LiveSession implements RuntimeSession {
     this.onSubscriptionLimit = settings.onSubscriptionLimit;
     this.onAgentStarted = settings.onAgentStarted;
     this.onToolAnswered = settings.onToolAnswered;
-    this.recordUsage = settings.recordUsage;
-    this.seenUsage = initialUsageCounters(settings.resumeFrom);
-    this.committedUsage = initialUsageCounters(settings.resumeFrom);
+    this.usage = new SessionUsageMeter({
+      sessionKey,
+      recordUsage: settings.recordUsage,
+      resumeFrom: settings.resumeFrom,
+      readContext: () => this.q.getContextUsage(),
+      lastResult: () => this.lastResult,
+    });
     // External MCP configs (OAuth bearer tokens and stdio env among them)
     // reach the CLI over stdin in the initialize request, never on its argv
     // (sdk-options.ts sets mcpServersDelivery: "initialize").
     this.q = query({ prompt: this.messageGenerator(), options: { ...options, mcpServersDelivery: "initialize" } });
+    this.tooling = new QueryTooling(this.q, () => this.alive);
     this.eventLoopDone = this.consumeEvents();
   }
 
@@ -1259,7 +1084,7 @@ export class LiveSession implements RuntimeSession {
           record?.blocks.push(thinking);
           await this.shipBlock(thinking, record?.shipped);
         } else if (isToolUseBlock(block)) {
-          this.toolUsesSinceResult++;
+          this.usage.noteToolUse();
           if (block.id) this.pendingToolNames.set(block.id, block.name);
           const issuer = this.currentRequest?.replyContext;
           if (block.id && issuer) this.pendingToolTurns.set(block.id, issuer);
@@ -1369,8 +1194,8 @@ export class LiveSession implements RuntimeSession {
       totalCost,
       tokens: { input, output, cacheRead, cacheCreated },
       baseline,
-    } = this.turnUsage(result);
-    this.recordResultUsage(result);
+    } = this.usage.turnUsage(result, this.sessionId);
+    this.usage.recordResult(result, this.sessionId, this.currentRequest?.replyContext);
 
     // A NON-SUCCESS RESULT IS STILL THE END OF THE TURN — but not a
     // successful one. `subtype` names why the CLI stopped early (budget, an
@@ -1415,7 +1240,7 @@ export class LiveSession implements RuntimeSession {
     };
 
     // Await context usage before resolving so stats are complete
-    await this.logContextUsage(result, turnCost, totalCost, input, output, cacheRead, cacheCreated);
+    await this.usage.logContextUsage(result, turnCost, totalCost, input, output, cacheRead, cacheCreated);
 
     // The turn is over. Its blocks have ALREADY shipped, one by one, as they
     // completed; what is assembled here is only the response string — the
@@ -1781,164 +1606,6 @@ export class LiveSession implements RuntimeSession {
   }
 
   /**
-   * Per-turn cost and tokens for this result (session stats), plus the
-   * cumulative baseline the next resume must start from. See stepUsage.
-   */
-  private turnUsage(result: SdkResultLike): UsageStep {
-    const step = stepUsage(this.seenUsage, result, this.sessionId);
-    if (step.noBaseline) {
-      log.info(
-        {
-          session: this.sessionKey,
-          carriedTotalUsd: step.totalCost,
-          baselineUsd: this.seenUsage.resume === "baseline" ? this.seenUsage.totalCost : undefined,
-        },
-        "First result after resume without a usable usage baseline; recording 0 cost for this turn",
-      );
-    }
-    this.seenUsage = step.next;
-    return step;
-  }
-
-  /**
-   * This result's usage-ledger row. The row carries both the turn's delta and
-   * the cumulative snapshot it ends on, and the ledger is where a resume
-   * looks for its baseline first — so one append records both, and they
-   * cannot disagree.
-   *
-   * The delta is measured against the last row that LANDED (`committedUsage`),
-   * not the last result seen, and is computed only when this row's turn in
-   * the session's write queue comes (`build`), after every earlier row of
-   * this session has landed or failed. A row that fails to land leaves the
-   * counters where they were: the next row carries its turn too.
-   *
-   * Every result goes through here, turns the CLI starts itself included.
-   * Attribution is captured now, from the request that owns the turn; a turn
-   * the CLI started itself has none ("background"). Bookkeeping: whatever
-   * goes wrong here, the turn goes on.
-   */
-  private recordResultUsage(result: SdkResultLike): void {
-    const tools = this.toolUsesSinceResult;
-    this.toolUsesSinceResult = 0;
-    const record = this.recordUsage;
-    const sessionKey = this.sessionKey;
-    if (!record || !sessionKey) return;
-    const ctx = this.currentRequest?.replyContext;
-    const usage = ctx?.usage ?? { source: "background" as const };
-    const ts = Date.now();
-    const sessionId = this.sessionId;
-    let step: UsageStep | undefined;
-    try {
-      record(() => {
-        step = stepUsage(this.committedUsage, result, sessionId);
-        return {
-          v: USAGE_LEDGER_VERSION,
-          ts,
-          sessionKey,
-          ...(sessionId ? { sdkSessionId: sessionId } : {}),
-          source: usage.source,
-          ...(usage.jobId ? { jobId: usage.jobId } : {}),
-          ...(usage.jobName ? { jobName: usage.jobName } : {}),
-          ...(usage.taskId ? { taskId: usage.taskId } : {}),
-          ...(ctx?.requestId ? { requestId: ctx.requestId } : {}),
-          ...(usage.trigger ? { trigger: usage.trigger } : {}),
-          ...(result.subtype !== "success" ? { subtype: result.subtype } : {}),
-          // Unrounded: rounding is for display, never for the record.
-          costUsd: step.costUsd,
-          tokens: { ...step.tokens },
-          ...(result.duration_ms !== undefined ? { durationMs: result.duration_ms } : {}),
-          ...(result.duration_api_ms !== undefined ? { durationApiMs: result.duration_api_ms } : {}),
-          ...(result.num_turns !== undefined ? { numTurns: result.num_turns } : {}),
-          tools,
-          ...(step.noBaseline ? { noBaseline: true as const } : {}),
-          ...(step.models ? { models: step.models } : {}),
-          ...(step.baseline ? { snapshot: step.baseline } : {}),
-        };
-      }, () => {
-        if (step) this.committedUsage = step.next;
-      });
-    } catch (err) {
-      log.warn({ err, session: sessionKey }, "Usage ledger row failed; turn unaffected");
-    }
-  }
-
-  private async logContextUsage(
-    result: { subtype: string; num_turns?: number; duration_ms?: number },
-    turnCost: number, totalCost: number,
-    input: number, output: number, cacheRead: number, cacheCreated: number,
-  ): Promise<void> {
-    const contextInfo = await (async () => {
-      try {
-        const ctx = await this.q.getContextUsage();
-        const pct = Math.round(ctx.percentage);
-        this.lastContextMax = ctx.maxTokens;
-        if (this.estimatedReadingStreak >= ESTIMATED_READING_WARN_AFTER) {
-          log.info(
-            { session: this.sessionKey, afterTurns: this.estimatedReadingStreak },
-            "Context usage readings recovered",
-          );
-        }
-        this.estimatedReadingStreak = 0;
-        if (this.lastResult) {
-          this.lastResult.contextUsed = ctx.totalTokens;
-          this.lastResult.contextMax = ctx.maxTokens;
-          this.lastResult.contextBreakdown = ctx.categories
-            .filter((c) => c.tokens > 0)
-            .map((c) => ({ name: c.name, tokens: c.tokens }));
-        }
-        if (pct >= 80) {
-          log.warn({ used: ctx.totalTokens, max: ctx.maxTokens, pct: `${pct}%` }, "Context nearing compaction");
-        }
-        return `${ctx.totalTokens}/${ctx.maxTokens} (${pct}%)`;
-      } catch {
-        // The SDK could not tell us. `approx` counts only this turn's own
-        // tokens, so it is far below the real total — and the window it is
-        // divided by used to be a hard-coded 1M. On a 200k model that reads as
-        // a session that has just been emptied: the nudge ladder's latch
-        // clears, and the next real reading re-issues housekeeping that has
-        // already been done. Keep the last window we actually saw (0 if we
-        // never saw one) and mark the reading estimated, so consumers can tell
-        // "low" from "unknown".
-        const approx = input + cacheRead + cacheCreated;
-        if (this.lastResult) {
-          this.lastResult.contextUsed = approx;
-          this.lastResult.contextMax = this.lastContextMax;
-          this.lastResult.contextEstimated = true;
-        }
-        // Skipping the nudge ladder on an estimated reading is the right call
-        // per turn and the wrong thing to do in silence forever: a
-        // getContextUsage() that has stopped working for good disables the
-        // prune / daily / compact pressure nudges entirely, and the only
-        // outward sign is a `tomo status` percentage that looks plausible and
-        // low. Say so once the failure is clearly not transient.
-        this.estimatedReadingStreak++;
-        if (this.estimatedReadingStreak === ESTIMATED_READING_WARN_AFTER) {
-          log.warn(
-            { session: this.sessionKey, turns: this.estimatedReadingStreak },
-            "Context usage unreadable for %d turns running — context-pressure nudges are suspended for this session",
-            this.estimatedReadingStreak,
-          );
-        }
-        return `~${approx}/${this.lastContextMax || "unknown"} (estimated)`;
-      }
-    })();
-
-    log.info(
-      {
-        session: this.sessionKey,
-        turns: result.num_turns,
-        duration: `${result.duration_ms}ms`,
-        cost: `$${turnCost.toFixed(4)}`,
-        totalCost: `$${totalCost.toFixed(4)}`,
-        tokens: `in:${input} out:${output}`,
-        cache: `read:${cacheRead} created:${cacheCreated}`,
-        context: contextInfo,
-      },
-      "Run completed (%s)", result.subtype,
-    );
-  }
-
-  /**
    * Serialize the whole "wait for idle, then claim" sequence.
    *
    * Held only until the claim is made, never for the length of the turn, so a
@@ -2163,65 +1830,6 @@ export class LiveSession implements RuntimeSession {
 
   isAlive(): boolean {
     return this.alive;
-  }
-
-  private mcpLiveStatus?: McpLiveStatus;
-  /** SDK-reported MCP connection state (bounded, one request in flight); null when unknown. */
-  readMcpStatus(): Promise<McpConnection[] | null> {
-    if (!this.alive) return Promise.resolve(null);
-    return (this.mcpLiveStatus ??= new McpLiveStatus(this.q, () => this.alive)).read();
-  }
-
-  private skillsRead?: Promise<SkillList | null>;
-  /**
-   * The skills this session has loaded (the SDK's `supportedCommands()`,
-   * sanitized: Claude Code's own commands left out). Bounded like the MCP
-   * read: one request in flight, null when it does not answer in time, the
-   * session is closed, or the Query lacks the method. The SDK declares it;
-   * the runtime check is for an older SDK and for test fakes that leave it out.
-   */
-  async readSkills(timeoutMs = 1000): Promise<SkillList | null> {
-    const runtimeQuery = this.q;
-    if (!this.alive || typeof runtimeQuery.supportedCommands !== "function") return null;
-    this.skillsRead ??= Promise.resolve().then(() => this.alive ? runtimeQuery.supportedCommands.call(this.q) : null).then(sanitizeSkillList)
-      .catch(() => null).finally(() => { this.skillsRead = undefined; });
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    try { return await Promise.race([this.skillsRead, new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), timeoutMs); })]); }
-    finally { clearTimeout(timer); }
-  }
-
-  /**
-   * Ask the CLI to read the skills folder again (the SDK's `reloadSkills()`).
-   * False when the Query lacks the method (an older SDK, a test fake);
-   * rejects when the reload fails.
-   * Only between turns: the caller holds the session (live-session-manager).
-   */
-  async reloadSkills(): Promise<boolean> {
-    const runtimeQuery = this.q;
-    if (!this.alive) throw new Error("Session is closed");
-    if (typeof runtimeQuery.reloadSkills !== "function") return false;
-    await runtimeQuery.reloadSkills.call(this.q);
-    return true;
-  }
-
-  /**
-   * Reconnect one MCP server of this session (the SDK's `reconnectMcpServer`).
-   * Rejects when the SDK refuses or the reconnect fails, and when the Query
-   * lacks the method (an older SDK, a test fake).
-   */
-  async reconnectMcpServer(serverName: string): Promise<void> {
-    const runtimeQuery = this.q;
-    if (!this.alive) throw new Error("Session is closed");
-    if (typeof runtimeQuery.reconnectMcpServer !== "function") throw new Error("this SDK cannot reconnect an MCP server");
-    await runtimeQuery.reconnectMcpServer.call(this.q, serverName);
-  }
-
-  /** Replace the live query's complete dynamic MCP set; null when the Query
-   *  lacks the method (an older SDK, a test fake). */
-  async setMcpServers(servers: Record<string, McpServerConfig>): Promise<McpSetServersResult | null> {
-    const runtimeQuery = this.q;
-    if (typeof runtimeQuery.setMcpServers !== "function") return null;
-    return runtimeQuery.setMcpServers.call(this.q, servers);
   }
 
   /**

@@ -1,5 +1,5 @@
 import { renameSync, statSync, unlinkSync } from "node:fs";
-import type { OwedHandoff, ParkedLink, SessionEntry, UsageBaseline } from "./types.js";
+import type { OwedHandoff, ParkedLink, SessionEntry, UsageBaseline, SessionStats } from "./types.js";
 import { DEFAULT_RUNTIME, parseRuntimeId, SESSION_RUNTIMES, type RuntimeId } from "../runtime/ids.js";
 import { isEnoent } from "../fs-utils.js";
 import { isRecord } from "../is-record.js";
@@ -243,4 +243,19 @@ export function unlinkIfPresent(path: string): void {
 export interface TranscriptReadFile {
   path: string;
   sidecar: boolean;
+}
+
+/** All-zero stats for a new entry. A fresh object each call: entries add to
+ *  their stats in place. */
+export function emptyStats(): SessionStats {
+  return {
+    totalQueries: 0,
+    totalCostUsd: 0,
+    totalInputTokens: 0,
+    totalOutputTokens: 0,
+    totalCacheReadTokens: 0,
+    totalCacheCreationTokens: 0,
+    contextUsed: 0,
+    contextMax: 0,
+  };
 }

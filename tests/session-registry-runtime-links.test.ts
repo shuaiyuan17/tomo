@@ -258,8 +258,9 @@ describe("session registry: switching a conversation between runtimes", () => {
   it("links a session that already exists in the same write, so the entry is never a stub with a parked link", () => {
     const store = ownerOnClaude();
     const saves: string[] = [];
-    const save = (store as unknown as { saveRegistry: () => void }).saveRegistry.bind(store);
-    vi.spyOn(store as unknown as { saveRegistry: () => void }, "saveRegistry").mockImplementation(() => { save(); saves.push(String(entryOn(REGISTRY, OWNER)!.sdkSessionId)); });
+    const registryIo = (store as unknown as { registryIo: { save: () => void } }).registryIo;
+    const save = registryIo.save.bind(registryIo);
+    vi.spyOn(registryIo, "save").mockImplementation(() => { save(); saves.push(String(entryOn(REGISTRY, OWNER)!.sdkSessionId)); });
 
     expect(store.switchRuntimeLink(OWNER, "opencode", 7, "ses_1")).toEqual({ runtime: "opencode", id: "ses_1", seenSeq: undefined });
 
@@ -376,10 +377,10 @@ describe("session registry: what the other mutators do with a parked link", () =
   it("moves it to the new id in one write: a failed save leaves it where it was", () => {
     const store = ownerOnOpencode();
     const before = readFileSync(REGISTRY, "utf-8");
-    const internals = store as unknown as { saveRegistry: () => void };
-    const save = internals.saveRegistry.bind(store);
+    const internals = (store as unknown as { registryIo: { save: () => void } }).registryIo;
+    const save = internals.save.bind(internals);
     let saves = 0;
-    const spy = vi.spyOn(internals, "saveRegistry").mockImplementation(() => { saves++; throw new Error("ENOSPC"); });
+    const spy = vi.spyOn(internals, "save").mockImplementation(() => { saves++; throw new Error("ENOSPC"); });
     expect(() => store.setSdkSessionId(OWNER, "ses_2", undefined, "opencode")).toThrow("ENOSPC");
     // Nothing reached the disk, and memory was dropped for what the disk holds.
     expect(saves).toBe(1);
@@ -395,10 +396,10 @@ describe("session registry: what the other mutators do with a parked link", () =
 
   it("does not keep a link change in memory when its save fails, also while a bookkeeping change waits to be saved", () => {
     const store = ownerOnOpencode();
-    const internals = store as unknown as { saveRegistry: () => void };
-    const save = internals.saveRegistry.bind(store);
+    const internals = (store as unknown as { registryIo: { save: () => void } }).registryIo;
+    const save = internals.save.bind(internals);
     let failing = true;
-    vi.spyOn(internals, "saveRegistry").mockImplementation(() => { if (failing) throw new Error("ENOSPC"); save(); });
+    vi.spyOn(internals, "save").mockImplementation(() => { if (failing) throw new Error("ENOSPC"); save(); });
     // A bookkeeping change that could not be saved is held in memory for the next save.
     store.setChatTitle(OWNER, "Alex, held");
     expect(entryOn(REGISTRY, OWNER)).toMatchObject({ chatTitle: "Alex" });

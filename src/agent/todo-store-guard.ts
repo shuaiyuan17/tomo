@@ -1,13 +1,10 @@
 // PreToolUse guard: the todo store is written by the todo tools only.
-import { isAbsolute, resolve as pathResolve } from "node:path";
 import { log } from "../logger.js";
 import { ALLOW, deny, type ToolCall, type ToolGate } from "../runtime/tool-gate.js";
 import { asPreToolUseHook, claudeToolCall } from "./claude-tool-call.js";
-import { bashTokens, pathCandidates } from "./permission-paths.js";
+import { pathCandidates } from "./permission-paths.js";
 import { landsInPrivate } from "./private-memory-reach.js";
-import { commandSegments, commandWordIndex, expandTilde, landsIn, redirectTargets } from "./bash-write-targets.js";
-
-export { commandWordIndex };
+import { storeCommandSegments, commandWordIndex, expandTilde, landsIn, redirectTargets } from "./bash-write-targets.js";
 
 /**
  * Why the todo store has a guard of its own, on EVERY session (the owner's
@@ -79,16 +76,7 @@ export function isTodoStoreWrite(toolName: string, toolInput: unknown, ctx: { cw
  * and read-only commands pass. `cd` between segments is followed.
  */
 function bashWritesInto(command: string, ctx: { cwd: string; todosDir: string }): boolean {
-  let cwd = ctx.cwd;
-  // `$(…)` and backticks start a command too.
-  for (const segment of commandSegments(command.replace(/\$\(|`/g, "\n"))) {
-    const tokens = bashTokens(segment);
-    if (tokens[0] === "cd") {
-      const target = tokens[1];
-      if (target === undefined || target === "~") cwd = expandTilde("~");
-      else if (target !== "-") cwd = isAbsolute(expandTilde(target)) ? expandTilde(target) : pathResolve(cwd, target);
-      continue;
-    }
+  for (const { segment, tokens, cwd } of storeCommandSegments(command, ctx.cwd)) {
     const redirects = redirectTargets(segment);
     if (redirects.some((t) => landsIn(t, [ctx.todosDir], cwd, false))) return true;
     const at = commandWordIndex(tokens);

@@ -3,12 +3,7 @@
  * the code that manages it (`agent/live-session-manager.ts`), whatever runs
  * the model behind it.
  *
- * Today there is ONE runtime, the Claude Agent SDK (`agent/claude-runtime.ts`
- * opens a `LiveSession`), and this file only names what the manager already
- * relied on. It imports nothing from the SDK and nothing at run time from the
- * Claude modules: its types are tomo's own (type-only imports), so a second
- * runtime can implement it without the SDK installed. `eslint.config.js`
- * keeps the SDK import to the Claude runtime's own modules.
+ * Neither runtime needs to load the other one's SDK.
  *
  * A session has a required core and two optional capability groups
  * (`tasks`, `tooling`). The manager asks for a capability at each call site
@@ -20,6 +15,16 @@ import type { SendOptions, SteerOptions } from "../agent/live-session.js";
 import type { QueryResult } from "../agent/sdk-result.js";
 import type { McpConnection } from "../mcp/live-status.js";
 import type { SkillList } from "../workspace/skills-dir.js";
+
+/** Serialize waiting for idle and claiming a turn, never the turn itself. One queue per session. */
+export function createClaimLock() {
+  let tail = Promise.resolve();
+  return (claim: () => Promise<void>): Promise<void> => {
+    const result = tail.then(claim);
+    tail = result.catch(() => {});
+    return result;
+  };
+}
 
 /**
  * Where a turn's input came from, as tomo stamps it (`originForSource` in

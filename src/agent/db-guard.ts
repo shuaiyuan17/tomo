@@ -1,13 +1,13 @@
 // PreToolUse guard: Tomo's database is written by Tomo only.
-import { dirname, isAbsolute, resolve as pathResolve } from "node:path";
+import { dirname } from "node:path";
 import { dbFamily } from "../db/index.js";
 import { maintenanceLockPath } from "../db/lock.js";
 import { log } from "../logger.js";
 import { ALLOW, deny, type ToolCall, type ToolGate } from "../runtime/tool-gate.js";
 import { asPreToolUseHook, claudeToolCall } from "./claude-tool-call.js";
-import { bashTokens, pathCandidates } from "./permission-paths.js";
-import { commandSegments, expandTilde, landsIn } from "./bash-write-targets.js";
-import { commandWordIndex, writesTodoStore } from "./todo-store-guard.js";
+import { pathCandidates } from "./permission-paths.js";
+import { storeCommandSegments, commandWordIndex, landsIn } from "./bash-write-targets.js";
+import { writesTodoStore } from "./todo-store-guard.js";
 
 /**
  * The same guard as the todo store's (todo-store-guard.ts), for
@@ -42,15 +42,7 @@ export function isDbWrite(toolName: string, toolInput: unknown, ctx: { cwd: stri
 
 /** A `sqlite3` (or `sqlite3`-like CLI) whose arguments name the database, without `-readonly`. */
 function sqliteOpensWritable(command: string, family: string[], startCwd: string): boolean {
-  let cwd = startCwd;
-  for (const segment of commandSegments(command.replace(/\$\(|`/g, "\n"))) {
-    const tokens = bashTokens(segment);
-    if (tokens[0] === "cd") {
-      const target = tokens[1];
-      if (target === undefined || target === "~") cwd = expandTilde("~");
-      else if (target !== "-") cwd = isAbsolute(expandTilde(target)) ? expandTilde(target) : pathResolve(cwd, target);
-      continue;
-    }
+  for (const { tokens, cwd } of storeCommandSegments(command, startCwd)) {
     const at = commandWordIndex(tokens);
     if (at === -1) continue;
     const word = tokens[at].split("/").pop() ?? "";

@@ -1,12 +1,12 @@
 // PreToolUse guard: Markdown under memory/ is written by the memory tools only.
 import { statSync } from "node:fs";
-import { isAbsolute, join, relative, resolve as pathResolve } from "node:path";
+import { join, relative } from "node:path";
 import { log } from "../logger.js";
 import type { ToolCall, ToolGate } from "../runtime/tool-gate.js";
 import { ALLOW, deny } from "../runtime/tool-gate.js";
 import { asPreToolUseHook, claudeToolCall } from "./claude-tool-call.js";
-import { abs, bashTokens, foldPath, isInside, pathCandidates, realResolve } from "./permission-paths.js";
-import { argumentWords, commandSegments, commandWordIndex, expandTilde, redirectTargets } from "./bash-write-targets.js";
+import { abs, foldPath, isInside, pathCandidates, realResolve } from "./permission-paths.js";
+import { argumentWords, storeCommandSegments, commandWordIndex, expandTilde, redirectTargets } from "./bash-write-targets.js";
 
 /**
  * Why memory has a write guard of its own: the memory tools (src/mcp/
@@ -155,15 +155,7 @@ export function withoutHeredocBodies(command: string): string {
 }
 
 function bashMemoryWrite(command: string, ctx: Ctx): string | null {
-  let cwd = ctx.cwd;
-  for (const segment of commandSegments(withoutHeredocBodies(command).replace(/\$\(|`/g, "\n"))) {
-    const tokens = bashTokens(segment);
-    if (tokens[0] === "cd") {
-      const target = tokens[1];
-      if (target === undefined || target === "~") cwd = expandTilde("~");
-      else if (target !== "-") cwd = isAbsolute(expandTilde(target)) ? expandTilde(target) : pathResolve(cwd, target);
-      continue;
-    }
+  for (const { segment, cwd } of storeCommandSegments(withoutHeredocBodies(command), ctx.cwd)) {
     const here = { cwd, memoryDir: ctx.memoryDir };
     // Every `>` counts: a segment cut at `$(` can hold half of a quoted run.
     for (const t of redirectTargets(segment, true)) {

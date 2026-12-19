@@ -141,6 +141,7 @@ import { isTaskSessionKey } from "../../sessions/keys.js";
 import { USAGE_LEDGER_VERSION, type UsageLedgerRow, type UsageRecorder } from "../../usage/ledger.js";
 import { formatTomoEvent } from "../../tomo-event.js";
 import type { ForceCompactOutcome } from "./context.js";
+import { createClaimLock } from "../session.js";
 import type { RuntimeSendOptions, RuntimeSession, RuntimeSteerOptions, ShellCall } from "../session.js";
 import type { PumpItem, SessionEvents } from "./event-pump.js";
 import type { OpencodeHost, PromptFile, RawEvent } from "./host.js";
@@ -299,7 +300,7 @@ export class OpencodeSession implements RuntimeSession {
   /** Turns sent that do not have the session yet, in order. */
   private waiting: Turn[] = [];
   private turnStartWaiters: Array<() => void> = [];
-  private claimLock: Promise<void> = Promise.resolve();
+  private readonly withClaimLock = createClaimLock();
   /** Ends the wait of the delivery in flight, at close(). One delivery at a time. */
   private deliveryClosed: (() => void) | undefined;
   private signalExecutionEnded: (() => void) | undefined;
@@ -346,18 +347,6 @@ export class OpencodeSession implements RuntimeSession {
     if (!this.alive) throw new Error(SESSION_CLOSED);
     if (this.isBusy() || join.replyContext?.channel === "web") throw new SteerDeclinedError();
     return this.send({ text, images, documents, onBlock, onBlockAbandoned, onBlockRetract, origin, silentDelivery: false, replyContext: join.replyContext, onPromptHandedOff: join.onPromptHandedOff });
-  }
-
-  private async withClaimLock<T>(fn: () => Promise<T>): Promise<T> {
-    const previous = this.claimLock;
-    let release!: () => void;
-    this.claimLock = new Promise<void>((resolve) => { release = resolve; });
-    await previous;
-    try {
-      return await fn();
-    } finally {
-      release();
-    }
   }
 
   /** Wait for the session to be idle and claim it, in one step with no await between the check and the claim; waiters keep their order. */

@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import type { LanguageCode, MessageReactionUpdated, ReactionType, ReactionTypeEmoji } from "grammy/types";
 import type { AdmissionPredicate, Channel, IncomingMessage, OutgoingMessage, MessageHandler, CommandHandler, ImageAttachment, DocumentAttachment, MessageReaction, RecentChatMessage, SendResult, SendVoiceOptions } from "./types.js";
-import { AttachmentUnreadableError, PartialSendError, markDefiniteFailure, markNothingSent, markPartsSent } from "./types.js";
+import { AttachmentUnreadableError, PartialSendError, VoiceNotWantedError, markDefiniteFailure, markNothingSent, markPartsSent } from "./types.js";
 import { RecentMessageRing } from "./recent-messages.js";
 import { formatImageMarker } from "./imageStore.js";
 import { formatDocumentMarker, isSupportedDocumentMime } from "./documentStore.js";
@@ -1021,7 +1021,7 @@ export class TelegramChannel implements Channel {
     if (!existsSync(audioPath)) throw new AttachmentUnreadableError(audioPath);
     const ogg = await options?.toOggOpus?.(audioPath).catch(() => null) ?? null;
     // The conversion takes time: the reply may have been given up on meanwhile.
-    if (options?.shouldSend && !options.shouldSend()) throw new Error("Voice reply no longer wanted; not sent");
+    if (options?.shouldSend && !options.shouldSend()) throw new VoiceNotWantedError();
     const { InputFile } = await import("grammy");
     await this.bot.api.sendVoice(chatId, new InputFile(ogg ?? audioPath));
   }

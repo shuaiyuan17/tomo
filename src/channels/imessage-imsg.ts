@@ -2,8 +2,8 @@ import { IMESSAGE_SETUP_URL } from "../docs-links.js";
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, isAbsolute } from "node:path";
-import type { AdmissionPredicate, Channel, GroupMessage, OwnerNotify, IncomingMessage, OutgoingMessage, SendResult, MessageHandler, CommandHandler, MessageReaction, RecentChatMessage, StopTyping } from "./types.js";
-import { AttachmentUnreadableError, GROUP_MAX_PARTS, PartialSendError, isNothingSent, markNothingSent, markPartsSent } from "./types.js";
+import type { AdmissionPredicate, Channel, GroupMessage, OwnerNotify, IncomingMessage, OutgoingMessage, SendResult, MessageHandler, CommandHandler, MessageReaction, RecentChatMessage, SendVoiceOptions, StopTyping } from "./types.js";
+import { AttachmentUnreadableError, GROUP_MAX_PARTS, PartialSendError, VoiceNotWantedError, isNothingSent, markNothingSent, markPartsSent } from "./types.js";
 import { RecentMessageRing } from "./recent-messages.js";
 import { formatFileMarker } from "./fileStore.js";
 import { isAudioAttachment, voiceTranscriptMarkers, type VoiceTranscriber } from "../voice/inbound.js";
@@ -1166,7 +1166,7 @@ export class ImsgChannel implements Channel {
    * when imsg refuses it outright, the file goes as an ordinary audio
    * attachment (the plain `send`), which plays but is not a voice bubble.
    */
-  async sendVoice(chatId: string, audioPath: string): Promise<void> {
+  async sendVoice(chatId: string, audioPath: string, options?: SendVoiceOptions): Promise<void> {
     if (!existsSync(audioPath)) throw new AttachmentUnreadableError(audioPath);
     const resolvedGuid = this.resolveChatGuid(chatId);
     const chatGuid = resolvedGuid ?? chatId;
@@ -1184,6 +1184,8 @@ export class ImsgChannel implements Channel {
       log.info({ chatId: chatGuid, ...this.rpc.capabilityGateDiagnosis("send.attachment", ["sendAttachment"]) },
         "imsg audio messages need the bridge; sending the voice reply as a plain audio attachment");
     }
+    // The refused try took time: the reply may have been given up on meanwhile.
+    if (options?.shouldSend && !options.shouldSend()) throw new VoiceNotWantedError();
     await this.rpc.request("send", { ...this.imsgTarget(chatGuid), file: audioPath });
   }
 

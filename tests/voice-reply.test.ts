@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, utimesSync, wr
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { VoiceNotWantedError, type SendVoiceOptions } from "../src/channels/types.js";
 import {
   createVoiceReplier,
   estimateSpokenSeconds,
@@ -336,6 +337,50 @@ describe("voice alone", () => {
     await replier({ channel: { name: "telegram", sendVoice: async (_c, path, o) => { ogg = await o?.toOggOpus?.(path); } }, chatId: "c", isGroup: false }, "Hi.", { synthTimeoutMs: 100 });
     expect(ogg).toBeNull();
     expect(Date.now() - started).toBeLessThan(400);
+  });
+
+  it("a voice given up on during the channel's conversion: the M4A and the Ogg copy deleted, no failure logged", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "tomo-voice-conv-"));
+    const m4a = join(dir, "r.m4a");
+    const ogg = join(dir, "r.ogg");
+    let wanted = true;
+    const replier = createVoiceReplier({
+      synthesize: async () => { writeFileSync(m4a, "m"); return m4a; },
+      toOggOpus: async () => { writeFileSync(ogg, "o"); wanted = false; return ogg; },
+    }, () => ({ language: "en-US", reply: true, replyInGroups: false }));
+    const { log } = await import("../src/logger.js");
+    const warn = vi.spyOn(log, "warn");
+    const channel = {
+      name: "telegram",
+      sendVoice: async (_c: string, path: string, o?: SendVoiceOptions) => {
+        await o?.toOggOpus?.(path);
+        if (o?.shouldSend && !o.shouldSend()) throw new VoiceNotWantedError();
+      },
+    };
+    expect(await replier({ channel, chatId: "c", isGroup: false }, "Hi.", { synthTimeoutMs: 5000, shouldSend: () => wanted })).toBeNull();
+    expect(existsSync(m4a)).toBe(false);
+    expect(existsSync(ogg)).toBe(false);
+    expect(warn.mock.calls.map((c) => String(c[1]))).not.toContain("Voice reply could not be sent");
+    warn.mockRestore();
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("a conversion that rejects inside the cap is no unhandled rejection", async () => {
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown): void => { unhandled.push(reason); };
+    process.on("unhandledRejection", onUnhandled);
+    try {
+      const replier = createVoiceReplier({
+        synthesize: async () => "/tmp/r.m4a",
+        toOggOpus: () => Promise.reject(new Error("ffmpeg died")),
+      }, () => ({ language: "en-US", reply: true, replyInGroups: false }));
+      const channel = { name: "telegram", sendVoice: async (_c: string, path: string, o?: SendVoiceOptions) => { await o?.toOggOpus?.(path).catch(() => null); } };
+      expect(await replier({ channel, chatId: "c", isGroup: false }, "Hi.", { synthTimeoutMs: 5000 })).toBe("/tmp/r.m4a");
+      await new Promise((r) => setTimeout(r, 20));
+      expect(unhandled).toEqual([]);
+    } finally {
+      process.off("unhandledRejection", onUnhandled);
+    }
   });
 
   it("refuses an email address and reads an @mention", () => {

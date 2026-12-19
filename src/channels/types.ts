@@ -231,12 +231,25 @@ export function markNothingSent<T>(err: T): T {
 /**
  * `toOggOpus`: an Ogg/Opus copy of the file, for a channel that wants one
  * (null: cannot). `shouldSend`: asked after any conversion, right before the
- * upload; false makes the channel throw with nothing sent (the reply was
- * given up on meanwhile).
+ * upload (and before a fallback upload); false makes the channel throw
+ * `VoiceNotWantedError` with nothing sent (the reply was given up on
+ * meanwhile).
  */
 export interface SendVoiceOptions {
   toOggOpus?: (m4aPath: string) => Promise<string | null>;
   shouldSend?: () => boolean;
+}
+
+/**
+ * A voice reply given up on before its upload (`SendVoiceOptions.shouldSend`
+ * turned false): nothing was sent. Not a failure to report.
+ */
+export class VoiceNotWantedError extends Error {
+  constructor() {
+    super("Voice reply no longer wanted; not sent");
+    this.name = "VoiceNotWantedError";
+    markNothingSent(this);
+  }
 }
 
 /** Did the channel vouch that the failed `send()` put nothing on the wire? */

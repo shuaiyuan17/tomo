@@ -6,7 +6,7 @@ import { extractAttachments } from "../agent/text-utils.js";
 import { findFfmpeg } from "../ffmpeg.js";
 import { execWithTimeout, type ExecFn } from "./speech.js";
 import { formatTomoEvent } from "../tomo-event.js";
-import type { SendVoiceOptions } from "../channels/types.js";
+import { VoiceNotWantedError, type SendVoiceOptions } from "../channels/types.js";
 
 /**
  * VOICE IN, VOICE OUT. When the message a turn answers was spoken (a voice
@@ -426,7 +426,7 @@ async function withinTime(making: Promise<string | null>, ms: number, shouldSend
   });
   void making.then((path) => {
     if (late && path) void rm(path, { force: true }).catch(() => undefined);
-  });
+  }, () => undefined);
   try {
     const result = await Promise.race([making, timeout]);
     if (result === null && late) log.warn({ ms }, "Voice reply not made in time or no longer wanted");
@@ -464,13 +464,23 @@ export function createVoiceReplier(synth: VoiceSynthesizer, settings: () => Voic
       log.info({ channel: target.channel.name }, "Voice reply no longer wanted; not sent");
       return null;
     }
-    const toOggOpus = (path: string): Promise<string | null> =>
-      deadline === undefined ? synth.toOggOpus(path) : withinTime(synth.toOggOpus(path), deadline - Date.now(), shouldSend);
+    // The Ogg/Opus copy the channel asked for, if one was made: deleted with
+    // the M4A when the reply is given up on before its upload.
+    let ogg: string | null = null;
+    const toOggOpus = async (path: string): Promise<string | null> => {
+      ogg = deadline === undefined ? await synth.toOggOpus(path) : await withinTime(synth.toOggOpus(path), deadline - Date.now(), shouldSend);
+      return ogg;
+    };
     try {
       await target.channel.sendVoice(target.chatId, audio, { toOggOpus, ...(options?.shouldSend ? { shouldSend: options.shouldSend } : {}) });
       log.info({ channel: target.channel.name, locale, chars: text.length, ms: Date.now() - started }, "Sent voice reply");
       return audio;
     } catch (err) {
+      if (err instanceof VoiceNotWantedError) {
+        for (const path of [audio, ogg]) if (path) await rm(path, { force: true }).catch(() => undefined);
+        log.info({ channel: target.channel.name }, "Voice reply no longer wanted; not sent");
+        return null;
+      }
       log.warn({ err, channel: target.channel.name }, "Voice reply could not be sent");
       return null;
     }

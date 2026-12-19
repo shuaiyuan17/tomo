@@ -4,7 +4,7 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "n
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { IncomingMessage } from "../src/channels/types.js";
-import { isNothingSent, partsSent } from "../src/channels/types.js";
+import { VoiceNotWantedError, isNothingSent, partsSent } from "../src/channels/types.js";
 import {
   isMarkdownParseError,
   POLLING_HEALTHY_RUN_MS,
@@ -1422,7 +1422,7 @@ describe("TelegramChannel voice replies", () => {
       await expect(channel.sendVoice("42", join(dir, "gone.m4a"))).rejects.toThrow("Attachment file not found");
       // Given up on while it was converted: nothing uploaded, and the caller told.
       let wanted = true;
-      await expect(channel.sendVoice("42", m4a, { toOggOpus: async () => { wanted = false; return ogg; }, shouldSend: () => wanted })).rejects.toThrow("no longer wanted");
+      await expect(channel.sendVoice("42", m4a, { toOggOpus: async () => { wanted = false; return ogg; }, shouldSend: () => wanted })).rejects.toThrow(VoiceNotWantedError);
       expect(sent).toEqual([ogg, m4a]);
     } finally {
       rmSync(dir, { recursive: true, force: true });

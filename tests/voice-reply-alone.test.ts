@@ -39,6 +39,8 @@ interface Options {
   audio?: (text: string) => string | null;
   /** Awaited while the voice is being made; the replier then honours shouldSend, as the real one does. */
   making?: Promise<void>;
+  /** The upload had begun when the block was given up on: the replier sends it anyway. */
+  uploaded?: boolean;
   /** voice.replyTextToo off (true, the default) or on (false). */
   alone?: boolean;
   group?: boolean;
@@ -68,7 +70,7 @@ async function turn(options: Options = {}) {
       voiceOptions.push(opts);
       if (options.making) {
         await options.making;
-        if (opts?.shouldSend && !opts.shouldSend()) { channel.events.push(`given up: ${text}`); return null; }
+        if (!options.uploaded && opts?.shouldSend && !opts.shouldSend()) { channel.events.push(`given up: ${text}`); return null; }
       }
       const audio = options.audio ? options.audio(text) : `/voice/${++n}.m4a`;
       channel.events.push(audio ? `voice: ${text}` : `no voice: ${text}`);
@@ -226,6 +228,27 @@ describe("voice instead of text in a private chat, block by block", () => {
     expect(t.events[0]).toBe("voice: Checking.");
     expect(t.texts.join("\n")).toContain("boom");
     expect(t.transcript.slice(0, 2)).toEqual(["Checking.", "MEDIA:/voice/1.m4a"]);
+  });
+
+  it("a voice whose upload finished after its block was given up on is not recorded, and no text follows", async () => {
+    let made!: () => void;
+    const making = new Promise<void>((r) => { made = r; });
+    let shipping: Promise<void> | undefined;
+    const t = await turn({
+      making,
+      uploaded: true,
+      run: async (req) => {
+        shipping = req.onBlock?.("Sure, merging it now.");
+        await new Promise((r) => setTimeout(r, 5));
+        req.onBlockAbandoned?.();
+        made();
+        await shipping;
+        return "Sure, merging it now.";
+      },
+    });
+    expect(t.events).toEqual(["voice: Sure, merging it now."]);
+    expect(t.texts).toEqual([]);
+    expect(t.transcript.join("\n")).not.toContain("MEDIA:");
   });
 });
 

@@ -955,7 +955,7 @@ export async function startWebHttp(port: number, deps: HttpDependencies) {
       finally { waiting = false; if (res.destroyed) streams.delete(res); }
       if (res.destroyed) return;
       req.socket.setTimeout(0);
-      res.writeHead(200, { "content-type": "text/event-stream", "x-accel-buffering": "no" });
+      res.writeHead(200, { "content-type": "text/event-stream", "x-accel-buffering": "no", "cache-control": "no-store" });
       res.flushHeaders();
       const snapshot = { ...sync.snapshot, resync: sync.replay === null } satisfies WebStreamSnapshot;
       if (info) write("bootstrap", { ...info, ...snapshot }, snapshot.cursor);
@@ -971,11 +971,13 @@ export async function startWebHttp(port: number, deps: HttpDependencies) {
         if (epoch === sync.snapshot.epoch && Number(sequence) > watermark) write("update", item.event, item.id);
       }
       pending = undefined;
+      // A first login already has a bootstrap and only needs the mobile cadence.
+      const mobile = info !== undefined || url.searchParams.get("heartbeat") === "fast";
       heartbeat = setInterval(() => {
         try { access.require(req, origin); } catch { res.destroy(); return; }
         if (res.writableLength > 0) res.destroy();
         else res.write(": heartbeat\n\n");
-      }, deps.limits?.heartbeatMs ?? (info ? MOBILE_HEARTBEAT_MS : STREAM_HEARTBEAT_MS));
+      }, deps.limits?.heartbeatMs ?? (mobile ? MOBILE_HEARTBEAT_MS : STREAM_HEARTBEAT_MS));
       heartbeat.unref();
     } catch (error) { waiting = false; cleanup(); throw error; }
   }

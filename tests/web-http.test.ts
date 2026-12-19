@@ -197,6 +197,11 @@ describe("local HTTP boundary", () => {
     await expect(startWebHttp(0, { accessToken: "", externalOrigin, assetsDir: root,
       data: {} as WebData, rpc: async () => ({}), subscribe: () => () => {} })).rejects.toThrow("Web access token required");
   });
+  it("offers mobile heartbeats alone after the first login", async () => {
+    const text = await web.readSse("/api/v1/events?heartbeat=fast", read => read.includes("event: snapshot"));
+    expect(text).toContain("event: snapshot");
+    expect(text).not.toContain("csrfToken");
+  });
   it("never trades an access token for a login on the events route", async () => {
     const result = await call(`/api/v1/events?bootstrap=1&t=${accessToken}`, { headers: { cookie: undefined } });
     expect(result.status).toBe(401);

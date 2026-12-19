@@ -160,25 +160,33 @@ export function sameReactCalls(a: readonly AgentReactCall[], b: readonly AgentRe
 }
 
 const squeezed = (text: string) => text.replace(/\s+/g, " ").trim();
+/** The daemon's cut of a Target's text (proactive-send REACTED_TEXT_LIMIT), in code points. */
+export const REACTED_TEXT_LIMIT = 60;
+
+/**
+ * Whether a recorded message's content is the one a Target's text names: the daemon sends the record's
+ * own words (a group line with its sender in front), whitespace squeezed, cut at 60 code points. Shorter
+ * than that, it is the whole text: equal, not merely contained ("ok" is not "ok, looks good").
+ */
+function contentFits(content: string, text: string): boolean {
+  const whole = squeezed(content);
+  return [...text].length < REACTED_TEXT_LIMIT ? whole === text : whole.startsWith(text);
+}
 
 /**
  * Each call's message, by its id: the one message of the owner's (or a participant's) with the call's
- * channel and timestamp whose text holds the call's (a group line has its sender in front). None when it is
- * not loaded, or more than one fits: no pill is better than one on the wrong bubble.
+ * channel and timestamp whose words are the call's (contentFits). None when it is not loaded, or more
+ * than one fits: no pill is better than one on the wrong bubble.
  */
 function reactTargets(messages: readonly HistoryMessage[], calls: readonly AgentReactCall[]): Map<string, HistoryMessage> {
   const out = new Map<string, HistoryMessage>();
   if (!calls.length) return out;
-  const wanted = new Set(calls.map((call) => `${call.channel}\u0000${call.at}`));
-  const found = new Map<string, HistoryMessage[]>();
+  const found = new Map<string, HistoryMessage[]>(calls.map((call) => [`${call.channel}\u0000${call.at}`, []]));
   for (const message of messages) {
-    if (message.role !== "user") continue;
-    const key = `${message.channel}\u0000${message.timestamp}`;
-    if (wanted.has(key)) found.set(key, [...(found.get(key) ?? []), message]);
+    if (message.role === "user") found.get(`${message.channel}\u0000${message.timestamp}`)?.push(message);
   }
   for (const call of calls) {
-    const text = squeezed(call.text);
-    const fits = (found.get(`${call.channel}\u0000${call.at}`) ?? []).filter((m) => !parseTapback(m.content) && squeezed(m.content).includes(text));
+    const fits = found.get(`${call.channel}\u0000${call.at}`)!.filter((m) => !parseTapback(m.content) && contentFits(m.content, call.text));
     if (fits.length === 1) out.set(call.id, fits[0]);
   }
   return out;

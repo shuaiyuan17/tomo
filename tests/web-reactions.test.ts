@@ -51,10 +51,22 @@ describe("Tomo's reactions on another channel's messages, from the message the d
     expect(rowHidden("assistant", parseHistory(history)[2].parsed, false, false)).toBe(true);
   });
 
-  it("a group line (its sender in front) and a summoned one are found by their channel, time and words", () => {
-    const history = [im("200", "user", "Alice ✨ (Alice Example): see you at 8"), im("300", "user", "[group Family] Bob: dinner?")];
-    expect(shownFor(history, react("x", 400, { at: 200, text: "see you at 8" })).get("200")).toEqual(agent("like"));
-    expect(shownFor(history, react("y", 400, { at: 300, text: "dinner?" })).get("300")).toEqual(agent("like"));
+  it("a group line (its sender in front) and a summoned one are found by their channel, time and recorded words", () => {
+    const history = [im("200", "user", "Alice ✨ (Alice Example): see you at 8"), im("300", "user", "[group Family] Bob:   dinner?")];
+    expect(shownFor(history, react("x", 400, { at: 200, text: "Alice ✨ (Alice Example): see you at 8" })).get("200")).toEqual(agent("like"));
+    expect(shownFor(history, react("y", 400, { at: 300, text: "[group Family] Bob: dinner?" })).get("300")).toEqual(agent("like"));
+    // Only part of the line is not the line.
+    expect(shownFor(history, react("z", 400, { at: 200, text: "see you at 8" })).size).toBe(0);
+  });
+
+  it("whole words, not contained ones: \"ok\" in the same second as \"ok, looks good\" is not that one; a long one is found by its start", () => {
+    const second = [msg("1", "user", "ok, looks good", { channel: "telegram", timestamp: 7000 }), msg("2", "user", "ok", { channel: "telegram", timestamp: 7000 })];
+    const tg = (id: string, text: string) => react(id, 8000, { channel: "telegram", at: 7000, text });
+    expect([...shownFor(second, tg("a", "ok")).keys()]).toEqual(["2"]);
+    expect([...shownFor(second.slice(0, 1), tg("b", "ok")).keys()]).toEqual([]);
+    const long = "A".repeat(50) + " and then some more words after the cut";
+    const cut = [...long].slice(0, 60).join("");
+    expect([...shownFor([im("9", "user", long)], react("c", 20, { at: 9, text: cut })).keys()]).toEqual(["9"]);
   });
 
   it("the channel and time must both fit: the same words on another channel, or at another time, get nothing", () => {
@@ -66,6 +78,7 @@ describe("Tomo's reactions on another channel's messages, from the message the d
     // Not loaded (an old message the call matched), or words that do not fit: no pill, no error.
     expect(shownFor(history, react("z", 300, { at: 5, text: "ok" })).size).toBe(0);
     expect(shownFor(history, react("w", 300, { at: 250, text: "something else" })).size).toBe(0);
+    expect(shownFor(history, react("v", 300, { at: 250, text: "o" })).size).toBe(0);
   });
 
   it("whatever the call named as its target (a bare handle, an identity), the message is the one the daemon named", () => {
@@ -75,8 +88,10 @@ describe("Tomo's reactions on another channel's messages, from the message the d
 
   it("two messages of one millisecond and channel: the words decide, and if they cannot, nothing shows", () => {
     const history = [im("200", "user", "ok"), msg("201", "user", "ok too", { channel: "imessage", timestamp: 200 })];
-    expect(shownFor(history, react("x", 300, { at: 200, text: "ok too" })).get("201")).toEqual(agent("like"));
-    expect(shownFor(history, react("y", 300, { at: 200, text: "ok" })).size).toBe(0);
+    expect([...shownFor(history, react("x", 300, { at: 200, text: "ok too" })).keys()]).toEqual(["201"]);
+    expect([...shownFor(history, react("y", 300, { at: 200, text: "ok" })).keys()]).toEqual(["200"]);
+    const twice = [im("200", "user", "ok"), msg("201", "user", "ok", { channel: "imessage", timestamp: 200 })];
+    expect(shownFor(twice, react("z", 300, { at: 200, text: "ok" })).size).toBe(0);
   });
 
   it("the latest call wins, a removal takes it back; failed calls and older records (no target) count for nothing", () => {

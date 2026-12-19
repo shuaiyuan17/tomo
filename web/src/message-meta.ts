@@ -97,7 +97,8 @@ export function dayLabel(timestamp: number, now = Date.now(), locale: string = a
 }
 
 /** A scroller row's time: `late` rows (pending / live, always rendered after the history) never date earlier than the row before them. */
-export interface DayStamp { at?: number; late?: boolean }
+/** `empty`: a row that shows nothing (a silence with no tool rows): it takes the day of the row before it, never a divider of its own. */
+export interface DayStamp { at?: number; late?: boolean; empty?: boolean }
 
 /**
  * Day labels for the chat's rows, placed so no row ever changes at its top
@@ -106,13 +107,14 @@ export interface DayStamp { at?: number; late?: boolean }
  * `after[i]` is the divider at the END of row i, naming the day row i+1 starts.
  * A row without a time takes the next timed row's day (else `now`). A late
  * row (an old interrupted request is kept, and shown, after newer history)
- * is moved up to the previous row's day instead of announcing an earlier one.
+ * is moved up to the previous row's day instead of announcing an earlier one,
+ * and so is an `empty` row (nothing on screen to announce).
  */
 export function dayDividers(stamps: readonly DayStamp[], now = Date.now(), locale?: string): { first: string | null; after: (string | null)[] } {
   const days = new Array<number>(stamps.length);
   let upcoming = now;
   for (let i = stamps.length - 1; i >= 0; i--) { upcoming = stamps[i].at ?? upcoming; days[i] = upcoming; }
-  for (let i = 1; i < days.length; i++) if (stamps[i].late && days[i] < days[i - 1]) days[i] = days[i - 1];
+  for (let i = 1; i < days.length; i++) if ((stamps[i].late && days[i] < days[i - 1]) || stamps[i].empty) days[i] = days[i - 1];
   return {
     first: days.length ? dayLabel(days[0], now, locale) : null,
     after: days.map((day, i) => i + 1 < days.length && differentDay(day, days[i + 1]) ? dayLabel(days[i + 1], now, locale) : null),

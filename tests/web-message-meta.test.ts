@@ -173,3 +173,15 @@ describe("Tomo's silence shows nothing", () => {
     expect(source).toMatch(/history\.messages\.filter\(\(m, i\) => !\(m\.role === "assistant" && hiddenRows\[i\]\)\)\.map\(messageKey\)/);
   });
 });
+
+describe("an empty row announces no day", () => {
+  it("a silence after midnight (nothing on screen) takes the day before it: no divider over nothing, none stacked", () => {
+    const now = at(2026, 11, 15, 10);
+    const stamps = [{ at: at(2026, 11, 13, 23, 50) }, { at: at(2026, 11, 14, 0, 5), empty: true }, { at: at(2026, 11, 15, 9) }];
+    expect(dayDividers(stamps, now, "en-US").after).toEqual([null, "Today", null]);
+    // Last in the list: no "Today" for it at all.
+    expect(dayDividers(stamps.slice(0, 2), now, "en-US").after).toEqual([null, null]);
+    // Without `empty` it would have been announced.
+    expect(dayDividers([stamps[0], { at: stamps[1].at }], now, "en-US").after).toEqual(["Yesterday", null]);
+  });
+});

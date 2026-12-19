@@ -267,9 +267,11 @@ export const Conversation = memo(function Conversation({ store, agent, session, 
     && !(row.kind === "message" && row.message.role === "assistant" && streamed.current.keys.has(row.key));
   const today = useToday();
   const dividers = useMemo(
-    () => dayDividers(rows.map((row) => row.kind === "message" ? { at: row.message.timestamp } : { at: row.kind === "pending" ? row.request.timestamp : undefined, late: true })),
+    () => dayDividers(rows.map((row) => row.kind === "message"
+      ? { at: row.message.timestamp, empty: !row.tools.length && hiddenRows[messageIndex.get(row.message.id)!] }
+      : { at: row.kind === "pending" ? row.request.timestamp : undefined, late: true })),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- day labels ("Today", "Yesterday", weekday) depend on the active language and on what day it is
-    [rows, activeI18n.language, today],
+    [rows, hiddenRows, messageIndex, activeI18n.language, today],
   );
   // A silence is no message: it never counts as a new one below the view ("1 new message" over nothing).
   const scrollerKeys = useMemo(

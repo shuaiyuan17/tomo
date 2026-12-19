@@ -22,7 +22,7 @@ import { memoryHistoryDir } from "../memory/history.js";
 import { MemoryLedger, memoryLedgerMissedPath } from "../memory/ledger.js";
 import { groupOrigin, taskOrigin, TURN_ORIGIN } from "../memory/origin.js";
 import { join } from "node:path";
-import { isDmSessionKey, isGroupSessionKey, isTaskSessionKey, taskIdFromSessionKey, taskSessionKey } from "../sessions/keys.js";
+import { isDmSessionKey, isGroupSessionKey, isTaskSessionKey, parseRawSessionKey, taskIdFromSessionKey, taskSessionKey } from "../sessions/keys.js";
 import { contentFileRules } from "../memory/content-file.js";
 import { buildTaskOwnerTools, buildTaskSelfTools } from "./subsession-tools.js";
 import { ownerSessionKey } from "../owner.js";
@@ -101,6 +101,12 @@ export function buildTomoInternalTools(agent: Agent, callerSessionKey: string): 
   const scheduleScope = (): string => (fullAccessTurn() ? callerSessionKey : agent.scopedCallerKey(callerSessionKey));
   /** The owner's own DM session: the only one that gets Tomo's home. */
   const ownerSession = !!config.owner && callerSessionKey === ownerSessionKey(config.owner);
+  /** A message from the group the turn in flight answers (scopedCallerKey: a summoned group's own key). */
+  const fromTurnGroup = (message: { channel: string; chatId: string }): boolean => {
+    const scoped = agent.scopedCallerKey(callerSessionKey);
+    const group = isGroupSessionKey(scoped) ? parseRawSessionKey(scoped) : undefined;
+    return group?.channelName === message.channel && group.chatId === message.chatId;
+  };
   /**
    * A `groupFullAccess` group's own session (permissions/group-policy.ts): it
    * gets the owner's tools, which its turns use while `fullAccessTurn` holds.
@@ -299,8 +305,11 @@ export function buildTomoInternalTools(agent: Agent, callerSessionKey: string): 
         if (result.ok) {
           // `Target:` names the message for the chat views (src/web/activity.ts toolOutcome), which show the
           // reaction on it. Only for a message in this conversation's own transcript: another one's words
-          // never come back into this one (a group reacting in the owner's chat learns nothing of it).
-          const reacted = result.reacted?.session === callerSessionKey ? result.reacted : undefined;
+          // never come back into this one (a group reacting in the owner's chat learns nothing of it). And
+          // on a turn that is not the session's own (a group summoned into the owner's chat), only for that
+          // group's own messages: the owner's private ones there are not the group's to read.
+          const reacted = result.reacted?.session === callerSessionKey && (isOwnAudience() || fromTurnGroup(result.reacted))
+            ? result.reacted : undefined;
           const target = reacted ? `\nTarget: ${JSON.stringify({ channel: reacted.channel, at: reacted.at, text: reacted.text })}` : "";
           return {
             content: [{ type: "text" as const, text: (remove ? "OK. Reaction removed." : "OK. Reaction sent.") + target }],

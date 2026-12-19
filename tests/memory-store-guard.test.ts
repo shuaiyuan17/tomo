@@ -30,12 +30,13 @@ vi.mock("../src/workspace/index.js", () => ({
   PRIVATE_MEMORY_SUBDIR: "private",
 }));
 
-const { memoryStoreWriteTarget, memoryGuardTarget, memoryStoreGuardHooks, MEMORY_STORE_WRITE_DENIAL } = await import("../src/agent/memory-store-guard.js");
+const { claudeToolCall } = await import("../src/agent/claude-tool-call.js");
+const { memoryStoreCallTarget, memoryGuardCallTarget, memoryStoreGuardHooks, MEMORY_STORE_WRITE_DENIAL } = await import("../src/agent/memory-store-guard.js");
 const { buildHooksOption } = await import("../src/agent/sdk-options.js");
 const { SUBSESSION_MEMORY_WRITE_DENIAL } = await import("../src/agent/subsessions/memory-guard.js");
 
 const ctx = { cwd: tree.ws, memoryDir: tree.mem };
-const hits = (tool: string, input: Record<string, unknown>) => memoryStoreWriteTarget(tool, input, ctx) !== null;
+const hits = (tool: string, input: Record<string, unknown>) => memoryStoreCallTarget(claudeToolCall(tool, input), ctx) !== null;
 const bash = (command: string) => hits("Bash", { command });
 
 describe("memory-store guard: file tools", () => {
@@ -169,8 +170,8 @@ describe("memory-store guard: the hook and its modes", () => {
 
   it("a judgement that throws denies only a call naming a memory .md", () => {
     const boom = () => { throw new Error("boom"); };
-    expect(memoryGuardTarget("Bash", { command: "echo > memory/a.md" }, ctx, boom)).not.toBeNull();
-    expect(memoryGuardTarget("Bash", { command: "ls /tmp" }, ctx, boom)).toBeNull();
+    expect(memoryGuardCallTarget(claudeToolCall("Bash", { command: "echo > memory/a.md" }), ctx, boom)).not.toBeNull();
+    expect(memoryGuardCallTarget(claudeToolCall("Bash", { command: "ls /tmp" }), ctx, boom)).toBeNull();
   });
 });
 

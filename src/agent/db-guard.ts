@@ -4,7 +4,7 @@ import { dbFamily } from "../db/index.js";
 import { maintenanceLockPath } from "../db/lock.js";
 import { log } from "../logger.js";
 import { ALLOW, deny, type ToolCall, type ToolGate } from "../runtime/tool-gate.js";
-import { asPreToolUseHook, claudeToolCall } from "./claude-tool-call.js";
+import { asPreToolUseHook } from "./claude-tool-call.js";
 import { pathCandidates } from "./permission-paths.js";
 import { storeCommandSegments, commandWordIndex, landsIn } from "./bash-write-targets.js";
 import { writesTodoStore } from "./todo-store-guard.js";
@@ -33,11 +33,6 @@ export function writesDb(call: ToolCall, ctx: { cwd: string; dbPath: string }): 
   const family = [...dbFamily(ctx.dbPath), ...dbFamily(maintenanceLockPath(dirname(dirname(ctx.dbPath))))];
   if (family.some((file) => writesTodoStore(call, { cwd: ctx.cwd, todosDir: file }))) return true;
   return call.kind === "shell" && call.command !== undefined && sqliteOpensWritable(call.command, family, ctx.cwd);
-}
-
-/** {@link writesDb} for a Claude tool call. Exported for tests. */
-export function isDbWrite(toolName: string, toolInput: unknown, ctx: { cwd: string; dbPath: string }): boolean {
-  return writesDb(claudeToolCall(toolName, toolInput), ctx);
 }
 
 /** A `sqlite3` (or `sqlite3`-like CLI) whose arguments name the database, without `-readonly`. */

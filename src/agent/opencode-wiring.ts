@@ -1,16 +1,9 @@
 /**
- * What the Agent hands the session manager to run a session on OpenCode
- * (`LiveSessionManagerDeps.opencode`): the owner's conversation, the owner's
- * own sub-sessions (and those of a `groupFullAccess` group), and, with
- * `runtimes.opencode.groups` on, a group's own session (see BARRED TURNS
- * below). It holds the runtime, started on first use, and the request one
- * session is built from.
+ * OpenCode host lifecycle and per-session requests. See session-runtime.ts
+ * for model selection, task eligibility and conversation handoff.
  *
- * NOTHING HERE RUNS WHILE THE SWITCH IS OFF. The runtime's modules are
- * imported by `runtime()` only, which the manager calls only after
- * `chooseRuntime` answered "opencode"; the one exception is `warm()`, which
- * the daemon calls at start and which returns at once unless
- * `runtimes.opencode.enabled` is on.
+ * Only warm() loads OpenCode, at daemon startup with the switch enabled.
+ * The first session starts the host. A later install requires a restart.
  *
  * WHAT A SESSION ON OPENCODE GETS, against the owner's Claude session:
  * - the same prompt text (`buildSessionPrompt`, the cache marker dropped):

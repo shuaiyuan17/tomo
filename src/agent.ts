@@ -12,7 +12,7 @@ import { groupMemoryDir, seesAllMemory } from "./workspace/memory-index.js";
 import { SessionStore } from "./sessions/index.js";
 import type { TranscriptRecall } from "./sessions/store.js";
 import { groupRecallSourcesOf, type RecallGroupSource } from "./mcp/recall-tools.js";
-import type { ReplyTarget, SessionMessage, UsageBaseline } from "./sessions/types.js";
+import type { ReplyTarget, SessionMessage } from "./sessions/types.js";
 import {
   isGroupSessionKey,
   isDmSessionKey,
@@ -22,10 +22,9 @@ import {
   replyTargetFromRawSessionKey,
   isTaskSessionKey,
   taskIdFromSessionKey,
-  taskSessionKey,
 } from "./sessions/keys.js";
 import { SubsessionService, type TaskTurnOutcome } from "./agent/subsessions/service.js";
-import type { SubsessionServiceDeps, TaskOpencodeDeps } from "./agent/subsessions/service-types.js";
+import type { SubsessionServiceDeps } from "./agent/subsessions/service-types.js";
 import type { RuntimeTool } from "./runtime/types.js";
 import type { TurnFailure } from "./agent/subsessions/failure.js";
 import { SubsessionWakes } from "./agent/subsessions/wakes.js";
@@ -39,10 +38,8 @@ import { PullRequestClient } from "./agent/subsessions/pull-request-client.js";
 import { PullRequestWatch } from "./agent/subsessions/pull-request-watch.js";
 import { subsessionDetail, subsessionList, subsessionSearch, subsessionView, type SubsessionLive } from "./web/subsessions-view.js";
 import { resolveModelName } from "./models.js";
-import { chooseRuntime, type RuntimeChoice, type RuntimeChoiceInput } from "./runtime/select.js";
-import { isListedProviderModel, isProviderModelId } from "./runtime/model-ref.js";
-import { buildOpencodeRequest, OpencodeHostService, opencodeContextNotice, opencodeErrorFor } from "./agent/opencode-wiring.js";
-import { OpencodeContextNudger } from "./agent/opencode-context-nudger.js";
+import { OpencodeHostService, opencodeContextNotice } from "./agent/opencode-wiring.js";
+import { createSessionRuntime, type SessionRuntimeDeps } from "./agent/session-runtime.js";
 import type { SubsessionRecord } from "./agent/subsessions/types.js";
 import type { WebSubsessionAccess } from "./channels/web.js";
 import { voiceReplyNote, type VoiceReplier } from "./voice/reply.js";
@@ -85,7 +82,7 @@ import { SummonStore } from "./sessions/summon-store.js";
 import { PauseStore } from "./sessions/pause-store.js";
 import { buildTomoInternalTools, createTomoInternalMcpServer, ownerTaskToolCatalog } from "./mcp/internal-server.js";
 import { SUBSESSION_SELF_TOOL_NAMES } from "./mcp/task-tool-names.js";
-import { McpLoginError, McpOAuthManager, TOKEN_REFRESH_SWEEP_INTERVAL_MS, type McpLoginFailure } from "./mcp/oauth.js";
+import { McpLoginError, McpOAuthManager, type McpLoginFailure } from "./mcp/oauth.js";
 import { mcpConnectionStatusPath, seenMcpServerNames, writeMcpConnectionStatus } from "./mcp/connection-status-file.js";
 import { mcpSecretLiterals } from "./mcp/external-config.js";
 import { editMcpServers, type McpConfigEdit, type McpConfigEditResult } from "./mcp/config-edit.js";
@@ -127,7 +124,8 @@ import { createOrderedBlockTranscript, DELIVERY_FAILED_MARKER, SHUTDOWN_NOT_PROC
 import { LiveSessionManager, type LiveSessionManagerDeps, type PromptVariantNeed } from "./agent/live-session-manager.js";
 import { ProactiveSendService, type ProactiveSendDeps, type SendResult, type SessionCatalog } from "./agent/proactive-send.js";
 import { appendToTomoEventBody, formatTomoEvent, isMemoryCheckNote, markOwnerAudience, markOwnerPrivate } from "./tomo-event.js";
-import { forceSummaryLedgerRow, UsageLedger, triggerSnippet, type UsageLedgerRow, type UsageSource } from "./usage/ledger.js";
+import { sessionUsage } from "./agent/session-usage.js";
+import { UsageLedger, triggerSnippet, type UsageSource } from "./usage/ledger.js";
 import { usageDataDir } from "./usage/dir.js";
 import { ownerTimeZone } from "./usage/owner-zone.js";
 import { GroupBudget } from "./agent/group-budget.js";
@@ -150,17 +148,10 @@ import { RestartCoordinator, type RestartCoordinatorDeps } from "./agent/restart
 import { OwnerNotices } from "./agent/owner-notices.js";
 import { oauthLabel, type McpOAuthLabel } from "./mcp/status-merge.js";
 import { McpAuthPrompts } from "./agent/mcp-auth-prompts.js";
-import { memoryHistoryDir, sweepMemoryHistory } from "./memory/history.js";
-import { pruneMemoryLedgerText } from "./memory/ledger.js";
-import { clearUrgentMemoryChecksNotified, pruneMemoryCheckText } from "./memory/checks.js";
+import { AgentMaintenance } from "./agent/maintenance.js";
+import { clearUrgentMemoryChecksNotified } from "./memory/checks.js";
 import { MemoryRuns, SKIP_FORCED_COMPACTION } from "./memory/runs.js";
 import { sharedTomoDb } from "./db/index.js";
-import { archiveImageStripStatePath } from "./sessions/archive-image-strip.js";
-import { startArchiveImageStripSweep, type ArchiveImageStripSweep } from "./sessions/archive-image-strip-sweep.js";
-import { diskPressure } from "./disk-guard.js";
-
-/** How often expired memory versions are swept (also once at start). */
-const MEMORY_HISTORY_SWEEP_INTERVAL_MS = 24 * 60 * 60 * 1000;
 
 export type { SendResult, SessionCatalog } from "./agent/proactive-send.js";
 
@@ -191,29 +182,11 @@ const REWIND_SHUTDOWN_TIMEOUT_MS = 3_000;
 /** How long shutdown waits for the OpenCode host to close (its sessions are closed before). */
 const OPENCODE_SHUTDOWN_TIMEOUT_MS = 3_000;
 
-/** A task's owning scope for the runtime selector: a `groupFullAccess` group's counts as the owner's (permissions/group-policy.ts). */
-function taskParentScope(parentKey: string): { parentKey: string; groupScope: boolean; ownerEquivalent?: true } {
-  const full = resolveGroupPolicy(parentKey, config).own.ownerEquivalent;
-  return { parentKey, groupScope: isGroupSessionKey(parentKey) && !full, ...(full ? { ownerEquivalent: true as const } : {}) };
-}
-
 /** config.json's `mcpServers`, or those of them named in `names`. */
 function mcpServersNamed(names: readonly string[] | undefined): typeof config.mcpServers {
   const all = config.mcpServers ?? {};
   return names ? Object.fromEntries(Object.entries(all).filter(([name]) => names.includes(name))) : all;
 }
-
-/**
- * How long after start the full legacy-transcript migration status is logged
- * again.
- *
- * `settled`/`deferred` only mean something once keys have been touched, and at
- * start none have. Five minutes is past the inbound traffic that follows a
- * restart (the continuity turn, the restart notice, whatever was queued) without
- * being so late that an operator reading the log has moved on. A timer rather
- * than a "first N keys" counter because it needs no hook on the message path.
- */
-const MIGRATION_STATUS_RELOG_MS = 5 * 60_000;
 
 export { MESSAGE_WAKE_RETRY_BASE_MS, MESSAGE_WAKE_RETRY_CAP_MS } from "./agent/subsessions/wakes.js";
 
@@ -284,9 +257,7 @@ export class Agent {
   /** The sub-session quota gate's reading, with a usage read of its own when the samples go stale. */
   private quotaGate: QuotaGateReader;
   private modelOverrides = new Map<string, string>();
-  /** The OpenCode runtime, made when the first session on it is built (agent/opencode-wiring.ts). */
   private readonly opencodeHost = new OpencodeHostService({
-    // The owner's conversation and tasks run on it, and groups (whose tools are a subset by name), so theirs are the catalog.
     catalog: () => this.opencodeToolCatalog(),
     onContextBroken: (broken) => {
       void this.notifyOwner(opencodeContextNotice(broken)).catch((err) => log.warn({ err }, "Could not tell the owner about a broken OpenCode context record"));
@@ -294,8 +265,7 @@ export class Agent {
   });
   private readonly ownerAdoption: OwnerAdoption;
   private readonly contextNudger: ContextNudger;
-  /** The context nudges of the owner's conversation while it runs on OpenCode. */
-  private readonly opencodeNudger: OpencodeContextNudger;
+  private readonly runtime: ReturnType<typeof createSessionRuntime>;
   private readonly restarts: RestartCoordinator;
   /** Sub-sessions (long tasks in their own `task:` sessions); undefined while `subsessions.enabled` is off. */
   readonly subsessions: SubsessionService | undefined;
@@ -409,8 +379,6 @@ export class Agent {
   // summoning, one session interleaves private and group traffic — this is
   // how the harness detects the hop and reminds the model the audience changed.
   private lastAudiences = new Map<string, string>();
-  /** Which turns are live on which session — the basis for scoping MCP tools
-   *  to the audience a turn actually came from. See TurnAudienceRegistry. */
   /** MCP calls the session's own thread made, by the CLI's id, until a `passSender` server asks (soleSender). */
   private readonly mainThreadCalls = new Map<string, Set<string>>();
   private turnAudiences = new TurnAudienceRegistry((key, audiences) => this.subagentAudiences.noteGroupTurn(key, audiences));
@@ -421,16 +389,7 @@ export class Agent {
     ownerEquivalent: (groupKey) => resolveGroupPolicy(groupKey, config).own.ownerEquivalent,
   });
   private readonly mcpOAuthManager: McpOAuthManager;
-  /** Background sweep that refreshes OAuth tokens before they expire (start/stop). */
-  private mcpTokenRefreshTimer: ReturnType<typeof setInterval> | undefined;
-  private memoryHistoryTimer: ReturnType<typeof setInterval> | undefined;
-  /** Daily strip of image bytes from old compaction archives (`lcm.archiveImageStripDays`). */
-  private archiveImageStrip: ArchiveImageStripSweep | undefined;
-  /** Re-logs the full migration status once, after the first keys have been
-   *  touched (see `start`). Unref'd, and cleared by `stop`. */
-  private migrationStatusTimer: ReturnType<typeof setTimeout> | undefined;
-  /** The most recent sweep — awaited (bounded) by stop() so none is abandoned mid-write. */
-  private mcpSweepInFlight: Promise<void> | undefined;
+  private readonly maintenance = new AgentMaintenance();
   /** Speaks replies to voice messages (setVoiceReplier); unset: none. */
   private voiceReplier: VoiceReplier | undefined;
 
@@ -448,10 +407,6 @@ export class Agent {
       this.sessions,
       (message, sessionKey, options) => this.handleCronMessage(message, sessionKey, options),
     );
-    this.opencodeNudger = new OpencodeContextNudger({
-      context: (key) => this.opencodeHost.contextFor(key),
-      handleCronMessage: (message, sessionKey, options) => this.handleCronMessage(message, sessionKey, options),
-    });
     this.restarts = new RestartCoordinator({
       isStopping: () => this.stopping,
       queuePendingErrorNote: (sessionKey, visibleError) => this.queuePendingErrorNote(sessionKey, visibleError),
@@ -589,13 +544,24 @@ export class Agent {
     });
     // The refresh (a real usage read) is wired by the daemon's start (setQuotaRefresh), never in tests.
     this.quotaGate = new QuotaGateReader({ path: join(usageDataDir(config.tomoHome), "limits.ndjson") });
+    this.runtime = createSessionRuntime({
+      sessions: this.sessions,
+      router: this.router,
+      host: this.opencodeHost,
+      overrides: this.modelOverrides,
+      subsessions: () => this.subsessions,
+      subsessionContext: (key) => this.subsessionContext(key),
+      tools: (key) => buildTomoInternalTools(this, key),
+      barred: (key) => this.isPrivateMemoryBarred(key),
+      handleCronMessage: (message, key, options) => this.handleCronMessage(message, key, options),
+    } satisfies AllDeps<SessionRuntimeDeps>);
     this.commands = new ChatCommandHandler({
       isStopping: () => this.stopping,
       router: this.router,
       sessions: this.sessions,
       pauses: this.pauses,
       modelOverrides: this.modelOverrides,
-      providerModels: this.providerModels,
+      providerModels: this.runtime.providerModels,
       closeForNewSession: (key) => this.liveSessionManager.closeForNewSession(key),
       closeToResume: (key) => this.liveSessionManager.closeToResume(key),
       isSessionLive: (key) => this.liveSessionManager.isAlive(key),
@@ -637,98 +603,14 @@ export class Agent {
       onServerAuthReady: (serverName, server) =>
         this.liveSessionManager.hotMountExternalMcpServer(serverName, server),
     });
+    const usage = sessionUsage(this.sessions, this.usageLedger);
     this.liveSessionManager = new LiveSessionManager({
       buildIdentityPrompt: () => buildIdentityPrompt({ subsessions: config.subsessions.enabled }),
       // As the prompt was built (session-prompt.ts): a full-access group's is the owner's.
       promptContextSnapshot: (key, { strict }) => promptContextSnapshot({ isGroup: isGroupSessionKey(key) && !promptIsOwners(key), strict, memoryView: groupMemoryView(key) }),
       promptVariant: (key) => this.promptVariantFor(key),
-      getSdkSessionId: (key) => this.sessions.getSdkSessionId(key),
-      setSdkSessionId: (key, sessionId, replaces, runtime) => this.sessions.setSdkSessionId(key, sessionId, replaces, runtime),
-      clearSdkSessionId: (key) => this.sessions.clearSdkSessionId(key),
-      getUsageBaseline: (key, sdkSessionId) => this.resumeUsageBaseline(key, sdkSessionId),
-      updateStats: (key, result) => {
-        // Stats only. The registry's usage baseline is advanced by landed
-        // usage-ledger rows alone (recordUsage below), never by a result
-        // seen: a baseline that ran ahead of the ledger would let a resume
-        // skip a turn whose row failed to land.
-        // Cost and tokens too come from the ledger (recordUsage below), one
-        // landed row at a time: a turn can hold several results (a steered
-        // message, one the CLI started itself) and only the newest is here,
-        // and a result after the turn has no turn at all. Here: the query
-        // count and the context reading.
-        const { usageBaseline: _seen, ...stats } = result;
-        void _seen;
-        this.sessions.updateStats(key, { ...stats, costUsd: 0, inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheCreationTokens: 0 });
-        watchBus.publish({
-          type: "turn.stats",
-          sessionKey: key,
-          costUsd: result.costUsd,
-          contextUsed: result.contextUsed,
-          contextMax: result.contextMax,
-          // Carried so a consumer can mark the reading rather than render a
-          // turn's own token count over the window as the session's pressure —
-          // which is a plausible-looking low percentage, not a missing one.
-          ...(result.contextEstimated ? { contextEstimated: true } : {}),
-        });
-      },
-      recordUsage: (key, build, onWritten) => {
-        let row: UsageLedgerRow | undefined;
-        void this.usageLedger.appendFor(key, () => (row = build()), () => {
-          onWritten();
-          // The registry copy follows the ledger, one landed row at a time:
-          // the resume baseline, and the session's cost and token totals.
-          if (row) {
-            this.sessions.setUsageBaseline(key, row.snapshot ?? null);
-            this.sessions.addOutsideUsage(key, {
-              costUsd: row.costUsd, inputTokens: row.tokens.input, outputTokens: row.tokens.output,
-              cacheReadTokens: row.tokens.cacheRead, cacheCreationTokens: row.tokens.cacheCreated,
-            });
-          }
-        });
-      },
-      getSessionMessages: (key) => this.sessions.get(key).messages,
-      // A sub-session runs on the model its task record names (or subsessions.defaultModel).
-      getModelOverride: (key) => this.modelForSession(key),
-      // The second runtime. With the switch off no session is chosen for it.
-      opencode: {
-        enabled: () => config.runtimes.opencode.enabled,
-        groups: () => config.runtimes.opencode.groups === true,
-        retireKeepingParked: (key) => { this.sessions.retireSdkSessionId(key); },
-        chooseRuntime: (key) => this.runtimeChoice(key),
-        runtime: (key) => this.opencodeHost.runtime().catch((err: unknown) => { throw opencodeErrorFor(key, err, this.taskTurnState(key)); }),
-        buildRequest: (key, model, hooks) => {
-          const subsession = this.subsessionContext(key);
-          try {
-            return buildOpencodeRequest(key, model, hooks, {
-              tools: buildTomoInternalTools(this, key),
-              barred: () => this.isPrivateMemoryBarred(key),
-              // The owner's tasks too: their context is managed as the owner's conversation's is.
-              context: () => this.opencodeHost.contextFor(key),
-              ...(subsession ? { subsession } : {}),
-            });
-          } catch (err) {
-            throw opencodeErrorFor(key, err, this.taskTurnState(key));
-          }
-        },
-        mayStartOver: (key, sessionId) => {
-          if (!isTaskSessionKey(key) || this.subsessions?.conversationReplaceable(key) === true) return true;
-          // Remembered, so the task service sees the conversation as gone and fails the task (as for a lost Claude link).
-          this.lostOpencodeConversations.add(sessionId);
-          return false;
-        },
-        afterTurn: (key, reading) => this.opencodeNudger.maybeNudge(key, reading),
-        getSessionLink: (key) => this.sessions.getSessionLink(key),
-        resumeId: (key) => this.sessions.sessionIdOn(key, "opencode"),
-        // The manager says what the session being set aside has seen (runtime-handoff.ts).
-        switchRuntimeLink: (key, to, seenSeq, startId, handoff) => this.sessions.switchRuntimeLink(key, to, seenSeq, startId, handoff),
-        parkedSeenSeq: (key, runtime) => this.sessions.parkedSeenSeq(key, runtime),
-        owedHandoff: (key) => this.sessions.owedHandoff(key),
-        settleHandoff: (key, told) => this.sessions.settleHandoff(key, told),
-        skipHandoffInput: (key, owed, skip) => this.sessions.skipHandoffInput(key, owed, skip),
-        conversationStartSeq: (key) => this.sessions.conversationStartSeq(key),
-        transcriptRange: (key, fromSeq, toSeq, limit) => this.sessions.readTranscriptRange(key, fromSeq, toSeq, limit),
-      },
-      subsessionContext: (key) => this.subsessionContext(key),
+      ...this.runtime.live,
+      ...usage.live,
       createInternalMcpServer: (key) => createTomoInternalMcpServer(this, key),
       ...(this.runningAgents && config.interruptedAgentsAutoResume
         ? { resumeGate: (key: string, taskId: string) => this.runningAgents?.gateResume(key, taskId) ?? null }
@@ -796,15 +678,7 @@ export class Agent {
           model: config.lcm.forceCompactModel,
           signal,
           boundProfile: () => this.liveSessionManager.boundProfile(key),
-          // A separate CLI, outside LiveSession's recorder: its cost lands in
-          // the usage ledger under the session it compacted.
-          onUsage: (u) => {
-            // The registry's totals follow the ledger here too: added once the row has landed.
-            void this.usageLedger.append(forceSummaryLedgerRow(key, u, Date.now()), () => this.sessions.addOutsideUsage(key, {
-              costUsd: u.costUsd, inputTokens: u.tokens.input, outputTokens: u.tokens.output,
-              cacheReadTokens: u.tokens.cacheRead, cacheCreationTokens: u.tokens.cacheCreated,
-            }));
-          },
+          onUsage: (u) => usage.recordSummary(key, u),
         }),
         signal,
       }),
@@ -973,7 +847,7 @@ export class Agent {
       },
       mirrorWake: (parentKey) => this.wakes.mirror(parentKey),
       messageWake: (parentKey) => this.wakes.message(parentKey),
-      opencode: this.taskOpencode,
+      opencode: this.runtime.tasks,
     } satisfies AllDeps<SubsessionServiceDeps, "now">);
   }
 
@@ -1576,122 +1450,7 @@ export class Agent {
     }
   }
 
-  /** OpenCode conversations of tasks that OpenCode no longer had (see `mayStartOver`). In memory: a restart finds out again. */
-  private readonly lostOpencodeConversations = new Set<string>();
-
-  /** For a task's message: has a turn of it completed (an unknown task counts as one)? */
-  private taskTurnState(key: string): { turnCompleted: boolean } {
-    return { turnCompleted: this.subsessions?.conversationReplaceable(key) !== true };
-  }
-
-  /** Keys already told that their `provider/model` id is not in use. */
-  private readonly providerModelRefused = new Set<string>();
-
-  /**
-   * The model the session manager is told a key runs on
-   * (`getModelOverride`). As `chosenModel`, except a task's `provider/model`
-   * id while the switch is off: a task started on one while it was on keeps
-   * it on its record, and Claude cannot run it, so the task runs on the
-   * default model, logged once, as the owner's conversation does (its such
-   * override is dropped when the config is read). Every other key and model
-   * is passed on as it is.
-   */
-  private modelForSession(key: string): string | undefined {
-    const model = this.chosenModel(key);
-    if (model === undefined || config.runtimes.opencode.enabled || !isTaskSessionKey(key) || !isProviderModelId(model)) return model;
-    if (!this.providerModelRefused.has(key)) {
-      this.providerModelRefused.add(key);
-      log.warn({ key, model, reason: "runtimes.opencode is off" }, "Session model is a provider/model id that cannot be used; running on the default model");
-    }
-    return undefined;
-  }
-
-  /** The model chosen for a session: its override, its group policy's `model`, or its task's model. Undefined: the default model. */
-  private chosenModel(key: string): string | undefined {
-    return isTaskSessionKey(key) ? this.subsessions?.modelFor(key) : this.modelOverrides.get(key) ?? policyModel(key);
-  }
-
-  /**
-   * The runtime a session of `key` is built on, and the model it is opened
-   * with (`chooseRuntime`, runtime/select.ts). A `provider/model` id that is
-   * turned down never reaches Claude: the session runs on the default model,
-   * and the log says why once per key (so a group's task on such a model
-   * runs on Claude with one log line).
-   */
-  private runtimeChoice(key: string): RuntimeChoice {
-    const model = this.chosenModel(key);
-    const choice = chooseRuntime(this.runtimeChoiceInput(key, model));
-    if (choice.runtime === "claude" && choice.refused !== undefined && !this.providerModelRefused.has(key)) {
-      this.providerModelRefused.add(key);
-      log.warn({ key, model, reason: choice.refused }, "Session model is a provider/model id that cannot be used; running on the default model");
-    }
-    return choice;
-  }
-
-  /** Is `key`'s conversation set to run on OpenCode (the owner's own or, with `groups` on, a group's, on a listed model, switch on)? */
-  private runsOnOpencode(key: string): boolean {
-    return chooseRuntime(this.runtimeChoiceInput(key, this.chosenModel(key))).runtime === "opencode";
-  }
-
-  /**
-   * What the selector is asked about `key`. A task key carries its task's
-   * parent and scope, from the record: without a record (an unreadable
-   * table, a task that is gone) it carries none, and the selector answers
-   * Claude for it, on the default model.
-   */
-  private runtimeChoiceInput(key: string, model: string | undefined): RuntimeChoiceInput {
-    const input: RuntimeChoiceInput = { key, model, opencode: config.runtimes.opencode, ownerKey: this.router.ownerSessionKey() };
-    // With the switch off the selector answers from the switch alone: nothing is read.
-    if (!isTaskSessionKey(key) || !config.runtimes.opencode.enabled) return input;
-    const parentKey = this.subsessions?.parentKeyOf(key);
-    return parentKey === undefined ? input : { ...input, task: taskParentScope(parentKey) };
-  }
-
-  /**
-   * What the sub-session service asks about the OpenCode runtime
-   * (`SubsessionServiceDeps.opencode`): the same selector as the session
-   * manager, so a task's traits match the runtime its turns run on.
-   */
-  private readonly taskOpencode: TaskOpencodeDeps = {
-    enabled: () => config.runtimes.opencode.enabled,
-    runsTask: ({ sessionKey, parentKey, model }) => chooseRuntime({
-      key: sessionKey, model, opencode: config.runtimes.opencode, ownerKey: this.router.ownerSessionKey(),
-      task: taskParentScope(parentKey),
-    }).runtime === "opencode",
-    spawnRefusal: (parentKey, model) => {
-      // The new task has no id yet; the selector only needs a task key to judge it as one.
-      const choice = chooseRuntime({
-        key: taskSessionKey("new"), model, opencode: config.runtimes.opencode, ownerKey: this.router.ownerSessionKey(),
-        task: taskParentScope(parentKey),
-      });
-      if (choice.runtime !== "opencode") return { reason: choice.refused ?? "it is not a model the OpenCode runtime serves", claude: true };
-      // Each of these makes every turn of its session fail (buildOpencodeRequest, OpencodeHostService.runtime).
-      if (choice.model.variant !== undefined) return { reason: `a model with a variant (#${choice.model.variant}) cannot be given to a session on OpenCode yet`, claude: false };
-      // The runtime is loaded at daemon start or not at all.
-      if (!this.opencodeHost.loadedAtStart()) return { reason: "the OpenCode runtime was not loaded when Tomo started (restart Tomo after installing it or switching it on)", claude: false };
-      return null;
-    },
-    // What the manager resumes for it (`opencode.resumeId`), unless OpenCode turned out not to have it.
-    hasSession: (key) => {
-      const id = this.sessions.sessionIdOn(key, "opencode");
-      return id !== undefined && !this.lostOpencodeConversations.has(id);
-    },
-    strandedWhileOff: (key) => !config.runtimes.opencode.enabled && this.sessions.sessionIdOn(key, "opencode") !== undefined,
-  };
-
-  /**
-   * Every Tomo tool a session on OpenCode may have, registered with its host
-   * once, when it starts: the owner's conversation's tools, and a sub-session's
-   * own (task_reply, task_finish, …), as an owner-scoped task has them. Each
-   * session is then offered only the tools of its own key, with their
-   * handlers, descriptions and schemas (the plugin's context hook), and its
-   * call is checked against its own schema before the handler runs.
-   *
-   * ONE ENTRY PER NAME: where a task's tool shares a name with the owner's
-   * (memory, cron, list_people), the owner's is registered. A task's input
-   * for such a tool fits the registered schema too (pinned by a test), so
-   * whatever OpenCode checks against it lets the task's call through.
-   */
+  /** The host registers each name once. Shared names use the owner's schema, which also accepts task inputs. */
   private opencodeToolCatalog(): RuntimeTool[] {
     const owner = this.router.ownerSessionKey();
     if (!owner) return [];
@@ -1700,28 +1459,6 @@ export class Agent {
       if (!tools.has(tool.name)) tools.set(tool.name, tool);
     }
     return [...tools.values()];
-  }
-
-  /**
-   * What the model pickers ask about `provider/model` ids (model-switch.ts).
-   * Such an id is accepted for the owner's own conversation, when the switch
-   * is on and the config lists it, and for a group's with
-   * `runtimes.opencode.groups` on too (the owner's `/model` in that group).
-   * Without `groups`, not while a group is summoned into the owner's
-   * conversation: a session on OpenCode then serves the owner's own turns
-   * only (LiveSessionManager.refuseForeignTurn).
-   */
-  private readonly providerModels = {
-    accept: (key: string, model: string): boolean => this.mayRunOnOpencode(key) && isListedProviderModel(model, config.runtimes.opencode),
-    listed: (key: string): readonly string[] => config.runtimes.opencode.enabled && this.mayRunOnOpencode(key) ? config.runtimes.opencode.models : [],
-    summonActive: (key: string): boolean => this.router.hasActiveSummonInto(key),
-    sessionOn: (key: string): boolean => this.runsOnOpencode(key),
-    servesSummons: (): boolean => config.runtimes.opencode.groups === true,
-  };
-
-  /** May `key`'s conversation be put on a `provider/model` id: the owner's own, and a group's with `runtimes.opencode.groups` on. */
-  private mayRunOnOpencode(key: string): boolean {
-    return key === this.router.ownerSessionKey() || (config.runtimes.opencode.groups === true && isGroupSessionKey(key));
   }
 
   /** The SDK session id behind a session key, or undefined before its first turn. */
@@ -2621,28 +2358,6 @@ export class Agent {
     return { channel, chatId: target.chatId };
   }
 
-  /**
-   * The usage baseline a resume of `sdkSessionId` on `key` starts from. The
-   * LEDGER is the source: its last row for that SDK session carries the
-   * cumulative snapshot, written in the same append as the turn's delta, so
-   * the two cannot disagree. Rows still queued land first.
-   *
-   * The registry's copy is the fallback for a session the ledger has no row
-   * for. It is advanced ONLY by landed ledger rows (and starts at zero with a
-   * new SDK session), so it can lag the ledger but never lead it: a session
-   * whose rows have all failed resumes from zero and its first landed row
-   * carries everything, rather than skipping what never landed. Not "no
-   * registry at all": sessions older than the ledger have a registry
-   * baseline and no row, and starting them from zero would charge each one's
-   * whole lifetime to its first row.
-   */
-  private async resumeUsageBaseline(key: string, sdkSessionId: string): Promise<UsageBaseline | undefined> {
-    await this.usageLedger.idle();
-    const fromLedger = this.usageLedger.lastSnapshot(key, sdkSessionId);
-    if (fromLedger !== undefined) return fromLedger ?? undefined;
-    return this.sessions.getUsageBaseline(key);
-  }
-
   private createUnownedTurnRequest(key: string): TurnRequest | undefined {
     if (isTaskSessionKey(key)) return this.createTaskBackgroundRequest(key);
     const resolved = this.resolveDeliveryTargetForSession(key, "Background task");
@@ -2912,7 +2627,7 @@ export class Agent {
 
   /** The web Study's view of a session key's model. Never creates a session. */
   webModelView(sessionKey: string): ReturnType<typeof describeSessionModel> {
-    return describeSessionModel(this.modelOverrides, sessionKey, this.liveSessionManager.hasTurnInFlight(sessionKey), this.providerModels.listed(sessionKey));
+    return describeSessionModel(this.modelOverrides, sessionKey, this.liveSessionManager.hasTurnInFlight(sessionKey), this.runtime.providerModels.listed(sessionKey));
   }
 
   /**
@@ -2927,7 +2642,7 @@ export class Agent {
       modelOverrides: this.modelOverrides,
       closeToResume: (key) => this.liveSessionManager.closeToResume(key),
       hasTurnInFlight: (key) => this.liveSessionManager.hasTurnInFlight(key),
-      providerModels: this.providerModels,
+      providerModels: this.runtime.providerModels,
     }, sessionKey, model, { expectedCurrent: from, unchangedIsNoop: true });
     if (outcome.ok && outcome.changed) log.info({ sessionKey, model: outcome.model, previous: outcome.previous }, "Model switched from the web UI");
     else if (!outcome.ok) log.info({ sessionKey, reason: outcome.reason }, "Model switch from the web UI refused");
@@ -4693,39 +4408,8 @@ export class Agent {
     }
     this.tellWithheldDirectories();
     this.tellGroupMcpOff(mcpServersSeen).catch((err) => log.warn({ err }, "Could not tell the owner about the groups' MCP servers; tried again at the next start"));
-    this.startMcpTokenRefreshSweep();
-    this.startMemoryHistorySweep();
-    this.archiveImageStrip = startArchiveImageStripSweep({
-      registry: this.sessions,
-      sessionsDir: config.sessionsDir,
-      statePath: archiveImageStripStatePath(config.tomoHome),
-      olderThanDays: config.lcm.archiveImageStripDays,
-      isLive: (sdkSessionId) => this.liveSessionManager.keyForSdkSession(sdkSessionId) !== undefined,
-      // Only on a CRITICALLY full disk: the strip frees space, but each file
-      // it rewrites needs room for a temporary copy first.
-      deferReason: () => (diskPressure() === "critical" ? "disk space critically low" : null),
-    });
+    this.maintenance.start(this.sessions, this.mcpOAuthManager, (id) => this.liveSessionManager.keyForSdkSession(id) !== undefined);
     log.info("Tomo is running");
-
-    // WHAT THE TRANSCRIPT MIGRATION STILL OWES. `ambiguous`, `sidecars` and
-    // `orphans` are read off the sessions directory, so they are accurate here,
-    // before any key has been touched. `settled` and `deferred` ARE NOT: they
-    // count what this process tried and could not finish, and at this point it
-    // has not tried anything — so logging them here always read "clean" no
-    // matter what state the directory was in. They are logged once, later, when
-    // the keys that receive traffic have actually been touched. The prune drops
-    // ledger rows whose stem has nothing left on disk.
-    // TODO(tomo status): surface `migrationStatus()` as a `tomo status` field.
-    this.sessions.pruneLegacyStemLedger();
-    const onDisk = this.sessions.migrationStatus();
-    log.info(
-      { ambiguous: onDisk.ambiguous, sidecars: onDisk.sidecars, orphans: onDisk.orphans },
-      "Legacy transcript migration: what is on disk",
-    );
-    this.migrationStatusTimer = setTimeout(() => {
-      log.info(this.sessions.migrationStatus(), "Legacy transcript migration status");
-    }, MIGRATION_STATUS_RELOG_MS);
-    this.migrationStatusTimer.unref();
 
     // Check for restart reason and notify via continuity-style message.
     // An attributed reason (the restart was initiated from a session — its
@@ -4746,65 +4430,6 @@ export class Agent {
         : this.handleContinuity(prompt);
       delivery.catch((err) => log.error({ err }, "Failed to send restart reason"));
     }
-  }
-
-  /**
-   * Old versions the memory tools keep (data/memory-history/) last
-   * MEMORY_HISTORY_DAYS days: swept at start and then once a day. The write
-   * ledger's text (memory_writes.removed / added) and the memory check's
-   * findings' text (memory_checks) are dropped after MEMORY_LEDGER_TEXT_DAYS
-   * in the same sweep; their metadata stays.
-   */
-  private startMemoryHistorySweep(): void {
-    const dir = memoryHistoryDir(config.tomoHome);
-    const sweep = () => {
-      try {
-        const removed = sweepMemoryHistory(dir, Date.now());
-        if (removed > 0) log.info({ removed }, "Removed expired memory versions");
-      } catch (err) {
-        log.warn({ err }, "Memory history sweep failed");
-      }
-      try {
-        const emptied = pruneMemoryLedgerText(sharedTomoDb(config.dbPath), Date.now());
-        if (emptied > 0) log.info({ emptied }, "Dropped the text of old memory ledger rows");
-        // The nightly check's findings quote the same memory: their text goes after the same time.
-        const findings = pruneMemoryCheckText(sharedTomoDb(config.dbPath), Date.now());
-        if (findings > 0) log.info({ emptied: findings }, "Dropped the text of old memory check findings");
-      } catch (err) {
-        log.warn({ err }, "Memory ledger text prune failed");
-      }
-    };
-    sweep();
-    this.memoryHistoryTimer = setInterval(sweep, MEMORY_HISTORY_SWEEP_INTERVAL_MS);
-    this.memoryHistoryTimer.unref();
-  }
-
-  /**
-   * Keep harness-managed OAuth tokens alive while sessions are running. A
-   * live session's Authorization header is minted once, when the session is
-   * built, so nothing else re-reads the token store — without this sweep an
-   * issuer handing out one-hour tokens breaks the server one hour after every
-   * login. Each refresh notifies onServerAuthReady, which hot-mounts the new
-   * header into the sessions already serving that server.
-   */
-  private startMcpTokenRefreshSweep(): void {
-    const servers = config.mcpServers ?? {};
-    if (!Object.values(servers).some((entry) => entry.oauth)) return;
-    const sweep = () => {
-      // Held (not cleared on completion) so stop() can wait for an exchange
-      // that is still in flight: abandoning one mid-write leaves the token
-      // store to a callback racing process exit, and its hot-mounts land on
-      // sessions shutdown has already closed. Awaiting a settled promise is
-      // free, so there is nothing to gain from clearing it.
-      this.mcpSweepInFlight = this.mcpOAuthManager.refreshExpiringTokens(servers)
-        .then((names) => {
-          if (names.length > 0) log.info({ servers: names }, "Refreshed expiring MCP OAuth tokens");
-        })
-        .catch((err) => log.warn({ err }, "MCP OAuth refresh sweep failed"));
-    };
-    sweep();
-    this.mcpTokenRefreshTimer = setInterval(sweep, TOKEN_REFRESH_SWEEP_INTERVAL_MS);
-    this.mcpTokenRefreshTimer.unref();
   }
 
   /**
@@ -4861,20 +4486,7 @@ export class Agent {
     }
     this.credentialBroker?.shutdown();
     this.permissionBroker.shutdown();
-    if (this.mcpTokenRefreshTimer) {
-      clearInterval(this.mcpTokenRefreshTimer);
-      this.mcpTokenRefreshTimer = undefined;
-    }
-    if (this.memoryHistoryTimer) {
-      clearInterval(this.memoryHistoryTimer);
-      this.memoryHistoryTimer = undefined;
-    }
-    this.archiveImageStrip?.stop();
-    this.archiveImageStrip = undefined;
-    if (this.migrationStatusTimer) {
-      clearTimeout(this.migrationStatusTimer);
-      this.migrationStatusTimer = undefined;
-    }
+    const sweep = this.maintenance.stop();
     this.pendingNotesNotice.stop();
     this.commands.stop();
 
@@ -4888,11 +4500,7 @@ export class Agent {
       }
     }
 
-    // Before the live sessions are torn down, so a refresh that is mid-flight
-    // finishes its store write and its hot-mount against sessions that are
-    // still alive, rather than against ones stop() has just closed.
-    if (this.mcpSweepInFlight) {
-      const sweep = this.mcpSweepInFlight;
+    if (sweep) {
       await this.boundedShutdownStep("mcp token sweep", MCP_SWEEP_SHUTDOWN_TIMEOUT_MS, () => sweep);
     }
 

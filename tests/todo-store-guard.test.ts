@@ -35,7 +35,8 @@ vi.mock("../src/workspace/index.js", () => ({
 }));
 vi.mock("../src/logger.js", () => ({ log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() } }));
 
-const { isTodoStoreWrite, todoGateDecision, todoGuardDecision, todoStoreGate, todoStoreGuardHooks, writesTodoStore, TODO_STORE_WRITE_DENIAL } = await import("../src/agent/todo-store-guard.js");
+const { claudeToolCall } = await import("../src/agent/claude-tool-call.js");
+const { todoGateDecision, todoStoreGate, todoStoreGuardHooks, writesTodoStore, TODO_STORE_WRITE_DENIAL } = await import("../src/agent/todo-store-guard.js");
 const { privateMemoryGuardHooks } = await import("../src/agent/private-memory-guard.js");
 const { SANDBOX_EXEC_PATH, SANDBOX_SHELL_PATH } = await import("../src/agent/bash-sandbox.js");
 const { sandboxRunsHere } = await import("./helpers/sandbox-exec.js");
@@ -48,7 +49,7 @@ const STORE = join(tree.todos, "todos.json");
 type HookResult = { hookSpecificOutput?: { permissionDecision?: string; permissionDecisionReason?: string; updatedInput?: Record<string, unknown> } };
 type Hook = (input: { tool_name: string; tool_input: unknown }) => Promise<HookResult>;
 
-describe("isTodoStoreWrite — file tools", () => {
+describe("writesTodoStore — file tools", () => {
   it("denies Write, Edit, MultiEdit and NotebookEdit into the store, however spelled", () => {
     for (const call of [
       { tool_name: "Write", tool_input: { file_path: STORE, content: "{}" } },
@@ -58,23 +59,23 @@ describe("isTodoStoreWrite — file tools", () => {
       { tool_name: "Write", tool_input: { file_path: "../data/todos/todos.json" } },
       { tool_name: "Write", tool_input: { file_path: "innocent/todos.json" } },
       { tool_name: "Write", tool_input: { file_path: join(tree.todos, "..", "todos", "new.json") } },
-    ]) expect(isTodoStoreWrite(call.tool_name, call.tool_input, ctx), JSON.stringify(call)).toBe(true);
+    ]) expect(writesTodoStore(claudeToolCall(call.tool_name, call.tool_input), ctx), JSON.stringify(call)).toBe(true);
   });
 
   it("does not judge an input it cannot read (the tool rejects it on its own)", () => {
-    expect(isTodoStoreWrite("Write", { content: "x" }, ctx)).toBe(false);
-    expect(isTodoStoreWrite("Write", null, ctx)).toBe(false);
-    expect(isTodoStoreWrite("Bash", { command: 42 }, ctx)).toBe(false);
+    expect(writesTodoStore(claudeToolCall("Write", { content: "x" }), ctx)).toBe(false);
+    expect(writesTodoStore(claudeToolCall("Write", null), ctx)).toBe(false);
+    expect(writesTodoStore(claudeToolCall("Bash", { command: 42 }), ctx)).toBe(false);
   });
 
   it("leaves other paths and reads alone", () => {
-    expect(isTodoStoreWrite("Write", { file_path: join(tree.ws, "memory", "TODO.md") }, ctx)).toBe(false);
-    expect(isTodoStoreWrite("Write", { file_path: join(tree.data, "todos-notes.json") }, ctx)).toBe(false);
-    expect(isTodoStoreWrite("Read", { file_path: STORE }, ctx)).toBe(false);
+    expect(writesTodoStore(claudeToolCall("Write", { file_path: join(tree.ws, "memory", "TODO.md") }), ctx)).toBe(false);
+    expect(writesTodoStore(claudeToolCall("Write", { file_path: join(tree.data, "todos-notes.json") }), ctx)).toBe(false);
+    expect(writesTodoStore(claudeToolCall("Read", { file_path: STORE }), ctx)).toBe(false);
   });
 });
 
-describe("isTodoStoreWrite — Bash", () => {
+describe("writesTodoStore — Bash", () => {
   it("denies writes whose target is in the store", () => {
     for (const command of [
       "echo x > ~/.tomo/data/todos/todos.json",
@@ -100,7 +101,7 @@ describe("isTodoStoreWrite — Bash", () => {
       `truncate -s 0 ${STORE}`,
       `dd if=/dev/zero of=${STORE} count=1`,
       "jq . x > innocent/todos.json",
-    ]) expect(isTodoStoreWrite("Bash", { command }, ctx), command).toBe(true);
+    ]) expect(writesTodoStore(claudeToolCall("Bash", { command }), ctx), command).toBe(true);
   });
 
   it("denies a `>&` redirection into the store, and a store file with a space in its name", () => {
@@ -111,7 +112,7 @@ describe("isTodoStoreWrite — Bash", () => {
       `echo x > "${join(tree.data, "todos/..", "todos", "my list.json")}"`,
       "cd ~/.tomo/data && echo x > \"todos/my list.json\"",
       "/bin/rm ~/.tomo/data/todos/todos.json",
-    ]) expect(isTodoStoreWrite("Bash", { command }, ctx), command).toBe(true);
+    ]) expect(writesTodoStore(claudeToolCall("Bash", { command }), ctx), command).toBe(true);
   });
 
   it("lets a file-descriptor duplication next to a read of the store through", () => {
@@ -121,7 +122,7 @@ describe("isTodoStoreWrite — Bash", () => {
       `cat ${STORE} > /dev/null 2>&1`,
       `cat ${STORE} 2>&-`,
       `cat ${STORE} >& /tmp/out.txt`,
-    ]) expect(isTodoStoreWrite("Bash", { command }, ctx), command).toBe(false);
+    ]) expect(writesTodoStore(claudeToolCall("Bash", { command }), ctx), command).toBe(false);
   });
 
   it("lets reads and quoted text through", () => {
@@ -142,18 +143,18 @@ describe("isTodoStoreWrite — Bash", () => {
       "tomo todo due --max 3",
       "ls /tmp && echo hi > /tmp/out.txt",
       "rm -rf /tmp/scratch",
-    ]) expect(isTodoStoreWrite("Bash", { command }, ctx), command).toBe(false);
+    ]) expect(writesTodoStore(claudeToolCall("Bash", { command }), ctx), command).toBe(false);
   });
 });
 
-describe("todoGuardDecision — a failing check blocks only calls that name the store", () => {
+describe("todoGateDecision — a failing check blocks only calls that name the store", () => {
   const boom = () => { throw new Error("guard bug"); };
   it("denies a call that names the store, allows everything else", () => {
-    expect(todoGuardDecision("Bash", { command: "cat ~/.tomo/data/todos/todos.json" }, ctx, boom)).toBe("deny");
-    expect(todoGuardDecision("Write", { file_path: STORE }, ctx, boom)).toBe("deny");
-    expect(todoGuardDecision("Bash", { command: "ls -la" }, ctx, boom)).toBe("allow");
-    expect(todoGuardDecision("Read", { file_path: join(tree.ws, "notes.md") }, ctx, boom)).toBe("allow");
-    expect(todoGuardDecision("WebFetch", { url: "https://example.com" }, ctx, boom)).toBe("allow");
+    expect(todoGateDecision(claudeToolCall("Bash", { command: "cat ~/.tomo/data/todos/todos.json" }), ctx, boom)).toBe("deny");
+    expect(todoGateDecision(claudeToolCall("Write", { file_path: STORE }), ctx, boom)).toBe("deny");
+    expect(todoGateDecision(claudeToolCall("Bash", { command: "ls -la" }), ctx, boom)).toBe("allow");
+    expect(todoGateDecision(claudeToolCall("Read", { file_path: join(tree.ws, "notes.md") }), ctx, boom)).toBe("allow");
+    expect(todoGateDecision(claudeToolCall("WebFetch", { url: "https://example.com" }), ctx, boom)).toBe("allow");
   });
 });
 

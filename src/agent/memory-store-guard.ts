@@ -4,7 +4,7 @@ import { join, relative } from "node:path";
 import { log } from "../logger.js";
 import type { ToolCall, ToolGate } from "../runtime/tool-gate.js";
 import { ALLOW, deny } from "../runtime/tool-gate.js";
-import { asPreToolUseHook, claudeToolCall } from "./claude-tool-call.js";
+import { asPreToolUseHook } from "./claude-tool-call.js";
 import { abs, foldPath, isInside, pathCandidates, realResolve } from "./permission-paths.js";
 import { argumentWords, storeCommandSegments, commandWordIndex, expandTilde, redirectTargets } from "./bash-write-targets.js";
 
@@ -127,11 +127,6 @@ export function memoryStoreCallTarget(call: ToolCall, ctx: Ctx): string | null {
   return null;
 }
 
-/** {@link memoryStoreCallTarget} for a Claude tool name and input. Exported for tests. */
-export function memoryStoreWriteTarget(toolName: string, toolInput: unknown, ctx: Ctx): string | null {
-  return memoryStoreCallTarget(claudeToolCall(toolName, toolInput), ctx);
-}
-
 /**
  * The command without its heredoc bodies: the lines after `<<EOF` up to the
  * closing `EOF` are data handed to the command, not commands. The line that
@@ -239,11 +234,6 @@ export function memoryGuardCallTarget(call: ToolCall, ctx: Ctx, judge: (call: To
     log.warn({ err, tool: call.name, denied: hits }, "Memory-store guard failed to judge a tool call");
     return hits ? "(unreadable call naming memory/)" : null;
   }
-}
-
-/** {@link memoryGuardCallTarget} for a Claude tool name and input, with a judge of the same shape. */
-export function memoryGuardTarget(toolName: string, toolInput: unknown, ctx: Ctx, judge = memoryStoreWriteTarget): string | null {
-  return memoryGuardCallTarget(claudeToolCall(toolName, toolInput), ctx, (call, c) => judge(call.name, call.input, c));
 }
 
 /**

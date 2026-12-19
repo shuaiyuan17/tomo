@@ -1,20 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { formatTomoEvent, isoTimestampWithOffset } from "../src/tomo-event.js";
 import { planNextTurn } from "../src/agent/subsessions/turn-plan.js";
-import { appendInput, type SubsessionRecord } from "../src/agent/subsessions/types.js";
+import { appendInput } from "../src/agent/subsessions/types.js";
+import { taskRecord as task } from "./helpers/subsession-record.js";
 
 const now = new Date("2026-01-02T03:04:05Z");
 const context = { now, compactRequested: false, continueOwed: false, lastTurnFailed: false };
-
-function task(overrides: Partial<SubsessionRecord> = {}): SubsessionRecord {
-  return {
-    id: "s1", sessionKey: "task:s1", parentKey: "dm:owner", title: "Review", brief: "Read the diff.", status: "active",
-    createdAt: 1, lastActivityAt: 1, activeMs: 0, resumeNeeded: false, startDelivered: true,
-    interruptStreak: 0, failStreak: 0, turnsWithoutProgress: 0, restartRequested: false, reportDelivered: false,
-    compactPending: false, postCompactReminder: false, pendingInput: [], nextInputSeq: 1, ownerMessageIds: [],
-    conversation: [], conversationSeq: 0, mirrorSeenSeq: 0, seenThrough: 0, sent: [], transitions: [], ...overrides,
-  };
-}
 
 describe("planNextTurn", () => {
   it.each(["queued", "cancelled", "failed", "archived"] as const)("never runs a %s task", (status) => {

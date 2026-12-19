@@ -1093,6 +1093,14 @@ function seedShelf(): void {
   writeFileSync(join(dir, "kyoto-trip.pptx"), "PK");
   const ages: Record<string, number> = { "pour-over-calculator.html": 0.4, "weekly-notes.md": 3, "how-the-shelf-works.html": 20, "winter-reading-list.pdf": 30, "sunset-palette.png": 50, "kyoto-trip.pptx": 80, "Q4 budget.xlsx": 200 };
   for (const [name, hours] of Object.entries(ages)) { const at = (BASE - hours * 3_600_000) / 1000; utimesSync(join(dir, name), at, at); }
+  // Two folders: one with a few things of different kinds (so its chips show), one empty.
+  mkdirSync(join(dir, "Kyoto trip"));
+  writeFileSync(join(dir, "Kyoto trip", "itinerary.md"), "# Kyoto itinerary\n\n- Day 1: Fushimi Inari\n");
+  writeFileSync(join(dir, "Kyoto trip", "fare-splitter.html"), "<!doctype html><title>Fare splitter</title><p>Fare splitter</p>");
+  writeFileSync(join(dir, "Kyoto trip", "rail-pass.pdf"), "%PDF-1.4\n%%EOF\n");
+  const inFolder: Record<string, number> = { "itinerary.md": 2, "fare-splitter.html": 6, "rail-pass.pdf": 30 };
+  for (const [name, hours] of Object.entries(inFolder)) { const at = (BASE - hours * 3_600_000) / 1000; utimesSync(join(dir, "Kyoto trip", name), at, at); }
+  mkdirSync(join(dir, "Drafts"));
 }
 
 async function shelfSteps(page: Page, vp: Viewport, theme: Theme): Promise<void> {
@@ -1109,6 +1117,12 @@ async function shelfSteps(page: Page, vp: Viewport, theme: Theme): Promise<void>
     await page.locator('[data-shelf-chip=docs][aria-pressed="true"]').waitFor();
     await snap();
     await page.locator("[data-shelf-chip=all]").click();
+  });
+  await s("shelf", "folder", async (snap) => {
+    await reset(page, "#shelf");
+    await page.locator('[data-shelf-folder="Kyoto trip"] button').click();
+    await page.locator('[data-shelf-item="itinerary.md"]').waitFor();
+    await snap();
   });
   await s("shelf", "page", async (snap) => {
     await reset(page, "#shelf/pour-over-calculator.html");

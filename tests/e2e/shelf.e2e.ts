@@ -1,7 +1,7 @@
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { chromium, expect as browserExpect, type Browser, type Page } from "@playwright/test";
 import { mkdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 
 vi.mock("../../src/config.js", async () => (await import("../helpers/agent-mocks.js")).configModuleMock());
 vi.mock("../../src/workspace/index.js", async () => (await import("../helpers/agent-mocks.js")).workspaceModuleMock());
@@ -47,8 +47,8 @@ beforeEach(async () => {
 afterEach(async () => { await Promise.all(browser?.contexts().map((context) => context.close()) ?? []); await agent.stop(); rmSync(shelf, { recursive: true, force: true }); });
 
 function put(name: string, body: string, ageS = 0) {
-  mkdirSync(shelf, { recursive: true });
   const path = join(shelf, name);
+  mkdirSync(dirname(path), { recursive: true });
   writeFileSync(path, body);
   const at = Date.now() / 1000 - ageS;
   utimesSync(path, at, at);
@@ -150,6 +150,61 @@ it("a page opens full size in the Shelf's sandboxed iframe, and reaches nothing 
   await browserExpect(page.locator('[data-shelf-item="probe.html"]')).toBeVisible();
 });
 
+
+it("shows folders, opens one at its own address (kept across a reload), filters inside it, and comes back", async () => {
+  put("top.md", "# Top note\n", 30);
+  put("top.html", "<title>Top tool</title>", 40);
+  put("Trip/plan.md", "# Kyoto plan\n", 20);
+  put("Trip/fare.html", "<title>Fare calculator</title><p id=out>fare</p>", 10);
+  put("Trip/deeper/hidden.md", "# Too deep\n", 5);
+  mkdirSync(join(shelf, "Empty"));
+  await goShelf();
+  const folderCards = page.locator("[data-shelf-folder]");
+  await browserExpect(folderCards).toHaveCount(2);
+  await browserExpect(folderCards.nth(0)).toHaveAttribute("data-shelf-folder", "Trip");
+  await browserExpect(folderCards.nth(0)).toContainText("2 files");
+  await browserExpect(folderCards.nth(1)).toContainText("Empty");
+  await browserExpect(page.locator("[data-shelf-item]")).toHaveCount(2);
+  // A chip hides the folders; All brings them back.
+  await page.getByRole("button", { name: "Apps", exact: true }).click();
+  await browserExpect(folderCards).toHaveCount(0);
+  await page.getByRole("button", { name: "All", exact: true }).click();
+  await browserExpect(folderCards).toHaveCount(2);
+  await page.getByRole("button", { name: "Open folder Trip" }).click();
+  await browserExpect(page).toHaveURL(/#shelf\/Trip\/$/);
+  await browserExpect(page.getByRole("heading", { level: 1 })).toContainText("Trip");
+  const items = page.locator("[data-shelf-item]");
+  await browserExpect(items).toHaveCount(2);
+  await browserExpect(page.locator('[data-shelf-item="hidden.md"]')).toHaveCount(0);
+  // The chips work inside the folder too.
+  await page.getByRole("button", { name: "Docs", exact: true }).click();
+  await browserExpect(items).toHaveCount(1);
+  await browserExpect(page.locator('[data-shelf-item="plan.md"]')).toBeVisible();
+  // A reload stays in the folder.
+  await page.reload();
+  await browserExpect(page).toHaveURL(/#shelf\/Trip\/$/);
+  await browserExpect(items).toHaveCount(2);
+  // A note opens from its path and closes back onto the folder.
+  await page.getByRole("button", { name: "Open Kyoto plan" }).click();
+  await browserExpect(page).toHaveURL(/#shelf\/Trip\/plan\.md$/);
+  await browserExpect(page.locator("[data-file-preview] [data-preview-markdown] h1")).toHaveText("Kyoto plan");
+  await page.keyboard.press("Escape");
+  await browserExpect(page).toHaveURL(/#shelf\/Trip\/$/);
+  // A page in the folder opens in the sandboxed frame from its path.
+  const served = page.waitForResponse((r) => r.url().includes(`/api/v1/shelf/file?name=${encodeURIComponent("Trip/fare.html")}`));
+  await page.getByRole("button", { name: "Open Fare calculator" }).click();
+  expect((await served).status()).toBe(200);
+  await browserExpect(page.frameLocator('[data-testid="shelf-frame"]').locator("#out")).toHaveText("fare");
+  await page.getByRole("button", { name: "Back to the shelf" }).click();
+  await browserExpect(page).toHaveURL(/#shelf\/Trip\/$/);
+  // The folder's back button returns to the top.
+  await page.getByRole("button", { name: "Back to the shelf" }).click();
+  await browserExpect(page).toHaveURL(/#shelf$/);
+  await browserExpect(folderCards).toHaveCount(2);
+  // A folder that is gone says so.
+  await goShelf("#shelf/Gone/");
+  await browserExpect(page.getByText("There's no folder “Gone” on the shelf any more.")).toBeVisible();
+});
 
 it("filters by kind and puts this week's things apart from earlier ones", async () => {
   // Dated from this week's Monday (a minute or two after it: at worst just ahead of the clock, which

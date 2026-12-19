@@ -1,5 +1,5 @@
-import { closeSync, fstatSync, lstatSync, readdirSync, readSync, realpathSync } from "node:fs";
-import { join } from "node:path";
+import { closeSync, fstatSync, lstatSync, readdirSync, readSync, realpathSync, type Dirent } from "node:fs";
+import { join, sep } from "node:path";
 import { openNoFollow } from "../home/files.js";
 import { isEnoent } from "../fs-utils.js";
 
@@ -15,14 +15,23 @@ import { isEnoent } from "../fs-utils.js";
  * matched against a closed pattern before it is joined to anything, and a
  * file must be an ordinary single-link file (a hard link could alias
  * anything, `memory/private` included), opened with O_NOFOLLOW and checked
- * again after the open. Subfolders and dot files are not looked at.
+ * again after the open. Dot files are not looked at.
+ *
+ * One level of folders: a real directory directly in `shelf/` (a name in
+ * SHELF_NAME, never a link, its real path inside the shelf) is a folder on
+ * the Shelf, and its files are read the same way. Anything deeper, and a
+ * folder that cannot be read, is not shown. A file is addressed by its path:
+ * `<name>` at the top or `<folder>/<name>` (shelfPath / parseShelfPath), and
+ * no other shape.
  *
  * No config, no logger: this module runs in the web process.
  */
 
 export const SHELF_DIR = "shelf";
-/** Most items a listing returns (the newest). */
+/** Most items a listing returns (the newest), at the top and in each folder. */
 export const MAX_SHELF_ITEMS = 500;
+/** Most folders a listing returns (the most recently changed). */
+export const MAX_SHELF_FOLDERS = 200;
 /** Largest file served. */
 export const MAX_SHELF_FILE_BYTES = 50 * 1024 * 1024;
 /** How much of an HTML or Markdown file is read for its title. */
@@ -51,12 +60,32 @@ const KINDS: Record<string, ShelfKind> = {
 };
 
 export interface ShelfItem {
+  /** The file's own name (never a path). */
   name: string;
+  /** The folder it is in; absent at the top of the shelf. */
+  folder?: string;
   kind: ShelfKind;
   title: string;
   size: number;
   /** Last modified, epoch milliseconds. */
   updatedAt: number;
+}
+
+export interface ShelfFolder {
+  name: string;
+  /** How many files in it can be served (all of them, not only the listed ones). */
+  count: number;
+  /** Its newest file's last change, epoch ms; absent when it has none. */
+  updatedAt?: number;
+  /** Newest first, at most MAX_SHELF_ITEMS. */
+  items: ShelfItem[];
+}
+
+export interface ShelfListing {
+  /** The files at the top of the shelf. */
+  items: ShelfItem[];
+  /** Its folders, most recently changed first (an empty one last). */
+  folders: ShelfFolder[];
 }
 
 /** The shelf folder exists but cannot be read (not a directory, a symlink, no permission): never shown as empty. */
@@ -66,6 +95,25 @@ export class ShelfUnreadableError extends Error {
 
 export function isShelfName(name: string): boolean {
   return SHELF_NAME.test(name) && Buffer.byteLength(name) <= 255;
+}
+
+/**
+ * A request's path split into its folder and name: `<name>` or
+ * `<folder>/<name>`, each part one SHELF_NAME component (so no `..`, no
+ * dot, no empty part, no leading `/`, no backslash, no control character).
+ * Undefined for every other shape. The path is never decoded again here: a
+ * literal `%2e%2e` is a name like any other.
+ */
+export function parseShelfPath(path: string): { folder?: string; name: string } | undefined {
+  const parts = path.split("/");
+  if (parts.length === 1) return isShelfName(parts[0]) ? { name: parts[0] } : undefined;
+  if (parts.length === 2 && isShelfName(parts[0]) && isShelfName(parts[1])) return { folder: parts[0], name: parts[1] };
+  return undefined;
+}
+
+/** An item's path, as the file routes take it. */
+export function shelfPath(item: { name: string; folder?: string }): string {
+  return item.folder ? `${item.folder}/${item.name}` : item.name;
 }
 
 export function shelfKind(name: string): ShelfKind {
@@ -93,36 +141,89 @@ export function shelfDirectory(workspaceDir: string): string | null {
 }
 
 /**
- * What is on the shelf, newest first, at most MAX_SHELF_ITEMS. Files that
- * could not be served (a name outside SHELF_NAME, a link, a hard link, not
- * an ordinary file, over MAX_SHELF_FILE_BYTES) are left out. Throws ShelfUnreadableError when the
- * folder cannot be read: unreadable is not empty.
+ * What is at the top of the shelf, newest first, at most MAX_SHELF_ITEMS
+ * (readShelf has the folders too).
  */
 export function listShelf(workspaceDir: string): ShelfItem[] {
+  return readShelf(workspaceDir).items;
+}
+
+/**
+ * What is on the shelf: the files at the top and one level of folders with
+ * theirs, each newest first, at most MAX_SHELF_ITEMS. Files that could not be
+ * served (a name outside SHELF_NAME, a link, a hard link, not an ordinary
+ * file, over MAX_SHELF_FILE_BYTES) are left out; so is a folder that is a
+ * link, a dot folder, one that cannot be read, and anything deeper. Throws
+ * ShelfUnreadableError when the shelf itself cannot be read: unreadable is
+ * not empty.
+ */
+export function readShelf(workspaceDir: string): ShelfListing {
   const dir = shelfDirectory(workspaceDir);
-  if (!dir) return [];
-  let entries: import("node:fs").Dirent[];
+  if (!dir) return { items: [], folders: [] };
   // The folder read must be the one checked: the same inode before and after
   // (a shelf swapped for a link mid-way lists nothing of where it points).
   const identity = () => { try { const stat = lstatSync(dir); return stat.isDirectory() ? `${stat.dev}:${stat.ino}` : undefined; } catch { return undefined; } };
   const before = identity();
+  let entries: Dirent[];
   try { entries = readdirSync(dir, { withFileTypes: true }); } catch { throw new ShelfUnreadableError(); }
-  const found: { name: string; size: number; mtimeMs: number }[] = [];
+  const top = servableFiles(dir, entries);
+  const folders: { name: string; path: string; files: Found[] }[] = [];
+  for (const entry of entries) {
+    if (!entry.isDirectory() || !isShelfName(entry.name)) continue;
+    const path = folderPath(dir, entry.name);
+    if (!path) continue;
+    let inner: Dirent[];
+    try { inner = readdirSync(path, { withFileTypes: true }); } catch { continue; /* unreadable: not shown */ }
+    // Still the folder checked (not swapped for a link while it was read).
+    if (folderPath(dir, entry.name) !== path) continue;
+    folders.push({ name: entry.name, path, files: servableFiles(path, inner) });
+  }
+  if (!before || identity() !== before || shelfDirectory(workspaceDir) !== dir) throw new ShelfUnreadableError();
+  const newest = (files: Found[]) => files[0]?.mtimeMs ?? -Infinity;
+  folders.sort((a, b) => newest(b.files) - newest(a.files) || a.name.localeCompare(b.name));
+  return {
+    items: toItems(dir, top),
+    folders: folders.slice(0, MAX_SHELF_FOLDERS).map(({ name, path, files }) => ({
+      name, count: files.length, ...(files.length ? { updatedAt: Math.round(files[0].mtimeMs) } : {}), items: toItems(path, files, name),
+    })),
+  };
+}
+
+type Found = { name: string; size: number; mtimeMs: number };
+
+/**
+ * The real path of `<shelf>/<name>` when it is a real directory exactly
+ * there (not a link, its real path inside the shelf); undefined otherwise.
+ */
+function folderPath(dir: string, name: string): string | undefined {
+  if (!isShelfName(name)) return undefined;
+  const want = join(dir, name);
+  try {
+    if (!lstatSync(want).isDirectory()) return undefined;
+    const real = realpathSync.native(want);
+    return real === want && real.startsWith(dir + sep) ? real : undefined;
+  } catch { return undefined; }
+}
+
+/** The entries of `dir` that can be served, newest first: an ordinary single-link file within the size limit. */
+function servableFiles(dir: string, entries: Dirent[]): Found[] {
+  const found: Found[] = [];
   for (const entry of entries) {
     if (!entry.isFile() || !isShelfName(entry.name)) continue;
     try {
       const stat = lstatSync(join(dir, entry.name));
-      // Listed only if it can be served: an ordinary single-link file within the size limit.
       if (!stat.isFile() || stat.nlink !== 1 || stat.size > MAX_SHELF_FILE_BYTES) continue;
       found.push({ name: entry.name, size: stat.size, mtimeMs: stat.mtimeMs });
     } catch { /* gone since the listing, or unreadable: left out */ }
   }
-  if (!before || identity() !== before || shelfDirectory(workspaceDir) !== dir) throw new ShelfUnreadableError();
-  found.sort((a, b) => b.mtimeMs - a.mtimeMs || a.name.localeCompare(b.name));
+  return found.sort((a, b) => b.mtimeMs - a.mtimeMs || a.name.localeCompare(b.name));
+}
+
+function toItems(dir: string, found: Found[], folder?: string): ShelfItem[] {
   return found.slice(0, MAX_SHELF_ITEMS).map(({ name, size, mtimeMs }) => {
     const kind = shelfKind(name);
     const title = kind === "page" || kind === "markdown" ? readTitle(join(dir, name), kind) : undefined;
-    return { name, kind, title: title || name, size, updatedAt: Math.round(mtimeMs) };
+    return { name, ...(folder ? { folder } : {}), kind, title: title || name, size, updatedAt: Math.round(mtimeMs) };
   });
 }
 
@@ -169,22 +270,30 @@ export interface ShelfFile {
 }
 
 /**
- * Opens one shelf file, by name, for serving; undefined for every refusal
- * (no such name, a name outside SHELF_NAME, a link or hard link, not an
- * ordinary file, larger than MAX_SHELF_FILE_BYTES, no readable shelf), so
- * the route answers them all with the same 404.
+ * Opens one shelf file, by its path (`<name>` or `<folder>/<name>`,
+ * parseShelfPath), for serving; undefined for every refusal (no such file,
+ * any other shape of path, a folder that is a link or not a real directory
+ * in the shelf, a file that is a link or hard link, not an ordinary file,
+ * larger than MAX_SHELF_FILE_BYTES, no readable shelf), so the route answers
+ * them all with the same 404. `name` in the result is the file's own name.
  */
-export function openShelfFile(workspaceDir: string, name: string): ShelfFile | undefined {
-  if (!isShelfName(name)) return undefined;
+export function openShelfFile(workspaceDir: string, path: string): ShelfFile | undefined {
+  const parsed = parseShelfPath(path);
+  if (!parsed) return undefined;
   let dir: string | null;
   try { dir = shelfDirectory(workspaceDir); } catch { return undefined; }
   if (!dir) return undefined;
+  const parent = parsed.folder === undefined ? dir : folderPath(dir, parsed.folder);
+  if (!parent) return undefined;
+  const target = join(parent, parsed.name);
+  // openNoFollow refuses a target whose real path is not the one asked for (a link anywhere on the way).
+  if (!target.startsWith(dir + sep)) return undefined;
   let fd: number;
-  try { fd = openNoFollow(join(dir, name)); } catch { return undefined; }
+  try { fd = openNoFollow(target); } catch { return undefined; }
   try {
     const stat = fstatSync(fd);
     if (!stat.isFile() || stat.nlink !== 1 || stat.size > MAX_SHELF_FILE_BYTES) { closeSync(fd); return undefined; }
-    return { fd, size: stat.size, name };
+    return { fd, size: stat.size, name: parsed.name };
   } catch { closeSync(fd); return undefined; }
 }
 

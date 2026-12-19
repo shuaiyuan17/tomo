@@ -661,10 +661,21 @@ export interface WebRateLimit {
   at: number;
 }
 // ---- Tomo's home (see src/home/scene.ts) ----
-/** One thing on the Shelf (src/shelf/files.ts): a file directly in `<workspace>/shelf/`. `updatedAt`: epoch ms. */
-export interface WebShelfItem { name: string; kind: ShelfKind; title: string; size: number; updatedAt: number }
-/** GET /api/v1/shelf: newest first, at most 500. */
-export interface WebShelf { items: WebShelfItem[] }
+/**
+ * One thing on the Shelf (src/shelf/files.ts): a file directly in
+ * `<workspace>/shelf/`, or in one of its folders (`folder`, absent at the
+ * top). `name` is the file's own name; the file routes take its path,
+ * `<folder>/<name>` (shelfPath). `updatedAt`: epoch ms.
+ */
+export interface WebShelfItem { name: string; folder?: string; kind: ShelfKind; title: string; size: number; updatedAt: number }
+/** A folder on the Shelf (one level only): how many files it has, its newest file's time (absent when empty), its files. */
+export interface WebShelfFolder { name: string; count: number; updatedAt?: number; items: WebShelfItem[] }
+/**
+ * GET /api/v1/shelf: the files at the top, newest first, at most 500; and
+ * the folders (added later: a client that predates them reads `items` only),
+ * most recently changed first, at most 200, each with at most 500 files.
+ */
+export interface WebShelf { items: WebShelfItem[]; folders: WebShelfFolder[] }
 
 /**
  * The scene the page draws: always a valid one. `problems` is set when the

@@ -17,6 +17,15 @@ export const shelf = {
   sandboxed: "{{time}}更新 · 在沙箱里离线运行",
   filter: { label: "显示", all: "全部", apps: "应用", docs: "文档", slides: "幻灯片", other: "其他" },
   week: { thisWeek: "本周", earlier: "更早" },
+  folder: {
+    section: "文件夹",
+    open: "打开文件夹 {{name}}",
+    files_other: "{{count}} 个文件",
+    empty: "空的",
+    meta: "{{files}} · {{time}}",
+    nothing: "这个文件夹里还没有东西。",
+    missing: "书架上已经没有「{{name}}」这个文件夹了。",
+  },
   pane: {
     pick: "在左边选一项，在这里预览。",
     expand: "全屏", collapse: "退出全屏",

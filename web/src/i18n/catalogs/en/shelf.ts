@@ -15,6 +15,15 @@ export const shelf = {
   sandboxed: "Updated {{time}} · runs sandboxed, offline",
   filter: { label: "Show", all: "All", apps: "Apps", docs: "Docs", slides: "Slides", other: "Other" },
   week: { thisWeek: "This week", earlier: "Earlier" },
+  folder: {
+    section: "Folders",
+    open: "Open folder {{name}}",
+    files_one: "{{count}} file", files_other: "{{count}} files",
+    empty: "Empty",
+    meta: "{{files}} · {{time}}",
+    nothing: "Nothing in this folder yet.",
+    missing: "There's no folder “{{name}}” on the shelf any more.",
+  },
   pane: {
     pick: "Pick something on the left to see it here.",
     expand: "Full screen", collapse: "Exit full screen",

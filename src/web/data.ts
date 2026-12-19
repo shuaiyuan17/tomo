@@ -29,7 +29,7 @@ import { AgentNameReader } from "../workspace/agent-name.js";
 import { readSubagentBrief, readSubagentModel, readSubagentPage, SubagentReadError } from "./subagent-reader.js";
 import { readSessionTools, SessionToolsError } from "./session-tools.js";
 import { readHomeAsset } from "../home/files.js";
-import { isPdfBytes, listShelf, openShelfFile, readShelfFile, shelfKind, ShelfUnreadableError } from "../shelf/files.js";
+import { isPdfBytes, openShelfFile, readShelf, readShelfFile, shelfKind, ShelfUnreadableError } from "../shelf/files.js";
 import { LedgerReader } from "../usage/ledger-reader.js";
 import { PublicMemoryMarks } from "../memory/public-marks.js";
 import { buildCostReport, DEFAULT_RANGE_DAYS, MAX_RANGE_DAYS, type SessionLabel } from "../usage/cost-report.js";
@@ -554,7 +554,7 @@ export class WebData {
    */
   shelf(): WebShelf {
     if (!this.options.workspaceDir) throw new WebError(503, "shelf_unreadable");
-    try { return { items: listShelf(this.options.workspaceDir) }; }
+    try { return readShelf(this.options.workspaceDir); }
     catch (error) {
       if (error instanceof ShelfUnreadableError) throw new WebError(503, "shelf_unreadable");
       throw error;
@@ -562,8 +562,9 @@ export class WebData {
   }
 
   /**
-   * One shelf file's bytes, by name: the checks of src/shelf/files.ts (closed
-   * name pattern, the real `shelf` directory exactly there, an ordinary
+   * One shelf file's bytes, by its path (`<name>` or `<folder>/<name>`): the
+   * checks of src/shelf/files.ts (closed name pattern per part, the real
+   * `shelf` directory exactly there, a folder that is a real directory in it, an ordinary
    * single-link file opened without following links and re-checked after
    * the open, at most 50 MB). Every refusal is the same 404.
    */

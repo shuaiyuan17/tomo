@@ -11,7 +11,7 @@ vi.mock("../web/src/api.js", async (importOriginal) => ({
     signal.addEventListener("abort", () => reject(signal.reason));
   }),
 }));
-const { useResource, useRestartPolling } = await import("../web/src/study-data.js");
+const { useResource, useRestartPolling, POLL_DEADLINE_MS } = await import("../web/src/study-data.js");
 type R = ReturnType<typeof useResource<{ total: number }>>[0];
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -72,7 +72,10 @@ it("keeps the last reading and runs one queued refresh after a stalled poll", as
   act(() => refresh());
   act(() => { refresh(); refresh(); });
   expect(calls).toHaveLength(2);
-  await act(async () => { await vi.advanceTimersByTimeAsync(15_000); });
+  // The server answers a stuck daemon after RPC_TIMEOUT_MS (20 s): a poll must still be waiting then.
+  await act(async () => { await vi.advanceTimersByTimeAsync(20_000); });
+  expect(calls).toHaveLength(2);
+  await act(async () => { await vi.advanceTimersByTimeAsync(POLL_DEADLINE_MS - 20_000); });
   expect(calls).toHaveLength(3);
   expect(seen.at(-1)).toEqual({ state: "ready", value: { total: 1 } });
   await act(async () => calls[2].resolve({ total: 2 }));

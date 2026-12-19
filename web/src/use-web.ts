@@ -340,7 +340,9 @@ export function useWebStore(): WebStore {
         lastSnapshotCursor = value.cursor;
         delay = 1_000;
         await stream(cursor || value.cursor, own.signal, {
+          // A stream aborted by a reconnect or unmount may still deliver a frame it already read: drop it.
           snapshot: (next) => {
+            if (own.signal.aborted) return;
             // The initial SSE snapshot immediately follows bootstrap; skip redundant
             // revision bumps and /messages + /sessions refetches when the daemon
             // cursor has not moved and no resync was requested.
@@ -351,8 +353,8 @@ export function useWebStore(): WebStore {
             lastSnapshotCursor = next.cursor;
             snapshot(next);
           },
-          update,
-          cursor: (nextCursor) => { cursor = nextCursor; },
+          update: (next) => { if (!own.signal.aborted) update(next); },
+          cursor: (nextCursor) => { if (!own.signal.aborted) cursor = nextCursor; },
         });
       } catch (error) {
         if (own.signal.aborted) return;

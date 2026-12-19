@@ -155,6 +155,25 @@ describe("useWebStore startup and reconnect snapshot deduplication", () => {
     expect(store.getState().bootstrap?.sessions).toEqual(makeBootstrap().sessions);
   });
 
+  it("drops a frame an aborted stream delivers after unmount", async () => {
+    let feed!: StreamHandlers;
+    let streamSignal!: AbortSignal;
+    bootstrapImpl = async () => makeBootstrap();
+    streamImpl = (_cursor, signal, handlers) => {
+      feed = handlers;
+      streamSignal = signal;
+      return new Promise(() => {});
+    };
+    await act(async () => root.render(createElement(Probe)));
+    act(() => root.unmount());
+    expect(streamSignal.aborted).toBe(true);
+    feed.update({ type: "invalidate" });
+    feed.snapshot(makeSnapshot("epoch-1:99", "epoch-1", true));
+    await vi.advanceTimersByTimeAsync(500);
+    expect(apiCalls).toEqual([]);
+    root = createRoot(host);
+  });
+
   it("bumps revision once on reconnect without re-fetching /sessions when the SSE cursor matches", async () => {
     let attempt = 0;
     let dropStream!: (err: Error) => void;

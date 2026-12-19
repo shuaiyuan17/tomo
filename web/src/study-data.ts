@@ -3,6 +3,9 @@ import { api, ApiError } from "./api.js";
 import { i18n } from "./i18n/index.js";
 import { formatCompact, formatDate, formatNumber } from "./i18n/format.js";
 
+/** How long a polling Study page waits for one read: longer than the server's RPC_TIMEOUT_MS (20 s). */
+export const POLL_DEADLINE_MS = 25_000;
+
 /** Keys this file picks at runtime, from a literal map (tests/i18n-catalogs.test.ts). */
 // i18n-dynamic: study:page.*
 
@@ -103,7 +106,8 @@ export function useResource<T>(path: string | null, reload = 0, { keepLast = fal
       const request = new AbortController();
       const end = () => request.abort();
       controller.signal.addEventListener("abort", end);
-      const deadline = keepLast ? setTimeout(end, 15_000) : undefined;
+      // Past the server's own RPC deadline (RPC_TIMEOUT_MS, 20 s), so a first load still gets the page the server falls back to.
+      const deadline = keepLast ? setTimeout(end, POLL_DEADLINE_MS) : undefined;
       api<T>(path, { signal: request.signal }).finally(() => { clearTimeout(deadline); controller.signal.removeEventListener("abort", end); }).then((value) => {
         if (!controller.signal.aborted) { settled(); setEntry({ path, resource: { state: "ready", value } }); }
       }, (error: unknown) => {

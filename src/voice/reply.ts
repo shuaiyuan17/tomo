@@ -13,14 +13,17 @@ import { formatTomoEvent } from "../tomo-event.js";
  * message, made on this Mac with `say` and `afconvert` (no service, nothing
  * leaves the Mac).
  *
- * VOICE ALONE OR VOICE AFTER TEXT. In a private chat on iMessage or Telegram
- * the voice message is the whole reply (`voice.replyTextToo` off, the
- * default; `VoiceReplier.aloneIn`): TurnRunner holds the text back and sends
- * it only when the voice cannot carry it (`speaksWhole`: a link, code, a
- * table, an attachment, or more than the spoken cap) or was not sent. The
- * transcript, and so the web history, keeps the text either way. Everywhere
- * else (a group, the web and app, `voice.replyTextToo` on) the reply goes out
- * as text first and then also as voice.
+ * VOICE INSTEAD OF TEXT, BLOCK BY BLOCK. In a private chat on iMessage or
+ * Telegram (`voice.replyTextToo` off, the default; `VoiceReplier.aloneIn`)
+ * each reply block is decided as it ships (TurnRunner): one the voice can
+ * say whole (`speaksWhole`: no link, code, table or attachment, within the
+ * spoken cap) goes out as a voice message in place of its text; one it
+ * cannot, or whose voice was not made in {@link VOICE_BLOCK_SYNTH_TIMEOUT_MS}
+ * or not sent, goes out as text. Nothing is held: each block keeps the
+ * delivery rules of any other. The transcript, and so the web history, keeps
+ * the text either way. Everywhere else (a group, the web and app,
+ * `voice.replyTextToo` on) the reply goes out as text first and then, once
+ * the turn is over, also as voice.
  *
  * WHAT IS READ ALOUD (`speakableText`): the reply's prose only.
  * - `MEDIA:` / `STICKER:` tags are dropped; so are fenced code blocks and
@@ -45,7 +48,7 @@ import { formatTomoEvent } from "../tomo-event.js";
  * spoken carries {@link voiceReplyNote} (prompt only): talk, keep it short,
  * no markdown, and send what cannot be read aloud (links, code, tables, long
  * lists) with send_message, which is never spoken, saying so in the reply.
- * The fallbacks above stay for a reply that has such things anyway.
+ * The per-block fallback to text stays for a reply that has such things anyway.
  *
  * Silent turns (NO_REPLY), error replies and cut-off replies never speak:
  * TurnRunner only asks for a voice reply after a clean, non-silent reply.
@@ -335,8 +338,17 @@ export interface VoiceReplyTarget {
   isGroup: boolean;
 }
 
-/** `cancelled`: asked once the audio is made, before it is sent; true sends nothing (null). */
-export interface VoiceReplyOptions { cancelled?: () => boolean }
+/**
+ * How long a reply block waits for its voice to be made before it goes out
+ * as text instead: well inside the block's own delivery budget.
+ */
+export const VOICE_BLOCK_SYNTH_TIMEOUT_MS = 20_000;
+
+/**
+ * `synthTimeoutMs`: give up on the voice (null) when it is not made in time;
+ * the audio made later is deleted, never sent.
+ */
+export interface VoiceReplyOptions { synthTimeoutMs?: number }
 
 /**
  * Speak `response` into `target` (see the module header). Never throws; the
@@ -390,6 +402,23 @@ export function voiceReplyAlone(voice: VoiceReplySettings, target: VoiceReplyTar
     && voiceReplyAllowed(voice, false) && !voice.replyTextToo;
 }
 
+/** `making`'s result, or null when it takes longer than `ms`; a file it makes later is deleted. */
+async function withinTime(making: Promise<string | null>, ms: number): Promise<string | null> {
+  let late = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<null>((resolve) => { timer = setTimeout(() => { late = true; resolve(null); }, ms); });
+  void making.then((path) => {
+    if (late && path) void rm(path, { force: true }).catch(() => undefined);
+  });
+  try {
+    const audio = await Promise.race([making, timeout]);
+    if (audio === null && late) log.warn({ ms }, "Voice reply not made in time; the text goes out instead");
+    return audio;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export function createVoiceReplier(synth: VoiceSynthesizer, settings: () => VoiceReplySettings): VoiceReplier {
   const replier: VoiceReplier = async (target, response, options) => {
     const voice = settings();
@@ -398,15 +427,12 @@ export function createVoiceReplier(synth: VoiceSynthesizer, settings: () => Voic
     if (!text) return null;
     const locale = speechLocaleFor(text, voice.language);
     const started = Date.now();
-    const audio = await synth.synthesize(text, locale).catch((err: unknown) => {
+    const making = synth.synthesize(text, locale).catch((err: unknown) => {
       log.warn({ err }, "Voice reply not made");
       return null;
     });
+    const audio = options?.synthTimeoutMs === undefined ? await making : await withinTime(making, options.synthTimeoutMs);
     if (!audio) return null;
-    if (options?.cancelled?.()) {
-      log.info({ channel: target.channel.name }, "Voice reply not sent: the turn was rewound or Tomo is stopping");
-      return null;
-    }
     try {
       await target.channel.sendVoice(target.chatId, audio, { toOggOpus: (path) => synth.toOggOpus(path) });
       log.info({ channel: target.channel.name, locale, chars: text.length, ms: Date.now() - started }, "Sent voice reply");
@@ -416,8 +442,8 @@ export function createVoiceReplier(synth: VoiceSynthesizer, settings: () => Voic
       return null;
     }
   };
-  // Where no speech can be made (not macOS), there is no voice reply: the
-  // text is not held for one, and the model is not told one is coming.
+  // Where no speech can be made (not macOS), there is no voice reply: no
+  // block waits for one, and the model is not told one is coming.
   const available = (): boolean => synth.available?.() ?? true;
   replier.aloneIn = (target) => available() && voiceReplyAlone(settings(), target);
   replier.speaksIn = (isGroup) => available() && voiceReplyAllowed(settings(), isGroup);

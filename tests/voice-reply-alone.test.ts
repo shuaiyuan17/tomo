@@ -3,34 +3,24 @@ import type { Channel, OutgoingMessage } from "../src/channels/types.js";
 import { DeliveryPipeline } from "../src/agent/delivery-pipeline.js";
 import { isSilentReply } from "../src/agent/text-utils.js";
 import { TurnRunner, type RunWithRetryRequest, type TurnRunnerDeps, type TurnSpec } from "../src/agent/turn-runner.js";
-import { SdkResultError, TurnInterruptedError } from "../src/agent/sdk-result.js";
-import { markNothingSent } from "../src/channels/types.js";
+import { VOICE_BLOCK_SYNTH_TIMEOUT_MS, type VoiceReplyOptions } from "../src/voice/reply.js";
 
 vi.mock("../src/logger.js", () => ({ log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() } }));
 
 /**
- * Voice alone (src/voice/reply.ts): a private chat's voice message is
- * answered with the voice message only. The text is held back and goes out
- * only when the voice cannot carry it or did not go out; the transcript keeps
- * the text either way.
+ * Voice instead of text, block by block (src/voice/reply.ts): on a private
+ * chat's voice turn each reply block is decided as it ships. One the voice
+ * can say whole goes out as a voice message in place of its text; one it
+ * cannot, or whose voice was not made, goes out as text. The transcript
+ * keeps the text either way.
  */
 class FakeChannel implements Channel {
   sent: OutgoingMessage[] = [];
   events: string[] = [];
-  /** Refuse this many sends with nothing on the wire (a Telegram 429) before taking them. */
-  refuse = 0;
-  onSent?: () => void;
   constructor(readonly name = "imessage") {}
   onMessage(): void {}
   onCommand(): void {}
-  async send(message: OutgoingMessage): Promise<void> {
-    if (this.refuse > 0) {
-      this.refuse--;
-      this.events.push(`refused: ${message.text}`);
-      throw markNothingSent(new Error("429 Too Many Requests"));
-    }
-    this.sent.push(message);
-    this.onSent?.(); this.events.push(`text: ${message.text}`); }
+  async send(message: OutgoingMessage): Promise<void> { this.sent.push(message); this.events.push(`text: ${message.text}`); }
   async sendVoice(): Promise<void> {}
   startTyping(): () => void { return () => {}; }
   async start(): Promise<void> {}
@@ -41,55 +31,41 @@ class FakeChannel implements Channel {
 }
 
 interface Options {
-  /** The model's blocks, in order; a function runs instead (retracts, throws). */
+  /** The model's blocks, in order; a function runs instead. */
   blocks?: string[];
-  run?: (req: RunWithRetryRequest, channel: FakeChannel) => Promise<string>;
-  /** What the voice replier returns (null: TTS failed). */
-  audio?: string | null;
-  /** voice.replyTextToo off (true) or on (false). */
+  run?: (req: RunWithRetryRequest) => Promise<string>;
+  /** What the voice replier returns for a text (null: not made or not sent). */
+  audio?: (text: string) => string | null;
+  /** voice.replyTextToo off (true, the default) or on (false). */
   alone?: boolean;
   group?: boolean;
   spoken?: boolean;
   transcript?: TurnSpec["transcript"];
-  /** Sends the channel refuses first. */
-  refuse?: number;
-  /** Runs while the voice is being made (a /rewind or shutdown coming then). */
-  duringVoice?: (state: { rewinds: number; stopping: boolean }) => void | Promise<void>;
-  /** Runs after each text the channel took. */
-  onSent?: (state: { rewinds: number; stopping: boolean }) => void;
-  onRunner?: (runner: TurnRunner) => void;
 }
 
 async function turn(options: Options = {}) {
   const channel = new FakeChannel();
-  channel.refuse = options.refuse ?? 0;
   const transcript: string[] = [];
-  const notes: string[] = [];
-  const ownerOnly: Array<boolean | undefined> = [];
-  const state = { rewinds: 0, stopping: false };
-  const voiced: Array<{ text: string; isGroup: boolean }> = [];
+  const voiceOptions: Array<VoiceReplyOptions | undefined> = [];
   const blocks = options.blocks ?? ["Sure, merging it now."];
+  let n = 0;
   const deps: TurnRunnerDeps = {
     drainPendingNotes: () => "",
-    runWithRetry: options.run ? (req) => options.run!(req, channel) : (async (req) => {
+    runWithRetry: options.run ?? (async (req) => {
       for (const block of blocks) await req.onBlock?.(block);
       return blocks.join("\n\n");
     }),
     appendAssistantTranscript: (_key, content) => { transcript.push(content); },
     queuePendingErrorNote: () => {},
-    queueDeliveryFailureNote: (_key, note, owner) => { notes.push(note); ownerOnly.push(owner); },
-    isStopping: () => state.stopping,
-    rewindGeneration: () => state.rewinds,
-    blockRetryDelayMs: 0,
+    queueDeliveryFailureNote: () => {},
     startTurnTyping: () => () => {},
     isPrivateMemoryBarred: () => false,
     delivery: new DeliveryPipeline({ queuePendingErrorNote: () => {} }),
-    voiceReply: async (target, text, voiceOptions) => {
-      await options.duringVoice?.(state);
-      if (voiceOptions?.cancelled?.()) return null;
-      voiced.push({ text, isGroup: target.isGroup });
-      channel.events.push(`voice: ${text}`);
-      return options.audio === undefined ? "/voice/reply.m4a" : options.audio;
+    voiceReply: async (_target, text, opts) => {
+      voiceOptions.push(opts);
+      const audio = options.audio ? options.audio(text) : `/voice/${++n}.m4a`;
+      channel.events.push(audio ? `voice: ${text}` : `no voice: ${text}`);
+      return audio;
     },
     voiceReplyAlone: (target) => (options.alone ?? true) && !target.isGroup,
   };
@@ -100,247 +76,96 @@ async function turn(options: Options = {}) {
     silentMatcher: isSilentReply, transcript: options.transcript ?? "always",
     errors: { visibleError: "reply", response: "deliver", thrown: "deliver", thrownLogMessage: "x" },
   };
-  let result: boolean | undefined;
-  let error: unknown;
-  const runner = new TurnRunner(deps);
-  options.onRunner?.(runner);
-  if (options.onSent) channel.onSent = () => options.onSent!(state);
-  try {
-    result = await runner.runTurn(spec);
-  } catch (err) {
-    error = err;
-  }
-  return { channel, transcript, notes, ownerOnly, runner, voiced, result, error, texts: channel.sent.map((m) => m.text) };
+  const result = await new TurnRunner(deps).runTurn(spec);
+  return { channel, transcript, voiceOptions, result, events: channel.events, texts: channel.sent.map((m) => m.text) };
 }
 
-describe("voice alone in a private chat", () => {
-  it("sends only the voice; the transcript keeps the text, then the audio", async () => {
+describe("voice instead of text in a private chat, block by block", () => {
+  it("a block the voice can say goes out as voice only; the transcript keeps the text, then the audio", async () => {
     const t = await turn();
+    expect(t.events).toEqual(["voice: Sure, merging it now."]);
     expect(t.texts).toEqual([]);
-    expect(t.voiced).toEqual([{ text: "Sure, merging it now.", isGroup: false }]);
-    expect(t.transcript).toEqual(["Sure, merging it now.", "MEDIA:/voice/reply.m4a"]);
+    expect(t.transcript).toEqual(["Sure, merging it now.", "MEDIA:/voice/1.m4a"]);
   });
 
-  it("records the text per block on an on-delivery turn too", async () => {
+  it("caps the voice's making well inside the block's delivery budget", async () => {
+    const t = await turn();
+    expect(t.voiceOptions).toEqual([{ synthTimeoutMs: VOICE_BLOCK_SYNTH_TIMEOUT_MS }]);
+    expect(VOICE_BLOCK_SYNTH_TIMEOUT_MS).toBeLessThanOrEqual(20_000);
+  });
+
+  it("decides each block as it ships: two speakable blocks are two voice messages, in order", async () => {
+    const t = await turn({ blocks: ["Looking now.", "Found it, merging."] });
+    expect(t.events).toEqual(["voice: Looking now.", "voice: Found it, merging."]);
+    expect(t.transcript).toEqual(["Looking now.\n\nFound it, merging.", "MEDIA:/voice/1.m4a", "MEDIA:/voice/2.m4a"]);
+  });
+
+  it("records each block on an on-delivery turn too", async () => {
     const t = await turn({ transcript: "on-delivery", blocks: ["First part.", "Second part."] });
     expect(t.texts).toEqual([]);
-    expect(t.voiced.map((v) => v.text)).toEqual(["First part.\n\nSecond part."]);
-    expect(t.transcript).toEqual(["First part.", "Second part.", "MEDIA:/voice/reply.m4a"]);
-  });
-
-  it("speaks every block the chat would have shown, and not a bare NO_REPLY one", async () => {
-    const t = await turn({ blocks: ["First part.", "NO_REPLY", "Second part."] });
-    expect(t.texts).toEqual([]);
-    expect(t.voiced.map((v) => v.text)).toEqual(["First part.\n\nSecond part."]);
-  });
-
-  it("sends the text when the voice could not be made, and does not try the voice again", async () => {
-    const t = await turn({ audio: null, blocks: ["First part.", "Second part."] });
-    expect(t.texts).toEqual(["First part.", "Second part."]);
-    expect(t.voiced).toHaveLength(1);
-    expect(t.transcript).toEqual(["First part.\n\nSecond part."]);
+    expect(t.transcript).toEqual(["First part.", "Second part.", "MEDIA:/voice/1.m4a", "MEDIA:/voice/2.m4a"]);
   });
 
   it.each([
     ["a bare link", "Here it is: https://example.com/pr/1"],
+    ["a domain", "It is at github.com/x/y"],
     ["a markdown link", "Here is [the PR](https://example.com/pr/1)."],
     ["a code block", "Run this:\n```\nnpm test\n```"],
     ["a table", "| a | b |\n|---|---|\n| 1 | 2 |"],
-    ["an attachment", "The chart.\nMEDIA:/tmp/chart.png"],
     ["more than the spoken cap", "这是很长的一句话。".repeat(60)],
-  ])("falls back to text then voice for %s", async (_what, reply) => {
+  ])("a block with %s goes out as text, with no voice", async (_what, reply) => {
     const t = await turn({ blocks: [reply] });
-    expect(t.channel.events[0]).toMatch(/^text: /);
-    // The link, the code, the table survive in the chat.
-    expect(t.channel.events.join("\n")).toContain(reply.split("\nMEDIA:")[0]!.slice(0, 20));
-    expect(t.voiced).toHaveLength(1);
-    expect(t.channel.events.at(-1)).toMatch(/^voice: /);
+    expect(t.texts).toEqual([reply]);
+    expect(t.events.some((e) => e.startsWith("voice"))).toBe(false);
   });
 
-  it("keeps a link in a later block: the whole reply goes out as text, in order, then the voice", async () => {
-    const t = await turn({ blocks: ["Looking now.", "Found it: https://example.com/x"] });
-    expect(t.texts).toEqual(["Looking now.", "Found it: https://example.com/x"]);
-    expect(t.channel.events.at(-1)).toBe("voice: Looking now.\n\nFound it: https://example.com/x");
+  it("an attachment block goes out as it is, with no voice", async () => {
+    const t = await turn({ blocks: ["The chart.\nMEDIA:/tmp/missing-chart.png"] });
+    expect(t.events.some((e) => e.startsWith("voice"))).toBe(false);
+    expect(t.texts.join("\n")).toContain("The chart.");
   });
 
-  it("sends nothing for a silent turn", async () => {
-    const t = await turn({ blocks: ["NO_REPLY"] });
-    expect(t.texts).toEqual([]);
-    expect(t.voiced).toEqual([]);
+  it("mixes in model order: a speakable block as voice, a link block as text", async () => {
+    const t = await turn({ blocks: ["Found it.", "Link: https://example.com/x", "Merging now."] });
+    expect(t.events).toEqual(["voice: Found it.", "text: Link: https://example.com/x", "voice: Merging now."]);
   });
 
-  it("sends the held text when the turn dies, before its error", async () => {
+  it("a block whose voice was not made goes out as text, and the next is tried again", async () => {
+    const t = await turn({ blocks: ["First part.", "Second part."], audio: (text) => (text === "First part." ? null : "/voice/b.m4a") });
+    expect(t.events).toEqual(["no voice: First part.", "text: First part.", "voice: Second part."]);
+    expect(t.transcript).toEqual(["First part.\n\nSecond part.", "MEDIA:/voice/b.m4a"]);
+  });
+
+  it("sends nothing for a silent turn, and skips a bare NO_REPLY block", async () => {
+    expect((await turn({ blocks: ["NO_REPLY"] })).events).toEqual([]);
+    expect((await turn({ blocks: ["First.", "NO_REPLY", "Second."] })).events).toEqual(["voice: First.", "voice: Second."]);
+  });
+
+  it("a typed message steered in turns the voice off for the blocks after it", async () => {
     const t = await turn({
       run: async (req) => {
-        await req.onBlock?.("Checking.");
-        throw new SdkResultError("boom", "error_during_execution");
+        await req.onBlock?.("First part.");
+        req.replyContext!.voice = false;
+        await req.onBlock?.("Second part.");
+        return "First part.\n\nSecond part.";
       },
     });
-    expect(t.result).toBe(false);
-    expect(t.texts[0]).toBe("Checking.");
-    expect(t.texts.length).toBeGreaterThan(1);
-    expect(t.voiced).toEqual([]);
-  });
-
-  it("does not speak or send a block the model superseded", async () => {
-    const t = await turn({
-      run: async (req) => {
-        await req.onBlock?.("Draft.");
-        await req.onBlockRetract?.("Draft.", "Draft.", 0);
-        await req.onBlock?.("Final.");
-        return "Final.";
-      },
-    });
-    expect(t.texts).toEqual([]);
-    expect(t.voiced.map((v) => v.text)).toEqual(["Final."]);
+    expect(t.events).toEqual(["voice: First part.", "text: Second part."]);
   });
 
   it("with voice.replyTextToo on: text first, then the voice, as before", async () => {
-    const t = await turn({ alone: false });
-    expect(t.channel.events).toEqual(["text: Sure, merging it now.", "voice: Sure, merging it now."]);
+    const t = await turn({ alone: false, blocks: ["First part.", "Second part."] });
+    expect(t.events).toEqual(["text: First part.", "text: Second part.", "voice: First part.\n\nSecond part."]);
+    expect(t.voiceOptions).toEqual([undefined]);
   });
 
   it("a group's voice reply still follows its text", async () => {
     const t = await turn({ group: true });
-    expect(t.channel.events).toEqual(["text: Sure, merging it now.", "voice: Sure, merging it now."]);
+    expect(t.events).toEqual(["text: Sure, merging it now.", "voice: Sure, merging it now."]);
   });
 
   it("a typed message is answered with text only", async () => {
     const t = await turn({ spoken: false });
-    expect(t.texts).toEqual(["Sure, merging it now."]);
-    expect(t.voiced).toEqual([]);
-  });
-
-  it("re-sends a held block once when the channel refused it with nothing sent, as for any block", async () => {
-    const t = await turn({ audio: null, refuse: 1 });
-    expect(t.channel.events).toEqual(["voice: Sure, merging it now.", "refused: Sure, merging it now.", "text: Sure, merging it now."]);
-    expect(t.notes).toEqual([]);
-  });
-
-  it("a shutdown cutting the turn records the held blocks as not delivered, tells the next turn, and never records NO_REPLY", async () => {
-    const t = await turn({
-      run: async (req) => {
-        await req.onBlock?.("Checking the build.");
-        req.flushOnShutdown?.();
-        req.onShutdownInterrupted?.();
-        return "NO_REPLY";
-      },
-    });
-    expect(t.texts).toEqual([]);
-    expect(t.voiced).toEqual([]);
-    expect(t.transcript).toHaveLength(1);
-    expect(t.transcript[0]).toContain("Checking the build.");
-    expect(t.transcript[0]).not.toBe("Checking the build.");
-    expect(t.transcript.join("\n")).not.toContain("NO_REPLY");
-    expect(t.notes.join("\n")).toMatch(/NOT delivered/);
-  });
-
-  it("keeps holding after a typed message steers the voice off, and sends it all after the turn, not inside a block's budget", async () => {
-    const sentDuringTurn: number[] = [];
-    const t = await turn({
-      run: async (req, channel) => {
-        await req.onBlock?.("First part.");
-        req.replyContext!.voice = false;
-        await req.onBlock?.("Second part.");
-        sentDuringTurn.push(channel.sent.length);
-        return "First part.\n\nSecond part.";
-      },
-    });
-    expect(sentDuringTurn).toEqual([0]);
-    expect(t.texts).toEqual(["First part.", "Second part."]);
-    expect(t.voiced).toEqual([]);
-  });
-
-  it("a held silent or error block does not count as shipped: the turn may still be re-run", async () => {
-    const shipped: boolean[] = [];
-    await turn({
-      run: async (req) => {
-        await req.onBlock?.("NO_REPLY");
-        shipped.push(req.hasShipped?.() ?? false);
-        await req.onBlock?.("API Error: 500 internal error");
-        shipped.push(req.hasShipped?.() ?? false);
-        await req.onBlock?.("Done.");
-        shipped.push(req.hasShipped?.() ?? false);
-        return "Done.";
-      },
-    });
-    expect(shipped).toEqual([false, false, true]);
-  });
-
-  it("a held block's not-delivered note waits for the owner's own turn (ownerOnly)", async () => {
-    const t = await turn({
-      run: async (req) => {
-        await req.onBlock?.("Checking the build.");
-        req.flushOnShutdown?.();
-        req.onShutdownInterrupted?.();
-        return "NO_REPLY";
-      },
-    });
-    expect(t.notes).toHaveLength(1);
-    expect(t.ownerOnly).toEqual([true]);
-  });
-
-  it("a turn stopped on purpose (/rewind, /new) drops its held blocks: not sent, not recorded, no note", async () => {
-    const t = await turn({
-      run: async (req) => {
-        await req.onBlock?.("Checking the build.");
-        throw new TurnInterruptedError();
-      },
-    });
-    expect(t.result).toBe(false);
-    expect(t.channel.events).toEqual([]);
-    expect(t.transcript).toEqual([]);
-    expect(t.notes).toEqual([]);
-  });
-
-  it("a /rewind while the voice is being made: no voice, and the held text is dropped, not sent or recorded", async () => {
-    const t = await turn({ duringVoice: (state) => { state.rewinds++; } });
-    expect(t.channel.events).toEqual([]);
-    expect(t.voiced).toEqual([]);
-    expect(t.transcript).toEqual([]);
-    expect(t.notes).toEqual([]);
-  });
-
-  it("shutdown while the voice is being made: no voice, nothing sent, the held text recorded as not delivered", async () => {
-    const t = await turn({ duringVoice: (state) => { state.stopping = true; } });
-    expect(t.channel.events).toEqual([]);
-    expect(t.voiced).toEqual([]);
-    expect(t.transcript).toHaveLength(1);
-    expect(t.transcript[0]).not.toBe("Sure, merging it now.");
-    expect(t.transcript[0]).toContain("Sure, merging it now.");
-    expect(t.notes.join("\n")).toMatch(/NOT delivered/);
-  });
-
-  it("the held text released after a failed voice stops at a /rewind between blocks", async () => {
-    const t = await turn({
-      audio: null,
-      blocks: ["First part.", "Second part."],
-      onSent: (state) => { state.rewinds++; },
-    });
-    expect(t.texts).toEqual(["First part."]);
-    expect(t.transcript).toEqual(["First part."]);
-  });
-
-  it("idle() waits for a delivery still under way after the model run", async () => {
-    let finishVoice!: () => void;
-    const voiceGate = new Promise<void>((r) => { finishVoice = r; });
-    let runner: TurnRunner | undefined;
-    let idled = false;
-    let idledEarly: boolean | undefined;
-    const pending = turn({
-      duringVoice: async () => {
-        void runner!.idle().then(() => { idled = true; });
-        await new Promise((r) => setTimeout(r, 10));
-        idledEarly = idled;
-        finishVoice();
-        await voiceGate;
-      },
-      run: async (req) => { await req.onBlock?.("Hi."); return "Hi."; },
-      onRunner: (r) => { runner = r; },
-    });
-    await pending;
-    await new Promise((r) => setTimeout(r, 0));
-    expect(idledEarly).toBe(false);
-    expect(idled).toBe(true);
+    expect(t.events).toEqual(["text: Sure, merging it now."]);
   });
 });

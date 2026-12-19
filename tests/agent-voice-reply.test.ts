@@ -185,20 +185,3 @@ describe("a voice turn is the owner's own private voice message, in a batch too"
     expect(seen[0]!.voiceReply).toBeUndefined();
   });
 });
-
-describe("shutdown waits for a turn's delivery that outlives its model run", () => {
-  it("Agent.stop() waits for TurnRunner.idle() before the channels are torn down", async () => {
-    const agent = new Agent();
-    const channel = new MockChannel("telegram");
-    agent.addChannel(channel);
-    const order: string[] = [];
-    const runner = (agent as unknown as { turnRunner: { idle(): Promise<void> } }).turnRunner;
-    let finish!: () => void;
-    vi.spyOn(runner, "idle").mockImplementation(() => new Promise<void>((r) => { order.push("idle"); finish = () => { order.push("idle done"); r(); }; setTimeout(finish, 20); }));
-    const teardown = channel.teardown.bind(channel);
-    vi.spyOn(channel, "teardown").mockImplementation(async () => { order.push("teardown"); await teardown(); });
-    await agent.stop();
-    expect(order).toEqual(["idle", "idle done", "teardown"]);
-  });
-});
-

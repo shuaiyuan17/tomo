@@ -268,11 +268,25 @@ describe("voice alone", () => {
     expect(text).not.toMatch(/rm -rf|npm test|alpha|\||```/);
   });
 
-  it("a cancelled voice reply is made but never sent", async () => {
+  it("gives up on a voice not made in time (synthTimeoutMs): nothing sent, the late file deleted", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "tomo-voice-late-"));
+    const late = join(dir, "late.m4a");
     const sendVoice = vi.fn(async () => {});
-    const replier = createVoiceReplier({ synthesize: async () => "/tmp/r.m4a", toOggOpus: async () => null }, () => ({ language: "en-US", reply: true, replyInGroups: false }));
-    expect(await replier({ channel: { name: "telegram", sendVoice }, chatId: "c", isGroup: false }, "Hi.", { cancelled: () => true })).toBeNull();
+    let made!: () => void;
+    const madeNow = new Promise<void>((r) => { made = r; });
+    const replier = createVoiceReplier({
+      synthesize: async () => { await new Promise((r) => setTimeout(r, 60)); writeFileSync(late, "x"); made(); return late; },
+      toOggOpus: async () => null,
+    }, () => ({ language: "en-US", reply: true, replyInGroups: false }));
+    expect(await replier({ channel: { name: "telegram", sendVoice }, chatId: "c", isGroup: false }, "Hi.", { synthTimeoutMs: 10 })).toBeNull();
+    await madeNow;
+    await new Promise((r) => setTimeout(r, 20));
     expect(sendVoice).not.toHaveBeenCalled();
+    expect(existsSync(late)).toBe(false);
+    // In time: sent as usual.
+    const quick = createVoiceReplier({ synthesize: async () => "/tmp/q.m4a", toOggOpus: async () => null }, () => ({ language: "en-US", reply: true, replyInGroups: false }));
+    expect(await quick({ channel: { name: "telegram", sendVoice }, chatId: "c", isGroup: false }, "Hi.", { synthTimeoutMs: 1000 })).toBe("/tmp/q.m4a");
+    rmSync(dir, { recursive: true, force: true });
   });
 
   it("reads what only looks like a fence or a table row", () => {

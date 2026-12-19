@@ -597,8 +597,6 @@ export class LiveSessionManager {
    * session resuming the pre-rewind conversation after the rewind finished.
    */
   private generations = new Map<string, number>();
-  /** Per-key count of /rewind suspensions only (rewindGeneration). */
-  private rewindCounts = new Map<string, number>();
   /** Release for each hold in `sessionHolds` — stop() releases them all. */
   private holdReleases = new Map<string, () => void>();
   /** The idle reaper's timer; armed with the first live session, cleared by stop(). */
@@ -1105,15 +1103,6 @@ export class LiveSessionManager {
    *
    * `release()` MUST be called (finally) — held turns are waiting on it.
    */
-  /**
-   * How many times /rewind has suspended `key`. A turn's delivery that
-   * outlives its model run (TurnRunner: a voice reply, held text) compares
-   * it to drop what a rewind took out of the conversation.
-   */
-  rewindGeneration(key: string): number {
-    return this.rewindCounts.get(key) ?? 0;
-  }
-
   async suspendForRewind(key: string, timeoutMs = REWIND_SUSPEND_TIMEOUT_MS): Promise<{ stoppedTurn: boolean; droppedMessages: number; release: () => void }> {
     if (this.stopping) throw new RewindError({ kind: "stopping" });
     if (this.sessionHolds.has(key)) throw new RewindError({ kind: "in_progress" });
@@ -1133,7 +1122,6 @@ export class LiveSessionManager {
       // its session exists or has claimed it yet. Turns dispatched from here
       // on are untouched: they wait for the hold and run afterwards.
       this.generations.set(key, (this.generations.get(key) ?? 0) + 1);
-      this.rewindCounts.set(key, (this.rewindCounts.get(key) ?? 0) + 1);
       const deadline = Date.now() + timeoutMs;
       const dispatched = [...(this.dispatches.get(key) ?? [])];
       for (const token of dispatched) token.interrupted = true;

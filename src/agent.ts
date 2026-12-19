@@ -174,12 +174,6 @@ const CHANNEL_QUIESCE_TIMEOUT_MS = 10_000;
 const MCP_SWEEP_SHUTDOWN_TIMEOUT_MS = 3_000;
 /** The channel `teardown` deadline: the second step described above `CHANNEL_QUIESCE_TIMEOUT_MS`. */
 const CHANNEL_TEARDOWN_TIMEOUT_MS = 10_000;
-/**
- * How long shutdown waits for turns' deliveries that outlive their model run
- * (TurnRunner.idle). Bounded: a voice reply still being made is not sent once
- * Tomo is stopping, so only a send already under way is waited for.
- */
-const TURN_DELIVERY_SHUTDOWN_TIMEOUT_MS = 10_000;
 /** How long shutdown waits for queued usage-ledger rows (local appends). */
 const USAGE_LEDGER_SHUTDOWN_TIMEOUT_MS = 2_000;
 /**
@@ -489,8 +483,6 @@ export class Agent {
     this.turnRunner = new TurnRunner({
       voiceReply: (target, response, options) => this.voiceReplier ? this.voiceReplier(target, response, options) : Promise.resolve(null),
       voiceReplyAlone: (target) => this.voiceReplier?.aloneIn?.(target) ?? false,
-      isStopping: () => this.stopping,
-      rewindGeneration: (key) => this.liveSessionManager.rewindGeneration(key),
       drainPendingNotes: (sessionKey) => this.drainPendingNotes(sessionKey),
       restorePendingNotes: (sessionKey, drained) => this.pendingNotesQueue.restore(sessionKey, drained),
       settlePendingNotes: (sessionKey, drained) => this.pendingNotesQueue.settle(sessionKey, drained),
@@ -4634,10 +4626,6 @@ export class Agent {
         // transcript. Channels are still alive here, so a block produced
         // during this drain still reaches the user.
         await this.liveSessionManager.stop();
-        // A turn's delivery outlives its model run (a voice reply, text held
-        // for one): let it settle while the channels are still up. With
-        // `stopping` set it sends nothing new (TurnRunner).
-        await this.boundedShutdownStep("turn delivery", TURN_DELIVERY_SHUTDOWN_TIMEOUT_MS, () => this.turnRunner.idle());
         // Its sessions are closed by the manager above; this ends the host. Nothing when no OpenCode session ever ran.
         const opencodeClosing = this.opencodeHost.shutdown();
         if (opencodeClosing) await this.boundedShutdownStep("opencode runtime", OPENCODE_SHUTDOWN_TIMEOUT_MS, () => opencodeClosing);

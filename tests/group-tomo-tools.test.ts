@@ -43,7 +43,7 @@ describe("unset", () => {
     // The tools of a group with no policy at all, and of one whose policy says nothing of them, are the same list.
     expect(toolNames(agent, GROUP)).toEqual(toolNames(agent, OTHER));
     expect(toolNames(agent, GROUP)).toEqual(expect.arrayContaining(["send_message", "schedule_create", "todo_add", "memory_write", "memory_append"]));
-    expect(optionsOf(GROUP).disallowedTools).toEqual(["AskUserQuestion", "ScheduleWakeup"]);
+    expect(optionsOf(GROUP).disallowedTools).toEqual(["AskUserQuestion", "ScheduleWakeup", "ListAgents"]);
     expect(denied(await judge(GROUP, "Write", { file_path: note(), content: "x" }))).toBe(false);
     expect(denied(await judge(GROUP, "mcp__tomo-internal__send_message", { target: "owner", message: "hi" }))).toBe(false);
     const shell = await judge(GROUP, "Bash", { command: "true" });

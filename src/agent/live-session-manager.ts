@@ -334,6 +334,8 @@ export interface LiveSessionManagerDeps {
   createInternalMcpServer(key: string): McpSdkServerConfigWithInstance;
   /** The resume cap's SendMessage gate for a session (see sdk-options resumeGate). Undefined ⇒ not installed. */
   resumeGate?: (key: string, taskId: string) => string | null;
+  /** Is `to` one of the key's subagents from an earlier process (sdk-options knownSubagent)? Undefined ⇒ none is. */
+  knownSubagent?: (key: string, to: string) => boolean;
   /** External MCP servers with OAuth, authorize-URL forwarding bound to the key. */
   buildExternalMcpServers(key: string): Promise<Record<string, McpServerConfig>>;
   /**
@@ -1377,6 +1379,7 @@ export class LiveSessionManager {
       spawnDenial: () => spawnDenial(this.spawnGateReading(key), config.lcm.blockSpawnAtPct, usesLcmCompact(key)),
       onCompacted: () => { if (session) session.compactedSinceLastResult = true; },
       ...(this.deps.resumeGate ? { resumeGate: (taskId: string) => this.deps.resumeGate!(key, taskId) } : {}),
+      ...(this.deps.knownSubagent ? { knownSubagent: (to: string) => this.deps.knownSubagent!(key, to) } : {}),
       unownedTurnRequest: () => this.deps.createUnownedTurnRequest(key),
       ...(route ? { onSubscriptionLimit: (window: "five_hour" | "seven_day", resetsAt?: number) => {
         route.rejections++;

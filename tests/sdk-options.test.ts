@@ -298,7 +298,7 @@ describe("sdkOptions allowedTools", () => {
   it("removes the CLI tools that have no use here, and keeps Workflow", () => {
     resetConfig();
     const { disallowedTools } = sdkOptions(internalServer);
-    expect(disallowedTools).toEqual(["AskUserQuestion", "ScheduleWakeup"]);
+    expect(disallowedTools).toEqual(["AskUserQuestion", "ScheduleWakeup", "ListAgents"]);
     expect(disallowedTools).not.toContain("Workflow");
   });
 });

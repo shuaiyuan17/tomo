@@ -8,6 +8,7 @@ import { errorMessage } from "../error-text.js";
 import { log } from "../logger.js";
 import type { StretchForSummary } from "./force-compact.js";
 import { FORCE_SUMMARY_SYSTEM_PROMPT, FORCE_SUMMARY_TIMEOUT_MS, forceSummaryPrompt } from "./force-summary-prompt.js";
+import { CROSS_SESSION_SETTINGS } from "../agent/cross-session-guard.js";
 
 /**
  * The summary call of a forced compaction (`lcm/force-compact.ts`, step 3).
@@ -75,6 +76,10 @@ export function sdkForceSummarizer(opts: ForceSummarizerOptions): (stretch: Stre
           mcpServers: {},
           strictMcpConfig: true,
           settingSources: [],
+          // No message from another Claude session on the machine reaches it
+          // (agent/cross-session-guard.ts). Over stdin, as on the live sessions.
+          settingsDelivery: "initialize",
+          settings: { ...CROSS_SESSION_SETTINGS },
           plugins: [],
           // No maxTurns: with no tools there is no second round to cap.
           persistSession: false,

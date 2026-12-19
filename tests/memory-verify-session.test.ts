@@ -59,7 +59,7 @@ describe("the check session", () => {
     expect(sent.openBeforeResult).toBe(true);
     expect(sent.closedAfterResult).toBe(true);
     expect(options).toMatchObject({
-      systemPrompt: "SYS", tools: [], strictMcpConfig: true, settingSources: [], plugins: [], skills: [], agents: {},
+      systemPrompt: "SYS", tools: [], strictMcpConfig: true, settingSources: [], settingsDelivery: "initialize", settings: { crossSessionInbound: "refuse" }, plugins: [], skills: [], agents: {},
       persistSession: false, permissionMode: "dontAsk", cwd: tmpdir(),
     });
     expect(Object.keys(options.mcpServers as object)).toEqual([VERIFY_MCP_NAME]);

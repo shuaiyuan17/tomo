@@ -4,7 +4,7 @@
   "private": true,
   "description": "The OpenCode runtime Tomo installs on demand (tomo runtime install opencode). Not a dependency of tomo-ai.",
   "type": "module",
-  "license": "MIT",
+  "license": "PolyForm-Noncommercial-1.0.0",
   "engines": {
     "node": ">=24.0.0"
   },

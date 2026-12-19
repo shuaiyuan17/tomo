@@ -11,7 +11,9 @@
     "defaults",
     "contrib",
     "native",
-    "CHANGELOG.md"
+    "CHANGELOG.md",
+    "LICENSING.md",
+    "NOTICE"
   ],
   "scripts": {
     "build": "tsc && tsc -p web/tsconfig.json && vite build --config web/vite.config.ts && vite build --config web/vite.embed.config.ts",
@@ -46,7 +48,7 @@
   "engines": {
     "node": ">=24.0.0"
   },
-  "license": "MIT",
+  "license": "PolyForm-Noncommercial-1.0.0",
   "dependencies": {
     "@anthropic-ai/claude-agent-sdk": "^0.3.351",
     "@anthropic-ai/sdk": "1.19.0",

@@ -7,7 +7,7 @@ import { cn } from "@/lib/utils";
 import { useIntro } from "./intro.js";
 import { Mark } from "./app-header.js";
 import { ChatRow, ChatScroller, type ChatScrollerHandle } from "./chat-scroller.js";
-import { awaitingOutput, chatRows, rowId } from "./chat-rows.js";
+import { awaitingOutput, chatRows, rowId, rowStamps } from "./chat-rows.js";
 import { Composer, type ComposerHandle } from "./composer.js";
 import { LinkCardsEnabled } from "./link-cards.js";
 import { DayDivider, HistorySkeleton, LiveReply, parseHistory, PendingMessage, RecordedMessage, rowHidden, ThinkingDots, type RowActions, type SentAttachments } from "./conversation-rows.js";
@@ -17,7 +17,7 @@ import { dayDividers, metaShown, previousShown, type MetaStamp } from "./message
 
 import { useAppeared, useWaitShown } from "./motion.js";
 import { awaitingOwner, pendingUserMessages, recordedReplyIds } from "./pending.js";
-import { reactionState, type ShownReaction } from "./reactions.js";
+import { agentReactCalls, reactionState, sameReactCalls, type AgentReactCall, type ShownReaction } from "./reactions.js";
 import { dropSentPreviews } from "./sent-pictures.js";
 import { useSettledHistory } from "./settled-history.js";
 import { ToolsUnreadableNote, TurnBlock } from "./tool-calls.js";
@@ -218,14 +218,23 @@ export const Conversation = memo(function Conversation({ store, agent, session, 
   // Who reacted to what: recorded tapbacks, this page's pending ones, and Tomo's (kept by the daemon).
   // Short quotes are matched for sure only once the whole history is loaded (an older "OK" may be the one).
   const complete = !history.nextCursor;
-  const { pilled, reactions } = useMemo(() => reactionState(history.messages, pendingWithoutSent, webReactions, group, complete),
-    [history.messages, pendingWithoutSent, webReactions, group, complete]);
-  // What a row's meta line is compared with: the last row above it that shows (not a hidden tapback or silence).
-  const shownBefore = useMemo(() => previousShown(history.messages, (i) => {
-    const message = history.messages[i];
+  // Tomo's reactions on other channels' messages are read from its react_to_message calls here. The same calls
+  // keep the same list, so a poll that brings other tool calls recomputes none of the reactions.
+  const lastReactCalls = useRef<AgentReactCall[]>([]);
+  const reactCalls = useMemo(() => {
+    const next = agentReactCalls(tools.items);
+    if (!sameReactCalls(lastReactCalls.current, next)) lastReactCalls.current = next;
+    return lastReactCalls.current;
+  }, [tools.items]);
+  const { pilled, reactions } = useMemo(() => reactionState(history.messages, pendingWithoutSent, webReactions, group, complete, reactCalls),
+    [history.messages, pendingWithoutSent, webReactions, group, complete, reactCalls]);
+  // The recorded messages that show nothing (a tapback its pill says, a silence), by index.
+  const hiddenRows = useMemo(() => history.messages.map((message, i) => {
     const request = message.requestId ? requestById.get(message.requestId) : undefined;
-    return rowHidden(message.role, parsed[i].parsed, !!parsed[i - 1]?.parsed.tapback, pilled.has(message.id), !!request && awaitingOwner(request));
+    return rowHidden(message.role, parsed[i].parsed, pilled.has(message.id), !!request && awaitingOwner(request));
   }), [history.messages, parsed, pilled, requestById]);
+  // What a row's meta line is compared with: the last row above it that shows.
+  const shownBefore = useMemo(() => previousShown(history.messages, (i) => hiddenRows[i]), [history.messages, hiddenRows]);
   // Rows of the scroller (see chat-rows.ts); the running turn's calls and reply ride in the last one.
   const hasLiveTail = timeline.trailing.length > 0 || blocks.length > 0;
   const rows = useMemo(() => chatRows(timeline.entries, pendingUsers, hasLiveTail)
@@ -258,13 +267,14 @@ export const Conversation = memo(function Conversation({ store, agent, session, 
     && !(row.kind === "message" && row.message.role === "assistant" && streamed.current.keys.has(row.key));
   const today = useToday();
   const dividers = useMemo(
-    () => dayDividers(rows.map((row) => row.kind === "message" ? { at: row.message.timestamp } : { at: row.kind === "pending" ? row.request.timestamp : undefined, late: true })),
+    () => dayDividers(rowStamps(rows, (message) => !!hiddenRows[messageIndex.get(message.id) ?? -1])),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- day labels ("Today", "Yesterday", weekday) depend on the active language and on what day it is
-    [rows, activeI18n.language, today],
+    [rows, hiddenRows, messageIndex, activeI18n.language, today],
   );
+  // A silence is no message: it never counts as a new one below the view ("1 new message" over nothing).
   const scrollerKeys = useMemo(
-    () => [...history.messages.map(messageKey), ...pendingUsers.map(pendingKey), ...blocks.map(blockKey)],
-    [history.messages, pendingUsers, blocks],
+    () => [...history.messages.filter((m, i) => !(m.role === "assistant" && hiddenRows[i])).map(messageKey), ...pendingUsers.map(pendingKey), ...blocks.map(blockKey)],
+    [history.messages, hiddenRows, pendingUsers, blocks],
   );
 
   const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({});
@@ -346,7 +356,7 @@ export const Conversation = memo(function Conversation({ store, agent, session, 
             const index = messageIndex.get(message.id)!;
             const request = message.requestId ? requestById.get(message.requestId) : undefined;
             return <RecordedMessage message={message} parsed={parsed[index].parsed} quotedId={parsed[index].quotedId} request={request}
-              reactions={reactions.get(message.id) ?? NO_REACTIONS} afterTapback={!!parsed[index - 1]?.parsed.tapback} pilled={pilled.has(message.id)}
+              reactions={reactions.get(message.id) ?? NO_REACTIONS} pilled={pilled.has(message.id)}
               {...metaProps(shownBefore[index], message)}
               flash={flashId === message.id}
               confirming={!!message.requestId && confirmDismiss === message.requestId} {...rowProps} />;

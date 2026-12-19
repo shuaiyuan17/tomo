@@ -1,5 +1,6 @@
 import type { HistoryMessage, WebRequest } from "../../src/web/protocol.js";
 import { messageKey, pendingKey, type TimelineEntry, type ToolBlock } from "./inline-tools.js";
+import type { DayStamp } from "./message-meta.js";
 
 /**
  * The main chat's scroller rows: pure, so the shapes the Message Scroller
@@ -54,6 +55,17 @@ export function chatRows(entries: readonly TimelineEntry[], pending: readonly We
     if (row.kind === "pending" || (row.kind === "message" && row.message.role === "user")) { rows[i] = { ...row, anchor: true }; break; }
   }
   return rows;
+}
+
+/**
+ * Each row's time for the day dividers (`dayDividers`). A message row that shows nothing (`hidden`:
+ * Tomo's silence, a tapback said by its pill) and carries no tool calls is `empty`; a pending or
+ * live row is `late`.
+ */
+export function rowStamps(rows: readonly ChatRow[], hidden: (message: HistoryMessage) => boolean): DayStamp[] {
+  return rows.map((row) => row.kind === "message"
+    ? { at: row.message.timestamp, empty: !row.tools.length && hidden(row.message) }
+    : { at: row.kind === "pending" ? row.request.timestamp : undefined, late: true });
 }
 
 /**

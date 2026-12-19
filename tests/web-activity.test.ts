@@ -187,6 +187,16 @@ describe("toolActivity reads the raw input", () => {
       .toMatchObject({ session: "telegram:-2" });
     expect(toolActivity(I("schedule_create"), { name: "Poll", schedule: "0 18 * * 5", message: "m", session: "hunter2-opaque-value" })).not.toHaveProperty("session");
   });
+  it("react_to_message: the Target line names the message it went on; anything off names none", () => {
+    const tool = I("react_to_message");
+    expect(toolActivity(tool, { target: "dm:owner", reaction: "like", match: "x" })).toEqual({ kind: "react_to_message", target: "dm:owner", reaction: "like" });
+    expect(toolOutcome(tool, 'OK. Reaction sent.\nTarget: {"channel":"imessage","at":1700000000123,"text":"ok"}')).toEqual({ reacted: { channel: "imessage", at: 1700000000123, text: "ok" } });
+    expect(toolOutcome(tool, "OK. Reaction sent.")).toEqual({});
+    for (const bad of ['{"channel":"imessage","at":"1","text":"ok"}', '{"channel":"../x","at":1,"text":"ok"}', '{"channel":"imessage","at":1}', "{not json}"]) {
+      expect(toolOutcome(tool, `OK. Reaction sent.\nTarget: ${bad}`)).toEqual({});
+    }
+    expect(toolOutcome(tool, "react_to_message failed: nope")).toBeUndefined();
+  });
   it("send_message: MEDIA lines become file names, never paths", () => {
     const activity = toolActivity(I("send_message"), { target: "dm:owner", mode: "direct", message: "Here it is\nMEDIA:/Users/me/out/chart.png" });
     expect(activity).toMatchObject({ kind: "send_message", mode: "direct", text: "Here it is", media: ["chart.png"], toOwner: true });

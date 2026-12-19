@@ -99,8 +99,10 @@ it("shows what the SDK reports about a running turn, stops it, and offers the ne
   await browserExpect(page.getByRole("textbox", { name: "Message Tomo" })).toHaveValue("Try it again, smaller.");
   await browserExpect(chip).toHaveCount(0);
   await browserExpect(page.getByText("never delivered")).toHaveCount(0);
-  // The stopped turn said nothing: history says so, not "NO_REPLY" in the agent's voice.
-  await browserExpect(page.locator(".message.assistant")).toHaveText(/No reply$/);
+  // The stopped turn said nothing: no row for it (never "NO_REPLY" in the agent's voice), and the dots are gone.
+  await browserExpect(page.locator("[data-slot=thinking-dots]")).toHaveCount(0);
+  await browserExpect(page.locator(".message.assistant")).toHaveCount(0);
+  await browserExpect(page.getByText("NO_REPLY")).toHaveCount(0);
 
   await page.evaluate(() => { window.location.hash = "study/model"; });
   await browserExpect(page.getByRole("tab", { name: "Model" })).toHaveAttribute("aria-selected", "true");

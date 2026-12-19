@@ -37,7 +37,7 @@ export const chat = {
     dismissConfirm: "确认忽略", keep: "保留", dismiss: "忽略",
   },
   message: {
-    noReply: "没有回复", participant: "群成员", system: "系统", actions: "消息操作", inProgress: "正在回复",
+    participant: "群成员", system: "系统", actions: "消息操作", inProgress: "正在回复",
     proactive: "主动发送", sentFrom: "从 {{from}} 发送",
   },
   image: { alt: "图片", gone: "图片（已失效）", open: "打开图片", openSticker: "打开贴纸", sticker: "贴纸", close: "关闭图片", previous: "上一张", next: "下一张", position: "第 {{index}} 张，共 {{count}} 张" },

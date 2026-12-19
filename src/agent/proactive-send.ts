@@ -20,7 +20,20 @@ import { detectFabricatedMarkers, markFabricatedText, recordFabricatedMarkers } 
 import { normalizeSendTarget } from "./send-target.js";
 import { formatTomoEvent } from "../tomo-event.js";
 
-export type SendResult = { ok: true; note?: string } | { ok: false; error: string };
+export type SendResult = { ok: true; note?: string; reacted?: ReactedMessage } | { ok: false; error: string };
+
+/**
+ * The message a reaction went on, as its session's transcript recorded it (appendInboundUser): the
+ * session key, the channel, the provider's timestamp (the record's `timestamp`, the same number) and
+ * its recorded words, whitespace squeezed, cut at REACTED_TEXT_LIMIT code points (a group line with its
+ * sender in front, as the record has it). A client finds the one record with that channel and time whose
+ * squeezed content is that text (cut: starts with it) and shows the reaction there.
+ */
+export interface ReactedMessage { session: string; channel: string; at: number; text: string; /** The chat it came in from. */ chatId: string }
+/** Inbound messages remembered for ReactedMessage, the most recent first to go last. */
+const MAX_INBOUND_RECORDS = 1_000;
+/** What ReactedMessage carries of the text: enough to tell two messages of one second (Telegram's grain) apart. */
+const REACTED_TEXT_LIMIT = 60;
 
 export interface SessionCatalog {
   /** The one person Tomo works for; pass `name` (or "owner") to send_message. */
@@ -90,6 +103,8 @@ export interface ProactiveSendDeps {
  */
 export class ProactiveSendService {
   private latestInboundMessages = new Map<string, { channelName: string; chatId: string; messageId: string }>();
+  /** Where each inbound message was recorded, by channel, chat and provider id (ReactedMessage). */
+  private inboundRecords = new Map<string, ReactedMessage>();
 
   constructor(private readonly deps: ProactiveSendDeps) {}
 
@@ -566,7 +581,9 @@ export class ProactiveSendService {
     }
 
     log.info({ sessionKey: resolved.sessionKey, channel: chatRef.channelName, reaction, remove, matched: match !== undefined || undefined }, "Reacted to message");
-    return { ok: true };
+    // Where the message is recorded, when it came in since Tomo started (else nothing: no guess).
+    const reacted = this.inboundRecords.get(inboundRecordKey(channel.name, chatId, messageId));
+    return { ok: true, ...(reacted ? { reacted } : {}) };
   }
 
   /**
@@ -739,7 +756,8 @@ export class ProactiveSendService {
     return { owner, identities, groups };
   }
 
-  recordLatestInboundMessage(sessionKey: string, channel: Channel, message: IncomingMessage): void {
+  /** `recorded`: its transcript line's words (Agent formatGroupText); absent, the message's own text. */
+  recordLatestInboundMessage(sessionKey: string, channel: Channel, message: IncomingMessage, recorded = message.text): void {
     // Incoming channels are expected to provide provider message ids; keep the
     // guard defensive so synthetic/test messages cannot poison reaction state.
     if (!message.id) return;
@@ -750,7 +768,18 @@ export class ProactiveSendService {
       chatId: message.chatId,
       messageId: message.id,
     });
+    const recordKey = inboundRecordKey(channel.name, message.chatId, message.id);
+    this.inboundRecords.delete(recordKey);
+    this.inboundRecords.set(recordKey, {
+      session: sessionKey, channel: channel.name, chatId: message.chatId, at: message.timestamp,
+      text: Array.from(recorded.replace(/\s+/g, " ").trim()).slice(0, REACTED_TEXT_LIMIT).join(""),
+    });
+    while (this.inboundRecords.size > MAX_INBOUND_RECORDS) this.inboundRecords.delete(this.inboundRecords.keys().next().value!);
   }
+}
+
+function inboundRecordKey(channel: string, chatId: string, messageId: string): string {
+  return `${channel}\u0000${chatId}\u0000${messageId}`;
 }
 
 /**

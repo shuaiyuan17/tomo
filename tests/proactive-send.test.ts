@@ -515,7 +515,7 @@ describe("ProactiveSendService.reactToMessage", () => {
 
     const result = await h.service.reactToMessage("telegram:12345", "like");
 
-    expect(result).toEqual({ ok: true });
+    expect(result).toEqual({ ok: true, reacted: { session: "telegram:12345", channel: "telegram", chatId: "12345", at: 1, text: "hello" } });
     expect(h.channel.reacted).toEqual([
       { chatId: "12345", messageId: "latest", reaction: "like", remove: false },
     ]);
@@ -528,7 +528,7 @@ describe("ProactiveSendService.reactToMessage", () => {
 
     const result = await h.service.reactToMessage("telegram:12345", "like");
 
-    expect(result).toEqual({ ok: true });
+    expect(result).toEqual({ ok: true, reacted: { session: "telegram:12345", channel: "telegram", chatId: "12345", at: 1, text: "hello" } });
     expect(h.channel.reacted).toEqual([
       { chatId: "12345", messageId: "real", reaction: "like", remove: false },
     ]);
@@ -585,6 +585,19 @@ describe("ProactiveSendService.reactToMessage", () => {
     expect(h.channel.reacted).toHaveLength(0);
   });
 
+  it("names the message by its recorded words, and remembers the last 1000 messages only", async () => {
+    const h = makeHarness();
+    h.service.recordLatestInboundMessage("telegram:12345", h.channel, inbound({ id: "m0", text: "see you", timestamp: 10 }), "[group Family] Bob:  see you");
+    for (let i = 1; i <= 1000; i++) h.service.recordLatestInboundMessage("telegram:12345", h.channel, inbound({ id: `m${i}`, timestamp: 10 + i }));
+    h.channel.recent = [{ id: "m0", text: "see you", timestamp: 10, fromMe: false }, { id: "m1", text: "hello", timestamp: 11, fromMe: false }];
+    // m0 was the 1001st back: forgotten, so no target (no guess).
+    expect(await h.service.reactToMessage("telegram:12345", "like", false, "see you")).toEqual({ ok: true });
+    expect(await h.service.reactToMessage("telegram:12345", "like", false, "hello")).toEqual({ ok: true, reacted: { session: "telegram:12345", channel: "telegram", chatId: "12345", at: 11, text: "hello" } });
+    const fresh = makeHarness();
+    fresh.service.recordLatestInboundMessage("telegram:12345", fresh.channel, inbound({ id: "g", text: "see you", timestamp: 10 }), "[group Family] Bob:  see you");
+    expect(await fresh.service.reactToMessage("telegram:12345", "like")).toEqual({ ok: true, reacted: { session: "telegram:12345", channel: "telegram", chatId: "12345", at: 10, text: "[group Family] Bob: see you" } });
+  });
+
   it("never matches Tomo's own outbound messages", async () => {
     const h = makeHarness();
     h.channel.recent = [
@@ -595,7 +608,7 @@ describe("ProactiveSendService.reactToMessage", () => {
 
     const result = await h.service.reactToMessage("telegram:12345", "love", false, "dinner friday");
 
-    expect(result).toEqual({ ok: true });
+    expect(result).toEqual({ ok: true, reacted: { session: "telegram:12345", channel: "telegram", chatId: "12345", at: 1, text: "hello" } });
     expect(h.channel.reacted).toEqual([
       { chatId: "12345", messageId: "theirs", reaction: "love", remove: false },
     ]);

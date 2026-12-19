@@ -369,6 +369,12 @@ export interface ToolOutcome {
   firesOnce?: true;
   /** request_credential: the channel the owner was asked on. */
   channel?: string;
+  /**
+   * react_to_message: the message of this conversation it went on, as the daemon picked it (absent: older
+   * records, or one that came in before tomo started): its channel, its `timestamp` in the transcript, and
+   * the start of its text. A client shows the reaction on the one message that has all three, or nowhere.
+   */
+  reacted?: { channel: string; at: number; text: string };
 }
 /** One entry of a subagent's transcript, as the read-only task view shows it. */
 export type SubagentItem =

@@ -25,7 +25,7 @@ const parsed = parseHistory(history);
 const recorded = (index: number, group: boolean, reactions: Parameters<typeof RecordedMessage>[0]["reactions"] = []) => {
   const host = document.createElement("div");
   host.innerHTML = renderToStaticMarkup(createElement(RecordedMessage, {
-    message: history[index], parsed: parsed[index].parsed, quotedId: parsed[index].quotedId, reactions, afterTapback: false, pilled: false,
+    message: history[index], parsed: parsed[index].parsed, quotedId: parsed[index].quotedId, reactions, pilled: false,
     showTime: true, showChannel: true, flash: false, confirming: false, receipts: !group, agent: "Tomo", group, writable: !group, live: true,
     sessionId: group ? "group:1" : "dm:owner", actions,
   }));

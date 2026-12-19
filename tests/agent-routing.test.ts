@@ -1,5 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 import { readFileSync, writeFileSync } from "node:fs";
+import type { SessionStore } from "../src/sessions/store.js";
+import { buildTomoInternalTools } from "../src/mcp/internal-server.js";
+import { toolOutcome } from "../src/web/activity.js";
 import { join } from "node:path";
 
 vi.mock("../src/config.js", async () => (await import("./helpers/agent-mocks.js")).configModuleMock());
@@ -167,6 +170,74 @@ describe("DM message routing", () => {
     expect(tg.reacted).toHaveLength(0);
     expect(im.reacted).toEqual([{ chatId: "+15551234567", messageId: "im-22", reaction: "love", remove: true }]);
 
+    await agent.stop();
+  });
+
+  it("names the message it reacted to as its transcript recorded it, and the tool says so only to that conversation", async () => {
+    const agent = new Agent();
+    const tg = new MockChannel("telegram");
+    agent.addChannel(tg);
+    mockSdk.responseFn = () => "NO_REPLY";
+    Object.assign(tg, { recentMessages: () => [{ id: "41", text: "Ship   it\nnow", timestamp: 1_700_000_000_123, fromMe: false }, { id: "42", text: "ok", timestamp: 1_700_000_000_456, fromMe: false }] });
+    await tg.simulateMessage(makeMsg({ id: "41", chatId: "12345", text: "Ship   it\nnow", timestamp: 1_700_000_000_123 }));
+    await drainQueue(agent);
+    await tg.simulateMessage(makeMsg({ id: "42", chatId: "12345", text: "ok", timestamp: 1_700_000_000_456 }));
+    await drainQueue(agent);
+
+    const latest = await agent.reactToMessage("telegram:12345", "like");
+    expect(latest).toMatchObject({ ok: true, reacted: { channel: "telegram", at: 1_700_000_000_456, text: "ok" } });
+    const matched = await agent.reactToMessage("telegram:12345", "love", false, "ship");
+    expect(matched).toMatchObject({ ok: true, reacted: { channel: "telegram", at: 1_700_000_000_123, text: "Ship it now" } });
+    // The session and timestamp are the transcript record's own.
+    const session = (matched as { reacted: { session: string } }).reacted.session;
+    const sessions = (agent as unknown as { sessions: InstanceType<typeof SessionStore> }).sessions;
+    expect(sessions.get(session).messages.filter((m) => m.role === "user" && m.timestamp === 1_700_000_000_123).map((m) => m.content)).toEqual(["Ship   it\nnow"]);
+
+    type Tool = { name: string; handler: (args: never, extra: never) => Promise<{ content: Array<{ text: string }> }> };
+    const react = async (caller: string) => {
+      const tool = (buildTomoInternalTools(agent, caller) as unknown as Tool[]).find((t) => t.name === "react_to_message")!;
+      return (await tool.handler({ target: "telegram:12345", reaction: "like", remove: false } as never, undefined as never)).content[0].text;
+    };
+    const here = await react(session);
+    expect(toolOutcome("mcp__tomo-internal__react_to_message", here)).toEqual({ reacted: { channel: "telegram", at: 1_700_000_000_456, text: "ok" } });
+    // Called from another conversation: nothing of this one's message comes back.
+    const elsewhere = await react("telegram:-100other");
+    expect(elsewhere).toBe("OK. Reaction sent.");
+    expect(toolOutcome("mcp__tomo-internal__react_to_message", elsewhere)).toEqual({});
+    await agent.stop();
+  });
+
+  it("a group summoned into the owner's chat gets a Target only for its own messages, never the owner's private ones", async () => {
+    const agent = new Agent();
+    const reacted = (chatId: string) => ({ ok: true as const, reacted: { session: "dm:owner", channel: "telegram", chatId, at: 5, text: "secret plans" } });
+    const spy = vi.spyOn(agent, "reactToMessage");
+    vi.spyOn(agent, "isOwnAudienceTurn").mockReturnValue(false);
+    vi.spyOn(agent, "scopedCallerKey").mockReturnValue("telegram:-100grp");
+    type Tool = { name: string; handler: (args: never, extra: never) => Promise<{ content: Array<{ text: string }> }> };
+    const tool = (buildTomoInternalTools(agent, "dm:owner") as unknown as Tool[]).find((t) => t.name === "react_to_message")!;
+    const call = async () => (await tool.handler({ target: "dm:owner", reaction: "like", remove: false, match: "plans" } as never, undefined as never)).content[0].text;
+    spy.mockResolvedValueOnce(reacted("12345"));
+    expect(await call()).toBe("OK. Reaction sent.");
+    spy.mockResolvedValueOnce(reacted("-100grp"));
+    expect(toolOutcome("mcp__tomo-internal__react_to_message", await call())).toEqual({ reacted: { channel: "telegram", at: 5, text: "secret plans" } });
+    // The owner's own turn there: its own messages.
+    vi.spyOn(agent, "isOwnAudienceTurn").mockReturnValue(true);
+    spy.mockResolvedValueOnce(reacted("12345"));
+    expect(await call()).toContain("Target: ");
+    await agent.stop();
+  });
+
+  it("names nothing for a message it never saw come in (no guess)", async () => {
+    const agent = new Agent();
+    const tg = new MockChannel("telegram");
+    agent.addChannel(tg);
+    Object.assign(tg, { recentMessages: () => [{ id: "old", text: "from before", timestamp: 1, fromMe: false }] });
+    mockSdk.responseFn = () => "NO_REPLY";
+    await tg.simulateMessage(makeMsg({ id: "42", chatId: "12345", text: "ok" }));
+    await drainQueue(agent);
+    const result = await agent.reactToMessage("telegram:12345", "like", false, "from before");
+    expect(result.ok).toBe(true);
+    expect(result).not.toHaveProperty("reacted");
     await agent.stop();
   });
 

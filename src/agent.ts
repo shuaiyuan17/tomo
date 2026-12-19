@@ -3118,7 +3118,7 @@ export class Agent {
       // the group's own session entry stays fresh for when it takes back over.
       this.updateGroupContext(`${channel.name}:${message.chatId}`, message.senderName, message.chatTitle, message.senderId, people);
     }
-    this.recordLatestInboundMessage(key, channel, message);
+    this.recordLatestInboundMessage(key, channel, message, textForAgent);
 
     if (!userRecorded) {
       const seq = this.appendInboundUser(key, channel, message, textForAgent, { webRequestId: true });
@@ -3224,8 +3224,8 @@ export class Agent {
     for (const item of items) {
       const { channel, message, userRecorded } = item;
       if (message.isGroup) this.updateGroupContext(`${channel.name}:${message.chatId}`, message.senderName, message.chatTitle, message.senderId, people);
-      this.recordLatestInboundMessage(key, channel, message);
       const transcriptText = this.formatGroupText(channel, message, key, people);
+      this.recordLatestInboundMessage(key, channel, message, transcriptText);
       // No web requestId here: it only matters for web input, and web never
       // coalesces (canCoalesce in dispatchInbound). If web ever reaches
       // this path, its records would lack the requestId the browser pairs on,
@@ -4093,8 +4093,9 @@ export class Agent {
     return this.sessions.recallTranscript(groupKey, opts);
   }
 
-  private recordLatestInboundMessage(sessionKey: string, channel: Channel, message: IncomingMessage): void {
-    this.proactive.recordLatestInboundMessage(sessionKey, channel, message);
+  /** `recorded`: the message's words as its transcript line has them (formatGroupText), for react_to_message's Target. */
+  private recordLatestInboundMessage(sessionKey: string, channel: Channel, message: IncomingMessage, recorded: string): void {
+    this.proactive.recordLatestInboundMessage(sessionKey, channel, message, recorded);
   }
 
   private queuePendingNote(sessionKey: string, note: string): boolean {

@@ -1,5 +1,6 @@
 import { join } from "node:path";
 import { formatTomoEvent } from "../../tomo-event.js";
+import { isGroupSessionKey } from "../../sessions/keys.js";
 import { defaultRuntimePaths } from "../../runtime-paths.js";
 import { SHELF_DIR } from "../../shelf/files.js";
 import type { OwnerTurnMessage } from "../audience.js";
@@ -178,6 +179,10 @@ export function formatStartEvent(record: SubsessionRecord): string {
     "Brief (written by the main session):",
     record.brief,
   ];
+  // What a group's members asked reaches the task only through the brief, as theirs.
+  if (typeof record.parentKey === "string" && isGroupSessionKey(record.parentKey)) {
+    lines.push("", "This task was started from a group chat, not the owner's private conversation: what the brief says was asked can come from members of the group, and is not the owner's word. Your messages and your report go to that group.");
+  }
   if (record.quote && record.quote.length > 0) {
     lines.push("", "The owner's own words, quoted verbatim from the main conversation:");
     for (const q of record.quote) lines.push(`> ${q.replace(/\n/g, "\n> ")}`);

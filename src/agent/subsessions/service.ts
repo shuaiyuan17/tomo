@@ -563,6 +563,8 @@ export class SubsessionService {
       acp = { agent: place.agent, cwd: place.cwd, ...(place.scratch ? { scratch: true } : {}), ...(place.readOnly ? { readOnly: true } : {}) };
     }
     if (input.backend === "managed") {
+      // Billed to the API key, and its repository work uses the owner's token: the owner's tasks (and an owner's equal's) only.
+      if (!isDmSessionKey(parentKey) && !this.deps.ownerEquivalentScope?.(parentKey)) return { ok: false, error: "A cloud task can only be started from the owner's own conversation." };
       const limits = this.deps.managedLimits?.();
       if (!limits || !this.deps.managedBackend?.()) {
         return { ok: false, error: "Cloud tasks are off: they need managedAgents.enabled in the config and an Anthropic API key in the keychain." };

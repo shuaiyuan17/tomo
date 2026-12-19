@@ -4,7 +4,7 @@ A long task runs in its own SDK session under `task:<id>`. What it keeps true, r
 
 - **A feature with its own state gets its own file, not `service.ts`.** `service.ts` is the state machine at work (schedule, drive, plan, settle a turn) and stays one file: its invariants only read well together. Timers, retries, a throttle, a reminder go in a class of their own that reaches the service through a small host object, as `report-delivery.ts` does. Per-turn state goes on `TurnInFlight` or `TurnTally`, never in a new collection keyed by task.
 - **The table is the truth** (`subsessions` in `tomo.db`). Every status change goes through `SubsessionStore.transition`; tests throw on an illegal one, production logs and refuses. Whether a turn is in flight is never persisted.
-- **The owning scope is only in the record** (`parentKey`). Delivery, notices, the report and the privacy bar are resolved from it, and an unknown task counts as a group. A group's task never reaches the owner's DM.
+- **The owning scope is only in the record** (`parentKey`). A group's own chat spawns into it when it is the owner's equal or has `subsessions` on (`mcp/internal-server.ts`); a group's task's reach is `taskAccess` (`permissions/group-policy.ts`), never more than the group's own. Delivery, notices, the report and the privacy bar are resolved from it, and an unknown task counts as a group. A group's task never reaches the owner's DM.
 - **One scheduler.** Every autonomous start lands in `queued`, and only `schedule()` makes it `active`. The owner's own word never waits for a slot.
 - **Only stored origin makes input the owner's** (`from: "owner"`, `checked`), never its text. The main session's note is `from: "main"`: it answers no `task_ask` and is never the owner's yes. It lifts only the pauses in `MAIN_RELEASABLE_PAUSES`.
 - **Input is append-only, at-least-once, never dropped.** It leaves only in the write that records the turn that carried it.
@@ -20,6 +20,7 @@ A record with `backend: "managed"` runs on Claude Managed Agents behind the same
 
 A local task whose model the OpenCode runtime serves (the owner's own task, or a `groupFullAccess` group's, `runtimes.opencode` on) keeps `backend` unset: `backendFor` gives it the local backend with `OPENCODE_TRAITS`, from the same selector the session manager builds its session with (`deps.opencode`), so its traits always match the runtime its turns run on. Whether it has a conversation to resume is its OpenCode link (`deps.opencode.hasSession`): the registry's `hasSessionLink` counts Claude links only.
 
+- **Only the owner's DM or a `groupFullAccess` group starts one** (`spawn`), as for acp: a group with only `subsessions` gets local tasks.
 - **The API key is passed explicitly, never through `process.env`**: every local session would bill to it.
 - **The read-write GitHub PAT stays on this machine**, used only by `push_branch` / `open_pr` on the task's own branch (`tomo/<id>-<slug>`). The remote session gets the read-only one, as a session resource.
 - The brief and every later message are checked for secrets before they leave (`secrets.ts`).

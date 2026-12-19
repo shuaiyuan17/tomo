@@ -79,6 +79,7 @@ What one group may do, in one place (set it here, or in the web UI under Study �
 | `mcpServers` | the MCP servers the group may use, each by its name; see [below](#mcp-servers-in-groups) | none (all, with `shell: "unsandboxed"`) |
 | `privateMemory` | `"blocked"`: no file tool, shell command, prompt or memory tool of the group reaches it. **An MCP server you open in `mcpServers` is not covered**; `"not-loaded"`: left out of the prompt and refused by the tools, but something else you allowed could read it; `"open"` | `"blocked"` |
 | `outside` | a request for something the policy does not cover: `"ask"` you, or `"refuse"` it without asking | `"ask"` |
+| `subsessions` | the group's own chat may start background tasks (sub-sessions) and manage its own; each task gets the group's limits, never more. See [below](#background-tasks-in-a-group-subsessions) | `false` (preset `owner` has them) |
 
 > [!WARNING]
 > **`privateMemory: "blocked"` does not hold an MCP server you open to the group.** A server runs outside the sandbox with your access, and nothing else in the policy holds it either: one that can read files can read private memory for the group, and one that reads mail or controls the screen does that for it too. Opening a weather server to a blocked group is fine, so Tomo does not refuse the two together; what a server can do is yours to judge.
@@ -109,6 +110,24 @@ A group has **none** of your MCP servers until you list them for it:
 
 Before this setting, groups had every server. If that takes some away from a group of yours, you get one private message with the groups, the servers and how to open one.
 
+### Background tasks in a group (`subsessions`)
+
+```json
+{ "groupPolicies": { "telegram:-1001234567890": { "preset": "unsandboxed", "subsessions": true } } }
+```
+
+The group's own chat gets the sub-session tools (`task_spawn`, `task_status`, `task_message`, `task_cancel`, `task_compact`, `task_done`, `task_needs_owner`), as a group on preset `owner` has them: a task started there belongs to the group, its messages and its report go back to that group, and the group sees and steers only its own tasks (not yours, not another group's). Off by default; preset `owner` has them already and takes no `subsessions` beside it.
+
+What a task started there may do:
+
+- **The group's own limits, never more.** Its file tools, its shell and its attachments are judged by the group's policy, as the group's own turns are: an `unsandboxed` group's task has an unsandboxed shell and reaches every folder; a `sandboxed` or `work` group's task keeps that sandbox, its folders and its denies. It never has an MCP server or a claude.ai connector (no task has), and it is never the owner's equal.
+- **Private memory as far as the group has it, never further.** A task's prompt is the sub-session prompt, which holds no memory at all; the memory tools refuse `memory/private/` and private people records to it; its attachments are filtered. With `privateMemory: "not-loaded"` (preset `unsandboxed`), that is all: like the group itself, its unsandboxed shell could still read the files, so do not turn this on for a group you would not trust with that shell. With `"blocked"`, its sandbox keeps them out too.
+- **Local only.** A cloud task (`backend: "managed"`) is billed to your API key and its repository work uses your token, and an agent CLI task runs outside every guard here: both stay yours (and a preset `owner` group's), whatever this says.
+- **Group members' words are theirs.** No message in a group counts as your own words: `task_spawn` refuses a `quote` there, and the task is told its brief may carry what members of the group asked. `task_message` cannot attach your words from a group either: what the group passes on to its task is always a note, never your yes or your answer to a question it asked you.
+- **One turn, one group.** A turn another group has a part in (a delegate, a mixed batch) cannot use the tools.
+
+**When it counts.** Turned on, the tools are there from the group's next message (its conversation is resumed with the new tool list). Turned off, every call is refused from the next one, and the group's tasks already running go on to their report with the stricter limits below.
+
 **Settings that make each other untrue are refused**, with the two named and what to change:
 
 | Refused | Because |
@@ -135,7 +154,7 @@ Before this setting, groups had every server. If that takes some away from a gro
 
 **With the older settings.** `groupSandbox`, `groupShellAllowlist` and `groupFullAccess` work as before. One group may not be named both here and in one of them: whichever won, the other would go on saying something untrue, so it is refused. Move a group over by deleting it there (the web UI does both in one write and says first what changes). A revoke closes the directory at once, also while the file cannot be read; in that case it tells you the file was not changed, and you take the directory out there. An Always allow is written to `groupPolicies` for a group named here, and to `groupSandbox` for any other. A group on preset `owner` cannot hold one (nothing to add to), so on a turn another chat has a part in, only Allow once works.
 
-**A group's tasks and turns several chats share** get none of a group's directories, localhost or unsandboxed shell, and keep every one of its limits (`shell: "off"`, `files.deny`). When either of two groups has a policy, neither may start a turn in the other's chat (`send_message` in delegate mode is refused, direct mode works).
+**A group's tasks and turns several chats share** get none of a group's directories, localhost or unsandboxed shell, and keep every one of its limits (`shell: "off"`, `files.deny`). The one exception is a task of a group with [`subsessions`](#background-tasks-in-a-group-subsessions) on, which gets the group's own limits while the switch stays on. When either of two groups has a policy, neither may start a turn in the other's chat (`send_message` in delegate mode is refused, direct mode works).
 
 **What a policy does not cover:**
 
@@ -234,7 +253,7 @@ A listed group's turns are handled as yours. This applies to its own chat, and t
 - **No guards.** Nothing is sandboxed. The shell, the file tools and the memory tools reach everything they reach in your DM: `memory/private/`, `data/`, other groups' memory folders, `MEMORY.md`. Attachments are not filtered.
 - **No permission requests.** No request is ever posted, because nothing is held back.
 - **Link cards in the web UI.** Its links get cards there, as yours do: the web process fetches the page (or the song, or the map) from your machine, so whoever posts a link learns your address and roughly when you opened the conversation. Every other group's links stay plain links in the web UI and are never fetched, since anyone in a group can post one ([Local web chat](web-ui.md#conversations)).
-- **Your tools.** The sub-session tools (`task_spawn`, `task_status`, `task_message`, `task_cancel`, `task_compact` …) work in the group's chat, where the tasks started there belong to the group and report back to it. Cloud and agent-CLI tasks start too, where they are on. Also available there: Tomo's home and the claude.ai connectors. Summoned into your DM, the group uses your tasks, schedules, todos and private people records, the way your own turns do; in its own chat, schedules and todos are the group's, as each chat's are.
+- **Your tools.** The sub-session tools (`task_spawn`, `task_status`, `task_message`, `task_cancel`, `task_compact` …) work in the group's chat, where the tasks started there belong to the group and report back to it. (A group without full access can have these alone, with [`subsessions`](#background-tasks-in-a-group-subsessions).) Cloud and agent-CLI tasks start too, where they are on. Also available there: Tomo's home and the claude.ai connectors. Summoned into your DM, the group uses your tasks, schedules, todos and private people records, the way your own turns do; in its own chat, schedules and todos are the group's, as each chat's are.
 - **Your prompt.** The group's own session is built with the DM prompt, private memory included, plus the group's own block (title, participants). Summoned into your DM, it gets the same prompt your own turns get while a summon is on: the shared one. The tools still reach everything.
 - **Your own chat stays yours.** Notes meant for you alone, and your web steering, still wait for a turn of your own.
 

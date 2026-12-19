@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { limitsOnly, resolveGroupPolicy, type GroupPolicySettings } from "../src/permissions/group-policy.js";
+import { limitsOnly, resolveGroupPolicy, taskAccess, type GroupPolicySettings } from "../src/permissions/group-policy.js";
 
 // The translation itself (src/permissions/group-policy.ts). What each result
 // means where it is enforced: tests/group-policy-pin.test.ts.
@@ -10,6 +10,7 @@ const entry = (over: Partial<{ extraRead: string[]; extraWrite: string[]; unsand
 const resolve = (settings: GroupPolicySettings, key = GROUP) => resolveGroupPolicy(key, settings);
 
 const DEFAULT = { files: { everywhere: false, read: [], write: [], deny: [], checked: false }, shell: "sandboxed", localhost: false, outside: "ask", privateMemory: "blocked", mcpServers: [], ownerEquivalent: false };
+const DEFAULT_CHECKED = { ...DEFAULT, files: { ...DEFAULT.files, checked: true } };
 const EXTRAS = { ...DEFAULT, files: { ...DEFAULT.files, read: ["/r"], write: ["~/w"] } };
 const UNSANDBOXED = { files: { ...DEFAULT.files, everywhere: true }, shell: "unsandboxed", localhost: true, outside: "ask", privateMemory: "not-loaded", mcpServers: "all", ownerEquivalent: false };
 const OWNER = { files: { ...DEFAULT.files, everywhere: true }, shell: "unsandboxed", localhost: true, outside: "ask", privateMemory: "open", mcpServers: "all", ownerEquivalent: true };
@@ -26,7 +27,7 @@ describe("resolveGroupPolicy", () => {
     ["full access and extra directories", { groupFullAccess: [GROUP], ...entry(extras) }, OWNER, EXTRAS],
     ["full access and the allowlist", { groupFullAccess: [GROUP], groupShellAllowlist: [GROUP] }, OWNER, UNSANDBOXED],
   ])("%s", (_name, settings, own, barred) => {
-    expect(resolve(settings)).toEqual({ groupKey: GROUP, own, barred });
+    expect(resolve(settings)).toEqual({ groupKey: GROUP, own, barred, tasks: own === OWNER });
     // Plain data: what a UI would be sent is the whole of it.
     expect(JSON.parse(JSON.stringify(resolve(settings)))).toEqual(resolve(settings));
   });
@@ -44,6 +45,34 @@ describe("resolveGroupPolicy", () => {
     const groupPolicies = { a: { mcpServers: ["x", "y"] }, b: { mcpServers: ["y"] }, c: { preset: "unsandboxed" as const } };
     const shared = (...keys: string[]) => limitsOnly(keys, { groupPolicies }).mcpServers;
     expect([shared("a", "b"), shared("a", "c"), shared("c"), shared("a", "d"), shared()]).toEqual([["y"], ["x", "y"], "all", [], []]);
+  });
+
+  describe("sub-sessions (subsessions)", () => {
+    const policy = (entry: object): GroupPolicySettings => ({ groupPolicies: { [GROUP]: entry } });
+    it("off unless the policy turns them on; the owner's equal has them", () => {
+      expect([{}, policy({ preset: "unsandboxed" }), policy({ subsessions: false }), entry({ unsandboxed: true })].map((s) => resolve(s).tasks)).toEqual([false, false, false, false]);
+      expect([policy({ subsessions: true }), policy({ preset: "unsandboxed", subsessions: true }), { groupFullAccess: [GROUP] }].map((s) => resolve(s).tasks)).toEqual([true, true, true]);
+    });
+    it("turn on nothing else, and never for a closed group or a key that is no group's", () => {
+      const on = resolve(policy({ subsessions: true }));
+      expect([on.own, on.barred]).toEqual([DEFAULT_CHECKED, DEFAULT_CHECKED]);
+      expect(resolve(policy({ subsessions: true, closed: true })).tasks).toBe(false);
+      for (const key of ["dm:alex", "task:s1"]) expect(resolve({ groupPolicies: { [key]: { subsessions: true } } }, key).tasks, key).toBe(false);
+    });
+    it("a group's task gets the group's limits with them on, and the stricter ones without", () => {
+      const unsandboxed = policy({ preset: "unsandboxed", subsessions: true });
+      // Never more than the group's own: private memory stays out of the prompt and the tools.
+      expect(taskAccess(GROUP, unsandboxed)).toEqual({ ...resolve(unsandboxed).barred, mcpServers: [] });
+      expect(taskAccess(GROUP, unsandboxed)).toMatchObject({ shell: "unsandboxed", privateMemory: "not-loaded", ownerEquivalent: false });
+      const work = policy({ preset: "work", files: { write: ["/w"], deny: ["/w/k"] }, subsessions: true });
+      expect(taskAccess(GROUP, work)).toMatchObject({ shell: "sandboxed", privateMemory: "blocked", files: { write: ["/w"], deny: ["/w/k"] } });
+      // Switched off (or never on): none of what the group was given.
+      for (const s of [policy({ preset: "unsandboxed" }), policy({ preset: "unsandboxed", subsessions: false })]) {
+        expect(taskAccess(GROUP, s)).toEqual(limitsOnly([GROUP], s));
+        expect(taskAccess(GROUP, s)).toMatchObject({ shell: "sandboxed", privateMemory: "blocked", files: { everywhere: false } });
+      }
+      expect(taskAccess("dm:alex", unsandboxed)).toEqual(limitsOnly([], unsandboxed));
+    });
   });
 
   it("hands out copies: a caller cannot widen the live config", () => {

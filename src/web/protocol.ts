@@ -1085,7 +1085,7 @@ export interface WebGroupPolicies {
 }
 const policyRev = z.string().regex(/^[0-9a-f]{32}$/);
 const policyOpening = z.union([
-  z.strictObject({ kind: z.enum(["mac", "me", "memory", "localhost"]) }),
+  z.strictObject({ kind: z.enum(["mac", "me", "memory", "localhost", "subsessions"]) }),
   z.strictObject({ kind: z.literal("server"), name: z.string().min(1).max(160) }),
 ]);
 /** Save one group's settings (PATCH /api/v1/group-policies/<id>). `rev`: the version the page showed; `accepted`: what the owner confirmed it opens. Grant records are the daemon's, never the page's. */

@@ -101,6 +101,27 @@ describe("changing a group", () => {
     expect(mutated).toEqual([["/group-policies/g1", "PATCH", { rev: REV, entry: { preset: "unsandboxed" }, accepted: [{ kind: "mac" }], confirm: true }]]);
   });
 
+  it("background tasks: on both levels with limits, asked once, kept across a level change, and not on the owner's level", async () => {
+    await show([group("g1", "Garden", { preset: "unsandboxed" })]);
+    expect(toggle("Background tasks").getAttribute("aria-checked")).toBe("false");
+    await click(toggle("Background tasks"));
+    await click(named("Save", host));
+    expect(mutated).toEqual([]);
+    expect(dialog()!.textContent).toContain("no more access than the group has");
+    await click(named("Give access"));
+    expect(mutated).toEqual([["/group-policies/g1", "PATCH", { rev: REV, entry: { preset: "unsandboxed", subsessions: true }, accepted: [{ kind: "subsessions" }], confirm: true }]]);
+
+    await show([group("g1", "Garden", { preset: "unsandboxed", subsessions: true })]);
+    await click(named("Basic", host));
+    expect(toggle("Background tasks").getAttribute("aria-checked")).toBe("true");
+    await click(named("Same as me", host));
+    // The owner's level has them already: no switch to say otherwise.
+    expect(host.querySelector('[data-setting$="-subsessions"]')).toBeNull();
+    expect(withLevel({ subsessions: true }, "me", {})).toEqual({ preset: "owner" });
+    expect(withLevel({ subsessions: true }, "mac", {})).toEqual({ preset: "unsandboxed", subsessions: true });
+    expect(withLevel({ preset: "unsandboxed" }, "basic", { subsessions: true })).toEqual({});
+  });
+
   it("back on the first level before a save, what was there is there again", async () => {
     await show([group("g1", "Garden", { files: { write: ["~/g"] } })]);
     await click(named("Same as me", host));

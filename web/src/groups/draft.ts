@@ -5,14 +5,23 @@ import { policyLevel, type PolicyLevel } from "../../../src/permissions/policy-l
  * What the editor works on: one group's entry. The page offers three levels
  * and, on the first one, single settings; the entry keeps the config's shape.
  */
-export type Row = "level" | "folders" | "servers" | "ask" | "commands" | "localhost" | "memory" | "blocked";
+export type Row = "level" | "subsessions" | "folders" | "servers" | "ask" | "commands" | "localhost" | "memory" | "blocked";
 /** Rows folded under "More". */
 export const MORE: readonly Row[] = ["commands", "localhost", "memory", "blocked"];
 
-/** The entry for a level; `basic` is what the group had there before, when it had something. */
+/** The entry for a level; `basic` is what the group had there before, when it had something. The sub-session switch goes along, but into "me", which has them. */
 export function withLevel(entry: GroupPolicyEntry, level: PolicyLevel, basic: GroupPolicyEntry): GroupPolicyEntry {
   if (level === policyLevel(entry) && level !== "basic") return entry;
-  return level === "me" ? { preset: "owner" } : level === "mac" ? { preset: "unsandboxed" } : basic;
+  if (level === "me") return { preset: "owner" };
+  const next: GroupPolicyEntry = level === "mac" ? { preset: "unsandboxed" } : { ...basic };
+  return withSubsessions(next, entry.subsessions === true);
+}
+
+/** `entry` with the sub-session tools on or off; off is left out, as the closed value always is. */
+export function withSubsessions(entry: GroupPolicyEntry, on: boolean): GroupPolicyEntry {
+  const next: GroupPolicyEntry = { ...entry };
+  delete next.subsessions;
+  return on ? { ...next, subsessions: true } : next;
 }
 
 export interface Folder { path: string; access: "read" | "write" }

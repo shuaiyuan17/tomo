@@ -576,6 +576,16 @@ describe("buildUsageReport", () => {
     expect(report).toContain("HTTP 500");
   });
 
+  it("names a 429 as rate-limited, with its Retry-After in seconds or as a date, and nothing for one that says none or garbage", async () => {
+    const read = (headers: Record<string, string>) => fetchUsage({ now: () => NOW, loadCredentials: async () => CREDS, fetchImpl: asFetch(async () => new Response("", { status: 429, headers })) });
+    expect(await read({ "Retry-After": "120" })).toMatchObject({ ok: false, reason: "http_error", rateLimited: { retryAfterMs: 120_000 } });
+    expect(await read({ "Retry-After": new Date(NOW + 90_000).toUTCString() })).toMatchObject({ rateLimited: { retryAfterMs: 90_000 } });
+    expect(await read({})).toMatchObject({ rateLimited: {} });
+    expect((await read({ "Retry-After": "soon" })) as { rateLimited?: unknown }).toMatchObject({ rateLimited: {} });
+    const other = await fetchUsage({ now: () => NOW, loadCredentials: async () => CREDS, fetchImpl: asFetch(async () => new Response("", { status: 500 })) });
+    expect(other).not.toHaveProperty("rateLimited");
+  });
+
   it("never throws on malformed endpoint data — degrades per field", async () => {
     const report = await buildUsageReport({
       now: () => NOW,

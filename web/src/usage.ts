@@ -9,7 +9,7 @@ import { formatRelative, formatUnit, formatUnitPair } from "./i18n/format.js";
 
 /** Asked again this long after the server's cache expires (it refreshes on that request). */
 export const USAGE_MARGIN_MS = 5_000;
-/** After a failed request to Tomo, try again this long after that attempt. */
+/** After a failed request to Tomo (no answer at all), try again this long after that attempt. */
 export const USAGE_RETRY_MS = 60_000;
 /** Never ask again sooner than this after the last attempt (no zero-delay loops). */
 export const USAGE_MIN_GAP_MS = 5_000;
@@ -39,16 +39,14 @@ export interface UsageSchedule {
   lastAttemptAt: number;
 }
 /**
- * How long until the next read, all on the local clock: the cache's expiry
- * plus a margin; after a failed request, 60 s after that attempt (so a tab
- * coming back later retries at once); never sooner than USAGE_MIN_GAP_MS
- * after the last attempt.
+ * How long until the next read, all on the local clock: when the server's
+ * cache expires, plus a margin (a failed read's too, and a 429's backoff:
+ * asking sooner would only get the same answer); when Tomo did not answer,
+ * 60 s after that attempt (so a tab coming back later retries at once); never
+ * sooner than USAGE_MIN_GAP_MS after the last attempt.
  */
 export function nextUsageDelay(schedule: UsageSchedule, now: number): number {
-  // A failed answer (any state but ok/empty) counts as a failure: retry on
-  // the 60 s rule, not at its cache expiry.
-  const failed = schedule.failed || !schedule.usage || !usageOk(schedule.usage);
-  const due = failed ? schedule.lastAttemptAt + USAGE_RETRY_MS : schedule.usage!.expiresAt + USAGE_MARGIN_MS;
+  const due = schedule.failed || !schedule.usage ? schedule.lastAttemptAt + USAGE_RETRY_MS : schedule.usage.expiresAt + USAGE_MARGIN_MS;
   return Math.max(0, due - now, schedule.lastAttemptAt + USAGE_MIN_GAP_MS - now);
 }
 

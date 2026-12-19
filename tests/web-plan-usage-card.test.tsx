@@ -1,0 +1,82 @@
+// @vitest-environment happy-dom
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { act, createElement } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import type { WebRateLimit, WebUsage, WebUsageWindow } from "../src/web/protocol.js";
+
+/** The sidebar's Plan usage card: when it reads again (#1064). */
+
+const asked: string[] = [];
+/** The server's cache, as src/web/usage.ts USAGE_TTL_MS keeps it. */
+const TTL = 10 * 60_000;
+let percent = 10;
+vi.mock("../web/src/api.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../web/src/api.js")>()),
+  api: (path: string) => {
+    asked.push(path);
+    const now = Date.now();
+    return Promise.resolve({ state: "ok", plan: "max", fetchedAt: now, updatedAt: now, nextRefreshAt: now, expiresAt: now + TTL, serverNow: now,
+      windows: [window("five_hour", "session", percent)] } satisfies WebUsage);
+  },
+}));
+const { PlanUsage } = await import("../web/src/plan-usage.js");
+const { i18n } = await import("../web/src/i18n/index.js");
+
+function window(id: string, group: "session" | "weekly", value: number): WebUsageWindow {
+  return { id, label: id, group, scoped: false, percent: value, resetsAt: Date.now() + 3_600_000, active: true, elevated: false };
+}
+
+let host: HTMLDivElement;
+let root: Root;
+let hidden = false;
+beforeEach(async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] });
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  await i18n.changeLanguage("en");
+  asked.length = 0; percent = 10; hidden = false;
+  Object.defineProperty(document, "hidden", { configurable: true, get: () => hidden });
+  host = document.createElement("div"); document.body.append(host); root = createRoot(host);
+});
+afterEach(() => { act(() => root.unmount()); host.remove(); vi.useRealTimers(); });
+
+const draw = (props: { epoch?: string; live?: WebRateLimit } = {}) => act(async () => root.render(createElement(PlanUsage, { ready: true, ...props })));
+const pass = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+const shown = () => host.querySelector("[role=progressbar]")?.closest("div")?.parentElement?.textContent ?? "";
+
+describe("the Plan usage card reads again by itself", () => {
+  it("when the server's copy expires while the page is in view, not on a clock of its own, nor while it is hidden", async () => {
+    await draw();
+    expect(asked).toEqual(["/usage"]);
+    await pass(60_000);
+    expect(asked).toHaveLength(1);
+    await pass(TTL);
+    expect(asked).toHaveLength(2);
+    hidden = true; document.dispatchEvent(new Event("visibilitychange"));
+    await pass(3 * TTL);
+    expect(asked).toHaveLength(2);
+  });
+
+  it("at once when the tab or the window comes back after that; sooner, it waits for it", async () => {
+    await draw();
+    hidden = true; document.dispatchEvent(new Event("visibilitychange"));
+    await pass(TTL + 10_000);
+    hidden = false;
+    await act(async () => { document.dispatchEvent(new Event("visibilitychange")); });
+    expect(asked).toHaveLength(2);
+    await pass(60_000);
+    await act(async () => { globalThis.window.dispatchEvent(new Event("focus")); });
+    expect(asked).toHaveLength(2);
+    await pass(TTL);
+    expect(asked).toHaveLength(3);
+  });
+
+  it("a restarted daemon (another epoch, as after an account switch): the old numbers go and it reads again", async () => {
+    await draw({ epoch: "a" });
+    expect(shown()).toContain("10%");
+    percent = 70;
+    await draw({ epoch: "b" });
+    expect(asked).toHaveLength(2);
+    expect(shown()).toContain("70%");
+    expect(shown()).not.toContain("10%");
+  });
+});

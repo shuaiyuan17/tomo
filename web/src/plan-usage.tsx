@@ -13,10 +13,14 @@ import { isWarn, localizeUsage, planName, nextUsageDelay, RequestGate, resetLabe
 
 /**
  * Claude subscription usage (the same numbers as `/usage`). Loads on open,
- * then again when the server's 30-minute cache expires (plus a few seconds)
- * while the tab is visible, and on demand; the daemon caches and debounces.
+ * then when the server's cache expires while the tab is visible, at once when
+ * the tab or window comes back after that, and on demand; the daemon caches
+ * (10 minutes), debounces and backs off a 429. A restarted daemon (a new
+ * epoch, as after an account switch) drops what was shown and reads again.
  */
-export const PlanUsage = memo(function PlanUsage({ ready, locked, live }: { ready: boolean;
+export const PlanUsage = memo(function PlanUsage({ ready, locked, live, epoch }: { ready: boolean;
+  /** The daemon's run (bootstrap `epoch`): when it changes, the numbers shown are another run's. */
+  epoch?: string;
   /** The page has no access link yet: nothing will load until it is opened with one. */
   locked?: boolean;
   /** The rate-limit state the SDK last pushed (`rate_limit_event`): shown at once, and the bars are re-read when it changes. */
@@ -76,20 +80,37 @@ export const PlanUsage = memo(function PlanUsage({ ready, locked, live }: { read
     mounted.current = true;
     if (!ready) return () => { mounted.current = false; abort.current?.abort(); clearTimeout(timer.current); };
     void load(false);
-    const onVisibility = () => {
-      if (document.hidden) clearTimeout(timer.current);
-      else { setNow(Date.now()); schedule(load); }
+    // Back in view (the tab, or the window it is in): read at once when a read came due while away, else wait for it.
+    const onBack = () => {
+      if (document.hidden) { clearTimeout(timer.current); return; }
+      setNow(Date.now());
+      if (nextUsageDelay(latest.current, Date.now()) === 0) void load(false);
+      else schedule(load);
     };
-    document.addEventListener("visibilitychange", onVisibility);
+    document.addEventListener("visibilitychange", onBack);
+    window.addEventListener("focus", onBack);
     const tick = setInterval(() => { if (!document.hidden) setNow(Date.now()); }, 30_000);
     return () => {
       mounted.current = false;
       abort.current?.abort();
       clearTimeout(timer.current);
       clearInterval(tick);
-      document.removeEventListener("visibilitychange", onVisibility);
+      document.removeEventListener("visibilitychange", onBack);
+      window.removeEventListener("focus", onBack);
     };
   }, [load, schedule, ready]);
+
+  // Another run of the daemon (a restart, an account switch): what is shown is not its reading.
+  const seenEpoch = useRef(epoch);
+  useEffect(() => {
+    if (!ready || epoch === undefined || seenEpoch.current === epoch) return;
+    const first = seenEpoch.current === undefined;
+    seenEpoch.current = epoch;
+    if (first) return;
+    latest.current = { failed: false, lastAttemptAt: 0 };
+    setUsage(undefined); setFailed(false);
+    void load(false);
+  }, [epoch, ready, load]);
 
   // A pushed change of state (a warning, a rejection, a reset) is newer than the cached bars.
   const liveKey = live ? `${live.status}:${live.limit ?? ""}` : "";

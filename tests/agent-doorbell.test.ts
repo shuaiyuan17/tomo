@@ -516,6 +516,43 @@ describe("proactiveDelivery: app", () => {
     await agent.stop();
   });
 
+  it("keeps a lone NO_REPLY a relay turn sends out of the conversation (a sub-session's message reaching the owner)", async () => {
+    // A task's task_reply wakes a silent task-relay turn on the owner's
+    // session; that turn's own text is dropped, so it speaks through
+    // send_message, which the doorbell routes to the app.
+    const { agent, tg } = await setup("app");
+    mockSdk.responseFn = async () => {
+      await agent.sendToSession("owner", "Progress: the sub-session is halfway.", OWNER_KEY);
+      await agent.sendToSession("owner", "NO_REPLY", OWNER_KEY);
+      return "NO_REPLY";
+    };
+
+    await (agent as unknown as { processContinuity(prompt: string, key: string, audiences: undefined, turnKind: string, usageSource: string): Promise<unknown> })
+      .processContinuity("a sub-session sent a message", OWNER_KEY, undefined, "relay", "task-relay");
+    await drainQueue(agent);
+    await ringNow(agent);
+
+    const messages = new SessionStore(mockConfig.sessionsDir, 50, mockConfig.sdkSessionsDir).get(OWNER_KEY).messages;
+    const routed = messages.filter((m) => m.role === "assistant" && (m as { channel?: string }).channel === "app").map((m) => m.content);
+    expect(routed).toEqual(["[proactive] Progress: the sub-session is halfway."]);
+    expect(tg.sent.map((m) => m.text)).toEqual([PING]);
+    await agent.stop();
+  });
+
+  it("records a delegated turn's progress block but not its closing NO_REPLY block (already so on the turn path)", async () => {
+    const { agent, tg } = await setup("app");
+    mockSdk.responseFn = () => ["Progress: half done.", "NO_REPLY"];
+
+    await expect(agent.delegateToSession("owner", "tell them how it is going", "task:s1")).resolves.toMatchObject({ ok: true });
+    await waitFor(() => expect(lastAssistant()).toMatchObject({ content: "Progress: half done.", channel: "app" }));
+    await drainQueue(agent);
+    await ringNow(agent);
+
+    expect(lastAssistant()).toMatchObject({ content: "Progress: half done.", channel: "app" });
+    expect(tg.sent.map((m) => m.text)).toEqual([PING]);
+    await agent.stop();
+  });
+
   it("still routes a send_message that only mentions NO_REPLY or ends with it after real words", async () => {
     const { agent, tg } = await setup("app");
 

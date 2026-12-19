@@ -51,7 +51,8 @@ export function shelfPageCsp(origin: string): string {
 }
 /**
  * A shelf PDF shown in the page's iframe by the browser's own viewer
- * (`/api/v1/shelf/pdf`). Sandboxed (an opaque origin, as every other shelf
+ * (`/api/v1/shelf/pdf`), and a chat's PDF the same way
+ * (`/api/v1/sessions/:id/pdf`). Sandboxed (an opaque origin, as every other shelf
  * file), which Chrome's and Firefox's viewers accept, except when the page
  * asks for `viewer=webkit`: Safari's viewer shows nothing in a sandboxed
  * document, so there the PDF is in the app's own origin. What keeps that
@@ -297,8 +298,13 @@ export async function startWebHttp(port: number, deps: HttpDependencies) {
     // Safari has it since 16.4) is not exempt: its iframe request is an
     // ordinary API read without the header, refused.
     const shelfFrame = req.method === "GET" && req.headers["sec-fetch-dest"] === "iframe" && /^\/api\/v1\/shelf\/(?:file|pdf)\?[^#]*$/.test(req.url ?? "");
-    const origin = checkRequest(req, boundPort, api && !mediaRequest && !shelfFrame, externalOrigin);
-    if (shelfFrame && (req.headers["sec-fetch-site"] !== "same-origin" || req.headers["sec-fetch-mode"] !== "navigate")) {
+    // A PDF in a chat (a file card's preview) loads the same way, from the
+    // session's PDF route: the same gates as its file and outgoing routes,
+    // served only when the bytes are a PDF, with shelfPdfCsp.
+    const sessionPdfFrame = req.method === "GET" && req.headers["sec-fetch-dest"] === "iframe" && /^\/api\/v1\/sessions\/[A-Za-z0-9_-]{43}\/pdf\?[^#]*$/.test(req.url ?? "");
+    const frame = shelfFrame || sessionPdfFrame;
+    const origin = checkRequest(req, boundPort, api && !mediaRequest && !frame, externalOrigin);
+    if (frame && (req.headers["sec-fetch-site"] !== "same-origin" || req.headers["sec-fetch-mode"] !== "navigate")) {
       throw new WebError(403, "same_origin_required");
     }
     if (mediaRequest && (req.headers["sec-fetch-site"] !== "same-origin" || !["image", "empty", "audio"].includes(String(req.headers["sec-fetch-dest"] ?? "")))) {
@@ -498,6 +504,34 @@ export async function startWebHttp(port: number, deps: HttpDependencies) {
           res.writeHead(200, { "content-type": "application/octet-stream", "content-length": file.size, "cache-control": "no-store", "x-content-type-options": "nosniff",
             "content-disposition": `attachment; filename="${file.name}"`, "content-security-policy": "sandbox; default-src 'none'" });
           // Closes the file too when the reader goes away half-way.
+          downloading++; active--;
+          try { await pipeline(file.stream, res).catch(() => { res.destroy(); }); } finally { downloading--; active++; }
+          return;
+        }
+        // A PDF in a chat, for the browser's own viewer in the page's preview
+        // iframe: `?path=` a file the owner sent (the file route's gates), or
+        // `?sent=` one the agent sent (the outgoing route's), only when its
+        // bytes are a PDF. A fetch (with the API header) only asks whether
+        // there is one to frame: 204 or the 404, never the bytes.
+        const sessionPdf = /^\/api\/v1\/sessions\/([A-Za-z0-9_-]{43})\/pdf$/.exec(url.pathname);
+        if (sessionPdf) {
+          const path = url.searchParams.get("path");
+          const sentId = url.searchParams.get("sent");
+          const headers = (name: string, length: number) => ({ "content-type": "application/pdf", "content-length": length, "cache-control": "no-store", "x-content-type-options": "nosniff",
+            "content-disposition": contentDisposition(name, "inline"), "content-security-policy": shelfPdfCsp(origin, url.searchParams.get("viewer") !== "webkit") });
+          if (sentId !== null && path === null) {
+            if (!/^[a-f0-9]{32}$/.test(sentId)) throw new WebError(404, "media_not_found");
+            const file = deps.data.outgoingPdf(sessionPdf[1], sentId);
+            if (!sessionPdfFrame) { res.writeHead(204); res.end(); return; }
+            res.writeHead(200, headers(file.name, file.bytes.length));
+            res.end(file.bytes);
+            return;
+          }
+          if (!path || sentId !== null || path.length > 1024) throw new WebError(400, "invalid_file");
+          if (downloading >= 8) throw new WebError(429, "request_limit");
+          const file = await deps.data.attachmentFile(sessionPdf[1], path, { pdf: true });
+          if (!sessionPdfFrame) { file.stream.destroy(); res.writeHead(204); res.end(); return; }
+          res.writeHead(200, headers(file.name, file.size));
           downloading++; active--;
           try { await pipeline(file.stream, res).catch(() => { res.destroy(); }); } finally { downloading--; active++; }
           return;

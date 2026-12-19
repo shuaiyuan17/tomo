@@ -1983,6 +1983,51 @@ it("a phone's chat never scrolls sideways: a document in an owner bubble, a fail
   } finally { await page.setViewportSize({ width: 1440, height: 900 }); }
 });
 
+it("a PDF in the chat opens in the page, in the browser's own viewer, with Download beside it: no new tab, nothing a closed tab could lose", async () => {
+  const { mkdtempSync, rmSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const dir = mkdtempSync(resolve(tmpdir(), "tomo-e2e-pdf-"));
+  const pdf = "%PDF-1.4\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n2 0 obj\n<< /Type /Pages /Kids [] /Count 0 >>\nendobj\ntrailer\n<< /Root 1 0 R >>\n%%EOF\n";
+  writeFileSync(resolve(dir, "quarterly-report.pdf"), pdf);
+  // This headless browser has no PDF viewer; every desktop browser has one by default.
+  await page.addInitScript(() => { Object.defineProperty(Navigator.prototype, "pdfViewerEnabled", { get: () => true }); });
+  await page.reload();
+  mockSdk.responseFn = () => `The report:\nMEDIA:${resolve(dir, "quarterly-report.pdf")}`;
+  await page.getByRole("textbox", { name: "Message Tomo" }).fill("send me the report");
+  await page.getByRole("button", { name: "Send", exact: true }).click();
+  const card = page.locator("article.message.assistant").filter({ hasText: "The report:" }).getByRole("group", { name: /^File quarterly-report\.pdf/ });
+  await browserExpect(card).toBeVisible();
+  rmSync(dir, { recursive: true, force: true });
+  const popups: unknown[] = [];
+  page.on("popup", (popup) => popups.push(popup));
+  const served = page.waitForResponse((r) => /\/pdf\?sent=[a-f0-9]{32}$/.test(r.url()) && r.request().resourceType() === "document");
+  await card.getByRole("button", { name: "Preview quarterly-report.pdf" }).click();
+  const preview = page.locator("[data-file-preview]");
+  const frame = preview.locator("iframe[data-preview-pdf]");
+  await browserExpect(frame).toBeVisible();
+  await browserExpect(frame).toHaveAttribute("src", new RegExp(`^/api/v1/sessions/${webSessionId("dm:owner")}/pdf\\?sent=[a-f0-9]{32}$`));
+  await browserExpect(frame).not.toHaveAttribute("sandbox");
+  // Served to the page's own frame as the Shelf's PDF route serves one; the app's CSP admits it unchanged.
+  const response = await served;
+  expect(response.status()).toBe(200);
+  const headers = await response.allHeaders();
+  expect(headers["content-type"]).toBe("application/pdf");
+  expect(headers["content-disposition"]).toMatch(/^inline; /);
+  expect(headers["content-security-policy"]).toMatch(/^sandbox; /);
+  expect((await frame.boundingBox())!.height).toBeGreaterThan(600);
+  expect(popups).toHaveLength(0);
+  // Download is in the preview: the file, under its own name.
+  // (The page's own save, a blob: of the bytes read with fetch; this headless browser, having no viewer, may download the frame's too.)
+  const download = page.waitForEvent("download", (d) => d.url().startsWith("blob:"));
+  await preview.getByRole("button", { name: "Download quarterly-report.pdf" }).click();
+  const saved = await download;
+  expect(saved.suggestedFilename()).toBe("quarterly-report.pdf");
+  expect(readFileSync((await saved.path())!, "utf8")).toBe(pdf);
+  await preview.getByRole("button", { name: "Close preview" }).click();
+  await browserExpect(preview).toHaveCount(0);
+  expect(popups).toHaveLength(0);
+});
+
 it("the top bar is 45px on every screen and holds only the wordmark and where you are; the dot alone while connected, the words too when not", async () => {
   const token = readFileSync(resolve(mockConfig.tomoHome, "web-token"), "utf8").trim();
   /** The bar's height, and its text (spaces dropped) with the toggles' and the connection's taken out. */

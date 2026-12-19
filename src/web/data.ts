@@ -617,8 +617,12 @@ export class WebData {
    * memory/incoming-files or memory/incoming-documents, at most
    * MAX_ATTACHMENT_BYTES, any type (the browser never renders it as served).
    * The caller reads or destroys `stream`, which closes the file.
+   *
+   * `pdf`: for the browser's own viewer (the session PDF route) — the same
+   * gates, and also a `.pdf` name on disk and bytes that start with `%PDF-`
+   * (isPdfBytes), or the same 404.
    */
-  async attachmentFile(id: string, path: string): Promise<{ stream: Readable; size: number; name: string }> {
+  async attachmentFile(id: string, path: string, options: { pdf?: boolean } = {}): Promise<{ stream: Readable; size: number; name: string }> {
     const refuse = () => new WebError(404, "file_not_found");
     if (!this.catalog().keys.has(id) || !this.files.get(id)?.has(path) || !this.options.workspaceDir) throw refuse();
     let file: FileHandle | undefined;
@@ -641,6 +645,12 @@ export class WebData {
       const again = await realpath(real);
       const there = await lstat(again);
       if (again !== real || there.ino !== stat.ino || there.dev !== stat.dev) throw refuse();
+      if (options.pdf) {
+        if (extname(real).toLowerCase() !== ".pdf") throw refuse();
+        const head = Buffer.alloc(5);
+        const { bytesRead } = await file.read(head, 0, 5, 0);
+        if (!isPdfBytes(head.subarray(0, bytesRead))) throw refuse();
+      }
       // No more than the size that is announced, should the file be growing.
       const stream = stat.size ? file.createReadStream({ end: stat.size - 1 }) : Readable.from([]);
       if (stat.size) file = undefined; // The stream's now.
@@ -655,6 +665,17 @@ export class WebData {
     const file = key && this.outgoing.read(key, mediaId);
     if (!file) throw new WebError(404, "media_not_found");
     return file;
+  }
+
+  /**
+   * A PDF the agent sent, for the browser's own viewer (the session PDF
+   * route): outgoingFile's gate, a file (not a picture) with a `.pdf` name,
+   * and bytes that start with `%PDF-`. The same 404 otherwise.
+   */
+  outgoingPdf(id: string, mediaId: string): { bytes: Buffer; name: string } {
+    const file = this.outgoingFile(id, mediaId);
+    if (file.name === undefined || extname(file.name).toLowerCase() !== ".pdf" || !isPdfBytes(file.bytes)) throw new WebError(404, "media_not_found");
+    return { bytes: file.bytes, name: file.name };
   }
 
   /**

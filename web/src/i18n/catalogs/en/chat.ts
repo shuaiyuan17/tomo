@@ -42,7 +42,7 @@ export const chat = {
   file: {
     label: "File {{name}}", labelSize: "File {{name}}, {{size}}",
     download: "Download {{name}}", preview: "Preview {{name}}", previewTitle: "Preview", closePreview: "Close preview",
-    loading: "Loading…", failed: "Could not load this file",
+    loading: "Loading…", failed: "Could not load this file", noPreview: "No preview for this file. Download it to open it.",
     truncated: "Showing the first {{shown}} of {{size}}. Download the file for the rest.",
     documents_one: "Document", documents_other: "{{count}} documents", files_one: "File", files_other: "{{count}} files",
   },

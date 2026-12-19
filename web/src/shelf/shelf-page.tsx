@@ -25,6 +25,7 @@ import { Empty, EmptyDescription, EmptyHeader, EmptyMedia } from "@/components/u
 import { useToday } from "../subsessions.js";
 import { useItemTime } from "../use-now.js";
 import { trapTab, useMediaQuery } from "../layers.js";
+import { isWebKit, NO_PDF_FRAME_QUERY } from "../pdf-frame.js";
 import { shelfHash, shelfPath, shelfRouteOf } from "./route.js";
 import { shelfCategory, shelfChips, shelfFiltered, shelfWeeks, type ShelfCategory } from "./groups.js";
 
@@ -48,15 +49,6 @@ export const shelfFileUrl = (name: string) => `/api/v1/shelf/file?name=${encodeU
  * header) it only says whether there is a PDF to frame: 204 or 404.
  */
 export const shelfPdfUrl = (name: string, webkit = false) => `/api/v1/shelf/pdf?name=${encodeURIComponent(name)}${webkit ? "&viewer=webkit" : ""}`;
-/** Safari, on a Mac or not (Apple's WebKit); every other engine's viewer works sandboxed. */
-const isWebKit = () => navigator.vendor === "Apple Computer, Inc.";
-/**
- * Where a PDF is not framed: a touch screen, since iPadOS Safari draws only a
- * framed PDF's first page (seen in Safari on iPadOS 27) and Chrome on Android
- * has no viewer to frame; and a browser whose viewer is off (it would
- * download the file on each pick). There the pane offers the new tab.
- */
-const NO_PDF_FRAME_QUERY = "(pointer: coarse)";
 
 /**
  * The iframe's sandbox. The response carries the same one in its CSP; never

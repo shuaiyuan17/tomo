@@ -44,7 +44,7 @@ export const chat = {
   file: {
     label: "文件 {{name}}", labelSize: "文件 {{name}}，{{size}}",
     download: "下载 {{name}}", preview: "预览 {{name}}", previewTitle: "预览", closePreview: "关闭预览",
-    loading: "加载中…", failed: "无法读取这个文件",
+    loading: "加载中…", failed: "无法读取这个文件", noPreview: "这个文件无法预览，请下载后打开。",
     truncated: "只显示了前 {{shown}}（共 {{size}}），完整内容请下载。",
     documents_other: "{{count}} 个文档", files_other: "{{count}} 个文件",
   },

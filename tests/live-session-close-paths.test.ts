@@ -116,11 +116,13 @@ interface Internals {
   liveSessions: Map<string, unknown>;
   closing: WeakMap<object, Promise<void>>;
   promptStale: Set<unknown>;
-  externalMcpServersBySession: Map<string, unknown>;
-  mcpServerConfigsBySession: Map<string, unknown>;
+  mcp: {
+    externalMcpServersBySession: Map<string, unknown>;
+    mcpServerConfigsBySession: Map<string, unknown>;
+    mcpHealth: { sessionClosed(key: string): void };
+  };
   fullPromptContext: Map<string, unknown>;
   unpersistedLinks: Set<string>;
-  mcpHealth: { sessionClosed(key: string): void };
   sessionForTurn(key: string, steer: boolean, token: { interrupted: boolean }): Promise<unknown>;
 }
 
@@ -258,7 +260,7 @@ async function runCell(row: Row, link: Link, child: Child): Promise<Cell> {
   const { internals, session } = w;
   if (row.seedStale) internals.promptStale.add(session);
   internals.fullPromptContext.set(KEY, { sdkSessionId: LIVE_ID, lines: { memory: [], people: [] } });
-  const sessionClosed = vi.spyOn(internals.mcpHealth, "sessionClosed");
+  const sessionClosed = vi.spyOn(internals.mcp.mcpHealth, "sessionClosed");
   w.setSdkSessionId.mockClear();
 
   let result = "-";
@@ -272,8 +274,8 @@ async function runCell(row: Row, link: Link, child: Child): Promise<Cell> {
   };
   const entry = entryOf();
   const ended = session.interruptedWith ? "interrupted" : session.closed ? "closed" : "open";
-  const ext = internals.externalMcpServersBySession.has(KEY);
-  const cfg = internals.mcpServerConfigsBySession.has(KEY);
+  const ext = internals.mcp.externalMcpServersBySession.has(KEY);
+  const cfg = internals.mcp.mcpServerConfigsBySession.has(KEY);
   const health = sessionClosed.mock.calls.some(([k]) => k === KEY);
   const mcp = !ext && !cfg && health ? "cleared" : ext && cfg && !health ? "kept" : `mixed(ext=${ext},cfg=${cfg},health=${health})`;
   const promptStale = row.seedStale || row.name.startsWith("prompt-change")
@@ -446,7 +448,7 @@ describe("a hot-mount answered while a retired session is closing", () => {
     let answer!: () => void;
     mockState.mcpGate = new Promise<void>((r) => { answer = r; });
     const w = await world("stored");
-    const mount = w.manager.hotMountExternalMcpServer("srv", { type: "http", url: "https://example.invalid/mcp" });
+    const mount = w.manager.mcp.hotMountExternalMcpServer("srv", { type: "http", url: "https://example.invalid/mcp" });
     await flush();
     w.setIdentity("identity-v2");
     void w.manager.getOrCreateLiveSession(KEY);
@@ -454,8 +456,8 @@ describe("a hot-mount answered while a retired session is closing", () => {
     expect(w.internals.closing.has(w.session)).toBe(true);
     answer();
     await mount;
-    expect(w.internals.externalMcpServersBySession.has(KEY)).toBe(false);
-    expect(w.internals.mcpServerConfigsBySession.has(KEY)).toBe(false);
+    expect(w.internals.mcp.externalMcpServersBySession.has(KEY)).toBe(false);
+    expect(w.internals.mcp.mcpServerConfigsBySession.has(KEY)).toBe(false);
     exit();
   });
 });
@@ -465,7 +467,7 @@ describe("a retire that lands between the hot-mount's bookkeeping and its caller
     let exit!: () => void;
     mockState.closeGate = new Promise<void>((r) => { exit = r; });
     const w = await world("stored");
-    const ext = w.internals.externalMcpServersBySession;
+    const ext = w.internals.mcp.externalMcpServersBySession;
     const set = ext.set.bind(ext);
     let retired = false;
     // pushMcpServers records its result, and the session retires right
@@ -479,7 +481,7 @@ describe("a retire that lands between the hot-mount's bookkeeping and its caller
       }
       return ext;
     };
-    await w.manager.hotMountExternalMcpServer("srv", { type: "http", url: "https://example.invalid/mcp" });
+    await w.manager.mcp.hotMountExternalMcpServer("srv", { type: "http", url: "https://example.invalid/mcp" });
     expect(retired).toBe(true);
     expect(w.internals.closing.has(w.session)).toBe(true);
     expect(ext.has(KEY)).toBe(false);

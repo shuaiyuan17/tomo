@@ -166,12 +166,12 @@ describe("the servers a session is handed", () => {
     expect(Object.keys(pushed)).not.toContain("data");
     expect(pushed.told).toBe(first);
     // A sign-in hands the same config again: nothing to push.
-    const manager = (agent as unknown as { liveSessionManager: { hotMountExternalMcpServer(name: string, server: unknown): Promise<void> } }).liveSessionManager;
+    const manager = agent["liveSessionManager"];
     const sets = mockSdk.mcpServerSets.length;
-    await manager.hotMountExternalMcpServer("told", { command: "srv" });
+    await manager.mcp.hotMountExternalMcpServer("told", { command: "srv" });
     expect(mockSdk.mcpServerSets.filter((set) => (set as Record<string, Proxy>).told).slice(sets)).toEqual([]);
     // A new token: a new proxy, never the bare server, and the old one closed.
-    await manager.hotMountExternalMcpServer("told", { command: "srv", env: { TOKEN: "2" } });
+    await manager.mcp.hotMountExternalMcpServer("told", { command: "srv", env: { TOKEN: "2" } });
     const remounted = (mockSdk.mcpServerSets.at(-1) as Record<string, Proxy>).told!;
     expect(remounted.type).toBe("sdk");
     expect(remounted).not.toBe(first);
@@ -182,7 +182,10 @@ describe("the servers a session is handed", () => {
   });
 
   type Push = (key: string, session: unknown, desired: Record<string, unknown>) => Promise<unknown>;
-  type Manager = { pushMcpServers: Push; hotMountExternalMcpServer(name: string, server: unknown): Promise<void>; liveSessions: Map<string, { close(): void }>; senderProxiesBySession: Map<unknown, unknown> };
+  type Manager = {
+    liveSessions: Map<string, { close(): void }>;
+    mcp: { pushMcpServers: Push; hotMountExternalMcpServer(name: string, server: unknown): Promise<void>; senderProxiesBySession: Map<unknown, unknown> };
+  };
   type Proxy = { type?: string; instance: { close(): Promise<void> } };
 
   it("a proxy replaced or dropped is closed only once the push went through; a push that did not go through keeps it, and closes the new one", async () => {
@@ -192,12 +195,12 @@ describe("the servers a session is handed", () => {
     const manager = (agent as unknown as { liveSessionManager: Manager }).liveSessionManager;
     const first = (optionsOf(GROUP).mcpServers as Record<string, Proxy>).told!;
     const firstClosed = vi.spyOn(first.instance, "close");
-    const realPush = manager.pushMcpServers.bind(manager);
+    const realPush = manager.mcp.pushMcpServers.bind(manager.mcp);
     let release!: (outcome: unknown) => void;
     const pushed: Array<Record<string, unknown>> = [];
-    manager.pushMcpServers = async (_key, _session, desired) => { pushed.push(desired); return new Promise((r) => { release = r; }); };
+    manager.mcp.pushMcpServers = async (_key, _session, desired) => { pushed.push(desired); return new Promise((r) => { release = r; }); };
     // A new token, while the push is out: the old proxy, which the CLI still calls, stays open.
-    const mounting = manager.hotMountExternalMcpServer("told", { command: "srv", env: { TOKEN: "2" } });
+    const mounting = manager.mcp.hotMountExternalMcpServer("told", { command: "srv", env: { TOKEN: "2" } });
     await vi.waitFor(() => expect(pushed).toHaveLength(1));
     expect(firstClosed).not.toHaveBeenCalled();
     const second = pushed[0]!.told as Proxy;
@@ -208,10 +211,10 @@ describe("the servers a session is handed", () => {
     expect(secondClosed).toHaveBeenCalled();
     // The group loses the server, and the push fails: still open. It goes through: closed.
     setPolicies({ [GROUP]: { mcpServers: ["data"] } });
-    manager.pushMcpServers = async () => { throw new Error("CLI gone"); };
+    manager.mcp.pushMcpServers = async () => { throw new Error("CLI gone"); };
     await say();
     expect(firstClosed).not.toHaveBeenCalled();
-    manager.pushMcpServers = realPush;
+    manager.mcp.pushMcpServers = realPush;
     await say();
     expect(firstClosed).toHaveBeenCalled();
   });
@@ -228,23 +231,23 @@ describe("the servers a session is handed", () => {
     await say();
     expect(manager.liveSessions.get(GROUP)).not.toBe(dead);
     expect(firstClosed).toHaveBeenCalled();
-    expect(manager.senderProxiesBySession.has(dead)).toBe(false);
+    expect(manager.mcp.senderProxiesBySession.has(dead)).toBe(false);
   });
 
   it.each([
-    ["its proxies were closed", (m: Manager, session: unknown) => (m.senderProxiesBySession.get(session) as { close(): Promise<void> }).close()],
+    ["its proxies were closed", (m: Manager, session: unknown) => (m.mcp.senderProxiesBySession.get(session) as { close(): Promise<void> }).close()],
     ["it died", (_m: Manager, session: unknown) => { (session as { isAlive(): boolean }).isAlive = () => false; }],
   ])("a push that returns after the session closed adds nothing: the new proxy is closed (%s)", async (_name, closeIt) => {
     const agent = await boot(policies, { mcpServers: SERVERS });
     await telegramGroup(agent).say();
     const manager = (agent as unknown as { liveSessionManager: Manager }).liveSessionManager;
     let closed: ReturnType<typeof vi.spyOn> | undefined;
-    manager.pushMcpServers = async (_key, session, desired) => {
+    manager.mcp.pushMcpServers = async (_key, session, desired) => {
       closed = vi.spyOn((desired.told as Proxy).instance, "close");
       await closeIt(manager, session);
       return { added: Object.keys(desired), removed: [], errors: {} };
     };
-    await manager.hotMountExternalMcpServer("told", { command: "srv", env: { TOKEN: "2" } });
+    await manager.mcp.hotMountExternalMcpServer("told", { command: "srv", env: { TOKEN: "2" } });
     expect(closed).toBeDefined();
     expect(closed).toHaveBeenCalled();
   });
@@ -255,7 +258,7 @@ describe("the servers a session is handed", () => {
     await say();
     const manager = (agent as unknown as { liveSessionManager: Manager }).liveSessionManager;
     let closed: ReturnType<typeof vi.spyOn> | undefined;
-    manager.pushMcpServers = async (_key, session, desired) => {
+    manager.mcp.pushMcpServers = async (_key, session, desired) => {
       closed = vi.spyOn((desired.told as Proxy).instance, "close");
       (session as { isAlive(): boolean }).isAlive = () => false;
       return { added: Object.keys(desired), removed: [], errors: {} };

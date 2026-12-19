@@ -772,7 +772,7 @@ describe("LiveSessionManager session lifecycle", () => {
     }));
     await manager.getOrCreateLiveSession("telegram:1");
 
-    await manager.hotMountExternalMcpServer("docs", fresh);
+    await manager.mcp.hotMountExternalMcpServer("docs", fresh);
 
     expect(mockState.mcpSetCalls).toHaveLength(1);
     expect(mockState.mcpSetCalls[0].servers).toMatchObject({
@@ -780,7 +780,7 @@ describe("LiveSessionManager session lifecycle", () => {
       docs: fresh,
       "tomo-internal": expect.any(Object),
     });
-    expect(manager.mountedExternalMcpServers("telegram:1")).toEqual(new Set(["existing", "docs"]));
+    expect(manager.mcp.mountedExternalMcpServers("telegram:1")).toEqual(new Set(["existing", "docs"]));
   });
 
   it("leaves sub-sessions out of a hot-mount, on login and on token refresh", async () => {
@@ -794,13 +794,13 @@ describe("LiveSessionManager session lifecycle", () => {
 
     for (const token of ["login", "refreshed"]) {
       mockState.mcpSetCalls.length = 0;
-      await manager.hotMountExternalMcpServer("docs", docs(token));
+      await manager.mcp.hotMountExternalMcpServer("docs", docs(token));
       // The owner's and the group's session, each with the new token.
       expect(mockState.mcpSetCalls.map((call) => call.servers.docs)).toEqual([docs(token), docs(token)]);
-      expect(manager.mountedExternalMcpServers("task:s1")).toEqual(new Set());
+      expect(manager.mcp.mountedExternalMcpServers("task:s1")).toEqual(new Set());
     }
-    expect(manager.mountedExternalMcpServers("dm:owner")).toEqual(new Set(["docs"]));
-    expect(manager.mountedExternalMcpServers("telegram:-1")).toEqual(new Set(["docs"]));
+    expect(manager.mcp.mountedExternalMcpServers("dm:owner")).toEqual(new Set(["docs"]));
+    expect(manager.mcp.mountedExternalMcpServers("telegram:-1")).toEqual(new Set(["docs"]));
   });
 
   it("routes a live session's MCP auth error to the host token refresh", async () => {
@@ -826,10 +826,10 @@ describe("LiveSessionManager session lifecycle", () => {
     }));
     await manager.getOrCreateLiveSession("telegram:1");
 
-    await manager.hotMountExternalMcpServer("docs", { ...docs });
+    await manager.mcp.hotMountExternalMcpServer("docs", { ...docs });
 
     expect(mockState.mcpSetCalls).toHaveLength(0);
-    expect(manager.mountedExternalMcpServers("telegram:1")).toEqual(new Set(["docs"]));
+    expect(manager.mcp.mountedExternalMcpServers("telegram:1")).toEqual(new Set(["docs"]));
   });
 
   // Issue #299 defect 2: after `/mcp login`, the server is already in the
@@ -847,7 +847,7 @@ describe("LiveSessionManager session lifecycle", () => {
     await manager.getOrCreateLiveSession("telegram:1");
     const refreshed = { ...docs, headers: { Authorization: "Bearer refreshed" } };
 
-    await manager.hotMountExternalMcpServer("docs", refreshed);
+    await manager.mcp.hotMountExternalMcpServer("docs", refreshed);
 
     // Codex review, objection 2: ONE call, so there is no window in which an
     // in-flight tool call finds the server missing. Verified against the CLI
@@ -856,7 +856,7 @@ describe("LiveSessionManager session lifecycle", () => {
     // fingerprint covers `headers`.
     expect(mockState.mcpSetCalls).toHaveLength(1);
     expect(mockState.mcpSetCalls[0].servers).toMatchObject({ docs: refreshed });
-    expect(manager.mountedExternalMcpServers("telegram:1")).toEqual(new Set(["docs"]));
+    expect(manager.mcp.mountedExternalMcpServers("telegram:1")).toEqual(new Set(["docs"]));
     expect(vi.mocked(log.info)).toHaveBeenCalledWith(
       { serverName: "docs", sessions: 1 },
       "External MCP server hot-mounted into live sessions",
@@ -874,7 +874,7 @@ describe("LiveSessionManager session lifecycle", () => {
     }));
     await manager.getOrCreateLiveSession("telegram:1");
 
-    await manager.hotMountExternalMcpServer("docs", {
+    await manager.mcp.hotMountExternalMcpServer("docs", {
       ...docs,
       headers: { Authorization: "Bearer refreshed" },
     });
@@ -892,7 +892,7 @@ describe("LiveSessionManager session lifecycle", () => {
     await manager.stop();
     mockState.mcpSetCalls = [];
 
-    await manager.hotMountExternalMcpServer("docs", { type: "http", url: "https://docs.example/mcp" });
+    await manager.mcp.hotMountExternalMcpServer("docs", { type: "http", url: "https://docs.example/mcp" });
 
     expect(mockState.mcpSetCalls).toHaveLength(0);
     expect(vi.mocked(log.info)).toHaveBeenCalledWith(
@@ -913,7 +913,7 @@ describe("LiveSessionManager session lifecycle", () => {
     const manager = new LiveSessionManager(makeDeps());
     await manager.getOrCreateLiveSession("telegram:1");
 
-    const mounting = manager.hotMountExternalMcpServer("docs", {
+    const mounting = manager.mcp.hotMountExternalMcpServer("docs", {
       type: "http",
       url: "https://docs.example/mcp",
     });
@@ -947,7 +947,7 @@ describe("LiveSessionManager session lifecycle", () => {
     const manager = new LiveSessionManager(makeDeps());
     const original = fake(await manager.getOrCreateLiveSession("telegram:1"));
 
-    const mounting = manager.hotMountExternalMcpServer("docs", {
+    const mounting = manager.mcp.hotMountExternalMcpServer("docs", {
       type: "http",
       url: "https://docs.example/mcp",
     });
@@ -960,9 +960,9 @@ describe("LiveSessionManager session lifecycle", () => {
     releaseSet();
     await mounting;
 
-    expect(manager.mountedExternalMcpServers("telegram:1")).toEqual(new Set());
+    expect(manager.mcp.mountedExternalMcpServers("telegram:1")).toEqual(new Set());
     mockState.mcpSetImpl = null;
-    await manager.hotMountExternalMcpServer("docs", {
+    await manager.mcp.hotMountExternalMcpServer("docs", {
       type: "http",
       url: "https://docs.example/mcp",
     });
@@ -975,8 +975,8 @@ describe("LiveSessionManager session lifecycle", () => {
     await manager.getOrCreateLiveSession("telegram:1");
 
     await Promise.all([
-      manager.hotMountExternalMcpServer("alpha", { type: "http", url: "https://alpha.example/mcp" }),
-      manager.hotMountExternalMcpServer("beta", { type: "http", url: "https://beta.example/mcp" }),
+      manager.mcp.hotMountExternalMcpServer("alpha", { type: "http", url: "https://alpha.example/mcp" }),
+      manager.mcp.hotMountExternalMcpServer("beta", { type: "http", url: "https://beta.example/mcp" }),
     ]);
 
     expect(mockState.mcpSetCalls).toHaveLength(2);
@@ -986,7 +986,7 @@ describe("LiveSessionManager session lifecycle", () => {
       beta: expect.any(Object),
       "tomo-internal": expect.any(Object),
     });
-    expect(manager.mountedExternalMcpServers("telegram:1")).toEqual(new Set(["alpha", "beta"]));
+    expect(manager.mcp.mountedExternalMcpServers("telegram:1")).toEqual(new Set(["alpha", "beta"]));
   });
 
   it("waits for an already-started session creation before hot-mounting", async () => {
@@ -1000,7 +1000,7 @@ describe("LiveSessionManager session lifecycle", () => {
     }));
 
     const creating = manager.getOrCreateLiveSession("telegram:1");
-    const mounting = manager.hotMountExternalMcpServer("docs", {
+    const mounting = manager.mcp.hotMountExternalMcpServer("docs", {
       type: "http",
       url: "https://docs.example/mcp",
     });
@@ -1011,7 +1011,7 @@ describe("LiveSessionManager session lifecycle", () => {
     await creating;
     await mounting;
     expect(mockState.mcpSetCalls).toHaveLength(1);
-    expect(manager.mountedExternalMcpServers("telegram:1")).toContain("docs");
+    expect(manager.mcp.mountedExternalMcpServers("telegram:1")).toContain("docs");
   });
 
   it("keeps next-session fallback when the runtime lacks MCP updates", async () => {
@@ -1019,12 +1019,12 @@ describe("LiveSessionManager session lifecycle", () => {
     const manager = new LiveSessionManager(makeDeps());
     await manager.getOrCreateLiveSession("telegram:1");
 
-    await manager.hotMountExternalMcpServer("docs", {
+    await manager.mcp.hotMountExternalMcpServer("docs", {
       type: "http",
       url: "https://docs.example/mcp",
     });
 
-    expect(manager.mountedExternalMcpServers("telegram:1")).not.toContain("docs");
+    expect(manager.mcp.mountedExternalMcpServers("telegram:1")).not.toContain("docs");
     expect(log.warn).toHaveBeenCalledWith(
       { serverName: "docs", sessions: 1 },
       "Agent SDK does not support live MCP updates; a later session will mount the server",
@@ -1036,12 +1036,12 @@ describe("LiveSessionManager session lifecycle", () => {
     const manager = new LiveSessionManager(makeDeps());
     await manager.getOrCreateLiveSession("telegram:1");
 
-    await manager.hotMountExternalMcpServer("docs", {
+    await manager.mcp.hotMountExternalMcpServer("docs", {
       type: "http",
       url: "https://docs.example/mcp",
     });
 
-    expect(manager.mountedExternalMcpServers("telegram:1")).not.toContain("docs");
+    expect(manager.mcp.mountedExternalMcpServers("telegram:1")).not.toContain("docs");
     const failureMessage = "External MCP hot-mount failed for live sessions; a later session will retry";
     expect(log.warn).toHaveBeenCalledWith(
       { serverName: "docs", failures: [{ key: "telegram:1", error: "control unavailable" }] },
@@ -1279,7 +1279,7 @@ describe("LiveSessionManager idle reaper", () => {
     mockState.reconnectGate = new Promise<void>((r) => { done = r; });
     try {
       const { manager, fake, key } = await idleSession();
-      const reconnect = manager.reconnectMcpServer(key, "github");
+      const reconnect = manager.mcp.reconnectMcpServer(key, "github");
       await flushMicrotasks();
       expect(manager.reapIdleSessions(fake.lastActivityAt() + 2 * HOUR)).toEqual([]);
       expect(fake.closed).toBe(false);
@@ -3706,15 +3706,15 @@ describe("a session without the optional capabilities (no background tasks, no t
     expect(await manager.taskOutput(key, "t1")).toBeUndefined();
     expect(manager.toolCommand(key, "tool-1")).toBeUndefined();
 
-    expect(await manager.readMcpStatus(key)).toBeNull();
-    expect(await manager.readMcpStatuses()).toEqual([{ key, connections: null }]);
+    expect(await manager.mcp.readMcpStatus(key)).toBeNull();
+    expect(await manager.mcp.readMcpStatuses()).toEqual([{ key, connections: null }]);
     expect(await manager.readSkills(key)).toBeNull();
-    expect(await manager.reconnectMcpServer(key, "notion")).toBe("failed");
+    expect(await manager.mcp.reconnectMcpServer(key, "notion")).toBe("failed");
     expect(manager.hasTurnInFlight(key)).toBe(false);
 
     // A hot-mount finds a session it cannot update: counted as unsupported, nothing mounted.
-    await expect(manager.hotMountExternalMcpServer("notion", { type: "http", url: "https://example.test/mcp" })).resolves.toBeUndefined();
-    expect(manager.mountedExternalMcpServers(key).size).toBe(0);
+    await expect(manager.mcp.hotMountExternalMcpServer("notion", { type: "http", url: "https://example.test/mcp" })).resolves.toBeUndefined();
+    expect(manager.mcp.mountedExternalMcpServers(key).size).toBe(0);
     expect(vi.mocked(log.warn)).toHaveBeenCalledWith({ serverName: "notion", sessions: 1 },
       "Agent SDK does not support live MCP updates; a later session will mount the server");
     expect(opened[0].isAlive()).toBe(true);

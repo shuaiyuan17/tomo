@@ -327,7 +327,7 @@ export class Agent {
   readonly groupPolicyPage = new GroupPolicyWeb({
     configPath: CONFIG_PATH, backupPath: CONFIG_BACKUP_PATH, config, reload: this.sandboxReload,
     groups: () => this.sessions.listActiveEntries().map((entry) => ({ key: entry.channelKey, ...(entry.chatTitle ? { title: entry.chatTitle } : {}) })),
-    liveServers: async () => (await this.liveSessionManager.readMcpStatuses()).flatMap(({ connections }) => (connections ?? []).map((c) => c.name)),
+    liveServers: async () => (await this.liveSessionManager.mcp.readMcpStatuses()).flatMap(({ connections }) => (connections ?? []).map((c) => c.name)),
   });
   private readonly mcpAuthPrompts: McpAuthPrompts;
   private pendingNotesQueue: PendingNotesQueue;
@@ -569,10 +569,10 @@ export class Agent {
       queuePendingNote: (key, note) => this.queuePendingNote(key, note),
       getExternalMcpStatuses: (key) => this.mcpOAuthManager.getServerStatuses(
         config.mcpServers ?? {},
-        this.liveSessionManager.mountedExternalMcpServers(key),
+        this.liveSessionManager.mcp.mountedExternalMcpServers(key),
       ),
-      readLiveMcpStatus: (key) => this.liveSessionManager.readMcpStatus(key),
-      reconnectMcpServer: (key, serverName) => this.liveSessionManager.reconnectMcpServer(key, serverName),
+      readLiveMcpStatus: (key) => this.liveSessionManager.mcp.readMcpStatus(key),
+      reconnectMcpServer: (key, serverName) => this.liveSessionManager.mcp.reconnectMcpServer(key, serverName),
       startExternalMcpLogin: (serverName) => this.mcpOAuthManager.startLogin(
         serverName,
         config.mcpServers ?? {},
@@ -601,7 +601,7 @@ export class Agent {
       workspaceDir: config.workspaceDir,
       onServerAuthError: (serverName, err) => this.mcpAuthPrompts.handleMcpAuthFailure(serverName, err),
       onServerAuthReady: (serverName, server) =>
-        this.liveSessionManager.hotMountExternalMcpServer(serverName, server),
+        this.liveSessionManager.mcp.hotMountExternalMcpServer(serverName, server),
     });
     const usage = sessionUsage(this.sessions, this.usageLedger);
     this.liveSessionManager = new LiveSessionManager({
@@ -4146,7 +4146,7 @@ export class Agent {
 
   /** Read-only: SDK-reported MCP connection state of live sessions (web Study). */
   async readMcpStatuses(): Promise<Array<{ key: string; connections: McpConnection[] | null }>> {
-    const statuses = await this.liveSessionManager.readMcpStatuses();
+    const statuses = await this.liveSessionManager.mcp.readMcpStatuses();
     // The SDK's error text was scrubbed of credential-shaped values; also of
     // the configured header and env values, whatever their shape.
     const literals = mcpSecretLiterals(config.mcpServers ?? {});
@@ -4237,7 +4237,7 @@ export class Agent {
   reconnectOwnerMcpServer(serverName: string): Promise<"reconnected" | "failed" | "busy" | "no-live-session"> {
     const key = this.router.ownerSessionKey();
     if (!key) return Promise.resolve("no-live-session");
-    return this.liveSessionManager.reconnectMcpServer(key, serverName);
+    return this.liveSessionManager.mcp.reconnectMcpServer(key, serverName);
   }
 
   /** Channel + per-session vitals snapshot for the watch server. */

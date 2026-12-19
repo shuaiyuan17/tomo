@@ -9,9 +9,9 @@ import type {
 } from "@anthropic-ai/claude-agent-sdk";
 import { config } from "../config.js";
 import { log } from "../logger.js";
-import type { McpConnection } from "../mcp/live-status.js";
 import type { McpServerSeen } from "../mcp/connection-status-file.js";
-import { McpHealthMonitor, MCP_PRE_TURN_WAIT_MS } from "./mcp-health.js";
+import { SessionMcp } from "./session-mcp.js";
+import { withTimeout } from "./with-timeout.js";
 import { InformationalNotices } from "./sdk-informational.js";
 import { checkAndClearCompactTrigger } from "../lcm/index.js";
 import { getCompactTriggerPath, pendingTriggerIsCompact } from "../lcm/compact.js";
@@ -21,9 +21,6 @@ import { ProfileBindings } from "./profile-bindings.js";
 import { CompactReservations, type BackgroundState, type ReserveResult } from "./compact-reservations.js";
 import type { SubagentScope } from "./subagent-audiences.js";
 import type { TurnSender } from "./audience.js";
-import { SenderProxies, senderProxy } from "./sender-proxy.js";
-import { getCurrentVersion } from "../version.js";
-import { TOMO_INTERNAL_MCP_NAME } from "../mcp/internal-server.js";
 import { getSdkSessionPath } from "../sessions/store.js";
 import type { OwedHandoff, SessionMessage, UsageBaseline } from "../sessions/types.js";
 import { isDmSessionKey, isTaskSessionKey } from "../sessions/keys.js";
@@ -40,7 +37,7 @@ import type { RuntimeId } from "../runtime/ids.js";
 import type { ModelRef } from "../runtime/model-ref.js";
 import type { RuntimeChoice } from "../runtime/select.js";
 import type { OpencodeOpenRequest, OpencodePrepareRequest, OpencodeSessionRuntime, PreparedOpencodeSession } from "../runtime/opencode/index.js";
-import type { RuntimeSession, ShellCall, ToolServersUpdate } from "../runtime/session.js";
+import type { RuntimeSession, ShellCall } from "../runtime/session.js";
 import type { RunWithRetryRequest } from "./turn-runner.js";
 import { flattenSystemPrompt } from "../workspace/system-prompt-blocks.js";
 import { classifyPromptContextChange, rereadNote, type PromptContextLines } from "../workspace/prompt-context-diff.js";
@@ -76,25 +73,6 @@ export const TASK_REPORT_WAIT_MS = 10 * 60 * 1000;
  */
 function compactsInProcess(key: string): boolean {
   return !isTaskSessionKey(key) && !usesLcmCompact(key);
-}
-
-/**
- * Structural equality for two MCP server configs. Only used to recognize a
- * redundant hot-mount, so JSON is enough: these are plain config records
- * (url/headers/args), and an SDK server carries a non-serializable `instance`
- * that stringifies to the same shape only when it is literally the same
- * object — which the identity check below already covers.
- */
-function sameServerConfig(a: McpServerConfig | undefined, b: McpServerConfig): boolean {
-  if (a === b) return true;
-  if (!a) return false;
-  // An in-process server is the same only as itself (its instance does not stringify).
-  if (a.type === "sdk" || b.type === "sdk") return false;
-  try {
-    return JSON.stringify(a) === JSON.stringify(b);
-  } catch {
-    return false;
-  }
 }
 
 /**
@@ -159,19 +137,6 @@ export const SDK_CLI_KILL_MS = 7_000;
  * only gives up on a child the SDK's own SIGKILL did not end.
  */
 export const IDLE_REAP_CLOSE_WAIT_MS = 10_000;
-
-/** Resolves true if `promise` settled within `ms`, false on timeout. Never rejects. */
-async function withTimeout(promise: Promise<unknown>, ms: number): Promise<boolean> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  try {
-    return await Promise.race([
-      promise.then(() => true, () => true),
-      new Promise<boolean>((resolve) => { timer = setTimeout(() => resolve(false), ms); }),
-    ]);
-  } finally {
-    if (timer) clearTimeout(timer);
-  }
-}
 
 /**
  * Session-lifecycle failures that a reset-and-retry can genuinely fix:
@@ -496,9 +461,6 @@ export interface LiveSessionManagerDeps {
   recordMcpServerStates?(servers: Record<string, McpServerSeen>): boolean;
 }
 
-/** How long an explicit (web / chat) reconnect is waited for; under the web's MCP_RECONNECT_RPC_TIMEOUT_MS. */
-export const MCP_MANUAL_RECONNECT_WAIT_MS = 20_000;
-
 /**
  * Owns the LiveSession lifecycle: creation (with SDK-session resume and
  * pre-resume repair), the system-prompt-hash sweep that retires stale
@@ -523,13 +485,6 @@ export class LiveSessionManager {
   private readonly plannedIds = new WeakMap<RuntimeSession, string>();
   /** The runtime each published session runs on. */
   private readonly runtimeOf = new WeakMap<RuntimeSession, RuntimeId>();
-  private externalMcpServersBySession = new Map<string, ReadonlySet<string>>();
-  private mcpServerConfigsBySession = new Map<string, Record<string, McpServerConfig>>();
-  /** Each session's `passSender` proxies (sender-proxy.ts): what it is handed, built and pushed again alike, closed with it. */
-  private senderProxiesBySession = new Map<RuntimeSession, SenderProxies>();
-  private hotMountQueue: Promise<void> = Promise.resolve();
-  /** The servers a group's session was last given (`groupMcpServers`), by session: compared before each of its turns. */
-  private groupMcpGiven = new WeakMap<RuntimeSession, string>();
   /** Whether a group's session was built with the sub-session tools (`groupTasksOn`), by session. */
   private groupTasksGiven = new WeakMap<RuntimeSession, boolean>();
   /** What else of a group's policy its session was built with (`groupSessionLimits`), by session. */
@@ -643,16 +598,13 @@ export class LiveSessionManager {
    */
   private closing = new WeakMap<RuntimeSession, Promise<void>>();
 
-  /** SDK-reported MCP health: lifecycle logs, pre-turn reconnect, owner notice. */
-  private readonly mcpHealth: McpHealthMonitor;
+  readonly mcp: SessionMcp;
   /** Owner notices for SDK informational warnings, deduped per tag and session. */
   private readonly informationalNotices: InformationalNotices;
-  /** Keys held by an explicit MCP reconnect: a turn waits (bounded) for it to finish. */
   /** The skills-folder fingerprint each live session last loaded (preTurnSkills). */
   private readonly skillsLoaded = new WeakMap<RuntimeSession, string | null>();
   /** A reload still out (it outlived SKILLS_RELOAD_WAIT_MS): no second one meanwhile. */
   private readonly skillsReloading = new WeakMap<RuntimeSession, Promise<void>>();
-  private mcpReservations = new Map<string, Promise<unknown>>();
 
   /**
    * `runtime`: what opens a session (runtime/session.ts). The Claude runtime
@@ -660,9 +612,11 @@ export class LiveSessionManager {
    * another shape.
    */
   constructor(private readonly deps: LiveSessionManagerDeps, private readonly runtime: ClaudeSessionRuntime = new ClaudeRuntime()) {
-    this.mcpHealth = new McpHealthMonitor({
-      notifyOwner: async (text) => (await this.deps.notifyOwner?.(text)) === true,
-      ...(deps.recordMcpServerStates ? { onServerStates: (servers: Record<string, McpServerSeen>) => deps.recordMcpServerStates?.(servers) === true } : {}),
+    this.mcp = new SessionMcp(deps, {
+      liveSessions: this.liveSessions,
+      liveSessionCreates: this.liveSessionCreates,
+      hasTurnInFlight: (key) => this.hasTurnInFlight(key),
+      stopping: () => this.stopping,
     });
     this.informationalNotices = new InformationalNotices({
       notifyOwner: async (text) => (await this.deps.notifyOwner?.(text)) === true,
@@ -824,168 +778,6 @@ export class LiveSessionManager {
     return this.liveSessions.get(key)?.isAlive() ?? false;
   }
 
-  /**
-   * SDK-reported MCP connection state of up to 32 live sessions (web Study).
-   * Never creates a session or probes a server. Each answer also feeds the
-   * health monitor, which only logs state changes (it never reconnects from a read).
-   */
-  async readMcpStatuses(): Promise<Array<{ key: string; connections: McpConnection[] | null }>> {
-    const sessions = [...this.liveSessions].filter(([, session]) => session.isAlive()).slice(0, 32);
-    return Promise.all(sessions.map(async ([key, session]) => {
-      // No tooling: the state is unknown, as for a session that did not answer.
-      const connections = await (session.tooling?.readMcpStatus() ?? null);
-      this.observeMcpStatus(key, session, connections, "status-read");
-      return { key, connections };
-    }));
-  }
-
-  /**
-   * One key's SDK-reported MCP connections: `undefined` when the key has no
-   * live session (never creates one), `null` when it did not answer.
-   */
-  async readMcpStatus(key: string): Promise<McpConnection[] | null | undefined> {
-    const session = this.liveSessions.get(key);
-    if (!session?.isAlive()) return undefined;
-    const connections = await (session.tooling?.readMcpStatus() ?? null);
-    this.observeMcpStatus(key, session, connections, "status-read");
-    return connections;
-  }
-
-  /**
-   * Hand a status answer to the health monitor (logging only) if `session`
-   * is still the key's live session: a stale answer must not speak for its
-   * replacement.
-   */
-  private observeMcpStatus(key: string, session: RuntimeSession, connections: McpConnection[] | null, trigger: string): void {
-    if (this.liveSessions.get(key) !== session || !session.isAlive()) return;
-    this.mcpHealth.observe(key, connections, trigger);
-  }
-
-  /**
-   * An explicit reconnect of one server on the key's live session (never
-   * creates one). Only while no turn runs or is on its way: the session is
-   * then reserved, and a turn that arrives waits for the reconnect (bounded
-   * like the pre-turn one).
-   */
-  async reconnectMcpServer(key: string, server: string): Promise<"reconnected" | "failed" | "busy" | "no-live-session"> {
-    const session = this.liveSessions.get(key);
-    if (!session?.isAlive()) return "no-live-session";
-    // No tooling: this session can reconnect nothing, so it is not reserved
-    // for an attempt that could only fail ("busy" would say: try again).
-    if (!session.tooling) return "failed";
-    if (this.hasTurnInFlight(key) || this.mcpReservations.has(key)) return "busy";
-    // Re-checked after waiting on another reconnect of the server: the session
-    // must still be ours (reserved, idle, current), or we give up. Only
-    // called after an await, so `reservation` below is set by then.
-    const stillAllowed = () => this.mcpReservations.get(key) === reservation && this.liveSessions.get(key) === session
-      && session.isAlive() && !session.isBusy();
-    const run = this.mcpHealth.reconnectNow(key, server, (name) => this.reconnectOn(key, session, name), stillAllowed);
-    const reservation: Promise<unknown> = run.finally(() => { if (this.mcpReservations.get(key) === reservation) this.mcpReservations.delete(key); });
-    this.mcpReservations.set(key, reservation);
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const outcome = await Promise.race([run, new Promise<"failed">((resolve) => { timer = setTimeout(() => resolve("failed"), MCP_MANUAL_RECONNECT_WAIT_MS); })])
-      .finally(() => clearTimeout(timer));
-    return outcome;
-  }
-
-  /** Reconnect `server` on exactly `session`, if it is still the key's live session. */
-  private async reconnectOn(key: string, session: RuntimeSession, server: string): Promise<void> {
-    if (this.liveSessions.get(key) !== session || !session.isAlive()) throw new Error("session replaced");
-    // As LiveSession on an SDK without the call: the reconnect fails.
-    const tooling = session.tooling;
-    if (!tooling) throw new Error("this session cannot reconnect an MCP server");
-    await tooling.reconnectMcpServer(server);
-  }
-
-  /**
-   * Before a turn, holding the session: wait out an explicit reconnect, then
-   * read the MCP state and let the monitor reconnect failed servers — all
-   * bounded (MCP_PRE_TURN_WAIT_MS) so a hung SDK call cannot hold the turn.
-   * Skipped on a session's first turn (its CLI may still be starting; the
-   * read would only time out). Never throws.
-   */
-  private async preTurnMcp(key: string, session: RuntimeSession): Promise<void> {
-    try {
-      const reservation = this.mcpReservations.get(key);
-      if (reservation && !await withTimeout(reservation, MCP_PRE_TURN_WAIT_MS)) {
-        // The turn goes ahead: the reservation is no longer the reconnect's,
-        // so one still queued behind another session's gives up (busy).
-        if (this.mcpReservations.get(key) === reservation) this.mcpReservations.delete(key);
-        log.warn({ key }, "Explicit MCP reconnect still running; starting the turn anyway");
-      }
-      // No tooling: there is no state to read and nothing to reconnect.
-      const tooling = session.tooling;
-      if (!tooling || session.lastResult === null || this.liveSessions.get(key) !== session || !session.isAlive()) return;
-      await this.syncGroupMcp(key, session);
-      if (this.liveSessions.get(key) !== session || !session.isAlive()) return;
-      const connections = await tooling.readMcpStatus();
-      if (this.liveSessions.get(key) !== session || !session.isAlive()) return;
-      await this.mcpHealth.beforeTurn(key, connections, (server) => this.reconnectOn(key, session, server));
-    } catch (err) {
-      log.warn({ key, err }, "Pre-turn MCP check failed; starting the turn anyway");
-    }
-  }
-
-  /** A new set of `passSender` proxies for a session of `key`, each naming the turn's sender by the call (Agent.soleSender). */
-  private newSenderProxies(key: string): SenderProxies {
-    return new SenderProxies({
-      passes: (name) => config.mcpServers?.[name]?.passSender === true,
-      make: (name, server) => senderProxy(name, server, {
-        sender: (callId) => this.deps.soleSender?.(key, callId),
-        cwd: config.workspaceDir,
-        version: getCurrentVersion(),
-      }),
-    });
-  }
-
-  /** Close a session's passSender proxies and forget them. */
-  private closeSenderProxiesOf(session: RuntimeSession): void {
-    void this.senderProxiesBySession.get(session)?.close();
-    this.senderProxiesBySession.delete(session);
-  }
-
-  /** The live session's proxies (a set made now if it has none, as for a session built before them). */
-  private senderProxiesOf(key: string, session: RuntimeSession): SenderProxies {
-    let proxies = this.senderProxiesBySession.get(session);
-    if (!proxies) this.senderProxiesBySession.set(session, proxies = this.newSenderProxies(key));
-    return proxies;
-  }
-
-  /**
-   * Before a group's turn: when the owner opened or closed an MCP server for
-   * the group since its session got its servers, give it the new set. What a
-   * group may call is decided on the call, so this is only about what the
-   * model sees; a failure is logged and tried again before the next turn.
-   */
-  private async syncGroupMcp(key: string, session: RuntimeSession): Promise<void> {
-    const wanted = JSON.stringify(this.deps.groupMcpServers?.(key));
-    if (wanted === undefined || this.groupMcpGiven.get(session) === wanted) return;
-    const operation = this.hotMountQueue.then(async () => {
-      const raw = await this.deps.buildExternalMcpServers(key);
-      const internal = this.mcpServerConfigsBySession.get(key)?.[TOMO_INTERNAL_MCP_NAME];
-      if (!internal || this.stopping || this.liveSessions.get(key) !== session || !session.isAlive()) return;
-      const prepared = this.senderProxiesOf(key, session).prepare(raw, true);
-      const servers = prepared.servers;
-      let result: Awaited<ReturnType<LiveSessionManager["pushMcpServers"]>>;
-      try {
-        result = await this.pushMcpServers(key, session, { ...servers, [TOMO_INTERNAL_MCP_NAME]: internal });
-      } catch (err) {
-        prepared.abort();
-        throw err;
-      }
-      // Taken: the session's proxies are the new set's. Not (unsupported, or another session now): it keeps the old.
-      // Re-checked after the await: the session may have closed or been replaced since the push returned.
-      const current = this.liveSessions.get(key) === session && session.isAlive();
-      if (typeof result === "object" && current) prepared.commit();
-      else prepared.abort();
-      if (result === "replaced" || !current) return;
-      this.groupMcpGiven.set(session, wanted);
-      log.info({ key, servers: Object.keys(servers), ...(result === "unsupported" ? { unsupported: true } : { errors: result.errors }) }, "The MCP servers open to this group changed; its session was given the new set");
-    });
-    this.hotMountQueue = operation.catch((err) => { log.warn({ key, err }, "Could not change a group session's MCP servers; tried again before its next turn"); });
-    if (!await withTimeout(this.hotMountQueue, MCP_PRE_TURN_WAIT_MS)) log.warn({ key }, "Changing a group session's MCP servers is taking long; starting the turn anyway");
-  }
-
   /** The workspace skills folder every session loads from (undefined without a workspace). */
   private skillsDir(): string | undefined {
     const dir = (config as { workspaceDir?: unknown }).workspaceDir;
@@ -1046,33 +838,6 @@ export class LiveSessionManager {
   /** Read-and-clear: see LiveSession.takeUndeliveredReply. False when not live. */
   takeUndeliveredReply(key: string): boolean {
     return this.liveSessions.get(key)?.takeUndeliveredReply() ?? false;
-  }
-
-  mountedExternalMcpServers(key: string): ReadonlySet<string> {
-    return this.externalMcpServersBySession.get(key) ?? new Set();
-  }
-
-  /**
-   * Add an authenticated external server to every live session that missed it
-   * at spawn time, AND replace it in sessions that are already serving it with
-   * a stale token — a completed `/mcp login` or a background refresh reaches a
-   * running session only through here. Calls are serialized because
-   * setMcpServers replaces the complete dynamic set: two simultaneous token
-   * completions must compose, rather than racing and removing one another.
-   */
-  hotMountExternalMcpServer(serverName: string, server: McpServerConfig): Promise<void> {
-    // Shutdown has already closed every session and cleared the maps; a mount
-    // enqueued now would run against a dead session and could only add work
-    // to a process on its way out.
-    if (this.stopping) {
-      log.info({ serverName }, "Ignoring an external MCP hot-mount during shutdown");
-      return Promise.resolve();
-    }
-    const operation = this.hotMountQueue.then(() => this.applyExternalMcpHotMount(serverName, server));
-    this.hotMountQueue = operation.catch((err) => {
-      log.warn({ serverName, err }, "External MCP hot-mount failed; a later session will retry");
-    });
-    return operation;
   }
 
   /**
@@ -1617,12 +1382,7 @@ export class LiveSessionManager {
     // change is reloaded between turns (preTurnSkills).
     const skillsDir = this.skillsDir();
     const skillsAtStart = skillsDir ? skillsDirSignature(skillsDir) : null;
-    const groupMcp = JSON.stringify(this.deps.groupMcpServers?.(key));
-    const proxies = this.newSenderProxies(key);
-    // A new session: nothing it replaces, so the set is its own at once.
-    const prepared = proxies.prepare(await this.deps.buildExternalMcpServers(key), true);
-    prepared.commit();
-    const externalMcpServers = prepared.servers;
+    const mcp = await this.mcp.prepare(key);
     // Read where the tools are: the internal server below decides from the same config.
     const groupTasks = this.deps.groupTasksOn?.(key);
     const groupLimits = this.deps.groupSessionLimits?.(key);
@@ -1649,7 +1409,7 @@ export class LiveSessionManager {
       resumeId,
       plannedId,
       model,
-      externalMcpServers,
+      externalMcpServers: mcp.external,
       internalMcpServer,
       resumeBaseline,
       subsession,
@@ -1680,7 +1440,7 @@ export class LiveSessionManager {
       onInit: () => { if (session) this.linkAtInit(key, session); },
       onMcpStatus: (connections) => {
         // Only the key's current session speaks for it.
-        if (session) this.observeMcpStatus(key, session, connections, "init");
+        if (session) this.mcp.observeMcpStatus(key, session, connections, "init");
       },
       onInformational: (message) => this.informationalNotices.observe(key, message),
       ...(subagents ? { subagents, onAgentStarted: (callId: string | undefined, agentId: string) => subagents.matched(callId, agentId), onToolAnswered: (callId: string, failed: boolean) => subagents.answered(callId, failed) } : {}),
@@ -1696,7 +1456,7 @@ export class LiveSessionManager {
     if (skillsDir) this.skillsLoaded.set(session, skillsAtStart);
     const published = this.publishOrDiscard(key, session, generation, linkedId, () => {
       this.runtimeOf.set(session, "claude");
-      this.senderProxiesBySession.set(session, proxies);
+      this.mcp.published(key, session, mcp, internalMcpServer);
       if (profile) this.profileBinding.set(key, profile.name);
       if (sharedPrompt && !subsession) this.sharedPrompt.add(session);
       if (plannedId) this.plannedIds.set(session, plannedId);
@@ -1706,18 +1466,12 @@ export class LiveSessionManager {
         this.promptContext.set(session, kept && kept.sdkSessionId === resumeId ? kept.lines : promptContext);
       }
       this.armIdleReaper();
-      this.externalMcpServersBySession.set(key, new Set(Object.keys(externalMcpServers)));
-      if (groupMcp !== undefined) this.groupMcpGiven.set(session!, groupMcp);
       if (groupTasks !== undefined) this.groupTasksGiven.set(session!, groupTasks);
       if (groupLimits !== undefined) this.groupLimitsGiven.set(session!, groupLimits);
       if (groupModel !== undefined) this.groupModelGiven.set(session!, groupModel);
-      this.mcpServerConfigsBySession.set(key, {
-        ...externalMcpServers,
-        [TOMO_INTERNAL_MCP_NAME]: internalMcpServer,
-      });
     });
     if (!published) {
-      void proxies.close();
+      void mcp.proxies.close();
       return session;
     }
     log.info(
@@ -2049,9 +1803,6 @@ export class LiveSessionManager {
       if (groupTasks !== undefined) this.groupTasksGiven.set(session, groupTasks);
       if (groupLimits !== undefined) this.groupLimitsGiven.set(session, groupLimits);
       if (groupModel !== undefined) this.groupModelGiven.set(session, groupModel);
-      // What the key's last Claude session had mounted is not this session's.
-      this.externalMcpServersBySession.delete(key);
-      this.mcpServerConfigsBySession.delete(key);
       this.armIdleReaper();
       // The conversation exists already (prepare made or found it), so its
       // link is stored now, not at the first turn's end.
@@ -2192,8 +1943,7 @@ export class LiveSessionManager {
     }
     // A dead predecessor's connections went with it; its passSender proxies go now.
     const prev = this.liveSessions.get(key);
-    if (prev !== undefined) this.mcpHealth.sessionClosed(key);
-    if (prev !== undefined && prev !== session) this.closeSenderProxiesOf(prev);
+    if (prev) this.mcp.sessionClosed(key, prev, session);
     this.liveSessions.set(key, session);
     publish();
     return true;
@@ -2210,7 +1960,7 @@ export class LiveSessionManager {
    * Only a session with NOTHING going on is closed: no turn in any phase
    * (`hasTurnInFlight`), no live task, ambient watchers included (closing
    * kills them), no task report still due, no compact waiting on its reload,
-   * no explicit MCP reconnect running on it (`mcpReservations`), no SDK id
+   * no explicit MCP reconnect running on it, no SDK id
    * the registry has not stored yet (`unpersistedLinks`), and no
    * prompt-stale retirement already in charge of it.
    *
@@ -2291,10 +2041,7 @@ export class LiveSessionManager {
    */
   private forgetSessionState(key: string, session: RuntimeSession): void {
     this.promptStale.delete(session);
-    this.closeSenderProxiesOf(session);
-    this.externalMcpServersBySession.delete(key);
-    this.mcpServerConfigsBySession.delete(key);
-    this.mcpHealth.sessionClosed(key);
+    this.mcp.sessionClosed(key, session);
   }
 
   /**
@@ -2376,127 +2123,6 @@ export class LiveSessionManager {
       session.close();
       this.dropSession(key, session);
     }
-  }
-
-  private async applyExternalMcpHotMount(serverName: string, server: McpServerConfig): Promise<void> {
-    // Re-checked here as well as at admission: a mount queued before shutdown
-    // can reach the front of the queue after it.
-    if (this.stopping) return;
-    // If auth won the race just after a zero-wait build omitted the server,
-    // allow those already-started creations to publish their LiveSession
-    // before taking the target snapshot. The OAuth notification is detached
-    // from its build promise, so this cannot deadlock session creation.
-    const creating = [...this.liveSessionCreates.values()];
-    if (creating.length > 0) await Promise.allSettled(creating);
-
-    let mounted = 0;
-    let unsupported = 0;
-    const failures: Array<{ key: string; error: string }> = [];
-
-    for (const [key, session] of [...this.liveSessions]) {
-      // A sub-session runs with no external MCP server (see sdk-options.ts),
-      // and a login or token refresh while it is live must not add one.
-      if (isTaskSessionKey(key)) continue;
-      // Nor one a group was not given.
-      if (this.deps.groupMcpServers?.(key)?.includes(serverName) === false) continue;
-      if (!session.isAlive()) continue;
-      const current = this.mcpServerConfigsBySession.get(key);
-      if (!current) continue;
-      const mountedHere = this.externalMcpServersBySession.get(key)?.has(serverName) ?? false;
-      const prepared = this.senderProxiesOf(key, session).prepare({ [serverName]: server }, false);
-      const pushed = prepared.servers[serverName]!;
-      // Already serving this exact config — a duplicate notification, not a
-      // new credential. Anything else (in particular a re-authenticated
-      // server whose only change is its Authorization header) MUST go
-      // through, or the session keeps using the token that just expired.
-      if (mountedHere && sameServerConfig(current[serverName], pushed)) { prepared.abort(); continue; }
-
-      try {
-        // ONE call, whether this is a first mount or a re-authentication.
-        // The CLI's reconcile (2.1.251) diffs the pushed map against the live
-        // one by name AND by config fingerprint: a name present in both whose
-        // config hash changed goes on its "will replace" list, where the old
-        // client is cleaned up and reconnected inside this same call. The
-        // fingerprint covers `headers`, so a new Bearer token is a real
-        // reconnect — no remove-then-add, and therefore no window in which an
-        // active turn's tool call finds the server missing.
-        let result: Awaited<ReturnType<LiveSessionManager["pushMcpServers"]>>;
-        try {
-          result = await this.pushMcpServers(key, session, { ...current, [serverName]: pushed });
-        } catch (err) {
-          prepared.abort();
-          throw err;
-        }
-        if (typeof result === "object" && this.liveSessions.get(key) === session && session.isAlive()) prepared.commit();
-        else prepared.abort();
-        // Re-checked after the await: the session can be replaced or closed
-        // between pushMcpServers' bookkeeping and this continuation.
-        if (result === "replaced" || this.liveSessions.get(key) !== session || !session.isAlive()) continue;
-        if (result === "unsupported") {
-          unsupported++;
-          continue;
-        }
-
-        if (!result.errors[serverName] && !result.removed.includes(serverName)) {
-          const mountedNames = new Set(this.externalMcpServersBySession.get(key) ?? []);
-          mountedNames.add(serverName);
-          this.externalMcpServersBySession.set(key, mountedNames);
-          mounted++;
-        } else {
-          failures.push({ key, error: result.errors[serverName] ?? "server was removed" });
-        }
-      } catch (err) {
-        failures.push({ key, error: errorMessage(err) });
-      }
-    }
-
-    if (mounted > 0) {
-      log.info({ serverName, sessions: mounted }, "External MCP server hot-mounted into live sessions");
-    }
-    if (unsupported > 0) {
-      log.warn(
-        { serverName, sessions: unsupported },
-        "Agent SDK does not support live MCP updates; a later session will mount the server",
-      );
-    }
-    if (failures.length > 0) {
-      log.warn(
-        { serverName, failures },
-        "External MCP hot-mount failed for live sessions; a later session will retry",
-      );
-    }
-  }
-
-  /**
-   * Push a COMPLETE MCP map to one live session and reconcile the mounted-name
-   * bookkeeping from what the runtime reports. `"unsupported"` means the SDK
-   * has no live-update capability; `"replaced"` means the session was swapped
-   * out or closed while the call was in flight, so its result must be
-   * discarded. Closed counts too: a closing entry stays in the map until its
-   * CLI has exited, and its state was already cleared.
-   */
-  private async pushMcpServers(
-    key: string,
-    session: RuntimeSession,
-    desired: Record<string, McpServerConfig>,
-  ): Promise<ToolServersUpdate | "unsupported" | "replaced"> {
-    // No tooling is "unsupported" below, as an SDK without live MCP updates.
-    const result = await (session.tooling?.setMcpServers(desired) ?? null);
-    if (this.liveSessions.get(key) !== session || !session.isAlive()) return "replaced";
-    if (!result) return "unsupported";
-
-    this.mcpServerConfigsBySession.set(key, desired);
-    const mountedNames = new Set(this.externalMcpServersBySession.get(key) ?? []);
-    // Dropped by omission: a name absent from the pushed map is gone whether
-    // or not the runtime bothered to list it under `removed`.
-    for (const name of mountedNames) if (!(name in desired)) mountedNames.delete(name);
-    for (const name of result.removed) mountedNames.delete(name);
-    for (const name of result.added) {
-      if (name !== TOMO_INTERNAL_MCP_NAME && !result.errors[name]) mountedNames.add(name);
-    }
-    for (const name of Object.keys(result.errors)) mountedNames.delete(name);
-    this.externalMcpServersBySession.set(key, mountedNames);
-    return result;
   }
 
   private hashString(s: string): string {
@@ -2660,7 +2286,7 @@ export class LiveSessionManager {
         }
         // A steer joins a turn already running; a fresh turn first settles MCP.
         if (!steer && session.isAlive() && !session.isBusy()) {
-          await this.preTurnMcp(key, session);
+          await this.mcp.beforeTurn(key, session);
           await this.preTurnSkills(key, session);
         }
         if (token.interrupted) throw new TurnInterruptedError();
@@ -3042,7 +2668,7 @@ export class LiveSessionManager {
    * flag), a task moving to the background, a compact waiting on its reload.
    */
   private workBlocker(key: string, session: RuntimeSession): string | undefined {
-    if (this.mcpReservations.has(key)) return "an MCP reconnect is running";
+    if (this.mcp.isReconnecting(key)) return "an MCP reconnect is running";
     // A runtime with no background tasks has none to cut and no report due.
     if (session.tasks?.hasAnyLiveTasks()) return "background tasks are running";
     if (session.tasks?.isAwaitingTaskReportWithin(TASK_REPORT_WAIT_MS)) return "a background task's report is due";
@@ -3301,7 +2927,7 @@ export class LiveSessionManager {
     // call hanging until the drain budget expired. Bounded by the same budget
     // as the turn flush; the queue never rejects (hotMountExternalMcpServer
     // installs a catch), so this cannot throw.
-    await this.awaitHotMountQueue();
+    await this.mcp.drain(SHUTDOWN_FLUSH_TIMEOUT_MS);
 
     // Prompt-stale sessions stay in the map until their idle-boundary
     // retirement, so this loop covers them too.
@@ -3312,22 +2938,6 @@ export class LiveSessionManager {
     // Also a mark a waiting retirement still holds on a session no longer mapped.
     this.promptStale.clear();
     await this.awaitInFlightFlush();
-  }
-
-  /** Drain whatever is already on the hot-mount queue, bounded. */
-  private async awaitHotMountQueue(): Promise<void> {
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const expiry = new Promise<void>((resolve) => {
-      timer = setTimeout(() => {
-        log.warn("Timed out draining the external MCP hot-mount queue during shutdown");
-        resolve();
-      }, SHUTDOWN_FLUSH_TIMEOUT_MS);
-    });
-    try {
-      await Promise.race([this.hotMountQueue, expiry]);
-    } finally {
-      if (timer) clearTimeout(timer);
-    }
   }
 
   /**

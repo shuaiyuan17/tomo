@@ -24,6 +24,7 @@ const CLAUDE_SDK_ALLOWLIST = [
 // Types only (MCP server configs, and elicitation in the manager's deps): no SDK value.
 const CLAUDE_SDK_TYPES_ONLY = [
   "src/agent/live-session-manager.ts",
+  "src/agent/session-mcp.ts",
   // The in-process server the Claude runtime is handed for a `passSender` MCP server.
   "src/agent/sender-proxy.ts",
   "src/mcp/external-config.ts",

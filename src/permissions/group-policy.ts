@@ -1,7 +1,8 @@
 import type { GroupSandboxConfig } from "../agent/group-fs-policy.js";
 import type { GroupPolicies } from "../config-group-policies.js";
 import { isGroupSessionKey } from "../sessions/keys.js";
-import { policySettings, type PolicyOutside, type PolicyShell } from "./policy-config.js";
+import { MAX_DAILY_USD, policySettings, type PolicyOutside, type PolicyShell } from "./policy-config.js";
+import { resolveModelName } from "../models.js";
 
 /**
  * One resolved policy per group (#1028): the ONE reader of the settings
@@ -284,4 +285,30 @@ function subsessionsOn(groupKey: string, settings: GroupPolicySettings): boolean
 export function taskAccess(parentKey: string, settings: GroupPolicySettings): BarredGroupAccess {
   if (!subsessionsOn(parentKey, settings)) return limitsOnly(isGroupSessionKey(parentKey) ? [parentKey] : [], settings);
   return { ...barredAccess(parentKey, settings), mcpServers: [] };
+}
+
+/** {@link groupSpending}. */
+export interface GroupSpending {
+  /** Its daily cap in US dollars (list-price estimate); undefined: none, as before. 0: nothing may be spent. */
+  dailyUsd?: number;
+  /** The model it runs on unless `/model` was set in it; undefined: the default. */
+  model?: string;
+}
+
+/**
+ * A group's `budget` and `model`: what it may spend in a day and what it runs
+ * on. Not access, so read for any entry, closed or the owner's equal. A cap the
+ * check would refuse (only a hand-edited file that skipped it) reads as 0:
+ * nothing to spend, never no cap.
+ */
+export function groupSpending(groupKey: string, settings: GroupPolicySettings): GroupSpending {
+  const policies = settings.groupPolicies;
+  const policy = isGroupSessionKey(groupKey) && policies && Object.hasOwn(policies, groupKey) ? policies[groupKey] : undefined;
+  if (!policy) return {};
+  const daily = policy.budget?.dailyUsd;
+  const model = policy.model === undefined ? null : resolveModelName(policy.model);
+  return {
+    ...(daily !== undefined ? { dailyUsd: Number.isFinite(daily) && daily > 0 && daily <= MAX_DAILY_USD ? daily : 0 } : {}),
+    ...(model ? { model } : {}),
+  };
 }

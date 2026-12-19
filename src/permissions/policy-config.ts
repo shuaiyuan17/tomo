@@ -92,6 +92,13 @@ export interface GroupPolicyEntry {
   tomoTools?: { deny?: string[] };
   fileWrite?: boolean;
   memory?: { visible?: string[]; core?: boolean };
+  /**
+   * Spending, not access: what the group may spend in a day (estimated at list
+   * price, the owner's day), past which it gets one short reply and no turn.
+   */
+  budget?: { dailyUsd?: number };
+  /** The model the group runs on when no `/model` has been set in it: a Claude alias or id. */
+  model?: string;
   /** "Always allow" records by grant id. Provenance only; the paths in `files` are what counts. */
   grants?: Record<string, { path: string; access: "read" | "write"; requestId?: string; at?: string }>;
   /** Never in the file (its schema refuses it): set at a start when a deny could not be held (config-group-policies.ts). No shell, no file tools. */
@@ -165,7 +172,17 @@ function memoryFolderProblem(folder: string): PolicyProblem | null {
 
 export type PolicySettingName =
   | "preset" | "files.read" | "files.write" | "files.deny" | "shell" | "localhost" | "apps" | "privateMemory" | "outside" | "mcpServers" | "subsessions"
-  | "tomoTools" | "fileWrite" | "memory";
+  | "tomoTools" | "fileWrite" | "memory" | "budget" | "model";
+
+/**
+ * A model `/model` takes for a Claude session: an alias or a model id, never a
+ * `provider/model` id. The same pattern as models.ts (this file imports
+ * nothing; tests/group-budget.test.ts holds the two together).
+ */
+export const POLICY_MODEL_RE = /^[a-z0-9][a-z0-9._:-]*(?:\[[a-z0-9_-]+\])?$/i;
+
+/** The highest `budget.dailyUsd` taken: past it a typo (an extra zero or three) is likelier than a wish. */
+export const MAX_DAILY_USD = 10_000;
 
 export interface PolicyProblem {
   /** Stable: a UI can look up its own words by it. */
@@ -358,14 +375,23 @@ export function groupPolicyProblems(entry: GroupPolicyEntry, places: PolicyPlace
     `${name} ${JSON.stringify(s[name])}${entry[name] === undefined ? (entry.preset ? ` (from preset "${entry.preset}")` : " (the default)") : ""}`;
   const conflict = (code: string, a: PolicySettingName, b: PolicySettingName, message: string) => out.push({ code, settings: [a, b], message });
 
+  // Spending and the model are no limit on access: an owner's equal takes them too.
+  const daily = entry.budget?.dailyUsd;
+  if (daily !== undefined && !(Number.isFinite(daily) && daily > 0 && daily <= MAX_DAILY_USD)) {
+    out.push({ code: "budget_amount", settings: ["budget"], message: `budget.dailyUsd: ${JSON.stringify(daily)} is not an amount from more than 0 to ${MAX_DAILY_USD} US dollars` });
+  }
+  if (entry.model !== undefined && !POLICY_MODEL_RE.test(entry.model.trim())) {
+    out.push({ code: "model_unknown", settings: ["model"], message: `model: ${JSON.stringify(entry.model)} is not a Claude model or alias (like "sonnet" or "claude-sonnet-4-6"); fix the name or remove model` });
+  }
+
   if (entry.preset === "owner") {
     const set = (["files", "shell", "localhost", "apps", "privateMemory", "outside", "mcpServers", "subsessions", "tomoTools", "fileWrite", "memory"] as const).find((name) => entry[name] !== undefined);
     if (set) {
       const name: PolicySettingName = set === "files" ? "files.read" : set;
-      return [{ code: "owner_alone", settings: ["preset", name],
+      return [...out, { code: "owner_alone", settings: ["preset", name],
         message: `preset "owner" and ${set}: the owner's equal has no limits to set. Remove ${set}, or choose another preset` }];
     }
-    return [];
+    return out;
   }
   if (s.privateMemory === "open") {
     conflict("open_needs_owner", "privateMemory", "preset", `privateMemory "open" comes only with preset "owner". Use that preset alone, or set privateMemory to "blocked" or "not-loaded"`);

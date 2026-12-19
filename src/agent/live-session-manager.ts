@@ -409,6 +409,12 @@ export interface LiveSessionManagerDeps {
    * off, file writes), as one comparable string. Handled like `groupTasksOn`.
    */
   groupSessionLimits?(key: string): string | undefined;
+  /**
+   * For a group's own session, the owner's equal's too: its policy's `model`
+   * (null: none), which it is opened with. Changed, an idle session is
+   * resumed as for `groupSessionLimits`. Undefined for any other key.
+   */
+  groupSessionModel?(key: string): string | null | undefined;
   /** Group metadata snapshot for the system prompt — undefined for non-groups. */
   buildGroupContext(key: string): SessionContext["group"];
   /**
@@ -523,6 +529,8 @@ export class LiveSessionManager {
   private groupTasksGiven = new WeakMap<RuntimeSession, boolean>();
   /** What else of a group's policy its session was built with (`groupSessionLimits`), by session. */
   private groupLimitsGiven = new WeakMap<RuntimeSession, string>();
+  /** The policy model each group session was opened with (`groupSessionModel`). */
+  private groupModelGiven = new WeakMap<RuntimeSession, string | null>();
   // Sessions whose system prompt is out of date (workspace changed since they
   // were built). They STAY in liveSessions so in-flight conversations keep
   // their steering target; each is retired at its next idle boundary instead
@@ -1572,6 +1580,7 @@ export class LiveSessionManager {
     // Read where the tools are: the internal server below decides from the same config.
     const groupTasks = this.deps.groupTasksOn?.(key);
     const groupLimits = this.deps.groupSessionLimits?.(key);
+    const groupModel = this.deps.groupSessionModel?.(key);
     const resumeBaseline = resumeId ? await this.deps.getUsageBaseline(key, resumeId) : undefined;
     // Per-session server instance: binds the caller's session key so tool
     // handlers (e.g. send_message) can attribute cross-session sends.
@@ -1654,6 +1663,7 @@ export class LiveSessionManager {
       if (groupMcp !== undefined) this.groupMcpGiven.set(session!, groupMcp);
       if (groupTasks !== undefined) this.groupTasksGiven.set(session!, groupTasks);
       if (groupLimits !== undefined) this.groupLimitsGiven.set(session!, groupLimits);
+      if (groupModel !== undefined) this.groupModelGiven.set(session!, groupModel);
       this.mcpServerConfigsBySession.set(key, {
         ...externalMcpServers,
         [TOMO_INTERNAL_MCP_NAME]: internalMcpServer,
@@ -1934,6 +1944,7 @@ export class LiveSessionManager {
     // As on the Claude branch: the tool list built below follows the same config.
     const groupTasks = this.deps.groupTasksOn?.(key);
     const groupLimits = this.deps.groupSessionLimits?.(key);
+    const groupModel = this.deps.groupSessionModel?.(key);
     const runtime = await opencode.runtime(key);
     let promptContext: PromptContextLines | undefined;
     const group = this.deps.buildGroupContext(key);
@@ -1987,6 +1998,7 @@ export class LiveSessionManager {
       if (promptContext) this.promptContext.set(session, promptContext);
       if (groupTasks !== undefined) this.groupTasksGiven.set(session, groupTasks);
       if (groupLimits !== undefined) this.groupLimitsGiven.set(session, groupLimits);
+      if (groupModel !== undefined) this.groupModelGiven.set(session, groupModel);
       // What the key's last Claude session had mounted is not this session's.
       this.externalMcpServersBySession.delete(key);
       this.mcpServerConfigsBySession.delete(key);
@@ -2900,6 +2912,10 @@ export class LiveSessionManager {
     if (this.groupLimitsGiven.has(session)) {
       const now = this.deps.groupSessionLimits?.(key);
       if (now !== undefined && now !== this.groupLimitsGiven.get(session)) return true;
+    }
+    if (this.groupModelGiven.has(session)) {
+      const now = this.deps.groupSessionModel?.(key);
+      if (now !== undefined && now !== this.groupModelGiven.get(session)) return true;
     }
     return false;
   }

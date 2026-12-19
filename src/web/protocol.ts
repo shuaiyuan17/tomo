@@ -488,6 +488,19 @@ export interface WebCostDay {
 }
 /** One local clock hour, summed over the range. */
 export interface WebCostHour { hour: number; costUsd: number; turns: number; byCategory: WebCostSplit }
+/** One group's spend (WebCost.groups). */
+export interface WebCostGroup {
+  /** The web session id of its conversation, when the browser can open it. */
+  id?: string;
+  label: string;
+  /** In the range. */
+  costUsd: number;
+  turns: number;
+  /** On the owner's day today, as its budget counts it. */
+  todayUsd: number;
+  /** Its `budget.dailyUsd`; absent: no cap. */
+  dailyUsd?: number;
+}
 export interface WebCostSession {
   /** The web session id when the browser can open it (owner DM, groups). */
   id?: string;
@@ -608,6 +621,12 @@ export interface WebCost {
   /** The Tasks category, task by task. totals.byCategory.tasks = selfCostUsd + relayCostUsd + unattributedRelayCostUsd. */
   tasks: WebCostTasks;
   crons: WebCostCron[];
+  /**
+   * Group by group, costliest first: each group's own conversation and the
+   * sub-sessions it owns, and its daily cap when its policy sets one. Absent
+   * from older servers.
+   */
+  groups?: WebCostGroup[];
   /**
    * Per model, from rows that carry the split; `unsplitCostUsd` is the rest of
    * the range's cost, so the two add up to totals.costUsd, and category by

@@ -29,6 +29,9 @@ export const groupPolicyEntrySchema = z.strictObject({
   tomoTools: z.strictObject({ deny: z.array(z.string().min(1).max(80)).max(100).optional() }).optional(),
   fileWrite: z.boolean().optional(),
   memory: z.strictObject({ visible: z.array(z.string().max(200)).max(100).optional(), core: z.boolean().optional() }).optional(),
+  // Any number and name here: the check says what is wrong with them.
+  budget: z.strictObject({ dailyUsd: z.number().optional() }).optional(),
+  model: z.string().max(200).optional(),
   grants: z.record(z.string(), z.strictObject({
     path: z.string(),
     access: z.enum(["read", "write"]),

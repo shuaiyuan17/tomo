@@ -15,7 +15,7 @@ import { writeRestartReasonFile } from "../restart-reason.js";
 import { DEFAULT_MODEL, MODEL_ALIASES, sameModel } from "../models.js";
 import { errorDetail, mcpOAuthNextStep } from "../i18n/error-detail.js";
 import { formatDateTime, formatLocale, formatNumber, joinText, ownerT, raw, type OwnerT, type OwnerText } from "../i18n/index.js";
-import { switchSessionModel, type ModelSwitchRefusal, type ProviderModelRules } from "./model-switch.js";
+import { currentSessionModel, switchSessionModel, type ModelSwitchRefusal, type ProviderModelRules } from "./model-switch.js";
 import { buildSessionCostReport } from "../costs.js";
 import { usageDataDir } from "../usage/dir.js";
 import { log } from "../logger.js";
@@ -244,7 +244,7 @@ export class ChatCommandHandler {
       }
       const arg = args?.trim();
       if (!arg) {
-        const current = this.deps.modelOverrides.get(key) ?? config.model;
+        const current = currentSessionModel(this.deps.modelOverrides, key);
         const lines = [t("model.current", { model: current })];
         for (const [shortName, fullName] of Object.entries(MODEL_ALIASES)) {
           lines.push(sameModel(fullName, current) ? t("model.aliasActive", { alias: shortName, model: fullName }) : t("model.alias", { alias: shortName, model: fullName }));
@@ -359,7 +359,7 @@ export class ChatCommandHandler {
     }
 
     if (command === "status") {
-      const model = this.deps.modelOverrides.get(key) ?? config.model;
+      const model = currentSessionModel(this.deps.modelOverrides, key);
       const session = this.deps.sessions.get(key);
       const entry = this.deps.sessions.getEntry(key);
 

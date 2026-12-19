@@ -538,6 +538,26 @@ export function readSubsessionTitles(dbPath: string): Map<string, string> {
 }
 
 /**
+ * Each sub-session's owning scope (`parentKey`: the owner's DM, a group, …) by
+ * id, read like {@link readSubsessionTitles}: read-only, best-effort, empty
+ * when the table can't be read.
+ */
+export function readSubsessionParents(dbPath: string): Map<string, string> {
+  const parents = new Map<string, string>();
+  if (!existsSync(dbPath)) return parents;
+  let db: TomoDb | null = null;
+  try {
+    db = openTomoDb(dbPath, { readOnly: true, allowNewerSchema: true });
+    for (const row of db.all<{ id: string; parent_key: unknown }>("SELECT id, parent_key FROM subsessions")) {
+      if (typeof row.parent_key === "string") parents.set(row.id, row.parent_key);
+    }
+  } catch { /* none */ } finally {
+    db?.close();
+  }
+  return parents;
+}
+
+/**
  * Shape-check a table read from disk. Core fields must be right or the whole
  * read fails (the table is unreadable); fields added later are defaulted.
  * Exported for tests.

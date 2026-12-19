@@ -24,10 +24,11 @@ export function policyLevel(entry: GroupPolicyEntry): PolicyLevel {
  * An entry the check refuses is returned as it is: what it means is not settled.
  */
 export function canonicalPolicy(entry: GroupPolicyEntry): GroupPolicyEntry {
-  const grants = entry.grants ? { grants: entry.grants } : {};
+  // Spending and the model ride along at any level, the owner's equal's too.
+  const kept = { ...(entry.budget ? { budget: entry.budget } : {}), ...(entry.model !== undefined ? { model: entry.model } : {}), ...(entry.grants ? { grants: entry.grants } : {}) };
   if (groupPolicyProblems(entry).some((p) => p.settings.length === 2)) return entry;
   const level = policyLevel(entry);
-  if (level === "me") return { preset: "owner", ...grants };
+  if (level === "me") return { preset: "owner", ...kept };
   const s = policySettings(entry);
   const preset = level === "mac" ? "unsandboxed" : entry.preset === "work" || entry.preset === "qa" ? entry.preset : undefined;
   const base: Omit<PolicySettings, "files" | "mcpServers" | "tomoToolsDeny" | "memory"> & { tomoToolsDeny: readonly string[] } = GROUP_POLICY_PRESETS[preset ?? "sandboxed"];
@@ -46,7 +47,7 @@ export function canonicalPolicy(entry: GroupPolicyEntry): GroupPolicyEntry {
   if (s.memory.visible !== "all" || !s.memory.core) {
     out.memory = { ...(s.memory.visible !== "all" ? { visible: s.memory.visible } : {}), ...(!s.memory.core ? { core: false } : {}) };
   }
-  return { ...out, ...grants };
+  return { ...out, ...kept };
 }
 
 /** The same names, in any order. */

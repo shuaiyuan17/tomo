@@ -38,6 +38,7 @@ import { isTaskSystemMessage, TaskTracker, type TaskChange, type TaskSystemMessa
 import { sdkSignalOf, type SdkErrorKind, type SdkSignal } from "./sdk-signals.js";
 import { logInformational } from "./sdk-informational.js";
 import { ReadReceiptTracker } from "./read-receipts.js";
+import { createClaimLock } from "../runtime/session.js";
 import type { RuntimeSession, SessionBackgroundTasks, SessionTooling, ShellCall } from "../runtime/session.js";
 
 // Re-exported so existing `./live-session.js` imports keep working.
@@ -1946,19 +1947,7 @@ export class LiveSession implements RuntimeSession {
    * `claimUnownedTurn` is synchronous — so the section can never be waiting on
    * a turn that is waiting on it.
    */
-  private claimLock: Promise<void> = Promise.resolve();
-
-  private async withClaimLock<T>(fn: () => Promise<T>): Promise<T> {
-    const previous = this.claimLock;
-    let release!: () => void;
-    this.claimLock = new Promise<void>((resolve) => { release = resolve; });
-    await previous;
-    try {
-      return await fn();
-    } finally {
-      release();
-    }
-  }
+  private readonly withClaimLock = createClaimLock();
 
   /**
    * Take ownership of the next turn for `req` and dispatch it.

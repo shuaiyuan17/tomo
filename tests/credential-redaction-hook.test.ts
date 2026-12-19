@@ -10,10 +10,10 @@ vi.mock("../src/credentials/redactor.js", async (importOriginal) => {
 });
 
 import {
-  clearSecretValuesForTests, markRedactionNotReady, markRedactionReady, registerSecretValue, scrubDeep, TOO_DEEP_OUTPUT, WITHHELD_OUTPUT,
+  clearSecretValuesForTests, markRedactionNotReady, markRedactionReady, registerSecretValue, REDACTION_READY_TIMEOUT_MS, scrubDeep, TOO_DEEP_OUTPUT, WITHHELD_OUTPUT,
 } from "../src/credentials/redactor.js";
 import { KEYCHAIN_SERVICE } from "../src/credentials/names.js";
-import { credentialRedactionHooks, REDACTION_READY_TIMEOUT_MS } from "../src/agent/sdk-options.js";
+import { credentialRedactionHooks } from "../src/agent/sdk-options.js";
 
 const FAKE = "fake-redaction-hook-credential-91b4";
 const REDACTED = "[REDACTED secret://x]";

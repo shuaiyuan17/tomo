@@ -14,6 +14,7 @@ import { prepareReplyBlock } from "../src/agent/block-render.js";
 import { FABRICATED_MARKER_NOTICE } from "../src/agent/inbound-markers.js";
 import { SYSTEM_PROMPT_DYNAMIC_BOUNDARY } from "../src/workspace/system-prompt-blocks.js";
 import { TOMO_DAEMON_PID_ENV, TOMO_SESSION_KEY_ENV } from "../src/restart-reason.js";
+import { createClaimLock } from "../src/runtime/session.js";
 import { watchBus } from "../src/watch/bus.js";
 
 // The three pieces a second runtime shares with the Claude path, called the
@@ -25,6 +26,20 @@ afterEach(() => { vi.unstubAllEnvs(); });
 
 const internalServer = { type: "sdk", name: "tomo-internal", instance: {} } as unknown as McpSdkServerConfigWithInstance;
 const taskContext = (groupScope: boolean) => ({ sessionKey: "task:s1", subsession: { staticPrompt: "task prompt", groupScope } });
+
+it("serializes claims and releases the next waiter after a failed claim", async () => {
+  const claim = createClaimLock();
+  let fail!: (error: Error) => void;
+  const first = claim(() => new Promise((_resolve, reject) => { fail = reject; }));
+  const next = vi.fn(async () => {});
+  const second = claim(next);
+  await Promise.resolve();
+  expect(next).not.toHaveBeenCalled();
+  fail(new Error("closed"));
+  await expect(first).rejects.toThrow("closed");
+  await second;
+  expect(next).toHaveBeenCalledOnce();
+});
 
 describe("buildSessionPrompt", () => {
   const contexts: Array<[string, SessionContext | undefined]> = [

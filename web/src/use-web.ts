@@ -1,6 +1,6 @@
 import { useEffect, useRef, useSyncExternalStore } from "react";
 import { api, ApiError, readBootstrap, stream, type WebBootstrap } from "./api.js";
-import type { WebCompactState, WebCredentialRequest, WebEvent, WebPermissionRequest, WebRateLimit, WebReaction, WebRequest, WebSnapshot, WebTask } from "../../src/web/protocol.js";
+import type { WebCatalog, WebCompactState, WebCredentialRequest, WebEvent, WebPermissionRequest, WebRateLimit, WebReaction, WebRequest, WebSnapshot, WebTask } from "../../src/web/protocol.js";
 import { replaceSessionTasks } from "./tasks.js";
 import { trimRequests } from "./pending.js";
 import { isTransient, TYPING_ACTIVITY, type TurnStatus } from "./composer-status.js";
@@ -92,7 +92,7 @@ function without<T>(record: Record<string, T>, key: string): Record<string, T> {
   return next;
 }
 
-function createWebStore(): WebStore & {
+export function createWebStore(): WebStore & {
   setState: (updater: (old: WebState) => WebState) => void;
   emitToolEvent: (sessionId: string) => void;
 } {
@@ -170,7 +170,7 @@ export function useWebStore(): WebStore {
   const store = storeRef.current;
 
   useEffect(() => {
-    const controller = new AbortController();
+    let catalogRequest: AbortController | undefined;
     let cursor = "";
     let epoch = "";
     let invalidation: ReturnType<typeof setTimeout> | undefined;
@@ -181,8 +181,14 @@ export function useWebStore(): WebStore {
       clearTimeout(invalidation);
       invalidation = setTimeout(() => {
         setState((old) => ({ ...old, revision: old.revision + 1 }));
-        void api<Pick<WebBootstrap, "sessions" | "ownerId" | "setupRequired">>("/sessions", { signal: controller.signal })
-          .then((catalog) => setState((old) => old.bootstrap ? { ...old, bootstrap: { ...old.bootstrap, ...catalog } } : old)).catch(() => {});
+        catalogRequest?.abort();
+        const request = catalogRequest = new AbortController();
+        const bootstrap = store.getState().bootstrap;
+        void api<WebCatalog>("/sessions", { signal: request.signal })
+          .then((catalog) => {
+            if (request.signal.aborted || !bootstrap || store.getState().bootstrap !== bootstrap) return;
+            setState((old) => ({ ...old, bootstrap: { ...bootstrap, ...catalog } }));
+          }).catch(() => {});
       }, 100);
     };
 
@@ -322,6 +328,8 @@ export function useWebStore(): WebStore {
     let lastSnapshotCursor = "";
     const connect = async () => {
       clearTimeout(retryTimer);
+      clearTimeout(invalidation);
+      catalogRequest?.abort();
       attempt?.abort();
       const own = attempt = new AbortController();
       try {
@@ -332,19 +340,21 @@ export function useWebStore(): WebStore {
         lastSnapshotCursor = value.cursor;
         delay = 1_000;
         await stream(cursor || value.cursor, own.signal, {
+          // A stream aborted by a reconnect or unmount may still deliver a frame it already read: drop it.
           snapshot: (next) => {
+            if (own.signal.aborted) return;
             // The initial SSE snapshot immediately follows bootstrap; skip redundant
             // revision bumps and /messages + /sessions refetches when the daemon
             // cursor has not moved and no resync was requested.
-            if (lastSnapshotCursor && next.cursor === lastSnapshotCursor && !(next as WebSnapshot & { resync?: boolean }).resync) {
+            if (lastSnapshotCursor && next.cursor === lastSnapshotCursor && !next.resync) {
               setState((old) => old.connection === "live" ? old : { ...old, connection: "live" });
               return;
             }
             lastSnapshotCursor = next.cursor;
             snapshot(next);
           },
-          update,
-          cursor: (nextCursor) => { cursor = nextCursor; },
+          update: (next) => { if (!own.signal.aborted) update(next); },
+          cursor: (nextCursor) => { if (!own.signal.aborted) cursor = nextCursor; },
         });
       } catch (error) {
         if (own.signal.aborted) return;
@@ -354,7 +364,6 @@ export function useWebStore(): WebStore {
         delay = Math.min(delay * 2, 10_000);
       }
     };
-    controller.signal.addEventListener("abort", () => attempt?.abort());
     void connect();
     // Back from the background (or the back/forward cache): the stream may
     // be dead without knowing it, and whatever it missed is missed. A fresh
@@ -365,22 +374,8 @@ export function useWebStore(): WebStore {
       delay = 1_000;
       void connect();
     });
-    return () => { controller.abort(); stopResume(); clearTimeout(invalidation); clearTimeout(retryTimer); };
+    return () => { attempt?.abort(); catalogRequest?.abort(); stopResume(); clearTimeout(invalidation); clearTimeout(retryTimer); };
   }, [store]);
 
   return store;
-}
-
-/** Backwards-compatible whole-state hook (prefer `useWebStore` + `useWebSelector`). */
-export function useWeb() {
-  const store = useWebStore();
-  const state = useWebSelector(store, (s) => s);
-  return {
-    ...state,
-    onToolEvent: store.onToolEvent,
-    discardRecordedBlocks: store.discardRecordedBlocks,
-    refreshBootstrap: store.refreshBootstrap,
-    acceptRequest: store.acceptRequest,
-    applyRequest: store.applyRequest,
-  };
 }

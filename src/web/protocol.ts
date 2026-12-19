@@ -1262,6 +1262,7 @@ export function rpcTimeoutMs(method: Rpc["method"]): number {
     : method === "mcp-reconnect" || method === "mcp-login" || method === "mcp-login-complete" ? MCP_RECONNECT_RPC_TIMEOUT_MS : RPC_TIMEOUT_MS;
 }
 export type WebSnapshot = Pick<WebBootstrap, "epoch" | "cursor" | "requests" | "blocks" | "tasks" | "compact" | "rateLimit" | "suggestions" | "reactions" | "credentialRequest" | "permissionRequests">;
+export type WebStreamSnapshot = WebSnapshot & { resync: boolean };
 export interface WebSync { snapshot: WebSnapshot; replay: EventEnvelope[] | null }
 /** Daemon answer to the `task` RPC. `sessionKey` stays inside the web process. */
 export interface WebTaskAccess { sessionKey: string; taskType: string; output?: TaskOutput;
@@ -1295,5 +1296,3 @@ export type WebLinkPreview =
     /** A 30-second preview of a song. */ audio?: string }
   | { kind: "place"; provider: "apple" | "google"; url: string; name?: string; address?: string;
     /** Its point: the card draws a map (OpenStreetMap tiles through `/api/v1/link-tiles/<z>/<x>/<y>`). */ lat?: number; lng?: number };
-/** A link-preview asset id, as the route takes it. */
-export const LINK_ASSET_ID = /^[a-f0-9]{32}$/;

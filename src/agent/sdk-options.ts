@@ -30,7 +30,7 @@ import { SDK_SETTING_SOURCES } from "./setting-sources.js";
 import { DAEMON_ONLY_ENV, stampSessionIdentity, withoutDaemonOnlyEnv } from "./session-env.js";
 import { CREDENTIAL_TOOL_NAMES } from "../credentials/names.js";
 import { PERMISSION_TOOL_NAMES } from "../mcp/permission-tools.js";
-import { ensureRedactionReady, redactionReady, scrubDeep, WITHHELD_OUTPUT, withheldFallbackOutput, withholdDeep } from "../credentials/redactor.js";
+import { waitForRedaction, scrubDeep, WITHHELD_OUTPUT, withheldFallbackOutput, withholdDeep } from "../credentials/redactor.js";
 
 // DM sessions run our custom hierarchical LCM (daily/weekly/monthly/yearly
 // rollups via skill), so SDK auto-compact is disabled for them via the
@@ -792,29 +792,6 @@ export function mergeHooks(
   return into;
 }
 
-/** How long the hook waits for a readiness retry (a keychain read, which can
- *  sit on an authorisation prompt) before treating the redactor as not ready.
- *  The CLI's own hook timeout is no help: on a PostToolUse timeout it keeps the
- *  ORIGINAL tool result. */
-export const REDACTION_READY_TIMEOUT_MS = 5_000;
-
-/** `ensureRedactionReady`, capped at `ms`; a timeout reads as not ready. The
- *  retry itself keeps running, and the next call joins it (`inFlight`). */
-async function redactionReadyWithin(ms: number): Promise<boolean> {
-  if (redactionReady()) return true;
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  try {
-    return await Promise.race([
-      ensureRedactionReady(),
-      new Promise<boolean>((resolve) => { timer = setTimeout(() => resolve(false), ms); }),
-    ]);
-  } catch {
-    return false;
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
 /**
  * The global literal-value redactor: replaces ANY tool's output (Bash, Read,
  * MCP, subagent results alike) when it contains a credential the broker
@@ -840,7 +817,7 @@ export function credentialRedactionHooks() {
         // value that is not registered yet passes the literal match, and it can
         // arrive through any command (written to a file by one, read back by
         // the next), so the command's input is no guide.
-        const ready = await redactionReadyWithin(REDACTION_READY_TIMEOUT_MS);
+        const ready = await waitForRedaction();
         let rewritten: unknown;
         try {
           if (ready) {

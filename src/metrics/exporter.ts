@@ -53,9 +53,7 @@ export class MetricsExporter {
   private readonly toolCalls: Counter;
   private readonly toolDuration: Histogram;
   private readonly cronRuns: Counter;
-  private readonly cronNextRun: Gauge;
   private readonly heartbeats: Counter;
-  private readonly heartbeatNext: Gauge;
   private readonly heartbeatLast: Gauge;
   private readonly compactions: Counter;
   private readonly issues: Counter;
@@ -136,7 +134,7 @@ export class MetricsExporter {
       registers,
     });
     const collectors = options.collectors;
-    this.cronNextRun = new Gauge({
+    new Gauge({
       name: "tomo_cron_next_run_timestamp_seconds",
       help: "Next scheduled run per enabled cron job (unix seconds).",
       labelNames: ["cron_job"],
@@ -150,7 +148,7 @@ export class MetricsExporter {
         }
       },
     });
-    this.heartbeatNext = new Gauge({
+    new Gauge({
       name: "tomo_heartbeat_next_timestamp_seconds",
       help: "Next scheduled continuity heartbeat (unix seconds; 0 = continuity off).",
       registers,

@@ -3,6 +3,9 @@ import { api, ApiError } from "./api.js";
 import { i18n } from "./i18n/index.js";
 import { formatCompact, formatDate, formatNumber } from "./i18n/format.js";
 
+/** How long a polling Study page waits for one read: longer than the server's RPC_TIMEOUT_MS (20 s). */
+export const POLL_DEADLINE_MS = 25_000;
+
 /** Keys this file picks at runtime, from a literal map (tests/i18n-catalogs.test.ts). */
 // i18n-dynamic: study:page.*
 
@@ -78,16 +81,14 @@ const LOADING = { state: "loading" } as const;
  * read from: reading the same path again keeps it on screen until the new one
  * lands, while a different path (another range, day or file) shows loading,
  * never the previous path's figures under the new one's label.
- */
-/**
+ *
  * `keepLast`, for a page that polls: a failed refetch keeps showing the last
  * good answer instead of the error (unmounting would lose what the owner was
  * typing), and a refetch while one is still under way runs once after it
  * rather than cancelling it (a slow answer would otherwise never land).
- * `timeoutMs` fails a request that never settles (a suspended phone drops its
- * connections without a word), which would otherwise hold up every later one.
+ * A stalled poll must release the queued refresh.
  */
-export function useResource<T>(path: string | null, reload = 0, { keepLast = false, timeoutMs }: { keepLast?: boolean; timeoutMs?: number } = {}): [Resource<T>, () => void] {
+export function useResource<T>(path: string | null, reload = 0, { keepLast = false }: { keepLast?: boolean } = {}): [Resource<T>, () => void] {
   const [entry, setEntry] = useState<{ path: string | null; resource: Resource<T> }>({ path, resource: LOADING });
   const [local, setLocal] = useState(0);
   const inFlight = useRef(false);
@@ -105,7 +106,8 @@ export function useResource<T>(path: string | null, reload = 0, { keepLast = fal
       const request = new AbortController();
       const end = () => request.abort();
       controller.signal.addEventListener("abort", end);
-      const deadline = timeoutMs === undefined ? undefined : setTimeout(end, timeoutMs);
+      // Past the server's own RPC deadline (RPC_TIMEOUT_MS, 20 s), so a first load still gets the page the server falls back to.
+      const deadline = keepLast ? setTimeout(end, POLL_DEADLINE_MS) : undefined;
       api<T>(path, { signal: request.signal }).finally(() => { clearTimeout(deadline); controller.signal.removeEventListener("abort", end); }).then((value) => {
         if (!controller.signal.aborted) { settled(); setEntry({ path, resource: { state: "ready", value } }); }
       }, (error: unknown) => {
@@ -117,13 +119,24 @@ export function useResource<T>(path: string | null, reload = 0, { keepLast = fal
       });
     };
     run(0);
-    return () => { controller.abort(); clearTimeout(timer); };
-  }, [path, reload, local, keepLast, timeoutMs]);
+    return () => { controller.abort(); again.current = false; clearTimeout(timer); };
+  }, [path, reload, local, keepLast]);
   const refetch = useCallback(() => {
     if (keepLast && inFlight.current) again.current = true;
     else setLocal((value) => value + 1);
   }, [keepLast]);
   return [entry.path === path ? entry.resource : LOADING, refetch];
+}
+
+export function useRestartPolling(refetch: () => void) {
+  const [restartedAt, setRestartedAt] = useState<number | null>(null);
+  useEffect(() => {
+    if (restartedAt === null) return;
+    const timers = [4_000, 9_000, 16_000, 30_000].map((ms) => setTimeout(refetch, ms));
+    timers.push(setTimeout(() => setRestartedAt(null), 31_000));
+    return () => { for (const timer of timers) clearTimeout(timer); };
+  }, [restartedAt, refetch]);
+  return { restarting: restartedAt !== null, onRestarted: () => setRestartedAt(Date.now()) };
 }
 
 /**

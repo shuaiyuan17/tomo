@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import type { WebBootstrap } from "../web/src/api.js";
 import { SelectionPill } from "../web/src/components/ui/selection-pill.js";
+import { createWebStore } from "../web/src/use-web.js";
 import { Sidebar } from "../web/src/sidebar.js";
 import { SPRING } from "../web/src/motion.js";
 import * as features from "../web/src/motion-features.js";
@@ -12,7 +12,7 @@ function sidebar(view: "conversation" | "study", theme: "system" | "light" | "da
   return renderToStaticMarkup(createElement(Sidebar, {
     sidebarRef: null, view, onNavigate: () => {}, drawer: false, phone, inert: false, sessions: [], ownerId: null,
     onSelect: () => {}, closeDrawer: () => {}, theme, onTheme: () => {},
-    web: { bootstrap: undefined, refreshBootstrap: async () => ({}) as WebBootstrap, compact: undefined, tasks: [], connection: "live", rateLimit: undefined },
+    store: createWebStore(),
   }));
 }
 const pills = (html: string) => html.match(/<span[^>]*data-slot="selection-pill"[^>]*>/g) ?? [];

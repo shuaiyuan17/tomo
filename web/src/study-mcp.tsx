@@ -9,7 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
-import { useResource } from "./study-data.js";
+import { useResource, useRestartPolling } from "./study-data.js";
 import { listMotion, measureExit, useAppeared, useExiting } from "./motion.js";
 import { McpAdd, McpEntryControls } from "./study-mcp-edit.js";
 import { useTranslation } from "./i18n/index.js";
@@ -209,14 +209,7 @@ export function Mcp({ reload, mutator, ownerId }: { reload: number; mutator: Mut
   const { t } = useTranslation(["study", "common"]);
   const [resource, refetch] = useResource<WebMcpView>("/mcp", reload, { keepLast: true });
   const value = resource.state === "ready" ? resource.value : undefined;
-  // After a restart from here: look again while Tomo comes back.
-  const [restartedAt, setRestartedAt] = useState<number | null>(null);
-  useEffect(() => {
-    if (restartedAt === null) return;
-    const timers = [4_000, 9_000, 16_000, 30_000].map((ms) => setTimeout(refetch, ms));
-    timers.push(setTimeout(() => setRestartedAt(null), 31_000));
-    return () => { for (const timer of timers) clearTimeout(timer); };
-  }, [restartedAt, refetch]);
+  const { restarting, onRestarted } = useRestartPolling(refetch);
   // While a sign-in runs in another tab: look again every few seconds, for up to five minutes.
   const [watchingSince, setWatchingSince] = useState<number | null>(null);
   useEffect(() => {
@@ -246,7 +239,7 @@ export function Mcp({ reload, mutator, ownerId }: { reload: number; mutator: Mut
     ? t("mcp.emptyNoSession")
     : t("mcp.empty")}</Empty> : undefined}>
     {value && <>
-      {(restartNeeded || restartedAt !== null) && <McpRestartNotice mutator={mutator} started={restartedAt !== null} onRestarted={() => setRestartedAt(Date.now())} />}
+      {(restartNeeded || restarting) && <McpRestartNotice mutator={mutator} started={restarting} onRestarted={onRestarted} />}
       {!value.live.available ? <p className={cn(meta, "mt-0 mb-3")}>{t("mcp.liveUnavailable")}</p>
         : !value.live.sessions.length && <p className={cn(meta, "mt-0 mb-3")}>{t("mcp.noLiveSession")}</p>}
       <ul className="m-0 list-none space-y-3 p-0">{shown.map(({ item: { name, server, removed }, exiting }) => {

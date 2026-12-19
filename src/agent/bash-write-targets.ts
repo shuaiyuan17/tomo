@@ -8,7 +8,7 @@
 // followed on this general path; a relative `git -C` / `--work-tree` directory
 // does not repoint a segment; and the verb list is a list, with gaps.
 import { homedir } from "node:os";
-import { resolve as pathResolve } from "node:path";
+import { isAbsolute, resolve as pathResolve } from "node:path";
 import { type AgentProfile } from "../config.js";
 import { isInsideExact, pathCandidates, abs, isInside, realResolve, realDir, bashTokens } from "./permission-paths.js";
 
@@ -339,6 +339,19 @@ export function writeTargets(cmd: string, verb: string | null, redirects: string
  */
 export function commandSegments(cmd: string): string[] {
   return segmentSpans(cmd).map(({ segment }) => segment);
+}
+
+/** Store guards follow simple cd commands and inspect nested commands as separate segments. */
+export function* storeCommandSegments(command: string, cwd: string) {
+  for (const segment of commandSegments(command.replace(/\$\(|`/g, "\n"))) {
+    const tokens = bashTokens(segment);
+    if (tokens[0] !== "cd") {
+      yield { segment, tokens, cwd };
+      continue;
+    }
+    const target = expandTilde(tokens[1] ?? "~");
+    if (target !== "-") cwd = isAbsolute(target) ? target : pathResolve(cwd, target);
+  }
 }
 
 /** One segment of a command: see {@link segmentSpans}. */

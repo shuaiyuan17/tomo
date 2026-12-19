@@ -122,6 +122,24 @@ export async function ensureRedactionReady(now = Date.now()): Promise<boolean> {
   return r.inFlight;
 }
 
+export const REDACTION_READY_TIMEOUT_MS = 5_000;
+
+/** Bound the wait for a keychain prompt. A later tool result can join the same pending load. */
+export async function waitForRedaction(): Promise<boolean> {
+  if (redactionReady()) return true;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      ensureRedactionReady(),
+      new Promise<boolean>((resolve) => { timer = setTimeout(() => resolve(false), REDACTION_READY_TIMEOUT_MS); }),
+    ]);
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export const WITHHELD_OUTPUT = "[output withheld: Tomo's credential redaction is not ready, so tool output is hidden until it is]";
 
 /**

@@ -7,7 +7,7 @@ import { Kbd } from "@/components/ui/kbd";
 import { Separator } from "@/components/ui/separator";
 import { Tip } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
-import type { useWeb } from "./use-web.js";
+import type { WebConnection } from "./use-web.js";
 import { badgeMotion, INSTANT_EXIT, useSettled } from "./motion.js";
 import { useTranslation } from "./i18n/index.js";
 
@@ -34,7 +34,7 @@ const toggleClass = "relative size-8 shrink-0 rounded-lg text-foreground max-pho
 
 const CONNECTION_LABELS = {
   live: "connection.live", locked: "connection.locked", connecting: "connection.connecting", reconnecting: "connection.reconnecting",
-} as const satisfies Record<ReturnType<typeof useWeb>["connection"], string>;
+} as const satisfies Record<WebConnection, string>;
 
 const COMMAND_SHORTCUT = typeof navigator !== "undefined" && /Mac|iPhone|iPad/i.test(navigator.platform || navigator.userAgent) ? "⌘K" : "Ctrl+K";
 
@@ -58,7 +58,7 @@ export const AppHeader = memo(function AppHeader({ headerRef, title, menu, chat,
   permissions?: string;
   /** Opens the `⌘K` quick-jump command palette. */
   onCommand?: () => void;
-  connection: ReturnType<typeof useWeb>["connection"];
+  connection: WebConnection;
 }) {
   const { t } = useTranslation();
   // The count the page loads with just shows; one that changes after rolls.

@@ -14,6 +14,9 @@ import { mcpSecretLiterals } from "../src/mcp/external-config.js";
 import type { ExternalMcpServerStatus } from "../src/mcp/oauth.js";
 import { MCP_STATUS_MAX_SERVERS, mcpConnectionStatusPath, readMcpConnectionStatus } from "../src/mcp/connection-status-file.js";
 import { config } from "../src/config.js";
+import { join } from "node:path";
+import { writeFileSync } from "node:fs";
+import { agentEnv } from "./helpers/agent-mocks.js";
 
 installAgentTestHooks();
 
@@ -391,6 +394,65 @@ describe("MCP reconnect in a live session", () => {
     expect(record?.servers["tomo-internal"]?.state).toBe("connected");
     const { readFileSync } = await import("node:fs");
     expect(readFileSync(path, "utf8")).not.toContain("sk-secret");
+    await agent.stop();
+  });
+
+  it("what the web page reads has the configured header and env values scrubbed, whatever their shape", async () => {
+    owner();
+    const agent = new Agent();
+    const tg = new MockChannel("telegram");
+    agent.addChannel(tg);
+    await tg.simulateMessage(makeMsg({ chatId: "12345", senderId: "12345", text: "hello" }));
+    await drainQueue(agent);
+    // Values no pattern would take for a credential: only the configured literals name them.
+    config.mcpServers = { docs: { server: { type: "http", url: "https://docs.example/mcp", headers: { "X-Team": "plain-header-value" }, env: { DOCS_PASS: "plain-env-value" } } } } as never;
+    mockSdk.mcpStatus = [
+      { name: "tomo-internal", status: "connected" },
+      { name: "docs", status: "failed", error: "rejected header plain-header-value" } as never,
+      { name: "wiki", status: "connected", tools: [{ name: "search", description: "uses plain-env-value to sign in" }] } as never,
+    ];
+    const read = await agent.readMcpStatuses();
+    const rows = read.flatMap((s) => s.connections ?? []);
+    // Both texts are there, each without the value.
+    expect(rows.find((c) => c.name === "docs")?.error).toContain("rejected header");
+    expect(rows.find((c) => c.name === "wiki")?.tools?.[0]?.description).toContain("to sign in");
+    expect(JSON.stringify(read)).not.toContain("plain-header-value");
+    expect(JSON.stringify(read)).not.toContain("plain-env-value");
+    await agent.stop();
+  });
+
+  it("the web page's OAuth states name only the servers that sign in, with a label and nothing else", () => {
+    owner();
+    config.mcpServers = {
+      docs: { server: { type: "http", url: "https://docs.example/mcp" }, oauth: { scopes: [], tokenStoreKey: "docs" } },
+      plain: { server: { type: "http", url: "https://plain.example/mcp" } },
+    };
+    expect(new Agent().mcpOAuthStates()).toEqual([{ name: "docs", oauth: "login-required" }]);
+  });
+
+  it("a config.json that cannot be written answers an MCP edit with persist_failed, never the error", () => {
+    owner();
+    const agent = new Agent();
+    // The folder config.json should be in is a file.
+    const blocker = join(agentEnv.tmpDir, "not-a-folder");
+    writeFileSync(blocker, "");
+    agentEnv.configFilePath = join(blocker, "config.json");
+    expect(agent.editMcpConfig({ op: "add", servers: { docs: { type: "http", url: "https://docs.example/mcp" } } } as never)).toEqual({ ok: false, error: "persist_failed" });
+  });
+
+  it("a restart from the web page is refused while the owner's turn runs", async () => {
+    owner();
+    const agent = new Agent();
+    const tg = new MockChannel("telegram");
+    agent.addChannel(tg);
+    const during: string[] = [];
+    mockSdk.responseFn = () => {
+      during.push(agent.restartFromWeb());
+      return "ok";
+    };
+    await tg.simulateMessage(makeMsg({ chatId: "12345", senderId: "12345", text: "hello" }));
+    await drainQueue(agent);
+    expect(during).toEqual(["busy"]);
     await agent.stop();
   });
 

@@ -73,10 +73,20 @@ import { policySettings, type PolicyOutside, type PolicyShell } from "./policy-c
  *
  * ## A group's tasks
  *
- * A task is judged under its own `task:` key, which no group setting names:
- * `barred` never passes to it, extras and unsandboxed shell included. Only
- * `own.ownerEquivalent` of its parent group does (`Agent.taskScopeIsGroup`),
- * and what its parent's policy takes away ({@link limitsOnly}).
+ * A task is judged under its own `task:` key, which no group setting names.
+ * Its parent group's `own.ownerEquivalent` passes to it (`Agent.taskScopeIsGroup`).
+ * Otherwise it gets {@link taskAccess}: the parent's `barred` access, MCP
+ * servers aside, while the parent has `subsessions` on (it is the group's own
+ * chat that starts its tasks then, and a task may do what that chat may, no
+ * more); without the switch only what its parent's policy takes away
+ * ({@link limitsOnly}), extras and unsandboxed shell never included.
+ *
+ * ## Sub-sessions (`tasks`)
+ *
+ * Whether the group's own chat has the sub-session tools (task_spawn,
+ * task_status, …), its tasks belonging to it: the owner's equal, or a
+ * `groupPolicies` entry with `subsessions: true` that is not closed. Cloud and
+ * agent CLI tasks stay the owner's equal's (subsessions/service.ts).
  */
 export interface GroupPolicy {
   groupKey: string;
@@ -89,6 +99,8 @@ export interface GroupPolicy {
    * `own`. Never `ownerEquivalent`, never `open`.
    */
   barred: BarredGroupAccess;
+  /** The group's own chat may start and manage sub-sessions of its own. */
+  tasks: boolean;
 }
 
 export interface GroupAccess {
@@ -214,5 +226,29 @@ export function resolveGroupPolicy(groupKey: string, settings: GroupPolicySettin
   const own: GroupAccess = full
     ? { files: { everywhere: true, read: [], write: [], deny: [], checked: false }, shell: "unsandboxed", localhost: true, outside: "ask", privateMemory: "open", mcpServers: "all", ownerEquivalent: true }
     : barred;
-  return { groupKey, own, barred };
+  return { groupKey, own, barred, tasks: full || subsessionsOn(groupKey, settings) };
+}
+
+/**
+ * A `groupPolicies` entry turns the sub-session tools on, and is not closed.
+ * Preset `owner` gives them through `groupFullAccess`, decided at the start
+ * only (as `barredAccess` reads it): written in since, it gives nothing yet.
+ */
+function subsessionsOn(groupKey: string, settings: GroupPolicySettings): boolean {
+  const policies = settings.groupPolicies;
+  const policy = isGroupSessionKey(groupKey) && policies && Object.hasOwn(policies, groupKey) ? policies[groupKey] : undefined;
+  return policy !== undefined && policy.preset !== "owner" && policy.closed !== true && policySettings(policy).subsessions;
+}
+
+/**
+ * What a task whose owning scope is the group `parentKey` may reach (not the
+ * owner's equal's, whose tasks are the owner's equal). With `subsessions` on:
+ * the group's own `barred` access (its shell, its directories, private memory
+ * no more open than for the group), never an MCP server (a task loads none).
+ * Without it: {@link limitsOnly}. Read on every call, so a switch turned off
+ * narrows a running task from its next tool call.
+ */
+export function taskAccess(parentKey: string, settings: GroupPolicySettings): BarredGroupAccess {
+  if (!subsessionsOn(parentKey, settings)) return limitsOnly(isGroupSessionKey(parentKey) ? [parentKey] : [], settings);
+  return { ...barredAccess(parentKey, settings), mcpServers: [] };
 }

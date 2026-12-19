@@ -112,6 +112,8 @@ describe("a save", () => {
       [{ preset: "unsandboxed" }, [{ kind: "mac" }]],
       [{ preset: "owner" }, [{ kind: "me" }]],
       [{ shell: "unsandboxed", apps: true, localhost: true, privateMemory: "not-loaded" }, [{ kind: "mac" }]],
+      [{ subsessions: true }, [{ kind: "subsessions" }]],
+      [{ preset: "unsandboxed", subsessions: true }, [{ kind: "mac" }, { kind: "subsessions" }]],
     ];
     for (const [entry, openings] of wider) {
       expect(save(entry), JSON.stringify(entry)).toEqual({ ok: false, error: "confirm", openings });
@@ -121,6 +123,20 @@ describe("a save", () => {
     // What it has already is not asked again, nor is taking away.
     expect(save({ mcpServers: ["mail"], shell: "off" })).toMatchObject({ ok: true });
     expect(save({})).toMatchObject({ ok: true });
+  });
+
+  it("asks for the sub-session tools on any level but the owner's, which has them, and keeps them across a level change", () => {
+    put({ groupPolicies: { [GROUP]: { preset: "unsandboxed" } } });
+    expect(save({ preset: "unsandboxed", subsessions: true })).toEqual({ ok: false, error: "confirm", openings: [{ kind: "subsessions" }] });
+    expect(save({ preset: "unsandboxed", subsessions: true }, { accepted: [{ kind: "subsessions" }] })).toMatchObject({ ok: true });
+    expect(read().groupPolicies[GROUP]).toEqual({ preset: "unsandboxed", subsessions: true });
+    expect(state().entry).toEqual({ preset: "unsandboxed", subsessions: true });
+    // Back to the first level with them on: nothing new is opened.
+    expect(save({ subsessions: true })).toMatchObject({ ok: true });
+    expect(save({ preset: "owner" })).toEqual({ ok: false, error: "confirm", openings: [{ kind: "me" }] });
+    // Off is never asked, and is written as nothing.
+    expect(save({ subsessions: false })).toMatchObject({ ok: true });
+    expect(read().groupPolicies[GROUP]).toEqual({});
   });
 
   it("keeps the record of every Always allow whose folder stays, with its access now, and drops the others", () => {
@@ -197,7 +213,7 @@ describe("a save", () => {
 
 describe("the entry a page edits", () => {
   const values = { preset: [undefined, "sandboxed", "work", "unsandboxed", "owner"], shell: [undefined, "off", "sandboxed", "unsandboxed"], localhost: [undefined, true, false], apps: [undefined, true, false],
-    privateMemory: [undefined, "blocked", "not-loaded"], outside: [undefined, "ask", "refuse"], files: [undefined, { write: ["/data/a"] }] } as const;
+    privateMemory: [undefined, "blocked", "not-loaded"], outside: [undefined, "ask", "refuse"], files: [undefined, { write: ["/data/a"] }], subsessions: [undefined, true, false] } as const;
   it("means the same as the one written, and a setting left out of it is never an open one", () => {
     let usable = 0;
     const walk = (names: Array<keyof typeof values>, entry: GroupPolicyEntry): void => {
@@ -209,7 +225,7 @@ describe("the entry a page edits", () => {
       expect(policySettings(plain), JSON.stringify(entry)).toEqual(policySettings(entry));
       expect(groupPolicyProblems(plain), JSON.stringify(entry)).toEqual([]);
       if (policySettings(entry).shell === "unsandboxed") return;
-      for (const key of ["localhost", "apps", "privateMemory"] as const) {
+      for (const key of ["localhost", "apps", "privateMemory", "subsessions"] as const) {
         const without = { ...plain }; delete without[key];
         expect(policyOpenings(plain, without), `${JSON.stringify(entry)} without ${key}`).toEqual([]);
       }

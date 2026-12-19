@@ -17,7 +17,7 @@ import { cn } from "@/lib/utils";
 import { useTranslation } from "../i18n/index.js";
 import "../i18n/ns-groups.js";
 import { say, type Message } from "../i18n/message.js";
-import { foldersOf, MORE, notesFor, nothingToSave, untangled, withFolder, withLevel, withList, withServers, type Note, type Row } from "./draft.js";
+import { foldersOf, MORE, notesFor, nothingToSave, untangled, withFolder, withLevel, withList, withServers, withSubsessions, type Note, type Row } from "./draft.js";
 
 /** Keys this file picks at runtime, from a literal map (tests/i18n-catalogs.test.ts). */
 // i18n-dynamic: groups:level.*
@@ -230,7 +230,7 @@ export function GroupEditor({ group, title, servers, draft, onDraft, typed, onTy
     last.current = null;
   }, [entry, adding, busy]);
   const id = (row: string) => `${uid}-${row}`;
-  const toggle = (row: "ask" | "commands" | "localhost", on: boolean, change: (on: boolean) => (entry: GroupPolicyEntry) => GroupPolicyEntry) =>
+  const toggle = (row: "ask" | "commands" | "localhost" | "subsessions", on: boolean, change: (on: boolean) => (entry: GroupPolicyEntry) => GroupPolicyEntry) =>
     <Switch checked={on} onCheckedChange={(next) => edit(change(next))} aria-labelledby={`${id(row)}-name`} aria-describedby={`${id(row)}-hint`} />;
   const without = (key: "shell" | "localhost" | "outside" | "privateMemory", value?: unknown) => (e: GroupPolicyEntry): GroupPolicyEntry => {
     const next = { ...e }; delete next[key]; return value === undefined ? next : { ...next, [key]: value };
@@ -293,6 +293,11 @@ export function GroupEditor({ group, title, servers, draft, onDraft, typed, onTy
         if (mixed) edit((e) => (next === "basic" ? untangled(e) : withLevel({}, next, {})));
         else if (next !== level) edit((e) => withLevel(e, next, basic));
       }} />
+      {/* On both levels with limits: "me" has them anyway. Its tasks get the level's limits, so it sits with the level. */}
+      <Reveal open={!mixed && level !== "me"}><div className={cn(level === "basic" && "border-b")}>
+        <Setting id={id("subsessions")} title={t("row.subsessions")} hint={t("hint.subsessions")} notes={at("subsessions")} edit={edit}
+          control={toggle("subsessions", settings.subsessions, (on) => (e) => withSubsessions(e, on))} />
+      </div></Reveal>
       <Reveal open={level === "basic"}>{listed}{folded}</Reveal>
     </fieldset>
     {/* In reach wherever the page is scrolled to; the settings end above it. */}

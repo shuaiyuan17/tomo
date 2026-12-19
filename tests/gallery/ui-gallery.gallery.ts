@@ -1003,6 +1003,16 @@ async function chromeSteps(page: Page, vp: Viewport, theme: Theme): Promise<void
     await snap();
     await page.getByRole("button", { name: "Cancel" }).filter({ visible: true }).first().click();
   });
+  // A group at "This Mac" with background tasks turned on, not saved yet.
+  await s("study", "groups-tasks", async (snap) => {
+    await page.goto(`${url}/#study/groups`);
+    const editor = page.getByTestId("group-editor");
+    await editor.getByRole("radio", { name: "This Mac" }).click();
+    await editor.getByRole("switch", { name: "Background tasks" }).click();
+    await page.waitForTimeout(400);
+    await snap();
+    await page.getByRole("button", { name: "Cancel" }).filter({ visible: true }).first().click();
+  });
   await s("study", "mcp-tools", async (snap) => {
     await page.goto(`${url}/#study/mcp`);
     await page.getByText("3 tools").filter({ visible: true }).first().click();

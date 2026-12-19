@@ -61,7 +61,7 @@ import { privateMemoryBarFor } from "./agent/permissions.js";
 import { assessGroupPermission, attachmentBarredFor } from "./agent/private-memory-guard.js";
 import { groupMcpNotice, groupMcpNoticePath, groupMcpNoticeSettled, settleGroupMcpNotice } from "./agent/group-mcp-notice.js";
 import { isPluginMcpServer, mayUseMcpServer, projectMcpServers } from "./agent/mcp-access.js";
-import { limitsOnly, resolveGroupPolicy, type BarredGroupAccess } from "./permissions/group-policy.js";
+import { limitsOnly, resolveGroupPolicy, taskAccess, type BarredGroupAccess } from "./permissions/group-policy.js";
 import { PermissionBroker, PermissionLedger, permissionLedgerPath, type PermissionAccess, type PermissionAssessment, type PermissionRequestView } from "./permissions/broker.js";
 import { findGrant, grantForRequest, newGrantId, persistGroupGrant, revokeGroupGrant } from "./permissions/config-grants.js";
 import { GroupPolicyWeb } from "./agent/group-policy-web.js";
@@ -724,6 +724,7 @@ export class Agent {
         { authorizationWaitMs: 0 },
       ),
       groupMcpServers: (key) => this.groupMcpServers(key),
+      groupTasksOn: (key) => this.groupTasksOn(key),
       buildGroupContext: (key) => this.buildGroupContext(key),
       isOwnAudienceTurn: (key, agentId) => this.isOwnAudienceTurn(key, agentId),
       // Checked again at injection: the batcher's check came before several awaits.
@@ -1154,12 +1155,12 @@ export class Agent {
     if (groupKey === MIXED_AUDIENCE_KEY) {
       return limitsOnly((turns.liveAudiences(sessionKey) ?? []).filter(isGroupSessionKey), config);
     }
-    // A group's task gets none of what the group was given, and all it was denied.
+    // A group's task: what its group's own chat may do while it has `subsessions` on, else none of what the group was given and all it was denied.
     if (isTaskSessionKey(groupKey)) {
       const parent = this.subsessions?.parentKeyOf(groupKey);
       // Whose it is cannot be told: every group's limits, rather than none.
       if (parent === undefined) return { ...limitsOnly(Object.keys(config.groupPolicies ?? {}), config), mcpServers: [] };
-      return limitsOnly(isGroupSessionKey(parent) ? [parent] : [], config);
+      return taskAccess(parent, config);
     }
     // Another group has a part in this turn (it delegated it): not a way for
     // one with a policy to use what this group has, nor the other way round.
@@ -1171,6 +1172,14 @@ export class Agent {
     // Whatever else they share, an MCP server only when each of them has it.
     if (others.length > 0) access = { ...access, mcpServers: limitsOnly([groupKey, ...others], config).mcpServers };
     return opts.once ? this.permissionBroker.withOnceGrants(access, groupKey, sessionKey) : access;
+  }
+
+  /** Does a group's own session get the sub-session tools by `subsessions` (internal-server.ts)? Undefined for any other key, and for the owner's equal, whose tools wait for a restart. */
+  private groupTasksOn(key: string): boolean | undefined {
+    if (!isGroupSessionKey(key)) return undefined;
+    this.sandboxReload.refresh();
+    const policy = resolveGroupPolicy(key, config);
+    return policy.own.ownerEquivalent ? undefined : policy.tasks;
   }
 
   /** The configured MCP servers a group's own session is given: those its policy names. Undefined for any other key. */
@@ -1224,6 +1233,21 @@ export class Agent {
   /** May a turn of `groupKey` put something its policy does not cover to the owner? */
   mayAskOwner(sessionKey: string, groupKey: string): boolean {
     return this.barredGroupAccess(sessionKey, groupKey, { once: false }).outside === "ask";
+  }
+
+  /**
+   * The group whose own chat may manage sub-sessions on the turn in flight on
+   * `sessionKey` (`groupPolicies` `subsessions`, permissions/group-policy.ts),
+   * or undefined: the key is not such a group's, or another group has a part
+   * in the turn. Read on each call, so a switch turned off holds at once.
+   */
+  groupTaskScope(sessionKey: string): string | undefined {
+    if (!isGroupSessionKey(sessionKey)) return undefined;
+    this.sandboxReload.refresh();
+    if (!resolveGroupPolicy(sessionKey, config).tasks) return undefined;
+    // As `fullAccessGroup`: the group's own turn, the owner's delegate, or a turn with no audience (a job, a task's report).
+    const live = this.turnAudiences.liveAudiences(sessionKey) ?? [];
+    return live.every((a) => a === sessionKey || a === "dm") ? sessionKey : undefined;
   }
 
   /**
@@ -3362,6 +3386,8 @@ export class Agent {
     // sender with a time zone and one without) drops the segment entirely.
     const senderZones = new Set(items.map((it) => this.senderTimeZone(it.channel, it.message, people)));
     const senderTimeZone = senderZones.size === 1 ? [...senderZones][0] : undefined;
+    // Whether the owner's own messages in a group count as theirs follows the file as the tools do (`groupTaskScope`).
+    if (!isDm && isGroupSessionKey(key)) this.sandboxReload.refresh();
 
     try {
       await this.runUserTurn({
@@ -3381,9 +3407,11 @@ export class Agent {
         audiences,
         origins: items.map((it) => ({ channelName: it.channel.name, chatId: it.message.chatId })),
         ...(isDm ? { ownerMessages: items.filter((it) => !isGroupItem(it)).map((it) => ownerTurnMessage(it.channel, it.message)) } : {}),
-        // A `groupFullAccess` group's chat is the owner's equal: the owner's own
-        // messages there count as their words (task_message attach_owner_message).
-        ...(!isDm && resolveGroupPolicy(key, config).own.ownerEquivalent
+        // In a group whose chat has the sub-session tools (the owner's equal, or
+        // `subsessions` on), the owner's own messages there count as their words
+        // (task_message attach_owner_message): that is who sent them, not access.
+        // A member's never do.
+        ...(!isDm && resolveGroupPolicy(key, config).tasks
           ? { ownerMessages: items.filter((it) => this.router.isOwnerSender(it.channel.name, it.message.senderId)).map((it) => ownerTurnMessage(it.channel, it.message)) }
           : {}),
         onSharedPromptUnavailable: () => {

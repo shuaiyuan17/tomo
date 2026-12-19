@@ -396,6 +396,13 @@ export interface LiveSessionManagerDeps {
    * key: no limit.
    */
   groupMcpServers?(key: string): readonly string[] | undefined;
+  /**
+   * For a group's own session (not the owner's equal's): whether its policy
+   * gives it the sub-session tools now (`subsessions`). Its tool list is fixed
+   * when the session is built, so an idle session built the other way is closed
+   * before a turn and resumed with the new list. Undefined for every other key.
+   */
+  groupTasksOn?(key: string): boolean | undefined;
   /** Group metadata snapshot for the system prompt — undefined for non-groups. */
   buildGroupContext(key: string): SessionContext["group"];
   /**
@@ -506,6 +513,8 @@ export class LiveSessionManager {
   private hotMountQueue: Promise<void> = Promise.resolve();
   /** The servers a group's session was last given (`groupMcpServers`), by session: compared before each of its turns. */
   private groupMcpGiven = new WeakMap<RuntimeSession, string>();
+  /** Whether a group's session was built with the sub-session tools (`groupTasksOn`), by session. */
+  private groupTasksGiven = new WeakMap<RuntimeSession, boolean>();
   // Sessions whose system prompt is out of date (workspace changed since they
   // were built). They STAY in liveSessions so in-flight conversations keep
   // their steering target; each is retired at its next idle boundary instead
@@ -1053,6 +1062,11 @@ export class LiveSessionManager {
         log.info({ key }, "Session file was rewritten while the session was idle; reloading it before this turn");
         continue;
       }
+      if (session && this.groupToolsChanged(key, session)) {
+        this.closeToResume(key, session);
+        log.info({ key }, "The sub-session tools were turned on or off for this group; resuming its conversation with the new tool list");
+        continue;
+      }
       if (session?.isAlive()) { session.noteActivity(); return session; }
 
       const created = await (this.liveSessionCreates.get(key) ?? this.startCreate(key));
@@ -1547,6 +1561,8 @@ export class LiveSessionManager {
     const skillsAtStart = skillsDir ? skillsDirSignature(skillsDir) : null;
     const groupMcp = JSON.stringify(this.deps.groupMcpServers?.(key));
     const externalMcpServers = await this.deps.buildExternalMcpServers(key);
+    // Read where the tools are: the internal server below decides from the same config.
+    const groupTasks = this.deps.groupTasksOn?.(key);
     const resumeBaseline = resumeId ? await this.deps.getUsageBaseline(key, resumeId) : undefined;
     // Per-session server instance: binds the caller's session key so tool
     // handlers (e.g. send_message) can attribute cross-session sends.
@@ -1627,6 +1643,7 @@ export class LiveSessionManager {
       this.armIdleReaper();
       this.externalMcpServersBySession.set(key, new Set(Object.keys(externalMcpServers)));
       if (groupMcp !== undefined) this.groupMcpGiven.set(session!, groupMcp);
+      if (groupTasks !== undefined) this.groupTasksGiven.set(session!, groupTasks);
       this.mcpServerConfigsBySession.set(key, {
         ...externalMcpServers,
         [TOMO_INTERNAL_MCP_NAME]: internalMcpServer,
@@ -1904,6 +1921,8 @@ export class LiveSessionManager {
   private async createOpencodeSession(key: string, generation: number, model: ModelRef): Promise<RuntimeSession> {
     const opencode = this.deps.opencode!;
     const linkedId = opencode.resumeId(key);
+    // As on the Claude branch: the tool list built below follows the same config.
+    const groupTasks = this.deps.groupTasksOn?.(key);
     const runtime = await opencode.runtime(key);
     let promptContext: PromptContextLines | undefined;
     const group = this.deps.buildGroupContext(key);
@@ -1955,6 +1974,7 @@ export class LiveSessionManager {
     const published = this.publishOrDiscard(key, session, generation, linkedId, () => {
       this.runtimeOf.set(session, "opencode");
       if (promptContext) this.promptContext.set(session, promptContext);
+      if (groupTasks !== undefined) this.groupTasksGiven.set(session, groupTasks);
       // What the key's last Claude session had mounted is not this session's.
       this.externalMcpServersBySession.delete(key);
       this.mcpServerConfigsBySession.delete(key);
@@ -2858,6 +2878,13 @@ export class LiveSessionManager {
    * parented on uuids the compact removed (#665). A busy session is left to
    * the end of its turn (recordTurnCompletion).
    */
+  /** An idle group session was built with the sub-session tools and its policy no longer gives them, or the other way round. */
+  private groupToolsChanged(key: string, session: RuntimeSession): boolean {
+    if (!this.groupTasksGiven.has(session) || this.stopping || this.liveSessions.get(key) !== session || !session.isAlive() || session.isBusy()) return false;
+    const now = this.deps.groupTasksOn?.(key);
+    return now !== undefined && now !== this.groupTasksGiven.get(session);
+  }
+
   private reloadDueBeforeTurn(key: string, session: RuntimeSession): boolean {
     if (this.stopping || this.liveSessions.get(key) !== session || !session.isAlive() || session.isBusy()) return false;
     const sid = this.sdkIdOf(key, session);

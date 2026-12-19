@@ -36,6 +36,7 @@ describe("settings that contradict each other", () => {
     ["unsandboxed, MCP servers", { preset: "unsandboxed", mcpServers: ["mail"] }, "unsandboxed_mcp", ["mcpServers", "shell"]],
     ["unsandboxed, no MCP servers", { preset: "unsandboxed", mcpServers: [] }, "unsandboxed_mcp", ["mcpServers", "shell"]],
     ["the owner preset with MCP servers", { preset: "owner", mcpServers: ["mail"] }, "owner_alone", ["preset", "mcpServers"]],
+    ["the owner preset with the sub-session switch", { preset: "owner", subsessions: true }, "owner_alone", ["preset", "subsessions"]],
     ["work with nothing to work in", { preset: "work" }, "work_needs_directory", ["preset", "files.write"]],
   ])("%s", (_name, entry, code, settings) => {
     const problem = groupPolicyProblems(entry).find((p) => p.code === code);

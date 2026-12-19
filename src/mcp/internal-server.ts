@@ -113,6 +113,12 @@ export function buildTomoInternalTools(agent: Agent, callerSessionKey: string): 
    * Decided once, like `ownerSession`: the config is read at start.
    */
   const fullAccessSession = resolveGroupPolicy(callerSessionKey, config).own.ownerEquivalent;
+  /**
+   * A group's own session with `subsessions` on in its policy (permissions/group-policy.ts):
+   * the sub-session tools, scoped to the group. Listed from the session's start;
+   * whether a call may use them is read on the call (`Agent.groupTaskScope`).
+   */
+  const taskGroupSession = !fullAccessSession && resolveGroupPolicy(callerSessionKey, config).tasks;
   const barFor = () => privateMemoryBarFor(isGroupSessionKey(callerSessionKey), isOwnAudience, fullAccessTurn);
   /**
    * The one group a barred turn belongs to (as for request_permission), or
@@ -447,21 +453,25 @@ export function buildTomoInternalTools(agent: Agent, callerSessionKey: string): 
     // on it may not by itself (scope undefined): task_spawn becomes a
     // request to the owner in that group (askOwner), and runs as the
     // owner's own once allowed. The others stay refused: their answers
-    // would show the owner's tasks to the group. Group-scoped spawning (a
-    // group's own session) is future work: the records already carry their
-    // owning scope (parentKey). A `groupFullAccess` group's own session gets
-    // them too, scoped to the group: its tasks report back to it.
-    ...((ownerSession || fullAccessSession) && agent.subsessions ? buildTaskOwnerTools({
+    // would show the owner's tasks to the group. A `groupFullAccess` group's own session gets
+    // them too, scoped to the group: its tasks report back to it. So does a
+    // group whose policy has `subsessions` on, for its own turns only; its
+    // tasks get the group's limits (group-policy.ts taskAccess), and no
+    // message of its chat counts as the owner's own words (`groupScope`).
+    ...((ownerSession || fullAccessSession || taskGroupSession) && agent.subsessions ? buildTaskOwnerTools({
       service: () => agent.subsessions,
-      scope: () => ((ownerSession ? isOwnAudience() : fullAccessTurn()) ? callerSessionKey : undefined),
+      scope: () => (taskGroupSession ? agent.groupTaskScope(callerSessionKey)
+        : (ownerSession ? isOwnAudience() : fullAccessTurn()) ? callerSessionKey : undefined),
+      ...(taskGroupSession ? { groupScope: true } : {}),
       ownerMessages: () => agent.turnOwnerMessages(callerSessionKey),
       managedReady: () => agent.managedReady(),
       managedRepo: (repo, branch) => agent.managedRepo(repo, branch),
       acpAgents: () => (config.acp.enabled ? config.acp.agents : undefined),
       // A summoned group's turn asks the owner in that group; allowed, the call runs as the owner's own.
-      askOwner,
-      ownerScope: callerSessionKey,
-      providerModels: config.runtimes.opencode.enabled ? config.runtimes.opencode.models : [],
+      // Not for a `subsessions` group: a turn it may not manage them on is refused.
+      ...(taskGroupSession ? {} : { askOwner, ownerScope: callerSessionKey }),
+      // A group's task runs on Claude only (runtime/select.ts): no OpenCode model is offered to it.
+      providerModels: config.runtimes.opencode.enabled && !taskGroupSession ? config.runtimes.opencode.models : [],
     }) : []),
     ...buildPetTools(),
     ...buildLcmTools({

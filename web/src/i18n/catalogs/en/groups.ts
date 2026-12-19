@@ -2,10 +2,10 @@ export const groups = {
   list: "Groups", choose: "Group", unnamed: "Unnamed group", empty: "No group chats yet.", missing: "This group is not here any more.",
   level: { heading: "Access", basic: "Basic", mac: "This Mac", me: "Same as me" },
   about: { basic: "Its own folder, and what you add below", mac: "Any file or app. Private memory isn't brought up, but it can be read", me: "No limits, private memory included" },
-  row: { folders: "Folders", servers: "MCP servers", ask: "Ask me for more", commands: "Run commands", localhost: "Services on this Mac", memory: "Private memory", blocked: "Never open" },
+  row: { folders: "Folders", servers: "MCP servers", ask: "Ask me for more", commands: "Run commands", localhost: "Services on this Mac", memory: "Private memory", blocked: "Never open", subsessions: "Background tasks" },
   hint: {
     servers: "Run with your access, outside the limits here", ask: "Off: a request beyond this is refused", commands: "In a sandbox",
-    localhost: "Such as a local dev server", blocked: "Even inside a folder above",
+    localhost: "Such as a local dev server", blocked: "Even inside a folder above", subsessions: "Started from this group, with no more access than it has",
   },
   more: "More",
   access: { read: "Read only", write: "Read and write", label: "Access to {{path}}" },
@@ -36,7 +36,7 @@ export const groups = {
   confirm: {
     title: "Give “{{group}}” more access?", action: "Give access",
     mac: "Read and change any file, and control apps", macMemory: "Private memory isn't brought up, but it can be read", me: "Everything you can do, private memory included", meRestart: "Starts after a restart",
-    localhost: "Connect to services on this Mac", memory: "Private memory isn't brought up, but it can be read", server: "Use {{name}}, with your access", lists: "The folders and servers you added are cleared",
+    localhost: "Connect to services on this Mac", memory: "Private memory isn't brought up, but it can be read", server: "Use {{name}}, with your access", lists: "The folders and servers you added are cleared", subsessions: "Start background tasks, with no more access than the group has",
   },
   older: {
     title: "Uses the old settings. Move it to change it here.", action: "Move…", running: "Moving…", confirmTitle: "Move “{{group}}” to the new settings?", same: "What it can do stays the same.", changes: "These change. The rest stays as it is.", confirm: "Move",

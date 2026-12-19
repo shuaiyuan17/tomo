@@ -32,6 +32,8 @@ export interface PolicySettings {
   outside: PolicyOutside;
   /** The MCP servers the group may use, as listed; `"all"` with an unsandboxed shell, which nothing holds back. */
   mcpServers: "all" | string[];
+  /** The group's own chat may start and manage sub-sessions, which work within the group's limits (permissions/group-policy.ts). */
+  subsessions: boolean;
 }
 
 /** One group's entry, as written: a preset, settings over it, or both. */
@@ -44,13 +46,14 @@ export interface GroupPolicyEntry {
   privateMemory?: PolicyPrivateMemory;
   outside?: PolicyOutside;
   mcpServers?: string[];
+  subsessions?: boolean;
   /** "Always allow" records by grant id. Provenance only; the paths in `files` are what counts. */
   grants?: Record<string, { path: string; access: "read" | "write"; requestId?: string; at?: string }>;
   /** Never in the file (its schema refuses it): set at a start when a deny could not be held (config-group-policies.ts). No shell, no file tools. */
   closed?: boolean;
 }
 
-const BOXED = { shell: "sandboxed", localhost: false, apps: false, privateMemory: "blocked", outside: "ask" } as const;
+const BOXED = { shell: "sandboxed", localhost: false, apps: false, privateMemory: "blocked", outside: "ask", subsessions: false } as const;
 const OPEN = { shell: "unsandboxed", localhost: true, apps: true, outside: "ask" } as const;
 
 /**
@@ -64,8 +67,8 @@ const OPEN = { shell: "unsandboxed", localhost: true, apps: true, outside: "ask"
 export const GROUP_POLICY_PRESETS: Readonly<Record<GroupPolicyPreset, Omit<PolicySettings, "files" | "mcpServers">>> = {
   sandboxed: BOXED,
   work: BOXED,
-  unsandboxed: { ...OPEN, privateMemory: "not-loaded" },
-  owner: { ...OPEN, privateMemory: "open" },
+  unsandboxed: { ...OPEN, privateMemory: "not-loaded", subsessions: false },
+  owner: { ...OPEN, privateMemory: "open", subsessions: true },
 };
 
 /** The entry's settings: its preset's, with what it sets itself on top. */
@@ -80,11 +83,12 @@ export function policySettings(entry: GroupPolicyEntry): PolicySettings {
     privateMemory: entry.privateMemory ?? base.privateMemory,
     outside: entry.outside ?? base.outside,
     mcpServers: shell === "unsandboxed" ? "all" : [...(entry.mcpServers ?? [])],
+    subsessions: entry.subsessions ?? base.subsessions,
   };
 }
 
 export type PolicySettingName =
-  | "preset" | "files.read" | "files.write" | "files.deny" | "shell" | "localhost" | "apps" | "privateMemory" | "outside" | "mcpServers";
+  | "preset" | "files.read" | "files.write" | "files.deny" | "shell" | "localhost" | "apps" | "privateMemory" | "outside" | "mcpServers" | "subsessions";
 
 export interface PolicyProblem {
   /** Stable: a UI can look up its own words by it. */
@@ -278,7 +282,7 @@ export function groupPolicyProblems(entry: GroupPolicyEntry, places: PolicyPlace
   const conflict = (code: string, a: PolicySettingName, b: PolicySettingName, message: string) => out.push({ code, settings: [a, b], message });
 
   if (entry.preset === "owner") {
-    const set = (["files", "shell", "localhost", "apps", "privateMemory", "outside", "mcpServers"] as const).find((name) => entry[name] !== undefined);
+    const set = (["files", "shell", "localhost", "apps", "privateMemory", "outside", "mcpServers", "subsessions"] as const).find((name) => entry[name] !== undefined);
     if (set) {
       const name: PolicySettingName = set === "files" ? "files.read" : set;
       return [{ code: "owner_alone", settings: ["preset", name],

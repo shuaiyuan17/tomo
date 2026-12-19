@@ -125,6 +125,16 @@ describe("cloud tasks: spawn", () => {
     expect(h.store.list()).toHaveLength(0);
   });
 
+  it("is the owner's, and an owner's equal group's: any other group gets local tasks only", () => {
+    const h = harness();
+    h.service.start();
+    expect(h.service.spawn("telegram:-100271", { title: "t", brief: "b", backend: "managed" }))
+      .toMatchObject({ ok: false, error: expect.stringContaining("owner's own conversation") });
+    expect(h.store.list()).toHaveLength(0);
+    (h.service as unknown as { deps: { ownerEquivalentScope(k: string): boolean } }).deps.ownerEquivalentScope = (k) => k === "telegram:-100271";
+    expect(h.service.spawn("telegram:-100271", { title: "t", brief: "b", backend: "managed" })).toMatchObject({ ok: true });
+  });
+
   it("task_spawn with backend managed needs a ready backend; whether the owner asked for it is the main session's call", async () => {
     const h = harness();
     h.service.start();

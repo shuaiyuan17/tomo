@@ -34,7 +34,8 @@ function working(then?: (turn: Turn, h: Harness) => void): TurnHandler {
   };
 }
 
-const spawn = (h: Harness, title = "Fix the bug", parentKey = "dm:owner") => spawnTask(h, { parentKey, title, brief: "Do the thing.", quote: ["please fix it"] });
+// A quote is the owner's words: a group (not the owner's equal) cannot give one (spawn refuses it).
+const spawn = (h: Harness, title = "Fix the bug", parentKey = "dm:owner") => spawnTask(h, { parentKey, title, brief: "Do the thing.", ...(parentKey.startsWith("dm:") ? { quote: ["please fix it"] } : {}) });
 
 /** A harness notice about a task, handed to the owning session as a pinned note. */
 const isNoticeNote = (n: string) => n.includes(MESSAGE_NOTE_MARKER) && /name="[^"]*:notice:/.test(n);

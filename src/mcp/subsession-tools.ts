@@ -15,7 +15,7 @@ import { scrubDeep } from "../credentials/redactor.js";
 
 /** The task_* tools a sub-session reports through (its own session only). */
 export const SUBSESSION_SELF_TOOL_NAMES = ["task_reply", "task_ask", "task_plan", "task_update", "task_checkpoint", "task_finish", "task_reopen", "task_status"] as const;
-/** The owning session's tools (the owner's DM only, for now). */
+/** The owning session's tools: the owner's DM, and a group's own chat that may have them (internal-server.ts). */
 export const SUBSESSION_OWNER_TOOL_NAMES = ["task_spawn", "task_status", "task_cancel", "task_message", "task_done", "task_needs_owner", "task_compact"] as const;
 /** Every task tool name, once: for the SDK's allowedTools. */
 export const SUBSESSION_TASK_TOOL_NAMES = [...new Set([...SUBSESSION_SELF_TOOL_NAMES, ...SUBSESSION_OWNER_TOOL_NAMES])];
@@ -316,12 +316,21 @@ export function buildTaskOwnerTools(deps: {
   ownerScope?: string;
   /** The `provider/model` ids a task may name, run on the OpenCode runtime (runtimes.opencode, while it is on). Empty or absent: none. */
   providerModels?: readonly string[];
+  /**
+   * The scope is a group's own chat that is not the owner's equal (`groupPolicies` `subsessions`):
+   * no message there is the owner's own (`quote` is refused), and only local tasks start.
+   */
+  groupScope?: boolean;
 }): RuntimeTool[] {
   const context = (name: string, scopeOverride?: string): { ok: true; s: SubsessionService; scope: string } | { ok: false; error: ReturnType<typeof fail> } => {
     const s = deps.service();
     if (!s || !s.available()) return { ok: false, error: fail(name, "sub-sessions are not enabled.") };
     const scope = scopeOverride ?? deps.scope();
-    if (!scope) return { ok: false, error: fail(name, "this turn cannot manage sub-sessions: it isn't the owner's private turn (a group steers it). Ask the owner to ask again in private.") };
+    if (!scope) {
+      return { ok: false, error: fail(name, deps.groupScope
+        ? "this turn cannot manage sub-sessions: they are not open to this group right now (its policy's subsessions setting is off), or another conversation has a part in this turn."
+        : "this turn cannot manage sub-sessions: it isn't the owner's private turn (a group steers it). Ask the owner to ask again in private.") };
+    }
     return { ok: true, s, scope };
   };
   /**
@@ -382,6 +391,11 @@ export function buildTaskOwnerTools(deps: {
         if (!c.ok) return c.error;
         const managed = backend === "managed";
         const acp = backend === "acp";
+        if (deps.groupScope) {
+          // What group members write is theirs, never the owner's words (the task would take a quote as the owner's).
+          if (quote?.length) return fail("task_spawn", "quote is only for the owner's own words, and in a group chat none of the messages count as that. Put what was asked into the brief, saying it is the group's request, and spawn again without quote.");
+          if (managed || acp) return fail("task_spawn", "a group's own chat starts local tasks only; cloud and agent CLI tasks are for the owner's own conversation.");
+        }
         if ((agent !== undefined || cwd !== undefined || read_only !== undefined) && !acp) return fail("task_spawn", "agent, cwd and read_only are only for backend \"acp\".");
         if (acp) {
           if ((budget_usd ?? repo ?? branch) !== undefined) return fail("task_spawn", "budget_usd, repo and branch are only for backend \"managed\".");

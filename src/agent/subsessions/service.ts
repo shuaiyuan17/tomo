@@ -1,6 +1,6 @@
 import { log } from "../../logger.js";
 import { ownerT, type OwnerText } from "../../i18n/index.js";
-import { isDmSessionKey, isTaskSessionKey, taskIdFromSessionKey } from "../../sessions/keys.js";
+import { isDmSessionKey, isGroupSessionKey, isTaskSessionKey, taskIdFromSessionKey } from "../../sessions/keys.js";
 import { isProviderModelId } from "../../runtime/model-ref.js";
 import { formatTomoEvent } from "../../tomo-event.js";
 import type { QuotaGateReading } from "../../usage/limits-log.js";
@@ -90,6 +90,9 @@ const QUOTA_RESUME_SLACK_MS = 60_000;
 const MAX_TIMER_MS = 2 ** 31 - 1;
 /** Default of `subsessions.quotaPauseAtPct`: at this share of the fuller quota window, a task's own turns pause for the owner. */
 export const QUOTA_PAUSE_PERCENT = 85;
+/** Open tasks one group may hold when it is not the owner's equal (`groupPolicies` `subsessions`); it never takes the last of `maxOpen` either. */
+export const GROUP_MAX_OPEN = 2;
+
 /** How much of each unanswered message a failure notice quotes. */
 const UNANSWERED_EXCERPT = 300;
 const UNANSWERED_MAX = 5;
@@ -547,6 +550,10 @@ export class SubsessionService {
     let managed: CreateTaskInput["managed"];
     let acp: CreateTaskInput["acp"];
     if (input.repo && input.backend !== "managed") return { ok: false, error: "A repository is only for a cloud task (backend \"managed\")." };
+    // No message of a group that is not the owner's equal is the owner's own words (task_spawn refuses it there too).
+    if (input.quote?.length && isGroupSessionKey(parentKey) && !this.deps.ownerEquivalentScope?.(parentKey)) {
+      return { ok: false, error: "A quote is the owner's own words, and no message of this group counts as that. Put what was asked into the brief instead." };
+    }
     if ((input.agent !== undefined || input.cwd !== undefined || input.readOnly !== undefined) && input.backend !== "acp") return { ok: false, error: "agent, cwd and read_only are only for an agent CLI task (backend \"acp\")." };
     if (input.backend === "acp") {
       if (!this.deps.acpBackend?.() || !this.deps.acpPlace) return { ok: false, error: "Agent CLI tasks are off: they need acp.enabled in the config." };
@@ -563,6 +570,8 @@ export class SubsessionService {
       acp = { agent: place.agent, cwd: place.cwd, ...(place.scratch ? { scratch: true } : {}), ...(place.readOnly ? { readOnly: true } : {}) };
     }
     if (input.backend === "managed") {
+      // Billed to the API key, and its repository work uses the owner's token: the owner's tasks (and an owner's equal's) only.
+      if (!isDmSessionKey(parentKey) && !this.deps.ownerEquivalentScope?.(parentKey)) return { ok: false, error: "A cloud task can only be started from the owner's own conversation." };
       const limits = this.deps.managedLimits?.();
       if (!limits || !this.deps.managedBackend?.()) {
         return { ok: false, error: "Cloud tasks are off: they need managedAgents.enabled in the config and an Anthropic API key in the keychain." };
@@ -583,9 +592,16 @@ export class SubsessionService {
         ...(input.repo ? { repo: { ...input.repo, ...(input.repo.access === "write" ? { pushBranch: (id: string) => pushBranchFor(id, input.title) } : {}) } } : {}),
       };
     }
-    const open = this.store.list().filter((t) => OPEN_STATUSES.has(t.status)).length;
+    const openTasks = this.store.list().filter((t) => OPEN_STATUSES.has(t.status));
+    const open = openTasks.length;
     if (open >= cfg.maxOpen) {
       return { ok: false, error: `${open} sub-sessions are already open (limit ${cfg.maxOpen}). Finish or cancel one first.` };
+    }
+    // A group that is not the owner's equal (`subsessions`) must not fill the slots the owner's own work needs.
+    if (isGroupSessionKey(parentKey) && !this.deps.ownerEquivalentScope?.(parentKey)) {
+      const own = openTasks.filter((t) => t.parentKey === parentKey).length;
+      if (own >= GROUP_MAX_OPEN) return { ok: false, error: `This group already has ${own} open sub-sessions (at most ${GROUP_MAX_OPEN} for a group). Finish or cancel one first.` };
+      if (open >= cfg.maxOpen - 1) return { ok: false, error: `${open} sub-sessions are already open, and the last slot (limit ${cfg.maxOpen}) is kept for the owner. Finish or cancel one first.` };
     }
     // A new id must not land on a task session the registry still links
     // (a lost table, say): the new task would resume that conversation's

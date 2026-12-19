@@ -177,7 +177,7 @@ function shapeProblems(error: { issues: ReadonlyArray<{ path: PropertyKey[]; mes
   return error.issues.map((i) => {
     const at = i.path.map(String);
     const name = at[0] === "files" ? `files.${at[1] === "write" || at[1] === "deny" ? at[1] : "read"}` as const
-      : (["shell", "localhost", "apps", "privateMemory", "outside", "mcpServers"] as const).find((n) => n === at[0]) ?? "preset";
+      : (["shell", "localhost", "apps", "privateMemory", "outside", "mcpServers", "subsessions"] as const).find((n) => n === at[0]) ?? "preset";
     return { code: "shape", settings: [name], message: `${at.join(".")}${at.length ? ": " : ""}${i.message}` };
   });
 }

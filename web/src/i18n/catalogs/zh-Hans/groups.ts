@@ -5,10 +5,10 @@ export const groups = {
   list: "群", choose: "选择群", unnamed: "没有名字的群", empty: "还没有群聊。", missing: "这个群已经不在了。",
   level: { heading: "权限", basic: "基本", mac: "整台电脑", me: "和我一样" },
   about: { basic: "只用自己的文件夹，和你在下面加的", mac: "能动任何文件和 App。私密记忆不主动给，但读得到", me: "没有限制，私密记忆也能看" },
-  row: { folders: "文件夹", servers: "MCP 服务器", ask: "不够时来问我", commands: "运行命令", localhost: "连本机服务", memory: "私密记忆", blocked: "始终不给看" },
+  row: { folders: "文件夹", servers: "MCP 服务器", ask: "不够时来问我", commands: "运行命令", localhost: "连本机服务", memory: "私密记忆", blocked: "始终不给看", subsessions: "后台任务" },
   hint: {
     servers: "用你的权限运行，不受这里的限制", ask: "关掉后，超出的请求直接拒绝", commands: "在沙箱里运行",
-    localhost: "比如本机的开发服务器", blocked: "在上面的文件夹里也不行",
+    localhost: "比如本机的开发服务器", blocked: "在上面的文件夹里也不行", subsessions: "群里可以派后台任务，权限不超过这个群",
   },
   more: "更多",
   access: { read: "只读", write: "可读写", label: "{{path}} 的权限" },
@@ -39,7 +39,7 @@ export const groups = {
   confirm: {
     title: "给“{{group}}”更多权限？", action: "确认",
     mac: "读写任何文件，操作 App", macMemory: "私密记忆不主动给，但读得到", me: "你能做的它都能做，包括看私密记忆", meRestart: "重启后生效",
-    localhost: "连接本机服务", memory: "私密记忆不主动给，但读得到", server: "以你的权限使用 {{name}}", lists: "加过的文件夹和服务器会清掉",
+    localhost: "连接本机服务", memory: "私密记忆不主动给，但读得到", server: "以你的权限使用 {{name}}", lists: "加过的文件夹和服务器会清掉", subsessions: "派后台任务，权限不超过这个群",
   },
   older: {
     title: "还在用旧设置，搬过来才能在这里改。", action: "搬过来…", running: "正在搬…", confirmTitle: "把“{{group}}”搬到新设置？", same: "它能做的事不变。", changes: "只有这些会变，其余照旧。", confirm: "搬过来",

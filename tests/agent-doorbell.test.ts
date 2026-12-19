@@ -499,6 +499,73 @@ describe("proactiveDelivery: app", () => {
     await agent.stop();
   });
 
+  it("sends nothing, records nothing and rings nothing for a send_message that is only NO_REPLY", async () => {
+    const { agent, tg, web } = await setup("app");
+    const pendingNotes = vi.spyOn(agent as unknown as { queuePendingNote(key: string, note: string): void }, "queuePendingNote");
+    const before = lastAssistant();
+
+    const result = await agent.sendToSession("owner", "  NO_REPLY\n");
+    await ringNow(agent);
+
+    expect(result).toMatchObject({ ok: true });
+    expect((result as { note?: string }).note).toContain("nothing was sent");
+    expect(tg.sent).toEqual([]);
+    expect(web.sent).toEqual([]);
+    expect(lastAssistant()).toEqual(before);
+    expect(pendingNotes).not.toHaveBeenCalled();
+    await agent.stop();
+  });
+
+  it("keeps a lone NO_REPLY a relay turn sends out of the conversation (a sub-session's message reaching the owner)", async () => {
+    // A task's task_reply wakes a silent task-relay turn on the owner's
+    // session; that turn's own text is dropped, so it speaks through
+    // send_message, which the doorbell routes to the app.
+    const { agent, tg } = await setup("app");
+    mockSdk.responseFn = async () => {
+      await agent.sendToSession("owner", "Progress: the sub-session is halfway.", OWNER_KEY);
+      await agent.sendToSession("owner", "NO_REPLY", OWNER_KEY);
+      return "NO_REPLY";
+    };
+
+    await (agent as unknown as { processContinuity(prompt: string, key: string, audiences: undefined, turnKind: string, usageSource: string): Promise<unknown> })
+      .processContinuity("a sub-session sent a message", OWNER_KEY, undefined, "relay", "task-relay");
+    await drainQueue(agent);
+    await ringNow(agent);
+
+    const messages = new SessionStore(mockConfig.sessionsDir, 50, mockConfig.sdkSessionsDir).get(OWNER_KEY).messages;
+    const routed = messages.filter((m) => m.role === "assistant" && (m as { channel?: string }).channel === "app").map((m) => m.content);
+    expect(routed).toEqual(["[proactive] Progress: the sub-session is halfway."]);
+    expect(tg.sent.map((m) => m.text)).toEqual([PING]);
+    await agent.stop();
+  });
+
+  it("records a delegated turn's progress block but not its closing NO_REPLY block (already so on the turn path)", async () => {
+    const { agent, tg } = await setup("app");
+    mockSdk.responseFn = () => ["Progress: half done.", "NO_REPLY"];
+
+    await expect(agent.delegateToSession("owner", "tell them how it is going", "task:s1")).resolves.toMatchObject({ ok: true });
+    await waitFor(() => expect(lastAssistant()).toMatchObject({ content: "Progress: half done.", channel: "app" }));
+    await drainQueue(agent);
+    await ringNow(agent);
+
+    expect(lastAssistant()).toMatchObject({ content: "Progress: half done.", channel: "app" });
+    expect(tg.sent.map((m) => m.text)).toEqual([PING]);
+    await agent.stop();
+  });
+
+  it("still routes a send_message that only mentions NO_REPLY or ends with it after real words", async () => {
+    const { agent, tg } = await setup("app");
+
+    await expect(agent.sendToSession("owner", "Progress: half the tests pass.\n\nNO_REPLY")).resolves.toMatchObject({ ok: true });
+    expect(lastAssistant()).toMatchObject({ content: "[proactive] Progress: half the tests pass.\n\nNO_REPLY", channel: "app" });
+    await expect(agent.sendToSession("owner", "The job answered NO_REPLY, so the group heard nothing.")).resolves.toMatchObject({ ok: true });
+    expect(lastAssistant()).toMatchObject({ content: "[proactive] The job answered NO_REPLY, so the group heard nothing.", channel: "app" });
+
+    await ringNow(agent);
+    expect(tg.sent.map((m) => m.text)).toEqual([PING]);
+    await agent.stop();
+  });
+
   it("sends a pending ping when Tomo stops", async () => {
     const { agent, tg } = await setup("app");
     await agent.sendToSession("owner", "report");
@@ -521,6 +588,18 @@ describe("proactiveDelivery: app-only", () => {
 
     expect(tg.sent).toEqual([]);
     expect(lastAssistant()).toMatchObject({ content: "[proactive] login expired", channel: "app" });
+    await agent.stop();
+  });
+
+  it("keeps a send_message that is only NO_REPLY out of the conversation, while a real one is recorded", async () => {
+    const { agent, tg } = await setup("app-only");
+
+    await agent.sendToSession("owner", "report: the build is green");
+    await agent.sendToSession("owner", "NO_REPLY");
+    await ringNow(agent);
+
+    expect(tg.sent).toEqual([]);
+    expect(lastAssistant()).toMatchObject({ content: "[proactive] report: the build is green", channel: "app" });
     await agent.stop();
   });
 });

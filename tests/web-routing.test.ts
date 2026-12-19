@@ -49,6 +49,24 @@ describe("web routing through the real Agent", () => {
     const catalog = new WebData({ ...mockConfig, owner: mockConfig.owner }).catalog();
     expect(catalog.sessions.find((s) => s.kind === "dm")?.stats).toMatchObject({ contextUsed: 5000, contextMax: 200000, contextEstimated: false });
   });
+  it("ships and records nothing of a closing bare NO_REPLY block, while the blocks before it are shown and kept", async () => {
+    mockSdk.responseFn = () => ["Reply to the question.", "Progress: the build is green.", "NO_REPLY"];
+    const requestId = randomUUID();
+    await web.receive({ requestId, text: "A web question" }); await drainQueue(agent);
+    expect(webBlocks().map((b) => b.text)).toEqual(["Reply to the question.", "Progress: the build is green."]);
+    const assistant = store().get("dm:owner").messages.filter((m) => m.role === "assistant");
+    expect(assistant).toEqual([expect.objectContaining({ content: "Reply to the question.\nProgress: the build is green.", channel: "web", requestId })]);
+    expect(web.request(requestId).state).toBe("completed");
+  });
+  it("keeps the literal NO_REPLY of a web turn that said nothing, and a reply that only mentions it", async () => {
+    mockSdk.responseFn = () => ["NO_REPLY"];
+    await web.receive({ requestId: randomUUID(), text: "Nothing to say?" }); await drainQueue(agent);
+    mockSdk.responseFn = () => ["It answered NO_REPLY, so nothing went out."];
+    await web.receive({ requestId: randomUUID(), text: "What happened?" }); await drainQueue(agent);
+    expect(webBlocks().map((b) => b.text)).toEqual(["It answered NO_REPLY, so nothing went out."]);
+    expect(store().get("dm:owner").messages.filter((m) => m.role === "assistant").map((m) => m.content))
+      .toEqual(["NO_REPLY", "It answered NO_REPLY, so nothing went out."]);
+  });
   it("stamps a message from Tomo for iOS as tomo-ios, one from the browser as web, on the same owner session", async () => {
     mockSdk.responseFn = () => ["ok"];
     const fromApp = randomUUID();
@@ -294,9 +312,11 @@ describe("web routing through the real Agent", () => {
     mockSdk.responseFn = () => "NO_REPLY";
     await web.receive({ requestId: randomUUID(), text: "second" }); await drainQueue(agent);
     expect(webBlocks()).toHaveLength(1);
-    // The transcript intentionally preserves the raw turn; only delivery
-    // filters silence. Web must not rewrite the session's existing policy.
-    expect(store().get("dm:owner").messages.filter((m) => m.role === "assistant").map((m) => m.content)).toEqual(["Visible block\nNO_REPLY", "NO_REPLY"]);
+    // The record holds what the blocks said: the closing NO_REPLY block went
+    // nowhere, so it is not recorded after the block that did (the web
+    // history reads this record). A turn that said nothing keeps its NO_REPLY.
+    // Decided in TurnRunner for every channel, not by the web.
+    expect(store().get("dm:owner").messages.filter((m) => m.role === "assistant").map((m) => m.content)).toEqual(["Visible block", "NO_REPLY"]);
   });
   it("does not retry a failed web delivery and records it MARKED undelivered, not as a clean reply", async () => {
     vi.spyOn(web, "send");

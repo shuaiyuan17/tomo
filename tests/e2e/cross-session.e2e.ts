@@ -30,7 +30,7 @@ vi.mock("@anthropic-ai/claude-agent-sdk", async (importOriginal) => {
 import { createSdkMcpServer, query, type Query, type SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import { config } from "../../src/config.js";
 import { sdkOptions } from "../../src/agent/sdk-options.js";
-import { subagentFromBefore } from "../../src/agent/cross-session-guard.js";
+import { subagentTranscriptExists } from "../../src/agent/cross-session-guard.js";
 import { sdkForceSummarizer } from "../../src/lcm/force-summarizer.js";
 
 type Step = [name: string, input: Record<string, unknown>] | (() => [name: string, input: Record<string, unknown>]);
@@ -145,7 +145,7 @@ function run(options: Record<string, unknown>): Session & { q: Query } {
 }
 
 /** A Tomo session, named so the other can address it. `withoutRefuse` drops the setting under test (the control case). */
-function tomoSession(name: string, { withoutRefuse = false, resume, fromBefore }: { withoutRefuse?: boolean; resume?: string; fromBefore?: (to: string) => string | undefined } = {}) {
+function tomoSession(name: string, { withoutRefuse = false, resume, fromBefore }: { withoutRefuse?: boolean; resume?: string; fromBefore?: (agentId: string) => boolean } = {}) {
   const internal = createSdkMcpServer({ name: "tomo-internal", version: "0.0.1", tools: [] });
   const options = sdkOptions(internal, resume, "claude-sonnet-4-6", { sessionKey: "dm:owner", ...(fromBefore ? { subagentFromBefore: fromBefore } : {}) }) as unknown as Record<string, unknown>;
   const settings = { ...(options.settings as Record<string, unknown>) };
@@ -163,7 +163,7 @@ function peerSession(name: string) {
 
 /** The CLI's one project folder under the test's config dir (it spells the workspace path its own way). */
 const projectDir = () => { const projects = join(home, "cfg", "projects"); return join(projects, readdirSync(projects)[0] ?? ""); };
-const NOT_SENT = "Not sent: SendMessage here reaches only a subagent this session started";
+const NOT_SENT = "Not sent: SendMessage here takes only the agentId of a subagent this session started";
 const agent = (script: string, more: Record<string, unknown> = {}): Step => ["Agent", { description: "x", prompt: `script=${script}`, subagent_type: "general-purpose", run_in_background: false, ...more }];
 /** The id the CLI gave the agent whose result is last in what `who` was sent. */
 const agentIdIn = (who: string) => [...last(who).matchAll(/agentId: (a[0-9a-f]+)/g)].at(-1)?.[1] ?? "none";
@@ -212,7 +212,8 @@ it("a Tomo session has no ListAgents, and its SendMessage reaches its own subage
   scripts.tout = [
     ["SendMessage", { to: "xs-peer-out", message: "xs-mark-outbound", summary: "x" }],
     agent("helper", { name: "helper" }),
-    ["SendMessage", { to: "helper", message: "xs-mark-own-subagent", summary: "x" }],
+    ["SendMessage", { to: "helper", message: "xs-mark-by-name", summary: "x" }],
+    () => ["SendMessage", { to: agentIdIn("tout"), message: "xs-mark-own-subagent", summary: "x" }],
   ];
   scripts.helper = [];
   await tomo.turn("script=tout go");
@@ -220,22 +221,30 @@ it("a Tomo session has no ListAgents, and its SendMessage reaches its own subage
   const tomoSide = bodies.filter((b) => b.who === "tout");
   expect(tomoSide.length).toBeGreaterThan(0);
   expect(tomoSide.every((b) => !JSON.parse(b.text).tools.includes("ListAgents"))).toBe(true);
-  expect(tomoSide.some((b) => b.text.includes(NOT_SENT))).toBe(true);
+  // The peer's name and the subagent's own name are both refused: only its id goes through.
+  expect(last("tout").split(NOT_SENT).length - 1).toBe(2);
+  expect(seen("helper", "xs-mark-by-name")).toBe(false);
   expect(await until(() => seen("pout", "xs-mark-outbound"), 80)).toBe(false);
 }, 60_000);
 
-it("a subagent named after another session: a message to that name goes to the subagent, never to the session", async () => {
+it("a subagent named after another session's address: a send to that name is refused, the session gets nothing", async () => {
   const peer = peerSession("xs-peer-name");
   await peer.turn("script=pname hello");
+  const peerId = peer.id();
+  expect(peerId).toMatch(/^[0-9a-f-]{36}$/);
   const tomo = tomoSession("xs-tomo-name");
   scripts.tname = [
-    agent("namesake", { name: "xs-peer-name" }),
-    ["SendMessage", { to: "xs-peer-name", message: "xs-mark-namesake", summary: "x" }],
+    agent("namesake", { name: peerId }),
+    ["SendMessage", { to: peerId, message: "xs-mark-by-session-id", summary: "x" }],
+    agent("namesake", { name: "xs-peer-name [3fa9c1]" }),
+    ["SendMessage", { to: "xs-peer-name [3fa9c1]", message: "xs-mark-by-ref", summary: "x" }],
+    ["SendMessage", { to: "xs-peer-name", message: "xs-mark-by-name", summary: "x" }],
   ];
   scripts.namesake = [];
   await tomo.turn("script=tname go");
-  expect(await until(() => seen("namesake", "xs-mark-namesake"))).toBe(true);
-  expect(await until(() => seen("pname", "xs-mark-namesake"), 80)).toBe(false);
+  expect(last("tname").split(NOT_SENT).length - 1).toBe(3);
+  expect(await until(() => seen("pname", "xs-mark-by-"), 80)).toBe(false);
+  expect(seen("namesake", "xs-mark-by-")).toBe(false);
 }, 60_000);
 
 it("a name with no resumable agent of its own behind it is refused: a failed Agent call, an Explore agent", async () => {
@@ -255,7 +264,7 @@ it("a name with no resumable agent of its own behind it is refused: a failed Age
   expect(await until(() => seen("pb", "xs-mark-"), 80)).toBe(false);
 }, 60_000);
 
-it("after a restart a subagent is resumed by its id (or its name on record); a new conversation has none of the old ones", async () => {
+it("after a restart a subagent is resumed by its id (never its name); a new conversation has none of the old ones", async () => {
   let tomo = tomoSession("xs-tomo-r1");
   scripts.tr = [agent("kept", { name: "kept" })];
   scripts.kept = [];
@@ -264,15 +273,16 @@ it("after a restart a subagent is resumed by its id (or its name on record); a n
   expect(id).toMatch(/^a[0-9a-f]+$/);
   const sid = tomo.id();
   await tomo.close();
-  const record = (name: string) => (name === "kept" ? [id] : []);
   // A new process on the same conversation.
-  tomo = tomoSession("xs-tomo-r2", { resume: sid, fromBefore: (to) => subagentFromBefore(projectDir(), sid, to, record) });
+  tomo = tomoSession("xs-tomo-r2", { resume: sid, fromBefore: (agentId) => subagentTranscriptExists(projectDir(), sid, agentId) });
   scripts.tr = [["SendMessage", { to: id, message: "xs-mark-by-id", summary: "x" }], ["SendMessage", { to: "kept", message: "xs-mark-by-name", summary: "x" }]];
   await tomo.turn("go on");
-  expect(await until(() => seen("kept", "xs-mark-by-id") && seen("kept", "xs-mark-by-name"))).toBe(true);
+  expect(await until(() => seen("kept", "xs-mark-by-id"))).toBe(true);
+  expect(last("tr")).toContain(NOT_SENT);
+  expect(seen("kept", "xs-mark-by-name")).toBe(false);
   await tomo.close();
-  // A new conversation (`/new`): the record still names the agent, its transcript is not in this conversation's folder.
-  const fresh = tomoSession("xs-tomo-r3", { fromBefore: (to) => subagentFromBefore(projectDir(), fresh.id(), to, record) });
+  // A new conversation (`/new`): the agent's transcript is not in this conversation's folder.
+  const fresh = tomoSession("xs-tomo-r3", { fromBefore: (agentId) => subagentTranscriptExists(projectDir(), fresh.id(), agentId) });
   scripts.tnew = [["SendMessage", { to: id, message: "xs-mark-stale-id", summary: "x" }], ["SendMessage", { to: "kept", message: "xs-mark-stale-name", summary: "x" }]];
   await fresh.turn("script=tnew go");
   expect(last("tnew").split(NOT_SENT).length - 1).toBe(2);

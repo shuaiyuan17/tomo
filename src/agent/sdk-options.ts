@@ -153,12 +153,12 @@ export interface SessionContext {
    */
   resumeGate?: (taskId: string) => string | null;
   /**
-   * The id of the session's subagent from before this process (a restart, a
-   * new CLI) that `to` (an id, or the name it was started with) stands for,
-   * or undefined. Asked by the SendMessage gate for a target this process has
-   * not seen (cross-session-guard.ts). Undefined: none is known from before.
+   * Is this agent id one of the session's resumable subagents from before
+   * this process (a restart, a new CLI)? Asked by the SendMessage gate for an
+   * id this process has not seen (cross-session-guard.ts). Undefined: none is
+   * known from before.
    */
-  subagentFromBefore?: (to: string) => string | undefined;
+  subagentFromBefore?: (agentId: string) => boolean;
   /**
    * Present on a sub-session (`task:` key) only. Its prompt is the fixed
    * sub-session prompt, not buildSystemPrompt(): no SOUL/AGENT/IDENTITY, no
@@ -714,7 +714,7 @@ export interface BuildHooksArgs {
    * (cross-session-guard.ts). Absent: the gate is not installed (sessionHookArgs
    * always gives it).
    */
-  crossSession?: { own: OwnSubagents; fromBefore?: (to: string) => string | undefined };
+  crossSession?: { own: OwnSubagents; fromBefore?: (agentId: string) => boolean };
   /** A sub-session: memory and the workspace prompt files are read-only to it. */
   subsessionMemoryGuard?: boolean;
   /** A sub-session: its subagents may not call its task_* tools. Also on for

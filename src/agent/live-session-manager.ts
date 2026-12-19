@@ -334,8 +334,8 @@ export interface LiveSessionManagerDeps {
   createInternalMcpServer(key: string): McpSdkServerConfigWithInstance;
   /** The resume cap's SendMessage gate for a session (see sdk-options resumeGate). Undefined ⇒ not installed. */
   resumeGate?: (key: string, taskId: string) => string | null;
-  /** The id of the key's subagent from an earlier process that `to` stands for (sdk-options subagentFromBefore). Undefined ⇒ none is known. */
-  subagentFromBefore?: (key: string, to: string) => string | undefined;
+  /** Is this agent id one of the key's resumable subagents from an earlier process (sdk-options subagentFromBefore)? Undefined ⇒ none is. */
+  subagentFromBefore?: (key: string, agentId: string) => boolean;
   /** External MCP servers with OAuth, authorize-URL forwarding bound to the key. */
   buildExternalMcpServers(key: string): Promise<Record<string, McpServerConfig>>;
   /**

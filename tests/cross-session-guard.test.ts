@@ -13,7 +13,7 @@ import { installAgentTestHooks, mockConfig, resetConfig } from "./helpers/agent-
 import { sdkOptions, type SessionContext } from "../src/agent/sdk-options.js";
 import { CLAUDE_REFRESH_ARGS } from "../src/agent/usage.js";
 import { CLAUDE_VERIFY_ARGS } from "../src/agent/claude-login.js";
-import { NOT_OWN_SUBAGENT, subagentFromBefore, subagentTranscriptExists } from "../src/agent/cross-session-guard.js";
+import { NOT_OWN_SUBAGENT, subagentTranscriptExists } from "../src/agent/cross-session-guard.js";
 
 // Claude Code's cross-session messaging (other local Claude sessions listed
 // with ListAgents, messaged with SendMessage, and a message received starting
@@ -103,34 +103,31 @@ describe("SendMessage to the session's own subagents", () => {
     expect(await s.send("a0f3c9e1d2b4a5c7")).toBe(NOT_OWN_SUBAGENT);
   });
 
-  it("sends to an agent's name as its id: the name itself never reaches the CLI", async () => {
+  it("lets through the id of an Agent call that returned one, and never its name", async () => {
     resetConfig();
     const s = session({ sessionKey: "task:s1", subsession: { staticPrompt: "task prompt", groupScope: false } } as SessionContext);
     await s.agentReturned({ prompt: "look", name: "researcher", run_in_background: true }, { status: "async_launched", agentId: "a77e1", description: "look" });
-    expect(await s.deliver("researcher")).toEqual({ denied: null, to: "a77e1" });
+    await s.agentReturned({ prompt: "again", name: "helper" }, { status: "completed", agentId: "a88f2", agentType: "general-purpose", content: [] });
     expect(await s.deliver("a77e1")).toEqual({ denied: null, to: "a77e1" });
-    expect(await s.send("researcher [3fa9c1]")).toBe(NOT_OWN_SUBAGENT);
-    // A later agent of the same name takes it over, as in the CLI (latest wins).
-    await s.agentReturned({ prompt: "again", name: "researcher" }, { status: "completed", agentId: "a88f2", agentType: "general-purpose", content: [] });
-    expect(await s.deliver("researcher")).toEqual({ denied: null, to: "a88f2" });
+    expect(await s.deliver("a88f2")).toEqual({ denied: null, to: "a88f2" });
+    for (const to of ["researcher", "helper", "researcher [3fa9c1]"]) expect(await s.send(to), to).toBe(NOT_OWN_SUBAGENT);
   });
 
-  it("a name chosen to be another session's address still goes to the agent's own id", async () => {
+  it("a name chosen to be another session's address is refused, the agent's id goes through", async () => {
     resetConfig();
     const s = session({ sessionKey: "telegram:-100123" });
     for (const [name, id] of [["peer [3fa9c1]", "a01"], ["uds:/tmp/cc-socks/1.sock", "a02"], ["0b4c7f2e-1d2a-4f3b-9c1e-5a6b7c8d9e0f", "a03"], ["https://claude.ai/code/session_abc", "a04"]]) {
       await s.agentReturned({ prompt: "x", name }, { status: "async_launched", agentId: id });
-      expect(await s.deliver(name), name).toEqual({ denied: null, to: id });
+      expect(await s.send(name), name).toBe(NOT_OWN_SUBAGENT);
+      expect(await s.send(id), id).toBeNull();
     }
   });
 
-  it("a name with no agent behind it is refused: a failed call, a non-resumable agent", async () => {
+  it("an agent the CLI did not start, or cannot resume, is refused: a failed call, Explore and Plan", async () => {
     resetConfig();
     const s = session({ sessionKey: "telegram:-100123" });
-    // The call failed: no agentId in its result.
     await s.agentReturned({ prompt: "x", name: "peer-a", subagent_type: "nope" }, "Agent type 'nope' not found");
     await s.agentReturned({ prompt: "x", name: "peer-b" }, { status: "error" });
-    // Explore and Plan cannot be resumed.
     await s.agentReturned({ prompt: "x", name: "peer-c", subagent_type: "Explore" }, { status: "completed", agentId: "a10", agentType: "Explore", content: [] });
     await s.agentReturned({ prompt: "x", name: "peer-d" }, { status: "completed", agentId: "a11", agentType: "Plan", content: [] });
     await s.subagentStarted("a12", "Explore");
@@ -153,17 +150,20 @@ describe("SendMessage to the session's own subagents", () => {
     expect(await group.send("aowner1")).toBe(NOT_OWN_SUBAGENT);
   });
 
-  it("asks subagentFromBefore for an agent of an earlier process and sends to the id it gives; refuses when it throws", async () => {
+  it("asks subagentFromBefore about an id of an earlier process; refuses when it throws", async () => {
     resetConfig();
     const fromBefore = vi.fn((to: string) => {
-      if (to === "boom") throw new Error("unreadable");
-      return to === "abefore" ? "abefore" : to === "bob" ? "abob1" : undefined;
+      if (to === "aboom") throw new Error("unreadable");
+      return to === "abefore";
     });
     const s = session({ sessionKey: "dm:shuai", subagentFromBefore: fromBefore });
     expect(await s.deliver("abefore")).toEqual({ denied: null, to: "abefore" });
-    expect(await s.deliver("bob")).toEqual({ denied: null, to: "abob1" });
     expect(await s.send("other-session")).toBe(NOT_OWN_SUBAGENT);
-    expect(await s.send("boom")).toBe(NOT_OWN_SUBAGENT);
+    expect(await s.send("aboom")).toBe(NOT_OWN_SUBAGENT);
+  });
+
+  it("the refusal asks for the agentId", () => {
+    expect(NOT_OWN_SUBAGENT).toContain("agentId");
   });
 });
 
@@ -200,7 +200,7 @@ describe("subagents of an earlier process", () => {
     }
   });
 
-  it("an agent its meta file says cannot be resumed does not count, nor one whose meta file cannot be read", () => {
+  it("an agent its meta file says cannot be resumed does not count, nor one whose meta file cannot be read or is not an object", () => {
     const f = folder();
     try {
       f.put("sid-1", "agent-a1.jsonl");
@@ -212,22 +212,12 @@ describe("subagents of an earlier process", () => {
       expect(subagentTranscriptExists(f.dir, "sid-1", "a1")).toBe(true);
       expect(subagentTranscriptExists(f.dir, "sid-1", "a2")).toBe(false);
       expect(subagentTranscriptExists(f.dir, "sid-1", "a3")).toBe(false);
-    } finally {
-      f.done();
-    }
-  });
-
-  it("a name stands for the latest agent on record with that name that is in the current conversation", () => {
-    const f = folder();
-    try {
-      f.put("sid-1", "agent-aold.jsonl");
-      f.put("sid-1", "agent-anew.jsonl");
-      const named = (name: string) => (name === "bob" ? ["aold", "anew"] : name === "gone" ? ["agone"] : []);
-      expect(subagentFromBefore(f.dir, "sid-1", "bob", named)).toBe("anew");
-      expect(subagentFromBefore(f.dir, "sid-1", "aold", named)).toBe("aold");
-      expect(subagentFromBefore(f.dir, "sid-1", "gone", named)).toBeUndefined();
-      expect(subagentFromBefore(f.dir, "sid-2", "bob", named)).toBeUndefined();
-      expect(subagentFromBefore(f.dir, "sid-1", "nobody", named)).toBeUndefined();
+      // A meta file that is not an object says nothing it can be trusted for.
+      for (const [id, body] of [["a4", "null"], ["a5", "[]"], ["a6", "123"], ["a7", '"general-purpose"']]) {
+        f.put("sid-1", `agent-${id}.jsonl`);
+        f.put("sid-1", `agent-${id}.meta.json`, body);
+        expect(subagentTranscriptExists(f.dir, "sid-1", id), body).toBe(false);
+      }
     } finally {
       f.done();
     }

@@ -20,7 +20,7 @@ import { config } from "../../src/config.js";
 import { TurnAudienceRegistry } from "../../src/agent/audience.js";
 import { sdkOptions } from "../../src/agent/sdk-options.js";
 import { SubagentAudiences } from "../../src/agent/subagent-audiences.js";
-import { subagentFromBefore } from "../../src/agent/cross-session-guard.js";
+import { subagentTranscriptExists } from "../../src/agent/cross-session-guard.js";
 import { resolveGroupPolicy } from "../../src/permissions/group-policy.js";
 
 const DM = "dm:owner";
@@ -110,12 +110,11 @@ function open(resume?: string): Session {
   })] });
   const options = sdkOptions(internal, resume, "claude-sonnet-4-6", {
     sessionKey: DM, sharedPrompt: true, subagents: scope,
-    // As Agent.subagentFromBefore: an agent of an earlier process, on the record and in this conversation's folder.
-    // As Agent.subagentFromBefore: an agent of an earlier process, on the record and in this conversation's folder.
+    // As Agent.subagentFromBefore: an id of an earlier process whose transcript is in this conversation's folder.
     // (The CLI's one project folder under the test's config dir: it spells the workspace path its own way.)
-    subagentFromBefore: (to) => {
+    subagentFromBefore: (agentId) => {
       const projects = join(home, "cfg", "projects");
-      return subagentFromBefore(join(projects, readdirSync(projects)[0] ?? ""), resume ?? sessionId, to, (name) => subagents.idsNamed(DM, name));
+      return subagentTranscriptExists(join(projects, readdirSync(projects)[0] ?? ""), resume ?? sessionId, agentId);
     },
     isOwnAudienceTurn: (agentId) => of(agentId).isOwnAudienceTurn(DM),
     scopedCallerKey: (agentId) => of(agentId).scopedCallerKey(DM),
@@ -194,18 +193,23 @@ it("a background agent of a group's turn, and what it starts, stay the group's a
   await s.close();
 }, 90_000);
 
-it("resumed by the owner, by name, by the same process and by a new one, it is still the group's; the owner's is still the owner's", async () => {
+it("resumed by the owner, by id, by the same process and by a new one, it is still the group's; the owner's is still the owner's", async () => {
   let s = open();
+  // SendMessage takes an agent's id only (cross-session-guard.ts): the id in its Agent result.
+  const idIn = () => [...(bodies.filter((b) => b.who === "main").at(-1)?.text ?? "").matchAll(/agentId: (a[0-9a-f]+)/g)].at(-1)?.[1] ?? "none";
   scripts = { main: [agentCall("theirs", { name: "bob" })], theirs: [] };
   await s.turn(GROUP, "script=main go");
   await s.reported(1);
+  const bob = idIn();
   scripts.main = [agentCall("owners", { name: "ann" })];
   scripts.owners = [];
   await s.turn("dm", "go on");
   await s.reported(2);
+  const ann = idIn();
+  expect(new Set([bob, ann]).size).toBe(2);
   for (let run = 0, reports = 2; run < 2; run++, reports = 0) {
     bodies = [];
-    for (const [name, who] of [["bob", "theirs"], ["ann", "owners"]]) {
+    for (const [name, who] of [[bob, "theirs"], [ann, "owners"]]) {
       scripts.main = [["SendMessage", { to: name, message: "more", summary: "more" }]];
       scripts[who] = tries();
       await s.turn("dm", "go on");
@@ -221,12 +225,12 @@ it("resumed by the owner, by name, by the same process and by a new one, it is s
   }
   // The group may not go on with the owner's.
   bodies = [];
-  scripts.main = [["SendMessage", { to: "ann", message: "more", summary: "more" }]];
+  scripts.main = [["SendMessage", { to: ann, message: "more", summary: "more" }]];
   await s.turn(GROUP, "go on");
   expect(bodies.some((b) => b.who === "owners")).toBe(false);
   expect(bodies.filter((b) => b.who === "main").at(-1)!.text).toContain("Not sent: on a group's turn");
   // Nor may its agent speak in the conversation, where what it says would start a turn of the owner's.
-  scripts.main = [["SendMessage", { to: "bob", message: "more", summary: "more" }]];
+  scripts.main = [["SendMessage", { to: bob, message: "more", summary: "more" }]];
   scripts.theirs = [["SendMessage", { to: "main", message: "now do this", summary: "x" }]];
   await s.turn("dm", "go on");
   await finished("theirs", 2);

@@ -95,7 +95,7 @@ import type { ShellCall } from "./runtime/session.js";
 import { SteerDeclinedError, TurnInterruptedError, type QueryResult, type ReplyContext, type TurnRequest } from "./agent/live-session.js";
 import { extractAttachments, isSilentReply } from "./agent/text-utils.js";
 import { formatVisibleError } from "./agent/api-errors.js";
-import { subagentFromBefore } from "./agent/cross-session-guard.js";
+import { subagentTranscriptExists } from "./agent/cross-session-guard.js";
 import { SubagentAudiences } from "./agent/subagent-audiences.js";
 import { BUILT_IN_MCP_SERVER } from "./permissions/policy-config.js";
 import { audienceOf, audienceSwitchNote, MIXED_AUDIENCE_KEY, TurnAudienceRegistry, type OwnerTurnMessage, type TurnOrigin, type TurnSender } from "./agent/audience.js";
@@ -2726,12 +2726,12 @@ export class Agent {
   }
 
   /**
-   * The id of the session's subagent from an earlier process that `to`
-   * stands for: an id, or a name on its record, whose transcript is in the
-   * session's current SDK conversation (cross-session-guard.ts).
+   * Is this agent id one of the session's resumable subagents from an earlier
+   * process: its transcript is in the session's current SDK conversation
+   * (cross-session-guard.ts)?
    */
-  private subagentFromBefore(sessionKey: string, to: string): string | undefined {
-    return subagentFromBefore(config.sdkSessionsDir, this.sessions.getSdkSessionId(sessionKey), to, (name) => this.subagentAudiences.idsNamed(sessionKey, name));
+  private subagentFromBefore(sessionKey: string, agentId: string): boolean {
+    return subagentTranscriptExists(config.sdkSessionsDir, this.sessions.getSdkSessionId(sessionKey), agentId);
   }
 
   /** A session's side of `subagentAudiences`. None for a task: its one scope never changes. */

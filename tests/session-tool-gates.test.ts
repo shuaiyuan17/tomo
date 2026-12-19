@@ -6,6 +6,7 @@ import { gatesOf, sessionToolGates } from "../src/agent/tool-gates.js";
 import { ALLOW, composeGates, deny, type GateDecision, type ToolGate } from "../src/runtime/tool-gate.js";
 import { opencodeToolCalls } from "../src/runtime/opencode/tool-call.js";
 import { config } from "../src/config.js";
+import { OwnSubagents } from "../src/agent/cross-session-guard.js";
 
 /**
  * The gate list another runtime is handed (`sessionToolGates`) is the Claude
@@ -32,6 +33,7 @@ const CHAT: BuildHooksArgs = {
   spawnDenial: () => null,
   onCompacted: () => {},
   resumeGate: (taskId: string) => (taskId === "capped" ? "resume cap reached" : null),
+  crossSession: { own: new OwnSubagents() },
   memoryStoreGuard: () => "enforce",
 } as unknown as BuildHooksArgs;
 
@@ -92,13 +94,13 @@ describe("gateBehind", () => {
 describe("sessionToolGates", () => {
   it("a fully loaded chat session: the gates of the Claude path, in its order, private memory last", () => {
     expect(sessionToolGates(CHAT).map((gate) => gate.name)).toEqual([
-      "agent-profile", "background-launch", "resume", "todo-store", "db", "memory-store", "private-memory",
+      "agent-profile", "background-launch", "resume", "cross-session", "todo-store", "db", "memory-store", "private-memory",
     ]);
   });
 
   it("a fully loaded sub-session: the same, with its own memory and task-tool gates", () => {
     expect(sessionToolGates(TASK).map((gate) => gate.name)).toEqual([
-      "agent-profile", "background-launch", "resume", "todo-store", "db", "subsession-memory", "subagent-task-tools", "private-memory",
+      "agent-profile", "background-launch", "resume", "cross-session", "todo-store", "db", "subsession-memory", "subagent-task-tools", "private-memory",
     ]);
   });
 
@@ -118,7 +120,7 @@ describe("sessionToolGates", () => {
     if (args.privateMemoryBar) expect(gates.at(-1)!.name).toBe(PRIVATE_MEMORY_GATE);
   });
 
-  it.each(KINDS)("%s: each entry carries its hook entry's matcher, and only the resume gate has one", (_label, args) => {
+  it.each(KINDS)("%s: each entry carries its hook entry's matcher, and only the SendMessage gates have one", (_label, args) => {
     const gates = sessionToolGates(args);
     const installed = gateBacked(args);
     gates.forEach((gate, at) => {
@@ -126,7 +128,10 @@ describe("sessionToolGates", () => {
       expect(gate.matcher, gate.name).toBe(entry.matcher);
       expect("matcher" in gate, gate.name).toBe(entry.matcher !== undefined);
     });
-    expect(gates.filter((gate) => gate.matcher !== undefined).map((gate) => [gate.name, gate.matcher])).toEqual(args.resumeGate ? [["resume", "SendMessage"]] : []);
+    expect(gates.filter((gate) => gate.matcher !== undefined).map((gate) => [gate.name, gate.matcher])).toEqual([
+      ...(args.resumeGate ? [["resume", "SendMessage"]] : []),
+      ...(args.crossSession ? [["cross-session", "SendMessage"]] : []),
+    ]);
   });
 
   it("the gates are the very closures behind the installed hooks", () => {

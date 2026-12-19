@@ -36,7 +36,7 @@ const prompts = (key: string) => mockSdk.promptsBySession.filter((p) => p.sessio
 const messageNotes = (agent: Agent, key: string) => peekPendingNotes(agent, key).filter((n) => n.includes('<tomo-event type="subsession-message"'));
 
 type RetryInternals = {
-  processContinuity: (...args: unknown[]) => Promise<unknown>;
+  backgroundTurns: { processContinuity: (...args: unknown[]) => Promise<unknown> };
   subsessions: { deps: { queuePendingNote(k: string, n: string): boolean; messageWake(k: string): void } };
   wakes: { retry: { timerApi: BackoffTimers } };
 };
@@ -177,7 +177,7 @@ describe("via-main through the Agent", () => {
     mockSdk.responseFn = () => "NO_REPLY";
     const internals = retryInternals(agent);
     const retries = interceptRetryTimers(agent);
-    const turn = vi.spyOn(internals, "processContinuity").mockRejectedValueOnce(new Error("API down"));
+    const turn = vi.spyOn(internals.backgroundTurns, "processContinuity").mockRejectedValueOnce(new Error("API down"));
     internals.subsessions.deps.queuePendingNote("dm:alex", formatTomoEvent("subsession-message", "RETRY-ME", { name: "s1:notify:x" }));
     internals.subsessions.deps.messageWake("dm:alex");
     await waitFor(() => expect(retries).toHaveLength(1));
@@ -198,7 +198,7 @@ describe("via-main through the Agent", () => {
     const internals = retryInternals(agent);
     const retries = interceptRetryTimers(agent);
     const failures = 8;
-    const turn = vi.spyOn(internals, "processContinuity");
+    const turn = vi.spyOn(internals.backgroundTurns, "processContinuity");
     for (let i = 0; i < failures; i++) turn.mockRejectedValueOnce(new Error("API down"));
     internals.subsessions.deps.queuePendingNote("dm:alex", formatTomoEvent("subsession-message", "PERSIST", { name: "s1:notify:p" }));
     internals.subsessions.deps.messageWake("dm:alex");
@@ -224,7 +224,7 @@ describe("via-main through the Agent", () => {
     mockSdk.responseFn = () => "NO_REPLY";
     const internals = retryInternals(agent);
     const retries = interceptRetryTimers(agent);
-    const turn = vi.spyOn(internals, "processContinuity").mockRejectedValueOnce(new Error("API down")).mockRejectedValueOnce(new Error("API down"));
+    const turn = vi.spyOn(internals.backgroundTurns, "processContinuity").mockRejectedValueOnce(new Error("API down")).mockRejectedValueOnce(new Error("API down"));
     internals.subsessions.deps.queuePendingNote("dm:alex", formatTomoEvent("subsession-message", "ONE", { name: "s1:notify:1" }));
     internals.subsessions.deps.messageWake("dm:alex");
     await waitFor(() => expect(retries).toHaveLength(1));
@@ -245,7 +245,7 @@ describe("via-main through the Agent", () => {
     mockSdk.responseFn = () => "NO_REPLY";
     const internals = retryInternals(agent);
     const retries = interceptRetryTimers(agent);
-    const turn = vi.spyOn(internals, "processContinuity").mockRejectedValueOnce(new Error("API down")).mockRejectedValueOnce(new Error("API down"));
+    const turn = vi.spyOn(internals.backgroundTurns, "processContinuity").mockRejectedValueOnce(new Error("API down")).mockRejectedValueOnce(new Error("API down"));
     internals.subsessions.deps.queuePendingNote("dm:alex", formatTomoEvent("subsession-message", "FIRST", { name: "s1:notify:a" }));
     internals.subsessions.deps.messageWake("dm:alex");
     await waitFor(() => expect(retries).toHaveLength(1));
@@ -268,7 +268,7 @@ describe("via-main through the Agent", () => {
     mockSdk.responseFn = () => "NO_REPLY";
     const internals = retryInternals(agent);
     const retries = interceptRetryTimers(agent);
-    vi.spyOn(internals, "processContinuity").mockRejectedValueOnce(new Error("API down"));
+    vi.spyOn(internals.backgroundTurns, "processContinuity").mockRejectedValueOnce(new Error("API down"));
     internals.subsessions.deps.queuePendingNote("dm:alex", formatTomoEvent("subsession-message", "STOPPED", { name: "s1:notify:s" }));
     internals.subsessions.deps.messageWake("dm:alex");
     await waitFor(() => expect(retries).toHaveLength(1));
@@ -291,9 +291,9 @@ const reportNotes = (agent: Agent, key: string) => peekPendingNotes(agent, key).
 /** Spawns a task on dm:alex whose first turn finishes it; the owning session's turns fail `fails` times first. */
 function finishOnFirstTurn(agent: Agent, fails: number): ReturnType<typeof vi.spyOn> {
   const internals = retryInternals(agent);
-  const original = internals.processContinuity.bind(agent);
+  const original = internals.backgroundTurns.processContinuity.bind(internals.backgroundTurns);
   let left = fails;
-  const turn = vi.spyOn(internals, "processContinuity").mockImplementation((...args: unknown[]) =>
+  const turn = vi.spyOn(internals.backgroundTurns, "processContinuity").mockImplementation((...args: unknown[]) =>
     args[1] === "dm:alex" && left-- > 0 ? Promise.reject(new Error("API down")) : original(...args));
   mockSdk.responseFn = (text) => {
     if (text.includes("subsession-start")) agent.subsessions!.finish("task:s1", "REPORT-BODY");

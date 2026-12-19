@@ -1224,7 +1224,10 @@ describe("coalesced batch", () => {
 describe("the stamp's sender zone", () => {
   // Resolving a zone from the people registry is pinned end to end in
   // people-timezone-envelope.test.ts; here only which zone the turn carries.
-  const zoneByText = (agent: AgentInstance) => vi.spyOn(agent as unknown as { senderTimeZone(c: unknown, m: IncomingMessage): string | undefined }, "senderTimeZone")
+  const zoneByText = (agent: AgentInstance) => vi.spyOn(
+    (agent as unknown as { inboundTurns: { senderTimeZone(c: unknown, m: IncomingMessage): string | undefined } }).inboundTurns,
+    "senderTimeZone",
+  )
     .mockImplementation((_c, m) => (m.text.includes("TOKYO") ? "Asia/Tokyo" : m.text.includes("PARIS") ? "Europe/Paris" : undefined));
 
   it("a single message carries its sender's zone", async () => {

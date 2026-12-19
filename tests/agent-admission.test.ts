@@ -218,7 +218,7 @@ describe("owner-only private delivery", () => {
     store.setSdkSessionId("dm:sam", "sdk-former-identity");
     store.setReplyTarget("dm:sam", { channelName: "telegram", chatId: "222" });
     const agent = new Agent();
-    const resolve = (key: string) => (agent as unknown as { resolvePrivateReplyTarget(k: string): unknown }).resolvePrivateReplyTarget(key);
+    const resolve = (key: string) => (agent as unknown as { deliveryRouting: { resolvePrivateReplyTarget(k: string): unknown } }).deliveryRouting.resolvePrivateReplyTarget(key);
     const owner = { channelName: "telegram", chatId: "12345" };
     expect(resolve("telegram:99999")).toEqual(owner);
     expect(resolve("dm:sam")).toEqual(owner);

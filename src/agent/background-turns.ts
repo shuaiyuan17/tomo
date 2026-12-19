@@ -1,0 +1,581 @@
+import type { Channel } from "../channels/types.js";
+import { config } from "../config.js";
+import { CONTINUITY_DELIVERY_NOTE } from "../continuity-defaults.js";
+import { shortErrorMessage } from "../error-text.js";
+import { ownerT, type OwnerText } from "../i18n/index.js";
+import { log } from "../logger.js";
+import { isOwnerHandle } from "../owner.js";
+import { groupSpending } from "../permissions/group-policy.js";
+import type { GroupSandboxReload } from "../permissions/sandbox-reload.js";
+import type { OwnerRouter } from "../router.js";
+import type { SessionStore } from "../sessions/index.js";
+import { isDmSessionKey, isGroupSessionKey, isTaskSessionKey, parseRawSessionKey } from "../sessions/keys.js";
+import { appendToTomoEventBody, formatTomoEvent } from "../tomo-event.js";
+import { triggerSnippet, type UsageSource } from "../usage/ledger.js";
+import type { CronTurnOptions } from "./agent-turn-types.js";
+import { formatVisibleError } from "./api-errors.js";
+import { createOrderedBlockTranscript } from "./block-transcript.js";
+import type {
+  BackgroundTurn,
+  DeferredBackground,
+  DeferredGroupTurns,
+  TurnEnd,
+  WaitingTurn,
+} from "./deferred-group-turns.js";
+import { deliveredEntry, failedDeliveryEntry, isAgentErrorResponse, type DeliveryPipeline } from "./delivery-pipeline.js";
+import type { DeliveryRouting } from "./delivery-routing.js";
+import { Doorbell } from "./doorbell.js";
+import type { GroupBudget } from "./group-budget.js";
+import { buildSummonReminder } from "./inbound-turns.js";
+import { TurnInterruptedError, type TurnRequest } from "./live-session.js";
+import { UNDELIVERED_REPLY_TURN_END_NOTICE } from "./sdk-options.js";
+import type { SessionAccess } from "./session-access.js";
+import type { SubsessionService } from "./subsessions/service.js";
+import { isSilentReply } from "./text-utils.js";
+import type { OwnerNoticeTarget, ShutdownTurnEnd, TurnRunner, TurnSpec } from "./turn-runner.js";
+import type { TurnScope } from "./turn-scope.js";
+
+/** A summoned group's restart notice, as it is stored while it waits for the owner's session. */
+function restartBackgroundTurn(prompt: string, audiences: string[]): BackgroundTurn {
+  return { via: "restart", prompt, audiences, what: `a restart notice: ${triggerSnippet(prompt) ?? "no text"}` };
+}
+
+/** The boolean outcome of a background turn, waiting if it was deferred. */
+export function turnOutcome(end: TurnEnd): boolean | Promise<boolean> {
+  return typeof end === "boolean" ? end : end.deferred;
+}
+
+export interface BackgroundTurnsDeps {
+  scope: TurnScope;
+  access: SessionAccess;
+  routing: DeliveryRouting;
+  turnRunner: Pick<TurnRunner, "runTurn">;
+  delivery: DeliveryPipeline;
+  router: Pick<OwnerRouter, "ownerSessionKey" | "sessionReplyTarget">;
+  sessions: Pick<SessionStore, "hasEverHadEntry" | "listActiveEntries">;
+  deferredTurns: Pick<DeferredGroupTurns, "reserve" | "add" | "place" | "mustWait" | "ran" | "drop">;
+  groupBudget: GroupBudget;
+  sandboxReload: Pick<GroupSandboxReload, "refresh">;
+  subsessions: () => Pick<SubsessionService, "onCronFire" | "onBackgroundReport" | "onBackgroundTurnFailed"> | undefined;
+  enqueueForSession: <T>(key: string, task: () => Promise<T>) => Promise<T>;
+  summonedDmKeyForGroupSession: (sessionKey: string) => string | undefined;
+  firstChannel: () => Channel | undefined;
+  getChannel: (name: string) => Channel | undefined;
+  maybeNudgeCompact: (key: string) => void;
+  ownerNoticeTarget: (sessionKey: string, turnKind: OwnerText, groupKey?: string) => OwnerNoticeTarget | undefined;
+  reportSuppressedError: (sessionKey: string, target: OwnerNoticeTarget, detail: string) => void;
+}
+
+/**
+ * Orchestrates non-user-initiated turns: cron / scheduled jobs, delegates,
+ * continuity heartbeats, restart notices, undelivered-reply restatements,
+ * unowned SDK background task reports, and deferred group background turns.
+ */
+export class BackgroundTurns {
+  constructor(private readonly deps: BackgroundTurnsDeps) {}
+
+  /** Handle a cron-triggered message (queued per session key). Never rejects. */
+  async handleCronMessage(message: string, sessionKey: string, options: CronTurnOptions = {}): Promise<boolean> {
+    if (isTaskSessionKey(sessionKey)) return this.deps.subsessions()?.onCronFire(sessionKey, message) ?? false;
+    if (options.jobId !== undefined && isGroupSessionKey(sessionKey) && this.overBudget(sessionKey)) {
+      log.info({ sessionKey, jobId: options.jobId }, "Group's scheduled job skipped: its daily budget is used up");
+      return true;
+    }
+    return this.enqueueCronTurn(sessionKey, message, options)
+      .then(turnOutcome)
+      .catch((err) => {
+        log.error({ err, sessionKey }, "Cron message failed in queue");
+        return false;
+      });
+  }
+
+  /** Handle a continuity heartbeat — runs on the first active DM session (queued). */
+  async handleContinuity(prompt: string): Promise<void> {
+    const dmKey = this.deps.router.ownerSessionKey();
+    let key: string;
+
+    if (dmKey) {
+      key = dmKey;
+    } else {
+      const channel = this.deps.firstChannel();
+      if (!channel) { log.warn("Continuity: no channel available"); return; }
+      const chatId = this.deps.routing.findLastChatId(channel.name);
+      if (!chatId) { log.debug("Continuity: no active session, skipping"); return; }
+      key = `${channel.name}:${chatId}`;
+    }
+
+    return this.deps.enqueueForSession(key, () => this.processContinuity(prompt, key, undefined, ownerT("notices")("suppressed.turn.heartbeat"), "heartbeat"))
+      .then(() => {})
+      .catch((err) => {
+        log.error({ err, sessionKey: key }, "Continuity failed in queue");
+      });
+  }
+
+  /** Deliver a restart notice to the session that initiated the restart. */
+  handleRestartForSession(prompt: string, sessionKey: string): Promise<void> {
+    if (isTaskSessionKey(sessionKey)) {
+      log.info({ sessionKey }, "Restart reason from a sub-session; the sub-session service handles its recovery");
+      return Promise.resolve();
+    }
+    const known = this.deps.sessions.listActiveEntries().some((e) => e.channelKey === sessionKey);
+    if (!known) {
+      log.warn({ sessionKey }, "Restart reason attributed to unknown session; dropping instead of rerouting");
+      return Promise.resolve();
+    }
+
+    const summonedKey = this.deps.summonedDmKeyForGroupSession(sessionKey);
+    const targetKey = summonedKey ?? sessionKey;
+    let routedPrompt = prompt;
+    if (summonedKey) {
+      const parsed = parseRawSessionKey(sessionKey)!;
+      routedPrompt = `${prompt}\n${buildSummonReminder([`${parsed.channelName}:${parsed.chatId}`])}`;
+      log.info({ from: sessionKey, to: summonedKey }, "Group restart notice handed to active summoned session");
+    }
+
+    const audiences = summonedKey ? [sessionKey] : undefined;
+    const rowId = audiences ? this.deps.deferredTurns.reserve(targetKey, restartBackgroundTurn(routedPrompt, audiences)) : undefined;
+    return this.deps.enqueueForSession(targetKey, () => this.processContinuity(
+      routedPrompt,
+      targetKey,
+      audiences,
+      ownerT("notices")("suppressed.turn.restart"),
+      "restart",
+      undefined,
+      rowId !== undefined ? { rowId } : undefined,
+    ))
+      .then(() => {})
+      .catch((err) => {
+        log.error({ err, sessionKey: targetKey }, "Restart notice failed in queue");
+      });
+  }
+
+  /** Run a silent continuity turn (heartbeat, task relay, interrupted-agent notice, restart). */
+  async processContinuity(
+    prompt: string,
+    key: string,
+    audiences: string[] | undefined,
+    turnKind: OwnerText,
+    usageSource: UsageSource,
+    /** `task-relay`: the one task the turn is for, when there is one. */
+    taskId?: string,
+    /** A summoned group's restart notice that already waited for the owner's session. */
+    waiting?: WaitingTurn,
+  ): Promise<TurnEnd> {
+    if (audiences?.some((a) => isGroupSessionKey(a))) {
+      return this.runGroupBackgroundTurn(
+        key,
+        restartBackgroundTurn(prompt, audiences),
+        { run: (again) => this.processContinuity(prompt, key, audiences, turnKind, usageSource, taskId, again) },
+        waiting,
+        (hooks) => this.runContinuity(prompt, key, audiences, turnKind, usageSource, taskId, hooks),
+      );
+    }
+    return this.runContinuity(prompt, key, audiences, turnKind, usageSource, taskId);
+  }
+
+  /** A background turn a previous run left waiting. */
+  runStoredBackgroundTurn(key: string, turn: BackgroundTurn, waiting: WaitingTurn): Promise<TurnEnd> {
+    if (turn.via === "restart") {
+      return this.processContinuity(turn.prompt, key, turn.audiences, ownerT("notices")("suppressed.turn.restart"), "restart", undefined, waiting);
+    }
+    return this.processCronMessage(turn.prompt, key, {
+      audiences: turn.audiences,
+      ...(turn.usageSource ? { usageSource: turn.usageSource } : {}),
+      ...(turn.showTyping !== undefined ? { showTyping: turn.showTyping } : {}),
+      ...(turn.suppressDelivery !== undefined ? { suppressDelivery: turn.suppressDelivery } : {}),
+      ...(turn.deliveryTarget ? { deliveryTarget: turn.deliveryTarget } : {}),
+    }, waiting);
+  }
+
+  /** Follow-up turn when a reply was written in a thinking block under `showThinking: false`. */
+  restateUndeliveredReply(sessionKey: string, target: { channel: Channel; chatId: string } | undefined): void {
+    const nudge = formatTomoEvent("undelivered-reply", UNDELIVERED_REPLY_TURN_END_NOTICE);
+    this.handleCronMessage(nudge, sessionKey, {
+      showTyping: false,
+      restate: true,
+      ...(target && !Doorbell.isRouted(target.channel) ? { deliveryTarget: { channelName: target.channel.name, chatId: target.chatId } } : {}),
+    }).catch((err) => {
+      log.error({ err, sessionKey }, "restate turn failed to queue");
+    });
+  }
+
+  /** TurnRequest for an SDK-initiated background turn (subagent completion). */
+  createUnownedTurnRequest(key: string): TurnRequest | undefined {
+    if (isTaskSessionKey(key)) return this.createTaskBackgroundRequest(key);
+    const resolved = this.deps.routing.resolveDeliveryTargetForSession(key, "Background task");
+    if (!resolved) return undefined;
+    // Nobody's message started it: proactive (agent/doorbell.ts).
+    const target = this.deps.routing.routeProactive(key, resolved);
+    const endRouted = Doorbell.isRouted(target.channel) ? this.deps.routing.beginRoutedTurn(key) : undefined;
+    // Nobody sent it either: no sole sender while it runs (passSender).
+    const unsentId = this.deps.scope.turnAudiences.beginUnsent(key);
+
+    const { channel, chatId } = target;
+    const stopTyping = this.deps.routing.startTurnTyping(channel, chatId, this.deps.routing.isPassiveReplyTarget(channel.name, chatId));
+    let settled = false;
+    const sender = this.deps.delivery.createBlockSender(channel, chatId, {
+      blockPrivateMedia: () => this.deps.access.isPrivateMemoryBarred(key),
+      attachmentBarred: (path) => this.deps.access.isAttachmentBarred(key, path),
+    });
+    const transcript = createOrderedBlockTranscript((entry) => {
+      this.deps.routing.appendAssistantRecord(key, entry, channel.name);
+    });
+
+    const stop = async () => {
+      endRouted?.();
+      this.deps.scope.turnAudiences.endUnsent(key, unsentId);
+      try {
+        await stopTyping({ clear: true });
+      } catch (err) {
+        log.warn({ err, key, channel: channel.name }, "Background task typing cleanup failed");
+      }
+    };
+
+    return {
+      onBlock: async (block, outgoing = block) => {
+        if (isAgentErrorResponse(block) || isSilentReply(block)) return;
+        const slot = transcript.reserve(block);
+        try {
+          const receipt = await sender.deliver(outgoing);
+          slot.settle(deliveredEntry(block, receipt));
+        } catch (err) {
+          log.error({ err, key }, "Background task block delivery failed");
+          slot.settle(failedDeliveryEntry(block, err));
+        }
+      },
+      onBlockAbandoned: () => transcript.abandonOldest(),
+      resolve: async (response) => {
+        if (settled) return;
+        settled = true;
+        try {
+          this.deps.maybeNudgeCompact(key);
+          log.info({ channel: channel.name, session: key }, "Tomo: %s", response);
+          if (isAgentErrorResponse(response)) {
+            await this.deps.delivery.deliverResponse(key, channel, chatId, response);
+            if (Doorbell.isRouted(channel)) this.deps.routing.appendAssistantRecord(key, formatVisibleError("reply", response), channel.name);
+          }
+        } catch (err) {
+          log.error({ err, key }, "Background task response delivery failed");
+        } finally {
+          await stop();
+        }
+      },
+      reject: async (err) => {
+        if (settled) return;
+        settled = true;
+        try {
+          log.error({ err, key }, "Background task turn failed");
+          if (!(err instanceof TurnInterruptedError)) {
+            const noticeTarget = this.deps.ownerNoticeTarget(key, ownerT("notices")("suppressed.turn.backgroundTask"));
+            if (noticeTarget) this.deps.reportSuppressedError(key, noticeTarget, shortErrorMessage(err));
+          }
+        } finally {
+          await stop();
+        }
+      },
+    };
+  }
+
+  private createTaskBackgroundRequest(key: string): TurnRequest {
+    let settled = false;
+    return {
+      onBlock: async () => {},
+      onBlockAbandoned: () => {},
+      resolve: async () => {
+        if (settled) return;
+        settled = true;
+        log.info({ session: key }, "Sub-session background turn ended");
+        this.deps.subsessions()?.onBackgroundReport(key);
+      },
+      reject: async (err) => {
+        if (settled) return;
+        settled = true;
+        if (!(err instanceof TurnInterruptedError)) log.error({ err, key }, "Sub-session background turn failed");
+        this.deps.subsessions()?.onBackgroundTurnFailed(key);
+      },
+    };
+  }
+
+  /** Is the group past its daily cap (or is its spend unreadable)? */
+  private overBudget(key: string): boolean {
+    this.deps.sandboxReload.refresh();
+    const { dailyUsd } = groupSpending(key, config);
+    if (dailyUsd === undefined) return false;
+    const spent = this.deps.groupBudget.spentToday(key);
+    return spent === null || spent >= dailyUsd;
+  }
+
+  private ownerKeyForRawOwnerSession(sessionKey: string): string | undefined {
+    const parsed = parseRawSessionKey(sessionKey);
+    const owner = config.owner;
+    const ownerKey = this.deps.router.ownerSessionKey();
+    if (!parsed || !owner || !ownerKey) return undefined;
+    if (!isOwnerHandle(owner, parsed.channelName, parsed.chatId)) return undefined;
+    return this.deps.sessions.hasEverHadEntry(ownerKey) ? ownerKey : undefined;
+  }
+
+  private async processCronMessage(message: string, sessionKey: string, options: CronTurnOptions, waiting?: WaitingTurn): Promise<TurnEnd> {
+    const adoptedKey = this.ownerKeyForRawOwnerSession(sessionKey);
+    if (adoptedKey) {
+      log.info({ from: sessionKey, to: adoptedKey }, "Background turn on a raw owner key handed to the owner session");
+      const handoff = this.deps.enqueueForSession(adoptedKey, () => this.processCronMessage(message, adoptedKey, options));
+      if (options.waitForHandoff) {
+        return handoff.catch((err) => {
+          log.error({ err, sessionKey: adoptedKey }, "Owner background turn failed in queue");
+          return false;
+        });
+      }
+      handoff.catch((err) => { log.error({ err, sessionKey: adoptedKey }, "Owner background turn failed in queue"); });
+      return true;
+    }
+    const summonedKey = this.deps.summonedDmKeyForGroupSession(sessionKey);
+    if (summonedKey) {
+      const parsed = parseRawSessionKey(sessionKey)!;
+      const prompt = `${message}\n${buildSummonReminder([`${parsed.channelName}:${parsed.chatId}`])}`;
+      log.info({ from: sessionKey, to: summonedKey }, "Group background turn handed to active summoned session");
+      const handoff = this.enqueueCronTurn(summonedKey, prompt, {
+        ...options,
+        deliveryTarget: undefined,
+        memoryOrigin: undefined,
+        audiences: [...new Set([
+          ...(options.audiences ?? []).filter((a) => a !== "dm"),
+          `${parsed.channelName}:${parsed.chatId}`,
+        ])],
+      });
+      if (options.waitForHandoff) {
+        return handoff.catch((err) => {
+          log.error({ err, sessionKey: summonedKey }, "Summoned group background turn failed in queue");
+          return false;
+        });
+      }
+      handoff.catch((err) => {
+        log.error({ err, sessionKey: summonedKey }, "Summoned group background turn failed in queue");
+      });
+      return true;
+    }
+
+    const key = sessionKey;
+    const groups = (options.audiences ?? []).filter((a) => isGroupSessionKey(a));
+    if (groups.length > 0) {
+      return this.runGroupBackgroundTurn(key, this.cronBackgroundTurn(message, options), {
+        run: async (again) => (options.whileWaiting?.claim() === false ? false : this.processCronMessage(message, key, options, again)),
+        ...(options.jobId ? { scheduled: {
+          waiting: () => options.whileWaiting?.release(),
+          givenUp: () => { if (options.whileWaiting?.claim()) options.onStopped?.(); },
+        } } : {}),
+        ...(options.onShutdown ? { onShutdown: options.onShutdown } : {}),
+      }, waiting, (hooks) => this.runCronTurn(message, key, options, hooks));
+    }
+    return this.runCronTurn(message, key, options);
+  }
+
+  private cronBackgroundTurn(message: string, options: CronTurnOptions): BackgroundTurn {
+    return {
+      via: "cron",
+      prompt: message,
+      audiences: options.audiences ?? [],
+      what: `${options.usageSource === "delegate" ? "a delegated request" : options.jobName ? `the scheduled job "${options.jobName}"` : "a background turn"}: ${triggerSnippet(message) ?? "no text"}`,
+      ...(options.usageSource ? { usageSource: options.usageSource } : {}),
+      ...(options.showTyping !== undefined ? { showTyping: options.showTyping } : {}),
+      ...(options.suppressDelivery !== undefined ? { suppressDelivery: options.suppressDelivery } : {}),
+      ...(options.deliveryTarget ? { deliveryTarget: options.deliveryTarget } : {}),
+    };
+  }
+
+  private enqueueCronTurn(key: string, message: string, options: CronTurnOptions): Promise<TurnEnd> {
+    const onOwnerSession = isDmSessionKey(key) && (options.audiences?.some((a) => isGroupSessionKey(a)) ?? false);
+    if (options.jobId && (onOwnerSession || isGroupSessionKey(key))) {
+      options.whileWaiting?.release();
+      return this.deps.enqueueForSession(key, async () => (options.whileWaiting?.claim() === false ? false : this.processCronMessage(message, key, options)));
+    }
+    if (!onOwnerSession) return this.deps.enqueueForSession(key, () => this.processCronMessage(message, key, options));
+    const rowId = this.deps.deferredTurns.reserve(key, this.cronBackgroundTurn(message, options));
+    return this.deps.enqueueForSession(key, () => this.processCronMessage(message, key, options, rowId !== undefined ? { rowId } : undefined));
+  }
+
+  private async runGroupBackgroundTurn(
+    key: string,
+    turn: BackgroundTurn,
+    live: Pick<DeferredBackground, "run" | "scheduled"> & { onShutdown?: (kind: ShutdownTurnEnd) => void },
+    waiting: WaitingTurn | undefined,
+    run: (hooks: Required<Pick<TurnSpec, "onSharedPromptUnavailable" | "onPromptHandedOff" | "onShutdown">>) => Promise<boolean>,
+  ): Promise<TurnEnd> {
+    const rowId = live.scheduled ? undefined : waiting?.rowId ?? this.deps.deferredTurns.reserve(key, turn);
+    const defer = (refused: boolean): TurnEnd => {
+      let settle!: (ok: boolean) => void;
+      const deferred = new Promise<boolean>((resolve) => { settle = resolve; });
+      this.deps.deferredTurns.add(key, {
+        kind: "background",
+        turn,
+        settle,
+        since: waiting?.since ?? this.deps.deferredTurns.place(),
+        ...(rowId !== undefined ? { rowId } : {}),
+        ...(live.run ? { run: live.run } : {}),
+        ...(live.scheduled ? { scheduled: live.scheduled } : {}),
+        ...(live.onShutdown ? { onShutdown: () => live.onShutdown?.("refused") } : {}),
+      }, refused);
+      return { deferred };
+    };
+    if (this.deps.deferredTurns.mustWait(key, waiting?.since)) return defer(false);
+    let refused = false;
+    let notStarted = false;
+    const ok = await run({
+      onSharedPromptUnavailable: () => { refused = true; },
+      onPromptHandedOff: () => this.deps.deferredTurns.ran(key, rowId),
+      onShutdown: (kind) => {
+        if (kind === "refused") notStarted = true;
+        live.onShutdown?.(kind);
+      },
+    });
+    if (refused) return defer(true);
+    if (!notStarted) this.deps.deferredTurns.drop(rowId);
+    return ok;
+  }
+
+  private async runCronTurn(
+    message: string,
+    key: string,
+    options: CronTurnOptions,
+    groupHooks?: Pick<TurnSpec, "onSharedPromptUnavailable" | "onPromptHandedOff" | "onShutdown">,
+  ): Promise<boolean> {
+    const sessionKey = key;
+    if (options.dropIf?.()) {
+      log.info({ sessionKey }, "Background turn dropped at run time (its prompt no longer fits the session)");
+      return false;
+    }
+    const resolved = options.deliveryTarget
+      ? this.deps.routing.channelDeliveryTarget(options.deliveryTarget, sessionKey, "Cron")
+      : this.deps.routing.resolveDeliveryTargetForSession(sessionKey, "Cron");
+    if (!resolved) return false;
+    const delivery = !options.deliveryTarget && !(options.audiences ?? []).some((a) => isGroupSessionKey(a))
+      ? this.deps.routing.routeProactive(sessionKey, resolved)
+      : resolved;
+    const { channel: deliveryChannel, chatId: deliveryChatId } = delivery;
+
+    log.info({ channel: deliveryChannel.name, sender: "cron" }, message);
+
+    const prompt = options.suppressDelivery === true
+      ? appendToTomoEventBody(message, CONTINUITY_DELIVERY_NOTE)
+      : message;
+    const suppressErrorDelivery = isGroupSessionKey(key) || options.suppressDelivery === true;
+
+    const turnId = options.audiences ? this.deps.scope.turnAudiences.begin(key, options.audiences) : undefined;
+    if (turnId !== undefined) options.onTurnBegin?.(turnId);
+    const endRouted = Doorbell.isRouted(deliveryChannel) ? this.deps.routing.beginRoutedTurn(key) : undefined;
+    const memoryRunId = options.memoryOrigin ? this.deps.scope.turnAudiences.beginMemoryRun(key, options.memoryOrigin) : undefined;
+    try {
+      return await this.deps.turnRunner.runTurn({
+        key,
+        source: "cron",
+        usage: {
+          ...(options.jobId
+            ? { source: "cron" as const, jobId: options.jobId, ...(options.jobName ? { jobName: options.jobName } : {}) }
+            : { source: options.usageSource ?? "system" }),
+          ...(triggerSnippet(message) ? { trigger: triggerSnippet(message) } : {}),
+        },
+        ...(options.restate ? { restate: true } : {}),
+        ...(options.onShutdown ? { onShutdown: options.onShutdown } : {}),
+        ...(options.onEmpty ? { onEmpty: options.onEmpty } : {}),
+        ...(options.onStopped ? { onStopped: options.onStopped } : {}),
+        prompt,
+        stampChannelName: Doorbell.underlying(delivery).channel.name,
+        ...(options.showTyping === false ? {} : {
+          typing: {
+            channel: deliveryChannel,
+            chatId: deliveryChatId,
+            passiveListen: this.deps.routing.isPassiveReplyTarget(deliveryChannel.name, deliveryChatId),
+          },
+        }),
+        delivery: {
+          kind: "send",
+          channel: deliveryChannel,
+          chatId: deliveryChatId,
+          suppressDelivery: options.suppressDelivery,
+          suppressedLog: "Cron output suppressed from chat delivery",
+        },
+        silentMatcher: isSilentReply,
+        ...(groupHooks ?? {}),
+        silentLog: "Cron completed silently (no reply sent)",
+        transcript: "on-delivery",
+        errors: {
+          visibleError: "cron",
+          response: suppressErrorDelivery ? "note-only" : "deliver",
+          responseSuppressedLog: "Cron error suppressed from chat delivery",
+          thrown: suppressErrorDelivery ? "note-only" : "deliver",
+          thrownSuppressedLog: "Thrown cron error suppressed from chat delivery",
+          thrownLogMessage: "Cron message handling failed",
+          ...(suppressErrorDelivery
+            ? {
+              ownerNotice: this.deps.ownerNoticeTarget(
+                key,
+                options.jobName ? ownerT("notices")("suppressed.turn.cronJob", { name: options.jobName }) : ownerT("notices")("suppressed.turn.background"),
+                options.audiences?.find((a) => isGroupSessionKey(a)),
+              ),
+            }
+            : {}),
+        },
+      });
+    } finally {
+      if (turnId !== undefined) this.deps.scope.turnAudiences.end(key, turnId);
+      if (memoryRunId !== undefined) this.deps.scope.turnAudiences.endMemoryRun(key, memoryRunId);
+      endRouted?.();
+    }
+  }
+
+  private async runContinuity(
+    prompt: string,
+    key: string,
+    audiences: string[] | undefined,
+    turnKind: OwnerText,
+    usageSource: UsageSource,
+    taskId: string | undefined,
+    groupHooks?: Pick<TurnSpec, "onSharedPromptUnavailable" | "onPromptHandedOff" | "onShutdown">,
+  ): Promise<boolean> {
+    const turnId = audiences ? this.deps.scope.turnAudiences.begin(key, audiences) : undefined;
+    try {
+      const groupKey = audiences?.find((a) => isGroupSessionKey(a));
+      return await this.runContinuityTurn(prompt, key, turnKind, usageSource, groupKey, taskId, groupHooks);
+    } finally {
+      if (turnId !== undefined) this.deps.scope.turnAudiences.end(key, turnId);
+    }
+  }
+
+  private async runContinuityTurn(
+    prompt: string,
+    key: string,
+    turnKind: OwnerText,
+    usageSource: UsageSource,
+    noticeGroupKey?: string,
+    taskId?: string,
+    groupHooks?: Pick<TurnSpec, "onSharedPromptUnavailable" | "onPromptHandedOff" | "onShutdown">,
+  ): Promise<boolean> {
+    return await this.deps.turnRunner.runTurn({
+      key,
+      source: "continuity",
+      usage: { source: usageSource, ...(taskId ? { taskId } : {}) },
+      prompt,
+      ...(groupHooks ?? {}),
+      delivery: {
+        kind: "deferred-send",
+        suppressDelivery: true,
+        suppressedLog: "Continuity output suppressed from chat delivery (heartbeats speak via send_message)",
+        resolveTarget: () => {
+          const replyTarget = this.deps.router.sessionReplyTarget(key);
+          if (!replyTarget) return undefined;
+          const channel = this.deps.getChannel(replyTarget.channelName);
+          return channel ? { channel, chatId: replyTarget.chatId } : undefined;
+        },
+      },
+      silentMatcher: isSilentReply,
+      transcript: "on-delivery",
+      errors: {
+        visibleError: "continuity",
+        response: "note-only",
+        responseSuppressedLog: "Continuity returned an agent error response",
+        thrown: "ignore",
+        thrownLogMessage: "Continuity heartbeat failed",
+        ownerNotice: this.deps.ownerNoticeTarget(key, turnKind, noticeGroupKey),
+      },
+    });
+  }
+}

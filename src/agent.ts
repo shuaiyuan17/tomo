@@ -174,6 +174,12 @@ const CHANNEL_QUIESCE_TIMEOUT_MS = 10_000;
 const MCP_SWEEP_SHUTDOWN_TIMEOUT_MS = 3_000;
 /** The channel `teardown` deadline: the second step described above `CHANNEL_QUIESCE_TIMEOUT_MS`. */
 const CHANNEL_TEARDOWN_TIMEOUT_MS = 10_000;
+/**
+ * How long shutdown waits for turns' deliveries that outlive their model run
+ * (TurnRunner.idle). Bounded: a voice reply still being made is not sent once
+ * Tomo is stopping, so only a send already under way is waited for.
+ */
+const TURN_DELIVERY_SHUTDOWN_TIMEOUT_MS = 10_000;
 /** How long shutdown waits for queued usage-ledger rows (local appends). */
 const USAGE_LEDGER_SHUTDOWN_TIMEOUT_MS = 2_000;
 /**
@@ -481,8 +487,10 @@ export class Agent {
     // Late-bound closures: runWithRetry must dispatch through `this` at call
     // time (tests replace it on the instance).
     this.turnRunner = new TurnRunner({
-      voiceReply: (target, response) => this.voiceReplier ? this.voiceReplier(target, response) : Promise.resolve(null),
+      voiceReply: (target, response, options) => this.voiceReplier ? this.voiceReplier(target, response, options) : Promise.resolve(null),
       voiceReplyAlone: (target) => this.voiceReplier?.aloneIn?.(target) ?? false,
+      isStopping: () => this.stopping,
+      rewindGeneration: (key) => this.liveSessionManager.rewindGeneration(key),
       drainPendingNotes: (sessionKey) => this.drainPendingNotes(sessionKey),
       restorePendingNotes: (sessionKey, drained) => this.pendingNotesQueue.restore(sessionKey, drained),
       settlePendingNotes: (sessionKey, drained) => this.pendingNotesQueue.settle(sessionKey, drained),
@@ -3228,12 +3236,15 @@ export class Agent {
     const reminder = summonTargets.length > 0
       ? `\n${this.summonReminder(summonTargets, { withOwnerDm: items.some((it) => !it.message.isGroup) })}`
       : "";
-    // A VOICE TURN: the message the turn answers (the last) was spoken, and
-    // is not a summoned group's: on the dm: session only the owner's own
-    // private voice message makes one (a summoned group's turn answers in the
-    // group with send_message; its private side-note is not spoken). A
-    // group's own session: its message.
-    const spokenTurn = last.message.voice === true && !(isDm && isGroupItem(last));
+    // A VOICE TURN: the message the turn answers was spoken. On the dm:
+    // session that is the owner's own private message, the batch's last one
+    // that is not a summoned group's (a summoned group's turn answers in the
+    // group with send_message; its private side-note is not spoken). A batch
+    // of only summoned groups' messages has none: no voiceReply at all, so
+    // steered into the owner's voice turn it leaves that turn's voice as it
+    // is (ReplyContext.voice). A group's own session: its last message.
+    const ownItem = isDm ? [...items].reverse().find((it) => !isGroupItem(it)) : last;
+    const spokenTurn = ownItem?.message.voice === true;
     // A voice turn whose reply will be spoken: the model is told to keep it
     // short and speakable (src/voice/reply.ts). Prompt only. The same gate as
     // the voice reply, and a channel that can send one.
@@ -3306,7 +3317,7 @@ export class Agent {
         // on every chat turn: a voice note steered into a typed turn turns it
         // on, a typed one steered into a voice turn turns it off
         // (ReplyContext.voice).
-        voiceReply: { group: isGroup && !isDm, spoken: spokenTurn },
+        ...(ownItem ? { voiceReply: { group: isGroup && !isDm, spoken: spokenTurn } } : {}),
         ...(inboxHooks ? { inboxHooks } : {}),
         ...(turn.webRequestId ? { webRequestId: turn.webRequestId } : {}),
       });
@@ -4623,6 +4634,10 @@ export class Agent {
         // transcript. Channels are still alive here, so a block produced
         // during this drain still reaches the user.
         await this.liveSessionManager.stop();
+        // A turn's delivery outlives its model run (a voice reply, text held
+        // for one): let it settle while the channels are still up. With
+        // `stopping` set it sends nothing new (TurnRunner).
+        await this.boundedShutdownStep("turn delivery", TURN_DELIVERY_SHUTDOWN_TIMEOUT_MS, () => this.turnRunner.idle());
         // Its sessions are closed by the manager above; this ends the host. Nothing when no OpenCode session ever ran.
         const opencodeClosing = this.opencodeHost.shutdown();
         if (opencodeClosing) await this.boundedShutdownStep("opencode runtime", OPENCODE_SHUTDOWN_TIMEOUT_MS, () => opencodeClosing);

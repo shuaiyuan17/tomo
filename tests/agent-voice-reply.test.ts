@@ -5,7 +5,7 @@ vi.mock("../src/workspace/index.js", async () => (await import("./helpers/agent-
 vi.mock("@anthropic-ai/claude-agent-sdk", async () => (await import("./helpers/agent-mocks.js")).sdkModuleMock());
 vi.mock("../src/logger.js", async () => (await import("./helpers/agent-mocks.js")).loggerModuleMock());
 
-import { Agent, MockChannel, drainQueue, installAgentTestHooks, makeMsg, mockSdk, resetConfig } from "./helpers/agent-harness.js";
+import { Agent, MockChannel, drainQueue, installAgentTestHooks, makeMsg, mockSdk, resetConfig, waitFor } from "./helpers/agent-harness.js";
 import type { IncomingMessage } from "../src/channels/types.js";
 import { FABRICATED_MARKER_NOTICE, formatInboundStamp } from "../src/agent/inbound-markers.js";
 import type { VoiceReplyTarget } from "../src/voice/reply.js";
@@ -139,3 +139,66 @@ describe("the model is told a spoken reply should be short and speakable", () =>
     expect((await prompt({ voice: true }, () => true, false)).text).not.toContain(NOTE);
   });
 });
+
+describe("a voice turn is the owner's own private voice message, in a batch too", () => {
+  /** One batch `pile` on the owner's DM session with telegram:-100 summoned (passive, so its messages coalesce with the DM's): the voiceReply each user turn was given. */
+  async function batch(pile: Array<Partial<IncomingMessage>>) {
+    resetConfig({ identities: [{ name: "shuai", channels: { telegram: "12345" }, replyPolicy: "last-active" }], steering: false, passiveGroups: { telegram: ["-100"] } });
+    const agent = new Agent();
+    const channel = new MockChannel("telegram");
+    agent.addChannel(channel);
+    (agent as unknown as { router: { summonGroup(channel: string, chatId: string): void } }).router.summonGroup("telegram", "-100");
+    const runner = (agent as unknown as { turnRunner: { runTurn(spec: { source?: string; prompt: string; delivery: { voiceReply?: unknown } }): Promise<boolean> } }).turnRunner;
+    const runTurn = runner.runTurn.bind(runner);
+    const seen: Array<{ prompt: string; voiceReply: unknown }> = [];
+    vi.spyOn(runner, "runTurn").mockImplementation(async (spec) => {
+      if (spec.source === "user") seen.push({ prompt: spec.prompt, voiceReply: spec.delivery.voiceReply });
+      return runTurn(spec);
+    });
+    let release!: () => void;
+    const gate = new Promise<void>((r) => { release = r; });
+    mockSdk.responseFn = async (text) => { if (text.includes("HOLD")) await gate; return "ok"; };
+    await channel.simulateMessage(makeMsg({ id: "h", chatId: "12345", text: "HOLD" }));
+    await waitFor(() => expect(seen).toHaveLength(1));
+    let n = 0;
+    for (const m of pile) await channel.simulateMessage(makeMsg({ id: `b${++n}`, chatId: "12345", text: `B${n}`, ...m }));
+    release();
+    await drainQueue(agent);
+    await agent.stop();
+    return seen.slice(1);
+  }
+  const group = { isGroup: true, chatId: "-100", senderId: "555", senderName: "Alice", isMentioned: true };
+
+  it("[the owner's voice, a summoned group's text]: still a voice turn", async () => {
+    const seen = await batch([{ voice: true }, { ...group }]);
+    expect(seen.map((s) => s.voiceReply)).toEqual([{ group: false, spoken: true }]);
+  });
+
+  it("[the owner's text, a summoned group's voice]: not one", async () => {
+    const seen = await batch([{}, { ...group, voice: true }]);
+    expect(seen.map((s) => s.voiceReply)).toEqual([{ group: false, spoken: false }]);
+  });
+
+  it("only summoned groups' messages: no voiceReply at all, so steered into a voice turn it leaves the voice as it is", async () => {
+    const seen = await batch([{ ...group, voice: true }, { ...group }]);
+    expect(seen).toHaveLength(1);
+    expect(seen[0]!.voiceReply).toBeUndefined();
+  });
+});
+
+describe("shutdown waits for a turn's delivery that outlives its model run", () => {
+  it("Agent.stop() waits for TurnRunner.idle() before the channels are torn down", async () => {
+    const agent = new Agent();
+    const channel = new MockChannel("telegram");
+    agent.addChannel(channel);
+    const order: string[] = [];
+    const runner = (agent as unknown as { turnRunner: { idle(): Promise<void> } }).turnRunner;
+    let finish!: () => void;
+    vi.spyOn(runner, "idle").mockImplementation(() => new Promise<void>((r) => { order.push("idle"); finish = () => { order.push("idle done"); r(); }; setTimeout(finish, 20); }));
+    const teardown = channel.teardown.bind(channel);
+    vi.spyOn(channel, "teardown").mockImplementation(async () => { order.push("teardown"); await teardown(); });
+    await agent.stop();
+    expect(order).toEqual(["idle", "idle done", "teardown"]);
+  });
+});
+

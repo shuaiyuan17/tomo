@@ -89,6 +89,8 @@ function cutToSeconds(text: string, maxSeconds: number): string {
 const BLOCK_PREFIX = String.raw`^[ \t]*(?:>[ \t]?)*(?:(?:[-*+]|\d+[.)])[ \t]+)?`;
 /** A fence's opening line: three or more backticks or tildes, then at most an info string without that character. */
 const FENCE = new RegExp(String.raw`${BLOCK_PREFIX}(?:\`{3,}[^\`\n]*|~{3,}[^~\n]*)$`, "m");
+/** A whole fenced block: its opening (as FENCE), its lines, and its closing run (behind the same quote marks) or the text's end. */
+const FENCED_BLOCK = new RegExp(String.raw`${BLOCK_PREFIX}(\`{3,}|~{3,})(?![^\n]*\1)[^\n]*\n[\s\S]*?(?:^[ \t]*(?:>[ \t]?)*[ \t]*\1[ \t]*$|(?![\s\S]))`, "gm");
 /** A table's delimiter row (GFM requires one): `---|---`, `| :-- | --: |`, `| --- |`. */
 const TABLE_DELIMITER = new RegExp(String.raw`${BLOCK_PREFIX}(?:\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)+\|?|\|[ \t]*:?-+:?[ \t]*\|)[ \t]*$`, "m");
 /** Something a voice cannot give: a markdown link or image, a URL with or without its scheme, a host and port, an address. */
@@ -110,11 +112,13 @@ export function speakableText(response: string, maxSeconds = DM_MAX_SPOKEN_SECON
   let text = extractAttachments(response).cleanText;
   const hasTable = TABLE_DELIMITER.test(text);
   text = text
-    // Fenced code blocks (``` or ~~~), whole. Not a line that only looks
-    // like one (`~~~yay~~~`: the run comes again on the line).
-    .replace(/^[ \t]*(`{3,}|~{3,})(?![^\n]*\1)[^\n]*\n[\s\S]*?(?:^[ \t]*\1[ \t]*$|(?![\s\S]))/gm, " ")
-    // Table rows, when there is a table (a delimiter row): a lone `|x|` is read.
-    .replace(/^[ \t]*\|.*\|[ \t]*$/gm, (row) => (hasTable ? " " : row))
+    // Fenced code blocks (``` or ~~~), whole, also inside a quote or a list
+    // (the same openings speaksWhole sees). Not a line that only looks like
+    // one (`~~~yay~~~`: the run comes again on the line).
+    .replace(FENCED_BLOCK, " ")
+    // Table rows, with or without outer pipes, when there is a table (a
+    // delimiter row): a lone `|x|` is read.
+    .replace(/^.*\|.*$/gm, (row) => (hasTable ? " " : row))
     // Images, then links: keep a link's label.
     .replace(/!\[[^\]]*\]\([^)]*\)/g, " ")
     .replace(/\[([^\]]+)\]\((?:[^()\s]|\([^)]*\))+\)/g, "$1")
@@ -331,12 +335,15 @@ export interface VoiceReplyTarget {
   isGroup: boolean;
 }
 
+/** `cancelled`: asked once the audio is made, before it is sent; true sends nothing (null). */
+export interface VoiceReplyOptions { cancelled?: () => boolean }
+
 /**
  * Speak `response` into `target` (see the module header). Never throws; the
  * audio file sent, or null when none went out. `aloneIn`: whether a voice
  * reply in `target` takes the place of the text (unset: never).
  */
-export type VoiceReplier = ((target: VoiceReplyTarget, response: string) => Promise<string | null>) & {
+export type VoiceReplier = ((target: VoiceReplyTarget, response: string, options?: VoiceReplyOptions) => Promise<string | null>) & {
   aloneIn?(target: VoiceReplyTarget): boolean;
   /** Whether a reply to a voice message is spoken in a group (`isGroup`) or a private chat (unset: never). */
   speaksIn?(isGroup: boolean): boolean;
@@ -384,7 +391,7 @@ export function voiceReplyAlone(voice: VoiceReplySettings, target: VoiceReplyTar
 }
 
 export function createVoiceReplier(synth: VoiceSynthesizer, settings: () => VoiceReplySettings): VoiceReplier {
-  const replier: VoiceReplier = async (target, response) => {
+  const replier: VoiceReplier = async (target, response, options) => {
     const voice = settings();
     if (!voiceReplyAllowed(voice, target.isGroup) || !target.channel.sendVoice) return null;
     const text = speakableText(response, target.isGroup ? GROUP_MAX_SPOKEN_SECONDS : DM_MAX_SPOKEN_SECONDS);
@@ -396,6 +403,10 @@ export function createVoiceReplier(synth: VoiceSynthesizer, settings: () => Voic
       return null;
     });
     if (!audio) return null;
+    if (options?.cancelled?.()) {
+      log.info({ channel: target.channel.name }, "Voice reply not sent: the turn was rewound or Tomo is stopping");
+      return null;
+    }
     try {
       await target.channel.sendVoice(target.chatId, audio, { toOggOpus: (path) => synth.toOggOpus(path) });
       log.info({ channel: target.channel.name, locale, chars: text.length, ms: Date.now() - started }, "Sent voice reply");

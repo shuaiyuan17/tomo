@@ -261,6 +261,20 @@ describe("voice alone", () => {
     textToo = true;
     expect(replier.aloneIn?.(dm)).toBe(false);
   });
+  it("on the text-then-voice fallback, reads no code or table rows inside a quote or a list, nor a table without outer pipes", () => {
+    const text = speakableText("Here:\n> ```\n> rm -rf build\n> ```\n- ```\n  npm test\n  ```\nname | size\n--- | ---\nalpha | 3\nDone.")!;
+    expect(text).toContain("Here:");
+    expect(text).toContain("Done.");
+    expect(text).not.toMatch(/rm -rf|npm test|alpha|\||```/);
+  });
+
+  it("a cancelled voice reply is made but never sent", async () => {
+    const sendVoice = vi.fn(async () => {});
+    const replier = createVoiceReplier({ synthesize: async () => "/tmp/r.m4a", toOggOpus: async () => null }, () => ({ language: "en-US", reply: true, replyInGroups: false }));
+    expect(await replier({ channel: { name: "telegram", sendVoice }, chatId: "c", isGroup: false }, "Hi.", { cancelled: () => true })).toBeNull();
+    expect(sendVoice).not.toHaveBeenCalled();
+  });
+
   it("reads what only looks like a fence or a table row", () => {
     expect(speaksWhole("~~~开心~~~ 好的")).toBe(true);
     expect(speakableText("~~~开心~~~\n好的，马上合并。")).toContain("好的，马上合并。");

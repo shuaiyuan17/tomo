@@ -13,7 +13,7 @@ import { CompactButton } from "./compact-button.js";
 import { PlanUsage } from "./plan-usage.js";
 import { pinOwnerFirst } from "./session-order.js";
 import type { Theme } from "./theme.js";
-import { useWebSelector, type useWeb, type WebStore } from "./use-web.js";
+import { useWebSelector, type WebState, type WebStore } from "./use-web.js";
 import { useTranslation } from "./i18n/index.js";
 import { formatNumber } from "./i18n/format.js";
 import { useIntro } from "./intro.js";
@@ -23,8 +23,6 @@ import { cn } from "@/lib/utils";
 // i18n-dynamic: common:nav.*
 // i18n-dynamic: common:theme.*
 
-type Web = ReturnType<typeof useWeb>;
-
 const THEMES = [["system", "theme.system", SunMoon], ["light", "theme.light", Sun], ["dark", "theme.dark", Moon]] as const;
 const NAVIGATION = [["conversation", "nav.conversation", MessageCircle], ["home", "nav.home", House], ["shelf", "nav.shelf", Library], ["study", "nav.study", BookOpen]] as const;
 
@@ -33,7 +31,7 @@ const NAVIGATION = [["conversation", "nav.conversation", MessageCircle], ["home"
  * conversation, its context window, plan usage and the theme. At phone width
  * it is a drawer (a modal layer) behind the top bar's menu button.
  */
-export const Sidebar = memo(function Sidebar({ sidebarRef, view, onNavigate, drawer, drawerShown, drawerMounted, phone, inert, sessions, ownerId, session, onSelect, closeDrawer, theme, onTheme, web, store }: {
+export const Sidebar = memo(function Sidebar({ sidebarRef, view, onNavigate, drawer, drawerShown, drawerMounted, phone, inert, sessions, ownerId, session, onSelect, closeDrawer, theme, onTheme, store }: {
   sidebarRef: Ref<HTMLElement>; view: View; onNavigate: (view: View) => void;
   /** Open as the phone drawer. */ drawer: boolean;
   /** The drawer is in its open position: one frame after `drawer`, so it slides in rather than appearing (useMountedFor). */ drawerShown?: boolean;
@@ -42,8 +40,7 @@ export const Sidebar = memo(function Sidebar({ sidebarRef, view, onNavigate, dra
   sessions: WebSession[]; ownerId: string | null; session?: WebSession; onSelect: (id: string) => void;
   /** Closes the drawer; `refocus` hands focus back to the menu button. */ closeDrawer: (refocus: boolean) => void;
   theme: Theme; onTheme: (theme: Theme) => void;
-  web?: Pick<Web, "bootstrap" | "refreshBootstrap" | "compact" | "tasks" | "connection" | "rateLimit">;
-  store?: WebStore;
+  store: WebStore;
 }) {
   const { t } = useTranslation();
   const intro = useIntro(sessions.length > 0, 160);
@@ -68,8 +65,8 @@ export const Sidebar = memo(function Sidebar({ sidebarRef, view, onNavigate, dra
       </div>
       <SessionPicker sessions={sessions} ownerId={ownerId} session={session} onSelect={onSelect} drawer={drawer} closeDrawer={closeDrawer} />
       {session?.kind === "group" && <p className="mt-3 text-[13px] leading-relaxed text-muted-foreground">{t("sidebar.groupNote")}</p>}
-      {store ? <ConnectedContextWindow session={session} store={store} /> : web ? <ContextWindow session={session} web={web} /> : null}
-      {store ? <ConnectedPlanUsage store={store} /> : web ? <PlanUsage ready={!!web.bootstrap} locked={web.connection === "locked"} live={web.rateLimit} /> : null}
+      <ConnectedContextWindow session={session} store={store} />
+      <ConnectedPlanUsage store={store} />
       {/* Theme: pinned to the bottom of the sidebar (and of the phone drawer). */}
       <div className="mt-auto flex items-center justify-between gap-3 px-0.5 pt-6 max-phone:mt-6">
         <span className="eyebrow">{t("theme.heading")}</span>
@@ -158,14 +155,8 @@ function ConnectedContextWindow({ session, store }: { session?: WebSession; stor
 }
 
 /** The selected conversation's context window, with Compact for the owner's own. */
-function ContextWindow({ session, web }: { session?: WebSession; web: Pick<Web, "bootstrap" | "refreshBootstrap" | "compact" | "tasks"> }) {
-  const ownerId = web.bootstrap?.ownerId;
-  const running = web.tasks.filter((t) => t.sessionId === ownerId && t.state === "running" && !t.ambient).length;
-  return <ContextWindowView session={session} bootstrap={web.bootstrap} refreshBootstrap={web.refreshBootstrap} compact={web.compact} running={running} />;
-}
-
 const ContextWindowView = memo(function ContextWindowView({ session, bootstrap, refreshBootstrap, compact, running }: {
-  session?: WebSession; bootstrap: Web["bootstrap"]; refreshBootstrap: Web["refreshBootstrap"]; compact: Web["compact"]; running: number;
+  session?: WebSession; bootstrap: WebState["bootstrap"]; refreshBootstrap: WebStore["refreshBootstrap"]; compact: WebState["compact"]; running: number;
 }) {
   const { t } = useTranslation();
   const usage = session?.stats;

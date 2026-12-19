@@ -2,9 +2,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import type { WebBootstrap, WebSnapshot } from "../src/web/protocol.js";
+import type { WebBootstrap, WebStreamSnapshot } from "../src/web/protocol.js";
 import type { StreamHandlers } from "../web/src/api.js";
 
+const catalog = vi.fn(async () => makeBootstrap().sessions);
 const apiCalls: string[] = [];
 let bootstrapImpl: () => Promise<WebBootstrap>;
 let streamImpl: (cursor: string, signal: AbortSignal, handlers: StreamHandlers) => Promise<void>;
@@ -13,7 +14,7 @@ vi.mock("../web/src/api.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../web/src/api.js")>()),
   api: (path: string) => {
     apiCalls.push(path);
-    return Promise.resolve({ sessions: [], ownerId: "owner-id", setupRequired: false });
+    return catalog().then((sessions) => ({ sessions, ownerId: "owner-id", setupRequired: false }));
   },
   readBootstrap: () => bootstrapImpl(),
   stream: (cursor: string, signal: AbortSignal, handlers: StreamHandlers) => streamImpl(cursor, signal, handlers),
@@ -42,7 +43,7 @@ function makeBootstrap(cursor = "epoch-1:10", epoch = "epoch-1"): WebBootstrap {
   };
 }
 
-function makeSnapshot(cursor = "epoch-1:10", epoch = "epoch-1", resync = false): WebSnapshot & { resync: boolean } {
+function makeSnapshot(cursor = "epoch-1:10", epoch = "epoch-1", resync = false): WebStreamSnapshot {
   return {
     epoch,
     cursor,
@@ -126,6 +127,32 @@ describe("useWebStore startup and reconnect snapshot deduplication", () => {
     expect(state.subsessionRevision).toBe(2);
     expect(state.home.revision).toBe(2);
     expect(apiCalls).toEqual(["/sessions"]);
+  });
+
+  it.each(["refresh", "reconnect"])("ignores a late catalog after a newer %s", async (next) => {
+    let feed!: StreamHandlers;
+    let disconnect!: (error: Error) => void;
+    bootstrapImpl = async () => ({ ...makeBootstrap(), sessions: [] });
+    streamImpl = (_cursor, _signal, handlers) => {
+      feed = handlers;
+      return new Promise((_resolve, reject) => { disconnect = reject; });
+    };
+    let finish!: (sessions: WebBootstrap["sessions"]) => void;
+    catalog.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+    await act(async () => root.render(createElement(Probe)));
+    feed.update({ type: "invalidate" });
+    await vi.advanceTimersByTimeAsync(150);
+    if (next === "refresh") feed.update({ type: "invalidate" });
+    else {
+      bootstrapImpl = async () => makeBootstrap();
+      disconnect(new Error("offline"));
+    }
+    await vi.advanceTimersByTimeAsync(1_200);
+    expect(apiCalls).toHaveLength(next === "refresh" ? 2 : 1);
+    expect(store.getState().bootstrap?.sessions).toHaveLength(1);
+    finish([]);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(store.getState().bootstrap?.sessions).toEqual(makeBootstrap().sessions);
   });
 
   it("bumps revision once on reconnect without re-fetching /sessions when the SSE cursor matches", async () => {

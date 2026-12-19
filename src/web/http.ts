@@ -19,7 +19,7 @@ import { mcpView } from "./config-view.js";
 import type { McpConfigEdit } from "../mcp/config-edit.js";
 import { PAIR_PATH, TailnetPairing, type PairDecision, type TailnetPairingOptions } from "./tailnet-pairing.js";
 import { clipSearchQuery, credentialSubmitSchema, groupPolicyMoveSchema, groupPolicySaveSchema, permissionDecisionSchema, permissionRevokeSchema, cronChangeSchema, HOME_SNAPSHOT_MAX_BYTES, homeSnapshotSchema, MAX_BODY_BYTES, MAX_BUFFER_BYTES, mcpAddSchema, mcpLoginCompleteSchema, mcpLoginSchema, mcpRemoveSchema, mcpToggleSchema, mcpReconnectSchema, messageInputSchema, restartSchema, modelChangeSchema, voiceLanguageChangeSchema, rpcTimeoutMs, WebError,
-  type EventEnvelope, type Rpc, type TaskAction, type WebCompaction, type WebHome, type WebMcpEditResult, type WebMcpLive, type WebRequest, type WebSync, type WebTaskAccess, type WebUsage, SUBSESSION_ID, subsessionDoneSchema, subsessionMessageSchema } from "./protocol.js";
+  type EventEnvelope, type Rpc, type TaskAction, type WebCompaction, type WebHome, type WebMcpEditResult, type WebMcpLive, type WebRequest, type WebStreamSnapshot, type WebSync, type WebTaskAccess, type WebUsage, SUBSESSION_ID, subsessionDoneSchema, subsessionMessageSchema } from "./protocol.js";
 import type { WebSkillsLive } from "./protocol.js";
 import { homeSceneSchema } from "../home/scene.js";
 import { SUBAGENT_ID } from "./sdk-transcript.js";
@@ -891,7 +891,7 @@ export async function startWebHttp(port: number, deps: HttpDependencies) {
       req.socket.setTimeout(0);
       res.writeHead(200, { "content-type": "text/event-stream", "x-accel-buffering": "no" });
       res.flushHeaders();
-      write("snapshot", { ...sync.snapshot, resync: sync.replay === null }, sync.snapshot.cursor);
+      write("snapshot", { ...sync.snapshot, resync: sync.replay === null } satisfies WebStreamSnapshot, sync.snapshot.cursor);
       // Durable blocks/receipts come from the snapshot. Replaying old blocks
       // would resurrect settled work; only transient activity needs replay.
       for (const item of sync.replay ?? []) {

@@ -1,5 +1,5 @@
 import type { SubsessionDoneInput, SubsessionMessageInput, WebSubsessionDoneResult, WebSubsessionMessageResult } from "../../src/web/protocol.js";
-import type { EventEnvelope, MessageInput, WebBootstrap, WebCompactResult, WebCredentialResult, WebCredentialSubmit, WebEvent, WebPermissionDecision, WebPermissionResult, WebRequest, TaskAction, WebSnapshot, WebStopResult, WebTaskActionResult } from "../../src/web/protocol.js";
+import type { EventEnvelope, MessageInput, WebBootstrap, WebCompactResult, WebCredentialResult, WebCredentialSubmit, WebEvent, WebPermissionDecision, WebPermissionResult, WebRequest, TaskAction, WebStreamSnapshot, WebStopResult, WebTaskActionResult } from "../../src/web/protocol.js";
 
 export class ApiError extends Error {
   constructor(readonly status: number, readonly code: string) { super(code); }
@@ -93,7 +93,7 @@ export function requestCompact(bootstrap: WebBootstrap, refresh: () => Promise<W
 }
 
 export interface StreamHandlers {
-  snapshot(value: WebSnapshot): void;
+  snapshot(value: WebStreamSnapshot): void;
   update(event: WebEvent): void;
   cursor(value: string): void;
 }
@@ -129,7 +129,7 @@ export async function stream(cursor: string, signal: AbortSignal, handlers: Stre
         const fields = Object.fromEntries(frame.split("\n").map((line) => {
           const at = line.indexOf(":"); return [line.slice(0, at), line.slice(at + 1).trimStart()];
         }));
-        if (fields.event === "snapshot") handlers.snapshot(JSON.parse(fields.data) as WebSnapshot);
+        if (fields.event === "snapshot") handlers.snapshot(JSON.parse(fields.data) as WebStreamSnapshot);
         if (fields.event === "update") handlers.update(JSON.parse(fields.data) as EventEnvelope["event"]);
         if (fields.id) handlers.cursor(fields.id);
       }

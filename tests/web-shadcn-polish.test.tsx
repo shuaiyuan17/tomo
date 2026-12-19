@@ -9,6 +9,7 @@ import type { WebBootstrap } from "../web/src/api.js";
 import { CommandPalette, filterCommands, type CommandItem } from "../web/src/command-palette.js";
 import { CredentialCard } from "../web/src/credential-card.js";
 import { LanguageSetting } from "../web/src/language-setting.js";
+import { createWebStore } from "../web/src/use-web.js";
 import { Sidebar } from "../web/src/sidebar.js";
 import { Study } from "../web/src/study.js";
 import { Empty, Status } from "../web/src/study-ui.js";
@@ -154,7 +155,7 @@ describe("shadcn UI upgrades", () => {
       closeDrawer: () => {},
       theme: "dark",
       onTheme: () => {},
-      web: { bootstrap: undefined, refreshBootstrap: async () => ({}) as WebBootstrap, compact: undefined, tasks: [], connection: "live", rateLimit: undefined },
+      store: createWebStore(),
     }));
     expect(sidebarHtml).toMatch(/aria-label="Dark theme"[^>]*data-state="on"|data-state="on"[^>]*aria-label="Dark theme"/);
   });

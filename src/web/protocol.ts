@@ -805,6 +805,15 @@ export interface WebBootstrap extends WebCatalog {
 export interface WebScreenFrame { status: "live" | "locked" | "away" | "unconfirmed" | "unavailable" | "too_large"; capturedAt: number; jpeg?: string }
 // ---- The Study (read-only workspace inspection) ----
 export interface WebMemoryEntry { path: string; kind: "directory" | "file" }
+/** A persona file at the workspace root: the Memory page's Core self section (`src/web/persona-files.ts`). */
+export type WebPersonaName = "SOUL.md" | "AGENT.md" | "IDENTITY.md" | "CONTINUITY.md";
+/**
+ * One persona file. `content` and `rev` (its version, for a save) when it could be read; else why not:
+ * `missing` (not created: Tomo uses its built-in default), `unreadable` (a link, not a file), `tooLarge`.
+ */
+export interface WebPersonaFile { name: WebPersonaName; content?: string; rev?: string; modifiedAt?: number; missing?: true; unreadable?: true; tooLarge?: true }
+/** `GET /api/v1/persona`: the four files, always in the same order. `PUT /api/v1/persona/<name>` answers with one. */
+export interface WebPersonaList { files: WebPersonaFile[] }
 export interface WebMemoryTree { entries: WebMemoryEntry[]; truncated: boolean; missing: boolean }
 export interface WebMemoryFile {
   path: string; content: string; modifiedAt: number; hiddenLines: number;
@@ -1177,6 +1186,8 @@ export interface WebVoiceSettings {
 }
 /** A new voice language (POST /voice); one of `locales`. */
 export const voiceLanguageChangeSchema = z.object({ language: z.string().trim().min(2).max(35), confirm: z.literal(true) }).strict();
+/** A persona file saved whole: `rev` is the version the page loaded, null when the file was missing. */
+export const personaWriteSchema = z.object({ content: z.string(), rev: z.string().regex(/^[a-f0-9]{16}$/).nullable(), confirm: z.literal(true) }).strict();
 /** A confirmed cron change: PATCH sets `enabled`, DELETE removes. */
 export const cronChangeSchema = z.object({ revision: z.string().regex(/^[a-f0-9]{64}$/), confirm: z.literal(true), enabled: z.boolean().optional() }).strict();
 export class WebError extends Error {

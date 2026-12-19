@@ -118,7 +118,7 @@ export function Study({ page, onPage, session, reload, inert, mutator, focus, cr
           <div key={page} className={arrivingPage === page ? "view-fade" : undefined}
             onAnimationEnd={(event) => { if (event.animationName === "view-fade" && event.target === event.currentTarget) settlePage(); }}>
             {page === "todos" && <Todos reload={key} />}
-            {page === "memory" && <Memory reload={key} focus={focus ?? null} />}
+            {page === "memory" && <Memory reload={key} focus={focus ?? null} mutator={mutator} />}
             {page === "context" && <Context session={session} reload={key} />}
             {page === "model" && <ModelPage session={session} reload={key} mutator={mutator} />}
             {page === "cost" && <CostPage reload={key} focus={focus ?? null} />}

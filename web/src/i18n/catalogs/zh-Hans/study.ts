@@ -41,6 +41,20 @@ export const study = {
       other: "认不出结构的", people_other: "{{count}} 位",
       topics_other: "{{count}} 个文件 · 按最近改动排",
     },
+    self: {
+      title: "核心自我", note: "每次对话都从这里开始",
+      role: { soul: "{{agent}} 的性格与价值观", agent: "{{agent}} 的做事方式", identity: "{{agent}} 的名字和身份", continuity: "{{agent}} 空闲时做什么" },
+      missing: "还没创建 · 正在用内置默认", unreadable: "这里打不开：它是链接，不是文件", tooLarge: "太大了，没法在这里编辑",
+      empty: "这个文件是空的。", edit: "编辑", editing: "正在编辑 {{name}}", save: "保存", saving: "正在保存…", saved: "已保存",
+      keys: "⌘S 保存 · Esc 取消", loadLatest: "载入最新版本",
+      reloadNote: "保存后会在下一个空闲点重载会话（有 agent 在跑最多等 2 小时）。",
+      continuityNote: "保存后从下一次空闲时间运行起生效。",
+      error: {
+        persona_changed: "打开之后这个文件被改过了。需要的话先复制你的修改，再载入最新版本。",
+        persona_too_large: "太大了：persona 文件最多 256 KB。", persona_unreadable: "这个文件不能从这里写入。",
+        epoch_changed: "Tomo 重启过了。刷新页面后再保存。", owner_setup_required: "请先设置 owner。", failed: "没保存成功，再试一次。",
+      },
+    },
     you: {
       title: "{{agent}} 记得的你", lines: "{{lines}} / {{soft}} 行 · {{size}} / {{softSize}} KB",
       private: "私密部分不在网页显示", ownCard: "这是你自己的人物卡", budget: "核心记忆已用的行数",

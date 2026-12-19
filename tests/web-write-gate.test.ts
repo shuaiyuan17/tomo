@@ -42,6 +42,7 @@ const ROUTES: Record<string, Route> = {
   "change a cron job": { method: "PATCH", path: "/cron/job-1", body: { revision: "a".repeat(64), confirm, enabled: false }, checks: FULL },
   "delete a cron job": { method: "DELETE", path: "/cron/job-1", body: { revision: "a".repeat(64), confirm }, checks: FULL },
   "home snapshot": { method: "POST", path: "/home/snapshot", body: { requestId: ID, revision: "r1", png: png() }, checks: FULL },
+  "save a persona file": { method: "PUT", path: "/persona/SOUL.md", body: { content: "soul", rev: null, confirm }, checks: FULL },
   "voice": { method: "POST", path: "/voice", body: { language: "en-US", confirm }, checks: FULL },
   "reconnect an MCP server": { method: "POST", path: "/mcp/reconnect", body: { server: "docs" }, checks: FULL },
   "MCP sign-in": { method: "POST", path: "/mcp/login", body: { server: "docs" }, checks: FULL },
@@ -75,7 +76,7 @@ const REFUSALS: Record<Check, string> = {
 let root: string;
 let web: WebService;
 let ownerId: string | null;
-/** What reached past the HTTP layer: the daemon's RPCs (without the epoch read), cron changes. */
+/** What reached past the HTTP layer: the daemon's RPCs (without the epoch read), cron changes, persona saves. */
 let reached: string[];
 
 beforeEach(async () => {
@@ -94,6 +95,7 @@ beforeEach(async () => {
     agentName: () => "Tomo", locale: () => undefined,
     cron: { change: async () => { reached.push("cron"); return { ok: true }; } },
     config: { mcp: async () => ({ fingerprints: {} }) },
+    persona: { write: () => { reached.push("persona"); return { name: "SOUL.md" }; } },
   } as unknown as WebData;
   web = await startWebService({ data, rpc, assetsDir: join(root, "assets"), uploadsDir: join(root, "uploads"), uploadKinds: { images: true, files: true } });
 });

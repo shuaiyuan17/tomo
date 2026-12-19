@@ -13,9 +13,9 @@ export const DEFAULT_RUNTIME: RuntimeId = "claude";
  * sessions on: OpenCode sessions are opened (runtime/select.ts) but are left
  * out on purpose, because the Claude path opens the SDK's files under
  * whatever `getSdkSessionId` returns and must never be handed an OpenCode
- * id (src/agent/CLAUDE.md); the OpenCode side reads its link with
+ * id (src/agent/AGENTS.md); the OpenCode side reads its link with
  * `sessionIdOn(key, "opencode")`. It widens only once the store can end an
- * OpenCode session (src/sessions/CLAUDE.md). A runtime known by name alone
+ * OpenCode session (src/sessions/AGENTS.md). A runtime known by name alone
  * (its links read and kept) is not in it either.
  */
 export const SESSION_RUNTIMES: readonly RuntimeId[] = ["claude"];

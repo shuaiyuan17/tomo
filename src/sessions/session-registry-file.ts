@@ -12,7 +12,7 @@ import type { SessionEntry, SessionRegistry } from "./types.js";
  * everything about reading, locking, saving, backing up and recovering the
  * file. `SessionStore` decides what an entry means and changes `entries`
  * inside `mutate`; this class decides when memory may be trusted and when it
- * may be written back (src/sessions/CLAUDE.md, "Registry").
+ * may be written back (src/sessions/AGENTS.md, "Registry").
  */
 
 /**

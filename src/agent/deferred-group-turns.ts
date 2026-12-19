@@ -8,7 +8,7 @@ import type { InboundItem } from "./inbound-batcher.js";
  * GROUP TURNS WAITING FOR THE OWNER'S SESSION (#1005).
  *
  * A turn a group is steering on the owner's `dm:` session runs only on the
- * shared prompt (src/agent/CLAUDE.md, "Two variants"). While background work
+ * shared prompt (src/agent/AGENTS.md, "Two variants"). While background work
  * keeps that session from being reloaded, the turn used to be dropped and the
  * group got a canned "busy" line. Now it waits here, nothing is said in the
  * group, and it runs once the session can be reloaded. Nothing here decides

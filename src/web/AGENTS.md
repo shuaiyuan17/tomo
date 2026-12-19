@@ -1,6 +1,6 @@
 # src/web, src/channels/web.ts
 
-The web UI's server: a supervised child process (HTTP/SSE, bounded RPC to the daemon). Limits and routes: `docs/web-ui.md`. Browser code: `web/CLAUDE.md`.
+The web UI's server: a supervised child process (HTTP/SSE, bounded RPC to the daemon). Limits and routes: `docs/web-ui.md`. Browser code: `web/AGENTS.md`.
 
 - **The child never owns an Agent or writes transcripts.** Owner input goes through `Agent.addChannel` like any channel. Reply outlets are bound to request ids, and web and provider turns cannot steer into each other's destination. Keep the persistent notification target and the transcript policy as they are.
 - **Every private API, reads and SSE included, needs a signed origin-bound session cookie.** Bootstrap grants one only with the persistent private `web-token`, which a device gets by typing it or from tailnet pairing. CSRF expires on its own and is renewed without a new login. Token file I/O and locking happen in the child.

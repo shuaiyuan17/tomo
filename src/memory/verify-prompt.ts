@@ -6,7 +6,7 @@
 // The rules a write is judged by are quoted from the writer's own prompt
 // (workspace/memory-rules.ts), so the two cannot drift.
 //
-// How Tomo works goes in code (CLAUDE.md), so this lives here, not in defaults/.
+// How Tomo works goes in code (AGENTS.md), so this lives here, not in defaults/.
 import { MEMORY_LEDGER_TEXT_MAX_BYTES } from "./ledger.js";
 import { applicableLenses, verifyRowFile, type VerifyChunk, type VerifyRow } from "./verify-input.js";
 import {

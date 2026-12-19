@@ -56,8 +56,9 @@ export interface BrokerDeps {
   isOwnerSender(channelName: string, senderId: string | undefined): boolean;
   /** The capture channel for a chat, or null when that channel cannot ask. */
   captureChannel(origin: CredentialOrigin): CaptureChannel | null;
-  /** Tell a session's model how a request ended. Never carries a value. */
-  notifySession(sessionKey: string, body: string): void;
+  /** Tell a session's model how a request ended. Never carries a value.
+   *  `origin`: the chat the request was asked in (its answer turn replies there). */
+  notifySession(sessionKey: string, body: string, origin: { channel: string; chatId: string }): void;
   /** A notice for the owner that needs no model turn (agent.sendNotification). */
   notifyOwner?(text: OwnerText): void;
   now?: () => number;
@@ -259,7 +260,7 @@ export class CredentialBroker {
     const ref = secretRefFor(pending.name);
     if ("cancel" in input) {
       this.endRequest(pending);
-      this.deps.notifySession(pending.sessionKey, `The owner refused the request for ${ref}.`);
+      this.tell(pending, `The owner refused the request for ${ref}.`);
       return { ok: true, outcome: "cancelled" };
     }
     const value = input.value.trim();
@@ -317,6 +318,11 @@ export class CredentialBroker {
       : this.dropOffChannel(channel, message, pending);
   }
 
+  /** notifySession for a request, with the chat it was asked in. */
+  private tell(request: PendingRequest, body: string): void {
+    this.deps.notifySession(request.sessionKey, body, { channel: request.channel, chatId: request.chatId });
+  }
+
   /** Sent inside a window that has since closed. It may be the credential, and the
    *  request is over, so it is neither stored nor forwarded. */
   private async dropLate(channel: Channel, message: IncomingMessage, window: PendingRequest): Promise<boolean> {
@@ -325,7 +331,7 @@ export class CredentialBroker {
     const removed = await this.removeMessage(channel, message);
     const t = ownerT("credentials");
     await this.say(channel, message.chatId, t("late", { name: window.name, deleted: removed ? t("deleted") : "" }));
-    this.deps.notifySession(window.sessionKey, `The owner's reply to the request for ${secretRefFor(window.name)} arrived after it expired and was discarded. Ask again if it is still needed.`);
+    this.tell(window, `The owner's reply to the request for ${secretRefFor(window.name)} arrived after it expired and was discarded. Ask again if it is still needed.`);
     return true;
   }
 
@@ -356,7 +362,7 @@ export class CredentialBroker {
     const t = ownerT("credentials");
     if (cancelled) {
       await this.say(channel, message.chatId, t("cancelled", { name: pending.name }));
-      this.deps.notifySession(pending.sessionKey, `The owner refused the request for ${ref}.`);
+      this.tell(pending, `The owner refused the request for ${ref}.`);
       return true;
     }
     const removed = await this.removeMessage(channel, message);
@@ -397,11 +403,11 @@ export class CredentialBroker {
         this.state.names = this.state.names.filter((name) => name !== pending.name);
         this.persist();
       }
-      this.deps.notifySession(pending.sessionKey, `The owner replied, but ${ref} could not be stored.`);
+      this.tell(pending, `The owner replied, but ${ref} could not be stored.`);
       return false;
     }
     log.info({ name: pending.name, channel: pending.channel }, "Credential captured from the owner");
-    this.deps.notifySession(pending.sessionKey, [
+    this.tell(pending, [
       `The owner provided ${ref}. You do not have the value and must not ask for it, print it, or write it anywhere.`,
       `Use it in Bash only inside a command substitution, so it reaches the command but never the command text or the output: "$(${keychainReadCommand(pending.name)})".`,
       `For example: curl -sS -H "Authorization: Bearer $(${keychainReadCommand(pending.name)})" https://api.example.com/...`,
@@ -435,7 +441,7 @@ export class CredentialBroker {
     this.closeWindow(pending);
     const capture = this.deps.captureChannel({ channelName: pending.channel, chatId: pending.chatId });
     if (capture?.kind === "message") await capture.notify(ownerT("credentials")("expired", { name: pending.name }));
-    this.deps.notifySession(pending.sessionKey, `The request for ${secretRefFor(pending.name)} timed out with no answer.`);
+    this.tell(pending, `The request for ${secretRefFor(pending.name)} timed out with no answer.`);
   }
 
   /** A timed-out request: a message SENT inside it may still be delivered late. */

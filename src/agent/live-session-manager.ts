@@ -421,6 +421,8 @@ export interface LiveSessionManagerDeps {
    * and not a value snapshotted at session creation.
    */
   isOwnAudienceTurn(key: string, agentId?: string): boolean;
+  /** Must a message not steer into what is running on `key` now (a turn routed to the app, agent/doorbell.ts)? Asked at injection. */
+  refusesSteer?(key: string): boolean;
   /** Does the turn in flight on `key` belong to a `groupFullAccess` group? (`Agent.fullAccessGroup`.) A live query, like the one above. */
   fullAccess?(key: string, agentId?: string): boolean;
   /**
@@ -2560,6 +2562,7 @@ export class LiveSessionManager {
         // registered on the key, during the waits above.
         // With the two below: checked with no await before the prompt is handed over.
         this.refuseForeignTurn(key, session, steer);
+        if (steer && this.deps.refusesSteer?.(key)) throw new SteerDeclinedError();
         const route = this.subscriptionRoutes.get(session);
         // Re-checked at most twice: a busy session that cannot switch right now must not spin here.
         if (route && profileRechecks < 2 && route.monitor.choose(route.profile.name, subscriptionFailoverEnabled())?.name !== route.profile.name) {

@@ -10,6 +10,7 @@ Run `tomo config` for interactive setup, or edit `~/.tomo/config.json` directly.
 - [Claude Code plugins](#claude-code-plugins)
 - [Continuity heartbeats](#continuity-heartbeats)
 - [Steering](#steering)
+- [Proactive messages](#proactive-messages)
 - [Durable inbox](#durable-inbox)
 - [Interrupted subagents](#interrupted-subagents)
 - [Context management (LCM)](#context-management-lcm)
@@ -154,6 +155,7 @@ Environment variables override config file values:
 | `TOMO_WORKSPACE` | Override workspace directory |
 | `TOMO_MAX_TURNS` | **Deprecated, ignored.** Turns are not capped; setting it only logs a warning at startup |
 | `TOMO_STEERING` | Message steering (default `true`; `false` keeps mid-turn messages queued). See [Steering](#steering) |
+| `TOMO_PROACTIVE_DELIVERY` | Where messages Tomo sends you on its own go (config key `proactiveDelivery`, also set with `tomo config` → Proactive messages; `"chat"`, `"app"` or `"app-only"`; default `"chat"`). See [Proactive messages](#proactive-messages) |
 | `TOMO_INBOX` | Durable inbox (default `true`; `false` holds waiting messages in memory only). See [Durable inbox](#durable-inbox) |
 | `TOMO_INBOX_REPLAY_MAX_AGE_MINUTES` | Oldest waiting message answered after a restart (default: `360`; `0` = never replay, only record) |
 | `TOMO_INTERRUPTED_AGENTS` | Track running subagents on disk and report the ones a restart or crash cut off (default `true`) |
@@ -333,6 +335,24 @@ A voice message you send (an iMessage audio message, a Telegram voice message or
 ## Steering
 
 By default, messages you send while Tomo is mid-task are steered into the in-flight turn at the next tool-call boundary — so "stop", "wait", or extra context reaches the model immediately instead of waiting for the current turn to finish. If the turn has no tool calls left, the message runs as its own follow-up turn right after. iMessage fragment settling still applies before injection; system-originated turns (cron, continuity) keep their normal queued behavior. Set `"steering": false` or `TOMO_STEERING=false` to keep mid-turn messages queued behind the active turn.
+
+## Proactive messages
+
+`proactiveDelivery` decides where a message Tomo sends you **on its own** goes: a scheduled job's reply, a background turn that ran after a turn ended, a `send_message` to you from a heartbeat or a sub-session report, and Tomo's notices to you (a full disk, a failure kept out of a chat, a fault in a channel). Prompts that need your answer in the chat (permission, credential and MCP login prompts) stay in the chat.
+
+| Value | What happens |
+|---|---|
+| `"chat"` (default) | The full message goes to the private chat you last wrote from (Telegram or iMessage), as it always has. |
+| `"app"` | The message goes to your conversation in the web UI and the iOS app, and your chat gets one fixed line ("Something new for you. Open the app to read it.") so your phone still rings. The line never contains the message. Several messages close together ring once: the first after about two seconds, then at most once a minute. |
+| `"app-only"` | As `"app"`, without the line in your chat. |
+
+- **Replies are not affected.** A turn answering a message you sent (from any channel, the web included) replies where it always did, and a `send_message` to you during that turn goes to your chat as before. A message you send while a routed turn is running waits for it and gets a reply turn of its own, in your chat, instead of joining it. `edit_message` and `unsend_message` without a match never pick the line. Group chats are not affected, nor is anything a group started (a group's scheduled job, a summoned group's turn). A `send_message` that names a channel explicitly (`imessage:<handle>`) goes there.
+- **Pictures and files** still go to your chat as before, so nothing is held back; the text is in the app, and the pictures and files show there too.
+- **Fallback.** While the web UI is not running (`web` off, or its server down), everything goes to your chat in full, exactly as with `"chat"`. A message whose text cannot be written to your conversation (a full disk) also goes to your chat in full, without the line. Whether the iOS app is paired cannot be seen from the Mac: with the web UI running, the conversation is where the message is, and the app or a browser shows it when opened.
+- In the app and web UI they show with the channel "App"; a `send_message` and a notice also carry the "sent on its own" label, as a `send_message` always has.
+- After you give a credential Tomo asked for in your chat, its answer comes back in that chat.
+- The line is sent whether or not you have already read the message in the app.
+- Tomo has no push notifications of its own: the ping in your chat is what makes your phone ring. With `"app-only"` nothing rings.
 
 ## Durable inbox
 

@@ -68,6 +68,7 @@ import { GroupPolicyWeb } from "./agent/group-policy-web.js";
 import { GroupSandboxReload } from "./permissions/sandbox-reload.js";
 import { OwnerRouter, type SessionResolution } from "./router.js";
 import { ignoredAllowlistDmEntries, isOwnerHandle, ownerSessionKey } from "./owner.js";
+import { Doorbell, DOORBELL_CHANNEL_NAME, DOORBELL_SHUTDOWN_TIMEOUT_MS, type DeliveryTarget } from "./agent/doorbell.js";
 import { BlockedInboundLog, redactChatIdForLog } from "./agent/blocked-inbound-log.js";
 import { IgnoredDmRecorder, ignoredDmsPath } from "./ignored-dms.js";
 import {
@@ -94,7 +95,8 @@ import { startChannels } from "./agent/channel-starter.js";
 import type { ChannelHealth } from "./startup-report.js";
 import type { ShellCall } from "./runtime/session.js";
 import { SteerDeclinedError, TurnInterruptedError, type QueryResult, type ReplyContext, type TurnRequest } from "./agent/live-session.js";
-import { isSilentReply } from "./agent/text-utils.js";
+import { extractAttachments, isSilentReply } from "./agent/text-utils.js";
+import { formatVisibleError } from "./agent/api-errors.js";
 import { SubagentAudiences } from "./agent/subagent-audiences.js";
 import { BUILT_IN_MCP_SERVER } from "./permissions/policy-config.js";
 import { audienceOf, audienceSwitchNote, MIXED_AUDIENCE_KEY, TurnAudienceRegistry, type OwnerTurnMessage, type TurnOrigin } from "./agent/audience.js";
@@ -119,7 +121,7 @@ import { CredentialBroker } from "./credentials/broker.js";
 import { captureChannelFor } from "./credentials/capture.js";
 import { BrokerStateFile, KeychainBackend } from "./credentials/store.js";
 import { redactionReady } from "./credentials/redactor.js";
-import { createOrderedBlockTranscript, SHUTDOWN_NOT_PROCESSED } from "./agent/block-transcript.js";
+import { createOrderedBlockTranscript, DELIVERY_FAILED_MARKER, SHUTDOWN_NOT_PROCESSED } from "./agent/block-transcript.js";
 import { LiveSessionManager, type LiveSessionManagerDeps, type PromptVariantNeed } from "./agent/live-session-manager.js";
 import { ProactiveSendService, type ProactiveSendDeps, type SendResult, type SessionCatalog } from "./agent/proactive-send.js";
 import { appendToTomoEventBody, formatTomoEvent, isMemoryCheckNote, markOwnerAudience, markOwnerPrivate } from "./tomo-event.js";
@@ -245,11 +247,15 @@ export class Agent {
    *  browser input joined a running turn (#382); provider batching never
    *  steers into a session while this holds any. */
   private webRequestIds = new Map<string, Set<string>>();
+  /** Turns in flight whose delivery the doorbell routed to the app (agent/doorbell.ts), per session. */
+  private readonly routedTurns = new Map<string, number>();
   private batcher = new InboundBatcher({
     enqueueForSession: (key, task) => this.enqueueForSession(key, task),
     processInboundItems: (items, steer) => this.processInboundItems(items, steer),
     hasBusyLiveSession: (key) => this.liveSessionManager.isBusy(key),
     canSteerIntoSession: (key, items) => !this.webRequestIds.has(key) && !this.steerNeedsSharedPrompt(key, items)
+      // A turn routed to the app delivers there: the owner's own message waits and gets a reply turn of its own.
+      && !this.routedTurns.has(key)
       // Behind the group turns already waiting on this session, never past them.
       && !(this.deferredTurns.holdsSteers(key) && items.some((it) => it.message.isGroup ?? false)),
     enqueueInbound: (key, items) => this.enqueueInboundForSession(key, items),
@@ -384,6 +390,15 @@ export class Agent {
     enabled: () => config.notifyOwnerOnSuppressedErrors !== false,
   });
   private proactive: ProactiveSendService;
+  /** Where proactive messages to the owner go (config `proactiveDelivery`, agent/doorbell.ts). */
+  private readonly doorbell = new Doorbell({
+    mode: () => config.proactiveDelivery,
+    appReady: () => {
+      const web = this.getChannel("web") as (Channel & { ownerConversationServing?(): boolean }) | undefined;
+      return web?.ownerConversationServing?.() === true;
+    },
+    pingText: () => ownerT("notices")("doorbellPing"),
+  });
   // Last inbound audience per dm: session ("dm" or a raw group key). With
   // summoning, one session interleaves private and group traffic — this is
   // how the harness detects the hop and reminds the model the audience changed.
@@ -513,15 +528,8 @@ export class Agent {
       },
       runWithRetry: (req) => this.runWithRetry(req),
       mirrorMedia: (sessionKey, ref, path, opts) => this.mirrorMediaToWeb(sessionKey, ref, path, opts),
-      appendAssistantTranscript: (sessionKey, content, channelName, correlation) => {
-        this.sessions.append(sessionKey, {
-          role: "assistant",
-          ...correlation,
-          content,
-          channel: channelName,
-          timestamp: Date.now(),
-        });
-      },
+      appendAssistantTranscript: (sessionKey, content, channelName, correlation) =>
+        this.appendAssistantRecord(sessionKey, content, channelName, correlation),
       queuePendingErrorNote: (sessionKey, visibleError) => this.queuePendingErrorNote(sessionKey, visibleError),
       startTurnTyping: (channel, chatId, passiveListen) => this.startTurnTyping(channel, chatId, passiveListen),
       isPrivateMemoryBarred: (sessionKey) => this.isPrivateMemoryBarred(sessionKey),
@@ -547,6 +555,12 @@ export class Agent {
       isStopping: () => this.stopping,
       lastGoodTurnAt: this.lastGoodTurnAt,
       ownerErrorNotifier: this.ownerErrorNotifier,
+      routeNotice: (target) => this.doorbell.route(target),
+      recordNotice: (text, channelName) => {
+        const key = this.router.ownerSessionKey();
+        if (!key) throw new Error("no owner session to record the notice in");
+        this.sessions.append(key, { role: "assistant", content: `[proactive] ${text}`, channel: channelName, timestamp: Date.now() });
+      },
     });
     this.router.onSummonExpired = (channelName, chatId, identity, notifyGroup) =>
       this.handleSummonExpired(channelName, chatId, identity, notifyGroup);
@@ -711,6 +725,8 @@ export class Agent {
       groupMcpServers: (key) => this.groupMcpServers(key),
       buildGroupContext: (key) => this.buildGroupContext(key),
       isOwnAudienceTurn: (key, agentId) => this.isOwnAudienceTurn(key, agentId),
+      // Checked again at injection: the batcher's check came before several awaits.
+      refusesSteer: (key) => this.routedTurns.has(key),
       fullAccess: (key, agentId) => this.fullAccessGroup(key, agentId) !== undefined,
       scopedCallerKey: (key, agentId) => this.scopedCallerKey(key, agentId),
       subagents: (key) => this.subagentScope(key),
@@ -794,6 +810,10 @@ export class Agent {
         });
       },
       mirrorMedia: (sessionKey, ref, path) => this.mirrorMediaToWeb(sessionKey, ref, path),
+      cancelPing: (channel, chatId) => this.doorbell.cancel(channel, chatId),
+      isPing: (text) => this.doorbell.isPing(text),
+      routeOwnerSend: (sessionKey, callerKey, target, named) =>
+        !named && this.isProactiveToOwner(callerKey) ? this.routeProactive(sessionKey, target) : target,
       setChatTitle: (sessionKey, title) => this.sessions.setChatTitle(sessionKey, title),
       listActiveEntries: () => this.sessions.listActiveEntries(),
       queuePendingNote: (sessionKey, note) => this.queuePendingNote(sessionKey, note),
@@ -1054,8 +1074,13 @@ export class Agent {
       isOwnerSender: (channelName, senderId) => this.router.isOwnerSender(channelName, senderId),
       // Asked where the turn came in on: iMessage, Telegram, or the web card.
       captureChannel: (origin) => captureChannelFor(this.getChannel(origin.channelName), origin.chatId),
-      notifySession: (sessionKey, body) => {
-        this.handleCronMessage(formatTomoEvent("credential", body, { name: "result" }), sessionKey, { showTyping: false })
+      notifySession: (sessionKey, body, origin) => {
+        // The answer turn replies in the chat the request was asked in, never
+        // routed to the app (agent/doorbell.ts): the owner is there, mid-request.
+        // A request asked on the web card has no chat to pin: it is the app already.
+        // With the doorbell off nothing is pinned, as before.
+        const pinned = config.proactiveDelivery !== "chat" && origin.channel !== "web" ? { deliveryTarget: { channelName: origin.channel, chatId: origin.chatId } } : {};
+        this.handleCronMessage(formatTomoEvent("credential", body, { name: "result" }), sessionKey, { showTyping: false, ...pinned })
           .catch((err) => log.error({ err, sessionKey }, "Credential result turn failed to queue"));
       },
       // Deferred: the first load runs in this constructor, before any channel
@@ -2402,6 +2427,84 @@ export class Agent {
     return title ? `the group "${title}" (${audience})` : `the group ${audience}`;
   }
 
+  /**
+   * A proactive message's target on the owner's session (agent/doorbell.ts):
+   * the app conversation when `proactiveDelivery` says so and the web UI is
+   * serving, else `target` unchanged. Only the owner's own session and one of
+   * the owner's own private handles: anything else is returned as it is.
+   */
+  private routeProactive(sessionKey: string, target: DeliveryTarget): DeliveryTarget {
+    const owner = config.owner;
+    if (!owner || sessionKey !== this.router.ownerSessionKey()) return target;
+    if (!isOwnerHandle(owner, target.channel.name, target.chatId)) return target;
+    return this.doorbell.route(target);
+  }
+
+  /**
+   * Append an assistant record to `sessionKey`'s transcript. A record routed
+   * to the app (agent/doorbell.ts) IS the delivery of its text, so when it
+   * cannot be written the text goes to the owner's chat in full instead, the
+   * waiting ping is taken back, and nothing is thrown (it was delivered).
+   * Every other record throws as before.
+   */
+  private appendAssistantRecord(sessionKey: string, content: string, channelName: string, correlation?: { requestId?: string; turnId?: string; mediaRef?: string }): void {
+    try {
+      this.sessions.append(sessionKey, { role: "assistant", ...correlation, content, channel: channelName, timestamp: Date.now() });
+    } catch (err) {
+      const chat = channelName === DOORBELL_CHANNEL_NAME && sessionKey === this.router.ownerSessionKey()
+        ? this.ownerNotices.ownerPrivateChat()
+        : undefined;
+      if (!chat) throw err;
+      log.warn({ err, sessionKey }, "Doorbell: the message could not be recorded in the app conversation; sending it to the chat in full");
+      this.doorbell.cancel(chat.channel, chat.chatId);
+      // Its pictures and files already went to the chat. The record's own
+      // markers are for recall, not the owner: a piece marked as not known to
+      // have arrived is still the text the owner never saw, so it goes too,
+      // without the marker (a marked attachment leaves an empty line).
+      const text = extractAttachments(content).cleanText
+        .split("\n")
+        .map((line) => (line.startsWith(DELIVERY_FAILED_MARKER.trimEnd()) ? line.slice(DELIVERY_FAILED_MARKER.trimEnd().length) : line))
+        .filter((line) => line.trim())
+        .join("\n")
+        .trim();
+      // Not awaited: the transcript writer that calls this is synchronous. The
+      // send settles on its own, and its failure is logged.
+      if (text) {
+        chat.channel.send({ chatId: chat.chatId, text })
+          .catch((sendErr: unknown) => log.error({ err: sendErr, sessionKey }, "Doorbell: the chat fallback failed too; the message is lost"));
+      }
+    }
+  }
+
+  /** Count a routed turn in flight on `key`; the returned function ends it (once). */
+  private beginRoutedTurn(key: string): () => void {
+    this.routedTurns.set(key, (this.routedTurns.get(key) ?? 0) + 1);
+    let ended = false;
+    return () => {
+      if (ended) return;
+      ended = true;
+      const left = (this.routedTurns.get(key) ?? 1) - 1;
+      if (left > 0) this.routedTurns.set(key, left);
+      else this.routedTurns.delete(key);
+    };
+  }
+
+  /**
+   * Is a `send_message` to the owner from `callerKey` proactive? Not while
+   * the owner's own message is being answered on their session (a reply,
+   * whatever channel it came from), and not from a group or a summoned
+   * group's turn: what a group started is left as it was. Anything else (a
+   * heartbeat, a scheduled job, a sub-session, a background agent after the
+   * turn ended) is.
+   */
+  private isProactiveToOwner(callerKey: string | undefined): boolean {
+    if (callerKey === undefined) return true;
+    if (isGroupSessionKey(callerKey)) return false;
+    if (callerKey !== this.router.ownerSessionKey()) return true;
+    if (this.turnRunner.hasUserTurnInFlight(callerKey)) return false;
+    return !(this.turnAudiences.liveAudiences(callerKey) ?? []).some((a) => isGroupSessionKey(a));
+  }
+
   private resolveDeliveryTargetForSession(
     sessionKey: string,
     source: string,
@@ -2463,8 +2566,11 @@ export class Agent {
 
   private createUnownedTurnRequest(key: string): TurnRequest | undefined {
     if (isTaskSessionKey(key)) return this.createTaskBackgroundRequest(key);
-    const target = this.resolveDeliveryTargetForSession(key, "Background task");
-    if (!target) return undefined;
+    const resolved = this.resolveDeliveryTargetForSession(key, "Background task");
+    if (!resolved) return undefined;
+    // Nobody's message started it: proactive (agent/doorbell.ts).
+    const target = this.routeProactive(key, resolved);
+    const endRouted = Doorbell.isRouted(target.channel) ? this.beginRoutedTurn(key) : undefined;
 
     const { channel, chatId } = target;
     const stopTyping = this.startTurnTyping(channel, chatId, this.isPassiveReplyTarget(channel.name, chatId));
@@ -2481,15 +2587,11 @@ export class Agent {
     // taken at dispatch and filled at settle, so an abandoned send cannot let a
     // later block's entry overtake it (see agent/block-transcript.ts).
     const transcript = createOrderedBlockTranscript((entry) => {
-      this.sessions.append(key, {
-        role: "assistant",
-        content: entry,
-        channel: channel.name,
-        timestamp: Date.now(),
-      });
+      this.appendAssistantRecord(key, entry, channel.name);
     });
 
     const stop = async () => {
+      endRouted?.();
       try {
         await stopTyping({ clear: true });
       } catch (err) {
@@ -2531,6 +2633,8 @@ export class Agent {
           // still needs delivering (and a pending note queued for it).
           if (isAgentErrorResponse(response)) {
             await this.delivery.deliverResponse(key, channel, chatId, response);
+            // Routed to the app, the error is only seen once it is recorded there.
+            if (Doorbell.isRouted(channel)) this.appendAssistantRecord(key, formatVisibleError("reply", response), channel.name);
           }
         } catch (err) {
           log.error({ err, key }, "Background task response delivery failed");
@@ -3399,7 +3503,8 @@ export class Agent {
     this.handleCronMessage(nudge, sessionKey, {
       showTyping: false,
       restate: true,
-      ...(target ? { deliveryTarget: { channelName: target.channel.name, chatId: target.chatId } } : {}),
+      // A turn routed to the app (agent/doorbell.ts) pins nothing: its restatement is routed the same way.
+      ...(target && !Doorbell.isRouted(target.channel) ? { deliveryTarget: { channelName: target.channel.name, chatId: target.chatId } } : {}),
     }).catch((err) => {
       log.error({ err, sessionKey }, "restate turn failed to queue");
     });
@@ -3559,10 +3664,16 @@ export class Agent {
       log.info({ sessionKey }, "Background turn dropped at run time (its prompt no longer fits the session)");
       return false;
     }
-    const delivery = options.deliveryTarget
+    const resolved = options.deliveryTarget
       ? this.channelDeliveryTarget(options.deliveryTarget, sessionKey, "Cron")
       : this.resolveDeliveryTargetForSession(sessionKey, "Cron");
-    if (!delivery) return false;
+    if (!resolved) return false;
+    // A harness turn on the owner's session is proactive: it may go to the
+    // app conversation (agent/doorbell.ts). Not one pinned to a chat, and not
+    // one a group started.
+    const delivery = !options.deliveryTarget && !(options.audiences ?? []).some((a) => isGroupSessionKey(a))
+      ? this.routeProactive(sessionKey, resolved)
+      : resolved;
     const { channel: deliveryChannel, chatId: deliveryChatId } = delivery;
 
     log.info({ channel: deliveryChannel.name, sender: "cron" }, message);
@@ -3595,6 +3706,7 @@ export class Agent {
     // narrows them to that group and which `scopedCallerKey` logs at debug.
     const turnId = options.audiences ? this.turnAudiences.begin(key, options.audiences) : undefined;
     if (turnId !== undefined) options.onTurnBegin?.(turnId);
+    const endRouted = Doorbell.isRouted(deliveryChannel) ? this.beginRoutedTurn(key) : undefined;
     // A memory job's turn: its writes go into the ledger under the job (memoryOriginFor).
     const memoryRunId = options.memoryOrigin ? this.turnAudiences.beginMemoryRun(key, options.memoryOrigin) : undefined;
     try {
@@ -3614,7 +3726,8 @@ export class Agent {
         ...(options.onEmpty ? { onEmpty: options.onEmpty } : {}),
         ...(options.onStopped ? { onStopped: options.onStopped } : {}),
         prompt,
-        stampChannelName: deliveryChannel.name,
+        // The chat's name, as before: where the reply is delivered is not what the stamp says.
+        stampChannelName: Doorbell.underlying(delivery).channel.name,
         ...(options.showTyping === false ? {} : {
           typing: {
             channel: deliveryChannel,
@@ -3661,6 +3774,7 @@ export class Agent {
     } finally {
       if (turnId !== undefined) this.turnAudiences.end(key, turnId);
       if (memoryRunId !== undefined) this.turnAudiences.endMemoryRun(key, memoryRunId);
+      endRouted?.();
     }
   }
 
@@ -4614,6 +4728,9 @@ export class Agent {
         const opencodeClosing = this.opencodeHost.shutdown();
         if (opencodeClosing) await this.boundedShutdownStep("opencode runtime", OPENCODE_SHUTDOWN_TIMEOUT_MS, () => opencodeClosing);
       } finally {
+        // While the chats are still up, after the last turns drained: a
+        // message already in the app conversation keeps its ping.
+        await this.boundedShutdownStep("doorbell", DOORBELL_SHUTDOWN_TIMEOUT_MS, () => this.doorbell.flush());
         await this.boundedShutdownStep(
           "channel teardown",
           CHANNEL_TEARDOWN_TIMEOUT_MS,

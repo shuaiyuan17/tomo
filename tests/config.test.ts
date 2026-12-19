@@ -1124,6 +1124,17 @@ describe("empty-string env overrides", () => {
     expect(configIssues.join("\n")).not.toContain("locale");
   });
 
+  it("sends proactive messages to the chat by default, takes app / app-only, and reports anything else", async () => {
+    const { config: defaults, configIssues } = await load({}, {});
+    expect(defaults.proactiveDelivery).toBe("chat");
+    expect(configIssues.join("\n")).not.toContain("proactiveDelivery");
+    expect((await load({ proactiveDelivery: "app" }, {})).config.proactiveDelivery).toBe("app");
+    expect((await load({ proactiveDelivery: "app" }, { TOMO_PROACTIVE_DELIVERY: "app-only" })).config.proactiveDelivery).toBe("app-only");
+    const bad = await load({ proactiveDelivery: "push" }, {});
+    expect(bad.config.proactiveDelivery).toBe("chat");
+    expect(bad.configIssues.join("\n")).toContain("proactiveDelivery");
+  });
+
   it("lets TOMO_LOCALE override the file, and reports a locale Tomo does not ship", async () => {
     expect((await load({ locale: "en" }, { TOMO_LOCALE: "zh-Hans" })).config.locale).toBe("zh-Hans");
     const bad = await load({ locale: "zh-CN" }, {});

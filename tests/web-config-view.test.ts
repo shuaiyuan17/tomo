@@ -45,6 +45,11 @@ describe("config view", () => {
     expect(at("mcpServers.remote.url")).toMatchObject({ secret: true });
   });
 
+  it("shows where proactive messages go (proactiveDelivery)", () => {
+    const { fields } = configFields({ proactiveDelivery: "app" });
+    expect(fields.find((f) => f.path.join(".") === "proactiveDelivery")).toMatchObject({ secret: false, value: "app" });
+  });
+
   it("shows strings only on allowlisted paths; any other string is masked with a length hint", () => {
     const value = "plain-looking-value";
     const config = {

@@ -17,6 +17,7 @@ import { configCron } from "./cron.js";
 import { configCostAnalysis } from "./costs.js";
 import { configAnthropicAuth } from "./auth.js";
 import { configLanguage } from "./language.js";
+import { configProactiveDelivery } from "./proactive.js";
 
 export const configCommand = new Command("config")
   .description("Interactive configuration")
@@ -128,6 +129,7 @@ async function runConfig(): Promise<void> {
         { value: "groups", label: "Group chats", hint: "activation secret; groups are off until activated" },
         { value: "sessions", label: "Sessions", hint: "view and configure sessions" },
         { value: "language", label: "Language", hint: "English or 简体中文, for Tomo's own messages" },
+        { value: "proactive", label: "Proactive messages", hint: "your chat, or the app with a ping" },
       ];
       // These read no config at all, so an unparseable config.json cannot
       // affect them and they stay available.
@@ -159,6 +161,7 @@ async function runConfig(): Promise<void> {
         if (choice === "groups") await configGroups();
         if (choice === "sessions") await configSessions();
         if (choice === "language") await configLanguage();
+        if (choice === "proactive") await configProactiveDelivery();
         if (choice === "cron") await configCron();
         if (choice === "costs") await configCostAnalysis();
         if (choice === "autostart") await configAutostart();

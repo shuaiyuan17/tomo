@@ -535,6 +535,8 @@ function server(key: string, turn: { ownFullPrompt: boolean }) {
     sdkSessionIdFor: () => undefined,
     canRecallGroupChats: () => turn.ownFullPrompt,
     canResolveMemoryChecks: () => turn.ownFullPrompt,
+    barredGroupAccess: () => ({ memory: { visible: "all", core: true }, tomoToolsDeny: [] }),
+    taskToolsDenied: () => [],
     subsessions: key.startsWith("task:") ? { parentKeyOf: () => "dm:alex" } : undefined,
     credentialBroker: undefined,
     permissionBroker: { requestAction: async () => ({ status: "denied", reason: "no" }) },

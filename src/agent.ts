@@ -8,7 +8,7 @@ import { sdkForceSummarizer } from "./lcm/force-summarizer.js";
 import { ForceCompactor, type ForceCompactorDeps } from "./agent/force-compactor.js";
 import { config, CONFIG_BACKUP_PATH, CONFIG_PATH, RESTART_REASON_FILE } from "./config.js";
 import { buildIdentityPrompt, promptContextSnapshot, setMemoryGroupLabels } from "./workspace/index.js";
-import { groupMemoryDir } from "./workspace/memory-index.js";
+import { groupMemoryDir, seesAllMemory } from "./workspace/memory-index.js";
 import { SessionStore } from "./sessions/index.js";
 import type { TranscriptRecall } from "./sessions/store.js";
 import { groupRecallSourcesOf, type RecallGroupSource } from "./mcp/recall-tools.js";
@@ -46,7 +46,7 @@ import { OpencodeContextNudger } from "./agent/opencode-context-nudger.js";
 import type { SubsessionRecord } from "./agent/subsessions/types.js";
 import type { WebSubsessionAccess } from "./channels/web.js";
 import { voiceReplyNote, type VoiceReplier } from "./voice/reply.js";
-import { promptIsOwners } from "./agent/session-prompt.js";
+import { groupMemoryView, promptIsOwners } from "./agent/session-prompt.js";
 import { buildSubsessionPrompt } from "./agent/subsessions/prompt.js";
 import { createManagedBackend, managedReady, managedRepo } from "./agent/managed/wiring.js";
 import { acpPlaceNow, createAcpBackend, removeAcpScratchNow } from "./agent/acp/wiring.js";
@@ -61,7 +61,7 @@ import { privateMemoryBarFor } from "./agent/permissions.js";
 import { assessGroupPermission, attachmentBarredFor } from "./agent/private-memory-guard.js";
 import { groupMcpNotice, groupMcpNoticePath, groupMcpNoticeSettled, settleGroupMcpNotice } from "./agent/group-mcp-notice.js";
 import { isPluginMcpServer, mayUseMcpServer, projectMcpServers } from "./agent/mcp-access.js";
-import { limitsOnly, resolveGroupPolicy, taskAccess, type BarredGroupAccess } from "./permissions/group-policy.js";
+import { groupSpending, limitsOnly, resolveGroupPolicy, taskAccess, type BarredGroupAccess } from "./permissions/group-policy.js";
 import { PermissionBroker, PermissionLedger, permissionLedgerPath, type PermissionAccess, type PermissionAssessment, type PermissionRequestView } from "./permissions/broker.js";
 import { findGrant, grantForRequest, newGrantId, persistGroupGrant, revokeGroupGrant } from "./permissions/config-grants.js";
 import { GroupPolicyWeb } from "./agent/group-policy-web.js";
@@ -84,6 +84,7 @@ import {
 import { SummonStore } from "./sessions/summon-store.js";
 import { PauseStore } from "./sessions/pause-store.js";
 import { buildTomoInternalTools, createTomoInternalMcpServer, ownerTaskToolCatalog } from "./mcp/internal-server.js";
+import { SUBSESSION_SELF_TOOL_NAMES } from "./mcp/task-tool-names.js";
 import { McpLoginError, McpOAuthManager, TOKEN_REFRESH_SWEEP_INTERVAL_MS, type McpLoginFailure } from "./mcp/oauth.js";
 import { mcpConnectionStatusPath, seenMcpServerNames, writeMcpConnectionStatus } from "./mcp/connection-status-file.js";
 import { mcpSecretLiterals } from "./mcp/external-config.js";
@@ -99,7 +100,7 @@ import { extractAttachments, isSilentReply } from "./agent/text-utils.js";
 import { formatVisibleError } from "./agent/api-errors.js";
 import { SubagentAudiences } from "./agent/subagent-audiences.js";
 import { BUILT_IN_MCP_SERVER } from "./permissions/policy-config.js";
-import { audienceOf, audienceSwitchNote, MIXED_AUDIENCE_KEY, TurnAudienceRegistry, type OwnerTurnMessage, type TurnOrigin } from "./agent/audience.js";
+import { audienceOf, audienceSwitchNote, MIXED_AUDIENCE_KEY, TurnAudienceRegistry, type OwnerTurnMessage, type TurnOrigin, type TurnSender } from "./agent/audience.js";
 import { InboundBatcher, type InboundItem } from "./agent/inbound-batcher.js";
 import { RunningAgentsLedger } from "./agent/running-agents-ledger.js";
 import { InterruptedAgentNotices } from "./agent/interrupted-agent-notices.js";
@@ -108,7 +109,8 @@ import { DurableInbox, LEGACY_INBOX_FILENAME } from "./agent/durable-inbox.js";
 import { ChatCommandHandler, backupConfigFile, type ChatCommandDeps } from "./agent/commands.js";
 import { boundCommandHandoff, isDetachableCommand } from "./agent/command-handoff.js";
 import type { TaskBoard } from "./web/tasks.js";
-import { describeSessionModel, switchSessionModel, type ModelSwitchOutcome } from "./agent/model-switch.js";
+import type { ToolCall } from "./runtime/tool-gate.js";
+import { describeSessionModel, policyModel, switchSessionModel, type ModelSwitchOutcome } from "./agent/model-switch.js";
 import { prepareSettledSessionRewind } from "./agent/settled-rewind.js";
 import { RewindError } from "./agent/session-rewind.js";
 import { SessionQueue } from "./agent/session-queue.js";
@@ -127,6 +129,8 @@ import { ProactiveSendService, type ProactiveSendDeps, type SendResult, type Ses
 import { appendToTomoEventBody, formatTomoEvent, isMemoryCheckNote, markOwnerAudience, markOwnerPrivate } from "./tomo-event.js";
 import { forceSummaryLedgerRow, UsageLedger, triggerSnippet, type UsageLedgerRow, type UsageSource } from "./usage/ledger.js";
 import { usageDataDir } from "./usage/dir.js";
+import { ownerTimeZone } from "./usage/owner-zone.js";
+import { GroupBudget } from "./agent/group-budget.js";
 import { getSubscriptionProfileMonitor } from "./agent/subscription-profiles.js";
 import { profileQuotaReading } from "./agent/profile-usage.js";
 import { QuotaGateReader } from "./usage/limits-log.js";
@@ -340,6 +344,8 @@ export class Agent {
     runRelayTurn: (prompt, key, turnKind) => this.processContinuity(prompt, key, undefined, turnKind, "task-relay").then(() => {}),
   });
   private readonly ownerNotices: OwnerNotices;
+  /** Groups' daily caps (`budget.dailyUsd`): their spend today, and what was said once over. */
+  private readonly groupBudget: GroupBudget;
   private readonly sandboxReload = new GroupSandboxReload(CONFIG_PATH, config, (notice) => {
     const t = ownerT("permissions");
     this.sendNotification(notice.kind === "refused"
@@ -405,6 +411,8 @@ export class Agent {
   private lastAudiences = new Map<string, string>();
   /** Which turns are live on which session — the basis for scoping MCP tools
    *  to the audience a turn actually came from. See TurnAudienceRegistry. */
+  /** MCP calls the session's own thread made, by the CLI's id, until a `passSender` server asks (soleSender). */
+  private readonly mainThreadCalls = new Map<string, Set<string>>();
   private turnAudiences = new TurnAudienceRegistry((key, audiences) => this.subagentAudiences.noteGroupTurn(key, audiences));
   /** Whose each subagent is: the turn's that started it, also once that turn is over. */
   private readonly subagentAudiences = new SubagentAudiences({
@@ -513,6 +521,11 @@ export class Agent {
         else this.liveSessionManager.restorePromptContextNote(ticket);
       },
       settleHandoff: (ticket, told) => this.liveSessionManager.settleHandoff(ticket, told),
+      // A cron job's, a heartbeat's: no sole sender while it runs (passSender).
+      beginUnsentTurn: (sessionKey) => {
+        const id = this.turnAudiences.beginUnsent(sessionKey);
+        return () => this.turnAudiences.endUnsent(sessionKey, id);
+      },
       // What the owner and this session's sub-sessions said to each other,
       // read from the task table each time (so never replayed stale after a
       // restart) and marked seen only by a turn that completed.
@@ -563,10 +576,17 @@ export class Agent {
         this.sessions.append(key, { role: "assistant", content: `[proactive] ${text}`, channel: channelName, timestamp: Date.now() });
       },
     });
+    // A group whose policy limits the memory it sees is not summoned (commands.ts /summon), also when that came later.
+    this.router.summonAllowed = (groupKey) => { this.sandboxReload.refresh(); return seesAllMemory(resolveGroupPolicy(groupKey, config).barred.memory); };
     this.router.onSummonExpired = (channelName, chatId, identity, notifyGroup) =>
       this.handleSummonExpired(channelName, chatId, identity, notifyGroup);
     this.pauses = new PauseStore(join(config.tomoHome, "data", "pauses.json"));
     this.usageLedger = new UsageLedger(usageDataDir(config.tomoHome));
+    this.groupBudget = new GroupBudget({
+      usageDir: () => usageDataDir(config.tomoHome),
+      timeZone: () => ownerTimeZone(config.owner, config.workspaceDir),
+      groupOfTask: (key) => (isTaskSessionKey(key) ? this.subsessions?.parentKeyOf(key) : undefined),
+    });
     // The refresh (a real usage read) is wired by the daemon's start (setQuotaRefresh), never in tests.
     this.quotaGate = new QuotaGateReader({ path: join(usageDataDir(config.tomoHome), "limits.ndjson") });
     this.commands = new ChatCommandHandler({
@@ -600,6 +620,7 @@ export class Agent {
         }
       },
       listTasks: (key, since) => this.taskSource?.listFor(key, since),
+      refreshPolicies: () => this.sandboxReload.refresh(),
       sendToOwnerDm: async (owner, text) => {
         const target = this.router.dmReplyTarget(ownerSessionKey(owner));
         // Only a private DM: a reply target that is a group must not receive it.
@@ -619,7 +640,7 @@ export class Agent {
     this.liveSessionManager = new LiveSessionManager({
       buildIdentityPrompt: () => buildIdentityPrompt({ subsessions: config.subsessions.enabled }),
       // As the prompt was built (session-prompt.ts): a full-access group's is the owner's.
-      promptContextSnapshot: (key, { strict }) => promptContextSnapshot({ isGroup: isGroupSessionKey(key) && !promptIsOwners(key), strict }),
+      promptContextSnapshot: (key, { strict }) => promptContextSnapshot({ isGroup: isGroupSessionKey(key) && !promptIsOwners(key), strict, memoryView: groupMemoryView(key) }),
       promptVariant: (key) => this.promptVariantFor(key),
       getSdkSessionId: (key) => this.sessions.getSdkSessionId(key),
       setSdkSessionId: (key, sessionId, replaces, runtime) => this.sessions.setSdkSessionId(key, sessionId, replaces, runtime),
@@ -725,12 +746,15 @@ export class Agent {
       ),
       groupMcpServers: (key) => this.groupMcpServers(key),
       groupTasksOn: (key) => this.groupTasksOn(key),
+      groupSessionLimits: (key) => this.groupSessionLimits(key),
+      groupSessionModel: (key) => this.groupSessionModel(key),
       buildGroupContext: (key) => this.buildGroupContext(key),
       isOwnAudienceTurn: (key, agentId) => this.isOwnAudienceTurn(key, agentId),
       // Checked again at injection: the batcher's check came before several awaits.
       refusesSteer: (key) => this.routedTurns.has(key),
       fullAccess: (key, agentId) => this.fullAccessGroup(key, agentId) !== undefined,
       scopedCallerKey: (key, agentId) => this.scopedCallerKey(key, agentId),
+      soleSender: (key, callId) => this.soleSender(key, callId),
       subagents: (key) => this.subagentScope(key),
       groupAccess: (key, groupKey, opts) => this.barredGroupAccess(key, groupKey, opts),
       noteSandboxedCall: (key, text) => this.permissionBroker.noteCall(key, text),
@@ -1182,6 +1206,36 @@ export class Agent {
     return policy.own.ownerEquivalent ? undefined : policy.tasks;
   }
 
+  /**
+   * What of a group's policy is fixed into its own session when the session is
+   * built (its tool list, its prompt), as one comparable string: the
+   * live-session manager resumes an idle session built under another. Undefined
+   * for any other key, and for the owner's equal, whose session waits for a
+   * restart.
+   */
+  private groupSessionLimits(key: string): string | undefined {
+    if (!isGroupSessionKey(key)) return undefined;
+    this.sandboxReload.refresh();
+    const { own } = resolveGroupPolicy(key, config);
+    if (own.ownerEquivalent) return undefined;
+    // The memory view too: it is in the session's prompt (session-prompt.ts), which a resume rebuilds.
+    return JSON.stringify({ deny: [...own.tomoToolsDeny].sort(), fileWrite: own.fileWrite, memory: own.memory });
+  }
+
+  /** A group's policy `model` (null: none), which its session is opened with, whatever else the group may do; undefined for any other key. */
+  private groupSessionModel(key: string): string | null | undefined {
+    if (!isGroupSessionKey(key)) return undefined;
+    this.sandboxReload.refresh();
+    return policyModel(key) ?? null;
+  }
+
+  /** Tomo's own tools a group's task may not have (`tomoTools.deny` of the group, read as the gate reads it), its reporting tools aside. None for the owner's tasks. */
+  taskToolsDenied(taskKey: string): readonly string[] {
+    if (!this.isPrivateMemoryBarred(taskKey)) return [];
+    const self: readonly string[] = SUBSESSION_SELF_TOOL_NAMES;
+    return this.barredGroupAccess(taskKey, taskKey, { once: false }).tomoToolsDeny.filter((name) => !self.includes(name));
+  }
+
   /** The configured MCP servers a group's own session is given: those its policy names. Undefined for any other key. */
   private groupMcpServers(key: string): string[] | undefined {
     if (!isGroupSessionKey(key)) return undefined;
@@ -1552,9 +1606,9 @@ export class Agent {
     return undefined;
   }
 
-  /** The model chosen for a session: its override, or its task's model. Undefined: the default model. */
+  /** The model chosen for a session: its override, its group policy's `model`, or its task's model. Undefined: the default model. */
   private chosenModel(key: string): string | undefined {
-    return isTaskSessionKey(key) ? this.subsessions?.modelFor(key) : this.modelOverrides.get(key);
+    return isTaskSessionKey(key) ? this.subsessions?.modelFor(key) : this.modelOverrides.get(key) ?? policyModel(key);
   }
 
   /**
@@ -2596,6 +2650,8 @@ export class Agent {
     // Nobody's message started it: proactive (agent/doorbell.ts).
     const target = this.routeProactive(key, resolved);
     const endRouted = Doorbell.isRouted(target.channel) ? this.beginRoutedTurn(key) : undefined;
+    // Nobody sent it either: no sole sender while it runs (passSender), as for TurnRunner's own unsent turns.
+    const unsentId = this.turnAudiences.beginUnsent(key);
 
     const { channel, chatId } = target;
     const stopTyping = this.startTurnTyping(channel, chatId, this.isPassiveReplyTarget(channel.name, chatId));
@@ -2617,6 +2673,7 @@ export class Agent {
 
     const stop = async () => {
       endRouted?.();
+      this.turnAudiences.endUnsent(key, unsentId);
       try {
         await stopTyping({ clear: true });
       } catch (err) {
@@ -2670,14 +2727,17 @@ export class Agent {
       reject: async (err) => {
         if (settled) return;
         settled = true;
-        log.error({ err, key }, "Background task turn failed");
-        // Nothing is delivered for a failed background turn, on any session,
-        // so nobody hears of it unless the owner is told.
-        if (!(err instanceof TurnInterruptedError)) {
-          const target = this.ownerNoticeTarget(key, ownerT("notices")("suppressed.turn.backgroundTask"));
-          if (target) this.reportSuppressedError(key, target, shortErrorMessage(err));
+        try {
+          log.error({ err, key }, "Background task turn failed");
+          // Nothing is delivered for a failed background turn, on any session,
+          // so nobody hears of it unless the owner is told.
+          if (!(err instanceof TurnInterruptedError)) {
+            const target = this.ownerNoticeTarget(key, ownerT("notices")("suppressed.turn.backgroundTask"));
+            if (target) this.reportSuppressedError(key, target, shortErrorMessage(err));
+          }
+        } finally {
+          await stop();
         }
-        await stop();
       },
     };
   }
@@ -2890,7 +2950,7 @@ export class Agent {
     // second one's cleanup unscope the first. Removed afterwards, so a later
     // cron or background turn on the same session is the owner's again and
     // does not inherit a summoned group's narrower scope.
-    const turnId = this.turnAudiences.begin(req.key, req.audiences, req.origins, req.ownerMessages);
+    const turnId = this.turnAudiences.begin(req.key, req.audiences, req.origins, req.ownerMessages, req.senders);
     // Until the SDK takes the prompt, this turn has not consumed its messages.
     req.inboxHooks?.notConsumed();
     try {
@@ -2951,8 +3011,9 @@ export class Agent {
   /** A session's side of `subagentAudiences`. None for a task: its one scope never changes. */
   private subagentScope(sessionKey: string) {
     if (isTaskSessionKey(sessionKey)) return undefined;
+    const gate = this.subagentAudiences.gate(sessionKey, (call) => call.kind === "mcp" && call.server === BUILT_IN_MCP_SERVER);
     return {
-      gate: this.subagentAudiences.gate(sessionKey, (call) => call.kind === "mcp" && call.server === BUILT_IN_MCP_SERVER),
+      gate: (call: ToolCall) => { this.noteMainThreadCall(sessionKey, call); return gate(call); },
       started: (agentId: string) => { this.subagentAudiences.started(sessionKey, agentId); },
       matched: (callId: string | undefined, agentId: string) => { this.subagentAudiences.matched(sessionKey, callId, agentId); },
       answered: (callId: string, failed: boolean) => { this.subagentAudiences.answered(sessionKey, callId, failed); },
@@ -3174,6 +3235,83 @@ export class Agent {
   }
 
   /**
+   * Who sent each message of an inbound turn, from what the channel gave (its
+   * sender id), never from the text; the person is the public people record
+   * bound to that handle. Nothing when a message has no sender id: the turn
+   * then has no sender to tell (TurnAudienceRegistry.soleSender).
+   */
+  private turnSenders(items: readonly InboundItem[], people: PeopleSnapshot): { senders?: TurnSender[] } {
+    const senders: TurnSender[] = [];
+    for (const { channel, message } of items) {
+      const id = typeof message.senderId === "string" ? message.senderId.trim() : "";
+      if (!id) return {};
+      const person = findPersonByHandle(people.scoped(false), channel.name, id)?.name;
+      senders.push({ channel: channel.name, id, ...(person ? { person } : {}) });
+    }
+    return { senders };
+  }
+
+  /**
+   * Who sent the turn live on this session, when exactly one person did and the
+   * turn is the session's own audience's (TurnAudienceRegistry.soleSender).
+   * What an MCP server with `passSender` is told on each call; resolved per call.
+   */
+  soleSender(sessionKey: string, callId: string | undefined): TurnSender | undefined {
+    // Only a call the session's own thread made: a subagent may have been started by another turn, another sender.
+    const own = this.mainThreadCalls.get(sessionKey);
+    if (callId === undefined || !own?.delete(callId)) return undefined;
+    return this.turnAudiences.soleSender(sessionKey);
+  }
+
+  /** Note an MCP call the session's own thread made (no subagent's), by the CLI's id; at most 100 per session. */
+  private noteMainThreadCall(sessionKey: string, call: ToolCall): void {
+    if (call.kind !== "mcp" || call.callId === undefined || call.caller?.agentId !== undefined) return;
+    const own = this.mainThreadCalls.get(sessionKey) ?? new Set<string>();
+    own.add(call.callId);
+    if (own.size > 100) own.delete(own.values().next().value!);
+    this.mainThreadCalls.set(sessionKey, own);
+  }
+
+  /**
+   * A message from a group whose `budget.dailyUsd` is used up for the owner's
+   * day (or whose spend can't be read) starts no turn. The day's first such
+   * message gets one fixed line in the group and one private notice to the
+   * owner; the rest get nothing. True: refused.
+   */
+  /** Is the group past its daily cap (or is its spend unreadable)? No notice: for what runs without a message (a scheduled job). */
+  private overBudget(key: string): boolean {
+    this.sandboxReload.refresh();
+    const { dailyUsd } = groupSpending(key, config);
+    if (dailyUsd === undefined) return false;
+    const spent = this.groupBudget.spentToday(key);
+    return spent === null || spent >= dailyUsd;
+  }
+
+  private async refusedOverBudget(key: string, channel: Channel, chatId: string): Promise<boolean> {
+    const { dailyUsd } = groupSpending(key, config);
+    if (dailyUsd === undefined) return false;
+    const verdict = this.groupBudget.check(key, dailyUsd);
+    if (!verdict.over) return false;
+    log.info({ sessionKey: key, dailyUsd, spentUsd: verdict.spentUsd, told: verdict.reply || undefined }, "Group message not answered: the group's daily budget is used up");
+    const t = ownerT("notices");
+    if (verdict.reply) {
+      try {
+        await channel.send({ chatId, text: t("group.budgetReply") });
+      } catch (err) {
+        log.warn({ err, sessionKey: key }, "Could not tell a group its daily budget is used up");
+      }
+    }
+    if (verdict.notify) {
+      const group = this.groupLabels([key]);
+      const text = verdict.spentUsd === null
+        ? t("group.budgetOwnerUnknown", { group, limit: dailyUsd.toFixed(2) })
+        : t("group.budgetOwner", { group, limit: dailyUsd.toFixed(2), spent: verdict.spentUsd.toFixed(2) });
+      void this.notifyOwner(text).catch((err) => log.warn({ err }, "Could not tell the owner a group's daily budget is used up"));
+    }
+    return true;
+  }
+
+  /**
    * Where a turn's reply goes: the router's reply target when its channel is
    * registered. When it is not (a fixed reply policy or a summon naming a
    * provider that is disabled or has no token):
@@ -3353,6 +3491,12 @@ export class Agent {
       inboxHooks?.requeued();
       return;
     }
+    // A group over its daily cap starts no turn; its messages stay in the transcript. Before
+    // anything of the turn is noted (the audience switch): a turn not run changes nothing.
+    if (!isDm && isGroupSessionKey(key)) {
+      this.sandboxReload.refresh();
+      if (await this.refusedOverBudget(key, replyChannel, replyChatId)) return;
+    }
     const reminder = summonTargets.length > 0
       ? `\n${this.summonReminder(summonTargets, { withOwnerDm: items.some((it) => !it.message.isGroup) })}`
       : "";
@@ -3406,6 +3550,7 @@ export class Agent {
         documents: allDocuments.length > 0 ? allDocuments : undefined,
         audiences,
         origins: items.map((it) => ({ channelName: it.channel.name, chatId: it.message.chatId })),
+        ...this.turnSenders(items, people),
         ...(isDm ? { ownerMessages: items.filter((it) => !isGroupItem(it)).map((it) => ownerTurnMessage(it.channel, it.message)) } : {}),
         // In a group whose chat has the sub-session tools (the owner's equal, or
         // `subsessions` on), the owner's own messages there count as their words
@@ -3563,6 +3708,11 @@ export class Agent {
     // A sub-session's check-back is a lifecycle event, not a turn of its own:
     // the service wakes the task through its scheduler (slots).
     if (isTaskSessionKey(sessionKey)) return this.subsessions?.onCronFire(sessionKey, message) ?? false;
+    // A group's scheduled job does not run past its daily cap either: skipped (counted as run, so not retried).
+    if (options.jobId !== undefined && isGroupSessionKey(sessionKey) && this.overBudget(sessionKey)) {
+      log.info({ sessionKey, jobId: options.jobId }, "Group's scheduled job skipped: its daily budget is used up");
+      return true;
+    }
     return this.enqueueCronTurn(sessionKey, message, options)
       .then(turnOutcome)
       .catch((err) => {
@@ -4412,7 +4562,8 @@ export class Agent {
     };
     this.sessions.append(key, record);
 
-    this.enqueueForSession(key, () => this.turnRunner.runTurn({
+    // Typed in the terminal, with no channel sender to name: no sole sender while it runs (passSender).
+    this.enqueueForSession(key, () => this.withUnsentTurn(key, () => this.turnRunner.runTurn({
       key,
       source: "user",
       prompt: text,
@@ -4428,9 +4579,15 @@ export class Agent {
         thrown: "deliver",
         thrownLogMessage: "Watch chat turn failed",
       },
-    })).catch((err) => {
+    }))).catch((err) => {
       log.error({ err, sessionKey: key }, "Watch chat failed in queue");
     });
+  }
+
+  /** `run`, registered as a turn nobody sent (TurnAudienceRegistry.beginUnsent) until it ends. */
+  private async withUnsentTurn<T>(key: string, run: () => Promise<T>): Promise<T> {
+    const id = this.turnAudiences.beginUnsent(key);
+    try { return await run(); } finally { this.turnAudiences.endUnsent(key, id); }
   }
 
   /** See OwnerNotices.ownerNoticeTarget. */

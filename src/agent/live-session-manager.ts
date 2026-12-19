@@ -20,6 +20,9 @@ import { dirname, join } from "node:path";
 import { ProfileBindings } from "./profile-bindings.js";
 import { CompactReservations, type BackgroundState, type ReserveResult } from "./compact-reservations.js";
 import type { SubagentScope } from "./subagent-audiences.js";
+import type { TurnSender } from "./audience.js";
+import { SenderProxies, senderProxy } from "./sender-proxy.js";
+import { getCurrentVersion } from "../version.js";
 import { TOMO_INTERNAL_MCP_NAME } from "../mcp/internal-server.js";
 import { getSdkSessionPath } from "../sessions/store.js";
 import type { OwedHandoff, SessionMessage, UsageBaseline } from "../sessions/types.js";
@@ -85,6 +88,8 @@ function compactsInProcess(key: string): boolean {
 function sameServerConfig(a: McpServerConfig | undefined, b: McpServerConfig): boolean {
   if (a === b) return true;
   if (!a) return false;
+  // An in-process server is the same only as itself (its instance does not stringify).
+  if (a.type === "sdk" || b.type === "sdk") return false;
   try {
     return JSON.stringify(a) === JSON.stringify(b);
   } catch {
@@ -403,6 +408,18 @@ export interface LiveSessionManagerDeps {
    * before a turn and resumed with the new list. Undefined for every other key.
    */
   groupTasksOn?(key: string): boolean | undefined;
+  /**
+   * For a group's own session (not the owner's equal's): what else of its
+   * policy is fixed into the session when it is built (Tomo's tools it turns
+   * off, file writes), as one comparable string. Handled like `groupTasksOn`.
+   */
+  groupSessionLimits?(key: string): string | undefined;
+  /**
+   * For a group's own session, the owner's equal's too: its policy's `model`
+   * (null: none), which it is opened with. Changed, an idle session is
+   * resumed as for `groupSessionLimits`. Undefined for any other key.
+   */
+  groupSessionModel?(key: string): string | null | undefined;
   /** Group metadata snapshot for the system prompt — undefined for non-groups. */
   buildGroupContext(key: string): SessionContext["group"];
   /**
@@ -428,6 +445,8 @@ export interface LiveSessionManagerDeps {
    * and not a value snapshotted at session creation.
    */
   isOwnAudienceTurn(key: string, agentId?: string): boolean;
+  /** Who sent the turn in flight on `key`, when one person did (Agent.soleSender). Read per MCP call. */
+  soleSender?(key: string, callId: string | undefined): TurnSender | undefined;
   /** Must a message not steer into what is running on `key` now (a turn routed to the app, agent/doorbell.ts)? Asked at injection. */
   refusesSteer?(key: string): boolean;
   /** Does the turn in flight on `key` belong to a `groupFullAccess` group? (`Agent.fullAccessGroup`.) A live query, like the one above. */
@@ -510,11 +529,17 @@ export class LiveSessionManager {
   private readonly runtimeOf = new WeakMap<RuntimeSession, RuntimeId>();
   private externalMcpServersBySession = new Map<string, ReadonlySet<string>>();
   private mcpServerConfigsBySession = new Map<string, Record<string, McpServerConfig>>();
+  /** Each session's `passSender` proxies (sender-proxy.ts): what it is handed, built and pushed again alike, closed with it. */
+  private senderProxiesBySession = new Map<RuntimeSession, SenderProxies>();
   private hotMountQueue: Promise<void> = Promise.resolve();
   /** The servers a group's session was last given (`groupMcpServers`), by session: compared before each of its turns. */
   private groupMcpGiven = new WeakMap<RuntimeSession, string>();
   /** Whether a group's session was built with the sub-session tools (`groupTasksOn`), by session. */
   private groupTasksGiven = new WeakMap<RuntimeSession, boolean>();
+  /** What else of a group's policy its session was built with (`groupSessionLimits`), by session. */
+  private groupLimitsGiven = new WeakMap<RuntimeSession, string>();
+  /** The policy model each group session was opened with (`groupSessionModel`). */
+  private groupModelGiven = new WeakMap<RuntimeSession, string | null>();
   // Sessions whose system prompt is out of date (workspace changed since they
   // were built). They STAY in liveSessions so in-flight conversations keep
   // their steering target; each is retired at its next idle boundary instead
@@ -905,6 +930,31 @@ export class LiveSessionManager {
     }
   }
 
+  /** A new set of `passSender` proxies for a session of `key`, each naming the turn's sender by the call (Agent.soleSender). */
+  private newSenderProxies(key: string): SenderProxies {
+    return new SenderProxies({
+      passes: (name) => config.mcpServers?.[name]?.passSender === true,
+      make: (name, server) => senderProxy(name, server, {
+        sender: (callId) => this.deps.soleSender?.(key, callId),
+        cwd: config.workspaceDir,
+        version: getCurrentVersion(),
+      }),
+    });
+  }
+
+  /** Close a session's passSender proxies and forget them. */
+  private closeSenderProxiesOf(session: RuntimeSession): void {
+    void this.senderProxiesBySession.get(session)?.close();
+    this.senderProxiesBySession.delete(session);
+  }
+
+  /** The live session's proxies (a set made now if it has none, as for a session built before them). */
+  private senderProxiesOf(key: string, session: RuntimeSession): SenderProxies {
+    let proxies = this.senderProxiesBySession.get(session);
+    if (!proxies) this.senderProxiesBySession.set(session, proxies = this.newSenderProxies(key));
+    return proxies;
+  }
+
   /**
    * Before a group's turn: when the owner opened or closed an MCP server for
    * the group since its session got its servers, give it the new set. What a
@@ -915,11 +965,24 @@ export class LiveSessionManager {
     const wanted = JSON.stringify(this.deps.groupMcpServers?.(key));
     if (wanted === undefined || this.groupMcpGiven.get(session) === wanted) return;
     const operation = this.hotMountQueue.then(async () => {
-      const servers = await this.deps.buildExternalMcpServers(key);
+      const raw = await this.deps.buildExternalMcpServers(key);
       const internal = this.mcpServerConfigsBySession.get(key)?.[TOMO_INTERNAL_MCP_NAME];
       if (!internal || this.stopping || this.liveSessions.get(key) !== session || !session.isAlive()) return;
-      const result = await this.pushMcpServers(key, session, { ...servers, [TOMO_INTERNAL_MCP_NAME]: internal });
-      if (result === "replaced") return;
+      const prepared = this.senderProxiesOf(key, session).prepare(raw, true);
+      const servers = prepared.servers;
+      let result: Awaited<ReturnType<LiveSessionManager["pushMcpServers"]>>;
+      try {
+        result = await this.pushMcpServers(key, session, { ...servers, [TOMO_INTERNAL_MCP_NAME]: internal });
+      } catch (err) {
+        prepared.abort();
+        throw err;
+      }
+      // Taken: the session's proxies are the new set's. Not (unsupported, or another session now): it keeps the old.
+      // Re-checked after the await: the session may have closed or been replaced since the push returned.
+      const current = this.liveSessions.get(key) === session && session.isAlive();
+      if (typeof result === "object" && current) prepared.commit();
+      else prepared.abort();
+      if (result === "replaced" || !current) return;
       this.groupMcpGiven.set(session, wanted);
       log.info({ key, servers: Object.keys(servers), ...(result === "unsupported" ? { unsupported: true } : { errors: result.errors }) }, "The MCP servers open to this group changed; its session was given the new set");
     });
@@ -1064,7 +1127,7 @@ export class LiveSessionManager {
       }
       if (session && this.groupToolsChanged(key, session)) {
         this.closeToResume(key, session);
-        log.info({ key }, "The sub-session tools were turned on or off for this group; resuming its conversation with the new tool list");
+        log.info({ key }, "This group's policy changed what its session is built with (its tools); resuming its conversation with the new tool list");
         continue;
       }
       if (session?.isAlive()) { session.noteActivity(); return session; }
@@ -1560,9 +1623,15 @@ export class LiveSessionManager {
     const skillsDir = this.skillsDir();
     const skillsAtStart = skillsDir ? skillsDirSignature(skillsDir) : null;
     const groupMcp = JSON.stringify(this.deps.groupMcpServers?.(key));
-    const externalMcpServers = await this.deps.buildExternalMcpServers(key);
+    const proxies = this.newSenderProxies(key);
+    // A new session: nothing it replaces, so the set is its own at once.
+    const prepared = proxies.prepare(await this.deps.buildExternalMcpServers(key), true);
+    prepared.commit();
+    const externalMcpServers = prepared.servers;
     // Read where the tools are: the internal server below decides from the same config.
     const groupTasks = this.deps.groupTasksOn?.(key);
+    const groupLimits = this.deps.groupSessionLimits?.(key);
+    const groupModel = this.deps.groupSessionModel?.(key);
     const resumeBaseline = resumeId ? await this.deps.getUsageBaseline(key, resumeId) : undefined;
     // Per-session server instance: binds the caller's session key so tool
     // handlers (e.g. send_message) can attribute cross-session sends.
@@ -1632,6 +1701,7 @@ export class LiveSessionManager {
     if (skillsDir) this.skillsLoaded.set(session, skillsAtStart);
     const published = this.publishOrDiscard(key, session, generation, linkedId, () => {
       this.runtimeOf.set(session, "claude");
+      this.senderProxiesBySession.set(session, proxies);
       if (profile) this.profileBinding.set(key, profile.name);
       if (sharedPrompt && !subsession) this.sharedPrompt.add(session);
       if (plannedId) this.plannedIds.set(session, plannedId);
@@ -1644,12 +1714,17 @@ export class LiveSessionManager {
       this.externalMcpServersBySession.set(key, new Set(Object.keys(externalMcpServers)));
       if (groupMcp !== undefined) this.groupMcpGiven.set(session!, groupMcp);
       if (groupTasks !== undefined) this.groupTasksGiven.set(session!, groupTasks);
+      if (groupLimits !== undefined) this.groupLimitsGiven.set(session!, groupLimits);
+      if (groupModel !== undefined) this.groupModelGiven.set(session!, groupModel);
       this.mcpServerConfigsBySession.set(key, {
         ...externalMcpServers,
         [TOMO_INTERNAL_MCP_NAME]: internalMcpServer,
       });
     });
-    if (!published) return session;
+    if (!published) {
+      void proxies.close();
+      return session;
+    }
     log.info(
       {
         key,
@@ -1923,6 +1998,8 @@ export class LiveSessionManager {
     const linkedId = opencode.resumeId(key);
     // As on the Claude branch: the tool list built below follows the same config.
     const groupTasks = this.deps.groupTasksOn?.(key);
+    const groupLimits = this.deps.groupSessionLimits?.(key);
+    const groupModel = this.deps.groupSessionModel?.(key);
     const runtime = await opencode.runtime(key);
     let promptContext: PromptContextLines | undefined;
     const group = this.deps.buildGroupContext(key);
@@ -1975,6 +2052,8 @@ export class LiveSessionManager {
       this.runtimeOf.set(session, "opencode");
       if (promptContext) this.promptContext.set(session, promptContext);
       if (groupTasks !== undefined) this.groupTasksGiven.set(session, groupTasks);
+      if (groupLimits !== undefined) this.groupLimitsGiven.set(session, groupLimits);
+      if (groupModel !== undefined) this.groupModelGiven.set(session, groupModel);
       // What the key's last Claude session had mounted is not this session's.
       this.externalMcpServersBySession.delete(key);
       this.mcpServerConfigsBySession.delete(key);
@@ -2116,8 +2195,10 @@ export class LiveSessionManager {
       log.info({ key }, "Discarding a live session built for a conversation the key no longer points at");
       return false;
     }
-    // A dead predecessor's connections went with it.
-    if (this.liveSessions.has(key)) this.mcpHealth.sessionClosed(key);
+    // A dead predecessor's connections went with it; its passSender proxies go now.
+    const prev = this.liveSessions.get(key);
+    if (prev !== undefined) this.mcpHealth.sessionClosed(key);
+    if (prev !== undefined && prev !== session) this.closeSenderProxiesOf(prev);
     this.liveSessions.set(key, session);
     publish();
     return true;
@@ -2215,6 +2296,7 @@ export class LiveSessionManager {
    */
   private forgetSessionState(key: string, session: RuntimeSession): void {
     this.promptStale.delete(session);
+    this.closeSenderProxiesOf(session);
     this.externalMcpServersBySession.delete(key);
     this.mcpServerConfigsBySession.delete(key);
     this.mcpHealth.sessionClosed(key);
@@ -2326,11 +2408,13 @@ export class LiveSessionManager {
       const current = this.mcpServerConfigsBySession.get(key);
       if (!current) continue;
       const mountedHere = this.externalMcpServersBySession.get(key)?.has(serverName) ?? false;
+      const prepared = this.senderProxiesOf(key, session).prepare({ [serverName]: server }, false);
+      const pushed = prepared.servers[serverName]!;
       // Already serving this exact config — a duplicate notification, not a
       // new credential. Anything else (in particular a re-authenticated
       // server whose only change is its Authorization header) MUST go
       // through, or the session keeps using the token that just expired.
-      if (mountedHere && sameServerConfig(current[serverName], server)) continue;
+      if (mountedHere && sameServerConfig(current[serverName], pushed)) { prepared.abort(); continue; }
 
       try {
         // ONE call, whether this is a first mount or a re-authentication.
@@ -2341,7 +2425,15 @@ export class LiveSessionManager {
         // fingerprint covers `headers`, so a new Bearer token is a real
         // reconnect — no remove-then-add, and therefore no window in which an
         // active turn's tool call finds the server missing.
-        const result = await this.pushMcpServers(key, session, { ...current, [serverName]: server });
+        let result: Awaited<ReturnType<LiveSessionManager["pushMcpServers"]>>;
+        try {
+          result = await this.pushMcpServers(key, session, { ...current, [serverName]: pushed });
+        } catch (err) {
+          prepared.abort();
+          throw err;
+        }
+        if (typeof result === "object" && this.liveSessions.get(key) === session && session.isAlive()) prepared.commit();
+        else prepared.abort();
         // Re-checked after the await: the session can be replaced or closed
         // between pushMcpServers' bookkeeping and this continuation.
         if (result === "replaced" || this.liveSessions.get(key) !== session || !session.isAlive()) continue;
@@ -2880,9 +2972,20 @@ export class LiveSessionManager {
    */
   /** An idle group session was built with the sub-session tools and its policy no longer gives them, or the other way round. */
   private groupToolsChanged(key: string, session: RuntimeSession): boolean {
-    if (!this.groupTasksGiven.has(session) || this.stopping || this.liveSessions.get(key) !== session || !session.isAlive() || session.isBusy()) return false;
-    const now = this.deps.groupTasksOn?.(key);
-    return now !== undefined && now !== this.groupTasksGiven.get(session);
+    if (this.stopping || this.liveSessions.get(key) !== session || !session.isAlive() || session.isBusy()) return false;
+    if (this.groupTasksGiven.has(session)) {
+      const now = this.deps.groupTasksOn?.(key);
+      if (now !== undefined && now !== this.groupTasksGiven.get(session)) return true;
+    }
+    if (this.groupLimitsGiven.has(session)) {
+      const now = this.deps.groupSessionLimits?.(key);
+      if (now !== undefined && now !== this.groupLimitsGiven.get(session)) return true;
+    }
+    if (this.groupModelGiven.has(session)) {
+      const now = this.deps.groupSessionModel?.(key);
+      if (now !== undefined && now !== this.groupModelGiven.get(session)) return true;
+    }
+    return false;
   }
 
   private reloadDueBeforeTurn(key: string, session: RuntimeSession): boolean {

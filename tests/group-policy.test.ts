@@ -9,11 +9,11 @@ const entry = (over: Partial<{ extraRead: string[]; extraWrite: string[]; unsand
   ({ groupSandbox: { groups: { [GROUP]: { extraRead: [], extraWrite: [], unsandboxed: false, ...over } } } });
 const resolve = (settings: GroupPolicySettings, key = GROUP) => resolveGroupPolicy(key, settings);
 
-const DEFAULT = { files: { everywhere: false, read: [], write: [], deny: [], checked: false }, shell: "sandboxed", localhost: false, outside: "ask", privateMemory: "blocked", mcpServers: [], ownerEquivalent: false };
+const DEFAULT = { files: { everywhere: false, read: [], write: [], deny: [], checked: false }, shell: "sandboxed", localhost: false, outside: "ask", privateMemory: "blocked", mcpServers: [], ownerEquivalent: false, tomoToolsDeny: [], fileWrite: true, memory: { visible: "all", core: true } };
 const DEFAULT_CHECKED = { ...DEFAULT, files: { ...DEFAULT.files, checked: true } };
 const EXTRAS = { ...DEFAULT, files: { ...DEFAULT.files, read: ["/r"], write: ["~/w"] } };
-const UNSANDBOXED = { files: { ...DEFAULT.files, everywhere: true }, shell: "unsandboxed", localhost: true, outside: "ask", privateMemory: "not-loaded", mcpServers: "all", ownerEquivalent: false };
-const OWNER = { files: { ...DEFAULT.files, everywhere: true }, shell: "unsandboxed", localhost: true, outside: "ask", privateMemory: "open", mcpServers: "all", ownerEquivalent: true };
+const UNSANDBOXED = { files: { ...DEFAULT.files, everywhere: true }, shell: "unsandboxed", localhost: true, outside: "ask", privateMemory: "not-loaded", mcpServers: "all", ownerEquivalent: false, tomoToolsDeny: [], fileWrite: true, memory: { visible: "all", core: true } };
+const OWNER = { files: { ...DEFAULT.files, everywhere: true }, shell: "unsandboxed", localhost: true, outside: "ask", privateMemory: "open", mcpServers: "all", ownerEquivalent: true, tomoToolsDeny: [], fileWrite: true, memory: { visible: "all", core: true } };
 const extras = { extraRead: ["/r"], extraWrite: ["~/w"] };
 
 describe("resolveGroupPolicy", () => {

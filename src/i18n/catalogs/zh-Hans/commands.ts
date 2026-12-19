@@ -83,6 +83,7 @@ export const commands = {
     noneHere: "⚠️ 这里没有召唤主 session。",
     dismissed: "👋 已交回给这个群自己的 Tomo session。",
     already: "⚠️ 主 session dm:{{identity}} 已经在这里了。请先用 /dismiss 交回。",
+    memoryLimited: "⚠️ 这个群不能召唤主 session：它的权限只开放了部分记忆，而主 session 能看到全部。请直接在这里和我说。",
     otherRuntime: "⚠️ 现在不能召唤主 session：它当前使用的模型不能处理群消息。请先切换到 Claude 模型（在私聊里用 /model）。",
     summoned: "📞 现在由 {{owner}} 的主 Tomo session 处理这个群。/dismiss 可交回给群自己的 session。",
     summonedExpiry: "📞 现在由 {{owner}} 的主 Tomo session 处理这个群。/dismiss 可交回给群自己的 session；群里 {{minutes}} 分钟没有动静也会自动交回。",

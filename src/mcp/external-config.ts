@@ -19,6 +19,12 @@ export interface McpOAuthConfig {
 export interface ExternalMcpServerConfig {
   server: McpServerConfig;
   oauth?: McpOAuthConfig;
+  /**
+   * `passSender: true`: Tomo connects to the server itself (not the CLI) and
+   * puts the turn's sender in each `tools/call`'s `_meta` as `tomo/sender`,
+   * when one person sent the turn (agent/sender-proxy.ts). Off by default.
+   */
+  passSender?: true;
 }
 
 const ENV_VAR_RE = /\$\{([A-Za-z_][A-Za-z0-9_]*)\}|\$([A-Za-z_][A-Za-z0-9_]*)/g;
@@ -116,7 +122,12 @@ export function inspectExternalMcpServers(raw: unknown, env: Env = process.env):
       continue;
     }
     const oauth = parseOAuthConfig(value.oauth, name, env, missing);
-    result.servers[name] = stripUndefined({ server: parsed.server, oauth }) as ExternalMcpServerConfig;
+    // Tomo then speaks to the server itself: what only the CLI does for a server would not happen, so it is refused rather than dropped in silence.
+    if (value.passSender === true && (oauth || parsed.server.type === "sse" || (parsed.server as { tools?: unknown }).tools !== undefined)) {
+      drop(name, `"passSender" works with a stdio or http server without "oauth" or "tools"; remove "passSender", or those`);
+      continue;
+    }
+    result.servers[name] = stripUndefined({ server: parsed.server, oauth, passSender: value.passSender === true ? true as const : undefined }) as ExternalMcpServerConfig;
     if (missing.size > 0) result.missingEnv[name] = [...missing].sort();
   }
   return result;
@@ -124,7 +135,7 @@ export function inspectExternalMcpServers(raw: unknown, env: Env = process.env):
 
 /** A field of a known name with the wrong kind of value: rather an error than a silent drop or coercion. */
 function toggleProblem(value: RawMcpServer): string | null {
-  for (const key of ["enabled", "disabled"]) {
+  for (const key of ["enabled", "disabled", "passSender"]) {
     if (value[key] !== undefined && typeof value[key] !== "boolean") return `"${key}" must be true or false (got ${describeKind(value[key])})`;
   }
   return null;

@@ -138,7 +138,8 @@ function ConnectedPlanUsage({ store }: { store: WebStore }) {
   const ready = useWebSelector(store, (s) => !!s.bootstrap);
   const locked = useWebSelector(store, (s) => s.connection === "locked");
   const live = useWebSelector(store, (s) => s.rateLimit);
-  return <PlanUsage ready={ready} locked={locked} live={live} />;
+  const epoch = useWebSelector(store, (s) => s.bootstrap?.epoch);
+  return <PlanUsage ready={ready} locked={locked} live={live} epoch={epoch} />;
 }
 
 function ConnectedContextWindow({ session, store }: { session?: WebSession; store: WebStore }) {

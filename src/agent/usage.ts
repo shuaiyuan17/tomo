@@ -81,9 +81,13 @@ export type UsageFailure =
   | "unauthorized" | "network" | "timeout" | "http_error" | "bad_response";
 export type UsageResult =
   | { ok: true; data: UsageResponse; subscriptionType?: string }
-  /** `message` is English (the web card's text); `render` writes it in any locale. */
-  | { ok: false; reason: UsageFailure; message: string; render: (locale: Locale) => OwnerText };
-const fail = (reason: UsageFailure, text: (t: OwnerT<"usage">) => OwnerText): UsageResult =>
+  /**
+   * `message` is English (the web card's text); `render` writes it in any
+   * locale. `rateLimited`: the endpoint answered 429, with how long its
+   * `Retry-After` asks to wait, when it says.
+   */
+  | { ok: false; reason: UsageFailure; message: string; render: (locale: Locale) => OwnerText; rateLimited?: { retryAfterMs?: number } };
+const fail = (reason: UsageFailure, text: (t: OwnerT<"usage">) => OwnerText): Extract<UsageResult, { ok: false }> =>
   ({ ok: false, reason, message: text(ownerT("usage", "en")), render: (locale) => text(ownerT("usage", locale)) });
 /** A failed request (the web card's fallback uses it too). */
 export const requestFailure = (kind: "timeout" | "network"): UsageResult =>
@@ -179,6 +183,10 @@ export async function fetchUsage(deps: UsageDeps = {}): Promise<UsageResult> {
   if (res.status === 401 || res.status === 403) {
     return fail("unauthorized", (t: OwnerT<"usage">) => t("failure.unauthorized"));
   }
+  if (res.status === 429) {
+    const retryAfterMs = retryAfter(res.headers?.get?.("retry-after") ?? null, now());
+    return { ...fail("http_error", (t: OwnerT<"usage">) => t("failure.http", { status: res.status })), rateLimited: retryAfterMs === undefined ? {} : { retryAfterMs } };
+  }
   if (!res.ok) {
     return fail("http_error", (t: OwnerT<"usage">) => t("failure.http", { status: res.status }));
   }
@@ -195,6 +203,15 @@ export async function fetchUsage(deps: UsageDeps = {}): Promise<UsageResult> {
   const body = (data ?? {}) as UsageResponse;
   try { deps.onData?.(body); } catch { /* an observer never breaks the read */ }
   return { ok: true, data: body, subscriptionType: oauth?.subscriptionType };
+}
+
+/** A `Retry-After` value (seconds, or an HTTP date) as milliseconds from `nowMs`; undefined when absent or unreadable. */
+export function retryAfter(value: string | null, nowMs: number): number | undefined {
+  if (value === null || value.trim() === "") return undefined;
+  const text = value.trim();
+  if (/^\d+$/.test(text)) return Number(text) * 1000;
+  const at = Date.parse(text);
+  return Number.isNaN(at) ? undefined : Math.max(0, at - nowMs);
 }
 
 /** True when a recorded `expiresAt` (ms epoch) is at or before `nowMs`. */

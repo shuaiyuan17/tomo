@@ -6,8 +6,10 @@ import { resumeGateHooks } from "./running-agents-ledger.js";
 import { config } from "../config.js";
 import { log } from "../logger.js";
 import type { PromptContextLines } from "../workspace/prompt-context-diff.js";
-import { buildSessionPrompt, promptIsOwners } from "./session-prompt.js";
+import { buildSessionPrompt, groupMemoryView, promptIsOwners } from "./session-prompt.js";
 import { isDmSessionKey, isGroupSessionKey, isTaskSessionKey } from "../sessions/keys.js";
+import { FILE_WRITE_TOOLS } from "./permission-paths.js";
+import { seesAllMemory } from "../workspace/memory-index.js";
 import { resolveGroupPolicy, type BarredGroupAccessFor } from "../permissions/group-policy.js";
 import { subagentAudienceHooks, subagentStartHooks, type SubagentScope } from "./subagent-audiences.js";
 import { groupTempDir } from "./group-temp.js";
@@ -168,6 +170,13 @@ export interface SessionContext {
   };
 }
 
+/** Does the group whose policy holds this session (its own, or the one that owns its task) say `fileWrite: false`? */
+function writesOffFor(sessionContext: SessionContext | undefined, groupsOwn: boolean): boolean {
+  const subsession = sessionContext?.subsession;
+  const key = subsession ? (subsession.groupScope ? subsession.groupKey : undefined) : groupsOwn ? sessionContext?.sessionKey : undefined;
+  return key !== undefined && !resolveGroupPolicy(key, config).own.fileWrite;
+}
+
 export function sdkOptions(
   internalMcpServer: McpSdkServerConfigWithInstance,
   resumeSessionId?: string,
@@ -201,6 +210,7 @@ export function sdkOptions(
   const closedProjectMcp = strictMcp ? [] : projectMcp.filter((name) => !mayUseMcpServer(groupMcp, name));
   const externalMcpServers = unattended ? {} : Object.fromEntries(
     Object.entries(externalMcpServersOverride ?? configuredMcpServers)
+      // A `passSender` server comes as its proxy already (live-session-manager.ts senderProxies).
       .filter(([name]) => name !== TOMO_INTERNAL_MCP_NAME && mayUseMcpServer(groupMcp, name)),
   );
   const externalMcpAllowedTools = !unattended && Array.isArray(config.mcpAllowedTools) ? config.mcpAllowedTools : [];
@@ -220,7 +230,10 @@ export function sdkOptions(
   // A `groupFullAccess` group's prompt holds private memory: never recorded,
   // so once the group is taken off the list, a resume cannot bring it back
   // (what may still be on record is the group prompt from before it was listed).
-  const systemPrompt = sessionPrompt.sharedVariant || promptIsOwners(sessionContext?.sessionKey)
+  // So is a group's that sees part of memory (its `memory` policy): a resume
+  // after the view changed must send the prompt built for the new one, not
+  // the one on record from before.
+  const systemPrompt = sessionPrompt.sharedVariant || promptIsOwners(sessionContext?.sessionKey) || !seesAllMemory(groupMemoryView(sessionContext?.sessionKey))
     ? { type: "custom" as const, prompt: promptBlocks, snapshot: false }
     : promptBlocks;
 
@@ -304,7 +317,10 @@ export function sdkOptions(
     ],
     // Nobody can answer AskUserQuestion's dialog here, and schedule_create is
     // the scheduler. Both descriptions would ride along on every request.
-    disallowedTools: ["AskUserQuestion", "ScheduleWakeup"],
+    // A group whose policy says `fileWrite: false`, and its tasks, are not
+    // offered the file tools that write; the gate refuses them as well
+    // (private-memory-guard.ts).
+    disallowedTools: ["AskUserQuestion", "ScheduleWakeup", ...(writesOffFor(sessionContext, isGroup && !unattended) ? [...FILE_WRITE_TOOLS] : [])],
     // SDK v0.2.133 deprecated passing "Skill" in allowedTools — the new path
     // is the top-level `skills` option. The SDK appends `"Skill"` (or
     // `"Skill(name)"` per entry) to the spawned CLI's --allowedTools only when

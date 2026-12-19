@@ -1,5 +1,5 @@
 import type {
-  WebCost, WebCostCategory, WebCostCron, WebCostDay, WebCostGlance, WebCostHour, WebCostLimits, WebCostModel, WebCostPeriod,
+  WebCost, WebCostCategory, WebCostCron, WebCostDay, WebCostGlance, WebCostGroup, WebCostHour, WebCostLimits, WebCostModel, WebCostPeriod,
   WebCostSession, WebCostSplit, WebCostTask, WebCostTasks, WebCostTurn,
 } from "../web/protocol.js";
 import type { CostRow, LedgerReader } from "./ledger-reader.js";
@@ -28,6 +28,13 @@ export interface CostReportOptions {
   /** Display name, web id and kind of a ledger session key. */
   describeSession: (sessionKey: string) => SessionLabel;
   limits?: WebCostLimits | null;
+  /**
+   * The group a ledger session key's spend is the group's: its own session
+   * and the sub-sessions it owns. Absent: no Groups list.
+   */
+  groupOf?: (sessionKey: string) => string | undefined;
+  /** A group's daily cap from its policy (`budget.dailyUsd`), if any. Groups with one are listed even before they spend. */
+  dailyBudgets?: ReadonlyMap<string, number>;
 }
 
 const split = (): WebCostSplit => ({ you: 0, background: 0, scheduled: 0, tasks: 0 });
@@ -89,6 +96,17 @@ export function buildCostReport(reader: LedgerReader, options: CostReportOptions
   const models = new Map<string, WebCostModel>();
   const tasks = new Map<string, WebCostTask>();
   const cloud = new Map<string, WebCost["cloud"]["list"][number]>();
+  const groups = new Map<string, WebCostGroup>();
+  const groupAcc = (key: string) => {
+    let group = groups.get(key);
+    if (!group) {
+      const { id, label } = options.describeSession(key);
+      const daily = options.dailyBudgets?.get(key);
+      groups.set(key, group = { ...(id ? { id } : {}), label, costUsd: 0, turns: 0, todayUsd: 0, ...(daily !== undefined ? { dailyUsd: daily } : {}) });
+    }
+    return group;
+  };
+  if (options.groupOf) for (const key of options.dailyBudgets?.keys() ?? []) groupAcc(key);
   let unattributedRelayCostUsd = 0;
   const taskAcc = (id: string) => {
     let task = tasks.get(id);
@@ -115,6 +133,13 @@ export function buildCostReport(reader: LedgerReader, options: CostReportOptions
         if (!task) cloud.set(id, task = { id, label: options.describeSession(row.sessionKey).label, costUsd: 0 });
         task.costUsd += row.costUsd;
         continue;
+      }
+      const groupKey = options.groupOf?.(row.sessionKey);
+      if (groupKey !== undefined) {
+        // Today as a budget counts it: the owner's day, cloud tasks aside (above).
+        const group = groupAcc(groupKey);
+        if (date === today) group.todayUsd += row.costUsd;
+        if (inRange) { group.costUsd += row.costUsd; group.turns++; }
       }
       const day = dayAcc(date);
       day.costUsd += row.costUsd;
@@ -240,6 +265,7 @@ export function buildCostReport(reader: LedgerReader, options: CostReportOptions
     sessions: [...sessions.values()].sort(byCost).map(({ key: _key, ...s }) => s),
     tasks: taskTotals([...tasks.values()].sort(byCost), unattributedRelayCostUsd),
     crons: [...crons.values()].sort(byCost),
+    groups: [...groups.values()].sort(byCost),
     models: [...models.values()].sort(byCost),
     unsplitCostUsd,
     unsplitTurns,

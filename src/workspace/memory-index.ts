@@ -122,6 +122,33 @@ export function isIncomingMemoryPath(rel: string): boolean {
   return folded(rel)[0].startsWith("incoming-");
 }
 
+/** Which shared memory a turn sees (a group's `memory` policy, permissions/group-policy.ts): the folders under memory/, or all; MEMORY.md or not. */
+export interface MemoryViewLike { visible: "all" | readonly string[]; core: boolean }
+
+/**
+ * Is `rel` (relative to memory/, a file or a folder) within `view`? MEMORY.md
+ * when the view has it; the turn's own folder under groups/ always; inbound
+ * attachments (`incoming-*`) always, as before (a group reads the files it was
+ * sent there); a folder `view.visible` names, and all under it. Compared as
+ * written: another spelling of a visible folder is not visible (refuses more).
+ * Private memory and other groups' folders are judged elsewhere, and first.
+ */
+export function isMemoryPathVisible(rel: string, view: MemoryViewLike, ownGroupDir?: string): boolean {
+  const clean = rel.replace(/^\/+|\/+$/g, "");
+  if (isCoreMemoryPath(clean) && clean.split("/").length === 1) return view.core;
+  if (view.visible === "all") return true;
+  if (clean === "") return false;
+  if (isIncomingMemoryPath(clean)) return true;
+  const inside = (dir: string) => clean === dir || isInsideMemoryFolder(clean, dir);
+  if (ownGroupDir !== undefined && inside(ownGroupDir)) return true;
+  return view.visible.some(inside);
+}
+
+/** Does `view` show everything (nothing to hold back)? */
+export function seesAllMemory(view: MemoryViewLike | undefined): boolean {
+  return view === undefined || (view.visible === "all" && view.core);
+}
+
 /** Under a `journal/` folder at any depth. */
 export function isJournalMemoryPath(rel: string): boolean {
   return folded(rel).slice(0, -1).includes("journal");

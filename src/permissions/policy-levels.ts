@@ -30,7 +30,7 @@ export function canonicalPolicy(entry: GroupPolicyEntry): GroupPolicyEntry {
   if (level === "me") return { preset: "owner", ...grants };
   const s = policySettings(entry);
   const preset = level === "mac" ? "unsandboxed" : entry.preset === "work" || entry.preset === "qa" ? entry.preset : undefined;
-  const base: Omit<PolicySettings, "files" | "mcpServers" | "tomoToolsDeny"> & { tomoToolsDeny: readonly string[] } = GROUP_POLICY_PRESETS[preset ?? "sandboxed"];
+  const base: Omit<PolicySettings, "files" | "mcpServers" | "tomoToolsDeny" | "memory"> & { tomoToolsDeny: readonly string[] } = GROUP_POLICY_PRESETS[preset ?? "sandboxed"];
   const out: GroupPolicyEntry = preset ? { preset } : {};
   const files = Object.fromEntries((["read", "write", "deny"] as const).flatMap((list) => (s.files[list].length ? [[list, s.files[list]]] : [])));
   if (Object.keys(files).length) out.files = files;
@@ -43,6 +43,9 @@ export function canonicalPolicy(entry: GroupPolicyEntry): GroupPolicyEntry {
   if (s.subsessions !== base.subsessions) out.subsessions = s.subsessions;
   if (!sameNames(s.tomoToolsDeny, base.tomoToolsDeny)) out.tomoTools = { deny: s.tomoToolsDeny };
   if (s.fileWrite !== base.fileWrite) out.fileWrite = s.fileWrite;
+  if (s.memory.visible !== "all" || !s.memory.core) {
+    out.memory = { ...(s.memory.visible !== "all" ? { visible: s.memory.visible } : {}), ...(!s.memory.core ? { core: false } : {}) };
+  }
   return { ...out, ...grants };
 }
 

@@ -84,6 +84,7 @@ export const commands = {
     noneHere: "⚠️ No main session is summoned here.",
     dismissed: "👋 Handed back to this group's own Tomo session.",
     already: "⚠️ Main session dm:{{identity}} is already summoned here. /dismiss first to hand back.",
+    memoryLimited: "⚠️ This group cannot be summoned: its policy limits which memory it sees, and the main session shows all of it. Talk to it here instead.",
     otherRuntime: "⚠️ The main session cannot be summoned right now: it runs on a model that cannot take a group's messages. Switch to a Claude model first (/model in the private chat).",
     summoned: "📞 {{owner}}'s main Tomo session is now handling this group. /dismiss hands back to the group's own session.",
     summonedExpiry: "📞 {{owner}}'s main Tomo session is now handling this group. /dismiss hands back to the group's own session; it also hands back automatically after {{minutes}}m of inactivity.",

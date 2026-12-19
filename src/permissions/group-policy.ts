@@ -139,6 +139,24 @@ export interface GroupAccess {
   tomoToolsDeny: readonly string[];
   /** The file tools may write; false: Write, Edit and NotebookEdit are refused, and the sandboxed shell writes only its temp directory. */
   fileWrite: boolean;
+  /**
+   * The shared memory it sees (`memory`): the folders under memory/, or all of
+   * them; whether MEMORY.md is in it. Held by the prompt's memory index, the
+   * memory tools, the file tools, attachments and the sandboxed shell alike.
+   */
+  memory: MemoryView;
+}
+
+/** {@link GroupAccess.memory}. */
+export interface MemoryView { visible: "all" | readonly string[]; core: boolean }
+/** What every group saw before `memory` was a setting. */
+export const ALL_MEMORY: MemoryView = Object.freeze({ visible: "all", core: true });
+
+/** What all of `views` see: the folders each one names, MEMORY.md when each has it. */
+function sharedMemory(views: readonly MemoryView[]): MemoryView {
+  const lists = views.map((v) => v.visible).filter((v): v is readonly string[] => v !== "all");
+  const visible = lists.length === 0 ? "all" : lists.reduce((a, b) => a.filter((f) => b.includes(f)));
+  return { visible, core: views.every((v) => v.core) };
 }
 
 export type GroupMcpServers = "all" | readonly string[];
@@ -176,7 +194,7 @@ function barredAccess(groupKey: string, settings: GroupPolicySettings): BarredGr
       return {
         files: { everywhere: false, read: [], write: [], deny: ["/"], checked: true },
         shell: "off", localhost: false, outside: "refuse", privateMemory: "blocked", mcpServers: [], ownerEquivalent: false,
-        tomoToolsDeny: s.tomoToolsDeny, fileWrite: false,
+        tomoToolsDeny: s.tomoToolsDeny, fileWrite: false, memory: { visible: [], core: false },
       };
     }
     const unsandboxed = s.shell === "unsandboxed";
@@ -191,6 +209,7 @@ function barredAccess(groupKey: string, settings: GroupPolicySettings): BarredGr
       ownerEquivalent: false,
       tomoToolsDeny: s.tomoToolsDeny,
       fileWrite: s.fileWrite,
+      memory: s.memory,
     };
   }
   const entry = settings.groupSandbox?.groups?.[groupKey];
@@ -207,6 +226,7 @@ function barredAccess(groupKey: string, settings: GroupPolicySettings): BarredGr
     ownerEquivalent: false,
     tomoToolsDeny: [],
     fileWrite: true,
+    memory: ALL_MEMORY,
   };
 }
 
@@ -229,6 +249,7 @@ export function limitsOnly(groupKeys: readonly string[], settings: GroupPolicySe
     // What any of them turns off stays off.
     tomoToolsDeny: [...new Set(parts.flatMap((p) => p.tomoToolsDeny))],
     fileWrite: parts.every((p) => p.fileWrite),
+    memory: parts.length === 0 ? ALL_MEMORY : sharedMemory(parts.map((p) => p.memory)),
   };
 }
 
@@ -236,7 +257,7 @@ export function resolveGroupPolicy(groupKey: string, settings: GroupPolicySettin
   const barred = barredAccess(groupKey, settings);
   const full = isGroupSessionKey(groupKey) && Array.isArray(settings.groupFullAccess) && settings.groupFullAccess.includes(groupKey);
   const own: GroupAccess = full
-    ? { files: { everywhere: true, read: [], write: [], deny: [], checked: false }, shell: "unsandboxed", localhost: true, outside: "ask", privateMemory: "open", mcpServers: "all", ownerEquivalent: true, tomoToolsDeny: [], fileWrite: true }
+    ? { files: { everywhere: true, read: [], write: [], deny: [], checked: false }, shell: "unsandboxed", localhost: true, outside: "ask", privateMemory: "open", mcpServers: "all", ownerEquivalent: true, tomoToolsDeny: [], fileWrite: true, memory: ALL_MEMORY }
     : barred;
   return { groupKey, own, barred, tasks: full || subsessionsOn(groupKey, settings) };
 }

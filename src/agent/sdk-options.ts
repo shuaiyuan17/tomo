@@ -6,9 +6,10 @@ import { resumeGateHooks } from "./running-agents-ledger.js";
 import { config } from "../config.js";
 import { log } from "../logger.js";
 import type { PromptContextLines } from "../workspace/prompt-context-diff.js";
-import { buildSessionPrompt, promptIsOwners } from "./session-prompt.js";
+import { buildSessionPrompt, groupMemoryView, promptIsOwners } from "./session-prompt.js";
 import { isDmSessionKey, isGroupSessionKey, isTaskSessionKey } from "../sessions/keys.js";
 import { FILE_WRITE_TOOLS } from "./permission-paths.js";
+import { seesAllMemory } from "../workspace/memory-index.js";
 import { resolveGroupPolicy, type BarredGroupAccessFor } from "../permissions/group-policy.js";
 import { subagentAudienceHooks, subagentStartHooks, type SubagentScope } from "./subagent-audiences.js";
 import { groupTempDir } from "./group-temp.js";
@@ -228,7 +229,10 @@ export function sdkOptions(
   // A `groupFullAccess` group's prompt holds private memory: never recorded,
   // so once the group is taken off the list, a resume cannot bring it back
   // (what may still be on record is the group prompt from before it was listed).
-  const systemPrompt = sessionPrompt.sharedVariant || promptIsOwners(sessionContext?.sessionKey)
+  // So is a group's that sees part of memory (its `memory` policy): a resume
+  // after the view changed must send the prompt built for the new one, not
+  // the one on record from before.
+  const systemPrompt = sessionPrompt.sharedVariant || promptIsOwners(sessionContext?.sessionKey) || !seesAllMemory(groupMemoryView(sessionContext?.sessionKey))
     ? { type: "custom" as const, prompt: promptBlocks, snapshot: false }
     : promptBlocks;
 

@@ -5,17 +5,17 @@ import { HOME_SCENE_DIR, MEMORY_DIR, PRIVATE_MEMORY_DIR, PRIVATE_MEMORY_SUBDIR }
 import { sandboxedBashCommand } from "./bash-sandbox.js";
 import { MIXED_AUDIENCE_KEY } from "./audience.js";
 import { loadedSettingsFiles } from "./setting-sources.js";
-import { barredSearch, callIsBarredSearch, callIsHomeWrite, callNamesAmbiguousPath, callReachesHarnessData, callReachesOtherGroupMemory, callReachesPrivateMemory, isHarnessDataAccess, isHomeWrite, isOtherGroupMemoryAccess, isPrivateMemoryAccess, otherGroupMemoryDirs, SEARCH_TOOLS, SEND_MESSAGE_TOOL } from "./private-memory-access.js";
-import { GROUPS_MEMORY_SUBDIR, groupMemoryDir } from "../workspace/memory-index.js";
+import { barredSearch, callIsBarredSearch, callIsHomeWrite, callNamesAmbiguousPath, callReachesHarnessData, callReachesOtherGroupMemory, callReachesPrivateMemory, isHarnessDataAccess, isHomeWrite, isOtherGroupMemoryAccess, isPrivateMemoryAccess, otherGroupMemoryDirs, SEARCH_TOOLS, SEND_MESSAGE_TOOL, attachmentPathsIn, effectiveSearchRoot, isSendMessageCall, messageOf } from "./private-memory-access.js";
+import { GROUPS_MEMORY_SUBDIR, groupMemoryDir, isMemoryPathVisible, seesAllMemory } from "../workspace/memory-index.js";
 export { barredSearch, isHarnessDataAccess, isHomeWrite, isPrivateMemoryAccess, SEARCH_TOOLS, SEND_MESSAGE_TOOL };
 import { lstatSync, realpathSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { join, relative, resolve, sep } from "node:path";
 import { leadsToThisMachine } from "./local-address.js";
-import { isAmbiguousPath } from "./permission-paths.js";
+import { abs, foldPath, isAmbiguousPath, isInside, realResolve } from "./permission-paths.js";
 import { landsInPrivate } from "./private-memory-reach.js";
 import { expandTilde } from "./bash-write-targets.js";
 import { callGroupPathDenial, groupPathDenial, groupPathDenialReason, groupPathPolicy, permanentGrantDenial, type GroupPathPolicy } from "./group-fs-policy.js";
-import type { BarredGroupAccess, BarredGroupAccessFor } from "../permissions/group-policy.js";
+import type { BarredGroupAccess, BarredGroupAccessFor, MemoryView } from "../permissions/group-policy.js";
 import { isMcpCall, mcpDenial, projectMcpServers } from "./mcp-access.js";
 import { groupTempDir } from "./group-temp.js";
 import { BUILT_IN_MCP_SERVER, policyPathProblem } from "../permissions/policy-config.js";
@@ -216,6 +216,64 @@ export function policyToolDenial(call: ToolCall, access: Pick<BarredGroupAccess,
   if (tool === undefined || !access.tomoToolsDeny.includes(tool)) return null;
   if (sessionKey !== undefined && isTaskSessionKey(sessionKey) && (SUBSESSION_SELF_TOOL_NAMES as readonly string[]).includes(tool)) return null;
   return tomoToolOffDenial(tool);
+}
+
+/** Denial text for a path in memory outside what a group's policy lets it see (`memory`). */
+export const HIDDEN_MEMORY_DENIAL =
+  "Not available on this turn: that part of memory is not open to this group (the owner's policy for it names the folders it sees). Asking for a permission does not change that, and neither does another spelling of the path. Answer from what this chat can read.";
+
+/**
+ * Is `path` in memory/ but outside `view` (a group's `memory` policy), by its
+ * name or by where it really leads? Compared folded, as the disk opens names.
+ * `ownGroupDir`: the turn's own folder under groups/, which it always sees.
+ */
+export function memoryPathHidden(path: string, view: MemoryView, ownGroupDir: string | undefined): boolean {
+  if (seesAllMemory(view)) return false;
+  const expanded = expandTilde(path);
+  const spelled = abs(expanded, config.workspaceDir);
+  const real = realResolve(expanded, config.workspaceDir, true);
+  const roots = [MEMORY_DIR, realResolve(MEMORY_DIR, config.workspaceDir, true)].filter((r): r is string => r !== null);
+  const folded: MemoryView = { visible: view.visible === "all" ? "all" : view.visible.map(foldPath), core: view.core };
+  const own = ownGroupDir === undefined ? undefined : foldPath(ownGroupDir);
+  for (const candidate of real === null ? [spelled] : [spelled, real]) {
+    for (const root of roots) {
+      if (!isInside(candidate, root)) continue;
+      const rel = relative(foldPath(root), foldPath(candidate)).split(sep).join("/");
+      if (!isMemoryPathVisible(rel, folded, own)) return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * The paths a file-tool call names (its file, a message's attachments, as
+ * written or relative to the workspace), for {@link memoryPathHidden}. A
+ * search is judged by the directory it really walks (effectiveSearchRoot: an
+ * absolute Glob pattern replaces `path`).
+ */
+function pathsOfCall(call: ToolCall): string[] {
+  if (call.kind === "read" || call.kind === "write") return call.path ? [call.path] : [];
+  if (call.kind === "list" || call.kind === "glob" || call.kind === "grep") return [effectiveSearchRoot(call, config.workspaceDir)];
+  if (isSendMessageCall(call)) {
+    const message = messageOf(call);
+    return message ? attachmentPathsIn(message) : [];
+  }
+  return [];
+}
+
+/**
+ * Does a search walk part of memory `view` hides? Its root hidden, or at or
+ * above memory/ itself (the workspace, a search with no path): such a walk
+ * goes through every folder, so with any limit it is refused, as a search
+ * above private memory is. A list of memory/ shows names only, and is judged
+ * by its root alone.
+ */
+function searchWalksHiddenMemory(call: ToolCall, view: MemoryView): boolean {
+  if (seesAllMemory(view) || (call.kind !== "glob" && call.kind !== "grep")) return false;
+  const root = expandTilde(effectiveSearchRoot(call, config.workspaceDir));
+  const real = realResolve(root, config.workspaceDir, true);
+  const memory = [MEMORY_DIR, realResolve(MEMORY_DIR, config.workspaceDir, true)].filter((r): r is string => r !== null);
+  return [abs(root, config.workspaceDir), ...(real === null ? [] : [real])].some((dir) => memory.some((m) => isInside(m, dir)));
 }
 
 /** The reason handed back for a denied Bash call: why the shell is gone, then
@@ -422,7 +480,7 @@ export function privateMemoryGate(
       const sandboxed = sandboxedShellInput(call, {
         settingsFiles,
         pluginDirs: pluginDirs(),
-      }, groupPolicy(group?.access.files, dataCtx.dataDirs, group?.key, { ownGroupKey: ownGroup, localhost: group?.access.localhost === true, readOnly: group?.access.fileWrite === false }, ownTempDirFor(reason, ownGroup ?? sessionKey)));
+      }, groupPolicy(group?.access.files, dataCtx.dataDirs, group?.key, { ownGroupKey: ownGroup, localhost: group?.access.localhost === true, readOnly: group?.access.fileWrite === false, ...(group ? { memory: group.access.memory } : {}) }, ownTempDirFor(reason, ownGroup ?? sessionKey)));
       if (sandboxed) {
         noteCall(sandboxed.original);
         log.info(
@@ -447,6 +505,11 @@ export function privateMemoryGate(
       if (callReachesOtherGroupMemory(call, groupCtx)) {
         log.warn({ key: sessionKey, tool: call.name, bar: reason }, "Blocked access to another group's memory folder");
         return deny(OTHER_GROUP_MEMORY_DENIAL);
+      }
+      // Shared memory outside what the group's policy lets it see (`memory`), reads and writes.
+      if (limits && (searchWalksHiddenMemory(call, limits.memory) || pathsOfCall(call).some((p) => memoryPathHidden(p, limits.memory, ownGroupDir)))) {
+        log.warn({ key: sessionKey, tool: call.name, bar: reason }, "Blocked a part of memory this group's policy does not open");
+        return deny(HIDDEN_MEMORY_DENIAL);
       }
       // The third barred directory, reads and writes: Tomo's own data/.
       if (callReachesHarnessData(call, dataCtx)) {
@@ -536,7 +599,7 @@ function groupAccessFor(
       files: { everywhere: false, read: [], write: [], deny: shared.files.deny, checked: shared.files.checked },
       shell: shared.shell === "off" ? "off" : "sandboxed",
       localhost: false, outside: shared.outside, privateMemory: "blocked", mcpServers: shared.mcpServers, ownerEquivalent: false,
-      tomoToolsDeny: shared.tomoToolsDeny, fileWrite: shared.fileWrite,
+      tomoToolsDeny: shared.tomoToolsDeny, fileWrite: shared.fileWrite, memory: shared.memory,
     } };
   }
   const access = accessOf(key);
@@ -622,6 +685,8 @@ export function attachmentBarredFor(
   const groupCtx = { cwd: config.workspaceDir, memoryDir: MEMORY_DIR, ownGroupDir, otherGroupDirs: otherGroupMemoryDirs(MEMORY_DIR, ownGroupDir) };
   if (isOtherGroupMemoryAccess("Read", { file_path: path }, groupCtx)) return true;
   const group = groupAccessFor(bar, sessionKey, accessOf, scopedCallerKey);
+  // A part of memory the group's policy does not open, as the file tools refuse it.
+  if (group && memoryPathHidden(path, group.access.memory, ownGroupDir)) return true;
   if (group?.access.files.everywhere) return false;
   return groupPathDenial("Read", { file_path: expandTilde(path) }, config.workspaceDir, groupPolicy(group?.access.files, undefined, group?.key, undefined, ownTempDirFor(bar, ownGroup))) !== null;
 }
@@ -663,6 +728,9 @@ export function assessGroupPermission(groupAccess: BarredGroupAccess | undefined
   if (groupAccess && access === "write" && !groupAccess.fileWrite) {
     return { verdict: "never", reason: "this group chat's policy turns file changes off (fileWrite: false)" };
   }
+  if (groupAccess && memoryPathHidden(path, groupAccess.memory, ownGroupDir)) {
+    return { verdict: "never", reason: `${path} is in shared memory this group chat's policy does not open (memory.visible / memory.core)` };
+  }
   if (groupAccess?.files.everywhere) return { verdict: "allowed" };
   const policy = groupPolicy(groupAccess?.files, undefined, groupKey, undefined, onItsOwnSession ? ownTempDirFor("group-session", groupKey) : undefined);
   // What could never be saved is not put to the owner.
@@ -687,7 +755,7 @@ export function groupPolicy(
   /** For the shell: with it given, the policy denies every group's memory
    *  folder but `ownGroupKey`'s (all of them when it is undefined). The
    *  file tools judge other groups' folders in the guard instead. */
-  shell?: { ownGroupKey: string | undefined; localhost?: boolean; readOnly?: boolean },
+  shell?: { ownGroupKey: string | undefined; localhost?: boolean; readOnly?: boolean; memory?: MemoryView },
   /** {@link ownTempDirFor}. */
   ownTempDir?: string | null,
 ): GroupPathPolicy {
@@ -702,6 +770,12 @@ export function groupPolicy(
     groupKey,
     ...(ownTempDir !== undefined ? { ownTempDir } : {}),
     ...(shell?.readOnly ? { readOnly: true } : {}),
+    ...(shell?.memory && !seesAllMemory(shell.memory) ? { memoryView: {
+      memoryDir: MEMORY_DIR,
+      keepDirs: shell.memory.visible === "all" ? "all" as const
+        : [...shell.memory.visible.map((folder) => join(MEMORY_DIR, folder)), ...(shell.ownGroupKey !== undefined ? [join(MEMORY_DIR, groupMemoryDir(shell.ownGroupKey))] : [])],
+      keepCore: shell.memory.core,
+    } } : {}),
     ...(shell ? {
       groupsMemoryDir: join(MEMORY_DIR, GROUPS_MEMORY_SUBDIR),
       ...(shell.ownGroupKey !== undefined ? { ownGroupMemoryDir: join(MEMORY_DIR, groupMemoryDir(shell.ownGroupKey)) } : {}),

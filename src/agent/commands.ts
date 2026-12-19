@@ -37,6 +37,8 @@ import { parseTodoArgs, runTodoCommand, todoUnavailable, todoUsage } from "./tod
 import { TodoStore } from "../todos/store.js";
 import { RELAUNCH_ON_EXIT_ENV } from "../startup-errors.js";
 import { inheritedEnv } from "../child-env.js";
+import { resolveGroupPolicy } from "../permissions/group-policy.js";
+import { seesAllMemory } from "../workspace/memory-index.js";
 
 /** Back up ~/.tomo/config.json before a programmatic rewrite. */
 export { backupConfigFile } from "./model-switch.js";
@@ -87,6 +89,8 @@ export interface ChatCommandDeps {
   sendToOwnerDm(owner: OwnerConfig, text: OwnerText): Promise<boolean>;
   /** The todo store `/todo` reads and writes (tests); defaults to `<tomoHome>/data/todos`. */
   todoStore?: () => TodoStore;
+  /** Read `groupPolicies` from the file again, as the guards do before they ask (sandbox-reload.ts). */
+  refreshPolicies: () => void;
 }
 
 /**
@@ -566,6 +570,15 @@ export class ChatCommandHandler {
     if (this.deps.providerModels?.servesSummons?.() !== true && this.deps.providerModels?.sessionOn(dmSessionKeyForIdentity(identity.name))) {
       log.info({ channel: channel.name, chatId, identity: identity.name }, "/summon refused (the owner's conversation runs on OpenCode)");
       await this.reply(channel, chatId, t("summon.otherRuntime"));
+      return;
+    }
+
+    // The owner's DM shows a group all of shared memory (its shared prompt):
+    // a group whose policy opens only part of it is not summoned there.
+    this.deps.refreshPolicies();
+    if (!seesAllMemory(resolveGroupPolicy(rawKey, config).barred.memory)) {
+      log.info({ channel: channel.name, chatId }, "/summon refused (the group's policy limits which memory it sees)");
+      await this.reply(channel, chatId, t("summon.memoryLimited"));
       return;
     }
 

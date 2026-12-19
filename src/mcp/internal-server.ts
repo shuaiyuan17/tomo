@@ -11,13 +11,14 @@ import { buildHomeTools } from "./home-tools.js";
 import { buildCredentialTools } from "./credential-tools.js";
 import { buildPermissionTools, PERMISSION_NO_GROUP, PERMISSION_NOT_ASKED, PERMISSION_NOT_SANDBOXED } from "./permission-tools.js";
 import { groupKeyFor, privateMemoryBarFor } from "../agent/private-memory-guard.js";
+import { MIXED_AUDIENCE_KEY } from "../agent/audience.js";
 import { buildTodoTools } from "./todo-tools.js";
 import { buildMemoryTools } from "./memory-tools.js";
 import { buildMemoryCheckTools } from "./memory-check-tools.js";
 import { memoryLoopActs } from "../memory/close.js";
 import { sharedTomoDb } from "../db/index.js";
 import { MemoryStore } from "../memory/store.js";
-import { groupMemoryDir } from "../workspace/memory-index.js";
+import { groupMemoryDir, isMemoryPathVisible } from "../workspace/memory-index.js";
 import { memoryHistoryDir } from "../memory/history.js";
 import { MemoryLedger, memoryLedgerMissedPath } from "../memory/ledger.js";
 import { groupOrigin, taskOrigin, TURN_ORIGIN } from "../memory/origin.js";
@@ -444,7 +445,9 @@ export function buildTomoInternalTools(agent: Agent, callerSessionKey: string): 
         // its folder under groups/ is the only place it writes. None for a
         // batch spanning several chats.
         const groupKey = groupKeyFor(bar, callerSessionKey, () => agent.scopedCallerKey(callerSessionKey));
-        return { privateBarred: true, canWrite: true, canWriteCore: false, origin: groupOrigin(groupKey), ...(groupKey ? { groupDir: groupMemoryDir(groupKey) } : {}) };
+        // The shared memory that group sees (its `memory` policy); a batch of several chats, what all of them see.
+        const view = agent.barredGroupAccess(callerSessionKey, groupKey ?? MIXED_AUDIENCE_KEY, { once: false }).memory;
+        return { privateBarred: true, canWrite: true, canWriteCore: false, origin: groupOrigin(groupKey), view, ...(groupKey ? { groupDir: groupMemoryDir(groupKey) } : {}) };
       },
       askOwner,
     }),
@@ -501,6 +504,13 @@ export function buildTomoInternalTools(agent: Agent, callerSessionKey: string): 
     // resolves the turn's real audience and fails closed on a mixed batch.
     ...buildPeopleTools({
       includePrivate: () => (isOwnAudience() && !isGroupSessionKey(callerSessionKey)) || fullAccessTurn(),
+      // A group whose `memory.visible` does not name people/ sees no record at all (as its prompt's roster).
+      hidden: () => {
+        const bar = barFor();
+        if (!bar) return false;
+        const groupKey = groupKeyFor(bar, callerSessionKey, () => agent.scopedCallerKey(callerSessionKey));
+        return !isMemoryPathVisible("people", agent.barredGroupAccess(callerSessionKey, groupKey ?? MIXED_AUDIENCE_KEY, { once: false }).memory);
+      },
     }),
     // Bound to the calling session's key: recall can only read the caller's
     // own transcript, so group sessions cannot search DM history.
@@ -600,7 +610,10 @@ function buildSubsessionTools(agent: Agent, taskKey: string, catalog?: { ownerSc
     // No recall: a task's turns are not recorded in a Tomo transcript (its
     // output never reaches a chat), so there is nothing to search; its
     // record (task_status) and the SDK's own context are what it has.
-    ...buildPeopleTools({ includePrivate: () => !groupScope() }).filter((t) => t.name === "list_people"),
+    ...buildPeopleTools({
+      includePrivate: () => !groupScope(),
+      hidden: () => groupScope() && !isMemoryPathVisible("people", agent.barredGroupAccess(taskKey, taskKey, { once: false }).memory),
+    }).filter((t) => t.name === "list_people"),
     // The owner's task writes whole files and appends, under projects/ only,
     // marked with its id (MemoryStore holds it to that); the rest of what
     // should be saved goes in its report. A group-scoped task reads only.
@@ -615,7 +628,8 @@ function buildSubsessionTools(agent: Agent, taskKey: string, catalog?: { ownerSc
         }
         // A group-scoped task sees its own group's folder, no other's.
         const parent = agent.subsessions?.parentKeyOf(taskKey);
-        return { privateBarred: true, canWrite: false, canWriteCore: false, ...(parent && isGroupSessionKey(parent) ? { groupDir: groupMemoryDir(parent) } : {}) };
+        const view = agent.barredGroupAccess(taskKey, taskKey, { once: false }).memory;
+        return { privateBarred: true, canWrite: false, canWriteCore: false, view, ...(parent && isGroupSessionKey(parent) ? { groupDir: groupMemoryDir(parent) } : {}) };
       },
       ...(groupScope() ? { readOnly: true } : { subsession: true }),
     }),

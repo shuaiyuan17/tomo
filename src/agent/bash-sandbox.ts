@@ -1,5 +1,5 @@
 import { existsSync, lstatSync, readFileSync, realpathSync } from "node:fs";
-import { basename, dirname, join, sep } from "node:path";
+import { basename, dirname, join, relative, sep } from "node:path";
 import { log } from "../logger.js";
 import type { GroupPathPolicy } from "./group-fs-policy.js";
 import { isEnoent } from "../fs-utils.js";
@@ -132,6 +132,8 @@ export interface ResolvedSandboxPolicy {
    *  under it, read + write, except the subpath `ownDir` (absent: none
    *  excepted). Both as the kernel sees them. */
   otherGroups?: { groupsDir: string; ownDir?: string };
+  /** The part of memory/ a group's `memory` policy leaves out (group-fs-policy.ts `HiddenMemoryDeny`), as the kernel sees it: `keepDirs` joined under the resolved memory/ by their spelling. */
+  hiddenMemory?: { memoryDir: string; keepDirs: "all" | readonly string[]; keepCore: boolean; partLinks?: ReadonlyArray<{ target: string; keep: readonly string[] }> };
 }
 
 /**
@@ -194,6 +196,9 @@ export function sandboxProfileText(policy: ResolvedSandboxPolicy): string {
     // whatever they cover beneath it. A folder created after this profile was
     // built is inside the rule; one listed by name would not be.
     ...(policy.otherGroups ? otherGroupsDeny(policy.otherGroups, sub) : []),
+    // The part of memory the group's policy does not open: one rule over
+    // memory/, what it sees carved out inside the deny, as for other groups.
+    ...(policy.hiddenMemory ? hiddenMemoryRules(policy.hiddenMemory, sub) : []),
     ...(policy.otherTemps ? otherTempsDeny(policy.otherTemps) : []),
     // NO NEW SYMLINKS, anywhere. Creating a link does not read its target, so
     // the read denies above never see it; and a process started by this
@@ -257,6 +262,26 @@ function otherGroupsDeny(
   return [`(deny file-read* ${filter})`, `(deny file-write* ${filter})`, `(deny file-link ${filter})`];
 }
 
+/** The read, write and link denies of {@link ResolvedSandboxPolicy.hiddenMemory}. */
+function hiddenMemoryRules(hidden: NonNullable<ResolvedSandboxPolicy["hiddenMemory"]>, sub: (dir: string) => string): string[] {
+  const core = `(regex #"${anyCaseRegex(join(hidden.memoryDir, "MEMORY.md"))}")`;
+  let filter: string;
+  if (hidden.keepDirs === "all") {
+    if (hidden.keepCore) return [];
+    filter = core;
+  } else {
+    const kept = [
+      ...hidden.keepDirs.map((dir) => `(require-not ${sub(dir)})`),
+      `(require-not (regex #"^${exactRegex(hidden.memoryDir)}/${anyCaseName("incoming-")}"))`,
+      ...(hidden.keepCore ? [`(require-not ${core})`] : []),
+    ];
+    filter = `(require-all ${sub(hidden.memoryDir)} ${kept.join(" ")})`;
+  }
+  // A link in memory/ with a kept folder below it: its target, but for that folder.
+  const parts = (hidden.partLinks ?? []).map(({ target, keep }) => `(require-all ${sub(target)} ${keep.map((dir) => `(require-not ${sub(dir)})`).join(" ")})`);
+  return [filter, ...parts].flatMap((f) => [`(deny file-read* ${f})`, `(deny file-write* ${f})`, `(deny file-link ${f})`]);
+}
+
 /** The denies of {@link ResolvedSandboxPolicy.otherTemps}, one rule as for the groups' memory: a directory made later is in it. */
 function otherTempsDeny({ prefix, own }: NonNullable<ResolvedSandboxPolicy["otherTemps"]>): string[] {
   const all = `(prefix ${sandboxLiteral(prefix)})`;
@@ -266,7 +291,7 @@ function otherTempsDeny({ prefix, own }: NonNullable<ResolvedSandboxPolicy["othe
 
 /** Every directory above a denied path (prefixes: above their directory, and
  *  that directory itself), deduplicated, `/` included. */
-export function denyAncestors(policy: Pick<ResolvedSandboxPolicy, "denyDirs" | "denyPrefixes" | "writeDenyDirs" | "otherGroups" | "otherTemps" | "denyLinks" | "writeDenyNames">): string[] {
+export function denyAncestors(policy: Pick<ResolvedSandboxPolicy, "denyDirs" | "denyPrefixes" | "writeDenyDirs" | "otherGroups" | "otherTemps" | "denyLinks" | "writeDenyNames" | "hiddenMemory">): string[] {
   const out = new Set<string>();
   const climb = (start: string) => {
     let cur = start;
@@ -289,6 +314,12 @@ export function denyAncestors(policy: Pick<ResolvedSandboxPolicy, "denyDirs" | "
   if (policy.otherGroups) {
     const parent = dirname(policy.otherGroups.groupsDir);
     if (parent !== policy.otherGroups.groupsDir) climb(parent);
+  }
+  // memory/ itself is inside the hidden-memory rule; what is above it may not be renamed either.
+  if (policy.hiddenMemory) {
+    const parent = dirname(policy.hiddenMemory.memoryDir);
+    if (parent !== policy.hiddenMemory.memoryDir) climb(parent);
+    for (const { target } of policy.hiddenMemory.partLinks ?? []) climb(dirname(target));
   }
   return [...out];
 }
@@ -629,8 +660,33 @@ export function sandboxedBashCommand(
       denyDirs.push(resolved);
     }
   }
+  // The part of memory the group's policy does not open. memory/ is resolved
+  // like every deny; the folders it keeps are joined to it by how they are
+  // spelled, as the own group folder is above: a kept name that is a link to a
+  // hidden folder resolves into memory/ and stays denied.
+  let hiddenMemory: ResolvedSandboxPolicy["hiddenMemory"];
+  const hm = policy.hiddenMemory;
+  if (hm) {
+    if (hm.unresolvable) return warnOnce(hm.unresolvable);
+    const memoryDir = kernelRealPath(hm.memoryDir);
+    if (memoryDir === null) return warnOnce(`cannot resolve the real path of ${hm.memoryDir}, so the memory this group may not see cannot be denied`);
+    const keepDirs = hm.keepDirs === "all" ? "all" as const : hm.keepDirs.map((dir) => join(memoryDir, relative(hm.memoryDir, dir)));
+    if (keepDirs !== "all" && keepDirs.some((dir) => !dir.startsWith(`${memoryDir}/`))) return warnOnce("a memory folder this group may see is not inside memory/");
+    const partLinks: Array<{ target: string; keep: string[] }> = [];
+    for (const part of hm.partLinks ?? []) {
+      const resolved = kernelRealPath(part.target);
+      if (resolved === null) return warnOnce(`cannot resolve the real path of ${part.target}, so its subpath cannot be denied`);
+      partLinks.push({ target: resolved, keep: part.keep.map((dir) => join(resolved, relative(part.target, dir))) });
+    }
+    hiddenMemory = { memoryDir, keepDirs, keepCore: hm.keepCore, ...(partLinks.length > 0 ? { partLinks } : {}) };
+    for (const target of hm.linkTargets) {
+      const resolved = kernelRealPath(target);
+      if (resolved === null) return warnOnce(`cannot resolve the real path of ${target}, so its subpath cannot be denied`);
+      denyDirs.push(resolved);
+    }
+  }
   // `kernelRealPath` gave where each of them ends; the links on the way are held too.
-  const denyLinks = [...new Set([...policy.denyDirs, ...policy.writeDenyDirs, ...policy.denyPrefixes.map((p) => dirname(p)), ...(og ? [og.groupsDir] : [])]
+  const denyLinks = [...new Set([...policy.denyDirs, ...policy.writeDenyDirs, ...policy.denyPrefixes.map((p) => dirname(p)), ...(og ? [og.groupsDir] : []), ...(hm ? [hm.memoryDir] : [])]
     .flatMap((dir) => placesOnTheWay(dir).slice(0, -1)).concat(policy.writeDenyLinks ?? []))];
   const writeDenyNames: string[] = [];
   for (const file of policy.writeDenyFiles ?? []) {
@@ -656,6 +712,7 @@ export function sandboxedBashCommand(
       writeDenyNames,
       ...(policy.writeDenyFolder ? { writeDenyFolder: policy.writeDenyFolder } : {}),
       ...(otherGroups ? { otherGroups } : {}),
+      ...(hiddenMemory ? { hiddenMemory } : {}),
       ...(policy.otherTemps ? { otherTemps: policy.otherTemps } : {}),
     }), policy.tempDir);
   } catch {

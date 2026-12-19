@@ -1,6 +1,6 @@
 import { lstatSync, readdirSync, realpathSync, type Dirent } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { basename, dirname, isAbsolute, join } from "node:path";
+import { basename, dirname, isAbsolute, join, relative } from "node:path";
 import { expandTilde } from "./bash-write-targets.js";
 import { abs, foldPath, isInside, isInsideExact, placesOnTheWay, realResolve } from "./permission-paths.js";
 import { attachmentPathsIn, callIsBarredSearch, effectiveSearchRoot, isSearchCall, isSendMessageCall, messageOf } from "./private-memory-access.js";
@@ -136,6 +136,29 @@ export interface GroupPathPolicy {
   otherTemps?: { prefix: string; own?: string };
   /** Every other group's memory, for the SHELL only; see {@link OtherGroupMemoryDeny}. */
   otherGroupMemory?: OtherGroupMemoryDeny;
+  /** The shared memory a group's `memory` policy leaves out, for the SHELL only; see {@link HiddenMemoryDeny}. */
+  hiddenMemory?: HiddenMemoryDeny;
+}
+
+/**
+ * Read + write denies of the part of memory/ a group's `memory` policy does
+ * not open: ONE rule over memory/ with what it sees carved out inside the deny
+ * (as {@link OtherGroupMemoryDeny}), so a folder made later is in it. What
+ * stays: the folders it names (`keepDirs`, as spelled under memory/; `"all"`
+ * when only MEMORY.md is held back), its own folder, inbound attachments
+ * (`incoming-*`), and MEMORY.md when `keepCore`. A link directly in memory/
+ * whose folder is not kept is followed and its target denied too (MEMORY.md
+ * as well, when it is a link and not kept); one whose target cannot be told
+ * withholds the shell.
+ */
+export interface HiddenMemoryDeny {
+  memoryDir: string;
+  keepDirs: "all" | string[];
+  keepCore: boolean;
+  linkTargets: string[];
+  /** A link directly in memory/ with a kept folder below it: its target denied but for those folders, as they lie under it. */
+  partLinks: Array<{ target: string; keep: string[] }>;
+  unresolvable?: string;
 }
 
 /**
@@ -220,6 +243,8 @@ export interface GroupPathPolicyInput {
   ownGroupMemoryDir?: string;
   /** The group's policy says `fileWrite: false`: the workspace is read-only and the group's write directories are not given; only the temp directory is written. */
   readOnly?: boolean;
+  /** memory/ and the folders under it the group's `memory` policy opens (absolute, as spelled), its own folder among them; `"all"`: every folder, MEMORY.md held back. Absent: all of it. */
+  memoryView?: { memoryDir: string; keepDirs: "all" | string[]; keepCore: boolean };
 }
 
 /** `/private/tmp` and the per-user temp dir, as the kernel sees them. */
@@ -504,7 +529,42 @@ export function groupPathPolicy(input: GroupPathPolicyInput): GroupPathPolicy {
     ...(tempPrefix ? { otherTemps: { prefix: tempPrefix, ...(input.ownTempDir ? { own: input.ownTempDir } : {}) } } : {}),
     ...(links.unresolvable ? { unresolvable: links.unresolvable } : {}),
     ...(input.groupsMemoryDir !== undefined ? { otherGroupMemory: otherGroupMemoryDeny(input.groupsMemoryDir, input.ownGroupMemoryDir) } : {}),
+    ...(input.memoryView ? { hiddenMemory: hiddenMemoryDeny(input.memoryView) } : {}),
   };
+}
+
+/** {@link HiddenMemoryDeny} for a view, with the targets of the links directly in memory/ that it does not keep. A missing memory/ has none. */
+export function hiddenMemoryDeny(view: NonNullable<GroupPathPolicyInput["memoryView"]>): HiddenMemoryDeny {
+  const deny: HiddenMemoryDeny = { memoryDir: view.memoryDir, keepDirs: view.keepDirs, keepCore: view.keepCore, linkTargets: [], partLinks: [] };
+  if (view.keepDirs === "all" && view.keepCore) return deny;
+  let names: string[];
+  try {
+    names = readdirSync(view.memoryDir);
+  } catch (err) {
+    if (isEnoent(err)) return deny;
+    return { ...deny, unresolvable: `${view.memoryDir} cannot be listed` };
+  }
+  const keepDirs = view.keepDirs;
+  const kept = keepDirs === "all" ? [] : keepDirs.map((dir) => foldPath(dir));
+  for (const name of names) {
+    const entry = join(view.memoryDir, name);
+    const core = foldPath(name) === foldPath("MEMORY.md");
+    // With every folder kept, only MEMORY.md is held back.
+    if (keepDirs === "all" ? !core : core ? view.keepCore : foldPath(name).startsWith("incoming-")) continue;
+    if (kept.some((dir) => dir === foldPath(entry) || foldPath(entry).startsWith(`${dir}/`))) continue;
+    let link: boolean;
+    try { link = lstatSync(entry).isSymbolicLink(); } catch { continue; }
+    if (!link) continue;
+    let target: string;
+    try { target = realpathSync.native(entry); } catch {
+      return { ...deny, unresolvable: `${entry} is a link whose target cannot be resolved` };
+    }
+    // A kept folder below this link (`work/` a link, `work/projects/` kept) is read through it.
+    const below = keepDirs === "all" ? [] : keepDirs.filter((dir) => foldPath(dir).startsWith(`${foldPath(entry)}/`));
+    if (below.length > 0) deny.partLinks.push({ target, keep: below.map((dir) => join(target, relative(entry, dir))) });
+    else deny.linkTargets.push(target);
+  }
+  return deny;
 }
 
 // ---------------------------------------------------------------------------

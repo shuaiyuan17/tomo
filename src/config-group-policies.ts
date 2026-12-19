@@ -28,6 +28,7 @@ export const groupPolicyEntrySchema = z.strictObject({
   // Any string here: an unknown name is refused by the check, with a message that names it.
   tomoTools: z.strictObject({ deny: z.array(z.string().min(1).max(80)).max(100).optional() }).optional(),
   fileWrite: z.boolean().optional(),
+  memory: z.strictObject({ visible: z.array(z.string().max(200)).max(100).optional(), core: z.boolean().optional() }).optional(),
   grants: z.record(z.string(), z.strictObject({
     path: z.string(),
     access: z.enum(["read", "write"]),

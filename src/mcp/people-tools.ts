@@ -15,11 +15,17 @@ export interface PeopleToolDeps {
    * see the private subtree the group is defined to be outside of.
    */
   includePrivate: boolean | (() => boolean);
+  /**
+   * The registry is outside the shared memory the turn's group sees (its
+   * `memory.visible` does not name `people/`): both tools refuse. Per call.
+   */
+  hidden?: () => boolean;
   /** Test override for the registry location. */
   dirs?: PeopleDirs;
 }
 
 const NOTES_EXCERPT_CHARS = 500;
+const PEOPLE_HIDDEN = "the people registry is not open to this group: the owner's policy for it names the memory folders it sees, and people/ is not one of them.";
 
 /**
  * The timezone fields of a tool payload, VALIDATED on the way out.
@@ -60,6 +66,7 @@ export function buildPeopleTools(deps: PeopleToolDeps): RuntimeTool[] {
       ].join("\n"),
       {},
       async () => {
+        if (deps.hidden?.()) return { content: [{ type: "text" as const, text: PEOPLE_HIDDEN }], isError: true };
         const people = loadPeople({ includePrivate: includePrivate(), dirs: deps.dirs });
         const listing = people.map((p) => ({
           name: p.name,
@@ -122,6 +129,7 @@ export function buildPeopleTools(deps: PeopleToolDeps): RuntimeTool[] {
         ),
       },
       async ({ name, match, aliases, replace_aliases, telegram, imessage, timezone, notes, private: isPrivate }) => {
+        if (deps.hidden?.()) return { content: [{ type: "text" as const, text: `upsert_person failed: ${PEOPLE_HIDDEN}` }], isError: true };
         if (isPrivate !== undefined && !includePrivate()) {
           return {
             content: [{ type: "text" as const, text: "upsert_person failed: the `private` flag can only be used from a DM session." }],

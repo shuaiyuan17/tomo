@@ -8,7 +8,7 @@ import { sdkForceSummarizer } from "./lcm/force-summarizer.js";
 import { ForceCompactor, type ForceCompactorDeps } from "./agent/force-compactor.js";
 import { config, CONFIG_BACKUP_PATH, CONFIG_PATH, RESTART_REASON_FILE } from "./config.js";
 import { buildIdentityPrompt, promptContextSnapshot, setMemoryGroupLabels } from "./workspace/index.js";
-import { groupMemoryDir } from "./workspace/memory-index.js";
+import { groupMemoryDir, seesAllMemory } from "./workspace/memory-index.js";
 import { SessionStore } from "./sessions/index.js";
 import type { TranscriptRecall } from "./sessions/store.js";
 import { groupRecallSourcesOf, type RecallGroupSource } from "./mcp/recall-tools.js";
@@ -46,7 +46,7 @@ import { OpencodeContextNudger } from "./agent/opencode-context-nudger.js";
 import type { SubsessionRecord } from "./agent/subsessions/types.js";
 import type { WebSubsessionAccess } from "./channels/web.js";
 import { voiceReplyNote, type VoiceReplier } from "./voice/reply.js";
-import { promptIsOwners } from "./agent/session-prompt.js";
+import { groupMemoryView, promptIsOwners } from "./agent/session-prompt.js";
 import { buildSubsessionPrompt } from "./agent/subsessions/prompt.js";
 import { createManagedBackend, managedReady, managedRepo } from "./agent/managed/wiring.js";
 import { acpPlaceNow, createAcpBackend, removeAcpScratchNow } from "./agent/acp/wiring.js";
@@ -564,6 +564,8 @@ export class Agent {
         this.sessions.append(key, { role: "assistant", content: `[proactive] ${text}`, channel: channelName, timestamp: Date.now() });
       },
     });
+    // A group whose policy limits the memory it sees is not summoned (commands.ts /summon), also when that came later.
+    this.router.summonAllowed = (groupKey) => { this.sandboxReload.refresh(); return seesAllMemory(resolveGroupPolicy(groupKey, config).barred.memory); };
     this.router.onSummonExpired = (channelName, chatId, identity, notifyGroup) =>
       this.handleSummonExpired(channelName, chatId, identity, notifyGroup);
     this.pauses = new PauseStore(join(config.tomoHome, "data", "pauses.json"));
@@ -601,6 +603,7 @@ export class Agent {
         }
       },
       listTasks: (key, since) => this.taskSource?.listFor(key, since),
+      refreshPolicies: () => this.sandboxReload.refresh(),
       sendToOwnerDm: async (owner, text) => {
         const target = this.router.dmReplyTarget(ownerSessionKey(owner));
         // Only a private DM: a reply target that is a group must not receive it.
@@ -620,7 +623,7 @@ export class Agent {
     this.liveSessionManager = new LiveSessionManager({
       buildIdentityPrompt: () => buildIdentityPrompt({ subsessions: config.subsessions.enabled }),
       // As the prompt was built (session-prompt.ts): a full-access group's is the owner's.
-      promptContextSnapshot: (key, { strict }) => promptContextSnapshot({ isGroup: isGroupSessionKey(key) && !promptIsOwners(key), strict }),
+      promptContextSnapshot: (key, { strict }) => promptContextSnapshot({ isGroup: isGroupSessionKey(key) && !promptIsOwners(key), strict, memoryView: groupMemoryView(key) }),
       promptVariant: (key) => this.promptVariantFor(key),
       getSdkSessionId: (key) => this.sessions.getSdkSessionId(key),
       setSdkSessionId: (key, sessionId, replaces, runtime) => this.sessions.setSdkSessionId(key, sessionId, replaces, runtime),
@@ -1195,7 +1198,8 @@ export class Agent {
     this.sandboxReload.refresh();
     const { own } = resolveGroupPolicy(key, config);
     if (own.ownerEquivalent) return undefined;
-    return JSON.stringify({ deny: [...own.tomoToolsDeny].sort(), fileWrite: own.fileWrite });
+    // The memory view too: it is in the session's prompt (session-prompt.ts), which a resume rebuilds.
+    return JSON.stringify({ deny: [...own.tomoToolsDeny].sort(), fileWrite: own.fileWrite, memory: own.memory });
   }
 
   /** Tomo's own tools a group's task may not have (`tomoTools.deny` of the group, read as the gate reads it), its reporting tools aside. None for the owner's tasks. */

@@ -11,6 +11,9 @@ import { MEMORY_HISTORY_DAYS } from "../memory/history.js";
 import { isEnoent } from "../fs-utils.js";
 import {
   collectMemoryFiles,
+  isMemoryPathVisible,
+  seesAllMemory,
+  type MemoryViewLike,
   MEMORY_FILES_HEADER,
   MEMORY_HARD_KB,
   MEMORY_HARD_LINES,
@@ -176,8 +179,8 @@ function coreContent(lines: string[] | null, file: string, remind: boolean, abse
  * read once by buildSystemPrompt so the prompt and its context snapshot agree.
  * `shared`: the DM session's shared variant (never with `isGroup`).
  */
-function loadMemory(isGroup: boolean, lines: string[] | null, privateLines: string[] | null, files: string[], shared = false): string {
-  const layout = isGroup ? `${GROUP_LAYOUT}\n\n${GROUP_PRIVATE_NOTE}` : dmLayout(shared);
+function loadMemory(isGroup: boolean, lines: string[] | null, privateLines: string[] | null, files: string[], shared = false, view?: MemoryViewLike): string {
+  const layout = isGroup ? `${GROUP_LAYOUT}${viewNote(view)}\n\n${GROUP_PRIVATE_NOTE}` : dmLayout(shared);
 
   const saving = isGroup
     ? `- When someone here asks you to remember something, save it in this chat's memory folder (Group Chat Context, below) before you reply; nothing from a group chat is saved later. A write anywhere else in memory is put to the owner as a permission request (they see it in full privately, this chat sees only that one is waiting) and is made only if they allow it, so save there only what every conversation needs (private/ and MEMORY.md stay closed). A file there needs frontmatter whose \`description:\` (one line, at most 200 characters) says when to read it.`
@@ -255,12 +258,19 @@ ${forgetting}`.trim();
   // get reorganized, so there the line would be an instruction it cannot act
   // on; nor is a DM session a group is part of (the shared variant).
   const remind = !isGroup && !shared;
-  const blocks = [`## MEMORY.md\n\n${coreContent(lines, "MEMORY.md", remind, "(currently empty)")}`];
+  const blocks = view && !view.core ? [] : [`## MEMORY.md\n\n${coreContent(lines, "MEMORY.md", remind, "(currently empty)")}`];
   if (remind) {
     blocks.push(`## private/MEMORY.md\n\n${coreContent(privateLines, "private/MEMORY.md", true, "(not created yet: create it with memory_write when there is something private most conversations need)")}`);
   }
   blocks.push(`## Memory files\n\n${MEMORY_FILES_HEADER}\n${files.join("\n")}`);
   return [instructions, ...blocks].join("\n\n");
+}
+
+/** A group's Layout line on the part of memory open to it (its `memory` policy); "" when it sees all of it. */
+function viewNote(view: MemoryViewLike | undefined): string {
+  if (seesAllMemory(view)) return "";
+  const folders = view!.visible === "all" ? "every shared folder" : view!.visible.length ? view!.visible.map((f) => `${f}/`).join(", ") : "none of the shared folders";
+  return `\n- Only part of memory is open to this chat: ${folders}, and this chat's own folder${view!.core ? ", and MEMORY.md" : "; MEMORY.md is not"}. The Memory files list shows only that part, and the tools refuse the rest. Don't guess at what the rest says.`;
 }
 
 /** A core file's lines, trimmed; null when absent.
@@ -286,7 +296,8 @@ function coreFileLines(path: string, strict: boolean): string[] | null {
 /** MEMORY.md as this audience sees it; null when absent. For a group (and
  *  the shared variant) lines that link into private/ are left out: an index
  *  written in the old layout still points into private/ from MEMORY.md. */
-function memoryIndexLines(isGroup: boolean, strict = false): string[] | null {
+function memoryIndexLines(isGroup: boolean, strict = false, view?: MemoryViewLike): string[] | null {
+  if (view && !view.core) return null;
   const lines = coreFileLines(MEMORY_ENTRYPOINT, strict);
   return lines && isGroup ? lines.filter((line) => !isPrivateIndexLine(line)) : lines;
 }
@@ -315,14 +326,18 @@ export function setMemoryGroupLabels(lookup: ((dir: string) => string | undefine
  * one fixed line either way, and a single file that can't be read stays in
  * the list, marked.
  */
-function memoryFilesLines(withoutPrivate: boolean, strict = false): string[] {
+function memoryFilesLines(withoutPrivate: boolean, strict = false, view?: MemoryViewLike): string[] {
   let root: string;
   try { root = realpathSync(MEMORY_DIR); } catch (err) {
     if (strict && !isEnoent(err)) throw err;
     return renderMemoryFilesList([], { audience: withoutPrivate ? "shared" : "full" });
   }
   // Only the top of each file: the list needs the frontmatter, and a huge file must not stall the daemon.
-  const { entries, truncated, unreadableDirs } = collectMemoryFiles({ memoryDir: root, excludePrivate: withoutPrivate, reportUnreadable: true, headBytes: LIST_HEAD_BYTES, budgetMs: LIST_SCAN_BUDGET_MS });
+  const collected = collectMemoryFiles({ memoryDir: root, excludePrivate: withoutPrivate, reportUnreadable: true, headBytes: LIST_HEAD_BYTES, budgetMs: LIST_SCAN_BUDGET_MS });
+  const { truncated } = collected;
+  // A group that sees part of memory: the list holds that part, and no folder it cannot read is named as unreadable.
+  const entries = seesAllMemory(view) ? collected.entries : collected.entries.filter((e) => isMemoryPathVisible(e.path, view!));
+  const unreadableDirs = seesAllMemory(view) ? collected.unreadableDirs : collected.unreadableDirs.filter((dir) => isMemoryPathVisible(dir, view!));
   // A scan stopped by its time or file cap ends wherever the disk let it, a
   // different place each time: listing that part would differ from build to
   // build and tell a live session of a change for nothing. One fixed line instead,
@@ -340,7 +355,9 @@ function memoryFilesLines(withoutPrivate: boolean, strict = false): string[] {
   return lines;
 }
 
-function peopleRosterLines(isGroup: boolean, strict = false): string[] {
+function peopleRosterLines(isGroup: boolean, strict = false, view?: MemoryViewLike): string[] {
+  // The registry is memory/people/: a group whose view leaves it out has no roster.
+  if (view && !isMemoryPathVisible("people", view)) return [];
   // Private people records never enter group prompts; in DMs the full
   // registry (including private records) is listed.
   return renderPeopleRoster(loadPeople({ includePrivate: !isGroup, strict }));
@@ -505,12 +522,13 @@ export interface PromptContextSnapshot {
  * is never compared against a re-read (LiveSessionManager.takePromptContextNote
  * tells it nothing), so its snapshot is only ever the one its own build made.
  */
-export function promptContextSnapshot(opts: { isGroup?: boolean; strict?: boolean } = {}): PromptContextSnapshot {
+export function promptContextSnapshot(opts: { isGroup?: boolean; strict?: boolean; memoryView?: MemoryViewLike } = {}): PromptContextSnapshot {
   const isGroup = !!opts.isGroup;
   const strict = !!opts.strict;
-  const memory = memorySnapshotLines(memoryIndexLines(isGroup, strict));
+  const view = isGroup ? opts.memoryView : undefined;
+  const memory = memorySnapshotLines(memoryIndexLines(isGroup, strict, view));
   const privateMemory = isGroup ? [] : memorySnapshotLines(privateIndexLines(strict));
-  return { memory, privateMemory, files: memoryFilesLines(isGroup, strict), people: peopleRosterLines(isGroup, strict) };
+  return { memory, privateMemory, files: memoryFilesLines(isGroup, strict, view), people: peopleRosterLines(isGroup, strict, view) };
 }
 
 /**
@@ -535,23 +553,30 @@ export function buildSystemPrompt(opts: {
   shared?: boolean;
   /** `subsessions.enabled`: the DM variant then carries DELEGATION_NOTE. One value per process, so it keeps the shared prefix. */
   subsessions?: boolean;
+  /**
+   * With `isGroup`: the shared memory the group sees (its `memory` policy).
+   * MEMORY.md, the memory files list and the people roster hold only that
+   * part. Absent: all of it, as for every group before the setting.
+   */
+  memoryView?: MemoryViewLike;
   onContext?: (context: PromptContextSnapshot) => void;
 } = {}): string {
   const isGroup = !!opts.isGroup;
   const shared = !isGroup && !!opts.shared;
   const withoutPrivate = isGroup || shared;
+  const view = isGroup && !seesAllMemory(opts.memoryView) ? opts.memoryView : undefined;
   mkdirSync(MEMORY_DIR, { recursive: true });
-  const memoryLines = memoryIndexLines(withoutPrivate);
+  const memoryLines = memoryIndexLines(withoutPrivate, false, view);
   const privateLines = withoutPrivate ? null : privateIndexLines();
-  const fileLines = memoryFilesLines(withoutPrivate);
-  const rosterLines = peopleRosterLines(withoutPrivate);
+  const fileLines = memoryFilesLines(withoutPrivate, false, view);
+  const rosterLines = peopleRosterLines(withoutPrivate, false, view);
   opts.onContext?.({
     memory: memorySnapshotLines(memoryLines),
     privateMemory: withoutPrivate ? [] : memorySnapshotLines(privateLines),
     files: fileLines,
     people: rosterLines,
   });
-  const sections = [load("SOUL"), load("AGENT"), load("IDENTITY"), loadMemory(isGroup, memoryLines, privateLines, fileLines, shared), loadPeopleSection(isGroup, rosterLines, shared),
+  const sections = [load("SOUL"), load("AGENT"), load("IDENTITY"), loadMemory(isGroup, memoryLines, privateLines, fileLines, shared, view), loadPeopleSection(isGroup, rosterLines, shared),
     isGroup ? HARNESS_INSTRUCTIONS : `${HARNESS_INSTRUCTIONS}\n\n${ownerNotes(!!opts.subsessions)}`].filter(Boolean);
   return sections.join("\n\n---\n\n");
 }

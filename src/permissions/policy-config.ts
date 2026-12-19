@@ -69,6 +69,12 @@ export interface PolicySettings {
   tomoToolsDeny: string[];
   /** The file tools may write (Write, Edit, NotebookEdit); false also leaves the sandboxed shell only its temp directory to write. */
   fileWrite: boolean;
+  /**
+   * The shared memory the group sees (`memory`): `visible`, the folders under
+   * memory/ (as written, without a trailing slash), or `"all"` as today; and
+   * whether MEMORY.md is in it. Its own folder under groups/ always is.
+   */
+  memory: { visible: "all" | string[]; core: boolean };
 }
 
 /** One group's entry, as written: a preset, settings over it, or both. */
@@ -85,6 +91,7 @@ export interface GroupPolicyEntry {
   /** Names the check holds to {@link TOMO_TOOL_NAMES}. */
   tomoTools?: { deny?: string[] };
   fileWrite?: boolean;
+  memory?: { visible?: string[]; core?: boolean };
   /** "Always allow" records by grant id. Provenance only; the paths in `files` are what counts. */
   grants?: Record<string, { path: string; access: "read" | "write"; requestId?: string; at?: string }>;
   /** Never in the file (its schema refuses it): set at a start when a deny could not be held (config-group-policies.ts). No shell, no file tools. */
@@ -105,7 +112,7 @@ const OPEN = { shell: "unsandboxed", localhost: true, apps: true, outside: "ask"
  *   requests outside the policy refused, and {@link QA_DENIED_TOMO_TOOLS} off.
  *   Its settings can be set over it like any preset's.
  */
-export const GROUP_POLICY_PRESETS: Readonly<Record<GroupPolicyPreset, Readonly<Omit<PolicySettings, "files" | "mcpServers" | "tomoToolsDeny">> & { tomoToolsDeny: readonly string[] }>> = {
+export const GROUP_POLICY_PRESETS: Readonly<Record<GroupPolicyPreset, Readonly<Omit<PolicySettings, "files" | "mcpServers" | "tomoToolsDeny" | "memory">> & { tomoToolsDeny: readonly string[] }>> = {
   sandboxed: BOXED,
   work: BOXED,
   unsandboxed: { ...OPEN, privateMemory: "not-loaded", subsessions: false },
@@ -128,12 +135,37 @@ export function policySettings(entry: GroupPolicyEntry): PolicySettings {
     subsessions: entry.subsessions ?? base.subsessions,
     tomoToolsDeny: [...new Set(entry.tomoTools?.deny ?? base.tomoToolsDeny)],
     fileWrite: entry.fileWrite ?? base.fileWrite,
+    memory: {
+      visible: entry.memory?.visible === undefined ? "all" : [...new Set(entry.memory.visible.map(memoryFolderName))],
+      core: entry.memory?.core ?? true,
+    },
   };
+}
+
+/** A folder of `memory.visible` as it is compared: `work/` and `work` are one. */
+export function memoryFolderName(folder: string): string {
+  return folder.replace(/\/+$/, "");
+}
+
+/** Folders under memory/ that no `memory.visible` may name: private memory, and every group's folder (a group always sees its own). */
+const UNNAMEABLE_MEMORY = ["private", "groups"];
+
+/** What is wrong with one folder of `memory.visible`, or null. */
+function memoryFolderProblem(folder: string): PolicyProblem | null {
+  const problem = (code: string, message: string): PolicyProblem => ({ code, settings: ["memory"], path: folder, message: `memory.visible: ${JSON.stringify(folder)} ${message}` });
+  const name = memoryFolderName(folder);
+  const parts = name.split("/");
+  if (name === "" || name.startsWith("/") || name.startsWith("~") || /[\\\p{C}]/u.test(name) || parts.some((p) => p === "" || p === "." || p === ".." || p.startsWith("."))) {
+    return problem("memory_folder", "is not a folder under memory/: write it relative to memory/, like \"work/\"");
+  }
+  if (/^memory$/i.test(parts[0]!)) return problem("memory_folder", `is written with memory/ in front: write ${JSON.stringify(parts.slice(1).join("/") + "/")}`);
+  if (UNNAMEABLE_MEMORY.includes(parts[0]!.toLowerCase())) return problem("memory_closed", "is private memory or a group's folder, which no policy opens (a group always sees its own folder); remove it");
+  return null;
 }
 
 export type PolicySettingName =
   | "preset" | "files.read" | "files.write" | "files.deny" | "shell" | "localhost" | "apps" | "privateMemory" | "outside" | "mcpServers" | "subsessions"
-  | "tomoTools" | "fileWrite";
+  | "tomoTools" | "fileWrite" | "memory";
 
 export interface PolicyProblem {
   /** Stable: a UI can look up its own words by it. */
@@ -327,7 +359,7 @@ export function groupPolicyProblems(entry: GroupPolicyEntry, places: PolicyPlace
   const conflict = (code: string, a: PolicySettingName, b: PolicySettingName, message: string) => out.push({ code, settings: [a, b], message });
 
   if (entry.preset === "owner") {
-    const set = (["files", "shell", "localhost", "apps", "privateMemory", "outside", "mcpServers", "subsessions", "tomoTools", "fileWrite"] as const).find((name) => entry[name] !== undefined);
+    const set = (["files", "shell", "localhost", "apps", "privateMemory", "outside", "mcpServers", "subsessions", "tomoTools", "fileWrite", "memory"] as const).find((name) => entry[name] !== undefined);
     if (set) {
       const name: PolicySettingName = set === "files" ? "files.read" : set;
       return [{ code: "owner_alone", settings: ["preset", name],
@@ -377,6 +409,15 @@ export function groupPolicyProblems(entry: GroupPolicyEntry, places: PolicyPlace
   }
   if (!s.fileWrite && unsandboxed) {
     conflict("filewrite_unsandboxed", "fileWrite", "shell", `fileWrite false conflicts with ${value("shell")}: that shell writes any file. Set shell to "sandboxed" or "off", or fileWrite to true`);
+  }
+  if (s.memory.visible !== "all" || !s.memory.core) {
+    const limited = s.memory.visible !== "all" ? "memory.visible" : "memory.core false";
+    if (unsandboxed) conflict("memory_unsandboxed", "memory", "shell", `${limited} conflicts with ${value("shell")}: that shell reads all of memory. Set shell to "sandboxed" or "off", or remove memory`);
+    if (s.localhost) conflict("memory_localhost", "memory", "localhost", `${limited} conflicts with ${value("localhost")}: a service on this machine runs outside the sandbox and can read memory for the group. Set localhost to false, or remove memory`);
+    for (const folder of entry.memory?.visible ?? []) {
+      const problem = memoryFolderProblem(folder);
+      if (problem) out.push(problem);
+    }
   }
   for (const name of entry.tomoTools?.deny ?? []) {
     if (!(TOMO_TOOL_NAMES as readonly string[]).includes(name)) {

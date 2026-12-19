@@ -21,7 +21,8 @@ import { PRIVATE_MEMORY_DIR } from "../src/workspace/index.js";
 import { FakeOpencodeHost, runPluginSetup, type PluginHarness } from "./helpers/fake-opencode-host.js";
 import { makeSessionStore } from "./helpers/session-store-fixtures.js";
 import type { ClaudeOpenRequest, ClaudeSessionRuntime } from "../src/agent/claude-runtime.js";
-import { LiveSessionManager, type HandoffTicket, type LiveSessionManagerDeps, type OpencodeSessionDeps, type OpencodeSessionHooks } from "../src/agent/live-session-manager.js";
+import type { HandoffTicket } from "../src/agent/session-links.js";
+import { LiveSessionManager, type LiveSessionManagerDeps, type OpencodeSessionDeps, type OpencodeSessionHooks } from "../src/agent/live-session-manager.js";
 import { buildOpencodeRequest, opencodeContextNotice } from "../src/agent/opencode-wiring.js";
 import { PRIVATE_MEMORY_GATE, sessionHookArgs } from "../src/agent/sdk-options.js";
 import { sessionToolGates } from "../src/agent/tool-gates.js";
@@ -1313,7 +1314,7 @@ describe("the hand-off when the conversation changes runtime", () => {
     const reply = await done;
     // As the turn runner records them: the reply, or the error the owner was shown.
     w.store.append(OWNER, { role: "assistant", content: told ? reply : "[error] the turn did not complete", channel: "telegram", timestamp: Date.now() });
-    if (ticket) w.manager.settleHandoff(ticket, told);
+    if (ticket) w.manager.links.settleHandoff(ticket, told);
     const sent = w.claudeSent.length > claudeBefore ? w.claudeSent.at(-1)! : w.prompts().at(-1)!.text;
     return { sent, ticket };
   }
@@ -1624,7 +1625,7 @@ describe("the hand-off when the conversation changes runtime", () => {
     await w.answer();
     await done;
     w.store.append(OWNER, { role: "assistant", content: "[error] the turn did not complete", channel: "telegram", timestamp: Date.now() });
-    w.manager.settleHandoff(ticket!, false);
+    w.manager.links.settleHandoff(ticket!, false);
     failing = false;
     const handed = handoffOf((await chatTurn(w, "owner again")).sent)!;
     expect(handed).toContain("You: the reply both missed");
@@ -1691,7 +1692,7 @@ describe("the hand-off when the conversation changes runtime", () => {
     let ticket: HandoffTicket | undefined;
     await w.manager.runWithRetry({ key: OWNER, prompt: "first queued", onHandoff: (t) => { ticket = t; }, transcriptSeqs: [first] });
     w.store.append(OWNER, { role: "assistant", content: "[error] the turn did not complete", channel: "telegram", timestamp: Date.now() });
-    w.manager.settleHandoff(ticket!, false);
+    w.manager.links.settleHandoff(ticket!, false);
     await w.manager.runWithRetry({ key: OWNER, prompt: "second queued", onHandoff: () => {}, transcriptSeqs: [second] });
     const handed = handoffOf(w.claudeSent.at(-1)!)!;
     expect(handed).toContain("Owner: on opencode");
@@ -1710,7 +1711,7 @@ describe("the hand-off when the conversation changes runtime", () => {
     refuseNextClaudeSend = true;
     await expect(w.manager.runWithRetry({ key: OWNER, prompt: "never reached claude", onHandoff: (t) => { ticket = t; }, transcriptSeqs: [record.seq!] })).rejects.toThrow("refused");
     w.store.append(OWNER, { role: "assistant", content: "[error] refused", channel: "telegram", timestamp: Date.now() });
-    w.manager.settleHandoff(ticket!, false);
+    w.manager.links.settleHandoff(ticket!, false);
     expect(w.store.owedHandoff(OWNER)).not.toHaveProperty("skip");
     const handed = handoffOf((await chatTurn(w, "again")).sent)!;
     expect(handed).toContain("Owner: never reached claude");
@@ -1735,7 +1736,7 @@ describe("the hand-off when the conversation changes runtime", () => {
     expect(handed).toContain("Owner: on opencode");
     expect(handed).not.toContain("second queued");
     w.store.append(OWNER, { role: "assistant", content: "claude answers the first", channel: "telegram", timestamp: Date.now() });
-    w.manager.settleHandoff(ticket!, true);
+    w.manager.links.settleHandoff(ticket!, true);
     await w.manager.runWithRetry({ key: OWNER, prompt: "second queued", onHandoff: () => {}, transcriptSeqs: [second] });
     expect(w.claudeSent.at(-1)).toBe("second queued");
   });
@@ -1778,7 +1779,7 @@ describe("the hand-off when the conversation changes runtime", () => {
     expect(handed).not.toContain("first steer");
     // Not told, so read again from the registry by the next turn: still left out.
     w.store.append(OWNER, { role: "assistant", content: "[error] the turn did not complete", channel: "telegram", timestamp: Date.now() });
-    w.manager.settleHandoff(ticket!, false);
+    w.manager.links.settleHandoff(ticket!, false);
     const again = handoffOf((await chatTurn(w, "owner again")).sent)!;
     expect(again).toContain("You: the reply both missed");
     expect(again).not.toContain("second steer");
@@ -1832,7 +1833,7 @@ describe("the hand-off when the conversation changes runtime", () => {
     let ticket: HandoffTicket | undefined;
     await w.manager.runWithRetry({ key: OWNER, prompt: "late steer", onHandoff: (t) => { ticket = t; }, transcriptSeqs: [steer.seq!] });
     w.store.append(OWNER, { role: "assistant", content: "claude answers the steer", channel: "telegram", timestamp: Date.now() });
-    w.manager.settleHandoff(ticket!, true);
+    w.manager.links.settleHandoff(ticket!, true);
     switchTo(w, model, GPT);
     const back = handoffOf((await chatTurn(w, "back on opencode")).sent)!;
     expect(back).toContain("Owner: late steer");
@@ -1854,7 +1855,7 @@ describe("the hand-off when the conversation changes runtime", () => {
     expect(handoffOf(next.sent)).toContain("You: claude replied to one");
     expect(w.store.owedHandoff(OWNER)).toBeUndefined();
     // The old ticket settles nothing any more.
-    w.manager.settleHandoff(first!, true);
+    w.manager.links.settleHandoff(first!, true);
     expect(w.store.owedHandoff(OWNER)).toBeUndefined();
   });
 
@@ -1917,7 +1918,7 @@ describe("the hand-off when the conversation changes runtime", () => {
     expect(handoffOf(w.claudeSent.at(-1)!)).toContain("on opencode");
     // Not settled yet.
     expect((await chatTurn(w, "two")).sent).toBe("[stamp] two");
-    w.manager.settleHandoff(first!, false);
+    w.manager.links.settleHandoff(first!, false);
     expect(handoffOf((await chatTurn(w, "three")).sent)).toContain("on opencode");
   });
 

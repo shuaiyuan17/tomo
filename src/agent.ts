@@ -475,7 +475,7 @@ export class Agent {
         if (told) this.liveSessionManager.settlePromptContextNote(ticket);
         else this.liveSessionManager.restorePromptContextNote(ticket);
       },
-      settleHandoff: (ticket, told) => this.liveSessionManager.settleHandoff(ticket, told),
+      settleHandoff: (ticket, told) => this.liveSessionManager.links.settleHandoff(ticket, told),
       // A cron job's, a heartbeat's: no sole sender while it runs (passSender).
       beginUnsentTurn: (sessionKey) => {
         const id = this.turnAudiences.beginUnsent(sessionKey);

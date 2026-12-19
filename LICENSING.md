@@ -8,11 +8,15 @@ Use, modify and share Tomo for any noncommercial purpose: personal use, hobby pr
 
 ## Commercial use
 
-Any other use, including use inside a company, selling it, or running it as part of a paid product or service, needs a separate commercial license from the copyright holder. To ask for one, open an issue titled "Commercial license" at [github.com/shuaiyuan17/tomo](https://github.com/shuaiyuan17/tomo/issues/new), or contact the maintainer through his GitHub profile.
+Commercial use, including internal business operations, employee productivity, and integration into commercial products or services, requires a separate commercial license from the copyright holder. To ask for one, open an issue titled "Commercial license" at [github.com/shuaiyuan17/tomo](https://github.com/shuaiyuan17/tomo/issues/new), or contact the maintainer through his GitHub profile.
 
 ## Earlier releases
 
 Releases published up to and including tomo-ai 0.18.0 were released under the MIT License, and they stay under it. This change applies to later releases and to the code on `main` from this change on.
+
+## Code contributed under MIT
+
+Code contributed to Tomo before this change was contributed under the MIT License. Its copyright and permission notice is kept in [NOTICE](NOTICE), as that license requires.
 
 ## Contributions
 

@@ -11,7 +11,9 @@
     "defaults",
     "contrib",
     "native",
-    "CHANGELOG.md"
+    "CHANGELOG.md",
+    "LICENSING.md",
+    "NOTICE"
   ],
   "scripts": {
     "build": "tsc && tsc -p web/tsconfig.json && vite build --config web/vite.config.ts && vite build --config web/vite.embed.config.ts",

@@ -580,7 +580,7 @@ describe("session registry: a parked Claude session's files are in use", () => {
 
 describe("session registry: a file this build wrote, read by the build before it", () => {
   // The build before this one knows only "claude" and has no `parked` code.
-  // Its reader (src/sessions/CLAUDE.md, "An entry's `runtime`") treats a
+  // Its reader (src/sessions/AGENTS.md, "An entry's `runtime`") treats a
   // runtime it does not know as not its own: the key reads as unlinked, the
   // entry is kept verbatim and never expired. The first two tests pin the
   // facts of the file that behaviour rests on. The others start from what

@@ -546,7 +546,7 @@ body:not(.rail-resizing) [role="tab"]:not([disabled]) { cursor: pointer; }
 body.rail-resizing, body.rail-resizing * { cursor: col-resize !important; user-select: none; }
 
 /* Press: what a control does while the finger or the mouse button is on it. One quiet layer, by
-   `data-press` (Button sets it from its size; web/CLAUDE.md):
+   `data-press` (Button sets it from its size; web/AGENTS.md):
    - "control": a button, a chip, a toggle gives a little; "icon": an icon-only or small square one a
      little more (3% of 28px would not show);
    - "card": something that opens settles back: no hover lift, a hair smaller;

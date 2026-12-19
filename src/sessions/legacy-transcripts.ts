@@ -3,7 +3,7 @@
  * files from the old many-to-one names (`legacyTranscriptFileStem`) to the
  * collision-free ones (`transcriptFileStem`), refusing or parking a family that
  * more than one key shared, and withholding a known-mixed file until it is
- * parked. The rules are in src/sessions/CLAUDE.md; the reasoning is in the
+ * parked. The rules are in src/sessions/AGENTS.md; the reasoning is in the
  * header of `ensureTranscriptMigrated`.
  *
  * It exists only for transcripts written before the collision-free names

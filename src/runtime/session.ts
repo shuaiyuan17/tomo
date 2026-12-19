@@ -111,7 +111,7 @@ export interface ShellCall { command: string; startedAt: number }
 /**
  * One long-lived conversation with a runtime, as the manager holds it.
  *
- * TWO DIFFERENT STOPS (src/agent/CLAUDE.md). `stop()` is the owner's Stop: the
+ * TWO DIFFERENT STOPS (src/agent/AGENTS.md). `stop()` is the owner's Stop: the
  * running turn ends as a clean result, and the session and its background
  * tasks stay. `interrupt(err)` fails the turn with `err` and closes the
  * session. `close()` retires the session without naming a reason.

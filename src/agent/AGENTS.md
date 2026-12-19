@@ -1,6 +1,6 @@
 # src/agent
 
-Turn execution and the agent's collaborators. Sub-sessions: `subsessions/CLAUDE.md`. Compaction, nudges, the spawn gate: `src/lcm/CLAUDE.md`. Module headers hold the detail; these are the rules that cross files.
+Turn execution and the agent's collaborators. Sub-sessions: `subsessions/AGENTS.md`. Compaction, nudges, the spawn gate: `src/lcm/AGENTS.md`. Module headers hold the detail; these are the rules that cross files.
 
 Agent owns startup and shutdown. `maintenance.ts` owns the background timers and returns the pending OAuth refresh for shutdown to drain before closing sessions. `session-usage.ts` wires the ledger to the registry. Only committed rows advance cost, token totals and resume baselines. Per-turn facts live on the request or its `ReplyContext`, never in a flag on the session.
 

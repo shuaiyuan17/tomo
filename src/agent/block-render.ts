@@ -151,7 +151,7 @@ export function renderBlock(block: ResponseBlock, showThinking: boolean): BlockR
  * What one block would put on the wire, or null when it ships nothing:
  * `text` the model's words as rendered (renderBlock), `outgoing` the same
  * with the fabricated-marker advisory when one is due. The outlet rules
- * every model-text outlet runs (src/agent/CLAUDE.md "Markers"), whatever
+ * every model-text outlet runs (src/agent/AGENTS.md "Markers"), whatever
  * runtime the block came from: it reads no SDK shape.
  */
 export function prepareReplyBlock(

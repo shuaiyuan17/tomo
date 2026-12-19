@@ -11,7 +11,7 @@
  * so a runtime that lacks one is still a complete session.
  */
 
-import type { SendOptions, SteerOptions } from "../agent/live-session.js";
+import type { SendOptions, SteerOptions } from "../agent/turn-request.js";
 import type { QueryResult } from "../agent/sdk-result.js";
 import type { McpConnection } from "../mcp/live-status.js";
 import type { SkillList } from "../workspace/skills-dir.js";

@@ -607,7 +607,7 @@ describe("LiveSession runtime MCP management", () => {
       internal: { type: "sdk" as const, name: "internal", instance: {} as never },
     };
 
-    await expect(session.setMcpServers(servers)).resolves.toEqual({
+    await expect(session.tooling.setMcpServers(servers)).resolves.toEqual({
       added: ["docs", "internal"],
       removed: [],
       errors: {},
@@ -620,7 +620,7 @@ describe("LiveSession runtime MCP management", () => {
     mcpRuntime.available = false;
     const { session } = makeSession();
 
-    await expect(session.setMcpServers({})).resolves.toBeNull();
+    await expect(session.tooling.setMcpServers({})).resolves.toBeNull();
     expect(mcpRuntime.calls).toHaveLength(0);
     session.close();
   });

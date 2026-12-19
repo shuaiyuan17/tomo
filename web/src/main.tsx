@@ -287,8 +287,8 @@ export function App() {
   useEffect(() => trackKeyboardViewport(), []);
   // The tab says where you are: a Study page or a group being read.
   useEffect(() => {
-    document.title = study ? t("title.study", { page: studyLabel(study) }) : home ? t("title.home") : shelf ? (shelf.name ? t("title.shelfItem", { title: shelf.name }) : t("title.shelf")) : session?.kind === "group" ? t("title.group", { title: session.title }) : t("title.app");
-  }, [study, home, shelf?.name, shelf, session?.kind, session?.title, t, i18n.language]);
+    document.title = study ? t("title.study", { page: studyLabel(study) }) : home ? t("title.home") : shelf ? (shelf.name || shelf.folder ? t("title.shelfItem", { title: shelf.name ?? shelf.folder ?? "" }) : t("title.shelf")) : session?.kind === "group" ? t("title.group", { title: session.title }) : t("title.app");
+  }, [study, home, shelf?.name, shelf?.folder, shelf, session?.kind, session?.title, t, i18n.language]);
 
   // Quick-jump command palette (`⌘K` / `Ctrl+K`), CSP-safe portal over the app (chunk loaded on first open).
   const [commandOpen, setCommandOpen] = useState(false);
@@ -358,7 +358,7 @@ export function App() {
         sessions={sessions} ownerId={ownerId} session={session} onSelect={setSelected} closeDrawer={closeMenu} theme={theme} onTheme={setTheme} store={store} />
       {study && <ConnectedStudy store={store} page={study} onPage={onStudyPage} session={session} reload={revision} inert={modal} focus={studyFocus} bootstrap={bootstrap} live={connection === "live"} />}
       {home && <ConnectedHome store={store} bootstrap={bootstrap} inert={modal} side={chatMain} />}
-      {shelf && <ChunkBoundary what={t("nav.shelf")} className="min-h-0 min-w-0 flex-1"><ShelfPage name={shelf.name} inert={modal} /></ChunkBoundary>}
+      {shelf && <ChunkBoundary what={t("nav.shelf")} className="min-h-0 min-w-0 flex-1"><ShelfPage folder={shelf.folder} name={shelf.name} inert={modal} /></ChunkBoundary>}
       {home && overlay && chatMotion.mounted && <div aria-hidden="true" data-slot="scrim" data-testid="chat-scrim" onClick={closeChat} data-state={chatMotion.shown ? "open" : "closed"}
         className={`${scrim} transition-opacity duration-[220ms] data-[state=closed]:pointer-events-none data-[state=closed]:opacity-0`} />}
       <ActivityEnvProvider value={activityEnv}>

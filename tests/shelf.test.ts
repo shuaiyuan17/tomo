@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { chmodSync, linkSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, truncateSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { isPdfBytes, listShelf, MAX_SHELF_FILE_BYTES, shelfKind, ShelfUnreadableError, titleOf } from "../src/shelf/files.js";
+import { isPdfBytes, listShelf, MAX_SHELF_FILE_BYTES, parseShelfPath, readShelf, shelfKind, shelfPath, ShelfUnreadableError, titleOf } from "../src/shelf/files.js";
 import { contentDisposition, shelfPdfCsp } from "../src/web/http.js";
 import { securityHeaders } from "../src/web/security.js";
 import { WebData } from "../src/web/data.js";
@@ -59,7 +59,7 @@ describe("listShelf", () => {
     expect(listShelf(workspace).map((i) => i.title).sort()).toEqual(["a.html", "b.md"]);
   });
 
-  it("leaves out dot files, subfolders, links, hard links and names outside the pattern", () => {
+  it("leaves out of the top dot files, folders, links, hard links and names outside the pattern", () => {
     put("kept.md", "# Kept");
     put(".hidden.md", "# Hidden");
     mkdirSync(join(shelf, "folder"));
@@ -260,9 +260,11 @@ describe("the Shelf routes", () => {
     put("ok.pdf", PDF);
     symlinkSync(secret, join(shelf, "link.pdf"));
     linkSync(secret, join(shelf, "hard.pdf"));
-    mkdirSync(join(shelf, "folder"));
-    writeFileSync(join(shelf, "folder", "inner.pdf"), PDF);
-    for (const name of ["../memory/private/secret.pdf", "link.pdf", "hard.pdf", "folder/inner.pdf", ".hidden.pdf", "missing.pdf", "", "/etc/passwd", "ok.pdf\u0000"]) {
+    mkdirSync(join(shelf, "folder", "deeper"), { recursive: true });
+    writeFileSync(join(shelf, "folder", "deeper", "inner.pdf"), PDF);
+    symlinkSync(secret, join(shelf, "folder", "link.pdf"));
+    symlinkSync(join(workspace, "memory", "private"), join(shelf, "linked"));
+    for (const name of ["../memory/private/secret.pdf", "link.pdf", "hard.pdf", "folder/deeper/inner.pdf", "folder/link.pdf", "linked/secret.pdf", "folder/../ok.pdf", ".hidden.pdf", "missing.pdf", "", "/etc/passwd", "ok.pdf\u0000"]) {
       const response = await pdf(name);
       expect({ name, status: response.status }).toEqual({ name, status: 404 });
     }
@@ -280,12 +282,12 @@ describe("the Shelf routes", () => {
     const secret = join(workspace, "memory", "private", "secret.md");
     symlinkSync(secret, join(shelf, "link.md"));
     linkSync(secret, join(shelf, "hard.md"));
-    mkdirSync(join(shelf, "folder"));
-    writeFileSync(join(shelf, "folder", "inner.md"), "INNER");
+    mkdirSync(join(shelf, "folder", "deeper"), { recursive: true });
+    writeFileSync(join(shelf, "folder", "deeper", "inner.md"), "INNER");
     put(".hidden.md", "HIDDEN");
     const big = put("big.bin", "");
     truncateSync(big, MAX_SHELF_FILE_BYTES + 1);
-    const names = ["../memory/private/secret.md", "..", "folder/inner.md", "folder", "link.md", "hard.md", ".hidden.md", "big.bin", "missing.md", "", "ok.md\u0000", "/etc/passwd", "a\\b.md"];
+    const names = ["../memory/private/secret.md", "..", "folder/deeper/inner.md", "folder", "link.md", "hard.md", ".hidden.md", "big.bin", "missing.md", "", "ok.md\u0000", "/etc/passwd", "a\\b.md"];
     for (const name of names) {
       const response = await file(name);
       expect({ name, status: response.status, text: response.text }).toEqual({ name, status: 404, text: JSON.stringify({ error: "shelf_file_not_found" }) });
@@ -302,5 +304,119 @@ describe("the Shelf routes", () => {
     symlinkSync(join(root, "elsewhere"), shelf);
     expect((await file("x.md")).status).toBe(404);
     expect((await web.get("/api/v1/shelf")).status).toBe(503);
+  });
+
+  it("lists folders with their files, and serves a file in a folder by its path", async () => {
+    put("top.md", "# Top");
+    mkdirSync(join(shelf, "Reports"));
+    writeFileSync(join(shelf, "Reports", "q3.html"), "<title>Q3</title>");
+    mkdirSync(join(shelf, "Empty"));
+    const listing = (await web.get("/api/v1/shelf")).json<WebShelf>();
+    expect(listing.items.map((i) => i.name)).toEqual(["top.md"]);
+    expect(listing.folders).toMatchObject([
+      { name: "Reports", count: 1, updatedAt: expect.any(Number), items: [{ name: "q3.html", folder: "Reports", kind: "page", title: "Q3" }] },
+      { name: "Empty", count: 0, items: [] },
+    ]);
+    expect(listing.folders[1]).not.toHaveProperty("updatedAt");
+    const download = await file("Reports/q3.html");
+    expect(download.status).toBe(200);
+    expect(download.text).toBe("<title>Q3</title>");
+    // The download is named for the file, not its path.
+    expect(download.headers["content-disposition"]).toBe(contentDisposition("q3.html"));
+    const page = await file("Reports/q3.html", IFRAME);
+    expect(page.status).toBe(200);
+    expect(page.headers["content-type"]).toBe("text/html; charset=utf-8");
+    writeFileSync(join(shelf, "Reports", "r.pdf"), PDF);
+    expect((await pdf("Reports/r.pdf")).status).toBe(200);
+    expect((await pdf("Reports/r.pdf", {})).status).toBe(204);
+  });
+
+  it("refuses every path that is not `<name>` or `<folder>/<name>` inside the shelf, encoded or not, with one 404", async () => {
+    const secret = join(workspace, "memory", "private", "secret.md");
+    put("ok.md", "# ok");
+    mkdirSync(join(shelf, "folder", "deeper"), { recursive: true });
+    writeFileSync(join(shelf, "folder", "inner.md"), "INNER");
+    writeFileSync(join(shelf, "folder", "deeper", "x.md"), "DEEP");
+    mkdirSync(join(shelf, ".dot"));
+    writeFileSync(join(shelf, ".dot", "x.md"), "DOT");
+    writeFileSync(join(shelf, "folder", ".hidden.md"), "HIDDEN");
+    const raw = (query: string) => web.get(`/api/v1/shelf/file?name=${query}`);
+    const encoded = ["..%2Fmemory%2Fprivate%2Fsecret.md", "%2e%2e%2fmemory%2fprivate%2fsecret.md", "folder%2F%2E%2E%2Fok.md", "%2e%2e", "folder%2f..%2f..%2fmemory%2fprivate%2fsecret.md",
+      "%252e%252e%252fmemory%252fprivate%252fsecret.md", "folder%5Cinner.md", "folder%2Finner.md%00", "%2Fetc%2Fpasswd", encodeURIComponent(join(shelf, "folder", "inner.md"))];
+    for (const query of encoded) {
+      const response = await raw(query);
+      expect({ query, status: response.status, text: response.text }).toEqual({ query, status: 404, text: JSON.stringify({ error: "shelf_file_not_found" }) });
+    }
+    const paths = ["folder/../ok.md", "folder/..", "folder/.", "./ok.md", "folder/deeper/x.md", "folder/deeper", "folder/", "/folder/inner.md", "folder//inner.md",
+      ".dot/x.md", "folder/.hidden.md", "folder\\inner.md", "folder/inner.md\u0000", "folder\u0000/inner.md", secret, join(shelf, "ok.md"), "C:\\x.md", "folder/inner.md/"];
+    for (const name of paths) {
+      const response = await file(name);
+      expect({ name, status: response.status }).toEqual({ name, status: 404 });
+    }
+    expect((await file("folder/inner.md")).text).toBe("INNER");
+    expect((await file("ok.md")).text).toBe("# ok");
+  });
+
+  it("refuses a folder that is a link, and a link in a folder, to outside or inside the shelf", async () => {
+    const secret = join(workspace, "memory", "private", "secret.md");
+    mkdirSync(join(shelf, "real"), { recursive: true });
+    writeFileSync(join(shelf, "real", "a.md"), "# A");
+    symlinkSync(join(workspace, "memory", "private"), join(shelf, "outside"));
+    symlinkSync(join(shelf, "real"), join(shelf, "alias"));
+    symlinkSync(secret, join(shelf, "real", "link.md"));
+    symlinkSync(join(shelf, "real", "a.md"), join(shelf, "real", "inner-link.md"));
+    linkSync(secret, join(shelf, "real", "hard.md"));
+    for (const name of ["outside/secret.md", "alias/a.md", "real/link.md", "real/inner-link.md", "real/hard.md"]) {
+      expect({ name, status: (await file(name)).status }).toEqual({ name, status: 404 });
+      expect({ name, status: (await file(name, IFRAME)).status }).toEqual({ name, status: 404 });
+    }
+    const listing = (await web.get("/api/v1/shelf")).json<WebShelf>();
+    expect(listing.folders.map((f) => [f.name, f.items.map((i) => i.name)])).toEqual([["real", ["a.md"]]]);
+    expect((await file("real/a.md")).status).toBe(200);
+  });
+});
+
+describe("shelf folders", () => {
+  it("lists one level of folders: newest first, counts, the newest file's time; deeper, dot, linked and unreadable folders not shown", () => {
+    put("top.md", "# Top", 5);
+    mkdirSync(join(shelf, "Old"));
+    writeFileSync(join(shelf, "Old", "a.md"), "# A");
+    utimesSync(join(shelf, "Old", "a.md"), Date.now() / 1000 - 100, Date.now() / 1000 - 100);
+    mkdirSync(join(shelf, "New", "deeper"), { recursive: true });
+    writeFileSync(join(shelf, "New", "deeper", "x.md"), "# Deep");
+    writeFileSync(join(shelf, "New", "b.txt"), "b");
+    writeFileSync(join(shelf, "New", "c.html"), "<title>C</title>");
+    utimesSync(join(shelf, "New", "b.txt"), Date.now() / 1000 - 30, Date.now() / 1000 - 30);
+    utimesSync(join(shelf, "New", "c.html"), Date.now() / 1000 - 10, Date.now() / 1000 - 10);
+    writeFileSync(join(shelf, "New", ".hidden.md"), "# Hidden");
+    mkdirSync(join(shelf, "Empty"));
+    mkdirSync(join(shelf, ".dot"));
+    writeFileSync(join(shelf, ".dot", "x.md"), "# Dot");
+    mkdirSync(join(root, "elsewhere"));
+    writeFileSync(join(root, "elsewhere", "x.md"), "# Elsewhere");
+    symlinkSync(join(root, "elsewhere"), join(shelf, "Linked"));
+    mkdirSync(join(shelf, "Locked"));
+    writeFileSync(join(shelf, "Locked", "x.md"), "# Locked");
+    chmodSync(join(shelf, "Locked"), 0);
+    try {
+      const { items, folders } = readShelf(workspace);
+      expect(items.map((i) => i.name)).toEqual(["top.md"]);
+      expect(items[0]).not.toHaveProperty("folder");
+      expect(folders.map((f) => f.name)).toEqual(["New", "Old", "Empty"]);
+      expect(folders[0]).toMatchObject({ count: 2, items: [{ name: "c.html", folder: "New", title: "C" }, { name: "b.txt", folder: "New" }] });
+      expect(Math.abs(folders[0].updatedAt! - (Date.now() - 10_000))).toBeLessThan(2_000);
+      expect(folders[2]).toEqual({ name: "Empty", count: 0, items: [] });
+      expect(listShelf(workspace)).toEqual(items);
+    } finally { chmodSync(join(shelf, "Locked"), 0o755); }
+  });
+
+  it("takes a path only as `<name>` or `<folder>/<name>`", () => {
+    expect(parseShelfPath("a.md")).toEqual({ name: "a.md" });
+    expect(parseShelfPath("周报/a b.md")).toEqual({ folder: "周报", name: "a b.md" });
+    for (const bad of ["", "/", "a/", "/a", "a//b", "a/b/c", "..", "../a", "a/..", ".a/b", "a/.b", "a\\b", "a\u0000/b", "a/b\u0000", "C:\\a"]) {
+      expect({ bad, parsed: parseShelfPath(bad) }).toEqual({ bad, parsed: undefined });
+    }
+    expect(shelfPath({ name: "a.md" })).toBe("a.md");
+    expect(shelfPath({ name: "a.md", folder: "F" })).toBe("F/a.md");
   });
 });

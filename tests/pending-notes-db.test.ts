@@ -202,6 +202,22 @@ describe("importing _pending_notes.json", () => {
     expect(store.quarantinedPendingNotes()).toEqual(["/x/_pending_notes.json.corrupt-1"]);
   });
 
+  it("a marker that will not read is never rewritten: the file is still moved aside, and the notice names it by pattern", () => {
+    const dir = freshDir();
+    writeFileSync(legacy(dir), "{not json");
+    writeFileSync(markerPath(dir), "{ an earlier marker, damaged");
+    const store = makeSessionStore(dir);
+    expect(store.getPendingNotes("dm:alice")).toEqual([]);
+    expect(asidesIn(dir)).toHaveLength(1);
+    expect(readFileSync(markerPath(dir), "utf-8")).toBe("{ an earlier marker, damaged");
+    expect(store.quarantinedPendingNotes()).toEqual([]);
+    // A notice that named files does not clear it; the one by pattern does.
+    store.clearQuarantinedPendingNotes([join(dir, asidesIn(dir)[0])]);
+    expect(existsSync(markerPath(dir))).toBe(true);
+    store.clearQuarantinedPendingNotes([]);
+    expect(existsSync(markerPath(dir))).toBe(false);
+  });
+
   it("a read-only store neither imports nor moves the old pending notes file, and creates no database", () => {
     const dir = freshDir();
     writeFileSync(legacy(dir), "{not json");

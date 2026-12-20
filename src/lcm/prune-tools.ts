@@ -1,12 +1,12 @@
 import { appendFileSync, existsSync, mkdirSync, openSync, closeSync } from "node:fs";
 import { dirname } from "node:path";
-import { appendFileDurableSync, writeFileAtomicSync } from "../fs-utils.js";
+import { appendFileDurableSync, FileReplacedError, refuseIfReplaced, writeFileAtomicSync } from "../fs-utils.js";
 import { getSdkSessionPath } from "../sessions/index.js";
 import { getCompactTriggerPath } from "./compact.js";
 import { log } from "../logger.js";
 import { withArchiveLockSync } from "../sessions/archive-lock.js";
 import {
-  drainOldInodeAfterRename, readSinceOffsetFromFd, readWholeFileFromFd, sleepMs, type SdkEntry, type SdkEvent,
+  drainOldInodeAfterRename, readLateAppends, readWholeFileFromFd, type SdkEntry, type SdkEvent,
 } from "./transcript-io.js";
 import { isRawJsonlLine, parseJsonl, reportRawJsonlLines, serializeJsonlRecord } from "../jsonl.js";
 import { errorMessage } from "../error-text.js";
@@ -188,29 +188,10 @@ function pruneToolsWithFd(req: PruneToolsRequest, path: string, sourceFd: number
 
   // Late-arrival splice, as in compactSession. Late events are appended as
   // they are (this turn's fresh activity).
-  const lateEvents: SdkEntry[] = [];
-  const seenLateUuids = new Set<string>();
-  let cursor = snapshot.size;
-  let partialStillPending = false;
-  for (let pass = 0; pass < 8; pass++) {
-    const { events: late, readUpTo, hasPartialTail } = readSinceOffsetFromFd(sourceFd, cursor);
-    for (const e of late) {
-      if (isRawJsonlLine(e)) {
-        lateEvents.push(e);
-        continue;
-      }
-      if (e.uuid && seenLateUuids.has(e.uuid)) continue;
-      lateEvents.push(e);
-      if (e.uuid) seenLateUuids.add(e.uuid);
-    }
-    cursor = readUpTo;
-    partialStillPending = hasPartialTail;
-    if (!hasPartialTail) break;
-    if (pass < 7) sleepMs(5);
-  }
+  const { late: lateEvents, seenLateUuids, cursor, partial } = readLateAppends(sourceFd, snapshot.size);
 
   // An SDK write still in flight would be clobbered: abort, nothing written.
-  if (partialStillPending) {
+  if (partial) {
     log.warn({ sessionId: req.sdkSessionId }, "Prune aborted: SDK partial write still pending after retries");
     return { success: false, pruned: [], totalCharsRemoved: 0, error: "Partial SDK write in flight; retry" };
   }
@@ -236,9 +217,16 @@ function pruneToolsWithFd(req: PruneToolsRequest, path: string, sourceFd: number
     }
   }
 
-  // Staged and renamed into place, as in compactSession.
+  // Staged and renamed into place, as in compactSession, unless another
+  // rewrite published meanwhile: renaming would undo it.
   const output = [...events, ...lateEvents].map(serializeJsonlRecord).join("\n") + "\n";
-  writeFileAtomicSync(path, output, { fsync: true });
+  try {
+    writeFileAtomicSync(path, output, { fsync: true, beforeRename: refuseIfReplaced(path, sourceFd) });
+  } catch (err) {
+    if (!(err instanceof FileReplacedError)) throw err;
+    log.warn({ sessionId: req.sdkSessionId }, "Prune aborted: session file replaced before the rename");
+    return { success: false, pruned: [], totalCharsRemoved: 0, error: "Session transcript was replaced by another rewrite; nothing was pruned — retry" };
+  }
 
   const postRenameDrain = drainOldInodeAfterRename({
     sourceFd,

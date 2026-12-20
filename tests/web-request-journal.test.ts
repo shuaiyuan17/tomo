@@ -1,6 +1,22 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+// Lets a test make the next `writeSync` of a buffer write half of it and fail (a full disk).
+const failWrite = vi.hoisted(() => ({ next: false }));
+vi.mock("node:fs", async (importOriginal) => {
+  const orig = await importOriginal<typeof import("node:fs")>();
+  const writeSync = ((fd: number, buf: unknown, ...rest: unknown[]) => {
+    if (failWrite.next && Buffer.isBuffer(buf)) {
+      failWrite.next = false;
+      orig.writeSync(fd, buf, 0, Math.floor(buf.length / 2));
+      throw Object.assign(new Error("ENOSPC: no space left on device"), { code: "ENOSPC" });
+    }
+    return (orig.writeSync as (...a: unknown[]) => number)(fd, buf, ...rest);
+  }) as typeof orig.writeSync;
+  return { ...orig, writeSync, default: { ...orig, writeSync } };
+});
+
 import { randomUUID } from "node:crypto";
-import { appendFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { WebChannel } from "../src/channels/web.js";
@@ -81,6 +97,33 @@ describe("web request journal", () => {
     await first.channel.receive({ requestId, text: "kept" });
     appendFileSync(path, '{"op":"recv","id":"torn');
     expect(run().channel.interruptedAtStart.map((e) => e.requestId)).toEqual([requestId]);
+  });
+
+  it("a torn last line that cannot be compacted away: refuse, rather than bury it mid-file under the next append", async () => {
+    const first = run();
+    await first.channel.receive({ requestId: randomUUID(), text: "kept" });
+    appendFileSync(path, '{"op":"recv","id":"torn');
+    const before = readFileSync(path, "utf8");
+    // The compaction's temp file cannot be created; an append to the file itself still could.
+    chmodSync(dirname(path), 0o500);
+    try {
+      expect(() => new WebRequestJournal(path).load()).toThrow(/unreadable/);
+    } finally {
+      chmodSync(dirname(path), 0o700);
+    }
+    expect(readFileSync(path, "utf8")).toBe(before);
+    expect(() => new WebRequestJournal(path).load()).not.toThrow();
+  });
+
+  it("a record that fails partway is cut off again, so the next one does not land behind half a line", async () => {
+    const journal = new WebRequestJournal(path);
+    journal.load();
+    journal.recordReceived("a", "d", "first", 1);
+    failWrite.next = true;
+    expect(() => journal.recordReceived("b", "d", "second", 2)).toThrow(/ENOSPC/);
+    journal.recordReceived("c", "d", "third", 3);
+    expect(records().map((r) => r.id)).toEqual(["a", "c"]);
+    expect(new WebRequestJournal(path).load().interrupted.map((e) => e.requestId)).toEqual(["a", "c"]);
   });
 
   it("is bounded: compacts and keeps the newest settled requests", async () => {

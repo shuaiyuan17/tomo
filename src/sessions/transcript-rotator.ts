@@ -1,11 +1,13 @@
-import { appendFileSync, closeSync, openSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { closeSync, openSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
+import { dirname } from "node:path";
+import { appendFileDurableSync, fsyncDirQuietly, fsyncFileSync, pathStillOnInode } from "../fs-utils.js";
 import {
   isRawJsonlLine, iterateJsonlBackwardsSync, parseJsonl, reportRawJsonlLines, serializeJsonlRecord, type RawJsonlLine,
 } from "../jsonl.js";
 import { log } from "../logger.js";
 import {
-  acquireRotationLock, isAfterMessage, monthNow, monthOf, readCompleteLinesFromFd, sameInode, spliceAppendsSince,
+  acquireRotationLock, isAfterMessage, monthNow, monthOf, readCompleteLinesFromFd, spliceAppendsSince,
   type RotationLock,
 } from "./transcript-rotation.js";
 import type { SessionMessage } from "./types.js";
@@ -42,8 +44,10 @@ export class TranscriptRotator {
    * everything priced by its size (first load, recent search, /status counts),
    * bounded for a daemon that runs for months.
    *
-   * Archives are appended before the active file is atomically replaced; after
-   * a crash in between, the next rotation skips already-archived messages via
+   * Archives are appended and fsynced before the active file is atomically
+   * replaced, and the replacement is fsynced before the rename: a power loss
+   * must not leave the rename on disk without the bytes it moved. After a
+   * crash in between, the next rotation skips already-archived messages via
    * isAfterMessage instead of duplicating them.
    */
   maybeRotate(key: string): void {
@@ -177,7 +181,7 @@ export class TranscriptRotator {
       }
       const fresh = lastArchived ? msgs.filter((m) => isAfterMessage(m, lastArchived)) : msgs;
       if (fresh.length === 0) continue;
-      appendFileSync(archivePath, fresh.map((m) => JSON.stringify(m)).join("\n") + "\n");
+      appendFileDurableSync(archivePath, fresh.map((m) => JSON.stringify(m)).join("\n") + "\n");
     }
 
     // A unique temp name per pass, so two rotators never share one (pid +
@@ -221,19 +225,21 @@ export class TranscriptRotator {
       try { unlinkSync(tmp); } catch { /* best-effort */ }
       return;
     }
-    if (!sameInode(fd, file)) {
+    if (!pathStillOnInode(file, fd)) {
       log.warn({ key, file }, "Abandoning transcript rotation: the transcript was replaced underneath it");
       try { unlinkSync(tmp); } catch { /* best-effort */ }
       return;
     }
 
     try {
+      fsyncFileSync(tmp);
       renameSync(tmp, file);
     } catch (err) {
       log.warn({ err, key }, "Transcript rotation could not install the rewritten file; leaving the original in place");
       try { unlinkSync(tmp); } catch { /* best-effort */ }
       return;
     }
+    fsyncDirQuietly(dirname(file));
 
     // A writer that opened the path just before the rename appends to the old
     // inode. Draining it here recovers those bytes, but an append that lands

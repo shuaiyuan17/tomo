@@ -5,7 +5,7 @@ import {
 import { dirname, join } from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import { getSdkSessionPath } from "../sessions/index.js";
-import { appendFileDurableSync, writeFileAtomicSync, isEnoent } from "../fs-utils.js";
+import { appendFileDurableSync, FileReplacedError, pathStillOnInode, refuseIfReplaced, writeFileAtomicSync, isEnoent } from "../fs-utils.js";
 import { log } from "../logger.js";
 import { withArchiveLockSync } from "../sessions/archive-lock.js";
 import { isRawJsonlLine, parseJsonl, reportRawJsonlLines, serializeJsonlRecord } from "../jsonl.js";
@@ -14,7 +14,7 @@ import { removedLoaderIds } from "./loader-ids.js";
 import { compactedTailOf } from "./relink.js";
 import { summaryEventText } from "./summary-reader.js";
 import {
-  drainOldInodeAfterRename, pathStillOnInode, readSinceOffsetFromFd, readWholeFileFromFd, sleepMs,
+  drainOldInodeAfterRename, readSinceOffsetFromFd, readWholeFileFromFd, sleepMs,
   sweepStaleStagingFiles, type SdkEntry, type SdkEvent,
 } from "./transcript-io.js";
 
@@ -617,8 +617,20 @@ function commitRewrite(
   // never a half-written one. The temp name carries pid + uuid because two
   // `tomo lcm` runs (an agent-triggered and a hand-run compact, or two
   // sessions' housekeeping) can stage over the same session file at once.
+  // Right before the rename, the file must still be the one this read:
+  // another rewriter (a CLI run, a restore) may have published since.
   const output = newEvents.map(serializeJsonlRecord).join("\n") + "\n";
-  writeFileAtomicSync(path, output, { fsync: true, beforeRename: req.beforeRenameForTest });
+  const stillOurs = refuseIfReplaced(path, sourceFd);
+  try {
+    writeFileAtomicSync(path, output, { fsync: true, beforeRename: () => { req.beforeRenameForTest?.(); stillOurs(); } });
+  } catch (err) {
+    if (!(err instanceof FileReplacedError)) throw err;
+    log.warn({ sessionId: req.sdkSessionId }, "Compact aborted: session file replaced before the rename");
+    return {
+      success: false, eventsRemoved: 0, eventsAfter: allEvents.length,
+      error: "Session transcript was replaced by another rewrite; the session file was not touched — re-resolve the range and retry",
+    };
+  }
   req.afterRenameForTest?.();
 
   // The SDK can still open the old path just before the rename and finish an

@@ -1,7 +1,12 @@
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 // What reached the disk, in order: "sync <path>" for an fsync, "rename <path>" for a rename onto it.
-const disk = vi.hoisted(() => ({ opened: new Map<number, string>(), ops: [] as string[] }));
+const disk = vi.hoisted(() => ({
+  opened: new Map<number, string>(),
+  ops: [] as string[],
+  /** Runs once a staged temp file is synced, just before its rename: where another writer can still publish. */
+  onTempSynced: null as null | (() => void),
+}));
 vi.mock("node:fs", async (importOriginal) => {
   const orig = await importOriginal<typeof import("node:fs")>();
   const patched = {
@@ -10,13 +15,18 @@ vi.mock("node:fs", async (importOriginal) => {
       disk.opened.set(fd, String(path));
       return fd;
     }) as typeof orig.openSync,
-    fsyncSync: ((fd: number) => { disk.ops.push(`sync ${disk.opened.get(fd)}`); return orig.fsyncSync(fd); }) as typeof orig.fsyncSync,
+    fsyncSync: ((fd: number) => {
+      const path = disk.opened.get(fd);
+      disk.ops.push(`sync ${path}`);
+      orig.fsyncSync(fd);
+      if (path?.endsWith(".tmp")) { const hook = disk.onTempSynced; disk.onTempSynced = null; hook?.(); }
+    }) as typeof orig.fsyncSync,
     renameSync: ((from: string, to: string) => { disk.ops.push(`rename ${to}`); return orig.renameSync(from, to); }) as typeof orig.renameSync,
   };
   return { ...orig, ...patched, default: { ...orig, ...patched } };
 });
 
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
 import { compactSession } from "../src/lcm/compact.js";
@@ -27,6 +37,7 @@ import { McpOAuthManager } from "../src/mcp/oauth.js";
 import { MemoryStore } from "../src/memory/store.js";
 import { parsePersonFile, savePersonRecord } from "../src/people.js";
 import { repairSdkSessionFile } from "../src/sessions/repair.js";
+import { makeSessionStore, transcriptPath, writeTranscript } from "./helpers/session-store-fixtures.js";
 
 const ROOT = mkdtempSync(join(tmpdir(), "tomo-durable-rewrites-"));
 afterAll(() => rmSync(ROOT, { recursive: true, force: true }));
@@ -100,6 +111,26 @@ describe("files that are rewritten in place are on disk before they replace the 
     expectDurable(session);
   });
 
+  it("a transcript rotation: the month archive and the replacement, then the rename, then the directory", () => {
+    const key = "dm:example";
+    const jan = Date.UTC(2020, 0, 15);
+    writeTranscript(dir, key, [
+      { role: "user", content: "jan", seq: 1, timestamp: jan, channel: "web" },
+      { role: "user", content: "now", seq: 2, timestamp: Date.now(), channel: "web" },
+    ]);
+    disk.ops.length = 0;
+    makeSessionStore(dir, { rotateBytes: 1 }).get(key);
+    const active = transcriptPath(dir, key);
+    const renamed = disk.ops.indexOf(`rename ${active}`);
+    expect(renamed).toBeGreaterThan(-1);
+    const archiveSynced = disk.ops.findIndex((op) => op.startsWith("sync ") && op.includes("_archive_") && op.endsWith("_2020-01.jsonl"));
+    const tmpSynced = disk.ops.findIndex((op) => op.startsWith(`sync ${active}.rotate-tmp.`));
+    expect(archiveSynced).toBeGreaterThan(-1);
+    expect(tmpSynced).toBeGreaterThan(archiveSynced);
+    expect(tmpSynced).toBeLessThan(renamed);
+    expect(disk.ops.slice(renamed)).toContain(`sync ${dir}`);
+  });
+
   it("a person record", () => {
     const path = join(dir, "example.md");
     savePersonRecord(parsePersonFile("---\nname: Example\n---\nnotes\n", path, false)!);
@@ -119,5 +150,46 @@ describe("files that are rewritten in place are on disk before they replace the 
     const manager = new McpOAuthManager({ workspaceDir: dir, tokenStorePath } as never);
     (manager as unknown as { writeToken(key: string, token: unknown): void }).writeToken("example", { accessToken: "t" });
     expectDurable(tokenStorePath);
+  });
+});
+
+describe("a rewrite whose file another writer replaced meanwhile is not published over it", () => {
+  const other = `${JSON.stringify({ uuid: "x", parentUuid: null, type: "user", message: { role: "user", content: "published elsewhere" } })}\n`;
+  /** Another rewriter publishes `other` over the session file once the temp file is on disk. */
+  function replaceBeforeRename(): void {
+    disk.onTempSynced = () => {
+      writeFileSync(`${session}.elsewhere`, other);
+      renameSync(`${session}.elsewhere`, session);
+    };
+  }
+  beforeEach(() => { disk.onTempSynced = null; });
+
+  it("a compact", () => {
+    seed([user("a"), assistant([{ type: "text", text: "b" }]), user("c"), assistant([{ type: "text", text: "d" }]), user("e")]);
+    replaceBeforeRename();
+    const r = compactSession({ sdkSessionId, sdkSessionsDir: dir, fromIdx: 1, toIdx: 3, expectedFirstUuid: "u1", expectedLastUuid: "u3", summary: "middle", transcriptPath: join(dir, "archive.jsonl") });
+    expect(r).toMatchObject({ success: false, error: expect.stringMatching(/replaced/) });
+    expect(readFileSync(session, "utf8")).toBe(other);
+  });
+
+  it("a prune", () => {
+    seed([assistant([{ type: "tool_use", id: "t1", name: "Read", input: {} }]), user([{ type: "tool_result", tool_use_id: "t1", content: "x".repeat(1000) }]), user("thanks")]);
+    replaceBeforeRename();
+    expect(pruneTools({ sdkSessionId, sdkSessionsDir: dir, minSize: 500 })).toMatchObject({ success: false, error: expect.stringMatching(/replaced/) });
+    expect(readFileSync(session, "utf8")).toBe(other);
+  });
+
+  it("a usage cap", () => {
+    seed([user("a"), assistant([{ type: "text", text: "b" }], { input_tokens: 900_000, output_tokens: 1, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 })]);
+    replaceBeforeRename();
+    expect(capStaleUsageInFile({ sdkSessionId, sdkSessionsDir: dir, overhead: 1_000 })).toMatchObject({ success: false, error: expect.stringMatching(/replaced/) });
+    expect(readFileSync(session, "utf8")).toBe(other);
+  });
+
+  it("a session repair", () => {
+    seed([assistant([{ type: "text", text: "" }, { type: "text", text: "pong" }])]);
+    replaceBeforeRename();
+    expect(repairSdkSessionFile(session)).toMatchObject({ repaired: false, error: expect.stringMatching(/replaced/) });
+    expect(readFileSync(session, "utf8")).toBe(other);
   });
 });

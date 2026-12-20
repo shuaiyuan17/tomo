@@ -1,7 +1,9 @@
-import { appendFileSync, closeSync, constants, fstatSync, mkdirSync, openSync, readFileSync, readSync, realpathSync, statSync, writeFileSync } from "node:fs";
+import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { createHash, randomBytes } from "node:crypto";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { appendLinesSync, isEnoent, writeFileAtomicSync } from "../fs-utils.js";
+import { log } from "../logger.js";
 import { sniffImageType } from "./image-type.js";
 import { anchorAttachmentPath, MEDIA_RE, STICKER_RE } from "../agent/text-utils.js";
 import { MAX_FILE_BYTES, sanitizeAttachmentFilename } from "../channels/fileStore.js";
@@ -26,6 +28,11 @@ import { MAX_FILE_BYTES, sanitizeAttachmentFilename } from "../channels/fileStor
  * Filed by the web outlet for a web turn, and (mirrorMedia, channels/web.ts)
  * for a picture or file the owner's conversation delivered on another
  * channel, so the web history shows it too.
+ *
+ * Kept for RETENTION (age, then total bytes, newest kept first); older
+ * messages show "gone". Only the daemon writes the store (`file`, and the
+ * prune it runs at most once a day), synchronously, so the index's
+ * read-modify-write has no other writer to race; the web process only reads.
  */
 export const MAX_OUTGOING_BYTES = 15 * 1024 * 1024;
 /** Non-image files: the channels' own inbound file cap (channels/fileStore.ts). */
@@ -47,6 +54,22 @@ const tokenFor = (entry: OutgoingFiled) => entry.type === OUTGOING_FILE_TYPE
 export function outgoingImagesDir(workspaceDir: string): string { return join(workspaceDir, "memory", "outgoing-images"); }
 
 interface Entry { id: string; type: string; sessionKey: string; keys: string[]; at: number; name?: string; size?: number }
+interface Retention { maxAgeMs: number; maxBytes: number }
+const RETENTION: Retention = { maxAgeMs: 90 * 24 * 60 * 60 * 1000, maxBytes: 1024 * 1024 * 1024 };
+const PRUNE_EVERY_MS = 24 * 60 * 60 * 1000;
+/** A stored picture or file: `<id>.<ext>`. */
+const STORED = /^([a-f0-9]{32})\.[a-z]+$/;
+/** An unindexed file younger than this may be a `file()` between its two writes. */
+const ORPHAN_MIN_AGE_MS = 60 * 60 * 1000;
+
+function parseEntry(line: string): Entry | undefined {
+  try {
+    const e = JSON.parse(line) as Entry;
+    if (typeof e?.id === "string" && ID.test(e.id) && EXT[e.type] && typeof e.sessionKey === "string" && Array.isArray(e.keys)
+      && (e.type !== OUTGOING_FILE_TYPE || (typeof e.name === "string" && /^[A-Za-z0-9._-]{1,120}$/.test(e.name) && Number.isSafeInteger(e.size) && e.size! >= 0))) return e;
+  } catch { /* a torn last line */ }
+  return undefined;
+}
 const keyOf = (sessionKey: string, turn: string, path: string) => createHash("sha256").update(`${sessionKey}\0${turn}\0${path}`).digest("hex");
 /** A leading `~` as the home directory. Concatenated, not `join`ed: `..` stays for the kernel-order resolve below. */
 const expand = (path: string) => (path === "~" || path.startsWith("~/") ? `${homedir().replace(/\/+$/, "")}${path.slice(1)}` : path);
@@ -57,12 +80,16 @@ export class OutgoingMediaError extends Error {
 
 export class OutgoingMediaStore {
   private cache?: { stamp: string; entries: Entry[] };
+  private lastPrune = 0;
   /**
    * `workspaceDir`: what a relative `MEDIA:` path in a recorded message means.
    * The senders anchor it there before they file it (anchorAttachmentPath), so
    * `rewrite` looks the tag up under the same string. Unset: found only as written.
    */
-  constructor(private readonly dir: string | undefined, private readonly options: { isPrivate?: (path: string) => boolean; workspaceDir?: string } = {}) {}
+  constructor(
+    private readonly dir: string | undefined,
+    private readonly options: { isPrivate?: (path: string) => boolean; workspaceDir?: string; retention?: Retention } = {},
+  ) {}
 
   /**
    * Daemon side: copy `path` into the store for this turn. `turns`: the ids
@@ -106,8 +133,57 @@ export class OutgoingMediaStore {
     mkdirSync(this.dir, { recursive: true, mode: 0o700 });
     writeFileSync(join(this.dir, `${id}.${EXT[type]}`), bytes, { flag: "wx", mode: 0o600 });
     const entry: Entry = { id, type, sessionKey, keys: [...new Set(turns.filter(Boolean))].map((turn) => keyOf(sessionKey, turn, path.trim())), at: Date.now(), ...named };
-    appendFileSync(join(this.dir, "index.jsonl"), JSON.stringify(entry) + "\n", { mode: 0o600 });
+    appendLinesSync(join(this.dir, "index.jsonl"), JSON.stringify(entry) + "\n", { mode: 0o600 });
+    if (entry.at - this.lastPrune >= PRUNE_EVERY_MS) {
+      this.lastPrune = entry.at;
+      try { this.prune(entry.at); } catch (err) { log.warn({ err }, "Could not prune the web view's sent pictures and files"); }
+    }
     return { id, type, ...named };
+  }
+
+  /**
+   * Drop what is past the retention from the index, then its files, then
+   * files no index line names (a `file()` killed between its two writes). A
+   * line that does not parse is kept as it is. An index that cannot be read
+   * throws before anything is removed.
+   */
+  private prune(now: number): void {
+    const dir = this.dir!;
+    const index = join(dir, "index.jsonl");
+    let text: string;
+    try { text = readFileSync(index, "utf8"); } catch (err) { if (isEnoent(err)) return; throw err; }
+    const { maxAgeMs, maxBytes } = this.options.retention ?? RETENTION;
+    const lines = text.split("\n").filter((line) => line.trim());
+    const keep = new Array<boolean>(lines.length).fill(true);
+    const indexed = new Set<string>();
+    const dropped: Entry[] = [];
+    let bytes = 0;
+    for (let i = lines.length - 1; i >= 0; i--) {
+      const entry = parseEntry(lines[i]);
+      if (!entry) continue;
+      indexed.add(entry.id);
+      bytes += entry.size ?? this.storedSize(entry);
+      if (now - entry.at > maxAgeMs || bytes > maxBytes) { keep[i] = false; dropped.push(entry); }
+    }
+    if (dropped.length > 0) {
+      const rest = lines.filter((_, i) => keep[i]);
+      writeFileAtomicSync(index, rest.length ? `${rest.join("\n")}\n` : "", { mode: 0o600 });
+      this.cache = undefined;
+    }
+    let removed = 0;
+    const unlink = (name: string) => { try { unlinkSync(join(dir, name)); removed++; } catch { /* already gone */ } };
+    for (const entry of dropped) unlink(`${entry.id}.${EXT[entry.type]}`);
+    for (const name of readdirSync(dir)) {
+      const id = STORED.exec(name)?.[1];
+      if (!id || indexed.has(id)) continue;
+      try { if (now - lstatSync(join(dir, name)).mtimeMs >= ORPHAN_MIN_AGE_MS) unlink(name); } catch { /* gone */ }
+    }
+    if (dropped.length > 0 || removed > 0) log.info({ entries: dropped.length, files: removed }, "Pruned the web view's sent pictures and files");
+  }
+
+  /** The bytes a picture's entry holds on disk (its size is not in the index); 0 once it is gone. */
+  private storedSize(entry: Entry): number {
+    try { return statSync(join(this.dir!, `${entry.id}.${EXT[entry.type]}`)).size; } catch { return 0; }
   }
 
   /** The index, re-read when it changes (the web process reads what the daemon writes). */
@@ -119,12 +195,8 @@ export class OutgoingMediaStore {
     if (this.cache?.stamp === stamp) return this.cache.entries;
     const entries: Entry[] = [];
     for (const line of readFileSync(path, "utf8").split("\n")) {
-      if (!line) continue;
-      try {
-        const e = JSON.parse(line) as Entry;
-        if (typeof e?.id === "string" && ID.test(e.id) && EXT[e.type] && typeof e.sessionKey === "string" && Array.isArray(e.keys)
-          && (e.type !== OUTGOING_FILE_TYPE || (typeof e.name === "string" && /^[A-Za-z0-9._-]{1,120}$/.test(e.name) && Number.isSafeInteger(e.size) && e.size! >= 0))) entries.push(e);
-      } catch { /* a torn last line */ }
+      const entry = line ? parseEntry(line) : undefined;
+      if (entry) entries.push(entry);
     }
     this.cache = { stamp, entries };
     return entries;

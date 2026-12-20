@@ -97,6 +97,9 @@ describe("what a status read keeps", () => {
     expect(scrubMcpError(row.error!, literals, 5000)).not.toContain("argsec");
     const assigned = mcpSecretLiterals({ local: { server: { command: "node", args: ["--api-key=correcthorsebattery"] } } });
     expect(scrubMcpError("401 for correcthorsebattery", assigned)).toBe("401 for ***");
+    // No scheme: `new URL` refuses it, and its token is still taken out.
+    const bare = mcpSecretLiterals({ remote: { server: { type: "http", url: "h.example/mcp/segsecretvalue?k=querysecretvalue" } } });
+    expect(scrubMcpError("Invalid URL h.example/mcp/segsecretvalue?k=querysecretvalue", bare)).not.toMatch(/secretvalue/);
   });
 
   it("removes the longest start of a configured value a cut left, whichever literal it is", () => {

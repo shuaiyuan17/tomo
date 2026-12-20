@@ -1,16 +1,16 @@
 /**
- * `groupPolicies` as the owner's web page reads and writes it (#1028). Runs in
- * the daemon; the web process only hands requests over (web/http.ts holds the
+ * `groupPolicies` as the owner's web page reads and writes it. Runs in the
+ * daemon; the web process only hands requests over (web/http.ts holds the
  * owner's gate, the supervisor repeats it).
  *
- * A WRITE SAYS WHAT IT SAW. Each group has a `rev` over everything in the file
+ * A write says what it saw. Each group has a `rev` over everything in the file
  * that decides its access (its policy with the grants, and the older settings
  * that name it). It is compared under the config lock, so a save from a page
  * that missed another tab's, a hand edit's or an "Always allow"'s change is
  * refused, never merged: half of two policies is nobody's policy.
  *
- * THE CHECK IS THE START'S, against the disk as it is (`placesFor`, deep). What
- * the page checks while typing is a courtesy.
+ * The check is the start's, against the disk as it is (`placesFor`, deep).
+ * What the page checks while typing is a courtesy.
  *
  * Nothing here touches the live config: the caller has the reload read the
  * file it just wrote (permissions/sandbox-reload.ts), the same way in as for
@@ -161,7 +161,7 @@ function moveOf(file: File, key: string, config: PolicyEditConfig, places: Polic
   const given = [...read, ...write].map(real);
   const home = homedir();
   const short = (p: string) => (p.startsWith(`${home}/`) ? `~${p.slice(home.length)}` : p);
-  // The keychains and ~/.ssh were closed before as well.
+  // The older settings close the keychains and ~/.ssh as well: no change.
   const before = [join(home, ".ssh"), join(home, "Library", "Keychains")];
   const signIns = signInPaths(home).filter((p) => !before.includes(p) && existsSync(p) && given.some((dir) => pathWithin(real(p), dir)));
   for (const path of signIns) if (!signIns.some((other) => other !== path && pathWithin(path, other))) changes.push({ kind: "signIn", path: short(path) });

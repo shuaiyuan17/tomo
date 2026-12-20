@@ -10,10 +10,10 @@ const MAX_PENDING_REQUESTS = 256;
 
 /**
  * The imsg child answered the RPC with an error. Definite by construction: the
- * request was processed and refused, so nothing was sent — which is what lets
- * the channel fall back to a plain send on a refusal, and what lets the
- * delivery pipeline re-send a caption whose picture was refused. A timeout or
- * a dead child is a plain Error and stays ambiguous.
+ * request was processed and refused, so nothing was sent. That lets the
+ * channel fall back to a plain send on a refusal, and the delivery pipeline
+ * re-send a caption whose picture was refused. A timeout or a dead child is a
+ * plain Error and stays ambiguous.
  *
  * Also used, with no `rpcCode`, for a request that was never written to any
  * child (see {@link notSentError}): equally certain that nothing went out.
@@ -27,7 +27,7 @@ export class ImsgRpcResponseError extends Error {
    */
   readonly rpcCode?: number;
   readonly rpcData?: unknown;
-  /** The message WITHOUT the RPC `data` — what shortErrorMessage shows. */
+  /** The message without the RPC `data`: what shortErrorMessage shows. */
   readonly publicMessage?: string;
 
   constructor(message?: string, rpc?: { code?: number; data?: unknown; publicMessage?: string }) {
@@ -77,8 +77,8 @@ export class ImsgRpcConnection {
   // request timeout/cancel can release its own stuck write (else future writes
   // queue behind a forever-pending drain-wait).
   private writeWaiters = new Map<number, () => void>();
-  // Serializes stdin writes so we can honor backpressure (await 'drain' when
-  // write() returns false) instead of unboundedly buffering in the pipe.
+  // Serializes stdin writes to honor backpressure (await 'drain' when write()
+  // returns false) instead of buffering without bound.
   private writeChain: Promise<void> = Promise.resolve();
   /** Requests written and not yet settled (a lane restart waits for them). */
   private readonly inFlight = new Set<Promise<unknown>>();
@@ -92,9 +92,8 @@ export class ImsgRpcConnection {
   ) {
     child.stdout.setEncoding("utf-8");
     child.stdout.on("data", (chunk: string) => {
-      // Drop late/buffered stdout from a child we already gave up on: a
-      // straggler line from a dead child must not be parsed and dispatched
-      // after its replacement took over.
+      // A straggler line from a child already given up on must not be
+      // dispatched after its replacement took over.
       if (this.down) return;
       this.handleStdout(chunk);
     });
@@ -103,14 +102,12 @@ export class ImsgRpcConnection {
       const line = chunk.trim();
       if (line) log.debug({ imsg: line }, "imsg rpc stderr");
     });
-    // EVERY PIPE NEEDS AN 'error' LISTENER. A pipe to a dead child emits
-    // 'error' (EPIPE/ERR_STREAM_DESTROYED/ECONNRESET), and an 'error' with no
-    // listener on a stream is an uncaughtException — which, since the daemon
-    // installs process-level handlers, logs and exits 1. The race is ordinary:
-    // a child torn down while a read receipt or a typing tick is mid-write.
-    // Nothing to recover here: the write callback fails the owning request,
-    // and the exit path rejects everything still pending, so these listeners
-    // exist purely to keep the emitters handled.
+    // Every pipe needs an 'error' listener. A pipe to a dead child emits
+    // 'error' (EPIPE/ERR_STREAM_DESTROYED/ECONNRESET), and an unhandled stream
+    // 'error' is an uncaughtException, on which the daemon logs and exits 1. A
+    // child torn down while a read receipt or typing tick is mid-write is
+    // ordinary. Nothing to recover: the write callback fails the owning
+    // request and the exit path rejects everything still pending.
     child.stdin.on("error", (err) => {
       log.debug({ err }, "imsg rpc stdin error (write to a closed child pipe)");
     });
@@ -174,8 +171,6 @@ export class ImsgRpcConnection {
     if (this.down || !child.stdin.writable) {
       return Promise.reject(notSentError(method, "the imsg rpc child is not running"));
     }
-    // Bound the in-flight set. A pending map this large means the child has
-    // stopped answering (or draining); fail fast rather than buffer unboundedly.
     if (this.pending.size >= MAX_PENDING_REQUESTS) {
       return Promise.reject(new Error(`imsg rpc pending queue full (${MAX_PENDING_REQUESTS}); dropping ${method}`));
     }
@@ -185,16 +180,14 @@ export class ImsgRpcConnection {
     const sent = new Promise<Record<string, unknown>>((resolve, reject) => {
       const timer = setTimeout(() => {
         this.pending.delete(id);
-        // Settle this request's write link if it is still parked on 'drain':
-        // the request is gone, so leaving the link pending would queue every
-        // future write behind it forever.
+        // Settle this request's write link if still parked on 'drain', or
+        // every future write would queue behind it forever.
         this.writeWaiters.get(id)?.();
         reject(new Error(`imsg rpc ${method} timed out after ${timeoutMs}ms`));
       }, timeoutMs);
       timer.unref?.();
       this.pending.set(id, { resolve, reject, timer, method });
-      // Route the write through the backpressure-aware, serialized writer.
-      // A write failure rejects the request (the response will never come).
+      // A write failure rejects the request: the response will never come.
       this.enqueueWrite(line, id).catch((err: Error) => {
         const req = this.pending.get(id);
         if (req) {
@@ -215,20 +208,18 @@ export class ImsgRpcConnection {
 
   /**
    * Serialized, backpressure-aware stdin writer. When `write()` returns false
-   * the pipe buffer is full — await the 'drain' event before the next write so
-   * we never let Node buffer an unbounded backlog in memory.
+   * the pipe buffer is full: the next write waits for 'drain', so Node never
+   * buffers an unbounded backlog.
    *
-   * `id` is the owning request: if it is no longer pending by the time this
-   * write dequeues (the request already timed out or was rejected), the write
-   * is SKIPPED. Otherwise a queued send could fire late — after the caller saw
-   * a timeout and possibly retried — producing a duplicate side-effecting send.
+   * `id` is the owning request. If it is no longer pending when this write
+   * dequeues (it timed out or was rejected), the write is skipped: a late send
+   * after the caller saw a timeout, and perhaps retried, would be a duplicate.
    */
   private enqueueWrite(line: string, id: number): Promise<void> {
     const child = this.child;
     this.writeChain = this.writeChain.then(() => new Promise<void>((resolve, reject) => {
       const req = this.pending.get(id);
       if (!req) {
-        // Request already settled (timeout/reject); do not execute its write.
         resolve();
         return;
       }
@@ -265,16 +256,14 @@ export class ImsgRpcConnection {
       const ok = child.stdin.write(line, (err) => {
         if (err) fail(err);
       });
-      // write() true → the chunk was flushed/queued below the highWaterMark, so
-      // proceed immediately. false → wait for 'drain', but never forever:
-      //  - the child exiting/closing unblocks the chain (request rejected via
-      //    the exit path), and
-      //  - the owning request timing out settles this link (via writeWaiters),
-      //    and
-      //  - a backstop timeout catches a still-ALIVE child that silently stops
-      //    draining: settle the link AND take the child down (the owner
-      //    restarts it; the watch replays from the committed cursor) so one
-      //    wedged pipe can't stall every future write.
+      // write() false: wait for 'drain', but never forever. The link also
+      // settles when
+      //  - the child exits or closes (the exit path rejects the request),
+      //  - the owning request times out (via writeWaiters), or
+      //  - a backstop timeout catches a live child that silently stops
+      //    draining: it also takes the child down (the owner restarts it; the
+      //    watch replays from the committed cursor), so one wedged pipe can't
+      //    stall every future write.
       if (ok) {
         finishOk();
       } else {
@@ -335,27 +324,20 @@ export class ImsgRpcConnection {
     if (!req) return;
     this.pending.delete(id);
     clearTimeout(req.timer);
-    // A response proves the child consumed the request line, so a write
-    // link still parked on 'drain' for it can settle now instead of waiting
-    // out the drain backstop (which would needlessly restart a healthy,
-    // answering child).
+    // A response proves the child consumed the request line, so a write link
+    // still parked on 'drain' for it settles now; the drain backstop would
+    // restart a healthy, answering child.
     this.writeWaiters.get(id)?.();
     if (payload.error) {
       // `data` is free-form in JSON-RPC: imsg sends a string for most
-      // refusals but an OBJECT for some (e.g. -32004 "Mutation lane
-      // blocked"), which used to be interpolated as "[object Object]".
+      // refusals and an object for some (e.g. -32004 "Mutation lane blocked").
       const error = payload.error as { code?: number; message?: string; data?: unknown };
-      // A STRING `data` is the human refusal text and stays in the message,
-      // verbatim and unclipped, exactly as before: callers match refusal
-      // phrases in it (isStickerStagingRefusal). A STRUCTURED payload is
-      // diagnostic, not prose — it is kept out of the message (which can be
-      // shown, e.g. as a send_message tool error) and travels as `rpcData`,
-      // which the log serializer writes as a field.
+      // A string `data` is the human refusal text and stays in the message,
+      // verbatim and unclipped: callers match refusal phrases in it
+      // (isStickerStagingRefusal). A structured one is diagnostic: it stays out
+      // of the message (which can be shown, e.g. as a send_message tool error)
+      // and travels as `rpcData`, which the log serializer writes as a field.
       const detail = typeof error.data === "string" && error.data !== "" ? `: ${error.data}` : "";
-      // Typed rejection: an error RESPONSE proves the child processed and
-      // refused the request (nothing was sent) — callers with a fallback
-      // send key on this to avoid double-delivering after ambiguous
-      // failures (timeout/child-death), which reject as plain Errors.
       const head = `imsg rpc ${req.method} failed (${error.code ?? "?"}) ${typeof error.message === "string" ? error.message : shortErrorMessage(error.message ?? "error")}`;
       req.reject(new ImsgRpcResponseError(`${head}${detail}`, { code: error.code, data: error.data, publicMessage: head }));
     } else {

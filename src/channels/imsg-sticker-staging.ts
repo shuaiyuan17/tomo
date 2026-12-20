@@ -5,47 +5,34 @@ import { join } from "node:path";
 /**
  * Legible failure mode for imsg's sticker staging-hygiene refusal.
  *
- * What actually happens on a sticker send (verified against imsg v0.13.4
- * source — Sources/IMsgCore/StickerAsset.swift, RPCServer+StickerHandlers.swift,
- * IMsgHelper/IMsgInjected.m):
+ * A sticker send, per the imsg v0.13.4 source (Sources/IMsgCore/StickerAsset.swift,
+ * RPCServer+StickerHandlers.swift, IMsgHelper/IMsgInjected.m):
  *
- * 1. BOTH the `imsg send-sticker` CLI and the `send.sticker` RPC handler run
- *    the same `StickerAssetPreparer.prepare` step: validate the image
- *    (PNG/GIF/JPEG, ≤500KB, ≤618×618, ≤100 frames), then copy the bytes into
+ * 1. Both the `imsg send-sticker` CLI and the `send.sticker` RPC handler run
+ *    `StickerAssetPreparer.prepare`: validate the image (PNG/GIF/JPEG, ≤500KB,
+ *    ≤618×618, ≤100 frames), copy the bytes into
  *    `~/Library/Messages/Attachments/imsg/stickers/<uuid>/<sha16>.<ext>`
- *    (directory 0700, file 0600) and pass THAT staged path to the bridge.
- *    A caller sending `send.sticker` over RPC therefore does NOT need to
- *    stage anything itself, and the staged copy is discarded by imsg after
- *    the bridge call — no cleanup falls on us.
+ *    (directory 0700, file 0600) and pass that staged path to the bridge. A
+ *    `send.sticker` caller stages nothing itself, and imsg discards the staged
+ *    copy after the bridge call.
  *
  * 2. The dylib inside Messages re-opens the staged file with a hardened walk
- *    (`openUserOwnedDirectorySecurely`): starting at `$HOME`, every path
- *    component down to the staged file's directory must be a real directory
- *    reached without following symlinks (O_NOFOLLOW), owned by the current
- *    user, and NOT world-writable. Any violation yields the opaque
- *    "Could not securely open sticker directory" / "…sticker image" errors,
- *    and a path outside the root yields "Sticker must use imsg's trusted
- *    staging directory".
+ *    (`openUserOwnedDirectorySecurely`): from `$HOME`, every path component
+ *    down to the staged file's directory must be a real directory reached
+ *    without following symlinks (O_NOFOLLOW), owned by the current user, and
+ *    not world-writable. A violation yields the opaque "Could not securely open
+ *    sticker directory" / "…sticker image" errors; a path outside the root
+ *    yields "Sticker must use imsg's trusted staging directory".
  *
  * This module reproduces the dylib's checks from the daemon side so the log
- * can name the offending component and the exact remedy, instead of leaving
- * an opaque bridge error. (Observed live 2026-08-06: `~/Library/Messages`
- * chmod'd 0777 — world-writable — which fails the S_IWOTH check.)
+ * names the offending component and its remedy (a world-writable
+ * `~/Library/Messages` fails the S_IWOTH check, for one).
  *
- * IMPORTANT CAVEAT (learned the hard way, same day): a clean walk here does
- * NOT mean the send will work. The dylib runs inside Messages.app's sandbox
- * and begins its secure walk by opening the user's HOME directory — a path
- * the sandbox denies (its exceptions cover only ~/Library/Messages). That
- * first open fails regardless of permissions, so on imsg ≤0.13.4 the sticker
- * path was refused unconditionally while the rich-link path — which starts
- * its walk at the trusted root — worked. Reported as openclaw/imsg#211 and
- * FIXED in imsg v0.14.0.
- *
- * VERIFIED WORKING 2026-08-24 on imsg 0.14.1: native sticker send lands as a
- * real sticker balloon. The all-clear verdict below therefore no longer points
- * at #211 as the likely cause — on a current imsg a clean walk plus a refusal
- * means something we have not characterised yet, so say that instead of naming
- * a bug that is already fixed.
+ * A clean walk here does not mean the send will work. On imsg ≤0.13.4 the
+ * dylib began its walk by opening `$HOME`, which Messages.app's sandbox denies,
+ * so every sticker send was refused (fixed in imsg v0.14.0). On a current imsg
+ * a clean walk plus a refusal has no known cause, and the verdict says so
+ * rather than naming the fixed bug.
  */
 
 /**
@@ -54,7 +41,6 @@ import { join } from "node:path";
  */
 const STAGING_ERROR_RE = /Sticker must use imsg's trusted staging directory|Could not securely open sticker (?:directory|image)/i;
 
-/** True when an error is imsg's sticker staging-hygiene refusal. */
 export function isStickerStagingRefusal(err: unknown): boolean {
   return err instanceof Error && STAGING_ERROR_RE.test(err.message);
 }
@@ -71,8 +57,7 @@ export interface StickerStagingDiagnosis {
 /**
  * Walk `$HOME` → `Library/Messages/Attachments/imsg/stickers` applying the
  * same tests the dylib applies, and name the first component that fails.
- * Pure inspection — never modifies anything, never throws. `home` is
- * injectable for tests only.
+ * Read-only, never throws. `home` is injectable for tests only.
  *
  * The uid check uses this process's uid; tomo and Messages.app run as the
  * same login user, so a mismatch seen here is a mismatch the dylib sees too.

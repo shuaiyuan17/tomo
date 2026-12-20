@@ -15,10 +15,10 @@ export interface ImsgChannelConfig {
   imageStoreBaseDir?: string;
   /**
    * Base dir for the path-only any-MIME file store. Undefined means the store
-   * is OFF — there is deliberately no fallback to `imageStoreBaseDir` here.
-   * The "unset follows saveInboundImages" default belongs to the config parser
-   * (`saveInboundFiles` in config.ts) and lives there alone; repeating it in
-   * this constructor is what let `saveInboundFiles: false` keep writing files.
+   * is off, with no fallback to `imageStoreBaseDir`: the "unset follows
+   * saveInboundImages" default lives in the config parser (`saveInboundFiles`
+   * in config.ts) alone, and repeating it here would let
+   * `saveInboundFiles: false` keep writing files.
    */
   fileStoreBaseDir?: string;
   /**

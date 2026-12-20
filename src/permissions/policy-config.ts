@@ -1,17 +1,18 @@
 /**
- * `groupPolicies` in config.json (#1028): one group's policy as the owner
- * writes it, the presets it can start from, and the check that refuses a
- * policy whose settings do not mean what they say.
+ * `groupPolicies` in config.json: one group's policy as the owner writes it,
+ * the presets it can start from, and the check that refuses a policy whose
+ * settings do not mean what they say.
  *
- * PURE: no node import, no config, no file system, so the server and the web
- * UI run the same check. What needs the disk (where a path really leads) comes
- * in as {@link PolicyPlaces}; without it paths are judged as typed, which is
- * good enough to warn while typing and never enough to save. The server's
- * places are in `policy-places.ts`.
+ * Pure (no node import, no config, no file system), so the server and the web
+ * UI run the same check (`tests/group-policy-config.test.ts` holds it to no
+ * import). What needs the disk (where a path really leads) comes in as
+ * {@link PolicyPlaces}; without it paths are judged as typed, which is good
+ * enough to warn while typing and never enough to save. The server's places
+ * are in `policy-places.ts`.
  *
- * WHAT IS REFUSED: a setting another one makes untrue. "Blocked" beside a way
- * round the block, a deny nothing enforces, a switch set "off" that is on.
- * Each problem names the two settings and what to change.
+ * Refused: a setting another one makes untrue. "Blocked" beside a way round
+ * the block, a deny nothing enforces, a switch set "off" that is on. Each
+ * problem names the two settings and what to change.
  */
 
 export type PolicyShell = "off" | "sandboxed" | "unsandboxed";
@@ -71,7 +72,7 @@ export interface PolicySettings {
   fileWrite: boolean;
   /**
    * The shared memory the group sees (`memory`): `visible`, the folders under
-   * memory/ (as written, without a trailing slash), or `"all"` as today; and
+   * memory/ (as written, without a trailing slash), or `"all"`; and
    * whether MEMORY.md is in it. Its own folder under groups/ always is.
    */
   memory: { visible: "all" | string[]; core: boolean };
@@ -253,8 +254,8 @@ const SYSTEM_DIRS = ["/System", "/usr", "/bin", "/sbin", "/Library", "/Applicati
 const TEMP_DIRS = ["/private/var/folders", "/private/var/tmp"];
 
 /**
- * What at `real` is run later without a sandbox, or null. A RULE, NOT A LIST,
- * where a list would always miss one: every hidden entry of the home directory
+ * What at `real` is run later without a sandbox, or null. A rule, not a list,
+ * since a list would always miss one: every hidden entry of the home directory
  * (`.zshrc`, `.config/fish`, `.gitconfig`, `.vscode/extensions`, …) and all of
  * `~/Library` but the two places documents sync to.
  */

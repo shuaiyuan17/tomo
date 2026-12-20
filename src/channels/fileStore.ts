@@ -7,32 +7,22 @@ import { findFfmpeg } from "../ffmpeg.js";
 
 /**
  * Third inbound attachment path, alongside images (imageStore.ts) and
- * documents (documentStore.ts): ANY other MIME type.
+ * documents (documentStore.ts): any other MIME type. Without it, an attachment
+ * that is neither `image/*` nor an Anthropic-accepted document type (a `.zip`)
+ * would reach the agent as a bare object-replacement character, with no hint
+ * it existed.
  *
- * Why it exists: on 2026-08-27 a `.zip` of SSH keys sent over iMessage reached
- * the agent as a bare object-replacement character — no text, no marker, no
- * hint an attachment had ever existed. The bytes were sitting in
- * `~/Library/Messages/Attachments/…` the whole time; the channel dropped the
- * attachment because its MIME was neither `image/*` nor an Anthropic-accepted
- * document type. Two HEIC photos the same day arrived fine, so it read as
- * "attachments don't work at all".
- *
- * The crucial difference from the other two stores: the bytes are never
- * attached to the message and are never sent to the API automatically. A zip
- * is not something the model can read as an attachment, and a 32 MB binary
- * must not be uploaded on every turn, so this module persists the file and
- * produces a single short text line naming it and giving its absolute path.
- * Nothing here ever base64-encodes anything.
- *
- * That is a statement about what is *automatic*, not about what is reachable:
- * the agent has `Read` and `Bash` and can deliberately open the path, which is
- * precisely why the path is in the notice. The claim is "not attached, not
- * uploaded by default" — not "the agent cannot see it".
+ * Unlike the other two stores, the bytes are never attached to the message or
+ * sent to the API automatically: a zip is not something the model can read as
+ * an attachment, and a 32 MB binary must not be uploaded on every turn. This
+ * module persists the file and produces one short text line naming it with its
+ * absolute path. The agent can still open the path with `Read` or `Bash`,
+ * which is why the path is in the notice.
  */
 
 /**
  * Size cap for a file handled whole, as a buffer in memory ({@link saveInboundFile},
- * the files the agent sends to the web page). What may be KEPT is a separate,
+ * the files the agent sends to the web page). What may be kept is a separate,
  * much larger limit, for files that never pass through memory: see
  * inbound-storage.ts.
  */
@@ -58,30 +48,29 @@ type FileNoticeStatus =
   | "save-failed"
   /**
    * The channel announced the attachment but never resolved a local path, so
-   * there were no bytes to save. Distinct from `save-failed`: nothing was ever
-   * attempted. Still a notice, because "the sender attached keys.zip and it
-   * never downloaded" is exactly the fact the 2026-08-27 incident was missing.
+   * there were no bytes to save. Distinct from `save-failed`: nothing was
+   * attempted. Still a notice, so the agent learns the sender attached
+   * something.
    */
   | "source-unavailable"
   /**
-   * The channel flagged the attachment as `missing` — Messages pruned the
-   * local copy, or the transfer never completed. Same shape as
-   * `source-unavailable`, different cause, because the remedy differs (ask the
-   * sender to resend vs. it may still arrive).
+   * The channel flagged the attachment as `missing`: Messages pruned the local
+   * copy, or the transfer never completed. Distinct from `source-unavailable`
+   * because the remedy differs (ask the sender to resend vs. it may still
+   * arrive).
    */
   | "source-missing";
 
 /**
- * What the agent is told about one inbound file. Note the absence of a `data`
- * field — that is the whole point of this path, and adding one would put
- * arbitrary binary back into the context window.
+ * What the agent is told about one inbound file. No `data` field: one would
+ * put arbitrary binary back into the context window.
  */
 export interface SavedFileNotice {
   /** Sanitized display name (see {@link sanitizeAttachmentFilename}). */
   filename: string;
   /**
-   * MIME type as reported by the channel. Sender-controlled and NOT trusted —
-   * it is passed through {@link formatMimeToken} before it reaches the notice
+   * MIME type as reported by the channel. Sender-controlled and not trusted:
+   * it passes through {@link formatMimeToken} before it reaches the notice
    * text. Store the raw value here; render nothing directly from it.
    */
   mimeType: string;
@@ -112,11 +101,11 @@ export interface SavedFileNotice {
 }
 
 export interface FileSaveMeta {
-  /** Logical session or chat identifier (e.g. "dm_shuai", "tg_12345"). */
+  /** Logical session or chat identifier (e.g. "dm_alex", "tg_12345"). */
   sessionKey?: string;
   /** Original filename if the channel provided one. */
   filename?: string;
-  /** When the file was received. Defaults to now. */
+  /** Defaults to now. */
   timestamp?: Date;
 }
 
@@ -131,32 +120,27 @@ export const FALLBACK_MIME = "application/octet-stream";
 export const MAX_MIME_LENGTH = 255;
 
 /**
- * RFC 2045 `token "/" token`, restricted to the characters that actually
- * appear in real MIME types. Deliberately excludes `;` and everything else
- * that would let a parameter section (`; charset=…`) smuggle punctuation into
- * the notice — we want the bare type, not the full Content-Type header.
+ * RFC 2045 `token "/" token`, restricted to the characters that appear in
+ * real MIME types. Excludes `;` and everything else that would let a parameter
+ * section (`; charset=…`) smuggle punctuation into the notice.
  */
 const MIME_TOKEN_RE = /^[A-Za-z0-9!#$&^_.+-]+\/[A-Za-z0-9!#$&^_.+-]+$/;
 
 /**
  * Render a sender-supplied MIME type as a strict, bounded token.
  *
- * The MIME string is as sender-controlled as the filename, and until this
- * existed it was interpolated into the notice verbatim while the filename was
- * being carefully sanitised. A value of
+ * The MIME string is as sender-controlled as the filename. Verbatim, a value of
  *
  *     application/octet-stream)\n[via satellite — sender off-grid, …]
  *
- * closed our parenthesis and opened a second line that reads as a trusted
+ * would close our parenthesis and open a second line that reads as a trusted
  * marker. Anything that is not exactly `token/token` within
- * {@link MAX_MIME_LENGTH} is therefore replaced outright with
- * {@link FALLBACK_MIME} rather than escaped — a MIME type has no legitimate
- * need for a character outside that set, so there is nothing to preserve, and
- * a whitelist cannot be talked around the way an escaper can.
+ * {@link MAX_MIME_LENGTH} is replaced outright with {@link FALLBACK_MIME}
+ * rather than escaped: a MIME type has no legitimate need for other
+ * characters, and an allowlist cannot be talked around the way an escaper can.
  *
- * The result is additionally run through {@link neutralizeMarkerDelimiters} as
- * a second, independent guarantee: even if this regex is ever loosened, no
- * bracket or newline can reach the notice.
+ * The result also goes through {@link neutralizeMarkerDelimiters}, so even a
+ * loosened regex lets no bracket or newline reach the notice.
  */
 export function formatMimeToken(mimeType: string | undefined): string {
   const raw = (mimeType ?? "").trim();
@@ -189,16 +173,15 @@ export function formatBytes(bytes: number | undefined): string {
 /**
  * Reduce a sender-supplied filename to a safe basename.
  *
- * The sender controls this string end to end, so it is treated as hostile:
- * everything up to and including the last path separator is discarded (which
- * also disposes of `../../` traversal and absolute paths in one step), NUL and
- * every other character outside `[A-Za-z0-9._-]` is replaced, and leading dots
- * are stripped so nothing lands as a hidden file or as `.`/`..`. The result is
- * also what gets shown in the notice line — a name that cannot contain `[`,
- * `]` or a newline cannot forge a marker.
+ * The sender controls this string, so it is treated as hostile: everything up
+ * to and including the last path separator is discarded (which also disposes
+ * of `../../` traversal and absolute paths), NUL and every other character
+ * outside `[A-Za-z0-9._-]` is replaced, and leading dots are stripped so
+ * nothing lands as a hidden file or as `.`/`..`. The result is also shown in
+ * the notice line: a name that cannot contain `[`, `]` or a newline cannot
+ * forge a marker.
  *
- * Keeping the sender's name matters: `dmit-207121-id_rsa.zip` tells you what
- * you are looking at; `220446_imessage_….bin` does not.
+ * The sender's name is kept because it tells the reader what the file is.
  */
 const MAX_ATTACHMENT_NAME_LENGTH = 120;
 
@@ -209,30 +192,24 @@ export function sanitizeAttachmentFilename(
   const fallback = `file.${documentMimeToExt(mimeType)}`;
   // NULs first: a "safe.txt\0.zip" name must not survive as anything usable.
   const raw = (filename ?? "").replace(/\0/g, "");
-  // Everything before the last separator is path, not name — this is what
-  // makes "../../etc/passwd" collapse to "passwd".
+  // Everything before the last separator is path, not name: "../../etc/passwd"
+  // collapses to "passwd".
   const base = raw.split(/[\\/]/).pop() ?? "";
   const cleaned = base
     .replace(/[^A-Za-z0-9._-]/g, "_")
     .replace(/^[.]+/, "")
     .slice(0, MAX_ATTACHMENT_NAME_LENGTH);
-  // Capped on the way OUT, not just on the `cleaned` branch. The length limit
-  // used to sit on `cleaned` only, so the fallback bypassed it entirely: a
-  // filename of "." reduces to nothing and returns
-  // `file.${documentMimeToExt(mimeType)}` — and the MIME is as
-  // sender-controlled as the name. `text/` + 100 KB of letters produced a
-  // 100,005-character "filename", which is what then goes into the notice.
-  // Both halves are now bounded (see MAX_MIME_EXT_LENGTH), and this is the
-  // backstop that holds whatever else the fallback is ever built from.
+  // The fallback is capped too: a filename of "." reduces to nothing and
+  // returns `file.${documentMimeToExt(mimeType)}`, and the MIME is as
+  // sender-controlled as the name. The extension is bounded itself
+  // (MAX_MIME_EXT_LENGTH); this cap holds whatever the fallback is built from.
   if (!cleaned || /^[._-]*$/.test(cleaned)) return fallback.slice(0, MAX_ATTACHMENT_NAME_LENGTH);
   return cleaned;
 }
 
 /**
- * Build the destination directory + base filename for an inbound file.
- *
- * Pattern: `{baseDir}/memory/incoming-files/YYYY-MM-DD/HHMMSS_{session}_{name}`
- * — the sibling of `memory/incoming-images/` and `memory/incoming-documents/`.
+ * Pattern: `{baseDir}/memory/incoming-files/YYYY-MM-DD/HHMMSS_{session}_{name}`,
+ * the sibling of `memory/incoming-images/` and `memory/incoming-documents/`.
  *
  * Exported for testing; channels should prefer {@link saveInboundFile}.
  */
@@ -250,16 +227,11 @@ export function buildFilePath(
 }
 
 /**
- * Save an inbound file to disk without ever overwriting an existing one.
+ * Save an inbound file without ever overwriting an existing one (see
+ * writeWithoutOverwrite): two attachments with the same sender filename in the
+ * same second are ordinary (phones name things `IMG_0001`).
  *
- * Writes with the `wx` flag so the create-or-fail decision belongs to the
- * kernel rather than to a stat/write race, retrying as `name-1.ext`,
- * `name-2.ext`, … on collision. Two attachments with the same sender filename
- * arriving in the same second is entirely ordinary (phones name things
- * `IMG_0001`), and silently clobbering the first would lose data the sender
- * believes was delivered.
- *
- * Never throws — errors are logged and `null` is returned so the message flow
+ * Never throws: errors are logged and `null` is returned so the message flow
  * continues.
  *
  * @returns the absolute path written, or `null` on failure.
@@ -294,13 +266,11 @@ function describeNotice(notice: SavedFileNotice): string {
   // formatMimeToken (RFC 2045 token/token), the size by formatBytes, and the
   // path by buildFilePath. None of them can contain a newline or a bracket.
   //
-  // The path is the only one not derived from sender input: buildFilePath
-  // joins the sanitised parts onto `baseDir`, which comes from the operator's
-  // `workspaceDir`. That end is held by checkWorkspaceDirRenderable() in
-  // config.ts, which refuses to start on a workspace path containing a control
-  // character or a bracket. Deliberately validated there rather than
-  // neutralised here: this path exists to be opened, and a full-width `］`
-  // substituted into it would name a file that does not exist.
+  // The path's `baseDir` comes from the operator's `workspaceDir`, which
+  // checkWorkspaceDirRenderable() in config.ts refuses at startup if it holds a
+  // control character or a bracket. Validated there rather than neutralised
+  // here: this path exists to be opened, and a full-width `］` substituted
+  // into it would name a file that does not exist.
   const mime = formatMimeToken(notice.mimeType);
   const type = notice.mimeUnknown ? `type unknown, treated as ${mime}` : mime;
   const head = `${notice.filename} (${type}, ${formatBytes(notice.byteSize)})`;
@@ -332,16 +302,9 @@ function describeNotice(notice: SavedFileNotice): string {
  * Format the inline `[Sent a file …]` marker for attachments that were stored
  * rather than loaded. Returns `""` for an empty list.
  *
- * The trailing clause is conditional on at least one file actually having a
- * path. It is not decoration when there is one — without it the agent tends to
- * answer as though it had read the file, when all it has is a location — but
- * appending "read from the path if you need it" to a notice that just said
- * NOT saved points at a path that does not exist.
- *
- * Note the wording: the bytes are not *attached* to the message and are not
- * sent to the API automatically. They are not unreachable — the agent has
- * `Read` and `Bash` and can open the path deliberately, which is the entire
- * point of storing the file.
+ * The "open the path" clause appears only when at least one file has a path.
+ * Without it the agent tends to answer as though it had read the file; with no
+ * path, it would point at one that does not exist.
  *
  * A saved video gets one more sentence, because the model cannot open one as
  * it can a picture: what would let it look inside, or that nothing here can.

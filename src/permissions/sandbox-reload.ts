@@ -10,12 +10,13 @@ import { log } from "../logger.js";
 export type PolicyReloadNotice = { kind: "refused"; problems: string[] } | { kind: "restart"; groups: string[] };
 
 /**
- * `groupPolicies`, `groupSandbox` and the older `groupShellAllowlist`, followed in config.json
- * while Tomo runs: an edit by hand applies from the group's next tool call,
- * in either direction, instead of at the next restart (#1003).
+ * `groupPolicies`, `groupSandbox` and the older `groupShellAllowlist`,
+ * followed in config.json while Tomo runs: an edit by hand applies from the
+ * group's next tool call, in either direction, instead of at the next restart.
  *
- * Only these three settings. `groupFullAccess` (and preset `owner`, which is added to it at the start) decides a session's prompt and
- * tools when it is built, so it stays a restart setting, like the rest.
+ * Only these three settings. `groupFullAccess` (and preset `owner`, which is
+ * added to it at the start) decides a session's prompt and tools when it is
+ * built, so it stays a restart setting, like the rest.
  *
  * A file that is missing, unreadable, half written or holds an invalid value
  * is not an empty one: what is in force stays, and the log says so. The
@@ -132,7 +133,7 @@ export class GroupSandboxReload {
     this.live.groupPolicies = policies.policies;
     // Compared with who this run treats as the owner, not with the last look: a
     // grant may have loaded this file already. The older list by itself says
-    // nothing here, as it never has.
+    // nothing here.
     const owners = ownerPolicyGroups(policies.policies);
     const listed = Array.isArray(file.groupFullAccess) ? file.groupFullAccess as unknown[] : [];
     const running = this.live.groupFullAccess ?? [];

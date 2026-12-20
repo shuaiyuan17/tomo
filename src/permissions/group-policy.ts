@@ -5,23 +5,23 @@ import { MAX_DAILY_USD, policySettings, type PolicyOutside, type PolicyShell } f
 import { resolveModelName } from "../models.js";
 
 /**
- * One resolved policy per group (#1028): the ONE reader of the settings
- * that say what a group may do: `groupPolicies`, and the three older ones
- * (`groupSandbox`, `groupShellAllowlist`, `groupFullAccess`). Everything that enforces or
- * composes asks the policy; nothing else looks at the settings. (What stays:
- * the files that validate, reload and write them, and the grant records in
- * `groupSandbox`, which are not access.)
+ * One resolved policy per group: the one reader of the settings that say what
+ * a group may do: `groupPolicies`, and the three older ones (`groupSandbox`,
+ * `groupShellAllowlist`, `groupFullAccess`). Everything that enforces or
+ * composes asks the policy; nothing else looks at the settings, except the
+ * files that validate, reload and write them, and the grant records in
+ * `groupSandbox`, which are not access.
  *
  * Plain data, JSON-safe: a UI can be handed it as it is.
  *
- * RESOLVED ON EVERY QUESTION, NEVER KEPT. The settings take effect at
- * different times: `groupPolicies`, `groupSandbox` and `groupShellAllowlist` from the next
- * tool call (permissions/sandbox-reload.ts changes the live config object;
- * `Agent.barredGroupAccess` has it look at the file first), `groupFullAccess`
- * at the next start (the groups `groupPolicies` gives preset `owner` are added
- * to it when config.ts reads the file, and at no other time). Each policy is built from the config in memory, so both
- * hold without this module knowing about either; a kept policy would freeze
- * the first two.
+ * Resolved on every question, never kept. The settings take effect at
+ * different times: `groupPolicies`, `groupSandbox` and `groupShellAllowlist`
+ * from the next tool call (permissions/sandbox-reload.ts changes the live
+ * config object; `Agent.barredGroupAccess` has it look at the file first),
+ * `groupFullAccess` at the next start (the groups `groupPolicies` gives preset
+ * `owner` are added to it when config.ts reads the file, and at no other
+ * time). Each policy is built from the config in memory, so both hold without
+ * this module knowing about either; a kept policy would freeze the first two.
  *
  * ## What each setting translates to
  *
@@ -75,7 +75,7 @@ import { resolveModelName } from "../models.js";
  * ## A group's tasks
  *
  * A task is judged under its own `task:` key, which no group setting names.
- * Its parent group's `own.ownerEquivalent` passes to it (`Agent.taskScopeIsGroup`).
+ * Its parent group's `own.ownerEquivalent` passes to it (`SessionAccess.taskScopeIsGroup`).
  * Otherwise it gets {@link taskAccess}: the parent's `barred` access, MCP
  * servers aside, while the parent has `subsessions` on (it is the group's own
  * chat that starts its tasks then, and a task may do what that chat may, no
@@ -150,7 +150,7 @@ interface GroupAccess {
 
 /** {@link GroupAccess.memory}. */
 export interface MemoryView { visible: "all" | readonly string[]; core: boolean }
-/** What every group saw before `memory` was a setting. */
+/** Every folder and MEMORY.md: the view without a `memory` setting. */
 const ALL_MEMORY: MemoryView = Object.freeze({ visible: "all", core: true });
 
 /** What all of `views` see: the folders each one names, MEMORY.md when each has it. */
@@ -289,7 +289,7 @@ export function taskAccess(parentKey: string, settings: GroupPolicySettings): Ba
 
 /** {@link groupSpending}. */
 export interface GroupSpending {
-  /** Its daily cap in US dollars (list-price estimate); undefined: none, as before. 0: nothing may be spent. */
+  /** Its daily cap in US dollars (list-price estimate); undefined: no cap. 0: nothing may be spent. */
   dailyUsd?: number;
   /** The model it runs on unless `/model` was set in it; undefined: the default. */
   model?: string;

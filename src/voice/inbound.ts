@@ -3,7 +3,7 @@ import { neutralizeMarkerDelimiters } from "../channels/text-utils.js";
 import type { SpeechEngine } from "./speech.js";
 
 /**
- * INBOUND VOICE MESSAGES: transcribed on this Mac, the text handed to the
+ * Inbound voice messages: transcribed on this Mac, the text handed to the
  * model beside the audio file's own notice.
  *
  * The model sees, for an iMessage voice note:
@@ -12,15 +12,13 @@ import type { SpeechEngine } from "./speech.js";
  *   [Voice message, transcribed on-device (zh-CN, may contain recognition errors): "我来试试给你发一段语音"]
  *
  * One bracketed line of the harness's own, so it never reads as words the
- * sender typed: whatever they typed (a caption) follows the markers as it
- * always has. The recognized text is the sender's, so it goes through
+ * sender typed: whatever they typed (a caption) follows the markers. The recognized text is the sender's, so it goes through
  * `neutralizeMarkerDelimiters` like any sender text inside a marker: it can
  * not close the bracket or start a line of its own.
  *
  * A failure (no helper on this machine, the language's model not downloaded
  * in time, a format Core Audio cannot open, a timeout) yields no marker at
- * all: the message keeps the file notice it always had, and the failure is
- * logged. A voice message is never held back or dropped for its transcript.
+ * all: the message keeps its file notice, and the failure is logged. A voice message is never held back or dropped for its transcript.
  */
 
 /** A recognized voice message. */

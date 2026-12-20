@@ -29,7 +29,7 @@ export interface VoiceSettingsDeps {
   voice: { language: string };
   /** Default: ~/.tomo/config.json. */
   configPath?: string;
-  /** SpeechTranscriber.supportedLocales; null when on-device speech is not available. */
+  /** `SpeechEngine.supportedLocales`; null when on-device speech is not available. */
   locales(): Promise<string[] | null>;
   /** Copy config.json aside before it is rewritten (default: the config backup /model uses too). */
   backup?: () => void;

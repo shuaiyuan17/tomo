@@ -63,8 +63,8 @@ describe("the UI words the agent by name", () => {
     expect(requestLabels("Claw").running).toBe("Claw is working…");
     expect(requestLabels("Claw").unknown).toContain("Claw may already have acted");
     // The running words are spoken (to a screen reader), not shown: see composerStatusSpoken.
-    expect(composerStatusSpoken({ activity: TYPING_ACTIVITY, note: { text: "", at: "" }, latest: undefined, settled: null, agent: "Claw" })).toBe("Claw is working…");
-    expect(composerStatusSpoken({ activity: undefined, note: { text: "", at: "" }, latest: { requestId: "r", state: "running" }, settled: null })).toBe("Tomo is working…");
+    expect(composerStatusSpoken({ activity: TYPING_ACTIVITY, note: { text: null, at: "" }, latest: undefined, settled: null, agent: "Claw" })).toBe("Claw is working…");
+    expect(composerStatusSpoken({ activity: undefined, note: { text: null, at: "" }, latest: { requestId: "r", state: "running" }, settled: null })).toBe("Tomo is working…");
   });
   it("an older daemon without agentName, or a blank one, reads Tomo", () => {
     expect(agentNameOf(undefined)).toBe("Tomo");

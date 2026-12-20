@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { isListedProviderModel, isProviderModelId, OPENCODE_RUNTIME_OFF, parseModelRef, type OpencodeRuntimeConfig } from "../src/runtime/model-ref.js";
 import { chooseRuntime, type RuntimeChoiceInput } from "../src/runtime/select.js";
 import { resolveModelName } from "../src/models.js";
-import { validateTaskModel } from "../src/agent/subsessions/service.js";
+import { validateTaskModel } from "../src/agent/subsessions/spawn-admission.js";
 
 const OWNER = "dm:alex";
 const GPT = "openai/gpt-6.1-sol";

@@ -162,25 +162,6 @@ vi.mock("../src/agent/live-session.js", () => {
   }
   return {
     LiveSession: FakeLiveSession,
-    QUERY_TIMEOUT_ERROR_PREFIX: "Query timed out after",
-    STEER_MERGED: "",
-    DELIVERY_TIMEOUT_MS: 60_000,
-    TurnInterruptedError: class TurnInterruptedError extends Error {
-      constructor(message = "Turn stopped by /rewind.") {
-        super(message);
-        this.name = "TurnInterruptedError";
-      }
-    },
-    SdkResultError: class SdkResultError extends Error {
-      constructor(message: string, readonly subtype: string, readonly errors: string[] = [], readonly numTurns?: number, readonly apiError?: { kind: string; nothingRan: boolean }) {
-        super(message);
-        this.name = "SdkResultError";
-      }
-      get isResumeMissing(): boolean {
-        return this.subtype === "error_during_execution" && this.numTurns === 0
-          && this.errors.length > 0 && this.errors.every((e) => e.includes("No conversation found"));
-      }
-    },
   };
 });
 
@@ -226,10 +207,12 @@ afterAll(async () => {
   const { rmSync } = await import("node:fs");
   rmSync(mockConfig.sdkSessionsDir, { recursive: true, force: true });
 });
-const { LiveSessionManager, SKILLS_RELOAD_WAIT_MS, PROMPT_VARIANT_SWITCH_WAIT_MS, PROMPT_VARIANT_SWITCH_POLL_MS, IDLE_REAP_SWEEP_MS, IDLE_REAP_CLOSE_WAIT_MS, SDK_CLI_KILL_MS, SHUTDOWN_FLUSH_TIMEOUT_MS, SHUTDOWN_NOT_PROCESSED, PROMPT_RETIRE_BACKGROUND_WAIT_MS, TASK_REPORT_WAIT_MS } = await import("../src/agent/live-session-manager.js");
+const { LiveSessionManager, PROMPT_VARIANT_SWITCH_WAIT_MS, PROMPT_VARIANT_SWITCH_POLL_MS, IDLE_REAP_SWEEP_MS, IDLE_REAP_CLOSE_WAIT_MS, SDK_CLI_KILL_MS, SHUTDOWN_FLUSH_TIMEOUT_MS } = await import("../src/agent/live-session-manager.js");
+const { SKILLS_RELOAD_WAIT_MS } = await import("../src/agent/session-skills.js");
+const { SHUTDOWN_NOT_PROCESSED } = await import("../src/agent/block-transcript.js");
+const { PROMPT_RETIRE_BACKGROUND_WAIT_MS, TASK_REPORT_WAIT_MS } = await import("../src/agent/prompt-retirement.js");
 const { log } = await import("../src/logger.js");
-const { SdkResultError } = await import("../src/agent/live-session.js");
-const { SharedPromptUnavailableError, SteerDeclinedError } = await import("../src/agent/sdk-result.js");
+const { SdkResultError, SharedPromptUnavailableError, SteerDeclinedError } = await import("../src/agent/sdk-result.js");
 type Deps = ConstructorParameters<typeof LiveSessionManager>[0];
 
 function makeDeps(overrides: Partial<Deps> = {}): Deps {
@@ -2458,7 +2441,6 @@ describe("LiveSessionManager.runWithRetry", () => {
   });
 
   it("records a turn that ended on an SDK error result, then rethrows without retrying", async () => {
-    const { SdkResultError } = await import("../src/agent/live-session.js");
     const deps = makeDeps();
     const manager = new LiveSessionManager(deps);
     mockState.sendImpl = async (_prompt, session) => {
@@ -2478,7 +2460,6 @@ describe("LiveSessionManager.runWithRetry", () => {
   });
 
   it("records a retry attempt that ends on an SDK error result", async () => {
-    const { SdkResultError } = await import("../src/agent/live-session.js");
     const deps = makeDeps();
     const manager = new LiveSessionManager(deps);
     let attempt = 0;

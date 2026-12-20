@@ -16,7 +16,9 @@ import type { OwedHandoff, SessionMessage, UsageBaseline } from "../sessions/typ
 import type { UsageLedgerRow } from "../usage/ledger.js";
 import type { PromptContextLines } from "../workspace/prompt-context-diff.js";
 import type { TurnSender } from "./audience.js";
-import type { McpAuthRefreshOutcome, QueryResult, ReplyContext, TurnRequest } from "./live-session.js";
+import type { McpAuthRefreshOutcome } from "./mcp-auth-refresh.js";
+import type { QueryResult } from "./sdk-result.js";
+import type { ReplyContext, TurnRequest } from "./turn-request.js";
 import type { SessionContext } from "./sdk-options.js";
 import type { SubagentScope } from "./subagent-audiences.js";
 
@@ -296,7 +298,7 @@ export interface LiveSessionManagerDeps {
   handleTurnComplete?(key: string): void;
   /** A compact ran on the session during the turn that just ended. */
   onCompacted?(key: string): void;
-  /** Post-turn context-pressure check (Agent.maybeNudgeCompact). */
+  /** Post-turn context-pressure check (ContextNudger.maybeNudgeCompact). */
   maybeNudgeCompact(key: string, ctx: QueryResult | null): void;
   /**
    * After a turn: is the context full enough (or did the turn end on "Prompt

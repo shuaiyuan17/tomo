@@ -4,7 +4,7 @@ import { log } from "./logger.js";
 import { defaultRuntimePaths } from "./runtime-paths.js";
 import type { Agent } from "./agent.js";
 import { runContinuityScript, type ContinuityScriptConfig } from "./continuity-script.js";
-import { formatTomoEvent } from "./tomo-event.js";
+import { formatTomoEvent, neutralizeTomoEventTags } from "./tomo-event.js";
 import { watchBus } from "./watch/bus.js";
 import { CONTINUITY_DELIVERY_NOTE, DEFAULT_CONTINUITY_INTERVAL_MS } from "./continuity-defaults.js";
 
@@ -137,7 +137,8 @@ export class ContinuityRunner {
 
     const prompt = formatTomoEvent(
       "heartbeat",
-      `It is ${timestamp}.${weatherLine} Read CONTINUITY.md. This is free time — reflect, research, or prepare something useful. ${CONTINUITY_DELIVERY_NOTE}${scriptLine}`,
+      // The weather service's answer and the script's output come from outside.
+      neutralizeTomoEventTags(`It is ${timestamp}.${weatherLine} Read CONTINUITY.md. This is free time — reflect, research, or prepare something useful. ${CONTINUITY_DELIVERY_NOTE}${scriptLine}`),
       { ts: now },
     );
 

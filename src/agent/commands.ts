@@ -19,7 +19,7 @@ import { currentSessionModel, switchSessionModel, type ModelSwitchRefusal, type 
 import { buildSessionCostReport } from "../costs.js";
 import { usageDataDir } from "../usage/dir.js";
 import { log } from "../logger.js";
-import { formatTomoEvent } from "../tomo-event.js";
+import { formatTomoEvent, neutralizeTomoEventTags } from "../tomo-event.js";
 import { PetStore, PetUnreadableError, type PetState } from "../mcp/pet-store.js";
 import { petMoodLabel, petStageLabel } from "../mcp/pet-labels.js";
 import type { ExternalMcpServerStatus, McpLoginStart } from "../mcp/oauth.js";
@@ -128,7 +128,7 @@ export class ChatCommandHandler {
 
   async handle(channel: Channel, command: string, chatId: string, senderName: string, args?: string, senderId?: string): Promise<void> {
     const t = ownerT("commands");
-    // The same admission as inbound messages (Agent.enqueueMessage), checked
+    // The same admission as inbound messages (InboundDispatcher.enqueueMessage), checked
     // before resolving so a disallowed chat cannot touch routing state, and
     // silent: chats outside the allowlist never get a reply.
     if (!this.deps.router.isAllowed(channel.name, chatId)) {
@@ -523,7 +523,8 @@ export class ChatCommandHandler {
       return;
     }
 
-    const groupLabel = this.deps.sessions.getEntry(rawKey)?.chatTitle ?? rawKey;
+    // A group's title is its members' words, and goes into the notes below.
+    const groupLabel = neutralizeTomoEventTags(this.deps.sessions.getEntry(rawKey)?.chatTitle ?? rawKey);
 
     if (command === "dismiss") {
       const summoned = this.deps.router.getSummonedIdentity(channel.name, chatId);

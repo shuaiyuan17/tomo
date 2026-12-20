@@ -111,6 +111,27 @@ describe("shutdown does not silently drop inbound messages", () => {
     expect(accepted).toBe(false);
   });
 
+  it("is not held by task backends that never end, and lands the ledger before the doorbell and teardown", async () => {
+    resetConfig({ imessageInboundSettleMs: 80 });
+    const agent = new Agent();
+    const channel = new MockChannel("imessage");
+    agent.addChannel(channel);
+    await agent.start();
+    agent["subsessionWiring"].stopBackends = () => new Promise<void>(() => {});
+    // The steps' deadlines as 20 ms: what matters is that each one is bounded and in what order they run.
+    type Step = (label: string, timeoutMs: number, run: () => Promise<unknown>) => Promise<void>;
+    const steps = agent as unknown as { boundedShutdownStep: Step };
+    const bounded = steps.boundedShutdownStep.bind(agent);
+    const labels: string[] = [];
+    steps.boundedShutdownStep = (label, _timeoutMs, run) => { labels.push(label); return bounded(label, 20, run); };
+
+    await agent.stop();
+
+    expect(labels).toContain("task backends");
+    expect(labels.indexOf("usage ledger")).toBeLessThan(labels.indexOf("doorbell"));
+    expect(labels.indexOf("doorbell")).toBeLessThan(labels.indexOf("channel teardown"));
+  });
+
   it("leaves an ordinary stop with an empty batcher unchanged", async () => {
     resetConfig({ imessageInboundSettleMs: 80 });
     const agent = new Agent();

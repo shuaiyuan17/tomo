@@ -103,8 +103,6 @@ vi.mock("node:fs", async (importOriginal) =>
   (await import("./helpers/sandbox-exec.js")).fsWithSandboxPresence(await importOriginal()));
 vi.mock("../src/config.js", () => ({
   config: { workspaceDir: fx.ws, tomoHome: fx.tomoHome, sessionsDir: join(fx.tomoHome, "data", "sessions") },
-  // Its own copy of the constant (src/config.ts): the profile gate of the whole-list runs reads it.
-  RESERVED_AGENT_TYPE: "(unknown)",
 }));
 vi.mock("../src/workspace/index.js", () => ({
   MEMORY_DIR: join(fx.ws, "memory"),

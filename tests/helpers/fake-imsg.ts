@@ -126,11 +126,11 @@ export const CAPS_ALL: ImsgCapabilities = {
 };
 
 /** Every message arrived over iMessage. */
-const IMESSAGE_SERVICE_LOOKUP: ServiceLookup = { serviceForGuid: () => "iMessage", close: () => {} };
+const IMESSAGE_SERVICE_LOOKUP: ServiceLookup = { serviceForGuid: () => "iMessage", isUnreadable: () => false, close: () => {} };
 
-/** A lookup answering from a guid → `message.service` map; unknown guids are unresolved. */
-export function serviceLookupOf(services: Record<string, string>): ServiceLookup {
-  return { serviceForGuid: (guid) => services[guid], close: () => {} };
+/** A lookup answering from a guid → `message.service` map; unknown guids are unresolved. `unreadable` says whether chat.db is reported unreadable. */
+export function serviceLookupOf(services: Record<string, string>, unreadable: () => boolean = () => false): ServiceLookup {
+  return { serviceForGuid: (guid) => services[guid], isUnreadable: unreadable, close: () => {} };
 }
 
 export function makeChannel(options: {

@@ -127,7 +127,7 @@ describe("normalizeImessageHandle", () => {
     expect(normalizeImessageHandle(input)).toBe(expected);
   });
 
-  it("never matches across countries: a bare number is not its +-prefixed twin (Sweden regression)", () => {
+  it("never matches across countries: a bare number is not its +-prefixed twin", () => {
     // Binding "4695550123" must not admit Sweden's +46 95 550 123.
     expect(imessageHandlesMatch("4695550123", "+4695550123")).toBe(false);
     expect(imessageHandlesMatch("4695550123", "any;-;+4695550123")).toBe(false);

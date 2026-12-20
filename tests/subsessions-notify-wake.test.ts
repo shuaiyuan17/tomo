@@ -1,6 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NOTIFY_WAKE_WINDOW_MS, NotifyWakeLimiter } from "../src/agent/subsessions/notify-wake.js";
-import { NOTIFY_WAKE_WINDOW_MS as FROM_SERVICE } from "../src/agent/subsessions/service.js";
 
 /** A message note on the owning session's queue, named as messageNoteNameOf reads it. */
 const note = (name: string) => `<tomo-event type="subsession-message" name="${name}">news</tomo-event>`;
@@ -25,10 +24,6 @@ const task = { id: "s1", parentKey: "dm:owner" };
 describe("NotifyWakeLimiter", () => {
   beforeEach(() => { vi.useFakeTimers(); vi.setSystemTime(new Date("2026-12-01T10:00:00Z")); });
   afterEach(() => { vi.useRealTimers(); });
-
-  it("is the window the service exports", () => {
-    expect(FROM_SERVICE).toBe(NOTIFY_WAKE_WINDOW_MS);
-  });
 
   it("wakes at once for the first message, holds the next ones to the window's end, then wakes once for them", () => {
     const h = harness();

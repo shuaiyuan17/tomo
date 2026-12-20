@@ -7,7 +7,7 @@ const zone = process.env.TZ;
 beforeAll(() => { process.env.TZ = "America/Los_Angeles"; });
 afterAll(() => { process.env.TZ = zone; });
 
-const item = (kind: ShelfKind, name = kind) => ({ kind, name });
+const item = (kind: ShelfKind, name: string = kind) => ({ kind, name });
 
 describe("shelf categories", () => {
   it("files every kind under its chip", () => {

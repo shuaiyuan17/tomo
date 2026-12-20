@@ -43,6 +43,7 @@ export const notices = {
   previousRunKilled: "⚠️ Tomo 上次没有正常退出（进程被强行结束，或者 Mac 断电了），刚刚重新启动。当时手上的事可能没做完；详情见 `tomo status`。",
   imsgLaneBlocked: "⚠️ iMessage 一直拒绝发送（imsg rpc 错误 -32004，mutation lane blocked）。Tomo 在过去 {{minutes}} 分钟里已重启 imsg rpc 进程 {{restarts}} 次，现在暂停重启，在它恢复之前 iMessage 的回复可能会失败。可以先看看 `imsg status`；重启 Messages.app 或 Tomo 通常能解决。",
   imsgMessageSkipped: "⚠️ {{sender}} 在 {{at}} 发的一条 iMessage 一直处理失败，为了不挡住后面的消息，我跳过了它，可能没有处理。麻烦去“信息”里看一眼，需要回的话告诉我。",
+  imsgChatDbUnreadable: "⚠️ 我读不到收到的 iMessage：“信息”的数据库（chat.db）打不开。通常是运行 Tomo 的那个 App 没有“完全磁盘访问权限”（系统设置 → 隐私与安全性 → 完全磁盘访问权限）。我每分钟会重试一次，修好之后不用重启。在那之前发给我的 iMessage 都不会有回复，几分钟后还读不到的会被跳过（我会告诉你是谁发的）。",
   telegramUnreachable: "⚠️ Tomo 连不上 Telegram（网络或 Telegram 出了问题）。其他渠道照常工作，我会在后台继续重试 Telegram；在那边发的消息会等连上之后再处理。",
   telegramTokenRefused: "⚠️ Telegram 不再接受 Tomo 的 bot token（已被撤销或更换）。在你用 `tomo config` 设置新 token 并运行 `tomo restart` 之前，Telegram 都无法使用。",
   mcpDown: "⚠️ MCP 服务器“{{server}}”挂了：连续 {{failures}} 次重连失败。重新连上之前，它的工具都用不了。可以试试 /mcp reconnect {{server}}（或在 web 的 MCP 页面点“重新连接”），或用 /new 开一个新的 session。",

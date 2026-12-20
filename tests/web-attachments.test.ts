@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { documentName, PREVIEW_LIMIT, previewKind, previewText, splitAttachments } from "../web/src/attachments.js";
+import { documentName, PREVIEW_LIMIT, previewKind, previewText, splitAttachments, splitMessage } from "../web/src/attachments.js";
 
 const IMG = "/Users/x/.tomo/workspace/memory/incoming-images/2026-11-14/123533_imessage_any_-__abc12345.png";
 
@@ -49,5 +49,24 @@ describe("attachment markers", () => {
     expect(part).toMatchObject({ kind: "images", more: 10 });
     expect((part as { paths: string[] }).paths).toHaveLength(20);
     expect((part as { missing: number }).missing).toBe(0);
+  });
+});
+
+describe("splitMessage", () => {
+  it("MEDIA:web tokens become thumbnail rows between the text; gone ones are placeholders", () => {
+    const id = "a".repeat(32);
+    expect(splitMessage(`Look:\nMEDIA:web:${id}\nMEDIA:web:gone\nnice`)).toEqual([
+      { kind: "text", text: "Look:" }, { kind: "sent", ids: [id, null] }, { kind: "text", text: "nice" }]);
+    expect(splitMessage("plain text")).toEqual([{ kind: "text", text: "plain text" }]);
+    expect(splitMessage("MEDIA:/tmp/raw-path.png")).toEqual([{ kind: "text", text: "MEDIA:/tmp/raw-path.png" }]);
+  });
+  it("MEDIA:web:file tokens become a row of file cards (name and size); pictures and files keep their own rows", () => {
+    const a = "a".repeat(32), b = "b".repeat(32), c = "c".repeat(32);
+    expect(splitMessage(`The review:\nMEDIA:web:file:${a}:1234:pr636-review.md\nMEDIA:web:file:${b}:9:notes.txt\nMEDIA:web:${c}\ndone`)).toEqual([
+      { kind: "text", text: "The review:" },
+      { kind: "sentFiles", files: [{ id: a, size: 1234, name: "pr636-review.md" }, { id: b, size: 9, name: "notes.txt" }] },
+      { kind: "sent", ids: [c] }, { kind: "text", text: "done" }]);
+    // A name outside the sanitised alphabet is not a token: it stays text.
+    expect(splitMessage(`MEDIA:web:file:${a}:1:<b>.md`)[0]).toMatchObject({ kind: "text" });
   });
 });

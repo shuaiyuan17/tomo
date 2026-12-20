@@ -28,14 +28,14 @@ const SQLITE_STORAGE_CODES = new Set([5, 6, 7, 8, 10, 11, 13, 14, 26]);
 const STORAGE_ERRNOS = new Set(["ENOSPC", "EDQUOT", "EIO", "EROFS", "EMFILE", "ENFILE", "EAGAIN", "EBUSY", "ENOMEM"]);
 
 /**
- * A failure of this Mac's storage (the database busy, the disk full), which
- * says nothing about the row: it would fail any row, and passes. Never counted
+ * A failure of this Mac's storage (the database busy, the disk full, chat.db
+ * shut to Tomo), which says nothing about the row: it would fail any row, and passes. Never counted
  * toward giving up on one.
  */
 function isStorageFailure(err: unknown): boolean {
   for (let e = err, depth = 0; e && typeof e === "object" && depth < 5; e = (e as { cause?: unknown }).cause, depth++) {
     const { name, code, errcode } = e as { name?: unknown; code?: unknown; errcode?: unknown };
-    if (name === "InboxPersistError") return true;
+    if (name === "InboxPersistError" || name === "ChatDbUnreadableError") return true;
     if (typeof errcode === "number" && SQLITE_STORAGE_CODES.has(errcode & 0xff)) return true;
     if (typeof code === "string" && STORAGE_ERRNOS.has(code)) return true;
   }

@@ -2,7 +2,7 @@ import { afterAll, describe, expect, it } from "vitest";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
-import type { AgentProfile } from "../src/config.js";
+import type { AgentProfile } from "../src/config/agent-profiles.js";
 import {
   HARMLESS_REDIRECT_TARGET,
   argumentWords,

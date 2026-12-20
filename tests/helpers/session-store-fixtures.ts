@@ -1,6 +1,7 @@
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { SessionStore, transcriptFileStem } from "../../src/sessions/store.js";
+import { SessionStore } from "../../src/sessions/store.js";
+import { transcriptFileStem } from "../../src/sessions/transcript-names.js";
 
 /**
  * Fixtures for the SessionStore tests (src/sessions/store.ts).

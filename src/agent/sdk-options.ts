@@ -17,13 +17,17 @@ import { groupTempDir } from "./group-temp.js";
 import { isPluginMcpServer, mayUseMcpServer, projectMcpServers } from "./mcp-access.js";
 import { TOMO_INTERNAL_MCP_NAME } from "../mcp/internal-server.js";
 import { canonicalModelId, resolveModelName } from "../models.js";
-import { agentProfileGuardHooks, privateMemoryBarFor, privateMemoryGuardHooks, skillsCanUseTool, todoStoreGuardHooks, type PrivateMemoryBar } from "./permissions.js";
+import { agentProfileGuardHooks } from "./agent-profile-guard.js";
+import { privateMemoryBarFor, privateMemoryGuardHooks, type PrivateMemoryBar } from "./private-memory-guard.js";
+import { skillsCanUseTool } from "./skills-guard.js";
+import { todoStoreGuardHooks } from "./todo-store-guard.js";
 import { TODO_TOOL_NAMES } from "../mcp/todo-tools.js";
 import { MEMORY_TOOL_NAMES } from "../mcp/memory-tools.js";
 import { memoryStoreGuardHooks, type MemoryStoreGuardMode } from "./memory-store-guard.js";
 import { todosDir } from "../todos/store.js";
 import { dbGuardHooks } from "./db-guard.js";
-import type { AgentProfile, EffortLevel } from "../config.js";
+import type { AgentProfile } from "../config/agent-profiles.js";
+import type { EffortLevel } from "../config/models.js";
 import { subsessionMemoryGuardHooks } from "./subsessions/memory-guard.js";
 import { subagentTaskToolGuardHooks } from "./subsessions/subagent-tool-guard.js";
 import { SUBSESSION_TASK_TOOL_NAMES } from "../mcp/subsession-tools.js";
@@ -457,8 +461,21 @@ const ALWAYS_ON_SDK_ENV = {
  */
 const MCP_TOOL_TIMEOUT_MS = 10 * 60_000;
 
+/**
+ * Never below a `passSender` entry's own `timeout`: the CLI bounds an
+ * in-process server (its proxy, sender-proxy.ts) by MCP_TOOL_TIMEOUT, and the
+ * entry's `timeout` reaches only the proxy's own call upstream. Other entries
+ * are handed to the CLI with their `timeout`, which it applies itself.
+ */
+function mcpToolTimeoutMs(): number {
+  const own = Object.values(config.mcpServers ?? {})
+    .filter((entry) => entry.passSender === true)
+    .map((entry) => (entry.server as { timeout?: number }).timeout ?? 0);
+  return Math.max(MCP_TOOL_TIMEOUT_MS, ...own);
+}
+
 function withMcpToolTimeout(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
-  env.MCP_TOOL_TIMEOUT ??= String(MCP_TOOL_TIMEOUT_MS);
+  env.MCP_TOOL_TIMEOUT ??= String(mcpToolTimeoutMs());
   return env;
 }
 

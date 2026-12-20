@@ -2,7 +2,8 @@ import { afterAll, describe, it, expect, beforeEach, afterEach } from "vitest";
 import { appendFileSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { SessionStore, transcriptFileStem } from "../src/sessions/store.js";
+import { SessionStore } from "../src/sessions/store.js";
+import { transcriptFileStem } from "../src/sessions/transcript-names.js";
 import {
   RECALL_FOREIGN_AUDIENCE_REFUSAL, buildRecallTools, formatRecallHits, formatRecallResults,
   type RecallSearchOutcome, type RecallToolDeps,

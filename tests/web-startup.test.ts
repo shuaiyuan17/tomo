@@ -30,6 +30,7 @@ const fixture = await vi.hoisted(async () => {
 const assertChannels = vi.hoisted(() => vi.fn());
 vi.mock("../src/runtime-paths.js", () => ({ defaultRuntimePaths: {
   tomoHome: fixture.root, pidFile: `${fixture.root}/tomo.pid`, watchSocketPath: `${fixture.root}/watch.sock`,
+  ignoredEnvOverrides: [],
 } }));
 vi.mock("../src/config.js", () => ({
   config: { get web() { return { enabled: fixture.enabled, port: 0 }; },

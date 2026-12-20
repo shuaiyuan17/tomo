@@ -77,6 +77,10 @@ concurrency:
   group: opencode-macos-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+# Read the code, nothing more: no job here writes to the repository.
+permissions:
+  contents: read
+
 jobs:
   opencode-contract-macos:
     name: opencode contract (macos-latest)
@@ -85,6 +89,8 @@ jobs:
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:

@@ -10,9 +10,9 @@ import { isAudioAttachment, voiceTranscriptMarkers, type VoiceTranscriber } from
 import { log } from "../logger.js";
 import { splitText, formatReactionMarker, formatReplyContextMarker, isSatelliteService, SATELLITE_MARKER } from "./text-utils.js";
 import { MessageGuidDedupeStore } from "./imessage-dedupe.js";
-import { ChatDbServiceLookup, type ServiceLookup } from "./imsg-satellite.js";
+import { ChatDbServiceLookup, ChatDbUnreadableError, type ServiceLookup } from "./imsg-satellite.js";
 import { isStickerStagingRefusal, stickerStagingDiagnosis } from "./imsg-sticker-staging.js";
-import { normalizeImessageHandle } from "../sessions/keys.js";
+import { isImessageGroupGuid, normalizeImessageHandle } from "../sessions/keys.js";
 import type { ImsgChannelConfig } from "./imsg-channel-config.js";
 import { ImsgAttachmentIntake } from "./imsg-inbound-attachments.js";
 import { DEFAULT_CHAT_DB_PATH, DELIVERY_OUTCOME_UNKNOWN, ImsgRpcClient, ImsgRpcResponseError } from "./imsg-rpc.js";
@@ -195,6 +195,29 @@ export class ImsgChannel implements Channel {
       if (!delivered) log.warn("imsg lane-blocked owner notice was not delivered");
     }, (err: unknown) => {
       log.warn({ err }, "imsg lane-blocked owner notice failed");
+    });
+  }
+
+  /** Whether the owner has been told of this chat.db outage (once per outage, not per row). */
+  private chatDbOutageTold = false;
+
+  /**
+   * chat.db cannot be opened, so no inbound row can be admitted: tell the
+   * owner the cause once, by whatever channel reaches them. Not delivered:
+   * the next row tries again.
+   */
+  private noteChatDbOutage(): void {
+    if (this.chatDbOutageTold || !this.serviceLookup.isUnreadable()) return;
+    const notify = this.ownerNotify;
+    if (!notify) return;
+    this.chatDbOutageTold = true;
+    void notify({ kind: "imsgChatDbUnreadable" }).then((delivered) => {
+      if (delivered) return;
+      log.warn("imsg chat.db-unreadable owner notice was not delivered");
+      this.chatDbOutageTold = false;
+    }, (err: unknown) => {
+      log.warn({ err }, "imsg chat.db-unreadable owner notice failed");
+      this.chatDbOutageTold = false;
     });
   }
 
@@ -1034,7 +1057,14 @@ export class ImsgChannel implements Channel {
     if (data.is_reaction_add !== true) return;
     // Our own tapback coming back from the owner's own address (imsg-self-echo.ts).
     if (this.selfEcho.check({ ...row, text: "" })) return;
-    const origin = this.rowOrigin(row);
+    let origin: RowOrigin | undefined;
+    try {
+      origin = this.rowOrigin(row);
+    } catch (err) {
+      // Unlike a message, a tapback is not replayed for this: it is dropped.
+      log.debug({ err, guid: row.guid }, "Dropped an iMessage tapback whose service is unknown");
+      return;
+    }
     if (!origin) return;
     if (row.guid && this.messageGuidDedupe.checkAndRecord(row.guid)) return;
 
@@ -1423,23 +1453,39 @@ export class ImsgChannel implements Channel {
    * that came another way is dropped (undefined): only the owner's DMs are
    * answered, and the owner writes over iMessage. In a group such a row is
    * kept with no sender id, so it cannot pass as the owner (`/summon`, an
-   * approval). A service chat.db does not give throws: the row replays, and
-   * one that never resolves is skipped and the owner told (handleWatchMessage).
+   * approval). Group or DM goes by the chat GUID alone, as admission does
+   * (OwnerRouter.isAllowed), never by the row's own `is_group`. A service
+   * chat.db does not give throws: the row replays, and one that never
+   * resolves is skipped and the owner told (handleWatchMessage). While
+   * chat.db cannot be opened at all no row is skipped: they wait for it.
    */
-  private rowOrigin(row: ImsgWatchRowFields): { senderId: string | undefined; service: string } | undefined {
+  private rowOrigin(row: ImsgWatchRowFields): RowOrigin | undefined {
     const service = this.serviceLookup.serviceForGuid(row.guid);
-    if (service === undefined) throw new Error(`imsg: chat.db gave no service for message ${row.guid || "(no guid)"}`);
+    if (service === undefined) {
+      if (this.serviceLookup.isUnreadable()) {
+        this.noteChatDbOutage();
+        throw new ChatDbUnreadableError("imsg: chat.db cannot be opened, so no message's service is known");
+      }
+      throw new Error(`imsg: chat.db gave no service for message ${row.guid || "(no guid)"}`);
+    }
+    this.chatDbOutageTold = false;
     if (isImessageService(service)) {
       // Normalized so the same person matches whether the handle is reported
       // as "+1 (415) 555-1234" or "+14155551234" across restarts.
       return { senderId: row.sender ? this.normalizeAddress(row.sender) : undefined, service };
     }
-    if (!row.isGroup) {
+    if (!isImessageGroupGuid(row.chatGuid)) {
       log.info({ chatId: row.chatGuid, service }, "Dropped a direct message that did not arrive over iMessage: its sender cannot be verified");
       return undefined;
     }
     return { senderId: undefined, service };
   }
+}
+
+/** Who an inbound row may speak as, and the service it came over (ImsgChannel.rowOrigin). */
+interface RowOrigin {
+  senderId: string | undefined;
+  service: string;
 }
 
 /** Keep the GUID an imsg send returned, when it returned one. */

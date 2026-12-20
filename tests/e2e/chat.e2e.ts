@@ -12,7 +12,7 @@ import { SessionStore, drainQueue, makeMsg, mockConfig, mockSdk } from "../helpe
 import { agent, browser, channel, page, provider, supervisor, url, useChatPage } from "./chat-harness.js";
 import { webSessionId } from "../../src/web/owner.js";
 import { watchBus } from "../../src/watch/bus.js";
-import { transcriptFileStem } from "../../src/sessions/store.js";
+import { transcriptFileStem } from "../../src/sessions/transcript-names.js";
 import { frames } from "../helpers/motion-frames.js";
 import { settledBox } from "../helpers/e2e-box.js";
 

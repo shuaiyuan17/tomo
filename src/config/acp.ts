@@ -37,7 +37,7 @@ export interface AcpConfig {
  * (Google's `agy acp`): read-only, its arguments and mode fixed
  * (acpFenceProblem); what else fences it is in src/agent/acp/antigravity.ts.
  */
-export const DEFAULT_ACP_AGENTS: Record<string, AcpAgentConfig> = {
+const DEFAULT_ACP_AGENTS: Record<string, AcpAgentConfig> = {
   codex: {
     command: "codex-acp",
     args: [],

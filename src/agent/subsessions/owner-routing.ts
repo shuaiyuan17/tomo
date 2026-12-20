@@ -6,7 +6,8 @@ import { taskIdFromSessionKey, taskSessionKey } from "../../sessions/keys.js";
 import type { DurableInbox } from "../durable-inbox.js";
 import { parseTaskAddress, type TaskAddress } from "./address.js";
 import { taskCommandReply } from "./commands.js";
-import type { OwnerMessageResult, SubsessionService } from "./service.js";
+import type { SubsessionService } from "./service.js";
+import type { OwnerMessageResult } from "./service-types.js";
 
 /** The dedup id an owner message to a sub-session is recorded under (`ownerMessageIds`). */
 export function taskMessageId(channelName: string, message: Pick<IncomingMessage, "id" | "inboxKey">): string {
@@ -18,7 +19,7 @@ export interface TaskOwnerRoutingDeps {
   subsessions(): SubsessionService | undefined;
   router(): Pick<OwnerRouter, "ownerSessionKey" | "resolve">;
   inbox(): DurableInbox | undefined;
-  /** Hand a message on to the session it resolves to (Agent.dispatchInbound). */
+  /** Hand a message on to the session it resolves to (InboundDispatcher.dispatchInbound). */
   dispatchInbound(channel: Channel, message: IncomingMessage, resolution: SessionResolution, inboxId: string | undefined): boolean;
 }
 

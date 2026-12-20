@@ -11,8 +11,7 @@ import { MIXED_AUDIENCE_KEY } from "./audience.js";
 import { groupMcpNotice, groupMcpNoticePath, groupMcpNoticeSettled, settleGroupMcpNotice } from "./group-mcp-notice.js";
 import { isPluginMcpServer, mayUseMcpServer, projectMcpServers } from "./mcp-access.js";
 import { policyModel } from "./model-switch.js";
-import { privateMemoryBarFor } from "./permissions.js";
-import { assessGroupPermission, attachmentBarredFor } from "./private-memory-guard.js";
+import { assessGroupPermission, attachmentBarredFor, privateMemoryBarFor } from "./private-memory-guard.js";
 import type { TurnScope } from "./turn-scope.js";
 
 export interface SessionAccessDeps {

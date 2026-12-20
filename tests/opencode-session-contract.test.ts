@@ -18,7 +18,7 @@ import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { z } from "zod";
 import { renderBlock } from "../src/agent/block-render.js";
-import type { ReplyContext } from "../src/agent/live-session.js";
+import type { ReplyContext } from "../src/agent/turn-request.js";
 import { QUERY_TIMEOUT_ERROR_PREFIX, SdkResultError } from "../src/agent/sdk-result.js";
 import { clearSecretValuesForTests, markRedactionReady, registerSecretValue } from "../src/credentials/redactor.js";
 import { defineTool } from "../src/mcp/define-tool.js";

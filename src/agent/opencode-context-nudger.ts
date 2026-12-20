@@ -5,7 +5,7 @@ import { isTaskSessionKey } from "../sessions/keys.js";
 import { formatTomoEvent } from "../tomo-event.js";
 import type { CronTurnOptions } from "./agent-turn-types.js";
 import { COMPACT_NUDGE_PCT, decideContextNudge, PRUNE_NUDGE_MIN_FRAC, type ContextNudgeLatch } from "./context-nudge.js";
-import type { QueryResult } from "./live-session.js";
+import type { QueryResult } from "./sdk-result.js";
 
 /**
  * The context nudges of a session on OpenCode: the ladder of the Claude

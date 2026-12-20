@@ -3,6 +3,8 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from "node:
 import { homedir, tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { DEFAULT_MODEL } from "../src/models.js";
+import { DEFAULT_SUBSESSIONS } from "../src/config/subsessions.js";
+import { DEFAULT_TODOS } from "../src/todos/limits.js";
 import { voiceReplyAllowed, voiceReplyAlone } from "../src/voice/reply.js";
 import { configLoader, type ConfigModule } from "./helpers/config-loader.js";
 
@@ -804,7 +806,7 @@ describe("metrics", () => {
 
 describe("subsessions", () => {
   it("is on by default, with the design's defaults", async () => {
-    const { config, DEFAULT_SUBSESSIONS } = await load({});
+    const { config } = await load({});
     expect(config.subsessions).toEqual(DEFAULT_SUBSESSIONS);
     expect(config.subsessions.enabled).toBe(true);
     expect(DEFAULT_SUBSESSIONS).toEqual({ enabled: true, maxRunning: 2, maxOpen: 5, maxContextTokens: null, defaultModel: null, mirror: "turn", maxActiveHours: 24, quotaPauseAtPct: 85,
@@ -893,7 +895,7 @@ describe("subsessions", () => {
 
 describe("todos", () => {
   it("defaults every limit", async () => {
-    const { config, DEFAULT_TODOS } = await load({});
+    const { config } = await load({});
     expect(config.todos).toEqual(DEFAULT_TODOS);
     expect(DEFAULT_TODOS).toEqual({
       maxOpen: 30, maxSnoozes: 3, titleMaxChars: 120, nextMaxChars: 200,

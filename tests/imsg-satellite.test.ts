@@ -54,13 +54,15 @@ describe("ChatDbServiceLookup", () => {
     lookup.close();
   });
 
-  it("caches negative (unknown-service) results too", () => {
-    const sqlite = mockSqlite({});
+  it("does not cache a guid it did not find, so a replay finds the row once chat.db has it", () => {
+    const rows: Record<string, string> = {};
+    const sqlite = mockSqlite(rows);
     const lookup = new ChatDbServiceLookup("/fake/chat.db", { loadSqlite: () => sqlite.module });
 
     expect(lookup.serviceForGuid("g-x")).toBeUndefined();
-    expect(lookup.serviceForGuid("g-x")).toBeUndefined();
-    expect(sqlite.gets).toEqual(["g-x"]); // second call served from cache
+    rows["g-x"] = "iMessage";
+    expect(lookup.serviceForGuid("g-x")).toBe("iMessage");
+    expect(sqlite.gets).toEqual(["g-x", "g-x"]);
     lookup.close();
   });
 
@@ -92,13 +94,40 @@ describe("ChatDbServiceLookup", () => {
     lookup.close();
   });
 
-  it("degrades to undefined (never throws) when the database cannot be opened", () => {
+  it("degrades to undefined (never throws) when the database cannot be opened, and says it is unreadable", () => {
     const loadSqlite = vi.fn((): SqliteModule => { throw new Error("no Full Disk Access"); });
     const lookup = new ChatDbServiceLookup("/fake/chat.db", { loadSqlite });
+    expect(lookup.isUnreadable()).toBe(false);
     expect(lookup.serviceForGuid("g-lite")).toBeUndefined();
-    // An error other than busy/locked is sticky: later calls do not retry.
+    expect(lookup.isUnreadable()).toBe(true);
+    lookup.close();
+  });
+
+  it("tries a failed open again once a minute has passed, not before, and recovers without a restart", () => {
+    const sqlite = mockSqlite({ "g-im": "iMessage" });
+    let clock = 1_000_000;
+    let readable = false;
+    const loadSqlite = vi.fn((): SqliteModule => {
+      if (!readable) throw new Error("authorization denied");
+      return sqlite.module;
+    });
+    const lookup = new ChatDbServiceLookup("/fake/chat.db", { loadSqlite, now: () => clock });
+
+    expect(lookup.serviceForGuid("g-im")).toBeUndefined();
+    clock += 59_000;
     expect(lookup.serviceForGuid("g-im")).toBeUndefined();
     expect(loadSqlite).toHaveBeenCalledTimes(1);
+
+    clock += 1_000;
+    expect(lookup.serviceForGuid("g-im")).toBeUndefined();
+    expect(loadSqlite).toHaveBeenCalledTimes(2);
+    expect(lookup.isUnreadable()).toBe(true);
+
+    readable = true;
+    clock += 60_000;
+    expect(lookup.serviceForGuid("g-im")).toBe("iMessage");
+    expect(lookup.isUnreadable()).toBe(false);
+    expect(loadSqlite).toHaveBeenCalledTimes(3);
     lookup.close();
   });
 

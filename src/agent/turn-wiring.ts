@@ -19,7 +19,7 @@ import { MemoryRuns, SKIP_FORCED_COMPACTION } from "../memory/runs.js";
 import { loadPeople, renderParticipantLabels } from "../people.js";
 import type { SessionStore } from "../sessions/index.js";
 import { isDmSessionKey, isGroupSessionKey, isTaskSessionKey, parseRawSessionKey } from "../sessions/keys.js";
-import { formatTomoEvent, markOwnerAudience } from "../tomo-event.js";
+import { formatTomoEvent, markOwnerAudience, neutralizeTomoEventTags } from "../tomo-event.js";
 import type { UsageLedger } from "../usage/ledger.js";
 import type { VoiceReplier } from "../voice/reply.js";
 import { buildIdentityPrompt, promptContextSnapshot } from "../workspace/index.js";
@@ -30,8 +30,9 @@ import type { DeliveryPipeline } from "./delivery-pipeline.js";
 import type { DeliveryRouting } from "./delivery-routing.js";
 import { ForceCompactor, type ForceCompactorDeps } from "./force-compactor.js";
 import type { InterruptedAgentNotices } from "./interrupted-agent-notices.js";
-import { LiveSessionManager, type LiveSessionManagerDeps, type PromptVariantNeed } from "./live-session-manager.js";
-import type { ReplyContext } from "./live-session.js";
+import { LiveSessionManager } from "./live-session-manager.js";
+import { type LiveSessionManagerDeps, type PromptVariantNeed } from "./live-session-manager-deps.js";
+import type { ReplyContext } from "./turn-request.js";
 import type { McpAuthPrompts } from "./mcp-auth-prompts.js";
 import type { OwnerNotices } from "./owner-notices.js";
 import type { PendingNotesQueue } from "./pending-notes-queue.js";
@@ -119,7 +120,7 @@ export function buildTurnRunner(agent: Agent, w: TurnRunnerWiring): TurnRunner {
     // A durable pending note: a reply the owner never got must still be
     // known to the next turn if the daemon restarts first.
     queueDeliveryFailureNote: (sessionKey, note, ownerOnly) => {
-      const event = formatTomoEvent("errors", note, { name: "delivery" });
+      const event = formatTomoEvent("errors", neutralizeTomoEventTags(note), { name: "delivery" });
       w.queuePendingNote(sessionKey, ownerOnly && isDmSessionKey(sessionKey) ? markOwnerAudience(event) : event);
     },
     runWithRetry: (req) => w.runWithRetry(req),

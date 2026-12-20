@@ -39,7 +39,7 @@ import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, onTestFinished } from "vitest";
 import { z } from "zod";
 import { config } from "../src/config.js";
-import type { OpencodeSessionHooks } from "../src/agent/live-session-manager.js";
+import type { OpencodeSessionHooks } from "../src/agent/live-session-manager-deps.js";
 import { buildOpencodeRequest } from "../src/agent/opencode-wiring.js";
 import { opencodeDataDir, opencodeStateDir } from "../src/runtime/opencode/install.js";
 import { resolveGroupPolicy } from "../src/permissions/group-policy.js";

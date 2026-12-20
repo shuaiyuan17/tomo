@@ -1,8 +1,8 @@
 /**
  * Mid-turn outbound delivery: one completed content block, one delivery.
  *
- * No partial-token streaming (that split replies into dozens of messages at
- * newlines), and no delivery held to the end of the turn either (while the
+ * No partial-token streaming (it would split a reply into dozens of messages
+ * at newlines), and no delivery held to the end of the turn either (while the
  * agent waits 20 minutes on a subagent, text it already wrote would sit in a
  * buffer). Each `text` content block ships as soon as the SDK closes it, while
  * the turn is still running. Newlines inside a block stay inside one message.

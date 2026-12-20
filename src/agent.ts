@@ -5,7 +5,7 @@ import type { CompactReservation } from "./lcm/background-gate.js";
 import type { ForceCompactor } from "./agent/force-compactor.js";
 import { config, CONFIG_BACKUP_PATH, CONFIG_PATH, RESTART_REASON_FILE } from "./config.js";
 import type { SessionStore } from "./sessions/index.js";
-import type { TranscriptRecall } from "./sessions/store.js";
+import type { TranscriptRecall } from "./sessions/transcript-search.js";
 import { groupRecallSourcesOf, type RecallGroupSource } from "./mcp/recall-tools.js";
 import type { SessionMessage } from "./sessions/types.js";
 import { isGroupSessionKey, isDmSessionKey, isTaskSessionKey } from "./sessions/keys.js";
@@ -39,7 +39,7 @@ import { log } from "./logger.js";
 import { startChannels } from "./agent/channel-starter.js";
 import type { ChannelHealth } from "./startup-report.js";
 import type { ShellCall } from "./runtime/session.js";
-import type { ReplyContext } from "./agent/live-session.js";
+import type { ReplyContext } from "./agent/turn-request.js";
 import { MIXED_AUDIENCE_KEY, type OwnerTurnMessage, type TurnOrigin, type TurnSender } from "./agent/audience.js";
 import type { InboundItem } from "./agent/inbound-batcher.js";
 import type { RunningAgentsLedger } from "./agent/running-agents-ledger.js";
@@ -58,9 +58,10 @@ import type { RunWithRetryRequest, TurnRunner } from "./agent/turn-runner.js";
 import { buildLiveSessions, buildOpencodeHost, buildSessionRuntime, buildSubsessionWiring, buildTurnRunner } from "./agent/turn-wiring.js";
 import { OwnerErrorNotifier } from "./agent/owner-error-notice.js";
 import type { CredentialBroker } from "./credentials/broker.js";
-import type { LiveSessionManager, PromptVariantNeed } from "./agent/live-session-manager.js";
+import type { LiveSessionManager } from "./agent/live-session-manager.js";
+import type { PromptVariantNeed } from "./agent/live-session-manager-deps.js";
 import type { ProactiveSendService, SendResult, SessionCatalog } from "./agent/proactive-send.js";
-import { formatTomoEvent, isMemoryCheckNote, markOwnerAudience, markOwnerPrivate } from "./tomo-event.js";
+import { formatTomoEvent, isMemoryCheckNote, markOwnerAudience, markOwnerPrivate, neutralizeTomoEventTags } from "./tomo-event.js";
 import { UsageLedger } from "./usage/ledger.js";
 import { usageDataDir } from "./usage/dir.js";
 import { ownerTimeZone } from "./usage/owner-zone.js";
@@ -85,45 +86,18 @@ import type { SessionAccess } from "./agent/session-access.js";
 import type { DeliveryRouting } from "./agent/delivery-routing.js";
 import type { InboundTurns } from "./agent/inbound-turns.js";
 import type { BackgroundTurns } from "./agent/background-turns.js";
-import { InboxPersistError, type InboundDispatcher } from "./agent/inbound-dispatcher.js";
+import type { InboundDispatcher } from "./agent/inbound-dispatcher.js";
 import { buildBrokers, buildProactiveSend, buildRouting } from "./agent/routing-wiring.js";
 import { buildChatCommands, buildMcpAdmin, buildRewinds } from "./agent/command-wiring.js";
 import { buildSessionState, openDurableRecords } from "./agent/state-wiring.js";
 import { channelFaultText, logOwnerNotices, warnIfChannelHasNoOwner } from "./agent/startup-notices.js";
 import { interruptedWebRequestsNote, recordedWebRequests } from "./agent/web-requests.js";
-import { boundedShutdownStep } from "./agent/shutdown-step.js";
+import {
+  ACP_SHUTDOWN_TIMEOUT_MS, CHANNEL_QUIESCE_TIMEOUT_MS, CHANNEL_TEARDOWN_TIMEOUT_MS, MCP_SWEEP_SHUTDOWN_TIMEOUT_MS,
+  OPENCODE_SHUTDOWN_TIMEOUT_MS, REWIND_SHUTDOWN_TIMEOUT_MS, USAGE_LEDGER_SHUTDOWN_TIMEOUT_MS, boundedShutdownStep,
+} from "./agent/shutdown-step.js";
 import { queueWatchChat, watchOverview } from "./agent/watch-chat.js";
 import { buildInboundTurns, buildRecovery } from "./agent/inbound-wiring.js";
-export { InboxPersistError };
-
-export type { SendResult, SessionCatalog } from "./agent/proactive-send.js";
-
-/**
- * Deadlines for the two channel-side shutdown steps. `start.ts` cannot call
- * `process.exit()` until `stop()` resolves, so an unbounded await here is a
- * daemon that will not die: `quiesce` waits on attachment IO and a download,
- * `teardown` on grammY's final `getUpdates` (client timeout 500 s by default).
- */
-const CHANNEL_QUIESCE_TIMEOUT_MS = 10_000;
-/**
- * How long shutdown waits for an in-flight OAuth refresh sweep. A token
- * exchange is one HTTP round-trip; anything slower is a hung endpoint.
- */
-const MCP_SWEEP_SHUTDOWN_TIMEOUT_MS = 3_000;
-/** The channel `teardown` deadline (see `CHANNEL_QUIESCE_TIMEOUT_MS`). */
-const CHANNEL_TEARDOWN_TIMEOUT_MS = 10_000;
-/** How long shutdown waits for queued usage-ledger rows (local appends). */
-const USAGE_LEDGER_SHUTDOWN_TIMEOUT_MS = 2_000;
-/**
- * How long shutdown waits for an aborted /rewind to wind down. Abort is
- * honoured between steps, so this only covers one step already in flight
- * (a fork or transcript read); a stall past it is abandoned, never published.
- */
-const REWIND_SHUTDOWN_TIMEOUT_MS = 3_000;
-/** How long shutdown waits for the OpenCode host to close (its sessions are closed before). */
-const OPENCODE_SHUTDOWN_TIMEOUT_MS = 3_000;
-
-export { MESSAGE_WAKE_RETRY_BASE_MS, MESSAGE_WAKE_RETRY_CAP_MS } from "./agent/subsessions/wakes.js";
 
 export class Agent {
   private channels: Channel[] = [];
@@ -446,7 +420,7 @@ export class Agent {
       if (notice.kind !== "imsgMessageSkipped") return false;
       const owner = this.router.ownerSessionKey();
       // No owner set up: there is nobody to tell, so nothing to wait for.
-      return owner === undefined || this.queuePendingNote(owner, markOwnerAudience(formatTomoEvent("skipped-message", `The owner could not be reached with this; pass it on: ${text}`)));
+      return owner === undefined || this.queuePendingNote(owner, markOwnerAudience(formatTomoEvent("skipped-message", `The owner could not be reached with this; pass it on: ${neutralizeTomoEventTags(text)}`)));
     });
     channel.onCommand((cmd, chatId, senderName, args, senderId) => {
       const run = this.commands.handle(channel, cmd, chatId, senderName, args, senderId);
@@ -1048,7 +1022,7 @@ export class Agent {
     if (restart) {
       const { reason, sessionKey } = restart;
       log.info({ reason, sessionKey }, "Restart reason found, notifying agent");
-      const prompt = formatTomoEvent("restart", `Restarted. Reason: ${reason} ${CONTINUITY_DELIVERY_NOTE}`);
+      const prompt = formatTomoEvent("restart", `Restarted. Reason: ${neutralizeTomoEventTags(reason)} ${CONTINUITY_DELIVERY_NOTE}`);
       const delivery = sessionKey
         ? this.handleRestartForSession(prompt, sessionKey)
         : this.handleContinuity(prompt);
@@ -1088,8 +1062,9 @@ export class Agent {
    * timeout).
    *
    * Hence the nested `finally`s: the recording and the manager stop run even
-   * if quiesce fails, and teardown runs even if they do. Both awaits are
-   * bounded, because `start.ts` cannot exit until this resolves.
+   * if quiesce fails, and teardown runs even if they do. Every await is
+   * bounded (agent/shutdown-step.ts), because `start.ts` cannot exit until
+   * this resolves, and the bounds add up to less than its deadline.
    */
   async stop(): Promise<void> {
     log.info("Shutting down");
@@ -1118,7 +1093,7 @@ export class Agent {
     await this.forceCompactor.stop();
     this.detachRunningAgents?.();
     this.detachRunningAgents = undefined;
-    await this.subsessionWiring.stopBackends();
+    await this.boundedShutdownStep("task backends", ACP_SHUTDOWN_TIMEOUT_MS, () => this.subsessionWiring.stopBackends());
     this.credentialBroker?.shutdown();
     this.permissionBroker.shutdown();
     const sweep = this.maintenance.stop();
@@ -1158,6 +1133,9 @@ export class Agent {
         const opencodeClosing = this.opencodeHost.shutdown();
         if (opencodeClosing) await this.boundedShutdownStep("opencode runtime", OPENCODE_SHUTDOWN_TIMEOUT_MS, () => opencodeClosing);
       } finally {
+        // The last turns' ledger rows are queued writes; let them land
+        // before the doorbell and teardown spend what is left of the deadline.
+        await this.boundedShutdownStep("usage ledger", USAGE_LEDGER_SHUTDOWN_TIMEOUT_MS, () => this.usageLedger.idle());
         // While the chats are still up, after the last turns drained: a
         // message already in the app conversation keeps its ping.
         await this.boundedShutdownStep("doorbell", DOORBELL_SHUTDOWN_TIMEOUT_MS, () => this.doorbell.flush());
@@ -1169,8 +1147,6 @@ export class Agent {
         this.inbox?.close();
         // After teardown, so a DM refused while channels wound down is kept.
         this.ignoredDms?.flushPending();
-        // The last turns' ledger rows are queued writes; let them land.
-        await this.boundedShutdownStep("usage ledger", USAGE_LEDGER_SHUTDOWN_TIMEOUT_MS, () => this.usageLedger.idle());
       }
     }
   }

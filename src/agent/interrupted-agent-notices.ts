@@ -18,7 +18,7 @@ export interface InterruptedAgentNoticesDeps {
   queuePendingNote(sessionKey: string, note: string): boolean;
   /** Run a task on a session's queue (Agent.enqueueForSession). */
   enqueueForSession(sessionKey: string, task: () => Promise<void>): Promise<void>;
-  /** A background turn on a session (Agent.processContinuity). */
+  /** A background turn on a session (BackgroundTurns.processContinuity). */
   processContinuity(prompt: string, key: string, audiences: string[] | undefined, turnKind: OwnerText, usageSource: UsageSource): Promise<void>;
   notifyOwner(text: OwnerText): Promise<boolean>;
 }

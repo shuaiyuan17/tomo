@@ -26,7 +26,7 @@ import { log } from "../../logger.js";
 import { MODEL_ALIASES, normalizeModelId } from "../../models.js";
 import { registerSecretValue, scrubKnownSecrets } from "../../credentials/redactor.js";
 import { CLOUD_TRAITS, type BackendRecord, type BackendTurn, type TaskBackend } from "../subsessions/backend.js";
-import type { TaskTurnOutcome } from "../subsessions/service.js";
+import type { TaskTurnOutcome } from "../subsessions/service-types.js";
 import type { ManagedRemoteState, ManagedRepoState, SubsessionRecord } from "../subsessions/types.js";
 import { createSdkManagedApi, isNotFound, type ManagedApi, type ManagedEvent, type ManagedStream } from "./api.js";
 import type { AgentSpec, ManagedProvisioner } from "./provision.js";

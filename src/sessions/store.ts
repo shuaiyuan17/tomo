@@ -45,11 +45,6 @@ export function getSdkSessionPath(
   return join(sdkSessionsDir, `${sessionId}.jsonl`);
 }
 
-export { RECALL_SCAN_BUDGET, type RecallScanBudget, type TranscriptRecall, type TranscriptRecallHit } from "./transcript-search.js";
-
-export { SessionRegistryReadError } from "./session-registry-file.js";
-export { legacyTranscriptFileStem, transcriptFileStem } from "./transcript-names.js";
-
 export class SessionStore {
   private readonly readOnly: boolean;
   /** Pending prompt notes, in Tomo's database (see PendingNotesStore). */

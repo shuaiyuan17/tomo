@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { describeResultFailure } from "../src/agent/live-session.js";
+import { describeResultFailure } from "../src/agent/sdk-result.js";
 
 /**
  * describeResultFailure must carry `num_turns` onto the error, or a failed

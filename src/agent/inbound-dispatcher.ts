@@ -15,7 +15,7 @@ import type { SessionStore } from "../sessions/index.js";
 import { isDmSessionKey, isGroupSessionKey, isTaskSessionKey } from "../sessions/keys.js";
 import type { PauseStore } from "../sessions/pause-store.js";
 import type { SessionMessage } from "../sessions/types.js";
-import { formatTomoEvent, markOwnerAudience } from "../tomo-event.js";
+import { formatTomoEvent, markOwnerAudience, neutralizeTomoEventTags } from "../tomo-event.js";
 import type { InboxTurnHooks, QueuedInboundWork } from "./agent-turn-types.js";
 import { turnOutcome, type BackgroundTurns } from "./background-turns.js";
 import type { BlockedInboundLog } from "./blocked-inbound-log.js";
@@ -26,7 +26,7 @@ import type { DeliveryRouting } from "./delivery-routing.js";
 import type { DurableInbox } from "./durable-inbox.js";
 import { InboundBatcher, type InboundItem } from "./inbound-batcher.js";
 import type { InboundTurns } from "./inbound-turns.js";
-import { SteerDeclinedError } from "./live-session.js";
+import { SteerDeclinedError } from "./sdk-result.js";
 import type { LiveSessionManager } from "./live-session-manager.js";
 import type { TaskOwnerRouting } from "./subsessions/owner-routing.js";
 import type { TurnScope } from "./turn-scope.js";
@@ -375,7 +375,7 @@ export class InboundDispatcher {
     }
     const noted = this.deps.queuePendingNote(sessionKey, markOwnerAudience(formatTomoEvent(
       "summon-busy",
-      `${count} turn(s) from the group ${label} waited too long for this session and were not run${background.length > 0 ? ` (${background.join("; ")})` : ""}. Nothing reached you for them; a message from the group is in the conversation history. The group was told nothing. ${ownerTold
+      `${count} turn(s) from the group ${neutralizeTomoEventTags(label)} waited too long for this session and were not run${background.length > 0 ? ` (${background.join("; ")})` : ""}. Nothing reached you for them; a message from the group is in the conversation history. The group was told nothing. ${ownerTold
         ? "The owner has been sent a notice about it."
         : "The owner could NOT be told (their chat was unreachable): tell them, with send_message if this turn's own reply is not delivered to them."}`,
     )));

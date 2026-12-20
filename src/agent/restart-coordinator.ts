@@ -10,7 +10,7 @@ import {
   type RestartRequest,
   type RestartRequestDiscard,
 } from "../restart-request.js";
-import type { ReplyContext } from "./live-session.js";
+import type { ReplyContext } from "./turn-request.js";
 
 /** The part of a turn's reply context the coordinator may mark. */
 type RestartInitiator = Pick<ReplyContext, "initiatedRestart">;

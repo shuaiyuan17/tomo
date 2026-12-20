@@ -13,12 +13,12 @@ import {
   isDmSessionKey,
 } from "../sessions/keys.js";
 import { anchorAttachmentPath, extractAttachments, isSilentReply } from "./text-utils.js";
-import { isPrivateAttachmentPath } from "./permissions.js";
+import { isPrivateAttachmentPath } from "./private-memory-guard.js";
 import { DELIVERY_FAILED_MARKER } from "./block-transcript.js";
 import { groupParts, provablyNoPartSent, type DeliverySegment } from "./delivery-pipeline.js";
 import { detectFabricatedMarkers, markFabricatedText, recordFabricatedMarkers } from "./inbound-markers.js";
 import { normalizeSendTarget } from "./send-target.js";
-import { formatTomoEvent } from "../tomo-event.js";
+import { formatTomoEvent, neutralizeTomoEventTags } from "../tomo-event.js";
 
 export type SendResult = { ok: true; note?: string; reacted?: ReactedMessage } | { ok: false; error: string };
 
@@ -407,11 +407,12 @@ export class ProactiveSendService {
       }
     }
 
+    const quoted = neutralizeTomoEventTags(deliveredText);
     const sendNote = formatTomoEvent("direct-send", fromSummoner
-      ? `Tomo from ${summoned}'s main session (dm:${summoned}), summoned into this group at the time, sent the following message here: "${deliveredText}"`
+      ? `Tomo from ${summoned}'s main session (dm:${summoned}), summoned into this group at the time, sent the following message here: "${quoted}"`
       : callerSessionKey === sessionKey
-        ? `You sent the following message to this conversation earlier as a direct send: "${deliveredText}"`
-        : `Tomo from another session sent the following message to this conversation earlier: "${deliveredText}"`);
+        ? `You sent the following message to this conversation earlier as a direct send: "${quoted}"`
+        : `Tomo from another session sent the following message to this conversation earlier: "${quoted}"`);
     this.deps.queuePendingNote(sessionKey, sendNote);
 
     log.info({ sessionKey, channel: replyTarget.channelName, chars: text.length, effect, fabricatedMarkers: fabricated.length || undefined }, "Message sent (direct)");
@@ -475,7 +476,7 @@ export class ProactiveSendService {
 
     const systemMsg = formatTomoEvent(
       "delegate",
-      `From your other conversation, you were asked to: ${request}. Use this conversation's context, tone, and participants to respond appropriately. Reply NO_REPLY if you judge it shouldn't be sent.`,
+      `From your other conversation, you were asked to: ${neutralizeTomoEventTags(request)}. Use this conversation's context, tone, and participants to respond appropriately. Reply NO_REPLY if you judge it shouldn't be sent.`,
     );
 
     // Fire-and-forget: handleCronMessage enqueues per session and runs a

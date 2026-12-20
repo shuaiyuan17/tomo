@@ -55,7 +55,7 @@ export interface IdleCompactConfig {
 export const DEFAULT_IDLE_COMPACT: IdleCompactConfig = { enabled: true, idleMinutes: 55, minTokens: 150_000 };
 
 /** The smallest auto-compact window the CLI accepts (`CLAUDE_CODE_AUTO_COMPACT_WINDOW`). */
-export const MIN_AUTO_COMPACT_WINDOW = 100_000;
+const MIN_AUTO_COMPACT_WINDOW = 100_000;
 
 export const DEFAULT_SUBSESSIONS: SubsessionConfig = {
   enabled: true,

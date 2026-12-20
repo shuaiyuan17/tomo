@@ -7,7 +7,7 @@
  * already said is on the service's TurnInFlight and TurnTally.
  */
 import { log } from "../../logger.js";
-import { formatTomoEvent } from "../../tomo-event.js";
+import { formatTomoEvent, neutralizeTomoEventTags } from "../../tomo-event.js";
 import { type SubsessionStore, type TransitionOptions, type TransitionOutcome } from "./store.js";
 import type { SubsessionEvent } from "./state-machine.js";
 import { type BackendTraits } from "./backend.js";
@@ -345,12 +345,12 @@ export class TaskSpeech {
     const name = ask.note;
     if (name && this.withdrawMessageNote(record.parentKey, (n) => messageNoteNameOf(n) === name)) return;
     this.host.safely(() => {
-      this.deps.queuePendingNote(record.parentKey, formatTomoEvent("subsession-message", [
+      this.deps.queuePendingNote(record.parentKey, formatTomoEvent("subsession-message", neutralizeTomoEventTags([
         `Sub-session ${record.id} ("${record.title}") no longer waits on its question (${why}):`,
         truncate(ask.text, REPORT_NOTE_EXCERPT),
         "",
         "Don't put it to the owner now. If you already did and they answer, you may still pass it on with task_message, as information.",
-      ].join("\n"), { name: `${record.id}:retract-${ask.at}` }));
+      ].join("\n")), { name: `${record.id}:retract-${ask.at}` }));
       // Soon, not with whatever turn comes next: the session may be about to ask.
       this.wakeForMessages(record.parentKey);
     }, "tell the owning session a question no longer stands");

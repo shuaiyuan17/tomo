@@ -25,10 +25,10 @@ vi.mock("node:fs", async (importOriginal) => {
   return { ...orig, writeSync, default: { ...orig, writeSync } };
 });
 
-import { chmodSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, existsSync, mkdtempSync, openSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { backupFileIfExistsSync, writeFileAtomicSync, writeJsonAtomicSync } from "../src/fs-utils.js";
+import { FileReplacedError, backupFileIfExistsSync, pathStillOnInode, refuseIfReplaced, writeFileAtomicSync, writeJsonAtomicSync } from "../src/fs-utils.js";
 
 describe("fs utils", () => {
   it("preserves an existing file mode across atomic writes", () => {
@@ -115,6 +115,48 @@ describe("fs utils", () => {
       expect(existsSync(`${path}.tmp`)).toBe(false);
     } finally {
       Object.assign(shortWrite, { max: 0, failAfter: -1, calls: 0 });
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("a rewrite of a file another writer replaced between the read and the write", () => {
+  it("refuses, leaving the other writer's file and no temp file", () => {
+    const dir = mkdtempSync(join(tmpdir(), "tomo-fs-replaced-"));
+    try {
+      const path = join(dir, "state.json");
+      writeFileSync(path, "read\n");
+      const fd = openSync(path, "r");
+      try {
+        expect(pathStillOnInode(path, fd)).toBe(true);
+        // Another writer publishes its own rewrite (a rename over the path).
+        writeFileSync(join(dir, "other.tmp"), "theirs\n");
+        renameSync(join(dir, "other.tmp"), path);
+        expect(pathStillOnInode(path, fd)).toBe(false);
+        expect(() => writeFileAtomicSync(path, "mine\n", { beforeRename: refuseIfReplaced(path, fd) })).toThrow(FileReplacedError);
+      } finally { closeSync(fd); }
+      expect(readFileSync(path, "utf-8")).toBe("theirs\n");
+      expect(readdirSync(dir)).toEqual(["state.json"]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("goes through when the file is still the one read, and refuses once it is gone", () => {
+    const dir = mkdtempSync(join(tmpdir(), "tomo-fs-replaced-"));
+    try {
+      const path = join(dir, "state.json");
+      writeFileSync(path, "read\n");
+      const fd = openSync(path, "r");
+      try {
+        writeFileAtomicSync(path, "mine\n", { beforeRename: refuseIfReplaced(path, fd) });
+        expect(readFileSync(path, "utf-8")).toBe("mine\n");
+        // The rename made a new inode: a second rewrite through the same read is refused.
+        expect(() => writeFileAtomicSync(path, "again\n", { beforeRename: refuseIfReplaced(path, fd) })).toThrow(FileReplacedError);
+        rmSync(path);
+        expect(pathStillOnInode(path, fd)).toBe(false);
+      } finally { closeSync(fd); }
+    } finally {
       rmSync(dir, { recursive: true, force: true });
     }
   });

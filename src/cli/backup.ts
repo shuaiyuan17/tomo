@@ -18,7 +18,8 @@ import {
   symlinkSync,
 } from "node:fs";
 import { createInterface } from "node:readline";
-import { config, CONFIG_PATH, type DiskGuardConfig } from "../config.js";
+import { config, CONFIG_PATH } from "../config.js";
+import { type DiskGuardConfig } from "../config/operations.js";
 import { errorMessage } from "../error-text.js";
 import { diskLevel, formatGiB, freeBytesAt } from "../disk-guard.js";
 import { restoreWorkspaceFromBackup, workspaceRestoreDest } from "./backup-workspace.js";

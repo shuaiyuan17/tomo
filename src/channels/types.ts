@@ -368,8 +368,9 @@ export type CommandHandler = (command: string, chatId: string, senderName: strin
  * "Would the agent accept a message from this chat at all?", asked by a
  * channel before it does expensive work on an inbound message.
  *
- * An optimisation, not the gate: admission stays in `Agent.enqueueMessage`. A
- * channel told `false` must still dispatch the message (text-only, without
+ * An optimisation, not the gate: admission stays in
+ * `InboundDispatcher.enqueueMessage`. A channel told `false` must still
+ * dispatch the message (text-only, without
  * what it declined to fetch) so the agent makes and logs the real custody
  * decision. Skipping the dispatch would lose the audit trail and, for a group,
  * the `groupSecret` activation path that runs through it.
@@ -389,6 +390,8 @@ export type ChannelFaultNotice =
   | { kind: "imsgLaneBlocked"; restarts: number; windowMs: number }
   /** One iMessage kept failing to be handled and was skipped, so the ones after it get through. */
   | { kind: "imsgMessageSkipped"; sender: string; at: number }
+  /** chat.db cannot be opened (Full Disk Access, usually), so no inbound iMessage can be admitted. */
+  | { kind: "imsgChatDbUnreadable" }
   /** Telegram did not answer at start, and still does not: the channel keeps trying. */
   | { kind: "telegramUnreachable" }
   /** Telegram refused the bot token while polling (revoked): the channel keeps trying, but only a new token helps. */

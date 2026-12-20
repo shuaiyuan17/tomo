@@ -18,7 +18,7 @@ import {
   waitFor,
 } from "./helpers/agent-harness.js";
 import { OWNER_NOTICE_WINDOW_MS } from "../src/agent/owner-error-notice.js";
-import { TurnInterruptedError } from "../src/agent/live-session.js";
+import { TurnInterruptedError } from "../src/agent/sdk-result.js";
 
 installAgentTestHooks();
 

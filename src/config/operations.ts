@@ -10,7 +10,7 @@ export interface LogsConfig {
   keep: number;
 }
 
-export const DEFAULT_LOGS: LogsConfig = { maxSizeMB: 50, keep: 5 };
+const DEFAULT_LOGS: LogsConfig = { maxSizeMB: 50, keep: 5 };
 
 /** Free-space guard for the disk holding `~/.tomo`, src/disk-guard.ts. */
 export interface DiskGuardConfig {
@@ -28,7 +28,7 @@ export interface DiskGuardConfig {
   path: string | null;
 }
 
-export const DEFAULT_DISK_GUARD: DiskGuardConfig = { enabled: true, lowFreeGB: 8, criticalFreeGB: 3, checkMinutes: 5, path: null };
+const DEFAULT_DISK_GUARD: DiskGuardConfig = { enabled: true, lowFreeGB: 8, criticalFreeGB: 3, checkMinutes: 5, path: null };
 
 export interface MetricsConfig {
   /** Serve Prometheus metrics + write the activity log. Default false. */
@@ -81,7 +81,7 @@ const retentionDaysSchema = z.coerce.number().finite().min(1, "expected at least
  * unsafe: the defaults turn `activityLog` and `includeMessageText` on, so a
  * typo in `port` would start writing transcript text into activity.ndjson for
  * an owner who turned it off. Only the offending field falls back, with its
- * own configIssue.
+ * own entry in `configIssues`.
  */
 export function parseMetricsConfig(raw: unknown): MetricsConfig {
   const entry = block("metrics", raw);

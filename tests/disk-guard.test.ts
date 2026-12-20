@@ -7,7 +7,7 @@ vi.mock("../src/logger.js", () => ({ log: { info: vi.fn(), warn: vi.fn(), error:
 const { log } = await import("../src/logger.js");
 const { DiskGuard, GIB, diskLevel, diskPressure, freeBytesAt } = await import("../src/disk-guard.js");
 const { backupDiskRefusal } = await import("../src/cli/backup.js");
-import type { DiskGuardConfig } from "../src/config.js";
+import type { DiskGuardConfig } from "../src/config/operations.js";
 
 const ROOT = mkdtempSync(join(tmpdir(), "tomo-test-disk-guard-"));
 afterAll(() => rmSync(ROOT, { recursive: true, force: true }));

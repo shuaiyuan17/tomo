@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { ReplyContext, TurnRequest } from "./live-session.js";
+import type { ReplyContext, TurnRequest } from "./turn-request.js";
 import type { HandoffTicket } from "./session-links.js";
 import type { PromptContextTicket } from "./live-session-manager-deps.js";
 import type { Channel, IncomingMessage, StopTyping } from "../channels/types.js";
@@ -10,7 +10,7 @@ import type { TurnSource } from "../watch/protocol.js";
 import { triggerSnippet, type UsageAttribution, type UsageSource } from "../usage/ledger.js";
 import { isGroupSessionKey, isTaskSessionKey } from "../sessions/keys.js";
 import type { MessageOrigin } from "../runtime/session.js";
-import { EMPTY_REPLY, STEER_MERGED, TurnInterruptedError } from "./live-session.js";
+import { EMPTY_REPLY, STEER_MERGED, TurnInterruptedError } from "./sdk-result.js";
 import { SdkResultError, SharedPromptUnavailableError, SteerDeclinedError } from "./sdk-result.js";
 import { defuseAttachmentTags, endsWithTrailingNoReply, extractAttachments, hasAttachmentTag, stripTrailingNoReply } from "./text-utils.js";
 import { type BlockSender, DeliveryPipeline, PartialDeliveryError, isAgentErrorResponse, deliveredEntry, failedDeliveryEntry } from "./delivery-pipeline.js";
@@ -460,7 +460,7 @@ export interface TurnRunnerDeps {
   /** File an attachment this session delivered on a non-web channel for the web view, under `ref` (Channel.mirrorMedia). */
   mirrorMedia?(sessionKey: string, ref: string, path: string, opts?: { harnessMade?: boolean }): void;
   queuePendingErrorNote(sessionKey: string, visibleError: string): void;
-  /** Typing indicator with per-channel start delay (Agent.startTurnTyping). */
+  /** Typing indicator with per-channel start delay (DeliveryRouting.startTurnTyping). */
   startTurnTyping(channel: Channel, chatId: string, passiveListen?: boolean): StopTyping;
   /** Is `memory/private/` closed to the turn in flight on this session?
    *  (Agent.isPrivateMemoryBarred.) Resolved at send time, not turn start: the
@@ -584,7 +584,7 @@ export class TurnRunner {
    * Run one turn end to end. Resolves true when the turn ran cleanly, false
    * when it errored. Errors are fully handled here (logged, surfaced to the
    * chat where the spec allows), so the boolean is a status report for
-   * callers like CronScheduler.markRun. Never rejects.
+   * callers like CronStore.markRun. Never rejects.
    */
   async runTurn(spec: TurnSpec): Promise<boolean> {
     const stopTyping: StopTyping = spec.typing

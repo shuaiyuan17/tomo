@@ -12,7 +12,7 @@ vi.mock("../src/logger.js", () => ({
   log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
 }));
 
-const { renderBlock } = await import("../src/agent/live-session.js");
+const { renderBlock } = await import("../src/agent/block-render.js");
 
 describe("filterScaffoldLeak", () => {
   describe("end_of_dialog sentinel line", () => {

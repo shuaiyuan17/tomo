@@ -2,9 +2,10 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach } from "vitest";
-import { type SubsessionConfig } from "../src/config.js";
+import { type SubsessionConfig } from "../src/config/subsessions.js";
 import { spawnTask, subsessionHarness, type SubsessionHarness, type Turn, type TurnHandler } from "./helpers/subsession-harness.js";
-import { MESSAGE_NOTE_MARKER, type SubsessionServiceDeps } from "../src/agent/subsessions/service.js";
+import { MESSAGE_NOTE_MARKER } from "../src/agent/subsessions/notes.js";
+import { type SubsessionServiceDeps } from "../src/agent/subsessions/service-types.js";
 
 /** Shared by the `subsessions-service*.test.ts` files. */
 export type Harness = SubsessionHarness;

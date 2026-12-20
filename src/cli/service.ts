@@ -8,6 +8,7 @@ import { DAEMON_STOP_TIMEOUT_MS, isPidAlive, isRecordedProcessLive, readPidFileR
 import { sleep } from "../sleep.js";
 import { readStartupReport, startupReportPath } from "../startup-report.js";
 import { isEnoent } from "../fs-utils.js";
+import { isRecord } from "../is-record.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -519,7 +520,7 @@ export function plistDrift(
   const show = (v: PlistValue | undefined): string => (v === undefined ? "missing" : JSON.stringify(v));
   const walk = (path: string, a: PlistValue | undefined, b: PlistValue | undefined): void => {
     if (path === "ProgramArguments[1]" && typeof a === "string" && typeof b === "string" && samePath(a, b)) return;
-    const bothDicts = isDict(a) && isDict(b);
+    const bothDicts = isRecord(a) && isRecord(b);
     if (bothDicts) {
       for (const key of new Set([...Object.keys(b), ...Object.keys(a)])) {
         walk(path ? `${path}.${key}` : key, a[key], b[key]);
@@ -536,10 +537,6 @@ export function plistDrift(
   };
   walk("", have, want);
   return diffs;
-}
-
-function isDict(v: PlistValue | undefined): v is { [key: string]: PlistValue } {
-  return typeof v === "object" && v !== null && !Array.isArray(v);
 }
 
 export interface AutostartDrift {

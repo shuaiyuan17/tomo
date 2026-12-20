@@ -611,7 +611,7 @@ describe("transcript rotation never blocks the inbound path", () => {
   });
 
   it("keeps receiving when the archive append fails", () => {
-    // The append onto the month archive (`appendFileDurableSync`): ENOSPC on a
+    // The append onto the month archive (`appendLinesSync`): ENOSPC on a
     // full disk, EACCES on a sessions directory that lost its permissions. It
     // must not come out of `get()`.
     env.hooks.failArchiveAppend = true;

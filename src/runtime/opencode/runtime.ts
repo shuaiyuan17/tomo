@@ -66,7 +66,7 @@
 import { realpathSync } from "node:fs";
 import { log } from "../../logger.js";
 import { isTaskSessionKey } from "../../sessions/keys.js";
-import type { ReplyContext } from "../../agent/live-session.js";
+import type { ReplyContext } from "../../agent/turn-request.js";
 import { SdkResultError } from "../../agent/sdk-result.js";
 import type { UsageRecorder } from "../../usage/ledger.js";
 import type { AgentRuntime, ShellCall } from "../session.js";

@@ -1,19 +1,17 @@
 /** SDK content-block type guards and the user-message content builder. */
 
-function isObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null;
-}
+import { isRecord } from "../is-record.js";
 
 export function isTextBlock(block: unknown): block is { type: "text"; text: string } {
-  return isObject(block) && block.type === "text" && typeof block.text === "string";
+  return isRecord(block) && block.type === "text" && typeof block.text === "string";
 }
 
 export function isThinkingBlock(block: unknown): block is { type: "thinking"; thinking: string } {
-  return isObject(block) && block.type === "thinking" && typeof block.thinking === "string";
+  return isRecord(block) && block.type === "thinking" && typeof block.thinking === "string";
 }
 
 export function isToolUseBlock(block: unknown): block is { type: "tool_use"; id?: string; name: string; input?: Record<string, unknown> } {
-  return isObject(block) && block.type === "tool_use" && typeof block.name === "string";
+  return isRecord(block) && block.type === "tool_use" && typeof block.name === "string";
 }
 
 type ImageMediaType = "image/jpeg" | "image/png" | "image/gif" | "image/webp";

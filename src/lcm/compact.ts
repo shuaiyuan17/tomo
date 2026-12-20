@@ -5,7 +5,7 @@ import {
 import { dirname, join } from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import { getSdkSessionPath } from "../sessions/index.js";
-import { appendFileDurableSync, FileReplacedError, pathStillOnInode, refuseIfReplaced, writeFileAtomicSync, isEnoent } from "../fs-utils.js";
+import { appendLinesSync, FileReplacedError, pathStillOnInode, refuseIfReplaced, writeFileAtomicSync, isEnoent } from "../fs-utils.js";
 import { log } from "../logger.js";
 import { withArchiveLockSync } from "../sessions/archive-lock.js";
 import { isRawJsonlLine, parseJsonl, reportRawJsonlLines, serializeJsonlRecord } from "../jsonl.js";
@@ -178,7 +178,7 @@ export interface StagedRewrite {
   /** uuid of the summary event the rewrite inserts. */
   summaryUuid: string;
   /**
-   * Loader-visible ids (see `loaderVisibleId`) of every event the rewrite
+   * Loader-visible ids (see `loaderVisibleIds`) of every event the rewrite
    * removes, including a rebuilt block: what the SDK's loader will no longer
    * show. Not the same as the file uuids used for parentUuid re-pointing.
    */
@@ -289,7 +289,7 @@ function prepareRewrite(req: CompactRequest, sourceFd: number): PreparedRewrite 
   const snapshot = readWholeFileFromFd(sourceFd);
   const bytesAtRead = snapshot.size;
   // This rewrites the file it read, so unparseable lines must come back out.
-  // Carried lines have no `type`: they never enter convIndices, never anchor a
+  // Carried lines have no `type`: they never enter `convs`, never anchor a
   // range and are never archived, only relocated.
   const allEvents: SdkEntry[] = req.dropUnparseable
     ? parseJsonl<SdkEvent>(snapshot.text)
@@ -853,5 +853,5 @@ function archiveEvents(
   // With nothing new to write it still syncs: the lines found there may be from a try whose sync failed.
   // On disk before the rewrite drops them from the session (a power loss must not take both).
   // Under the archive lock: the image strip swaps this file by rename.
-  withArchiveLockSync(transcriptPath, () => appendFileDurableSync(transcriptPath, archiveLines.map((line) => `${line}\n`).join("")));
+  withArchiveLockSync(transcriptPath, () => appendLinesSync(transcriptPath, archiveLines.map((line) => `${line}\n`).join(""), { durable: true }));
 }

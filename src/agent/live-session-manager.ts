@@ -17,8 +17,8 @@ import { isDmSessionKey } from "../sessions/keys.js";
 import type { SkillList } from "../workspace/skills-dir.js";
 import type { UsageLedgerRow } from "../usage/ledger.js";
 import { SHUTDOWN_NOT_PROCESSED } from "./block-transcript.js";
-import { DELIVERY_TIMEOUT_MS, QUERY_TIMEOUT_ERROR_PREFIX, STEER_MERGED, SdkResultError, TurnInterruptedError, type QueryResult } from "./live-session.js";
-import { SharedPromptUnavailableError, SteerDeclinedError } from "./sdk-result.js";
+import { DELIVERY_TIMEOUT_MS } from "./turn-timeouts.js";
+import { QUERY_TIMEOUT_ERROR_PREFIX, STEER_MERGED, SdkResultError, SharedPromptUnavailableError, SteerDeclinedError, TurnInterruptedError, type QueryResult } from "./sdk-result.js";
 import { spawnDenial } from "./spawn-gate.js";
 import { usesLcmCompact } from "./sdk-options.js";
 import { ClaudeRuntime, type ClaudeSessionRuntime } from "./claude-runtime.js";
@@ -39,11 +39,7 @@ import { PromptRetirement, TASK_REPORT_WAIT_MS } from "./prompt-retirement.js";
 import { SessionLinkStore } from "./session-link-store.js";
 import { SessionSkills } from "./session-skills.js";
 
-export type { ForceCompactHold, LiveSessionManagerDeps, OpencodeSessionDeps, OpencodeSessionHooks, PromptContextTicket, PromptVariantNeed } from "./live-session-manager-deps.js";
 import type { ForceCompactHold, LiveSessionManagerDeps } from "./live-session-manager-deps.js";
-
-export { PROMPT_RETIRE_BACKGROUND_WAIT_MS, TASK_REPORT_WAIT_MS } from "./prompt-retirement.js";
-export { SKILLS_RELOAD_WAIT_MS } from "./session-skills.js";
 
 /**
  * How long a turn that requires the shared prompt variant (a group steers it)
@@ -105,10 +101,8 @@ function isRecoverableSessionError(errMsg: string): boolean {
  * exists to write).
  */
 export const SHUTDOWN_FLUSH_TIMEOUT_MS = Math.min(DELIVERY_TIMEOUT_MS, 5_000);
-
-/** Defined with the other transcript markers (block-transcript.ts) to keep
- *  this module free of import cycles. */
-export { SHUTDOWN_NOT_PROCESSED } from "./block-transcript.js";
+/** How long shutdown waits for a hot-mount already inside `setMcpServers` before closing its session. */
+export const SHUTDOWN_MCP_DRAIN_TIMEOUT_MS = 2_000;
 
 /**
  * Owns the live-session lifecycle: creation (with SDK-session resume and
@@ -267,10 +261,19 @@ export class LiveSessionManager {
     return !!live?.isAlive() && live.isBusy();
   }
 
-  /** Soft-stop the key's running turn (SDK interrupt); the session stays. False when nothing runs. */
+  /**
+   * Soft-stop the key's running turn (SDK interrupt); the session stays. False when nothing runs.
+   * A stop the CLI did not take becomes the hard stop, which closes the session: it is then
+   * closed like a timed-out one, kept as closing until its child exits, so the next turn does
+   * not resume beside a CLI that may still append. Runs before the interrupted turn's
+   * rejection can reach the queue: `stop()` interrupts synchronously just before it returns.
+   */
   async stopTurn(key: string): Promise<boolean> {
     const live = this.liveSessions.get(key);
-    return live?.isAlive() && live.isBusy() ? live.stop() : false;
+    if (!live?.isAlive() || !live.isBusy()) return false;
+    const stopped = await live.stop();
+    if (!live.isAlive()) this.closeToResume(key, live);
+    return stopped;
   }
 
   /**
@@ -718,7 +721,7 @@ export class LiveSessionManager {
     // Only a conversation with no known account (first run after upgrade) may be moved by the CLI without failover.
     const allowAccountSwitch = !!profile && !!resumeId && (subscriptionFailoverEnabled() || boundProfile === undefined);
     // What the CLI about to start will find in the skills folder; a later
-    // change is reloaded between turns (preTurnSkills).
+    // change is reloaded between turns (`SessionSkills.preTurn`).
     const skillsAtStart = this.skills.signatureAtStart();
     const mcp = await this.mcp.prepare(key);
     // Read where the tools are: the internal server below decides from the same config.
@@ -1810,7 +1813,7 @@ export class LiveSessionManager {
     // inside `setMcpServers`. Closing its session first would leave that
     // control request hanging until the drain budget expired. The queue never
     // rejects (hotMountExternalMcpServer installs a catch).
-    await this.mcp.drain(SHUTDOWN_FLUSH_TIMEOUT_MS);
+    await this.mcp.drain(SHUTDOWN_MCP_DRAIN_TIMEOUT_MS);
 
     // Prompt-stale sessions stay in the map until their idle-boundary
     // retirement, so this loop covers them too.

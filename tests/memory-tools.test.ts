@@ -153,9 +153,9 @@ describe("memory_write", () => {
       ["memory/x.md", "Paths are relative to memory/"],
       ["linked/t.md", "is a link or not a folder"],
       ["file-link.md", "is a link"],
-      ["people/kevin.md", "upsert_person"],
-      ["private/people/kevin.md", "upsert_person"],
-      ["Private/People/kevin.md", "upsert_person"],
+      ["people/john.md", "upsert_person"],
+      ["private/people/john.md", "upsert_person"],
+      ["Private/People/john.md", "upsert_person"],
       ["notes.txt", "ends in .md"],
       [".hidden.md", "hidden from memory_list"],
       [".secret/x.md", "hidden from memory_list"],
@@ -444,7 +444,7 @@ describe("memory_search", () => {
   });
 
   it("does not search people or attachments", async () => {
-    put("people/kevin.md", "needle\n");
+    put("people/john.md", "needle\n");
     put("incoming-files/doc.md", "needle\n");
     expect((await tools().call("memory_search", { query: "needle" })).text).toBe('No match for "needle".');
   });

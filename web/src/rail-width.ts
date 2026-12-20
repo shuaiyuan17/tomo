@@ -12,9 +12,9 @@ const RAIL_KEY_STEP_LARGE = 64;
 
 export interface RailBounds { min: number; max: number }
 
-/** The stylesheet's width for the pinned rail (main.tsx: w-[300px]; below 1024px the rail is an overlay and is not resized, so 280 there is only a floor); never below RAIL_MIN. */
+/** The stylesheet's width for the pinned rail (main.tsx: w-[300px], from 1024px up, OVERLAY_QUERY in layers.ts; below that the rail is an overlay and is not resized, so 280 there is only a floor); never below RAIL_MIN. */
 export function railDefaultWidth(viewport: number): number {
-  return viewport <= 1024 ? 280 : 300;
+  return viewport < 1024 ? 280 : 300;
 }
 
 /**

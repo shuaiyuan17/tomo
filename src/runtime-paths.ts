@@ -17,7 +17,7 @@ export interface RuntimePaths {
   logsDir: string;
   sdkSessionsDir: string;
   /** Env overrides (`TOMO_WORKSPACE`, `SESSIONS_DIR`) that were set but blank,
-   *  and so ignored. config.ts folds these into `ignoredEnvOverrideNames` so
+   *  and so ignored. config/validate.ts folds these into `ignoredEnvOverrideNames` so
    *  the startup notice names them alongside its own. */
   ignoredEnvOverrides: readonly string[];
 }
@@ -44,8 +44,8 @@ export function sdkSessionsDirForWorkspace(workspaceDir: string, homeDir = homed
 /**
  * An env override that is set but blank is not an override.
  *
- * Same rule as `envVar()` in config.ts, duplicated because config.ts imports
- * this module. It matters most here: `resolve("")` is the current working
+ * Same rule as `envVar()` in config/validate.ts, duplicated because that
+ * module imports this one. It matters most here: `resolve("")` is the current working
  * directory, so `TOMO_WORKSPACE=` (or `TOMO_WORKSPACE=$TYPO`) would silently
  * make the daemon's launch directory the workspace, and with it
  * `sdkSessionsDir`.

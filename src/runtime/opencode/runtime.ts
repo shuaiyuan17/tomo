@@ -80,6 +80,7 @@ import { createHost, OPENCODE_AGENT, SESSION_NOT_FOUND, sessionPermissions, type
 import { loadOpencode } from "./load.js";
 import { BindingRegistry, bindingPermissions, sessionShellVariables, tomoPlugin, type SessionBinding, type TomoPlugin } from "./plugin.js";
 import { OpencodeSession, SESSION_CLOSED, type PrepareBlock } from "./session.js";
+import { sleep } from "../../sleep.js";
 
 /** A model on the OpenCode host, in OpenCode's own two parts (`openai` / `gpt-6.1-sol`). */
 export interface OpencodeModel {
@@ -643,7 +644,7 @@ export class OpencodeRuntime implements OpencodeSessionRuntime {
       if (listed.data.some((entry) => entry.providerID === model.providerID && entry.id === model.id)) return;
       if (this.stopped) throw new Error(SESSION_CLOSED);
       if (Date.now() + MODEL_POLL_MS > deadline) throw new Error(`The model ${model.providerID}/${model.id} is not available on the OpenCode runtime`);
-      await new Promise((resolve) => setTimeout(resolve, MODEL_POLL_MS));
+      await sleep(MODEL_POLL_MS);
     }
   }
 

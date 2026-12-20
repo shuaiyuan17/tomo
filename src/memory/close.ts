@@ -58,6 +58,7 @@ import {
 import { NO_SOURCE_RULE, OVERSTATED_RULE, MISQUOTED_RULE } from "./said-check.js";
 import { scanDescriptions, MEMORY_STATUS_DAYS } from "./status.js";
 import { agedOut, gaveUp } from "./verify-input.js";
+import { errorMessage } from "../error-text.js";
 
 /** memory_check_list returns at most this many open findings. */
 const MEMORY_CHECK_LIST_MAX = 10;
@@ -131,7 +132,7 @@ export function memoryCheckListAnswer(db: TomoDb, historyDir: string, now: numbe
   try {
     countMemoryCheckShowings(db, shown, today);
   } catch (err) {
-    log.warn({ err: err instanceof Error ? err.message : String(err), count: shown.length }, "Memory check: the findings shown could not be counted");
+    log.warn({ err: errorMessage(err), count: shown.length }, "Memory check: the findings shown could not be counted");
   }
   return { text, shown };
 }
@@ -372,7 +373,7 @@ export function notifyUrgentFindings(deps: UrgentNoteDeps): boolean {
     if (marked !== pending) log.info({ count: pending, marked }, "Memory check: urgent findings changed while their note was queued");
     return true;
   } catch (err) {
-    log.warn({ err: err instanceof Error ? err.message : String(err) }, "Memory check: the urgent findings could not be read or marked");
+    log.warn({ err: errorMessage(err) }, "Memory check: the urgent findings could not be read or marked");
     return false;
   }
 }

@@ -1,7 +1,7 @@
 import { accessSync, constants, mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { readCostEntries } from "../costs.js";
-import { writeJsonAtomicSync } from "../fs-utils.js";
+import { writeJsonAtomicSync, isEnoent } from "../fs-utils.js";
 import { isRecord } from "../is-record.js";
 import { log } from "../logger.js";
 import { LEDGER_FILE_RE, ledgerFileName } from "../usage/ledger.js";
@@ -60,7 +60,7 @@ function assertReadable(dir: string, since: number): void {
   try {
     names = readdirSync(dir);
   } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === "ENOENT") return;
+    if (isEnoent(err)) return;
     throw err;
   }
   // A month file is named by the writer's local month; a day of slack covers any zone.
@@ -76,6 +76,8 @@ function assertReadable(dir: string, since: number): void {
 
 export class GroupBudget {
   private said: Map<string, Said> | undefined;
+  /** The notices file exists and would not read: kept as it is, memory only until restart. */
+  private saidUnreadable = false;
 
   constructor(private readonly deps: GroupBudgetDeps) {}
 
@@ -145,7 +147,10 @@ export class GroupBudget {
         }
       }
     } catch (err) {
-      if ((err as NodeJS.ErrnoException).code !== "ENOENT") log.warn({ err }, "Could not read which groups were told about their budget today; starting afresh");
+      if ((err as NodeJS.ErrnoException).code !== "ENOENT") {
+        this.saidUnreadable = true;
+        log.warn({ err }, "Could not read which groups were told about their budget today; starting afresh, and the file is not written over");
+      }
     }
     return this.said;
   }
@@ -157,6 +162,7 @@ export class GroupBudget {
     const today = said.date;
     // Days gone by say nothing any more.
     for (const [key, value] of all) if (value.date < today && key !== groupKey) all.delete(key);
+    if (this.saidUnreadable) return;
     try {
       mkdirSync(this.deps.usageDir(), { recursive: true });
       writeJsonAtomicSync(this.statePath(), Object.fromEntries(all));

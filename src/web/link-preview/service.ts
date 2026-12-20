@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { linkKind, LINK_URL_MAX, type AppleMusicLink } from "../link-kind.js";
 import type { WebLinkPreview } from "../protocol.js";
-import { clean, decodeHtml, headEnded, readPageMeta, type PageMeta } from "./html-meta.js";
+import { clean, decodeHtml, dropEmpty, headEnded, readPageMeta, type PageMeta } from "./html-meta.js";
 import { acceptAudio, acceptImage, AUDIO_MAX_BYTES, checkedAudio, checkedImage, IMAGE_MAX_BYTES } from "./media.js";
 import { applePlace, googlePlace, type Place } from "./places.js";
 import { LinkFetchError, safeFetch, type SafeFetchOptions, type SafeFetchResult } from "./safe-fetch.js";
@@ -257,9 +257,5 @@ function hostOf(url: string): string | undefined {
 /** "Playlist · 50 Songs" says nothing a card shows better; a curator's name would. */
 function playlistCurator(meta: PageMeta): string | undefined {
   return meta.description && !/·/.test(meta.description) ? meta.description : undefined;
-}
-
-function dropEmpty<const T extends object>(value: T): T {
-  return Object.fromEntries(Object.entries(value).filter(([, v]) => v !== undefined && v !== "")) as T;
 }
 

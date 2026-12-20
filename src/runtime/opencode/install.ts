@@ -26,7 +26,7 @@ import { chmodSync, copyFileSync, lstatSync, mkdirSync, readFileSync, renameSync
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { liveRestorePid, restoreLockPath } from "../../cli/backup-restore.js";
-import { acquireMaintenanceLock, type MaintenanceLock } from "../../db/lock.js";
+import { acquireMaintenanceLock, maintenanceLockPath, type MaintenanceLock } from "../../db/lock.js";
 import { isEnoent } from "../../fs-utils.js";
 import { parseBoolLike } from "../../bool-like.js";
 
@@ -162,45 +162,58 @@ export async function installOpencodeRuntime(tomoHome: string, deps: InstallOpen
     if (lstatOrMissing(dir) !== undefined) removeWithoutFollowing(old);
     const before = opencodeRuntimeStatus(tomoHome);
     if (before.state === "installed" && !deps.force) return { status: before, changed: false };
+    // Something there may be what a running daemon loaded: replaced only while none runs.
+    const daemonOut = lstatOrMissing(dir) === undefined ? undefined : lockOutDaemon(tomoHome);
 
-    // A staging folder of our own making: the plain mkdir fails if something is there after all.
-    mkdirSync(staging, { mode: 0o700 });
     try {
-      for (const file of PIN_FILES) copyFileSync(join(sourceDir, file), join(staging, file));
-      const ran = await deps.run("npm", [...OPENCODE_INSTALL_ARGS], staging);
-      if (ran.error !== undefined) throw new Error(`npm did not start (${ran.error}); is it on the PATH?`);
-      if (ran.code === null) throw new Error(`npm was stopped${ran.signal ? ` by ${ran.signal}` : ""} before it finished`);
-      if (ran.code !== 0) throw new Error(`npm ci failed (exit ${ran.code})`);
-
-      let version: string;
-      try {
-        version = installedSdkVersion(staging);
-      } catch (err) {
-        throw new Error(`npm finished, but what it installed is not usable: ${err instanceof Error ? err.message : String(err)}`, { cause: err });
-      }
-      if (version !== OPENCODE_SDK_VERSION) {
-        throw new Error(`npm finished, but it installed ${OPENCODE_SDK_PACKAGE} ${version}, not ${OPENCODE_SDK_VERSION}`);
-      }
-      writeFileSync(join(staging, MARKER_FILE), `${JSON.stringify({ version })}\n`, { mode: 0o600 });
-
-      // Swap: what was there (a folder, or a link, moved as the link it is) steps aside, then goes.
-      removeWithoutFollowing(old);
-      const hadOld = lstatOrMissing(dir) !== undefined;
-      if (hadOld) renameSync(dir, old);
-      try {
-        renameSync(staging, dir);
-      } catch (err) {
-        if (hadOld) renameSync(old, dir);
-        throw err;
-      }
-      removeWithoutFollowing(old);
+      await stageAndSwap(dir, sourceDir, deps.run);
     } finally {
-      // Gone already after a swap; after a failure, not left for the next run to trip on.
-      removeWithoutFollowing(staging);
+      daemonOut?.release();
     }
     return { status: opencodeRuntimeStatus(tomoHome), changed: true };
   });
   });
+}
+
+/** npm ci in a fresh staging folder beside `dir`, checked, then swapped into place; what was there is put back on failure. */
+async function stageAndSwap(dir: string, sourceDir: string, run: InstallOpencodeRuntimeDeps["run"]): Promise<void> {
+  const staging = `${dir}.staging`;
+  const old = `${dir}.old`;
+  // A staging folder of our own making: the plain mkdir fails if something is there after all.
+  mkdirSync(staging, { mode: 0o700 });
+  try {
+    for (const file of PIN_FILES) copyFileSync(join(sourceDir, file), join(staging, file));
+    const ran = await run("npm", [...OPENCODE_INSTALL_ARGS], staging);
+    if (ran.error !== undefined) throw new Error(`npm did not start (${ran.error}); is it on the PATH?`);
+    if (ran.code === null) throw new Error(`npm was stopped${ran.signal ? ` by ${ran.signal}` : ""} before it finished`);
+    if (ran.code !== 0) throw new Error(`npm ci failed (exit ${ran.code})`);
+
+    let version: string;
+    try {
+      version = installedSdkVersion(staging);
+    } catch (err) {
+      throw new Error(`npm finished, but what it installed is not usable: ${err instanceof Error ? err.message : String(err)}`, { cause: err });
+    }
+    if (version !== OPENCODE_SDK_VERSION) {
+      throw new Error(`npm finished, but it installed ${OPENCODE_SDK_PACKAGE} ${version}, not ${OPENCODE_SDK_VERSION}`);
+    }
+    writeFileSync(join(staging, MARKER_FILE), `${JSON.stringify({ version })}\n`, { mode: 0o600 });
+
+    // Swap: what was there (a folder, or a link, moved as the link it is) steps aside, then goes.
+    removeWithoutFollowing(old);
+    const hadOld = lstatOrMissing(dir) !== undefined;
+    if (hadOld) renameSync(dir, old);
+    try {
+      renameSync(staging, dir);
+    } catch (err) {
+      if (hadOld) renameSync(old, dir);
+      throw err;
+    }
+    removeWithoutFollowing(old);
+  } finally {
+    // Gone already after a swap; after a failure, not left for the next run to trip on.
+    removeWithoutFollowing(staging);
+  }
 }
 
 /**
@@ -246,9 +259,31 @@ export async function removeOpencodeRuntime(tomoHome: string): Promise<boolean> 
   return withOpencodeLock(tomoHome, () => withRuntimeLock(dir, async () => {
     const paths = [dir, `${dir}.staging`, `${dir}.old`];
     const existed = paths.some((path) => lstatOrMissing(path) !== undefined);
-    for (const path of paths) removeWithoutFollowing(path);
-    return existed;
+    if (!existed) return false;
+    const daemonOut = lockOutDaemon(tomoHome);
+    try {
+      for (const path of paths) removeWithoutFollowing(path);
+    } finally {
+      daemonOut.release();
+    }
+    return true;
   }));
+}
+
+/**
+ * The lock a running daemon holds for its whole life (`tomo.lock`,
+ * db/lock.ts), taken before an installed runtime is replaced or deleted. A
+ * daemon with OpenCode on imports the runtime from its folder at start and
+ * reads more of it later: swapped or deleted under it, those files are gone.
+ * Never waited for: a running daemon is a refusal, and one launchd starts
+ * meanwhile waits for it. A first install takes nothing: no daemon can have
+ * loaded a runtime that was not there.
+ */
+function lockOutDaemon(tomoHome: string): MaintenanceLock {
+  const path = maintenanceLockPath(tomoHome);
+  const lock = acquireMaintenanceLock(path);
+  if (!lock) throw new Error(`Tomo is running, or a maintenance command is (${path} is locked), and a running Tomo may have the OpenCode runtime loaded. Stop Tomo first (\`tomo stop\`), run this again, then start it`);
+  return lock;
 }
 
 /** Delete what is at `path` itself: a link is unlinked, never followed; only a real folder is emptied (and links inside it are unlinked the same way). */

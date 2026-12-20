@@ -225,11 +225,14 @@ export class ProactiveSendService {
     // asking, not by the target: the owner in their own DM may explicitly
     // share a private file into a group, while a group turn or a summoned
     // turn may not. A caller that cannot be identified is refused when the
-    // target is a group (fail closed). Not covered here: background work a
-    // summoned turn started that is still running after the turn ends is
-    // judged as the owner (no turn is registered then). Checked before
-    // anything is sent, so nothing is half-delivered. Sticker values count:
-    // on iMessage they are file paths.
+    // target is a group (fail closed). The turns live on the caller's session
+    // decide, without a subagent's id: a summoned group's subagent never gets
+    // here once its turn is over (the subagent gate and `ownToolRefusal`
+    // refuse Tomo's own tools first), and the SDK-started turn that reads a
+    // background task's report is the owner's by design
+    // (docs/permissions-and-privacy.md). Checked before anything is sent, so
+    // nothing is half-delivered. Sticker values count: on iMessage they are
+    // file paths.
     const callerBarred = callerSessionKey === undefined
       ? isGroupSessionKey(sessionKey)
       : this.deps.isPrivateMemoryBarred(callerSessionKey);

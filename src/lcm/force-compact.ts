@@ -1,13 +1,12 @@
 import { existsSync } from "node:fs";
 import { getSdkSessionPath } from "../sessions/index.js";
 import { compactionArchivePath } from "../sessions/transcript-names.js";
-import { readJsonlFileSync } from "../jsonl.js";
 import { log } from "../logger.js";
 import { errorMessage } from "../error-text.js";
 import { textOfContent, type TranscriptEvent } from "../sessions/transcript-event.js";
 import { compactSessionChecked, type ChainCheckOptions } from "./chain-check.js";
 import { checkAndClearCompactTrigger } from "./compact.js";
-import { globalFreshTailStartIdx, localDateTag } from "./blocks.js";
+import { globalFreshTailStartIdx, loadSdkEvents, localDateTag } from "./blocks.js";
 import { pruneTools } from "./prune-tools.js";
 import { computeContextStatsFromEvents, estimateTokens } from "./stats.js";
 import { capStaleUsageInFile } from "./stale-usage.js";
@@ -398,10 +397,6 @@ export function forceArchivePlaceholder(stretch: Pick<Stretch, "events" | "from"
   return stretch.existingBlock ? `${line}\n\nEarlier summary of this day, kept as it was:\n${stretch.existingBlock}` : line;
 }
 
-function loadEvents(sdkSessionId: string, sdkSessionsDir: string): Ev[] {
-  const path = getSdkSessionPath(sdkSessionId, sdkSessionsDir);
-  return existsSync(path) ? readJsonlFileSync<Ev>(path) : [];
-}
 
 export async function forceCompactSession(o: ForceCompactOptions): Promise<ForceCompactReport> {
   const window = o.contextMax;
@@ -414,7 +409,7 @@ export async function forceCompactSession(o: ForceCompactOptions): Promise<Force
   // Fail closed on a broken chain: the estimate, the selection and the usage
   // ceilings would all be computed on a partial conversation, and a too-low
   // estimate would cap a stale reading under what the CLI really loads.
-  if (!resolveActiveChain(loadEvents(o.sdkSessionId, o.sdkSessionsDir)).complete) {
+  if (!resolveActiveChain(loadSdkEvents<Ev>(o.sdkSessionId, o.sdkSessionsDir)).complete) {
     log.warn({ sessionId: o.sdkSessionId }, "Forced compaction refused: the active chain does not resolve (missing parent or cycle)");
     return {
       beforeTokens: o.contextUsed ?? 0, afterTokens: o.contextUsed ?? 0, contextMax: window, pruned: null,
@@ -424,7 +419,7 @@ export async function forceCompactSession(o: ForceCompactOptions): Promise<Force
   }
   const safeTokens = Math.floor(window * (o.safePct ?? FORCE_COMPACT_SAFE_PCT) / 100);
   // The active chain only (from the last SDK compact boundary on): abandoned branches are not the conversation.
-  const fileEstimate = () => computeContextStatsFromEvents(activeChain(loadEvents(o.sdkSessionId, o.sdkSessionsDir))).totalTokens;
+  const fileEstimate = () => computeContextStatsFromEvents(activeChain(loadSdkEvents<Ev>(o.sdkSessionId, o.sdkSessionsDir))).totalTokens;
   const est0 = fileEstimate();
   const overhead = o.contextUsed && o.contextUsed > 0
     ? Math.min(Math.max(0, o.contextUsed - est0), Math.floor(window * 0.5))
@@ -468,7 +463,7 @@ export async function forceCompactSession(o: ForceCompactOptions): Promise<Force
   // 2. / 3. Summarize (or archive) the oldest stretch until under the safe line.
   let stopped = false;
   for (let round = 0; round < (o.maxRounds ?? FORCE_COMPACT_MAX_ROUNDS) && !stopped && !aborted() && estimate() > safeTokens; round++) {
-    const events = loadEvents(o.sdkSessionId, o.sdkSessionsDir);
+    const events = loadSdkEvents<Ev>(o.sdkSessionId, o.sdkSessionsDir);
     const maxInputTokens = o.maxInputTokens ?? FORCE_COMPACT_MAX_INPUT_TOKENS;
     const stretch = selectOldestStretch(events, { freshTail: o.freshTail, maxInputTokens })
       ?? (o.freshTail > FORCE_COMPACT_MIN_TAIL ? selectOldestStretch(events, { freshTail: FORCE_COMPACT_MIN_TAIL, maxInputTokens }) : null);

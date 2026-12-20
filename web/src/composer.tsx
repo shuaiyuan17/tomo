@@ -12,7 +12,8 @@ import { Tip } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import { api, ApiError, dismissRequest, sendMessage, stopTurn } from "./api.js";
 import { AttachmentTray } from "./attachment-tray.js";
-import { stillMotion, glideFrom, glideMs, glideSteps } from "./chat-glide.js";
+import { glideFrom, glideMs, glideSteps } from "./chat-glide.js";
+import { reducedMotion } from "./motion.js";
 import { createCompositionGuard } from "./compose-keys.js";
 import { composerStatus, composerStatusIsProblem, composerStatusSpoken, requestMessage, requestStamp, useCompletedSettle, type ComposerNote } from "./composer-status.js";
 import type { SentAttachments } from "./conversation-rows.js";
@@ -211,7 +212,7 @@ export const Composer = memo(function Composer({ handle, store, session, session
     fitComposer(input.current);
     const from = sentFrom.current, bar = form.current, edge = frame.current;
     sentFrom.current = null;
-    if (from === null || !bar || !edge || typeof edge.animate !== "function" || stillMotion()) return;
+    if (from === null || !bar || !edge || typeof edge.animate !== "function" || reducedMotion()) return;
     const by = from - bar.offsetHeight;
     if (by < 1) return;
     // The bar has its new height already; only a frame behind it is drawn taller, and comes down.

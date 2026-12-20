@@ -32,6 +32,8 @@ import { createSdkManagedApi, isNotFound, type ManagedApi, type ManagedEvent, ty
 import type { AgentSpec, ManagedProvisioner } from "./provision.js";
 import { runTaskTool, type TaskToolDefinition, type ToolResultText } from "./tools.js";
 import { repoResource } from "./repos.js";
+import { errorMessage } from "../../error-text.js";
+import { sleep } from "../../sleep.js";
 
 interface ManagedBackendConfig {
   /** Keychain item (credential broker name) holding the Anthropic API key. */
@@ -806,7 +808,7 @@ export class ManagedBackend implements TaskBackend {
   }
 
   private sleep(ms: number): Promise<void> {
-    return this.deps.sleep ? this.deps.sleep(ms) : new Promise((resolve) => setTimeout(resolve, ms));
+    return this.deps.sleep ? this.deps.sleep(ms) : sleep(ms);
   }
 }
 
@@ -839,5 +841,5 @@ function errorText(error: unknown): string {
 
 /** An error's text, with every secret Tomo knows taken out (a create call's error may echo its request). */
 function errText(err: unknown): string {
-  return scrubKnownSecrets(err instanceof Error ? err.message : String(err));
+  return scrubKnownSecrets(errorMessage(err));
 }

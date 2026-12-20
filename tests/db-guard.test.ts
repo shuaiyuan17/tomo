@@ -191,6 +191,13 @@ describe("dbGate: a call that is not Claude's", () => {
     expect(await gate({ name: "Bash", kind: "other", input: { command: `sqlite3 ${tree.db}` }, background: false })).toEqual({ allow: true });
   });
 
+  // The gate throws when the path cannot be worked out; both of its callers make that a refusal.
+  it("a database path that cannot be resolved refuses the call in a second runtime's composed gates too", async () => {
+    const { composeGates, gateFailureReason } = await import("../src/runtime/tool-gate.js");
+    const composed = composeGates([{ name: "db", gate: dbGate("dm:owner", tree.ws, () => { throw new Error("no db"); }) }]);
+    expect(await composed({ name: "read_file", kind: "read", path: "notes.md", input: {}, background: false })).toEqual({ allow: false, reason: gateFailureReason("db") });
+  });
+
   it("when the judgement throws, searches the raw input", async () => {
     const blind = dbGate("dm:owner", tree.ws, () => undefined as unknown as string);
     expect(await blind({ name: "shell", kind: "shell", command: "ls", input: { cmd: ["cat", "data/tomo.db"] }, background: false })).toEqual(refused);

@@ -1,3 +1,5 @@
+import { truncate } from "../../truncate.js";
+
 /**
  * Why a sub-session's turn failed, as a short category the owning session can
  * act on (resume, or start over clean). Read from what the turn left: the
@@ -99,5 +101,5 @@ export function failureHint(category: string | undefined, refused = false): stri
 export function failureDetail(f: TurnFailure | undefined): string | undefined {
   const d = f?.detail?.trim();
   if (!d) return undefined;
-  return d.length > DETAIL_MAX ? `${d.slice(0, DETAIL_MAX - 1)}…` : d;
+  return truncate(d, DETAIL_MAX);
 }

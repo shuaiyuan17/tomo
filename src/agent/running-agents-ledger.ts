@@ -1,6 +1,7 @@
-import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync } from "node:fs";
 import { dirname } from "node:path";
-import { writeJsonAtomicSync } from "../fs-utils.js";
+import { isEnoent, writeJsonAtomicSync } from "../fs-utils.js";
+import { fileTimestamp } from "../sessions/transcript-names.js";
 import { ALLOW, deny, type ToolGate } from "../runtime/tool-gate.js";
 import { formatZonedClock } from "../timezone.js";
 import type { WatchBus } from "../watch/bus.js";
@@ -128,6 +129,8 @@ export class RunningAgentsLedger {
   /** Last progress seen per task (not persisted): only real progress moves `lastActivityAt`. */
   private progress = new Map<string, string>();
   private lastWriteAt = 0;
+  /** The file would not read and could not be moved aside: it is not written this run. */
+  private unwritable = false;
   private readonly now: () => number;
   private readonly activityWriteMs: number;
 
@@ -322,10 +325,9 @@ export class RunningAgentsLedger {
   private loadPrevious(): void {
     let raw: string;
     try {
-      if (!existsSync(this.opts.path)) return;
       raw = readFileSync(this.opts.path, "utf8");
     } catch (err) {
-      this.opts.warn?.({ err, path: this.opts.path }, "Running-agents ledger unreadable; starting without it");
+      if (!isEnoent(err)) this.setAside(err);
       return;
     }
     let file: Partial<LedgerFile>;
@@ -333,7 +335,7 @@ export class RunningAgentsLedger {
       file = JSON.parse(raw) as Partial<LedgerFile>;
       if (!file || typeof file !== "object") throw new Error("not an object");
     } catch (err) {
-      this.opts.warn?.({ err, path: this.opts.path }, "Running-agents ledger is corrupt; starting without it");
+      this.setAside(err);
       return;
     }
     const seen = new Set<string>();
@@ -361,8 +363,25 @@ export class RunningAgentsLedger {
     if ((file.running?.length ?? 0) > 0) this.persist();
   }
 
+  /**
+   * A file that will not read is moved aside unchanged, not written over: it
+   * may hold interrupted agents the owner was never told about. If it cannot
+   * be moved, nothing is written this run (and every write reports failure).
+   */
+  private setAside(err: unknown): void {
+    const aside = `${this.opts.path}.corrupt-${fileTimestamp()}-${process.pid}`;
+    try {
+      renameSync(this.opts.path, aside);
+      this.opts.warn?.({ err, path: this.opts.path, aside }, "Running-agents ledger would not read; moved it aside and starting without it");
+    } catch (renameErr) {
+      this.unwritable = true;
+      this.opts.warn?.({ err, renameErr, path: this.opts.path }, "Running-agents ledger would not read and could not be moved aside; it is not written this run");
+    }
+  }
+
   /** Returns false when the write failed. */
   private persist(): boolean {
+    if (this.unwritable) return false;
     const file: LedgerFile = {
       version: 1,
       running: [...this.running.values()].flatMap((m) => [...m.values()]),

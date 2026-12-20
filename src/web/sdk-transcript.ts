@@ -35,7 +35,7 @@ import { join } from "node:path";
 
 /** An SDK session id as it names a transcript file (`<id>.jsonl`). */
 export const SDK_SESSION_ID = /^[A-Za-z0-9-]{1,80}$/;
-/** A local_agent's task id, which is its agentId. Also the task routes' id (http.ts), narrower than `BOARD_TASK_ID` (protocol.ts). */
+/** A local_agent's task id, which is its agentId. Also the task routes' id (api/routes.ts), narrower than `BOARD_TASK_ID` (protocol.ts). */
 export const SUBAGENT_ID = /^[A-Za-z0-9_-]{1,64}$/;
 
 /** `<sdkSessionsDir>/<sdkSessionId>.jsonl`, or undefined for an id that is not one. */
@@ -318,11 +318,12 @@ export function setUnreadableReporter(fn: ((report: UnreadableReport) => void) |
 
 /**
  * Report a file's unreadable entries (`count` lines, for these reasons) once
- * per file for the life of the process; later reads of it stay quiet.
+ * per file; later reads of it stay quiet. Only the last MAX_REPORTED_FILES
+ * files are remembered: one reported longer ago is reported again.
  */
 export function reportUnreadable(file: string, view: UnreadableReport["view"], count: number, problems: readonly Problem[]): void {
   if (count < 1 || reported.has(file)) return;
-  if (reported.size >= MAX_REPORTED_FILES) reported.clear();
+  if (reported.size >= MAX_REPORTED_FILES) reported.delete(reported.values().next().value!);
   reported.add(file);
   try { reporter?.({ view, count, problems: [...new Set(problems)].sort() }); } catch { /* reporting is best effort */ }
 }

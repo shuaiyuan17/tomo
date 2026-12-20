@@ -12,6 +12,7 @@ import { connect, type Socket } from "node:net";
 import { createInterface } from "node:readline";
 import type { Readable, Writable } from "node:stream";
 import { TASK_SOCKET_ENV, TASK_TOKEN_ENV, type BridgeRequest, type BridgeResponse } from "../agent/acp/task-bridge-protocol.js";
+import { errorMessage } from "../error-text.js";
 
 /** MCP protocol versions this server speaks; the client's is echoed when it is one of them. */
 export const MCP_PROTOCOL_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
@@ -68,7 +69,7 @@ class DaemonLink {
     const id = this.nextId++;
     let s: Socket;
     try { s = await this.connect(); } catch (err) {
-      return { id, ok: false, error: `Tomo is not reachable (${err instanceof Error ? err.message : String(err)})` };
+      return { id, ok: false, error: `Tomo is not reachable (${errorMessage(err)})` };
     }
     return new Promise((resolve) => {
       this.pending.set(id, resolve);
@@ -139,7 +140,7 @@ export async function runTaskBridge(io: { input: Readable; output: Writable; env
       continue;
     }
     const p = handle(m).catch((err: unknown) => {
-      if (m.id !== undefined) fail(m.id, -32603, err instanceof Error ? err.message : String(err));
+      if (m.id !== undefined) fail(m.id, -32603, errorMessage(err));
     });
     inflight.add(p);
     void p.finally(() => inflight.delete(p));

@@ -1,4 +1,4 @@
-import { existsSync, rmSync } from "node:fs";
+import { lstatSync, rmSync } from "node:fs";
 import { dbFamily, openTomoDb } from "./index.js";
 
 /**
@@ -13,11 +13,13 @@ export function isLiveDbFile(path: string, dbPath: string): boolean {
 /**
  * Write a consistent copy of the database at `dbPath` to `dest` with
  * `VACUUM INTO` (safe while the daemon is writing), and check the copy.
- * Returns false when there is no database to copy. Throws when the copy
+ * Returns false when there is no database to copy (nothing at all at the
+ * path: a link whose target is gone is a database that cannot be read, and
+ * throws). Throws when the copy
  * cannot be made or does not pass `integrity_check`; a failed copy is removed.
  */
 export function snapshotDb(dbPath: string, dest: string): boolean {
-  if (!existsSync(dbPath)) return false;
+  if (!lstatSync(dbPath, { throwIfNoEntry: false })) return false;
   const db = openTomoDb(dbPath, { readOnly: true, allowNewerSchema: true });
   try {
     db.vacuumInto(dest);

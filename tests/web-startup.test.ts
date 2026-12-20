@@ -9,14 +9,19 @@ const fixture = await vi.hoisted(async () => {
   const { tmpdir } = await import("node:os");
   const { join } = await import("node:path");
   return { root: join(tmpdir(), `tomo-web-startup-${process.pid}-${Math.random().toString(36).slice(2)}`),
-    enabled: true, constructionFails: false, registered: [] as Channel[], messages: [] as string[], warnings: [] as unknown[],
+    enabled: true, constructionFails: false, registered: [] as Channel[], messages: [] as string[], warnings: [] as unknown[], errors: [] as unknown[],
     /** "<part> start" / "<part> stop", in call order. */
     lifecycle: [] as string[],
+    /** The part whose stop throws, if any. */
+    failingStop: null as string | null,
     /** A stand-in class that only records being started and stopped. */
     part(name: string) {
       return class {
         start() { fixture.lifecycle.push(`${name} start`); }
-        stop() { fixture.lifecycle.push(`${name} stop`); }
+        stop() {
+          if (fixture.failingStop === name) throw new Error(`synthetic ${name} stop failure`);
+          fixture.lifecycle.push(`${name} stop`);
+        }
       };
     } };
 });
@@ -38,7 +43,7 @@ vi.mock("../src/config.js", () => ({
   retiredConfigKeys: [], retiredConfigNotice: () => undefined,
   mcpMissingEnvVars: {}, mcpMissingEnvNotice: () => undefined, mcpConfigFingerprints: {},
 }));
-vi.mock("../src/logger.js", () => ({ log: { info: (message: string) => fixture.messages.push(message), warn: (...args: unknown[]) => fixture.warnings.push(args.at(-1)), error: () => {}, debug: () => {} }, configureLogRotation: () => {} }));
+vi.mock("../src/logger.js", () => ({ log: { info: (message: string) => fixture.messages.push(message), warn: (...args: unknown[]) => fixture.warnings.push(args.at(-1)), error: (...args: unknown[]) => fixture.errors.push(args.at(-1)), debug: () => {} }, configureLogRotation: () => {} }));
 vi.mock("../src/process-handlers.js", () => ({ installBootstrapErrorHandlers: () => {}, installProcessErrorHandlers: () => {}, raiseFatal: (err: unknown) => { throw err; }, exitProcess: (code: number) => process.exit(code) }));
 vi.mock("../src/agent.js", () => ({ Agent: class {
   prepareOwner() {}
@@ -90,7 +95,7 @@ beforeEach(() => {
   mkdirSync(fixture.root, { recursive: true }); fixture.enabled = true; fixture.constructionFails = false;
   mkdirSync(`${fixture.root}/assets`, { recursive: true });
   writeFileSync(`${fixture.root}/assets/index.html`, "<!doctype html><title>Tomo — Conversation</title>");
-  fixture.registered = []; fixture.messages = []; fixture.warnings = []; fixture.lifecycle = []; assertChannels.mockClear(); watchBus.reset();
+  fixture.registered = []; fixture.messages = []; fixture.warnings = []; fixture.errors = []; fixture.lifecycle = []; fixture.failingStop = null; assertChannels.mockClear(); watchBus.reset();
 });
 afterEach(async () => {
   for (const channel of fixture.registered) await channel.stop();
@@ -124,9 +129,24 @@ it("starts every background part, and on SIGTERM stops each of them before the a
     fixture.lifecycle = [];
     const added = process.listeners("SIGTERM").filter((listener) => !initialSigterm.includes(listener));
     expect(added).toHaveLength(1);
-    await (added[0] as () => Promise<void>)();
+    (added[0] as () => void)();
+    await vi.waitFor(() => expect(fixture.lifecycle).toContain("exit"));
     expect(fixture.lifecycle.slice(-2)).toEqual(["agent stop", "exit"]);
     expect(fixture.lifecycle.slice(0, -2).sort()).toEqual(parts.map((name) => `${name} stop`).sort());
+  } finally { exit.mockRestore(); }
+});
+it("on SIGTERM, a part whose stop throws is logged, and the agent still stops before the exit", async () => {
+  const exit = vi.spyOn(process, "exit").mockImplementation((() => { fixture.lifecycle.push("exit"); }) as () => never);
+  try {
+    await startCommand.parseAsync(["--foreground"], { from: "user" });
+    fixture.lifecycle = [];
+    fixture.failingStop = "watch";
+    const added = process.listeners("SIGTERM").filter((listener) => !initialSigterm.includes(listener));
+    (added[0] as () => void)();
+    await vi.waitFor(() => expect(fixture.lifecycle).toContain("exit"));
+    expect(fixture.lifecycle.slice(-2)).toEqual(["agent stop", "exit"]);
+    expect(fixture.errors).toContain("A part of Tomo failed to stop; stopping the agent anyway");
+    expect(exit).toHaveBeenCalledWith(0);
   } finally { exit.mockRestore(); }
 });
 it("imports the old jobs file at start, and hands the web process the scheduler's database path explicitly", async () => {

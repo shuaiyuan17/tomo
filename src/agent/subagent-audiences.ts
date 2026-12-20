@@ -35,7 +35,7 @@
  */
 import { mkdirSync, readFileSync, renameSync } from "node:fs";
 import { dirname } from "node:path";
-import { writeJsonAtomicSync } from "../fs-utils.js";
+import { writeJsonAtomicSync, isEnoent } from "../fs-utils.js";
 import { isRecord } from "../is-record.js";
 import { log } from "../logger.js";
 import { ALLOW, deny, type ToolCall, type ToolGate } from "../runtime/tool-gate.js";
@@ -312,7 +312,7 @@ export class SubagentAudiences {
     try {
       raw = readFileSync(this.opts.path, "utf8");
     } catch (err) {
-      if ((err as NodeJS.ErrnoException).code === "ENOENT") return;
+      if (isEnoent(err)) return;
       log.warn({ err, path: this.opts.path }, "Cannot read whose the subagents are; those from before count as nobody's");
       this.lost = true;
       return;

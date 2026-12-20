@@ -326,14 +326,14 @@ describe("SessionStore", () => {
 
   it("tracks display names per stable sender id", () => {
     const store = makeSessionStore(TEST_DIR);
-    store.addParticipant("telegram:-987", "kw 🚀", "12345678");
-    store.addParticipant("telegram:-987", "kw 🚀", "12345678"); // duplicate — no-op
-    store.addParticipant("telegram:-987", "Kevin Wang", "12345678"); // profile rename
+    store.addParticipant("telegram:-987", "ja 🚀", "12345678");
+    store.addParticipant("telegram:-987", "ja 🚀", "12345678"); // duplicate — no-op
+    store.addParticipant("telegram:-987", "John Appleseed", "12345678"); // profile rename
     store.addParticipant("telegram:-987", "No Id Person");
 
     const entry = store.getEntry("telegram:-987");
-    expect(entry?.participants).toEqual(["kw 🚀", "Kevin Wang", "No Id Person"]);
-    expect(entry?.participantIds).toEqual({ "12345678": ["kw 🚀", "Kevin Wang"] });
+    expect(entry?.participants).toEqual(["ja 🚀", "John Appleseed", "No Id Person"]);
+    expect(entry?.participantIds).toEqual({ "12345678": ["ja 🚀", "John Appleseed"] });
   });
 
   it("remembers the raw key a unified session was migrated from, across chained migrations", () => {

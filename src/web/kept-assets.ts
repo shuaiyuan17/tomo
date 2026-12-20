@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { constants } from "node:fs";
 import { chmod, copyFile, lstat, mkdir, readdir, readFile, rename, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { isEnoent } from "../fs-utils.js";
 
 /**
  * Copies of the bundle's hashed files that outlive an upgrade.
@@ -32,7 +33,7 @@ async function previous(dir: string): Promise<string[] | null> {
   try {
     const value = JSON.parse(await readFile(join(dir, CURRENT), "utf8")) as unknown;
     return Array.isArray(value) && value.every((name) => typeof name === "string" && ASSET_NAME.test(name)) ? value as string[] : null;
-  } catch (error) { return (error as NodeJS.ErrnoException).code === "ENOENT" ? [] : null; }
+  } catch (error) { return isEnoent(error) ? [] : null; }
 }
 
 /** Written beside and renamed into place, so a request never reads half a file. */

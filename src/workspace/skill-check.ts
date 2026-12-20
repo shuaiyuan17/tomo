@@ -19,9 +19,9 @@
  * It can miss a malformed value (an unclosed `[` or quote), so doctor says
  * "may not load as meant" of what it finds, never that the rest is sound.
  */
-import { opendirSync, statSync, type Dir } from "node:fs";
+import { opendirSync, type Dir } from "node:fs";
 import { join } from "node:path";
-import { isEnoent, readFileBoundedSync } from "../fs-utils.js";
+import { isEnoent, readFileBoundedSync, isDirectory } from "../fs-utils.js";
 
 /** Bundled skills carry this prefix; the owner's own do not (bundled-skills.ts). */
 const BUNDLED_SKILL_PREFIX = "tomo-";
@@ -107,14 +107,6 @@ export function skillFrontMatterProblem(text: string, truncated = false): string
   const continues = /^[|>]/.test(value) || (at + 1 < end && /^\s+\S/.test(lines[at + 1]));
   if ((value === "" || value === '""' || value === "''") && !continues) return "the description is empty, so Claude goes by its first line";
   return null;
-}
-
-function isDirectory(path: string): boolean {
-  try {
-    return statSync(path).isDirectory();
-  } catch {
-    return false;
-  }
 }
 
 function readHead(path: string): { kind: "ok"; text: string; truncated: boolean } | { kind: "missing" } | { kind: "unreadable"; detail: string } {

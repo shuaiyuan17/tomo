@@ -15,7 +15,7 @@ import { describeSchedule } from "./cron-schedule.js";
 import { CronEditor } from "./cron-editor.js";
 import { formatUntil } from "./scheduled.js";
 import { useNow } from "./use-now.js";
-import { listMotion, measureExit, useAppeared, useExiting } from "./motion.js";
+import { listMotion, measureExit, reducedMotion, useAppeared, useExiting } from "./motion.js";
 import { card, Empty, meta, Status, type Mutator } from "./study-ui.js";
 import { i18n, useTranslation } from "./i18n/index.js";
 import "./i18n/ns-cron.js";
@@ -111,8 +111,7 @@ export function CronList({ jobs, actions, focus = null, sessions, editor }: { jo
   useEffect(() => {
     if (!focus || !present) return;
     const row = document.getElementById(cronRowId(focus));
-    const reduced = typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
-    row?.scrollIntoView?.({ block: "center", behavior: reduced ? "auto" : "smooth" });
+    row?.scrollIntoView?.({ block: "center", behavior: reducedMotion() ? "auto" : "smooth" });
     row?.focus({ preventScroll: true });
     setHighlighted(focus);
     const timer = setTimeout(() => setHighlighted(null), HIGHLIGHT_MS);

@@ -1,10 +1,10 @@
-import { existsSync, readdirSync, statSync, type Dirent } from "node:fs";
+import { existsSync, readdirSync, type Dirent } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { kernelRealPath } from "../agent/bash-sandbox.js";
 import { placesOnTheWay } from "../agent/permission-paths.js";
-import { isEnoent } from "../fs-utils.js";
+import { isDirectory, isEnoent } from "../fs-utils.js";
 import { isRecord } from "../is-record.js";
 import { log } from "../logger.js";
 import { SHELF_DIR } from "../shelf/files.js";
@@ -166,7 +166,7 @@ function linkedRunPlaces(home: string, tomoHome: string, claudeDir: string, deep
       // A link to the home directory or above it (`~/.wine/…/z:` to `/`) names no place of its own.
       if (link) out.push(...placesOnTheWay(path).filter((p) => !pathWithin(home, p)));
       // A linked folder's own links lead on just the same.
-      if (depth > 0 && !NOT_LOOKED_INTO.has(e.name) && (e.isDirectory() || (link && isDir(path)))) walk(path, depth - 1);
+      if (depth > 0 && !NOT_LOOKED_INTO.has(e.name) && (e.isDirectory() || (link && isDirectory(path)))) walk(path, depth - 1);
     }
   };
   from(home, 0, (name) => name.startsWith(".") || ["bin", "go", "Library", "Applications"].includes(name));
@@ -177,7 +177,7 @@ function linkedRunPlaces(home: string, tomoHome: string, claudeDir: string, deep
   if (deep) {
     let hidden: string[] = [];
     try { hidden = readdirSync(home).filter((name) => name.startsWith(".") && !NOT_LOOKED_INTO.has(name)); } catch { /* said above */ }
-    for (const name of hidden) if (isDir(join(home, name))) from(join(home, name), 3);
+    for (const name of hidden) if (isDirectory(join(home, name))) from(join(home, name), 3);
   }
   return out;
 }
@@ -190,8 +190,6 @@ function programDir(file: string, home: string, workspaceDir: string | undefined
   }
   return above(dirname(file)) ? file : dirname(file);
 }
-
-const isDir = (p: string) => { try { return statSync(p).isDirectory(); } catch { return false; } };
 
 /**
  * The places config.json has Tomo run something from: plugins, MCP servers,
@@ -207,7 +205,7 @@ export function configuredPrograms(file: Record<string, unknown>, env: NodeJS.Pr
     const way = placesOnTheWay(full);
     for (const place of way.slice(0, -1)) out.add(place);
     const end = way.at(-1)!;
-    out.add(isDir(end) ? end : programDir(end, home, workspaceDir === undefined ? undefined : kernelRealPath(workspaceDir) ?? workspaceDir));
+    out.add(isDirectory(end) ? end : programDir(end, home, workspaceDir === undefined ? undefined : kernelRealPath(workspaceDir) ?? workspaceDir));
   }
   return [...out];
 }

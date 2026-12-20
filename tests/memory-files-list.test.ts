@@ -50,7 +50,7 @@ describe("what the list holds", () => {
     put("journal/2026-11-27.md", "x");
     put("private/journal/2026-11-27.md", "x");
     put("work/archive/old.md", topic("Old."));
-    put("people/kevin.md", "---\nname: Kevin\n---\n");
+    put("people/john.md", "---\nname: John\n---\n");
     put("incoming-files/doc.md", "x");
     put("kept.md", topic("Kept."));
     expect(list("full")).toEqual(["- kept.md — Kept."]);

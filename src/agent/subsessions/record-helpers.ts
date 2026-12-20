@@ -4,6 +4,7 @@
  * edits) the record it is given.
  */
 import { MAIN_RELEASABLE_PAUSES, OWNER_MESSAGE_MARKER, PENDING_INPUT_MAX, QUOTA_PASS_FALLBACK_MS, appendInput, lastInputSeq, needsOwner, type InputOrigin, type SubsessionConversationEntry, type SubsessionInput, type SubsessionPlanStep, type SubsessionRecord } from "./types.js";
+import { truncate } from "../../truncate.js";
 
 /** Is the question standing after a transition the same one (same note) as before it? */
 export function sameQuestion(before: NonNullable<SubsessionRecord["askViaMain"]>, after: SubsessionRecord["askViaMain"]): boolean {
@@ -155,10 +156,6 @@ export function reportNoteName(record: SubsessionRecord): string {
 export function taskNumber(key: string): number {
   const m = /^task:s(\d+)$/.exec(key);
   return m ? Number(m[1]) : 0;
-}
-
-export function truncate(text: string, max: number): string {
-  return text.length <= max ? text : `${text.slice(0, max - 1)}…`;
 }
 
 /**

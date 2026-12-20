@@ -1,17 +1,4 @@
 {
-  "src/agent.ts": {
-    "max-lines": {
-      "count": 1
-    },
-    "max-lines-per-function": {
-      "count": 1
-    }
-  },
-  "src/agent/acp/client.ts": {
-    "@typescript-eslint/no-floating-promises": {
-      "count": 1
-    }
-  },
   "src/agent/commands.ts": {
     "max-lines-per-function": {
       "count": 1
@@ -23,9 +10,6 @@
     }
   },
   "src/agent/live-session.ts": {
-    "@typescript-eslint/no-floating-promises": {
-      "count": 1
-    },
     "max-lines": {
       "count": 1
     }
@@ -75,27 +59,6 @@
       "count": 1
     }
   },
-  "src/cli/start.ts": {
-    "@typescript-eslint/no-misused-promises": {
-      "count": 2
-    },
-    "max-lines-per-function": {
-      "count": 1
-    }
-  },
-  "src/config.ts": {
-    "max-lines": {
-      "count": 1
-    },
-    "max-lines-per-function": {
-      "count": 1
-    }
-  },
-  "src/continuity.ts": {
-    "@typescript-eslint/no-floating-promises": {
-      "count": 2
-    }
-  },
   "src/home/floor-plan.ts": {
     "max-lines-per-function": {
       "count": 1
@@ -106,48 +69,17 @@
       "count": 1
     }
   },
-  "src/mcp/cron-tools.ts": {
-    "max-lines-per-function": {
-      "count": 1
-    }
-  },
-  "src/mcp/internal-server.ts": {
-    "max-lines-per-function": {
-      "count": 1
-    }
-  },
-  "src/mcp/memory-tools.ts": {
-    "max-lines-per-function": {
-      "count": 1
-    }
-  },
   "src/mcp/oauth.ts": {
     "max-lines": {
       "count": 1
     }
   },
-  "src/mcp/pet-tools.ts": {
-    "max-lines-per-function": {
-      "count": 1
-    }
-  },
-  "src/mcp/subsession-tools.ts": {
-    "max-lines-per-function": {
-      "count": 1
-    }
-  },
   "src/memory/verify.ts": {
-    "@typescript-eslint/no-misused-promises": {
-      "count": 2
-    },
     "max-lines-per-function": {
       "count": 1
     }
   },
   "src/runtime/opencode/session.ts": {
-    "@typescript-eslint/no-floating-promises": {
-      "count": 1
-    },
     "max-lines": {
       "count": 1
     },
@@ -168,19 +100,6 @@
   "src/watch/tui/model.ts": {
     "max-lines-per-function": {
       "count": 1
-    }
-  },
-  "src/web/http.ts": {
-    "max-lines": {
-      "count": 1
-    },
-    "max-lines-per-function": {
-      "count": 2
-    }
-  },
-  "src/web/supervisor.ts": {
-    "max-lines-per-function": {
-      "count": 3
     }
   },
   "web/src/command-palette.tsx": {

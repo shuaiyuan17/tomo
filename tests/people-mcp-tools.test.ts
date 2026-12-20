@@ -41,15 +41,15 @@ describe("people MCP tools", () => {
   // getter, resolved per call. A plain boolean (a group session's own server)
   // is the same switch fixed for the server's life; both forms are run here.
   it("resolves includePrivate per call, so a summoned-group turn sees no private records", async () => {
-    writePerson(dirs.publicDir, "kevin.md", `---\nname: Kevin Wang\n---\n`);
+    writePerson(dirs.publicDir, "john.md", `---\nname: John Appleseed\n---\n`);
     writePerson(dirs.privateDir, "secret.md", `---\nname: Secret Friend\n---\n`);
 
     const names = async (tool: SdkTool) =>
       (JSON.parse((await tool.handler({}, {})).content[0].text) as Array<{ name: string }>).map((p) => p.name).sort();
     expect(await names(getTool(buildPeopleTools({ includePrivate: true, dirs }), "list_people")))
-      .toEqual(["Kevin Wang", "Secret Friend"]);
+      .toEqual(["John Appleseed", "Secret Friend"]);
     const groupTools = buildPeopleTools({ includePrivate: false, dirs });
-    expect(await names(getTool(groupTools, "list_people"))).toEqual(["Kevin Wang"]);
+    expect(await names(getTool(groupTools, "list_people"))).toEqual(["John Appleseed"]);
     const groupRefused = await getTool(groupTools, "upsert_person").handler({ name: "X", replace_aliases: false, private: true }, {});
     expect(groupRefused.isError).toBe(true);
     expect(groupRefused.content[0].text).toContain("DM session");
@@ -61,13 +61,13 @@ describe("people MCP tools", () => {
 
     const dmNames = (JSON.parse((await list.handler({}, {})).content[0].text) as Array<{ name: string }>)
       .map((p) => p.name);
-    expect(dmNames.sort()).toEqual(["Kevin Wang", "Secret Friend"]);
+    expect(dmNames.sort()).toEqual(["John Appleseed", "Secret Friend"]);
 
     // Same tool objects, next turn — a group is now steering this session.
     ownTurn = false;
     const summonedNames = (JSON.parse((await list.handler({}, {})).content[0].text) as Array<{ name: string }>)
       .map((p) => p.name);
-    expect(summonedNames).toEqual(["Kevin Wang"]);
+    expect(summonedNames).toEqual(["John Appleseed"]);
 
     // ...and cannot reach the private subtree by writing into it either.
     const refused = await upsert.handler(
@@ -91,18 +91,18 @@ describe("people MCP tools", () => {
     const upsert = getTool(buildPeopleTools({ includePrivate: true, dirs }), "upsert_person");
 
     const created = await upsert.handler(
-      { name: "Kevin Wang", aliases: ["kw"], replace_aliases: false },
+      { name: "John Appleseed", aliases: ["ja"], replace_aliases: false },
       {},
     );
     expect(created.isError).toBeUndefined();
     expect(created.content[0].text).toContain("Created person record");
 
     const updated = await upsert.handler(
-      { name: "Kevin Wang", match: "kw", aliases: ["KDub"], replace_aliases: false, notes: "climbing buddy" },
+      { name: "John Appleseed", match: "ja", aliases: ["JApp"], replace_aliases: false, notes: "climbing buddy" },
       {},
     );
     expect(updated.content[0].text).toContain("Updated person record");
-    expect(updated.content[0].text).toContain("KDub");
+    expect(updated.content[0].text).toContain("JApp");
   });
 
   it("upsert_person writes, canonicalizes and clears a timezone, and list_people shows it", async () => {

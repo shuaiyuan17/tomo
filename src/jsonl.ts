@@ -320,12 +320,15 @@ function parseJsonlRecord<T>(line: string): T | undefined {
 
 /** Read the first record (a line that parses to a JSON object) of a JSONL
  *  file, or undefined. With `maxBytes`, gives up (undefined) rather than read
- *  further than that into the file looking for one. */
+ *  further than that into the file looking for one. A reader's helper:
+ *  undefined also means the file could not be opened, so it is never grounds
+ *  for a rewrite or a cleanup. */
 export function readFirstJsonlRecordSync<T = unknown>(path: string, maxBytes = Infinity): T | undefined {
   let fd: number;
   try {
     fd = openSync(path, "r");
   } catch {
+    // Missing or unreadable alike: callers only display or skip on this.
     return undefined;
   }
   try {

@@ -78,11 +78,10 @@ export interface BlockScanEvent extends TranscriptEvent {
   [k: string]: any;
 }
 
-function loadEvents(sdkSessionId: string, sdkSessionsDir: string): BlockScanEvent[] {
+/** The SDK transcript's records, [] when it does not exist. Lines that are JSON but not an object are skipped (`isJsonlRecord`). */
+export function loadSdkEvents<T = BlockScanEvent>(sdkSessionId: string, sdkSessionsDir: string): T[] {
   const path = getSdkSessionPath(sdkSessionId, sdkSessionsDir);
-  if (!existsSync(path)) return [];
-  // The reader skips lines that are JSON but not an object (`isJsonlRecord`).
-  return readJsonlFileSync<BlockScanEvent>(path);
+  return existsSync(path) ? readJsonlFileSync<T>(path) : [];
 }
 
 /** ISO week tag for a Date (YYYY-Www). Matches Python's isocalendar. */
@@ -267,7 +266,7 @@ export function resolveBlockRange(
   period: string | undefined,
   sdkSessionsDir: string,
 ): ResolvedRange | null {
-  return resolveBlockRangeIn(loadEvents(sdkSessionId, sdkSessionsDir), level, period);
+  return resolveBlockRangeIn(loadSdkEvents(sdkSessionId, sdkSessionsDir), level, period);
 }
 
 /** `resolveBlockRange` over records already read, in file order: what another store builds from its own history. */
@@ -512,7 +511,7 @@ export function findDuePromotions(sdkSessionId: string, sdkSessionsDir: string):
 }
 
 function computeDuePromotions(sdkSessionId: string, sdkSessionsDir: string): DuePromotion[] {
-  return duePromotionsIn(loadEvents(sdkSessionId, sdkSessionsDir));
+  return duePromotionsIn(loadSdkEvents(sdkSessionId, sdkSessionsDir));
 }
 
 /** `findDuePromotions` over records already read, in file order, uncached. */

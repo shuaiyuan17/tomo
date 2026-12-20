@@ -24,6 +24,7 @@ import type { OAuthTokenStoreSummary } from "../mcp/oauth-token-summary.js";
 import type { PluginResolution } from "../agent/plugins.js";
 import type { CustomSkillsCheck } from "../workspace/skill-check.js";
 import { opencodeEnabledInRawConfig, opencodeRuntimeStatus, type OpencodeRuntimeStatus } from "../runtime/opencode/install.js";
+import { errorMessage } from "../error-text.js";
 
 /** `info`: something doctor cannot check by itself; not counted as a problem. */
 type CheckStatus = "ok" | "info" | "warn" | "fail";
@@ -504,7 +505,7 @@ export async function claudeLoginState(
   } catch (err) {
     const kind = (err as { kind?: unknown }).kind;
     if (kind === "keychain_not_found" || kind === "file_missing") return { kind: "logged-out" };
-    return { kind: "unknown", detail: err instanceof Error ? err.message : String(err) };
+    return { kind: "unknown", detail: errorMessage(err) };
   }
 }
 

@@ -64,7 +64,7 @@ afterAll(() => {
 
 /** The two restart entry points are private; this is the seam under test. */
 interface RestartHandlers {
-  handleTurnComplete(key: string): void;
+  restarts: { handleTurnComplete(key: string): void };
   handleToolResult(key: string, toolName: string, content: unknown, isError: boolean, turn?: { initiatedRestart?: { reason?: string } }): void;
   stop(): Promise<void>;
 }
@@ -117,14 +117,14 @@ describe("a restart already in flight drains the requests it supersedes", () => 
     const agent = makeAgent();
 
     file("dm:shuai", "first");
-    agent.handleTurnComplete("dm:shuai");
+    agent.restarts.handleTurnComplete("dm:shuai");
     expect(hoisted.spawnCalls).toHaveLength(1);
 
     // A second request while the first restart is in flight. Returning early
     // left this file on disk: the daemon restarts, and within the TTL the next
     // turn's fallback claims it and restarts AGAIN, announcing "second".
     file("dm:shuai", "second");
-    agent.handleTurnComplete("dm:shuai");
+    agent.restarts.handleTurnComplete("dm:shuai");
 
     expect(hoisted.spawnCalls).toHaveLength(1);
     expect(pending()).toEqual([]);
@@ -134,7 +134,7 @@ describe("a restart already in flight drains the requests it supersedes", () => 
     const agent = makeAgent();
 
     file("dm:shuai", "first");
-    agent.handleTurnComplete("dm:shuai");
+    agent.restarts.handleTurnComplete("dm:shuai");
     expect(hoisted.spawnCalls).toHaveLength(1);
 
     // Two more in the same turn: the marker names `second`, and `third` is the
@@ -151,11 +151,11 @@ describe("a restart already in flight drains the requests it supersedes", () => 
     const agent = makeAgent();
 
     file("dm:shuai", "first");
-    agent.handleTurnComplete("dm:shuai");
+    agent.restarts.handleTurnComplete("dm:shuai");
 
     file("dm:shuai", "mine");
     const theirs = file("telegram:123", "theirs");
-    agent.handleTurnComplete("dm:shuai");
+    agent.restarts.handleTurnComplete("dm:shuai");
 
     // Draining is scoped to the session with the restart in flight, and this
     // daemon filed `theirs`, so its own turn end is still entitled to it.
@@ -168,7 +168,7 @@ describe("a restart already in flight drains the requests it supersedes", () => 
     const agent = makeAgent();
 
     file("dm:shuai", "config changed");
-    agent.handleTurnComplete("dm:shuai");
+    agent.restarts.handleTurnComplete("dm:shuai");
 
     expect(hoisted.spawnCalls).toHaveLength(1);
     expect(hoisted.spawnCalls[0]).toContain("--reason");
@@ -187,7 +187,7 @@ describe("a previous daemon's requests never reach a turn end", () => {
     expect(sweepStaleRestartRequests(REQUEST_DIR, Date.now(), undefined, DAEMON)).toBe(0);
 
     const agent = makeAgent();
-    agent.handleTurnComplete("dm:shuai");
+    agent.restarts.handleTurnComplete("dm:shuai");
     expect(hoisted.spawnCalls).toHaveLength(1);
   });
 });
@@ -243,7 +243,7 @@ describe("a stop in progress outranks a deferred restart", () => {
     file("dm:shuai", "please restart");
 
     await agent.stop();
-    agent.handleTurnComplete("dm:shuai");
+    agent.restarts.handleTurnComplete("dm:shuai");
 
     expect(hoisted.spawnCalls).toEqual([]);
     // Dropped rather than left to fire on the next daemon.

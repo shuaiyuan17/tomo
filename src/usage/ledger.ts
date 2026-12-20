@@ -1,6 +1,7 @@
 import { closeSync, existsSync, fsyncSync, linkSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync, writeSync } from "node:fs";
 import { chmod } from "node:fs/promises";
 import { join } from "node:path";
+import { isEnoent } from "../fs-utils.js";
 import { log } from "../logger.js";
 import { scrubSecretValues } from "../redact.js";
 import { appendLineSerial } from "./append.js";
@@ -428,7 +429,11 @@ export function writeLedgerStarted(dir: string, now: number): number {
         } catch { /* torn line */ }
       }
     }
-  } catch { /* no directory yet */ }
+  } catch (err) {
+    // The marker is written once and never moved: dated from a ledger that
+    // could not be read, it would hide that ledger's history for good.
+    if (!isEnoent(err)) throw err;
+  }
   mkdirSync(dir, { recursive: true, mode: LEDGER_DIR_MODE });
   // Whole or absent: written and synced under a temporary name, then linked
   // into place; link(2) fails if the marker exists, so the first writer wins.

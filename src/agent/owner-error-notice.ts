@@ -1,6 +1,7 @@
 import { joinText, ownerT, type OwnerT, type OwnerText } from "../i18n/index.js";
 import { log } from "../logger.js";
 import { classifyTurnError, isNotLoggedIn, withoutLoginInstruction, type TurnErrorClass } from "./api-errors.js";
+import { truncate } from "../truncate.js";
 
 /**
  * Owner notices for errors kept out of a chat.
@@ -90,7 +91,7 @@ export function localIsoTime(ms: number): string {
 
 export function errorExcerpt(detail: string): string {
   const line = detail.split(/\r?\n/).map((l) => l.trim()).find((l) => l.length > 0) ?? "(no error text)";
-  return line.length > EXCERPT_MAX_CHARS ? `${line.slice(0, EXCERPT_MAX_CHARS - 1)}…` : line;
+  return truncate(line, EXCERPT_MAX_CHARS);
 }
 
 function recoveryHint(t: OwnerT<"notices">, cls: TurnErrorClass, report: SuppressedErrorReport, failedAt: number): OwnerText {

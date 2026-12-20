@@ -69,6 +69,7 @@ describe("the memory ledger's privacy boundary", () => {
     expect(importing.sort()).toEqual([
       "src/agent.ts",
       "src/agent/maintenance.ts",
+      "src/agent/turn-wiring.ts",
       "src/cli/memory-verify.ts",
       "src/cli/memory.ts",
       "src/cli/start.ts",

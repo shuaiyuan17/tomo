@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { OVERLAY_QUERY } from "../web/src/layers.js";
 import { CHAT_MIN, clampRailWidth, RAIL_MAX, RAIL_MIN, RAIL_WIDTH_KEY, railBounds, railDefaultWidth, safeLocalStorage, railWidthForKey, readRailWidth, writeRailWidth } from "../web/src/rail-width.js";
 
 const memory = () => {
@@ -15,9 +16,11 @@ describe("Tasks rail width", () => {
     expect(railBounds(1000, 272)).toBeNull();
   });
 
-  it("the default follows the stylesheet (300, or 280 at 1024 and below) and is never below the minimum", () => {
+  it("the default follows the stylesheet (300 where the rail is pinned, 280 below) and is never below the minimum", () => {
     expect(railDefaultWidth(1440)).toBe(300);
-    expect(railDefaultWidth(1024)).toBe(280);
+    // Pinned from the overlay edge up, exactly where layers.ts's query stops matching.
+    const edge = Number(OVERLAY_QUERY.match(/min-width: (\d+)px/)![1]);
+    expect([edge - 1, edge, edge + 1].map(railDefaultWidth)).toEqual([280, 300, 300]);
     for (const vw of [801, 1024, 1025, 1440, 2560]) expect(railDefaultWidth(vw)).toBeGreaterThanOrEqual(RAIL_MIN);
   });
 

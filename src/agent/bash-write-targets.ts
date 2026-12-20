@@ -9,7 +9,7 @@
 // does not repoint a segment; and the verb list is a list, with gaps.
 import { homedir } from "node:os";
 import { isAbsolute, resolve as pathResolve } from "node:path";
-import { type AgentProfile } from "../config.js";
+import type { AgentProfile } from "../config/agent-profiles.js";
 import { isInsideExact, pathCandidates, abs, isInside, realResolve, realDir, bashTokens } from "./permission-paths.js";
 
 // The verb list: commands that write. Matched by whole token anywhere in the
@@ -133,6 +133,16 @@ export function commandWordIndex(tokens: string[]): number {
     return i;
   }
   return -1;
+}
+
+/**
+ * The writer the command word at `at` is, if `writers` holds it, else null.
+ * `sed` and `perl` count only with `-i`, as "sed -i" / "perl -i".
+ */
+export function writerAt(tokens: string[], at: number, writers: ReadonlySet<string>): string | null {
+  const word = tokens[at].split("/").pop() ?? "";
+  if (word === "sed" || word === "perl") return tokens.slice(at + 1).some((t) => /^-[a-zA-Z]*i/.test(t)) ? `${word} -i` : null;
+  return writers.has(word) ? word : null;
 }
 
 /** Shell words that open a command list, so the command is the word after. */

@@ -282,7 +282,7 @@ function scheduleParts(schedule: unknown): Partial<ToolOutcome> {
 }
 const count = (n: number): ToolOutcome => ({ count: n });
 
-/** react_to_message's `Target: {"channel","at","text"}` line (src/mcp/internal-server.ts), read strictly: anything off is none. */
+/** react_to_message's `Target: {"channel","at","text"}` line (src/mcp/message-tools.ts), read strictly: anything off is none. */
 function reactedTarget(text: string): ToolOutcome["reacted"] {
   const found = /^Target: (\{.*\})$/m.exec(text);
   if (!found) return undefined;

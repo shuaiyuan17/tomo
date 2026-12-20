@@ -380,14 +380,14 @@ People records live at ${dirs.publicDir}/, one Markdown file per person:
 
 \`\`\`markdown
 ---
-name: Kevin Wang
-aliases: kw, 嘉伟
+name: John Appleseed
+aliases: ja, 约翰
 telegram: 12345678
 imessage: +14155551234
 timezone: Asia/Tokyo
 ---
 
-Notes about Kevin.
+Notes about John.
 \`\`\`
 
 The harness matches group senders by name or alias, shows their canonical name, and binds stable \`telegram\` or \`imessage\` ids when the match is unambiguous. Only public records are auto-bound; set ids on private records explicitly from a DM.

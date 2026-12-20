@@ -46,7 +46,7 @@ describe("memory-store guard: file tools", () => {
     ["Edit", { file_path: "~/.tomo/workspace/memory/MEMORY.md" }],
     ["MultiEdit", { file_path: `${tree.mem}/private/journal/2026-11-27.md` }],
     ["Edit", { file_path: `${tree.mem}/Notes/X.MD` }],
-    ["Write", { file_path: `${tree.mem}/people/kevin.md` }],
+    ["Write", { file_path: `${tree.mem}/people/john.md` }],
     ["Write", { file_path: "memory/../memory/x.md" }],
     ["Write", { file_path: `${tree.mem}/incoming-summary.md` }],
   ])("%s %j is refused", (tool, input) => {

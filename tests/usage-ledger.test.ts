@@ -287,6 +287,19 @@ describe("ledger start marker", () => {
     expect(readdirSync(dir)).toEqual([LEDGER_STARTED_FILE]);
   });
 
+  it.skipIf(process.getuid?.() === 0)("writes no marker while the earliest month file cannot be read", () => {
+    const dir = mkdtempSync(join(tmpdir(), "tomo-ledger-start-"));
+    writeFileSync(join(dir, "2026-11.ndjson"), JSON.stringify({ ts: 3_000 }) + "\n");
+    chmodSync(join(dir, "2026-11.ndjson"), 0o000);
+    try {
+      expect(() => writeLedgerStarted(dir, 9_000)).toThrow();
+    } finally {
+      chmodSync(join(dir, "2026-11.ndjson"), 0o600);
+    }
+    expect(readLedgerStarted(dir)).toBeUndefined();
+    expect(writeLedgerStarted(dir, 9_000)).toBe(3_000);
+  });
+
   it("a ledger that ran before the marker existed is dated by its earliest row", () => {
     const dir = mkdtempSync(join(tmpdir(), "tomo-ledger-start-"));
     writeFileSync(join(dir, "2026-11.ndjson"), [JSON.stringify({ ts: 5_000 }), JSON.stringify({ ts: 3_000 }), "{\"ts\":1"].join("\n"));

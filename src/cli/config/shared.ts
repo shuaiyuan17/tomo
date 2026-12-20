@@ -1,7 +1,7 @@
-import { mkdirSync, readFileSync } from "node:fs";
+import { lstatSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { MODEL_ALIASES, modelLabel } from "../../models.js";
-import { backupFileIfExistsSync, writeJsonAtomicSync, isEnoent } from "../../fs-utils.js";
+import { backupFileIfExistsSync, rewriteTargetSync, writeJsonAtomicSync, isEnoent } from "../../fs-utils.js";
 import { defaultRuntimePaths } from "../../runtime-paths.js";
 import { threeWayMerge, withConfigLockSync } from "../../config-file.js";
 
@@ -40,7 +40,8 @@ function readConfigFile(path: string): Record<string, unknown> | undefined {
   try {
     raw = readFileSync(path, "utf-8");
   } catch (err) {
-    if (isEnoent(err)) return undefined;
+    // A symlink whose target is gone also reads ENOENT: it is not "no config".
+    if (isEnoent(err) && !lstatSync(path, { throwIfNoEntry: false })) return undefined;
     throw new ConfigReadError(path, err);
   }
   let data: unknown;
@@ -98,7 +99,7 @@ export function saveConfig(cfg: Record<string, unknown>): void {
     const base = snapshot === undefined ? {} : JSON.parse(snapshot) as Record<string, unknown>;
     const merged = threeWayMerge(base, cfg, theirs) as Record<string, unknown>;
     backupFileIfExistsSync(CONFIG_PATH, CONFIG_BACKUP_PATH, { mode: 0o600 });
-    writeJsonAtomicSync(CONFIG_PATH, merged, { mode: 0o600 });
+    writeJsonAtomicSync(rewriteTargetSync(CONFIG_PATH), merged, { mode: 0o600 });
     for (const key of Object.keys(cfg)) if (!(key in merged)) delete cfg[key];
     Object.assign(cfg, JSON.parse(JSON.stringify(merged)) as Record<string, unknown>);
     loadedSnapshots.set(cfg, JSON.stringify(merged));

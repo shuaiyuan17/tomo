@@ -1,6 +1,7 @@
-import { chmodSync, closeSync, constants as fsConstants, copyFileSync, existsSync, fstatSync, fsyncSync, openSync, readSync, renameSync, statSync, unlinkSync, writeFileSync, writeSync } from "node:fs";
+import { accessSync, chmodSync, closeSync, constants as fsConstants, copyFileSync, existsSync, fstatSync, fsyncSync, lstatSync, openSync, readFileSync, readSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync, writeSync } from "node:fs";
 import { dirname } from "node:path";
 import { randomUUID } from "node:crypto";
+import { isRecord } from "./is-record.js";
 
 export interface AtomicWriteOptions {
   mode?: number;
@@ -77,6 +78,24 @@ export function writeJsonAtomicSync(path: string, value: unknown, opts?: AtomicW
   writeFileAtomicSync(path, `${JSON.stringify(value, null, 2)}\n`, opts);
 }
 
+/**
+ * A JSON object file read for a rewrite (config.json): {} only when nothing at
+ * all is at the path. A symlink whose target is gone (a volume not mounted)
+ * throws like any file that will not read, so the rewrite cannot replace the
+ * link with a near-empty file. Throws when the content is not a JSON object.
+ */
+export function readJsonObjectForRewriteSync(path: string): Record<string, unknown> {
+  if (!lstatSync(path, { throwIfNoEntry: false })) return {};
+  const parsed: unknown = JSON.parse(readFileSync(path, "utf-8"));
+  if (!isRecord(parsed)) throw new Error(`${path} is not a JSON object`);
+  return parsed;
+}
+
+/** Where an atomic rewrite of `path` renames to: the file a symlink names, or the rename would put a plain file where the link was. */
+export function rewriteTargetSync(path: string): string {
+  return lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink() ? realpathSync(path) : path;
+}
+
 export function backupFileIfExistsSync(path: string, backupPath: string, opts?: { mode?: number }): void {
   if (!existsSync(path)) return;
   copyFileSync(path, backupPath);
@@ -93,6 +112,25 @@ function fileMode(path: string): number | undefined {
 
 export function isEnoent(err: unknown): boolean {
   return (err as NodeJS.ErrnoException | null)?.code === "ENOENT";
+}
+
+/** A directory, or a symlink to one; false for anything that cannot be stat'ed. */
+export function isDirectory(path: string): boolean {
+  try {
+    return statSync(path).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+/** A regular file (or a symlink to one) this process may execute. */
+export function isExecutableFile(path: string): boolean {
+  try {
+    accessSync(path, fsConstants.X_OK);
+    return statSync(path).isFile();
+  } catch {
+    return false;
+  }
 }
 
 /**

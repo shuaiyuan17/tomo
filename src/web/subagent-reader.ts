@@ -407,10 +407,8 @@ async function readTranscriptModel(sdkSessionsDir: string, sdkSessionId: string,
 export async function readSubagentBrief(sdkSessionsDir: string, sdkSessionId: string, taskId: string): Promise<SubagentBrief | undefined> {
   let fd: FileHandle | undefined;
   try {
-    const path = subagentTranscriptPath(sdkSessionsDir, sdkSessionId, taskId);
-    const root = await realpath(sdkSessionsDir);
-    fd = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
-    if (!(await realpath(path)).startsWith(root + sep) || !(await fd.stat()).isFile()) return undefined;
+    fd = await openUnder(sdkSessionsDir, subagentTranscriptPath(sdkSessionsDir, sdkSessionId, taskId));
+    if (!fd) return undefined;
     const head = await readRange(fd, 0, MAX_LINE_BYTES);
     const end = head.indexOf(0x0a);
     if (end < 0) return undefined; // first entry not complete yet

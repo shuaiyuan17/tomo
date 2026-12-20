@@ -1,12 +1,12 @@
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 import { log } from "../logger.js";
-import { isEnoent } from "../fs-utils.js";
+import { isDirectory, isEnoent } from "../fs-utils.js";
 
 /** Normalized plugin entry from ~/.tomo/config.json `plugins`.
  *
- *  Accepted config forms (see config.ts parsePlugins):
+ *  Accepted config forms (see parsePlugins, config/extensions.ts):
  *    "./my-plugin"                          — local path (has a path separator, or starts with ./ ~/ /)
  *    "swift-lsp@claude-plugins-official"    — CLI-installed plugin id (exact key in installed_plugins.json)
  *    "swift-lsp"                            — CLI-installed plugin bare name (must be unambiguous)
@@ -52,15 +52,6 @@ function expandHome(p: string): string {
  *  names are [a-zA-Z0-9_-]; marketplace ids likewise, joined by "@"). */
 function looksLikePath(ref: string): boolean {
   return ref.includes("/") || ref.startsWith("~") || ref.startsWith(".");
-}
-
-/** statSync follows symlinks, so a symlink to a directory passes. */
-function isDirectory(p: string): boolean {
-  try {
-    return statSync(p).isDirectory();
-  } catch {
-    return false;
-  }
 }
 
 /** Signals that a directory actually contains plugin components. Some

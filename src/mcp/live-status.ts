@@ -1,5 +1,6 @@
 import { scrubSecretValues } from "../redact.js";
 import { MCP_CONNECTION_STATES, MCP_LIVE_NAME_RE } from "./names.js";
+import { truncateLine } from "../truncate.js";
 
 export type McpConnectionState = (typeof MCP_CONNECTION_STATES)[number];
 /** One tool a server offers, as the SDK reports it (text only, bounded). */
@@ -28,12 +29,6 @@ const MAX_MCP_ERROR_CHARS = 240;
 const MAX_MCP_RAW_ERROR_CHARS = 4000;
 const MAX_MCP_TOOLS = 100;
 export const MAX_MCP_TOOL_DESCRIPTION_CHARS = 200;
-
-/** One line, at most `max` characters. */
-function oneLine(text: string, max: number): string {
-  const line = text.replace(/\s+/g, " ").trim();
-  return line.length > max ? `${line.slice(0, max - 1)}…` : line;
-}
 
 const URL_RE = /\b([a-z][a-z0-9+.-]*:\/\/)(?:[^\s/@"'<>]*@)?([^\s/?#"'<>]+)[^\s"'<>]*/gi;
 /** A URL keeps only its scheme and host: a path, query or userinfo can carry a token. */
@@ -74,7 +69,7 @@ export function scrubMcpText(text: string, literals: readonly string[] = [], max
     }
     if (longest) out = `${tail.slice(0, tail.length - longest)}***…`;
   }
-  return oneLine(scrubSecretValues(urls ? hostsOnly(out) : out), max);
+  return truncateLine(scrubSecretValues(urls ? hostsOnly(out) : out), max);
 }
 
 /** An SDK error made fit to show (scrubMcpText, URLs cut to their host). */

@@ -1,11 +1,11 @@
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 vi.mock("../src/logger.js", () => ({ log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() } }));
 const { log } = await import("../src/logger.js");
-const { DiskGuard, GIB, diskLevel, diskPressure, freeBytesAt, readDiskGuardState } = await import("../src/disk-guard.js");
+const { DiskGuard, GIB, diskLevel, diskPressure, freeBytesAt } = await import("../src/disk-guard.js");
 const { backupDiskRefusal } = await import("../src/cli/backup.js");
 import type { DiskGuardConfig } from "../src/config.js";
 
@@ -98,16 +98,14 @@ describe("DiskGuard", () => {
     expect(log.warn).toHaveBeenCalledTimes(2);
   });
 
-  it("publishes its state for other processes and as diskPressure() while started", () => {
+  it("publishes its state for scripts and as diskPressure() while started", () => {
     const free = { value: 5 as number | null };
     const { g, statePath } = guard(free);
     expect(diskPressure()).toBe("ok");
     g.start();
     try {
       expect(diskPressure()).toBe("low");
-      expect(readDiskGuardState(statePath, 1_000_000)).toMatchObject({ level: "low", freeBytes: 5 * GIB, lowFreeGB: 8 });
-      // A stale file (a daemon long gone) is not believed.
-      expect(readDiskGuardState(statePath, 1_000_000 + 2 * 60 * 60_000)).toBeNull();
+      expect(JSON.parse(readFileSync(statePath, "utf8"))).toMatchObject({ level: "low", freeBytes: 5 * GIB, lowFreeGB: 8, checkedAt: 1_000_000 });
     } finally {
       g.stop();
     }

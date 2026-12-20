@@ -1,114 +1,99 @@
-import { formatDateTime, ownerT, type OwnerText } from "./i18n/index.js";
-import type { Channel, ChannelFaultNotice, IncomingMessage, MessageReaction } from "./channels/types.js";
+import { ownerT, type OwnerText } from "./i18n/index.js";
+import type { Channel, IncomingMessage, MessageReaction } from "./channels/types.js";
 import type { AllDeps } from "./all-deps.js";
 import type { CompactReservation } from "./lcm/background-gate.js";
-import { forceCompactSession } from "./lcm/force-compact.js";
-import { sdkForceSummarizer } from "./lcm/force-summarizer.js";
-import { ForceCompactor, type ForceCompactorDeps } from "./agent/force-compactor.js";
+import type { ForceCompactor } from "./agent/force-compactor.js";
 import { config, CONFIG_BACKUP_PATH, CONFIG_PATH, RESTART_REASON_FILE } from "./config.js";
-import { buildIdentityPrompt, promptContextSnapshot, setMemoryGroupLabels } from "./workspace/index.js";
-import { groupMemoryDir, seesAllMemory } from "./workspace/memory-index.js";
-import { SessionStore } from "./sessions/index.js";
+import type { SessionStore } from "./sessions/index.js";
 import type { TranscriptRecall } from "./sessions/store.js";
 import { groupRecallSourcesOf, type RecallGroupSource } from "./mcp/recall-tools.js";
 import type { SessionMessage } from "./sessions/types.js";
-import {
-  isGroupSessionKey,
-  isDmSessionKey,
-  parseRawSessionKey,
-  isTaskSessionKey,
-} from "./sessions/keys.js";
+import { isGroupSessionKey, isDmSessionKey, isTaskSessionKey } from "./sessions/keys.js";
 import type { SubsessionService } from "./agent/subsessions/service.js";
-import { SubsessionWiring, type SubsessionWiringDeps } from "./agent/subsessions/wiring.js";
-import type { RuntimeTool } from "./runtime/types.js";
-import { SubsessionWakes } from "./agent/subsessions/wakes.js";
-import { openTaskLines } from "./agent/subsessions/commands.js";
-import { TaskOwnerRouting } from "./agent/subsessions/owner-routing.js";
-import { InboxReplay } from "./agent/inbound-replay.js";
+import type { SubsessionWiring } from "./agent/subsessions/wiring.js";
+import type { SubsessionWakes } from "./agent/subsessions/wakes.js";
+import type { TaskOwnerRouting } from "./agent/subsessions/owner-routing.js";
+import type { InboxReplay } from "./agent/inbound-replay.js";
 import { openedPullRequests } from "./agent/subsessions/pull-request-refs.js";
-import { OpencodeHostService, opencodeContextNotice } from "./agent/opencode-wiring.js";
-import { createSessionRuntime, type SessionRuntimeDeps } from "./agent/session-runtime.js";
+import type { createSessionRuntime } from "./agent/session-runtime.js";
 import type { WebSubsessionAccess } from "./channels/web.js";
 import type { VoiceReplier } from "./voice/reply.js";
-import { groupMemoryView, promptIsOwners } from "./agent/session-prompt.js";
 import { managedReady, managedRepo } from "./agent/managed/wiring.js";
 import type { RepoSpawn } from "./agent/managed/repos.js";
-import { resolveGroupPolicy, type BarredGroupAccess } from "./permissions/group-policy.js";
+import type { BarredGroupAccess } from "./permissions/group-policy.js";
 import type { PermissionBroker } from "./permissions/broker.js";
-import { createCredentialBroker, createPermissionBroker, type CredentialBrokerWiringDeps, type PermissionBrokerWiringDeps } from "./agent/broker-wiring.js";
 import { GroupPolicyWeb } from "./agent/group-policy-web.js";
 import { GroupSandboxReload } from "./permissions/sandbox-reload.js";
 import { OwnerRouter, type SessionResolution } from "./router.js";
-import { ignoredAllowlistDmEntries, ownerSessionKey } from "./owner.js";
+import { ownerSessionKey } from "./owner.js";
 import { Doorbell, DOORBELL_SHUTDOWN_TIMEOUT_MS } from "./agent/doorbell.js";
 import { BlockedInboundLog } from "./agent/blocked-inbound-log.js";
 import { IgnoredDmRecorder, ignoredDmsPath } from "./ignored-dms.js";
-import {
-  loadPeople,
-  renderParticipantLabels,
-} from "./people.js";
 import { SummonStore } from "./sessions/summon-store.js";
 import { PauseStore } from "./sessions/pause-store.js";
-import { buildTomoInternalTools, createTomoInternalMcpServer, ownerTaskToolCatalog } from "./mcp/internal-server.js";
-import { McpOAuthManager } from "./mcp/oauth.js";
-import { mcpConnectionStatusPath, seenMcpServerNames, writeMcpConnectionStatus } from "./mcp/connection-status-file.js";
+import type { McpOAuthManager } from "./mcp/oauth.js";
+import { mcpConnectionStatusPath, seenMcpServerNames } from "./mcp/connection-status-file.js";
 import type { McpConfigEdit } from "./mcp/config-edit.js";
-import { McpWebAdmin, type McpWebAdminDeps } from "./agent/mcp-web-admin.js";
+import type { McpWebAdmin } from "./agent/mcp-web-admin.js";
 import { log } from "./logger.js";
 import { startChannels } from "./agent/channel-starter.js";
 import type { ChannelHealth } from "./startup-report.js";
 import type { ShellCall } from "./runtime/session.js";
-import type { QueryResult, ReplyContext, TurnRequest } from "./agent/live-session.js";
-import { isSilentReply } from "./agent/text-utils.js";
+import type { ReplyContext } from "./agent/live-session.js";
 import { MIXED_AUDIENCE_KEY, type OwnerTurnMessage, type TurnOrigin, type TurnSender } from "./agent/audience.js";
 import type { InboundItem } from "./agent/inbound-batcher.js";
-import { subagentTranscriptExists } from "./agent/cross-session-guard.js";
-import { RunningAgentsLedger } from "./agent/running-agents-ledger.js";
-import { InterruptedAgentNotices } from "./agent/interrupted-agent-notices.js";
-import { DeferredGroupTurns, DeferredTurnStore } from "./agent/deferred-group-turns.js";
-import { DurableInbox, LEGACY_INBOX_FILENAME } from "./agent/durable-inbox.js";
-import { ChatCommandHandler, type ChatCommandDeps } from "./agent/commands.js";
+import type { RunningAgentsLedger } from "./agent/running-agents-ledger.js";
+import type { InterruptedAgentNotices } from "./agent/interrupted-agent-notices.js";
+import type { DeferredGroupTurns } from "./agent/deferred-group-turns.js";
+import type { DurableInbox } from "./agent/durable-inbox.js";
+import type { ChatCommandHandler } from "./agent/commands.js";
 import { boundCommandHandoff, isDetachableCommand } from "./agent/command-handoff.js";
 import type { TaskBoard } from "./web/tasks.js";
 import { describeSessionModel, switchSessionModel, type ModelSwitchOutcome } from "./agent/model-switch.js";
-import { RewindCoordinator, type RewindCoordinatorDeps } from "./agent/settled-rewind.js";
+import type { RewindCoordinator } from "./agent/settled-rewind.js";
 import { SessionQueue } from "./agent/session-queue.js";
-import { PendingNotesQueue } from "./agent/pending-notes-queue.js";
+import type { PendingNotesQueue } from "./agent/pending-notes-queue.js";
 import { DeliveryPipeline } from "./agent/delivery-pipeline.js";
-import { TurnRunner, type OwnerNoticeTarget, type RunWithRetryRequest, type TurnRunnerDeps } from "./agent/turn-runner.js";
+import type { RunWithRetryRequest, TurnRunner } from "./agent/turn-runner.js";
+import { buildLiveSessions, buildOpencodeHost, buildSessionRuntime, buildSubsessionWiring, buildTurnRunner } from "./agent/turn-wiring.js";
 import { OwnerErrorNotifier } from "./agent/owner-error-notice.js";
 import type { CredentialBroker } from "./credentials/broker.js";
-import { LiveSessionManager, type LiveSessionManagerDeps, type PromptVariantNeed } from "./agent/live-session-manager.js";
-import { ProactiveSendService, type ProactiveSendDeps, type SendResult, type SessionCatalog } from "./agent/proactive-send.js";
+import type { LiveSessionManager, PromptVariantNeed } from "./agent/live-session-manager.js";
+import type { ProactiveSendService, SendResult, SessionCatalog } from "./agent/proactive-send.js";
 import { formatTomoEvent, isMemoryCheckNote, markOwnerAudience, markOwnerPrivate } from "./tomo-event.js";
-import { sessionUsage } from "./agent/session-usage.js";
 import { UsageLedger } from "./usage/ledger.js";
 import { usageDataDir } from "./usage/dir.js";
 import { ownerTimeZone } from "./usage/owner-zone.js";
 import { GroupBudget } from "./agent/group-budget.js";
 import { QuotaGateReader } from "./usage/limits-log.js";
 import { consumeRestartReasonFile } from "./restart-reason.js";
-import { watchBus } from "./watch/bus.js";
 import type { WatchSessionInfo } from "./watch/protocol.js";
 import { join } from "node:path";
-import { PendingNotesNotice } from "./agent/pending-notes-notice.js";
+import type { PendingNotesNotice } from "./agent/pending-notes-notice.js";
 import { CONTINUITY_DELIVERY_NOTE } from "./continuity-defaults.js";
 import type { CronTurnOptions, InboxTurnHooks } from "./agent/agent-turn-types.js";
-import { OwnerAdoption } from "./agent/owner-adoption.js";
-import { ContextNudger } from "./agent/context-nudger.js";
+import type { OwnerAdoption } from "./agent/owner-adoption.js";
+import type { ContextNudger } from "./agent/context-nudger.js";
 import { RestartCoordinator, type RestartCoordinatorDeps } from "./agent/restart-coordinator.js";
-import { OwnerNotices } from "./agent/owner-notices.js";
+import type { OwnerNotices } from "./agent/owner-notices.js";
 import { McpAuthPrompts } from "./agent/mcp-auth-prompts.js";
 import { AgentMaintenance } from "./agent/maintenance.js";
 import { clearUrgentMemoryChecksNotified } from "./memory/checks.js";
-import { MemoryRuns, SKIP_FORCED_COMPACTION } from "./memory/runs.js";
 import { sharedTomoDb } from "./db/index.js";
-import { TurnScope, type TurnScopeDeps } from "./agent/turn-scope.js";
-import { SessionAccess, type SessionAccessDeps } from "./agent/session-access.js";
-import { DeliveryRouting, type DeliveryRoutingDeps } from "./agent/delivery-routing.js";
-import { InboundTurns, type InboundTurnsDeps } from "./agent/inbound-turns.js";
-import { BackgroundTurns, type BackgroundTurnsDeps } from "./agent/background-turns.js";
-import { InboundDispatcher, InboxPersistError, type InboundDispatcherDeps } from "./agent/inbound-dispatcher.js";
+import type { TurnScope } from "./agent/turn-scope.js";
+import type { SessionAccess } from "./agent/session-access.js";
+import type { DeliveryRouting } from "./agent/delivery-routing.js";
+import type { InboundTurns } from "./agent/inbound-turns.js";
+import type { BackgroundTurns } from "./agent/background-turns.js";
+import { InboxPersistError, type InboundDispatcher } from "./agent/inbound-dispatcher.js";
+import { buildBrokers, buildProactiveSend, buildRouting } from "./agent/routing-wiring.js";
+import { buildChatCommands, buildMcpAdmin, buildRewinds } from "./agent/command-wiring.js";
+import { buildSessionState, openDurableRecords } from "./agent/state-wiring.js";
+import { channelFaultText, logOwnerNotices, warnIfChannelHasNoOwner } from "./agent/startup-notices.js";
+import { interruptedWebRequestsNote, recordedWebRequests } from "./agent/web-requests.js";
+import { boundedShutdownStep } from "./agent/shutdown-step.js";
+import { queueWatchChat, watchOverview } from "./agent/watch-chat.js";
+import { buildInboundTurns, buildRecovery } from "./agent/inbound-wiring.js";
 export { InboxPersistError };
 
 export type { SendResult, SessionCatalog } from "./agent/proactive-send.js";
@@ -138,12 +123,6 @@ const REWIND_SHUTDOWN_TIMEOUT_MS = 3_000;
 /** How long shutdown waits for the OpenCode host to close (its sessions are closed before). */
 const OPENCODE_SHUTDOWN_TIMEOUT_MS = 3_000;
 
-/** config.json's `mcpServers`, or those of them named in `names`. */
-function mcpServersNamed(names: readonly string[] | undefined): typeof config.mcpServers {
-  const all = config.mcpServers ?? {};
-  return names ? Object.fromEntries(Object.entries(all).filter(([name]) => names.includes(name))) : all;
-}
-
 export { MESSAGE_WAKE_RETRY_BASE_MS, MESSAGE_WAKE_RETRY_CAP_MS } from "./agent/subsessions/wakes.js";
 
 export class Agent {
@@ -167,16 +146,7 @@ export class Agent {
   private get queuedInbound() { return this.inboundDispatcher.queuedInbound; }
   private get batcher() { return this.inboundDispatcher.batcher; }
   /** Group turns waiting until the owner's session can be reloaded without their private context. */
-  private readonly deferredTurns = new DeferredGroupTurns({
-    readiness: (key) => this.liveSessionManager.sharedTurnReadiness(key),
-    requeue: (key, turns, done) => this.inboundDispatcher.requeueDeferredTurns(key, turns, done),
-    tellWaiting: (_key, turns, never) => this.notifyOwner(never
-      ? ownerT("notices")("group.waitingOwnerModel", this.inboundDispatcher.deferredTurnsLabel(turns))
-      : ownerT("notices")("group.waitingOwner", this.inboundDispatcher.deferredTurnsLabel(turns))),
-    giveUp: (key, turns) => this.inboundDispatcher.giveUpDeferredTurns(key, turns),
-    maxWaitMs: () => (config.inboxReplayMaxAgeMinutes || DEFAULT_DEFERRED_MAX_MINUTES) * 60_000,
-    store: new DeferredTurnStore(config.dbPath),
-  });
+  private readonly deferredTurns: DeferredGroupTurns;
   private commands: ChatCommandHandler;
   /** The web Tasks panel's board, read by /tasks (unset while the web UI is off). */
   private taskSource: Pick<TaskBoard, "listFor"> | undefined;
@@ -186,12 +156,7 @@ export class Agent {
   /** The sub-session quota gate's reading, with a usage read of its own when the samples go stale. */
   private quotaGate: QuotaGateReader;
   private modelOverrides = new Map<string, string>();
-  private readonly opencodeHost = new OpencodeHostService({
-    catalog: () => this.opencodeToolCatalog(),
-    onContextBroken: (broken) => {
-      void this.notifyOwner(opencodeContextNotice(broken)).catch((err) => log.warn({ err }, "Could not tell the owner about a broken OpenCode context record"));
-    },
-  });
+  private readonly opencodeHost = buildOpencodeHost(this, () => this.router);
   private readonly ownerAdoption: OwnerAdoption;
   private readonly contextNudger: ContextNudger;
   private readonly runtime: ReturnType<typeof createSessionRuntime>;
@@ -200,47 +165,10 @@ export class Agent {
   readonly subsessions: SubsessionService | undefined;
   private readonly subsessionWiring: SubsessionWiring;
   /** Mirror notes and the silent turns that wake a session for its tasks' notes. */
-  private readonly taskRouting = new TaskOwnerRouting({
-    subsessions: () => this.subsessions,
-    router: () => this.router,
-    inbox: () => this.inbox,
-    dispatchInbound: (channel, message, resolution, inboxId) => this.inboundDispatcher.dispatchInbound(channel, message, resolution, inboxId),
-  });
-  private readonly inboxReplay = new InboxReplay({
-    inbox: () => this.inbox,
-    router: () => this.router,
-    taskRouting: () => this.taskRouting,
-    pendingNotesQueue: () => this.pendingNotesQueue,
-    getChannel: (name) => this.getChannel(name),
-    queuePendingNote: (sessionKey, note) => this.queuePendingNote(sessionKey, note),
-    dispatchInbound: (channel, message, resolution, inboxId) => this.inboundDispatcher.dispatchInbound(channel, message, resolution, inboxId),
-    keepWaiting: (channel, message, resolution, inboxId, since) => {
-      this.deferredTurns.add(resolution.sessionKey, {
-        kind: "inbound", since, items: [{ channel, message, resolution, inboxId, userRecorded: true, deferredSince: since }],
-        passive: this.deliveryRouting.isPassiveListenGroup(channel.name, message.chatId),
-      }, false);
-    },
-    groupMessagesGivenUp: (key, messages, channelName) =>
-      this.inboundDispatcher.tellDeferredGivenUp(key, [...new Set(messages.map((m) => `${channelName}:${m.chatId}`))], messages.length, []),
-    recordInboundItems: (pending, marker) => this.inboundDispatcher.recordInboundItems(pending, marker),
-  });
-  private readonly interruptedNotices = new InterruptedAgentNotices({
-    runningAgents: () => this.runningAgents,
-    sessions: () => this.sessions,
-    pendingNotesQueue: () => this.pendingNotesQueue,
-    queuePendingNote: (sessionKey, note) => this.queuePendingNote(sessionKey, note),
-    enqueueForSession: (sessionKey, task) => this.enqueueForSession(sessionKey, task),
-    processContinuity: (prompt, key, audiences, turnKind, usageSource) => this.backgroundTurns.processContinuity(prompt, key, audiences, turnKind, usageSource).then(() => {}),
-    notifyOwner: (text) => this.notifyOwner(text),
-  });
-  private readonly wakes = new SubsessionWakes({
-    enqueue: (key, task) => this.enqueueForSession(key, task),
-    subsessions: () => this.subsessions,
-    isStopping: () => this.stopping,
-    isOwnAudienceTurn: (key) => this.isOwnAudienceTurn(key),
-    listActiveEntries: () => this.sessions.listActiveEntries(),
-    runRelayTurn: (prompt, key, turnKind) => this.backgroundTurns.processContinuity(prompt, key, undefined, turnKind, "task-relay").then(() => {}),
-  });
+  private readonly taskRouting: TaskOwnerRouting;
+  private readonly inboxReplay: InboxReplay;
+  private readonly interruptedNotices: InterruptedAgentNotices;
+  private readonly wakes: SubsessionWakes;
   private readonly ownerNotices: OwnerNotices;
   /** Groups' daily caps (`budget.dailyUsd`): their spend today, and what was said once over. */
   private readonly groupBudget: GroupBudget;
@@ -315,27 +243,23 @@ export class Agent {
   private voiceReplier: VoiceReplier | undefined;
 
   constructor() {
-    this.sessions = new SessionStore(config.sessionsDir, config.historyLimit, config.sdkSessionsDir, { dbPath: config.dbPath, dbMaintenance: true });
-    this.turnScope = new TurnScope({
-      subagentAudiencesPath: join(config.tomoHome, "data", "subagent-audiences.json"),
-      ownerEquivalent: (groupKey) => resolveGroupPolicy(groupKey, config).own.ownerEquivalent,
-      groupTitle: (groupKey) => this.sessions.getEntry(groupKey)?.chatTitle,
-    } satisfies AllDeps<TurnScopeDeps>);
-    // The owner's memory files list names each group's folder by its chat title.
-    setMemoryGroupLabels((dir) => {
-      for (const entry of this.sessions.listAllSessions()) {
-        if (entry.chatTitle && isGroupSessionKey(entry.channelKey) && groupMemoryDir(entry.channelKey) === dir) return entry.chatTitle;
-      }
-      return undefined;
-    });
-    this.ownerAdoption = new OwnerAdoption(this.sessions, this.modelOverrides);
-    this.contextNudger = new ContextNudger(
-      this.sessions,
-      (message, sessionKey, options) => this.handleCronMessage(message, sessionKey, options),
-    );
+    ({
+      deferredTurns: this.deferredTurns, taskRouting: this.taskRouting, inboxReplay: this.inboxReplay,
+      interruptedNotices: this.interruptedNotices, wakes: this.wakes,
+    } = buildRecovery(this, {
+      sessionQueue: this.sessionQueue,
+      isStopping: () => this.stopping,
+      getChannel: (name) => this.getChannel(name),
+      queuePendingNote: (key, note) => this.queuePendingNote(key, note),
+      sessions: () => this.sessions, router: () => this.router, inbox: () => this.inbox,
+      runningAgents: () => this.runningAgents, pendingNotes: () => this.pendingNotesQueue, liveSessions: () => this.liveSessionManager,
+      deliveryRouting: () => this.deliveryRouting, inboundDispatcher: () => this.inboundDispatcher, backgroundTurns: () => this.backgroundTurns,
+    }));
+    ({ sessions: this.sessions, turnScope: this.turnScope, ownerAdoption: this.ownerAdoption, contextNudger: this.contextNudger } =
+      buildSessionState(this, this.modelOverrides));
     this.restarts = new RestartCoordinator({
       isStopping: () => this.stopping,
-      queuePendingErrorNote: (sessionKey, visibleError) => this.queuePendingErrorNote(sessionKey, visibleError),
+      queuePendingErrorNote: (sessionKey, visibleError) => this.pendingNotesQueue.queueError(sessionKey, visibleError),
       onRestartClaimed: (sessionKey) => { if (isTaskSessionKey(sessionKey)) this.subsessions?.onRestartClaimed(sessionKey); },
       onRestartClaimFailed: (sessionKey) => { if (isTaskSessionKey(sessionKey)) this.subsessions?.onRestartClaimFailed(sessionKey); },
     } satisfies AllDeps<RestartCoordinatorDeps>);
@@ -344,97 +268,25 @@ export class Agent {
       findPrivateReplyTarget: () => this.deliveryRouting.findPrivateReplyTarget(),
       getChannel: (name) => this.getChannel(name),
     });
-    this.pendingNotesQueue = new PendingNotesQueue(this.sessions);
-    this.pendingNotesNotice = new PendingNotesNotice({
-      quarantined: () => this.sessions.quarantinedPendingNotes(),
-      clear: (asides) => this.sessions.clearQuarantinedPendingNotes(asides),
-      notifyOwner: (text) => this.notifyOwner(text),
-      hasOwner: () => !!this.router.ownerSessionKey(),
-      stopping: () => this.stopping,
-      sessionsDir: () => config.sessionsDir,
-    });
-    this.sessions.onPendingNotesQuarantined = () => this.pendingNotesNotice.tell();
-    if (config.inbox) {
-      try {
-        this.inbox = new DurableInbox({ dbPath: config.dbPath, legacyPath: join(config.tomoHome, "data", LEGACY_INBOX_FILENAME) });
-      } catch (err) {
-        log.error({ err }, "Durable inbox unavailable; inbound messages are held in memory only");
-      }
-    }
-    if (config.interruptedAgents) {
-      try {
-        this.runningAgents = new RunningAgentsLedger({
-          path: join(config.tomoHome, "data", "running-agents.json"),
-          resolveTranscriptPath: (sessionKey, taskId) => {
-            const sdkSessionId = this.sessions.getSdkSessionId(sessionKey);
-            return sdkSessionId ? join(config.sdkSessionsDir, sdkSessionId, "subagents", `agent-${taskId}.jsonl`) : undefined;
-          },
-          warn: (obj, msg) => log.warn(obj, msg),
-          autoResume: config.interruptedAgentsAutoResume,
-        });
-        this.detachRunningAgents = this.runningAgents.attach(watchBus);
-      } catch (err) {
-        log.warn({ err }, "Running-agents ledger unavailable; interrupted subagents will not be reported after a restart");
-      }
-    } else {
-      RunningAgentsLedger.discard(join(config.tomoHome, "data", "running-agents.json"), (obj, msg) => log.warn(obj, msg));
-    }
+    ({
+      pendingNotesQueue: this.pendingNotesQueue, pendingNotesNotice: this.pendingNotesNotice, inbox: this.inbox,
+      runningAgents: this.runningAgents, detachRunningAgents: this.detachRunningAgents,
+    } = openDurableRecords(this, { sessions: this.sessions, isStopping: () => this.stopping, router: () => this.router }));
     this.delivery = new DeliveryPipeline({
-      queuePendingErrorNote: (sessionKey, visibleError) => this.queuePendingErrorNote(sessionKey, visibleError),
+      queuePendingErrorNote: (sessionKey, visibleError) => this.pendingNotesQueue.queueError(sessionKey, visibleError),
     });
-    // Late-bound closures: runWithRetry must dispatch through `this` at call
-    // time (tests replace it on the instance).
-    this.turnRunner = new TurnRunner({
-      voiceReply: (target, response, options) => this.voiceReplier ? this.voiceReplier(target, response, options) : Promise.resolve(null),
-      voiceReplyAlone: (target) => this.voiceReplier?.aloneIn?.(target) ?? false,
-      drainPendingNotes: (sessionKey) => this.drainPendingNotes(sessionKey),
-      restorePendingNotes: (sessionKey, drained) => this.pendingNotesQueue.restore(sessionKey, drained),
-      settlePendingNotes: (sessionKey, drained) => this.pendingNotesQueue.settle(sessionKey, drained),
-      restoreInterruptedPendingNotes: (sessionKey, drained) => this.pendingNotesQueue.restoreInterrupted(sessionKey, drained),
-      // A live session keeps the MEMORY.md / roster it was built with; a small
-      // change rides in ahead of the turn as a note. Not through the durable
-      // queue: replayed after a restart it would describe a prompt the new
-      // session does not have. A turn that did not complete rolls the
-      // session's snapshot back instead.
-      takePromptContextNote: (sessionKey) => this.liveSessionManager.promptNotes.take(sessionKey),
-      settlePromptContextNote: (ticket, told) => {
-        if (told) this.liveSessionManager.promptNotes.settle(ticket);
-        else this.liveSessionManager.promptNotes.restore(ticket);
-      },
-      settleHandoff: (ticket, told) => this.liveSessionManager.links.settleHandoff(ticket, told),
-      // A cron job's, a heartbeat's: no sole sender while it runs (passSender).
-      beginUnsentTurn: (sessionKey) => {
-        const id = this.turnScope.turnAudiences.beginUnsent(sessionKey);
-        return () => this.turnScope.turnAudiences.endUnsent(sessionKey, id);
-      },
-      // What the owner and this session's sub-sessions said to each other,
-      // read from the task table each time (so never replayed stale after a
-      // restart) and marked seen only by a turn that completed.
-      takeMirrorNote: (sessionKey) => this.wakes.takeMirrorNote(sessionKey),
-      settleMirrorNote: (ticket, told) => {
-        this.wakes.releaseMirror(ticket.key);
-        if (told) this.subsessions?.markMirrorSeen(ticket.upTo);
-      },
-      // A durable pending note: a reply the owner never got must still be
-      // known to the next turn if the daemon restarts first.
-      queueDeliveryFailureNote: (sessionKey, note, ownerOnly) => {
-        const event = formatTomoEvent("errors", note, { name: "delivery" });
-        this.queuePendingNote(sessionKey, ownerOnly && isDmSessionKey(sessionKey) ? markOwnerAudience(event) : event);
-      },
+    this.turnRunner = buildTurnRunner(this, {
+      pendingNotes: this.pendingNotesQueue, turnScope: this.turnScope, wakes: this.wakes, delivery: this.delivery, lastGoodTurnAt: this.lastGoodTurnAt,
+      queuePendingNote: (key, note) => this.queuePendingNote(key, note),
+      voiceReplier: () => this.voiceReplier,
+      drainPendingNotes: (key) => this.drainPendingNotes(key),
       runWithRetry: (req) => this.runWithRetry(req),
-      mirrorMedia: (sessionKey, ref, path, opts) => this.mirrorMediaToWeb(sessionKey, ref, path, opts),
-      appendAssistantTranscript: (sessionKey, content, channelName, correlation) =>
-        this.deliveryRouting.appendAssistantRecord(sessionKey, content, channelName, correlation),
-      queuePendingErrorNote: (sessionKey, visibleError) => this.queuePendingErrorNote(sessionKey, visibleError),
-      startTurnTyping: (channel, chatId, passiveListen) => this.deliveryRouting.startTurnTyping(channel, chatId, passiveListen),
-      isPrivateMemoryBarred: (sessionKey) => this.isPrivateMemoryBarred(sessionKey),
-      isAttachmentBarred: (sessionKey, path) => this.isAttachmentBarred(sessionKey, path),
-      delivery: this.delivery,
-      undeliveredReplyAtTurnEnd: (sessionKey) => this.liveSessionManager.takeUndeliveredReply(sessionKey),
-      requestRestate: (sessionKey, target) => this.backgroundTurns.restateUndeliveredReply(sessionKey, target),
-      reportSuppressedError: (sessionKey, target, detail) => this.reportSuppressedError(sessionKey, target, detail),
-      recordTurnOutcome: (sessionKey, ok) => { if (ok) this.lastGoodTurnAt.set(sessionKey, Date.now()); },
-    } satisfies AllDeps<TurnRunnerDeps, "blockRetryDelayMs">);
+      getChannel: (name) => this.getChannel(name),
+      liveSessions: () => this.liveSessionManager,
+      deliveryRouting: () => this.deliveryRouting,
+      backgroundTurns: () => this.backgroundTurns,
+      ownerNotices: () => this.ownerNotices,
+    });
     const summons = new SummonStore(
       join(config.tomoHome, "data", "summons.json"),
       config.summonExpiryMinutes * 60_000,
@@ -443,43 +295,13 @@ export class Agent {
     if (config.owner) this.turnScope.noteInitialSummons(ownerSessionKey(config.owner), summons.isUnreadable() ? [MIXED_AUDIENCE_KEY] : summons.keys());
     this.router = new OwnerRouter(config.owner, this.sessions, config.channelAllowlists, summons,
       (from, to) => this.ownerAdoption.adoptLegacySession(from, to));
-    this.ownerNotices = new OwnerNotices({
-      sessions: this.sessions,
-      router: this.router,
-      getChannel: (name) => this.getChannel(name),
+    ({ ownerNotices: this.ownerNotices, sessionAccess: this.sessionAccess, deliveryRouting: this.deliveryRouting } = buildRouting(this, {
+      sessions: this.sessions, router: this.router, turnScope: this.turnScope, turnRunner: this.turnRunner, sandboxReload: this.sandboxReload,
+      doorbell: this.doorbell, ownerErrorNotifier: this.ownerErrorNotifier, lastGoodTurnAt: this.lastGoodTurnAt,
       isStopping: () => this.stopping,
-      lastGoodTurnAt: this.lastGoodTurnAt,
-      ownerErrorNotifier: this.ownerErrorNotifier,
-      routeNotice: (target) => this.doorbell.route(target),
-      recordNotice: (text, channelName) => {
-        const key = this.router.ownerSessionKey();
-        if (!key) throw new Error("no owner session to record the notice in");
-        this.sessions.append(key, { role: "assistant", content: `[proactive] ${text}`, channel: channelName, timestamp: Date.now() });
-      },
-    });
-    this.sessionAccess = new SessionAccess({
-      scope: this.turnScope,
-      sandboxReload: this.sandboxReload,
-      permissionBroker: () => this.permissionBroker,
-      parentKeyOf: (taskKey) => this.subsessions?.parentKeyOf(taskKey),
-      sessions: this.sessions,
-      isAllowed: (channelName, chatId) => this.router.isAllowed(channelName, chatId),
-      sendNotification: (text) => this.sendNotification(text),
-      notifyOwner: (text) => this.notifyOwner(text),
-    } satisfies AllDeps<SessionAccessDeps>);
-    this.deliveryRouting = new DeliveryRouting({
-      router: this.router,
-      sessions: this.sessions,
-      doorbell: this.doorbell,
       getChannel: (name) => this.getChannel(name),
-      ownerPrivateChat: () => this.ownerNotices.ownerPrivateChat(),
-      hasUserTurnInFlight: (key) => this.turnRunner.hasUserTurnInFlight(key),
-      liveAudiences: (key) => this.turnScope.turnAudiences.liveAudiences(key),
-    } satisfies AllDeps<DeliveryRoutingDeps>);
-    // A group whose policy limits the memory it sees is not summoned (commands.ts /summon), also when that came later.
-    this.router.summonAllowed = (groupKey) => { this.sandboxReload.refresh(); return seesAllMemory(resolveGroupPolicy(groupKey, config).barred.memory); };
-    this.router.onSummonExpired = (channelName, chatId, identity, notifyGroup) =>
-      this.handleSummonExpired(channelName, chatId, identity, notifyGroup);
+      queuePendingNote: (key, note) => this.queuePendingNote(key, note),
+    }));
     this.pauses = new PauseStore(join(config.tomoHome, "data", "pauses.json"));
     this.usageLedger = new UsageLedger(usageDataDir(config.tomoHome));
     this.groupBudget = new GroupBudget({
@@ -489,309 +311,74 @@ export class Agent {
     });
     // The refresh (a real usage read) is wired by the daemon's start (setQuotaRefresh), never in tests.
     this.quotaGate = new QuotaGateReader({ path: join(usageDataDir(config.tomoHome), "limits.ndjson") });
-    this.runtime = createSessionRuntime({
-      sessions: this.sessions,
-      router: this.router,
-      host: this.opencodeHost,
-      overrides: this.modelOverrides,
-      subsessions: () => this.subsessions,
-      subsessionContext: (key) => this.subsessionWiring.subsessionContext(key),
-      tools: (key) => buildTomoInternalTools(this, key),
-      barred: (key) => this.isPrivateMemoryBarred(key),
-      handleCronMessage: (message, key, options) => this.handleCronMessage(message, key, options),
-    } satisfies AllDeps<SessionRuntimeDeps>);
-    this.commands = new ChatCommandHandler({
-      isStopping: () => this.stopping,
-      router: this.router,
-      sessions: this.sessions,
-      pauses: this.pauses,
-      modelOverrides: this.modelOverrides,
-      providerModels: this.runtime.providerModels,
-      closeForNewSession: (key) => this.liveSessionManager.closeForNewSession(key),
-      closeToResume: (key) => this.liveSessionManager.closeToResume(key),
-      isSessionLive: (key) => this.liveSessionManager.isAlive(key),
-      rewindSession: (key, count) => this.rewinds.rewind(key, count),
-      queuePendingNote: (key, note) => this.queuePendingNote(key, note),
-      getExternalMcpStatuses: (key) => this.mcpOAuthManager.getServerStatuses(
-        config.mcpServers ?? {},
-        this.liveSessionManager.mcp.mountedExternalMcpServers(key),
-      ),
-      readLiveMcpStatus: (key) => this.liveSessionManager.mcp.readMcpStatus(key),
-      reconnectMcpServer: (key, serverName) => this.liveSessionManager.mcp.reconnectMcpServer(key, serverName),
-      startExternalMcpLogin: (serverName) => this.mcpOAuthManager.startLogin(
-        serverName,
-        config.mcpServers ?? {},
-      ),
-      openSubsessions: (key) => {
-        try {
-          return this.subsessions ? openTaskLines(ownerT("subsessions"), this.subsessions, key) : [];
-        } catch (err) {
-          log.warn({ err }, "/tasks: could not read the sub-sessions");
-          return [];
-        }
-      },
-      listTasks: (key, since) => this.taskSource?.listFor(key, since),
-      refreshPolicies: () => this.sandboxReload.refresh(),
-      sendToOwnerDm: async (owner, text) => {
-        const target = this.router.dmReplyTarget(ownerSessionKey(owner));
-        // Only a private DM: a reply target that is a group must not receive it.
-        if (!target || isGroupSessionKey(`${target.channelName}:${target.chatId}`)) return false;
-        const dm = this.getChannel(target.channelName);
-        if (!dm) return false;
-        await dm.send({ chatId: target.chatId, text });
-        return true;
-      },
-    } satisfies AllDeps<ChatCommandDeps, "todoStore">);
-    this.mcpOAuthManager = new McpOAuthManager({
-      workspaceDir: config.workspaceDir,
-      onServerAuthError: (serverName, err) => this.mcpAuthPrompts.handleMcpAuthFailure(serverName, err),
-      onServerAuthReady: (serverName, server) =>
-        this.liveSessionManager.mcp.hotMountExternalMcpServer(serverName, server),
+    this.runtime = buildSessionRuntime(this, {
+      sessions: this.sessions, router: this.router, host: this.opencodeHost, overrides: this.modelOverrides,
+      subsessionWiring: () => this.subsessionWiring,
     });
-    this.mcpWeb = new McpWebAdmin({
-      oauth: this.mcpOAuthManager,
-      liveMcp: () => this.liveSessionManager.mcp,
-      liveSessions: () => this.liveSessionManager,
-      ownerSessionKey: () => this.router.ownerSessionKey(),
-      requestRestart: (key, reason) => this.restarts.requestRestart(key, reason),
-    } satisfies AllDeps<McpWebAdminDeps>);
-    const usage = sessionUsage(this.sessions, this.usageLedger);
-    this.liveSessionManager = new LiveSessionManager({
-      buildIdentityPrompt: () => buildIdentityPrompt({ subsessions: config.subsessions.enabled }),
-      // As the prompt was built (session-prompt.ts): a full-access group's is the owner's.
-      promptContextSnapshot: (key, { strict }) => promptContextSnapshot({ isGroup: isGroupSessionKey(key) && !promptIsOwners(key), strict, memoryView: groupMemoryView(key) }),
-      promptVariant: (key) => this.promptVariantFor(key),
-      ...this.runtime.live,
-      ...usage.live,
-      createInternalMcpServer: (key) => createTomoInternalMcpServer(this, key),
-      ...(this.runningAgents && config.interruptedAgentsAutoResume
-        ? { resumeGate: (key: string, taskId: string) => this.runningAgents?.gateResume(key, taskId) ?? null }
-        : {}),
-      // A sub-session gets no external MCP server (sdk-options.ts drops them
-      // too): nothing is built for it, so no OAuth prompt is started for it.
-      // Nor for one a group may not use.
-      buildExternalMcpServers: async (key) => isTaskSessionKey(key) ? {} : this.mcpOAuthManager.buildServersWithAuth(
-        mcpServersNamed(this.sessionAccess.groupMcpServers(key)),
-        (serverName, url) => this.mcpAuthPrompts.forwardMcpAuthorizeUrl(key, serverName, url),
-        // Interactive OAuth may wait ten minutes for a browser callback. Never
-        // put chat/session revival behind that wait: the auth flow continues in
-        // the background and the server joins a later live session.
-        { authorizationWaitMs: 0 },
-      ),
-      groupMcpServers: (key) => this.sessionAccess.groupMcpServers(key),
-      groupTasksOn: (key) => this.sessionAccess.groupTasksOn(key),
-      groupSessionLimits: (key) => this.sessionAccess.groupSessionLimits(key),
-      groupSessionModel: (key) => this.sessionAccess.groupSessionModel(key),
-      buildGroupContext: (key) => this.buildGroupContext(key),
-      isOwnAudienceTurn: (key, agentId) => this.isOwnAudienceTurn(key, agentId),
-      // Checked again at injection: the batcher's check came before several awaits.
-      refusesSteer: (key) => this.deliveryRouting.hasRoutedTurn(key),
-      fullAccess: (key, agentId) => this.fullAccessGroup(key, agentId) !== undefined,
-      scopedCallerKey: (key, agentId) => this.scopedCallerKey(key, agentId),
-      soleSender: (key, callId) => this.soleSender(key, callId),
-      subagents: (key) => this.turnScope.subagentScope(key),
-      subagentFromBefore: (key, agentId) => this.subagentFromBefore(key, agentId),
-      groupAccess: (key, groupKey, opts) => this.barredGroupAccess(key, groupKey, opts),
-      noteSandboxedCall: (key, text) => this.permissionBroker.noteCall(key, text),
-      handleMcpElicitation: (key, request) => this.mcpAuthPrompts.handleMcpElicitation(key, request),
-      createUnownedTurnRequest: (key) => this.createUnownedTurnRequest(key),
-      handleToolResult: (key, toolName, content, isError, turn, call) => {
-        this.handleToolResult(key, toolName, content, isError, turn, call);
-      },
-      handleTurnComplete: (key) => {
-        this.handleTurnComplete(key);
-      },
-      onCompacted: (key) => this.contextNudger.noteCompacted(key),
-      maybeNudgeCompact: (key, ctx) => this.maybeNudgeCompact(key, ctx),
-      onContextOverflow: (key, reading, reason) => this.forceCompactor.maybeStart(key, reading, reason),
-      refreshExternalMcpToken: (serverName) => this.mcpOAuthManager
-        .refreshServerToken(serverName, config.mcpServers ?? {})
-        .catch((err) => {
-          log.warn({ serverName, err }, "MCP token refresh after an auth error failed");
-          return "failed" as const;
-        }),
-      notifyOwner: (text) => this.notifyOwner(text),
-      recordMcpServerStates: (servers) =>
-        writeMcpConnectionStatus(mcpConnectionStatusPath(config.tomoHome), { pid: process.pid, updatedAt: Date.now(), servers }),
-    } satisfies AllDeps<LiveSessionManagerDeps, "resumeGate">);
-    this.forceCompactor = new ForceCompactor({
-      hold: (key) => this.liveSessionManager.holdForForceCompact(key),
-      quiesce: (hold, beforeClose) => this.liveSessionManager.quiesceForForceCompact(hold, beforeClose),
-      markInterrupted: (key) => this.runningAgents ? this.runningAgents.markSessionInterrupted(key) : [],
-      sessionClosed: (key) => this.runningAgents?.sessionClosed(key),
-      compact: ({ key, sdkSessionId, contextUsed, contextMax, signal }) => forceCompactSession({
-        sdkSessionId,
-        sdkSessionsDir: config.sdkSessionsDir,
-        sessionsDir: config.sessionsDir,
-        workspaceDir: config.workspaceDir,
-        contextUsed,
-        contextMax,
-        freshTail: config.lcm.dailyFreshTail,
-        summarize: sdkForceSummarizer({
-          model: config.lcm.forceCompactModel,
-          signal,
-          boundProfile: () => this.liveSessionManager.boundProfile(key),
-          onUsage: (u) => usage.recordSummary(key, u),
-        }),
-        signal,
-      }),
-      persistedWindow: (key) => this.sessions.getEntry(key)?.stats?.contextMax,
-      queueNote: (key, note) => this.queuePendingNote(key, note),
-      notifyOwner: (text) => this.notifyOwner(text),
-      groupTitle: (key) => this.sessions.getEntry(key)?.chatTitle,
-      reportInterrupted: (key, records) => this.interruptedNotices.reportForceInterrupted(key, records),
-      memoryPassSkipped: (days) => {
-        const runs = new MemoryRuns({ dbPath: config.dbPath });
-        for (const day of days) runs.skipped("pass", day, SKIP_FORCED_COMPACTION);
-      },
-    } satisfies AllDeps<ForceCompactorDeps, "now">);
-    this.proactive = new ProactiveSendService({
-      isPermissionPrompt: (channel, chatId, id) => this.permissionBroker.isPermissionPrompt(channel, chatId, id),
+    this.commands = buildChatCommands(this, {
+      sessions: this.sessions, router: this.router, pauses: this.pauses, modelOverrides: this.modelOverrides,
+      runtime: this.runtime, sandboxReload: this.sandboxReload,
+      isStopping: () => this.stopping,
       getChannel: (name) => this.getChannel(name),
-      isPrivateMemoryBarred: (sessionKey) => this.isPrivateMemoryBarred(sessionKey),
-      isAttachmentBarred: (sessionKey, path) => this.isAttachmentBarred(sessionKey, path),
-      getSummonedIdentity: (channelName, chatId) => this.router.getSummonedIdentity(channelName, chatId),
-      dmReplyTarget: (sessionKey) => this.router.dmReplyTarget(sessionKey),
-      sessionReplyTarget: (sessionKey) => this.router.sessionReplyTarget(sessionKey),
-      appendAssistantTranscript: (sessionKey, content, channelName, correlation) => {
-        this.sessions.append(sessionKey, {
-          role: "assistant",
-          ...correlation,
-          content,
-          channel: channelName,
-          timestamp: Date.now(),
-        });
-      },
-      mirrorMedia: (sessionKey, ref, path) => this.mirrorMediaToWeb(sessionKey, ref, path),
-      cancelPing: (channel, chatId) => this.doorbell.cancel(channel, chatId),
-      isPing: (text) => this.doorbell.isPing(text),
-      routeOwnerSend: (sessionKey, callerKey, target, named) =>
-        !named && this.deliveryRouting.isProactiveToOwner(callerKey) ? this.deliveryRouting.routeProactive(sessionKey, target) : target,
-      setChatTitle: (sessionKey, title) => this.sessions.setChatTitle(sessionKey, title),
-      listActiveEntries: () => this.sessions.listActiveEntries(),
-      queuePendingNote: (sessionKey, note) => this.queuePendingNote(sessionKey, note),
-      runDelegateTurn: (systemMsg, sessionKey, deliveryTarget, audiences) =>
-        this.handleCronMessage(systemMsg, sessionKey, {
-          usageSource: "delegate",
-          ...(deliveryTarget ? { deliveryTarget } : {}),
-          ...(audiences ? { audiences } : {}),
-        }),
-    } satisfies AllDeps<ProactiveSendDeps>);
-
-    this.rewinds = new RewindCoordinator({
-      getSdkSessionId: (key) => this.sessions.getSdkSessionId(key),
-      replaceSdkSessionId: (key, expectedId, nextId) => this.sessions.replaceSdkSessionId(key, expectedId, nextId),
-      suspendForRewind: (key) => this.liveSessionManager.suspendForRewind(key),
-      isStopping: () => this.stopping,
-      workspaceDir: () => config.workspaceDir,
-      sdkSessionsDir: () => config.sdkSessionsDir,
-    } satisfies AllDeps<RewindCoordinatorDeps>);
-    this.inboundDispatcher = new InboundDispatcher({
-      router: this.router,
-      sessions: this.sessions,
-      pauses: this.pauses,
-      blockedInbound: this.blockedInbound,
-      deferredTurns: this.deferredTurns,
-      turnScope: this.turnScope,
-      deliveryRouting: this.deliveryRouting,
-      liveSessionManager: this.liveSessionManager,
-      mcpOAuthManager: this.mcpOAuthManager,
-      taskRouting: this.taskRouting,
-      inboundTurns: () => this.inboundTurns,
+      queuePendingNote: (key, note) => this.queuePendingNote(key, note),
+      taskSource: () => this.taskSource,
+      liveSessions: () => this.liveSessionManager,
+      rewinds: () => this.rewinds,
+      mcpOAuthManager: () => this.mcpOAuthManager,
+    });
+    ({ mcpOAuthManager: this.mcpOAuthManager, mcpWeb: this.mcpWeb } = buildMcpAdmin({
+      router: this.router, restarts: this.restarts, mcpAuthPrompts: this.mcpAuthPrompts,
+      liveSessions: () => this.liveSessionManager,
+    }));
+    ({ liveSessionManager: this.liveSessionManager, forceCompactor: this.forceCompactor } = buildLiveSessions(this, {
+      sessions: this.sessions, usageLedger: this.usageLedger, runtime: this.runtime, runningAgents: this.runningAgents,
+      mcpOAuthManager: this.mcpOAuthManager, mcpAuthPrompts: this.mcpAuthPrompts, sessionAccess: this.sessionAccess,
+      deliveryRouting: this.deliveryRouting, turnScope: this.turnScope, contextNudger: this.contextNudger,
+      interruptedNotices: this.interruptedNotices, restarts: this.restarts,
+      queuePendingNote: (key, note) => this.queuePendingNote(key, note),
+      promptVariantFor: (key) => this.promptVariantFor(key),
+      handleToolResult: (key, toolName, content, isError, turn, call) => this.handleToolResult(key, toolName, content, isError, turn, call),
       backgroundTurns: () => this.backgroundTurns,
-      credentialBroker: () => this.credentialBroker,
-      permissionBroker: () => this.permissionBroker,
+    }));
+    this.proactive = buildProactiveSend(this, {
+      sessions: this.sessions, router: this.router, doorbell: this.doorbell, deliveryRouting: this.deliveryRouting,
+      getChannel: (name) => this.getChannel(name),
+      queuePendingNote: (key, note) => this.queuePendingNote(key, note),
+    });
+
+    this.rewinds = buildRewinds(this.sessions, this.liveSessionManager, () => this.stopping);
+    ({ inboundDispatcher: this.inboundDispatcher, inboundTurns: this.inboundTurns, backgroundTurns: this.backgroundTurns } = buildInboundTurns(this, {
+      sessionQueue: this.sessionQueue, sessions: this.sessions, router: this.router, pauses: this.pauses, blockedInbound: this.blockedInbound,
+      deferredTurns: this.deferredTurns, taskRouting: this.taskRouting, turnScope: this.turnScope, sessionAccess: this.sessionAccess,
+      deliveryRouting: this.deliveryRouting, delivery: this.delivery, turnRunner: this.turnRunner, liveSessionManager: this.liveSessionManager,
+      contextNudger: this.contextNudger, mcpOAuthManager: this.mcpOAuthManager, groupBudget: this.groupBudget, sandboxReload: this.sandboxReload,
+      ownerNotices: this.ownerNotices, proactive: this.proactive, commands: this.commands,
       inbox: () => this.inbox,
-      hasSubsessions: () => this.subsessions !== undefined,
-      isOwnAudienceTurn: (key) => this.isOwnAudienceTurn(key),
+      queuePendingNote: (key, note) => this.queuePendingNote(key, note),
       isStopping: () => this.stopping,
-      isRestoring: () => this.commands.isRestoring,
-      enqueueForSession: (key, task) => this.enqueueForSession(key, task),
-      queuePendingNote: (sessionKey, note) => this.queuePendingNote(sessionKey, note),
-      notifyOwner: (text) => this.notifyOwner(text),
-    } satisfies AllDeps<InboundDispatcherDeps>);
-    this.inboundTurns = new InboundTurns({
-      scope: this.turnScope,
-      routing: this.deliveryRouting,
-      turnRunner: this.turnRunner,
-      router: this.router,
-      sessions: this.sessions,
-      deferredTurns: this.deferredTurns,
-      groupBudget: this.groupBudget,
-      sandboxReload: this.sandboxReload,
-      isRestoring: () => this.commands.isRestoring,
-      activateGroup: (channel, chatId) => this.inboundDispatcher.activateGroup(channel, chatId),
-      recordLatestInboundMessage: (key, channel, message, text) => this.recordLatestInboundMessage(key, channel, message, text),
-      appendInboundUser: (key, channel, message, content, opts) => this.inboundDispatcher.appendInboundUser(key, channel, message, content, opts),
-      deferInbound: (key, items, refused) => this.inboundDispatcher.deferInbound(key, items, refused),
       voiceReplier: () => this.voiceReplier,
-      ownerNoticeTarget: (sessionKey, turnKind, groupKey) => this.ownerNoticeTarget(sessionKey, turnKind, groupKey),
-      notifyOwner: (text) => this.notifyOwner(text),
-      groupLabels: (groups) => this.inboundDispatcher.groupLabels(groups),
-    } satisfies AllDeps<InboundTurnsDeps>);
-    this.backgroundTurns = new BackgroundTurns({
-      scope: this.turnScope,
-      access: this.sessionAccess,
-      routing: this.deliveryRouting,
-      turnRunner: this.turnRunner,
-      delivery: this.delivery,
-      router: this.router,
-      sessions: this.sessions,
-      deferredTurns: this.deferredTurns,
-      groupBudget: this.groupBudget,
-      sandboxReload: this.sandboxReload,
-      subsessions: () => this.subsessions,
-      enqueueForSession: (key, task) => this.enqueueForSession(key, task),
-      summonedDmKeyForGroupSession: (key) => this.summonedDmKeyForGroupSession(key),
       firstChannel: () => this.channels[0],
       getChannel: (name) => this.getChannel(name),
-      maybeNudgeCompact: (key) => this.maybeNudgeCompact(key),
-      ownerNoticeTarget: (sessionKey, turnKind, groupKey) => this.ownerNoticeTarget(sessionKey, turnKind, groupKey),
-      reportSuppressedError: (sessionKey, target, detail) => this.reportSuppressedError(sessionKey, target, detail),
-      handleCronMessage: (message, sessionKey, options) => this.handleCronMessage(message, sessionKey, options),
-    } satisfies AllDeps<BackgroundTurnsDeps>);
+    }));
 
-    this.credentialBroker = createCredentialBroker({
-      isOwnerSender: (channelName, senderId) => this.router.isOwnerSender(channelName, senderId),
+    ({ credentialBroker: this.credentialBroker, permissionBroker: this.permissionBroker } = buildBrokers(this, {
+      sessions: this.sessions, router: this.router, turnScope: this.turnScope, sessionAccess: this.sessionAccess,
+      ownerNotices: this.ownerNotices, sandboxReload: this.sandboxReload,
       getChannel: (name) => this.getChannel(name),
-      handleCronMessage: (message, sessionKey, options) => this.handleCronMessage(message, sessionKey, options),
-      sendNotification: (text) => this.sendNotification(text),
-    } satisfies AllDeps<CredentialBrokerWiringDeps>);
-    this.permissionBroker = createPermissionBroker({
-      assess: (groupKey, sessionKey, path, access) => this.sessionAccess.assessPermission(groupKey, sessionKey, path, access),
-      ownerChat: () => this.ownerNotices.ownerPrivateChat(),
-      isOwnerSender: (channelName, senderId) => this.router.isOwnerSender(channelName, senderId),
-      getChannel: (name) => this.getChannel(name),
-      sandboxReload: this.sandboxReload,
-      handleCronMessage: (message, sessionKey, options) => this.handleCronMessage(message, sessionKey, options),
-      turnAudiences: () => this.turnScope.turnAudiences,
-      groupTitle: (groupKey) => this.sessions.getEntry(groupKey)?.chatTitle,
-    } satisfies AllDeps<PermissionBrokerWiringDeps>);
+    }));
 
     for (const [key, model] of Object.entries(config.sessionModelOverrides)) {
       this.modelOverrides.set(key, model);
     }
 
-    this.subsessionWiring = new SubsessionWiring({
-      sessions: this.sessions,
-      router: this.router,
-      usageLedger: this.usageLedger,
-      quotaGate: this.quotaGate,
-      turnRunner: this.turnRunner,
-      liveSessionManager: this.liveSessionManager,
-      pendingNotesQueue: this.pendingNotesQueue,
-      wakes: this.wakes,
-      opencodeTasks: this.runtime.tasks,
-      taskScopeIsGroup: (key) => this.sessionAccess.taskScopeIsGroup(key),
-      parentKeyOf: (taskKey) => this.subsessions?.parentKeyOf(taskKey),
-      enqueueForSession: (key, task) => this.enqueueForSession(key, task),
-      resolveDeliveryTargetForSession: (sessionKey, source) => this.deliveryRouting.resolveDeliveryTargetForSession(sessionKey, source),
-      notifyOwner: (text) => this.notifyOwner(text),
-      queuePendingNote: (key, note) => this.queuePendingNote(key, note),
-      runRelayTurn: (body, parentKey, turnKind, taskId) => this.backgroundTurns.processContinuity(body, parentKey, undefined, turnKind, "task-relay", taskId).then(() => {}),
-      hasBackgroundWork: (key) => this.hasBackgroundWork(key),
+    this.subsessionWiring = buildSubsessionWiring(this, {
+      sessions: this.sessions, router: this.router, usageLedger: this.usageLedger, quotaGate: this.quotaGate, turnRunner: this.turnRunner,
+      liveSessionManager: this.liveSessionManager, pendingNotesQueue: this.pendingNotesQueue, wakes: this.wakes, runtime: this.runtime,
+      sessionAccess: this.sessionAccess, deliveryRouting: this.deliveryRouting, backgroundTurns: this.backgroundTurns,
       isStopping: () => this.stopping,
-    } satisfies AllDeps<SubsessionWiringDeps>);
+      enqueueForSession: (key, task) => this.enqueueForSession(key, task),
+      queuePendingNote: (key, note) => this.queuePendingNote(key, note),
+    });
     this.subsessions = this.subsessionWiring.service;
   }
 
@@ -825,36 +412,8 @@ export class Agent {
     return this.sessionAccess.fullAccessGroup(sessionKey, agentId);
   }
 
-  /** An attachment delivered on another channel, filed for the web view (Channel.mirrorMedia); best effort. */
-  private mirrorMediaToWeb(sessionKey: string, ref: string, path: string, opts?: { harnessMade?: boolean }): void {
-    try { this.getChannel("web")?.mirrorMedia?.(sessionKey, ref, path, opts); } catch (err) { log.debug({ err }, "Attachment not mirrored to the web view"); }
-  }
-
   private getChannel(name: string): Channel | undefined {
     return this.channels.find((ch) => ch.name === name);
-  }
-
-  /** Group metadata for the system prompt; undefined for a non-group session. */
-  private buildGroupContext(sessionKey: string): { chatTitle?: string; participants?: string[]; isPassive: boolean } | undefined {
-    if (!isGroupSessionKey(sessionKey)) return undefined;
-    const parsed = parseRawSessionKey(sessionKey);
-    const entry = this.sessions.getEntry(sessionKey);
-
-    let participants: string[] | undefined;
-    if (parsed && entry?.participants && entry.participants.length > 0) {
-      participants = renderParticipantLabels({
-        channelName: parsed.channelName,
-        participants: entry.participants,
-        participantIds: entry.participantIds,
-        people: loadPeople({ includePrivate: false }),
-      });
-    }
-
-    return {
-      ...(entry?.chatTitle ? { chatTitle: entry.chatTitle } : {}),
-      ...(participants && participants.length > 0 ? { participants } : {}),
-      isPassive: parsed ? this.deliveryRouting.isPassiveListenGroup(parsed.channelName, parsed.chatId) : false,
-    };
   }
 
   /** Give /tasks the web Tasks panel's board, so the chat list and the panel share one state. */
@@ -868,7 +427,7 @@ export class Agent {
   }
 
   addChannel(channel: Channel): void {
-    this.warnIfChannelHasNoOwner(channel.name);
+    warnIfChannelHasNoOwner(this.router, channel.name);
     channel.onOwnMessageObserved?.((chatId, id, text) => this.permissionBroker.observePrompt(channel.name, chatId, id, text));
     channel.onMessage((msg) => this.inboundDispatcher.enqueueMessage(channel, msg));
     // The ingress allowlist, offered early so the channel can skip downloading
@@ -894,18 +453,9 @@ export class Agent {
     this.channels.push(channel);
   }
 
-  /**
-   * Which of these browser requests already have their user message in the
-   * owner session's transcript (its recent tail). Read-only; a request not
-   * found keeps its interrupted text until the owner deals with it.
-   */
+  /** Which of these browser requests reached the owner session's transcript (agent/web-requests.ts). */
   recordedWebRequests(requestIds: string[], chatId: string): Set<string> {
-    if (requestIds.length === 0) return new Set();
-    const wanted = new Set(requestIds);
-    try {
-      const key = this.router.resolve("web", chatId, false).sessionKey;
-      return new Set(this.sessions.get(key).messages.flatMap((m) => m.role === "user" && m.requestId && wanted.has(m.requestId) ? [m.requestId] : []));
-    } catch { return new Set(); }
+    return recordedWebRequests(this.router, this.sessions, requestIds, chatId);
   }
 
   /**
@@ -918,11 +468,7 @@ export class Agent {
   noteInterruptedWebRequests(items: Array<{ timestamp: number; text?: string }>, chatId: string): boolean {
     if (items.length === 0) return true;
     const key = this.router.resolve("web", chatId, false).sessionKey;
-    const quoted = items.slice(-3).map((item) => item.text ? `- "${item.text.replace(/\s+/g, " ").slice(0, 160)}"` : "- (text not kept)");
-    return this.queuePendingNote(key, formatTomoEvent("web",
-      `${items.length} message${items.length === 1 ? "" : "s"} sent from the browser ${items.length === 1 ? "was" : "were"} accepted before Tomo restarted and never answered${items.length > 3 ? " (latest three)" : ""}:\n${quoted.join("\n")}\n`
-      + "They were not re-run automatically: one may already have been partly acted on. The browser marks them interrupted. If one still matters, check what was done and mention it to the owner before acting on it.",
-      { name: "interrupted" }));
+    return this.queuePendingNote(key, interruptedWebRequestsNote(items));
   }
 
   /**
@@ -933,61 +479,10 @@ export class Agent {
    * session. Writes nothing for an install whose owner session is linked.
    */
   prepareOwner(): void {
-    for (const notice of config.ownerNotices) {
-      if (notice.level === "warn") log.warn({ ownerSource: config.ownerSource }, notice.message);
-      else log.info({ ownerSource: config.ownerSource }, notice.message);
-    }
-    const ignored = ignoredAllowlistDmEntries(config.owner, config.channelAllowlists);
-    for (const [channel, count] of Object.entries(ignored)) {
-      log.warn(
-        { channel, count },
-        "DM entries in this channel's allowlist are ignored: the allowlist only activates groups, and only the owner's DMs are answered.",
-      );
-    }
+    logOwnerNotices();
     this.ownerAdoption.finishInterruptedAdoption();
     const key = this.router.prepareOwnerSession();
     if (key) log.info({ sessionKey: key }, "Owner session ready");
-  }
-
-  /**
-   * Admission fails closed, so a provider channel nobody is bound to answers
-   * no DM at all. Say so once at startup, with the fix, or a fresh iMessage
-   * setup just looks broken.
-   */
-  private warnIfChannelHasNoOwner(channelName: string): void {
-    if (channelName === "web") return;
-    if (!this.router.hasBoundOwner(channelName)) {
-      log.warn(
-        { channel: channelName },
-        "No owner handle is bound on this channel, so its DMs are ignored. Run `tomo config` and add your handle on this channel to the owner.",
-      );
-    }
-    if (!this.router.hasAllowlist(channelName)) {
-      const passive = config.passiveGroups[channelName] ?? [];
-      if (passive.length > 0) {
-        log.warn(
-          { channel: channelName, passiveGroups: passive.length },
-          "passiveGroups are listed for this channel, but it has no allowlist, so those groups are not active. Send the group secret in each group, or add their ids to the channel's allowlist.",
-        );
-      }
-      log.info(
-        { channel: channelName },
-        config.groupSecret
-          ? "No group is activated on this channel yet; send the group secret in a group to activate it."
-          : "Group chats on this channel are off (no group is activated and no group secret is set). Enable them with `tomo config` → Group chats.",
-      );
-    }
-  }
-
-  /** The host registers each name once. Shared names use the owner's schema, which also accepts task inputs. */
-  private opencodeToolCatalog(): RuntimeTool[] {
-    const owner = this.router.ownerSessionKey();
-    if (!owner) return [];
-    const tools = new Map<string, RuntimeTool>();
-    for (const tool of [...buildTomoInternalTools(this, owner), ...ownerTaskToolCatalog(this)]) {
-      if (!tools.has(tool.name)) tools.set(tool.name, tool);
-    }
-    return [...tools.values()];
   }
 
   /** The SDK session id behind a session key, or undefined before its first turn. */
@@ -1009,39 +504,6 @@ export class Agent {
    */
   private enqueueForSession<T>(sessionKey: string, task: () => Promise<T>): Promise<T> {
     return this.sessionQueue.enqueue(sessionKey, task);
-  }
-
-  /** Active summon owner for a raw group-session key, without extending the
-   * inactivity clock (cron/restart work is not fresh group traffic). */
-  private summonedDmKeyForGroupSession(sessionKey: string): string | undefined {
-    if (!isGroupSessionKey(sessionKey)) return undefined;
-    const parsed = parseRawSessionKey(sessionKey);
-    if (!parsed) return undefined;
-    const identity = this.router.getSummonedIdentity(parsed.channelName, parsed.chatId);
-    return identity ? `dm:${identity}` : undefined;
-  }
-
-  /** A summon lapsed from inactivity (lazy-detected by the router). The dm
-   *  session is always told, so its "summoned" context is cleared; the group
-   *  hears of it only when the lapse was caught while routing a real group
-   *  message (`notifyGroup`), not on a read from `/summon`, `/status` or
-   *  `/dismiss`. */
-  private handleSummonExpired(channelName: string, chatId: string, identity: string, notifyGroup: boolean): void {
-    const rawKey = `${channelName}:${chatId}`;
-    const groupLabel = this.sessions.getEntry(rawKey)?.chatTitle ?? rawKey;
-    this.queuePendingNote(
-      `dm:${identity}`,
-      formatTomoEvent(
-        "summon-expired",
-        `Your summon into the group "${groupLabel}" expired after inactivity — its messages no longer reach this session; the group's own Tomo session has taken back over.`,
-        { name: rawKey },
-      ),
-    );
-    if (!notifyGroup) return;
-    const channel = this.getChannel(channelName);
-    if (!channel) return;
-    channel.send({ chatId, text: ownerT("notices")("group.summonExpired") })
-      .catch((err) => log.warn({ err, channel: channelName, chatId }, "Could not post summon expiry notice"));
   }
 
   /**
@@ -1070,10 +532,6 @@ export class Agent {
   /** Is a group summoned into this dm: session right now? (The rollup runner defers on it.) */
   hasActiveSummonInto(sessionKey: string): boolean {
     return this.router.hasActiveSummonInto(sessionKey);
-  }
-
-  private createUnownedTurnRequest(key: string): TurnRequest | undefined {
-    return this.backgroundTurns.createUnownedTurnRequest(key);
   }
 
   /**
@@ -1134,11 +592,6 @@ export class Agent {
     return outcome;
   }
 
-  /** Context-pressure nudge after a completed turn (see ContextNudger). */
-  private maybeNudgeCompact(key: string, ctx: QueryResult | null = this.liveSessionManager.lastResult(key)): void {
-    this.contextNudger.maybeNudgeCompact(key, ctx);
-  }
-
   turnOwnerMessages(sessionKey: string): OwnerTurnMessage[] {
     return this.turnScope.turnOwnerMessages(sessionKey);
   }
@@ -1149,15 +602,6 @@ export class Agent {
 
   isOwnAudienceTurn(sessionKey: string, agentId?: string): boolean {
     return this.turnScope.isOwnAudienceTurn(sessionKey, agentId);
-  }
-
-  /**
-   * Is this agent id one of the session's resumable subagents from an earlier
-   * process: its transcript is in the session's current SDK conversation
-   * (cross-session-guard.ts)?
-   */
-  private subagentFromBefore(sessionKey: string, agentId: string): boolean {
-    return subagentTranscriptExists(config.sdkSessionsDir, this.sessions.getSdkSessionId(sessionKey), agentId);
   }
 
   ownToolRefusal(sessionKey: string, callId: string | undefined): string | null {
@@ -1322,17 +766,8 @@ export class Agent {
     return this.sessions.recallTranscript(groupKey, opts);
   }
 
-  /** `recorded`: the message's words as its transcript line has them (formatGroupText), for react_to_message's Target. */
-  private recordLatestInboundMessage(sessionKey: string, channel: Channel, message: IncomingMessage, recorded: string): void {
-    this.proactive.recordLatestInboundMessage(sessionKey, channel, message, recorded);
-  }
-
   private queuePendingNote(sessionKey: string, note: string): boolean {
     return this.pendingNotesQueue.queueNote(sessionKey, note);
-  }
-
-  private queuePendingErrorNote(sessionKey: string, visibleError: string): void {
-    this.pendingNotesQueue.queueError(sessionKey, visibleError);
   }
 
   /** Restart handshake on a Bash result (see RestartCoordinator). */
@@ -1351,11 +786,6 @@ export class Agent {
     if (!call || opened.length === 0) return;
     this.subsessions?.noteOpenedPullRequests(sessionKey, opened, call.startedAt);
     this.subsessionWiring.pullRequestsNoted();
-  }
-
-  /** End-of-turn restart fallback (see RestartCoordinator). */
-  private handleTurnComplete(sessionKey: string): void {
-    this.restarts.handleTurnComplete(sessionKey);
   }
 
   /** Drain notes queued for this session and return them as a prefix. */
@@ -1492,77 +922,13 @@ export class Agent {
 
   /** Channel + per-session vitals snapshot for the watch server. */
   watchOverview(): { channels: string[]; sessions: WatchSessionInfo[] } {
-    return {
-      channels: this.channels.map((ch) => ch.name),
-      sessions: this.sessions.listActiveEntries().map((e) => ({
-        key: e.channelKey,
-        ...(e.chatTitle ? { chatTitle: e.chatTitle } : {}),
-        lastActiveAt: e.lastActiveAt,
-        contextUsed: e.stats?.contextUsed ?? 0,
-        contextMax: e.stats?.contextMax ?? 0,
-        totalCostUsd: e.stats?.totalCostUsd ?? 0,
-        totalQueries: e.stats?.totalQueries ?? 0,
-      })),
-    };
+    return watchOverview(this.channels, this.sessions);
   }
 
-  /**
-   * Route a chat message typed in the `tomo watch` TUI into the owner's dm
-   * session. Resolves once the turn is queued: the reply reaches the TUI as a
-   * transcript event (and the dm channel like any other reply), so callers
-   * don't wait out a multi-minute turn for an ack.
-   */
+  /** A chat message typed in the `tomo watch` TUI, queued as an owner turn (agent/watch-chat.ts). */
   async handleWatchChat(text: string): Promise<void> {
-    const key = this.router.ownerSessionKey();
-    if (!key) throw new Error("No dm session yet — message Tomo from a connected channel first");
-    const delivery = this.deliveryRouting.resolveDeliveryTargetForSession(key, "Watch chat");
-    if (!delivery) throw new Error("No delivery target for the dm session");
-    const { channel, chatId } = delivery;
-
-    const record: SessionMessage = {
-      role: "user",
-      content: text,
-      channel: "terminal",
-      timestamp: Date.now(),
-    };
-    this.sessions.append(key, record);
-
-    // Typed in the terminal, with no channel sender to name: no sole sender while it runs (passSender).
-    this.enqueueForSession(key, () => this.withUnsentTurn(key, () => this.turnRunner.runTurn({
-      key,
-      source: "user",
-      prompt: text,
-      ...(record.seq !== undefined ? { transcriptSeqs: [record.seq] } : {}),
-      stampChannelName: "terminal",
-      delivery: { kind: "send", channel, chatId },
-      silentMatcher: isSilentReply,
-      silentLog: "Watch chat completed silently (no reply sent)",
-      transcript: "on-delivery",
-      errors: {
-        visibleError: "reply",
-        response: "deliver",
-        thrown: "deliver",
-        thrownLogMessage: "Watch chat turn failed",
-      },
-    }))).catch((err) => {
-      log.error({ err, sessionKey: key }, "Watch chat failed in queue");
-    });
-  }
-
-  /** `run`, registered as a turn nobody sent (TurnAudienceRegistry.beginUnsent) until it ends. */
-  private async withUnsentTurn<T>(key: string, run: () => Promise<T>): Promise<T> {
-    const id = this.turnAudiences.beginUnsent(key);
-    try { return await run(); } finally { this.turnAudiences.endUnsent(key, id); }
-  }
-
-  /** See OwnerNotices.ownerNoticeTarget. */
-  private ownerNoticeTarget(sessionKey: string, turnKind: OwnerText, groupKey?: string): OwnerNoticeTarget {
-    return this.ownerNotices.ownerNoticeTarget(sessionKey, turnKind, groupKey);
-  }
-
-  /** Fire-and-forget owner DM for a suppressed error; never throws. */
-  private reportSuppressedError(sessionKey: string, target: OwnerNoticeTarget, detail: string): void {
-    this.ownerNotices.reportSuppressedError(sessionKey, target, detail);
+    const { router, deliveryRouting, sessions, sessionQueue, turnScope, turnRunner } = this;
+    queueWatchChat({ router, deliveryRouting, sessions, sessionQueue, turnScope, turnRunner }, text);
   }
 
   /**
@@ -1787,31 +1153,9 @@ export class Agent {
     }
   }
 
-  /**
-   * Run one shutdown step under a deadline, swallowing failures.
-   *
-   * Neither a rejection nor a stall may propagate: every caller is on the path
-   * to `process.exit()`, and a step that hangs is a daemon that will not die.
-   * The timer is cleared on the fast path so it cannot hold the loop open; work
-   * past the deadline is left running, as there is no cancellation to hand a
-   * channel.
-   */
-  private async boundedShutdownStep(label: string, timeoutMs: number, run: () => Promise<unknown>): Promise<void> {
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const expiry = new Promise<"timeout">((resolve) => {
-      timer = setTimeout(() => resolve("timeout"), timeoutMs);
-    });
-    try {
-      const outcome = await Promise.race([
-        run().then(() => "done" as const, (err) => { log.error({ err, step: label }, "Shutdown step failed"); return "done" as const; }),
-        expiry,
-      ]);
-      if (outcome === "timeout") {
-        log.warn({ step: label, timeoutMs }, "Shutdown step timed out; continuing");
-      }
-    } finally {
-      if (timer) clearTimeout(timer);
-    }
+  /** agent/shutdown-step.ts; a method so a test can shorten one step's deadline. */
+  private boundedShutdownStep(label: string, timeoutMs: number, run: () => Promise<unknown>): Promise<void> {
+    return boundedShutdownStep(label, timeoutMs, run);
   }
 
   /**
@@ -1828,15 +1172,3 @@ export class Agent {
 
 }
 
-/** How long a group's turn waits for the owner's session when `inboxReplayMaxAgeMinutes` is 0 (which only turns off replay). */
-const DEFAULT_DEFERRED_MAX_MINUTES = 360;
-
-/** A channel's fault notice, worded for the owner. */
-function channelFaultText(notice: ChannelFaultNotice): OwnerText {
-  switch (notice.kind) {
-    case "imsgLaneBlocked":
-      return ownerT("notices")("imsgLaneBlocked", { restarts: notice.restarts, minutes: Math.round(notice.windowMs / 60_000) });
-    case "imsgMessageSkipped":
-      return ownerT("notices")("imsgMessageSkipped", { sender: notice.sender, at: formatDateTime(notice.at) });
-  }
-}

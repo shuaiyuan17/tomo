@@ -105,6 +105,22 @@ export function readPidFileRecord(pidFile: string = PID_FILE): PidFileRecord | n
 }
 
 /**
+ * {@link readPidFileRecord} for a caller about to take over or remove the
+ * file: a file that exists and cannot be read throws, since it may name a
+ * live daemon. Null: no file, or one that names no pid.
+ */
+function readPidFileToReplace(pidFile: string): PidFileRecord | null {
+  let raw: string;
+  try {
+    raw = readFileSync(pidFile, "utf-8");
+  } catch (err) {
+    if (isEnoent(err)) return null;
+    throw err;
+  }
+  return parsePidFile(raw);
+}
+
+/**
  * Could a daemon be running? Only a pid file that does not exist, or one that
  * names a process that is provably gone, says no. A file that cannot be read
  * or does not parse is not evidence of absence: it answers yes, so a caller
@@ -371,7 +387,13 @@ export function acquirePidFile(
       for (let attempt = 0; attempt < 5; attempt++) {
         if (publishClaim(staging, pidFile)) return { ok: true, tookOverStale };
 
-        const record = readPidFileRecord(pidFile);
+        let record: PidFileRecord | null;
+        try {
+          record = readPidFileToReplace(pidFile);
+        } catch {
+          // Whoever it names cannot be told: not proven alone.
+          return { ok: false, holder: null };
+        }
         // `record.pid === pid` is us (or a recycled pid that happens to be
         // ours): not a second daemon, so take it over, without reporting a
         // stale takeover "left by PID <ourselves>".
@@ -490,7 +512,12 @@ export function releasePidFile(pidFile: string = PID_FILE, pid: number = process
  */
 export function readLivePidFileRecord(pidFile: string = PID_FILE): PidFileRecord | null {
   const result = withPidFileLock(pidFile, LOCK_WAIT_MS, (): PidFileRecord | null => {
-    const record = readPidFileRecord(pidFile);
+    let record: PidFileRecord | null;
+    try {
+      record = readPidFileToReplace(pidFile);
+    } catch {
+      return null; // unreadable: reported as no record, and left alone
+    }
     if (record !== null && isRecordedProcessLive(record)) return record;
     try { unlinkSync(pidFile); } catch { /* already gone */ }
     return null;

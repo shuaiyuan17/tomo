@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -54,6 +54,19 @@ describe("acquirePidFile", () => {
     const nested = join(dir, "a", "b", "tomo.pid");
     expect(acquirePidFile(nested, 7).ok).toBe(true);
     expect(existsSync(nested)).toBe(true);
+  });
+
+  it.skipIf(process.getuid?.() === 0)("refuses, and neither removes nor replaces, a pid file it cannot read", () => {
+    writeFileSync(pidFile, `${process.pid}\n`);
+    chmodSync(pidFile, 0o000);
+    try {
+      expect(acquirePidFile(pidFile, NO_PROCESS)).toEqual({ ok: false, holder: null });
+      expect(readLivePidFileRecord(pidFile)).toBeNull();
+      expect(existsSync(pidFile)).toBe(true);
+    } finally {
+      chmodSync(pidFile, 0o600);
+    }
+    expect(readFileSync(pidFile, "utf-8")).toBe(`${process.pid}\n`);
   });
 
   it("refuses when a LIVE process already holds the file", () => {

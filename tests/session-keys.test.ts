@@ -15,9 +15,8 @@ import {
   isWellFormedTaskId,
 } from "../src/sessions/keys.js";
 
-// The small predicates every routing and authority decision leans on. Each was
-// only reached through its callers before; a change of shape here would show
-// up as a routing bug three modules away.
+// The small predicates every routing and authority decision leans on: a change
+// of shape here shows up as a routing bug three modules away.
 describe("key predicates", () => {
   it("isDmSessionKey is a prefix test, nothing more", () => {
     expect(isDmSessionKey("dm:shuai")).toBe(true);
@@ -165,7 +164,7 @@ describe("identity binding matchers", () => {
   });
 
   it("matches an iMessage binding given as a chat GUID against the bare sender handle (#393)", () => {
-    // Owner checks (identityForSender) pass the provider's bare sender handle.
+    // Owner checks (isOwnerHandle) pass the provider's bare sender handle.
     expect(matchesChannelBinding("imessage", "+15551234567", "any;-;+15551234567")).toBe(true);
     expect(matchesChannelBinding("imessage", "iMessage;-;+15551234567", "any;-;+15551234567")).toBe(true);
     expect(matchesChannelBinding("imessage", "user@example.com", "iMessage;-;user@example.com")).toBe(true);

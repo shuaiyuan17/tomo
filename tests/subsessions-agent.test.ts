@@ -16,10 +16,8 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 
 
 installAgentTestHooks();
 
-// ---------------------------------------------------------------------------
 // Sub-sessions wired through the real Agent: a task's turns run on its own
 // task: key, silently; its scope (parentKey) decides its privacy.
-// ---------------------------------------------------------------------------
 
 /** A channel that answers each send with provider ids, as Telegram and iMessage do. */
 class IdChannel extends MockChannel {
@@ -96,7 +94,7 @@ describe("sub-sessions through the Agent", () => {
   // No turn cap, through the real wiring (LiveSessionManager builds the
   // options): neither the owner's DM nor a task gets the SDK's maxTurns, and
   // no PostToolBatch hook says anything about a turn budget however many tool
-  // rounds run, even with an old config that still sets both keys.
+  // rounds run, even with a config that sets both retired keys.
   it("caps no session's turns and never injects a turn-budget reminder, even with the old keys set", async () => {
     resetConfig({
       identities: [{ name: "alex", channels: { telegram: "12345" }, replyPolicy: "last-active" }],
@@ -298,9 +296,9 @@ describe("sub-sessions through the Agent", () => {
       const t = store.create({ parentKey: "dm:alex", title: "Fix it", brief: "b" });
       store.transition(t.id, "start");
       store.transition(t.id, "ask", { reason: "asked" });
-      // In the inbox when the last run died, written by a version that still
-      // had ownerMessages "direct": an owner reply, unmatched, sent while s1
-      // was sending. The field it carried is no longer read.
+      // An owner reply left in the inbox by the last run, unmatched, sent while
+      // s1 was sending. Nothing reads its taskSendsInFlight field (written only
+      // under the retired ownerMessages "direct").
       const inbox = new DurableInbox({ dbPath: mockConfig.dbPath });
       inbox.accept("telegram", { ...owner("main", { id: "r3", replyToId: "provider-8" }), taskSendsInFlight: [t.id] } as IncomingMessage,
         { sessionKey: "dm:alex", replyTarget: { channelName: "telegram", chatId: "12345" }, identityName: "alex" });

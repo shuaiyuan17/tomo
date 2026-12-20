@@ -65,9 +65,9 @@ describe("resolveTimeRange", () => {
 
   it("treats date-only boundaries as the full LOCAL day", () => {
     // Events straddle the local-day boundary. `new Date(y, m, d, h)` builds
-    // local-time instants, so this test is timezone-independent: with the old
-    // UTC parse of "YYYY-MM-DD", the range would shift by the UTC offset (and
-    // the `to` boundary would sit at the START of the day, excluding it).
+    // local-time instants, so this test is timezone-independent: a UTC parse
+    // of "YYYY-MM-DD" would shift the range by the UTC offset (and put the
+    // `to` boundary at the START of the day, excluding it).
     const events = [
       mkEvent("user", new Date(2026, 3, 29, 23, 30), "prev day"),        // conv 0
       mkEvent("user", new Date(2026, 3, 30, 0, 30), "early target"),     // conv 1
@@ -135,8 +135,8 @@ describe("computeContextStats", () => {
   it("counts a parallel-tool message once, not once per tool call", () => {
     // One assistant message that fires three tools at once — the shape of any
     // parallel Read/Grep fan-out. It is ONE message holding ~300 tokens of
-    // tool input; counting it once per tool_use tripled it, and `tomo lcm
-    // stats` then reported tool-heavy ranges as far bigger than they are.
+    // tool input; counting it once per tool_use would triple it, and `tomo
+    // lcm stats` would report tool-heavy ranges as far bigger than they are.
     const ts = new Date(2026, 3, 30, 12, 0, 0).toISOString();
     const input = { pattern: "x".repeat(380) }; // ~100 tokens of JSON per call
     write([
@@ -171,7 +171,7 @@ describe("computeContextStats", () => {
 
   it("counts a thinking-only assistant message instead of dropping it", () => {
     // Extended thinking with no text and no tool call: real tokens sitting in
-    // the window that every section total used to omit.
+    // the window, which a section total must not omit.
     const ts = new Date(2026, 3, 30, 12, 0, 0).toISOString();
     const thinking = "reasoning ".repeat(100);
     write([
@@ -199,7 +199,7 @@ describe("computeContextStats", () => {
       write(events);
       return computeContextStats(sessionId, sdkSessionsDir)!.sections.map(({ id, fromIdx, toIdx, type, toolsUsed }) => ({ id, fromIdx, toIdx, type, toolsUsed }));
     };
-    const BIG = 3_000; // tokens: no longer small
+    const BIG = 3_000; // tokens: past the 2,000 below which a section is small
 
     it("cuts where tools start and where the user writes again, not at the assistant's own text in between", () => {
       expect(sections([

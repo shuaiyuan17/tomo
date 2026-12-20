@@ -7,11 +7,12 @@ import type { SessionMessage } from "../src/sessions/types.js";
 /**
  * Transcript filenames must be injective in the session key.
  *
- * The old mapping replaced every character outside `[A-Za-z0-9_-]` with `_`,
- * which is many-to-one: `imessage:any;-;alex.smith@example.com` and
+ * The legacy mapping (`legacyTranscriptFileStem`) replaces every character
+ * outside `[A-Za-z0-9_-]` with `_`, which is many-to-one:
+ * `imessage:any;-;alex.smith@example.com` and
  * `imessage:any;-;alex_smith@example.com` are two different people whose
- * transcripts, rotation archives, searches and rotations all landed in the
- * same files. This file pins the encoding, the reproduction, and the lazy
+ * transcripts, rotation archives, searches and rotations would all share
+ * files. This file pins the encoding, the reproduction, and the lazy
  * migration that carries an existing legacy file over to its new name — or
  * deliberately refuses to, when the file could belong to more than one key.
  */
@@ -131,7 +132,7 @@ describe("transcriptFileStem", () => {
 
   it("is injective, even case-folded, over a corpus of realistic and awkward keys", () => {
     // Pairs that share one legacy name (up to case: APFS and NTFS fold it), so
-    // their transcripts used to land in the same files.
+    // under the legacy mapping their transcripts share files.
     const legacyPartners: Array<[string, string]> = [
       [ALEX_DOT, ALEX_UNDERSCORE],
       // `+`/`@` in an iMessage handle would otherwise alias `:`.
@@ -223,7 +224,6 @@ describe("transcript isolation between colliding keys", () => {
     expect(store.searchTranscript(ALEX_UNDERSCORE, {})).toEqual([]);
     expect(store.searchTranscript(ALEX_UNDERSCORE, { query: "secret" })).toEqual([]);
 
-    // …and the dotted address still sees its own history.
     expect(store.get(ALEX_DOT).messages).toHaveLength(1);
     expect(store.searchTranscript(ALEX_DOT, { query: "secret" })).toHaveLength(1);
   });
@@ -329,7 +329,6 @@ describe("lazy migration of legacy transcript files", () => {
     expect((collisions[0][0] as { keys: string[] }).keys.sort())
       .toEqual([ALEX_DOT, ALEX_UNDERSCORE].sort());
 
-    // Appends go to two distinct new files.
     store.append(ALEX_DOT, msg("from the dot"));
     store.append(ALEX_UNDERSCORE, msg("from the underscore"));
     const dotFile = join(testDir, `${transcriptFileStem(ALEX_DOT)}.jsonl`);
@@ -447,7 +446,7 @@ describe("persisted legacy-stem ownership (_legacy_stems.json)", () => {
   }
 
   it("still refuses a shared legacy file after the partner key aged out of the registry", () => {
-    // THE REVIEWER'S REPRODUCTION. `cleanupExpiredLocked` deletes the registry
+    // `cleanupExpiredLocked` deletes the registry
     // entry 30 days after unlink while the transcript file stays, so inferring
     // ownership from the live registry answers "only this key" for a file that
     // holds two people's messages.
@@ -656,10 +655,9 @@ describe("a deferred transcript migration is retried, never forgotten", () => {
 
 
   it("recovers the whole history after a lock timeout, an append, and a restart", () => {
-    // THE REVIEWER'S REPRODUCTION. The attempt is deferred, the triggering
-    // message lands under the new stem, and both files then exist — which the
-    // first version of this code read as "leave the legacy file alone", i.e.
-    // every older message present on disk and reachable from nothing.
+    // The attempt is deferred, the triggering message lands under the new
+    // stem, and both files then exist. Reading that as "leave the legacy file
+    // alone" leaves every older message on disk and reachable from nothing.
     const legacyPath = seedLegacyActive(ALEX_DOT);
     const stem = transcriptFileStem(ALEX_DOT);
     const newPath = join(testDir, `${stem}.jsonl`);
@@ -741,8 +739,8 @@ describe("a deferred transcript migration is retried, never forgotten", () => {
   });
 
   it("carries the archives across too when the active file has to become a sidecar", () => {
-    // Reviewer's item 6: a refused active file used to leave the archives
-    // half-adopted. Nothing legacy-named may survive the pass.
+    // A refused active file must not leave the archives half-adopted: nothing
+    // legacy-named may survive the pass.
     const legacy = legacyTranscriptFileStem(ALEX_DOT);
     const stem = transcriptFileStem(ALEX_DOT);
     const legacyPath = seedLegacyActive(ALEX_DOT);
@@ -928,8 +926,8 @@ describe("a deferred transcript migration is retried, never forgotten", () => {
   });
 
   it("sidecars the old key's transcript when the unified name is already in use", () => {
-    // `migrateSessionKeyLocked`'s own both-exist hole: it used to require
-    // `!existsSync(new)` and otherwise abandon the old file on disk.
+    // With both names present, `migrateSessionKeyLocked` must sidecar the old
+    // file rather than abandon it on disk.
     const store = newStore();
     store.setSdkSessionId(ALEX_DOT, "sdk-1");
     store.append(ALEX_DOT, msg("from the channel key", T1));
@@ -963,9 +961,9 @@ describe("a deferred transcript migration is retried, never forgotten", () => {
 
 describe("a stable-stem key that turns out to share its filename", () => {
   // `dm:a:b` keeps `dm_a_b.jsonl`; `dm:a_b` takes a hash suffix but has the same
-  // LEGACY stem, so the stable key is the one sitting on the shared file. The
-  // version that skipped the ownership check for stable stems left it reading a
-  // mixed transcript forever (codex #2).
+  // LEGACY stem, so the stable key is the one sitting on the shared file.
+  // Skipping the ownership check for stable stems would leave it reading a
+  // mixed transcript forever.
   const STABLE = "dm:a:b";
   const SUFFIXED = "dm:a_b";
 
@@ -1038,8 +1036,8 @@ describe("a stable-stem key that turns out to share its filename", () => {
 
 describe("ownership is compared case-folded", () => {
   // APFS and NTFS fold case, so `imessage_A.b`-shaped and `imessage_a.b`-shaped
-  // legacy stems are ONE file there. Comparing them verbatim answered "sole
-  // owner" for a file two keys share (codex #1).
+  // legacy stems are ONE file there. Comparing them verbatim would answer
+  // "sole owner" for a file two keys share.
   const UPPER_KEY = "imessage:A.b";
   const LOWER_KEY = "imessage:a.b";
 
@@ -1135,8 +1133,7 @@ describe("seq allocation over a transcript that is not monotonic", () => {
     // the tail out of order. Taking the NEWEST record's seq there hands a number
     // out twice — and rotation reads a seq it has already archived as "already
     // archived" and DROPS the record, so a reused seq is data loss rather than
-    // cosmetics. Independently correct, which is why it survived the fold it was
-    // first written for.
+    // cosmetics.
     const key = "dm:shuai";
     const file = join(testDir, "dm_shuai.jsonl");
     writeFileSync(
@@ -1156,19 +1153,18 @@ describe("seq allocation over a transcript that is not monotonic", () => {
 });
 
 describe("a sidecar is NOT ordered by the filename it sits beside", () => {
-  // The first version of the read set promised it was: "a sidecar is strictly
-  // older than the file beside it". Both reviewers found that false twice over —
+  // A sidecar is not necessarily older than the file beside it:
   // `migrateSessionKeyLocked` sidecars a transcript that ran IN PARALLEL with the
   // one it lands beside (two live sessions being unified), and a legacy active
   // file an unmigrated process kept appending to is newer than parts of the
-  // archive it ends up next to. Everything below is a reader that leaned on the
-  // promise.
+  // archive it ends up next to. Each test below is a reader that must not take
+  // time order from filenames.
   const JUL = Date.parse("2026-07-15T00:00:00Z");
   const AUG = Date.parse("2026-08-15T00:00:00Z");
   const SEP = Date.parse("2026-09-15T00:00:00Z");
 
   /** A September active file, a JULY sidecar beside it, an AUGUST archive behind
-   *  both: the layout the reviewers reproduced. */
+   *  both. */
   function seedOutOfOrderFamily(): string {
     const stem = transcriptFileStem(ALEX_DOT);
     writeFileSync(join(testDir, `${stem}.jsonl`), record("september", SEP, 6));
@@ -1179,8 +1175,8 @@ describe("a sidecar is NOT ordered by the filename it sits beside", () => {
 
   it("does not abandon the files behind a sidecar when a lower bound is passed", () => {
     // `recall_conversation`'s `after` is the live path: the July sidecar sits
-    // between the active file and the August archive, so a `break outer` on it
-    // returned NOTHING from August while the record sat on disk.
+    // between the active file and the August archive, so an early exit on it
+    // would return NOTHING from August while the record sits on disk.
     seedOutOfOrderFamily();
     const store = newStore();
 
@@ -1194,7 +1190,7 @@ describe("a sidecar is NOT ordered by the filename it sits beside", () => {
 
   it("orders the loaded tail by the records, so updatedAt is the newest one", () => {
     // The re-key shape: two sessions that were live at the same time, one of them
-    // now a sidecar. A positional merge put Thursday before Monday.
+    // now a sidecar. A positional merge would put Thursday before Monday.
     const stem = transcriptFileStem(ALEX_DOT);
     const MON = Date.parse("2026-09-07T00:00:00Z");
     const TUE = Date.parse("2026-09-08T00:00:00Z");
@@ -1215,8 +1211,8 @@ describe("a sidecar is NOT ordered by the filename it sits beside", () => {
 
   it("takes the oldest record across the whole family for createdAt", () => {
     seedOutOfOrderFamily();
-    // Walking oldest-file-first and stopping at the first record it found read
-    // the August archive and reported August.
+    // Walking oldest-file-first and stopping at the first record found would
+    // read the August archive and report August.
     expect(newStore().get(ALEX_DOT).createdAt).toBe(JUL);
   });
 
@@ -1225,7 +1221,7 @@ describe("a sidecar is NOT ordered by the filename it sits beside", () => {
     // different run that no writer continues, so the two scales are not
     // comparable. Bounds over them are therefore ignored rather than silently
     // dropping the records — and a sidecar seq behind the bound must not end the
-    // scan, which is what used to lose the archive behind it.
+    // scan, or the archive behind it is lost.
     seedOutOfOrderFamily(); // active seq 6, archive seq 5, sidecar seq 1
     const store = newStore();
 
@@ -1238,9 +1234,9 @@ describe("a sidecar is NOT ordered by the filename it sits beside", () => {
   it("reads an archive sidecar whose canonical archive is no longer there", () => {
     // An interrupted re-key moves an archive before its sidecars, leaving
     // `_archive_<stem>_<M>.legacy-<ts>.jsonl` with no `_archive_<stem>_<M>.jsonl`.
-    // Readers enumerated archive sidecars only inside the canonical-archive loop,
-    // so that month was invisible to every reader while `transcriptFamilyMoves`
-    // still knew about it.
+    // A reader that enumerates archive sidecars only beside a canonical archive
+    // leaves that month invisible while `transcriptFamilyMoves` still knows
+    // about it.
     const stem = transcriptFileStem(ALEX_DOT);
     const orphan = `_archive_${stem}_2026-07.legacy-20260901-000000.jsonl`;
     writeFileSync(join(testDir, `${stem}.jsonl`), record("september", SEP, 2));
@@ -1256,8 +1252,8 @@ describe("a sidecar is NOT ordered by the filename it sits beside", () => {
   });
 
   it("counts the active file and the NEWEST sidecar only", () => {
-    // Sidecars are never rotated, so counting all of them made this the one
-    // reader whose cost grows with every deferred migration the install ever had.
+    // Sidecars are never rotated, so counting all of them would make this
+    // reader's cost grow with every deferred migration the install ever had.
     const stem = transcriptFileStem(ALEX_DOT);
     writeFileSync(join(testDir, `${stem}.jsonl`), record("live", SEP, 1));
     writeFileSync(join(testDir, `${stem}.legacy-20260801-000000.jsonl`), record("older sidecar", AUG, 1));
@@ -1270,7 +1266,7 @@ describe("a sidecar is NOT ordered by the filename it sits beside", () => {
     // A sidecar is never rewritten, so a record the rotation had already appended
     // to an archive before it died is permanently in both files — and the search
     // returns both copies. There is NO dedupe: the only key available is the
-    // record itself, so collapsing "duplicates" deleted distinct messages (see
+    // record itself, so collapsing "duplicates" deletes distinct messages (see
     // the case below). A duplicate read twice is visible and harmless.
     const stem = transcriptFileStem(ALEX_DOT);
     const duplicate = record("rotated twice", AUG, 4);
@@ -1286,11 +1282,11 @@ describe("a sidecar is NOT ordered by the filename it sits beside", () => {
   });
 
   it("returns two senders' identical messages from the same millisecond, both of them", () => {
-    // THE REASON THE DEDUPE IS GONE. Its key was (seq, timestamp, role, content),
-    // which is exactly equal for two different people saying "ok" in the same
-    // millisecond of a group chat — so one of them was deleted from every search
-    // and from `recall_conversation`. It also applied WITHIN one file, where a
-    // repeated record is not a rotation artefact at all.
+    // Why there is no dedupe: a key of (seq, timestamp, role, content) is
+    // exactly equal for two different people saying "ok" in the same
+    // millisecond of a group chat, so one of them would vanish from every
+    // search and from `recall_conversation`. Within one file a repeated record
+    // is not a rotation artefact at all.
     const stem = transcriptFileStem(ALEX_DOT);
     const same = { role: "user" as const, content: "ok", channel: "imessage", timestamp: SEP, seq: 7 };
     writeFileSync(
@@ -1310,8 +1306,8 @@ describe("the migration's move cannot overwrite a live destination", () => {
 
   it("converges when a crash landed between the link and the unlink", () => {
     // link+unlink leaves both names on ONE inode for an instant. Under
-    // check-then-rename the re-run read that as "the destination is taken" and
-    // made a SIDECAR out of the same bytes, so every record was read twice.
+    // check-then-rename a re-run reads that as "the destination is taken" and
+    // makes a SIDECAR out of the same bytes, so every record is read twice.
     const legacy = legacyTranscriptFileStem(ALEX_DOT);
     const stem = transcriptFileStem(ALEX_DOT);
     const legacyPath = join(testDir, `${legacy}.jsonl`);
@@ -1333,10 +1329,10 @@ describe("the migration's move cannot overwrite a live destination", () => {
   it("finishes an interrupted SIDECAR claim instead of claiming a second one", () => {
     // The destination was taken, so the claim was a link to
     // `<stem>.legacy-<T1>.jsonl` — and its `unlink` of the source never ran. The
-    // retry runs in a LATER second, so it used to claim `<stem>.legacy-<T2>.jsonl`
-    // and leave two readable copies of the same history; sidecars are never
-    // rewritten, so that duplicate was permanent and every record in it was read
-    // twice.
+    // retry runs in a LATER second; claiming `<stem>.legacy-<T2>.jsonl` would
+    // leave two readable copies of the same history, and sidecars are never
+    // rewritten, so that duplicate would be permanent and every record in it
+    // read twice.
     const legacy = legacyTranscriptFileStem(ALEX_DOT);
     const stem = transcriptFileStem(ALEX_DOT);
     const legacyPath = join(testDir, `${legacy}.jsonl`);
@@ -1361,8 +1357,8 @@ describe("the migration's move cannot overwrite a live destination", () => {
 describe("parking a shared family is not done until nothing readable is left", () => {
   // `dm:a:b` keeps `dm_a_b.jsonl`, so the mixed file IS its own active name and
   // the family has to be parked. The `.ambiguous-` marker records that the
-  // DECISION was taken — the first version read it as "the work finished", so one
-  // failed archive rename left mixed archives readable with the key settled.
+  // DECISION was taken, not that the work finished: read as "done", one failed
+  // archive rename would leave mixed archives readable with the key settled.
   const STABLE = "dm:a:b";
   const SUFFIXED = "dm:a_b";
   const DECIDED_AT = "20260301-120000";
@@ -1405,7 +1401,7 @@ describe("parking a shared family is not done until nothing readable is left", (
   it("withholds the session while the mixed file is still under the key's own name", () => {
     // The probe said `shared` and the quarantine could not run (the transcript
     // lock is held), so the key's own active filename still holds both histories.
-    // `get()` used to ignore the unsettled answer and load it.
+    // `get()` must not take the unsettled answer as leave to load it.
     writeFileSync(join(testDir, "dm_a_b.jsonl"), record("mixed history", Date.parse("2026-02-01T00:00:00Z")));
     const store = newStore();
     store.setSdkSessionId(SUFFIXED, "sdk-underscore");
@@ -1442,7 +1438,7 @@ describe("parking a shared family is not done until nothing readable is left", (
   it("keeps withholding when a later probe cannot read its sources (`shared` never downgrades to `unknown`)", () => {
     // The probe said `shared`, the park could not run, the key is withheld. Then
     // the registry becomes unreadable: the probe answers `unknown`. Dropping the
-    // withheld cache on that answer reloaded the still-mixed file.
+    // withheld cache on that answer would reload the still-mixed file.
     writeFileSync(join(testDir, "dm_a_b.jsonl"), record("mixed history", Date.parse("2026-02-01T00:00:00Z")));
     const store = newStore();
     store.setSdkSessionId(SUFFIXED, "sdk-underscore");
@@ -1467,9 +1463,9 @@ describe("parking a shared family is not done until nothing readable is left", (
   it("stops serving the withheld empty session when ANOTHER process completed the park", () => {
     // TWO PROCESSES OVER ONE DIRECTORY. A withholds (its park could not run) and
     // caches the empty session; B parks the family and writes the key's fresh
-    // history; A's retry then parks nothing, sees B's marker and settles — and
-    // used to keep serving that cached empty session, with `getLastSeq` reading
-    // the empty tail, so its next append re-issued seq 1 over B's record.
+    // history; A's retry then parks nothing, sees B's marker and settles. If A
+    // kept serving that cached empty session, `getLastSeq` would read the empty
+    // tail and A's next append would re-issue seq 1 over B's record.
     writeFileSync(join(testDir, "dm_a_b.jsonl"), record("mixed history", Date.parse("2026-02-01T00:00:00Z"), 4));
     const a = newStore();
     a.setSdkSessionId(SUFFIXED, "sdk-underscore"); // the other owner, visible to both
@@ -1503,14 +1499,14 @@ describe("parking a shared family is not done until nothing readable is left", (
 });
 
 describe("one unreadable ledger row is not an unreadable ledger", () => {
-  // Refusing the whole file for one bad row deferred EVERY key's migration, and
-  // the write path then quarantined the file and rebuilt from `{}` — throwing
-  // away the ownership evidence in every row that WAS readable. Rows are read
-  // one at a time now.
+  // Refusing the whole file for one bad row would defer EVERY key's migration,
+  // and quarantining the file and rebuilding from `{}` would throw away the
+  // ownership evidence in every row that WAS readable. Rows are read one at a
+  // time.
   it("still refuses a shared file on a GOOD row while another row is malformed", () => {
-    // The partner is recorded in a perfectly readable row; a malformed row for an
-    // unrelated stem used to make the whole file unreadable, which deferred this
-    // key instead of refusing it — and the legacy file then looked adoptable to
+    // The partner is recorded in a perfectly readable row. Were a malformed row
+    // for an unrelated stem to make the whole file unreadable, this key would be
+    // deferred instead of refused, and the legacy file would look adoptable to
     // the next pass that got a readable ledger.
     writeFileSync(LEDGER(), JSON.stringify({
       version: 1,
@@ -1530,9 +1526,8 @@ describe("one unreadable ledger row is not an unreadable ledger", () => {
   });
 
   it("heals the ledger on the READ path, without waiting for a write", () => {
-    // The wedge used to clear only when some write path came along — and the
-    // write paths refuse while the ledger is unreadable, so "some write path"
-    // could be never.
+    // Healing only on a write path is not enough: the write paths refuse while
+    // the ledger is unreadable, so "some write path" could be never.
     writeFileSync(LEDGER(), JSON.stringify({
       version: 1,
       stems: { dm_a: "not-an-array", dm_b: ["dm:b"] },
@@ -1612,10 +1607,10 @@ describe("one unreadable ledger row is not an unreadable ledger", () => {
 
   it("keeps a healed stem deferred in a SECOND process, until the `.corrupt-` copy is gone", () => {
     // THE QUARANTINE HAS TO OUTLIVE THE PROCESS THAT MADE IT. Healing rewrites a
-    // ledger that parses cleanly, so the fact that this stem's owners were
-    // unreadable lived only in process A's fields — process B read the healed
-    // ledger, saw no partner, answered `sole` and adopted a file whose other owner
-    // was named in nothing but the rows A moved aside.
+    // ledger that parses cleanly; if the fact that this stem's owners were
+    // unreadable lived only in process A's fields, process B would read the
+    // healed ledger, see no partner, answer `sole` and adopt a file whose other
+    // owner is named in nothing but the rows A moved aside.
     writeFileSync(LEDGER(), JSON.stringify({ version: 1, stems: { dm_a_b: "not-an-array" } }));
     writeFileSync(join(testDir, "dm_a_b.jsonl"), record("possibly shared", Date.parse("2026-02-01T00:00:00Z"), 1));
 

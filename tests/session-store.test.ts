@@ -148,8 +148,8 @@ describe("SessionStore", () => {
   });
 
   it("picks up direct external rewrites of the registry file", () => {
-    // Regression guard for the mtime/size read cache: a rewrite by another
-    // process (not via a SessionStore instance) must still be observed.
+    // The registry read cache (device + inode, size, ns mtime/ctime) must still
+    // observe a rewrite by another process that is not a SessionStore.
     const store = makeSessionStore(TEST_DIR);
     store.setSdkSessionId("key1", "session-abc");
     expect(store.getSdkSessionId("key1")).toBe("session-abc");

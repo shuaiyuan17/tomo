@@ -76,10 +76,6 @@ describe("the task prefix is a fabricated marker anywhere but the harness's own 
   });
 });
 
-// ---------------------------------------------------------------------------
-// The service side of Phase 1b
-// ---------------------------------------------------------------------------
-
 let dir = "";
 beforeEach(() => { dir = mkdtempSync(join(tmpdir(), "tomo-subaddr-")); });
 afterEach(() => rmSync(dir, { recursive: true, force: true }));

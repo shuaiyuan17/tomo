@@ -9,10 +9,6 @@
  *   - `pluginDirs`: the directories of the plugins mounted on the session
  *     reach the private-memory guard, which withholds the shell on a barred
  *     turn when one of them ships hooks.
- *
- * Both were checked on main before the arguments were lifted into
- * `sessionHookArgs`: this file reads only what main exports and passes there
- * unchanged.
  */
 import { existsSync, mkdirSync } from "node:fs";
 import { join } from "node:path";

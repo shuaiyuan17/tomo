@@ -8,10 +8,11 @@ import type { SessionMessage } from "../src/sessions/types.js";
  * was deciding.
  *
  * `existsSync(to)` then `renameSync(from, to)` is a check-then-act, and the
- * window between them is reachable in the field: `append()` in another process
- * (`tomo config identities` → `pickChatId` → `store.get()`, or `tomo lcm search
- * --channel-key`) creates `to`, and the rename then replaces that brand-new live
- * transcript with the legacy file — silently, with no sidecar and no log line.
+ * window between them is reachable in the field: a CLI command that builds its
+ * own store (`tomo lcm search --channel-key`) runs the migration while the
+ * daemon's `append()` creates `to`, and the rename then replaces that brand-new
+ * live transcript with the legacy file — silently, with no sidecar and no log
+ * line.
  *
  * The window cannot be hit by timing from a test, so it is injected: `existsSync`
  * is made to lie about the destination exactly the way the race does. With

@@ -5,9 +5,9 @@ describe("normalizeSendTarget", () => {
   const owner = { name: "Alex", displayName: "Alexandra", telegram: ["12345"], imessage: ["+15551234567"] };
 
   it("returns the owner's lowercase dm: key for the owner's name, display name or \"owner\", in any casing", () => {
-    // Regression for the duplicate-session bug: a caller using the name
-    // verbatim from config ("Alex") used to spawn dm:Alex, parallel to the
-    // dm:alex built by the inbound path (router.ts lowercases).
+    // A caller using the name verbatim from config ("Alex") must not spawn
+    // dm:Alex, a duplicate of the dm:alex the inbound path builds (router.ts
+    // lowercases).
     for (const name of ["Alex", "alex", "ALEX", "Alexandra", "owner", "Owner"]) {
       expect(normalizeSendTarget(name, owner)).toEqual({ sessionKey: "dm:alex", identityName: "Alex" });
     }

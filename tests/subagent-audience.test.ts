@@ -3,11 +3,9 @@ import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, s
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-// ---------------------------------------------------------------------------
 // Whose a subagent is once the turn that started it is over
 // (src/agent/subagent-audiences.ts): the record by itself, then through the
 // Agent, every guard at once. The real CLI: tests/e2e/subagent-audience.e2e.ts.
-// ---------------------------------------------------------------------------
 
 vi.mock("node:fs", async (importOriginal) =>
   (await import("./helpers/sandbox-exec.js")).fsWithSandboxPresence(await importOriginal()));

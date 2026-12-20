@@ -8,7 +8,7 @@ import type { TaskTurnOutcome } from "../src/agent/subsessions/service-types.js"
 import { buildTaskOwnerTools, buildTaskSelfTools } from "../src/mcp/subsession-tools.js";
 import { flush, said, spawnTask, subsessionHarness, type TurnHandler } from "./helpers/subsession-harness.js";
 
-/** A message a finished task can't read yet (a slot, a compact) is told as it is (issue 1011). */
+/** A message a finished task can't read yet (a slot, a compact) is told as it is. */
 
 let dir = "";
 beforeEach(() => { dir = mkdtempSync(join(tmpdir(), "tomo-subwait-")); });
@@ -169,7 +169,7 @@ describe("what else task_status says of unread messages", () => {
     await w.call("task_message", { id: "s2", text: "a hint" });
     const detail = await w.call("task_status", { id: "s2" });
     expect(detail).toContain("Messages it has not read (1, oldest first; kept for the owner's answer to its question):");
-    // Once as the question that stands; the status line and its change carry it as the reason, as before.
+    // Once as the question that stands; the status line and its change carry it as the reason.
     expect(detail.split("\n").filter((l) => l === "Merge it now?")).toHaveLength(1);
     expect(line(await w.list(), "s2 ")).toContain("· 1 unread (");
   });

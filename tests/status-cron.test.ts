@@ -25,7 +25,7 @@ describe("tomo status with an unreadable cron store", () => {
   it("reports the store as unreadable instead of dying or claiming zero tasks", async () => {
     writeFileSync(JOBS, "{ this is not json");
 
-    // The whole point: daemon state, config issues and channels are exactly
+    // Daemon state, config issues and channels are exactly
     // what someone runs `tomo status` for when something is broken, so a
     // corrupt jobs.json must not take the report down with it.
     const report = await gatherStatus();
@@ -35,7 +35,7 @@ describe("tomo status with an unreadable cron store", () => {
 
     const out = renderStatusReport(report);
     expect(out).toContain(`Scheduled tasks: store unreadable (${JOBS})`);
-    // "none" would be the lie this PR exists to remove.
+    // "none" would tell the owner there are no tasks when they are unknown.
     expect(out).not.toContain("Scheduled tasks: none");
     expect(out).toContain("Tomo v");
   });

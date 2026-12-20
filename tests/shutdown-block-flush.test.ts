@@ -1,28 +1,27 @@
 /**
- * SHUTDOWN MUST NOT SWALLOW WHAT THE OWNER ALREADY RECEIVED.
+ * Shutdown must not swallow what the owner already received.
  *
  * `LiveSessionManager.runWithRetry` deliberately converts an in-flight
- * "Session is closed" into a SUCCESSFUL `NO_REPLY` while stopping, so a
- * restart does not unlink the SDK session. That conversion used to lie about
- * the transcript twice over:
+ * "Session is closed" into a successful `NO_REPLY` while stopping, so a
+ * restart does not unlink the SDK session. That conversion can lie about the
+ * transcript twice over:
  *
  *   1. Resolving instead of rejecting skips `TurnRunner`'s rejection flush, so
- *      the per-block transcript slots a user turn has been holding (user turns
- *      DEFER them — they normally record the joined response once, after the
- *      turn succeeds) were never appended at all.
- *   2. The success path then recorded the fabricated response — a bare
- *      `NO_REPLY` — as the turn's outcome. A block that had genuinely reached
- *      the owner's phone was replaced in the transcript by an assertion that
- *      the turn said nothing, and `recall_conversation` would later read the
- *      shutdown back as silence.
+ *      the per-block transcript slots a user turn holds (user turns defer
+ *      them: they normally record the joined response once, after the turn
+ *      succeeds) are never appended unless shutdown flushes them first.
+ *   2. The success path records the fabricated response, a bare `NO_REPLY`,
+ *      as the turn's outcome: a block that reached the owner's phone would be
+ *      replaced in the transcript by a claim that the turn said nothing, and
+ *      `recall_conversation` would read the shutdown back as silence.
  *
- * And a slot whose send was still OPEN when shutdown began was worse still:
- * nothing abandoned it synchronously, so the turn sat on the 60s delivery
- * budget while the daemon tried to exit.
+ * A slot whose send is still open when shutdown begins must be abandoned
+ * synchronously, or the turn sits on the 60s delivery budget while the daemon
+ * tries to exit.
  *
- * These tests drive the REAL stack — a scripted mock SDK, through the real
- * LiveSession, the real LiveSessionManager (its shutdown branch is the
- * subject), the real TurnRunner and DeliveryPipeline, into a fake channel —
+ * These tests drive the real stack (a scripted mock SDK, through the real
+ * LiveSession, the real LiveSessionManager whose shutdown branch is the
+ * subject, the real TurnRunner and DeliveryPipeline, into a fake channel)
  * because the property is an interaction between all four.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -129,12 +128,8 @@ function makeManagerDeps(buildExternalMcpServers?: Deps["buildExternalMcpServers
   };
 }
 
-// --- event builders -------------------------------------------------------
-
 const textBlock = (text: string) => ({ type: "text", text });
 const assistant = (content: unknown[]) => ({ type: "assistant", message: { content } });
-
-// --- fake channel ---------------------------------------------------------
 
 class TestChannel implements Channel {
   readonly name = "imessage";
@@ -171,8 +166,6 @@ class TestChannel implements Channel {
   async teardown(): Promise<void> {}
   async stop(): Promise<void> {}
 }
-
-// --- rig ------------------------------------------------------------------
 
 interface Rig {
   order: string[];
@@ -244,8 +237,6 @@ afterEach(async () => {
   for (const r of rigs) await r.manager.stop();
 });
 
-// ---------------------------------------------------------------------------
-
 describe("shutdown flushes the block transcript before converting a turn to NO_REPLY", () => {
   it("keeps a block that was DELIVERED, and records no bare NO_REPLY as the outcome", async () => {
     const r = rig();
@@ -307,10 +298,10 @@ describe("shutdown refuses work it can no longer process", () => {
   it("refuses a turn that arrives after stop(), and says so in the transcript", async () => {
     // Channel ingestion closes first, but the manager is not fed by channels
     // alone (cron, continuity, proactive sends, and the batcher's own drain all
-    // land here), so a turn really can arrive mid-shutdown. Before, it built a
-    // fresh session and ran it past the daemon's exit; now it is refused. The
-    // refusal must not read back as silence either — the owner's message was
-    // never processed, and "NO_REPLY" would claim Tomo chose not to answer.
+    // land here), so a turn really can arrive mid-shutdown. Admitted, it would
+    // build a fresh session and run it past the daemon's exit. The refusal
+    // must not read back as silence either: the owner's message was never
+    // processed, and "NO_REPLY" would claim Tomo chose not to answer.
     const r = rig();
     await r.manager.stop();
 

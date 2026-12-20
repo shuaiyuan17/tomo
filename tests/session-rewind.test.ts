@@ -293,8 +293,8 @@ describe("conversation rewind with the installed SDK (no model requests)", () =>
   });
 });
 
-// What the CLI child appends to the transcript as it exits — after its event
-// stream has already ended (seen live on 2026-10-06 at 16:07 PDT).
+// What the real CLI child appends to the transcript as it exits, after its
+// event stream has already ended.
 const exitRecord = () => JSON.stringify({ type: "cost-state", sessionId: sid, totalCostUSD: 1 }) + "\n";
 const forkFiles = () => readdirSync(sdkDir).filter((name) => name.endsWith(".jsonl") && name !== `${sid}.jsonl`);
 

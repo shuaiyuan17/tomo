@@ -51,12 +51,6 @@ describe("sdkOptions: the session key in the child env", () => {
   });
 });
 
-/**
- * `@path` mentions are expanded by the CLI with no tool call, so the PreToolUse
- * private-memory guard cannot see them. CLAUDE_CODE_DISABLE_FILE_MENTIONS must
- * reach EVERY SDK child — including the branch that used to return no env at
- * all (no session context, subscription auth).
- */
 describe("sdkOptions: the id of a new conversation", () => {
   const id = "0b9c2e1a-7a0f-4d55-9c3e-2f6f3c1d8a10";
   it("passes newSdkSessionId as the SDK's sessionId for a new conversation", () => {
@@ -99,6 +93,11 @@ describe("sdkOptions keeps the CLI's own CLAUDE.md loading out of a session a gr
   });
 });
 
+/**
+ * `@path` mentions are expanded by the CLI with no tool call, so the PreToolUse
+ * private-memory guard cannot see them. CLAUDE_CODE_DISABLE_FILE_MENTIONS must
+ * reach EVERY SDK child, including one with no session context.
+ */
 describe("sdkOptions disables @file mentions", () => {
   const cases: Array<[string, () => ReturnType<typeof sdkOptions>]> = [
     ["no session context", () => sdkOptions(internalServer)],
@@ -280,7 +279,7 @@ describe("sdkOptions: web-only affordances on the owner's DM", () => {
 /**
  * `allowedTools` names every tomo-internal tool explicitly, so a tool added to
  * the MCP server and forgotten here is one the model is offered and then
- * refused. `schedule_enable` and the five `pet_*` tools sat in that gap.
+ * refused.
  */
 describe("sdkOptions allowedTools", () => {
   it("allows every tool the tomo-internal MCP server registers", async () => {
@@ -442,8 +441,7 @@ describe("sdkOptions auto memory", () => {
   });
 });
 
-// `effort` used to be shown on the web config page but never reached the SDK.
-// These pin the option-level contract: the configured level is what the
+// The option-level contract: the configured level is what the
 // session is started with (Options.effort in sdk.d.ts).
 describe("sdkOptions effort", () => {
   it("passes the configured effort to the SDK, and only the setting changes it", () => {
@@ -475,8 +473,8 @@ describe("sdkOptions effort", () => {
 });
 
 // No session caps its turns. Left out, the SDK passes no --max-turns to the
-// CLI, which then has no tool-round cap; and there is no 75%/90% "turn budget"
-// reminder any more, which a task read as "the whole task is out of turns".
+// CLI, which then has no tool-round cap. A "turn budget" reminder is wrong
+// too: a task reads it as "the whole task is out of turns".
 // An old config that still sets maxTurns / subsessions.maxTurns changes none
 // of this (the keys are ignored, see config.test.ts). That no PostToolBatch
 // hook brings the reminder back is checked once, through the real Agent
@@ -487,8 +485,8 @@ describe("no turn cap on any session", () => {
     ["the owner's DM", () => sdkOptions(internalServer, undefined, undefined, { sessionKey: "dm:shuai", undeliveredReply: () => false })],
     ["a group", () => sdkOptions(internalServer, undefined, undefined, { sessionKey: "telegram:-100123" })],
     ["a task (sub-session)", () => sdkOptions(internalServer, undefined, undefined, {
-      // The old per-task cap rode on the sub-session context; it is passed
-      // here so putting the cap back would show.
+      // A per-task cap on the sub-session context, passed so a cap that
+      // reached the SDK would show.
       sessionKey: "task:s1", subsession: { staticPrompt: "task prompt", groupScope: false, maxTurns: 200 } as never,
     })],
   ] as const;
@@ -499,17 +497,14 @@ describe("no turn cap on any session", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// showThinking has a MODEL-side half.
-//
-// On Sonnet/Opus 4.6+ we request adaptive thinking, and `display: "omitted"`
-// is what hides reasoning: the SDK then emits no `thinking` content blocks at
-// all. LiveSession can only render blocks it is given, so with "omitted"
-// pinned on, `showThinking: true` is a no-op on a real model however the
-// downstream rendering behaves. These assertions live at the option level for
-// exactly that reason — a downstream test that fabricates a thinking block
-// cannot see this.
-// ---------------------------------------------------------------------------
+// showThinking has a MODEL-side half. On Sonnet/Opus 4.6+ we request adaptive
+// thinking, and `display: "omitted"` is what hides reasoning: the SDK's
+// `thinking` blocks then carry no reasoning, only a signature. LiveSession can
+// only render what it is given, so with "omitted" pinned on,
+// `showThinking: true` is a no-op on a real model however the downstream
+// rendering behaves. These assertions live at the option level for exactly
+// that reason — a downstream test that fabricates a thinking block cannot
+// see this.
 
 describe("sdkOptions thinking display", () => {
   // Same model, same everything else: the flag alone flips the display.
@@ -521,7 +516,7 @@ describe("sdkOptions thinking display", () => {
 
     expect(off.thinking).toEqual({ type: "adaptive", display: "omitted" });
     // "summarized" is the only ThinkingAdaptive.display value that yields
-    // thinking content blocks (sdk.d.ts: `display?: 'summarized' | 'omitted'`).
+    // readable reasoning (sdk.d.ts: `display?: 'summarized' | 'omitted'`).
     expect(on.thinking).toEqual({ type: "adaptive", display: "summarized" });
     expect(off.model).toBe(on.model);
   });

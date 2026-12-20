@@ -8,11 +8,11 @@ import type { SessionMessage } from "../src/sessions/types.js";
 
 /**
  * A transcript line that is valid JSON but not an object (`null`, a bare
- * number or string, an array) is corruption, the same as a torn line. The
- * readers used to hand it out as a record, and the first field read on it
- * (`.role`, `.seq`, `.timestamp`) threw: loading the session, searching it,
- * counting it, and the next `append` on the message path. Each layout below
- * puts the junk in a different file of the read set.
+ * number or string, an array) is corruption, the same as a torn line. Handed
+ * out as a record, it throws on the first field read (`.role`, `.seq`,
+ * `.timestamp`): loading the session, searching it, counting it, and the next
+ * `append` on the message path. Each layout below puts the junk in a different
+ * file of the read set.
  */
 
 const KEY = "telegram:1";

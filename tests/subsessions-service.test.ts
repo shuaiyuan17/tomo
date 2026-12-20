@@ -1146,8 +1146,8 @@ describe("SubsessionService: inputs are never lost", () => {
       h.service.start();
       const t = spawn(h);
       await flush();
-      // One turn: no "continue" turns that could only poll (and three of
-      // them used to pause the task as stuck while its work ran).
+      // One turn: "continue" turns could only poll, and three of them would
+      // pause the task for no progress while its work ran.
       expect(h.turns).toHaveLength(1);
       expect(h.store.get(t.id)).toMatchObject({ status: "waiting", waitingOn: "external", turnsWithoutProgress: 0 });
       expect(h.service.backgroundRunning(h.store.get(t.id)!)).toBe(true);
@@ -1499,7 +1499,7 @@ describe("SubsessionService start: restart recovery and reconcile", () => {
   it("never unlinks orphans of a table recovered from an older backup, on this start or the next", async () => {
     const h0 = harness();
     seed(h0, "finished", (s, i) => s.update(i, (r) => { r.reportDelivered = true; }));
-    loseTableToBackup(path, "{broken"); // the backup: s1 only // the primary, which also knew s2, is lost
+    loseTableToBackup(path, "{broken"); // the backup knows s1 only; the lost primary also knew s2
     const registry = new Set(["task:s1", "task:s2"]);
     const startAgain = async (): Promise<Harness> => {
       const h = harness();
@@ -1795,15 +1795,11 @@ describe("SubsessionService: append-only inputs and one recovery phase", () => {
     expect(h2.store.get(t.id)).toMatchObject({ status: "waiting", waitingOn: "owner", pendingInput: [{ seq: 1 }] });
   });
 
-  // -------------------------------------------------------------------------
-  // Round 5: the invariants, each driven from its real entry point
-  // -------------------------------------------------------------------------
-
   function seed(h: Harness, state: "active" | "finished", patch?: (s: SubsessionStore, id: string) => void): string {
     const t = h.store.create({ parentKey: "dm:owner", title: "t", brief: "b" });
     h.store.transition(t.id, "start");
     h.store.update(t.id, (r) => { r.startDelivered = true; });
-    // A completed turn: its conversation is linked in the registry.
+    // A completed turn left an SDK conversation behind.
     h.sdk.add(t.sessionKey);
     if (state === "finished") h.store.transition(t.id, "finish", { patch: (r) => { r.report = "R"; } });
     patch?.(h.store, t.id);
@@ -1861,7 +1857,7 @@ describe("SubsessionService: append-only inputs and one recovery phase", () => {
     const DAY = 24 * 60 * 60 * 1000;
     const h0 = harness();
     const id = seed(h0, "finished", (s, i) => s.update(i, (r) => { r.reportDelivered = true; r.endedAt = Date.now() - FINISHED_KEEP_MS - DAY; }));
-    loseTableToBackup(path, "{broken"); // the backup says finished 8 days ago // the lost primary had reopened it
+    loseTableToBackup(path, "{broken"); // the backup says finished 8 days ago; the lost primary had reopened it
     const startAgain = (): Harness => {
       const h = harness();
       h.registry.add("task:s1"); h.sdk.add("task:s1");
@@ -1932,8 +1928,8 @@ describe("SubsessionService: append-only inputs and one recovery phase", () => {
     const DAY = 24 * 60 * 60 * 1000;
     const h0 = harness();
     const id = seed(h0, "finished", (s, i) => s.update(i, (r) => { r.reportDelivered = true; r.endedAt = Date.now() - FINISHED_KEEP_MS - DAY; }));
-    loseTableToBackup(path, "{broken"); // task:s2 is a task the lost table had (open, or waiting on the owner):
-    // the backup does not know it.
+    // task:s2 is a task the lost table had (open, or waiting on the owner); the backup does not know it.
+    loseTableToBackup(path, "{broken");
     const startAgain = async (): Promise<Harness> => {
       const h = harness();
       for (const key of ["task:s1", "task:s2"]) { h.registry.add(key); h.sdk.add(key); }
@@ -2074,10 +2070,6 @@ describe("SubsessionService: append-only inputs and one recovery phase", () => {
       vi.useRealTimers();
     }
   });
-
-  // -------------------------------------------------------------------------
-  // Fresh review of round 5
-  // -------------------------------------------------------------------------
 
   it("counts an answer as delivered when the same message is sent again and goes out, and a turn with no input never keeps anything", async () => {
     let n = 0;

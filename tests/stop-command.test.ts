@@ -12,9 +12,9 @@ const RECORD: PidFileRecord = { pid: 4242, identity: "Sat Aug 30 09:00:00 2026 n
 
 /**
  * A COMPLETE world for performStopWith, describing a plain manual daemon that
- * dies on SIGTERM. `StopDeps` has no optional members on purpose: an earlier
- * draft took a Partial and spread it over real defaults, so one forgotten key
- * in a future test would have booted out the developer's real LaunchAgent.
+ * dies on SIGTERM. `StopDeps` has no optional members on purpose: a Partial
+ * spread over real defaults would let one forgotten key in a test boot out the
+ * developer's real LaunchAgent.
  */
 function deps(over: Partial<StopDeps> = {}): StopDeps {
   return {
@@ -47,8 +47,8 @@ describe("performStop", () => {
   });
 
   it("fails non-zero with a kill -9 hint when the daemon outlives the timeout", async () => {
-    // This is the regression: main sent SIGTERM and printed "Stopped Tomo"
-    // unconditionally, so a wedged daemon was reported as stopped.
+    // Printing "Stopped Tomo" right after the SIGTERM would report a wedged
+    // daemon as stopped.
     const out = await performStopWith(deps({ wait: async () => false }));
     expect(out.code).toBe(1);
     expect(out.message).toMatch(/still running/);
@@ -77,8 +77,8 @@ describe("performStop", () => {
 
   it("still checks the pid file when autostart is enabled", async () => {
     // The plist exists but the running daemon was started by hand, so the
-    // launchd bootout reaches nothing. main returned right after the bootout
-    // and printed success, leaving the manual daemon polling Telegram.
+    // launchd bootout reaches nothing. Returning right after the bootout
+    // would print success and leave the manual daemon polling Telegram.
     const kill = vi.fn();
     const stopLaunchd = vi.fn(async () => {});
     const out = await performStopWith(deps({ autostartEnabled: () => true, stopLaunchd, kill }));

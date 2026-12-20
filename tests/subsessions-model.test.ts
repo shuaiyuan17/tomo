@@ -25,11 +25,10 @@ import { TERMINAL_STATUSES, activeTotalMs, type SubsessionRecord } from "../src/
 import type { CreateTaskInput } from "../src/agent/subsessions/store.js";
 import { relaxDurabilityForTests } from "../src/db/index.js";
 
-// The table is fsynced on every write, which is
-// most of this file's run time and tests nothing here: a crash is modelled by
-// the store going dead, not by the disk losing a write.
+// Every fsync is skipped: it costs run time and tests nothing here, since a
+// crash is modelled by the store going dead, not by the disk losing a write.
 vi.mock("node:fs", async (importOriginal) => ({ ...(await importOriginal<typeof import("node:fs")>()), fsyncSync: () => {} }));
-// The table is rows in tomo.db now: the same for the database's own syncs.
+// The task table is rows in tomo.db: the same for the database's own syncs.
 relaxDurabilityForTests();
 
 const SEED = Number(process.env.FC_SEED ?? 20261127);
@@ -44,11 +43,9 @@ const PARENT = "dm:owner";
 const DAY = 24 * 3_600_000;
 const STATS = new Map<string, number>();
 
-// ---------------------------------------------------------------------------
-// Faults: a store whose writes can fail (nothing written, like a failed
-// atomic rename), and that is dead after a crash (the old process writes
+// Faults: a store whose writes can fail (nothing written, like a transaction
+// that rolls back), and that is dead after a crash (the old process writes
 // nothing more).
-// ---------------------------------------------------------------------------
 
 class FaultyStore extends SubsessionStore {
   failWrites = 0;
@@ -91,10 +88,8 @@ class FaultyStore extends SubsessionStore {
   }
 }
 
-// ---------------------------------------------------------------------------
 // The world: one table on disk, the owning session's pending notes, the cron
 // store and the registry outlive a process; a process is a store + service.
-// ---------------------------------------------------------------------------
 
 /**
  * How the runner reports a turn. An SDK error is `fail` (ok: false with its
@@ -302,10 +297,6 @@ function pendingTokens(r: SubsessionRecord): number[] {
 async function flush(): Promise<void> {
   for (let i = 0; i < 40; i++) await new Promise((r) => setImmediate(r));
 }
-
-// ---------------------------------------------------------------------------
-// Operations
-// ---------------------------------------------------------------------------
 
 type Op =
   | { k: "spawn" }
@@ -577,10 +568,6 @@ function checkAck(w: World, id: string, tok: number, acked: boolean): void {
   if (!acked && stored) w.violate(`T${tok} was refused but is on ${id} (a retry would duplicate it)`);
 }
 
-// ---------------------------------------------------------------------------
-// Invariants after every step
-// ---------------------------------------------------------------------------
-
 function legal(from: SubsessionRecord["status"] | null, to: SubsessionRecord["status"], event: string): boolean {
   if (from === null) return event === "spawn" && to === "queued";
   const ev = event as SubsessionEvent;
@@ -764,17 +751,17 @@ async function runOps(ops: Op[], cfg: Partial<SubsessionConfig>): Promise<string
 }
 
 /**
- * Counterexamples this test once found that random runs reach only rarely:
+ * Counterexamples that random runs reach only rarely:
  * run first, every time, whatever the seed.
  */
 const REGRESSIONS: Array<[Op[], Partial<SubsessionConfig>]> = [
-  // task_ask gave the slot away mid-turn; finishing and reopening in that turn made two tasks active.
+  // task_ask gives the slot away mid-turn; finishing and reopening in that turn must not make two tasks active.
   [[{ k: "spawn" }, { k: "ask", t: 0 }, { k: "finish", t: 0 }, { k: "reopen", t: 0 }], { maxRunning: 1 }],
-  // The write that marks a report delivered failed: nothing retried it.
+  // The write that marks a report delivered fails: it must be retried.
   [[{ k: "tool", t: 0 }, { k: "faultStore", n: 1, skip: 1 }, { k: "finish", t: 0 }, { k: "end", t: 0, how: "ok" }], { maxRunning: 1 }],
-  // The start of a queued task failed to write when a slot freed: it escaped the scheduler.
+  // The start of a queued task fails to write when a slot frees: the task must not escape the scheduler.
   [[{ k: "spawn" }, { k: "tool", t: 0 }, { k: "finish", t: 0 }, { k: "faultStore", n: 1, skip: 1 }, { k: "end", t: 0, how: "ok" }], { maxRunning: 1 }],
-  // task_ask, then the turn failed: a restart ended the wait for the owner.
+  // task_ask, then the turn fails: a restart must not end the wait for the owner.
   [[{ k: "ask", t: 0 }, { k: "end", t: 0, how: "fail" }, { k: "crash", downMs: 1_000 }], { maxRunning: 1 }],
 ];
 

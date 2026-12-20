@@ -48,7 +48,6 @@ describe("searchTranscript", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
 // searchTranscript scans newest→oldest and stops at the first record older
 // than the window's lower bound. Only a record whose position is KNOWN may end
 // that scan: `break outer` abandons the rest of the file AND every rotation
@@ -56,11 +55,9 @@ describe("searchTranscript", () => {
 // answer while the search still reports success.
 //
 // Two bounds do this. `fromTime` is the live one — recall_conversation's
-// `after` argument is the only lower bound any caller passes
-// (recall-tools.ts, Agent.searchSessionTranscript), and a legacy record with
-// `timestamp: 0` sits below every `after`. `fromSeq` has the same shape for
-// direct callers of the store API.
-// ---------------------------------------------------------------------------
+// `after` argument (recall-tools.ts, Agent.searchSessionTranscript), and a
+// legacy record with `timestamp: 0` sits below every `after`. `fromSeq` has
+// the same shape for `tomo lcm search --from-seq`.
 
 describe("searchTranscript with records that cannot be placed in the window", () => {
   it("skips a seq-less record instead of ending the scan of the file", () => {
@@ -90,11 +87,9 @@ describe("searchTranscript with records that cannot be placed in the window", ()
     expect(search({ fromSeq: 1, limit: 50 }).map((r) => r.content)).toEqual(["archived one", "archived two", "recent"]);
   });
 
-  // --- fromTime: the bound recall_conversation actually passes ------------
-
   it("skips a record with a corrupt timestamp instead of ending the scan", () => {
     // A legacy record carrying `timestamp: 0` (the epoch) sits between two
-    // real days. Under `after: 2026-08-10` it used to end the scan.
+    // real days. Under `after: 2026-08-10` it must not end the scan.
     writeTranscript(dir, "test", [
       msg({ content: "aug 11", seq: 1, timestamp: day(11) }),
       msg({ content: "legacy", seq: 2, timestamp: 0 }),
@@ -113,7 +108,7 @@ describe("searchTranscript with records that cannot be placed in the window", ()
       msg({ content: "recent", seq: 3, timestamp: day(13) }),
     ]);
 
-    // `after: 2026-07-01` covers both real records; the archive was dropped.
+    // `after: 2026-07-01` covers both real records, the archived one included.
     expect(search({ fromTime: Date.UTC(2026, 6, 1), limit: 50 }).map((r) => r.content)).toEqual(["archived", "recent"]);
   });
 
@@ -128,8 +123,6 @@ describe("searchTranscript with records that cannot be placed in the window", ()
     expect(search({ fromTime: day(10), limit: 50 }).map((r) => r.content)).toEqual(["aug 11", "aug 13"]);
   });
 
-  // --- upper bounds stay consistent with the lower ones -------------------
-
   it("excludes a seq-less record from a toSeq-bounded search", () => {
     writeTranscript(dir, "test", [
       msg({ content: "one", seq: 1 }),
@@ -137,8 +130,8 @@ describe("searchTranscript with records that cannot be placed in the window", ()
       msg({ content: "three", seq: 3 }),
     ]);
 
-    // It used to be coerced to seq 0 and silently included in every upper
-    // bound; a record that cannot be placed in the window is not in it.
+    // Coerced to seq 0 it would fall inside every upper bound; a record that
+    // cannot be placed in the window is not in it.
     expect(search({ toSeq: 2, limit: 50 }).map((r) => r.content)).toEqual(["one"]);
   });
 
@@ -149,8 +142,8 @@ describe("searchTranscript with records that cannot be placed in the window", ()
       msg({ content: "aug 13", seq: 3, timestamp: day(13) }),
     ]);
 
-    // `before` is the bound recall_conversation pages with; an epoch-0 record
-    // used to be "older than everything" and so inside every `before`.
+    // `before` is the bound recall_conversation pages with; read as "older
+    // than everything", an epoch-0 record would fall inside every `before`.
     expect(search({ toTime: day(12), limit: 50 }).map((r) => r.content)).toEqual(["aug 11"]);
   });
 

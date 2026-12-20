@@ -1,21 +1,12 @@
 import { useEffect, useRef, useState, type Dispatch, type RefObject, type SetStateAction } from "react";
 
-/**
- * The app shell's layers: media queries that switch a panel between pinned
- * and overlaid, panel flags remembered across reloads, and the keyboard
- * contract of a modal layer (focus moves in, Tab stays inside, Escape closes).
- */
+/** The shell's layers: breakpoints, remembered panel flags, and a modal layer's keyboard contract. */
 
-// The same media queries Tailwind writes for `max-overlay:` and `max-phone:` (styles.css), so the
-// script and the stylesheet switch at the same pixel: below the width, not at it.
-// tests/web-breakpoints.test.ts holds the two together.
+// The queries Tailwind writes for `max-overlay:` / `max-phone:`, so script and stylesheet switch at the
+// same pixel (tests/web-breakpoints.test.ts).
 /** Below 1024 px the Tasks rail and the Home conversation slide over the page: pinned beside a 232 px sidebar they would leave under ~500 px. */
 export const OVERLAY_QUERY = "not all and (min-width: 1024px)";
-/**
- * From 1440 px the Home conversation and the Tasks rail can both be pinned beside the room. Below it
- * (272 + 400 + 300 px of columns) they would squeeze the room to a sliver, a few pixels at 1024: there
- * the one opened last is shown, and the other waits (still open) until it closes or the page widens.
- */
+/** Below 1440 px the Home conversation and Tasks rail cannot both be pinned beside the room: the one opened last shows. */
 export const BESIDE_ROOM_QUERY = "(min-width: 1440px)";
 /** Below 600 px (phone width) the sidebar becomes a drawer behind the menu button. */
 export const PHONE_QUERY = "not all and (min-width: 600px)";
@@ -32,7 +23,6 @@ export function useMediaQuery(query: string): boolean {
   return matches;
 }
 
-/** A panel's open state, remembered in localStorage ("1" / "0"); storage may be unavailable. */
 export function useStoredFlag(key: string): [boolean, Dispatch<SetStateAction<boolean>>] {
   const [value, setValue] = useState(() => {
     try { return localStorage.getItem(key) === "1"; } catch { return false; }
@@ -54,11 +44,7 @@ export function trapTab(container: HTMLElement, event: KeyboardEvent, also?: str
   else if (!event.shiftKey && (document.activeElement === last || !inside)) { event.preventDefault(); first.focus(); }
 }
 
-/**
- * While `active`, `container` is a modal layer: focus moves to `initial`
- * (a selector inside it; the container itself while that is not there), Tab stays inside, and Escape anywhere calls
- * `onClose` (which hands focus back to whatever opened it).
- */
+/** `initial`: a selector inside (the container while it is absent). `onClose` hands focus back to the opener. */
 export function useModalLayer(active: boolean, container: RefObject<HTMLElement | null>, initial: string, onClose: () => void) {
   const close = useRef(onClose);
   close.current = onClose;

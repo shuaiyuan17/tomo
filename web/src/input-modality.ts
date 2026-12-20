@@ -1,16 +1,7 @@
 /**
- * How the page was last driven: by keys, or by a pointer (mouse, pen, touch).
- * Kept as `data-input` on `<html>` ("keyboard" | "pointer").
- *
- * Browsers decide `:focus-visible` for focus a script moves (an overlay that
- * closes hands focus back to what opened it) by their own rules, and they
- * differ: Safari can show the ring after a click or a tap. With this, a focus
- * ring (styles.css) and a tooltip that opens on focus (`Tip`) show only while
- * the keyboard is in use: a click or a tap that closes something never leaves
- * a ring or a tooltip on the control that gets focus back.
- *
- * A modifier key pressed alone (Shift, ⌘ held for a system screenshot) does
- * not count as using the keyboard.
+ * How the page was last driven, as `data-input` on `<html>`. Browsers differ on `:focus-visible` for
+ * focus a script moves (Safari can show the ring after a tap), so the focus ring and `Tip` key off this
+ * instead. A modifier pressed alone (⌘ for a screenshot) does not count as keyboard.
  */
 export type InputModality = "keyboard" | "pointer";
 

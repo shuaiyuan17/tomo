@@ -20,12 +20,7 @@ import { i18n, useTranslation } from "../i18n/index.js";
 import { useDarkTheme } from "../theme.js";
 export { isHomeHash, useHomeRoute } from "./route.js";
 
-/**
- * The Home page: Tomo's room, drawn from the scene Tomo wrote, and one line
- * saying what Tomo is doing. The caption needs nothing but HomeStatus, so it
- * works even where the room cannot be drawn; the room's code (three.js) is
- * loaded only when this page opens.
- */
+/** The caption needs only HomeStatus, so it works where the room cannot be drawn; three.js loads only when the page opens. */
 
 type RoomModule = typeof import("./room-view.js");
 const loadRoom = chunk(() => import("./room-view.js"));
@@ -34,7 +29,6 @@ export const HOME_READ_EVERY_MS = 60_000;
 export function homeReadDue(lastRead: number, now: number, hidden: boolean): boolean { return !hidden && now - lastRead >= HOME_READ_EVERY_MS; }
 type Loaded = { state: "loading" } | { state: "ready"; home: WebHome } | { state: "error"; code: string };
 
-/** `now`, fresh enough for the caption (and a cron flash). */
 function useNow(fast: boolean): number {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
@@ -47,12 +41,10 @@ function useNow(fast: boolean): number {
 
 export function HomePage({ events, bootstrap, refresh, inert, side }: {
   events: HomeEvents; bootstrap?: WebBootstrap; refresh: () => Promise<WebBootstrap>; inert?: boolean;
-  /** The conversation took the middle: the room is a side column on the right (wide screens only). */
   side?: boolean;
 }) {
   useTranslation("home");
   const agent = useAgentName();
-  // The room rises in with the page's entrance when Home is what the page opened on.
   const intro = useIntro(true);
   const [loaded, setLoaded] = useState<Loaded>({ state: "loading" });
   const [fetched, setFetched] = useState<LocalHomeStatus>();
@@ -70,9 +62,7 @@ export function HomePage({ events, bootstrap, refresh, inert, side }: {
     });
     return () => controller.abort();
   }, [events.revision, local]);
-  // The daemon takes a recent read of /home as "someone is looking"
-  // (src/home/AGENTS.md, Presence). Every read counts, also those on open, on
-  // `home` and on reconnect.
+  // Every read of /home counts as someone looking (src/home/AGENTS.md, Presence).
   useEffect(() => {
     const check = () => { if (homeReadDue(lastRead.current, Date.now(), document.hidden)) setLocal((n) => n + 1); };
     const timer = setInterval(check, 5_000);
@@ -121,16 +111,13 @@ export function HomePage({ events, bootstrap, refresh, inert, side }: {
   const failureText = failure === "chunk" ? i18n.t("home:failure.chunk")
     : failure === "webgl" ? i18n.t("home:failure.webgl")
     : failure === "lost" ? i18n.t("home:failure.lost") : null;
-  // The dark theme shows the scene's own backdrop; the light theme sits the room in a warm dusk that
-  // fades into the paper (styles.css .home-backdrop-light), the canvas left clear. The room's light,
-  // lamps and night are the scene's in both.
+  // Light theme: a clear canvas over styles.css .home-backdrop-light; dark: the scene's own backdrop.
   const dark = useDarkTheme();
   const backdrop = home?.scene.room.backdrop ?? DEFAULT_BACKDROP;
   const failed = !!failureText || loaded.state === "error";
   const working = !!status && (status.working || status.compacting);
   return <main id="home" tabIndex={-1} inert={inert} {...intro} data-side={side || undefined}
-    // Beside the conversation it is a column of its own on the right (`order`: placed after the conversation without
-    // moving in the document, so neither the room's drawing nor the conversation is rebuilt); the canvas re-fits.
+    // `order`, not a move in the document, so neither the room nor the conversation is rebuilt.
     className={cn(side ? "order-1 flex min-h-0 w-[clamp(280px,28vw,420px)] shrink-0 flex-col border-l px-3 pt-3 pb-3"
       : "flex min-h-0 min-w-0 flex-1 flex-col px-8 pt-6 pb-4 max-overlay:px-6 max-[800px]:px-5 max-phone:px-0 max-phone:pt-0 max-phone:pb-[max(0.75rem,env(safe-area-inset-bottom))]", intro.className)}>
     <h1 className="sr-only">{i18n.t("home:heading", { agent })}</h1>

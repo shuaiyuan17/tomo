@@ -12,19 +12,13 @@ import { Button } from "@/components/ui/button"
 import { i18n } from "../../i18n/index.js"
 
 /*
- * shadcn's Message Scroller (new-york-v4), adapted to Tomo:
- * - No `contain: content` on the viewport and no `content-visibility: auto`
- *   on items. Both imply paint and layout containment, which makes the
- *   element the containing block for `position: fixed` descendants and clips
- *   what overflows it: a message's full-size image overlay would be trapped
- *   inside its row, and a flashed message's glow cut off.
- * - shadcn's own utilities (`scroll-fade-b`, `scrollbar-thin`, ...) are not
- *   defined here; the scrollbar is styled with plain properties instead.
- * - The scrollbar stays while the view follows the end (shadcn hides it then): a
- *   scrollbar that takes room (a mouse's) gave 12px back for 180 ms at each
- *   message, and the whole conversation hopped sideways.
- * The behaviour lives in @shadcn/react, which sets styles through the DOM
- * (element.style), never a <style> element, so the CSP holds.
+ * shadcn's Message Scroller (new-york-v4), adapted:
+ * - No `contain: content` or `content-visibility: auto`: containment would trap a `position: fixed`
+ *   image overlay inside its row and clip a flashed message's glow.
+ * - shadcn's utilities (`scroll-fade-b`, `scrollbar-thin`) are not defined here: plain properties.
+ * - The scrollbar stays while following the end: a mouse's scrollbar hiding and coming back made the
+ *   conversation hop sideways at each message.
+ * @shadcn/react sets styles through element.style, never a <style> element, so the CSP holds.
  */
 
 function MessageScrollerProvider(

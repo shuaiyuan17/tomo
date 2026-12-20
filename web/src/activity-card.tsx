@@ -18,22 +18,13 @@ import { i18n, Trans, useTranslation } from "./i18n/index.js";
 import { cronJobHash, memoryFileHash } from "./study-data.js";
 import { formatDate, formatList } from "./i18n/format.js";
 
-/** Keys this file picks at runtime (tests/i18n-catalogs.test.ts). */
 // i18n-dynamic: activity:card.*
 
-/**
- * One of Tomo's own tool calls that left something behind (a task started, a
- * note passed, a message sent) as a card in the chat rather than a line:
- * docs/web-ui.md, "Activity cards". One component for every kind: a head
- * (icon, a sentence, time, the raw-data button), a body, an optional footer,
- * and the raw-data panel. Running, it shimmers; failed, it is outlined in the
- * destructive colour and says why; done without effect, it says so in warn.
- */
+/** Activity cards: docs/web-ui.md, "Activity cards". One component for every kind. */
 
-/** `unknown`: no result, and the turn is over (interrupted, or the result is not in what was loaded): no claim either way. */
+/** `unknown`: no result and the turn is over (interrupted, or not loaded): no claim either way. */
 type CardState = "running" | "done" | "error" | "unknown";
 
-/** Each card's head sentence, by state (catalog keys in activity:card). */
 const HEADS = {
   spawn: { running: "card.spawning", unknown: "card.spawning", error: "card.spawnFailed", done: "card.spawn" },
   note: { running: "card.noting", unknown: "card.noting", error: "card.noteFailed", done: "card.note", held: "card.noteHeld" },
@@ -50,7 +41,6 @@ const HEADS = {
   permission: { running: "card.permissionAsking", unknown: "card.permissionAsking", error: "card.permissionFailed", done: "card.permission" },
   credential: { running: "card.credentialAsking", unknown: "card.credentialAsking", error: "card.credentialFailed", done: "card.credential" },
 } as const;
-/** A to-do resolved, by action: its head, the icon of its line, and what it counts as in a merged card's head. */
 const RESOLVED = {
   done: { head: "card.todoDone", icon: CircleCheckIcon, part: "closed" }, drop: { head: "card.todoDrop", icon: Trash2Icon, part: "dropped" },
   snooze: { head: "card.todoSnooze", icon: ClockIcon, part: "snoozed" }, handoff: { head: "card.todoHandoff", icon: UserRoundIcon, part: "handed" },
@@ -58,12 +48,11 @@ const RESOLVED = {
 const PARTS = { added: "card.todoParts.added", closed: "card.todoParts.closed", dropped: "card.todoParts.dropped", snoozed: "card.todoParts.snoozed",
   handed: "card.todoParts.handed", failed: "card.todoParts.failed", unknown: "card.todoParts.unknown" } as const;
 const LINE_STATE = { done: "card.lineState.done", error: "card.lineState.error", running: "card.lineState.running", unknown: "card.lineState.unknown" } as const;
-/** Said before a to-do line to a screen reader: what was done to it (the icon and strike-through say it on screen). */
+/** For a screen reader: on screen the icon and strike-through say it. */
 const LINE_ACTION = { add: "card.lineAction.add", done: "card.lineAction.done", drop: "card.lineAction.drop", snooze: "card.lineAction.snooze",
   handoff: "card.lineAction.handoff" } as const;
 const WAITING = { me: "card.todoWaiting.me", owner: "card.todoWaiting.owner", external: "card.todoWaiting.external" } as const;
 const ACCESS = { read: "card.access.read", write: "card.access.write" } as const;
-/** A card of several calls: running while any runs, failed when all failed, unknown when none finished, else done. */
 function stateOfAll(rows: readonly ToolRow[], running: boolean): CardState {
   const states = rows.map((row) => stateOf(row, running));
   if (states.includes("running")) return "running";
@@ -72,18 +61,16 @@ function stateOfAll(rows: readonly ToolRow[], running: boolean): CardState {
 }
 const stateOf = (row: ToolRow, running: boolean): CardState => row.result?.isError ? "error" : row.result ? "done" : running ? "running" : "unknown";
 
-/** A card's head sentence: a catalog key with `<id>` (a task id pill) and `<b>` (a name) in it. */
 function Head({ k, values }: { k: string; values?: Record<string, string> }) {
   const { t } = useTranslation("activity");
   return <Trans t={t} ns="activity" i18nKey={k as never} values={values}
     components={{ id: <IdPill id={values?.id ?? ""} className="mx-0.5 align-[1px]" />, b: <b className="font-medium text-foreground" /> }} />;
 }
 
-/** Text the agent wrote (a note, a message), set off on a tinted block, clamped to `lines` with "Show all". */
 function Quote({ text, lines, plain: bare, truncated }: { text: string; lines: 2 | 3 | 6; plain?: boolean; truncated?: boolean }) {
   const { t } = useTranslation("activity");
   const [open, setOpen] = useState(false);
-  // A first guess from the text; once laid out, whether the clamp actually cut it (wrapping on a narrow screen, CJK).
+  // A first guess; once laid out, whether the clamp actually cut it.
   const [long, setLong] = useState(() => text.split("\n").length > lines || text.length > lines * 80);
   const ref = useRef<HTMLParagraphElement>(null);
   useLayoutEffect(() => {
@@ -98,7 +85,7 @@ function Quote({ text, lines, plain: bare, truncated }: { text: string; lines: 2
   }, [text, open]);
   useToggleHeight(ref, open, { clamp: true });
   return <div className={bare ? "mt-1" : "mt-2"}>
-    {/* The padding is on the box, not the clamped text: a clamp hides overflow only past its own padding, so the next line would show in it. */}
+    {/* Padding on the box, not the clamped text: a clamp hides overflow only past its own padding. */}
     <div className={bare ? undefined : "rounded-[10px] bg-foreground/[0.05] px-3 py-2"}>
       <p ref={ref} data-slot="activity-quote" className={cn("m-0 whitespace-pre-wrap [overflow-wrap:anywhere]",
         bare ? "text-[12.5px] leading-relaxed text-muted-foreground" : "text-[13px] leading-relaxed text-foreground",
@@ -110,13 +97,12 @@ function Quote({ text, lines, plain: bare, truncated }: { text: string; lines: 2
   </div>;
 }
 
-/** One call in the raw-data panel: its full name, id and time, then INPUT / OUTPUT as the server sent them. */
 function RawCall({ row }: { row: ToolRow }) {
   const { t } = useTranslation(["activity", "chat"]);
-  // Without the clipboard (not a secure context, or denied): the JSON in a selected box, to copy by hand.
+  // Without the clipboard (not a secure context, or denied): a selected box to copy by hand.
   const [manual, setManual] = useState(false);
   const manualBox = useRef<HTMLTextAreaElement>(null);
-  // Focused and selected once, when it appears: not again on every re-render (a running card's clock).
+  // Once, not on every re-render (a running card's clock).
   useEffect(() => { if (manual) { manualBox.current?.focus(); manualBox.current?.select(); } }, [manual]);
   const json = useMemo(
     () => JSON.stringify({ name: row.name, id: row.toolUseId, input: row.input, output: row.result?.output, isError: row.result?.isError ?? false }, null, 2),
@@ -128,8 +114,7 @@ function RawCall({ row }: { row: ToolRow }) {
       <span className="min-w-0 truncate">{row.name}</span><span aria-hidden="true">·</span>
       <span title={row.toolUseId} className="min-w-0 max-w-[14ch] truncate select-all">{row.toolUseId}</span>
       {took && <span className="shrink-0">· {took}</span>}
-      {/* One labelled button for the whole call (its id is in the JSON, and a click selects the id above);
-          the icon-only copy buttons stay on INPUT / OUTPUT, so the header doesn't read as two more of them. */}
+      {/* Labelled, so the header does not read as two more of INPUT / OUTPUT's icon-only copy buttons. */}
       <span className="ml-auto flex shrink-0 items-center"><CopyButton value={json} fallback={() => setManual(true)} label={t("card.copyJson")} text={t("card.copyJson")} /></span>
     </div>
     {manual && <textarea readOnly value={json} rows={6} aria-label={t("card.copyJson")} ref={manualBox}
@@ -139,7 +124,6 @@ function RawCall({ row }: { row: ToolRow }) {
   </div>;
 }
 
-/** The raw-data panel: every call of the card, and what this data is. */
 function RawPanel({ rows }: { rows: readonly ToolRow[] }) {
   const { t } = useTranslation("activity");
   return <div data-slot="activity-raw" className="space-y-3 border-t bg-foreground/[0.02] px-3.5 py-3">
@@ -148,11 +132,7 @@ function RawPanel({ rows }: { rows: readonly ToolRow[] }) {
   </div>;
 }
 
-/**
- * The shell every card shares. `head`: the sentence (key and values);
- * `rawOpen` / `onRawOpen`: the raw panel, open state kept by the chat (by call
- * id) so paging and live updates do not close it.
- */
+/** `rawOpen` is kept by the chat (by call id) so paging and live updates do not close it. */
 function Card({ rows, state, head, children, footer, rawOpen, onRawOpen, compact }: {
   rows: readonly [ToolRow, ...ToolRow[]]; state: CardState; head: { k: string; values?: Record<string, string> }; children?: ReactNode; footer?: ReactNode;
   rawOpen: boolean; onRawOpen: (open: boolean) => void; compact?: boolean;
@@ -186,29 +166,24 @@ function Card({ rows, state, head, children, footer, rawOpen, onRawOpen, compact
   </section>;
 }
 
-/** A failure's reason (the tool's own words), in the destructive colour. */
 function Reason({ row }: { row: ToolRow }) {
   return row.result?.reason ? <p className="m-0 mt-1.5 text-[12.5px] text-destructive [overflow-wrap:anywhere]">{row.result.reason}</p> : null;
 }
-/** A sentence in the warn colour: the call returned, but did not do what it says on the head. */
+/** The call returned but did not do what its head says. */
 function Warn({ children }: { children: ReactNode }) {
   return <p className="m-0 mt-2 text-[12.5px] text-warn [overflow-wrap:anywhere]">{children}</p>;
 }
 
-/** A state that asks the owner something, said as what the task is doing: waiting, or done. */
 function quietState(state: SubsessionShownState): Exclude<SubsessionShownState, "waitingOwner" | "needsYou"> {
   return state === "waitingOwner" ? "waiting" : state === "needsYou" ? "finished" : state;
 }
 
-/** The footer of a task's card: what it is doing now (not when it was started), and the way to it. */
 function TaskFooter({ task }: { task: WebSubsession | null | undefined }) {
   const { t } = useTranslation("activity");
   const { openTask } = useActivityEnv();
   if (task === undefined) return null;
   if (task === null) return <span>{t("card.taskGone")}</span>;
-  // What a task asks of the owner (its question, its report's "needs you") reaches them through the main
-  // session already: the card in the chat says it plainly (Waiting / Done), not as a second alert. The
-  // Tasks panel and the task's own page keep the Needs you mark.
+  // What a task asks reaches the owner through the main session already: no second alert on the card.
   const state = quietState(subsessionState(task));
   const say = stateLabel(state);
   const extra = state !== "finished" && isOpenSubsession(task) ? task.step : undefined;

@@ -1,18 +1,9 @@
 import type { WebCronJob, WebCronScheduleInput } from "../../src/web/protocol.js";
 
 /**
- * The Cron page's schedule form, apart from its view: a job's schedule as the
- * fields a person fills in, and those fields back as what the server takes.
- *
- * - once: a date and time in the reader's own zone, sent as that wall-clock
- *   time and the zone's name; the daemon finds the instant (DST included);
- * - days: a time on chosen days of the week (every day, weekdays, some),
- *   a five-field cron expression;
- * - every: an interval in minutes, hours or days;
- * - custom: any cron expression, as typed.
- *
- * A cron job's zone (`tz`) is kept as it was; a new one is sent without one
- * and the daemon pins its own, as `schedule_create` does.
+ * The Cron page's schedule form as pure state. `once` is sent as wall-clock time plus zone name (the
+ * daemon finds the instant, DST included). A job's `tz` is kept; a new job is sent without one and the
+ * daemon pins its own, as `schedule_create` does.
  */
 export const SCHEDULE_MODES = ["days", "every", "once", "custom"] as const;
 type ScheduleMode = (typeof SCHEDULE_MODES)[number];
@@ -32,11 +23,9 @@ export interface ScheduleDraft {
   every: string;
   unit: EveryUnit;
   expr: string;
-  /** A cron job's own zone, carried through. */
   tz?: string;
 }
 
-/** Why the fields do not make a schedule; worded by the view. */
 export type ScheduleProblem = "at" | "past" | "time" | "days" | "every" | "expr";
 
 const MINUTE = 60_000;
@@ -45,7 +34,6 @@ const UNIT_MS: Record<EveryUnit, number> = { minutes: MINUTE, hours: 60 * MINUTE
 const MAX_EVERY_MS = 366 * 1440 * MINUTE;
 
 const pad = (n: number) => String(n).padStart(2, "0");
-/** A date as a datetime-local field writes it, in the reader's zone. */
 export function localDateTime(date: Date): string {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }

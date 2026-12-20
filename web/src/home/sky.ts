@@ -1,7 +1,6 @@
 import type { HomeSky, HomeStatus } from "../../../src/home/status.js";
 import { i18n } from "../i18n/index.js";
 
-/** Keys this file picks at runtime, from a literal map (tests/i18n-catalogs.test.ts). */
 // i18n-dynamic: home:weather.*
 
 /**

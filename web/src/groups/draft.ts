@@ -1,16 +1,13 @@
 import { groupPolicyProblems, pathWithin, policySettings, QA_DENIED_TOMO_TOOLS, type GroupPolicyEntry, type PolicyProblem } from "../../../src/permissions/policy-config.js";
 import { policyLevel, type PolicyLevel } from "../../../src/permissions/policy-levels.js";
 
-/**
- * What the editor works on: one group's entry. The page offers three levels
- * and, on the first one, single settings; the entry keeps the config's shape.
- */
+/** One group's entry, in the config's shape. */
 export type Row = "level" | "subsessions" | "budget" | "model" | "folders" | "servers" | "ask" | "commands" | "localhost" | "memory" | "blocked"
   | "writing" | "tools" | "shared" | "core";
 /** Rows folded under "More". */
 export const MORE: readonly Row[] = ["commands", "localhost", "memory", "blocked", "writing", "tools", "shared", "core"];
 
-/** The entry for a level; `basic` is what the group had there before, when it had something. The sub-session switch goes along, but into "me", which has them. */
+/** `basic`: what the group had there before. The sub-session switch goes along, but into "me", which has them. */
 export function withLevel(entry: GroupPolicyEntry, level: PolicyLevel, basic: GroupPolicyEntry): GroupPolicyEntry {
   if (level === policyLevel(entry) && level !== "basic") return entry;
   // Spending is not access: the budget and the model stay at any level.
@@ -20,7 +17,7 @@ export function withLevel(entry: GroupPolicyEntry, level: PolicyLevel, basic: Gr
   return spending(withSubsessions(next, entry.subsessions === true));
 }
 
-/** `entry` with the sub-session tools on or off; off is left out, as the closed value always is. */
+/** Off is left out, as the closed value always is. */
 export function withSubsessions(entry: GroupPolicyEntry, on: boolean): GroupPolicyEntry {
   const next: GroupPolicyEntry = { ...entry };
   delete next.subsessions;
@@ -32,7 +29,7 @@ export function foldersOf(entry: GroupPolicyEntry): Folder[] {
   return [...(entry.files?.write ?? []).map((path) => ({ path, access: "write" as const })), ...(entry.files?.read ?? []).map((path) => ({ path, access: "read" as const }))];
 }
 
-/** `entry` with one list of directories replaced; an empty list is left out, so an untouched group stays untouched. */
+/** An empty list is left out, so an untouched group stays untouched. */
 export function withList(entry: GroupPolicyEntry, list: "read" | "write" | "deny", paths: string[]): GroupPolicyEntry {
   const files: NonNullable<GroupPolicyEntry["files"]> = { ...entry.files, [list]: paths };
   if (!paths.length) delete files[list];
@@ -54,7 +51,7 @@ export function withServers(entry: GroupPolicyEntry, names: string[]): GroupPoli
   return next;
 }
 
-/** `entry` with Tomo's own tools in `names` turned off; what its preset turns off already is left out. */
+/** What its preset turns off already is left out. */
 export function withTools(entry: GroupPolicyEntry, names: readonly string[]): GroupPolicyEntry {
   const next: GroupPolicyEntry = { ...entry };
   delete next.tomoTools;
@@ -65,7 +62,6 @@ export function withTools(entry: GroupPolicyEntry, names: readonly string[]): Gr
 /** "Only what answers": what preset `qa` turns off, on any first-level entry. */
 export const ANSWER_ONLY: readonly string[] = QA_DENIED_TOMO_TOOLS;
 
-/** `entry` with file writes on (left out, the open value) or off. */
 export function withFileWrite(entry: GroupPolicyEntry, on: boolean): GroupPolicyEntry {
   const next: GroupPolicyEntry = { ...entry };
   delete next.fileWrite;
@@ -73,7 +69,7 @@ export function withFileWrite(entry: GroupPolicyEntry, on: boolean): GroupPolicy
   return on === (entry.preset !== "qa") ? next : { ...next, fileWrite: on };
 }
 
-/** `entry` with shared memory limited to `visible` (null: all of it) and MEMORY.md in or out; all and in are left out. */
+/** `visible` null: all of it. All and in are left out. */
 export function withMemory(entry: GroupPolicyEntry, visible: readonly string[] | null, core: boolean): GroupPolicyEntry {
   const next: GroupPolicyEntry = { ...entry };
   delete next.memory;
@@ -81,13 +77,11 @@ export function withMemory(entry: GroupPolicyEntry, visible: readonly string[] |
   return { ...next, memory: { ...(visible === null ? {} : { visible: [...visible] }), ...(core ? {} : { core: false }) } };
 }
 
-/** `entry` with a daily budget in US dollars (null: none). */
 export function withBudget(entry: GroupPolicyEntry, dailyUsd: number | null): GroupPolicyEntry {
   const next: GroupPolicyEntry = { ...entry };
   delete next.budget;
   return dailyUsd === null ? next : { ...next, budget: { dailyUsd } };
 }
-/** `entry` running on `model` (null: Tomo's own). */
 export function withModel(entry: GroupPolicyEntry, model: string | null): GroupPolicyEntry {
   const next: GroupPolicyEntry = { ...entry };
   delete next.model;
@@ -105,7 +99,6 @@ export function samePolicy(a: GroupPolicyEntry, b: GroupPolicyEntry): boolean {
   return plain(a) === plain(b);
 }
 
-/** One problem at one row (and at one directory or server in it). */
 export interface Note { row: Row; item?: string; kind: NoteText; other?: string; fix?: Fix }
 type NoteText =
   | "localhostMemory" | "memoryLocalhost" | "localhostCommands" | "commandsLocalhost" | "localhostBlocked" | "blockedLocalhost"
@@ -120,7 +113,7 @@ const PATH_TEXT: Record<string, NoteText> = {
 };
 const off = (e: GroupPolicyEntry): GroupPolicyEntry => { const next: GroupPolicyEntry = { ...e }; delete next.localhost; return next; };
 
-/** A problem of the shared check, as the rows show it: at both settings, each with its own way out. */
+/** At both settings, each with its own way out. */
 export function notesFor(problem: PolicyProblem, entry: GroupPolicyEntry): Note[] {
   const turnOff: Fix = { kind: "turnOff", apply: off };
   switch (problem.code) {
@@ -173,7 +166,7 @@ export function notesFor(problem: PolicyProblem, entry: GroupPolicyEntry): Note[
   return [{ row: "level", kind: "mix" }];
 }
 
-/** Out of settings that do not fit together, by picking the first level: its folders and servers, and what was closed stays closed. */
+/** By picking the first level; what was closed stays closed. */
 export function untangled(entry: GroupPolicyEntry): GroupPolicyEntry {
   return { ...(entry.files ? { files: entry.files } : {}), ...(entry.mcpServers ? { mcpServers: entry.mcpServers } : {}),
     ...(entry.shell === "off" ? { shell: "off" as const } : {}), ...(entry.outside === "refuse" ? { outside: "refuse" as const } : {}),
@@ -181,7 +174,7 @@ export function untangled(entry: GroupPolicyEntry): GroupPolicyEntry {
     ...(entry.budget ? { budget: entry.budget } : {}), ...(entry.model !== undefined ? { model: entry.model } : {}) };
 }
 
-/** Does `a` come to the same as `b`, so that there is nothing to save? Settings in conflict are only the same as themselves: mending them is a change. */
+/** Settings in conflict are only the same as themselves: mending them is a change. */
 export function nothingToSave(a: GroupPolicyEntry, b: GroupPolicyEntry): boolean {
   return JSON.stringify(a) === JSON.stringify(b) || (samePolicy(a, b) && ![a, b].some((e) => groupPolicyProblems(e).some((p) => p.settings.length === 2)));
 }

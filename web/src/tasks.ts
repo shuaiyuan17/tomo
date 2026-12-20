@@ -3,7 +3,6 @@ import { isShellTask } from "./shell.js";
 import { i18n } from "./i18n/index.js";
 import { formatUnit, formatUnitPair } from "./i18n/format.js";
 
-/** Keys this file picks at runtime, from a literal map (tests/i18n-catalogs.test.ts). */
 // i18n-dynamic: tasks:state.*
 
 /** Render logic for the Tasks panel, kept pure so it is testable. */

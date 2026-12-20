@@ -2,35 +2,19 @@ import { useCallback, useEffect, useLayoutEffect, useRef } from "react";
 import { EASE_SOFT, MOTION_MS, reducedMotion } from "../motion.js";
 
 /**
- * Home's room and the conversation trading places (the conversation in the
- * middle, the room a side column, and back). The layout changes in one
- * commit, as every layout here does; then each column glides from where it
- * was on screen to where it now is, by `transform` alone: a FLIP with
- * Motion's imperative `animate()`, not `layout` on the columns (that would
- * measure the conversation on every render). Its size is final at once, so
- * nothing inside is stretched, and the room re-fits its canvas once.
- *
- * Interrupted mid-way, the next swap starts from where each column is shown
- * (the measured box includes the transform). With reduced motion, or before
- * the animation module has loaded, the columns are simply in their new place.
+ * Home's room and conversation trading places: one layout commit, then a FLIP by `transform` with
+ * Motion's `animate()` (`layout` would measure the conversation every render). Sizes are final at once,
+ * so the room re-fits its canvas once. Without the module or with reduced motion, no glide.
  */
 
 type Animate = typeof import("../motion-animate.js").animate;
 let animateFn: Animate | undefined;
 const loadAnimate = () => import("../motion-animate.js").then((m) => { animateFn = m.animate; }, () => { /* No glide: the swap still happens. */ });
-/**
- * The room's width as a side column: `w-[clamp(280px,28vw,420px)]` in home-page.tsx, the same numbers.
- * The Tasks rail leaves this much room for it, so the conversation in the middle is never crushed.
- */
+/** `w-[clamp(280px,28vw,420px)]` in home-page.tsx; the Tasks rail leaves this room so the conversation is never crushed. */
 export function sideRoomWidth(viewport: number): number { return Math.round(Math.min(420, Math.max(280, viewport * 0.28))); }
-/** The columns that trade places, by id. */
 const SWAP_COLUMNS = ["home", "conversation"] as const;
 
-/**
- * `prepare()` before the state that swaps the columns changes; the glide
- * plays once `swapped` has. `enabled`: the swap can be pressed (fetches the
- * animation module ahead of the press).
- */
+/** Call `prepare()` before the swapping state changes. `enabled` fetches the module ahead of the press. */
 export function useSwapGlide(swapped: boolean, enabled: boolean): () => void {
   const before = useRef<Map<string, number> | null>(null);
   const running = useRef<Array<{ stop(): void }>>([]);
@@ -47,8 +31,7 @@ export function useSwapGlide(swapped: boolean, enabled: boolean): () => void {
   useLayoutEffect(() => {
     const lefts = before.current;
     before.current = null;
-    // Any change of `swapped` (a press, the conversation closing, a narrower window) ends a glide still running:
-    // its offset was measured for the layout before.
+    // Any change of `swapped` ends a running glide: its offset was measured for the layout before.
     for (const glide of running.current) glide.stop();
     running.current = [];
     for (const id of SWAP_COLUMNS) { const element = document.getElementById(id); if (element) element.style.transform = ""; }

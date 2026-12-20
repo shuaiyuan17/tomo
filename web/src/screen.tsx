@@ -15,7 +15,6 @@ import "./i18n/ns-cron.js";
 import { useNow } from "./use-now.js";
 import { useMountedFor } from "./motion.js";
 
-/** Keys this file picks at runtime, from a literal map (tests/i18n-catalogs.test.ts). */
 // i18n-dynamic: screen:notice.*
 
 function storedRate(): ScreenRate {

@@ -32,22 +32,12 @@ import { useWebSelector, type WebStore } from "./use-web.js";
 import { i18n, useTranslation } from "./i18n/index.js";
 import { deferred, say, type Message } from "./i18n/message.js";
 
-/**
- * The composer: the draft and its attachments, the reply being written, the
- * status line, and the send state machine (send, a resend of an interrupted
- * message, reactions, dismissals, a check after an uncertain answer, Stop).
- *
- * Its state is its own: typing, upload progress and the status line's clock
- * re-render the composer, not the page. The page reaches it through
- * `ComposerHandle` (a row's Reply / React / Resend / Dismiss, a drop on the chat).
- */
+/** The composer and its send state machine. Its state is its own, so typing re-renders the composer, not the page. */
 export interface ComposerHandle {
   startReply(message: { id: string; role: string; content: string }): void;
   /** A tapback on a message. `replaces`: an interrupted reaction this one resends. */
   react(quote: string, reaction: WebReaction, replaces?: string): void;
-  /** Puts an interrupted request back in the composer to review and send again. */
   resend(request: WebRequest): void;
-  /** Dismisses an interrupted request (a failure is said on the status line). */
   dismiss(requestId: string): void;
   attach(files: File[]): void;
   focus(options?: FocusOptions): void;
@@ -57,7 +47,6 @@ export interface ComposerHandle {
 type Refusal = "interrupted_backlog" | "journal_unavailable" | "persist_failed";
 const REFUSALS: readonly string[] = ["interrupted_backlog", "journal_unavailable", "persist_failed"] satisfies Refusal[];
 const refusal = (err: unknown): Refusal | undefined => err instanceof ApiError && err.status === 503 && REFUSALS.includes(err.code) ? err.code as Refusal : undefined;
-/** A refusal said about a send: the draft is kept. */
 function sendRefusal(code: Refusal): Message {
   switch (code) {
     case "interrupted_backlog": return deferred.t("chat:composer.refusal.interrupted_backlog");
@@ -65,7 +54,6 @@ function sendRefusal(code: Refusal): Message {
     case "persist_failed": return deferred.t("chat:composer.refusal.persist_failed");
   }
 }
-/** The same refusal said about a reaction, which has no draft. */
 function reactRefusal(code: Refusal): Message {
   switch (code) {
     case "interrupted_backlog": return deferred.t("chat:composer.reactRefusal.interrupted_backlog");
@@ -74,11 +62,7 @@ function reactRefusal(code: Refusal): Message {
   }
 }
 
-/**
- * Why a send failed, for the status line. `definite`: the daemon said no
- * (nothing was accepted), so the request is not kept as uncertain; otherwise
- * it may have arrived and the owner checks before sending again.
- */
+/** `definite`: nothing was accepted; otherwise it may have arrived and the owner checks before resending. */
 export function sendFailure(err: unknown, unknownLabel: Message): { text: Message; warn: boolean; definite: boolean } {
   const refused = refusal(err);
   if (refused) return { text: sendRefusal(refused), warn: true, definite: true };
@@ -95,7 +79,6 @@ export function sendFailure(err: unknown, unknownLabel: Message): { text: Messag
   return { text: unknownLabel, warn: true, definite: false };
 }
 
-/** Why a reaction failed: never "your draft is kept" (a reaction has no draft). */
 export function reactFailure(err: unknown): Message {
   const refused = refusal(err);
   return refused ? reactRefusal(refused)
@@ -103,7 +86,6 @@ export function reactFailure(err: unknown): Message {
     : deferred.t("chat:composer.reactUncertain");
 }
 
-/** Who a reply quotes, worded when shown. */
 const selfMessage = deferred.t("chat:composerWho.self");
 const agentMessage = (agent: string) => deferred.t("chat:composerWho.agent", { agent });
 
@@ -111,7 +93,7 @@ const missingNote = (missing: number) => deferred.t("chat:composer.missing", { c
 
 /** sessionStorage: the uncertain send's request id, and its text. */
 const PENDING_KEY = "tomo-pending-request", PENDING_TEXT_KEY = "tomo-pending-request-text";
-/** A send, with what it took from the composer. `done`: it was accepted and finished, by whichever answer came first. */
+/** `done`: accepted and finished, by whichever answer came first. */
 interface Outgoing { requestId: string; text: string; sentKeys: string[]; sentAs: Resend | null; replyTo: { id: string; who: Message; text: string } | null; done?: boolean }
 
 const COMPOSER_MAX_HEIGHT = 240;

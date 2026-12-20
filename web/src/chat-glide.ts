@@ -3,38 +3,24 @@ import { MOTION_MS, reducedMotion } from "./motion.js";
 import { endOf, pastEnd } from "./rubber-band.js";
 
 /**
- * How the chat moves. Every change (a bubble, a reply, the
- * composer growing or shrinking) is laid out at once, in one frame, with the
- * end of the conversation already in place; then the rows glide from where
- * the eye last had them to where they are. One thing moves the list, and only
- * by `transform`, so nothing is laid out again while it moves: no animated
- * height, no animated scroll position.
- *
- * The glide is a critically damped spring: no overshoot, and a change that
- * comes mid-way carries on from the place and the speed the list has then. It
- * runs as Web Animations (a short list of keyframes computed here), off the
- * main thread, so a busy page does not make it stutter.
- *
- * The transform goes on the box inside each visible row, not on the rows or
- * the list: the Message Scroller measures the rows to know where the reader
- * is, and must read where they are, not where they seem to be.
+ * How the chat moves (rules: web/AGENTS.md "The chat"). A critically damped spring, run as Web Animations
+ * off the main thread; a change mid-way carries on from the list's place and speed. The transform goes on
+ * the box inside each visible row: the Message Scroller measures the rows themselves.
  */
 
 /** The spring's stiffness (1/s): 97% of the way after `--motion-rise`, the time a new bubble takes to fade in. */
 const OMEGA = 5.36 / (MOTION_MS.rise / 1000);
 const STEP_S = 1 / 60;
-/** Close enough to call it there (px). */
 const REST_PX = 0.25;
 
 export interface GlideState { /** How far from its place (px). */ x: number; /** How fast (px/s). */ v: number }
 
-/** Where a glide that began at `from` is after `s` seconds. */
 export function glideAt(from: GlideState, s: number): GlideState {
   const k = from.v + OMEGA * from.x, fade = Math.exp(-OMEGA * s);
   return { x: (from.x + k * s) * fade, v: (from.v - OMEGA * k * s) * fade };
 }
 
-/** A glide's positions, one per 60th of a second, from `from` to 0; a speed that would carry it past its place is held to what does not. */
+/** One position per 60th of a second; a speed that would overshoot is held back. */
 export function glideSteps(from: GlideState): number[] {
   const out = [from.x];
   for (let s = STEP_S; s < 1; s += STEP_S) {
@@ -46,30 +32,23 @@ export function glideSteps(from: GlideState): number[] {
   return out;
 }
 export const glideMs = (steps: readonly number[]) => (steps.length - 1) * STEP_S * 1000;
-/** The state a glide starts in, its speed held to what does not overshoot. */
 export function glideFrom(x: number, v: number): GlideState {
   return { x, v: x > 0 ? Math.max(v, -OMEGA * x) : x < 0 ? Math.min(v, -OMEGA * x) : 0 };
 }
 
-/** How long after a conversation opens its rows still take their size (its tool calls, its pictures): that shows in place. A new row glides even then. */
+/** Rows still sizing after a conversation opens (tool calls, pictures) show in place; a new row glides even then. */
 const OPENING_MS = 600;
 /** As the Message Scroller, for which a reader within 8px of the last row's end is at the end; the stage's gap (24px) is under that. */
 const AT_END_PX = 32;
-/** The longest way a glide goes, in view heights: more than this (a very long reply, a reconnect's backlog) is a blur anyway. */
+/** In view heights: further is a blur anyway. */
 const MAX_VIEWS = 2;
-/** At its place, not moving. */
 const REST: GlideState = { x: 0, v: 0 };
 
 interface Seen { main: number; width: number; height: number; pos: number; last: Element | undefined; /** The rows on screen at the end, from the last one up: where each is in the list. */ rows: Map<Element, number> }
-/** One row's way to its place. */
 interface Way { from: GlideState; steps: Keyframe[]; ms: number }
 interface Glide { clock: Animation; on: Map<Element, Way & { animation: Animation }>; /** The ways of the rows (and of what sits above the first), from the last row up: null for one that stays. */ ways: Map<Element, Way | null> }
 
-/**
- * A row's entry in `known` (rows in order, from the last one up), or for a row that was not on screen before, its
- * neighbour's: what goes in at the end comes up with the last one there was, what was above the view comes along with
- * the first; what goes in between two has no place to come from (null: it fades in where it is).
- */
+/** A row new to the screen takes its neighbour's way; one that goes in between two has none (null: it fades in where it is). */
 export function wayOf<Row, T>(rows: readonly Row[], known: ReadonlyMap<Row, T>): Array<T | null> {
   const first = rows.findIndex((row) => known.has(row)), last = rows.reduce((at, row, i) => known.has(row) ? i : at, -1), ways = [...known.values()];
   if (!ways.length) return rows.map(() => null);
@@ -77,11 +56,8 @@ export function wayOf<Row, T>(rows: readonly Row[], known: ReadonlyMap<Row, T>):
 }
 
 /**
- * Keeps the end in view while the reader is there, in the same frame as the
- * change (the scroller does it a frame later, which shows as a flicker), and
- * glides the rows there. `stage`: the box around the scroller's content; it
- * clips what is still below the end while the rows come up, or it could be
- * scrolled to. (Always, not only then: switching it would lay out every row.)
+ * Keeps the end in view in the same frame as the change (the scroller does it a frame later: a flicker).
+ * `stage` always clips what is below the end (switching the clip on and off would lay out every row).
  */
 export function useChatGlide(view: RefObject<HTMLElement | null>, stage: RefObject<HTMLElement | null>): void {
   useLayoutEffect(() => {
@@ -95,7 +71,6 @@ export function useChatGlide(view: RefObject<HTMLElement | null>, stage: RefObje
     const fade = viewport.parentElement?.querySelector("[data-slot=chat-fade]");
     let glide: Glide | null = null;
 
-    /** Where a box is on its way now. */
     const now = (el: Element | null | undefined): GlideState => {
       const way = el && glide?.on.get(el);
       return way ? glideAt(way.from, Number(glide!.clock.currentTime ?? 0) / 1000) : REST;
@@ -105,7 +80,7 @@ export function useChatGlide(view: RefObject<HTMLElement | null>, stage: RefObje
       glide = null;
       if (old) for (const { animation } of old.on.values()) animation.cancel();
     };
-    /** The rows on screen with the list `x` px lower, from the last one up, and what is above the first row once that is in view. Only the rows near the end are looked at, however long the conversation is. */
+    /** Only rows near the end are looked at, however long the conversation is. */
     const onScreen = (x: number): { rows: Element[]; above: Element[] } => {
       const top = viewport.getBoundingClientRect().top - x, rows: Element[] = [];
       for (let row = list.lastElementChild; row; row = row.previousElementSibling) {
@@ -125,7 +100,6 @@ export function useChatGlide(view: RefObject<HTMLElement | null>, stage: RefObje
       }
       glide.on.set(el, { ...way, animation });
     };
-    /** Starts the animations of the rows on screen that have none yet. */
     const joinShown = () => {
       if (!glide) return;
       const { rows, above } = onScreen(Math.max(0, ...[...glide.on.keys()].map((el) => now(el).x)));
@@ -133,7 +107,7 @@ export function useChatGlide(view: RefObject<HTMLElement | null>, stage: RefObje
       rows.forEach((row, i) => join(row.firstElementChild, ways[i]));
       for (const el of above) join(el, ways.at(-1));
     };
-    /** `froms`: where each row that was on screen starts. `withFade`: the composer took room. The fade over the list's end comes up with the list, or it would dim its last line at once. */
+    /** `withFade`: the composer took room; the fade over the list's end then comes up with the list, or it would dim its last line at once. */
     const start = (froms: ReadonlyMap<Element, GlideState>, withFade: boolean) => {
       const faded = withFade || (!!fade && !!glide?.on.has(fade));
       stop();

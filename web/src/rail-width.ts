@@ -1,7 +1,6 @@
 import { i18n } from "./i18n/index.js";
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent, type RefObject } from "react";
 
-/** Tasks rail width the owner chose by dragging, kept across reloads. */
 export const RAIL_WIDTH_KEY = "tomo.tasksRailWidth";
 export const RAIL_MIN = 280;
 export const RAIL_MAX = 720;
@@ -12,16 +11,12 @@ const RAIL_KEY_STEP_LARGE = 64;
 
 export interface RailBounds { min: number; max: number }
 
-/** The stylesheet's width for the pinned rail (main.tsx: w-[300px], from 1024px up, OVERLAY_QUERY in layers.ts; below that the rail is an overlay and is not resized, so 280 there is only a floor); never below RAIL_MIN. */
+/** The stylesheet's pinned width (main.tsx, from OVERLAY_QUERY up; below it the rail is an overlay and 280 is a floor). */
 export function railDefaultWidth(viewport: number): number {
   return viewport < 1024 ? 280 : 300;
 }
 
-/**
- * How wide the rail may be: at least RAIL_MIN; at most RAIL_MAX, half the
- * viewport, and whatever leaves the chat CHAT_MIN next to the sidebar.
- * Null when even RAIL_MIN would squeeze the chat: no resizing there.
- */
+/** Null when even RAIL_MIN would squeeze the chat: no resizing there. */
 export function railBounds(viewport: number, sidebar: number): RailBounds | null {
   const max = Math.floor(Math.min(RAIL_MAX, viewport / 2, viewport - sidebar - CHAT_MIN));
   return max >= RAIL_MIN ? { min: RAIL_MIN, max } : null;
@@ -31,16 +26,12 @@ export function clampRailWidth(width: number, bounds: RailBounds): number {
   return Math.round(Math.min(bounds.max, Math.max(bounds.min, width)));
 }
 
-/**
- * localStorage, or undefined where the browser refuses it. Reading the
- * property itself can throw (SecurityError when storage is blocked), not just
- * getItem/setItem; without storage the width lives in memory only.
- */
+/** Reading `localStorage` itself can throw (SecurityError when blocked), not just getItem/setItem. */
 export function safeLocalStorage(): Storage | undefined {
   try { return typeof window === "undefined" ? undefined : window.localStorage; } catch { return undefined; }
 }
 
-/** The stored width, if it is a sane number (bounds are applied at use). */
+/** Bounds are applied at use. */
 export function readRailWidth(storage: Pick<Storage, "getItem"> | undefined): number | null {
   try {
     const value = Number(storage?.getItem(RAIL_WIDTH_KEY));
@@ -55,11 +46,7 @@ export function writeRailWidth(storage: Pick<Storage, "setItem" | "removeItem"> 
   } catch { /* private mode: the width just does not persist */ }
 }
 
-/**
- * Keyboard on the separator. The rail sits on the right, so ArrowLeft
- * widens it and ArrowRight narrows it; Shift takes bigger steps; Home and
- * End go to the bounds. Undefined for any other key.
- */
+/** The rail is on the right, so ArrowLeft widens it. */
 export function railWidthForKey(key: string, shift: boolean, width: number, bounds: RailBounds): number | undefined {
   const step = shift ? RAIL_KEY_STEP_LARGE : RAIL_KEY_STEP;
   if (key === "ArrowLeft") return clampRailWidth(width + step, bounds);
@@ -69,18 +56,9 @@ export function railWidthForKey(key: string, shift: boolean, width: number, boun
   return undefined;
 }
 
-/**
- * The rail's width state and the separator's handlers.
- *
- * Dragging never reflows the chat per frame. While the
- * pointer moves, only a thin guide line follows it: a transform written
- * straight to a fixed element, at most once per frame, with no React state
- * (so the page does not even re-render). The rail and the chat keep their
- * widths; the width is written once, on release, so the conversation
- * reflows once.
- */
+/** Dragging never reflows the chat per frame: only a guide line follows the pointer (a transform, no React state); the width is written once, on release. */
 export function useRailWidth(options: { enabled: boolean; sidebarRef?: RefObject<HTMLElement | null>; sidebar?: () => number;
-  /** Another column the rail must leave room for besides the sidebar (Home's room beside a conversation in the middle). */
+  /** Another column to leave room for (Home's room beside a centred conversation). */
   reserve?: (viewport: number) => number }) {
   const [storage] = useState(safeLocalStorage);
   const [stored, setStored] = useState<number | null>(() => readRailWidth(storage));
@@ -116,8 +94,7 @@ export function useRailWidth(options: { enabled: boolean; sidebarRef?: RefObject
       window.removeEventListener("resize", onResize);
       if (resizeFrame) cancelAnimationFrame(resizeFrame);
       observer?.disconnect();
-      // The rail went (closed mid-drag, from the keyboard): its handle took its pointer capture with it,
-      // so no pointerup will end the drag. End it here, or the page keeps the resize cursor.
+      // Closed mid-drag: its handle took the pointer capture with it, so no pointerup will end the drag.
       if (dragging.current) {
         dragging.current = false;
         cancelAnimationFrame(frame.current);

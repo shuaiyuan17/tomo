@@ -30,8 +30,7 @@ import { useHistory } from "./use-history.js";
 import { BESIDE_ROOM_QUERY, OVERLAY_QUERY, PHONE_QUERY, useMediaQuery, useModalLayer, useStoredFlag } from "./layers.js";
 import { useTheme } from "./theme.js";
 
-// Secondary views and overlays stay off the chat's first paint: their own chunks, fetched when opened.
-// Each through chunk(): tried again while the daemon restarts or the network drops, then ChunkBoundary.
+// Secondary views stay off the chat's first paint: their own chunks, through chunk() (web/AGENTS.md).
 const loadStudy = chunk(() => import("./study.js"));
 const loadShelf = chunk(() => import("./shelf/shelf-page.js"));
 const loadScreen = chunk(() => import("./screen.js"));
@@ -41,10 +40,7 @@ const loadCommand = chunk(() => import("./command-palette.js"));
 const Study = lazy(() => loadStudy().then((m) => ({ default: m.Study })));
 const ShelfPage = lazy(() => loadShelf().then((m) => ({ default: m.ShelfPage })));
 const ScreenWindow = lazy(() => loadScreen().then((m) => ({ default: m.ScreenWindow })));
-/**
- * Fetched anyway a moment after the page is up: then the first Tasks or ⌘K
- * opens at once. A failure here is silent; opening the view tries again.
- */
+/** So the first Tasks or ⌘K opens at once. A failure is silent; opening the view tries again. */
 const PRELOAD_AFTER_MS = 1_500;
 const preload = () => { for (const load of [loadTasks, loadCommand, loadHome]) load().catch(() => {}); };
 
@@ -105,12 +101,7 @@ function ConnectedTasksRail({ store, sessions, onClose, control, subsessions, op
   </ChunkBoundary>;
 }
 
-/**
- * The app shell: where you are (conversation, Home, the Study), which
- * conversation, and the layers over it (the phone drawer, the Tasks rail,
- * the conversation beside Home's room, the screen window). Only one modal
- * layer is open at a time; each hands focus back to its button on closing.
- */
+/** The app shell. Only one modal layer is open at a time; each hands focus back to its button on closing. */
 export function App() {
   const store = useWebStore();
   const bootstrap = useWebSelector(store, (s) => s.bootstrap);
@@ -133,7 +124,6 @@ export function App() {
   const shelfRoute = useShelfRoute();
   const shelf = !study && !home ? shelfRoute : null;
   const view: View = study ? "study" : home ? "home" : shelf ? "shelf" : "conversation";
-  // The view switched to fades in (styles.css `view-fade`); not the one the page opened on.
   const [arriving, settleArrival] = useArrival(view);
   const onArrived = useCallback((event: AnimationEvent) => {
     if (event.animationName === "view-fade" && (event.target as Element).id === arriving) settleArrival();
@@ -156,21 +146,17 @@ export function App() {
   const chatButton = useRef<HTMLButtonElement>(null);
   const screenButton = useRef<HTMLButtonElement>(null);
 
-  // Phone width: the sidebar (navigation, conversation picker, context,
-  // plan usage, theme) is a drawer behind a button at the top left, so the
-  // chat has the whole screen. It is a modal layer like the Tasks overlay.
+  // Phone width: the sidebar is a modal drawer.
   const [menuOpen, setMenuOpen] = useState(false);
   const drawer = phone && menuOpen;
   const drawerMotion = useMountedFor(drawer);
   const closeMenu = useCallback((refocus = true) => { setMenuOpen(false); if (refocus) menuButton.current?.focus(); }, []);
   useModalLayer(drawer, sidebar, "button, a[href]", closeMenu);
 
-  // The Tasks rail: pinned on wide screens (drag-to-resize), a modal layer
-  // sliding over the chat on narrow ones. It stays mounted through its closing transition (see motion.ts).
+  // Pinned on wide screens, a modal layer on narrow ones; mounted through its closing transition.
   const [tasksOpen, setTasksOpen] = useStoredFlag("tomo-tasks-open");
-  // On Home, pinned beside the room with too little width for both columns (BESIDE_ROOM_QUERY): the
-  // conversation, when open, keeps the rail away. The rail stays open (remembered), shown again when
-  // the conversation closes, the page widens, or the owner leaves Home.
+  // On Home without width for both columns (BESIDE_ROOM_QUERY) the open conversation keeps the rail away;
+  // the rail stays open and comes back when that ends.
   const [homeChatOpen, setHomeChatOpen] = useStoredFlag("tomo-home-chat-open");
   const besideRoom = useMediaQuery(BESIDE_ROOM_QUERY);
   const crowded = home && !overlay && !besideRoom;
@@ -183,16 +169,12 @@ export function App() {
   // Follows the open flag, not what is on screen: kept away, the rail is still open and mounted, so
   // narrowing into the overlay layout (where nothing keeps it away) never remounts it.
   const railMotion = useMountedFor(tasksOpen);
-  // Wide, the rail is a column that slides in from the window's edge and back out at its full width (a
-  // negative right margin eased to 0 and back). The chat beside it gives up and takes back exactly what is on
-  // screen each frame: never an empty column, no jump at the end (as a fade in place would leave), and the
-  // rail's own text never re-wraps on the way. The way in starts from @starting-style, not from a first
-  // closed render: a slow first render can merge with the open one, and then nothing would move. It slides
-  // only once toggled: open on page load, it is just there. Kept away, it stays mounted (hidden): an open
-  // sub-session and its unsent draft are still there when it returns.
+  // Wide, the rail slides in by a negative right margin eased to 0, so the chat beside it gives up exactly
+  // what is on screen and the rail's text never re-wraps. The way in starts from @starting-style, not a
+  // closed first render: a slow first render can merge with the open one and nothing would move. Kept
+  // away, it stays mounted (hidden) so an open sub-session's unsent draft survives.
   const railMounted = railMotion.mounted;
-  // Going away and coming back (a crowded Home's conversation takes its place) it slides too, while the
-  // conversation slides the other way: hidden only once it is out.
+  // Kept away by a crowded Home it slides too, hidden only once it is out.
   const railBack = useMountedFor(!railAway);
   // The conversation in the middle of Home (below): the rail leaves room for the room's side column too.
   const [chatMainStored, setChatMain] = useStoredFlag("tomo-home-chat-main");
@@ -213,7 +195,7 @@ export function App() {
   const subsessionList = useSubsessions(subsessionRevision);
   // Activity cards read a task's live state by id from this store (activity-env.tsx), not through props.
   useEffect(() => { publishSubsessions(subsessionList.tasks, subsessionList.available); }, [subsessionList]);
-  /** The sub-session open in the rail: here, so a card in the chat can open one ("Open task"). */
+  /** Here, so a card in the chat can open one. */
   const [openedSub, setOpenedSub] = useState<string>();
   const [openSubRequest, setOpenSubRequest] = useState(0);
   const ownerConversation = !!selectedId && selectedId === ownerId;
@@ -222,11 +204,9 @@ export function App() {
       // Crowded on Home, the conversation the press came from goes away: focus lands on the Tasks button, not the document.
       if (crowdedNow.current && homeChatOpenNow.current) { setHomeChatOpen(false); requestAnimationFrame(() => tasksButton.current?.focus()); } } }),
     [sessions, selectedId, ownerConversation, setTasksOpen, setHomeChatOpen]);
-  // A sub-session running now counts on the Tasks button like a running subagent.
   const running = runningTasks + activeSubsessions(subsessionList.tasks);
-  // Those that ask the owner something: the button counts them first, so it says so while the rail is closed.
   const asking = askingSubsessions(subsessionList.tasks);
-  // The owner writes to one of their sub-sessions from its chat in the rail, and marks what its report asked done (same gate as a message).
+  // Same gate as a message.
   const railSubsessions = useMemo(() => ({ tasks: subsessionList.tasks, revision: subsessionRevision,
     ...(bootstrap?.ownerId ? { send: async (id: string, requestId: string, text: string) => {
       if (!bootstrap) throw new Error("not ready");
@@ -235,26 +215,20 @@ export function App() {
       if (!bootstrap) throw new Error("not ready");
       return (await markSubsessionDone(id, { report }, bootstrap, store.refreshBootstrap)).task;
     } } : {}) }), [subsessionList.tasks, subsessionRevision, bootstrap, store.refreshBootstrap]);
-  // Stop / move to background for an opened task of the owner conversation (same gate as a message).
+  // Same gate as a message.
   const taskControl = useMemo(() => ({ ownerId: ownerId ?? undefined, act: async (task: { sessionId: string; taskId: string }, action: "stop" | "background") => {
     if (!bootstrap) return false;
     return (await taskAction(task.sessionId, task.taskId, action, bootstrap, store.refreshBootstrap)).done;
   } }), [ownerId, bootstrap, store.refreshBootstrap]);
 
-  // On Home the conversation (the same component, its stream and state) can open beside the room:
-  // a pinned column on wide screens, a modal layer over the room on narrow ones.
-  // Stays mounted through its closing transition while on Home (like the Tasks rail).
+  // On Home the conversation opens beside the room (wide) or over it (narrow), mounted through its closing.
   const chatPanel = home && homeChatOpen;
   const chatMotion = useMountedFor(chatPanel);
-  // Wide, a column beside the room that slides in and out like the Tasks rail (the room re-fits each frame).
   const chatPanelMounted = home && chatMotion.mounted;
   const chatModal = chatPanel && overlay;
   const closeChat = useCallback(() => { setHomeChatOpen(false); chatButton.current?.focus(); }, [setHomeChatOpen]);
   const modal = tasksModal || drawer || chatModal;
-  // Wide, the owner can put the conversation in the middle and the room in a side column on the right
-  // (remembered). Narrow there is no room for both side by side (the conversation is a sheet over the room):
-  // no swap there, and the choice waits, kept, for a wider window. The room stays a side column while the
-  // conversation fades out, then takes the page back.
+  // Wide only, the owner can swap the conversation into the middle (remembered); narrow, the choice waits.
   const chatMain = chatPanelMounted && !overlay && chatMainStored;
   const prepareSwap = useSwapGlide(chatMain, chatPanelMounted && !overlay);
   const toggleChatMain = useCallback(() => { prepareSwap(); setChatMain((main) => !main); }, [prepareSwap, setChatMain]);
@@ -273,11 +247,8 @@ export function App() {
   const screenMotion = useMountedFor(screen, 180);
   const closeScreen = useCallback(() => { setScreenOpen(false); screenButton.current?.focus(); }, []);
 
-  // Back from another app (or the back/forward cache): iOS Safari can hand
-  // back a stale frame, the document nudged under its status bar (where
-  // Safari blurs and dims whatever sits there) and a dimmed backdrop left
-  // over the page. Drop the modal layers, put the document back at the top
-  // and have the header repainted.
+  // Back from another app or the bfcache, iOS Safari can hand back a stale frame: the document nudged
+  // under its status bar and a dimmed backdrop left over. Drop modal layers, rescroll, repaint the header.
   const overlayNow = useRef(overlay); overlayNow.current = overlay;
   useEffect(() => onResume(() => {
     setMenuOpen(false);
@@ -287,15 +258,13 @@ export function App() {
   }), [setTasksOpen, setHomeChatOpen]);
   // The on-screen keyboard shrinks the app, not scrolls the page (keyboard-viewport.ts).
   useEffect(() => trackKeyboardViewport(), []);
-  // The tab says where you are: a Study page or a group being read.
   useEffect(() => {
     document.title = study ? t("title.study", { page: studyLabel(study) }) : home ? t("title.home") : shelf ? (shelf.name || shelf.folder ? t("title.shelfItem", { title: shelf.name ?? shelf.folder ?? "" }) : t("title.shelf")) : session?.kind === "group" ? t("title.group", { title: session.title }) : t("title.app");
   }, [study, home, shelf?.name, shelf?.folder, shelf, session?.kind, session?.title, t, i18n.language]);
 
-  // Quick-jump command palette (`⌘K` / `Ctrl+K`), CSP-safe portal over the app (chunk loaded on first open).
   const [commandOpen, setCommandOpen] = useState(false);
   const [commandMounted, setCommandMounted] = useState(false);
-  // Never over another modal layer (drawer, Tasks overlay, image view, confirmation): each traps Tab and closes on Escape itself.
+  // Never over another modal layer: each traps Tab and closes on Escape itself.
   const modalNow = useRef(modal); modalNow.current = modal;
   const openCommand = useCallback(() => {
     if (!modalNow.current && !document.querySelector('[role="alertdialog"], [aria-modal="true"]:not([data-slot="command-dialog"])')) {
@@ -326,12 +295,10 @@ export function App() {
 
   const toggleMenu = useCallback(() => { setTasksOpen(false); setHomeChatOpen(false); setMenuOpen((open) => !open); }, [setTasksOpen, setHomeChatOpen]);
   const toggleChat = useCallback(() => { setMenuOpen(false); if (overlayNow.current) setTasksOpen(false); setHomeChatOpen((open) => !open); }, [setTasksOpen, setHomeChatOpen]);
-  // Crowded on Home, the rail shown is the one opened last: opening it puts the conversation away, and
-  // pressing it while the conversation keeps it away brings it back rather than closing it unseen.
+  // Crowded on Home, whichever opened last shows: pressing Tasks while the rail is kept away brings it back, not closes it unseen.
   const toggleTasks = useCallback(() => {
     setMenuOpen(false);
     if (overlayNow.current) setHomeChatOpen(false);
-    // Crowded and not on screen (closed, or open but kept away): show it, putting the conversation away.
     if (crowdedNow.current && (!tasksOpenNow.current || railAwayNow.current)) { setHomeChatOpen(false); setTasksOpen(true); return; }
     setTasksOpen((open) => !open);
   }, [setHomeChatOpen, setTasksOpen]);

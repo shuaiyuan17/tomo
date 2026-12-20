@@ -21,7 +21,6 @@ import { Trans, useTranslation } from "../../i18n/index.js";
 import { MOTION_MS, useAppeared, useExiting } from "../../motion.js";
 import { channelLabel, dayLabel, differentDay, messageDateTime, messageTime } from "../../message-meta.js";
 
-/** Keys this file picks at runtime, from a literal map (tests/i18n-catalogs.test.ts). */
 // i18n-dynamic: chat:reaction.who.*
 
 /**

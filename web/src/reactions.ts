@@ -5,21 +5,13 @@ import { parseReply, quotableText, quotedMatches, type ReplyContext } from "./re
 import { i18n } from "./i18n/index.js";
 
 /**
- * Tapbacks in the chat. The owner's reactions (from this page, or an iMessage
- * tapback) are recorded in the transcript as the iMessage channel words them
- * (src/channels/text-utils.ts formatReactionMarker):
- *   [reacting to: "<excerpt>"] [tapback: <reaction>]
- *   [tapback: <reaction> on an earlier message]
- * Tomo's own reactions on web messages are not in the transcript: the daemon
- * keeps them by request id (bootstrap `reactions`, `reaction` events). On a
- * message from another channel (an iMessage, a Telegram message) they are
- * read from the conversation's own react_to_message calls, whose result names
- * the message (agentReactCalls).
+ * Tapbacks. The owner's are in the transcript as formatReactionMarker words them
+ * (`[reacting to: "<excerpt>"] [tapback: <reaction>]`). Tomo's on web messages are kept by the daemon by
+ * request id; on other channels' messages they come from its react_to_message calls (agentReactCalls).
  */
 /** `kind`: one of the six (absent: a custom emoji tapback from iMessage). */
 export interface ReactionKind { kind?: WebReaction; emoji: string; label: string; verb: string }
 
-/** iMessage's six tapbacks, in its order. */
 export const REACTIONS: ReadonlyArray<ReactionKind & { kind: WebReaction }> = [
   { kind: "love", emoji: "❤️", get label() { return i18n.t("chat:reaction.label.love"); }, get verb() { return i18n.t("chat:reaction.verb.love"); } },
   { kind: "like", emoji: "👍", get label() { return i18n.t("chat:reaction.label.like"); }, get verb() { return i18n.t("chat:reaction.verb.like"); } },
@@ -32,18 +24,17 @@ export const REACTIONS: ReadonlyArray<ReactionKind & { kind: WebReaction }> = [
 const ALIASES: Record<string, WebReaction> = { loved: "love", heart: "love", liked: "like", thumbsup: "like", disliked: "dislike",
   thumbsdown: "dislike", haha: "laugh", laughed: "laugh", emphasis: "emphasize", emphasized: "emphasize", exclamation: "emphasize", questioned: "question" };
 
-/** One of the six, or a custom emoji tapback shown as it is. */
 export function reactionKind(name: string): ReactionKind {
   const key = name.trim().toLowerCase();
   const found = REACTIONS.find((r) => r.kind === key || r.kind === ALIASES[key]);
-  // The verb is read when shown (a getter, like the six), so a parsed and cached tapback follows a language switch.
+  // A getter, so a cached tapback follows a language switch.
   return found ?? { emoji: name.trim(), label: name.trim(), get verb() { return i18n.t("chat:reaction.verb.other"); } };
 }
 
 const TAPBACK = /^\[tapback: ([^\]\n]+?)\]\s*$/;
 const TAPBACK_UNQUOTED = /^\[tapback: ([^\]\n]+?) on an earlier message\]\s*$/;
 
-/** A tapback record, or undefined for any other message. `reply` is what it reacted to (absent: unknown). */
+/** `reply` absent: unknown. */
 export function parseTapback(content: string): { reaction: ReactionKind; reply?: ReplyContext } | undefined {
   const { reply, body } = parseReply(content);
   if (reply?.verb === "reacting") {
@@ -58,24 +49,19 @@ export function parseTapback(content: string): { reaction: ReactionKind; reply?:
 type ReactionFrom = "you" | "agent" | "participant";
 export interface ShownReaction {
   from: ReactionFrom; reaction: ReactionKind; pending?: boolean;
-  /** A recorded tapback's own time and channel (its pill says them: the line that would is not shown). */
+  /** The pill says them, since the line that would is hidden. */
   at?: number; channel?: string;
 }
 
-/** A pending reaction's quote, read as a reply marker reads its excerpt. */
 function pendingQuote(request: WebRequest): ReplyContext | undefined {
   const text = request.reply?.text.replace(/\s+/g, " ").trim();
   return text ? { verb: "reacting", excerpt: text, truncated: text.endsWith("…") } : undefined;
 }
 
-/** A quote this long names its message even with older history not loaded yet (a short "OK" does not). */
+/** Long enough to name its message with older history unloaded (an "OK" is not). */
 const DISTINCTIVE_QUOTE = 24;
 
-/**
- * The one message a quote can only mean: the only loaded match, and either nothing older is left to load
- * or the quote is long enough to be distinctive. None when nothing matches or it could be another (a pill
- * there would be a guess, and "Load earlier" could move it).
- */
+/** None when it could be another: a pill would be a guess, and "Load earlier" could move it. */
 function onlyMatch(list: readonly HistoryMessage[], index: number, quote: ReplyContext, complete: boolean): HistoryMessage | undefined {
   const matches = quotedMatches(list, index, quote, 2);
   if (matches.length !== 1) return undefined;
@@ -83,11 +69,7 @@ function onlyMatch(list: readonly HistoryMessage[], index: number, quote: ReplyC
   return complete || [...text].length >= DISTINCTIVE_QUOTE ? matches[0] : undefined;
 }
 
-/**
- * The recorded tapbacks whose message was found, and found for sure: target id → the latest tapback
- * on it (its reaction, its own message id, time and channel). A tapback whose quote fits several
- * messages ("OK") gets no pill and keeps its line.
- */
+/** Target id → its latest tapback. A quote that fits several messages gets no pill and keeps its line. */
 function recordedTapbacks(messages: readonly HistoryMessage[], complete: boolean): Map<string, { reaction: ReactionKind; tapbackId: string; at: number; channel?: string }> {
   const out = new Map<string, { reaction: ReactionKind; tapbackId: string; at: number; channel?: string }>();
   messages.forEach((message, index) => {
@@ -99,7 +81,7 @@ function recordedTapbacks(messages: readonly HistoryMessage[], complete: boolean
   return out;
 }
 
-/** This page's pending tapbacks whose message was found: target id → the pending reaction (it replaces a recorded one's pill). */
+/** A pending one replaces a recorded one's pill. */
 function pendingTapbacks(messages: readonly HistoryMessage[], pending: readonly WebRequest[], complete: boolean): Map<string, ShownReaction> {
   const out = new Map<string, ShownReaction>();
   for (const request of pending) {
@@ -110,36 +92,21 @@ function pendingTapbacks(messages: readonly HistoryMessage[], pending: readonly 
   return out;
 }
 
-/**
- * The recorded tapbacks the chat shows as a pill on the message they reacted to (the latest per
- * message, unless a pending one of this page's has taken its pill): their own line would say the same
- * thing again. A tapback whose message is not loaded or not certain (onlyMatch; `complete`: no older
- * history left to load), one a later tapback replaced, or one whose pill a pending tapback is showing
- * instead keeps its line.
- */
+/** Uncertain, replaced, or out-pilled by a pending tapback, it keeps its line. `complete`: no older history left to load. */
 export function pilledTapbacks(messages: readonly HistoryMessage[], pending: readonly WebRequest[] = [], complete = true): Set<string> {
   return reactionState(messages, pending, {}, false, complete).pilled;
 }
 
-/**
- * Who reacted to each message, by message id (history messages) or request
- * id (pending web messages). One reaction per sender per message, the latest
- * winning, as on iMessage: the owner's (recorded tapbacks, then this page's
- * pending ones), then Tomo's.
- */
+/** By message or request id; one per sender per message, the latest winning, as on iMessage. */
 export function collectReactions(messages: readonly HistoryMessage[], pending: readonly WebRequest[],
   agentReactions: Readonly<Record<string, WebReaction>>, group: boolean, complete = true): Map<string, ShownReaction[]> {
   return reactionState(messages, pending, agentReactions, group, complete).reactions;
 }
 
-/** One of Tomo's react_to_message calls that went through, with the message the daemon put it on (ToolOutcome `reacted`). */
+/** From ToolOutcome `reacted`. */
 export interface AgentReactCall { id: string; ts: number; reaction: string; remove: boolean; channel: string; at: number; text: string }
 
-/**
- * Tomo's react_to_message calls that went through and name their message, from a conversation's tool
- * calls, in time order. The daemon names the message only when it is in this conversation's own
- * transcript; a call still running, one that failed, and older records (no `reacted`) are left out.
- */
+/** The daemon names the message only when it is in this conversation's transcript; running, failed and older calls are left out. */
 export function agentReactCalls(items: readonly SubagentItem[]): AgentReactCall[] {
   const asked = new Map<string, { reaction: string; remove: boolean }>();
   for (const item of items) {
@@ -154,7 +121,7 @@ export function agentReactCalls(items: readonly SubagentItem[]): AgentReactCall[
   return out.sort((a, b) => a.ts - b.ts);
 }
 
-/** The same calls (each poll of the tool calls makes a new list): the chat keeps the old one, and recomputes nothing. */
+/** Each poll makes a new list; on a match the chat keeps the old one and recomputes nothing. */
 export function sameReactCalls(a: readonly AgentReactCall[], b: readonly AgentReactCall[]): boolean {
   return a === b || (a.length === b.length && a.every((call, i) => call.id === b[i]?.id));
 }

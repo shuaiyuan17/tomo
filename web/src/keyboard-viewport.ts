@@ -1,26 +1,11 @@
 /**
- * Keeps the app the height of what is actually visible, so the on-screen
- * keyboard (iOS / iPadOS Safari) does not push the page up.
- *
- * Safari does not shrink the layout viewport (nor `dvh`) when the keyboard
- * opens: it shrinks the visual viewport and scrolls the whole document to
- * keep the focused field in view, top bar and Tasks rail included. Sizing the
- * app to the visual viewport (`--app-height`) puts the composer above the
- * keyboard on its own, and any scroll Safari did anyway is put back, so the
- * top bar stays where it is and only the chat above the composer gives way.
- *
- * While the keyboard is up (or Safari has panned the visual viewport inside
- * the layout viewport with the document unscrolled) the shell carries a
- * transform (`--app-shift`): it follows the pan, and it becomes the containing
- * block of the fixed layers inside it (the Tasks overlay, the Home chat panel,
- * scrims, the Screen window), so they end at the keyboard too. Only then: a
- * transformed ancestor clips fixed layers under an overflow, such as a file
- * preview in the chat (the image lightbox is on <body>); opening one moves
- * focus off the field, which puts the keyboard, and so the transform, away.
- *
- * Nothing here touches focus. While an IME is composing (Chinese, Japanese)
- * the scroll reset waits for `compositionend`, so the candidate window is not
- * moved under the user's fingers; the height still follows the keyboard.
+ * Keeps the app the height of the visual viewport (`--app-height`): iOS Safari shrinks only that when
+ * the keyboard opens, and scrolls the document, which is put back so the top bar stays.
+ * While the keyboard is up the shell carries a transform (`--app-shift`) that follows Safari's pan and
+ * contains the fixed layers inside it, so they end at the keyboard too. Only then: a transformed ancestor
+ * clips fixed layers under an overflow (a file preview); opening one moves focus off the field, which
+ * drops the keyboard and the transform. Nothing here touches focus. While an IME composes, the scroll
+ * reset waits for `compositionend` so the candidate window does not move.
  */
 export interface KeyboardViewportDeps {
   viewport: Pick<VisualViewport, "height" | "offsetTop" | "scale" | "addEventListener" | "removeEventListener"> | null | undefined;
@@ -51,8 +36,7 @@ export function trackKeyboardViewport(deps: Partial<KeyboardViewportDeps> = {}):
   let pending: number | undefined;
   const settle = () => {
     pending = undefined;
-    // Pinch-zoomed: the visual viewport is smaller because it is magnified,
-    // not because a keyboard covers it. Leave the page alone.
+    // Pinch-zoomed: smaller because magnified, not covered.
     if (Math.abs(viewport.scale - 1) > 0.01) { clear(); return; }
     // Read layout metrics before writing styles so the browser does not force a synchronous layout.
     const covered = layoutHeight() - viewport.height > 1;

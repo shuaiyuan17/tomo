@@ -1,9 +1,17 @@
 import { describe, expect, it } from "vitest";
-import { StartupReporter, uncleanExit, uncleanExitToTell, type StartupReport } from "../src/startup-report.js";
+import { StartupReporter, stoppedCleanly, uncleanExit, uncleanExitToTell, type StartupReport } from "../src/startup-report.js";
 
 function report(state: StartupReport["state"], extra: Partial<StartupReport> = {}): StartupReport {
   return { pid: 7, startedAt: 1, updatedAt: 2, state, channels: {}, ...extra };
 }
+
+describe("stoppedCleanly", () => {
+  it("is true only for a report that says the run stopped", () => {
+    expect(stoppedCleanly(report("stopped"))).toBe(true);
+    expect(stoppedCleanly(null)).toBe(false);
+    for (const state of ["starting", "running", "failed", "crashed"] as const) expect(stoppedCleanly(report(state))).toBe(false);
+  });
+});
 
 describe("uncleanExit", () => {
   it("is nothing for a clean stop or no report", () => {

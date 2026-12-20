@@ -15,7 +15,7 @@ import { ownerSessionKey } from "../owner.js";
 import type { HomeSubsession } from "../home/status-reducer.js";
 import type { WebChannelOptions } from "../channels/web.js";
 import type { WebSupervisorOptions } from "../web/supervisor.js";
-import { readStartupReport, setupProblemKey, StartupReporter, startupReportPath, uncleanExit, uncleanExitToTell, type StartupReport, type UncleanExit } from "../startup-report.js";
+import { readStartupReport, setupProblemKey, StartupReporter, startupReportPath, stoppedCleanly, uncleanExit, uncleanExitToTell, type StartupReport, type UncleanExit } from "../startup-report.js";
 import { explainStartupFailure, RELAUNCH_EXIT_CODE, RELAUNCH_ON_EXIT_ENV, runningUnderLaunchAgent, startupFailureExit, type StartupProblem } from "../startup-errors.js";
 
 /** `signInOpen`: a ChatGPT sign-in holds the OpenCode lock and may wait ten minutes, so it is named. */
@@ -169,7 +169,7 @@ async function startForeground(): Promise<void> {
     return verifySettled;
   });
 
-  await agent.start({ previousRunStoppedCleanly: previousStartupReport?.state === "stopped" });
+  await agent.start({ previousRunStoppedCleanly: stoppedCleanly(previousStartupReport) });
   scheduler.start();
   memoryVerify.start();
   petScheduler.start();

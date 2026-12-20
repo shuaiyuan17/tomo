@@ -46,6 +46,11 @@ export function uncleanExit(report: StartupReport | null): UncleanExit | null {
   return { state, pid: report.pid, at: report.updatedAt, ...(report.problem ? { problem: report.problem } : {}) };
 }
 
+/** Only a report that says so: no report, or one that could not be read, is not a clean stop. */
+export function stoppedCleanly(report: StartupReport | null): boolean {
+  return report?.state === "stopped";
+}
+
 /** Crashed or killed, not failed to start; once per streak, so a crash loop does not message every half minute. */
 export function uncleanExitToTell(previous: StartupReport | null): UncleanExit | null {
   const exit = uncleanExit(previous);

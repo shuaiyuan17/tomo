@@ -105,7 +105,7 @@ describe("a turn the CLI starts by itself, and one typed in the terminal", () =>
   it("names nobody while a background turn the CLI started runs, though a member's turn is live beside it; after it, as before", async () => {
     const agent = await boot(policies, { mcpServers: SERVERS });
     await telegramGroup(agent).say("hello", "777", "Ann");
-    const request = (agent as unknown as { createUnownedTurnRequest(key: string): { resolve(r: string): Promise<void> } | undefined }).createUnownedTurnRequest(GROUP)!;
+    const request = (agent as unknown as { backgroundTurns: { createUnownedTurnRequest(key: string): { resolve(r: string): Promise<void> } | undefined } }).backgroundTurns.createUnownedTurnRequest(GROUP)!;
     // Ann's message, steered into it.
     const ann = registry(agent).begin(GROUP, [GROUP], undefined, undefined, [ANN]);
     await preToolUse("mcp__told__lookup", "bg-1");

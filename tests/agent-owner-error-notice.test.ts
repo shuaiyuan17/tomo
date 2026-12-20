@@ -364,7 +364,7 @@ describe("owner notice for errors kept out of a chat", () => {
     await tg.simulateMessage(makeMsg({ chatId: "-100group", text: "@tomo hi", isGroup: true, isMentioned: true, chatTitle: "Team" }));
     await drainQueue(agent);
     tg.clearDelivered();
-    const internals = agent as unknown as { createUnownedTurnRequest(key: string): TurnRequest | undefined };
+    const internals = (agent as unknown as { backgroundTurns: { createUnownedTurnRequest(key: string): TurnRequest | undefined } }).backgroundTurns;
 
     await internals.createUnownedTurnRequest("telegram:-100group")!.reject(new TurnInterruptedError());
     await expectNoChangeFor(() => expect(tg.delivered).toEqual([]));

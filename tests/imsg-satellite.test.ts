@@ -1,8 +1,8 @@
 import { describe, it, expect, vi } from "vitest";
 import { ChatDbServiceLookup, type SqliteModule } from "../src/channels/imsg-satellite.js";
 
-// A mock node:sqlite layer that records prepare()/get() calls so we can assert
-// the resolver prepares one statement and caches (LRU) instead of re-querying.
+// A node:sqlite stand-in that records prepare() and get() calls, so a test can
+// see the one prepared statement and the LRU cache at work.
 function mockSqlite(rows: Record<string, string>) {
   const gets: string[] = [];
   let prepareCount = 0;
@@ -37,7 +37,6 @@ describe("ChatDbServiceLookup", () => {
     expect(lookup.serviceForGuid("g-im")).toBe("iMessage");
     expect(lookup.serviceForGuid("g-missing")).toBeUndefined();
 
-    // Statement is prepared exactly once and reused across queries.
     expect(sqlite.prepareCount()).toBe(1);
     expect(sqlite.gets).toEqual(["g-lite", "g-im", "g-missing"]);
     lookup.close();
@@ -97,7 +96,7 @@ describe("ChatDbServiceLookup", () => {
     const loadSqlite = vi.fn((): SqliteModule => { throw new Error("no Full Disk Access"); });
     const lookup = new ChatDbServiceLookup("/fake/chat.db", { loadSqlite });
     expect(lookup.serviceForGuid("g-lite")).toBeUndefined();
-    // Failure is sticky — it does not retry (and does not throw) on later calls.
+    // An error other than busy/locked is sticky: later calls do not retry.
     expect(lookup.serviceForGuid("g-im")).toBeUndefined();
     expect(loadSqlite).toHaveBeenCalledTimes(1);
     lookup.close();
@@ -148,7 +147,6 @@ describe("ChatDbServiceLookup", () => {
     lookup.serviceForGuid("g-lite");
     lookup.close();
     expect(sqlite.closed()).toBe(true);
-    // A straggling caller after teardown gets nothing, and no new handle.
     expect(lookup.serviceForGuid("g-lite")).toBeUndefined();
     expect(sqlite.gets).toEqual(["g-lite"]);
     expect(sqlite.prepareCount()).toBe(1);

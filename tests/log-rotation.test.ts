@@ -243,8 +243,8 @@ describe("RotatingLogFile", () => {
       s.check();
       expect(existsSync(blocked)).toBe(true);
     });
-    await vi.waitFor(() => expect(typeof dest.fd === "number" && dest.fd >= 0).toBe(true));
-    // Nothing threw asynchronously meanwhile (sonic-boom closing fd -1 did, once).
+    await vi.waitFor(() => expect("fd" in dest && typeof dest.fd === "number" && dest.fd >= 0).toBe(true));
+    // Give an asynchronous throw time to surface (sonic-boom throws if asked to close fd -1).
     await new Promise((r) => setTimeout(r, 100));
     s.write(line(3));
     await vi.waitFor(() => expect(readFileSync(blocked, "utf8")).toBe(line(3)));

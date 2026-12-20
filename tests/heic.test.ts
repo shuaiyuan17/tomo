@@ -47,8 +47,8 @@ afterEach(() => {
   spawnMock.mockReset();
 });
 
-// A real iPhone HEIC header: `....ftypheic....mif1MiHE...` (from a 2026-07-07
-// dogfood group photo). Only the leading ftyp box matters for detection.
+// A real iPhone HEIC header: `....ftypheic....mif1MiHE...`. Only the leading
+// ftyp box matters for detection.
 const HEIC_HEADER = Buffer.from(
   "00000024667479706865696300000000" + "6d696631" + "4d694845" + "6d696166",
   "hex",
@@ -275,16 +275,16 @@ describe("sips deadlines (the inbound-FIFO wedge)", () => {
     expect(child.signals).toEqual([]);
 
     await vi.advanceTimersByTimeAsync(1);
-    // The promise settles at the deadline — NOT when the child dies. That
-    // ordering is the fix: `watchChain` is a strict FIFO and `quiesce()` is
-    // `await this.watchChain`, so a promise that waits for an unkillable
-    // child is a permanent inbound stall plus an unkillable daemon.
+    // The promise settles at the deadline, not when the child dies: the
+    // inbound `watchChain` is a strict FIFO and `quiesce()` awaits it, so a
+    // promise that waits for an unkillable child stalls inbound for good and
+    // leaves the daemon unkillable.
     await expect(promise).resolves.toBeNull();
     expect(child.signals).toEqual(["SIGTERM"]);
 
-    // SIGTERM ignored → SIGKILL after the grace. This escalation used to be
-    // cancelled by the disarm that runs when the promise settles. (armSipsDeadline
-    // never looks at the child's state, so a fake child sees what a real one would.)
+    // SIGTERM ignored → SIGKILL after the grace, even though the promise has
+    // settled: settling must not disarm the escalation. (armSipsDeadline never
+    // looks at the child's state, so a fake child sees what a real one would.)
     await vi.advanceTimersByTimeAsync(2_000);
     expect(child.signals).toEqual(["SIGTERM", "SIGKILL"]);
 
@@ -354,7 +354,7 @@ describe("settling is never behind an fs call", () => {
       return child;
     });
 
-    // Before the fix this awaited the blocked unlink and timed out.
+    // An unlink before the resolve would hang here until the test times out.
     await expect(convertHeicImage("/tmp/input.heic", "jpeg")).resolves.toBeNull();
 
     release();

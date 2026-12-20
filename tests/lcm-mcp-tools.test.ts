@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 
-// Same shape blocks.test.ts uses: a tiny fresh tail, so six fixture events are
-// not all "still warm" and the 9/8 period is actually eligible.
+// The real config is never loaded. With globalFreshTail off the fresh tail
+// covers only today's rollup, so the past 9/8 period is compacted in full.
 vi.mock("../src/config.js", () => ({
   config: { lcm: { dailyFreshTail: 1, globalFreshTail: false } },
 }));
@@ -50,13 +50,13 @@ describe("lcm tools", () => {
     mkdirSync(sdkSessionsDir, { recursive: true });
     mkdirSync(sessionsDir, { recursive: true });
     sessionId = randomUUID();
-    // Two exchanges on 9/8 and one on 9/9: the 9/8 ones are the completed
-    // period, the 9/9 one is the live tail that must survive.
+    // Two exchanges on 9/8 and one on 9/9: the 9/8 ones are the period rolled
+    // up, the 9/9 one lies outside it and must survive.
     const events: unknown[] = [];
     let parent: string | null = null;
     for (const [ts, text] of [
-      // Rollup periods are local calendar days. UTC literals moved all 9/8
-      // events into 9/9 on UTC+8 hosts, leaving the requested period empty.
+      // Rollup periods are local calendar days: UTC literals would put the 9/8
+      // events on 9/9 on a UTC+8 host, leaving the requested period empty.
       [new Date(2026, 8, 8, 9, 0).toISOString(), "morning"],
       [new Date(2026, 8, 8, 9, 1).toISOString(), "reply one"],
       [new Date(2026, 8, 8, 17, 0).toISOString(), "evening"],
@@ -115,7 +115,7 @@ describe("lcm tools", () => {
     const block = lines.find((l) => l.isCompactSummary);
     expect(block?.blockTag).toBe("daily 2026-09-08");
     expect(JSON.stringify(block?.message)).toContain("9/8: two exchanges.");
-    // The live tail is untouched.
+    // The 9/9 exchange is untouched.
     expect(lines.some((l) => JSON.stringify(l.message).includes("reply three"))).toBe(true);
     // Same trigger file the CLI writes: the live session reloads on the same path.
     expect(existsSync(getCompactTriggerPath(sessionId, sdkSessionsDir))).toBe(true);

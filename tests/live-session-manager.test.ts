@@ -4,13 +4,11 @@ import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { createRequire } from "node:module";
 const require = createRequire(import.meta.url);
-import type { RuntimeSession } from "../src/runtime/session.js";
+import type { RuntimeSendOptions, RuntimeSession } from "../src/runtime/session.js";
 import type { ClaudeSessionRuntime } from "../src/agent/claude-runtime.js";
 
-// ---------------------------------------------------------------------------
-// Module mocks — a controllable LiveSession double so the manager's lifecycle
-// and retry policy can be tested without the SDK.
-// ---------------------------------------------------------------------------
+// A controllable LiveSession double, so the manager's lifecycle and retry
+// policy are tested without the SDK.
 
 interface FakeSession {
   key: string;
@@ -30,7 +28,7 @@ interface FakeSession {
     removed: string[];
     errors: Record<string, string>;
   } | null>;
-  send(options: { text: string; onBlock?: (b: string) => void | Promise<void> }): Promise<string>;
+  send(options: RuntimeSendOptions): Promise<string>;
   steer(options: { text: string; onBlock?: (b: string) => void | Promise<void> }): Promise<string>;
   // Knobs and records the tests set or read directly.
   background: boolean;
@@ -43,6 +41,8 @@ interface FakeSession {
   lastActivity: number;
   lastActivityAt(): number;
   interruptedWith: Error | null;
+  compactedSinceLastResult: boolean;
+  sendArgs: RuntimeSendOptions[];
 }
 
 const { mockState } = vi.hoisted(() => ({
@@ -60,7 +60,7 @@ const { mockState } = vi.hoisted(() => ({
       errors: Record<string, string>;
     } | null>),
     compactTriggered: false,
-    sessionContexts: [] as Array<{ sessionKey: string; subscriptionProfile?: { name: string }; newSdkSessionId?: string; sharedPrompt?: boolean; backgroundLaunchDenial?: () => string | null; spawnDenial?: () => string | null; onCompacted?: () => void }>,
+    sessionContexts: [] as Array<{ sessionKey: string; subscriptionProfile?: { name: string }; newSdkSessionId?: string; sharedPrompt?: boolean; allowAccountSwitch?: boolean; backgroundLaunchDenial?: () => string | null; spawnDenial?: () => string | null; onCompacted?: () => void }>,
     /** What the (mocked) prompt build hands the session as its snapshot. */
     buildContext: null as null | ((key: string) => { memory: string[]; people: string[] }),
     onInterrupt: null as null | ((err: Error, session: FakeSession) => void),
@@ -82,13 +82,15 @@ const { mockState } = vi.hoisted(() => ({
 
 vi.mock("../src/agent/live-session.js", () => {
   class FakeLiveSession implements FakeSession {
-    // RuntimeSession's capability groups, as the real LiveSession: its own methods.
+    // RuntimeSession's capability groups. `tasks` is the session itself, as on
+    // the real LiveSession; `tooling` is a QueryTooling there, its own methods here.
     get tasks() { return this; }
     get tooling() { return this; }
     key: string;
     closed = false;
     busy = false;
     lastResult: unknown = null;
+    compactedSinceLastResult = false;
     sessionId: string | null = "sdk-1";
     private idleResolvers: Array<() => void> = [];
 
@@ -149,8 +151,8 @@ vi.mock("../src/agent/live-session.js", () => {
       if (this.closed) throw new Error("Session is closed");
       return result;
     }
-    sendArgs: Array<Record<string, unknown>> = [];
-    async send(options: { text: string; onBlock?: (b: string) => void | Promise<void> }) {
+    sendArgs: RuntimeSendOptions[] = [];
+    async send(options: RuntimeSendOptions) {
       this.sendArgs.push(options);
       return mockState.sendImpl ? mockState.sendImpl(options.text, this, options.onBlock) : "ok";
     }
@@ -196,8 +198,8 @@ vi.mock("../src/agent/sdk-options.js", () => ({
   },
 }));
 
-// A private SDK sessions dir per run (a shared /tmp/sdk-sessions collided
-// across parallel runs and leaked compact triggers between them).
+// A private SDK sessions dir per run: a shared one would collide across
+// parallel runs and leak compact triggers between them.
 vi.mock("../src/config.js", async () => {
   const { mkdtempSync } = await import("node:fs");
   const { tmpdir } = await import("node:os");
@@ -219,7 +221,7 @@ vi.mock("../src/logger.js", () => ({
   log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
 }));
 
-const { config: mockConfig } = await import("../src/config.js") as unknown as { config: { liveSessionIdleTimeoutMs: number; sdkSessionsDir: string; workspaceDir?: string; auth?: { method: "subscription"; profiles: { name: string; configDir: string }[] }; model?: string; experimental?: { subscriptionProfiles: boolean; subscriptionFailover: boolean } } };
+const { config: mockConfig } = await import("../src/config.js") as unknown as { config: { liveSessionIdleTimeoutMs: number; sdkSessionsDir: string; lcm: { blockSpawnAtPct: number }; workspaceDir?: string; auth?: { method: "subscription"; profiles: { name: string; configDir: string }[] }; model?: string; experimental?: { subscriptionProfiles: boolean; subscriptionFailover: boolean } } };
 afterAll(async () => {
   const { rmSync } = await import("node:fs");
   rmSync(mockConfig.sdkSessionsDir, { recursive: true, force: true });
@@ -298,7 +300,7 @@ describe("LiveSessionManager session lifecycle", () => {
 
     await manager.getOrCreateLiveSession("telegram:resumed");
     await manager.getOrCreateLiveSession("telegram:fresh");
-    const [resumed, fresh] = mockState.instances as unknown as Array<{ settings: Record<string, unknown> }>;
+    const [resumed, fresh] = mockState.instances;
     expect(resumed.settings.resumeFrom).toEqual({ sdkSessionId: "sdk-resumed", baseline });
     expect(fresh.settings.resumeFrom).toBeUndefined();
   });
@@ -683,7 +685,7 @@ describe("LiveSessionManager session lifecycle", () => {
     expect(ctx.spawnDenial).toBeTypeOf("function");
     // No reading yet (a fresh or just-reloaded session): open.
     expect(ctx.spawnDenial!()).toBeNull();
-    const session = mockState.instances[0] as unknown as { lastResult: unknown };
+    const session = mockState.instances[0];
     session.lastResult = { contextUsed: 870, contextMax: 1000 };
     expect(ctx.spawnDenial!()).toContain("Context is at 87%");
     // Usage back under the threshold: open again, no latch.
@@ -695,10 +697,10 @@ describe("LiveSessionManager session lifecycle", () => {
     expect(ctx.spawnDenial!()).toContain("95%");
     ctx.onCompacted!(); // the PostCompact hook
     expect(ctx.spawnDenial!()).toBeNull();
-    (session as unknown as { compactedSinceLastResult: boolean }).compactedSinceLastResult = false;
+    session.compactedSinceLastResult = false;
     session.lastResult = { contextUsed: 790, contextMax: 1000 };
     // The threshold is read per call (a config reload applies at once).
-    const lcm = (mockConfig as unknown as { lcm: { blockSpawnAtPct: number } }).lcm;
+    const lcm = mockConfig.lcm;
     lcm.blockSpawnAtPct = 75;
     try {
       expect(ctx.spawnDenial!()).toContain("79%");
@@ -832,9 +834,9 @@ describe("LiveSessionManager session lifecycle", () => {
     expect(manager.mcp.mountedExternalMcpServers("telegram:1")).toEqual(new Set(["docs"]));
   });
 
-  // Issue #299 defect 2: after `/mcp login`, the server is already in the
-  // session's mounted set, so the hot-mount used to be skipped outright and
-  // the session kept the expired Bearer token until a daemon restart.
+  // After `/mcp login` the server is already in the session's mounted set: a
+  // skipped hot-mount would leave the session on the expired Bearer token
+  // until a daemon restart.
   it("re-mounts an already-mounted server when its OAuth header changed", async () => {
     const docs = {
       type: "http" as const,
@@ -849,11 +851,10 @@ describe("LiveSessionManager session lifecycle", () => {
 
     await manager.mcp.hotMountExternalMcpServer("docs", refreshed);
 
-    // Codex review, objection 2: ONE call, so there is no window in which an
-    // in-flight tool call finds the server missing. Verified against the CLI
-    // bundle (2.1.251): a name present in both maps whose config fingerprint
-    // changed goes on the reconcile's "will replace" list, and the
-    // fingerprint covers `headers`.
+    // ONE call, so there is no window in which an in-flight tool call finds
+    // the server missing. In the CLI bundle (2.1.251), a name present in both
+    // maps whose config fingerprint changed goes on the reconcile's "will
+    // replace" list, and the fingerprint covers `headers`.
     expect(mockState.mcpSetCalls).toHaveLength(1);
     expect(mockState.mcpSetCalls[0].servers).toMatchObject({ docs: refreshed });
     expect(manager.mcp.mountedExternalMcpServers("telegram:1")).toEqual(new Set(["docs"]));
@@ -879,13 +880,12 @@ describe("LiveSessionManager session lifecycle", () => {
       headers: { Authorization: "Bearer refreshed" },
     });
 
-    // The invariant the outage window would have broken.
+    // A map without it, even for a moment, fails an in-flight tool call.
     for (const call of mockState.mcpSetCalls) {
       expect(call.servers).toHaveProperty("docs");
     }
   });
 
-  // Codex review, objection 4.
   it("refuses new hot-mounts once shutdown has started", async () => {
     const manager = new LiveSessionManager(makeDeps());
     await manager.getOrCreateLiveSession("telegram:1");
@@ -1471,9 +1471,9 @@ describe("LiveSessionManager memory change notes", () => {
     expect(manager.promptNotes.take("dm:owner")?.prefix).toContain("read the current version");
   });
 
-  // A prompt-stale session takes no note (it is about to be replaced). The DM
-  // is no longer marked stale by an identity change, so its notes are not
-  // held behind a retirement that waits on background work.
+  // A prompt-stale session takes no note (it is about to be replaced). An
+  // identity change does not mark the DM stale, so its notes are not held
+  // behind a retirement that waits on background work.
   it("keeps telling the DM about memory changes after an identity change, background work running", async () => {
     let identity = "identity-v1";
     const { manager, set } = setup(mem("- a"), { identity: () => identity });
@@ -1761,10 +1761,10 @@ describe("LiveSessionManager.runWithRetry", () => {
   });
 
   it("retries once when the SDK reports the missing conversation as an error result", async () => {
-    // Current SDKs don't throw on a failed resume: they yield an
-    // error_during_execution result with turns 0 and put the reason in
-    // `errors`, while the message is our generic execution-error text. A group
-    // whose stored session had been archived failed every turn this way.
+    // The SDK does not throw on a failed resume: it yields an
+    // error_during_execution result with turns 0 and puts the reason in
+    // `errors`, while the message is our generic execution-error text. Without
+    // this retry, a group whose stored session was archived fails every turn.
     const deps = makeDeps();
     const manager = new LiveSessionManager(deps);
     let calls = 0;
@@ -1832,17 +1832,14 @@ describe("LiveSessionManager.runWithRetry", () => {
   /**
    * Delivery is IRREVERSIBLE, so the retry policy has to know about it.
    *
-   * A recoverable session error re-runs the whole prompt. That was free while
-   * delivery happened at end of turn — nothing had left the machine, so the
-   * re-run produced the one message the owner ever saw. With per-block
-   * delivery a turn can die AFTER putting text on his phone, and the re-run
-   * regenerates that text. Asked the same question twice, the model says the
-   * same thing twice.
+   * A recoverable session error re-runs the whole prompt. With per-block
+   * delivery a turn can die AFTER putting text on the owner's phone, and the
+   * re-run regenerates that text: asked the same question twice, the model
+   * says the same thing twice.
    *
-   * Skipping the first N blocks of the retry by index was rejected: the retry
-   * is a fresh sampling, not a replay, so index is not identity. Refusing to
-   * retry cannot double-send by construction, which is the property that
-   * matters here.
+   * Skipping the retry's first N blocks by index would not do: the retry is a
+   * fresh sampling, not a replay, so index is not identity. Refusing to retry
+   * cannot double-send by construction, which is the property that matters.
    */
   it("refuses to retry once a block has shipped, so the owner receives it exactly once", async () => {
     const deps = makeDeps();
@@ -1871,17 +1868,16 @@ describe("LiveSessionManager.runWithRetry", () => {
     // THE assertion: the owner has exactly one copy of A. Without the guard
     // this reads ["A", "A"].
     expect(received).toEqual(["A"]);
-    // Because there was no second attempt...
     expect(attempts).toBe(1);
-    // ...and the failure is surfaced instead. He already has A, and an error
-    // note beats a duplicate he cannot tell apart from the original.
+    // The failure is surfaced instead: he already has A, and an error note
+    // beats a duplicate he cannot tell apart from the original.
     expect(outcome).toBe("rejected: process exited");
   });
 
   it("still retries a recoverable error that happens before anything shipped", async () => {
     // The overwhelmingly common case: the child dies while starting or
-    // resuming, before any content block exists. Refusing to retry there would
-    // be a regression, so the guard must be about DELIVERY, not about failure.
+    // resuming, before any content block exists. The guard is about DELIVERY,
+    // not about failure, so this one still retries.
     const deps = makeDeps();
     const manager = new LiveSessionManager(deps);
     const received: string[] = [];
@@ -1917,7 +1913,7 @@ describe("LiveSessionManager.runWithRetry", () => {
       await onBlock?.("API Error: 500 internal");
       if (attempts === 1) throw new Error("Session is closed");
       await onBlock?.("draft");
-      const args = (session as unknown as { sendArgs: Array<{ onBlockRetract?: (b: string, o: string, seq: number) => Promise<void> }> }).sendArgs;
+      const args = session.sendArgs;
       // The retry's session counts its own calls: "draft" is its second (seq 1).
       await args.at(-1)!.onBlockRetract?.("draft", "draft", 1);
       return "draft";
@@ -2019,7 +2015,7 @@ describe("LiveSessionManager.runWithRetry", () => {
       mockState.sendImpl = async (_prompt, session) => {
         calls += 1;
         if (calls > 1) return "recovered";
-        if (opts.taken) ((session as unknown as { sendArgs: Array<Record<string, unknown>> }).sendArgs[0].onPromptHandedOff as () => void)();
+        if (opts.taken) session.sendArgs[0].onPromptHandedOff!();
         throw new Error("Session is closed");
       };
       return { manager, exit: () => exit(), calls: () => calls };
@@ -2034,9 +2030,9 @@ describe("LiveSessionManager.runWithRetry", () => {
       expect(mockState.instances).toHaveLength(1);
       d.exit();
       await expect(turn).resolves.toBe("recovered");
-      const { replyContext: context, onPromptHandedOff: handedOff } = (mockState.instances[1] as unknown as { sendArgs: Array<Record<string, unknown>> }).sendArgs[0];
+      const { replyContext: context, onPromptHandedOff: handedOff } = mockState.instances[1].sendArgs[0];
       expect(context).toBe(replyContext);
-      (handedOff as () => void)();
+      handedOff!();
       expect(onPromptHandedOff).toHaveBeenCalledOnce();
     });
 
@@ -2149,20 +2145,16 @@ describe("LiveSessionManager.runWithRetry", () => {
   });
 
   describe("query timeouts keep the conversation (s58 2026-11-28, s62 2026-11-29)", () => {
-    // A registry with one link per key, so unlinking it (clear, or the
-    // retire the timeout path used to call) really drops it and the next
-    // session really starts without it, as in the store.
+    // A registry with one link per key, so an unlink really drops it and the
+    // next session really starts without it, as in the store.
     function linkedDeps() {
       const links = new Map<string, string>([["task:s1", "sdk-1"]]);
       const unlinked: string[] = [];
       const unlink = (key: string) => { unlinked.push(key); links.delete(key); };
-      const deps = {
-        ...makeDeps({ getSdkSessionId: vi.fn((key: string) => links.get(key)), clearSdkSessionId: vi.fn(unlink) }),
-        retireSdkSessionId: vi.fn(unlink),
-      } as Deps;
+      const deps = makeDeps({ getSdkSessionId: vi.fn((key: string) => links.get(key)), clearSdkSessionId: vi.fn(unlink) });
       return { deps, links, unlinked };
     }
-    const timeout = () => { throw new Error("Query timed out after 10 minutes"); };
+    const timeout = (): never => { throw new Error("Query timed out after 10 minutes"); };
 
     it("a timeout closes the live session but keeps the link; the next turn resumes the same conversation", async () => {
       const { deps, links, unlinked } = linkedDeps();
@@ -2219,7 +2211,7 @@ describe("LiveSessionManager.runWithRetry", () => {
       const manager = new LiveSessionManager(deps);
       let fire!: () => void;
       const gate = new Promise<void>((r) => { fire = r; });
-      mockState.sendImpl = async () => { await gate; timeout(); };
+      mockState.sendImpl = async () => { await gate; return timeout(); };
       const owner = manager.runWithRetry({ key: "task:s1", prompt: "go" });
       await flushMicrotasks(20);
       const steer = manager.runWithRetry({ key: "task:s1", prompt: "and this", steer: true });
@@ -2273,12 +2265,11 @@ describe("LiveSessionManager.runWithRetry", () => {
   });
 
   it("refuses a turn admitted after stop(), instead of building a session and running it", async () => {
-    // This test used to assert `NO_REPLY` and one constructed session, which
-    // LOOKED like refusal but wasn't: the mock's `send` threw "Session is
-    // closed", so the NO_REPLY came from the shutdown CONVERSION, not from the
-    // manager declining the work. A real newly-constructed LiveSession has a
-    // live SDK child and would have run the turn to completion while the
-    // daemon was trying to exit. Admission is what has to close.
+    // NO_REPLY alone does not prove a refusal: a send that throws "Session is
+    // closed" gets the same answer from the shutdown CONVERSION. A real
+    // newly-constructed LiveSession has a live SDK child and would run the
+    // turn to completion while the daemon exits, so admission is what has to
+    // close: the reply is SHUTDOWN_NOT_PROCESSED, and no session is built.
     const deps = makeDeps();
     const manager = new LiveSessionManager(deps);
     let ran = false;
@@ -2290,7 +2281,7 @@ describe("LiveSessionManager.runWithRetry", () => {
     expect(response).toBe(SHUTDOWN_NOT_PROCESSED);
     expect(ran).toBe(false);
     expect(deps.clearSdkSessionId).not.toHaveBeenCalled();
-    // Not "one session and no retry" — NO session. The turn never reached one.
+    // NO session: the turn never reached one.
     expect(mockState.instances).toHaveLength(0);
   });
 
@@ -2369,7 +2360,7 @@ describe("LiveSessionManager.runWithRetry", () => {
   });
 
   it("keeps draining turns that join the in-flight set after the first snapshot", async () => {
-    // Admission is closed, so a late arrival should now be unreachable — this
+    // Admission is closed, so a late arrival should be unreachable — this
     // is defence in depth, and it is injected directly for exactly that
     // reason: the drain must not depend on the set being COMPLETE at snapshot
     // time, so that a future path which finds a way in is still waited on
@@ -2621,7 +2612,7 @@ describe("LiveSessionManager forced compaction", () => {
   });
 
   it("reports a turn the CLI refused with \"Prompt is too long\" as prompt-too-long", async () => {
-    const onContextOverflow = vi.fn(() => false);
+    const onContextOverflow = vi.fn<NonNullable<Deps["onContextOverflow"]>>(() => false);
     const manager = new LiveSessionManager(makeDeps({ onContextOverflow }));
     mockState.sendImpl = async () => { throw new SdkResultError("Prompt is too long", "success"); };
     await expect(manager.runWithRetry({ key: "dm:owner", prompt: "hi" })).rejects.toThrow("Prompt is too long");
@@ -3230,7 +3221,7 @@ describe("skills reload between turns", () => {
       addSkill("c-skill");
       await manager.runWithRetry({ key, prompt: "while hung" });
     } finally { vi.useRealTimers(); }
-    expect(session.sendArgs.map((a: { text: string }) => a.text)).toEqual(["first", "failing", "retried", "settled", "hung", "while hung"]);
+    expect(session.sendArgs.map((a) => a.text)).toEqual(["first", "failing", "retried", "settled", "hung", "while hung"]);
     expect(mockState.skillReloads).toHaveLength(3);
   });
 });
@@ -3743,7 +3734,7 @@ describe("a session without the optional capabilities (no background tasks, no t
 });
 
 describe("LiveSessionManager: the runtime of a published session", () => {
-  const runtimeOf = (manager: LiveSessionManager) => (manager as unknown as { runtimeOf: WeakMap<object, string> }).runtimeOf;
+  const runtimeOf = (manager: InstanceType<typeof LiveSessionManager>) => (manager as unknown as { runtimeOf: WeakMap<object, string> }).runtimeOf;
 
   it("is Claude for every session it publishes, and the link is stored as before", async () => {
     const deps = makeDeps();
@@ -3752,7 +3743,7 @@ describe("LiveSessionManager: the runtime of a published session", () => {
     await manager.runWithRetry({ key: "dm:owner", prompt: "hi" });
     expect(mockState.instances).toHaveLength(2);
     for (const session of mockState.instances) expect(runtimeOf(manager).get(session)).toBe("claude");
-    // No runtime argument: the registry writes a Claude link exactly as it did.
+    // No runtime argument: setSdkSessionId gets the key and the id only, a plain Claude link.
     expect(vi.mocked(deps.setSdkSessionId).mock.calls.map(([key, id]) => [key, id])).toEqual([["telegram:1", "sdk-1"], ["dm:owner", "sdk-1"]]);
     expect(vi.mocked(deps.setSdkSessionId).mock.calls.every((call) => call.length <= 3)).toBe(true);
     await manager.stop();

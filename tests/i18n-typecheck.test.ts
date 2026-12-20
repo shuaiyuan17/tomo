@@ -14,7 +14,6 @@ const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const config = ts.getParsedCommandLineOfConfigFile(join(root, "tsconfig.json"), {}, { ...ts.sys, onUnRecoverableConfigFileDiagnostic: () => {} })!;
 const options: ts.CompilerOptions = { ...config.options, noEmit: true, rootDir: root };
 
-// ---------------------------------------------------------------------------
 // `Translation<typeof en>` is what makes a missing key a compile error.
 
 const EN = `{ msgs_one: "One", msgs_other: "{{count}}", step_one: "Step one", title: "Cost" }`;
@@ -36,7 +35,6 @@ const catalogFile = (name: Case) => join(root, "tests", "__virtual__", `catalog-
 const catalogSources = Object.entries(CASES).map(([name, c]) => [catalogFile(name as Case),
   `import type { Translation } from "../../src/i18n/catalog.js";\nconst en = ${"en" in c ? c.en : EN} as const;\nexport const zh = ${c.zh} satisfies Translation<typeof en>;\n`] as const);
 
-// ---------------------------------------------------------------------------
 // Every owner-facing outlet takes `OwnerText`, so a fixed English string
 // cannot reach the owner without a catalog: each line of a virtual file
 // calls one outlet, and exactly the plain-string calls must fail to type-check.

@@ -1,11 +1,11 @@
 import { spawn as nodeSpawn, execFile } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { mkdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { describeError } from "../error-text.js";
 import { DEFAULT_RPC_TIMEOUT_MS, ImsgRpcConnection, ImsgRpcResponseError, notSentError } from "./imsg-rpc-connection.js";
 import { log } from "../logger.js";
-import { writeJsonAtomicSync } from "../fs-utils.js";
+import { isEnoent, writeJsonAtomicSync } from "../fs-utils.js";
 import type { ImsgChannelConfig } from "./imsg-channel-config.js";
 import { inheritedEnv } from "../child-env.js";
 
@@ -193,6 +193,9 @@ export class ImsgRpcClient {
   private lastCapabilityProbeError: unknown = null;
   /** Exclusive chat.db rowid cursor; watch resubscribes after this row. */
   private lastRowId = 0;
+  /** The cursor file exists and would not read: it is not written this run (see loadCursor). */
+  private cursorUnreadable = false;
+  private cursorPersistFailing = false;
   // Lowest rowid whose dispatch failed and hasn't been re-handled yet. While
   // set, the cursor does not advance past it (a failed real message is never
   // skipped) and a resubscribe from the committed cursor replays the gap.
@@ -914,25 +917,51 @@ export class ImsgRpcClient {
 
   // --- Watch cursor persistence ---
 
+  /**
+   * Only ENOENT is a first start ("from now"). A cursor file that exists and
+   * will not read also starts from now, since where the last run stopped is
+   * unknown, but it is never written over: its rowid is the only record of
+   * where the rows that arrived while Tomo was down begin. Repaired by hand, the
+   * next start replays them, and the GUID dedupe drops the ones this run
+   * already handled. Overwritten, that gap would be gone for good.
+   */
   private loadCursor(): void {
-    if (!this.cursorStorePath || !existsSync(this.cursorStorePath)) return;
+    if (!this.cursorStorePath) return;
+    let text: string;
     try {
-      const data = JSON.parse(readFileSync(this.cursorStorePath, "utf-8")) as { lastRowId?: unknown };
-      if (typeof data.lastRowId === "number" && Number.isFinite(data.lastRowId)) {
-        this.lastRowId = data.lastRowId;
-      }
+      text = readFileSync(this.cursorStorePath, "utf-8");
     } catch (err) {
-      log.warn({ err, file: this.cursorStorePath }, "Could not load imsg watch cursor; starting from now");
+      if (!isEnoent(err)) this.markCursorUnreadable(err);
+      return;
     }
+    let lastRowId: unknown;
+    try {
+      lastRowId = (JSON.parse(text) as { lastRowId?: unknown } | null)?.lastRowId;
+    } catch (err) {
+      this.markCursorUnreadable(err);
+      return;
+    }
+    if (typeof lastRowId === "number" && Number.isFinite(lastRowId)) this.lastRowId = lastRowId;
+    else this.markCursorUnreadable(new Error("no numeric lastRowId"));
+  }
+
+  private markCursorUnreadable(err: unknown): void {
+    this.cursorUnreadable = true;
+    log.error({ err, file: this.cursorStorePath },
+      "Could not read the imsg watch cursor: starting from now, so messages that arrived while Tomo was down are not replayed. "
+      + "The file is not written over; repair it (or remove it) and restart to replay them");
   }
 
   private persistCursor(): void {
-    if (!this.cursorStorePath) return;
+    if (!this.cursorStorePath || this.cursorUnreadable) return;
     try {
       mkdirSync(dirname(this.cursorStorePath), { recursive: true });
       writeJsonAtomicSync(this.cursorStorePath, { lastRowId: this.lastRowId });
+      this.cursorPersistFailing = false;
     } catch (err) {
-      log.debug({ err, file: this.cursorStorePath }, "Could not persist imsg watch cursor");
+      // Each committed row tries again; one warning per failing stretch.
+      if (!this.cursorPersistFailing) log.warn({ err, file: this.cursorStorePath }, "Could not persist the imsg watch cursor");
+      this.cursorPersistFailing = true;
     }
   }
 }

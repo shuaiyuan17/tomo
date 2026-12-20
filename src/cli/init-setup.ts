@@ -268,8 +268,8 @@ async function findOwnTelegramId(prompts: InitPromptPort, bot: string, code: str
       prompts.log.warn(`Couldn't reach Telegram (${found.detail}). Enter your ID by hand.`);
       return "";
     }
-    if (found.senders.length === 1) {
-      const [only] = found.senders;
+    const [only, ...more] = found.senders;
+    if (only && more.length === 0) {
       const yes = await prompts.confirm({ message: `Is this you: ${only.name}, user ID ${only.id}?`, initialValue: true });
       if (prompts.isCancel(yes)) return null;
       if (yes) { prompts.log.success(`You are the owner on Telegram (${only.id})`); return only.id; }

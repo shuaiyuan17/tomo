@@ -271,9 +271,10 @@ export function renderStatusReport(r: StatusReport, now = Date.now()): string {
 /** Someone wrote to the bot and was ignored: often the owner with a wrong user ID. */
 export function renderIgnoredTelegramDms(dms: readonly IgnoredDm[] | undefined, now: number): string[] {
   const described = describeIgnoredTelegramDms(dms ?? []);
-  if (!described || !dms) return [];
+  const latest = dms?.[0];
+  if (!described || !latest) return [];
   return [
-    `  ⚠ Telegram: ${described.detail} (last ${formatRelative(dms[0].lastSeenAt, now)}).`,
+    `  ⚠ Telegram: ${described.detail} (last ${formatRelative(latest.lastSeenAt, now)}).`,
     `    ${described.fix}.`,
   ];
 }

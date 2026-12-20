@@ -67,8 +67,10 @@ export async function configCostAnalysis(): Promise<void> {
     const sessionEntries = sessions.get(drillIn as string) ?? [];
     const totalCost = sessionEntries.reduce((s, e) => s + e.cost, 0);
     const avgCost = sessionEntries.length > 0 ? totalCost / sessionEntries.length : 0;
-    const firstMsg = sessionEntries.length > 0 ? new Date(sessionEntries[0].time).toLocaleString() : "—";
-    const lastMsg = sessionEntries.length > 0 ? new Date(sessionEntries[sessionEntries.length - 1].time).toLocaleString() : "—";
+    const first = sessionEntries[0];
+    const last = sessionEntries.at(-1);
+    const firstMsg = first ? new Date(first.time).toLocaleString() : "—";
+    const lastMsg = last ? new Date(last.time).toLocaleString() : "—";
 
     p.log.info([
       `Session: ${drillIn}`,

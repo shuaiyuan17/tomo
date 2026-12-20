@@ -28,14 +28,11 @@ function readerFor(dir: string): LedgerReader {
 
 /**
  * Per-turn costs from the usage ledger (`data/usage/YYYY-MM.ndjson`, plus the
- * `backfill.ndjson` history from before it started), oldest first.
- *
- * This used to parse "Run completed" lines out of the daemon log: a
- * synchronous read of the whole of `tomo.log` (hundreds of MB, and growing
- * toward V8's string limit) on the daemon's event loop for every `/cost` and
- * every `tomo watch` attach. The ledger is the record of cost anyway; only
- * the month files that can hold rows at or after `since` are read, through a
- * cached reader that reads each file once and then only what was appended.
+ * `backfill.ndjson` history from before it started), oldest first. Only the
+ * month files that can hold rows at or after `since` are read, through a
+ * cached reader that reads each file once and then only what was appended:
+ * this runs on the daemon's event loop for every `/cost` and `tomo watch`
+ * attach.
  */
 export function readCostEntries(opts: { usageDir?: string; since?: number } = {}): CostEntry[] {
   const dir = opts.usageDir ?? DEFAULT_USAGE_DIR;

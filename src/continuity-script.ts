@@ -8,17 +8,12 @@ export const DEFAULT_CONTINUITY_SCRIPT_TIMEOUT_MS = 30_000;
 /**
  * How long to keep reading after the script's own process has exited.
  *
- * The run used to resolve on `'close'`, which fires only once EVERY holder of
- * the child's stdio has let go — and a background grandchild inherits those
- * pipes. `status.sh` ending in `tail -f log &`, or any daemon it starts
- * without redirecting, therefore kept `'close'` pending for as long as the
- * grandchild lived, and the heartbeat that was awaiting it never came back:
- * not a slow heartbeat, no heartbeat at all, for the life of the daemon. The
- * timeout could not save it either, since that only killed the direct child.
- *
- * So the result is taken from `'exit'` — the script itself has finished and
- * its status is known — with a short grace period afterwards for output still
- * in flight, which is all `'close'` was ever wanted for.
+ * `'close'` fires only once every holder of the child's stdio has let go, and
+ * a background grandchild inherits those pipes: a `status.sh` ending in
+ * `tail -f log &` would keep `'close'` pending, and the heartbeat awaiting it,
+ * for the life of the daemon. So the result is taken from `'exit'` (the script
+ * has finished and its status is known), with this grace period for output
+ * still in flight.
  */
 const DRAIN_AFTER_EXIT_MS = 1_000;
 export const DEFAULT_CONTINUITY_SCRIPT_MAX_OUTPUT_CHARS = 8_000;
@@ -111,12 +106,11 @@ function runProcess(
           TOMO_CONTINUITY: "true",
         },
         stdio: ["ignore", "pipe", "pipe"],
-        // Its own process GROUP, so the timeout below has something to kill.
-        // Without this the child shares the daemon's group: `child.kill()`
-        // reaches the script and nothing it started, so a script that
-        // backgrounds a process left it running — and holding the pipes —
-        // after the run was supposed to be over. Never unref'd until we are
-        // done with it, so a detached child cannot outlive the wait silently.
+        // Its own process group, so the timeout can kill everything the script
+        // started: `child.kill()` alone reaches only the script, leaving a
+        // backgrounded process running and holding the pipes. Never unref'd
+        // until the run is done, so a detached child cannot outlive the wait
+        // silently.
         detached: true,
       });
     } catch (err) {
@@ -143,7 +137,7 @@ function runProcess(
       resolveOnce(result);
     };
 
-    /** Signal the whole process GROUP — the script and everything it started.
+    /** Signal the whole process group: the script and everything it started.
      *  Falls back to the direct child if the group is already gone. */
     const killGroup = (signal: NodeJS.Signals) => {
       const pid = child.pid;
@@ -202,19 +196,17 @@ function runProcess(
       timedOut,
     });
 
-    // The script's own process is done and its status is known. Give the
-    // pipes a bounded moment for output still in flight, then answer whether
-    // or not anything else is still holding them — see DRAIN_AFTER_EXIT_MS.
+    // See DRAIN_AFTER_EXIT_MS.
     child.on("exit", (exitCode, signal) => {
       if (drainTimer) return;
-      // Deliberately NOT unref'd: this timer is the only thing left that can
-      // settle the promise, and an unref'd one lets the loop drain with the
-      // caller still awaiting.
+      // Not unref'd: this timer is the only thing left that can settle the
+      // promise, and an unref'd one would let the loop drain with the caller
+      // still awaiting.
       drainTimer = setTimeout(() => settle(collected(exitCode, signal)), DRAIN_AFTER_EXIT_MS);
     });
 
-    // The normal case: every pipe closed with the script, so there is nothing
-    // to wait for and the drain is skipped entirely.
+    // The normal case: every pipe closed with the script, so the drain is
+    // skipped.
     child.on("close", (exitCode, signal) => {
       settle(collected(exitCode, signal));
     });

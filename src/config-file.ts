@@ -2,7 +2,7 @@ import { withFileLockSync } from "./file-lock.js";
 import { isRecord } from "./is-record.js";
 
 /**
- * ONE advisory lock for every config.json writer: the daemon (group
+ * One advisory lock for every config.json writer: the daemon (group
  * activation, `/model`, owner-session adoption) and the long-lived `tomo
  * config` UI. Each writer re-reads the file under it, so a write can never be
  * based on a snapshot another writer has already replaced.
@@ -20,11 +20,11 @@ function same(a: unknown, b: unknown): boolean {
 }
 
 /**
- * Arrays that are SETS of chat ids / handles, or of a group's extra
- * directories: concurrent additions on both sides must survive (the menu adds group
- * A while the daemon's group secret activates group B, or an "Always allow"
- * lands while `tomo config` is open). Other arrays (e.g. an MCP server's `args`) are ordered
- * and stay atomic.
+ * Arrays that are sets of chat ids / handles, or of a group's extra
+ * directories: concurrent additions on both sides must survive (the menu adds
+ * group A while the daemon's group secret activates group B, or an "Always
+ * allow" lands while `tomo config` is open). Other arrays (e.g. an MCP
+ * server's `args`) are ordered and stay atomic.
  */
 const SET_ARRAY_KEYS = new Set(["allowlist", "passiveGroups", "groupShellAllowlist", "groupFullAccess", "telegram", "imessage", "extraRead", "extraWrite", "read", "write", "deny"]);
 
@@ -46,13 +46,13 @@ function mergeStringSet(base: string[], mine: string[], theirs: string[]): strin
  * write, `theirs` what is on disk now.
  *
  * - a field the editor did not change keeps the disk's current value (so a
- *   concurrent daemon write — say a model override moved by adoption — is
- *   not reverted by a stale snapshot);
+ *   concurrent daemon write, say a model override moved by adoption, is not
+ *   reverted by a stale snapshot);
  * - a field only the editor changed takes the editor's value;
  * - both changed: plain objects merge recursively; id-set arrays
  *   (`allowlist`, `passiveGroups`, owner handles, …) merge as set diffs from
  *   `base`, keeping both sides' additions and applying the editor's removals;
- *   anything else takes the editor's value — the user's explicit edit wins.
+ *   anything else takes the editor's value: the user's explicit edit wins.
  *
  * `undefined` stands for "absent", so deletions merge the same way.
  */

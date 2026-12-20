@@ -60,9 +60,9 @@ export interface ChatCommandDeps {
   isStopping?: () => boolean;
   router: OwnerRouter;
   sessions: SessionStore;
-  /** Shared with the Agent — paused groups are dropped at message receipt. */
+  /** Shared with the Agent: paused groups are dropped at message receipt. */
   pauses: PauseStore;
-  /** Shared with the Agent — per-session model overrides read at session create time. */
+  /** Shared with the Agent: per-session model overrides read at session create time. */
   modelOverrides: Map<string, string>;
   /** `provider/model` ids and what they mean for `/model` and `/summon` (model-switch.ts). Absent: none is accepted. */
   providerModels?: ProviderModelRules;
@@ -111,7 +111,7 @@ export class ChatCommandHandler {
 
   constructor(private readonly deps: ChatCommandDeps) {}
 
-  /** True once /restore has begun — the Agent drops inbound messages until restart. */
+  /** True once /restore has begun: the Agent drops inbound messages until restart. */
   get isRestoring(): boolean {
     return this.restoringConfig;
   }
@@ -128,10 +128,9 @@ export class ChatCommandHandler {
 
   async handle(channel: Channel, command: string, chatId: string, senderName: string, args?: string, senderId?: string): Promise<void> {
     const t = ownerT("commands");
-    // Commands obey the same channel allowlist as inbound messages
-    // (Agent.enqueueMessage): check channel+chatId BEFORE resolving, so a
-    // disallowed chat can't touch routing state, and drop silently — the
-    // message path never replies to chats outside the allowlist.
+    // The same admission as inbound messages (Agent.enqueueMessage), checked
+    // before resolving so a disallowed chat cannot touch routing state, and
+    // silent: chats outside the allowlist never get a reply.
     if (!this.deps.router.isAllowed(channel.name, chatId)) {
       log.debug({ channel: channel.name, chat: redactChatIdForLog(chatId), command }, "Command blocked at receipt (not in allowlist)");
       return;
@@ -222,8 +221,7 @@ export class ChatCommandHandler {
       this.deps.closeForNewSession(key);
       this.deps.sessions.clearSdkSessionId(key);
       // Where the new conversation begins, for the runtime hand-off's first
-      // switch (SessionEntry.startSeq). Only with the OpenCode runtime on: a
-      // registry that only ever ran Claude is written as it always was.
+      // switch (SessionEntry.startSeq). Only with the OpenCode runtime on.
       if (config.runtimes.opencode.enabled) {
         try {
           this.deps.sessions.markConversationStart(key);
@@ -258,7 +256,7 @@ export class ChatCommandHandler {
         return;
       }
 
-      // No turn-in-flight check here: /model has always switched at once.
+      // /model switches at once, with no turn-in-flight check.
       const outcome = switchSessionModel({ modelOverrides: this.deps.modelOverrides,
         closeToResume: (sessionKey) => this.deps.closeToResume(sessionKey),
         ...(this.deps.providerModels ? { providerModels: this.deps.providerModels } : {}) }, key, arg);
@@ -331,10 +329,9 @@ export class ChatCommandHandler {
     }
 
     if (command === "usage") {
-      // /usage exposes account-wide plan + utilization + scoped caps, so gate it
-      // EXACTLY like /login: owner's private DM only. A group is shared, so
-      // it is refused there even to the owner (/model and /restore only check
-      // the sender); with no owner configured nobody passes.
+      // /usage shows account-wide plan, utilization and caps, so it is gated
+      // like /login: the owner's private DM only, refused in a group even to
+      // the owner (/model and /restore only check the sender).
       if (isGroupSessionKey(`${channel.name}:${chatId}`)) {
         await this.reply(channel, chatId, t("dmOnly", { command: "usage" }));
         return;
@@ -376,8 +373,7 @@ export class ChatCommandHandler {
       lines.push(t("status.model", { model }));
       lines.push(this.deps.isSessionLive(key) ? t("status.liveYes") : t("status.liveNo"));
 
-      // Count from the transcript file, not session.messages — the in-memory
-      // session holds only the recent tail.
+      // From the transcript file: the in-memory session holds only the recent tail.
       const msgCount = this.deps.sessions.countRecentUserMessages(key);
       lines.push(t("status.messages", { count: msgCount }));
 
@@ -407,16 +403,14 @@ export class ChatCommandHandler {
   }
 
   /**
-   * /tasks (alias /task): the Tasks panel's list for THIS chat's own session,
-   * answered by the harness — no model call. A DM sees its own session (for
-   * the owner, the owner's session). A group sees only the group's own
-   * session — never a DM's or another group's task text, which may be
-   * private — except when the group is summoned into the owner's session AND
-   * the sender is the owner: the summoned turns run there, so the owner gets
-   * the owner's list (summoning is the owner's statement of trust), sent
-   * to the owner's private DM — the group only sees "Sent to your DM.".
-   * The owner's list starts with the sub-sessions that are working or wait on
-   * them. `/tasks all` lists every task that ended today instead of the last few.
+   * /tasks (alias /task): the Tasks panel's list for this chat's own session,
+   * answered by the harness with no model call. A DM sees its own session. A
+   * group sees only its own session, never a DM's or another group's task
+   * text, except when it is summoned into the owner's session and the sender
+   * is the owner: the owner's list then goes to the owner's private DM, and
+   * the group sees only "Sent to your DM." (see groupScope). The owner's list
+   * starts with the sub-sessions that are working or wait on them. `/tasks
+   * all` lists every task that ended today instead of the last few.
    */
   private async handleTasksCommand(channel: Channel, chatId: string, resolvedKey: string, args: string | undefined, senderId?: string): Promise<void> {
     const t = ownerT("commands");
@@ -448,12 +442,10 @@ export class ChatCommandHandler {
   }
 
   /**
-   * /todo: the todo list for THIS chat's scope, answered by the harness — no
-   * model call. Same routing as /tasks: a DM sees the owner's scope (every
-   * item); a group sees only its own items (only the owner's commands count
-   * in a group: handle()); a group summoned into the owner's session with the owner as
-   * sender gets the owner's scope, with the reply sent to the owner's private
-   * DM and only "Sent to your DM." in the group.
+   * /todo: the todo list for this chat's scope, answered by the harness with
+   * no model call. Routed as /tasks: a DM sees the owner's scope (every item),
+   * a group only its own items, and a group summoned into the owner's session
+   * with the owner as sender gets the owner's scope, replied in the owner's DM.
    */
   private async handleTodoCommand(channel: Channel, chatId: string, resolvedKey: string, args: string | undefined, senderId?: string): Promise<void> {
     const parsed = parseTodoArgs(args);
@@ -480,11 +472,11 @@ export class ChatCommandHandler {
   }
 
   /**
-   * The scope a group chat's /tasks or /todo works on: the group's own key —
-   * or, when the group is summoned into the owner's session and the sender is
-   * the owner, the owner's `dm:` key, with `ownerDm` set: that answer must
-   * never be posted in the group (everyone there reads it), so it goes through
-   * `replyViaOwnerDm`. Undefined outside a group chat.
+   * The scope a group chat's /tasks or /todo works on: the group's own key, or,
+   * when the group is summoned into the owner's session and the sender is the
+   * owner, the owner's `dm:` key with `ownerDm` set: that answer must never be
+   * posted in the group, so it goes through `replyViaOwnerDm`. Undefined
+   * outside a group chat.
    */
   private groupScope(channel: Channel, chatId: string, senderId?: string): { key: string; ownerDm?: OwnerConfig } | undefined {
     const groupKey = `${channel.name}:${chatId}`;
@@ -601,11 +593,10 @@ export class ChatCommandHandler {
   }
 
   /**
-   * /pause drops ALL of a group's inbound messages at receipt — nothing
-   * reaches the agent, its context, or the transcript — until someone sends
-   * /resume. Group-only and, like every group command, the owner's alone
-   * (handle() ignores anyone else's). Slash commands keep flowing while
-   * paused — that is how /resume gets through.
+   * /pause drops all of a group's inbound messages at receipt (nothing reaches
+   * the agent, its context or the transcript) until /resume. Group-only and,
+   * like every group command, the owner's alone. Slash commands keep flowing
+   * while paused, which is how /resume gets through.
    */
   private async handlePauseCommand(
     channel: Channel,
@@ -640,8 +631,8 @@ export class ChatCommandHandler {
   }
 
   /** Gate for config-mutating commands (/model, /restore): the sender must be
-   *  the owner on this channel — the same check /login uses. FAILS CLOSED:
-   *  with no owner configured nobody may change the model or restore config. */
+   *  the owner on this channel. Fails closed: with no owner configured nobody
+   *  passes. */
   private isOwner(channel: Channel, senderId?: string): boolean {
     return this.deps.router.isOwnerSender(channel.name, senderId);
   }
@@ -667,8 +658,8 @@ export class ChatCommandHandler {
     const identity = this.ownerFor(channel, senderId);
     if (!identity) {
       log.warn({ channel: channel.name, chatId }, "/login refused (sender is not the owner)");
-      // /login mutates Claude credentials: only the owner, and with no owner
-      // configured nobody — the reply then points at the setup path.
+      // /login changes Claude credentials: only the owner. With no owner
+      // configured the reply points at the setup path.
       await this.reply(channel, chatId, !config.owner ? t("noOwnerRetry", { command: "login" }) : t("login.ownerOnly"));
       return;
     }
@@ -701,8 +692,7 @@ export class ChatCommandHandler {
       const reason = completion.verified
         ? "Claude login refreshed via owner DM"
         : "Claude login refreshed via owner DM; verification probe failed";
-      // Attribute the owner's DM session so the post-restart notice routes
-      // back to it instead of the blessed default session.
+      // Attributed to the owner's DM session, so the post-restart notice goes there.
       writeRestartReasonFile(RESTART_REASON_FILE, {
         reason,
         sessionKey: dmSessionKeyForIdentity(identity.name),

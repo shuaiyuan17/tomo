@@ -6,11 +6,9 @@ export interface AtomicWriteOptions {
   mode?: number;
   /**
    * Called after the temp file is written and immediately before the rename
-   * that publishes it. Throwing aborts the write (the temp file is cleaned
-   * up and the error propagates) — the hook exists so a caller doing an
-   * optimistic read-modify-write can re-check its precondition at the last
-   * possible moment, leaving only the rename itself in the race window
-   * rather than the whole serialize-and-write.
+   * that publishes it. Throwing aborts the write (the temp file is cleaned up
+   * and the error propagates), so an optimistic read-modify-write can
+   * re-check its precondition with only the rename left in the race window.
    */
   beforeRename?: () => void;
   /** fsync the temp file before the rename and the directory after it, so
@@ -93,7 +91,6 @@ function fileMode(path: string): number | undefined {
   }
 }
 
-/** True when a filesystem call failed because the path does not exist. */
 export function isEnoent(err: unknown): boolean {
   return (err as NodeJS.ErrnoException | null)?.code === "ENOENT";
 }

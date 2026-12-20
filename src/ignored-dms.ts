@@ -4,10 +4,10 @@ import { isEnoent, writeJsonAtomicSync } from "./fs-utils.js";
 import { log } from "./logger.js";
 
 /**
- * Telegram DMs the daemon ignored because the sender is not the owner — so
+ * Telegram DMs the daemon ignored because the sender is not the owner, so
  * `tomo status` and `tomo doctor` can say "someone with user ID 123 wrote to
- * the bot; if that was you, your ID is wrong". Without it a mistyped owner ID
- * looked like a bot that never answers, with the reason only in the log.
+ * the bot; if that was you, your ID is wrong". Otherwise a mistyped owner ID
+ * looks like a bot that never answers, with the reason only in the log.
  *
  * Telegram only: a private chat's id there is the sender's user ID, the value
  * the owner has to enter. Kept small (the latest few senders) and written at

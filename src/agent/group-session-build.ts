@@ -18,11 +18,8 @@ export interface GroupBuiltWith {
  * policy itself is read from the deps each time, never kept.
  */
 export class GroupSessionBuild {
-  /** Whether a group's session was built with the sub-session tools (`groupTasksOn`), by session. */
   private groupTasksGiven = new WeakMap<RuntimeSession, boolean>();
-  /** What else of a group's policy its session was built with (`groupSessionLimits`), by session. */
   private groupLimitsGiven = new WeakMap<RuntimeSession, string>();
-  /** The policy model each group session was opened with (`groupSessionModel`). */
   private groupModelGiven = new WeakMap<RuntimeSession, string | null>();
 
   constructor(private readonly deps: Pick<LiveSessionManagerDeps, "groupTasksOn" | "groupSessionLimits" | "groupSessionModel">) {}

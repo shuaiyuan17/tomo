@@ -6,15 +6,14 @@ import { log } from "./logger.js";
 /**
  * Free-space guard for the disk that holds `~/.tomo`.
  *
- * A full disk has stopped Tomo twice: registry writes kept "in memory", a
- * usage row lost, crash-recovery records unwritten, and every turn after that
- * stuck. This checks the free space every few minutes and turns it into a
- * level other parts read:
+ * A full disk stops Tomo: registry writes kept "in memory", usage rows lost,
+ * crash-recovery records unwritten, and every later turn stuck. This checks
+ * the free space every few minutes and turns it into a level other parts read:
  *
  *  - `low`      (under `lowFreeGB`): a warning in the log (on entry, then at
  *               most hourly) and in `tomo status`; `tomo backup create` onto
  *               this disk refuses unless forced.
- *  - `critical` (under `criticalFreeGB`): an error in the log and ONE message
+ *  - `critical` (under `criticalFreeGB`): an error in the log and one message
  *               to the owner, not repeated until the disk has been back above
  *               `lowFreeGB` (so hovering around the line does not spam); the
  *               archive image strip, which needs room for a temporary copy,
@@ -57,12 +56,10 @@ export function freeBytesAt(path: string, statfs: typeof statfsSync = statfsSync
 
 export const formatGiB = (bytes: number): string => (bytes / GIB).toFixed(1);
 
-/** Where the daemon publishes the guard's state for other processes. */
 export function diskGuardStatePath(tomoHome: string): string {
   return join(tomoHome, "data", "disk-guard.json");
 }
 
-/** What `data/disk-guard.json` holds. */
 export interface DiskGuardState {
   level: DiskLevel;
   freeBytes: number;

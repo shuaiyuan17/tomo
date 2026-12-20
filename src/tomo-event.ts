@@ -1,32 +1,26 @@
 /**
- * Unified envelope for harness-composed "system-ish" user-turn messages.
- *
- * Historically these used two ad-hoc conventions: a bare `System: ...` prefix
- * (heartbeat, cron, restart, context nudges) and a bracketed `[System: ...]`
- * inline note (summon/dismiss, audience switches, pending notes). Both were
- * easy for the model to fabricate and hard to grep. Every harness producer now
- * wraps its body in one XML envelope:
+ * Unified envelope for harness-composed "system-ish" user-turn messages. Every
+ * harness producer wraps its body in one XML envelope:
  *
  *   <tomo-event type="cron" name="daily-backup" ts="2026-07-04T09:30:00-07:00">
  *   Scheduled task "daily-backup" triggered. ...
  *   </tomo-event>
  *
- * The body content is unchanged from the legacy formats (minus the prefix).
- * Consumers should stay tolerant of BOTH formats: old transcripts persist and
- * are never migrated.
+ * Old transcripts carry the legacy forms, a bare `System: ...` prefix and a
+ * bracketed `[System: ...]` note, with the same bodies. They are never
+ * migrated, so consumers stay tolerant of both.
  */
 
 /**
- * Opening tag of the envelope. Exported because two places need the literal:
- * the composer below, and the outlet-side guard that notices when the MODEL
- * writes one into its own reply (src/agent/inbound-markers.ts).
+ * Opening tag of the envelope. Exported for the outlet-side guard that notices
+ * when the model writes one into its own reply (src/agent/inbound-markers.ts).
  */
 export const TOMO_EVENT_OPEN_TAG = "<tomo-event";
 
-/** Legacy bare harness prefix, pre-envelope. Still found in old transcripts. */
+/** Legacy bare harness prefix, found in old transcripts. */
 export const LEGACY_SYSTEM_PREFIX = "System:";
 
-/** Legacy bracketed harness note, pre-envelope. Still found in old transcripts. */
+/** Legacy bracketed harness note, found in old transcripts. */
 export const LEGACY_BRACKETED_SYSTEM_PREFIX = "[System:";
 
 export type TomoEventType =
@@ -73,9 +67,9 @@ export type TomoEventType =
                        //   (appendToTomoEventBody's fallback wrapper)
 
 export interface TomoEventOptions {
-  /** Optional discriminator, e.g. the cron job name. Omit when meaningless. */
+  /** Discriminator, e.g. the cron job name. */
   name?: string;
-  /** Event time; defaults to now. */
+  /** Defaults to now. */
   ts?: Date;
 }
 
@@ -97,20 +91,19 @@ function unescapeAttr(value: string): string {
 
 /**
  * Body escaping: parts of the body are user-controlled (cron messages,
- * direct-send echoes, delegate requests), and parsing/stripping resolves the
- * envelope at the FIRST closing tag — so body text must never be able to
- * close the envelope early. Only the closing-tag sequence is neutralized;
- * everything else stays byte-identical so prompt readability is unaffected.
+ * direct-send echoes, delegate requests), and parsing resolves the envelope
+ * at the first closing tag, so body text must never close the envelope early.
+ * Only the closing-tag sequence is neutralized; everything else stays
+ * byte-identical.
  *
  * The scheme is injective (round-trips exactly):
  *   1. every `&` that heads a chain resolving to the escaped closer
  *      (`&(amp;)*lt;/tomo-event>`) gains one more `&amp;` level, then
  *   2. every literal `</tomo-event>` becomes `&lt;/tomo-event>`.
  * After encoding, `&lt;/tomo-event>` can only mean an escaped closer, and the
- * encoded body never contains a literal closer. A fake OPENING tag in the
+ * encoded body never contains a literal closer. A fake opening tag in the
  * body is harmless: parseTomoEvent reads attributes from the envelope's own
- * opening tag (anchored at the start) and the fake open tag simply rides
- * along inside the body.
+ * opening tag, anchored at the start.
  */
 function escapeBody(body: string): string {
   return body
@@ -136,13 +129,10 @@ export function isoTimestampWithOffset(d: Date = new Date()): string {
 }
 
 /**
- * Format a harness event envelope. The single composer for ALL
- * harness-injected user-turn messages — producers must not hand-roll
- * `System:` / `[System: ...]` strings or `<tomo-event>` tags.
- *
- * Any literal `</tomo-event>` in the body is escaped (see escapeBody) so
- * user-controlled body text can never close the envelope early;
- * parseTomoEvent restores it exactly.
+ * The single composer for all harness-injected user-turn messages: producers
+ * must not hand-roll `System:` / `[System: ...]` strings or `<tomo-event>`
+ * tags. The body is escaped (see escapeBody); parseTomoEvent restores it
+ * exactly.
  */
 export function formatTomoEvent(type: TomoEventType, body: string, opts: TomoEventOptions = {}): string {
   const name = opts.name !== undefined ? ` name="${escapeAttr(opts.name)}"` : "";
@@ -169,7 +159,7 @@ export function markOwnerAudience(note: string): string {
 const FULL_PROMPT_ATTR = ' prompt="full"';
 
 /**
- * Mark a note as the owner's alone AND for a turn on the full prompt only:
+ * Mark a note as the owner's alone and for a turn on the full prompt only:
  * it quotes private memory (the nightly check's urgent findings). Held back
  * like an owner-only note, and also from the owner's own turn while it runs
  * on the shared prompt (a group summoned in): such a session is one a group
@@ -204,9 +194,9 @@ export interface ParsedTomoEvent {
   body: string;
 }
 
-// One full envelope at the start of the text. Body spans lines; escapeBody
-// guarantees an encoded body never contains a literal closing tag, so
-// non-greedy up to the FIRST closing tag is always the envelope's own closer.
+// One full envelope at the start of the text. escapeBody guarantees an
+// encoded body never contains a literal closing tag, so non-greedy up to the
+// first closing tag is the envelope's own closer.
 const LEADING_ENVELOPE_RE = /^<tomo-event\b([^>]*)>\n?([\s\S]*?)\n?<\/tomo-event>/;
 
 function parseAttrs(raw: string): Map<string, string> {
@@ -218,9 +208,9 @@ function parseAttrs(raw: string): Map<string, string> {
 }
 
 /**
- * Parse a `<tomo-event>` envelope at the start of `text`. Returns null when
- * the text doesn't begin with a complete envelope (including all legacy
- * `System:` / `[System: ...]` messages).
+ * Parse a `<tomo-event>` envelope at the start of `text`. Null when the text
+ * does not begin with a complete envelope (including legacy `System:` /
+ * `[System: ...]` messages).
  */
 export function parseTomoEvent(text: string): ParsedTomoEvent | null {
   const m = LEADING_ENVELOPE_RE.exec(text.trimStart());
@@ -237,32 +227,29 @@ export function parseTomoEvent(text: string): ParsedTomoEvent | null {
 }
 
 /**
- * Append a line to the body of the envelope at the START of `text`, in place.
+ * Append a line to the body of the envelope at the start of `text`, in place.
  *
- * INSIDE THE ENVELOPE, NOT AFTER IT. A sentence appended after `</tomo-event>`
- * is, to every reader downstream, ordinary conversational text: LCM's
- * `isWarmTailCandidate` strips the leading envelopes and classifies whatever
- * is left, so a silent housekeeping nudge with a trailing note would consume a
- * warm-tail slot meant for something the owner actually said — and the
- * sentence would persist in the SDK JSONL as if the user had typed it.
- * Heartbeats never had this problem because they compose the sentence into
- * their body BEFORE wrapping (see continuity.ts); this is the same thing for
- * producers that hand over an already-wrapped event.
+ * Inside the envelope, not after it: a sentence after `</tomo-event>` is
+ * ordinary conversational text to every reader downstream. LCM's
+ * `isWarmTailCandidate` strips the leading envelopes and classifies the rest,
+ * so a silent housekeeping nudge with a trailing note would take a warm-tail
+ * slot meant for something the owner said, and the sentence would persist in
+ * the SDK JSONL as if the user had typed it. (Heartbeats compose the sentence
+ * into their body before wrapping; this is for producers that hand over an
+ * already-wrapped event.)
  *
- * The envelope's attributes (including its original `ts`) are preserved
- * byte-for-byte, leading whitespace is kept, and anything AFTER the envelope —
- * a second envelope such as the summon reminder — is left where it is.
+ * The envelope's attributes (including its `ts`) are kept byte-for-byte,
+ * leading whitespace is kept, and anything after the envelope (a second
+ * envelope such as the summon reminder) stays where it is.
  *
- * NO ENVELOPE TO APPEND INTO (plain text, or a malformed/unterminated one):
- * the line is wrapped in its own minimal `note` envelope rather than added as
- * bare text. Bare text would reinstate exactly the warm-tail misclassification
- * this function exists to prevent, and "the input was not what we expected" is
- * not a reason to write conversation into the model's context.
+ * With no envelope to append into (plain text, or a malformed one), the line
+ * is wrapped in its own `note` envelope rather than added as bare text, for
+ * the same reason.
  *
- * IDEMPOTENT: text that already carries `extra` is returned untouched, so a
+ * Idempotent: text that already carries `extra` is returned untouched, so a
  * prompt that passes through twice (a summoned background turn re-entering
- * processCronMessage, a producer that already composed the sentence into its
- * own body) does not accumulate duplicate lines.
+ * BackgroundTurns.processCronMessage, a producer that already composed the
+ * sentence into its body) does not accumulate duplicate lines.
  */
 export function appendToTomoEventBody(text: string, extra: string): string {
   const prefix = text.slice(0, text.length - text.trimStart().length);
@@ -277,9 +264,8 @@ export function appendToTomoEventBody(text: string, extra: string): string {
 
 /**
  * Strip complete `<tomo-event>...</tomo-event>` envelopes (plus trailing
- * whitespace) from the start of `text`, repeatedly. Used by transcript
- * classifiers that need to see whether any real conversational content
- * follows prepended harness notes.
+ * whitespace) from the start of `text`, repeatedly, so a transcript
+ * classifier can see whether real conversation follows prepended notes.
  */
 export function stripLeadingTomoEvents(text: string): string {
   let out = text;

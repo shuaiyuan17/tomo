@@ -1,7 +1,7 @@
 import { inspect } from "node:util";
 
 /**
- * Stable, greppable tokens. They are in the log MESSAGE (not only a structured
+ * Stable, greppable tokens. They are in the log message (not only a structured
  * field) so `grep TOMO_UNCAUGHT_EXCEPTION ~/.tomo/logs/*` works across the pino
  * JSON file, the pretty-printed console, `tomo logs`, and the raw stderr line
  * the exception handler writes. Do not reword them.
@@ -22,27 +22,23 @@ interface ErrorLogger {
 
 export interface ProcessErrorHandlerOptions {
   /**
-   * Defaults to a console logger. This module deliberately does NOT import
-   * `logger.ts`: the daemon installs the bootstrap handlers before pino
-   * exists precisely so that a throw while pino is being set up (an
-   * unwritable `TOMO_LOG_FILE` directory fails `logger.ts` at module level)
-   * still dies with a marker. A static import here would have loaded pino
-   * first and defeated that.
+   * Defaults to a console logger. This module does not import `logger.ts`:
+   * the bootstrap handlers are installed before pino exists, so a throw while
+   * pino is set up (an unwritable `TOMO_LOG_FILE` directory fails `logger.ts`
+   * at module level) still dies with a marker.
    */
   logger?: ErrorLogger;
   /**
-   * Last-ditch salvage before an uncaught exception exits. MUST be
-   * synchronous, bounded and local — see the note on the exception path below.
+   * Last-ditch salvage before an uncaught exception exits. Must be
+   * synchronous, bounded and local (see the exception path below).
    */
   beforeExit?: (err: Error) => void;
   /** Injected for tests. Defaults to `process.exit`. */
   exit?: (code: number) => void;
   /**
-   * Injected for tests. Ends the process when `exit` itself throws: an
-   * `exit` listener can (pino's final flush throws "sonic boom is not ready
-   * yet" when the log file has not opened yet), and then the daemon lived on
-   * after saying it could not start. Defaults to running every `exit` listener
-   * (each in its own try/catch), then Node's `reallyExit`.
+   * Injected for tests. Ends the process when `exit` itself throws, as an
+   * `exit` listener can (see forceExitProcess); otherwise the daemon would
+   * live on after saying it could not start. Defaults to forceExitProcess.
    */
   forceExit?: (code: number) => void;
   /** Injected for tests. Defaults to `process.stderr.write`. */
@@ -50,9 +46,9 @@ export interface ProcessErrorHandlerOptions {
   /** Injected for tests. Defaults to `Date.now`. */
   now?: () => number;
   /**
-   * Injected for tests. Defaults to an unref'd `setTimeout`. Used to flush the
-   * rate-limit summary when a window ends QUIETLY — otherwise a burst of 500
-   * rejections that then stops would never report the 495 it suppressed.
+   * Injected for tests. Defaults to an unref'd `setTimeout`. Flushes the
+   * rate-limit summary when a window ends quietly, so a burst that stops still
+   * reports what it suppressed.
    */
   schedule?: (fn: () => void, ms: number) => void;
   target?: NodeJS.EventEmitter;
@@ -73,18 +69,17 @@ let uninstallCurrent: (() => void) | null = null;
 let currentOnException: ((err: unknown, origin?: string) => void) | null = null;
 
 /**
- * Route a failure that was CAUGHT, but is fatal, through the same path an
+ * Route a failure that was caught, but is fatal, through the same path an
  * uncaught exception takes: stderr marker, fatal log, salvage, exit(1).
  *
  * Exists for the startup promise. `cli.ts` runs commander's synchronous
- * `parse()`, and `startForeground()` is async — so a rejection from
+ * `parse()` and `startForeground()` is async, so a rejection from
  * `agent.start()` (say, iMessage refusing because `imsg` lacks Full Disk
- * Access after Telegram has already begun polling) surfaces as an UNHANDLED
- * REJECTION. With the rejection handler installed, "log and continue" would
- * have left a half-started daemon — pid file held, one channel live, no
- * schedulers, no watch server — running indefinitely. Startup failure is not
- * a stray promise; it is fatal, and the start command catches it and sends it
- * here. Works before any handler is installed too (bare stderr + exit).
+ * Access after Telegram has begun polling) would surface as an unhandled
+ * rejection, and "log and continue" would leave a half-started daemon (pid
+ * file held, one channel live, no schedulers) running indefinitely. The start
+ * command catches it and sends it here. Works before any handler is installed
+ * too (bare stderr + exit).
  */
 export function raiseFatal(err: unknown, origin: string): void {
   if (currentOnException) {
@@ -101,8 +96,7 @@ export function raiseFatal(err: unknown, origin: string): void {
 /**
  * A console-only variant for the window before the logger module is loaded.
  * An exception during config parsing or a module-level throw in `agent.ts`
- * happens before pino exists, and dying there with Node's default output and
- * no marker is exactly the gap this module is meant to close.
+ * happens before pino exists, and must still die with a marker.
  */
 export function installBootstrapErrorHandlers(): () => void {
   return installProcessErrorHandlers({ logger: consoleLogger });
@@ -111,7 +105,7 @@ export function installBootstrapErrorHandlers(): () => void {
 /**
  * End the process even though an `exit` listener threw (pino's final flush
  * throws "sonic boom is not ready yet" when the log file has not opened). The
- * throwing listener stopped Node from running the ones after it (the pid-file
+ * throwing listener stops Node from running the ones after it (the pid-file
  * release among them): run each one now, each on its own, so a second throw
  * cannot stop the rest. They are idempotent cleanups.
  */
@@ -135,53 +129,36 @@ export function exitProcess(code: number): never {
 }
 
 /**
- * Install the daemon's last-resort error handlers.
+ * Install the daemon's last-resort error handlers. Without them Node
+ * terminates on an unhandled rejection, and since `shutdown()` is wired only
+ * to SIGINT/SIGTERM no cleanup runs (stale pid file, orphaned `imsg rpc`
+ * child, metrics port and watch socket held).
  *
- * Before this, `grep -rn "unhandledRejection\|uncaughtException" src/` returned
- * nothing: the only `process.on` calls were the two signal handlers. Node >= 15
- * terminates the process on an unhandled rejection, and because `shutdown()` is
- * wired only to SIGINT/SIGTERM, none of the cleanup ran — stale pid file,
- * orphaned `imsg rpc` child, metrics port and watch socket held until the OS
- * reaped them.
+ * **`unhandledRejection`: log, do not exit.** Almost every rejection here is
+ * one orphaned promise (a fire-and-forget send, a background runner, a
+ * channel retry) and the rest of the daemon is intact; killing it would cost
+ * every live session and the in-flight turn. The `log.error` also lands on
+ * the watch bus as an `issue` event (the `logMethod` hook in logger.ts), so it
+ * increments `tomo_issues_total{level="error"}` and shows in the watch TUI.
  *
- * The two events get deliberately different treatment:
- *
- * **`unhandledRejection` -> log, do not exit.** Almost every rejection that
- * reaches here is one orphaned promise — a fire-and-forget send, a background
- * runner, a channel retry — and the rest of the daemon is intact. Killing it
- * costs every live session, both channels and the in-flight turn to salvage a
- * promise nobody was awaiting. The `log.error` also lands on the watch bus as
- * an `issue` event (see the `logMethod` hook in logger.ts), so it increments
- * `tomo_issues_total{level="error"}` and shows in the watch TUI — the metric,
- * without a new counter to wire through the protocol.
- *
- * That fan-out is also why the rejection path is RATE LIMITED. A rejecting
- * promise inside a hot loop (a channel retry, a per-tick send) fires as fast as
- * the loop runs; unthrottled, each one writes a log line, publishes a watch
- * event to every connected `tomo watch` client and bumps a counter. The failure
- * mode being survived would then be replaced by a log-and-socket storm. First
+ * That fan-out is why the rejection path is rate limited: a rejecting promise
+ * in a hot loop would otherwise become a log-and-socket storm. The first
  * {@link REJECTION_LOG_BURST} per {@link REJECTION_LOG_WINDOW_MS} are logged in
- * full; after that one summary line per window reports how many were
- * suppressed, so the count is never silently lost.
+ * full; then one summary line per window reports how many were suppressed.
  *
- * **`uncaughtException` -> log, then exit non-zero.** Here the process state
- * genuinely is undefined: the throw unwound an arbitrary stack, so a registry
- * write may be half-applied, a channel half-handshaked, a lock held by nobody.
- * Continuing risks corrupting durable state, which is strictly worse than
- * downtime. Exiting non-zero is also the only way launchd `KeepAlive` sees a
- * failure and restarts us into a clean process.
- *
- * Note that a DETERMINISTIC uncaught exception therefore becomes a restart
- * loop. That is intended — the alternative is a wedged daemon nobody notices —
- * but it is bounded by `ThrottleInterval` in the LaunchAgent plist (30s; see
- * service.ts, added on the `review/pidfile-early` branch), not by launchd's
- * 10s default.
+ * **`uncaughtException`: log, then exit non-zero.** The throw unwound an
+ * arbitrary stack, so a registry write may be half-applied or a lock held by
+ * nobody; continuing risks corrupting durable state. Exiting non-zero is also
+ * how launchd `KeepAlive` sees a failure and restarts a clean process. A
+ * deterministic uncaught exception therefore becomes a restart loop, bounded
+ * by `ThrottleInterval` in the LaunchAgent plist (30s, cli/service.ts) rather
+ * than launchd's 10s default; a wedged daemon nobody notices would be worse.
  *
  * Returns an uninstall function (used by tests; the daemon never uninstalls).
  */
 export function installProcessErrorHandlers(options: ProcessErrorHandlerOptions = {}): () => void {
-  // Idempotent by replacement: installing twice must not stack two handlers on
-  // the same event, which would double-log and, worse, call `exit` twice.
+  // Idempotent by replacement: two stacked handlers would double-log and call
+  // `exit` twice.
   uninstallCurrent?.();
 
   const logger = options.logger ?? consoleLogger;
@@ -198,8 +175,8 @@ export function installProcessErrorHandlers(options: ProcessErrorHandlerOptions 
 
   // Close the current window: report what it suppressed (if anything) and
   // start a fresh one. Called on the first rejection after a window has
-  // elapsed, AND from a timer at the window's end so a burst that simply
-  // stops still gets its count reported.
+  // elapsed, and from a timer at the window's end so a burst that stops still
+  // gets its count reported.
   const closeWindow = () => {
     const suppressed = windowCount - REJECTION_LOG_BURST;
     if (suppressed > 0) {
@@ -229,16 +206,15 @@ export function installProcessErrorHandlers(options: ProcessErrorHandlerOptions 
 
     windowCount++;
     if (windowCount > REJECTION_LOG_BURST) {
-      // First suppressed rejection of this window: make sure the window is
-      // closed — and its count logged — even if no further rejection arrives.
+      // First suppressed rejection of this window: close the window and log
+      // its count even if no further rejection arrives.
       if (windowCount === REJECTION_LOG_BURST + 1) armFlush(windowStart);
       return;
     }
 
-    // A rejection reason is NOT necessarily an Error. `String(reason)` renders
-    // the common object case as "[object Object]", discarding the only
-    // diagnostic there is; `inspect` keeps the shape, and the raw value is kept
-    // in the structured field for anything reading the JSON.
+    // A rejection reason is not necessarily an Error. `String(reason)` would
+    // render an object as "[object Object]"; `inspect` keeps the shape, and the
+    // raw value stays in the structured field.
     const err = reason instanceof Error ? reason : new Error(describeReason(reason));
     logger.error(
       { err, reason, marker: UNHANDLED_REJECTION_MARKER },
@@ -246,17 +222,16 @@ export function installProcessErrorHandlers(options: ProcessErrorHandlerOptions 
     );
   };
 
-  // Latch: a throw inside the handler (or a second exception raised while we
-  // are on our way out) must not re-enter and loop.
+  // Latch: a throw inside the handler, or a second exception on the way out,
+  // must not re-enter and loop.
   let exiting = false;
   const onException = (err: unknown, origin?: string) => {
     if (exiting) return;
     exiting = true;
     const error = err instanceof Error ? err : new Error(describeReason(err));
-    // Synchronous and unbuffered, FIRST. The daemon log is an asynchronous
-    // destination (logger.ts) whose final flush on exit can itself fail (see
-    // `forceExitProcess`), so the structured line can be lost — while stderr is `~/.tomo/logs/launchd.err.log` under launchd,
-    // which is exactly where a crash should be legible.
+    // Synchronous and unbuffered, first. The daemon log is asynchronous and
+    // its final flush can fail (see `forceExitProcess`); stderr is
+    // `~/.tomo/logs/launchd.err.log` under launchd.
     try {
       writeStderr(`${UNCAUGHT_EXCEPTION_MARKER} origin=${origin ?? "uncaughtException"} ${error.stack ?? error.message}\n`);
     } catch { /* stderr closed; nothing better to do */ }
@@ -267,13 +242,11 @@ export function installProcessErrorHandlers(options: ProcessErrorHandlerOptions 
       );
     } catch { /* logging must never be the reason we fail to exit */ }
 
-    // ONE salvage step before we go: record the inbound messages this daemon
-    // accepted and will now never answer. It is a synchronous append to the
-    // local transcript, and it is the property #294 exists to protect — a
-    // crash must not turn a received message into a silent non-answer. It is
-    // emphatically not a shutdown: nothing here awaits, touches the network,
-    // or trusts a channel handshake, because the state that produced the throw
-    // is untrustworthy by definition.
+    // One salvage step: record the inbound messages this daemon accepted and
+    // will now never answer (a synchronous append to the local transcript), so
+    // a crash does not turn a received message into a silent non-answer. Not a
+    // shutdown: nothing here awaits, touches the network or trusts a channel,
+    // because the state that produced the throw is untrustworthy.
     if (options.beforeExit) {
       const startedAt = now();
       try {
@@ -284,8 +257,8 @@ export function installProcessErrorHandlers(options: ProcessErrorHandlerOptions 
         } catch { /* stderr closed */ }
       }
       // Synchronous work cannot be preempted, so this is a report, not a cap:
-      // if it ever trips, the salvage hook has grown something it should not
-      // have and belongs back in the ordinary shutdown path.
+      // if it trips, the salvage hook has grown something that belongs in the
+      // ordinary shutdown path.
       const elapsed = now() - startedAt;
       if (elapsed > 1_000) {
         try {
@@ -306,9 +279,9 @@ export function installProcessErrorHandlers(options: ProcessErrorHandlerOptions 
   target.on("uncaughtException", onException);
 
   const uninstall = () => {
-    // Do not abandon a count on the way out: the daemon replaces the
-    // bootstrap install with the pino one a few lines into startup, and six
-    // rejections during bootstrap would otherwise lose their summary.
+    // Do not abandon a count: the daemon replaces the bootstrap install with
+    // the pino one early in startup, and bootstrap rejections would lose their
+    // summary.
     if (installed && windowCount > REJECTION_LOG_BURST) closeWindow();
     installed = false;
     target.off("unhandledRejection", onRejection);
@@ -324,19 +297,18 @@ export function installProcessErrorHandlers(options: ProcessErrorHandlerOptions 
 }
 
 /**
- * Render any rejection reason usefully — objects included. Must not throw:
- * a value with a hostile `util.inspect.custom` (or `toString`) reaching the
- * exception handler would otherwise make the handler itself throw, which
- * skips the `exit` event (seen on Node 22 and 24) — and with it the pid-file
- * release and the inbound salvage.
+ * Render any rejection reason usefully, objects included. Must not throw: a
+ * value with a hostile `util.inspect.custom` (or `toString`) would make the
+ * exception handler itself throw, which skips the `exit` event (Node 22 and
+ * 24) and with it the pid-file release and the inbound salvage.
  */
 function describeReason(reason: unknown): string {
   if (typeof reason === "string") return reason;
   try {
     return inspect(reason, { depth: 3, breakLength: Infinity });
   } catch {
-    // Nothing from the value itself — a hostile `constructor.name` getter or
-    // `toString` would just be the next trap. `typeof` cannot throw.
+    // Nothing from the value itself: a hostile `constructor.name` getter or
+    // `toString` would be the next trap. `typeof` cannot throw.
     return `<unrenderable ${typeof reason}: inspect() threw>`;
   }
 }

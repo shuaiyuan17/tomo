@@ -42,8 +42,8 @@ export const SETUP_FAILURES_BEFORE_GIVING_UP = 3;
  * person can, and launchd then leaves it until `tomo restart`. Before that,
  * and for anything else, it exits 1 so launchd tries again (a passing
  * failure, a network blip, a crash). Outside launchd a failure is always 1,
- * and so it is under an older plist that restarts on any exit (there, exit 0
- * would change nothing but what status says).
+ * as it is under an older plist that restarts on any exit (where exit 0 would
+ * change nothing but what status says).
  */
 export function startupFailureExit(
   problem: StartupProblem,

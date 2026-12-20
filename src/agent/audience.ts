@@ -10,9 +10,9 @@ export function audienceOf(channelName: string, message: { isGroup?: boolean; ch
 /**
  * Note injected when a dm session's inbound audience changes (private DM ↔
  * summoned group, or between two summoned groups). The per-message
- * [group ...] tags say where each message came FROM; this says the audience
- * CHANGED — the moment when tone or private context is most likely to be
- * carried across by mistake. Returns "" when nothing changed.
+ * [group ...] tags say where each message came from; this says the audience
+ * changed, the moment tone or private context is most likely to carry across
+ * by mistake. Returns "" when nothing changed.
  *
  * `audiences` lists this turn's inbound audiences in order (one entry for a
  * single message; several for a coalesced batch, which can mix audiences).
@@ -53,7 +53,7 @@ export function audienceSwitchNote(
  * session-scoped tool refuses rather than picking one of the audiences and
  * granting the widest scope on the riskiest turn.
  *
- * Not a valid session key by construction — the leading NUL cannot occur in a
+ * Not a valid session key by construction: the leading NUL cannot occur in a
  * channel name or a chat id.
  */
 export const MIXED_AUDIENCE_KEY = "\u0000mixed-audience";
@@ -62,19 +62,15 @@ export const MIXED_AUDIENCE_KEY = "\u0000mixed-audience";
  * The session key a session-scoped tool should be judged against, given the
  * session a turn runs on and that turn's inbound audiences.
  *
- * Normally the session key. NOT for a summoned group: its messages run on the
- * owner's `dm:` session, so every participant is steering a session whose key
- * says "the owner's private DM", and handing that key to a scoped tool gives
+ * Normally the session key, but not for a summoned group: its messages run on
+ * the owner's `dm:` session, and handing that key to a scoped tool would give
  * the group the owner's own scope.
  *
- * - non-`dm:` session → itself, unchanged.
- * - no audiences → the session. A cron, LCM or other background turn the
- *   owner owns outright.
- * - one audience → `dm` means the owner; a group key means that group.
- * - more than one → fail closed. A coalesced batch can mix the owner's DM
- *   with several summoned groups, and no single key is right for all of them;
- *   picking one would grant the WIDEST scope on exactly the turn where a
- *   group's text is in the prompt.
+ * - non-`dm:` session: itself.
+ * - no audiences: the session (a cron, LCM or other background turn the owner
+ *   owns outright).
+ * - one audience: `dm` means the owner; a group key means that group.
+ * - more than one: fail closed ({@link MIXED_AUDIENCE_KEY}).
  */
 export function scopedCallerKeyFor(sessionKey: string, audiences: readonly string[] | undefined): string {
   if (!sessionKey.startsWith("dm:")) return sessionKey;
@@ -85,30 +81,24 @@ export function scopedCallerKeyFor(sessionKey: string, audiences: readonly strin
 }
 
 /**
- * The audience a turn STARTED on one session must carry when it is dispatched
- * onto ANOTHER session — `send_message(mode: "delegate")`, and the handoff of
- * a group's background turn into the summoning `dm:` session.
+ * The audience a turn started on one session must carry when it is dispatched
+ * onto another: `send_message(mode: "delegate")`, and the handoff of a group's
+ * background turn into the summoning `dm:` session.
  *
- * A delegated turn runs with `source: "cron"` on the target session, so
- * without this it registered nothing and every session-scoped tool it called
- * resolved against the TARGET's session key. A participant in a summoned group
- * could therefore say "ask your other conversation to list and remove the
- * clinic reminders": the group turn is scoped to the group, but the turn it
- * spawns on `dm:<owner>` was the owner. The scope has to travel with the
- * request, not be re-derived from wherever it lands.
+ * A delegated turn runs with `source: "cron"` on the target session; without
+ * this, its session-scoped tools would resolve against the target's key, and a
+ * summoned group could say "ask your other conversation to remove the clinic
+ * reminders" and have it done as the owner. The scope travels with the
+ * request.
  *
- * Returns the audience list to register for the dispatched turn, or
- * `undefined` when the caller's own audience is unattributable (MIXED) — the
- * delegate is refused rather than run under a guessed one, same fail-closed
- * rule as `scopedCallerKeyFor`.
+ * Returns `undefined` when the caller's own audience is unattributable
+ * (mixed): the delegate is refused, as in `scopedCallerKeyFor`.
  *
- * - caller is a `dm:` session speaking privately → `["dm"]`: the owner, who
- *   keeps their own scope wherever the turn lands.
- * - caller is a `dm:` session carrying a summoned group → `[<group key>]`:
- *   the group travels with the request, so the delegated turn stays
- *   group-scoped even on the owner's own session key.
- * - caller IS a raw group/chat session → `[<its own key>]`, for the same
- *   reason: any participant can steer it.
+ * - a `dm:` caller speaking privately: `["dm"]`, the owner's scope.
+ * - a `dm:` caller carrying a summoned group: `[<group key>]`, so the delegated
+ *   turn stays group-scoped even on the owner's session key.
+ * - a raw group/chat caller: `[<its own key>]`, since any participant can
+ *   steer it.
  */
 export function originAudienceFor(
   callerSessionKey: string,
@@ -116,10 +106,9 @@ export function originAudienceFor(
 ): string[] | undefined {
   const scoped = scopedCallerKeyFor(callerSessionKey, audiences);
   if (scoped === MIXED_AUDIENCE_KEY) return undefined;
-  // `scoped === callerSessionKey` means "no narrowing happened" — which on a
-  // `dm:` key is the owner's private audience, and on a raw key is the chat
-  // itself. The distinction matters: registering "dm" for a raw group caller
-  // would hand the group the target session's own scope.
+  // No narrowing means the owner's private audience on a `dm:` key, and the
+  // chat itself on a raw key: registering "dm" for a raw group caller would
+  // hand the group the target session's own scope.
   return [scoped === callerSessionKey && callerSessionKey.startsWith("dm:") ? "dm" : scoped];
 }
 
@@ -158,21 +147,18 @@ export interface TurnSender {
  * Which turns are live on which session, and therefore what a session-scoped
  * MCP tool should be judged against right now.
  *
- * Per TURN, not per session key. With `steering` on (the default)
+ * Per turn, not per session key. With `steering` on (the default)
  * `InboundBatcher` dispatches a drain outside the per-session queue whenever a
  * live session is busy, so two `runUserTurn` calls run concurrently on one
- * key. A single slot per key let the second turn's cleanup clear the first
- * turn's audience, after which the resolver fell back to the session key —
- * handing a summoned group the owner's DM scope, the exact hole the scoping
- * exists to close.
+ * key. With one slot per key, the second turn's cleanup would clear the first
+ * turn's audience and the resolver would fall back to the session key, handing
+ * a summoned group the owner's DM scope.
  *
- * Deliberately NOT `AsyncLocalStorage`. Tool handlers are invoked by the SDK
- * across a transport boundary, so the async context of the caller that started
- * the turn is not guaranteed to reach them; a scheme whose safety depends on
- * that propagation is a scheme that fails open when it stops holding. Taking
- * the union of every live turn's audiences needs no attribution at all: when
- * concurrent turns agree the answer is unambiguous, and when they disagree
- * `scopedCallerKeyFor` already fails closed.
+ * Not `AsyncLocalStorage`: the SDK invokes tool handlers across a transport
+ * boundary, so the starting turn's async context may not reach them, and a
+ * scheme relying on it fails open. The union of every live turn's audiences
+ * needs no attribution: concurrent turns that disagree make
+ * `scopedCallerKeyFor` fail closed.
  */
 export class TurnAudienceRegistry {
   private live = new Map<string, Map<number, string[]>>();
@@ -211,15 +197,14 @@ export class TurnAudienceRegistry {
       turns = new Map();
       this.live.set(sessionKey, turns);
     }
-    // A REGISTERED turn whose audience is unknown must not read as "nothing is
-    // running" — that is the fail-OPEN case. Record it as unattributable.
+    // A registered turn whose audience is unknown must not read as "nothing is
+    // running" (that would fail open): record it as unattributable.
     //
-    // Only `runUserTurn` registers, so a background turn (cron, continuity,
-    // watch chat) contributes nothing and, when it runs alone, resolves to the
-    // session key — which is right, it is the owner's. When one overlaps a
-    // live summoned-group turn it inherits that group's scope instead. That is
-    // narrower than its due, never wider, so it fails safe; `Agent
-    // .scopedCallerKey` logs it at debug so the effect is visible.
+    // A background turn with no carried audience (cron, continuity, watch chat)
+    // registers nothing, so alone it resolves to the session key, the owner's.
+    // Overlapping a live summoned-group turn it inherits that group's scope:
+    // narrower than its due, never wider (`TurnScope.scopedCallerKey` logs it
+    // at debug).
     turns.set(id, audiences?.length ? [...audiences] : [MIXED_AUDIENCE_KEY]);
     return id;
   }
@@ -313,7 +298,7 @@ export class TurnAudienceRegistry {
   /**
    * A background turn on this session runs a memory job (its origin, see
    * memory/origin.ts) until {@link endMemoryRun}. Registered by the code that
-   * runs the turn (Agent.processCronMessage, `memoryOrigin`), not read from
+   * runs the turn (BackgroundTurns.processCronMessage, `memoryOrigin`), not read from
    * the prompt.
    */
   beginMemoryRun(sessionKey: string, origin: string): number {
@@ -369,9 +354,8 @@ export class TurnAudienceRegistry {
     return [...new Set([...turns.values()].flat())];
   }
 
-  /** The audience a turn dispatched FROM this session onto another one must
-   *  carry. Undefined when this session's live turns are unattributable —
-   *  see `originAudienceFor`. */
+  /** The audience a turn dispatched from this session onto another must carry
+   *  (`originAudienceFor`). */
   originAudience(sessionKey: string): string[] | undefined {
     return originAudienceFor(sessionKey, this.liveAudiences(sessionKey));
   }
@@ -379,23 +363,17 @@ export class TurnAudienceRegistry {
   /** The key a session-scoped tool should be judged against, right now. */
   scopedCallerKey(sessionKey: string): string {
     const turns = this.live.get(sessionKey);
-    // No live turn: a cron, LCM or other background turn the owner owns
-    // outright.
     if (!turns || turns.size === 0) return scopedCallerKeyFor(sessionKey, undefined);
-    // The union of every live turn. A tool call cannot be attributed to one of
-    // several concurrent turns, so if they disagree, `scopedCallerKeyFor`
-    // fails closed for us — one rule, not two.
+    // The union of every live turn: if they disagree, `scopedCallerKeyFor`
+    // fails closed.
     return scopedCallerKeyFor(sessionKey, [...turns.values()].flat());
   }
 
   /**
-   * May a tool read this session's OWN private surfaces right now — the
-   * private people subtree, the session transcript?
-   *
-   * `isOwnAudienceTurn` over the same resolution as `scopedCallerKey`, so
-   * there is one rule and one fail-closed path, not two. False while a
-   * summoned group is steering the session, and false when concurrent turns
-   * disagree about who is.
+   * May a tool read this session's own private surfaces right now (the private
+   * people subtree, the session transcript)? The same resolution as
+   * `scopedCallerKey`: false while a summoned group steers the session, and
+   * when concurrent turns disagree.
    */
   isOwnAudienceTurn(sessionKey: string): boolean {
     return this.scopedCallerKey(sessionKey) === sessionKey;
@@ -405,15 +383,13 @@ export class TurnAudienceRegistry {
 /**
  * Does a turn with these audiences belong to the session it runs on?
  *
- * True for an ordinary turn — a group session's own messages, the owner's own
+ * True for an ordinary turn: a group session's own messages, the owner's own
  * DM messages, and background turns (cron, LCM) that record no audience.
  *
  * False exactly when the session key overstates the turn's audience: a
- * summoned group's messages running on the owner's `dm:` session, and a
- * mixed or unattributable batch (which fails closed via `scopedCallerKeyFor`).
- * Those are the turns where the session's own private surfaces — the private
- * people subtree and the DM transcript — must not be readable, because the
- * text steering the turn came from a group.
+ * summoned group's messages on the owner's `dm:` session, and a mixed or
+ * unattributable batch. On those turns the session's private surfaces (the
+ * private people subtree, the DM transcript) must not be readable.
  */
 export function isOwnAudienceTurn(sessionKey: string, audiences: readonly string[] | undefined): boolean {
   return scopedCallerKeyFor(sessionKey, audiences) === sessionKey;

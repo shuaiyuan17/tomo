@@ -10,14 +10,14 @@ import { isPidAlive } from "./file-lock.js";
  * Layout, newest first:
  *   tomo.log        the live file, the one every reader (`tomo logs`, the
  *                   watch tail, scripts that `tail` / `grep` it) opens;
- *   tomo.log.1      the previous file, kept PLAIN so a reader that needs a
+ *   tomo.log.1      the previous file, kept plain so a reader that needs a
  *                   little more than the live file holds can still `tail` it;
  *   tomo.log.2.gz … tomo.log.<keep>.gz   older files, gzipped.
  * An oversized `.1` (the first rotation of a log that was never rotated, or a
  * lowered limit) is gzipped too, as `tomo.log.1.gz`.
  *
  * How a rotation keeps every line and never writes into a removed file:
- *  - the live file is RENAMED, never copied and truncated: the open
+ *  - the live file is renamed, never copied and truncated: the open
  *    descriptor follows the inode, so whatever is still buffered or in flight
  *    lands whole in `.1`, and only then does the destination reopen the path
  *    (sonic-boom's `reopen` waits for a write in progress before it switches);
@@ -30,7 +30,7 @@ import { isPidAlive } from "./file-lock.js";
  *    rotation itself and every compression run under a lock file next to the
  *    log, so two processes never shift the same files at once.
  *
- * The stream never logs through pino (it IS pino's destination): a failure is
+ * The stream never logs through pino (it is pino's destination): a failure is
  * one line on stderr (the launchd error log), then quiet until a rotation
  * succeeds again.
  */
@@ -274,7 +274,7 @@ export class RotatingLogFile {
   /**
    * Give a destination whose open failed a descriptor directly. Not through
    * sonic-boom's reopen(): with no saved path it throws, and once the new
-   * file is open it closes the old descriptor, which here is -1 — a
+   * file is open it closes the old descriptor, which here is -1: a
    * synchronous ERR_OUT_OF_RANGE inside an event listener. Nothing was
    * written to it meanwhile (write() drops lines while the open is failed),
    * so it has no buffered data and is not mid-write: handing it an fd is all

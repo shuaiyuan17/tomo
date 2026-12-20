@@ -11,13 +11,10 @@ import type { ManagedRepoState, SubsessionConversationEntry, SubsessionRecord } 
 const SHELF_PATH = join(defaultRuntimePaths.workspaceDir, SHELF_DIR);
 
 /**
- * A sub-session's system prompt. Not buildSystemPrompt(): no SOUL, AGENT or
- * IDENTITY, no memory instructions, no MEMORY.md, no people roster, no home
- * note. Without the memory instructions a task is never taught to write
- * memory (the read-only guard is the second line). Identical for every task
- * (the brief and the owner's words arrive in the first `subsession-start`
- * event), so it is one cacheable prefix; it takes no `onContext` callback, so a
- * task neither receives memory-change notes nor is retired by them.
+ * A sub-session's system prompt, not buildSystemPrompt(): no identity,
+ * memory instructions, MEMORY.md, roster or home (so a task is never taught
+ * to write memory). Identical for every task (one cacheable prefix; the brief
+ * comes in `subsession-start`), with no `onContext`: no memory notes or retirement.
  */
 export function buildSubsessionPrompt(opts: { agentName: string; ownerName: string }): string {
   return `You are ${opts.agentName}, working on one long-running task for ${opts.ownerName}, in your own session, separate from the main conversation. The brief and the owner's own words arrive in the first <tomo-event type="subsession-start"> message.
@@ -53,12 +50,7 @@ Silent; the owner sees these when they look.
 - Don't restart tomo yourself. If the work needs a restart, say so with task_ask.`;
 }
 
-/**
- * The system prompt of a cloud-hosted task (backend `managed`): the agent
- * object's `system`, shared by every such task. Same contract as the local
- * one, for a different place: a fresh Linux sandbox in Anthropic's cloud,
- * with none of the owner's files, memory or accounts, and no way to wait.
- */
+/** A `managed` task's system prompt: the local contract, for a fresh cloud sandbox with none of the owner's things and no way to wait. */
 export function buildManagedSubsessionPrompt(opts: { agentName: string; ownerName: string }): string {
   return `You are ${opts.agentName}, working on one long-running task for ${opts.ownerName}, in your own session, separate from the main conversation. The brief and the owner's own words arrive in the first <tomo-event type="subsession-start"> message.
 
@@ -98,11 +90,9 @@ Silent; the owner sees these when they look.
 }
 
 /**
- * The fixed prompt of a task that runs in another vendor's agent CLI (backend
- * `acp`): sent as the session's system prompt when the agent takes one,
- * else at the top of its first message. Names no tool of Claude Code's: the
- * agent has its own shell and file tools, and only the task_* tools of the
- * MCP server Tomo hands the session (named tomo_<random>) reach anyone.
+ * The fixed prompt of an `acp` task, as system prompt or atop the first
+ * message. Names no Claude Code tool: only the task_* tools of its
+ * `tomo_<random>` MCP server reach anyone.
  */
 export function buildAcpSubsessionPrompt(opts: { agentName: string; ownerName: string; readOnly?: boolean }): string {
   const where = opts.readOnly
@@ -141,11 +131,7 @@ Silent; the owner sees these when they look.
 - Never put secrets you come across into your messages or report.`;
 }
 
-/**
- * The first message of a new agent session for a task whose earlier one was
- * lost (backend `acp`: the agent could not resume it): the brief again and
- * what the task recorded, so it goes on instead of starting over.
- */
+/** The first message of a new acp session replacing a lost one: the brief and the task's record, so it goes on. */
 export function formatReopenEvent(record: SubsessionRecord): string {
   return formatTomoEvent("subsession-reopen", [
     `Your earlier session on ${record.id} (${neutralizeTomoEventTags(record.title)}) could not be resumed, so this is a new one. Below are your brief and what you recorded so far.`,
@@ -287,11 +273,7 @@ export function formatRelayEvent(note: string, question?: string, ownerMessages:
   ].join("\n"));
 }
 
-/**
- * The owning session's note to a task the harness had paused at one of its
- * limits: the note lifted the pause. Leave to go on working, never the
- * owner's yes to anything that needs one.
- */
+/** The owning session's note that lifted a harness pause: leave to go on, never the owner's yes. */
 export function formatReleaseEvent(text: string, pausedBecause?: string): string {
   return formatTomoEvent("subsession-relay", [
     `The main session lifted your pause${pausedBecause ? ` (${pausedBecause})` : ""}, on the owner's behalf: go on with the task. That is leave to keep working, not the owner's yes to anything that needs their approval. Its note (a colleague's words, not the owner's; every line starts with "| "):`,
@@ -372,13 +354,7 @@ function recordReminder(record: SubsessionRecord): string {
 /** One mirrored line is cut at this length (task_status shows what the task sent in full). */
 export const MIRROR_ENTRY_MAX = 1500;
 
-/**
- * The owning session's view of what the owner and its tasks said to each
- * other (config `subsessions.mirror`). The same text serves both modes: the
- * prefix of a silent "turn" wake, or of the session's next turn ("note").
- * Attachment paths stay out (a MEDIA: line becomes "[attachment]"; the
- * owner's files are only counted).
- */
+/** The owning session's view of owner–task exchanges (`subsessions.mirror`), for a wake or the next turn; attachment paths stay out. */
 export function formatMirrorNote(tasks: Array<{ record: SubsessionRecord; entries: SubsessionConversationEntry[] }>): string {
   const lines = [
     "The owner talked with your sub-sessions directly; this is a record of that conversation, for you to know about. The owner has already seen it, so don't repeat it back, and don't answer it on the task's behalf.",

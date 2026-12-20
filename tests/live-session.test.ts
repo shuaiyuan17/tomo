@@ -718,6 +718,32 @@ describe("LiveSession timeouts", () => {
     expect(session.isBusy()).toBe(false);
   });
 
+  it("counts a tool's progress frames as activity only while the call is younger than the window", async () => {
+    vi.useFakeTimers();
+    const { session, harness } = makeSession({ timeoutMs: 1000 });
+    const p = session.send({ text: "call a server that hangs" });
+    const rejected = expect(p).rejects.toThrow("Query timed out after 1 second");
+    await flushMicrotasks();
+    const progress = (elapsedSeconds: number) => harness.pushEvent({
+      type: "tool_progress", tool_use_id: "t1", tool_name: "mcp__slow__call", parent_tool_use_id: null, elapsed_time_seconds: elapsedSeconds, heartbeat: true,
+    });
+    // Young: each frame keeps the turn going.
+    await vi.advanceTimersByTimeAsync(900);
+    progress(0.9);
+    await flushMicrotasks(20);
+    await vi.advanceTimersByTimeAsync(900);
+    expect(session.isAlive()).toBe(true);
+    // A full window old: the frames go on, the clock does not reset.
+    progress(1.8);
+    await flushMicrotasks(20);
+    await vi.advanceTimersByTimeAsync(50);
+    progress(1.85);
+    await flushMicrotasks(20);
+    await vi.advanceTimersByTimeAsync(50);
+    await rejected;
+    expect(session.isAlive()).toBe(false);
+  });
+
   it("closes the live session when a promoted steered turn goes inactive", async () => {
     vi.useFakeTimers();
     const { session, harness } = makeSession();

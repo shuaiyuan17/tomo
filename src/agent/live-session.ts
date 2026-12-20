@@ -158,6 +158,18 @@ function childExited(child: CliChild): Promise<void> {
   });
 }
 
+/**
+ * A `tool_progress` frame for a call that has run for the whole inactivity
+ * window already. The CLI sends these on a timer while a tool runs (marked
+ * `heartbeat` or not), whatever the tool is doing, so counted as activity
+ * they would keep a turn whose tool hangs, and its session's queue, open
+ * forever. Progress counts only while the call is younger than the window:
+ * a silent call gets at most about two windows before the turn times out.
+ */
+function isOverdueToolProgress(event: SDKMessage, windowMs: number): boolean {
+  return event.type === "tool_progress" && event.elapsed_time_seconds * 1000 >= windowMs;
+}
+
 /** The Claude runtime's session (see runtime/session.ts for what the manager is owed, claude-runtime.ts for how one is opened). */
 export class LiveSession implements RuntimeSession {
   /** RuntimeSession's capability groups: this session has both, as its own methods. */
@@ -937,7 +949,7 @@ export class LiveSession implements RuntimeSession {
     // unowned turn and shipped to the default target: text from a turn the
     // owner just stopped with /rewind, arriving after the rewind reply.
     if (!this.alive) return;
-    this.refreshActivityTimeout();
+    if (!isOverdueToolProgress(event, this.timeoutMs)) this.refreshActivityTimeout();
 
     // Everything the SDK says about the turn (retry, rate limit, refusal, tool
     // progress, typed error, model, suggestion) goes to the watch bus for the

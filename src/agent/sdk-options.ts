@@ -447,6 +447,21 @@ const ALWAYS_ON_SDK_ENV = {
   CLAUDE_CODE_DISABLE_FILE_MENTIONS: "1",
 } as const;
 
+/**
+ * `MCP_TOOL_TIMEOUT` (ms) for every SDK child, unless the environment sets
+ * one. The CLI's default leaves an MCP call unbounded, so a server that never
+ * answers holds the turn until the inactivity timeout closes the whole
+ * session; bounded, the call fails as a tool error the model can work around.
+ * Above the longest wait of Tomo's own tools (a permission or credential
+ * request, 5 minutes).
+ */
+const MCP_TOOL_TIMEOUT_MS = 10 * 60_000;
+
+function withMcpToolTimeout(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  env.MCP_TOOL_TIMEOUT ??= String(MCP_TOOL_TIMEOUT_MS);
+  return env;
+}
+
 /** Env vars set on a sub-session's SDK child only.
  *
  *  CLAUDE_CODE_SILENT_TURN_REMINDER: off. The CLI injects "The user hasn't
@@ -489,13 +504,13 @@ export function buildSdkEnv(args: {
   // Nothing session-specific to wire: the daemon's env (credentials included)
   // plus the always-on flags.
   if (!args.subscriptionProfile && !args.disableAutoCompact && !useDirectApiKey && !args.sessionKey && !args.unattended && !args.groupSteered) {
-    return withoutDaemonOnlyEnv({ ...process.env, ...ALWAYS_ON_SDK_ENV });
+    return withMcpToolTimeout(withoutDaemonOnlyEnv({ ...process.env, ...ALWAYS_ON_SDK_ENV }));
   }
 
   // SDK `env` fully replaces the child's env (not merged, despite the d.ts),
   // so process.env is spread here; an empty env leaves the CLI unable to
   // locate its runtime.
-  const env: NodeJS.ProcessEnv = withoutDaemonOnlyEnv({ ...process.env });
+  const env: NodeJS.ProcessEnv = withMcpToolTimeout(withoutDaemonOnlyEnv({ ...process.env }));
   Object.assign(env, ALWAYS_ON_SDK_ENV);
   // A base URL the daemon inherited is not passed on here: model calls go to
   // Anthropic directly.

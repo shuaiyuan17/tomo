@@ -364,9 +364,7 @@ export class UsageLedger {
         log.warn({ err, file }, "Cannot read a usage ledger file; a resume takes its baseline from the session registry");
         return undefined;
       }
-      const lines = text.split("\n");
-      for (let i = lines.length - 1; i >= 0; i--) {
-        const line = lines[i];
+      for (const line of text.split("\n").reverse()) {
         if (!line.includes(sdkSessionId)) continue;
         let row: Partial<UsageLedgerRow>;
         try {

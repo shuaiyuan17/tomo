@@ -104,7 +104,7 @@ function resolveItem(
 ): WatchState {
   for (let i = state.feed.length - 1; i >= 0; i--) {
     const item = state.feed[i];
-    if (item.matchKey === matchKey && item.status === "pending") {
+    if (item?.matchKey === matchKey && item.status === "pending") {
       const feed = [...state.feed];
       feed[i] = {
         ...item,
@@ -226,7 +226,7 @@ export function applyEvent(state: WatchState, event: WatchEvent, backfill = fals
       if (!withVitals.inFlight[event.sessionKey]) {
         for (let i = withVitals.feed.length - 1; i >= 0; i--) {
           const item = withVitals.feed[i];
-          if (item.matchKey === `turn:${event.sessionKey}` && item.kind === "turn" && !item.meta?.includes("$")) {
+          if (item?.matchKey === `turn:${event.sessionKey}` && item.kind === "turn" && !item.meta?.includes("$")) {
             const feed = [...withVitals.feed];
             feed[i] = { ...item, meta: `${item.meta ?? ""}${statsMeta(event)}` };
             return { ...withVitals, feed };

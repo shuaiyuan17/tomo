@@ -1,10 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
-import type { AgentProfile } from "../src/config.js";
+import type { AgentProfile } from "../src/config/agent-profiles.js";
 import type { ToolCall } from "../src/runtime/tool-gate.js";
 
 // Paths that exist on no machine: every containment answer below is lexical,
 // so the recorded literals hold wherever the suite runs.
-vi.mock("../src/config.js", () => ({ config: { workspaceDir: "/gate-ws" }, RESERVED_AGENT_TYPE: "(unknown)" }));
+vi.mock("../src/config.js", () => ({ config: { workspaceDir: "/gate-ws" } }));
 vi.mock("../src/workspace/index.js", () => ({
   MEMORY_DIR: "/gate-ws/memory",
   PRIVATE_MEMORY_DIR: "/gate-ws/memory/private",

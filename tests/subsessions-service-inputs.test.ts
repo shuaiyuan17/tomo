@@ -3,7 +3,11 @@ import { forgetTable, loseTableToBackup, readTableFile, writeTableFile } from ".
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { flush, said, subsessionHarness, type TurnHandler } from "./helpers/subsession-harness.js";
-import { BACKGROUND_WAIT_MAX_MS, BACKGROUND_WAIT_REASON, CRON_RECHECK_MS, ENDED_KEEP_MS, EXTERNAL_WAIT_CHECK_MS, FINISHED_KEEP_MS, REGISTRY_RECHECK_MS, REPORT_RETRY_MAX, REPORT_RETRY_MS, SETTLE_RETRY_MS } from "../src/agent/subsessions/service.js";
+import { EXTERNAL_WAIT_CHECK_MS, REGISTRY_RECHECK_MS } from "../src/agent/subsessions/service.js";
+import { BACKGROUND_WAIT_MAX_MS, BACKGROUND_WAIT_REASON, CRON_RECHECK_MS } from "../src/agent/subsessions/check-backs.js";
+import { ENDED_KEEP_MS, FINISHED_KEEP_MS } from "../src/agent/subsessions/table-upkeep.js";
+import { REPORT_RETRY_MAX, REPORT_RETRY_MS } from "../src/agent/subsessions/report-delivery.js";
+import { SETTLE_RETRY_MS } from "../src/agent/subsessions/turn-plan.js";
 import { formatOwnerMessageEvent } from "../src/agent/subsessions/prompt.js";
 import { PENDING_INPUT_MAX, PENDING_INPUT_OWNER_RESERVE, appendInput, HARNESS } from "../src/agent/subsessions/types.js";
 import { SubsessionStore } from "../src/agent/subsessions/store.js";

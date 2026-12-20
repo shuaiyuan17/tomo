@@ -4,7 +4,7 @@
  * to expire, so it can decide on a task_compact. Its own state is the one
  * timer; which stretch was told is on the task's record (`idleNotifiedFor`).
  */
-import { DEFAULT_IDLE_COMPACT, type IdleCompactConfig } from "../../config.js";
+import { DEFAULT_IDLE_COMPACT, type IdleCompactConfig } from "../../config/subsessions.js";
 import { log } from "../../logger.js";
 import { formatTomoEvent } from "../../tomo-event.js";
 import { formatIdleNote, idleNoteName, messageNoteNameOf, parseIdleNoteName } from "./notes.js";

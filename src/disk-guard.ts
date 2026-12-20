@@ -1,6 +1,6 @@
 import { mkdirSync, renameSync, statfsSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import type { DiskGuardConfig } from "./config.js";
+import type { DiskGuardConfig } from "./config/operations.js";
 import { log } from "./logger.js";
 
 /**

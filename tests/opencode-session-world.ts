@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { afterAll, afterEach, vi } from "vitest";
 import { z } from "zod";
 import { renderBlock } from "../src/agent/block-render.js";
-import type { ReplyContext } from "../src/agent/live-session.js";
+import type { ReplyContext } from "../src/agent/turn-request.js";
 import { clearSecretValuesForTests } from "../src/credentials/redactor.js";
 import { defineTool } from "../src/mcp/define-tool.js";
 import { ALLOW } from "../src/runtime/tool-gate.js";

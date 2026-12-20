@@ -1,4 +1,5 @@
-import type { EffortLevel, TomoConfig } from "../config.js";
+import type { TomoConfig } from "../config.js";
+import type { EffortLevel } from "../config/models.js";
 
 /** Where a session's effort comes from. */
 type EffortSource =

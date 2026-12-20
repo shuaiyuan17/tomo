@@ -9,7 +9,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { DEFAULT_SUBSESSIONS } from "../src/config.js";
+import { DEFAULT_SUBSESSIONS } from "../src/config/subsessions.js";
 import { SubsessionService } from "../src/agent/subsessions/service.js";
 import { SubsessionStore } from "../src/agent/subsessions/store.js";
 import { CLOUD_TRAITS, LOCAL_TRAITS, type BackendTraits, type TaskBackend } from "../src/agent/subsessions/backend.js";

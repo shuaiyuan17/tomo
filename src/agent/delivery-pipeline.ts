@@ -16,7 +16,7 @@ import {
 import { deliverText } from "../channels/delivery.js";
 import { DELIVERY_FAILED_MARKER } from "./block-transcript.js";
 import { formatVisibleError, isSafeguardError } from "./api-errors.js";
-import { isPrivateAttachmentPath } from "./permissions.js";
+import { isPrivateAttachmentPath } from "./private-memory-guard.js";
 import {
   anchorAttachmentPath,
   endsWithTrailingNoReply,

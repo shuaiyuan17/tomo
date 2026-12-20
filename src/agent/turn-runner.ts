@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { ReplyContext, TurnRequest } from "./live-session.js";
+import type { ReplyContext, TurnRequest } from "./turn-request.js";
 import type { HandoffTicket } from "./session-links.js";
 import type { PromptContextTicket } from "./live-session-manager-deps.js";
 import type { Channel, IncomingMessage, StopTyping } from "../channels/types.js";
@@ -10,7 +10,7 @@ import type { TurnSource } from "../watch/protocol.js";
 import { triggerSnippet, type UsageAttribution, type UsageSource } from "../usage/ledger.js";
 import { isGroupSessionKey, isTaskSessionKey } from "../sessions/keys.js";
 import type { MessageOrigin } from "../runtime/session.js";
-import { EMPTY_REPLY, STEER_MERGED, TurnInterruptedError } from "./live-session.js";
+import { EMPTY_REPLY, STEER_MERGED, TurnInterruptedError } from "./sdk-result.js";
 import { SdkResultError, SharedPromptUnavailableError, SteerDeclinedError } from "./sdk-result.js";
 import { defuseAttachmentTags, endsWithTrailingNoReply, extractAttachments, hasAttachmentTag, stripTrailingNoReply } from "./text-utils.js";
 import { type BlockSender, DeliveryPipeline, PartialDeliveryError, isAgentErrorResponse, deliveredEntry, failedDeliveryEntry } from "./delivery-pipeline.js";

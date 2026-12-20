@@ -1,6 +1,8 @@
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
-import { config, CONFIG_PATH, EFFORT_LEVELS, PROACTIVE_DELIVERY_MODES, type TomoConfig } from "../config.js";
+import { config, CONFIG_PATH, type TomoConfig } from "../config.js";
+import { EFFORT_LEVELS } from "../config/models.js";
+import { PROACTIVE_DELIVERY_MODES } from "../config/turns.js";
 import { parseBoolLike } from "../bool-like.js";
 import { withConfigLockSync } from "../config-file.js";
 import { backupConfigFile, modelChoices } from "../agent/model-switch.js";

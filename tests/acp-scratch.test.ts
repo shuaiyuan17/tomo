@@ -8,8 +8,9 @@ import { existsSync, lstatSync, mkdirSync, mkdtempSync, renameSync, rmSync, syml
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { DEFAULT_SUBSESSIONS } from "../src/config.js";
-import { ENDED_KEEP_MS, FINISHED_KEEP_MS, SubsessionService } from "../src/agent/subsessions/service.js";
+import { DEFAULT_SUBSESSIONS } from "../src/config/subsessions.js";
+import { SubsessionService } from "../src/agent/subsessions/service.js";
+import { ENDED_KEEP_MS, FINISHED_KEEP_MS } from "../src/agent/subsessions/table-upkeep.js";
 import { SubsessionStore } from "../src/agent/subsessions/store.js";
 import { acpPlace, removeAcpScratch } from "../src/agent/acp/wiring.js";
 import { scratchIdentity } from "../src/agent/acp/scratch.js";

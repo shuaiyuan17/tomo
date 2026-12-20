@@ -1,5 +1,5 @@
 import * as p from "@clack/prompts";
-import { PROACTIVE_DELIVERY_MODES, type ProactiveDeliveryMode } from "../../config.js";
+import { PROACTIVE_DELIVERY_MODES, type ProactiveDeliveryMode } from "../../config/turns.js";
 import { loadConfig, saveConfig } from "./shared.js";
 
 const LABELS: Record<ProactiveDeliveryMode, { label: string; hint: string }> = {

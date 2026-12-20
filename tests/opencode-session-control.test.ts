@@ -2,7 +2,7 @@
 // timeout, stop, interrupt and steer, and the rule that nothing runs without a turn of
 // Tomo's, each turn taking only its own execution.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { ReplyContext } from "../src/agent/live-session.js";
+import type { ReplyContext } from "../src/agent/turn-request.js";
 import { QUERY_TIMEOUT_ERROR_PREFIX, SdkResultError, SteerDeclinedError } from "../src/agent/sdk-result.js";
 import type { RuntimeSession } from "../src/runtime/session.js";
 import { deny } from "../src/runtime/tool-gate.js";

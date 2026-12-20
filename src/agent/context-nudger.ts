@@ -6,7 +6,7 @@ import { resolveBlockRange } from "../lcm/blocks.js";
 import { pruneTools } from "../lcm/index.js";
 import { formatTomoEvent } from "../tomo-event.js";
 import { COMPACT_NUDGE_PCT, decideContextNudge, PRUNE_NUDGE_MIN_FRAC, type ContextNudgeLatch } from "./context-nudge.js";
-import type { QueryResult } from "./live-session.js";
+import type { QueryResult } from "./sdk-result.js";
 import { usesLcmCompact } from "./sdk-options.js";
 import type { CronTurnOptions } from "./agent-turn-types.js";
 

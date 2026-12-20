@@ -2,7 +2,7 @@
 // reports, the plugin's redaction of tool results, recovery from a request the provider
 // refused as too long, and the summary call of a forced compaction.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { ReplyContext } from "../src/agent/live-session.js";
+import type { ReplyContext } from "../src/agent/turn-request.js";
 import { QUERY_TIMEOUT_ERROR_PREFIX, SdkResultError } from "../src/agent/sdk-result.js";
 import { markRedactionReady, registerSecretValue } from "../src/credentials/redactor.js";
 import { BindingRegistry, OUTPUT_WITHHELD, tomoPlugin, type OpencodeOpenRequest, type OpencodePrepareRequest, type SessionBinding, type ForceCompactOutcome, type OpencodeContexts } from "../src/runtime/opencode/index.js";

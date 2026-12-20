@@ -26,7 +26,7 @@ import type { DeliveryRouting } from "./delivery-routing.js";
 import type { DurableInbox } from "./durable-inbox.js";
 import { InboundBatcher, type InboundItem } from "./inbound-batcher.js";
 import type { InboundTurns } from "./inbound-turns.js";
-import { SteerDeclinedError } from "./live-session.js";
+import { SteerDeclinedError } from "./sdk-result.js";
 import type { LiveSessionManager } from "./live-session-manager.js";
 import type { TaskOwnerRouting } from "./subsessions/owner-routing.js";
 import type { TurnScope } from "./turn-scope.js";

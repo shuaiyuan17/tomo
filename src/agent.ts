@@ -5,7 +5,7 @@ import type { CompactReservation } from "./lcm/background-gate.js";
 import type { ForceCompactor } from "./agent/force-compactor.js";
 import { config, CONFIG_BACKUP_PATH, CONFIG_PATH, RESTART_REASON_FILE } from "./config.js";
 import type { SessionStore } from "./sessions/index.js";
-import type { TranscriptRecall } from "./sessions/store.js";
+import type { TranscriptRecall } from "./sessions/transcript-search.js";
 import { groupRecallSourcesOf, type RecallGroupSource } from "./mcp/recall-tools.js";
 import type { SessionMessage } from "./sessions/types.js";
 import { isGroupSessionKey, isDmSessionKey, isTaskSessionKey } from "./sessions/keys.js";
@@ -39,7 +39,7 @@ import { log } from "./logger.js";
 import { startChannels } from "./agent/channel-starter.js";
 import type { ChannelHealth } from "./startup-report.js";
 import type { ShellCall } from "./runtime/session.js";
-import type { ReplyContext } from "./agent/live-session.js";
+import type { ReplyContext } from "./agent/turn-request.js";
 import { MIXED_AUDIENCE_KEY, type OwnerTurnMessage, type TurnOrigin, type TurnSender } from "./agent/audience.js";
 import type { InboundItem } from "./agent/inbound-batcher.js";
 import type { RunningAgentsLedger } from "./agent/running-agents-ledger.js";
@@ -58,7 +58,8 @@ import type { RunWithRetryRequest, TurnRunner } from "./agent/turn-runner.js";
 import { buildLiveSessions, buildOpencodeHost, buildSessionRuntime, buildSubsessionWiring, buildTurnRunner } from "./agent/turn-wiring.js";
 import { OwnerErrorNotifier } from "./agent/owner-error-notice.js";
 import type { CredentialBroker } from "./credentials/broker.js";
-import type { LiveSessionManager, PromptVariantNeed } from "./agent/live-session-manager.js";
+import type { LiveSessionManager } from "./agent/live-session-manager.js";
+import type { PromptVariantNeed } from "./agent/live-session-manager-deps.js";
 import type { ProactiveSendService, SendResult, SessionCatalog } from "./agent/proactive-send.js";
 import { formatTomoEvent, isMemoryCheckNote, markOwnerAudience, markOwnerPrivate } from "./tomo-event.js";
 import { UsageLedger } from "./usage/ledger.js";
@@ -85,7 +86,7 @@ import type { SessionAccess } from "./agent/session-access.js";
 import type { DeliveryRouting } from "./agent/delivery-routing.js";
 import type { InboundTurns } from "./agent/inbound-turns.js";
 import type { BackgroundTurns } from "./agent/background-turns.js";
-import { InboxPersistError, type InboundDispatcher } from "./agent/inbound-dispatcher.js";
+import type { InboundDispatcher } from "./agent/inbound-dispatcher.js";
 import { buildBrokers, buildProactiveSend, buildRouting } from "./agent/routing-wiring.js";
 import { buildChatCommands, buildMcpAdmin, buildRewinds } from "./agent/command-wiring.js";
 import { buildSessionState, openDurableRecords } from "./agent/state-wiring.js";
@@ -94,9 +95,6 @@ import { interruptedWebRequestsNote, recordedWebRequests } from "./agent/web-req
 import { boundedShutdownStep } from "./agent/shutdown-step.js";
 import { queueWatchChat, watchOverview } from "./agent/watch-chat.js";
 import { buildInboundTurns, buildRecovery } from "./agent/inbound-wiring.js";
-export { InboxPersistError };
-
-export type { SendResult, SessionCatalog } from "./agent/proactive-send.js";
 
 /**
  * Deadlines for the two channel-side shutdown steps. `start.ts` cannot call
@@ -122,8 +120,6 @@ const USAGE_LEDGER_SHUTDOWN_TIMEOUT_MS = 2_000;
 const REWIND_SHUTDOWN_TIMEOUT_MS = 3_000;
 /** How long shutdown waits for the OpenCode host to close (its sessions are closed before). */
 const OPENCODE_SHUTDOWN_TIMEOUT_MS = 3_000;
-
-export { MESSAGE_WAKE_RETRY_BASE_MS, MESSAGE_WAKE_RETRY_CAP_MS } from "./agent/subsessions/wakes.js";
 
 export class Agent {
   private channels: Channel[] = [];

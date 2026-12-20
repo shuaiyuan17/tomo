@@ -24,9 +24,9 @@ import {
 } from "./helpers/agent-harness.js";
 import { DurableInbox, INBOX_STALE_NOT_PROCESSED, type InboxWrite } from "../src/agent/durable-inbox.js";
 import { INBOX_GIVEN_UP_NOT_PROCESSED } from "../src/agent/inbound-replay.js";
-import { InboxPersistError } from "../src/agent.js";
+import { InboxPersistError } from "../src/agent/inbound-dispatcher.js";
 import { ChannelStartRetrying } from "../src/channels/types.js";
-import { transcriptFileStem } from "../src/sessions/store.js";
+import { transcriptFileStem } from "../src/sessions/transcript-names.js";
 import { sharedTomoDb } from "../src/db/index.js";
 
 installAgentTestHooks();

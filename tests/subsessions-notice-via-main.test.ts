@@ -3,11 +3,13 @@ import { writeTableFile } from "./helpers/subsession-table.js";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { MAX_INTERRUPT_STREAK, MESSAGE_NOTE_MARKER, type TaskTurnOutcome } from "../src/agent/subsessions/service.js";
+import { MAX_INTERRUPT_STREAK } from "../src/agent/subsessions/table-upkeep.js";
+import { MESSAGE_NOTE_MARKER } from "../src/agent/subsessions/notes.js";
+import { type TaskTurnOutcome } from "../src/agent/subsessions/service-types.js";
 import { HARNESS, PENDING_INPUT_MAX, appendInput } from "../src/agent/subsessions/types.js";
 import { SubsessionStore } from "../src/agent/subsessions/store.js";
 import { classifyFailure, failureCategory, failureHint } from "../src/agent/subsessions/failure.js";
-import { type SubsessionConfig } from "../src/config.js";
+import { type SubsessionConfig } from "../src/config/subsessions.js";
 import { flush, spawnTask, subsessionHarness, type SubsessionHarness } from "./helpers/subsession-harness.js";
 
 // The harness's own notices about sub-sessions (paused: no progress, failing,

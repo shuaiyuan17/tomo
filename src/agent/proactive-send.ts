@@ -13,7 +13,7 @@ import {
   isDmSessionKey,
 } from "../sessions/keys.js";
 import { anchorAttachmentPath, extractAttachments, isSilentReply } from "./text-utils.js";
-import { isPrivateAttachmentPath } from "./permissions.js";
+import { isPrivateAttachmentPath } from "./private-memory-guard.js";
 import { DELIVERY_FAILED_MARKER } from "./block-transcript.js";
 import { groupParts, provablyNoPartSent, type DeliverySegment } from "./delivery-pipeline.js";
 import { detectFabricatedMarkers, markFabricatedText, recordFabricatedMarkers } from "./inbound-markers.js";

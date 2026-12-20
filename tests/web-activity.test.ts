@@ -17,7 +17,7 @@ import { buildPetTools } from "../src/mcp/pet-tools.js";
 import { buildMemoryTools } from "../src/mcp/memory-tools.js";
 import { MemoryStore } from "../src/memory/store.js";
 import { PetStore } from "../src/mcp/pet-store.js";
-import { DEFAULT_SUBSESSIONS } from "../src/config.js";
+import { DEFAULT_SUBSESSIONS } from "../src/config/subsessions.js";
 import type { SubagentItem } from "../src/web/protocol.js";
 import { webSessionId } from "../src/web/owner.js";
 

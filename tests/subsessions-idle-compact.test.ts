@@ -2,9 +2,11 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { type SubsessionConfig } from "../src/config.js";
+import { type SubsessionConfig } from "../src/config/subsessions.js";
 import { flush, spawnTask, subsessionHarness, type SubsessionHarness, type TurnHandler } from "./helpers/subsession-harness.js";
-import { PROMPT_CACHE_TTL_MS, SETTLE_RETRY_MS, type SubsessionServiceDeps } from "../src/agent/subsessions/service.js";
+import { PROMPT_CACHE_TTL_MS } from "../src/agent/subsessions/idle-reminder.js";
+import { SETTLE_RETRY_MS } from "../src/agent/subsessions/turn-plan.js";
+import { type SubsessionServiceDeps } from "../src/agent/subsessions/service-types.js";
 import { messageNoteNameOf } from "../src/agent/subsessions/notes.js";
 import { buildTaskOwnerTools } from "../src/mcp/subsession-tools.js";
 

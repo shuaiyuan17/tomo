@@ -41,21 +41,22 @@ vi.mock("../src/agent/bash-sandbox.js", () => ({
 }));
 
 const { log } = await import("../src/logger.js");
+const { agentProfileDenial, agentProfileGuardHooks } = await import("../src/agent/agent-profile-guard.js");
+const { skillsCanUseTool } = await import("../src/agent/skills-guard.js");
+const { MIXED_AUDIENCE_KEY } = await import("../src/agent/audience.js");
 const {
-  agentProfileDenial,
-  agentProfileGuardHooks,
-  isPrivateMemoryAccess,
-  isHomeWrite,
+  barredSearchDenialReason,
+  harnessDataDenialReason,
   homeWriteDenialReason,
+  isHomeWrite,
+  isPrivateAttachmentPath,
+  isPrivateMemoryAccess,
   privateMemoryBashDenial,
   privateMemoryGuardHooks,
-  skillsCanUseTool,
-  SEND_MESSAGE_TOOL,
   PRIVATE_MEMORY_GROUP_DENIAL,
   PRIVATE_MEMORY_SUMMONED_DENIAL,
-} = await import("../src/agent/permissions.js");
-const { MIXED_AUDIENCE_KEY } = await import("../src/agent/audience.js");
-const { barredSearchDenialReason, harnessDataDenialReason, isPrivateAttachmentPath } = await import("../src/agent/private-memory-guard.js");
+  SEND_MESSAGE_TOOL,
+} = await import("../src/agent/private-memory-guard.js");
 const { config } = await import("../src/config.js");
 const { resolveGroupPolicy } = await import("../src/permissions/group-policy.js");
 

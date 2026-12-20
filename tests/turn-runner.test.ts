@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { Channel, OutgoingMessage, StopTypingOptions } from "../src/channels/types.js";
 import { DeliveryPipeline } from "../src/agent/delivery-pipeline.js";
 import { isSilentReply } from "../src/agent/text-utils.js";
-import { EMPTY_REPLY, STEER_MERGED, SdkResultError, TurnInterruptedError } from "../src/agent/live-session.js";
+import { EMPTY_REPLY, STEER_MERGED, SdkResultError, SteerDeclinedError, TurnInterruptedError } from "../src/agent/sdk-result.js";
 import { PartialSendError } from "../src/channels/types.js";
 import {
   TurnRunner,
@@ -17,9 +17,8 @@ import {
   type TurnSpec,
 } from "../src/agent/turn-runner.js";
 import type { HandoffTicket } from "../src/agent/session-links.js";
-import type { PromptContextTicket } from "../src/agent/live-session-manager.js";
+import type { PromptContextTicket } from "../src/agent/live-session-manager-deps.js";
 import type { SDKMessageOrigin } from "@anthropic-ai/claude-agent-sdk";
-import { SteerDeclinedError } from "../src/agent/sdk-result.js";
 import { watchBus } from "../src/watch/bus.js";
 import { raw } from "../src/i18n/index.js";
 import type { WatchEvent } from "../src/watch/protocol.js";

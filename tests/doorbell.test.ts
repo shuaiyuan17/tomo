@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 vi.mock("../src/logger.js", async () => (await import("./helpers/agent-mocks.js")).loggerModuleMock());
 
 import { DOORBELL_COOLDOWN_MS, DOORBELL_GATHER_MS, Doorbell } from "../src/agent/doorbell.js";
-import type { ProactiveDeliveryMode } from "../src/config.js";
+import type { ProactiveDeliveryMode } from "../src/config/turns.js";
 import { MockChannel } from "./helpers/agent-harness.js";
 
 function harness(mode: ProactiveDeliveryMode = "app", ready = true) {

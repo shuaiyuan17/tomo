@@ -44,7 +44,7 @@ import {
   waitFor,
 } from "./helpers/agent-harness.js";
 import { createTomoInternalMcpServer, TOMO_INTERNAL_MCP_NAME } from "../src/mcp/internal-server.js";
-import { SEND_MESSAGE_TOOL } from "../src/agent/permissions.js";
+import { SEND_MESSAGE_TOOL } from "../src/agent/private-memory-guard.js";
 import type { Agent as AgentType } from "../src/agent.js";
 
 /** Agents a test started and has not stopped yet. A failed assertion skips the

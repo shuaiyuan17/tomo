@@ -8,7 +8,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from "node:
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { DEFAULT_SUBSESSIONS } from "../src/config.js";
+import { DEFAULT_SUBSESSIONS } from "../src/config/subsessions.js";
 import { SubsessionService } from "../src/agent/subsessions/service.js";
 import { SubsessionStore } from "../src/agent/subsessions/store.js";
 import { ACP_TRAITS, type TaskBackend } from "../src/agent/subsessions/backend.js";

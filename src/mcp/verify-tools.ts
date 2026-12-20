@@ -5,7 +5,7 @@ import { buildRecallTools, type RecallGroupSource, type RecallScoredOpts, type R
 import type { RuntimeTool } from "../runtime/types.js";
 import type { MemoryAccess, MemoryStore } from "../memory/store.js";
 import type { SessionMessage } from "../sessions/types.js";
-import type { TranscriptRecall } from "../sessions/store.js";
+import type { TranscriptRecall } from "../sessions/transcript-search.js";
 import type { VerifyReport } from "../memory/verify-report.js";
 import { REPORT_CHECKS_TOOL } from "../memory/verify-prompt.js";
 import { REPORT_RECHECKS_TOOL, type RecheckReport } from "../memory/recheck.js";

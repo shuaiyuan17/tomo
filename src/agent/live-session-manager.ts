@@ -17,8 +17,8 @@ import { isDmSessionKey } from "../sessions/keys.js";
 import type { SkillList } from "../workspace/skills-dir.js";
 import type { UsageLedgerRow } from "../usage/ledger.js";
 import { SHUTDOWN_NOT_PROCESSED } from "./block-transcript.js";
-import { DELIVERY_TIMEOUT_MS, QUERY_TIMEOUT_ERROR_PREFIX, STEER_MERGED, SdkResultError, TurnInterruptedError, type QueryResult } from "./live-session.js";
-import { SharedPromptUnavailableError, SteerDeclinedError } from "./sdk-result.js";
+import { DELIVERY_TIMEOUT_MS } from "./turn-timeouts.js";
+import { QUERY_TIMEOUT_ERROR_PREFIX, STEER_MERGED, SdkResultError, SharedPromptUnavailableError, SteerDeclinedError, TurnInterruptedError, type QueryResult } from "./sdk-result.js";
 import { spawnDenial } from "./spawn-gate.js";
 import { usesLcmCompact } from "./sdk-options.js";
 import { ClaudeRuntime, type ClaudeSessionRuntime } from "./claude-runtime.js";
@@ -39,11 +39,7 @@ import { PromptRetirement, TASK_REPORT_WAIT_MS } from "./prompt-retirement.js";
 import { SessionLinkStore } from "./session-link-store.js";
 import { SessionSkills } from "./session-skills.js";
 
-export type { ForceCompactHold, LiveSessionManagerDeps, OpencodeSessionDeps, OpencodeSessionHooks, PromptContextTicket, PromptVariantNeed } from "./live-session-manager-deps.js";
 import type { ForceCompactHold, LiveSessionManagerDeps } from "./live-session-manager-deps.js";
-
-export { PROMPT_RETIRE_BACKGROUND_WAIT_MS, TASK_REPORT_WAIT_MS } from "./prompt-retirement.js";
-export { SKILLS_RELOAD_WAIT_MS } from "./session-skills.js";
 
 /**
  * How long a turn that requires the shared prompt variant (a group steers it)
@@ -105,10 +101,6 @@ function isRecoverableSessionError(errMsg: string): boolean {
  * exists to write).
  */
 export const SHUTDOWN_FLUSH_TIMEOUT_MS = Math.min(DELIVERY_TIMEOUT_MS, 5_000);
-
-/** Defined with the other transcript markers (block-transcript.ts) to keep
- *  this module free of import cycles. */
-export { SHUTDOWN_NOT_PROCESSED } from "./block-transcript.js";
 
 /**
  * Owns the live-session lifecycle: creation (with SDK-session resume and

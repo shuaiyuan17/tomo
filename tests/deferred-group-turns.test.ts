@@ -24,7 +24,7 @@ import { SHARED_PROMPT_MARK } from "./helpers/agent-mocks.js";
 import { WAITING_NOTICE_MS, type DeferredTurn } from "../src/agent/deferred-group-turns.js";
 import { SharedPromptUnavailableError } from "../src/agent/sdk-result.js";
 import { sharedTomoDb } from "../src/db/index.js";
-import { transcriptFileStem } from "../src/sessions/store.js";
+import { transcriptFileStem } from "../src/sessions/transcript-names.js";
 
 installAgentTestHooks();
 

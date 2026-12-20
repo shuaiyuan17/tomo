@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { flush, said } from "./helpers/subsession-harness.js";
-import { EXTERNAL_WAIT_CHECK_MS, SETTLE_RETRY_MS } from "../src/agent/subsessions/service.js";
+import { EXTERNAL_WAIT_CHECK_MS } from "../src/agent/subsessions/service.js";
+import { SETTLE_RETRY_MS } from "../src/agent/subsessions/turn-plan.js";
 import { QUOTA_PASS_FALLBACK_MS, PENDING_INPUT_MAX, appendInput, HARNESS } from "../src/agent/subsessions/types.js";
 import { harness, noticeNotes, spawn, useTempTable, working, type Harness } from "./subsessions-service-harness.js";
 

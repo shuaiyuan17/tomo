@@ -2,7 +2,7 @@
  * The sub-session service's own types: what it needs from the agent
  * (SubsessionServiceDeps) and what its calls answer with. Types only.
  */
-import type { SubsessionConfig } from "../../config.js";
+import type { SubsessionConfig } from "../../config/subsessions.js";
 import type { OwnerText } from "../../i18n/index.js";
 import type { QuotaGateReading } from "../../usage/limits-log.js";
 import type { TaskBackend } from "./backend.js";

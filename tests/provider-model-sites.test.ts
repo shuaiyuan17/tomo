@@ -42,7 +42,7 @@ const { load } = configLoader("tomo-model-sites-");
 async function answers(runtimes?: unknown): Promise<Record<string, unknown>> {
   await load({ owner: { name: "Alex", telegram: "1" }, ...(runtimes ? { runtimes } : {}) });
   const { resolveModelName } = await import("../src/models.js");
-  const { validateTaskModel } = await import("../src/agent/subsessions/service.js");
+  const { validateTaskModel } = await import("../src/agent/subsessions/spawn-admission.js");
   const { validateModelChoice } = await import("../src/agent/model-switch.js");
   const { promptForModel } = await import("../src/cli/config/model-picker.js");
   const picker: Record<string, unknown> = {};

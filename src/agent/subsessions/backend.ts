@@ -8,7 +8,7 @@
  * runtime/select.ts), an OpenCode one (the same backend with OPENCODE_TRAITS).
  */
 import type { SubsessionRecord } from "./types.js";
-import type { TaskTurnOutcome } from "./service.js";
+import type { TaskTurnOutcome } from "./service-types.js";
 
 /** What a backend is asked about: the record's identity (and, for one that keeps state on it, the record). */
 export type BackendRecord = Pick<SubsessionRecord, "id" | "sessionKey"> & Partial<SubsessionRecord>;

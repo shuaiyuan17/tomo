@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { log } from "../src/logger.js";
-import { SETTLE_RETRY_MS } from "../src/agent/subsessions/service.js";
+import { SETTLE_RETRY_MS } from "../src/agent/subsessions/turn-plan.js";
 import type { TaskTurnOutcome } from "../src/agent/subsessions/service-types.js";
 import { buildTaskOwnerTools, buildTaskSelfTools } from "../src/mcp/subsession-tools.js";
 import { flush, said, spawnTask, subsessionHarness, type TurnHandler } from "./helpers/subsession-harness.js";

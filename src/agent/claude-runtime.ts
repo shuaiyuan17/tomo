@@ -25,7 +25,8 @@ import { relinkCompactOrphans } from "../lcm/relink.js";
 import type { AgentRuntime } from "../runtime/session.js";
 import { repairSdkSessionForResume } from "../sessions/repair.js";
 import type { SessionMessage, UsageBaseline } from "../sessions/types.js";
-import { LiveSession, type LiveSessionSettings, type UnownedTurnFactory } from "./live-session.js";
+import { LiveSession, type LiveSessionSettings } from "./live-session.js";
+import { type UnownedTurnFactory } from "./turn-request.js";
 import { sdkOptions, type SessionContext } from "./sdk-options.js";
 import type { SubscriptionProfile } from "./subscription-profiles.js";
 

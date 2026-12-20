@@ -2,7 +2,8 @@ import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vites
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { SessionRegistryReadError, type SessionStore } from "../src/sessions/store.js";
+import { type SessionStore } from "../src/sessions/store.js";
+import { SessionRegistryReadError } from "../src/sessions/session-registry-file.js";
 import { claudeSessionIdsOf, hasParkedLinks, parkedLink } from "../src/sessions/store-support.js";
 import { protectedSessionIds } from "../src/sessions/archive-image-strip.js";
 import { parseRuntimeId, RUNTIME_IDS, type RuntimeId } from "../src/runtime/ids.js";

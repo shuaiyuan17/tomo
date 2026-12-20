@@ -200,7 +200,7 @@ function claimDaemon(): void {
   if (!acquired.ok) {
     console.error(
       acquired.holder === null
-        ? `Could not take the pid-file lock (${PID_FILE}.lock stayed busy). Another tomo process may be starting or stopping; refusing to start a second instance. Check \`tomo status\` and retry.`
+        ? `Could not make sure no other Tomo is running: ${PID_FILE} could not be read, or its lock (${PID_FILE}.lock) stayed busy. Another tomo process may be starting or stopping; refusing to start a second instance. Check \`tomo status\` and retry.`
         : `Tomo is already running (PID ${acquired.holder}). Refusing to start a second instance.`,
     );
     process.exit(1);
@@ -555,7 +555,10 @@ async function addWebChannel(deps: { agent: Agent; cfg: ConfigModule; log: Log; 
   const { WEB_CHAT_ID } = await import("../web/protocol.js");
   const { OutgoingMediaStore, outgoingImagesDir } = await import("../web/outgoing-media.js");
   // No private-memory guard, no copying (fail closed: pictures are then refused, not filed).
-  const guard = await import("../agent/private-memory-guard.js").catch(() => undefined);
+  const guard = await import("../agent/private-memory-guard.js").catch((err: unknown) => {
+    log.error({ err }, "The private-memory guard did not load; the web UI refuses the pictures Tomo sends");
+    return undefined;
+  });
   const { uploadsDir } = await import("../web/uploads.js");
   const web = new WebChannel(config.owner, undefined, {
     uploads: { dir: uploadsDir(config.tomoHome), workspaceDir: imageStoreBaseDir, fileDir: fileStoreBaseDir },

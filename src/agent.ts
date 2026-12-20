@@ -437,7 +437,11 @@ export class Agent {
     // A channel fault the channel cannot fix itself goes to the owner's DM.
     channel.onOwnerNotice?.(async (notice) => {
       const text = channelFaultText(notice);
-      if (await this.notifyOwner(text).catch(() => false)) return true;
+      const told = await this.notifyOwner(text).catch((err: unknown) => {
+        log.warn({ err, channel: channel.name, notice: notice.kind }, "Could not tell the owner about a channel fault");
+        return false;
+      });
+      if (told) return true;
       // A skipped message must not go unsaid: their session hears of it, and keeps it across a restart.
       if (notice.kind !== "imsgMessageSkipped") return false;
       const owner = this.router.ownerSessionKey();

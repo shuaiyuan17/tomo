@@ -164,12 +164,12 @@ export function heicHasAlpha(
     });
     child.on("exit", (code) => {
       if (code !== 0) return done(null);
-      const match = /hasAlpha:\s*(yes|no)/i.exec(stdout);
-      if (!match) {
+      const hasAlpha = /hasAlpha:\s*(yes|no)/i.exec(stdout)?.[1];
+      if (hasAlpha === undefined) {
         log.warn({ srcPath, stdout: stdout.trim().slice(0, 200) }, "sips hasAlpha probe output unparseable");
         return done(null);
       }
-      done(match[1].toLowerCase() === "yes");
+      done(hasAlpha.toLowerCase() === "yes");
     });
   });
 }

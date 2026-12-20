@@ -86,9 +86,10 @@ export class TurnScope {
   /** Audience-switch prefix for a dm session turn (see agent/audience.ts).
    *  Updates tracking state; returns "" when the audience didn't change. */
   noteAudienceSwitch(key: string, audiences: string[]): string {
-    if (!isDmSessionKey(key) || audiences.length === 0) return "";
+    const latest = audiences.at(-1);
+    if (!isDmSessionKey(key) || latest === undefined) return "";
     const prev = this.lastAudiences.get(key);
-    this.lastAudiences.set(key, audiences[audiences.length - 1]);
+    this.lastAudiences.set(key, latest);
     const note = audienceSwitchNote(prev, audiences, (a) => this.audienceLabel(a));
     return note ? `${note}\n` : "";
   }

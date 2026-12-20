@@ -41,8 +41,9 @@ export function buildSummonReminder(targets: string[], opts: { withOwnerDm?: boo
   const list = targets.map((t) => `"${t}"`).join(", ");
   // Where this turn may save (the memory tools hold it to the same folder):
   // a single group's own, or nowhere for a turn spanning several chats.
-  const save = targets.length === 1 && !opts.withOwnerDm
-    ? ` You can save to memory only under ${groupMemoryDir(targets[0])}/.`
+  const [only, ...others] = targets;
+  const save = only !== undefined && others.length === 0 && !opts.withOwnerDm
+    ? ` You can save to memory only under ${groupMemoryDir(only)}/.`
     : " This turn spans more than one chat, so nothing can be saved to memory from it.";
   const dmReply = opts.withOwnerDm
     ? "the untagged messages here are your owner's own private DM: answer them in plain text, and don't end that answer with NO_REPLY (a message ending in NO_REPLY is not sent)."
@@ -205,7 +206,8 @@ export class InboundTurns {
     steer = false,
     inboxHooks?: InboxTurnHooks,
   ): Promise<void> {
-    const last = items[items.length - 1];
+    const last = items.at(-1);
+    if (last === undefined) return;
     const lastChannel = last.channel;
     const lastMessage = last.message;
     const isGroup = lastMessage.isGroup ?? false;
@@ -292,7 +294,8 @@ export class InboundTurns {
     const { key, items, people, inboxHooks } = turn;
     const { channel: replyChannel, chatId: replyChatId } = turn.destination;
     const transcriptSeqs = items.flatMap((it) => (it.recordedSeq !== undefined ? [it.recordedSeq] : []));
-    const last = items[items.length - 1];
+    const last = items.at(-1);
+    if (last === undefined) return;
     const isGroup = last.message.isGroup ?? false;
     const isPassiveGroup = isGroup && this.deps.routing.isPassiveListenGroup(last.channel.name, last.message.chatId);
     const isDm = isDmSessionKey(key);

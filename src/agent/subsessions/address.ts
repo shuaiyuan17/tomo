@@ -59,8 +59,8 @@ export function parseTaskAddress(text: string, botUsername?: string): TaskAddres
   if (/^start$/i.test(tail)) return { kind: "start", id };
   const done = /^done(?:\s+(\d{1,9}))?$/i.exec(tail);
   if (done) return done[1] !== undefined && Number(done[1]) > 0 ? { kind: "done", id, report: Number(done[1]) } : { kind: "done", id };
-  const model = /^model\s+(\S+)$/i.exec(tail);
-  if (model) return { kind: "model", id, model: model[1] };
+  const model = /^model\s+(\S+)$/i.exec(tail)?.[1];
+  if (model !== undefined) return { kind: "model", id, model };
   return { kind: "message", id, body: tail };
 }
 

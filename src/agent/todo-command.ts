@@ -24,18 +24,18 @@ export type TodoCommand =
 export function parseTodoArgs(args: string | undefined): TodoCommand | undefined {
   const text = args?.trim() ?? "";
   if (text === "") return { kind: "list", all: false };
-  const match = /^(\S+)(?:\s+([\s\S]*))?$/.exec(text);
-  if (!match) return undefined;
-  const sub = match[1].toLowerCase();
-  const rest = (match[2] ?? "").trim();
+  const [, word, tail] = /^(\S+)(?:\s+([\s\S]*))?$/.exec(text) ?? [];
+  if (word === undefined) return undefined;
+  const sub = word.toLowerCase();
+  const rest = (tail ?? "").trim();
   if (sub === "all" && !rest) return { kind: "list", all: true };
   if (sub === "add" && rest) return { kind: "add", text: rest };
   if (sub === "done" || sub === "drop") {
-    const idMatch = /^(t-\d+)(?:\s+([\s\S]*))?$/i.exec(rest);
-    if (!idMatch) return undefined;
-    if (sub === "done") return idMatch[2]?.trim() ? undefined : { kind: "done", id: idMatch[1] };
-    const reason = idMatch[2]?.trim();
-    return { kind: "drop", id: idMatch[1], ...(reason ? { reason } : {}) };
+    const [, id, after] = /^(t-\d+)(?:\s+([\s\S]*))?$/i.exec(rest) ?? [];
+    if (id === undefined) return undefined;
+    if (sub === "done") return after?.trim() ? undefined : { kind: "done", id };
+    const reason = after?.trim();
+    return { kind: "drop", id, ...(reason ? { reason } : {}) };
   }
   return undefined;
 }

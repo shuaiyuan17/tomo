@@ -521,6 +521,7 @@ export class WebChannel implements Channel {
       for (const [at, upload] of claim.files.entries()) {
         if (upload.kind === "file") {
           const ref = at < imageIds.length ? { name: "image", type: upload.image! } : fileRefs[at - imageIds.length];
+          if (ref === undefined) throw new WebError(409, "upload_missing");
           // The browser's type, when it gave one; else the same fallback (flagged unknown) as iMessage's MIME-less files.
           const mimeUnknown = !ref.type.trim();
           const mimeType = mimeUnknown ? FALLBACK_MIME : ref.type.trim();

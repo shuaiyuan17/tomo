@@ -34,10 +34,8 @@ const MODEL_REF_RE = /^([a-z][a-z0-9_-]*)\/([A-Za-z0-9][A-Za-z0-9._:/-]*?)(?:#([
 
 /** `raw` as a `provider/model[#variant]` id, or undefined when it is not one. */
 export function parseModelRef(raw: string): ModelRef | undefined {
-  const match = MODEL_REF_RE.exec(raw);
-  if (!match) return undefined;
-  const [, providerID, modelID, variant] = match;
-  if (modelID.endsWith("/")) return undefined;
+  const [, providerID, modelID, variant] = MODEL_REF_RE.exec(raw) ?? [];
+  if (providerID === undefined || modelID === undefined || modelID.endsWith("/")) return undefined;
   return { providerID, modelID, ...(variant !== undefined ? { variant } : {}) };
 }
 

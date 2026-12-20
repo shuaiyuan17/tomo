@@ -824,10 +824,10 @@ export class PermissionBroker {
     if (text.length > 24) return false;
 
     const t = ownerT("permissions");
-    const revoke = /^revoke\s+(G-[A-Z0-9]{6})$/i.exec(text);
-    if (revoke && !message.isGroup) {
+    const revokeId = /^revoke\s+(G-[A-Z0-9]{6})$/i.exec(text)?.[1];
+    if (revokeId !== undefined && !message.isGroup) {
       channel.forgetMessage?.(message.chatId, message.id);
-      const grantId = revoke[1].toUpperCase();
+      const grantId = revokeId.toUpperCase();
       const done = this.revokeGrant(grantId, channel.name as DecisionChannel);
       await this.say(channel, message.chatId, done === null
         ? t("revokeUnknown", { grant: grantId })
@@ -1019,7 +1019,7 @@ function outcomeText(outcome: PermissionOutcome, r: PendingRequest): string {
       case "denied":
         return `The owner denied ${call}. Nothing was done. Do not ask again for it; tell the group.`;
       case "timed_out":
-        return `${call[0].toUpperCase()}${call.slice(1)} got no answer in time, so nothing was done. Do not ask again right away; say it is not possible for now.`;
+        return `${call.charAt(0).toUpperCase()}${call.slice(1)} got no answer in time, so nothing was done. Do not ask again right away; say it is not possible for now.`;
     }
   }
   const what = `${r.access} access to ${r.path}`;

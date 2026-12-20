@@ -279,13 +279,13 @@ export class TelegramChannel implements Channel {
 
     this.bot.on("message:photo", (ctx) => this.ingest(String(ctx.chat.id), String(ctx.message.message_id), async () => {
       const photos = ctx.message.photo;
-      const largest = photos[photos.length - 1];
+      const largest = photos.at(-1);
       // Anyone on Telegram can message a bot, and the download happens long
       // before the agent's allowlist gets a say. A chat the agent will refuse
       // gets no getFile, no fetch of up to 20 MB, no normalisation and no
       // write to the inbound image store.
       const admitted = this.isAdmitted(String(ctx.chat.id));
-      const image = admitted
+      const image = admitted && largest
         ? await this.downloadPhoto(largest.file_id, String(ctx.chat.id))
         : undefined;
 

@@ -39,8 +39,9 @@ export function writesDb(call: ToolCall, ctx: { cwd: string; dbPath: string }): 
 function sqliteOpensWritable(command: string, family: string[], startCwd: string): boolean {
   for (const { tokens, cwd } of storeCommandSegments(command, startCwd)) {
     const at = commandWordIndex(tokens);
-    if (at === -1) continue;
-    const word = tokens[at].split("/").pop() ?? "";
+    const program = tokens[at];
+    if (program === undefined) continue;
+    const word = program.split("/").pop() ?? "";
     if (!/^sqlite3?$|^litecli$|^sqlite-utils$/.test(word)) continue;
     const args = tokens.slice(at + 1);
     if (args.some((a) => a === "-readonly" || a === "--readonly")) continue;

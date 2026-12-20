@@ -64,8 +64,13 @@ export function scrubDeep<T>(value: T, depth = 0): T {
   }
   // Keys too: a known value can be a key (an env map, a JSON object keyed by token).
   const entries = Object.entries(value as Record<string, unknown>);
-  const next = entries.map(([key, item]) => [scrubKnownSecrets(key), scrubDeep(item, depth + 1)] as const);
-  if (!next.some(([key, item], i) => key !== entries[i][0] || item !== entries[i][1])) return value;
+  let changed = false;
+  const next = entries.map(([key, item]) => {
+    const scrubbed = [scrubKnownSecrets(key), scrubDeep(item, depth + 1)] as const;
+    if (scrubbed[0] !== key || scrubbed[1] !== item) changed = true;
+    return scrubbed;
+  });
+  if (!changed) return value;
   // Two keys can scrub to the same text; keep both rather than drop one.
   const out: Record<string, unknown> = {};
   for (const [key, item] of next) {

@@ -14,7 +14,7 @@ export function stripTrailingNoReply(response: string): { visible: string; hadTr
   let hadTrailingNoReply = false;
 
   while (lines.length > 0) {
-    while (lines.length > 0 && lines[lines.length - 1].trim() === "") lines.pop();
+    while (lines.at(-1)?.trim() === "") lines.pop();
     if (!isSilentReply(lines[lines.length - 1] ?? "")) break;
     lines.pop();
     hadTrailingNoReply = true;

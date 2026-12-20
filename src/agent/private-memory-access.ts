@@ -221,7 +221,8 @@ export function callIsBarredSearch(call: ToolCall, ctx: { cwd: string; barredDir
   if (!spelledPattern) return false;
   if (hasTraversalSegment(spelledPattern)) return true;
   if (call.kind !== "grep" || !isAbsolute(spelledPattern)) return false;
-  const literal = foldPath(spelledPattern.split(/[*?[{]/, 1)[0]);
+  const wildcard = spelledPattern.search(/[*?[{]/);
+  const literal = foldPath(wildcard === -1 ? spelledPattern : spelledPattern.slice(0, wildcard));
   return dirs.some((dir) => isInside(literal, dir) || dir.startsWith(literal));
 }
 

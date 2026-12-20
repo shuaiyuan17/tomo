@@ -1176,19 +1176,19 @@ describe("empty-string env overrides", () => {
 describe("backup", () => {
   it("defaults to no directory and no error", async () => {
     const { config, configIssues } = await load({});
-    expect(config.backup).toEqual({ dir: null, error: null });
+    expect(config.backup).toEqual({ dir: null, error: null, retentionDays: 7 });
     expect(configIssues).toEqual([]);
   });
 
   it("expands ~ in backup.dir", async () => {
     const { config, configIssues } = await load({ backup: { dir: "~/elsewhere/backups" } });
-    expect(config.backup).toEqual({ dir: join(currentHome(), "elsewhere", "backups"), error: null });
+    expect(config.backup).toEqual({ dir: join(currentHome(), "elsewhere", "backups"), error: null, retentionDays: 7 });
     expect(configIssues).toEqual([]);
   });
 
   it("keeps an absolute backup.dir as is", async () => {
     const { config } = await load({ backup: { dir: "/mnt/disk/backups" } });
-    expect(config.backup).toEqual({ dir: "/mnt/disk/backups", error: null });
+    expect(config.backup).toEqual({ dir: "/mnt/disk/backups", error: null, retentionDays: 7 });
   });
 
   it("does not let a config.json that cannot be read stand for an unset backup.dir", async () => {
@@ -1208,9 +1208,12 @@ describe("backup", () => {
       vi.resetModules();
       vi.stubEnv("HOME", home);
       vi.stubEnv("TOMO_HOME", undefined as unknown as string);
-      const { config } = await import("../src/config.js");
+      const { config, configIssues, configFileUnreadable } = await import("../src/config.js");
       expect(config.backup.dir).toBeNull();
       expect(config.backup.error).toContain("dangling symlink");
+      // Nor the daemon start on defaults: it is an issue, and a retryable one.
+      expect(configIssues.join("\n")).toContain("dangling symlink");
+      expect(configFileUnreadable()).toBe(true);
 
       // And when the dangling link is a directory on the way, not the file.
       rmSync(join(home, ".tomo"), { recursive: true });
@@ -1222,6 +1225,22 @@ describe("backup", () => {
     } finally {
       vi.unstubAllEnvs();
       rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  it.skipIf(process.getuid?.() === 0)("does not read a config.json behind a folder it may not enter as no file", async () => {
+    const { chmodSync } = await import("node:fs");
+    await load({ model: "claude-sonnet-5" });
+    const tomoDir = join(currentHome(), ".tomo");
+    // A fresh load against the same home, with ~/.tomo untraversable.
+    chmodSync(tomoDir, 0o000);
+    try {
+      vi.resetModules();
+      const { config, configIssues } = await import("../src/config.js");
+      expect(configIssues.join("\n")).toMatch(/config\.json could not be read: .*EACCES/);
+      expect(config.backup.error).toContain("EACCES");
+    } finally {
+      chmodSync(tomoDir, 0o700);
     }
   });
 
@@ -1241,6 +1260,36 @@ describe("backup", () => {
     expect(config.backup.dir).toBeNull();
     expect(config.backup.error).toMatch(/^backup/);
     expect(configIssues.join("\n")).toContain("backup");
+  });
+
+  it.each<[string, Record<string, unknown> | undefined, Record<string, string>, number]>([
+    ["from TOMO_BACKUP_RETENTION_DAYS", undefined, { TOMO_BACKUP_RETENTION_DAYS: "14" }, 14],
+    ["from backup.retentionDays", { backup: { retentionDays: 30 } }, {}, 30],
+    ["with the variable over the file", { backup: { retentionDays: 30 } }, { TOMO_BACKUP_RETENTION_DAYS: "3" }, 3],
+    ["at either bound", undefined, { TOMO_BACKUP_RETENTION_DAYS: "3650" }, 3650],
+    // `export TOMO_BACKUP_RETENTION_DAYS=` is how a shell profile most often unsets it.
+    ["unset by a blank variable", undefined, { TOMO_BACKUP_RETENTION_DAYS: "" }, 7],
+  ])("takes the retention window %s", async (_title, file, env, days) => {
+    const { config, configIssues } = await load(file, env);
+    expect(config.backup.retentionDays).toBe(days);
+    expect(configIssues).toEqual([]);
+  });
+
+  it.each([
+    // Number("7d") is NaN: every `date < NaN` is false, so nothing would ever be pruned.
+    ["a typo with a unit", "7d"],
+    ["words", "a week"],
+    // 0 puts the cutoff at now; the backup just made is minute-granular and so older.
+    ["zero, which would delete the backup it just made", "0"],
+    ["negative", "-1"],
+    // A units mix-up or a stray zero stops pruning as silently as NaN.
+    ["past any plausible policy", "3651"],
+    ["a week in milliseconds", "604800000"],
+  ])("refuses %s (%j) as a config issue and keeps the default", async (_title, raw) => {
+    const { config, configIssues } = await load(undefined, { TOMO_BACKUP_RETENTION_DAYS: raw });
+    expect(config.backup).toEqual({ dir: null, error: null, retentionDays: 7 });
+    expect(configIssues).toHaveLength(1);
+    expect(configIssues[0]).toContain("TOMO_BACKUP_RETENTION_DAYS");
   });
 });
 

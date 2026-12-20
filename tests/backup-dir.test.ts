@@ -19,14 +19,11 @@ import { runBackupCommand } from "./helpers/backup-cli.js";
 const paths = vi.hoisted(() => {
   const home = `/tmp/tomo-backup-dir-${process.pid}`;
   const originalHome = process.env.HOME;
-  const originalRetention = process.env.TOMO_BACKUP_RETENTION_DAYS;
   process.env.HOME = home;
-  delete process.env.TOMO_BACKUP_RETENTION_DAYS;
   const tomoHome = `${home}/.tomo`;
   return {
     home,
     originalHome,
-    originalRetention,
     defaultBackups: `${home}/Backups/tomo`,
     tomoHome,
     /** What the config mock answers for `config.backup`; set per test. */
@@ -48,7 +45,7 @@ vi.mock("../src/config.js", () => ({
     sessionsDir: join(paths.tomoHome, "data", "sessions"),
     sdkSessionsDir: join(paths.tomoHome, "sdk-sessions"),
     dbPath: join(paths.tomoHome, "data", "tomo.db"),
-    get backup() { return paths.backup; },
+    get backup() { return { ...paths.backup, retentionDays: 7 }; },
     diskGuard: { enabled: false, lowFreeGB: 8, criticalFreeGB: 3, checkMinutes: 5, path: null },
   },
   CONFIG_PATH: join(paths.tomoHome, "config.json"),
@@ -75,7 +72,6 @@ afterAll(() => {
   rmSync(paths.home, { recursive: true, force: true });
   if (paths.originalHome === undefined) delete process.env.HOME;
   else process.env.HOME = paths.originalHome;
-  if (paths.originalRetention !== undefined) process.env.TOMO_BACKUP_RETENTION_DAYS = paths.originalRetention;
 });
 
 beforeEach(() => {

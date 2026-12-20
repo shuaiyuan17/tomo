@@ -61,15 +61,18 @@ function isExpired(request: RestartRequest, now: number): boolean {
   return now - requestedAt >= RESTART_REQUEST_TTL_MS;
 }
 
-/** Anything unreadable or malformed is null. */
-function readRequest(path: string): RestartRequest | null {
+/**
+ * "unreadable" (gone, a permission, a directory) is left where it is: it may
+ * be a request someone is still waiting on, so it is never removed as malformed.
+ */
+function readRequest(path: string): RestartRequest | "malformed" | "unreadable" {
   let raw: string;
   try {
     raw = readFileSync(path, "utf-8");
   } catch {
-    return null;
+    return "unreadable";
   }
-  return parseRequest(raw);
+  return parseRequest(raw) ?? "malformed";
 }
 
 function parseRequest(raw: string): RestartRequest | null {
@@ -143,7 +146,8 @@ export function sweepStaleRestartRequests(
   for (const name of listRequestFiles(requestDir)) {
     const path = join(requestDir, name);
     const request = readRequest(path);
-    if (!request) {
+    if (request === "unreadable") continue;
+    if (request === "malformed") {
       if (discard(path, { reason: "malformed" }, onDiscard)) removed += 1;
       continue;
     }
@@ -181,7 +185,8 @@ function claimForSession(
   for (const name of listRequestFiles(requestDir)) {
     const path = join(requestDir, name);
     const request = readRequest(path);
-    if (!request) {
+    if (request === "unreadable") continue;
+    if (request === "malformed") {
       discard(path, { reason: "malformed" }, onDiscard);
       continue;
     }

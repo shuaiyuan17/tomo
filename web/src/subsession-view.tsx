@@ -6,7 +6,7 @@ import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger, Reveal } from "@/components/ui/collapsible";
-import { api, ApiError } from "./api.js";
+import { api, ApiError, SUBSESSION_GROUPS } from "./api.js";
 import { Text } from "./markdown.js";
 import { PullRequestRow } from "./pull-requests.js";
 import { ModelBadge } from "./model-badge.js";
@@ -60,7 +60,7 @@ export function SubsessionView({ summary, revision, onBack, send, done, work }: 
   useEffect(() => {
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
-    void api<WebSubsessionDetail>(`/subsessions/${encodeURIComponent(id)}`, { signal: controller.signal }).then((value) => { setDetail(value); setStatus("ready"); },
+    void api<WebSubsessionDetail>(`/subsessions/${encodeURIComponent(id)}?${SUBSESSION_GROUPS}`, { signal: controller.signal }).then((value) => { setDetail(value); setStatus("ready"); },
       (error: unknown) => {
         if (controller.signal.aborted) return;
         // Only a 404 means the task is gone; anything else (the table unreadable for a moment, the network) is read again.
@@ -159,7 +159,7 @@ export function SubsessionView({ summary, revision, onBack, send, done, work }: 
         <Checkpoint text={progress.checkpoint} />
       </div> : undefined} />
     {status === "gone" && detail && <p role="status" className="m-0 mx-2.5 mb-2 text-[11.5px] text-muted-foreground">{t("subsession.gone")}</p>}
-    {send && <SubsessionComposer id={id} writable={writable} ended={!shown.writable} onSend={(text) => deliver({ requestId: crypto.randomUUID(), text, state: "sending" })} />}
+    {send && <SubsessionComposer id={id} writable={writable} ended={!shown.writable} group={shown.group ? subsessionGroupName(shown.group) : undefined} onSend={(text) => deliver({ requestId: crypto.randomUUID(), text, state: "sending" })} />}
   </section>;
 }
 
@@ -429,7 +429,9 @@ function fitSubsessionComposer(element: HTMLTextAreaElement | null) {
 }
 
 /** A small composer, the DM's in miniature: Enter sends (IME-safe), Shift+Enter breaks the line. */
-function SubsessionComposer({ id, writable, ended, onSend }: { id: string; writable: boolean; ended: boolean; onSend: (text: string) => void }) {
+function SubsessionComposer({ id, writable, ended, group, onSend }: { id: string; writable: boolean; ended: boolean;
+  /** A group's task: that group's name. What the owner writes reaches the group's conversation too (the task's conversation is shown there). */
+  group?: string; onSend: (text: string) => void }) {
   const { t } = useTranslation("tasks");
   const [draft, setDraft] = useState("");
   const ime = useRef(createCompositionGuard());
@@ -459,9 +461,10 @@ function SubsessionComposer({ id, writable, ended, onSend }: { id: string; writa
   };
   return <div className="px-2.5 pt-1">
     {ended && <p role="status" className="m-0 mb-1.5 text-[11px] text-muted-foreground">{t("subsession.ended")}</p>}
+    {!ended && group !== undefined && <p id={`subsession-group-note-${id}`} data-testid="subsession-group-note" className="m-0 mb-1.5 text-[11px] text-muted-foreground [overflow-wrap:anywhere]">{t("subsession.groupSees", { group })}</p>}
     <form onSubmit={submit} className={COMPOSER_FORM}>
       <label className="sr-only" htmlFor={`subsession-message-${id}`}>{t("subsession.label", { id })}</label>
-      <Textarea ref={input} id={`subsession-message-${id}`} data-testid="subsession-input" value={draft} maxLength={16_000} rows={1} disabled={!writable}
+      <Textarea ref={input} id={`subsession-message-${id}`} data-testid="subsession-input" aria-describedby={!ended && group !== undefined ? `subsession-group-note-${id}` : undefined} value={draft} maxLength={16_000} rows={1} disabled={!writable}
         placeholder={t("subsession.placeholder", { id })}
         className={cn(COMPOSER_FIELD, "max-h-40 pr-2 py-[7px] text-[13.5px] leading-[22px] disabled:opacity-70 md:text-[13.5px]")}
         onChange={(e) => setDraft(e.target.value)} onCompositionStart={() => ime.current.start()} onCompositionEnd={() => ime.current.end()}

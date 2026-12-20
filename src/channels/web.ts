@@ -72,16 +72,18 @@ export interface WebPermissionAccess {
 }
 
 /** The owner's own scope only. `message` is the owner writing to one, as `/s <id> <text>` does. */
+/** `groups`: the client asked for groups' tasks too (`?groups=1`); without it, a group's task is unknown. */
+export interface WebSubsessionScope { groups?: boolean }
 export interface WebSubsessionAccess {
   /** The rail's list; with `query`, the tasks matching it (older ones included). */
-  list(query?: string): WebSubsessionList;
+  list(query?: string, scope?: WebSubsessionScope): WebSubsessionList;
   /** undefined: no such task the owner may see; null: the task table cannot be read right now. */
-  get(id: string): WebSubsessionDetail | undefined | null;
-  message(id: string, text: string, requestId: string):
+  get(id: string, scope?: WebSubsessionScope): WebSubsessionDetail | undefined | null;
+  message(id: string, text: string, requestId: string, scope?: WebSubsessionScope):
     | { ok: true; duplicate: boolean; task: WebSubsession }
     | { ok: false; reason: "unknown" | "ended" | "full" | "unreadable" | "secret" | "unchecked" };
   /** The owner did what report `report` asked: exactly `/s <id> done <report>` (SubsessionService.markDone). */
-  done(id: string, report: number):
+  done(id: string, report: number, scope?: WebSubsessionScope):
     | { ok: true; task: WebSubsession }
     | { ok: false; reason: "unknown" | "nothing" | "newer" | "unreadable" };
   /**
@@ -751,16 +753,16 @@ export class WebChannel implements Channel {
   }
 
   /** The owner's sub-sessions for the Tasks rail; with `query`, those matching it. */
-  subsessionList(query?: string): WebSubsessionList {
+  subsessionList(query?: string, scope: WebSubsessionScope = {}): WebSubsessionList {
     if (!this.subsessionAccess || !this.ownerId) return { available: false, tasks: [] };
-    return this.subsessionAccess.list(query);
+    return this.subsessionAccess.list(query, scope);
   }
 
   /** One of the owner's sub-sessions, opened: its brief, conversation and report. */
-  subsession(id: string): WebSubsessionDetail {
+  subsession(id: string, scope: WebSubsessionScope = {}): WebSubsessionDetail {
     if (!this.subsessionAccess) throw new WebError(503, "subsessions_unavailable");
     if (!this.ownerId) throw new WebError(409, "owner_setup_required");
-    const detail = this.subsessionAccess.get(id);
+    const detail = this.subsessionAccess.get(id, scope);
     if (detail === null) throw new WebError(503, "subsessions_unavailable");
     if (!detail) throw new WebError(404, "subsession_not_found");
     return detail;
@@ -771,21 +773,21 @@ export class WebChannel implements Channel {
    * DM owns. No receipt: the task table records it durably (dropping a
    * repeated request id) before this returns.
    */
-  messageSubsession(id: string, input: SubsessionMessageInput): WebSubsessionMessageResult {
+  messageSubsession(id: string, input: SubsessionMessageInput, scope: WebSubsessionScope = {}): WebSubsessionMessageResult {
     if (this.closed || this.tornDown) throw new WebError(503, "ingress_closed");
     if (!this.subsessionAccess) throw new WebError(503, "subsessions_unavailable");
     if (!this.ownerId || !this.owner) throw new WebError(409, "owner_setup_required");
-    const result = this.subsessionAccess.message(id, input.text, input.requestId);
+    const result = this.subsessionAccess.message(id, input.text, input.requestId, scope);
     if (!result.ok) { const [status, code] = SUBSESSION_REFUSAL[result.reason]; throw new WebError(status, code); }
     return { status: result.duplicate ? "duplicate" : "delivered", task: result.task };
   }
 
   /** As `/s <id> done <report>`. `report` is the one whose ask the page showed, so a newer ask is never cleared. */
-  markSubsessionDone(id: string, input: SubsessionDoneInput): WebSubsessionDoneResult {
+  markSubsessionDone(id: string, input: SubsessionDoneInput, scope: WebSubsessionScope = {}): WebSubsessionDoneResult {
     if (this.closed || this.tornDown) throw new WebError(503, "ingress_closed");
     if (!this.subsessionAccess) throw new WebError(503, "subsessions_unavailable");
     if (!this.ownerId || !this.owner) throw new WebError(409, "owner_setup_required");
-    const result = this.subsessionAccess.done(id, input.report);
+    const result = this.subsessionAccess.done(id, input.report, scope);
     if (!result.ok) { const [status, code] = SUBSESSION_DONE_REFUSAL[result.reason]; throw new WebError(status, code); }
     return { task: result.task };
   }

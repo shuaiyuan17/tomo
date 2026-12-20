@@ -98,15 +98,15 @@ export async function answerRpc(channel: WebChannel, options: WebSupervisorOptio
   }
   if (input.method === "model") return channel.model(input.sessionId);
   if (input.method === "voice") return channel.voiceSettings();
-  if (input.method === "subsessions") { options.subsessionsViewed?.(); return channel.subsessionList(input.query); }
-  if (input.method === "subsession") { options.subsessionsViewed?.(); return channel.subsession(input.id); }
+  if (input.method === "subsessions") { options.subsessionsViewed?.(); return channel.subsessionList(input.query, input.groups ? { groups: true } : {}); }
+  if (input.method === "subsession") { options.subsessionsViewed?.(); return channel.subsession(input.id, input.groups ? { groups: true } : {}); }
   if (input.method === "subsession-message") {
     if (input.epoch !== channel.events.epoch) throw new WebError(409, "epoch_changed");
-    return channel.messageSubsession(input.id, input.input);
+    return channel.messageSubsession(input.id, input.input, input.groups ? { groups: true } : {});
   }
   if (input.method === "subsession-done") {
     if (input.epoch !== channel.events.epoch) throw new WebError(409, "epoch_changed");
-    return channel.markSubsessionDone(input.id, input.input);
+    return channel.markSubsessionDone(input.id, input.input, input.groups ? { groups: true } : {});
   }
   if (input.method === "home") return channel.home();
   if (input.method === "home-snapshot") {

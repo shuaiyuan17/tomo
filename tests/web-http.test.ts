@@ -59,10 +59,10 @@ beforeEach(async () => {
       if (input.method === "usage") return channel.usage(input.refresh);
       if (input.method === "voice") return channel.voiceSettings();
       if (input.method === "voice-language") return channel.setVoiceLanguage(input.language);
-      if (input.method === "subsessions") return channel.subsessionList(input.query);
-      if (input.method === "subsession") return channel.subsession(input.id);
-      if (input.method === "subsession-message") return channel.messageSubsession(input.id, input.input);
-      if (input.method === "subsession-done") return channel.markSubsessionDone(input.id, input.input);
+      if (input.method === "subsessions") return channel.subsessionList(input.query, input.groups ? { groups: true } : {});
+      if (input.method === "subsession") return channel.subsession(input.id, input.groups ? { groups: true } : {});
+      if (input.method === "subsession-message") return channel.messageSubsession(input.id, input.input, input.groups ? { groups: true } : {});
+      if (input.method === "subsession-done") return channel.markSubsessionDone(input.id, input.input, input.groups ? { groups: true } : {});
       snapshots++;
       return { snapshot: channel.snapshot(), replay: input.method === "snapshot" && input.cursor ? channel.events.after(input.cursor) : null };
     } });
@@ -450,9 +450,10 @@ describe("local HTTP boundary", () => {
   });
   it("the owner writes to a sub-session through its own route; groups stay read-only", async () => {
     const task = { id: "s1", title: "T", status: "waiting" as const, waitingOn: "owner" as const, working: false, createdAt: 1, lastActivityAt: 1, activeMs: 0, revision: 1, writable: true };
-    const message = vi.fn((_id: string, _text: string, _requestId: string) => ({ ok: true as const, duplicate: false, task }));
-    const get = vi.fn((id: string) => id === "s1" ? { ...task, brief: "b", conversation: [] } : undefined);
-    (channel as unknown as { subsessionAccess: unknown }).subsessionAccess = { list: (query?: string) => ({ available: true, tasks: query === undefined || query === "waiting" ? [task] : [] }), get, message };
+    const message = vi.fn((_id: string, _text: string, _requestId: string, _scope?: { groups?: boolean }) => ({ ok: true as const, duplicate: false, task }));
+    const get = vi.fn((id: string, _scope?: { groups?: boolean }) => id === "s1" ? { ...task, brief: "b", conversation: [] } : undefined);
+    const list = vi.fn((query?: string, _scope?: { groups?: boolean }) => ({ available: true, tasks: query === undefined || query === "waiting" ? [task] : [] }));
+    (channel as unknown as { subsessionAccess: unknown }).subsessionAccess = { list, get, message };
     expect(JSON.parse((await call("/api/v1/subsessions")).text)).toEqual({ available: true, tasks: [task] });
     // `?q=` is a search, answered by the daemon; an empty one is the plain list.
     expect(JSON.parse((await call("/api/v1/subsessions?q=%20waiting%20")).text)).toEqual({ available: true, tasks: [task] });
@@ -460,6 +461,15 @@ describe("local HTTP boundary", () => {
     expect(JSON.parse((await call("/api/v1/subsessions?q=")).text)).toEqual({ available: true, tasks: [task] });
     expect(JSON.parse((await call("/api/v1/subsessions/s1")).text)).toMatchObject({ id: "s1", brief: "b" });
     expect((await call("/api/v1/subsessions/s2")).status).toBe(404);
+    // Groups' tasks only for a client that asks for them (`?groups=1`); any other value, or none, is the owner's own only.
+    expect(list.mock.calls.map(([, scope]) => scope)).toEqual([{}, {}, {}, {}]);
+    await call("/api/v1/subsessions?groups=1");
+    await call("/api/v1/subsessions?q=waiting&groups=1");
+    await call("/api/v1/subsessions?groups=true");
+    expect(list.mock.calls.slice(4)).toEqual([[undefined, { groups: true }], ["waiting", { groups: true }], [undefined, {}]]);
+    expect(get.mock.calls.map(([, scope]) => scope)).toEqual([{}, {}]);
+    await call("/api/v1/subsessions/s1?groups=1");
+    expect(get).toHaveBeenLastCalledWith("s1", { groups: true });
     for (const bad of ["dm:owner", "task:s1", "s0", "..%2Fs1"]) expect((await call(`/api/v1/subsessions/${bad}`)).status).toBe(404);
     const post = (path: string, body: unknown) => web.send("POST", `/api/v1/subsessions/${path}/messages`, body);
     const requestId = randomUUID();
@@ -469,7 +479,9 @@ describe("local HTTP boundary", () => {
     const ok = await post("s1", { requestId, text: "use plan B" });
     expect(ok.status).toBe(200);
     expect(JSON.parse(ok.text)).toEqual({ status: "delivered", task });
-    expect(message).toHaveBeenCalledWith("s1", "use plan B", requestId);
+    expect(message).toHaveBeenCalledWith("s1", "use plan B", requestId, {});
+    await web.send("POST", "/api/v1/subsessions/s1/messages?groups=1", { requestId: randomUUID(), text: "again" });
+    expect(message).toHaveBeenLastCalledWith("s1", "again", expect.any(String), { groups: true });
     // Nothing went through the DM's ingress, and a group is still not writable through /messages.
     expect(handoff).not.toHaveBeenCalled();
     const group = bootstrap.sessions.find((s) => s.id !== bootstrap.ownerId)!;
@@ -478,7 +490,7 @@ describe("local HTTP boundary", () => {
   });
   it("the owner's Done on a sub-session names the report it answers, through its own route", async () => {
     const task = { id: "s1", title: "T", status: "finished" as const, working: false, createdAt: 1, lastActivityAt: 1, activeMs: 0, revision: 2, writable: true };
-    const done = vi.fn((_id: string, _report: number) => ({ ok: true as const, task }));
+    const done = vi.fn((_id: string, _report: number, _scope?: { groups?: boolean }) => ({ ok: true as const, task }));
     (channel as unknown as { subsessionAccess: unknown }).subsessionAccess = { list: () => ({ available: true, tasks: [task] }), get: () => undefined, message: vi.fn(), done };
     const post = (path: string, body: unknown) => web.send("POST", `/api/v1/subsessions/${path}/done`, body);
     for (const bad of [{}, { report: 0 }, { report: "2" }, { report: 2, extra: 1 }]) expect((await post("s1", bad)).status).toBe(400);
@@ -487,7 +499,9 @@ describe("local HTTP boundary", () => {
     const ok = await post("s1", { report: 2 });
     expect(ok.status).toBe(200);
     expect(JSON.parse(ok.text)).toEqual({ task });
-    expect(done).toHaveBeenCalledWith("s1", 2);
+    expect(done).toHaveBeenCalledWith("s1", 2, {});
+    expect((await web.send("POST", "/api/v1/subsessions/s1/done?groups=1", { report: 2 })).status).toBe(200);
+    expect(done).toHaveBeenLastCalledWith("s1", 2, { groups: true });
     expect(handoff).not.toHaveBeenCalled();
     done.mockReturnValueOnce({ ok: false, reason: "newer" } as never);
     const newer = await post("s1", { report: 1 });

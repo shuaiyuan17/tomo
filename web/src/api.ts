@@ -79,14 +79,17 @@ export function taskAction(sessionId: string, taskId: string, action: TaskAction
   return mutate<WebTaskActionResult>(`/sessions/${sessionId}/tasks/${encodeURIComponent(taskId)}/${action}`, "POST", {}, bootstrap, refresh);
 }
 
+/** Asks for the groups' sub-sessions too: this page shows which group each is in (`WebSubsession.group`). */
+export const SUBSESSION_GROUPS = "groups=1";
+
 /** The owner writes to one of their sub-sessions (the same as `/s <id> <text>`). */
 export function messageSubsession(id: string, input: SubsessionMessageInput, bootstrap: WebBootstrap, refresh: () => Promise<WebBootstrap>): Promise<WebSubsessionMessageResult> {
-  return mutate<WebSubsessionMessageResult>(`/subsessions/${encodeURIComponent(id)}/messages`, "POST", input, bootstrap, refresh);
+  return mutate<WebSubsessionMessageResult>(`/subsessions/${encodeURIComponent(id)}/messages?${SUBSESSION_GROUPS}`, "POST", input, bootstrap, refresh);
 }
 
 /** The owner did what a finished task's report asked (the same as `/s <id> done <report>`). */
 export function markSubsessionDone(id: string, input: SubsessionDoneInput, bootstrap: WebBootstrap, refresh: () => Promise<WebBootstrap>): Promise<WebSubsessionDoneResult> {
-  return mutate<WebSubsessionDoneResult>(`/subsessions/${encodeURIComponent(id)}/done`, "POST", input, bootstrap, refresh);
+  return mutate<WebSubsessionDoneResult>(`/subsessions/${encodeURIComponent(id)}/done?${SUBSESSION_GROUPS}`, "POST", input, bootstrap, refresh);
 }
 
 export function requestCompact(bootstrap: WebBootstrap, refresh: () => Promise<WebBootstrap>): Promise<WebCompactResult> {

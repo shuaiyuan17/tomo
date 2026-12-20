@@ -1182,12 +1182,12 @@ export const rpcSchema = z.discriminatedUnion("method", [
   /** The permission card's answer, for the permission broker. */
   z.object({ method: z.literal("permission-decide"), epoch: z.uuid(), id: z.uuid(), decision: permissionDecisionSchema.shape.decision }).strict(),
   /** The owner's sub-sessions, for the Tasks rail; with `query`, those matching it instead (older ones included). */
-  z.object({ method: z.literal("subsessions"), query: z.string().max(SEARCH_QUERY_MAX).optional() }).strict(),
+  z.object({ method: z.literal("subsessions"), query: z.string().max(SEARCH_QUERY_MAX).optional(), groups: z.literal(true).optional() }).strict(),
   /** One of the owner's sub-sessions, with its conversation. */
-  z.object({ method: z.literal("subsession"), id: z.string().regex(SUBSESSION_ID) }).strict(),
+  z.object({ method: z.literal("subsession"), id: z.string().regex(SUBSESSION_ID), groups: z.literal(true).optional() }).strict(),
   /** The owner writes to one of their sub-sessions (task: keys only; groups stay read-only). */
-  z.object({ method: z.literal("subsession-message"), epoch: z.uuid(), id: z.string().regex(SUBSESSION_ID), input: subsessionMessageSchema }).strict(),
-  z.object({ method: z.literal("subsession-done"), epoch: z.uuid(), id: z.string().regex(SUBSESSION_ID), input: subsessionDoneSchema }).strict(),
+  z.object({ method: z.literal("subsession-message"), epoch: z.uuid(), id: z.string().regex(SUBSESSION_ID), input: subsessionMessageSchema, groups: z.literal(true).optional() }).strict(),
+  z.object({ method: z.literal("subsession-done"), epoch: z.uuid(), id: z.string().regex(SUBSESSION_ID), input: subsessionDoneSchema, groups: z.literal(true).optional() }).strict(),
   /** Revoke a group's Always allow, for the permission broker. */
   z.object({ method: z.literal("permission-revoke"), epoch: z.uuid(), grantId: permissionRevokeSchema.shape.grantId }).strict(),
 ]);

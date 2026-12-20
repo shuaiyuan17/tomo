@@ -10,6 +10,9 @@ import { Agent, MockChannel, installAgentTestHooks, mockConfig, mockSdk, resetCo
 
 installAgentTestHooks();
 
+/** As a client that knows groups' tasks asks (`?groups=1`). */
+const G = { groups: true };
+
 /**
  * Agent.webSubsessions: what the web UI may see of the owner's sub-sessions
  * and how it writes to one. The owner's own scope only; a write is exactly
@@ -47,11 +50,17 @@ describe("the web's access to sub-sessions", () => {
     const web = agent.webSubsessions()!;
     await waitFor(() => expect(web.list().tasks.find((t) => t.id === "s1")?.working).toBe(true));
     const group = { sessionId: webSessionId("telegram:-100"), title: "Book club" };
-    expect(web.list()).toMatchObject({ available: true, tasks: [{ id: "s1", title: "Mine", status: "active" }, { id: "s2", title: "A group's", group }] });
-    expect(web.list().tasks.map((t) => t.id)).toEqual(["s1", "s2"]);
-    expect(web.list().tasks[0]).not.toHaveProperty("group");
-    expect(web.get("s2")).toMatchObject({ id: "s2", brief: "Do theirs.", group });
-    expect(web.get("s3")).toBeUndefined();
+    // A client that did not ask for groups' tasks (an older one, which would take them for the owner's) sees none of them.
+    expect(web.list().tasks.map((t) => t.id)).toEqual(["s1"]);
+    expect(web.list("theirs").tasks).toEqual([]);
+    expect(web.get("s2")).toBeUndefined();
+    expect(web.message("s2", "private words", randomUUID())).toEqual({ ok: false, reason: "unknown" });
+    expect(agent.subsessions!.get("s2")!.conversation).toHaveLength(0);
+    expect(web.list(undefined, G)).toMatchObject({ available: true, tasks: [{ id: "s1", title: "Mine", status: "active" }, { id: "s2", title: "A group's", group }] });
+    expect(web.list(undefined, G).tasks.map((t) => t.id)).toEqual(["s1", "s2"]);
+    expect(web.list(undefined, G).tasks[0]).not.toHaveProperty("group");
+    expect(web.get("s2", G)).toMatchObject({ id: "s2", brief: "Do theirs.", group });
+    expect(web.get("s3", G)).toBeUndefined();
     // Whose subagents the browser may be shown: the tasks of the conversation that is both the one it shows and the one listed here.
     expect(web.owns!("s1", "dm:alex")).toBe(true);
     expect(web.owns!("s2", "dm:alex")).toBe(false);
@@ -59,10 +68,10 @@ describe("the web's access to sub-sessions", () => {
     expect(web.owns!("s1", "telegram:12345")).toBe(false);
     expect(web.get("s1")).toMatchObject({ id: "s1", brief: "Do mine.", conversation: [] });
     // A search covers the groups' tasks too (by the brief, or the group's name), never another conversation's.
-    expect(web.list("do MINE").tasks.map((t) => t.id)).toEqual(["s1"]);
-    expect(web.list("theirs").tasks.map((t) => t.id)).toEqual(["s2"]);
-    expect(web.list("book club").tasks.map((t) => t.id)).toEqual(["s2"]);
-    expect(web.list("someone").tasks).toEqual([]);
+    expect(web.list("do MINE", G).tasks.map((t) => t.id)).toEqual(["s1"]);
+    expect(web.list("theirs", G).tasks.map((t) => t.id)).toEqual(["s2"]);
+    expect(web.list("book club", G).tasks.map((t) => t.id)).toEqual(["s2"]);
+    expect(web.list("someone", G).tasks).toEqual([]);
     expect(web.list("nothing like it")).toEqual({ available: true, searched: true, tasks: [] });
     expect(web.list()).not.toHaveProperty("searched");
 
@@ -74,11 +83,15 @@ describe("the web's access to sub-sessions", () => {
     expect(web.message("s1", "use plan B", requestId)).toMatchObject({ ok: true, duplicate: true });
     expect(agent.subsessions!.get("s1")!.conversation).toHaveLength(1);
     // A group's task takes the owner's word as theirs, the way their own task does; it stays the group's.
-    expect(web.message("s2", "go ahead", randomUUID())).toMatchObject({ ok: true, duplicate: false, task: { id: "s2", group } });
+    expect(web.message("s2", "go ahead", randomUUID(), G)).toMatchObject({ ok: true, duplicate: false, task: { id: "s2", group } });
     expect(agent.subsessions!.get("s2")).toMatchObject({ parentKey: "telegram:-100", conversation: [{ from: "owner", kind: "message", text: "go ahead" }] });
     expect(agent.subsessions!.get("s2")!.pendingInput.at(-1)).toMatchObject({ from: "owner", words: "go ahead", source: "panel" });
+    // What the owner wrote to the group's task is shown in the group's conversation (the mirror), never in their own DM.
+    expect(agent.subsessions!.hasUnseenOwnerWords("telegram:-100")).toBe(true);
+    expect(agent.subsessions!.mirrorNote("telegram:-100")?.text).toContain("go ahead");
+    expect(agent.subsessions!.mirrorNote("dm:alex")?.text ?? "").not.toContain("go ahead");
     // Any other conversation's task cannot be written from the web.
-    expect(web.message("s3", "hijack", randomUUID())).toEqual({ ok: false, reason: "unknown" });
+    expect(web.message("s3", "hijack", randomUUID(), G)).toEqual({ ok: false, reason: "unknown" });
     expect(agent.subsessions!.get("s3")!.conversation).toHaveLength(0);
     await agent.stop();
   });
@@ -99,8 +112,8 @@ describe("the web's access to sub-sessions", () => {
     // The group's session has taken the question into a turn (it may be asking the group now).
     await waitFor(() => expect(notes.hasNote("telegram:-100", isQuestion) && !notes.peekNotes("telegram:-100").some(isQuestion)).toBe(true));
     const web = agent.webSubsessions()!;
-    expect(web.list().tasks[0]).toMatchObject({ id: "s1", status: "waiting", waitingOn: "owner", ask: "Which venue?", group: { sessionId: expect.any(String) } });
-    expect(web.message("s1", "The library", randomUUID())).toMatchObject({ ok: true });
+    expect(web.list(undefined, G).tasks[0]).toMatchObject({ id: "s1", status: "waiting", waitingOn: "owner", ask: "Which venue?", group: { sessionId: expect.any(String) } });
+    expect(web.message("s1", "The library", randomUUID(), G)).toMatchObject({ ok: true });
     const answered = agent.subsessions!.get("s1")!;
     expect(answered.askViaMain).toBeUndefined();
     expect(answered.waitingOn).toBeUndefined();
@@ -110,6 +123,25 @@ describe("the web's access to sub-sessions", () => {
     expect(retracts).toHaveLength(1);
     expect(retracts[0]).toContain("no longer waits on its question (the owner wrote to it directly)");
     expect(notes.peekNotes("dm:alex").some((n) => n.includes("s1"))).toBe(false);
+    await agent.stop();
+  });
+
+  it("takes back a group task's question the group has not read yet when the owner answers it from the panel", async () => {
+    const agent = await boot();
+    // The group's session does not get to read the question first.
+    (agent as unknown as { wakes: { message: (key: string) => void } }).wakes.message = () => {};
+    agent.subsessions!.spawn("telegram:-100", { title: "A group's", brief: "b" });
+    await waitFor(() => expect(agent.subsessions!.get("s1")?.status).toBe("active"));
+    expect(await agent.subsessions!.ask("task:s1", "Which venue?")).toMatchObject({ ok: true });
+    const note = agent.subsessions!.get("s1")!.askViaMain!.note!;
+    const notes = (agent as unknown as { pendingNotesQueue: { peekNotes: (key: string) => string[] } }).pendingNotesQueue;
+    const { messageNoteNameOf } = await import("../src/agent/subsessions/notes.js");
+    const named = (key: string) => notes.peekNotes(key).map((n) => messageNoteNameOf(n));
+    expect(named("telegram:-100")).toContain(note);
+    expect(agent.webSubsessions()!.message("s1", "The library", randomUUID(), G)).toMatchObject({ ok: true });
+    // Withdrawn unread: nothing is left for the group to put to anyone, and nothing to retract.
+    expect(named("telegram:-100").filter((n) => n?.startsWith("s1:"))).toEqual([]);
+    expect(named("dm:alex").filter((n) => n?.startsWith("s1:"))).toEqual([]);
     await agent.stop();
   });
 
@@ -190,13 +222,13 @@ describe("the web's access to sub-sessions", () => {
     result("task:s2", "gh pr create --fill", url(3));
     result("dm:alex", "gh pr create --fill", url(4));
     const web = agent.webSubsessions()!;
-    expect(web.list().tasks.map((t) => [t.id, t.pullRequests])).toEqual([["s1", [{ url: url(1), provider: "github", number: 1 }]], ["s2", [{ url: url(3), provider: "github", number: 3 }]]]);
+    expect(web.list(undefined, G).tasks.map((t) => [t.id, t.pullRequests])).toEqual([["s1", [{ url: url(1), provider: "github", number: 1 }]], ["s2", [{ url: url(3), provider: "github", number: 3 }]]]);
     agent.subsessionsViewed();
     const full = { url: url(1), provider: "github", number: 1, state: "open", ci: "passed", title: "OTHER PEOPLE'S WORDS", additions: 1, deletions: 2 };
     await waitFor(() => expect(web.list().tasks[0].pullRequests).toEqual([full]));
     expect(web.get("s1")!.pullRequests).toEqual([full]);
     // The owner sees the group's task with its link, but only the owner's own tasks are asked about.
-    expect(web.get("s2")!.pullRequests).toEqual([{ url: url(3), provider: "github", number: 3 }]);
+    expect(web.get("s2", G)!.pullRequests).toEqual([{ url: url(3), provider: "github", number: 3 }]);
     expect(asked.mock.calls.map(([ref]) => ref.number)).toEqual([1]);
     // One the host says was there long before the call is taken off the task, and off the page.
     asked.mockImplementation(async () => ({ ok: true, status: { state: "open", createdAt: 1 } }));
@@ -229,7 +261,7 @@ describe("the web's access to sub-sessions", () => {
     expect(web.done("s1", 1)).toEqual({ ok: false, reason: "newer" });
     expect(web.done("s1", 3)).toEqual({ ok: false, reason: "nothing" });
     // Nothing asked of the owner on the group's task.
-    expect(web.done("s2", 1)).toEqual({ ok: false, reason: "nothing" });
+    expect(web.done("s2", 1, G)).toEqual({ ok: false, reason: "nothing" });
     const result = web.done("s1", 2);
     expect(result).toMatchObject({ ok: true, task: { id: "s1", status: "finished" } });
     expect(result.ok && result.task).not.toHaveProperty("ownerAction");
@@ -239,13 +271,23 @@ describe("the web's access to sub-sessions", () => {
     // A group's task's report: Done clears it as for the owner's own, and the task stays the group's.
     expect(store.transition("s2", "finish", { expectFrom: ["active", "queued"] }).ok).toBe(true);
     store.update("s2", (r) => { r.ownerAction = "Book the room"; r.reportSeq = 1; });
-    expect(web.list().tasks.find((t) => t.id === "s2")).toMatchObject({ ownerAction: "Book the room", reportSeq: 1, group: { sessionId: expect.any(String) } });
-    expect(web.done("s2", 1)).toMatchObject({ ok: true, task: { id: "s2", group: { sessionId: expect.any(String) } } });
+    expect(web.list(undefined, G).tasks.find((t) => t.id === "s2")).toMatchObject({ ownerAction: "Book the room", reportSeq: 1, group: { sessionId: expect.any(String) } });
+    // Not for a client that did not ask for groups' tasks.
+    expect(web.done("s2", 1)).toEqual({ ok: false, reason: "unknown" });
+    const notes = (agent as unknown as { pendingNotesQueue: { peekNotes: (key: string) => string[] } }).pendingNotesQueue;
+    const { messageNoteNameOf } = await import("../src/agent/subsessions/notes.js");
+    const doneNotes = (key: string) => notes.peekNotes(key).filter((n) => messageNoteNameOf(n)?.includes(":done-"));
+    expect(doneNotes("dm:alex")).toEqual([]);
+    expect(web.done("s2", 1, G)).toMatchObject({ ok: true, task: { id: "s2", group: { sessionId: expect.any(String) } } });
+    // The group's session is told, so it does not go on reminding anyone of what the report asked; the owner's DM is not.
+    expect(doneNotes("telegram:-100")).toHaveLength(1);
+    expect(doneNotes("telegram:-100")[0]).toContain("Book the room");
+    expect(doneNotes("dm:alex")).toEqual([]);
     expect(agent.subsessions!.get("s2")).toMatchObject({ parentKey: "telegram:-100" });
     expect(agent.subsessions!.get("s2")!.ownerAction).toBeUndefined();
     // Another conversation's task (neither the owner's nor a group's) cannot be marked from the web.
     agent.subsessions!.spawn("telegram:777", { title: "Someone's", brief: "b" });
-    expect(web.done("s3", 1)).toEqual({ ok: false, reason: "unknown" });
+    expect(web.done("s3", 1, G)).toEqual({ ok: false, reason: "unknown" });
     await agent.stop();
   });
 

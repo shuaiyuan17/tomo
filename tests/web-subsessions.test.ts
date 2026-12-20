@@ -66,6 +66,19 @@ describe("the rail's view of sub-sessions", () => {
     }
   });
 
+  it("keeps the owner's own recently ended tasks however many of the groups' ended too: each is capped on its own", () => {
+    const ended = (id: string, i: number, extra: Partial<SubsessionRecord> = {}) => record(id, { status: "finished", endedAt: NOW - H - i, lastActivityAt: NOW - H - i, ...extra });
+    // The groups' ended more recently than all of the owner's.
+    const groups = Array.from({ length: MAX_RAIL_SUBSESSIONS + 5 }, (_, i) => ended(`s${100 + i}`, -1000 + i, { parentKey: "telegram:-100" }));
+    const mine = Array.from({ length: MAX_RAIL_SUBSESSIONS }, (_, i) => ended(`s${i + 1}`, i));
+    const owner = { scope: "dm:owner", groups: () => ({ sessionId: "g" }) };
+    const list = subsessionList([...groups, ...mine], owner, NOW, () => false);
+    expect(list.filter((t) => !t.group).map((t) => t.id)).toEqual(mine.map((r) => r.id));
+    expect(list.filter((t) => t.group)).toHaveLength(MAX_RAIL_SUBSESSIONS);
+    // The owner's own come first.
+    expect(list.slice(0, MAX_RAIL_SUBSESSIONS).every((t) => !t.group)).toBe(true);
+  });
+
   it("searches every task the owner may see, however old, by id, title, status, brief, step and ask", () => {
     const old = NOW - SUBSESSION_ENDED_VISIBLE_MS - 30 * 24 * H;
     const tasks = [
@@ -337,7 +350,7 @@ describe("WebChannel: the owner's sub-sessions", () => {
     const { channel, handler } = setup({ message });
     const requestId = randomUUID();
     expect(channel.messageSubsession("s1", { requestId, text: "use plan B" })).toEqual({ status: "delivered", task: summary("s1") });
-    expect(message).toHaveBeenCalledWith("s1", "use plan B", requestId);
+    expect(message).toHaveBeenCalledWith("s1", "use plan B", requestId, {});
     expect(handler).not.toHaveBeenCalled();
   });
 
@@ -359,7 +372,7 @@ describe("WebChannel: the owner's sub-sessions", () => {
     const done = vi.fn(() => ({ ok: true as const, task: summary("s1") }));
     const { channel, handler } = setup({ done });
     expect(channel.markSubsessionDone("s1", { report: 2 })).toEqual({ task: summary("s1") });
-    expect(done).toHaveBeenCalledWith("s1", 2);
+    expect(done).toHaveBeenCalledWith("s1", 2, {});
     expect(handler).not.toHaveBeenCalled();
     const codes: Array<[string, number, string]> = [["unknown", 404, "subsession_not_found"], ["nothing", 409, "subsession_nothing_to_do"], ["newer", 409, "subsession_newer_report"], ["unreadable", 503, "subsessions_unavailable"]];
     for (const [reason, status, code] of codes) {

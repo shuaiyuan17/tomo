@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import type { WebSubsession, WebSubsessionCompaction, WebSubsessionDetail, WebSubsessionList, WebSubsessionMilestone, WebSubsessionUpdate } from "../../src/web/protocol.js";
-import { api } from "./api.js";
+import { api, SUBSESSION_GROUPS } from "./api.js";
 import { i18n } from "./i18n/index.js";
 import { holdReload } from "./safe-reload.js";
 
@@ -312,7 +312,7 @@ export function useSubsessions(revision: number): WebSubsessionList {
     let timer: ReturnType<typeof setTimeout> | undefined;
     let stopWaiting = () => {};
     const again = () => { if (!controller.signal.aborted) timer = setTimeout(() => setRetry((n) => n + 1), SUBSESSIONS_RETRY_MS); };
-    void api<WebSubsessionList>("/subsessions", { signal: controller.signal }).then((next) => {
+    void api<WebSubsessionList>(`/subsessions?${SUBSESSION_GROUPS}`, { signal: controller.signal }).then((next) => {
       // The table could not be read (or recovery is not done): keep what was shown, and look again.
       if (!next.available) { setList((old) => old.available ? old : next); again(); return; }
       setList(next);

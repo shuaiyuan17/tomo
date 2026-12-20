@@ -120,12 +120,17 @@ export function subsessionView(record: SubsessionRecord, viewer: string | Subses
 }
 
 /**
- * Open first (oldest first), then recently ended, newest first, within
- * MAX_RAIL_SUBSESSIONS. An open task is never left out, nor a finished one
- * whose report still needs the owner.
+ * The viewer's own tasks, then the groups' (each counted on its own, so a
+ * group's never pushes out one of the viewer's): open first (oldest first),
+ * then recently ended, newest first, within MAX_RAIL_SUBSESSIONS. An open task
+ * is never left out, nor a finished one whose report still needs the owner.
  */
 export function subsessionList(records: readonly SubsessionRecord[], scope: string | SubsessionViewer, now: number, working: (key: string) => boolean, live: (record: SubsessionRecord) => SubsessionLive = () => ({})): WebSubsession[] {
   const views = records.flatMap((r) => { const v = subsessionView(r, scope, now, working(r.sessionKey), live(r)); return v ? [v] : []; });
+  return [...railOf(views.filter((v) => !v.group), now), ...railOf(views.filter((v) => !!v.group), now)];
+}
+
+function railOf(views: readonly WebSubsession[], now: number): WebSubsession[] {
   const kept = (v: WebSubsession) => OPEN.has(v.status) || v.ownerAction !== undefined;
   const open = views.filter(kept).sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id));
   const ended = views.filter((v) => !kept(v) && now - (v.endedAt ?? v.lastActivityAt) < SUBSESSION_ENDED_VISIBLE_MS)

@@ -5,56 +5,23 @@ import { parseMcpToolName } from "../mcp/names.js";
 import { HOME_SUBSESSION_TYPE, type HomeStatus, type HomeSubagent, type HomeToolKind, type HomeTurnSource } from "./status.js";
 
 /**
- * Turns the watch bus into HomeStatus: what Tomo is doing, for its home.
- * Pure: no I/O, no timers; the clock and the one privacy rule are passed in.
- * The subscriber (service.ts) feeds it events and publishes changes.
+ * The watch bus as HomeStatus. Pure: the clock and the privacy rule are passed in.
  *
- * Decisions, in one place:
- *
- * - Turns. Every turn.start opens a turn for its session; turn.end (or a
- *   turn.requeue, which is a declined steer that never ran: turn.start went
- *   out but no turn.end will) closes the one with the same requestId, else
- *   the oldest open one of that session. `working` = any turn open anywhere.
- *   A turn still open after TURN_STALE_MS is dropped (a lost turn.end must
- *   not leave the room busy for ever).
- * - Who (`by`): source user + a group key → group; source user + a dm: key
- *   (only the owner has one) → owner; cron → cron; continuity → heartbeat;
- *   anything else → other. With several turns open, the owner's wins; among
- *   the rest the most recently started. A summoned group's turn runs on the
- *   owner's dm: key and therefore reads as the owner's (the key is all the
- *   bus carries).
- * - Tool: tool.start/tool.end carry a name, not a call id, so each session
- *   keeps a list of open calls; tool.end closes the newest open call of that
- *   name (or the newest call, for "?"); a session's calls all close with its
- *   turn. `tool` is the kind of the most recent open call in the `by`
- *   session, else in any session. Names map by toolKind() below.
- * - Tasks: from the `tasks` event (which replaces the session's list). A
- *   subagent is a non-ambient `local_agent` task with no end status yet,
- *   foreground or background; `tasks` counts the other non-ambient, running,
- *   background tasks (shells, monitors, workflows). Ambient tasks (watchers) are left
- *   out of both. A subagent's `id` is a hash of its session and task id
- *   (stable for its life, reveals neither); `type` its subagent_type,
- *   lowercased and reduced to what a scene key can name; `task` its
- *   description, clipped, only when `mayShowTask(sessionKey)` says the
- *   browser may already read that session (the Tasks panel's rule).
- * - Sub-sessions: the owner's running sub-sessions (`context.subsessions`,
- *   read while building a status: the daemon decides which are running and
- *   which the browser may see) are visitors too, among the subagents by
- *   when they started: `type` "subsession", `task` the title (never the
- *   brief), `id` a hash of the task id.
- * - Trouble: retry → "retry" for that session until its turn ends or it
- *   makes progress (a tool starts); an API error → "error" until that
- *   session's next turn starts, at most TROUBLE_ERROR_MS; a rate limit
- *   rejected → "rate_limit" (account-wide) until a later allowed report,
- *   its resetsAt, or RATE_LIMIT_MS. Several at once: rate_limit, then
- *   error, then retry.
- * - Compacting: the SDK's own compaction (sdk signal `compacting`), or a
- *   shell call running `tomo lcm compact` (how Tomo compacts on purpose),
- *   until it ends, the session's compact_boundary arrives, the turn ends,
- *   or COMPACT_STALE_MS passes.
- * - cronAt: the last cron.fired. idleSince: when the last open turn closed
- *   (the reducer's creation time before any turn). nextJobAt and pet come
- *   from outside (the cron store, the pet store).
+ * - Turns: turn.start opens one; turn.end or turn.requeue closes the same
+ *   requestId, else the session's oldest. Dropped after TURN_STALE_MS.
+ * - `by`: user on a group key → group, on a dm: key → owner (a summoned
+ *   group reads as the owner: the key is all the bus carries), cron,
+ *   continuity → heartbeat, else other. The owner's turn wins, then the newest.
+ * - Tool: calls carry no id, so tool.end closes the newest open call of that
+ *   name; all close with the turn. Kind by toolKind().
+ * - Tasks: a subagent is a running non-ambient `local_agent` task; `tasks`
+ *   counts other running background ones. A subagent's `id` is a hash, its
+ *   `task` text only when `mayShowTask` allows (the Tasks panel's rule).
+ *   Visible running sub-sessions are visitors too, titled, never the brief.
+ * - Trouble: rate_limit (account-wide), then error, then retry, each with its
+ *   own clearing event and time cap.
+ * - Compacting: the SDK's signal or a shell running `tomo lcm compact`, until
+ *   its end, a boundary, the turn's end or COMPACT_STALE_MS.
  */
 
 export const TURN_STALE_MS = 2 * 60 * 60_000;
@@ -71,14 +38,7 @@ const SEARCH = new Set(["Grep", "Glob", "ToolSearch", "LSP"]);
 const WEB = new Set(["WebFetch", "WebSearch"]);
 const SUBAGENT = new Set(["Task", "Agent", "TaskOutput", "TaskStop", "SendMessage"]);
 
-/**
- * The kind of a tool, by name. Built-ins by the sets above. MCP tools
- * (`mcp__<server>__<tool>`): Tomo's own recall_conversation is search; for
- * any other server the server and tool names are read for a hint (browser,
- * fetch, http… → web; search, find, query, grep → search; file, fs, read,
- * write… → files; shell, exec, terminal, command → shell); everything else,
- * and anything unknown, is other.
- */
+/** Built-ins by the sets above; other MCP tools by hints in their names; else other. */
 export function toolKind(name: string): HomeToolKind {
   if (SHELL.has(name)) return "shell";
   if (FILES.has(name)) return "files";

@@ -10,14 +10,9 @@ import { MAX_ASSET_BYTES } from "./files.js";
 import { STARTER_SCENE } from "./starter.js";
 
 /**
- * The parts of the `tomo-home` skill (defaults/skills/home/SKILL.md) that
- * come from the format itself, so the skill cannot drift from scene.ts: the
- * bundled file has `{{home:<name>}}` placeholders, filled in when the daemon
- * copies the skill into the workspace (workspace/bundled-skills.ts).
- *
- * The descriptions are keyed by the constants' own types, so a condition,
- * reaction or sign value added to scene.ts without words here fails to
- * compile; tests/home-skill.test.ts checks the rendered skill too.
+ * Fills the skill's `{{home:<name>}}` placeholders from scene.ts. Keyed by the
+ * constants' types, so a new condition, reaction or sign value without words
+ * here fails to compile.
  */
 
 const CONDITION_WORDS: Record<typeof CONDITIONS[number], string> = {

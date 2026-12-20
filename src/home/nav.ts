@@ -2,40 +2,19 @@ import { placeScene, type Placement, type Vec3 } from "./geometry.js";
 import type { HomeScene } from "./scene.js";
 
 /**
- * Where a character can walk in a scene, and the way from one place to
- * another without going through the furniture. Pure, no dependencies beyond
- * geometry.ts (so the daemon's home_check and the web page can both use this
- * one implementation and never disagree about what is reachable).
+ * Where a character can walk, shared by home_check and the page so they never
+ * disagree. The floor is a grid of NAV_CELL squares. An obstacle is a solid
+ * shape whose box rises above NAV_STEP and starts below the walker's head
+ * room (rugs are walked on, a shelf is overhead, a desk blocks); round parts
+ * count as boxes; hidden parts still block. A cell is blocked when any of it
+ * is within the walker's radius of an obstacle or a wall (the open front
+ * included). Regions are 4-connected; a diagonal step needs both cells beside
+ * it free, so regions are exactly what a walk can reach.
  *
- * The model:
- * - the floor is a grid of NAV_CELL squares over the room (x right, z toward
- *   the viewer, as in the scene);
- * - an obstacle is a solid leaf (a shape; pictures, signs and windows are
- *   flat panels) whose world box reaches above NAV_STEP and starts below the
- *   walker's head room (NAV_HEADROOM for Tomo's size): rugs and a pet bed can
- *   be walked on, a wall shelf or a window sill is overhead, a desk top blocks
- *   (nobody walks under it). Its footprint is its box seen from above, so
- *   round parts count as squares;
- * - a cell is blocked when any part of it is nearer than the walker's
- *   radius to an obstacle's footprint or to a wall (the open front of the
- *   room counts as a wall too), so everywhere on a free cell keeps the
- *   radius, not just its centre. What is hidden by a reaction still blocks:
- *   the grid is static;
- * - free cells are grouped into regions (4-neighbour connected). Walking is
- *   8-neighbour, but a diagonal step needs both cells beside it free, so it
- *   never squeezes between two blocked corners and regions are exactly what
- *   a walk can reach.
- *
- * A place at most NAV_STEP high is floor: it is walked to (its cell must be
- * free and in the walker's region) or it is unreachable, never hopped to. A
- * place higher than that is a perch (a seat, a cushion): it must be inside
- * the room, the walk ends on a landing cell near it, and the character hops
- * the rest, at most NAV_MAX_HOP, in a straight line that crosses no obstacle
- * but the one it lands on (see clearHop). The landing is looked for in the
- * walker's own region, among every free cell within NAV_APPROACH_SLACK of
- * the nearest one, and the search picks whichever makes the whole trip
- * shortest (a hop weighing NAV_HOP_COST times a walk). The same holds for a
- * start: on the floor it must be on a free cell, on a perch it hops down.
+ * A place at most NAV_STEP high is floor, walked to or unreachable. Higher is
+ * a perch: the walk ends on a landing cell and the character hops at most
+ * NAV_MAX_HOP in a clear line (clearHop), the landing chosen to make the
+ * whole trip shortest.
  */
 
 export const NAV_CELL = 0.1;
@@ -50,23 +29,13 @@ export const NAV_RADIUS = 0.25;
 export interface WalkerSize { radius: number; headroom: number }
 /** Tomo, a visitor: the default. */
 export const NAV_WALKER: WalkerSize = { radius: NAV_RADIUS, headroom: NAV_HEADROOM };
-/**
- * A pet (the starter's cat is 0.34 m wide and 0.42 m to its ears, a tiny
- * crab smaller): it walks under a desk or a stool's seat, and through a
- * 0.4 m door under a 0.4 m lintel, such as the starter cat hut's. This is
- * smaller than the cat itself, so it fits the hut door; its ears clip the
- * lintel.
- */
+/** Under a desk, and through the starter hut's 0.4 m door: smaller than the cat, whose ears clip the lintel. */
 export const NAV_PET: WalkerSize = { radius: 0.1, headroom: 0.35 };
 /** The longest hop (horizontal) between a perch and the floor. */
 export const NAV_MAX_HOP = 1.2;
 /** Landing cells considered beyond the nearest one. */
 const NAV_APPROACH_SLACK = 0.3;
-/**
- * What a metre hopped costs, in metres walked, when choosing a landing. A
- * little over 1, so that of two landings on the same straight line the walk
- * goes on to the nearer one instead of hopping from further out.
- */
+/** A little over 1, so the walk goes to the nearer of two landings in line. */
 const NAV_HOP_COST = 1.5;
 /** An obstacle is what a perch is on when its top is within this of the perch's height (and its footprint holds it). */
 export const NAV_PERCH_TOLERANCE = 0.15;
@@ -116,12 +85,7 @@ export interface NavRoute {
 
 export type RouteResult =
   | { ok: true; route: NavRoute }
-  /**
-   * `stuck`: the start has no floor within a clear hop. `unreachable`: the
-   * target is free floor in another region, or no floor the start's regions
-   * hold is within a clear hop of it; `nearest` is how far the nearest such
-   * floor is (Infinity when there is none).
-   */
+  /** `stuck`: no floor within a clear hop of the start. `unreachable`: `nearest` is the closest reachable floor (Infinity if none). */
   | { ok: false; reason: "stuck" | "unreachable"; nearest: number };
 
 export interface NavOptions {
@@ -237,14 +201,7 @@ function inRoom(grid: NavGrid, x: number, z: number): boolean {
   return Math.abs(x) <= grid.room[0] / 2 && Math.abs(z) <= grid.room[1] / 2;
 }
 
-/**
- * Whether the straight hop between the perch `at` and a floor point crosses
- * no solid part that starts below its apex (NAV_HOP_ARC plus the walker's
- * head room above the perch) except what the perch is on: one whose
- * footprint holds `at` and whose top is within NAV_PERCH_TOLERANCE of its
- * height. Both ends are
- * inside the room (the room is a rectangle), so the hop is too.
- */
+/** Crosses no solid part below its apex except what the perch is on. */
 function clearHop(grid: NavGrid, at: Vec3, point: FloorPoint): boolean {
   if (!inRoom(grid, at[0], at[2]) || !inRoom(grid, point[0], point[1])) return false;
   const blocks = hopBlocks(grid, at, point);
@@ -282,13 +239,7 @@ function segmentMeetsBox(a: FloorPoint, b: FloorPoint, box: Footprint): boolean 
   return true;
 }
 
-/**
- * The free cells to hop between the perch `at` and the floor: for each
- * region (only `regions`, when given), every cell within `slack` of that
- * region's nearest with a clear hop (clearHop), and none further than
- * `maxHop`. A floor place lands on its own cell (hop 0) when that is free
- * and in an allowed region, and has no landings otherwise.
- */
+/** Per allowed region, cells within `slack` of the nearest with a clear hop; a floor place lands on its own cell or nowhere. */
 export function landings(grid: NavGrid, at: Vec3, options: { regions?: readonly number[]; slack?: number; maxHop?: number } = {}): Landing[] {
   const slack = options.slack ?? NAV_APPROACH_SLACK;
   const maxHop = options.maxHop ?? NAV_MAX_HOP;
@@ -324,13 +275,7 @@ function nearestFloor(grid: NavGrid, at: Vec3, regions?: readonly number[]): Lan
   return best;
 }
 
-/**
- * Whether the straight segment a–b crosses only free cells. Every cell it
- * touches counts: along a grid line, the cells on both sides; through a
- * corner, both cells beside it (the same rule as a diagonal step). It is
- * walked twice, nudged a hair to either side, so a line exactly on a cell
- * edge sees both cells.
- */
+/** Every cell touched counts; walked twice, nudged either side, so a line on a cell edge sees both. */
 export function clearLine(grid: NavGrid, a: FloorPoint, b: FloorPoint): boolean {
   const e = grid.cell * 1e-6;
   const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
@@ -424,12 +369,7 @@ class Heap {
   }
 }
 
-/**
- * The way from `from` to `to` (scene points: y tells a perch from the floor).
- * A* over the grid from every start landing (costed by its hop) to every
- * target landing in the regions the start can reach (plus its hop), then
- * straightened. Hops are weighed by NAV_HOP_COST.
- */
+/** A* from every start landing to every target landing the start can reach, then straightened. */
 export function findRoute(grid: NavGrid, from: Vec3, to: Vec3, options: { maxHop?: number } = {}): RouteResult {
   const maxHop = options.maxHop ?? NAV_MAX_HOP;
   const starts = landings(grid, from, { maxHop });

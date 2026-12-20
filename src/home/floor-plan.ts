@@ -4,13 +4,10 @@ import { landings, NAV_PET, NAV_WALKER, type NavGrid, type RouteResult, type Wal
 import { characterReach, moverName, moversOf, SceneReach, walkerOf, wanderOnly, type CharacterPlace, type Mover } from "./reach.js";
 
 /**
- * The floor plan: the text Tomo "sees" of its home when there is no picture.
- * A top-down map of the room on a character grid with a legend, then every
- * placed object in words (what it is, size, position, colour, what it sits
- * on, what it does), the spots, and who goes where when.
- *
- * Pure and deterministic (snapshot-tested); bounded: the map is at most
- * MAP_COLUMNS × MAP_ROWS, the text at most MAX_PLAN_CHARS.
+ * The text Tomo "sees" of its home without a picture: a top-down character
+ * map with a legend, every object in words, the spots, who goes where. Pure,
+ * deterministic (snapshot-tested), bounded by MAP_COLUMNS × MAP_ROWS and
+ * MAX_PLAN_CHARS.
  */
 
 const MAP_COLUMNS = 48;
@@ -322,11 +319,7 @@ export function renderFloorPlan(scene: HomeScene): string {
   return text;
 }
 
-/**
- * The walkable-floor map at the floor plan's own size: a map cell is `.` when
- * any grid cell under it is in one of the `reached` regions, `~` when any is
- * other free floor, `#` when all are in the way.
- */
+/** `.` reached, `~` other free floor, `#` all in the way. */
 function walkableMap(grid: NavGrid, reached: ReadonlySet<number>, cols: number, rows: number, w: number, d: number): string[][] {
   return Array.from({ length: rows }, (_, r) => Array.from({ length: cols }, (_, c) => {
     const x0 = -w / 2 + (c * w) / cols, x1 = -w / 2 + ((c + 1) * w) / cols;

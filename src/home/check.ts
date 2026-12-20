@@ -10,14 +10,9 @@ import { characterReach, moverName, moversOf, SceneReach, walkerOf, wanderOnly, 
 import { PET_MOODS } from "../mcp/pet-types.js";
 
 /**
- * The whole-scene check: everything the zod schema cannot see because it
- * needs the whole scene (references, cycles, counts, bounds, assets), plus
- * non-fatal warnings. Pure: the caller passes the asset names it found.
- *
- * Every problem is one plain sentence that names the place
- * (`objects[3] "screen": …`) and says how to fix it. These are read by Tomo,
- * which then edits the file, so they say what to change rather than what the
- * validator thought.
+ * What the zod schema cannot see (references, cycles, counts, bounds,
+ * assets), plus warnings. Pure. Tomo reads each problem and edits the file,
+ * so each is one sentence naming the place and saying what to change.
  */
 
 export interface HomeCheckResult {
@@ -360,10 +355,9 @@ function checkSign(part: HomePart, place: string, onVisitor: boolean, report: Re
     rest = rest.replace(whole, "");
   }
   width += [...rest].length;
-  // The page draws one line as large as fits, from 60% of the panel's height
-  // down to 30%, and cuts it with an ellipsis below that (web/src/home/three/
-  // resources.ts drawSign). Glyphs are about 0.55 of their height wide. So
-  // the warning is for text that would be cut even at the smallest size.
+  // The page shrinks a sign's line to 30% of the panel and then cuts it
+  // (web/src/home/three/resources.ts drawSign); glyphs are about 0.55 as wide
+  // as tall. Warns only for text cut even at the smallest size.
   const [w, h] = part.size ?? [1, 1, 1];
   const needed = width * h * SIGN_MIN_TEXT_HEIGHT * 0.55;
   if (needed > w * 1.05) report.warn(`${place}: the sign ${JSON.stringify(text)} needs about ${num(needed)} m even at its smallest text, but the panel is ${num(w)} m wide, so it will be cut short; make it wider, lower, or shorten the text.`);
@@ -550,11 +544,7 @@ function checkPlacement(scene: HomeScene, report: Report): void {
   }
 }
 
-/**
- * Places a character cannot walk between, at its own size (reach.ts: every
- * pair of its places). Only warnings: the page fades it out and back in
- * there instead, or, for a place it only wanders to, does not wander there.
- */
+/** Warnings only: the page fades the character out and in there instead. */
 function checkReach(scene: HomeScene, report: Report): void {
   const reach = new SceneReach(scene);
   const room = scene.room.size;

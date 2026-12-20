@@ -1,23 +1,10 @@
 import type { HomeScene } from "./scene.js";
 
 /**
- * The room Tomo's home starts as, before Tomo has written a scene of its
- * own, and what is shown when there is no valid scene at all. It is also the
- * worked example the home skill points Tomo at, so it uses most of the
- * format: four of the shapes, kinds (nested), parts, `at` / `turn` / `size` /
- * `color`, `on`, signs with live values (a visitor's own `{task}` too), a
- * window onto the real sky, spots, Tomo, the visitors and the pet, `room`,
- * `light`, every reaction, and conditions alone, negated (`not:`), in lists,
- * and about the weather (`weather:rain`: the umbrella). It has no picture
- * panel only because there are no asset files to point at; one would be
- * `{ picture: "art.png", size: [0.8, 0.6, 0.04], at: [...] }`.
- *
- * Layout: the back wall is at z = -3, the left wall at x = -3. Tomo's desk
- * stands in the back left corner, turned so Tomo works facing the right of
- * the room (seen three-quarter from the default view, not from behind); the
- * window in the middle of the back wall, the bell and a shelf on the right;
- * two guest desks for subagents on the right, the cushion and the cat's bed
- * at the front.
+ * The starting room, shown also when no scene is valid, and the skill's worked
+ * example, so it uses most of the format (no picture only because there are
+ * no assets). Back wall at z = -3, left wall at x = -3; Tomo's desk back left
+ * facing right, window mid-back, guest desks right, cushion and cat bed front.
  */
 const INK = "#1d1b19";
 const SCREEN_ON = "#bfe6c4";

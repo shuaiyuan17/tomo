@@ -10,14 +10,10 @@ import type { HomeStatus } from "./status.js";
 import { HomeWeatherSource, type FetchLike } from "./weather.js";
 
 /**
- * Tomo's home, daemon side: the scene store, the status reducer fed by the
- * watch bus, and the "look" broker that asks an open Home page for a
- * picture. The web channel serves `web()` and forwards snapshots here; the
- * home_check tool reads `store` and calls `look()`.
- *
- * Web events: `home` when the store's revision changes, `home-status` when
- * the status record changes (at most every STATUS_MIN_INTERVAL_MS, the last
- * change always delivered), `home-look` when Tomo asks to see the room.
+ * Daemon side: the scene store, the status reducer fed by the watch bus, and
+ * the "look" broker that asks an open Home page for a picture. Web events:
+ * `home` (revision), `home-status` (throttled, last change always sent),
+ * `home-look`.
  */
 
 /** home-status is published at most this often (4 a second). */
@@ -26,20 +22,12 @@ export const STATUS_MIN_INTERVAL_MS = 250;
 const STATUS_TICK_MS = 15_000;
 /** The next scheduled job and the pet's mood are re-read this often (and on each cron event). */
 const OUTSIDE_REFRESH_MS = 60_000;
-/**
- * A turn's end is published before the daemon stops counting the turn as in
- * flight, and "is this sub-session at work" reads that count: the status is
- * read once more this long after a turn ends.
- */
+/** A turn end is published before the daemon stops counting the turn, so the status is read again after this. */
 export const TURN_END_RECHECK_MS = 300;
 /** How long home_check waits for an open Home page to send its picture. */
 const LOOK_TIMEOUT_MS = 6_000;
 const MAX_PENDING_LOOKS = 4;
-/**
- * "Is anyone looking?": an open Home page re-reads GET /home at least every
- * 60 s, so a read within this long means a page is showing. Separate from the
- * weather's own two-hour "wanted" window (weather.ts).
- */
+/** The page re-reads at least every 60 s. Separate from the weather's "wanted" window. */
 export const PRESENCE_MS = 90_000;
 /** A picture sent without being asked counts as "now" for this long. */
 const UNASKED_SNAPSHOT_FRESH_MS = 10_000;
@@ -140,11 +128,7 @@ export class HomeService {
   /** Something the status reads from outside the bus changed (the sub-session table): publish if it shows. */
   refresh(): void { this.changed(); }
 
-  /**
-   * The status record. `sky` comes from the weather source: its progress is
-   * rounded to hundredths, so moving along is a change at most every few
-   * minutes, while a new phase or weather is one at once.
-   */
+  /** Sky progress rounded to hundredths: a change every few minutes at most. */
   status(): HomeStatus {
     const status = this.reducer.status(this.now(), {
       mayShowTask: (key) => this.link?.mayShowTask(key) ?? false,
@@ -198,12 +182,9 @@ export class HomeService {
   }
 
   /**
-   * Asks an open Home page for a picture of the room and waits for it (at
-   * most `timeoutMs`). With the web UI not running, or no read of /home in
-   * the last PRESENCE_MS, there is nobody to ask and it answers at once.
-   * A picture sent unasked within the last few seconds of the same revision
-   * is used if nothing answers. A page that was showing but sent nothing in
-   * time is `no_answer`, not `no_browser`: someone may well be looking.
+   * Nobody looking (no web UI, no /home read within PRESENCE_MS): answers at
+   * once. A recent unasked picture of the same revision serves as fallback. A
+   * page that was showing but silent is `no_answer`, not `no_browser`.
    */
   async look(revision: string, timeoutMs = LOOK_TIMEOUT_MS): Promise<LookResult> {
     if (!this.link || !this.link.available() || this.now() - this.viewedAt > PRESENCE_MS) return { status: "no_browser" };
@@ -223,11 +204,7 @@ export class HomeService {
     return { status: "no_answer" };
   }
 
-  /**
-   * A picture from the page (POST /home/snapshot, re-checked here: the web
-   * process is not trusted to have done it). Kept as the latest; answers
-   * the look it names, if one is waiting.
-   */
+  /** Re-checked here: the web process is not trusted to have done it. */
   deliverSnapshot(input: unknown): { accepted: boolean } {
     const parsed = homeSnapshotSchema.safeParse(input);
     if (!parsed.success) throw new WebError(400, "invalid_snapshot");

@@ -64,7 +64,7 @@ Open the file yourself: it may not load on its own (editing only a test, reading
 
 Never parse a key or build a transcript path by hand: use `src/sessions/keys.ts` (`isDmSessionKey`, `isGroupSessionKey`, `parseRawSessionKey`, `sessionKind`) and the store or `transcriptFileStem`.
 
-**Admission fails closed** (`OwnerRouter.isAllowed`): a DM only from one of the owner's handles (channel allowlists govern groups only), a group only when allowlisted. A channel with no allowlist is not open. Owner-only commands go through `isOwnerSender`. Compare iMessage handles only with `matchesChannelBinding` / `isOwnerHandle` / `normalizeImessageHandle`, never `===`. Agent tests skip admission by default; a test about it calls `useRealAdmission()`.
+**Admission fails closed** (`OwnerRouter.isAllowed`): a DM only from one of the owner's handles (channel allowlists govern groups only), a group only when allowlisted. A channel with no allowlist is not open. The owner writes over iMessage, never SMS or RCS, whose sender number can be spoofed: the imsg channel drops a DM row chat.db does not say came over iMessage, and gives such a row in a group no `senderId` (`ImsgChannel.rowOrigin`). Owner-only commands go through `isOwnerSender`. Compare iMessage handles only with `matchesChannelBinding` / `isOwnerHandle` / `normalizeImessageHandle`, never `===`. Agent tests skip admission by default; a test about it calls `useRealAdmission()`.
 
 ## Message flow
 

@@ -63,7 +63,9 @@ describe("OwnerRouter", () => {
       // allowlist, and an open channel let ANY sender in with owner-grade tools.
       ["an unknown iMessage sender, no allowlist", { telegram: "111", imessage: "+15555550123" }, {}, "imessage", "any;-;+15559999999", false],
       ["the owner's iMessage handle under iMessage;-;", { telegram: "111", imessage: "+15555550123" }, {}, "imessage", "iMessage;-;+15555550123", true],
-      ["the owner's iMessage handle under SMS;-;", { telegram: "111", imessage: "+15555550123" }, {}, "imessage", "SMS;-;+15555550123", true],
+      // An SMS or RCS sender number can be spoofed: the owner writes over iMessage only.
+      ["the owner's iMessage handle under SMS;-;", { telegram: "111", imessage: "+15555550123" }, {}, "imessage", "SMS;-;+15555550123", false],
+      ["the owner's iMessage handle under RCS;-;", { telegram: "111", imessage: "+15555550123" }, {}, "imessage", "RCS;-;+15555550123", false],
       ["the owner's iMessage handle under any;-;", { telegram: "111", imessage: "+15555550123" }, {}, "imessage", "any;-;+15555550123", true],
       ["an iMessage DM when the owner is bound to Telegram only", { telegram: "111" }, {}, "imessage", "any;-;+15559999999", false],
       ["the owner's Telegram id", { telegram: "111" }, {}, "telegram", "111", true],

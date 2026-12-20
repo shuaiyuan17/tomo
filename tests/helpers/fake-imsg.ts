@@ -11,7 +11,7 @@ import { ImsgChannel } from "../../src/channels/imessage-imsg.js";
 import type { ImsgChannelConfig } from "../../src/channels/imsg-channel-config.js";
 import type { ImsgCapabilities } from "../../src/channels/imsg-rpc.js";
 import type { IncomingMessage } from "../../src/channels/types.js";
-import { NULL_SERVICE_LOOKUP } from "../../src/channels/imsg-satellite.js";
+import type { ServiceLookup } from "../../src/channels/imsg-satellite.js";
 import { NULL_ATTACHMENT_LOOKUP } from "../../src/channels/imsg-attachment-lookup.js";
 
 // --- Fake `imsg rpc` child ----------------------------------------------
@@ -127,6 +127,14 @@ export const CAPS_ALL: ImsgCapabilities = {
   selectors: { ...CAPS_STICKER.selectors, ...CAPS_ATTACHMENT.selectors },
 };
 
+/** Every message arrived over iMessage. */
+export const IMESSAGE_SERVICE_LOOKUP: ServiceLookup = { serviceForGuid: () => "iMessage", close: () => {} };
+
+/** A lookup answering from a guid → `message.service` map; unknown guids are unresolved. */
+export function serviceLookupOf(services: Record<string, string>): ServiceLookup {
+  return { serviceForGuid: (guid) => services[guid], close: () => {} };
+}
+
 export function makeChannel(options: {
   caps?: ImsgCapabilities;
   responder?: Responder;
@@ -148,9 +156,9 @@ export function makeChannel(options: {
     cliPath: "imsg",
     spawnFn: spawnFn as never,
     probeCapabilities: async () => options.caps ?? CAPS_FULL,
-    // Never touch the real chat.db from tests: default to a no-op service
-    // lookup so satellite detection is off unless a test injects its own.
-    serviceLookup: NULL_SERVICE_LOOKUP,
+    // Never touch the real chat.db from tests: every row arrived over
+    // iMessage unless a test injects its own lookup.
+    serviceLookup: IMESSAGE_SERVICE_LOOKUP,
     attachmentLookup: NULL_ATTACHMENT_LOOKUP,
     openChatDb: () => { throw new Error("tests never open the real chat.db"); },
     ...options.config,

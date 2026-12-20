@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from "vitest";
-import { ChatDbServiceLookup, NULL_SERVICE_LOOKUP, type SqliteModule } from "../src/channels/imsg-satellite.js";
+import { ChatDbServiceLookup, type SqliteModule } from "../src/channels/imsg-satellite.js";
 
 // A mock node:sqlite layer that records prepare()/get() calls so we can assert
 // the resolver prepares one statement and caches (LRU) instead of re-querying.
@@ -167,12 +167,5 @@ describe("ChatDbServiceLookup", () => {
     expect(lookup.serviceForGuid("g-lite")).toBe("iMessageLite");
     expect(attempts).toBe(2);
     lookup.close();
-  });
-});
-
-describe("NULL_SERVICE_LOOKUP", () => {
-  it("never resolves a service", () => {
-    expect(NULL_SERVICE_LOOKUP.serviceForGuid("anything")).toBeUndefined();
-    NULL_SERVICE_LOOKUP.close();
   });
 });

@@ -9,12 +9,12 @@ import { log } from "../logger.js";
  * once at start and rewrites whole after each change (`pauses.json`,
  * `summons.json`).
  *
- * ONE WRITER. Only the daemon opens these files, and the pid file keeps it to
+ * One writer. Only the daemon opens these files, and the pid file keeps it to
  * one, so the rewrite takes no lock: the caller's map is the newest state there
  * is. A CLI or web writer would need the registry's pattern (lock, fresh read,
  * mutate, write) first.
  *
- * UNREADABLE IS NOT EMPTY. Only ENOENT reads as "nothing there". A file that
+ * Unreadable is not empty. Only ENOENT reads as "nothing there". A file that
  * exists and cannot be read or parsed loads as no rows, and every `save` is
  * refused until the next start, so the file stays as it was for the owner to
  * repair: it may hold a pause or a summon nobody else records. A single row of

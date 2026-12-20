@@ -63,8 +63,12 @@ export default tseslint.config(
   {
     rules: {
       "@typescript-eslint/no-unused-vars": ["error", { argsIgnorePattern: "^_" }],
-      "@typescript-eslint/no-explicit-any": "off",
     },
+  },
+  // Test doubles stand in for SDK and runtime objects with `any`.
+  {
+    files: ["tests/**/*.{ts,tsx}"],
+    rules: { "@typescript-eslint/no-explicit-any": "off" },
   },
   // Shipped code only (tests are not type-linted: the cost is not worth it
   // there). Violations that predate a rule are listed in eslint-suppressions.json,

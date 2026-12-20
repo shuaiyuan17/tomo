@@ -379,8 +379,8 @@ export function Lightbox({ src, pictures, onShow, onClose }: { src?: string; pic
   // Which way the last turn went: the leaving picture goes out that way, the new one comes in from the other side.
   const [turn, setTurn] = useState<Turn>({ direction: 0, velocity: 0 });
   const go = (step: number, velocity = 0) => {
-    const next = at + step;
-    if (paged && next >= 0 && next < pictures.length) { setTurn({ direction: step, velocity }); onShow(pictures[next]); return true; }
+    const picture = pictures[at + step];
+    if (paged && picture !== undefined) { setTurn({ direction: step, velocity }); onShow(picture); return true; }
     return false;
   };
   const goRef = useRef(go);

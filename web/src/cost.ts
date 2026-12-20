@@ -192,7 +192,7 @@ export interface ModelRow extends Omit<WebCostModel, "model" | "tokens"> { model
 export function modelRows(cost: Pick<WebCost, "models" | "unsplitCostUsd" | "unsplitTurns" | "unsplitByCategory">): { models: ModelRow[]; unsplit?: ModelRow } {
   const names = cost.models.map((m) => modelLabel(m.model));
   // Two ids can read the same ("claude-sonnet-5" and "claude-sonnet-5[1m]"): then each says its id.
-  const models = cost.models.map((m, i) => ({ ...m, name: names.indexOf(names[i]) === names.lastIndexOf(names[i]) ? names[i] : m.model }));
+  const models = cost.models.map((m) => { const name = modelLabel(m.model); return { ...m, name: names.indexOf(name) === names.lastIndexOf(name) ? name : m.model }; });
   return { models, ...(cost.unsplitCostUsd > 0 || (!models.length && cost.unsplitTurns > 0) ? {
     unsplit: { model: null, name: i18n.t("cost:byModel.unknown"), costUsd: cost.unsplitCostUsd, turns: cost.unsplitTurns, byCategory: cost.unsplitByCategory },
   } : {}) };

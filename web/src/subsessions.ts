@@ -314,7 +314,8 @@ export function progressSummary(detail: Pick<WebSubsessionDetail, "plan" | "done
   const total = plan.length ? { total: done + plan.length } : {};
   const now = plan.find((step) => step.status === "in_progress");
   if (now) return { text: now.text, look: planStepLook("in_progress", running), done, ...total };
-  if (plan.length) return { text: i18n.t("tasks:subsession.progress.next", { step: plan[0].text }), look: "pending", done, ...total };
+  const [next] = plan;
+  if (next) return { text: i18n.t("tasks:subsession.progress.next", { step: next.text }), look: "pending", done, ...total };
   const lines = (detail.updates ?? []).filter((u) => updateText(u));
   const own = lines.find((u) => u.kind === "update");
   if (own) return { text: updateText(own), look: "update", done };

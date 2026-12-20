@@ -71,6 +71,8 @@ export const TELEGRAM_IDENTITY_TIMEOUT_MS = 30_000;
 export const TELEGRAM_CLIENT_TIMEOUT_S = 120;
 
 /** getMe did not answer within {@link TELEGRAM_IDENTITY_TIMEOUT_MS}. */
+type TelegramFault = "telegramUnreachable" | "telegramTokenRefused";
+
 class TelegramUnreachableError extends Error {
   constructor() {
     super(`Telegram did not answer within ${TELEGRAM_IDENTITY_TIMEOUT_MS / 1000} s`);
@@ -193,8 +195,8 @@ export class TelegramChannel implements Channel {
   /** Resolves the `recovered` of a start() that could not reach Telegram. */
   private whenReachable: (() => void) | undefined;
   private ownerNotify: OwnerNotify | undefined;
-  /** The owner has been told Telegram is unreachable (or is being told). */
-  private unreachableTold = false;
+  /** What the owner has been told (or is being told) about this channel. */
+  private readonly ownerTold = new Set<TelegramFault>();
   // Per-chat window of message ids and text, filled from inbound dispatch and
   // our own sends (Telegram echoes no bot messages back, so the send paths
   // record them). Backs substring-targeted reactions, threaded replies, and
@@ -1142,7 +1144,10 @@ export class TelegramChannel implements Channel {
     if (this.stopping) return;
     const startedAt = Date.now();
     this.poll().then(() => this.restartPollingLater(startedAt), (err: unknown) => {
-      if (err instanceof TelegramUnreachableError) this.tellOwnerUnreachable();
+      if (err instanceof TelegramUnreachableError) this.tellOwner("telegramUnreachable");
+      // Revoked while running (a refused token at start is a setup problem):
+      // only the owner can set a new one, so the retries alone would go on unheard.
+      else if (err instanceof GrammyError && err.error_code === 401) this.tellOwner("telegramTokenRefused");
       this.restartPollingLater(startedAt, err);
     });
   }
@@ -1174,15 +1179,15 @@ export class TelegramChannel implements Channel {
   }
 
   /**
-   * Once, after a retry also failed: by then the other channels have
-   * started. Not delivered (no channel reached the owner): tried again at the
-   * next failed retry.
+   * Once per fault. Unreachable is told only after a retry also failed: by
+   * then the other channels have started. Not delivered (no channel reached
+   * the owner): tried again at the next failed retry.
    */
-  private tellOwnerUnreachable(): void {
-    if (this.unreachableTold || this.stopping || !this.ownerNotify) return;
-    this.unreachableTold = true;
-    const untold = () => { this.unreachableTold = false; };
-    this.ownerNotify({ kind: "telegramUnreachable" }).then((delivered) => { if (!delivered) untold(); }, untold);
+  private tellOwner(kind: TelegramFault): void {
+    if (this.ownerTold.has(kind) || this.stopping || !this.ownerNotify) return;
+    this.ownerTold.add(kind);
+    const untold = () => { this.ownerTold.delete(kind); };
+    this.ownerNotify({ kind }).then((delivered) => { if (!delivered) untold(); }, untold);
   }
 
   /**

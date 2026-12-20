@@ -44,6 +44,7 @@ export const notices = {
   imsgLaneBlocked: "⚠️ iMessage 一直拒绝发送（imsg rpc 错误 -32004，mutation lane blocked）。Tomo 在过去 {{minutes}} 分钟里已重启 imsg rpc 进程 {{restarts}} 次，现在暂停重启，在它恢复之前 iMessage 的回复可能会失败。可以先看看 `imsg status`；重启 Messages.app 或 Tomo 通常能解决。",
   imsgMessageSkipped: "⚠️ {{sender}} 在 {{at}} 发的一条 iMessage 一直处理失败，为了不挡住后面的消息，我跳过了它，可能没有处理。麻烦去“信息”里看一眼，需要回的话告诉我。",
   telegramUnreachable: "⚠️ Tomo 连不上 Telegram（网络或 Telegram 出了问题）。其他渠道照常工作，我会在后台继续重试 Telegram；在那边发的消息会等连上之后再处理。",
+  telegramTokenRefused: "⚠️ Telegram 不再接受 Tomo 的 bot token（已被撤销或更换）。在你用 `tomo config` 设置新 token 并运行 `tomo restart` 之前，Telegram 都无法使用。",
   mcpDown: "⚠️ MCP 服务器“{{server}}”挂了：连续 {{failures}} 次重连失败。重新连上之前，它的工具都用不了。可以试试 /mcp reconnect {{server}}（或在 web 的 MCP 页面点“重新连接”），或用 /new 开一个新的 session。",
   mcpOAuth: {
     authorize: "{{server}} 需要 MCP 登录。\n",

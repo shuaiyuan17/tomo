@@ -112,6 +112,21 @@ describe("TelegramChannel.start when Telegram does not answer", () => {
     expect(t.polls).not.toHaveBeenCalled();
   });
 
+  // A token revoked while running: the owner has to set a new one, and would never hear of it.
+  it("tells the owner once when Telegram refuses the token while polling", async () => {
+    vi.useFakeTimers();
+    const t = makeChannel(() => "ok");
+    const refused = new GrammyError("Call to 'getUpdates' failed!", { ok: false, error_code: 401, description: "Unauthorized" }, "getUpdates", {});
+    t.bot.start = vi.fn(() => Promise.reject(refused));
+    await t.channel.start();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(t.notices).toEqual([{ kind: "telegramTokenRefused" }]);
+    await vi.advanceTimersByTimeAsync(POLLING_RESTART_MIN_MS * 7);
+    expect(vi.mocked(t.bot.start).mock.calls.length).toBeGreaterThan(2);
+    expect(t.notices).toEqual([{ kind: "telegramTokenRefused" }]);
+    await t.channel.stop();
+  });
+
   it("starts polling even when the command menu cannot be set", async () => {
     const t = makeChannel(() => "ok");
     t.bot.api.setMyCommands = async () => { throw new GrammyError("Call to 'setMyCommands' failed!", { ok: false, error_code: 429, description: "Too Many Requests: retry after 5" }, "setMyCommands", {}); };

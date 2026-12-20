@@ -390,7 +390,9 @@ export type ChannelFaultNotice =
   /** One iMessage kept failing to be handled and was skipped, so the ones after it get through. */
   | { kind: "imsgMessageSkipped"; sender: string; at: number }
   /** Telegram did not answer at start, and still does not: the channel keeps trying. */
-  | { kind: "telegramUnreachable" };
+  | { kind: "telegramUnreachable" }
+  /** Telegram refused the bot token while polling (revoked): the channel keeps trying, but only a new token helps. */
+  | { kind: "telegramTokenRefused" };
 
 /**
  * Thrown by {@link Channel.start} when the channel could not come up for a

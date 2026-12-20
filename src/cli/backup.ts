@@ -35,6 +35,7 @@ import {
 import { defaultRuntimePaths } from "../runtime-paths.js";
 import { acquireOpencodeLock, opencodeLockBusyMessage, opencodeLockPath, opencodeSignInMayBeOpen } from "../runtime/opencode/install.js";
 import { isLiveDbFile, snapshotDb, verifyDbFile } from "../db/backup.js";
+import { DbSchemaTooNewError } from "../db/index.js";
 import { daemonMayBeRunning, readPidFileRecord } from "./pidfile.js";
 
 const TOMO_HOME = config.tomoHome;
@@ -832,7 +833,13 @@ backupCommand
           // The restored database must pass integrity_check before anything live moves.
           verify: (staging) => {
             const db = join(staging, relative(join(TOMO_HOME, "data"), config.dbPath));
-            if (existsSync(db)) verifyDbFile(db);
+            if (!existsSync(db)) return;
+            try {
+              verifyDbFile(db);
+            } catch (err) {
+              if (!(err instanceof DbSchemaTooNewError)) throw err;
+              throw new Error(`its database was written by a newer Tomo (schema version ${err.found}; this one reads up to ${err.supported}). Install that version to restore this backup.`, { cause: err });
+            }
           },
         });
       }

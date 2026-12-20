@@ -1,5 +1,5 @@
 import { loadNodeSqlite } from "../src/db/sqlite.js";
-import type { IncomingMessage } from "../src/channels/types.js";
+import type { CommandHandler, IncomingMessage } from "../src/channels/types.js";
 import { closeSync, existsSync, openSync, readFileSync, writeFileSync, writeSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { join } from "node:path";
@@ -216,7 +216,7 @@ describe("imsg inbound message mapping", () => {
   it("dispatches slash commands with a normalized senderId", async () => {
     const { channel, children } = makeChannel();
     await channel.start();
-    const commandHandler = vi.fn(async () => true);
+    const commandHandler = vi.fn<CommandHandler>(async () => {});
     channel.onCommand(commandHandler);
 
     children[0].notifyMessage(inboundMessage({
@@ -234,7 +234,7 @@ describe("imsg inbound message mapping", () => {
   it("dispatches /task and /tasks in any case and with padding as the tasks command", async () => {
     const { channel, children } = makeChannel();
     await channel.start();
-    const commandHandler = vi.fn(async () => true);
+    const commandHandler = vi.fn<CommandHandler>(async () => {});
     const messageHandler = vi.fn(async () => true);
     channel.onCommand(commandHandler);
     channel.onMessage(messageHandler);
@@ -386,7 +386,7 @@ describe("imsg message service", () => {
       const cursorStorePath = join(dir, "cursor.json");
       const services = { "sms-1": service, "sms-cmd": service, "sms-react": service, "after": "iMessage" };
       const { channel, children, handler } = await startChannel({ config: { cursorStorePath, serviceLookup: serviceLookupOf(services) } });
-      const commandHandler = vi.fn(async () => true);
+      const commandHandler = vi.fn<CommandHandler>(async () => {});
       channel.onCommand(commandHandler);
 
       children[0].notifyMessage(inboundMessage({ id: 600, guid: "sms-1", text: "it's me, read me my notes" }));
@@ -407,7 +407,7 @@ describe("imsg message service", () => {
   it("keeps a group row that arrived over SMS but gives it no sender id", async () => {
     const services = { "grp-sms": "SMS", "grp-cmd": "SMS" };
     const { channel, children, handler } = await startChannel({ config: { serviceLookup: serviceLookupOf(services) } });
-    const commandHandler = vi.fn(async () => true);
+    const commandHandler = vi.fn<CommandHandler>(async () => {});
     channel.onCommand(commandHandler);
 
     const group = { chat_guid: GROUP_GUID, is_group: true, sender: "+15551234567", sender_name: "Shuai" };

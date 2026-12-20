@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { afterEach, describe, it, expect, vi } from "vitest";
 import { ImsgChannel } from "../src/channels/imessage-imsg.js";
 import type { ImsgChannelConfig } from "../src/channels/imsg-channel-config.js";
+import type { AttachmentRow } from "../src/channels/imsg-attachment-lookup.js";
 import { SMALL_FILE_BYTES, type InboundStoragePolicy } from "../src/channels/inbound-storage.js";
 import { log } from "../src/logger.js";
 import {
@@ -710,7 +711,7 @@ describe("imsg inbound message mapping", () => {
       await withTempDir("tomo-imsg-nopath-", async (dir) => {
         const latePath = join(dir, "IMG_0001.png");
         const warnSpy = vi.spyOn(log, "warn");
-        let rows: Array<{ path: string; transferName: string; mimeType: string }> = [];
+        let rows: AttachmentRow[] = [];
         const attachmentsForMessage = vi.fn(() => rows);
         const { channel, children, handler } = await setup({
           imageStoreBaseDir: dir,
@@ -731,7 +732,7 @@ describe("imsg inbound message mapping", () => {
         await tick(5_000); // chat.db has no path yet either
         expect(attachmentsForMessage).toHaveBeenCalledWith("nopath-img-1");
 
-        rows = [{ path: latePath, transferName: "IMG_0001.png", mimeType: "image/png" }];
+        rows = [{ path: latePath, transferName: "IMG_0001.png", mimeType: "image/png", transferState: null }];
         writeFileSync(latePath, PNG_BYTES);
         await tick(5_000); // path resolved, first sight
         await vi.advanceTimersByTimeAsync(5_000);
@@ -1681,7 +1682,7 @@ describe("imsg arbitrary file attachments", () => {
         attachments: [{ transfer_name: "Audio Message.caf", mime_type: "audio/x-caf", original_path: cafPath, missing: true, total_bytes: 10 }],
       }));
       setTimeout(() => writeFileSync(cafPath, Buffer.from("caff audio")), 300);
-      await waitFor(() => expect(handler).toHaveBeenCalledTimes(1), 5_000);
+      await waitFor(() => expect(handler).toHaveBeenCalledTimes(1), { timeout: 5_000 });
 
       const msg = handler.mock.calls[0][0];
       expect(msg.text).toContain("saved to ");
@@ -1707,7 +1708,7 @@ describe("imsg arbitrary file attachments", () => {
           { transfer_name: "b.caf", mime_type: "audio/x-caf", original_path: b, missing: true, total_bytes: 100 },
         ],
       }));
-      await waitFor(() => expect(handler).toHaveBeenCalledTimes(1), 5_000);
+      await waitFor(() => expect(handler).toHaveBeenCalledTimes(1), { timeout: 5_000 });
 
       expect(Date.now() - started).toBeLessThan(1_500);
       const msg = handler.mock.calls[0][0];

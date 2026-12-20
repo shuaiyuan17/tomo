@@ -1,7 +1,7 @@
 import { afterEach, describe, it, expect, vi } from "vitest";
 import type { ImsgChannelConfig } from "../src/channels/imsg-channel-config.js";
 import type { ImsgCapabilities } from "../src/channels/imsg-rpc.js";
-import { isNothingSent, partsSent, type ChannelFaultNotice } from "../src/channels/types.js";
+import { isNothingSent, partsSent, type ChannelFaultNotice, type IncomingMessage } from "../src/channels/types.js";
 import { log } from "../src/logger.js";
 import {
   type RpcRequest,
@@ -374,7 +374,7 @@ describe("imsg rpc child lifecycle", () => {
     vi.useFakeTimers();
     const { channel, children } = makeChannel({ config: { restartDelaysMs: [1_000] } });
     await channel.start();
-    const handler = vi.fn(async () => true);
+    const handler = vi.fn(async (_message: IncomingMessage) => true);
     channel.onMessage(handler);
     const child0 = children[0];
 

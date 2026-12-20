@@ -516,7 +516,7 @@ describe("imsg threaded photo and sticker sends", () => {
     });
   });
 
-  it.each([
+  it.each<[string, string | undefined, string]>([
     ["", "guid-target", "no caption, threaded"],
     ["Here's the chart", "guid-target", "a caption, threaded"],
     ["", undefined, "no caption, unthreaded"],

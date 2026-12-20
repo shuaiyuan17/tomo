@@ -45,7 +45,7 @@ describe("imsg capability gate diagnosis", () => {
     }
   };
 
-  const diagnosisOf = (spy: ReturnType<typeof vi.spyOn>, message: string) => {
+  const diagnosisOf = (spy: { mock: { calls: unknown[][] } }, message: string) => {
     const call = spy.mock.calls.find((c) => c.some((a) => typeof a === "string" && a.includes(message)));
     expect(call, `expected a log containing "${message}"`).toBeDefined();
     return call![0] as { checked: Record<string, string | boolean>; verdict: string };

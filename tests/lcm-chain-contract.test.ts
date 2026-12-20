@@ -74,7 +74,7 @@ interface Fixture {
  * SDK's bookkeeping records (attachment, queue-operation, last-prompt)
  * between the messages, then the next day's fresh tail.
  */
-function buildFixture(sessionId = randomUUID(), cwd = "/workspace", opts: { queuedCommandInDay1?: boolean; metaCopyInTail?: boolean } = {}): Fixture {
+function buildFixture(sessionId: string = randomUUID(), cwd = "/workspace", opts: { queuedCommandInDay1?: boolean; metaCopyInTail?: boolean } = {}): Fixture {
   const lines: string[] = [];
   let parent: string | null = null;
   let n = 0;

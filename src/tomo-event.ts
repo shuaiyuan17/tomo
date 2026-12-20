@@ -222,8 +222,8 @@ const LEADING_ENVELOPE_RE = /^<tomo-event\b([^>]*)>\n?([\s\S]*?)\n?<\/tomo-event
 
 function parseAttrs(raw: string): Map<string, string> {
   const attrs = new Map<string, string>();
-  for (const m of raw.matchAll(/([a-zA-Z-]+)="([^"]*)"/g)) {
-    attrs.set(m[1], unescapeAttr(m[2]));
+  for (const [, name, value] of raw.matchAll(/([a-zA-Z-]+)="([^"]*)"/g)) {
+    if (name !== undefined && value !== undefined) attrs.set(name, unescapeAttr(value));
   }
   return attrs;
 }
@@ -234,16 +234,16 @@ function parseAttrs(raw: string): Map<string, string> {
  * `[System: ...]` messages).
  */
 export function parseTomoEvent(text: string): ParsedTomoEvent | null {
-  const m = LEADING_ENVELOPE_RE.exec(text.trimStart());
-  if (!m) return null;
-  const attrs = parseAttrs(m[1]);
+  const [, rawAttrs, rawBody] = LEADING_ENVELOPE_RE.exec(text.trimStart()) ?? [];
+  if (rawAttrs === undefined || rawBody === undefined) return null;
+  const attrs = parseAttrs(rawAttrs);
   const type = attrs.get("type");
   if (!type) return null;
   return {
     type,
     ...(attrs.has("name") ? { name: attrs.get("name") } : {}),
     ...(attrs.has("ts") ? { ts: attrs.get("ts") } : {}),
-    body: unescapeBody(m[2]),
+    body: unescapeBody(rawBody),
   };
 }
 
@@ -275,12 +275,14 @@ export function parseTomoEvent(text: string): ParsedTomoEvent | null {
 export function appendToTomoEventBody(text: string, extra: string): string {
   const prefix = text.slice(0, text.length - text.trimStart().length);
   const rest = text.slice(prefix.length);
-  const m = LEADING_ENVELOPE_RE.exec(rest);
-  if (!m) return text.includes(extra) ? text : `${text}\n${formatTomoEvent("note", extra)}`;
-  const tail = rest.slice(m[0].length);
-  const body = unescapeBody(m[2]);
+  const [envelope, rawAttrs, rawBody] = LEADING_ENVELOPE_RE.exec(rest) ?? [];
+  if (envelope === undefined || rawAttrs === undefined || rawBody === undefined) {
+    return text.includes(extra) ? text : `${text}\n${formatTomoEvent("note", extra)}`;
+  }
+  const tail = rest.slice(envelope.length);
+  const body = unescapeBody(rawBody);
   if (body.includes(extra)) return text;
-  return `${prefix}<tomo-event${m[1]}>\n${escapeBody(`${body}\n${extra}`)}\n</tomo-event>${tail}`;
+  return `${prefix}<tomo-event${rawAttrs}>\n${escapeBody(`${body}\n${extra}`)}\n</tomo-event>${tail}`;
 }
 
 /**

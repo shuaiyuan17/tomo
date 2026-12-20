@@ -441,7 +441,8 @@ export function parsePlist(xml: string): Record<string, PlistValue> {
   };
   const textUntil = (close: string): string => {
     let text = "";
-    if (tokens[i] !== undefined && !tokens[i].startsWith("<")) text = tokens[i++];
+    const token = tokens[i];
+    if (token !== undefined && !token.startsWith("<")) { text = token; i++; }
     if (next() !== close) throw new Error(`expected ${close}`);
     return unescapeXml(text);
   };

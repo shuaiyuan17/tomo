@@ -238,8 +238,9 @@ function lockOwnerEntry(lockDir: string): { name: string; record: PidFileRecord 
   } catch {
     return null;
   }
-  if (names.length !== 1) return null;
-  return { name: names[0], record: readPidFileRecord(join(lockDir, names[0])) };
+  const [name, ...others] = names;
+  if (name === undefined || others.length > 0) return null;
+  return { name, record: readPidFileRecord(join(lockDir, name)) };
 }
 
 /**

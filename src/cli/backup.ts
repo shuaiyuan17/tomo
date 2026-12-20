@@ -239,7 +239,7 @@ export function workspaceBackupFilter(workspaceSrc: string): (src: string) => bo
     if (src.includes(`${sep}.claude${sep}`) || src.endsWith(`${sep}.claude`)) return false;
     // Case-insensitive: on the default case-insensitive APFS an existing
     // `TMP/` is the scratch directory, and cpSync reports its on-disk spelling.
-    const top = relative(workspaceSrc, src).split(sep)[0];
+    const [top = ""] = relative(workspaceSrc, src).split(sep);
     return top.toLowerCase() !== "tmp";
   };
 }
@@ -438,8 +438,8 @@ function listBackups(backupsDir: string): { name: string; path: string; date: Da
     .filter((e) => e.isDirectory() && isBackupName(e.name))
     .map((e) => {
       const full = join(backupsDir, e.name);
-      const [datePart, timePart] = e.name.split("_");
-      const [y, m, d] = datePart.split("-").map(Number);
+      const [datePart = "", timePart = ""] = e.name.split("_");
+      const [y = 0, m = 1, d = 1] = datePart.split("-").map(Number);
       const hh = Number(timePart.slice(0, 2));
       const mm = Number(timePart.slice(2, 4));
       return {

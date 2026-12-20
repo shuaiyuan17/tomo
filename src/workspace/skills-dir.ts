@@ -156,14 +156,16 @@ export function parseSkillFrontMatter(text: string): { name?: string; descriptio
   const out: { name?: string; description?: string } = {};
   for (let i = 1; i < lines.length; i++) {
     const line = lines[i];
-    if (line.trim() === "---") break;
-    const match = /^(name|description):\s*(.*)$/.exec(line);
-    if (!match) continue;
-    const key = match[1] as "name" | "description";
-    let value = match[2].trim();
+    if (line === undefined || line.trim() === "---") break;
+    const [, key, raw] = /^(name|description):\s*(.*)$/.exec(line) ?? [];
+    if ((key !== "name" && key !== "description") || raw === undefined) continue;
+    let value = raw.trim();
     if (/^[|>][+-]?$/.test(value)) {
       const block: string[] = [];
-      while (i + 1 < lines.length && (/^\s/.test(lines[i + 1]) || lines[i + 1] === "") && lines[i + 1].trim() !== "---") block.push(lines[++i].trim());
+      for (let next = lines[i + 1]; next !== undefined && (/^\s/.test(next) || next === "") && next.trim() !== "---"; next = lines[i + 1]) {
+        block.push(next.trim());
+        i++;
+      }
       value = block.join(value.startsWith("|") ? "\n" : " ").trim();
     } else if ((value.startsWith("\"") && value.endsWith("\"") && value.length >= 2) || (value.startsWith("'") && value.endsWith("'") && value.length >= 2)) {
       value = value.slice(1, -1);

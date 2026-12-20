@@ -67,10 +67,10 @@ function isSemver(v: string): boolean {
 /** A version's three core parts and its prerelease identifiers (empty for a
  *  release), or null when it is not a complete semver version. Build
  *  metadata carries no precedence and is dropped. */
-function parseVersion(v: string): { core: string[]; pre: string[] } | null {
-  const m = isSemver(v) ? SEMVER_RE.exec(v) : null;
-  if (!m) return null;
-  return { core: [m[1], m[2], m[3]], pre: m[4] ? m[4].split(".") : [] };
+function parseVersion(v: string): { core: [string, string, string]; pre: string[] } | null {
+  const [, major, minor, patch, pre] = (isSemver(v) ? SEMVER_RE.exec(v) : null) ?? [];
+  if (major === undefined || minor === undefined || patch === undefined) return null;
+  return { core: [major, minor, patch], pre: pre ? pre.split(".") : [] };
 }
 
 /** Compare two numeric identifiers without leading zeroes (as SEMVER_RE
@@ -86,17 +86,19 @@ function compareNumeric(a: string, b: string): number {
  *  which compare in ASCII order; a shorter list that is a prefix ranks lower. */
 function comparePrerelease(a: string[], b: string[]): number {
   for (let i = 0; i < Math.max(a.length, b.length); i++) {
-    if (i >= a.length) return -1;
-    if (i >= b.length) return 1;
-    const aNum = /^\d+$/.test(a[i]);
-    const bNum = /^\d+$/.test(b[i]);
+    const x = a[i];
+    const y = b[i];
+    if (x === undefined) return -1;
+    if (y === undefined) return 1;
+    const aNum = /^\d+$/.test(x);
+    const bNum = /^\d+$/.test(y);
     if (aNum && bNum) {
-      const diff = compareNumeric(a[i], b[i]);
+      const diff = compareNumeric(x, y);
       if (diff !== 0) return diff;
     } else if (aNum !== bNum) {
       return aNum ? -1 : 1;
-    } else if (a[i] !== b[i]) {
-      return a[i] < b[i] ? -1 : 1;
+    } else if (x !== y) {
+      return x < y ? -1 : 1;
     }
   }
   return 0;
@@ -112,10 +114,10 @@ export function isNewer(latest: string, current: string): boolean {
   const a = parseVersion(latest);
   const b = parseVersion(current);
   if (!a || !b) return false;
-  for (let i = 0; i < 3; i++) {
-    const diff = compareNumeric(a.core[i], b.core[i]);
-    if (diff !== 0) return diff > 0;
-  }
+  const [aMajor, aMinor, aPatch] = a.core;
+  const [bMajor, bMinor, bPatch] = b.core;
+  const diff = compareNumeric(aMajor, bMajor) || compareNumeric(aMinor, bMinor) || compareNumeric(aPatch, bPatch);
+  if (diff !== 0) return diff > 0;
   if (a.pre.length === 0) return b.pre.length > 0;
   if (b.pre.length === 0) return false;
   return comparePrerelease(a.pre, b.pre) > 0;

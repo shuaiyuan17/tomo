@@ -259,7 +259,12 @@ export const restartCommand = new Command("restart")
       }
       console.log(`Stopped Tomo (PID ${pid})`);
     }
-    const child = spawn(process.execPath, [process.argv[1], "start"], {
+    const cli = process.argv[1];
+    if (cli === undefined) {
+      console.error("Cannot determine the tomo CLI path; start Tomo with `tomo start`.");
+      process.exit(1);
+    }
+    const child = spawn(process.execPath, [cli, "start"], {
       stdio: "inherit",
     });
     child.on("exit", (code) => process.exit(code ?? 0));

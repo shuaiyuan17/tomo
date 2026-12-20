@@ -71,7 +71,7 @@ function diffLines(before: string[], after: string[]): LineDiff {
       if (isHeading(line)) {
         const text = line.trim();
         const level = /^#+/.exec(text)![0].length;
-        while (path.length > 0 && path[path.length - 1].level >= level) path.pop();
+        for (let top = path.at(-1); top && top.level >= level; top = path.at(-1)) path.pop();
         path.push({ level, text });
       } else if (!other.has(line)) {
         out.push(path.length > 0 ? { line, under: path.map((h) => h.text).join(" > ") } : { line });
@@ -101,26 +101,28 @@ function renderSection(title: string, lines: string[]): string | undefined {
 
 /** Whether a session built with `before` can be told about `after` as a note. */
 export function classifyPromptContextChange(before: PromptContextLines, after: PromptContextLines): PromptContextChange {
-  const titles = ["MEMORY.md", "private/MEMORY.md", "Memory files", "People registry"];
-  const pick = (c: PromptContextLines) => [c.memory, c.privateMemory ?? [], c.files ?? [], c.people];
-  const b = pick(before);
-  const a = pick(after);
-  const diffs = titles.map((_, i) => diffLines(b[i], a[i]));
+  const sections: Array<{ title: string; of: (c: PromptContextLines) => string[] }> = [
+    { title: "MEMORY.md", of: (c) => c.memory },
+    { title: "private/MEMORY.md", of: (c) => c.privateMemory ?? [] },
+    { title: "Memory files", of: (c) => c.files ?? [] },
+    { title: "People registry", of: (c) => c.people },
+  ];
+  const diffs = sections.map(({ title, of }) => ({ title, ...diffLines(of(before), of(after)) }));
   const count = diffs.reduce((n, d) => n + d.added.length + d.removed.length, 0);
   if (diffs.some((d) => d.moved)) return { kind: "reread", reason: "reordered" };
   if (count === 0) return { kind: "none" };
   if (diffs.some((d) => [...d.added, ...d.removed].some((e) => isHeading(e.line)))) return { kind: "reread", reason: "heading" };
   if (count > MAX_NOTED_LINES) return { kind: "reread", reason: "too-many" };
-  const rendered = diffs.map(renderedLines);
+  const rendered = diffs.map((d) => ({ title: d.title, lines: renderedLines(d) }));
   // Measured as rendered: the heading path repeats on every line.
-  const chars = rendered.flat().reduce((n, l) => n + l.length, 0);
+  const chars = rendered.flatMap((r) => r.lines).reduce((n, l) => n + l.length, 0);
   if (chars > MAX_NOTED_CHARS) return { kind: "reread", reason: "too-large" };
-  const sections = titles.map((t, i) => renderSection(t, rendered[i])).filter((x): x is string => x !== undefined);
+  const notes = rendered.map((r) => renderSection(r.title, r.lines)).filter((x): x is string => x !== undefined);
   return {
     kind: "note",
     body: [
       "Your memory (MEMORY.md, private/MEMORY.md, the memory files list) or people registry changed since this conversation's system prompt was built (possibly by you). The system prompt still shows the earlier text; these lines are current.",
-      ...sections,
+      ...notes,
     ].join("\n\n"),
   };
 }

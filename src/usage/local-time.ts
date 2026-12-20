@@ -26,9 +26,12 @@ function formatter(timeZone: string): Intl.DateTimeFormat {
 
 /** The zone's offset from UTC at `ts`, in ms (local = ts + offset). */
 function zoneOffsetMs(ts: number, timeZone: string): number {
-  const parts: Record<string, number> = {};
+  const parts = { year: NaN, month: NaN, day: NaN, hour: NaN, minute: NaN, second: NaN };
   for (const part of formatter(timeZone).formatToParts(new Date(ts))) {
-    if (part.type !== "literal") parts[part.type] = Number(part.value);
+    switch (part.type) {
+      case "year": case "month": case "day": case "hour": case "minute": case "second":
+        parts[part.type] = Number(part.value);
+    }
   }
   const local = Date.UTC(parts.year, parts.month - 1, parts.day, parts.hour, parts.minute, parts.second);
   return local - Math.floor(ts / 1000) * 1000;
@@ -85,21 +88,21 @@ const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 /** Is `date` a real `YYYY-MM-DD` calendar date? */
 export function isCalendarDate(date: string): boolean {
   if (!DATE_RE.test(date)) return false;
-  const [y, m, d] = date.split("-").map(Number);
+  const [y = NaN, m = NaN, d = NaN] = date.split("-").map(Number);
   const t = new Date(Date.UTC(y, m - 1, d));
   return t.getUTCFullYear() === y && t.getUTCMonth() === m - 1 && t.getUTCDate() === d;
 }
 
 /** `date` moved by `days` calendar days (no time zone involved). */
 export function addDays(date: string, days: number): string {
-  const [y, m, d] = date.split("-").map(Number);
+  const [y = NaN, m = NaN, d = NaN] = date.split("-").map(Number);
   const t = new Date(Date.UTC(y, m - 1, d + days));
   return `${t.getUTCFullYear()}-${pad(t.getUTCMonth() + 1)}-${pad(t.getUTCDate())}`;
 }
 
 /** Calendar days from `a` to `b` (b - a). */
 export function daysBetween(a: string, b: string): number {
-  const ms = (s: string) => { const [y, m, d] = s.split("-").map(Number); return Date.UTC(y, m - 1, d); };
+  const ms = (s: string) => { const [y = NaN, m = NaN, d = NaN] = s.split("-").map(Number); return Date.UTC(y, m - 1, d); };
   return Math.round((ms(b) - ms(a)) / 86_400_000);
 }
 

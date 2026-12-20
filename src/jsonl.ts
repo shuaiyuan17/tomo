@@ -284,9 +284,8 @@ export function* iterateJsonlBackwardsSync<T = unknown>(
         carry = chunk.subarray(0, nl);
         chunk = chunk.subarray(nl + 1);
       }
-      const lines = chunk.toString("utf-8").split("\n");
-      for (let i = lines.length - 1; i >= 0; i--) {
-        const trimmed = lines[i].trim();
+      for (const line of chunk.toString("utf-8").split("\n").reverse()) {
+        const trimmed = line.trim();
         if (!trimmed) continue;
         const record = parseJsonlRecord<T>(trimmed);
         if (record !== undefined) yield record;

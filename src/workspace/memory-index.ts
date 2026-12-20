@@ -119,7 +119,8 @@ export function isPeopleMemoryPath(rel: string): boolean {
 
 /** Inbound attachments (`incoming-images/`, `incoming-files/`, ...): not memory notes. */
 export function isIncomingMemoryPath(rel: string): boolean {
-  return folded(rel)[0].startsWith("incoming-");
+  const [top = ""] = folded(rel);
+  return top.startsWith("incoming-");
 }
 
 /** Which shared memory a turn sees (a group's `memory` policy, permissions/group-policy.ts): the folders under memory/, or all; MEMORY.md or not. */
@@ -182,14 +183,17 @@ export function parseDescription(text: string): string | undefined {
   // A frontmatter block that is never closed is not frontmatter.
   const close = lines.findIndex((line, i) => i > 0 && line.trim() === "---");
   if (close === -1) return undefined;
-  for (let i = 1; i < close; i++) {
-    const line = lines[i];
-    const m = /^description\s*:\s*(.*)$/.exec(line);
-    if (!m) continue;
-    let value = m[1].trim();
+  const block = lines.slice(1, close);
+  for (const [i, line] of block.entries()) {
+    const [, raw] = /^description\s*:\s*(.*)$/.exec(line) ?? [];
+    if (raw === undefined) continue;
+    let value = raw.trim();
     if (/^[>|][+-]?$/.test(value)) {
       const parts: string[] = [];
-      for (let j = i + 1; j < close && /^\s+\S/.test(lines[j]); j++) parts.push(lines[j].trim());
+      for (const next of block.slice(i + 1)) {
+        if (!/^\s+\S/.test(next)) break;
+        parts.push(next.trim());
+      }
       value = parts.join(" ");
     }
     if (value.length >= 2 && ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'")))) {
@@ -539,7 +543,11 @@ export function renderMemoryFilesList(entries: readonly MemoryFileEntry[], opts:
   // The folder all the unlisted ones share, if any.
   const dirs = rest.map((i) => i.dir.split("/").filter(Boolean));
   const common: string[] = [];
-  for (let i = 0; dirs.every((d) => d.length > i && d[i] === dirs[0][i]); i++) common.push(dirs[0][i]);
+  const [firstDir = []] = dirs;
+  for (const [i, part] of firstDir.entries()) {
+    if (!dirs.every((d) => d[i] === part)) break;
+    common.push(part);
+  }
   const where = common.length > 0 ? ` under ${shortPath(`${common.join("/")}/`)}` : "";
   lines.push(`(${n} more ${n === 1 ? "file" : "files"}${where} not listed: memory_list shows them)`);
   return lines;

@@ -114,10 +114,10 @@ function isShelfName(name: string): boolean {
  * literal `%2e%2e` is a name like any other.
  */
 export function parseShelfPath(path: string): { folder?: string; name: string } | undefined {
-  const parts = path.split("/");
-  if (parts.length === 1) return isShelfName(parts[0]) ? { name: parts[0] } : undefined;
-  if (parts.length === 2 && isShelfName(parts[0]) && isShelfName(parts[1])) return { folder: parts[0], name: parts[1] };
-  return undefined;
+  const [first, second, ...more] = path.split("/");
+  if (first === undefined || more.length > 0) return undefined;
+  if (second === undefined) return isShelfName(first) ? { name: first } : undefined;
+  return isShelfName(first) && isShelfName(second) ? { folder: first, name: second } : undefined;
 }
 
 /** An item's path, as the file routes take it. */
@@ -216,8 +216,9 @@ export async function readShelf(workspaceDir: string, options: ShelfReadOptions 
   const shown: ShelfFolder[] = [];
   for (const { name, path, files, cut } of folders.slice(0, MAX_SHELF_FOLDERS)) {
     const listedHere = take(files);
+    const [newest] = files;
     // `count` is what was seen; `truncated` when its list is shorter than that, or it was not read to the end.
-    shown.push({ name, count: files.length, ...(files.length ? { updatedAt: Math.round(files[0].mtimeMs) } : {}), items: await toItems(path, listedHere, name),
+    shown.push({ name, count: files.length, ...(newest ? { updatedAt: Math.round(newest.mtimeMs) } : {}), items: await toItems(path, listedHere, name),
       ...(cut || listedHere.length < files.length ? { truncated: true as const } : {}) });
   }
   return { items, folders: shown, ...(budget.truncated ? { truncated: true as const } : {}) };

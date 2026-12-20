@@ -518,7 +518,7 @@ export function correctionSummary(db: TomoDb, since: number): CorrectionSummary 
   for (const c of rows) {
     out.total++;
     const s = c.corrects_write === null ? undefined : sources.get(Number(c.corrects_write));
-    const kind = s ? String(s.origin).split(":")[0] : "unknown";
+    const [kind = "unknown"] = s ? String(s.origin).split(":") : [];
     out.byOrigin[kind] = (out.byOrigin[kind] ?? 0) + 1;
     const onSource = s !== undefined && withFinding.has(Number(s.id));
     // Indexed by memory_checks_recheck (migration 9).

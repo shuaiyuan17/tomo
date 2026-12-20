@@ -100,9 +100,14 @@ function uniqueLines(content: string): Map<string, number> {
 /** Where `quoted` (lines in order) sits in `content`: its first and last line, when every non-blank line of it is found once, in order. */
 function spanOf(quoted: string, lines: Map<string, number>): { from: number; to: number } | undefined {
   const at = quoted.split("\n").map(lineKey).filter((l) => l.trim()).map((l) => lines.get(l) ?? -1);
-  if (at.length === 0 || at.some((n) => n < 1)) return undefined;
-  for (let i = 1; i < at.length; i++) if (at[i] <= at[i - 1]) return undefined;
-  return { from: at[0], to: at.at(-1)! };
+  // Line numbers start at 1, so a line not found once (-1) fails the first comparison.
+  let last = 0;
+  for (const n of at) {
+    if (n <= last) return undefined;
+    last = n;
+  }
+  const [first] = at;
+  return first === undefined ? undefined : { from: first, to: last };
 }
 
 interface Write { id: number; at: number; origin: string; path: string; verified: string; move: boolean }
@@ -137,7 +142,8 @@ export class PublicMemoryMarks {
     const moveRows = db.all<{ id: number; at: number; path: string; to_path: string }>(
       "SELECT id, at, path, to_path FROM memory_writes WHERE to_path IS NOT NULL ORDER BY at DESC, id DESC LIMIT ?", MOVES_MAX + 1);
     const movesCut = moveRows.length > MOVES_MAX;
-    const knownSince = movesCut ? Number(moveRows[MOVES_MAX - 1].at) : -Infinity;
+    const oldestKept = moveRows[MOVES_MAX - 1];
+    const knownSince = movesCut && oldestKept ? Number(oldestKept.at) : -Infinity;
     // Matched case-folded (a disk may ignore case), each remembering its exact source.
     const moves = new Map<string, Array<{ id: number; at: number; from: string; to: string }>>();
     for (const m of moveRows.slice(0, MOVES_MAX).reverse()) {

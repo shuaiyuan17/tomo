@@ -66,7 +66,7 @@ type Personality = {
   tone: "chill" | "sharp" | "warm";
 };
 
-const TONE_DESCRIPTIONS: Record<string, { vibe: string; style: string }> = {
+const TONE_DESCRIPTIONS: Record<Personality["tone"], { vibe: string; style: string }> = {
   chill: {
     vibe: "Relaxed, casual, low-key. Like texting a smart friend who's always chill.",
     style: "Lowercase is fine. Short replies. Emoji when it fits. Never formal.",

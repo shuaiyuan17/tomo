@@ -341,8 +341,9 @@ export class CronStore {
   remove(id: string, guard?: (job: CronJob) => boolean): boolean | "refused" {
     return this.mutate((jobs) => {
       const i = jobs.findIndex((j) => j.id === id);
-      if (i === -1) return false;
-      if (guard && !guard(jobs[i])) return "refused";
+      const job = jobs[i];
+      if (job === undefined) return false;
+      if (guard && !guard(job)) return "refused";
       jobs.splice(i, 1);
       return true;
     });
@@ -493,8 +494,8 @@ export class CronStore {
   markRun(id: string, status: CronOutcome): void {
     this.mutate((jobs) => {
       const i = jobs.findIndex((j) => j.id === id);
-      if (i === -1) return;
       const job = jobs[i];
+      if (job === undefined) return;
 
       const now = Date.now();
       job.lastRunAt = now;

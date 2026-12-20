@@ -233,8 +233,9 @@ function renderFindingsWithin(findings: readonly ListedFinding[], open: number, 
   const reserve = listHeader(open, 0, today).join("\n").length + 200;
   let used = reserve;
   let n = 0;
-  while (n < blocks.length && (n === 0 || used + blocks[n].length + 2 <= budget)) {
-    used += blocks[n].length + 2;
+  for (const block of blocks) {
+    if (n > 0 && used + block.length + 2 > budget) break;
+    used += block.length + 2;
     n++;
   }
   const more = open - n;

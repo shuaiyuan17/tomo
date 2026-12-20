@@ -230,10 +230,9 @@ function readTailSamples(path: string): LimitSample[] {
     throw err;
   }
   const out: LimitSample[] = [];
-  const lines = text.split("\n");
-  for (let i = lines.length - 1; i >= 0; i--) {
+  for (const line of text.split("\n").reverse()) {
     let sample: LimitSample;
-    try { sample = JSON.parse(lines[i]) as LimitSample; } catch { continue; }
+    try { sample = JSON.parse(line) as LimitSample; } catch { continue; }
     if (!sample || typeof sample.ts !== "string" || !Array.isArray(sample.windows)) continue;
     out.push(sample);
   }

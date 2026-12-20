@@ -9,6 +9,9 @@
  *   errors when this began: fix one, take it off the list, add none).
  * - mixed: web/src and server code. Not checked: the server and the browser
  *   each declare their own i18next resources, which cannot share one program.
+ *
+ * Both test configs switch `noUncheckedIndexedAccess` off: shipped code is held
+ * to it, and a test that indexes a fixture it has just built gains nothing from it.
  */
 import { existsSync, readFileSync } from "node:fs";
 import { join, relative, resolve } from "node:path";

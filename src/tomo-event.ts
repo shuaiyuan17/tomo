@@ -117,25 +117,69 @@ function unescapeBody(body: string): string {
     .replace(/&amp;(?=(?:amp;)*lt;\/tomo-event>)/g, "&");
 }
 
-/** Characters that render as nothing, so a reader skips them inside a tag. */
-const INVISIBLE_RE = /[\u00AD\u180E\u200B-\u200F\u202A-\u202E\u2060-\u2064\uFEFF]/g;
-/** What may follow a `<` for it to open or close a look-alike of the envelope: case, spacing and the joiner in the name vary. */
-const TAG_AFTER_LT_RE = /^\s*\/?\s*tomo[\s_-]*event/i;
-/** How far past a `<` the name is looked for; room for padding, not a whole message. */
-const TAG_LOOKAHEAD = 64;
+/** A `<`, or an entity a reader takes for one. */
+const LT_RE = /<|&(?:lt|#0*60|#x0*3c);/gi;
+/** What renders as nothing, or as part of the letter before it, and spacing: a reader looks past them. */
+const UNSEEN_RE = /[\p{Default_Ignorable_Code_Point}\p{M}\s]/gu;
+/** Cyrillic and Greek letters that pass for the Latin ones in the envelope's name, and slashes that pass for `/`. */
+const LOOKALIKES: Readonly<Record<string, string>> = {
+  "т": "t", "τ": "t", "о": "o", "ο": "o", "м": "m", "μ": "m",
+  "е": "e", "ε": "e", "ѵ": "v", "ν": "v", "п": "n", "η": "n",
+  "∕": "/", "⁄": "/",
+};
+/** How many characters may join `tomo` to `event`. With nothing unseen counted, this bounds the work per `<`. */
+const MAX_JOINER = 16;
+
+/** The characters of `text` from `at` as a reader matches them: compatibility forms folded, lowercased, look-alikes made Latin, the unseen left out. */
+function* lettersFrom(text: string, at: number): Generator<string> {
+  for (let i = at; i < text.length;) {
+    const ch = String.fromCodePoint(text.codePointAt(i) ?? 0);
+    i += ch.length;
+    for (const c of ch.normalize("NFKD").toLowerCase().replace(UNSEEN_RE, "")) yield LOOKALIKES[c] ?? c;
+  }
+}
+
+/** Does the text at `at` read as the envelope's name: an optional `/`, `tomo`, anything but letters, `event`? */
+function readsAsEnvelopeName(text: string, at: number): boolean {
+  const letters = lettersFrom(text, at);
+  const next = (): string => {
+    const r = letters.next();
+    return r.done ? "" : r.value;
+  };
+  let c = next();
+  const take = (word: string): boolean => {
+    for (const want of word) {
+      if (c !== want) return false;
+      c = next();
+    }
+    return true;
+  };
+  if (c === "/") c = next();
+  if (!take("tomo")) return false;
+  // Each scan gives up at its first mismatch, so a long run of `<` or of the
+  // unseen is read about once, not once per `<` before it.
+  for (let n = 0; c !== "" && c !== ">" && !/\p{L}/u.test(c); n++) {
+    if (n === MAX_JOINER) return false;
+    c = next();
+  }
+  return take("event");
+}
 
 /**
- * Text a person wrote (a message, a caption, a display name, a group title),
- * as the model will read it: the `<` of every opening or closing tag that
- * looks like the envelope becomes the fullwidth `＜`, the same lookalike
- * channels use for quoted text (`neutralizeMarkerDelimiters`). Anyone in a
- * group can type `<tomo-event type="permission">`; only formatTomoEvent makes
- * a real one. Everything else stays as written.
+ * Text from outside the harness (a person's message, caption, display name
+ * or group title; a tool's output, a web page, another model's words), as the
+ * model will read it: every `<` (or `&lt;`) that opens or closes something a
+ * reader would take for the envelope becomes the fullwidth `＜`, the same
+ * lookalike channels use for quoted text (`neutralizeMarkerDelimiters`).
+ * Anyone in a group can type `<tomo-event type="permission">`; only
+ * formatTomoEvent makes a real one. The name is matched as a reader sees it
+ * (case, spacing, invisible and combining characters, look-alike letters and
+ * the joiner vary), so a block list of spellings is not needed. Everything
+ * else stays as written. Never applied to formatTomoEvent's own output.
  */
 export function neutralizeTomoEventTags(text: string): string {
-  if (!text.includes("<")) return text;
-  return text.replace(/</g, (lt: string, at: number) =>
-    TAG_AFTER_LT_RE.test(text.slice(at + 1, at + 1 + TAG_LOOKAHEAD).replace(INVISIBLE_RE, "")) ? "＜" : lt);
+  if (!text.includes("<") && !text.includes("&")) return text;
+  return text.replace(LT_RE, (lt: string, at: number) => readsAsEnvelopeName(text, at + lt.length) ? "＜" : lt);
 }
 
 /** ISO 8601 with the local UTC offset, e.g. "2026-07-04T09:15:02-07:00". */

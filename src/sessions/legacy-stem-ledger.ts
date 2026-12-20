@@ -40,6 +40,11 @@ function isRepairedOwnerList(owners: unknown): owners is string[] {
   return isOwnerList(owners) && owners.every((owner) => owner.length > 0);
 }
 
+/** How long after a failed whole-file quarantine the next read may try again:
+ *  every key's first touch reads the ledger, and a lock or rename that failed
+ *  is not retried per message. */
+const LEDGER_QUARANTINE_RETRY_MS = 60_000;
+
 export class LegacyStemLedger {
   private readonly dir: string;
   private readonly readOnly: boolean;
@@ -54,6 +59,8 @@ export class LegacyStemLedger {
    *  closed for the rest of the streak: the file is absent now, and absent
    *  otherwise means "nothing was ever shared". */
   private legacyStemLedgerUnparseable = false;
+  /** When the next whole-file quarantine may be tried, after one that failed. */
+  private quarantineRetryAt = 0;
   /** One row-healing attempt per streak, not one per key touch. */
   private legacyStemLedgerHealAttempted = false;
   /**
@@ -245,21 +252,29 @@ export class LegacyStemLedger {
    * `legacyStemLedgerUnparseable` is set. In this process every migration stays
    * deferred until a readable ledger is back; the `.corrupt-` file and the
    * warning are for a human to act on.
+   *
+   * `legacyStemLedgerUnparseable` is set only once the bytes have moved: it is
+   * what says "absent" no longer means "fresh". A lock or rename that failed
+   * leaves the file in place (which `load` still refuses) and is tried again
+   * by the first read after `LEDGER_QUARANTINE_RETRY_MS`.
    */
   private quarantineUnparseableLedger(): void {
     if (this.legacyStemLedgerUnparseable) return;
+    if (Date.now() < this.quarantineRetryAt) return;
+    let settled = false;
     try {
-      withFileLockSync(this.legacyStemLedgerLockPath, () => {
+      settled = withFileLockSync(this.legacyStemLedgerLockPath, () => {
         // Re-checked inside the lock: another process may have replaced the file
         // with a good one, which must not be quarantined.
         try {
-          if (ledgerStems(JSON.parse(readFileSync(this.path, "utf-8"))) !== null) return;
+          if (ledgerStems(JSON.parse(readFileSync(this.path, "utf-8"))) !== null) return true;
         } catch {
           // Still unparseable.
         }
-        if (!existsSync(this.path)) return;
+        if (!existsSync(this.path)) return true;
+        if (!this.quarantineLegacyStemLedger()) return false;
         this.legacyStemLedgerUnparseable = true;
-        this.quarantineLegacyStemLedger();
+        return true;
       }, this.ledgerLockOptions);
     } catch (err) {
       log.warn(
@@ -267,6 +282,7 @@ export class LegacyStemLedger {
         "Could not quarantine the unparseable legacy transcript stem ledger; migrations stay deferred",
       );
     }
+    if (!settled) this.quarantineRetryAt = Date.now() + LEDGER_QUARANTINE_RETRY_MS;
   }
 
   /** A free `_legacy_stems.json.corrupt-<ts>[-<n>]`, or null when a hundred of

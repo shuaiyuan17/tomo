@@ -34,3 +34,25 @@ describe("chat message line breaks", () => {
     }
   });
 });
+
+// Emphasis beside CJK text and punctuation, where CommonMark's rules (made for words set apart by spaces) leave the asterisks in view.
+describe("emphasis next to CJK text", () => {
+  it.each([
+    ["**要你做的：**看一眼截图", "<strong>要你做的：</strong>看一眼截图"],
+    ["结论是**“先不合并”**这一条", "结论是<strong>“先不合并”</strong>这一条"],
+    ["这是*强调（括号）*的字", "这是<em>强调（括号）</em>的字"],
+    ["**注意。**下一句", "<strong>注意。</strong>下一句"],
+    ["**重要**的事", "<strong>重要</strong>的事"],
+    ["**ご注意：**これは", "<strong>ご注意：</strong>これは"],
+  ])("%s", (text, html) => {
+    for (const breaks of [true, false]) expect(render(text, breaks)).toBe(`<p>${html}</p>`);
+  });
+  it("leaves everything else as CommonMark has it", () => {
+    expect(render("a **bold** word and *one* more")).toBe("<p>a <strong>bold</strong> word and <em>one</em> more</p>");
+    expect(render("2 ** 3 ** 4, 5 * 6 * 7")).toBe("<p>2 ** 3 ** 4, 5 * 6 * 7</p>");
+    expect(render("snake_case_name and 中文_下划线_中文")).toBe("<p>snake_case_name and 中文_下划线_中文</p>");
+    expect(render("\\*\\*不加粗：\\*\\*文字")).toBe("<p>**不加粗：**文字</p>");
+    expect(render("`**代码：**里`")).toBe("<p><code>**代码：**里</code></p>");
+    expect(render("**(note):**word")).toBe("<p>**(note):**word</p>");
+  });
+});

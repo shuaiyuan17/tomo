@@ -1188,6 +1188,35 @@ export interface WebVoiceSettings {
 export const voiceLanguageChangeSchema = z.object({ language: z.string().trim().min(2).max(35), confirm: z.literal(true) }).strict();
 /** A persona file saved whole: `rev` is the version the page loaded, null when the file was missing. */
 export const personaWriteSchema = z.object({ content: z.string(), rev: z.string().regex(/^[a-f0-9]{16}$/).nullable(), confirm: z.literal(true) }).strict();
+/** A config.json key the Study's Settings may change (src/settings/web-settings.ts). */
+export const WEB_SETTING_KEYS = ["proactiveDelivery", "model", "effort", "locale", "showThinking", "steering", "notifyOwnerOnSuppressedErrors", "continuity", "city"] as const;
+export type WebSettingKey = (typeof WEB_SETTING_KEYS)[number];
+/** null: not set (the daemon's own default applies). */
+export type WebSettingValue = string | boolean | null;
+export interface WebSetting {
+  key: WebSettingKey;
+  /** In config.json now (its default when the file does not say). */
+  value: WebSettingValue;
+  /** What the running daemon uses. */
+  running: WebSettingValue;
+  /** `live`: used from the next time it is read; `restart`: after Tomo restarts. */
+  apply: "live" | "restart";
+  /** The environment variable that sets it instead: read-only here. */
+  env?: string;
+  /** Saved, waiting for a restart. */
+  pending: boolean;
+  options?: Array<{ value: string; label?: string }>;
+}
+export type WebSettings = { ok: true; settings: WebSetting[] } | { ok: false; error: "config_unreadable" };
+export type WebSettingSaveResult =
+  | { ok: true; setting: WebSetting }
+  /** `changed`: not the value the page showed any more (`setting` is what is there now). */
+  | { ok: false; error: "changed"; setting: WebSetting }
+  | { ok: false; error: "env_override"; env?: string }
+  | { ok: false; error: "invalid" | "persist_failed" };
+const settingValueSchema = z.union([z.string().max(200), z.boolean(), z.null()]);
+/** One setting saved (PATCH /settings/<key>): `from` is the value the page showed. */
+export const settingSaveSchema = z.object({ value: settingValueSchema, from: settingValueSchema, confirm: z.literal(true) }).strict();
 /** A confirmed cron change: PATCH sets `enabled`, DELETE removes. */
 export const cronChangeSchema = z.object({ revision: z.string().regex(/^[a-f0-9]{64}$/), confirm: z.literal(true), enabled: z.boolean().optional() }).strict();
 export class WebError extends Error {
@@ -1227,6 +1256,9 @@ export const rpcSchema = z.discriminatedUnion("method", [
   /** Reconnect one MCP server on the owner conversation's live session. */
   z.object({ method: z.literal("mcp-reconnect"), epoch: z.uuid(), server: z.string().regex(MCP_LIVE_NAME_RE) }).strict(),
   z.object({ method: z.literal("restart"), epoch: z.uuid() }).strict(),
+  /** The Study's Settings, and a save of one (settings/web-settings.ts). */
+  z.object({ method: z.literal("settings") }).strict(),
+  z.object({ method: z.literal("setting-save"), epoch: z.uuid(), key: z.enum(WEB_SETTING_KEYS), value: settingValueSchema, from: settingValueSchema }).strict(),
   /** Every group's permissions, and a write of one group's (permissions/policy-edit.ts). */
   z.object({ method: z.literal("group-policies") }).strict(),
   z.object({ method: z.literal("group-policy-save"), epoch: z.uuid(), id: browserSessionId, input: groupPolicySaveSchema.omit({ confirm: true }) }).strict(),

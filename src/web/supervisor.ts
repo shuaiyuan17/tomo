@@ -1,4 +1,5 @@
 import { fork, type ChildProcess } from "node:child_process";
+import type { WebSettingsAccess } from "../settings/web-settings.js";
 import { existsSync } from "node:fs";
 import { availableParallelism, loadavg } from "node:os";
 import { performance } from "node:perf_hooks";
@@ -41,6 +42,8 @@ export interface WebSupervisorOptions extends WebDataOptions {
   groupPolicyPage?: { view: () => Promise<WebGroupPolicies>; save: (id: string, input: GroupPolicySaveInput) => WebGroupPolicySaveResult; move: (id: string, input: GroupPolicyMoveInput) => WebGroupPolicySaveResult };
   /** Restart Tomo for the owner (Agent.restartFromWeb). */
   restart?: () => "restarting" | "busy" | "already-restarting" | "stopping" | "failed";
+  /** The Study's Settings (settings/web-settings.ts). */
+  settings?: WebSettingsAccess;
   /** Tomo's own OAuth state of the configured external servers (no secrets). */
   mcpOAuth?: () => WebMcpLive["oauth"];
   /** The skills the owner conversation's live session has loaded (undefined: none live; null: no answer). */
@@ -513,6 +516,17 @@ export class WebSupervisor implements WebLifecycle {
             if (!this.channel.ownerId) throw new WebError(409, "owner_setup_required");
             if (!this.options.groupPolicyPage) throw new WebError(503, "service_unavailable");
             return input.method === "group-policy-save" ? this.options.groupPolicyPage.save(input.id, input.input) : this.options.groupPolicyPage.move(input.id, input.input);
+          }
+          if (input.method === "settings") {
+            if (!this.channel.ownerId) throw new WebError(409, "owner_setup_required");
+            if (!this.options.settings) throw new WebError(503, "service_unavailable");
+            return this.options.settings.view();
+          }
+          if (input.method === "setting-save") {
+            if (input.epoch !== this.channel.events.epoch) throw new WebError(409, "epoch_changed");
+            if (!this.channel.ownerId) throw new WebError(409, "owner_setup_required");
+            if (!this.options.settings) throw new WebError(503, "service_unavailable");
+            return this.options.settings.save(input.key, input.value, input.from);
           }
           if (input.method === "restart") {
             if (input.epoch !== this.channel.events.epoch) throw new WebError(409, "epoch_changed");

@@ -191,4 +191,24 @@ export const study = {
     note: "Read-only · saved {{when}} · values the daemon is running with may differ until it restarts.",
     truncated: "Only the first 500 settings are listed.",
   },
+  settings: {
+    heading: "Settings",
+    key: {
+      proactiveDelivery: "Messages Tomo starts", model: "Default model", effort: "Reasoning effort", locale: "Tomo's language", city: "City",
+      showThinking: "Show thinking", steering: "Join a running reply", notifyOwnerOnSuppressedErrors: "Tell me about hidden errors", continuity: "Free time",
+    },
+    option: {
+      chat: "Your chat", app: "The app, with a ping", appOnly: "The app only", unset: "Default",
+      en: "English", zhHans: "简体中文", low: "Low", medium: "Medium", high: "High", xhigh: "Extra high", max: "Max",
+    },
+    afterRestart: "After restart", setBy: "Set by {{env}}",
+    cityPlaceholder: "Not set", save: "Save",
+    confirm: { title: "Change {{name}}?", body: "Saved now; takes effect when Tomo restarts.", action: "Save" },
+    restartNotice: "Some settings take effect after a restart.",
+    error: {
+      changed: "Changed elsewhere. This shows what is saved now.", invalid: "That value was not accepted.", env_override: "An environment variable sets this.",
+      persist_failed: "Could not write config.json. Nothing changed.", config_unreadable: "config.json could not be read.", epoch_changed: "Tomo restarted. Try again.",
+      other: "Not saved. Try again.",
+    },
+  },
 } as const;

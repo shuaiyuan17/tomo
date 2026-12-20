@@ -18,7 +18,7 @@ import { webConfigSchema } from "./config.js";
 import { mcpView } from "./config-view.js";
 import type { McpConfigEdit } from "../mcp/config-edit.js";
 import { PAIR_PATH, TailnetPairing, type PairDecision, type TailnetPairingOptions } from "./tailnet-pairing.js";
-import { clipSearchQuery, credentialSubmitSchema, groupPolicyMoveSchema, groupPolicySaveSchema, permissionDecisionSchema, permissionRevokeSchema, personaWriteSchema, cronChangeSchema, HOME_SNAPSHOT_MAX_BYTES, homeSnapshotSchema, MAX_BODY_BYTES, MAX_BUFFER_BYTES, mcpAddSchema, mcpLoginCompleteSchema, mcpLoginSchema, mcpRemoveSchema, mcpToggleSchema, mcpReconnectSchema, messageInputSchema, restartSchema, modelChangeSchema, voiceLanguageChangeSchema, rpcTimeoutMs, WebError,
+import { clipSearchQuery, credentialSubmitSchema, groupPolicyMoveSchema, groupPolicySaveSchema, permissionDecisionSchema, permissionRevokeSchema, personaWriteSchema, cronChangeSchema, settingSaveSchema, WEB_SETTING_KEYS, type WebSettingKey, HOME_SNAPSHOT_MAX_BYTES, homeSnapshotSchema, MAX_BODY_BYTES, MAX_BUFFER_BYTES, mcpAddSchema, mcpLoginCompleteSchema, mcpLoginSchema, mcpRemoveSchema, mcpToggleSchema, mcpReconnectSchema, messageInputSchema, restartSchema, modelChangeSchema, voiceLanguageChangeSchema, rpcTimeoutMs, WebError,
   type EventEnvelope, type Rpc, type TaskAction, type WebCompaction, type WebHome, type WebMcpEditResult, type WebMcpLive, type WebRequest, type WebStreamSnapshot, type WebSync, type WebTaskAccess, type WebUsage, SUBSESSION_ID, subsessionDoneSchema, subsessionMessageSchema } from "./protocol.js";
 import type { WebSkillsLive } from "./protocol.js";
 import { homeSceneSchema } from "../home/scene.js";
@@ -159,6 +159,7 @@ const ROUTE_TASK_ID = SUBAGENT_ID.source.slice(1, -1);
 const TASK_ACTION_PATH = new RegExp(`^/api/v1/sessions/([A-Za-z0-9_-]{43})/tasks/(${ROUTE_TASK_ID})/(stop|background)$`);
 const TASK_READ_PATH = new RegExp(`^/api/v1/sessions/([A-Za-z0-9_-]{43})/tasks/(${ROUTE_TASK_ID})/(transcript|output|command|brief)$`);
 
+const SETTING_PATH = new RegExp(`^/api/v1/settings/(${WEB_SETTING_KEYS.join("|")})$`);
 const GROUP_POLICY_PATH = /^\/api\/v1\/group-policies\/([A-Za-z0-9_-]{43})(\/move)?$/;
 
 /** Bundle files read at once; the rest wait (see `serveAsset`). */
@@ -382,6 +383,11 @@ export async function startWebHttp(port: number, deps: HttpDependencies) {
           const live = await rpc({ method: "mcp-status" }).then((value) => ({ available: true, ...value as WebMcpLive }),
             (): { available: false } & WebMcpLive => ({ available: false, sessions: [], oauth: [] }));
           json(res, 200, mcpView(saved, live, mcpRev));
+          return;
+        }
+        if (url.pathname === "/api/v1/settings") {
+          if (!deps.data.catalog().ownerId) throw new WebError(409, "owner_setup_required");
+          json(res, 200, await rpc({ method: "settings" }));
           return;
         }
         if (url.pathname === "/api/v1/group-policies") {
@@ -744,6 +750,16 @@ export async function startWebHttp(port: number, deps: HttpDependencies) {
         const parsed = groupPolicySaveSchema.safeParse(raw);
         if (!parsed.success) throw new WebError(400, "invalid_group_policy");
         json(res, 200, await rpc({ method: "group-policy-save", epoch, id: id!, input: { rev: parsed.data.rev, entry: parsed.data.entry, accepted: parsed.data.accepted } }));
+        return;
+      } else if (req.method === "PATCH" && SETTING_PATH.test(url.pathname)) {
+        // One config.json key (settings/web-settings.ts): the daemon checks
+        // the value, writes under the config lock and refuses a key that
+        // changed since the page showed it. The gate of every write.
+        const epoch = await ownerWrite();
+        const parsed = settingSaveSchema.safeParse(await body(req));
+        if (!parsed.success) throw new WebError(400, "invalid_setting");
+        const key = SETTING_PATH.exec(url.pathname)![1] as WebSettingKey;
+        json(res, 200, await rpc({ method: "setting-save", epoch, key, value: parsed.data.value, from: parsed.data.from }));
         return;
       } else if (req.method === "POST" && url.pathname === "/api/v1/restart") {
         // Restart Tomo (to apply mcpServers changes). The gate of every

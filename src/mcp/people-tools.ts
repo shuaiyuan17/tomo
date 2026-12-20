@@ -5,20 +5,9 @@ import { loadPeople, personTimeZone, upsertPerson, type PeopleDirs, type PersonR
 import { shortErrorMessage } from "../error-text.js";
 
 export interface PeopleToolDeps {
-  /**
-   * False for group sessions: private people records are then invisible to
-   * both tools — not listed, not matchable, not creatable.
-   *
-   * May be a GETTER, resolved per call, because the audience of a session is
-   * not fixed for its lifetime: a summoned group's messages run on the
-   * owner's `dm:` session, so a turn that a group is steering would otherwise
-   * see the private subtree the group is defined to be outside of.
-   */
+  /** False: private records are not listed, matched or created. A getter when a summoned group can change it per turn. */
   includePrivate: boolean | (() => boolean);
-  /**
-   * The registry is outside the shared memory the turn's group sees (its
-   * `memory.visible` does not name `people/`): both tools refuse. Per call.
-   */
+  /** Outside the group's visible memory: both tools refuse. */
   hidden?: () => boolean;
   /** Test override for the registry location. */
   dirs?: PeopleDirs;
@@ -27,26 +16,14 @@ export interface PeopleToolDeps {
 const NOTES_EXCERPT_CHARS = 500;
 const PEOPLE_HIDDEN = "the people registry is not open to this group: the owner's policy for it names the memory folders it sees, and people/ is not one of them.";
 
-/**
- * The timezone fields of a tool payload, validated on the way out, as every
- * other surface (participants block, roster, message envelope) renders them:
- * the raw field would reach the model as authoritative though the harness
- * refuses to use it. An unusable value is reported as `timezone_invalid`
- * rather than hidden: the model can fix the record, and a field that silently
- * vanished would invite writing it again.
- */
+/** Validated as every other surface renders them; an unusable value shows as `timezone_invalid` so the model can fix it. */
 function timezoneFields(person: PersonRecord): Record<string, string> {
   if (!person.timezone) return {};
   const valid = personTimeZone(person);
   return valid ? { timezone: valid } : { timezone_invalid: person.timezone };
 }
 
-/**
- * MCP tools over the people registry (src/people.ts). The registry is plain
- * markdown; these tools keep routine updates ("ja is John's nickname")
- * well-formed and matched against existing records instead of creating
- * near-duplicates.
- */
+/** Keeps routine updates well-formed and matched against existing records, not near-duplicates. */
 export function buildPeopleTools(deps: PeopleToolDeps): RuntimeTool[] {
   /** Resolved per call: a summoned-group turn changes the answer mid-session. */
   const includePrivate = (): boolean =>

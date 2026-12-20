@@ -13,29 +13,16 @@ const TOKEN_REFRESH_SKEW_MS = 5 * 60 * 1000;
 const AUTH_TIMEOUT_MS = 10 * 60 * 1000;
 /** One request to a provider, body included: a stalled one would hold the refresh or the login behind it for good. */
 const REQUEST_TIMEOUT_MS = 30_000;
-/**
- * How often the host should sweep stored tokens for imminent expiry. A live
- * session's Authorization header is minted once, at session build, so without
- * the sweep a token that expires mid-session is never replaced. Well under
- * TOKEN_REFRESH_SKEW_MS so the skew window is never missed.
- */
+/** A session's header is minted once, so without the sweep a token expiring mid-session is never replaced. */
 export const TOKEN_REFRESH_SWEEP_INTERVAL_MS = 60 * 1000;
 /**
- * Backoff after a refresh the issuer rejected, doubling from one sweep
- * interval up to an hour. A revoked refresh token (or one rotated away by a
- * login elsewhere) is refused every time; without the backoff the sweep would
- * post it 1,440 times a day. With it, about thirty, and the key still recovers
- * on its own after a passing issuer outage. Only the sweep backs off: a 401
- * from a live server and an explicit `/mcp login` always try.
+ * Doubles from one sweep interval to an hour after an issuer rejection, so a
+ * revoked token is not posted every minute but still recovers after an
+ * outage. Only the sweep backs off.
  */
 const REFRESH_BACKOFF_BASE_MS = TOKEN_REFRESH_SWEEP_INTERVAL_MS;
 const REFRESH_BACKOFF_MAX_MS = 60 * 60 * 1000;
-/**
- * Assumed lifetime for a refreshed access token whose response omitted
- * `expires_in`. RFC 6749 §4.2.2 leaves that case to the client; an hour is the
- * common issuer default and, unlike "unknown", it keeps the token inside the
- * sweep's reach.
- */
+/** When `expires_in` is omitted: keeps the token within the sweep's reach. */
 const DEFAULT_ACCESS_TOKEN_TTL_MS = 60 * 60 * 1000;
 const MCP_INITIALIZE_PROBE = {
   jsonrpc: "2.0",
@@ -54,12 +41,7 @@ export function mcpOAuthTokenStorePath(workspaceDir: string): string {
 }
 
 export interface OAuthTokenRecord {
-  /**
-   * Write counter for this store key, bumped on every write: the
-   * compare-and-set token. `updatedAt` cannot serve (two writes in one
-   * millisecond look the same) and is for display only. Records without the
-   * field read as revision 0 and get one on their next write.
-   */
+  /** The compare-and-set token (`updatedAt` can collide). Missing reads as 0. */
   revision?: number;
   accessToken: string;
   refreshToken?: string;
@@ -73,13 +55,7 @@ export interface OAuthTokenRecord {
   tokenEndpoint?: string;
   registrationEndpoint?: string;
   resource?: string;
-  /**
-   * Set when the token endpoint rejected `clientId` itself (RFC 6749
-   * `invalid_client`, or a 401). An issuer can drop a dynamically registered
-   * client at any time; after that every refresh fails and every authorize
-   * link built from it dead-ends. The next browser flow registers a new
-   * client, and its grant overwrites the whole record.
-   */
+  /** The issuer dropped this client; the next browser flow registers a new one. */
   clientRejectedAt?: number;
   updatedAt: number;
 }
@@ -106,15 +82,9 @@ function isOutage(status: number): boolean {
 }
 
 /**
- * The kind for a token endpoint's non-2xx answer, from the RFC 6749 error code
- * when the body carried one.
- *
- * `invalid_client` means the issuer rejected the client, not the grant, and
- * has the next login register a new one. RFC 6749 §5.2 reserves 401 for it;
- * every other token error is a 400 (`invalid_grant` for a dead refresh token).
- * A bare 401 with no error code counts too: a false positive costs one extra
- * registration at the next login, a false negative a login link that can never
- * work. A 401 that names another error is taken at its word.
+ * `invalid_client` (or a bare 401: a false positive costs one registration, a
+ * false negative a login link that never works) makes the next login register
+ * a new client.
  */
 function tokenEndpointFailure(status: number, code: string | undefined): McpOAuthFailure {
   if (code === undefined && status === 401) return "invalid_client";
@@ -151,12 +121,7 @@ export interface McpOAuthManagerOptions {
 }
 
 export interface BuildServersWithAuthOptions {
-  /**
-   * Maximum time session creation may wait for an OAuth-enabled server.
-   * When the deadline wins, authorization keeps running in the background and
-   * the server is omitted from this session; a later session picks up the
-   * stored token. Undefined waits for authorization to finish.
-   */
+  /** When it wins, authorization continues in the background and the server is left out of this session. */
   authorizationWaitMs?: number;
 }
 
@@ -173,11 +138,7 @@ export interface ExternalMcpServerStatus {
   lastErrorAt?: number;
 }
 
-/**
- * Result of a non-interactive token refresh. `superseded` means a newer token
- * record was written for the same store key while the exchange was in flight,
- * so ours was discarded.
- */
+/** `superseded`: a newer record was written meanwhile, so ours was discarded. */
 export type TokenRefreshOutcome = "refreshed" | "failed" | "skipped" | "superseded";
 
 /** Internal result of one refresh-token exchange (see refreshStoredToken). */
@@ -238,12 +199,8 @@ export class McpOAuthManager {
   private serverFailures = new Map<string, { error: McpOAuthError; at: number }>();
   private chatCallbackCompletions = new Set<string>();
   /**
-   * One refresh-token exchange per token store key (not per server), on every
-   * path that can spend one: the sweep, the 401 backstop and session builds
-   * (getFreshToken). Several servers may share one `oauth.tokenStoreKey`, and
-   * an issuer that rotates refresh tokens invalidates the old one on first
-   * use, so two exchanges on one key would spend the credential twice and
-   * lose it.
+   * One exchange per store key on every path: several servers may share a
+   * key, and a rotating issuer invalidates a refresh token on first use.
    */
   private tokenRefreshes = new Map<string, Promise<TokenRefreshResult>>();
   /** Per store key: how many refreshes in a row the issuer has rejected, and
@@ -435,10 +392,8 @@ export class McpOAuthManager {
     const tracked = raw
       .then((server) => {
         this.serverFailures.delete(serverName);
-        // Hot-mounting is detached from the auth build: session creation may
-        // be awaiting this promise, and a mount failure must not turn a stored
-        // token into an OAuth failure. The host logs it and falls back to the
-        // next session.
+        // Detached: a mount failure must not turn a stored token into an
+        // OAuth failure.
         void Promise.resolve()
           .then(() => this.notifyAuthReady(serverName, server, entry, servers))
           .catch(() => {});
@@ -501,16 +456,9 @@ export class McpOAuthManager {
   }
 
   /**
-   * Non-interactive sweep over every OAuth server whose stored access token is
-   * at or inside the refresh skew window. Each success re-mints the header and
-   * hands it to `onServerAuthReady`, the only way a new token reaches sessions
-   * already running (`buildServersWithAuth` runs only at session creation).
-   *
-   * Never escalates to the browser flow: a background timer must not push a
-   * login link at the owner unprompted. A rejected refresh is recorded as a
-   * server failure and left for the next session build or `/mcp login`.
-   *
-   * Returns the names actually refreshed.
+   * The only way a new token reaches running sessions. Never opens the
+   * browser flow (no unprompted login links); a rejected refresh waits for the
+   * next build or `/mcp login`. Returns the names refreshed.
    */
   async refreshExpiringTokens(servers: Record<string, ExternalMcpServerConfig>): Promise<string[]> {
     const refreshed: string[] = [];
@@ -529,14 +477,8 @@ export class McpOAuthManager {
   }
 
   /**
-   * Refresh one store key's token with its refresh token, no browser flow.
-   * `onlyIfExpiring` is the timer's mode; the 401 path passes it false so a
-   * token the issuer revoked early is still retried.
-   *
-   * The caller's retry budget depends on the outcome: only `refreshed` and
-   * `failed` mean an exchange was attempted. `skipped` (nothing to refresh, or
-   * an interactive login owns the key) and `superseded` (a newer record was
-   * written meanwhile) must not consume an attempt.
+   * The 401 path passes `onlyIfExpiring` false, so an early revocation is
+   * retried. Only `refreshed` and `failed` spend a retry.
    */
   async refreshServerToken(
     serverName: string,
@@ -548,10 +490,7 @@ export class McpOAuthManager {
     if (!entry || !oauth || !supportsHeaders(entry.server)) return "skipped";
     const storeKey = oauth.tokenStoreKey;
 
-    // Adopt an exchange already in flight for this key (see tokenRefreshes):
-    // sibling 401s, a 401 on top of the sweep or of a build's refresh all
-    // share one exchange and its outcome. Checked before the build guard
-    // below, because a build that is only refreshing is such an exchange.
+    // Join an exchange in flight, before the build guard: a refreshing build is one.
     const joined = this.tokenRefreshes.get(storeKey);
     let result: TokenRefreshResult;
     if (joined) {
@@ -610,11 +549,7 @@ export class McpOAuthManager {
     );
   }
 
-  /**
-   * The only place a stored refresh token is spent. Single-flighted per store
-   * key (tokenRefreshes) and written compare-and-set, so concurrent callers
-   * share one exchange and none overwrites a record that moved underneath.
-   */
+  /** The only place a refresh token is spent: single-flighted and written compare-and-set. */
   private refreshStoredToken(
     storeKey: string,
     existing: OAuthTokenRecord,
@@ -626,10 +561,8 @@ export class McpOAuthManager {
     const run = (async (): Promise<TokenRefreshResult> => {
       try {
         const refreshed = await this.refreshToken(existing, oauth);
-        // A `/mcp login` may have stored a newer record meanwhile; overwriting
-        // it would replace a good credential with one derived from a refresh
-        // token that login likely rotated away. Discard ours and report the
-        // record that won.
+        // A login stored a newer record meanwhile: ours derives from a likely
+        // rotated token, so it is discarded.
         if (!this.writeTokenIfUnchanged(storeKey, refreshed, revisionOf(existing))) {
           return { outcome: "superseded", token: this.readStore().mcpOAuth?.[storeKey] };
         }
@@ -647,13 +580,7 @@ export class McpOAuthManager {
     return run;
   }
 
-  /**
-   * Announce a freshly authenticated server, then every sibling bound to the
-   * same `tokenStoreKey`: they all authenticate with the one stored record.
-   * A sibling left with its old header cannot heal itself: the sweep sees a
-   * fresh record and skips the key, and an authorization-code grant need not
-   * return a refresh token for the 401 backstop to spend.
-   */
+  /** Siblings on the same store key too: they cannot heal themselves (the sweep sees a fresh record). */
   private async notifyAuthReady(
     serverName: string,
     server: McpServerConfig,
@@ -672,10 +599,7 @@ export class McpOAuthManager {
     }
   }
 
-  /**
-   * Is a browser flow running for any server on this store key? A build that
-   * is only refreshing does not count: that exchange is joined, not skipped.
-   */
+  /** A refreshing build does not count: it is joined, not skipped. */
   private hasInteractiveAuthBuildForStoreKey(
     servers: Record<string, ExternalMcpServerConfig>,
     storeKey: string,
@@ -697,10 +621,7 @@ export class McpOAuthManager {
     forceInteractive = false,
   ): Promise<OAuthTokenRecord> {
     const storeKey = oauth.tokenStoreKey;
-    // Wait for an exchange already spending this key's refresh token (see
-    // tokenRefreshes). Not for `/mcp login`: its browser grant supersedes
-    // whatever the refresh produces, so queueing it behind a stalled exchange
-    // would only delay it.
+    // Not for `/mcp login`, whose grant supersedes the refresh anyway.
     const inFlight = forceInteractive ? undefined : this.tokenRefreshes.get(storeKey);
     if (inFlight) await inFlight;
 
@@ -728,13 +649,7 @@ export class McpOAuthManager {
     return authorized;
   }
 
-  /**
-   * Refresh `existing`, or adopt the record that beat us to the store, but
-   * only if the result is usable. An exchange can stall for minutes, and the
-   * winning record may have expired meanwhile, so its freshness is checked
-   * again and one more exchange may rescue it. After two failures the browser
-   * flow is the answer.
-   */
+  /** The winning record may have expired during a stalled exchange; after two failures, the browser flow. */
   private async refreshOrAdopt(
     storeKey: string,
     existing: OAuthTokenRecord,
@@ -855,10 +770,7 @@ export class McpOAuthManager {
     return {
       ...existing,
       ...refreshed,
-      // `normalizeToken` always carries an `expiresAt` key, so without this a
-      // response lacking `expires_in` would spread `undefined` over the stored
-      // expiry, which `isExpiring` reads as "never expires": the sweep would
-      // stop watching the key.
+      // An `undefined` expiry would read as "never expires" and leave the sweep.
       expiresAt: carryForwardExpiry(refreshed.expiresAt, existing.expiresAt, this.now()),
       refreshToken: String(token.refresh_token ?? existing.refreshToken),
     };
@@ -1021,13 +933,7 @@ export class McpOAuthManager {
     }
   }
 
-  /**
-   * Compare-and-set variant of writeToken: stores `token` only if the record
-   * under `key` still carries `expectedRevision`. The read and the write are
-   * in one synchronous block, so nothing can interleave between them.
-   * Returns false when another writer won; throws when the store cannot be
-   * read (that says nothing about the record).
-   */
+  /** Read and write in one synchronous block. False when another writer won; throws when unreadable. */
   private writeTokenIfUnchanged(key: string, token: OAuthTokenRecord, expectedRevision: number): boolean {
     const current = this.loadStore().mcpOAuth?.[key];
     // A record that vanished (revoked, cleared, edited out) is not resurrected
@@ -1038,12 +944,7 @@ export class McpOAuthManager {
     return true;
   }
 
-  /**
-   * Flag the stored client as rejected. Not through `writeToken`, which clears
-   * the sweep's backoff. Compare-and-set like the success path: a login that
-   * stored a new record meanwhile may have reused the same client id, and its
-   * fresh grant is not ours to condemn.
-   */
+  /** Not `writeToken` (it clears the backoff); compare-and-set, as a new login may reuse the client id. */
   private markClientRejected(key: string, clientId: string, expectedRevision: number): void {
     const store = this.readStore();
     const current = store.mcpOAuth?.[key];
@@ -1129,15 +1030,9 @@ function normalizeToken(
 }
 
 /**
- * The expiry to store for a refreshed token.
- *
- * An omitted `expires_in` means "the issuer did not say", not "immortal". A
- * stored expiry beyond `now + TOKEN_REFRESH_SKEW_MS` is kept as the best
- * evidence. One inside that window is replaced by the default TTL: the token
- * was just issued, and the cutoff must match {@link McpOAuthManager.isExpiring},
- * or the sweep would judge the record expiring and refresh it again every
- * minute until the stale reading aged out. Undefined stays undefined: inventing
- * an expiry would start refreshing a token that works.
+ * An omitted `expires_in` is "not said", not immortal. A stored expiry past
+ * the skew window is kept; one inside it gets the default TTL (matching
+ * `isExpiring`, or the sweep would refresh every minute). Undefined stays.
  */
 function carryForwardExpiry(fresh: number | undefined, previous: number | undefined, now: number): number | undefined {
   if (fresh !== undefined) return fresh;
@@ -1154,11 +1049,7 @@ function revisionOf(record: OAuthTokenRecord | undefined): number {
   return typeof record?.revision === "number" ? record.revision : 0;
 }
 
-/**
- * Every configured server bound to `storeKey`. One stored token can serve
- * several server entries (same upstream, different tool surfaces), and all of
- * them need the refreshed header.
- */
+/** One token can serve several entries, and all need the new header. */
 function serversSharingStoreKey(
   servers: Record<string, ExternalMcpServerConfig>,
   storeKey: string,
@@ -1227,22 +1118,10 @@ function base64Url(buf: Buffer): string {
   return buf.toString("base64").replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
 }
 
-/**
- * The fixed base the callback listener parses its request target against, not
- * `req.headers.host`: that header is whatever the client sent, and an empty,
- * spaced or bracketed value makes `new URL` throw inside the 'request'
- * listener, an uncaughtException that exits the daemon (process-handlers.ts).
- * The listener is bound to 127.0.0.1 and routes on the path alone, so the
- * authority here is bookkeeping.
- */
+/** Not `req.headers.host`: a malformed one makes `new URL` throw in the listener, which exits the daemon. */
 const CALLBACK_URL_BASE = "http://127.0.0.1";
 
-/**
- * The request target as a URL, or null when it is not one this listener will
- * answer. Origin-form only (`/oauth/callback?...`): a target beginning `//` is
- * protocol-relative and would move the authority onto what follows, and
- * absolute-form is a proxy shape.
- */
+/** Origin-form only: `//` would move the authority, and absolute-form is a proxy shape. */
 function parseCallbackTarget(target: string | undefined): URL | null {
   if (!target || !target.startsWith("/") || target.startsWith("//")) return null;
   try {

@@ -20,12 +20,7 @@ const STATES: ReadonlySet<string> = new Set<McpConnectionState>(MCP_CONNECTION_S
 
 const TOOL_NAME_RE = /^[A-Za-z0-9._:@-]{1,128}$/;
 const MAX_MCP_ERROR_CHARS = 240;
-/**
- * What a status read keeps of an error before the daemon scrubs the
- * configured values out of it and cuts it to MAX_MCP_ERROR_CHARS
- * (Agent.readMcpStatuses). Longer, so no configured value is cut in half
- * before that scrub could recognise it.
- */
+/** Longer than the shown cut, so no configured value is halved before the scrub can recognise it. */
 const MAX_MCP_RAW_ERROR_CHARS = 4000;
 const MAX_MCP_TOOLS = 100;
 export const MAX_MCP_TOOL_DESCRIPTION_CHARS = 200;
@@ -42,12 +37,7 @@ function rawText(text: string, max: number, urls: boolean): string {
   return scrubbed.length > max ? `${scrubbed.slice(0, max)}…` : scrubbed;
 }
 
-/**
- * Text from a server made fit to show: the configured values (`literals`)
- * replaced as written and with their whitespace collapsed, the start of one
- * left at the end of a cut text, credential-shaped text, then one bounded
- * line. `urls`: keep only each URL's host (for an error).
- */
+/** Configured values (also whitespace-collapsed, also a cut-off start), credential shapes, then one bounded line; `urls`: host only. */
 export function scrubMcpText(text: string, literals: readonly string[] = [], max = MAX_MCP_ERROR_CHARS, urls = false): string {
   const usable = literals.filter((literal) => literal.length >= 4);
   let out = text;
@@ -96,13 +86,7 @@ function sanitizeTools(raw: unknown): McpTool[] | undefined {
   return tools;
 }
 
-/**
- * Bounded, validated connection rows from an SDK status list (the answer to
- * `mcpServerStatus()`, or a system/init message's `mcp_servers`). The name,
- * the state, a scrubbed one-line error, the tool names and descriptions, and
- * whether a plugin brought it. Never the server's config (URL, headers,
- * env): it can hold credentials. Null when the value is not a list at all.
- */
+/** Never the server's config (it can hold credentials). Null when not a list. */
 export function sanitizeMcpConnections(raw: unknown): McpConnection[] | null {
   if (!Array.isArray(raw)) return null;
   return raw.slice(0, 128).flatMap((item): McpConnection[] => {

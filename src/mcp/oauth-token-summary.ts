@@ -1,9 +1,4 @@
-/**
- * What `tomo doctor` may know about the stored MCP OAuth tokens: per store
- * key, whether a token is there, when it expires, whether it can be renewed.
- * Read-only, and never the tokens themselves (nor client secrets): the
- * summary has no field that could carry one.
- */
+/** For `tomo doctor`: presence, expiry, renewability. No field could carry a token or secret. */
 import { isEnoent, readFileBoundedSync } from "../fs-utils.js";
 import { isRecord } from "../is-record.js";
 

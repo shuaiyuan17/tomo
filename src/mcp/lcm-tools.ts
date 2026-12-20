@@ -17,29 +17,16 @@ export interface LcmToolDeps {
   workspaceDir: string;
   sessionsDir: string;
   sessionKey: string;
-  /**
-   * Approve the rewrite and mark the compact pending on the caller's session
-   * in one step (agent/compact-reservations.ts): refused while it has
-   * background work, because the reload that follows would kill it.
-   */
+  /** Refused while background work runs: the reload would kill it. */
   reserveCompact: (sdkSessionId: string) => CompactReservation;
   /** The approved rewrite is over, whatever its outcome. */
   finishCompact: (reservation: CompactReservation) => void;
 }
 
 /**
- * `lcm_rollup` and `lcm_prune`: `tomo lcm <level>` and `tomo lcm prune-tools`
- * as tools, on the caller's own session only. The context and rollup nudges
- * ask for these first; the CLI is the fallback. Always loaded, so a nudge turn
- * does not spend a step looking up their schemas.
- *
- * The rollup tool needs no shell: a turn barred from `memory/private/` gets
- * Bash only inside a `sandbox-exec` profile (`agent/bash-sandbox.ts`), and
- * when the sandbox cannot be set up Bash is withheld, so the CLI may be out
- * of reach. It is the same compaction, in-process: it resolves the block
- * range, writes the summary block and archives the source events as the CLI
- * does, and leaves the same trigger file, so the live session reloads the
- * same way afterwards.
+ * `tomo lcm <level>` and `prune-tools` as always-loaded tools on the caller's
+ * own session. They need no shell, which a barred turn may lack, and leave
+ * the same trigger file as the CLI.
  */
 export function buildLcmTools(deps: LcmToolDeps): RuntimeTool[] {
   const fail = (error: string) => textResult(JSON.stringify({ status: "error", error }), true);

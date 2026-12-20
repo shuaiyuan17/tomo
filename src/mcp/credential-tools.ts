@@ -7,11 +7,7 @@ import { keychainReadCommand } from "../credentials/names.js";
 export interface CredentialToolDeps {
   broker: CredentialBroker;
   sessionKey: string;
-  /**
-   * May the turn in flight touch credentials? A GETTER, resolved per call: a
-   * summoned group's turn runs on the owner's `dm:` key, so the key alone says
-   * "private DM" on exactly the turn it must refuse.
-   */
+  /** A getter: a summoned group's turn runs on the owner's `dm:` key, which says "private DM" on exactly the turn to refuse. */
   canUse: () => boolean;
   /** The chat this turn came in on, resolved per call; null for a cron job, a
    *  heartbeat, or a batch across channels. */

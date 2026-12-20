@@ -1,12 +1,8 @@
 /**
- * Why an MCP OAuth sign-in or token refresh failed, as a fixed kind of ours.
- *
- * Nothing the provider wrote leaves src/mcp/oauth.ts. Its error fields, the
- * body of an answer (which a JSON parse error quotes) and the addresses in its
- * metadata can hold request details or credentials, and a failure is written
- * to the log, sent to the owner's chat and shown in `/mcp`. An McpOAuthError
- * carries the kind, the HTTP status and a system error code, and no `cause`:
- * the logger prints an error's cause and its own properties.
+ * Nothing a provider wrote leaves src/mcp/oauth.ts: its errors, bodies and
+ * metadata can hold credentials, and failures reach the log, the owner's chat
+ * and `/mcp`. An McpOAuthError has a fixed kind, status and system code, and
+ * no `cause` (the logger prints causes).
  */
 export type McpOAuthFailure =
   | "access_denied"
@@ -99,11 +95,7 @@ export function systemErrorCode(err: unknown): string | undefined {
   return undefined;
 }
 
-/**
- * Any failure of one server's sign-in or refresh as an McpOAuthError naming
- * that server. The last stop before a failure leaves the OAuth module: what
- * was not classified where it happened keeps only its system error code.
- */
+/** The last stop: anything unclassified keeps only its system error code. */
 export function toMcpOAuthError(err: unknown, server: string): McpOAuthError {
   if (err instanceof McpOAuthError) return new McpOAuthError(err.kind, { server, status: err.status, code: err.code });
   const code = systemErrorCode(err);

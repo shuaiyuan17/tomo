@@ -3,6 +3,7 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
+import { isEnoent } from "../src/fs-utils.js";
 
 vi.mock("../src/logger.js", async () => (await import("./helpers/agent-mocks.js")).loggerModuleMock());
 
@@ -60,7 +61,14 @@ function cardEvents(): Array<{ id: string; name: string } | null> {
 
 function everything(): string {
   const files = readdirSync(root, { recursive: true, withFileTypes: true }).filter((e) => e.isFile())
-    .map((e) => readFileSync(join(e.parentPath, e.name), "utf8"));
+    .map((e) => {
+      // The web process stages a kept bundle file under a temp name and renames
+      // it: one listed here can be gone by the time it is read.
+      try { return readFileSync(join(e.parentPath, e.name), "utf8"); } catch (err) {
+        if (isEnoent(err)) return "";
+        throw err;
+      }
+    });
   const logged = Object.values(log).flatMap((fn) => (fn as ReturnType<typeof vi.fn>).mock.calls);
   return JSON.stringify([sse.text(), bodies, files, diagnostics, notes, logged, web.events.after(`${web.events.epoch}:0`)]);
 }

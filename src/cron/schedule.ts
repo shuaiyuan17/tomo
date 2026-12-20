@@ -1,61 +1,27 @@
-/**
- * Schedule math for cron jobs: when a schedule next fires, how long a missed
- * run stays worth catching up, and parsing / validating the schedule strings
- * the creation surfaces accept. Pure functions over a schedule, no store I/O.
- */
+/** Schedule math: next fire, staleness windows, parsing and validating schedule strings. Pure, no store I/O. */
 import { Cron } from "croner";
 import type { CronJob, CronSchedule, InterruptedRun } from "./types.js";
 import { errorMessage } from "../error-text.js";
 import { isTaskSessionKey } from "../sessions/keys.js";
 
-/**
- * Default staleness window for a one-shot (see staleWindowMs). A one-shot has
- * no period to scale against; it is usually a reminder or a hand-off someone
- * is waiting on, and two hours still covers a restart, an update or a short
- * outage without delivering yesterday's reminder today. (An interrupted
- * one-shot is never retried automatically, however fresh: see
- * settleInterruptedRun.)
- */
+/** Covers a restart or short outage without delivering yesterday's reminder today. */
 export const ONE_SHOT_STALE_AFTER_MS = 2 * 3_600_000;
-/**
- * The shortest window a one-shot can have. The due-scan runs every 30 s, so
- * with a window under that an on-time one-shot would be skipped by the scan
- * that should fire it, and unlike a recurring job it has no next slot.
- */
+/** Under the 30 s scan an on-time one-shot could be skipped, and it has no next slot. */
 const ONE_SHOT_STALE_MIN_MS = 60_000;
 
 /**
- * Default staleness window for recurring jobs, scaled to the job's period.
- *
- * A missed run is worth firing late while it is still closer to its own slot
- * than to the next one, so the window is half the period, clamped:
- *
- * - at most STALE_WINDOW_MAX_MS (12h): a daily job (backup, health check,
- *   brief) still catches up after an outage of up to half a day (skipping a
- *   backup is worse than running it late), while a longer outage does not end
- *   with the morning's brief arriving in the evening, right before the next.
- * - at least STALE_WINDOW_MIN_MS (5 min): a short-interval job is not skipped
- *   over a scan that ran a little late (a busy event loop, a lock wait).
- *
- * A job whose period is longer than CATCH_UP_PERIOD_MS (a little over a day,
- * so a 25-hour DST day still counts as daily) always catches up by default:
- * skipping it would silently drop a whole week, month, quarter or year.
- * Likewise when the period cannot be determined.
- *
- * Per job: `staleAfterMs` overrides all of this (0 = always catch up).
+ * Recurring: half the period (a missed run is worth firing while nearer its
+ * own slot than the next), clamped to 5 min .. 12 h, so a daily backup
+ * survives a half-day outage but the morning brief does not arrive at night.
+ * A period over CATCH_UP_PERIOD_MS (a day, DST included) or unknown always
+ * catches up: skipping would drop a whole week or month. `staleAfterMs`
+ * overrides (0 = always catch up).
  */
 const STALE_WINDOW_MAX_MS = 12 * 3_600_000;
 const STALE_WINDOW_MIN_MS = 5 * 60_000;
 const CATCH_UP_PERIOD_MS = 25 * 3_600_000;
 
-/**
- * The gap from a run's slot to the one after it: the interval for `every`;
- * for a cron expression, from `slotMs` (an occurrence, typically the missed
- * one) to the next occurrence. So a weekday cron missed on a Thursday has a
- * 24h period and one missed on a Friday a 72h one, and a DST day is 23 or
- * 25h. Without `slotMs`, the next occurrence after now is the slot. Null for
- * one-shots and for anything that cannot be evaluated.
- */
+/** From `slotMs` (default: now) to the next occurrence, so a weekday cron missed on a Friday has 72 h. Null for one-shots or unevaluable. */
 function schedulePeriodMs(schedule: CronSchedule, slotMs?: number): number | null {
   if (schedule.kind === "every") return everyIntervalReason(schedule.everyMs) === null ? schedule.everyMs : null;
   if (schedule.kind !== "cron") return null;
@@ -70,10 +36,7 @@ function schedulePeriodMs(schedule: CronSchedule, slotMs?: number): number | nul
   }
 }
 
-/**
- * The job's staleness window in ms; 0 means "never stale" (always catch up).
- * `slotMs` is the run being judged (defaults to the job's nextRunAt).
- */
+/** 0 means always catch up. `slotMs` defaults to the job's nextRunAt. */
 export function staleWindowMs(
   job: Pick<CronJob, "staleAfterMs" | "schedule" | "deleteAfterRun"> & { nextRunAt?: number | null; sessionKey?: string },
   slotMs: number | undefined = job.nextRunAt ?? undefined,
@@ -90,12 +53,7 @@ export function staleWindowMs(
   return Math.min(STALE_WINDOW_MAX_MS, Math.max(STALE_WINDOW_MIN_MS, Math.floor(period / 2)));
 }
 
-/**
- * Milliseconds in one schedule unit, keyed by its first letter: s/sec, m/min,
- * h/hr, d/day, any case. The callers' regexes decide which spellings reach
- * here: only the word spellings take a plural "s" (secs, mins, hrs, days), so
- * "5ms" and "3ss" are refused instead of read as 5 minutes and 3 seconds.
- */
+/** Only word spellings take a plural "s" (the callers' regexes), so "5ms" is refused, not 5 minutes. */
 function unitMs(unit: string): number {
   const u = unit.toLowerCase();
   return u.startsWith("s") ? 1000
@@ -104,10 +62,7 @@ function unitMs(unit: string): number {
     : 86_400_000;
 }
 
-/**
- * Parse a `--stale-after` value: "0", or a whole number with a unit
- * (s, m, h, d). Null when unusable.
- */
+/** "0", or a whole number with s, m, h or d. Null when unusable. */
 export function parseStaleAfter(text: string): number | null {
   const trimmed = text.trim();
   if (trimmed === "0") return 0;
@@ -130,27 +85,13 @@ export interface StaleSkip {
   windowMs: number;
 }
 
-/**
- * Floor for a recurring ("every") interval, in ms. Equal to the scheduler's
- * `POLL_INTERVAL_MS` (a test pins the two together): a job cannot fire more
- * often than the scan that dispatches it. Zero would be due again the instant
- * `markRun` records the run it just finished, and fire on every poll forever.
- */
+/** Equals POLL_INTERVAL_MS (a test pins them): nothing fires faster than the scan, and 0 would fire every poll forever. */
 export const MIN_EVERY_MS = 30_000;
 
-/**
- * Ceiling for a recurring interval (~1 year). `every 99999999999999d`
- * multiplies past `Number.MAX_SAFE_INTEGER`, and the job would be stored
- * enabled with a `nextRunAt` no clock reaches: scheduled as far as every
- * surface can tell, and silently inert.
- */
+/** Past this, `nextRunAt` can overflow into a time no clock reaches: stored enabled and silently inert. */
 export const MAX_EVERY_MS = 366 * 86_400_000;
 
-/**
- * Why this recurring interval cannot be scheduled, or null when it is usable.
- * The phrasing slots into the refusal templates both creation surfaces use
- * (`Cannot schedule "...": <reason>, so the job could never fire.`).
- */
+/** Phrased to slot into the creation surfaces' refusal template. */
 export function everyIntervalReason(everyMs: unknown): string | null {
   if (typeof everyMs !== "number" || !Number.isSafeInteger(everyMs)) {
     return "its interval is not a whole number of milliseconds";
@@ -167,12 +108,7 @@ export function everyIntervalReason(everyMs: unknown): string | null {
 /** Upper bound on slots walked when counting a cron-expression job's gap. */
 const MAX_MISSED_SLOT_WALK = 100_000;
 
-/**
- * The recurring slots strictly after the interrupted run's own `slot` and up
- * to `now`: the runs a downtime swallowed, which are not caught up. Count plus
- * the first and last, for the owner report; undefined when there are none
- * (the usual graceful restart).
- */
+/** The slots a downtime swallowed (not caught up), for the owner report; undefined when none. */
 export function missedSlots(schedule: CronSchedule, slot: number, now: number): InterruptedRun["missed"] {
   if (schedule.kind === "every") {
     if (everyIntervalReason(schedule.everyMs) !== null) return undefined;
@@ -197,22 +133,10 @@ export function missedSlots(schedule: CronSchedule, slot: number, now: number): 
 }
 
 /**
- * Why this schedule can never fire, or null when it can: the check every
- * job-creation surface owes its caller.
- *
- * `computeNextRun` returning null is normal on an existing job (a fired
- * one-shot has no next run), but at creation it means the job would land
- * enabled with `nextRunAt: null`: reported as scheduled, never picked up by
- * the scan. croner only throws for a syntactically bad expression, so this
- * needs its own check.
- *
- * Not enforced inside `add()`: the store must represent a one-shot whose time
- * has passed (every fired `at` job still stored, and what `setEnabled`
- * re-arms). The refusal belongs where someone asks for a new job. The
- * exception is an `every` interval outside `MIN_EVERY_MS`..`MAX_EVERY_MS`,
- * which is unrepresentable, not spent: `add()` rejects that outright.
- *
- * May throw for a malformed cron expression.
+ * Owed by every creation surface: a schedule with no next run would land
+ * enabled with `nextRunAt: null`, reported scheduled and never picked up. Not
+ * enforced in `add()`, which must store spent one-shots; only an out-of-range
+ * `every` is refused there. May throw for a malformed expression.
  */
 export function unschedulableReason(schedule: CronSchedule, fromMs: number): string | null {
   // Ahead of computeNextRun, so the caller gets the actual defect ("below the
@@ -230,11 +154,7 @@ export function unschedulableReason(schedule: CronSchedule, fromMs: number): str
   return "it has no future occurrence";
 }
 
-/**
- * The outcome of validating a `--schedule` / `schedule` string on a surface
- * that creates a job: the parsed schedule, or which of two ways it is
- * unusable. Neither should reach the user as a croner stack trace.
- */
+/** Neither failure should reach the user as a croner stack trace. */
 export type CreatableSchedule =
   | { kind: "ok"; schedule: CronSchedule }
   /** croner rejected the expression; `detail` is its message. */
@@ -242,15 +162,7 @@ export type CreatableSchedule =
   /** Well-formed, but with no future occurrence (see `unschedulableReason`). */
   | { kind: "unschedulable"; reason: string };
 
-/**
- * Parse and validate a schedule string for a job-creation surface
- * (`schedule_create`, `tomo cron add`).
- *
- * `parseScheduleString` takes any unrecognized string as `kind: "cron"` and
- * croner only throws when the expression is evaluated, so the validation is
- * this trial run, not `store.add`, whose failures are about the store and
- * must not be reported as a bad schedule.
- */
+/** A typo parses as `kind: "cron"` and croner throws only on evaluation, so this trial run is the validation (not `store.add`). */
 export function parseCreatableSchedule(text: string, fromMs = Date.now()): CreatableSchedule {
   let schedule: CronSchedule;
   let reason: string | null;
@@ -310,12 +222,7 @@ export function defaultCronZone(): string {
   return Intl.DateTimeFormat().resolvedOptions().timeZone;
 }
 
-/**
- * The instant a wall-clock time ("YYYY-MM-DDTHH:mm") names in `tz`, as an ISO
- * string, resolved by croner as cron expressions are: a time in a spring-forward
- * gap moves forward to the first real minute after it. Null when croner cannot
- * place it, or when the date does not exist (Feb 30).
- */
+/** Resolved by croner: a spring-forward gap moves to the first real minute. Null for a nonexistent date. */
 export function localTimeIn(local: string, tz: string): string | null {
   const [, y, mo, d, h, mi] = (/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/.exec(local) ?? []).map(Number);
   if (y === undefined || mo === undefined || d === undefined || h === undefined || mi === undefined) return null;

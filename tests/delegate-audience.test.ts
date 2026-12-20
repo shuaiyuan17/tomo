@@ -42,6 +42,7 @@ vi.mock("@anthropic-ai/claude-agent-sdk", async () => {
 
 import {
   Agent,
+  agentInternals,
   MockChannel,
   drainQueue,
   installAgentTestHooks,
@@ -70,12 +71,11 @@ function internalTools(agent: Agent, callerSessionKey: string): Map<string, Tool
 
 /** Registry internals — the same handle Agent exposes to its own turn paths. */
 function registry(agent: Agent): TurnAudienceRegistry {
-  return (agent as unknown as { turnAudiences: TurnAudienceRegistry }).turnAudiences;
+  return agentInternals(agent).turnAudiences;
 }
 
-function summon(agent: Agent, chatId: string, identity: string): void {
-  (agent as unknown as { router: { summonGroup(c: string, id: string, i: string): void } })
-    .router.summonGroup("telegram", chatId, identity);
+function summon(agent: Agent, chatId: string): void {
+  agentInternals(agent).router.summonGroup("telegram", chatId);
 }
 
 function ownerConfig() {
@@ -112,7 +112,7 @@ describe("send_message(delegate) carries the caller's audience", () => {
     const agent = new Agent();
     const tg = new MockChannel("telegram");
     agent.addChannel(tg);
-    summon(agent, "-987", "shuai");
+    summon(agent, "-987");
 
     const tools = internalTools(agent, OWNER);
     // A private reminder the owner scheduled from their own DM. No turn is
@@ -350,7 +350,7 @@ describe("a group's background turn handed to the summoning session", () => {
     const agent = new Agent();
     const tg = new MockChannel("telegram");
     agent.addChannel(tg);
-    summon(agent, "-987", "shuai");
+    summon(agent, "-987");
     // The dm: session needs a reply target for the handed-off turn.
     await tg.simulateMessage(makeMsg({ chatId: "12345", text: "hi" }));
     await drainQueue(agent);

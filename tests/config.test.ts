@@ -1206,7 +1206,7 @@ describe("backup", () => {
       symlinkSync(join(home, "unmounted", "config.json"), join(home, ".tomo", "config.json"));
       vi.resetModules();
       vi.stubEnv("HOME", home);
-      vi.stubEnv("TOMO_HOME", undefined as unknown as string);
+      vi.stubEnv("TOMO_HOME", undefined);
       const { config, configIssues, configFileUnreadable } = await import("../src/config.js");
       expect(config.backup.dir).toBeNull();
       expect(config.backup.error).toContain("dangling symlink");

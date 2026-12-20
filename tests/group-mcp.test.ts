@@ -12,9 +12,8 @@ vi.mock("../src/workspace/index.js", async () => (await import("./helpers/agent-
 vi.mock("@anthropic-ai/claude-agent-sdk", async () => (await import("./helpers/agent-mocks.js")).sdkModuleMock());
 vi.mock("../src/logger.js", async () => (await import("./helpers/agent-mocks.js")).loggerModuleMock());
 
-import { Agent, MockChannel, drainQueue, installAgentTestHooks, makeMsg, mockConfig, mockSdk, ownerIdentity, resetConfig, waitFor } from "./helpers/agent-harness.js";
+import { Agent, agentInternals, MockChannel, drainQueue, installAgentTestHooks, makeMsg, mockConfig, mockSdk, ownerIdentity, resetConfig, waitFor } from "./helpers/agent-harness.js";
 import { agentEnv } from "./helpers/agent-mocks.js";
-import type { TurnAudienceRegistry } from "../src/agent/audience.js";
 import { mcpDenial, mcpToolServerName } from "../src/agent/mcp-access.js";
 import { claudeToolCall } from "../src/agent/claude-tool-call.js";
 import { groupMcpNotice, groupMcpNoticePath } from "../src/agent/group-mcp-notice.js";
@@ -49,7 +48,7 @@ afterEach(async () => {
   started.clear();
 });
 
-const registry = (agent: AgentInstance) => (agent as unknown as { turnAudiences: TurnAudienceRegistry }).turnAudiences;
+const registry = (agent: AgentInstance) => agentInternals(agent).turnAudiences;
 const optionsOf = (key: string) => mockSdk.optionsBySession.filter((o) => o.sessionKey === key).at(-1)!.options as unknown as SessionOptions;
 const save = (value: unknown) => writeFileSync(agentEnv.configFilePath, JSON.stringify(value));
 const inGroup = (tg: MockChannel) => tg.simulateMessage(makeMsg({ chatId: GROUP_CHAT, isGroup: true, isMentioned: true, senderName: "Member", text: "hello" }));
@@ -328,7 +327,7 @@ describe("telling the owner that groups lost their servers", () => {
   it("a group Tomo no longer answers in is not named", async () => {
     const { agent, tg } = await boot();
     mockConfig.channelAllowlists = { ...mockConfig.channelAllowlists, telegram: [OWNER_CHAT] };
-    vi.spyOn((agent as unknown as { router: { isAllowed(channel: string, chat: string): boolean } }).router, "isAllowed").mockImplementation((_channel, chat) => chat === OWNER_CHAT);
+    vi.spyOn(agentInternals(agent).router, "isAllowed").mockImplementation((_channel, chat) => chat === OWNER_CHAT);
     await agent.start();
     await waitFor(() => expect(existsSync(marker())).toBe(true));
     expect(notices(tg)).toEqual([]);

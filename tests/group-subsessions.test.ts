@@ -14,13 +14,12 @@ vi.mock("../src/workspace/index.js", async () => (await import("./helpers/agent-
 vi.mock("@anthropic-ai/claude-agent-sdk", async () => (await import("./helpers/agent-mocks.js")).sdkModuleMock());
 vi.mock("../src/logger.js", async () => (await import("./helpers/agent-mocks.js")).loggerModuleMock());
 
-import { Agent, MockChannel, drainQueue, installAgentTestHooks, makeMsg, mockConfig, mockSdk, ownerIdentity, peekPendingNotes, resetConfig, waitFor } from "./helpers/agent-harness.js";
+import { Agent, agentInternals, MockChannel, drainQueue, installAgentTestHooks, makeMsg, mockConfig, mockSdk, ownerIdentity, peekPendingNotes, resetConfig, waitFor } from "./helpers/agent-harness.js";
 import { sandboxPresence } from "./helpers/sandbox-exec.js";
 import { agentEnv } from "./helpers/agent-mocks.js";
 import { writeFileSync } from "node:fs";
 import { createTomoInternalMcpServer } from "../src/mcp/internal-server.js";
 import { SANDBOX_EXEC_PATH, SANDBOX_SHELL_PATH } from "../src/agent/bash-sandbox.js";
-import type { TurnAudienceRegistry } from "../src/agent/audience.js";
 import type { GroupPolicyEntry } from "../src/permissions/policy-config.js";
 
 installAgentTestHooks();
@@ -58,7 +57,7 @@ async function boot(policies: Record<string, GroupPolicyEntry>): Promise<AgentIn
   return agent;
 }
 
-const registry = (agent: AgentInstance) => (agent as unknown as { turnAudiences: TurnAudienceRegistry }).turnAudiences;
+const registry = (agent: AgentInstance) => agentInternals(agent).turnAudiences;
 const toolsOf = (agent: AgentInstance, key: string) => (createTomoInternalMcpServer(agent, key) as unknown as { tools: SdkTool[] }).tools;
 
 /** One tool call on `key`, on a turn of these audiences. */

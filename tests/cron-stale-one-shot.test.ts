@@ -25,7 +25,8 @@ function boot(opts: { turn?: () => Promise<boolean>; delivered?: boolean } = {})
   const fired = vi.fn(opts.turn ?? (async () => true));
   const told: string[] = [];
   const notifyOwner = vi.fn(async (text: string) => { told.push(text); return opts.delivered ?? true; });
-  const scheduler = new CronScheduler({ handleCronMessage: fired, notifyOwner } as unknown as Agent, new CronStore(TEST_PATH));
+  const agent: Partial<Agent> = { handleCronMessage: fired, notifyOwner };
+  const scheduler = new CronScheduler(agent as Agent, new CronStore(TEST_PATH));
   return { fired, told, notifyOwner, poll: () => tick(scheduler) };
 }
 const job = (): CronJob | undefined => new CronStore(TEST_PATH).list()[0];

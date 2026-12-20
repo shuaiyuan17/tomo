@@ -32,7 +32,7 @@ vi.mock("../src/workspace/index.js", async () => (await import("./helpers/agent-
 vi.mock("@anthropic-ai/claude-agent-sdk", async () => (await import("./helpers/agent-mocks.js")).sdkModuleMock());
 vi.mock("../src/logger.js", async () => (await import("./helpers/agent-mocks.js")).loggerModuleMock());
 
-import { Agent, MockChannel, drainQueue, installAgentTestHooks, makeMsg, mockConfig, mockSdk, waitFor } from "./helpers/agent-harness.js";
+import { Agent, MockChannel, agentInternals, drainQueue, installAgentTestHooks, makeMsg, mockConfig, mockSdk, waitFor } from "./helpers/agent-harness.js";
 import { getCompactTriggerPath } from "../src/lcm/compact.js";
 import { CronStore } from "../src/cron/store.js";
 import { CronScheduler } from "../src/cron/scheduler.js";
@@ -351,7 +351,7 @@ describe("a cron run the owner stopped is not recorded as finished", () => {
     const { agent, path, store, addDue } = await setup();
     const job = addDue("tidy", "once", "compact and tidy up");
     const runs = hangingRuns();
-    const closeToResume = vi.spyOn((agent as unknown as { liveSessionManager: { closeToResume(key: string): void } }).liveSessionManager, "closeToResume");
+    const closeToResume = vi.spyOn(agentInternals(agent).liveSessionManager, "closeToResume");
     const scheduler = new CronScheduler(agent, store);
     scheduler.start();
     try {

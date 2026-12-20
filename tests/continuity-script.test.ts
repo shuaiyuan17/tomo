@@ -157,12 +157,12 @@ describe("runContinuityScript", () => {
 type RunnerAgent = ConstructorParameters<typeof ContinuityRunner>[0];
 
 function agentStub(handleContinuity: (prompt: string) => Promise<void>): RunnerAgent {
-  return { handleContinuity } as unknown as RunnerAgent;
+  return { handleContinuity } satisfies Partial<RunnerAgent> as RunnerAgent;
 }
 
 /** One heartbeat, awaited — the same private method the interval and the trigger call. */
 function fire(runner: ContinuityRunner): Promise<void> {
-  return (runner as unknown as { fire(): Promise<void> }).fire();
+  return runner["fire"]();
 }
 
 describe("ContinuityRunner", () => {

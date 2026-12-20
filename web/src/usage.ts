@@ -2,7 +2,6 @@ import type { WebUsage, WebUsageWindow } from "../../src/web/protocol.js";
 import { i18n } from "./i18n/index.js";
 import { formatRelative, formatUnit, formatUnitPair } from "./i18n/format.js";
 
-/** Keys this file picks at runtime, from a literal map (tests/i18n-catalogs.test.ts). */
 // i18n-dynamic: common:usage.state.*
 
 /** Pure helpers for the Plan usage card. */

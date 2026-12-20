@@ -140,7 +140,6 @@ export function Groups({ reload, mutator, focus }: { reload: number; mutator: Mu
           className="flex w-full cursor-pointer items-center gap-2 rounded-lg border-0 bg-transparent px-3 py-2 text-left text-foreground hover:bg-foreground/[0.04] aria-[current=true]:bg-foreground/[0.08]">
           <span className="min-w-0 flex-1"><span className="block truncate text-[13px]">{named(g)}</span><span className="mt-0.5 block truncate text-[11.5px] text-muted-foreground">{summary(g)}</span></span>
           {tags(g).length > 0 && <span className="flex shrink-0 flex-col items-end gap-0.5">{tags(g).map((tag) => <span key={tag} className="rounded-md bg-foreground/[0.06] px-1.5 py-0.5 text-[11px] leading-tight text-muted-foreground">{tag}</span>)}</span>}</button></li>)}</ul></nav>
-      {/* Non-modal: modal Radix menus inject an inline <style> blocked by CSP. */}
       <DropdownMenu modal={false}><DropdownMenuTrigger asChild><Button variant="outline" aria-label={`${t("choose")}: ${picked ? named(picked) : ""}`} className="hidden h-11 w-full justify-between rounded-xl bg-card px-4 text-[14px] font-normal max-phone:flex">
         <span className="truncate">{picked ? named(picked) : t("choose")}</span><ChevronsUpDown aria-hidden="true" className="size-3.5 text-muted-foreground" /></Button></DropdownMenuTrigger>
         <DropdownMenuContent align="start" className="max-h-[60vh] w-(--radix-dropdown-menu-trigger-width) overflow-y-auto rounded-xl p-1"><DropdownMenuRadioGroup value={picked?.id} onValueChange={goTo}>

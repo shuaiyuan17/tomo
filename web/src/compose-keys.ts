@@ -2,12 +2,12 @@
  * Enter-to-send that respects input methods (Chinese/Japanese IMEs).
  *
  * `KeyboardEvent.isComposing` alone is not enough: Safari/WebKit fires
- * `compositionend` BEFORE the keydown of the Enter that confirms a
+ * `compositionend` before the keydown of the Enter that confirms a
  * candidate, so that keydown reports isComposing=false and would send the
  * message. So any one of these blocks sending: isComposing, keyCode 229 (a
- * key the IME is handling), or our own flag, which compositionstart sets and
- * compositionend clears only on the next task — so the Enter right after
- * compositionend is still treated as part of the composition.
+ * key the IME is handling), or the guard's own flag, which compositionstart
+ * sets and compositionend clears only on the next task, so the Enter right
+ * after compositionend still counts as part of the composition.
  */
 export interface EnterKey { key: string; shiftKey: boolean; isComposing?: boolean; keyCode?: number }
 

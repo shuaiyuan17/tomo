@@ -4,23 +4,9 @@ import type { Vec3 } from "./evaluate.js";
 /**
  * The scene as a tree the renderer can build from, without three.js: kinds
  * expanded into instances, `on` resolved, and each node's bounding box so an
- * object knows where the top of the one it rests on is.
- *
- * The placement rules are the format's (scene.ts PLACEMENT; the checker and
- * Tomo's floor plan follow them too):
- * - `at` is a part's base centre in its parent's frame; `turn` then rotates
- *   it around x, then y, then z (three.js's XYZ order, R = Rx · Ry · Rz);
- * - a shape, picture, sign or window occupies `size`, standing on its base;
- *   `size` means nothing on a group or kind instance;
- * - `scale` multiplies a part and everything in it uniformly (sizes and
- *   positions of its parts), not what rests on it;
- * - an object `on` another is placed in that object's turned frame, at its
- *   top centre plus its own `at`: (0, height, 0) for a shape or panel, the
- *   centre of the top of its bounding box for a group or kind instance.
- *
- * In the renderer a node is an anchor (`at`, `turn`) holding a motion group
- * that reactions move; inside that, the content is scaled by `scale`.
- * Objects resting on it ride in the motion group, unscaled.
+ * object knows where the top of the one it rests on is. Placement follows
+ * scene.ts PLACEMENT; a part's `scale` does not reach what rests on it.
+ * How the renderer nests a node: three/build.ts.
  */
 
 export interface Box { min: Vec3; max: Vec3 }

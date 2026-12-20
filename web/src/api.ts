@@ -27,8 +27,11 @@ export async function readBootstrap(signal?: AbortSignal): Promise<WebBootstrap>
   return value;
 }
 
-/** Only a definite, pre-admission CSRF rejection may be retried. Preserve the
- * request id and epoch; an uncertain transport failure must never resubmit. */
+/**
+ * Every mutation carries the CSRF token and the daemon epoch. Only a definite,
+ * pre-admission CSRF rejection may be retried, with the same request id and
+ * epoch; an uncertain transport failure must never resubmit.
+ */
 export async function mutate<T>(path: string, method: "POST" | "PUT" | "PATCH" | "DELETE", input: unknown,
   bootstrap: WebBootstrap, refresh: () => Promise<WebBootstrap>): Promise<T> {
   const send = (csrfToken: string) => api<T>(path, { method, headers: {
@@ -52,22 +55,21 @@ export function dismissRequest(requestId: string, bootstrap: WebBootstrap, refre
   return mutate<WebRequest>(`/messages/${requestId}/dismiss`, "POST", {}, bootstrap, refresh);
 }
 
-/** A picture of Tomo's home, answering a `home-look` (only ever then). Same CSRF/epoch rules as sending a message. */
+/** A picture of Tomo's home, answering a `home-look` (only ever then). */
 export function postHomeSnapshot(input: { requestId?: string; revision: string; png: string }, bootstrap: WebBootstrap, refresh: () => Promise<WebBootstrap>): Promise<unknown> {
   return mutate<unknown>("/home/snapshot", "POST", input, bootstrap, refresh);
 }
 
-/** The permission card's answer: its own route, like the credential card's. Same CSRF/epoch rules. */
+/** The permission card's answer, on its own route like the credential card's. */
 export function decidePermission(id: string, decision: WebPermissionDecision, bootstrap: WebBootstrap, refresh: () => Promise<WebBootstrap>): Promise<WebPermissionResult> {
   return mutate<WebPermissionResult>(`/permissions/${encodeURIComponent(id)}`, "POST", { decision }, bootstrap, refresh);
 }
 
-/** The credential card's answer: its own route (never /messages, so no bubble and no journal). Same CSRF/epoch rules. */
+/** The credential card's answer, on its own route (never /messages, so no bubble and no journal). */
 export function submitCredential(id: string, input: WebCredentialSubmit, bootstrap: WebBootstrap, refresh: () => Promise<WebBootstrap>): Promise<WebCredentialResult> {
   return mutate<WebCredentialResult>(`/credentials/${encodeURIComponent(id)}`, "POST", input, bootstrap, refresh);
 }
 
-/** Stop the owner conversation's running turn. Same CSRF/epoch rules as sending a message. */
 export function stopTurn(bootstrap: WebBootstrap, refresh: () => Promise<WebBootstrap>): Promise<WebStopResult> {
   return mutate<WebStopResult>("/stop", "POST", {}, bootstrap, refresh);
 }
@@ -77,17 +79,16 @@ export function taskAction(sessionId: string, taskId: string, action: TaskAction
   return mutate<WebTaskActionResult>(`/sessions/${sessionId}/tasks/${encodeURIComponent(taskId)}/${action}`, "POST", {}, bootstrap, refresh);
 }
 
-/** The owner writes to one of their sub-sessions (the same as `/s <id> <text>`). Same CSRF/epoch rules as sending a message. */
+/** The owner writes to one of their sub-sessions (the same as `/s <id> <text>`). */
 export function messageSubsession(id: string, input: SubsessionMessageInput, bootstrap: WebBootstrap, refresh: () => Promise<WebBootstrap>): Promise<WebSubsessionMessageResult> {
   return mutate<WebSubsessionMessageResult>(`/subsessions/${encodeURIComponent(id)}/messages`, "POST", input, bootstrap, refresh);
 }
 
-/** The owner did what a finished task's report asked (the same as `/s <id> done <report>`). Same CSRF/epoch rules. */
+/** The owner did what a finished task's report asked (the same as `/s <id> done <report>`). */
 export function markSubsessionDone(id: string, input: SubsessionDoneInput, bootstrap: WebBootstrap, refresh: () => Promise<WebBootstrap>): Promise<WebSubsessionDoneResult> {
   return mutate<WebSubsessionDoneResult>(`/subsessions/${encodeURIComponent(id)}/done`, "POST", input, bootstrap, refresh);
 }
 
-/** Ask Tomo to compact the owner's session. Same CSRF/epoch rules as sending a message. */
 export function requestCompact(bootstrap: WebBootstrap, refresh: () => Promise<WebBootstrap>): Promise<WebCompactResult> {
   return mutate<WebCompactResult>("/compact-request", "POST", {}, bootstrap, refresh);
 }
@@ -97,13 +98,13 @@ export interface StreamHandlers {
   update(event: WebEvent): void;
   cursor(value: string): void;
 }
-/** Fetch SSE supports our same-origin header; EventSource cannot set one. */
 /**
  * The daemon writes a heartbeat every 15 s. A stream silent for longer than
  * this is dead even if no error says so (iOS drops a suspended page's
  * sockets without telling the reader), and is given up for a reconnect.
  */
 export const STREAM_IDLE_MS = 45_000;
+// fetch, not EventSource: EventSource cannot set the `x-tomo-request` header.
 export async function stream(cursor: string, signal: AbortSignal, handlers: StreamHandlers, idleMs = STREAM_IDLE_MS): Promise<void> {
   const response = await fetch(`/api/v1/events?cursor=${encodeURIComponent(cursor)}`, {
     signal, credentials: "same-origin", headers: { "x-tomo-request": "1" },
@@ -139,9 +140,9 @@ export async function stream(cursor: string, signal: AbortSignal, handlers: Stre
 export type { WebBootstrap };
 
 /**
- * Upload one image or file for the next message (XHR, for upload progress). Same
- * gate as sending: CSRF, the daemon epoch, the owner's conversation. A
- * definite CSRF rejection is retried once with a fresh token, like `mutate`.
+ * Upload one image or file for the next message (XHR, for upload progress).
+ * Same gate as sending (CSRF, the daemon epoch, the owner's conversation) and
+ * the same single CSRF retry as `mutate`.
  */
 export function uploadImage(file: Blob, targetId: string, bootstrap: WebBootstrap, refresh: () => Promise<WebBootstrap>,
   onProgress: (fraction: number) => void, signal?: AbortSignal): Promise<{ uploadId: string; type: string; size: number; kind?: "image" | "file" }> {

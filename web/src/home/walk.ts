@@ -12,10 +12,9 @@ import { findRoute, isFloor, NAV_HOP_ARC, NAV_MAX_HOP, NAV_PERCH_TOLERANCE, type
  *   an even pace (easing in and out), hop up onto the target if it is a
  *   perch. A hop is a ballistic arc whose top is NAV_HOP_ARC above the perch,
  *   exactly the height nav.ts checked the hop's way against, so the
- *   animation never rises into something the check let it pass under.
- *   nav.ts lets a hop cross what it perches on, so over that the feet stay
- *   above its top. The step bounce is left out of a walk that passes under
- *   something hanging less than a bounce above the walker's head room;
+ *   animation never rises into something the check let it pass under
+ *   (hopPhase). No step bounce under something hanging just above the
+ *   walker's head room (lowOverhead);
  * - a blink, where there is no route (the target is sealed off, or the
  *   character is stuck): shrink away where it is, grow back at the target;
  * - a turn on the spot, when only the facing changed;
@@ -114,7 +113,7 @@ const flat = (a: Vec3, b: Vec3): number => Math.hypot(b[0] - a[0], b[2] - a[2]);
 const heading = (a: Vec3, b: Vec3, otherwise: number): number => flat(a, b) > 0.05 ? Math.atan2(b[0] - a[0], b[2] - a[2]) : otherwise;
 const dist3 = (a: Vec3, b: Vec3): number => Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
 
-/** The height of a hop from `a` to `b` at fraction `u`: a ballistic arc peaking at `peak`, reached at `apexAt`. */
+/** The height of a hop at fraction `u`: a ballistic arc peaking at `peak`, reached at `apexAt`. */
 function hopHeight(phase: HopPhase, u: number): number {
   const { from, to, peak, apexAt } = phase;
   if (u <= apexAt) { const k = apexAt > 0 ? (apexAt - u) / apexAt : 0; return peak - (peak - from[1]) * k * k; }

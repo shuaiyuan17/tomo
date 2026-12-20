@@ -47,7 +47,7 @@ export function isAttachableImage(file: { type: string; name: string }): boolean
   return !file.type && /\.(heic|heif)$/i.test(file.name);
 }
 
-/** The files among clipboard / drag items — any type (text items are left alone, so text pastes as usual). */
+/** The files among clipboard / drag items, of any type (text items are left alone, so text pastes as usual). */
 export function pastedFiles(items: ArrayLike<{ kind: string; type: string; getAsFile(): File | null }> | null | undefined): File[] {
   const files: File[] = [];
   for (const item of Array.from(items ?? [])) {
@@ -106,7 +106,7 @@ export function updateAttachment(list: readonly Attachment[], key: string, chang
   return list.map((item) => (item.key === key ? { ...item, ...change } : item));
 }
 
-/** Ready to send: nothing still uploading or failed, and something to say (text or a finished image). */
+/** Ready to send: nothing still uploading or failed, and something to say (text or a finished attachment). */
 export function canSendWith(text: string, list: readonly Attachment[]): boolean {
   if (list.some((item) => item.status !== "done")) return false;
   return text.trim().length > 0 || list.length > 0;
@@ -138,7 +138,7 @@ export function takeSent(list: readonly Attachment[], keys: readonly string[]): 
 /**
  * Captured when Send is pressed: the finished attachments' keys, the images'
  * upload ids, and the other files' ids with the name and type the message
- * carries for them — each in order.
+ * carries for them, each in order.
  */
 export function captureSend(list: readonly Attachment[]): { keys: string[]; ids: string[]; files: Array<{ id: string; name: string; type: string }>; refiled: string[] } {
   const done = list.filter((item) => item.status === "done" && (item.uploadId || item.filed));
@@ -151,9 +151,9 @@ export function captureSend(list: readonly Attachment[]): { keys: string[]; ids:
 /**
  * What a tab keeps of its tray across a reload (sessionStorage): the
  * finished uploads, by id, with the name, type and size the message needs.
- * iPad Safari reloads a backgrounded tab freely; without this the tray came
- * back empty while its uploads sat staged on the server, and the next
- * message went without them.
+ * iPad Safari reloads a backgrounded tab freely; without this the tray would
+ * come back empty while its uploads sat staged on the server, and the next
+ * message would go without them.
  */
 export interface KeptUpload { uploadId: string; kind: "image" | "file"; name: string; type: string; size: number }
 export function keptUploads(list: readonly Attachment[]): KeptUpload[] {
@@ -192,7 +192,7 @@ export function filedAttachment(key: string, filed: WebFiledFile): Attachment {
   return { key, file: { name: filed.name, type: filed.type, size: filed.size } as File, preview: "", kind: "file", status: "done", progress: 1, filed };
 }
 
-/** A byte count as a chip shows it — the same form as the server's file marker (fileStore formatBytes: "820 B", "14.2 KB"). */
+/** A byte count as a chip shows it: the same form as the server's file marker (fileStore formatBytes: "820 B", "14.2 KB"). */
 export function formatSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 ** 2) return `${(bytes / 1024).toFixed(1)} KB`;

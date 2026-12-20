@@ -107,8 +107,8 @@ function ConnectedTasksRail({ store, sessions, onClose, control, subsessions, op
 
 /**
  * The app shell: where you are (conversation, Home, the Study), which
- * conversation, and the layers over it — the phone drawer, the Tasks rail,
- * the conversation beside Home's room, the screen window. Only one modal
+ * conversation, and the layers over it (the phone drawer, the Tasks rail,
+ * the conversation beside Home's room, the screen window). Only one modal
  * layer is open at a time; each hands focus back to its button on closing.
  */
 export function App() {
@@ -185,11 +185,11 @@ export function App() {
   const railMotion = useMountedFor(tasksOpen);
   // Wide, the rail is a column that slides in from the window's edge and back out at its full width (a
   // negative right margin eased to 0 and back). The chat beside it gives up and takes back exactly what is on
-  // screen each frame: never an empty column, no jump at the end (a fade in place left both), and the rail's
-  // own text never re-wraps on the way. Instant under reduced motion (transitions are off). The way in starts
-  // from @starting-style, not from a first closed render: a slow first render can merge that render with the
-  // open one, and then nothing would move. Only once it has been toggled: open on page load, it is just there.
-  // Kept away, it stays mounted (hidden): an open sub-session and its unsent draft are still there when it returns.
+  // screen each frame: never an empty column, no jump at the end (as a fade in place would leave), and the
+  // rail's own text never re-wraps on the way. The way in starts from @starting-style, not from a first
+  // closed render: a slow first render can merge with the open one, and then nothing would move. It slides
+  // only once toggled: open on page load, it is just there. Kept away, it stays mounted (hidden): an open
+  // sub-session and its unsent draft are still there when it returns.
   const railMounted = railMotion.mounted;
   // Going away and coming back (a crowded Home's conversation takes its place) it slides too, while the
   // conversation slides the other way: hidden only once it is out.
@@ -368,11 +368,8 @@ export function App() {
         history={history} hidden={!!study || !!shelf || (home && !chatPanelMounted)} inert={tasksModal || drawer || (chatPanelMounted && !chatPanel)}
         panel={chatPanelProp} />
       </ActivityEnvProvider>
-      {/* Wide screens: the rail takes its full width at once (the chat reflows
-          once, not every frame) and only its content slides and fades in; on
-          closing it goes at once, for the same one reflow. Narrow ones: it
-          slides over the chat, with a dimmed backdrop, and stays mounted for
-          the closing transition. */}
+      {/* Narrow screens: the rail slides over the chat above a dimmed backdrop
+          and stays mounted for the closing transition. Wide: see railMounted. */}
       {railMotion.mounted && overlay && <div aria-hidden="true" data-slot="scrim" onClick={closeTasks} data-state={railMotion.shown ? "open" : "closed"}
         className={`${scrim} transition-opacity duration-[220ms] data-[state=closed]:pointer-events-none data-[state=closed]:opacity-0`} />}
       {railMounted && <aside ref={rail} id="tasks-rail" aria-label={t("header.tasks")} data-state={railMotion.shown && railBack.shown ? "open" : "closed"} data-slide={railMotion.toggled || railBack.toggled || undefined} inert={!railOpen || undefined} hidden={!railBack.mounted || undefined} {...(tasksModal ? { role: "dialog", "aria-modal": true, tabIndex: -1 } : {})}

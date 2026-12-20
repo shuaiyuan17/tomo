@@ -5,7 +5,7 @@ import { serverBuild } from "./chunk.js";
  * the address keeps the view the owner was going to, and nothing they wrote
  * or attached may be lost. The chat composer hands its draft over to the next
  * page (`keepDraft`); whatever cannot be handed over holds the reload back,
- * and the view says "didn't load" with its Reload button, as it always did.
+ * and the view says "didn't load" with its Reload button.
  */
 const RELOADED_KEY = "tomo-chunk-reload";
 const DRAFT_KEY = "tomo-draft-handoff";

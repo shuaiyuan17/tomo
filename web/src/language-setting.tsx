@@ -25,7 +25,6 @@ export function LanguageSetting() {
         <CardDescription className={cn(meta, "mt-1 mb-0")}>{t("language.note")}</CardDescription>
       </div>
       <CardAction className="self-center max-phone:col-start-1 max-phone:row-start-auto max-phone:mt-1 max-phone:justify-self-start">
-        {/* Non-modal: modal Radix menus/selects inject an inline <style> blocked by CSP. */}
         <DropdownMenu modal={false}>
           <DropdownMenuTrigger asChild>
             <Button ref={trigger} id="language-picker" variant="outline" aria-labelledby="language-heading language-value"

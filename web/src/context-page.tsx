@@ -14,7 +14,6 @@ import { formatTokens, formatWhen } from "./study-data.js";
 import { i18n, Trans, useTranslation } from "./i18n/index.js";
 import { formatNumber } from "./i18n/format.js";
 
-/** Keys this file picks at runtime, from a literal map (tests/i18n-catalogs.test.ts). */
 // i18n-dynamic: context:segment.*
 // i18n-dynamic: context:level.*
 

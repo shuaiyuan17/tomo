@@ -54,8 +54,8 @@ export function TasksPanel({ tasks, sessions, onClose, footer, control, subsessi
   const [ownOpenedSub, setOwnOpenedSub] = useState<string>();
   const openedSub = onOpenSub ? openedFromOutside : ownOpenedSub;
   const setOpenedSub = onOpenSub ?? setOwnOpenedSub;
-  // A sub-session opened from outside (a card's "Open task") replaces a subagent view left open, so Back leads to the list.
-  // Also when it is the one already open with one of its own tasks in front (the id is the same; the request count is not).
+  // A sub-session opened from outside (a card's "Open task") replaces a subagent view left open, so Back leads to the list,
+  // even when it is the one already open with one of its own tasks in front (the id is the same; the request count is not).
   useEffect(() => { if (openedFromOutside !== undefined) setOpened(undefined); }, [openedFromOutside, openSubRequest]);
   /** Ended sub-sessions from before today are listed too. Not kept: the rail opens tidy again. */
   const [showEarlier, setShowEarlier] = useState(false);
@@ -254,9 +254,9 @@ function TaskElapsed({ task, childrenRunning, settledAt, running }: { task: WebT
 }
 
 /**
- * How long ago a sub-session last did something ("now", "11m", "2w"), at the end of its small line, the moment itself on hover and for a
- * screen reader. One at work is active now: its record is only written when its state changes, so the time there
- * can be as old as the turn. Only sub-sessions have it: a subagent's or a command's time is how long it ran, in its small line.
+ * How long ago a sub-session last did something ("now", "11m", "2w"), at the end of its small line; the moment
+ * itself on hover and for a screen reader. One at work is active now: its record is only written when its state
+ * changes, so the time there can be as old as the turn. A subagent's or a command's time is instead how long it ran.
  */
 function LastActive({ at, working }: { at: number; working: boolean }) {
   const { t } = useTranslation("tasks");
@@ -270,7 +270,6 @@ const TaskCard = memo(function TaskCard({ task, depth, guide, onOpen, motion, ch
   childrenRunning?: boolean; settledAt?: number }) {
   const { t } = useTranslation("tasks");
   const step = lastStep(task);
-  // A task that ended while work it started still runs reads as working, its time running until the last of that ends.
   const running = task.state === "running" || !!childrenRunning;
   const shell = isShellTask(task.taskType);
   // A command line is named by its short form, in mono; one described in words reads as any other title.
@@ -289,7 +288,6 @@ const TaskCard = memo(function TaskCard({ task, depth, guide, onOpen, motion, ch
   </li>;
 });
 
-/** A separator of a sub-session's small line: a fixed-width "·", as between a command's parts. */
 /** Between the parts of a row's small line. The dot is decoration; the spaces around it are what a screen reader has between the parts. */
 const DOT = <> <span aria-hidden="true">·</span> </>;
 

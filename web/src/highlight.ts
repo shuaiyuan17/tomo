@@ -1,7 +1,7 @@
 /**
- * Lightweight, zero-dependency, CSP-safe syntax tokenizer for fenced code blocks.
- * Emits plain token kinds rendered as CSS classes (`.tok-*` in styles.css) —
- * never inline `style` attributes or injected `<style>` tags.
+ * A zero-dependency syntax tokenizer for fenced code blocks. It emits token
+ * kinds rendered as CSS classes (`.tok-*` in styles.css), never inline `style`
+ * attributes or injected `<style>` tags, which the CSP refuses.
  */
 
 export type TokenKind = "kw" | "str" | "com" | "num" | "fn" | "type" | "prop" | "add" | "del";

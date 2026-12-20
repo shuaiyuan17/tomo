@@ -15,7 +15,6 @@ import { useTranslation } from "./i18n/index.js";
 import { deferred, say, type Message, type MessageKey } from "./i18n/message.js";
 import { card, meta, type Mutator } from "./study-ui.js";
 
-/** Keys this file picks at runtime, from a literal map (tests/i18n-catalogs.test.ts). */
 // i18n-dynamic: study:mcp.edit.*
 
 /** A name config.json takes for an MCP server (the daemon checks again). */

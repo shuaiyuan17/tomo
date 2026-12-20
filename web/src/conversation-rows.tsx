@@ -75,7 +75,7 @@ export function rowHidden(role: HistoryMessage["role"], parsed: ParsedMessage, p
   return role === "assistant" && parsed.body.trim() === "NO_REPLY";
 }
 
-/** A centred day label at the top of the first row of a day ("Yesterday", "Sat, Nov 8"). */
+/** A centred day label before the first row of a day ("Yesterday", "Sat, Nov 8"). */
 export const DayDivider = memo(function DayDivider({ label }: { label: string }) {
   return <div role="separator" aria-label={label} className="mx-auto mb-6 flex max-w-[740px] items-center gap-3 text-[11px] font-medium tracking-[0.02em] text-muted-foreground">
     <span aria-hidden="true" className="h-px flex-1 bg-border" /><span aria-hidden="true">{label}</span><span aria-hidden="true" className="h-px flex-1 bg-border" /></div>;
@@ -100,7 +100,7 @@ function InterruptedActions({ request, agent, writable, confirming, actions }: {
 
 /**
  * The owner's own bubble: as wide as its content (up to 85% of the column, or all of its right-hand
- * column), and — in the owner conversation — the read receipt in its bottom-right corner.
+ * column), and, in the owner conversation, the read receipt in its bottom-right corner.
  */
 function OwnBubble({ receipts, receipt, agent, className, children }: { receipts: boolean; receipt?: ReadReceipt; agent: string; className?: string; children?: ReactNode }) {
   return <div className={cn("own-bubble group relative flex w-fit min-w-0 max-w-[85%] flex-col", className)}>{children}
@@ -173,7 +173,7 @@ export const RecordedMessage = memo(function RecordedMessage(props: RecordedMess
   const channel = <span key="channel" data-quiet={showChannel ? undefined : ""} className={cn(!showChannel && quiet)}>{channelLabel(message.channel)}</span>;
   const when = <>{!showTime && showChannel ? [channel, time] : [time, channel]}</>;
   const interruptedActions = <InterruptedActions request={interrupted} agent={agent} writable={writable} confirming={confirming} actions={actions} />;
-  // Said once: the pill on the message already shows it (unless its request waits on the owner's Resend / Dismiss).
+  // A tapback its pill says, or a silence (rowHidden).
   if (rowHidden(message.role, parsed, pilled, !!interrupted)) return null;
   if (tapback) {
     const line = <TapbackLine who={group ? i18n.t("chat:reaction.who.participant") : i18n.t("chat:reaction.who.you")} reaction={tapback.reaction} quote={tapback.reply?.excerpt}
@@ -282,7 +282,7 @@ export const LiveReply = memo(function LiveReply({ block, enter, continued = fal
 
 /**
  * Under the last message while a turn has shown nothing yet: three dots,
- * where the reply will start. They sit IN the gap a message leaves under
+ * where the reply will start. They sit in the gap a message leaves under
  * itself (-24 + 20 + 4 px under a message's 28; -20 + 20 under a tapback
  * line's 20: no height of their own), so the transcript is exactly as tall
  * with them as without and nothing moves when they come or go. For the eye

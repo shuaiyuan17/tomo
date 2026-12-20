@@ -122,7 +122,6 @@ export class HomeStage {
   private seats = new Map<string, number>();
   /** Whether a walker can walk from one spot to another, per scene (for picking where to wander). */
   private walkable = new Map<string, boolean>();
-  /** Wakes the stage when a wander's stay is over (none while paused). */
   private wanderTimer: ReturnType<typeof setTimeout> | null = null;
   /** Where the next wander goes (wander.ts takes its dice from the caller). */
   random: Random = Math.random;

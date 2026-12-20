@@ -8,7 +8,7 @@ import { holdReload } from "./safe-reload.js";
 // i18n-dynamic: tasks:subsession.state.*
 // i18n-dynamic: tasks:subsession.updates.milestone.*
 
-/** Sub-sessions in the Tasks rail: render logic, kept pure so it is testable. */
+/** Sub-sessions in the Tasks rail: render logic, kept pure where it can be so it is testable. */
 
 const STATE_LABELS = {
   working: "tasks:subsession.state.working", background: "tasks:subsession.state.background", active: "tasks:subsession.state.active", queued: "tasks:subsession.state.queued",
@@ -33,13 +33,13 @@ export function updateText(entry: WebSubsessionUpdate): string {
 
 const WAITING = { owner: "waitingOwner", other: "waiting" } as const;
 const NEEDS_YOU = { needsYou: "needsYou" } as const;
+type ShownTask = Pick<WebSubsession, "status" | "working" | "waitingOn" | "background" | "ownerAction">;
 /**
  * Which state a task is shown in: a running turn reads "Working", a task
  * waiting on the owner says so, one waiting on something external while its
  * own background work still runs reads as working in the background, and a
  * finished one whose report asks something of the owner reads "Needs you".
  */
-type ShownTask = Pick<WebSubsession, "status" | "working" | "waitingOn" | "background" | "ownerAction">;
 export function subsessionState(task: ShownTask): keyof typeof STATE_LABELS {
   if (task.status === "finished" && task.ownerAction) return NEEDS_YOU.needsYou;
   if (task.status === "active") return task.working ? "working" : "active";
@@ -55,7 +55,7 @@ export function isWorkingState(state: ReturnType<typeof subsessionState>): boole
 export function asksOwner(state: ReturnType<typeof subsessionState>): boolean {
   return state === "waitingOwner" || state === "needsYou";
 }
-/** What a task that asks the owner something says it needs: what its report asks them to do, or the question it waits on. Nothing for a paused one, which has no question (why it waits is the harness's words, not the task's). */
+/** What a task that asks the owner something says it needs: what its report asks them to do, or the question it waits on. Nothing for a paused one: why it waits is the harness's words, not a question of the task's. */
 export function ownerAsk(task: Pick<WebSubsession, "status" | "ownerAction" | "ask">): string | undefined {
   return task.status === "finished" ? task.ownerAction : task.status === "waiting" ? task.ask : undefined;
 }
@@ -73,11 +73,7 @@ export function askEndsConversation(ask: string | undefined, conversation: reado
   const asked = oneLine(ask);
   return asked.length > 0 && oneLine(last.text).startsWith(asked);
 }
-/**
- * What a task that asks the owner something says in the rail's list: what its report asks them to
- * do, or the question it waits on. Nothing for one that asks nothing, or whose question the list
- * does not carry (an older daemon).
- */
+/** `ownerAsk` as the rail's list shows it: nothing for one that asks nothing, or whose question the list does not carry (an older daemon). */
 export function subsessionAsk(task: ShownTask & Pick<WebSubsession, "ask">): string | undefined {
   const state = subsessionState(task);
   return state === "needsYou" ? task.ownerAction : state === "waitingOwner" ? task.ask : undefined;
@@ -110,7 +106,6 @@ export function showableTime(at: number): boolean {
 export function subsessionStateLabel(task: ShownTask): string {
   return stateLabel(subsessionState(task));
 }
-/** A shown state, said. */
 export type SubsessionShownState = ReturnType<typeof subsessionState>;
 export function stateLabel(state: SubsessionShownState): string {
   return i18n.t(STATE_LABELS[state]);
@@ -179,14 +174,13 @@ function lastActive(task: Pick<WebSubsession, "lastActivityAt" | "endedAt">): nu
 export function startOfLocalDay(at: number): number {
   return new Date(at).setHours(0, 0, 0, 0);
 }
-/**
- * The sub-sessions the rail lists, in the order given: every open one (and a
- * finished one that still needs the owner), whatever day it is from, and the
- * ended ones last active today. An ended one from before today is `earlier`:
- * folded away until the owner asks for it. A time that cannot be read is not
- * taken for an old one.
- */
 type DatedTask = Pick<WebSubsession, "status" | "ownerAction" | "lastActivityAt" | "endedAt">;
+/**
+ * The sub-sessions the rail lists, in the order given: every open one (see
+ * `isOpenSubsession`), whatever day it is from, and the ended ones last active
+ * today. An ended one from before today is `earlier`: folded away until the
+ * owner asks for it. A time that cannot be read is not taken for an old one.
+ */
 export function todaysSubsessions<T extends DatedTask>(tasks: readonly T[], now: number): { shown: T[]; earlier: T[] } {
   const today = startOfLocalDay(now);
   const isEarlier = (task: T) => !isOpenSubsession(task) && lastActive(task) < today;
@@ -274,10 +268,10 @@ export function usePending(id: string): PendingSubsessionMessage[] {
 
 /**
  * May a failed send be tried again? Not to a task that ended or is gone, nor
- * one a cloud task can't be given (it holds a secret); any
- * other failure may pass (the table or the task's inbox recovers, or the
- * network never delivered it). A retry reuses the request id, which the task
- * drops if it already has it.
+ * one a cloud task can't be given (it holds a secret); any other failure may
+ * pass (the table or the task's inbox recovers, or the network never
+ * delivered it). A retry reuses the request id, which the task drops if it
+ * already has it.
  */
 export function canRetrySend(error: string | undefined): boolean {
   return error !== "subsession_ended" && error !== "subsession_not_found" && error !== "subsession_secret";
@@ -355,12 +349,13 @@ export function subsessionChatRows(detail: WebSubsessionDetail | undefined, pend
   return rows;
 }
 
-/**
- * The owner's sub-sessions, re-read whenever `revision` moves (a `subsessions`
- * event, or a (re)connect). A failed read keeps the last list.
- */
 /** A failed read of the list is tried again this long after. */
 export const SUBSESSIONS_RETRY_MS = 5_000;
+/**
+ * The owner's sub-sessions, re-read whenever `revision` moves (a `subsessions`
+ * event, or a (re)connect). A failed read keeps the last list and is tried
+ * again, so a blip never leaves the rail stale.
+ */
 export function useSubsessions(revision: number): WebSubsessionList {
   const [list, setList] = useState<WebSubsessionList>({ available: false, tasks: [] });
   const [retry, setRetry] = useState(0);
@@ -370,7 +365,6 @@ export function useSubsessions(revision: number): WebSubsessionList {
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
     let stopWaiting = () => {};
-    // A failed read keeps the last list and is tried again, so a blip never leaves the rail stale.
     const again = () => { if (!controller.signal.aborted) timer = setTimeout(() => setRetry((n) => n + 1), SUBSESSIONS_RETRY_MS); };
     void api<WebSubsessionList>("/subsessions", { signal: controller.signal }).then((next) => {
       // The table could not be read (or recovery is not done): keep what was shown, and look again.

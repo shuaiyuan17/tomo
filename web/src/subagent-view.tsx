@@ -23,10 +23,10 @@ import { RAIL_SCROLL, useScrollbarInPadding } from "./rail-scroll.js";
 
 /**
  * While the task runs, poll for new lines every POLL_MS (`after=<end>` reads
- * only the bytes appended since). Polling, not task_progress: progress events
- * are sparse (only some task types, summaries are opt-in) and a byte-offset
- * tail costs one small read, works across SSE reconnects, and stops itself
- * when the task ends. See followStep in subagent.ts.
+ * only the bytes appended since; see followStep in subagent.ts). Polling, not
+ * task_progress: progress events are sparse (only some task types, summaries
+ * are opt-in), while a byte-offset tail costs one small read, works across SSE
+ * reconnects, and stops itself when the task ends.
  */
 
 type Status = "loading" | "ready" | "missing" | "error" | "gone";
@@ -136,15 +136,14 @@ function Transcript({ base, running }: { base: string; running: boolean }) {
   const pinned = useRef(true);
   const restore = useRef<number | null>(null);
   const fetchPage = useCallback((query: string, signal?: AbortSignal) => api<SubagentPage>(`${base}/transcript${query}`, { signal }), [base]);
-  // Every action also updates the ref at once, so a follow step decides on
-  // the page it just read (not on the last render's state).
+  // Updates the ref at once too, as followStep requires.
   const apply = useCallback((action: TranscriptAction) => {
     stateRef.current = transcriptReducer(stateRef.current, action);
     dispatch(action);
   }, []);
   const classify = useCallback((error: unknown) =>
     // The daemon refuses a task that left the panel (expired, crowded out,
-    // hidden): that is "gone" — stop, keep what was read.
+    // hidden): "gone", so stop and keep what was read.
     error instanceof ApiError && error.code === "task_not_found" ? "gone" as const
       : error instanceof ApiError && error.status === 409 ? "reset" as const
       : error instanceof ApiError && error.status === 404 ? "missing" as const : "error" as const, []);
@@ -177,7 +176,6 @@ function Transcript({ base, running }: { base: string; running: boolean }) {
   useEffect(() => () => { olderAbort.current?.abort(); }, []);
   const older = async () => {
     if (loadingOlder || !state.hasEarlier || state.status === "gone") return;
-    // Leaving follow mode stops polling at once (new generation).
     if (stateRef.current.mode === "follow") apply({ type: "browse" });
     const { gen: browseGen, start } = stateRef.current;
     olderAbort.current?.abort();

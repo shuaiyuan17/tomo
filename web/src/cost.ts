@@ -22,7 +22,6 @@ export const CATEGORIES: { readonly key: WebCostCategory; readonly label: string
 ];
 export const categoryOf = (key: WebCostCategory) => CATEGORIES.find((c) => c.key === key)!;
 
-/** Weeks in the calendar. */
 export const CALENDAR_WEEKS = 10;
 /** Heatmap bin edges in dollars: bin 0 is $0, bin 5 is $200 and up. */
 export const BINS = [0.01, 25, 50, 100, 200];

@@ -11,9 +11,9 @@
  * quote, `=`, `:`, `(`, `,` or shell punctuation). The name is only the
  * characters a user name has (letters, digits, `._-`): whatever follows it
  * must end a path's first part (`/`, a space, a quote, `;`, `&&`, `|` …) and is
- * kept as it is; anything else (`$b`) leaves the path alone. The browser is not told the daemon's home, so
- * this is a heuristic on the path's shape; the full path stays on hover and in
- * what Copy copies.
+ * kept as it is; anything else (`$b`) leaves the path alone. The browser is
+ * not told the daemon's home, so this is a heuristic on the path's shape; the
+ * full path stays on hover and in what Copy copies.
  */
 const HOME = /(^|[\s"'=:(,;&|<>])(?:\/Users\/(?!Shared(?![A-Za-z0-9._-]))|\/home\/)[A-Za-z0-9._-]+(?=[/\s"',;&|<>)]|$)/gm;
 export function shortenHome(text: string): string {

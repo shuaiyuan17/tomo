@@ -45,7 +45,6 @@ export function RoomView({ scene, revision, status, now, label, handle, onFailur
   const failure = useRef(onFailure);
   failure.current = onFailure;
 
-  // One stage per mount; disposed (with its GL context) on unmount.
   useEffect(() => {
     if (!canvas.current || !box.current) return;
     let made: HomeStage;
@@ -86,7 +85,6 @@ export function RoomView({ scene, revision, status, now, label, handle, onFailur
   // eslint-disable-next-line react-hooks/exhaustive-deps -- a new onReady from the parent is no reason to rebuild the scene
   useEffect(() => { if (ready) { stage.current?.setScene(scene, revision); onReady?.(); } }, [scene, revision, ready]);
 
-  // Pure evaluation; the stage only hears about it when something it shows changed.
   // The sign values are words (an idle span, the caption): worked out again when the language changes.
   const { i18n: language } = useTranslation();
   const state = useMemo(() => stageState(status, now),
@@ -96,10 +94,8 @@ export function RoomView({ scene, revision, status, now, label, handle, onFailur
   // eslint-disable-next-line react-hooks/exhaustive-deps -- `signature` stands in for `state`, which is new every tick
   useEffect(() => { if (ready) stage.current?.setState(state); }, [signature, ready, scene, revision]);
 
-  // The room is the owner's to look round (OrbitControls, in the stage): drag
-  // to orbit, pinch or wheel to zoom, two fingers or right / Shift drag to
-  // pan, double-click to go back. touch-action: none keeps those gestures off
-  // the page's own scrolling. The keyboard does the same from the arrows.
+  // The stage's gestures (OrbitControls), with touch-action: none keeping them
+  // off the page's own scrolling; the keys and a double-click do the same.
   return <><div ref={box} data-testid="home-view" className="relative size-full min-h-0 touch-none select-none outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
     role="img" aria-label={i18n.t("home:viewLabel", { label })} tabIndex={0} data-state={ready ? "ready" : "loading"}
     onKeyDown={(event) => {

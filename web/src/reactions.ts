@@ -165,7 +165,7 @@ export const REACTED_TEXT_LIMIT = 60;
 
 /**
  * Whether a recorded message's content is the one a Target's text names: the daemon sends the record's
- * own words (a group line with its sender in front), whitespace squeezed, cut at 60 code points. Shorter
+ * own words (a group line with its sender in front), whitespace squeezed, cut at REACTED_TEXT_LIMIT code points. Shorter
  * than that, it is the whole text: equal, not merely contained ("ok" is not "ok, looks good").
  */
 function contentFits(content: string, text: string): boolean {

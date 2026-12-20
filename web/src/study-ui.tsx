@@ -9,7 +9,6 @@ import type { Resource } from "./study-data.js";
 import { useTranslation } from "./i18n/index.js";
 import { useWaitShown } from "./motion.js";
 
-/** Keys this file picks at runtime, from a literal map (tests/i18n-catalogs.test.ts). */
 // i18n-dynamic: study:error.*
 
 /** What the Study's pages share: card and caption styles, a resource's loading / error state, an empty card, and what a write needs. */

@@ -15,8 +15,9 @@ import { home as zhHome } from "./catalogs/zh-Hans/home.js";
 
 /**
  * Namespaces needed on the chat's initial paint. Feature-only namespaces
- * (todos, cost, context, cron, model, screen) live inside their lazy chunks
- * and register synchronously via `registerNamespace` when imported.
+ * (todos, cost, context, cron, model, screen, machine, skills, shelf, groups)
+ * live inside their lazy chunks and register synchronously via
+ * `registerNamespace` when imported.
  */
 const en = { common: enCommon, chat: enChat, activity: enActivity, study: enStudy, tasks: enTasks, home: enHome };
 export const coreResources = {

@@ -15,7 +15,6 @@ import { LINK_PROPS, safeHref } from "./links.js";
  * title is other people's text, shown as text.
  */
 
-/** Keys this file picks at runtime, from a literal map (tests/i18n-catalogs.test.ts). */
 // i18n-dynamic: tasks:subsession.pullRequest.state.*
 // i18n-dynamic: tasks:subsession.pullRequest.ci.*
 // i18n-dynamic: tasks:subsession.pullRequest.kind.*

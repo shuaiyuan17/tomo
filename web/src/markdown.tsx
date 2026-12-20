@@ -43,8 +43,7 @@ const markdownComponents: Components = {
  * `breaks`: a single newline is a line break (chat messages, so a list typed
  * one item per line in iMessage stays one per line); code blocks and real
  * markdown lists are unaffected. A fenced code block gets a copy button and,
- * when the fence names a language, a quiet label (no highlighting: see
- * code-block.tsx).
+ * when the fence names a language, a quiet label (code-block.tsx).
  *
  * Memoized on its two props (both primitives): the chat re-renders on every
  * keystroke and SSE event, and a message whose text did not change is not

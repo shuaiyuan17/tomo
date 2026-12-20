@@ -11,7 +11,6 @@ import type { WebConnection } from "./use-web.js";
 import { badgeMotion, INSTANT_EXIT, useSettled } from "./motion.js";
 import { useTranslation } from "./i18n/index.js";
 
-/** Keys this file picks at runtime, from a literal map (tests/i18n-catalogs.test.ts). */
 // i18n-dynamic: common:connection.*
 
 export type View = "conversation" | "home" | "shelf" | "study";
@@ -60,7 +59,7 @@ export const AppHeader = memo(function AppHeader({ headerRef, title, menu, chat,
   menu: Toggle;
   /** Home only: the conversation beside the room, with a dot for a reply not seen yet. */
   chat?: Toggle & { unread: boolean };
-  /** `asking`: sub-sessions that ask the owner something. While there are any the badge counts those, in the warn colour; else what is running. */
+  /** `asking`: sub-sessions that ask the owner something (the badge: `tasksBadge`). */
   tasks: Toggle & { running: number; asking: number };
   /** Offered with the owner conversation only. */
   screen?: Toggle;

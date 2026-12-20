@@ -12,7 +12,6 @@ import { card, Empty, meta, Status } from "./study-ui.js";
 
 registerNamespace("skills", enSkills, zhSkills);
 
-/** Keys this file picks at runtime, from a literal map (tests/i18n-catalogs.test.ts). */
 // i18n-dynamic: skills:source.*
 
 const SOURCE = { live: "source.live", disk: "source.disk", unavailable: "source.unavailable", diskNoAnswer: "source.diskNoAnswer" } as const;

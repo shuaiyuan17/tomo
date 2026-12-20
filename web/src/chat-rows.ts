@@ -18,7 +18,7 @@ import type { DayStamp } from "./message-meta.js";
  *   that message's row. They load after the messages (and again after "Load
  *   earlier"), and as rows they would be inserted mid-list.
  * - Live content (the running turn's trailing calls, the reply in progress)
- *   rides in the LAST row, so it grows that row instead of adding and later
+ *   rides in the last row, so it grows that row instead of adding and later
  *   swapping rows out.
  * - A web message has one id from pending bubble to recorded message
  *   (`sent:<requestId>`), so recording it keeps the row, and its element.

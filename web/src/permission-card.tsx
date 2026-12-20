@@ -10,7 +10,6 @@ import { cn } from "@/lib/utils";
 import type { WebPermissionDecision, WebPermissionRequest } from "../../src/web/protocol.js";
 import { i18n, Trans, useTranslation } from "./i18n/index.js";
 
-/** Keys this file picks at runtime, from a literal map (tests/i18n-catalogs.test.ts). */
 // i18n-dynamic: chat:permission.once
 // i18n-dynamic: chat:permission.always
 // i18n-dynamic: chat:permission.deny

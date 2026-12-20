@@ -71,7 +71,7 @@ export function splitAttachments(content: string): MessagePart[] {
       parts.push({ kind: "attachment", label: i18n.t("chat:file.documents", { count: count(noun) }), names: paths.map((path) => documentName(fileName(path))),
         ...(paths.length ? { files: paths.map((path) => ({ name: documentName(fileName(path)), path })) } : {}) });
     } else {
-      // fileStore's notice: "<name> (<type>, <size>) saved to …" — the name is sanitised to [A-Za-z0-9._-].
+      // fileStore's notice: "<name> (<type>, <size>) saved to …"; the name is sanitised to [A-Za-z0-9._-].
       const files = [...rest.matchAll(/(?:^:\s*|;\s*)([A-Za-z0-9._-]+) \((?:[^()]*), ([^(),]+)\)(?: saved to (\/.+?)(?=; |\. Contents |\. Nothing |\.?$))?/g)]
         .map((m) => ({ name: m[1], size: m[2].trim(), ...(m[3] ? { path: m[3] } : {}) }));
       const names = files.length ? files.map((file) => file.name)
@@ -87,7 +87,7 @@ export function splitAttachments(content: string): MessagePart[] {
 /**
  * The server rewrites each picture the agent sent (`MEDIA:<path>`,
  * `STICKER:<path>`) to `MEDIA:web:<id>`, any other file to
- * `MEDIA:web:file:<id>:<bytes>:<name>` — or `MEDIA:web:gone` when it was
+ * `MEDIA:web:file:<id>:<bytes>:<name>`, or `MEDIA:web:gone` when it was
  * never filed (an older message). Consecutive pictures form one row of
  * thumbnails, consecutive files one row of cards; the text between is parsed
  * as usual. (Every MEDIA: tag of a message is rewritten, so the model cannot

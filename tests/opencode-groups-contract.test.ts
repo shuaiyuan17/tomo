@@ -143,8 +143,8 @@ describe.skipIf(!installed)("a group's session on the pinned @opencode/sdk", () 
   const tap = {
     shells: [] as Array<{ command: string; cwd: string; shell: string }>,
     after: [] as Array<{ tool: string; status: string }>,
-    onBefore: undefined as undefined | ((event: any) => void),
-    onAfter: undefined as undefined | ((event: any) => void),
+    onBefore: undefined as undefined | ((event: { tool?: unknown }) => void),
+    onAfter: undefined as undefined | ((event: { tool?: unknown }) => void),
   };
   const judged: ToolCall[] = [];
   const said = (call: ToolCall): string => {
@@ -259,9 +259,16 @@ describe.skipIf(!installed)("a group's session on the pinned @opencode/sdk", () 
       ...plugin,
       setup: async (ctx) => {
         const cleanup = await plugin.setup(ctx);
-        await ctx.tool.hook("execute.before", (event: any) => { tap.onBefore?.(event); });
-        await ctx.tool.hook("execute.after", (event: any) => { tap.onAfter?.(event); tap.after.push({ tool: event.tool, status: event.status }); });
-        await ctx.shell.hook("create.before", (event: any) => { tap.shells.push({ command: event.command, cwd: event.cwd, shell: event.shell }); });
+        await ctx.tool.hook("execute.before", (event) => { tap.onBefore?.(event as { tool?: unknown }); });
+        await ctx.tool.hook("execute.after", (event) => {
+          const after = event as { tool: string; status: string };
+          tap.onAfter?.(after);
+          tap.after.push({ tool: after.tool, status: after.status });
+        });
+        await ctx.shell.hook("create.before", (event) => {
+          const shell = event as { command: string; cwd: string; shell: string };
+          tap.shells.push({ command: shell.command, cwd: shell.cwd, shell: shell.shell });
+        });
         return cleanup;
       },
     });

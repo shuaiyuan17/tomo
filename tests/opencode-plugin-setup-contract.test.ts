@@ -31,6 +31,7 @@ import {
   type OpencodeModule,
   type SessionBinding,
 } from "../src/runtime/opencode/index.js";
+import type { OpencodePluginContext } from "../src/runtime/opencode/plugin.js";
 import { SCRIPTED_MODEL, ScriptedModelServer } from "./helpers/scripted-model-server.js";
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -84,27 +85,27 @@ describe.skipIf(!installed)("a location where Tomo's plugin is not in place", ()
     const bindings = new BindingRegistry([note]);
     const plugin = tomoPlugin(bindings);
     const state = { runs: 0 };
-    let raw: any;
-    const host: OpencodeHost = await createHost({ OpenCode: { create: async (options) => (raw = await mod.OpenCode.create(options)) } }, {
+    let raw: { location: { reload(input: { location: { directory: string } }): Promise<unknown> } };
+    const host: OpencodeHost = await createHost({ OpenCode: { create: async (options) => (raw = await mod.OpenCode.create(options) as typeof raw) } }, {
       stateDir: join(tmp, name, "state"),
       workspaceDir: workspace,
       plugin: {
         ...plugin,
-        setup: async (context: any) => {
+        setup: async (context: OpencodePluginContext) => {
           state.runs += 1;
           if (!failing(state.runs)) return plugin.setup(context);
           if (failure.at === "start") throw new Error("boom in setup");
           let registered = 0;
-          const failingHook = (hook: (...args: any[]) => unknown) => (...args: any[]) => {
+          const failingHook = <Args extends unknown[], R>(hook: (...args: Args) => R) => (...args: Args): R => {
             if (failure.at === "registration" && registered++ === failure.index) throw new Error(`boom at registration ${failure.index}`);
             return hook(...args);
           };
-          const domain = (inner: any) => ({ ...inner, hook: failingHook(inner.hook.bind(inner)) });
+          const domain = <D extends OpencodePluginContext["session"]>(inner: D): D => ({ ...inner, hook: failingHook(inner.hook.bind(inner)) });
           return plugin.setup({
             ...context,
             tool: {
               ...domain(context.tool),
-              transform: failingHook((edit: (editor: any) => void) => context.tool.transform((editor: any) => edit(failure.at === "tools callback" ? { ...editor, add: () => { throw new Error("boom in the tools callback"); } } : editor))),
+              transform: failingHook((edit: Parameters<OpencodePluginContext["tool"]["transform"]>[0]) => context.tool.transform((editor) => edit(failure.at === "tools callback" ? { ...editor, add: () => { throw new Error("boom in the tools callback"); } } : editor))),
             },
             session: domain(context.session),
             shell: domain(context.shell),

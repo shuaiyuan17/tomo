@@ -11,10 +11,11 @@ export type RuntimeToolShape = z.ZodRawShape;
 
 /**
  * The arguments a handler receives: each field's parsed (output) type, so a
- * defaulted argument is always present.
+ * defaulted argument is always present. A field whose type is not known (the
+ * wide `RuntimeToolShape`) is `unknown`.
  */
 export type RuntimeToolArgs<Shape extends RuntimeToolShape> = {
-  [K in keyof Shape]: Shape[K] extends { _output: infer O } ? O : never;
+  [K in keyof Shape]: Shape[K] extends { _output: infer O } ? O : unknown;
 } & {};
 
 /** One block of a tool result. The two kinds Tomo's tools return. */
@@ -44,15 +45,18 @@ export type RuntimeToolAnnotations = {
 
 /**
  * One tool Tomo offers the model. Built with `defineTool` (`mcp/define-tool.ts`).
- * The default `any` is what lets tools of different shapes share a list
- * (`RuntimeTool[]`): a handler is contravariant in its arguments.
+ * `RuntimeTool` with no argument is a tool of some shape, what a list of tools
+ * holds. `handler` is a method so that its arguments compare bivariantly: as
+ * a function property it would make the type invariant in `Shape`, and no tool
+ * would fit a list. A runtime parses a call's arguments with the tool's own
+ * `inputSchema` before it calls the handler.
  */
-export type RuntimeTool<Shape extends RuntimeToolShape = any> = {
+export type RuntimeTool<Shape extends RuntimeToolShape = RuntimeToolShape> = {
   name: string;
   description: string;
   inputSchema: Shape;
   /** `extra` is the runtime's own per-call context; Tomo's handlers do not read it. */
-  handler: (args: RuntimeToolArgs<Shape>, extra: unknown) => Promise<RuntimeToolResult>;
+  handler(args: RuntimeToolArgs<Shape>, extra: unknown): Promise<RuntimeToolResult>;
   /** Shown to the model with the prompt, never deferred behind tool search. */
   alwaysLoad?: boolean;
   /** Words a deferred tool is found by in tool search. */

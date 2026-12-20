@@ -775,7 +775,7 @@ async function runHostTool(bindings: SessionBindings, name: string, input: unkno
   // The model's arguments are checked against this session's schema, as the Claude SDK checks them before a handler runs.
   const parsed = z.object(tool.inputSchema).safeParse(input);
   if (!parsed.success) throw new Error(`Invalid arguments for ${name}: ${z.prettifyError(parsed.error)}`);
-  const result = await tool.handler(parsed.data as never, undefined);
+  const result = await tool.handler(parsed.data, undefined);
   if (result.isError) throw new Error(result.content.map((block) => (block.type === "text" ? block.text : "")).join("\n") || `${name} failed`);
   return { content: result.content.map(toolContent) };
 }

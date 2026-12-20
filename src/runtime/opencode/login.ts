@@ -52,7 +52,7 @@ export interface LoginConnection {
   experimental?: { identity?: string };
 }
 
-export interface LoginAttempt {
+interface LoginAttempt {
   attemptID: string;
   url: string;
   instructions: string;

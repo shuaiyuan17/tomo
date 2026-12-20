@@ -45,7 +45,7 @@ export interface ReplyContext { turnId: string; channel: string; requestId?: str
    */
   initiatedRestart?: { reason?: string } }
 /** How owner web input joins a running turn (see LiveSession.steer). */
-export interface SteerJoin {
+interface SteerJoin {
   replyContext?: ReplyContext;
   onJoined?: TurnRequest["onJoined"];
   /** Re-checked synchronously right before injection. */
@@ -57,7 +57,7 @@ export interface SteerJoin {
   onPromptHandedOff?: () => void;
 }
 /** The input fields send() and steer() share. */
-export interface TurnInputOptions {
+interface TurnInputOptions {
   text: string;
   images?: Array<{ data: string; mediaType: string }>;
   documents?: Array<{ data: string; mediaType: string; filename?: string }>;

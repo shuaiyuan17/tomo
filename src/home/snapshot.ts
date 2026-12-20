@@ -2,7 +2,7 @@ import { HOME_SNAPSHOT_MAX_BYTES, WebError } from "../web/protocol.js";
 
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 /** Widest or tallest picture of the room accepted, in pixels. */
-export const HOME_SNAPSHOT_MAX_SIDE = 8192;
+const HOME_SNAPSHOT_MAX_SIDE = 8192;
 
 /**
  * The PNG bytes of a snapshot's base64, checked: at most

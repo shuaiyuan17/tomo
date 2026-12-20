@@ -30,7 +30,7 @@ import { isCoreMemoryPath, isPrivateMemoryPath } from "../workspace/memory-index
 import { isPrivateIndexLine } from "../workspace/private-memory.js";
 
 /** A change shows on a file this long. */
-export const PUBLIC_MARKS_CHANGED_DAYS = 7;
+const PUBLIC_MARKS_CHANGED_DAYS = 7;
 const DAY_MS = 24 * 60 * 60 * 1000;
 /** At most this many findings are listed. */
 const CHECK_LIST_MAX = 500;
@@ -48,12 +48,12 @@ const BUSY_MS = 200;
 /** What kind of turn wrote: never which group or task. */
 export type PublicWriteOrigin = "turn" | "pass" | "upkeep" | "group" | "task" | "outside" | "other";
 /** Findings still to be handled. */
-export const PUBLIC_CHECK_STATUSES = ["open", "parked", "waiting-owner"] as const;
-export type PublicCheckStatus = (typeof PUBLIC_CHECK_STATUSES)[number];
+const PUBLIC_CHECK_STATUSES = ["open", "parked", "waiting-owner"] as const;
+type PublicCheckStatus = (typeof PUBLIC_CHECK_STATUSES)[number];
 const LENSES = new Set(["evidence", "temporal", "preservation", "placement"]);
 
-export interface PublicChange { from: number; to: number; at: number; origin: PublicWriteOrigin }
-export interface PublicCheck { id: number; lens: string; verdict: "fail" | "hold"; status: PublicCheckStatus; createdAt: number; from?: number; to?: number }
+interface PublicChange { from: number; to: number; at: number; origin: PublicWriteOrigin }
+interface PublicCheck { id: number; lens: string; verdict: "fail" | "hold"; status: PublicCheckStatus; createdAt: number; from?: number; to?: number }
 export interface PublicFileMarks { changed: PublicChange[]; checks: PublicCheck[] }
 export interface PublicPathMarks { changedAt?: number; openChecks: number }
 export interface PublicCheckListItem { id: number; path: string; lens: string; verdict: "fail" | "hold"; status: PublicCheckStatus; createdAt: number }

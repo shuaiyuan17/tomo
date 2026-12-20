@@ -6,7 +6,7 @@ import { ownerT, type Locale } from "../i18n/index.js";
  * live in `src/agent/commands.ts`; a command added there must be added here
  * too, or no channel will route it.
  */
-export function chatCommandMenu(locale: Locale = "en"): { command: string; description: string }[] {
+function chatCommandMenu(locale: Locale = "en"): { command: string; description: string }[] {
   const t = ownerT("menu", locale);
   return [
     { command: "new", description: t("new") },

@@ -114,7 +114,7 @@ export const ROLL = {
  * Something above the composer (an attachment) rising in over `--motion-rise`, as `.motion-enter` does, and
  * sinking back out, quicker, as it goes.
  */
-export const RISE = {
+const RISE = {
   initial: { opacity: 0, y: 12 },
   animate: { opacity: 1, y: 0, transition: { type: "tween", duration: s(MOTION_MS.rise), ease: EASE_ENTER } },
   exit: { opacity: 0, y: 12, transition: FADE.out },
@@ -135,7 +135,7 @@ export const badgeMotion = () => popMotion(0.5);
 export const INSTANT_EXIT = { opacity: 0, transition: { duration: 0 } } as const;
 
 /** How long after a view is first ready its counts are still arriving with it (the bootstrap, the task list). */
-export const SETTLE_MS = 1_000;
+const SETTLE_MS = 1_000;
 /**
  * True once `ready` has held for SETTLE_MS: before that, a count that
  * changes is the page loading, not news, and simply shows (nothing plays on

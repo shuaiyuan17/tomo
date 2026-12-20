@@ -6,7 +6,6 @@ import { defaultRuntimePaths } from "../../runtime-paths.js";
 import { threeWayMerge, withConfigLockSync } from "../../config-file.js";
 
 const paths = defaultRuntimePaths;
-export const TOMO_HOME = paths.tomoHome;
 export const CONFIG_PATH = paths.configPath;
 export const CONFIG_BACKUP_PATH = paths.configBackupPath;
 export const SESSIONS_DIR = paths.sessionsDir;

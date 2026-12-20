@@ -22,13 +22,13 @@ import type { HomePart, HomeReaction, HomeScene, HomeShape } from "./scene.js";
 
 export type Vec3 = [number, number, number];
 /** Row-major 3×3 rotation, a translation and a uniform scale (applied before the rotation). */
-export interface Frame { r: number[]; t: Vec3; s: number }
+interface Frame { r: number[]; t: Vec3; s: number }
 export interface Box { min: Vec3; max: Vec3 }
 
-export const IDENTITY: Frame = { r: [1, 0, 0, 0, 1, 0, 0, 0, 1], t: [0, 0, 0], s: 1 };
+const IDENTITY: Frame = { r: [1, 0, 0, 0, 1, 0, 0, 0, 1], t: [0, 0, 0], s: 1 };
 
 /** Safety stop for the walk; well above MAX_OBJECTS so the count check still sees an overflow. */
-export const WALK_BUDGET = 4000;
+const WALK_BUDGET = 4000;
 
 function rotation(turn: readonly number[] | undefined): number[] {
   if (!turn || (turn[0] === 0 && turn[1] === 0 && turn[2] === 0)) return IDENTITY.r;
@@ -48,17 +48,17 @@ function mul(m: number[], n: number[]): number[] {
   for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) out[i * 3 + j] = m[i * 3] * n[j] + m[i * 3 + 1] * n[3 + j] + m[i * 3 + 2] * n[6 + j];
   return out;
 }
-export function apply(frame: Frame, point: readonly number[]): Vec3 {
+function apply(frame: Frame, point: readonly number[]): Vec3 {
   const r = frame.r;
   const p = point.map((v) => v * frame.s);
   return [r[0] * p[0] + r[1] * p[1] + r[2] * p[2] + frame.t[0], r[3] * p[0] + r[4] * p[1] + r[5] * p[2] + frame.t[1], r[6] * p[0] + r[7] * p[1] + r[8] * p[2] + frame.t[2]];
 }
 /** `parent` then a child at `at`, turned by `turn`, scaled by `scale`. */
-export function child(parent: Frame, at: readonly number[] | undefined, turn: readonly number[] | undefined, scale = 1): Frame {
+function child(parent: Frame, at: readonly number[] | undefined, turn: readonly number[] | undefined, scale = 1): Frame {
   return { t: apply(parent, at ?? [0, 0, 0]), r: mul(parent.r, rotation(turn)), s: parent.s * scale };
 }
 /** The world box of a local box (corners transformed, then bounded). */
-export function boxIn(frame: Frame, local: Box): Box {
+function boxIn(frame: Frame, local: Box): Box {
   const min: Vec3 = [Infinity, Infinity, Infinity];
   const max: Vec3 = [-Infinity, -Infinity, -Infinity];
   for (let i = 0; i < 8; i++) {
@@ -67,7 +67,7 @@ export function boxIn(frame: Frame, local: Box): Box {
   }
   return { min, max };
 }
-export function union(a: Box | undefined, b: Box): Box {
+function union(a: Box | undefined, b: Box): Box {
   if (!a) return { min: [...b.min], max: [...b.max] };
   return { min: [0, 1, 2].map((k) => Math.min(a.min[k], b.min[k])) as Vec3, max: [0, 1, 2].map((k) => Math.max(a.max[k], b.max[k])) as Vec3 };
 }
@@ -86,7 +86,7 @@ export function whatOf(part: HomePart): PartWhat[] {
 }
 
 /** A drawn part (shape, picture, sign or window) in world space. */
-export interface PlacedLeaf {
+interface PlacedLeaf {
   /** Index of the top-level object it belongs to. */
   object: number;
   part: HomePart;
@@ -96,7 +96,7 @@ export interface PlacedLeaf {
   /** The show and hide reactions on it and on what it is part of: when present, it is drawn only some of the time. */
   toggles?: HomeReaction[];
 }
-export interface PlacedObject {
+interface PlacedObject {
   index: number;
   part: HomePart;
   /** Its own frame (base centre, turned). */
@@ -125,7 +125,7 @@ export function edgeRadius(shape: HomeShape, size: readonly number[]): number {
 }
 
 /** The local box of a leaf part (before its frame). */
-export function leafBox(part: HomePart): Box {
+function leafBox(part: HomePart): Box {
   const [w, h, d] = part.size ?? [1, 1, 1];
   return { min: [-w / 2, 0, -d / 2], max: [w / 2, h, d / 2] };
 }

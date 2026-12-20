@@ -132,7 +132,7 @@ export function memoryStoreCallTarget(call: ToolCall, ctx: Ctx): string | null {
  * closing `EOF` are data handed to the command, not commands. The line that
  * opens the heredoc stays, so `cat >> memory/x.md <<EOF` is still judged.
  */
-export function withoutHeredocBodies(command: string): string {
+function withoutHeredocBodies(command: string): string {
   const out: string[] = [];
   let end: { word: string; tabs: boolean } | null = null;
   for (const line of command.split("\n")) {

@@ -36,12 +36,14 @@ tomo lcm               # Context tools (stats / blocks / compact / search / prun
 tomo backup            # Back up all Tomo data (create / list / restore <date>)
 tomo db check          # integrity_check of ~/.tomo/data/tomo.db, schema version, row counts
 tomo db dump [table]   # Print a table's rows (--json); no table lists them
-tomo db export <store> # Move a store back to its pre-SQLite file for a rollback (pending-notes; Tomo stopped)
+tomo db export <store> # Write a store back to its pre-SQLite file for a rollback (pending-notes, inbox, cron; Tomo stopped)
 tomo db repair         # Copy a damaged tomo.db aside and start a fresh one (Tomo stopped)
 tomo runtime install opencode  # Download the optional OpenCode runtime (pinned versions, about 360 MB) into ~/.tomo/data/opencode/runtime, only when you run this; does nothing when it is already there (--force: install again). The pinned tree includes a prebuilt library with LGPL-licensed FFmpeg code (from @opentui/core), and `npm audit` reports advisories in it.
 tomo runtime status    # Say whether it is installed, and which version
 tomo runtime remove opencode   # Delete the installed packages
 tomo update            # Update Tomo to the latest version and restart
+tomo autostart check   # Compare the installed macOS LaunchAgent with what this version would install
+tomo autostart reinstall  # Rewrite the LaunchAgent and reload it (restarts Tomo)
 tomo uninstall         # Stop Tomo and remove the login item (keeps your data)
 ```
 
@@ -95,4 +97,6 @@ Your DM sees every item. A group sees only its own items (and only your `/todo` 
 
 ### `/summon` and `/dismiss`
 
-`/summon` in a group routes that group's messages into your main `dm:` session, so Tomo answers with your full personal context. Group-facing replies go through an explicit `send_message` direct call; plain output stays in your private DM. `/dismiss` hands back, and the summon auto-expires after `summonExpiryMinutes` (default 60) of group inactivity. While summoned, the group's turns stay under the [group privacy bar](permissions-and-privacy.md). Design notes: [summon-spike.md](summon-spike.md).
+`/summon` in a group routes that group's messages into your main `dm:` session, so Tomo answers with your full personal context. Only you can summon, and only your own session. The messages arrive tagged `[group "Title"] Sender:`. Nothing posts to the group by itself: a group-facing reply is an explicit `send_message` direct call, and plain output goes to your private DM (or is `NO_REPLY`). While summoned, the group's turns stay under the [group privacy bar](permissions-and-privacy.md). A group whose policy limits which memory it sees cannot be summoned.
+
+`/dismiss` hands back. A summon also ends after `summonExpiryMinutes` (default 60; `0` never expires) of group inactivity. Expiry is noticed when the group's next message arrives, so the "handed back" notice is posted then. `/status` in the group shows an active summon. Summons are kept in `~/.tomo/data/summons.json` and survive a restart.

@@ -50,7 +50,7 @@ export function holds(when: string | readonly string[], conditions: Conditions):
 }
 
 
-export interface Motion { amount: number; speed: number }
+interface Motion { amount: number; speed: number }
 /** What a part's reactions come to under the current conditions. */
 export interface PartEffects {
   visible: boolean;

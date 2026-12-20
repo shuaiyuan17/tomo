@@ -44,7 +44,7 @@ import { writeJsonAtomicSync } from "../fs-utils.js";
 import { log } from "../logger.js";
 
 /** Slack around a send for the fallback: clock steps, a slow delivery. */
-export const ECHO_DATE_TOLERANCE_MS = 30_000;
+const ECHO_DATE_TOLERANCE_MS = 30_000;
 /**
  * Sends are remembered by count, not age: a match needs the row's own date to
  * fall inside the send's window, so an old send never matches a new message,
@@ -54,7 +54,7 @@ const MAX_REMEMBERED_SENDS = 2_000;
 const WARN_EVERY_MS = 60 * 60_000;
 
 /** `e:`/`p:` prefixes appear on some chat.db address columns. */
-export function stripAddressPrefix(address: string): string {
+function stripAddressPrefix(address: string): string {
   return address.trim().replace(/^[ep]:/i, "");
 }
 

@@ -6,8 +6,8 @@ import { i18n } from "./i18n/index.js";
 import { deferred, say, type Message } from "./i18n/message.js";
 
 /** How long "Completed" stays before it fades out (plus the fade itself). */
-export const COMPLETED_VISIBLE_MS = 2000;
-export const COMPLETED_FADE_MS = 200;
+const COMPLETED_VISIBLE_MS = 2000;
+const COMPLETED_FADE_MS = 200;
 
 /** The request states in words, naming the agent (see agent-name.ts). "running" is shown only as an answer to "check the outcome", and spoken to a screen reader. */
 export function requestLabels(agent = "Tomo"): Record<WebRequest["state"], string> {
@@ -58,7 +58,7 @@ const ERROR_TEXT: Record<string, `chat:apiError.${string}`> = {
   max_output_tokens: "chat:apiError.max_output_tokens",
   cloud_credential_error: "chat:apiError.cloud_credential_error",
 };
-export function errorText(error: string): string {
+function errorText(error: string): string {
   // i18n-dynamic: chat:apiError.*
   return i18n.t((ERROR_TEXT[error] ?? "chat:apiError.other") as "chat:apiError.other");
 }
@@ -75,7 +75,7 @@ export function toolName(tool: string): string { return tool.startsWith("mcp__")
 export function isTransient(status: WebTurnStatus): boolean { return status.kind === "retry" || status.kind === "tool"; }
 
 /** A tool's progress is only worth a word once it has run this long. */
-export const TOOL_PROGRESS_SHOWN_AFTER_S = 10;
+const TOOL_PROGRESS_SHOWN_AFTER_S = 10;
 
 /** What a running turn is doing, worth a word in the status line; "" when there is nothing to say. */
 export function turnDetail(turn: TurnStatus | undefined, now: number): string {
@@ -107,7 +107,7 @@ export function turnOutcome(turn: TurnStatus | undefined): string {
 const LIMIT_NAMES: Record<string, `chat:limit.${string}`> = { five_hour: "chat:limit.fiveHour", seven_day: "chat:limit.weekly", seven_day_opus: "chat:limit.weeklyOpus",
   seven_day_sonnet: "chat:limit.weeklySonnet", seven_day_overage_included: "chat:limit.weekly", overage: "chat:limit.overage" };
 /** "in 2h 05m" / "in 12m" / "" when unknown or past. */
-export function resetsIn(resetsAt: number | undefined, now: number): string {
+function resetsIn(resetsAt: number | undefined, now: number): string {
   if (!resetsAt || resetsAt <= now) return "";
   const minutes = Math.ceil((resetsAt - now) / 60_000);
   if (minutes < 60) return i18n.t("chat:limit.inSpan", { span: formatUnit(minutes, "minute") });

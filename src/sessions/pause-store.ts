@@ -15,10 +15,10 @@ interface PauseFile {
 }
 
 /**
- * Persistence for /pause state — raw group keys whose inbound messages are
- * dropped entirely at receipt (never reach a session, the batcher, or the
- * transcript). Survives daemon restarts; there is no expiry — only /resume
- * lifts a pause. Pass a null filePath for a purely in-memory store (tests).
+ * /pause state: the raw group keys whose inbound messages are dropped at
+ * receipt, before any session, batcher or transcript sees them. Survives
+ * restarts and never expires; only /resume lifts a pause. A null filePath
+ * keeps the store in memory (tests).
  */
 export class PauseStore {
   private pauses = new Map<string, PauseEntry>();

@@ -27,11 +27,11 @@ export const SCENE_FILE = "scene.json";
 /** Largest picture served or used. */
 export const MAX_ASSET_BYTES = 512 * 1024;
 /** Most entries of home/assets/ looked at. */
-export const MAX_ASSET_ENTRIES = 256;
+const MAX_ASSET_ENTRIES = 256;
 /** A file Tomo may name for home_check: a JSON file directly in home/ (never a dot file). */
 export const DRAFT_NAME = /^[A-Za-z0-9][A-Za-z0-9_-]{0,58}(?:\.[A-Za-z0-9_-]{1,20})*\.json$/;
 
-export const ASSET_TYPES: Record<string, string> = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", webp: "image/webp", svg: "image/svg+xml" };
+const ASSET_TYPES: Record<string, string> = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", webp: "image/webp", svg: "image/svg+xml" };
 
 export type HomeReadError = "missing" | "not_a_file" | "linked" | "too_large" | "outside" | "unreadable";
 export type HomeRead = { ok: true; text: string; stat: Stats } | { ok: false; error: HomeReadError };
@@ -122,7 +122,7 @@ export function describeHomeReadError(name: string, error: HomeReadError): strin
   }
 }
 
-export interface HomeAsset { name: string; size: number; mtimeMs: number; ino: number }
+interface HomeAsset { name: string; size: number; mtimeMs: number; ino: number }
 export interface HomeAssets {
   /** Pictures that can be used: a name ASSET_NAME accepts, an ordinary single-link file, at most MAX_ASSET_BYTES, content of the type its extension says. */
   usable: HomeAsset[];
@@ -131,7 +131,7 @@ export interface HomeAssets {
 }
 
 /** SVG by content: text whose first element (after a BOM, an XML declaration, comments, a doctype) is <svg. */
-export function looksLikeSvg(head: Buffer): boolean {
+function looksLikeSvg(head: Buffer): boolean {
   const text = head.toString("utf8").replace(/^\uFEFF/, "");
   if (text.includes("\u0000")) return false;
   const rest = text.replace(/^\s*(?:<\?xml[^>]*\?>\s*)?(?:(?:<!--[\s\S]*?-->|<!DOCTYPE[^>]*>)\s*)*/i, "");
@@ -139,7 +139,7 @@ export function looksLikeSvg(head: Buffer): boolean {
 }
 
 /** The content type of an asset whose bytes agree with its name's extension; undefined when they do not. */
-export function assetType(name: string, head: Buffer): string | undefined {
+function assetType(name: string, head: Buffer): string | undefined {
   const ext = /\.([a-z]+)$/.exec(name)?.[1] ?? "";
   const type = ASSET_TYPES[ext];
   if (!type) return undefined;

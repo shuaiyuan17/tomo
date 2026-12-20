@@ -50,11 +50,8 @@ export function nextUsageDelay(schedule: UsageSchedule, now: number): number {
   return Math.max(0, due - now, schedule.lastAttemptAt + USAGE_MIN_GAP_MS - now);
 }
 
-/** The answer carries usage (or a definite "no windows"), not a failure. */
-export function usageOk(usage: WebUsage): boolean { return usage.state === "ok" || usage.state === "empty"; }
-
 /** At or above this utilisation a window is shown in the warning colour. */
-export const USAGE_WARN_PERCENT = 80;
+const USAGE_WARN_PERCENT = 80;
 
 export function isWarn(window: WebUsageWindow): boolean {
   return window.elevated || (window.percent !== null && window.percent >= USAGE_WARN_PERCENT);

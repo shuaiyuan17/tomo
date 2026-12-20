@@ -4,7 +4,7 @@
  * never inline `style` attributes or injected `<style>` tags.
  */
 
-export type TokenKind = "kw" | "str" | "com" | "num" | "fn" | "type" | "prop" | "add" | "del";
+type TokenKind = "kw" | "str" | "com" | "num" | "fn" | "type" | "prop" | "add" | "del";
 export interface Token { kind?: TokenKind; text: string }
 
 const MAX_HIGHLIGHT_CHARS = 40_000;

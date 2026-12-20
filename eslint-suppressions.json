@@ -1,0 +1,216 @@
+{
+  "src/agent.ts": {
+    "max-lines": {
+      "count": 1
+    },
+    "max-lines-per-function": {
+      "count": 1
+    }
+  },
+  "src/agent/acp/client.ts": {
+    "@typescript-eslint/no-floating-promises": {
+      "count": 1
+    }
+  },
+  "src/agent/commands.ts": {
+    "max-lines-per-function": {
+      "count": 1
+    }
+  },
+  "src/agent/live-session-manager.ts": {
+    "max-lines": {
+      "count": 1
+    }
+  },
+  "src/agent/live-session.ts": {
+    "@typescript-eslint/no-floating-promises": {
+      "count": 1
+    },
+    "max-lines": {
+      "count": 1
+    }
+  },
+  "src/agent/proactive-send.ts": {
+    "max-lines-per-function": {
+      "count": 1
+    }
+  },
+  "src/agent/session-rewind.ts": {
+    "max-lines-per-function": {
+      "count": 1
+    }
+  },
+  "src/agent/subsessions/service.ts": {
+    "max-lines": {
+      "count": 1
+    }
+  },
+  "src/agent/turn-runner.ts": {
+    "max-lines-per-function": {
+      "count": 2
+    }
+  },
+  "src/channels/imessage-imsg.ts": {
+    "max-lines": {
+      "count": 1
+    }
+  },
+  "src/channels/telegram.ts": {
+    "max-lines": {
+      "count": 1
+    }
+  },
+  "src/channels/web.ts": {
+    "max-lines": {
+      "count": 1
+    }
+  },
+  "src/cli/backup.ts": {
+    "max-lines-per-function": {
+      "count": 1
+    }
+  },
+  "src/cli/init.ts": {
+    "max-lines-per-function": {
+      "count": 1
+    }
+  },
+  "src/cli/start.ts": {
+    "@typescript-eslint/no-misused-promises": {
+      "count": 2
+    },
+    "max-lines-per-function": {
+      "count": 1
+    }
+  },
+  "src/config.ts": {
+    "max-lines": {
+      "count": 1
+    },
+    "max-lines-per-function": {
+      "count": 1
+    }
+  },
+  "src/continuity.ts": {
+    "@typescript-eslint/no-floating-promises": {
+      "count": 2
+    }
+  },
+  "src/home/floor-plan.ts": {
+    "max-lines-per-function": {
+      "count": 1
+    }
+  },
+  "src/lcm/compact.ts": {
+    "max-lines-per-function": {
+      "count": 1
+    }
+  },
+  "src/mcp/cron-tools.ts": {
+    "max-lines-per-function": {
+      "count": 1
+    }
+  },
+  "src/mcp/internal-server.ts": {
+    "max-lines-per-function": {
+      "count": 1
+    }
+  },
+  "src/mcp/memory-tools.ts": {
+    "max-lines-per-function": {
+      "count": 1
+    }
+  },
+  "src/mcp/oauth.ts": {
+    "max-lines": {
+      "count": 1
+    }
+  },
+  "src/mcp/pet-tools.ts": {
+    "max-lines-per-function": {
+      "count": 1
+    }
+  },
+  "src/mcp/subsession-tools.ts": {
+    "max-lines-per-function": {
+      "count": 1
+    }
+  },
+  "src/memory/verify.ts": {
+    "@typescript-eslint/no-misused-promises": {
+      "count": 2
+    },
+    "max-lines-per-function": {
+      "count": 1
+    }
+  },
+  "src/runtime/opencode/session.ts": {
+    "@typescript-eslint/no-floating-promises": {
+      "count": 1
+    },
+    "max-lines": {
+      "count": 1
+    },
+    "max-lines-per-function": {
+      "count": 1
+    }
+  },
+  "src/sessions/store.ts": {
+    "max-lines": {
+      "count": 1
+    }
+  },
+  "src/usage/cost-report.ts": {
+    "max-lines-per-function": {
+      "count": 1
+    }
+  },
+  "src/watch/tui/model.ts": {
+    "max-lines-per-function": {
+      "count": 1
+    }
+  },
+  "src/web/http.ts": {
+    "max-lines": {
+      "count": 1
+    },
+    "max-lines-per-function": {
+      "count": 2
+    }
+  },
+  "src/web/supervisor.ts": {
+    "max-lines-per-function": {
+      "count": 3
+    }
+  },
+  "web/src/command-palette.tsx": {
+    "max-lines-per-function": {
+      "count": 1
+    }
+  },
+  "web/src/composer.tsx": {
+    "max-lines-per-function": {
+      "count": 1
+    }
+  },
+  "web/src/conversation.tsx": {
+    "max-lines-per-function": {
+      "count": 1
+    }
+  },
+  "web/src/groups/editor.tsx": {
+    "max-lines-per-function": {
+      "count": 1
+    }
+  },
+  "web/src/main.tsx": {
+    "max-lines-per-function": {
+      "count": 1
+    }
+  },
+  "web/src/use-web.ts": {
+    "max-lines-per-function": {
+      "count": 2
+    }
+  }
+}

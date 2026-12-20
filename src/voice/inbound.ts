@@ -34,7 +34,7 @@ export interface VoiceTranscript {
 export type VoiceTranscriber = (audioPath: string, options?: { signal?: AbortSignal }) => Promise<VoiceTranscript | null>;
 
 /** Longest transcript put in a message (code points). About an hour of speech. */
-export const MAX_TRANSCRIPT_CHARS = 20_000;
+const MAX_TRANSCRIPT_CHARS = 20_000;
 
 const AUDIO_EXTENSIONS = new Set(["caf", "m4a", "mp3", "wav", "aac", "aif", "aiff", "ogg", "oga", "opus", "amr", "flac", "3gp", "webm"]);
 
@@ -65,7 +65,7 @@ export function formatVoiceTranscriptMarker(transcript: VoiceTranscript): string
  * does not wait for it: a channel aborts its transcriptions when ingestion
  * closes (`signal`), and the message goes on with its file notice only.
  */
-export const VOICE_MESSAGE_BUDGET_MS = 45_000;
+const VOICE_MESSAGE_BUDGET_MS = 45_000;
 /**
  * The web's budget: the browser's send waits on the daemon for at most
  * 20 seconds (`rpcTimeoutMs("message")`), and the message must be handed off
@@ -73,7 +73,7 @@ export const VOICE_MESSAGE_BUDGET_MS = 45_000;
  */
 export const WEB_VOICE_MESSAGE_BUDGET_MS = 12_000;
 /** Audio files transcribed per message; any more keep their file notice only. */
-export const MAX_TRANSCRIBED_PER_MESSAGE = 3;
+const MAX_TRANSCRIBED_PER_MESSAGE = 3;
 
 /** A file a channel can offer for transcription: kept (`savedPath`) or only readable where it is (`localPath`). */
 export interface TranscribableFile { savedPath?: string; localPath?: string; mimeType?: string; filename?: string }

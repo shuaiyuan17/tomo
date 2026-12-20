@@ -37,7 +37,7 @@ export interface HomeCheckOptions {
 /** At most this many problems (and warnings) are listed; the rest are counted. */
 export const MAX_LISTED = 40;
 /** A part whose centre is further than this outside a wall, the floor or the ceiling is a problem. */
-export const FAR_OUTSIDE_M = 1;
+const FAR_OUTSIDE_M = 1;
 /** The pet's mood words; a `pet:` condition naming another can never hold. */
 export { PET_MOODS };
 
@@ -45,7 +45,7 @@ const PART_KEYS = ["id", "shape", "kind", "picture", "sign", "window", "backgrou
 const KNOWN_KEYS = [...PART_KEYS, "version", "name", "room", "light", "kinds", "objects", "spots", "characters", "floor", "walls", "backdrop",
   "angle", "level", "when", "do", "amount", "speed", "facing", "tomo", "visitors", "pet", "spot", "rules", "overflow", "walk", "wander", "radius", "every", "others", "height"];
 /** The smallest a sign's text is drawn, as a share of the panel's height, before it is cut with an ellipsis. */
-export const SIGN_MIN_TEXT_HEIGHT = 0.3;
+const SIGN_MIN_TEXT_HEIGHT = 0.3;
 /** Rough width of the text a `{value}` turns into, in characters. */
 const VALUE_WIDTH: Record<string, number> = { subagents: 2, tasks: 2, tool: 8, idle: 6, next_job: 10, status: 28, task: 36 };
 
@@ -107,7 +107,7 @@ export function checkHomeScene(value: unknown, options: HomeCheckOptions = {}): 
 // ---------------------------------------------------------------------------
 
 /** `objects[3] "screen".parts[1].color`, naming objects by id where they have one. */
-export function placeName(path: readonly PropertyKey[], root: unknown): string {
+function placeName(path: readonly PropertyKey[], root: unknown): string {
   let out = "";
   let node: unknown = root;
   for (const key of path) {

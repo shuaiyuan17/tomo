@@ -35,7 +35,7 @@ export interface ResponseBlock {
  * silent drop: half a reply is still worth having, but nobody should read it
  * as the whole answer (and the model reads it back that way too).
  */
-export function withCutOffMark(text: string): string {
+function withCutOffMark(text: string): string {
   // On a line of its own: the last line may be a MEDIA:/STICKER: tag, which
   // an ellipsis stuck to it would break. A tag cut off before its path is
   // dropped: the parser would take the mark for the path.

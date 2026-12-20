@@ -30,13 +30,13 @@ import { isEnoent } from "../fs-utils.js";
 
 export const SHELF_DIR = "shelf";
 /** Most items a listing returns (the newest), at the top and in each folder. */
-export const MAX_SHELF_ITEMS = 500;
+const MAX_SHELF_ITEMS = 500;
 /** Most folders a listing returns (the most recently changed). */
-export const MAX_SHELF_FOLDERS = 200;
+const MAX_SHELF_FOLDERS = 200;
 /** Most directory entries a listing looks at, the top's and every folder's together. */
-export const MAX_SHELF_SCANNED = 10_000;
+const MAX_SHELF_SCANNED = 10_000;
 /** Most items a listing returns (and reads titles for), the top's and every folder's together. */
-export const MAX_SHELF_LISTED = 2_000;
+const MAX_SHELF_LISTED = 2_000;
 /** Largest file served. */
 export const MAX_SHELF_FILE_BYTES = 50 * 1024 * 1024;
 /** How much of an HTML or Markdown file is read for its title. */
@@ -49,7 +49,7 @@ const MAX_TITLE_CHARS = 200;
  * starting with a dot or a space (so never a dot file, `.` or `..`). Matched
  * before the name is joined to anything; it is only ever one path component.
  */
-export const SHELF_NAME = /^[^./\\\s\p{Cc}\p{Cf}][^/\\\p{Cc}\p{Cf}]{0,199}$/u;
+const SHELF_NAME = /^[^./\\\s\p{Cc}\p{Cf}][^/\\\p{Cc}\p{Cf}]{0,199}$/u;
 
 export type ShelfKind = "page" | "markdown" | "text" | "pdf" | "image" | "slides" | "document" | "spreadsheet" | "file";
 
@@ -76,7 +76,7 @@ export interface ShelfItem {
   updatedAt: number;
 }
 
-export interface ShelfFolder {
+interface ShelfFolder {
   name: string;
   /** How many files in it can be served (all of them, not only the listed ones). */
   count: number;
@@ -102,7 +102,7 @@ export class ShelfUnreadableError extends Error {
   constructor() { super("shelf unreadable"); }
 }
 
-export function isShelfName(name: string): boolean {
+function isShelfName(name: string): boolean {
   return SHELF_NAME.test(name) && Buffer.byteLength(name) <= 255;
 }
 
@@ -135,7 +135,7 @@ export function shelfKind(name: string): ShelfKind {
  * made yet). Throws ShelfUnreadableError when it is there but is not a real
  * directory exactly there.
  */
-export function shelfDirectory(workspaceDir: string): string | null {
+function shelfDirectory(workspaceDir: string): string | null {
   let workspace: string;
   try { workspace = realpathSync.native(workspaceDir); } catch { throw new ShelfUnreadableError(); }
   const want = join(workspace, SHELF_DIR);

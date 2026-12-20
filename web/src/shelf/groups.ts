@@ -9,7 +9,7 @@ import type { ShelfKind } from "../../../src/shelf/files.js";
 export type ShelfCategory = "apps" | "docs" | "slides" | "other";
 
 /** The chips' order. */
-export const SHELF_CATEGORIES: readonly ShelfCategory[] = ["apps", "docs", "slides", "other"];
+const SHELF_CATEGORIES: readonly ShelfCategory[] = ["apps", "docs", "slides", "other"];
 
 const CATEGORY: Record<ShelfKind, ShelfCategory> = {
   page: "apps",

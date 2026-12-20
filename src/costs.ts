@@ -14,7 +14,7 @@ export interface CostEntry {
 
 export type CostRange = "day" | "week" | "month" | "total";
 
-export const DEFAULT_USAGE_DIR = usageDataDir(defaultRuntimePaths.tomoHome);
+const DEFAULT_USAGE_DIR = usageDataDir(defaultRuntimePaths.tomoHome);
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 

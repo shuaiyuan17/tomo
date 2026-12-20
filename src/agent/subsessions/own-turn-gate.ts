@@ -22,7 +22,7 @@ const QUOTA_RESUME_SLACK_MS = 60_000;
 /** The longest delay setTimeout takes. */
 const MAX_TIMER_MS = 2 ** 31 - 1;
 /** Default of `subsessions.quotaPauseAtPct`: at this share of the fuller quota window, a task's own turns pause for the owner. */
-export const QUOTA_PAUSE_PERCENT = 85;
+const QUOTA_PAUSE_PERCENT = 85;
 
 /** What the gate needs from the service. All read at call time. */
 export interface OwnTurnGateHost extends ServiceHost {

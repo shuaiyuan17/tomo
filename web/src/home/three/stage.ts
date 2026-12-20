@@ -30,17 +30,17 @@ export interface StageState { conditions: Conditions; values: SignValues; subage
  * straight on) and is framed so the room fits from anywhere between
  * AZIMUTH_MIN and AZIMUTH_MAX. The owner can then orbit all the way round.
  */
-export const AZIMUTH_MIN = 0.05, AZIMUTH_MAX = 1.45, AZIMUTH_DEFAULT = 0.72;
+const AZIMUTH_MIN = 0.05, AZIMUTH_MAX = 1.45, AZIMUTH_DEFAULT = 0.72;
 /** How high the owner can tilt the view (radians above the floor): never under it, never straight down. */
-export const ELEVATION_MIN = 10 * Math.PI / 180, ELEVATION_MAX = 85 * Math.PI / 180;
+const ELEVATION_MIN = 10 * Math.PI / 180, ELEVATION_MAX = 85 * Math.PI / 180;
 /** How far the owner can zoom out, as a multiple of the default distance. */
-export const ZOOM_OUT_MAX = 1.8;
+const ZOOM_OUT_MAX = 1.8;
 /**
  * The owner's camera limits for a room `size` [w, h, d] whose default view is
  * `distance` away: the target may wander a quarter of the room from its centre,
  * and the camera stays outside the room's walls wherever the target is.
  */
-export function viewLimits(size: readonly [number, number, number], distance: number): { minDistance: number; maxDistance: number; maxTargetRadius: number } {
+function viewLimits(size: readonly [number, number, number], distance: number): { minDistance: number; maxDistance: number; maxTargetRadius: number } {
   const [w, , d] = size;
   const maxTargetRadius = Math.max(w, d) / 4;
   const minDistance = Math.min(distance, Math.hypot(w, d) / 2 + maxTargetRadius + 0.3);
@@ -53,7 +53,7 @@ export interface StageView { distance: number; azimuth: number; elevation: numbe
  * angle on a wide view, steeper on a tall one, so a phone in portrait sees
  * the room fill its height instead of a strip with dark bands around it.
  */
-export function elevationFor(aspect: number): number {
+function elevationFor(aspect: number): number {
   const t = Math.min(1, Math.max(0, (1.1 - aspect) / 0.45));
   return 0.5 + t * 0.55;
 }
@@ -62,11 +62,11 @@ export function elevationFor(aspect: number): number {
  * coordinates, 1 = the edge): a little air at the sides on a wide view, more on a tall one
  * (a phone in portrait), so a wall never touches the screen's edge.
  */
-export function frameMargins(aspect: number): { x: number; y: number } {
+function frameMargins(aspect: number): { x: number; y: number } {
   return { x: aspect < 0.8 ? 0.9 : 0.97, y: 0.94 };
 }
 /** What a picture of the room is drawn on when the canvas is clear (Tomo's own look at its room): the light theme's dusk. */
-export const CAPTURE_BACKDROP_LIGHT = "#e4d6bf";
+const CAPTURE_BACKDROP_LIGHT = "#e4d6bf";
 const FOV = 36;
 const GLOW_LIGHTS = 2;
 const RAD = Math.PI / 180;

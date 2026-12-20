@@ -23,10 +23,10 @@ import type { SessionMessage } from "../sessions/types.js";
 import { formatTomoEvent, isoTimestampWithOffset } from "../tomo-event.js";
 
 /** How much transcript text a hand-off carries at most, counted over the rendered lines. */
-export const HANDOFF_BUDGET_CHARS = 12_000;
+const HANDOFF_BUDGET_CHARS = 12_000;
 
 /** A first switch (the target runtime never had this conversation): how many of the latest human turns it is handed. */
-export const HANDOFF_FIRST_SWITCH_TURNS = 8;
+const HANDOFF_FIRST_SWITCH_TURNS = 8;
 
 /**
  * A hand-off owed for longer than this is dropped, not told: it would put a

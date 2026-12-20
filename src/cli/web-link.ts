@@ -11,7 +11,7 @@ import { join } from "node:path";
 import { readWebStatus, type WebStatusRecord } from "../web/status-file.js";
 import { sleep } from "../sleep.js";
 
-export function webAccessLogPath(tomoHome: string): string {
+function webAccessLogPath(tomoHome: string): string {
   return join(tomoHome, "web-access.log");
 }
 

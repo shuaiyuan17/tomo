@@ -10,8 +10,8 @@ import { normalizeModelId } from "../models.js";
 export const MAX_RANGE_DAYS = 400;
 /** Default range: the last 30 days, today included. */
 export const DEFAULT_RANGE_DAYS = 30;
-export const DEFAULT_TOP_TURNS = 10;
-export const MAX_TOP_TURNS = 50;
+const DEFAULT_TOP_TURNS = 10;
+const MAX_TOP_TURNS = 50;
 /** Label of the scheduled turns that have no cron job. */
 export const OTHER_SCHEDULED = "Other scheduled";
 /** A row's cost minus its models' is this close to 0 when they agree: a sum of floats, not money. */
@@ -48,7 +48,7 @@ function median(values: number[]): number {
 interface DayAcc { costUsd: number; turns: number; byCategory: WebCostSplit; overcounted: boolean; backfilled: boolean }
 
 /** The ledger month files (`YYYY-MM.ndjson`) that can hold rows of local dates `from`–`to`. */
-export function monthFilesFor(files: readonly string[], from: string, to: string): string[] {
+function monthFilesFor(files: readonly string[], from: string, to: string): string[] {
   // A month file is named by the writer's local month; the owner's zone may
   // differ by up to a day, so take one day of slack on each side.
   const lo = addDays(from, -1).slice(0, 7);

@@ -46,8 +46,8 @@ export interface HomeSceneStoreOptions {
   pollMs?: number;
 }
 
-export const HOME_DEBOUNCE_MS = 200;
-export const HOME_POLL_MS = 5_000;
+const HOME_DEBOUNCE_MS = 200;
+const HOME_POLL_MS = 5_000;
 
 export class HomeSceneStore {
   private current: HomeView;

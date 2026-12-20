@@ -16,18 +16,18 @@ interface SummonFile {
   summons: Record<string, SummonEntry>;
 }
 
-export const DEFAULT_SUMMON_EXPIRY_MS = 60 * 60 * 1000;
+const DEFAULT_SUMMON_EXPIRY_MS = 60 * 60 * 1000;
 
-/** Activity touches are persisted at most this often per key — a summoned
- *  group's every message updates lastActivityAt in memory, but we don't need
- *  a disk write per message for hour-granularity expiry. */
+/** A key's activity touch is persisted at most this often. Every message
+ *  updates lastActivityAt in memory; expiry is hour-grained, so a disk write
+ *  per message buys nothing. */
 const TOUCH_PERSIST_INTERVAL_MS = 60_000;
 
 /**
- * Persistence for /summon state (group → dm:<identity> routing overrides).
- * Survives daemon restarts; entries lapse after `expiryMs` of group
- * inactivity (lazily, on next access — there is no timer). Pass a null
- * filePath for a purely in-memory store (tests).
+ * /summon state: group → dm:<identity> routing overrides. Survives restarts.
+ * An entry lapses after `expiryMs` of group inactivity, checked lazily on the
+ * next access (there is no timer). A null filePath keeps the store in memory
+ * (tests).
  */
 export class SummonStore {
   private summons = new Map<string, SummonEntry>();
@@ -53,7 +53,7 @@ export class SummonStore {
     return { entry };
   }
 
-  /** Every stored group key, lapsed ones included: ask `get` for each to learn (and act on) which have lapsed. */
+  /** Every stored group key, lapsed ones included; `get` tells (and acts on) which have lapsed. */
   keys(): string[] {
     return [...this.summons.keys()];
   }

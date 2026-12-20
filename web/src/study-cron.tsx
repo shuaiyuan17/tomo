@@ -22,7 +22,7 @@ import "./i18n/ns-cron.js";
 
 /** The Study's Cron tab: scheduled jobs, when they last ran, and pause / resume / delete behind a confirmation. */
 
-export function cronStatus(job: WebCronJob): { label: string; tone: "ok" | "warn" | "muted" } {
+function cronStatus(job: WebCronJob): { label: string; tone: "ok" | "warn" | "muted" } {
   if (job.interruptedAt) return { label: i18n.t("cron:status.interrupted"), tone: "warn" };
   if (job.lastStatus === "error") return { label: i18n.t("cron:status.error"), tone: "warn" };
   if (job.lastStatus === "empty") return { label: i18n.t("cron:status.empty"), tone: "warn" };

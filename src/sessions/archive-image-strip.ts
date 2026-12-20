@@ -1,52 +1,42 @@
 // Strips base64 image bytes out of old compaction archives
 // (`<sessionsDir>/_archive_<sdkSessionId>.jsonl`).
 //
-// Those archives are append-only logs of what compaction and prune moved out of
-// a live SDK session. Nothing resumes from them: the readers (searchArchive for
-// recall_conversation, the compactor's dedupe tail) read user/assistant TEXT
-// blocks, uuids and `_superseded` records only. Image bytes are dead weight —
-// about 40% of the biggest archive — and the original images are kept under
-// memory/incoming-images/ anyway.
+// These archives are append-only logs of what compaction and prune moved out
+// of a live SDK session. Nothing resumes from them: the readers (searchArchive
+// for recall_conversation, the compactor's dedupe tail) read only user and
+// assistant text blocks, uuids and `_superseded` records. Image bytes are dead
+// weight (about 40% of the biggest archive), and the originals are kept under
+// memory/incoming-images/.
 //
-// What stripping does to a line, and why this shape:
-//   - An image block keeps its place, its `type: "image"` and its
-//     `source.type` / `source.media_type`; only `source.data` becomes "" and
-//     two fields are added beside it: `tomo_stripped: true` and
-//     `tomo_original_length` (the base64 length that was removed).
-//   - The block is NOT turned into a text block. searchArchive collects text
-//     blocks, so a "[image stripped]" text block would make a picture-only
-//     message start showing up in recall results and change every hit that
-//     joins a message's text. Keeping the image block leaves every reader's
-//     output exactly as it was.
-//   - The Read tool's own copy (`toolUseResult: { type: "image", file: {
-//     base64, ... } }`) is stripped the same way: `file.base64` becomes "".
-//   - A line with nothing to strip (no `"base64"` in it, not JSON, a `#`
-//     comment from prune's snapshot) is copied byte for byte. A line with an
-//     image is rewritten only when JSON.stringify of its parse gives back the
-//     very same bytes (how every writer of these files produced it), so
-//     nothing on it but the image payloads can change; any other line is left
-//     alone and counted (`notCanonicalLines`).
-//   - Already-stripped blocks have `data: ""` and are left alone, so a second
-//     run changes nothing (and writes nothing).
+// What stripping does to a line:
+//   - An image block keeps its place, `type: "image"`, `source.type` and
+//     `source.media_type`; `source.data` becomes "" and `tomo_stripped: true`
+//     and `tomo_original_length` (the base64 length removed) are added.
+//   - It is not turned into a text block: searchArchive collects text blocks,
+//     so a placeholder would put picture-only messages into recall results and
+//     change every joined hit. Every reader's output stays as it was.
+//   - The Read tool's copy (`toolUseResult: { type: "image", file: { base64 } }`)
+//     is stripped the same way.
+//   - A line with nothing to strip (no `"base64"`, not JSON, a `#` comment from
+//     prune's snapshot) is copied byte for byte. A line with an image is
+//     rewritten only when JSON.stringify of its parse gives back the same bytes,
+//     so nothing but the payloads can change; any other is left and counted
+//     (`notCanonicalLines`).
+//   - Stripped blocks have `data: ""`, so a second run writes nothing.
 //
 // Safety:
-//   - Only files whose mtime is older than the threshold, never one whose
-//     session id is linked in the session registry (main, groups, task
-//     sub-sessions, and unlinked-but-not-yet-expired ones), never one another
-//     process has open (`lsof`, where available).
-//   - Streamed line by line into a dot-tmp file in the same directory, fsynced,
-//     then renamed over the original — only if the original's inode, size and
-//     mtime are still what they were when the copy started (an append in the
-//     meantime aborts the swap) and the registry still does not protect it.
-//     That final check and the rename run under the archive lock the
-//     appenders (compact, prune) take (src/sessions/archive-lock.ts), so no
-//     append can slip in between. Any failure deletes the tmp file and leaves
-//     the original untouched. The original's mode and mtime are kept.
-//   - The work yields to the event loop every ~20 ms and stops on abort
-//     (daemon shutdown) at any point before the swap.
-//   - A small state file remembers files known to be clean (by size + mtime),
-//     so the daily run does not re-read gigabytes that have nothing left to
-//     strip.
+//   - Only files older than the threshold, never one whose session id the
+//     registry protects (`protectedSessionIds`), never one another process has
+//     open (`lsof`, where available).
+//   - Streamed into a dot-tmp file in the same directory, fsynced, and renamed
+//     over the original only if its inode, size and mtime are unchanged and the
+//     registry still does not protect it. That check and the rename run under
+//     the archive lock the appenders take (archive-lock.ts). Any failure
+//     deletes the tmp file and leaves the original untouched; its mode and
+//     mtime are kept.
+//   - Yields to the event loop every ~20 ms and stops on abort before the swap.
+//   - A state file remembers files known to be clean (size + mtime), so the
+//     daily run does not re-read gigabytes with nothing to strip.
 
 import { closeSync, createReadStream, existsSync, fsyncSync, openSync, renameSync, statSync } from "node:fs";
 import { open, readdir, readFile, rename, stat, unlink, utimes, chmod, writeFile, mkdir } from "node:fs/promises";
@@ -67,7 +57,7 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 /** Default age (by mtime) after which an archive's images are stripped. */
 export const ARCHIVE_IMAGE_STRIP_DAYS_DEFAULT = 14;
 
-/** `_archive_<uuid>.jsonl` — the compaction archives, keyed by SDK session id. */
+/** `_archive_<uuid>.jsonl`: the compaction archives, keyed by SDK session id. */
 const ARCHIVE_NAME_RE = /^_archive_([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.jsonl$/;
 
 /** Prefix of the in-progress copies. A dot-file, so no `_archive_` listing sees it. */
@@ -142,10 +132,9 @@ export function stripImagesInLine(line: string): LineStripResult {
   } catch {
     return none;
   }
-  // Only a line that JSON.stringify would write back byte for byte is
-  // rewritten, so nothing on it but the image payloads can change (an integer
-  // past 2^53, an escaped character, odd spacing would). Every writer of these
-  // archives produces such lines; anything else is left as it is and counted.
+  // Only a line JSON.stringify writes back byte for byte is rewritten, so
+  // nothing but the payloads can change (an integer past 2^53, an escape or odd
+  // spacing would).
   const acc = { images: 0, removedChars: 0 };
   stripValue(parsed, acc);
   if (acc.images === 0) return none;
@@ -182,7 +171,7 @@ export interface FileStripOptions {
 }
 
 /** The original changed while we were copying it; the copy is discarded. */
-export class ArchiveChangedError extends Error {
+class ArchiveChangedError extends Error {
   constructor(path: string) {
     super(`archive changed while it was being stripped: ${path}`);
     this.name = "ArchiveChangedError";
@@ -593,18 +582,15 @@ export async function runArchiveImageStrip(
 ): Promise<StripArchivesReport> {
   const now = opts.now ?? Date.now();
   // Each call reloads the registry, and a listing taken while a reload fails
-  // is the last good state, so both listings around a readable check count
-  // and an id in either protects.
+  // is the last good state, so an id in either of two listings around a
+  // readable check is protected.
   //
-  // Re-checked under the ARCHIVE lock, not the registry's: a link published
-  // in the instant between this check and the rename is not seen. That is
-  // accepted. A link only ever records the id of a live SDK session
-  // (live-session-manager), which was either just created (no archive, or one
-  // written minutes ago: "recent") or resumed from a link that was already
-  // protected when the run started, so an old, unprotected archive becoming
-  // linked mid-run needs a path that does not exist; and if
-  // it did, the session itself is untouched — its archive is append-only, read
-  // for text, and every append waits for the archive lock.
+  // Re-checked under the archive lock, not the registry's, so a link published
+  // between this check and the rename is not seen. Accepted: a link only names
+  // a live SDK session, which was either just created (no archive, or a
+  // "recent" one) or resumed from a link already protected at the start. Even
+  // then the session itself is untouched: its archive is append-only, read for
+  // text, and every append waits for the archive lock.
   const current = (): Set<string> | null => {
     if (!registry.registryReadable()) return null;
     const first = registry.listAllSessions();

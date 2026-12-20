@@ -43,7 +43,7 @@ export interface LogRotationLimits {
 }
 
 /** How often the path is stat'ed for size and identity. */
-export const LOG_CHECK_INTERVAL_MS = 30_000;
+const LOG_CHECK_INTERVAL_MS = 30_000;
 /** A `.1` larger than this many limits is gzipped right away instead of kept plain. */
 const OVERSIZE_FACTOR = 2;
 /** A rotation lock older than this is taken over even if its holder still runs. */

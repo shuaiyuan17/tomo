@@ -2,7 +2,7 @@ import { log } from "../logger.js";
 
 /** One line per (channel, chat) per hour: enough for the owner to see why a
  *  chat gets no answer, without letting a spammer flood the log. */
-export const BLOCKED_INBOUND_LOG_INTERVAL_MS = 60 * 60_000;
+const BLOCKED_INBOUND_LOG_INTERVAL_MS = 60 * 60_000;
 /** Bound on remembered chats, so a flood of distinct senders cannot grow the
  *  map without limit. Oldest entries are evicted first. */
 const MAX_TRACKED = 1_000;

@@ -1,0 +1,29 @@
+{
+  "$schema": "https://unpkg.com/knip@6/schema.json",
+  // `npm run deadcode`. src/cli.ts (package.json `bin`), the web UI (web/index.html), the
+  // embedded room page (web/vite.embed.config.ts), the vitest configs and their test files
+  // are found by knip's plugins; what is listed here is reached some other way.
+  "entry": [
+    // The web server's child process: started by file path (src/web/supervisor.ts).
+    "src/web/child.ts",
+    // Swapped in for the web UI's i18n by a resolveId plugin in web/vite.embed.config.ts.
+    "web/src/home/embed/i18n.ts",
+    "scripts/*.mjs",
+    "tests/e2e/*.e2e.ts",
+    "tests/gallery/*.gallery.ts"
+  ],
+  "ignore": [
+    // Vendored shadcn components: kept as generated, used or not.
+    "web/src/components/ui/**"
+  ],
+  "ignoreIssues": {
+    // Three names for one duration, each read where its meaning applies.
+    "src/web/usage.ts": ["duplicates"],
+    // configLockPath is read through a vi.mock importOriginal factory, which knip cannot follow.
+    "src/config-file.ts": ["exports"]
+  },
+  // pino loads it by name as a transport target; daemon.ts resolves its bin.
+  "ignoreDependencies": ["pino-pretty"],
+  // macOS's image tool, run by src/channels/heic.ts.
+  "ignoreBinaries": ["sips"]
+}

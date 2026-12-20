@@ -26,9 +26,9 @@ import { TODO_ACTIONS, WAITING_ON } from "../todos/types.js";
  * failure.
  */
 
-export const INTERNAL_TOOL_PREFIX = "mcp__tomo-internal__";
+const INTERNAL_TOOL_PREFIX = "mcp__tomo-internal__";
 /** A card's one-line fields (titles, ids, paths). */
-export const ACTIVITY_LINE_LIMIT = 200;
+const ACTIVITY_LINE_LIMIT = 200;
 /** Each side of a memory_str_replace on its card. */
 const MEMORY_SNIPPET = 80;
 /**
@@ -48,7 +48,7 @@ const memoryPath = (value: unknown): { path: string; altered: boolean } | undefi
 export const ACTIVITY_TEXT_LIMIT = 2_000;
 
 /** The tool's own name (`task_spawn`) when `name` is one of Tomo's internal tools. */
-export function internalToolName(name: string): string | undefined {
+function internalToolName(name: string): string | undefined {
   return name.startsWith(INTERNAL_TOOL_PREFIX) ? name.slice(INTERNAL_TOOL_PREFIX.length) : undefined;
 }
 

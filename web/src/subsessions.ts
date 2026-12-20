@@ -428,7 +428,7 @@ export function compactionText(compaction: Pick<WebSubsessionCompaction, "before
   return sizes ? i18n.t("tasks:subsession.context.compacted", { sizes }) : i18n.t("tasks:subsession.context.compactedNoSizes");
 }
 /** At this share of its window and above, an opened task's context reading is drawn in the warn colour. */
-export const CONTEXT_WARN_SHARE = 0.8;
+const CONTEXT_WARN_SHARE = 0.8;
 export function contextIsHigh(reading: { used: number; max?: number } | undefined): boolean {
   return !!reading?.max && reading.used / reading.max >= CONTEXT_WARN_SHARE;
 }

@@ -8,8 +8,8 @@ import { sniffImageType } from "../image-type.js";
  */
 
 export const IMAGE_MAX_BYTES = 3 * 1024 * 1024;
-export const IMAGE_MAX_SIDE = 4096;
-export const IMAGE_MAX_PIXELS = 4096 * 4096;
+const IMAGE_MAX_SIDE = 4096;
+const IMAGE_MAX_PIXELS = 4096 * 4096;
 export const AUDIO_MAX_BYTES = 4 * 1024 * 1024;
 
 const IMAGE_TYPES = new Set(["image/png", "image/jpeg", "image/gif", "image/webp"]);
@@ -36,7 +36,7 @@ export function checkedAudio(bytes: Buffer): string | undefined {
 }
 
 /** Width and height from the header of a PNG, JPEG, GIF or WebP. */
-export function imageSize(b: Buffer, type: string): { width: number; height: number } | undefined {
+function imageSize(b: Buffer, type: string): { width: number; height: number } | undefined {
   if (type === "image/png") return b.length >= 24 ? { width: b.readUInt32BE(16), height: b.readUInt32BE(20) } : undefined;
   if (type === "image/gif") return b.length >= 10 ? { width: b.readUInt16LE(6), height: b.readUInt16LE(8) } : undefined;
   if (type === "image/webp") {

@@ -26,7 +26,7 @@ import { log } from "../../logger.js";
 import { normalizeTimeoutMs } from "../turn-timeouts.js";
 import { childEnv } from "../../child-env.js";
 
-export const ACP_PROTOCOL_VERSION = 1;
+const ACP_PROTOCOL_VERSION = 1;
 /** A line longer than this from the agent ends the connection (a runaway or a wrong program). */
 const LINE_MAX = 16 * 1024 * 1024;
 /** How much of the agent's stderr is kept for a failure's detail. */
@@ -52,7 +52,7 @@ export class AcpClosedError extends Error {
   }
 }
 
-export interface AcpStdioMcpServerSpec {
+interface AcpStdioMcpServerSpec {
   name: string;
   command: string;
   args: string[];

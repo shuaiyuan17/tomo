@@ -36,7 +36,7 @@ export const OPEN_MS = 90_000;
 export const UNWATCHED_MS = 5 * 60_000;
 /** After a failure: doubled with each one in a row. */
 export const RETRY_MS = 60_000;
-export const RETRY_MAX_MS = 30 * 60_000;
+const RETRY_MAX_MS = 30 * 60_000;
 export const MAX_ASKING = 3;
 /** A task's own pull request is created after its command started; the two clocks may differ by this much. */
 export const CLOCK_SKEW_MS = 2 * 60_000;

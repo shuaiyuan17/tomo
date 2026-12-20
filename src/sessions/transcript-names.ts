@@ -9,10 +9,8 @@ import { join } from "node:path";
 
 /**
  * The tail both suffixed-file families share: `-<YYYYMMDD-HHmmss>[-<n>].jsonl`.
- *
- * `-<n>` appears only when two of them would land in the same second, and it
- * sorts after the bare form — so a plain lexicographic sort of these names is
- * chronological, which is what the readers rely on.
+ * `-<n>` appears only when two would land in the same second and sorts after
+ * the bare form, so a lexicographic sort of these names is chronological.
  */
 const SUFFIXED_FILE_TAIL = String.raw`-\d{8}-\d{6}(?:-\d+)?\.jsonl`;
 
@@ -30,28 +28,25 @@ export function compactionArchivePath(sessionsDir: string, sdkSessionId: string)
 export const LEGACY_STEM_LEDGER_FILENAME = "_legacy_stems.json";
 
 /**
- * `<base>.legacy-<ts>.jsonl` — a READ-ONLY LEGACY SIDECAR.
+ * `<base>.legacy-<ts>.jsonl`: a read-only legacy sidecar, what the migration
+ * leaves when the destination name is taken. Renamed once, never rewritten.
  *
- * This is what the migration leaves when the destination filename is already
- * taken: the legacy bytes, renamed once and never rewritten. READERS INCLUDE
- * IT, WRITERS CANNOT SEE IT. `loadTranscript`, `searchTranscript`,
- * `transcriptCreatedAt` and `countRecentUserMessages` read sidecars; `append`,
- * `getLastSeq`, rotation and `archivesForStem` do not — which is what lets the
- * whole pre-migration history stay reachable without renumbering a single
- * `seq`, and keeps seq unique where uniqueness is actually required (inside the
- * active file and its rotation family).
+ * Readers include it (`loadTranscript`, `searchTranscript`,
+ * `transcriptCreatedAt`, `countRecentUserMessages`); writers do not see it
+ * (`append`, `getLastSeq`, rotation, `archivesForStem`). So the pre-migration
+ * history stays reachable without renumbering any `seq`, and seq stays unique
+ * where it must be: within the active file and its rotation family.
  */
 export const LEGACY_SIDECAR_REMAINDER_RE = new RegExp(`^\\.legacy${SUFFIXED_FILE_TAIL}$`);
 export const LEGACY_SIDECAR_NAME_RE = new RegExp(`\\.legacy${SUFFIXED_FILE_TAIL}$`);
 
 /**
- * `<base>.ambiguous-<ts>.jsonl` — PRESERVED BUT UNREACHABLE.
+ * `<base>.ambiguous-<ts>.jsonl`: kept, but no reader sees it.
  *
  * Only for a key that keeps its legacy stem and turns out to share it: its own
- * active filename IS the mixed file, so "leave it where it is" is not available
- * the way it is for a key that moves. Nothing reads these; they exist so a
- * human can, and so the decision is recorded on disk (see
- * `quarantineAmbiguousFamily` for why that record is load-bearing).
+ * active filename is the mixed file, so it cannot be left in place the way a
+ * moving key leaves it. These exist so a human can read them, and so the
+ * decision is recorded on disk (see `quarantineAmbiguousFamily`).
  */
 export const AMBIGUOUS_REMAINDER_RE = new RegExp(`^\\.ambiguous${SUFFIXED_FILE_TAIL}$`);
 export const AMBIGUOUS_NAME_RE = new RegExp(`\\.ambiguous${SUFFIXED_FILE_TAIL}$`);
@@ -68,9 +63,9 @@ export const ARCHIVE_MONTH_RE = /^\d{4}-\d{2}/;
  * month that has only a `.legacy-<ts>.jsonl` sidecar left (an interrupted
  * re-key can move the archive on before its sidecars).
  *
- * The one month set the readers (`transcriptReadSet`), the re-key
- * (`transcriptFamilyMoves`) and the quarantine walk all iterate: a month one
- * of them misses is a file the others can see and it cannot.
+ * The readers (`transcriptReadSet`), the re-key (`transcriptFamilyMoves`) and
+ * the quarantine walk all iterate this one set, so none sees a month another
+ * misses.
  */
 export function familyMonths(stem: string, names: readonly string[]): string[] {
   const prefix = `_archive_${stem}_`;
@@ -89,11 +84,10 @@ export function familyMonths(stem: string, names: readonly string[]): string[] {
 /**
  * Is anything in `names` (already lower-cased) named after `stem`?
  *
- * Case-folded, like every other stem comparison here, and deliberately
- * over-inclusive on the archive prefix: `_archive_dm_a_` also matches
- * `_archive_dm_a_b_2026-01.jsonl`, which keeps a ledger row that could have been
- * dropped. Erring toward keeping a row costs a line of JSON; erring the other
- * way costs a collision warning.
+ * Case-folded, and over-inclusive on the archive prefix on purpose:
+ * `_archive_dm_a_` also matches `_archive_dm_a_b_2026-01.jsonl`. A row kept
+ * needlessly costs a line of JSON; a row dropped wrongly costs a collision
+ * warning.
  */
 export function stemHasFilesOnDisk(stem: string, names: ReadonlySet<string>): boolean {
   const folded = stem.toLowerCase();
@@ -115,11 +109,8 @@ export function fileTimestamp(at: Date = new Date()): string {
 
 /**
  * A free `<base>.<kind>-<ts>[-<n>].jsonl` in `dir`, or null when the first
- * hundred candidates are all taken.
- *
- * CHECKED, NOT ASSUMED. The rename that uses this name must never land on an
- * existing sidecar or quarantine file: each one is the only copy of the history
- * inside it, so overwriting one is exactly the loss this whole scheme avoids.
+ * hundred candidates are all taken. A rename must never land on an existing
+ * sidecar or quarantine file: each is the only copy of the history inside it.
  */
 export function freeSuffixedName(dir: string, base: string, kind: "legacy" | "ambiguous"): string | null {
   const ts = fileTimestamp();
@@ -142,74 +133,56 @@ export function suffixedNameTime(name: string): number | null {
 }
 
 /**
- * The filename stem Tomo used for a transcript before the collision fix, and
- * the one it still uses for every key it safely can.
+ * The legacy transcript stem, still used for every key it is safe for (see
+ * `transcriptFileStem`). The lazy migration uses it to find old files.
  *
- * MANY-TO-ONE, which is the whole problem: every character outside
- * `[A-Za-z0-9_-]` becomes `_`, so `imessage:any;-;alex.smith@example.com` and
- * `imessage:any;-;alex_smith@example.com` — two different people — name the
- * same file. Kept as a named helper because the lazy migration
- * (`LegacyTranscriptMigration`) has to be able to find files written under the
- * old scheme.
+ * It is many-to-one: every character outside `[A-Za-z0-9_-]` becomes `_`, so
+ * `imessage:any;-;alex.smith@example.com` and
+ * `imessage:any;-;alex_smith@example.com`, two different people, name the
+ * same file.
  */
 export function legacyTranscriptFileStem(key: string): string {
   return key.replace(/[^a-zA-Z0-9_-]/g, "_");
 }
 
 /**
- * Keys made only of these characters keep their legacy stem.
+ * Matches a character outside the set of keys that keep their legacy stem.
  *
- * `_` is deliberately absent: a `_` in the key is indistinguishable from an
- * encoded `:`, so `dm:a_b` and `dm:a:b` would still collide.
+ * `_` is excluded: in a stem it cannot be told from an encoded `:`, so
+ * `dm:a_b` and `dm:a:b` would collide.
  *
- * `A-Z` IS DELIBERATELY ABSENT TOO, and it is not a nicety. The sessions
- * directory lives on whatever filesystem the user has, and the defaults on
- * both platforms Tomo runs on — APFS on macOS, NTFS on Windows — are
- * case-INSENSITIVE. Allowing uppercase into the unsuffixed family made
- * `imessage:AbC` and `imessage:abc` name the stems `imessage_AbC` and
- * `imessage_abc`, which are the same file there: the exact leak this whole
- * scheme exists to close, reintroduced one letter at a time. Any key with an
- * uppercase character therefore takes the hash suffix, and the hash is what
- * separates it from its case-folded twin (hex digits are lowercase, so the
- * suffix itself survives case folding intact).
+ * `A-Z` is excluded because the default filesystems (APFS, NTFS) are
+ * case-insensitive: `imessage:AbC` and `imessage:abc` would name the same
+ * file. A key with an uppercase letter takes the hash suffix, which tells it
+ * from its case-folded twin (hex is lowercase, so the suffix survives folding).
  *
- * Nothing everyday moves because of this: `dm:*` keys are lowercased at
- * construction (`dmSessionKeyForIdentity`), `telegram:-100…` and other numeric
- * chat ids have no letters, and `heartbeat` is lowercase. The keys that gain a
- * suffix are the ones that already had to — iMessage chat GUIDs, which carry
- * `;`, `+` or `@` as well.
+ * Everyday keys are unaffected: `dm:*` keys are lowercased at construction,
+ * numeric chat ids have no letters, and `heartbeat` is lowercase. The keys that
+ * take a suffix are iMessage chat GUIDs, which carry `;`, `+` or `@` anyway.
  */
 const LEGACY_STABLE_KEY_CHAR = /[^a-z0-9:-]/;
 
-/** Bits of SHA-256 kept as the disambiguating suffix — 48, i.e. ~16.7M keys
- *  before a 50% birthday chance, against a personal assistant's dozens. */
+/** Hex chars of SHA-256 kept as the suffix: 48 bits, ~16.7M keys before a 50%
+ *  birthday chance, against a personal assistant's dozens. */
 const KEY_HASH_HEX_CHARS = 12;
 
 /**
  * The filename stem for a session key's transcript: `<stem>.jsonl` for the
  * active file, `_archive_<stem>_<YYYY-MM>.jsonl` for rotation archives.
+ * Injective even under case folding (see `LEGACY_STABLE_KEY_CHAR`):
  *
- * INJECTIVE, which `legacyTranscriptFileStem` is not — and injective UP TO
- * CASE FOLDING, because the filesystem underneath is usually case-insensitive
- * (see `LEGACY_STABLE_KEY_CHAR`):
+ * - A key drawn only from `[a-z0-9:-]` keeps its legacy stem, so `dm:alice`
+ *   and `telegram:-100123` never need migrating. On that alphabet the legacy
+ *   mapping is `: → _` and identity elsewhere, `_` is not in it, and the stem
+ *   is already lowercase.
+ * - Any other key gets `<legacy stem>.<hash of the full key>`. Hashing the key,
+ *   not the stem, separates keys whose legacy stems collide or fold together.
+ * - The two sets cannot meet: a legacy stem never contains `.`, a suffixed
+ *   stem always does.
  *
- * - A key drawn only from `[a-z0-9:-]` keeps its legacy stem, so `dm:alice`,
- *   `telegram:123` and `telegram:-100123` name exactly the files they always
- *   did and never need migrating. On that alphabet the legacy replacement is
- *   `: → _` and identity elsewhere, and `_` is not in the alphabet — so it is
- *   injective there; and every such stem is already lowercase, so folding
- *   changes nothing.
- * - Any other key gets `<legacy stem>.<hash of the FULL key>`. The hash is over
- *   the key, not the stem, so the two iMessage addresses above differ — and so
- *   do two keys differing only in case, whose legacy stems would fold together.
- * - The two sets cannot meet: `.` is outside the legacy safe set, so a legacy
- *   stem never contains one, and a suffixed stem always does.
- *
- * ARCHIVE LISTING DOES NOT RELY ON ANY OF THAT. `_archive_<stem>_` is only a
- * prefix, and `dm:a` is a prefix of `dm:ab` — what stops `dm:a` from claiming
- * `dm:ab`'s archives is the strict remainder test in `archivesForStem`: after
- * the prefix, the name must be exactly `YYYY-MM.jsonl`. A suffixed stem
- * carrying a `.` is neither necessary nor sufficient for that.
+ * Archive listing does not rely on this: `dm:a` is a prefix of `dm:ab`, and
+ * what keeps `dm:a` from claiming `dm:ab`'s archives is the strict remainder
+ * test in `archivesForStem` (exactly `YYYY-MM.jsonl` after the prefix).
  */
 export function transcriptFileStem(key: string): string {
   const legacy = legacyTranscriptFileStem(key);

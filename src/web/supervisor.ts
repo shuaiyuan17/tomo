@@ -75,30 +75,30 @@ export interface SupervisorRuntime {
 const MAX_MCP_TOOL_SERVERS = 64;
 
 /** First retry delay; doubles per consecutive failure up to MAX_BACKOFF_MS. */
-export const BASE_BACKOFF_MS = 500;
+const BASE_BACKOFF_MS = 500;
 /** The web UI is never abandoned: a broken child is retried at least this often. */
-export const MAX_BACKOFF_MS = 5 * 60 * 1000;
+const MAX_BACKOFF_MS = 5 * 60 * 1000;
 /** A child that has stayed up this long clears the consecutive-failure count. */
-export const HEALTHY_RESET_MS = 5 * 60 * 1000;
+const HEALTHY_RESET_MS = 5 * 60 * 1000;
 /** Consecutive failures after which the supervisor reports, at error level, that
  *  it is backing off. Below this a crash is restarted quietly (warn). */
-export const BACKOFF_ALERT_AFTER = 3;
+const BACKOFF_ALERT_AFTER = 3;
 /** Heartbeats without a pong after which the child is suspected (logged, not killed). */
-export const SUSPECT_AFTER_BEATS = 5;
+const SUSPECT_AFTER_BEATS = 5;
 /** Heartbeats without a pong, at normal load, after which the child is killed. */
-export const KILL_AFTER_BEATS = 15;
+const KILL_AFTER_BEATS = 15;
 /** Upper bound of the load factor that stretches the startup and kill limits. */
-export const MAX_LOAD_FACTOR = 8;
+const MAX_LOAD_FACTOR = 8;
 /** A failure at or above this load per CPU is put down to load: its backoff ends early once the load drops. */
-export const BUSY_LOAD_PER_CPU = 2;
+const BUSY_LOAD_PER_CPU = 2;
 /** Load per CPU under which the machine counts as calm again. */
-export const CALM_LOAD_PER_CPU = 1;
-export const LOAD_CHECK_MS = 10_000;
+const CALM_LOAD_PER_CPU = 1;
+const LOAD_CHECK_MS = 10_000;
 /** Of one late heartbeat tick, at most this many beats are counted as the child's silence:
  *  the rest is time this daemon's own event loop was stalled, with any pong queued behind it. */
 const MAX_CREDITED_BEATS = 2;
 /** Wall-clock silence, as a multiple of the stretched limit, that reaps the child even if the daemon kept stalling. */
-export const WALL_BOUND_FACTOR = 4;
+const WALL_BOUND_FACTOR = 4;
 
 function machineLoadPerCpu(): number { return loadavg()[0] / Math.max(1, availableParallelism()); }
 

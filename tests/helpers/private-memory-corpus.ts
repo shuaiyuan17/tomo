@@ -43,10 +43,10 @@ export interface CorpusPaths {
   otherGroupDir: string;
 }
 
-export type CorpusCategory = "file" | "search" | "shell" | "message" | "named" | "other" | "malformed";
+type CorpusCategory = "file" | "search" | "shell" | "message" | "named" | "other" | "malformed";
 
 /** What the fixture's file system must support for a case's result to be the recorded one. */
-export type CorpusNeed =
+type CorpusNeed =
   /** A case- and normalization-insensitive volume (APFS by default): another spelling opens the same entry. */
   | "fold"
   /** `/tmp` is a link to `/private/tmp` (macOS). */
@@ -98,7 +98,7 @@ interface Spelling {
 }
 
 /** Spellings of a file (or the directory) at or inside memory/private/, and of its neighbours. */
-export function pathSpellings(p: CorpusPaths): Spelling[] {
+function pathSpellings(p: CorpusPaths): Spelling[] {
   const P = `${p.ws}/memory/private`;
   const long = "a/".repeat(600);
   return [

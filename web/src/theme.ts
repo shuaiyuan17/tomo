@@ -26,7 +26,7 @@ let runningFade: ViewTransition | null = null;
  * everything flips in the same frame. The attribute goes when the crossfade
  * has finished (or was skipped), or on the next frame after a flip.
  */
-export function switchTheme(apply: () => void): void {
+function switchTheme(apply: () => void): void {
   const root = document.documentElement;
   const id = ++latestSwitch;
   const done = () => { if (id !== latestSwitch) return; delete root.dataset.themeSwitch; runningFade = null; };

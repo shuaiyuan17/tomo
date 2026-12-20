@@ -86,11 +86,11 @@ export function sameModel(a: string, b: string): boolean {
 
 const DIRECT_MODEL_RE = /^[a-z0-9][a-z0-9._:-]*(?:\[[a-z0-9_-]+\])?$/i;
 
-export function isKnownClaudeModel(model: string): boolean {
+function isKnownClaudeModel(model: string): boolean {
   return Object.values(MODEL_ALIASES).includes(model);
 }
 
-export function isDirectModelName(model: string): boolean {
+function isDirectModelName(model: string): boolean {
   return DIRECT_MODEL_RE.test(model);
 }
 

@@ -62,7 +62,7 @@ export const RATE_LIMIT_MS = 60 * 60_000;
 export const COMPACT_STALE_MS = 10 * 60_000;
 /** Most subagents carried (a scene seats at most 12, the rest wait). */
 export const MAX_HOME_SUBAGENTS = 32;
-export const HOME_TASK_CHARS = 120;
+const HOME_TASK_CHARS = 120;
 
 const SHELL = new Set(["Bash", "BashOutput", "KillBash", "KillShell", "Monitor", "PowerShell"]);
 const FILES = new Set(["Read", "Write", "Edit", "MultiEdit", "NotebookEdit", "NotebookRead", "LS"]);
@@ -124,7 +124,7 @@ export interface HomeSubsession {
 }
 
 /** A context's fullness as the home shows it: 0–1 in steps of 0.05, so a status is not sent for every few tokens. */
-export function homeFill(value: number | undefined): number | undefined {
+function homeFill(value: number | undefined): number | undefined {
   return value !== undefined && Number.isFinite(value) && value >= 0 ? Math.round(Math.min(1, value) * 20) / 20 : undefined;
 }
 
@@ -329,7 +329,7 @@ export function subsessionVisitorId(id: string): string {
   return createHash("sha256").update(`subsession\0\0${id}`).digest("hex").slice(0, 16);
 }
 /** The SDK's subagent_type as a scene's visitors.kinds key can name it. */
-export function subagentTypeOf(value: string | undefined): string | undefined {
+function subagentTypeOf(value: string | undefined): string | undefined {
   if (!value) return undefined;
   const type = value.toLowerCase().replace(/[^a-z0-9:_-]+/g, "-").replace(/^[^a-z0-9]+/, "").slice(0, 40);
   return type || undefined;

@@ -16,7 +16,7 @@ export function isDmSessionKey(key: string): boolean {
  * never in the key. A task key is neither a DM nor a channel conversation: it
  * has no chat of its own, so no reply target can be derived from it.
  */
-export const TASK_SESSION_KEY_PREFIX = "task:";
+const TASK_SESSION_KEY_PREFIX = "task:";
 
 export function isTaskSessionKey(key: string): boolean {
   return key.startsWith(TASK_SESSION_KEY_PREFIX);
@@ -54,23 +54,20 @@ export function sessionKind(key: string): SessionKind {
   return "raw";
 }
 
-/** Canonical dm key: `dm:` + a slug. Deliberately narrow — see below. */
+/** Canonical dm key: `dm:` + a slug. Narrow on purpose (see isCanonicalDmSessionKey). */
 const CANONICAL_DM_KEY_RE = /^dm:[a-z0-9_-]+$/;
 
 /**
- * Strict form of `isDmSessionKey` for decisions where a `dm:` prefix grants
- * *authority* rather than just routing — a caller that may administer another
- * session's records, for instance (see `canManageJob`).
+ * Strict form of `isDmSessionKey`, for decisions where a `dm:` prefix grants
+ * authority rather than routing, such as administering another session's
+ * records (`canManageJob`).
  *
- * `isDmSessionKey` itself stays a prefix test on purpose. Identity names are
- * only validated as a non-empty string (`identitySchema` in src/config.ts) and
- * `dmSessionKeyForIdentity` merely lowercases them, so a live install can
- * legitimately hold `dm:shuai yuan`. Tightening the shared predicate would
- * silently reclassify that session everywhere it decides routing, audience,
- * summon handling and private-record visibility — a much larger blast radius
- * than the check it would harden. So the strict test is opt-in, and callers
- * that use it must fail CLOSED (deny the extra authority) rather than treat a
- * non-canonical key as "not a DM".
+ * `isDmSessionKey` stays a prefix test: identity names are only validated as
+ * non-empty (`identitySchema` in src/config.ts) and merely lowercased, so
+ * `dm:two words` is a real key, and routing, audience, summons and
+ * private-record visibility all decide on that predicate. A caller of this
+ * strict test fails closed: a non-canonical key is denied the extra authority,
+ * not treated as "not a DM".
  */
 export function isCanonicalDmSessionKey(key: string): boolean {
   return CANONICAL_DM_KEY_RE.test(key.trim().toLowerCase());
@@ -118,10 +115,10 @@ export function privateReplyTargetFromSessionKey(key: string): ReplyTarget | und
  * identifier on both sides: config usually binds the handle ("+15551234567")
  * while the provider keys sessions by chat GUID ("any;-;+15551234567"), but a
  * binding may also be the GUID itself, and owner checks pass the bare sender
- * handle rather than the chat GUID. Every place that compares a configured
- * binding against a live chatId or sender id (inbound routing, owner checks,
- * send_message targets, session migration) must use this — a bare `===`
- * silently misses iMessage.
+ * handle rather than the chat GUID. Every comparison of a configured binding
+ * against a live chatId or sender id (inbound routing, owner checks,
+ * send_message targets, session migration) uses this: a bare `===` misses
+ * iMessage.
  */
 export function matchesChannelBinding(channelName: string, chatId: string, bound: string | undefined): boolean {
   if (bound === undefined || bound === "") return false;
@@ -171,10 +168,10 @@ export function normalizeImessageHandle(raw: string): string {
   const digits = value.replace(/\D/g, "");
   if (!digits) return value;
   if (value.startsWith("+")) return `+${digits}`;
-  // No "+": the country is unknown. Only the one unambiguous shape — 11
-  // digits starting with 1, i.e. a NANP number written with its country code
-  // — becomes E.164. Anything else stays bare digits and therefore matches
-  // nothing E.164-shaped: "4695550123" must never match Sweden's "+4695550123".
+  // No "+": the country is unknown. Only the one unambiguous shape, 11 digits
+  // starting with 1 (a NANP number with its country code), becomes E.164.
+  // Anything else stays bare digits and matches nothing E.164-shaped:
+  // "4695550123" must never match Sweden's "+4695550123".
   if (digits.length === 11 && digits.startsWith("1")) return `+${digits}`;
   return digits;
 }
@@ -183,10 +180,10 @@ const PHONE_SHAPED_RE = /^\+?[\d\s().-]+$/;
 const HANDLE_URI_SCHEME_RE = /^(?:tel|sms|mailto):/i;
 
 /**
- * Do two iMessage DM handles (or DM GUIDs) name the same person? Their
- * normal forms (see normalizeImessageHandle) must be EXACTLY equal. No "+"
- * stripping: that matched numbers across countries (a bare "4695550123"
- * against Sweden's "+4695550123").
+ * Do two iMessage DM handles (or DM GUIDs) name the same person? Their normal
+ * forms (normalizeImessageHandle) must be exactly equal. Stripping "+" would
+ * match numbers across countries (a bare "4695550123" against Sweden's
+ * "+4695550123").
  */
 export function imessageHandlesMatch(a: string, b: string): boolean {
   const na = normalizeImessageHandle(a);
@@ -196,9 +193,8 @@ export function imessageHandlesMatch(a: string, b: string): boolean {
 
 /**
  * The raw `<channel>:<chatId>` session keys among `keys` that an identity's
- * (channel, binding) pair would have routed to before the identity existed —
- * the legacy per-channel sessions a new `dm:` session should adopt. Groups
- * are never candidates.
+ * (channel, binding) pair would have routed to before the identity existed:
+ * the legacy per-channel sessions a new `dm:` session adopts. Groups never are.
  */
 export function legacySessionKeysForBinding(keys: Iterable<string>, channelName: string, bound: string): string[] {
   const out: string[] = [];
@@ -218,10 +214,7 @@ export function extractImessageIdentifier(chatGuid: string): string | null {
   return null;
 }
 
-/**
- * Identifies provider group session keys. Groups use raw channel keys rather
- * than dm:<identity> keys so their context stays isolated.
- */
+/** Groups keep raw channel keys, never a dm:<identity> key, so their context stays isolated. */
 export function isGroupSessionKey(key: string): boolean {
   const parsed = parseRawSessionKey(key);
   if (!parsed) return false;

@@ -52,7 +52,7 @@ const basename = (path: string) => path.split("/").at(-1) ?? path;
 const parentOf = (path: string) => path.split("/").slice(0, -1).join("/");
 
 /** Where the page files `path`, from the overview (for search results and older daemons' files). */
-export function sectionOf(path: string, overview: WebMemoryOverview | undefined): Section {
+function sectionOf(path: string, overview: WebMemoryOverview | undefined): Section {
   if (!overview) return "other";
   if (path === overview.you.core?.path || path === overview.you.person?.path) return "you";
   const parts = path.split("/");

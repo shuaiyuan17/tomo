@@ -22,7 +22,6 @@ export const MAX_BUFFER_BYTES = 2 * 1024 * 1024;
 /** The tapbacks a web message can carry: the channels' own MessageReaction set (iMessage tapback kinds, Telegram emoji). */
 export const WEB_REACTIONS = ["love", "like", "dislike", "laugh", "emphasize", "question"] as const satisfies readonly MessageReaction[];
 export type WebReaction = (typeof WEB_REACTIONS)[number];
-export { WEB_REPLY_TEXT_LIMIT } from "./reply-limits.js";
 /**
  * The earlier message a web message answers, as the iMessage channel sees a
  * long-press Reply or a tapback: its text, quoted to the agent by the same
@@ -94,7 +93,7 @@ export interface WebRequest { requestId: string; state: RequestState; sessionId?
 export const WEB_REQUEST_QUOTE_LIMIT = 200;
 export interface HistoryMessage extends SessionMessage { id: string }
 export interface HistoryPage { messages: HistoryMessage[]; nextCursor: string | null; revision?: string }
-export type WebTaskState = "running" | "completed" | "failed" | "stopped" | "ended";
+type WebTaskState = "running" | "completed" | "failed" | "stopped" | "ended";
 /**
  * The owner's sub-sessions (long tasks on `task:<id>` keys, src/agent/subsessions)
  * as the Tasks rail lists them. Archived ones are never shown; ended ones only
@@ -197,7 +196,7 @@ export interface WebPullRequest {
  */
 export interface WebSubsessionCompaction { at: number; by: "main" | "limit" | "auto"; before?: number; after?: number }
 /** One line of the owner ↔ task conversation (what the owner wrote, and what the task said back through its tools). */
-export interface WebSubsessionEntry {
+interface WebSubsessionEntry {
   seq: number;
   at: number;
   from: "owner" | "task";
@@ -303,7 +302,7 @@ export interface WebTask {
 }
 /** A web page a turn used: a WebFetch URL, or a link a WebSearch returned. http(s) only, clipped and scrubbed. */
 export interface WebSource { url: string; title?: string }
-export type TodoStatus = "pending" | "in_progress" | "completed";
+type TodoStatus = "pending" | "in_progress" | "completed";
 /** One entry of the agent's todo list (TodoWrite). `activeForm`: the present-tense label shown while it is in progress. */
 export interface TodoEntry { content: string; status: TodoStatus; activeForm?: string }
 /**
@@ -810,7 +809,7 @@ export interface WebBootstrap extends WebCatalog {
 /** One tick of the read-only screen view: a JPEG when live, otherwise why there is none. */
 export interface WebScreenFrame { status: "live" | "locked" | "away" | "unconfirmed" | "unavailable" | "too_large"; capturedAt: number; jpeg?: string }
 // ---- The Study (read-only workspace inspection) ----
-export interface WebMemoryEntry { path: string; kind: "directory" | "file" }
+interface WebMemoryEntry { path: string; kind: "directory" | "file" }
 /** A persona file at the workspace root: the Memory page's Core self section (`src/web/persona-files.ts`). */
 export type WebPersonaName = "SOUL.md" | "AGENT.md" | "IDENTITY.md" | "CONTINUITY.md";
 /**
@@ -837,8 +836,8 @@ export interface WebMemoryFile {
    */
   marks?: WebMemoryFileMarks;
 }
-export type WebMemoryWriteOrigin = "turn" | "pass" | "upkeep" | "group" | "task" | "outside" | "other";
-export type WebMemoryCheckStatus = "open" | "parked" | "waiting-owner";
+type WebMemoryWriteOrigin = "turn" | "pass" | "upkeep" | "group" | "task" | "outside" | "other";
+type WebMemoryCheckStatus = "open" | "parked" | "waiting-owner";
 export interface WebMemoryFileMarks {
   changed: Array<{ from: number; to: number; at: number; origin: WebMemoryWriteOrigin }>;
   checks: Array<{ id: number; lens: string; verdict: "fail" | "hold"; status: WebMemoryCheckStatus; createdAt: number; from?: number; to?: number }>;
@@ -1034,7 +1033,7 @@ export interface WebContext {
 }
 export interface WebConfigField { path: string[]; secret: boolean; set: boolean; /** Length of a masked string. */ length?: number; value?: string | number | boolean | null | Array<string | number | boolean | null> | Record<string, never> }
 export interface WebConfigView { missing: boolean; modifiedAt: number | null; fields: WebConfigField[]; truncated: boolean }
-export type McpConnectionState = "connected" | "failed" | "needs-auth" | "pending" | "disabled";
+type McpConnectionState = "connected" | "failed" | "needs-auth" | "pending" | "disabled";
 /**
  * One `mcpServers` entry of the saved file. `target`: a stdio command or a
  * remote host, when safe to show. `problem`: why the daemon drops the entry
@@ -1050,8 +1049,8 @@ export interface WebMcpServer {
   /** `${VAR}` names this entry uses that the daemon does not have (they expanded to ""). */
   missingEnv?: string[];
 }
-export interface WebMcpConnection { name: string; status: McpConnectionState; error?: string; source?: "plugin" | "sdk" | "config" }
-export interface WebMcpLiveSession { sessionId: string; connections: WebMcpConnection[] | null }
+interface WebMcpConnection { name: string; status: McpConnectionState; error?: string; source?: "plugin" | "sdk" | "config" }
+interface WebMcpLiveSession { sessionId: string; connections: WebMcpConnection[] | null }
 export interface WebMcpTool { name: string; description?: string; readOnly?: boolean; destructive?: boolean }
 /** Tomo's own OAuth state of a configured server (no token, no error text). */
 export type WebMcpOAuthState = "ready" | "login-required" | "auth-pending" | "auth-failed";
@@ -1160,7 +1159,7 @@ export interface WebSkillsView { source: "live" | "disk" | "unavailable"; skills
   /** Where skills are installed (the workspace's `.claude/skills/`, home shown as `~`); null without a workspace. */
   folder: string | null }
 /** One model the Study's Model page offers: an alias target, with every alias naming it. */
-export interface WebModelOption { id: string; label: string; aliases: string[] }
+interface WebModelOption { id: string; label: string; aliases: string[] }
 /** The model of one browser session, and what it can be switched to (GET /models?session=). */
 export interface WebModelView {
   sessionId: string;
@@ -1232,15 +1231,15 @@ const NO_CONTROL = /^[^\u0000-\u001f\u007f]*$/;
 const NO_CONTROL_BUT_LINES = /^[^\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]*$/;
 const validZone = (tz: string) => { try { new Intl.DateTimeFormat("en-US", { timeZone: tz }); return true; } catch { return false; } };
 /** A job's name and message, as `schedule_create` bounds them. */
-export const cronNameSchema = z.string().trim().min(1).max(80).regex(NO_CONTROL);
-export const cronMessageSchema = z.string().max(4000).regex(NO_CONTROL_BUT_LINES).refine((text) => text.trim().length > 0);
+const cronNameSchema = z.string().trim().min(1).max(80).regex(NO_CONTROL);
+const cronMessageSchema = z.string().max(4000).regex(NO_CONTROL_BUT_LINES).refine((text) => text.trim().length > 0);
 /**
  * A schedule the Study sends: a date-time (with or without an offset; without
  * one the daemon's zone applies), an interval, or a five- or six-field cron
  * expression with an optional IANA zone. Whether it has a future run is the
  * store's check.
  */
-export const cronScheduleSchema = z.discriminatedUnion("kind", [
+const cronScheduleSchema = z.discriminatedUnion("kind", [
   // A wall-clock time and the zone it is read in; the daemon resolves the instant (DST included).
   z.object({ kind: z.literal("at"), local: z.string().regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/), tz: z.string().min(1).max(64).refine(validZone) }).strict(),
   z.object({ kind: z.literal("every"), everyMs: z.number().int().positive() }).strict(),
@@ -1261,7 +1260,7 @@ export class WebError extends Error {
 }
 
 /** What the owner can do to a running task from the task view. */
-export const TASK_ACTIONS = ["stop", "background"] as const;
+const TASK_ACTIONS = ["stop", "background"] as const;
 export type TaskAction = (typeof TASK_ACTIONS)[number];
 /** A sub-session search query (`GET /api/v1/subsessions?q=`) is cut to this many UTF-16 units, at a whole character. */
 export const SEARCH_QUERY_MAX = 200;

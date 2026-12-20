@@ -13,8 +13,8 @@ import { characterReach, moverName, moversOf, SceneReach, walkerOf, wanderOnly, 
  * MAP_COLUMNS × MAP_ROWS, the text at most MAX_PLAN_CHARS.
  */
 
-export const MAP_COLUMNS = 48;
-export const MAP_ROWS = 24;
+const MAP_COLUMNS = 48;
+const MAP_ROWS = 24;
 export const MAX_PLAN_CHARS = 24_000;
 /** Nested parts listed per object; the rest are counted. */
 const PARTS_LISTED = 12;
@@ -56,7 +56,7 @@ export function describeCondition(condition: string): string {
   if (pet) return negated ? `while the pet is not ${pet[1]}` : `while the pet is ${pet[1]}`;
   return condition;
 }
-export function describeWhen(when: HomeReaction["when"]): string {
+function describeWhen(when: HomeReaction["when"]): string {
   const list = Array.isArray(when) ? when : [when];
   return list.map(describeCondition).join(" and ");
 }

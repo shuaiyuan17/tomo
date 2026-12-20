@@ -8,7 +8,7 @@ import { onResume } from "./resume.js";
 import { localizeHomeStatus, newerStatus, type LocalHomeStatus } from "./home/caption.js";
 
 /** Hidden at least this long, the page reconnects its event stream when it shows again. */
-export const RESUME_RECONNECT_MS = 5_000;
+const RESUME_RECONNECT_MS = 5_000;
 
 /** Tomo's home as the event stream reports it: the latest status, a counter to re-read /home on, and the latest request to look. */
 export interface HomeEvents { status?: LocalHomeStatus; revision: number; look?: { requestId: string; seq: number } }

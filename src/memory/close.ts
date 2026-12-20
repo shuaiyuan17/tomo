@@ -68,7 +68,7 @@ import { scanDescriptions, MEMORY_STATUS_DAYS } from "./status.js";
 import { agedOut, gaveUp } from "./verify-input.js";
 
 /** memory_check_list returns at most this many open findings. */
-export const MEMORY_CHECK_LIST_MAX = 10;
+const MEMORY_CHECK_LIST_MAX = 10;
 /** A finding's quoted lines, reason and evidence are each cut to this many characters in the list. */
 const LINES_SHOWN_MAX = 1500;
 const TEXT_SHOWN_MAX = 2000;
@@ -107,7 +107,7 @@ export function urgentNoteText(count: number): string {
 }
 
 /** One finding as memory_check_list shows it: the row, the old versions its writes kept (absolute paths that still exist), and on how many days it has been shown, today included. */
-export interface ListedFinding {
+interface ListedFinding {
   row: MemoryCheckRow;
   kept: string[];
   shownOn: number;
@@ -197,7 +197,7 @@ function oneLine(s: string): string {
 export const RECHECK_FINDING_NOTE = "From the re-check of the file's existing content (not a recent change): wording that says upcoming or current about something now past or changed is updated to what is known, or retired with its date. The date passing does not show it happened: do not write an outcome without a source.";
 
 /** One finding as memory_check_list shows it: harness lines, quoted text fenced. */
-export function renderFinding(f: ListedFinding): string {
+function renderFinding(f: ListedFinding): string {
   const r = f.row;
   const found = localDateTag(new Date(r.createdAt));
   const shownOn = `shown on ${f.shownOn} of ${MEMORY_CHECK_PARK_AFTER} days before it is parked`;
@@ -236,7 +236,7 @@ function listHeader(open: number, shown: number, today: string): string[] {
  * `budget` characters (at least one is always rendered: each is capped well
  * under it). Returns the text and the findings actually in it.
  */
-export function renderFindingsWithin(findings: readonly ListedFinding[], open: number, today: string, budget = MEMORY_CHECK_LIST_BUDGET_CHARS): { text: string; rendered: ListedFinding[] } {
+function renderFindingsWithin(findings: readonly ListedFinding[], open: number, today: string, budget = MEMORY_CHECK_LIST_BUDGET_CHARS): { text: string; rendered: ListedFinding[] } {
   if (findings.length === 0 || open === 0) return { text: "The nightly memory check has no open findings.", rendered: [] };
   const blocks = findings.map(renderFinding);
   // The header and footer are sized for the largest count they can show.
@@ -257,7 +257,7 @@ export function renderFindingsWithin(findings: readonly ListedFinding[], open: n
 }
 
 /** What the weekly health line counts. */
-export interface MemoryHealth {
+interface MemoryHealth {
   open: number;
   parked: number;
   waitingOwner: number;
@@ -269,7 +269,7 @@ export interface MemoryHealth {
 }
 
 /** The health numbers, from the same data as `tomo memory status`. Throws on a database error. */
-export function memoryHealth(db: TomoDb, memoryDir: string, now: number): MemoryHealth {
+function memoryHealth(db: TomoDb, memoryDir: string, now: number): MemoryHealth {
   const c = memoryCheckStatusCounts(db);
   const since = now - MEMORY_STATUS_DAYS * DAY_MS;
   const notChecked = db.all<{ origin: string; path: string; to_path: string | null; verified: string; verify_attempts: number }>(
@@ -293,7 +293,7 @@ export function memoryHealth(db: TomoDb, memoryDir: string, now: number): Memory
 }
 
 /** The weekly upkeep's one health line: counts only, no path or finding text (the nudge is logged). */
-export function weeklyHealthLine(h: MemoryHealth): string {
+function weeklyHealthLine(h: MemoryHealth): string {
   const findings = `Memory health: findings of the nightly check: ${h.open} open (the daily pass settles them), ${h.parked} parked (shown on ${MEMORY_CHECK_PARK_AFTER} days and still open; no longer shown), ${h.waitingOwner} waiting for the owner.`;
   const d = h.noDescription;
   const desc = d === undefined

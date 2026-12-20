@@ -3,7 +3,8 @@ import { configDefaults, defineConfig } from "vitest/config";
 
 /**
  * Deliberately minimal: everything but `env`, the two setup files (HOME, temp
- * dir), one `exclude` entry and the web UI's `@` alias is vitest's default.
+ * dir), one `exclude` entry, the web UI's `@` alias and the coverage floor is
+ * vitest's default.
  */
 export default defineConfig({
   // The web UI's shadcn imports (`@/components/...`), as in web/vite.config.ts,
@@ -19,6 +20,9 @@ export default defineConfig({
     setupFiles: ["./tests/setup/isolate-home.ts"],
     // A temp dir for the whole run, removed when it ends: see the file.
     globalSetup: ["./tests/setup/run-temp-root.ts"],
+    // `npm run test:coverage` fails below these: just under the figures CI
+    // reports, with up to a point of slack. Raise them as coverage grows.
+    coverage: { thresholds: { statements: 86, branches: 81, functions: 85, lines: 89 } },
     env: {
       // Tell src/logger.ts to log through an in-process destination instead of
       // building a pino transport. A transport is a worker thread plus a

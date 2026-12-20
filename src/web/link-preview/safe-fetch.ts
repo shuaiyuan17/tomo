@@ -60,8 +60,8 @@ export interface SafeFetchResult {
   partial: boolean;
 }
 
-export const MAX_REDIRECTS = 4;
-export const FETCH_TIMEOUT_MS = 6_000;
+const MAX_REDIRECTS = 4;
+const FETCH_TIMEOUT_MS = 6_000;
 
 /**
  * DNS answers, through c-ares with a short timeout of its own: `dns.lookup` (getaddrinfo) holds
@@ -81,7 +81,7 @@ async function defaultResolve(host: string): Promise<Array<{ address: string; fa
 }
 
 /** A URL a preview may ask for: http(s), default port, no user or password. */
-export function fetchableUrl(raw: string | URL, allowPort: (port: number) => boolean = () => false): URL | undefined {
+function fetchableUrl(raw: string | URL, allowPort: (port: number) => boolean = () => false): URL | undefined {
   let url: URL;
   try { url = new URL(raw); } catch { return undefined; }
   if (url.protocol !== "http:" && url.protocol !== "https:") return undefined;

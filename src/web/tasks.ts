@@ -19,7 +19,7 @@ export const SNAPSHOT_SUMMARY_LIMIT = 120;
  */
 export const MAX_SNAPSHOT_TASK_BYTES = MAX_BOARD_TASKS * 3 * 1024;
 /** Ended tasks kept per session for the `/tasks` chat command (never published). */
-export const MAX_SESSION_HISTORY = 100;
+const MAX_SESSION_HISTORY = 100;
 /** An ended task older than this leaves the `/tasks` history. */
 export const HISTORY_RETENTION_MS = 36 * 60 * 60 * 1000;
 

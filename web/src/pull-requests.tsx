@@ -42,7 +42,7 @@ function lookOf(pr: WebPullRequest) {
 }
 
 /** #12 on GitHub, !12 on GitLab. */
-export function pullRequestNumber(pr: Pick<WebPullRequest, "provider" | "number">): string {
+function pullRequestNumber(pr: Pick<WebPullRequest, "provider" | "number">): string {
   return `${pr.provider === "gitlab" ? "!" : "#"}${pr.number}`;
 }
 
@@ -95,7 +95,7 @@ export function PullRequestChips({ list, onOpenRow }: { list: readonly WebPullRe
 }
 
 /** A request as an opened task names it on hover and to a screen reader: its number and state, what it is called, how many lines it changes. */
-export function pullRequestDetail(pr: WebPullRequest): string {
+function pullRequestDetail(pr: WebPullRequest): string {
   const label = pullRequestLabel(pr);
   const named = pr.title ? i18n.t("tasks:subsession.pullRequest.titled", { label, title: pr.title }) : label;
   return pr.additions !== undefined && pr.deletions !== undefined

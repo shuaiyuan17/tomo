@@ -3,10 +3,10 @@ import { isAbsolute, join, resolve } from "node:path";
 import { z } from "zod";
 import { isRecord } from "./is-record.js";
 
-export const ANTHROPIC_AUTH_METHODS = ["subscription", "api-key"] as const;
+const ANTHROPIC_AUTH_METHODS = ["subscription", "api-key"] as const;
 
 export type AnthropicAuthMethod = typeof ANTHROPIC_AUTH_METHODS[number];
-export type AnthropicApiKeySource = "environment" | "config" | null;
+type AnthropicApiKeySource = "environment" | "config" | null;
 
 const profile = z.object({
   name: z.string().trim().min(1).max(32).regex(/^[\p{L}\p{N}][\p{L}\p{N} _.-]*$/u),

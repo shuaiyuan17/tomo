@@ -16,11 +16,10 @@ import type { SessionEntry, SessionRegistry } from "./types.js";
  */
 
 /**
- * Registry critical sections are a read, an in-memory edit and an atomic write
- * — sub-millisecond. Two seconds is already far beyond any honest contention;
- * past that the holder is wedged, and waiting longer just blocks an inbound
- * message. A lock still held after 30s whose owner cannot be proven alive is
- * reclaimed (see src/file-lock.ts).
+ * A registry critical section (read, edit, atomic write) takes well under a
+ * millisecond, so a wait past two seconds means the holder is wedged, and
+ * waiting longer only blocks an inbound message. A lock held past 30 s whose
+ * owner cannot be proven alive is reclaimed (src/file-lock.ts).
  */
 export const REGISTRY_LOCK_OPTIONS: FileLockOptions = { timeoutMs: 2_000 };
 
@@ -31,7 +30,7 @@ export function registryFilePath(dir: string): string {
 
 /** Parse registry file text; `ok: false` for anything that is not one.
  *  `requireSessions` (the backup): a file without a `sessions` array is not a
- *  usable copy — recovering from `{}` would replace every link with none. */
+ *  usable copy, since recovering from `{}` would replace every link with none. */
 function parseRegistryText(
   text: string,
   opts?: { requireSessions?: boolean },
@@ -57,13 +56,12 @@ function parseRegistryText(
 /**
  * Whether a backup entry is safe to compare with the registry or restore over
  * it. Two tiers, so an entry from an older registry still restores:
- *  - what decides which link exists and whether it is active is REQUIRED:
- *    `channelKey`, `sdkSessionId`, and `unlinkedAt`/`expiresAt` present as a
- *    number or null (lookups test `unlinkedAt === null`, so an absent one
- *    would restore a link nothing can find);
- *  - bookkeeping the store already tolerates missing (`stats`, which
- *    `updateStats` initialises; the timestamps) is type-checked only when
- *    present.
+ *  - required: what decides which link exists and whether it is active
+ *    (`channelKey`, `sdkSessionId`, and `unlinkedAt`/`expiresAt` as a number or
+ *    null; lookups test `unlinkedAt === null`, so an absent one would restore a
+ *    link nothing can find);
+ *  - type-checked only when present: bookkeeping the store tolerates missing
+ *    (`stats`, the timestamps).
  * Anything else refuses recovery.
  */
 function isRestorableEntry(e: unknown): boolean {
@@ -83,7 +81,7 @@ function isRestorableEntry(e: unknown): boolean {
 }
 
 /** An entry with something to lose: a session id, linked or parked. */
-export function holdsLink(e: SessionEntry): boolean {
+function holdsLink(e: SessionEntry): boolean {
   return !!e.sdkSessionId || hasParkedLinks(e);
 }
 
@@ -92,8 +90,8 @@ export function holdsLink(e: SessionEntry): boolean {
 function registryLinkSignature(entries: SessionEntry[]): string {
   return JSON.stringify(entries
     .map((e) => [e.channelKey, e.sdkSessionId, e.unlinkedAt, e.expiresAt, e.migratedFrom ?? null, e.runtime === undefined ? null : [e.runtime as unknown],
-      // Appended only when present, so an entry that never switched signs as
-      // before. With the seq: it is where the parked session is told from.
+      // Only when present, so an entry that never switched signs without it.
+      // The seq is included: it is where the parked session is told from.
       ...(hasParkedLinks(e)
         ? [Object.entries(e.parked as Record<string, { id?: unknown; seenSeq?: unknown }>).map(([runtime, link]) => [runtime, link?.id ?? null, link?.seenSeq ?? null]).sort()]
         : [])])
@@ -119,13 +117,13 @@ function sameRegistryFile(a: RegistryFileIdentity | null, b: RegistryFileIdentit
 }
 
 /**
- * The registry file exists but could not be turned into a session list — a
- * JSON parse failure, a transient `EMFILE`/`EIO`, a half-restored file. Carries
- * the underlying error as `cause`.
+ * The registry file exists but could not be turned into a session list (a
+ * parse failure, a transient `EMFILE`/`EIO`, a half-restored file). The
+ * underlying error is the `cause`.
  *
- * Thrown by `saveRegistry()` rather than by the read: the read keeps serving
- * the last state we successfully loaded, which is strictly better than `[]`,
- * but nothing may be persisted from it until the file can be read again.
+ * Thrown by `save()` and the link guards, not by the read: reads keep serving
+ * the last good state, but nothing is persisted from it until the file reads
+ * again.
  */
 export class SessionRegistryReadError extends Error {
   readonly path: string;
@@ -140,56 +138,49 @@ export class SessionRegistryFile {
   /** The registry entries as last read (or as changed inside `mutate`). */
   entries: SessionEntry[] = [];
   /**
-   * Set when the last load failed. While it is set the in-memory registry is
-   * the last good state (or the empty initial one, if we have never had a good
-   * read) and MUST NOT be written back: every mutator is load() then
-   * save(), so persisting here is what turned one unreadable instant
-   * into a permanently empty registry — every session→SDK-session link gone,
-   * every JSONL orphaned beyond the reach of cleanupExpired. Cleared by the
-   * next successful load.
+   * Set when the last load failed, cleared by the next good one. While set,
+   * `entries` is the last good state (or empty, if there never was one) and
+   * must not be written back: saving it would turn one unreadable moment into
+   * a registry that has lost its links, orphaning every transcript beyond the
+   * reach of cleanupExpired.
    */
   loadError: SessionRegistryReadError | null = null;
   /** The failure is logged once per failure streak, not once per mutator. */
   private loadErrorLogged = false;
-  /** Ditto for "this read is answering from stale state" and for deferred
-   *  bookkeeping writes — one line each per streak, not one per call. */
+  /** Likewise for reads answered from stale state and for deferred
+   *  bookkeeping writes. */
   private registryStaleReadLogged = false;
   private registryDeferredWriteLogged = false;
-  /** A bookkeeping SAVE failed (ENOSPC, EROFS, EACCES on the directory…):
-   *  logged once per streak, cleared by the next successful save. */
+  /** A bookkeeping save failed (ENOSPC, EROFS, EACCES): logged once per
+   *  streak, cleared by the next successful save. */
   private registryWriteErrorLogged = false;
-  /** Ditto for a bookkeeping write skipped because the registry lock was held
-   *  by another process for the whole wait budget. */
+  /** Likewise for a bookkeeping write skipped because another process held the
+   *  registry lock for the whole wait. */
   private registryLockErrorLogged = false;
   /**
-   * A bookkeeping change is applied in memory but not on disk (the save failed
-   * — ENOSPC, EROFS, EACCES). While this is set, the forced re-read that
-   * `mutate` normally does is suppressed: it would discard the very
-   * change we are holding for the next attempt. Cleared by the next successful
-   * save, which is what publishes it.
+   * A bookkeeping change is in memory but not on disk (its save failed). While
+   * set, `mutate` skips its forced re-read, which would discard the change; the
+   * next successful save publishes it and clears this.
    */
   dirty = false;
-  // Identity of the registry file as of the last read/write. load() is
-  // called on nearly every store operation to pick up external changes
-  // (e.g. `tomo sessions clear`); the check lets those calls skip the full
-  // read+parse when the file hasn't changed since we last touched it. Every
-  // writer publishes by atomic rename, so each write is a NEW inode: comparing
-  // device+inode (plus size and nanosecond mtime/ctime) sees a same-size write
-  // inside one mtime tick, which an mtime/size check could not. It is only
-  // ever recorded for a file this process read, or wrote while holding the
-  // lock, so it never vouches for another process's write.
+  // Identity of the registry file as of the last read or write, so the load()
+  // on nearly every store operation can skip the read and parse when the file
+  // is unchanged. Every writer publishes by atomic rename (a new inode), so
+  // device+inode plus size and ns mtime/ctime catch a same-size write within
+  // one mtime tick. Recorded only for a file this process read, or wrote under
+  // the lock, so it never vouches for another process's write.
   private registryStat: RegistryFileIdentity | null = null;
   /** One warn per streak for a `_sessions.json.bak` write that failed. */
   private registryBackupErrorLogged = false;
   /** One warn for an old `_sdk_sessions.json` that could not be migrated. */
   private oldFormatMigrationErrorLogged = false;
-  /** A link change this process made (or tried) that `.bak` may not hold yet:
-   *  set before every link mutator, cleared by a successful backup write, and
-   *  retried after any later save — so one failed backup write does not leave
-   *  the backup behind until the next link change. */
+  /** `.bak` may not hold a link change this process made or tried. Set before
+   *  every link mutator, cleared by a successful backup write, and retried
+   *  after any later save, so one failed backup write does not leave the
+   *  backup behind until the next link change. */
   private registryBackupStale = false;
-  /** Successful registry saves this process has made; lets a link mutator
-   *  tell whether it actually changed the file before refreshing the backup. */
+  /** Successful saves by this process; tells a link mutator whether it changed
+   *  the file before it refreshes the backup. */
   private registrySaveCount = 0;
 
   constructor(
@@ -210,36 +201,25 @@ export class SessionRegistryFile {
   /**
    * Run one registry read-modify-write: lock, re-read, guard, mutate, save.
    *
-   * Every mutator goes through here, because "load, change it in memory, write
-   * the whole snapshot back" is a read-modify-write with no concurrency control
-   * of its own, and this registry has short-lived writers (`tomo sessions
-   * clear`, the identity migration in `tomo config`) racing a daemon that
-   * writes on every inbound message. The daemon loading the file, the CLI
-   * clearing an SDK link, and the daemon then publishing its earlier snapshot
-   * restores the link the CLI just cleared — a lost update no atomic rename can
-   * prevent, since both writes are individually atomic.
+   * Every mutator goes through here. Short-lived writers (`tomo sessions
+   * clear`, `tomo config`) race a daemon that writes on every message, and a
+   * snapshot published from before another process's write undoes it (a lost
+   * update no atomic rename prevents). The lock excludes other processes for
+   * the whole cycle, and the read inside it is forced past the stat cache, so
+   * what is published is the file as read under the lock (a hand edit in place
+   * could fool the cache).
    *
-   * Two things close it. The lock keeps any other process out of its own
-   * read-modify-write for the whole cycle. And the read inside is FORCED past
-   * the stat cache, so the snapshot we publish is the file as read under the
-   * lock, never one the cache vouches for. The cache's identity check (see
-   * `registryStat`) assumes every writer publishes by rename; a write in place
-   * (a hand edit) that keeps the inode and size, on a filesystem with coarse
-   * timestamps, would pass it. One parse per locked write does not depend on
-   * that.
-   *
-   * The mode is the existing split, extended to cover a lock we could not take:
-   * - `"link"` — changes WHICH SDK session a key resolves to. Throws
+   * Modes, which also govern a lock that cannot be taken:
+   * - `"link"` changes which SDK session a key resolves to. Throws
    *   (`SessionRegistryReadError`, `FileLockTimeoutError`) before touching
-   *   anything, because inventing a link orphans a JSONL for good.
-   * - `"bookkeeping"` — stats, timestamps, titles, participants, reply target.
-   *   Logs and skips, never throws: these sit on the inbound and
-   *   turn-completion paths where a throw drops a message or fails a good turn.
+   *   anything: an invented link orphans a JSONL for good.
+   * - `"bookkeeping"` (stats, timestamps, titles, participants, reply target)
+   *   logs and skips, never throws: it runs where a throw drops a message or
+   *   fails a good turn.
    *
-   * Re-entrant: `setSdkSessionId` calls `clearSdkSessionId`, and every
-   * `save` takes the same lock. The nested frames skip the forced
-   * re-read — the outer frame already did it, and re-reading would discard the
-   * mutation the outer frame is in the middle of making.
+   * Re-entrant (`setSdkSessionId` calls `clearSdkSessionId`; `save` takes the
+   * same lock). Nested frames skip the forced re-read, which would discard the
+   * outer frame's mutation in progress.
    */
   mutate<T>(op: string, mode: "link" | "bookkeeping", fn: () => T): T | undefined {
     if (this.readOnly) throw new Error("Read-only session store");
@@ -247,12 +227,8 @@ export class SessionRegistryFile {
     const nested = isFileLockHeldSync(this.lockPath);
     const body = (): T | undefined => {
       if (!nested && !this.dirty) {
-        // Force a real read: the stat cache exists to skip re-parsing a file
-        // nothing has touched, and what we publish must not rest on its
-        // assumption that every writer replaces the file by rename (see
-        // above). Skipped while we are holding a change that could
-        // not be saved yet — re-reading would drop it, and the next successful
-        // save is what publishes it.
+        // Force a real read past the stat cache. Not while holding an unsaved
+        // change (`dirty`): re-reading would drop it.
         this.registryStat = null;
       }
       this.load();
@@ -264,22 +240,19 @@ export class SessionRegistryFile {
       try {
         result = fn();
       } catch (err) {
-        // A link change that threw (its save failed: ENOSPC, EROFS) reported
-        // failure, so it must not survive in memory: the fast paths
-        // (`cachedActiveEntry`) trust memory whenever the file's identity still
-        // matches, and that unsaved state is not the file. Drop it by
-        // re-reading. Unsaved bookkeeping (`dirty`) is kept, as
-        // before: it is meant to ride the next successful save.
+        // A link change that threw reported failure, so it must not survive in
+        // memory: the fast paths (`cachedActiveEntry`) trust memory while the
+        // file's identity matches. Re-read to drop it. Unsaved bookkeeping
+        // (`dirty`) is kept for the next save.
         if (strict && !this.dirty) {
           this.registryStat = null;
           this.load();
         }
         throw err;
       }
-      // After a save (the outermost frame only), refresh the backup the next
-      // start recovers from if the registry is found 0-byte or corrupt —
-      // whenever a link change is not in it yet, including one whose own
-      // backup write (or save) failed earlier.
+      // After a save, in the outermost frame, refresh the backup whenever it
+      // may lack a link change (including one whose backup write failed
+      // earlier).
       if (!nested && this.registryBackupStale && this.registrySaveCount !== savesBefore) this.writeRegistryBackup(op);
       return result;
     };
@@ -292,7 +265,7 @@ export class SessionRegistryFile {
         return body();
       }, this.lockOptions);
     } catch (err) {
-      // Anything `fn` itself threw keeps its existing meaning.
+      // Anything thrown inside the lock propagates as is.
       if (entered) throw err;
       if (err instanceof FileLockTimeoutError) {
         if (strict) throw err;
@@ -302,12 +275,11 @@ export class SessionRegistryFile {
         );
         return undefined;
       }
-      // The lock could not be CREATED (EACCES/EROFS on the sessions directory,
-      // something occupying the lock path). Degrade to an unlocked cycle rather
-      // than refusing: the lock lives beside the registry, so a directory that
-      // will not take the lock will not take the atomic write's temp file
-      // either — the save fails the same way it did before this lock existed,
-      // and bookkeeping keeps its change in memory for the next attempt.
+      // The lock could not be created (EACCES/EROFS on the directory, something
+      // occupying the lock path). Run unlocked rather than refuse: a directory
+      // that will not take the lock will not take the atomic write's temp file
+      // either, so the save fails with the real reason, and bookkeeping keeps
+      // its change for the next attempt.
       this.noteRegistryLockFailure(
         op, err,
         "Session-registry write proceeding without exclusion: the lock could not be created",
@@ -326,10 +298,8 @@ export class SessionRegistryFile {
   load(): void {
     const file = this.path;
 
-    // "No file at all" and "file we cannot read" are different states, and
-    // conflating them is the whole bug: only the first one legitimately means
-    // there are no sessions. statSync's own errors have to be split the same
-    // way — an EACCES on the directory is not an absent registry.
+    // Only ENOENT means there are no sessions; any other stat error (EACCES on
+    // the directory) is a failed load.
     let stat: RegistryFileIdentity | null;
     try {
       stat = registryFileIdentity(statSync(file, { bigint: true }));
@@ -342,31 +312,23 @@ export class SessionRegistryFile {
     }
 
     if (!stat) {
-      // Legitimately empty: a fresh install, or a file removed by hand. This is
-      // a successful load, so it clears any earlier failure.
+      // Legitimately empty (a fresh install, or removed by hand): a successful
+      // load.
       this.clearRegistryLoadError();
       this.registryStat = null;
-      // Migrate from old _sdk_sessions.json if it exists
       if (!this.readOnly) this.migrateOldFormat();
       return;
     }
     if (stat.size === 0n) {
-      // A zero-byte registry is ambiguous, and JSON.parse("") throws — so
-      // without this it would be a permanent refusal with no way to self-heal.
-      // The usual cause is a crash or power loss right after a write that was
-      // not on disk yet:
-      //  - holding entries: something truncated a real registry under a
-      //    running process, and reading it as empty is exactly the loss this
-      //    class exists to prevent. Refuse.
-      //  - holding nothing, `.bak` usable: a restart after that power loss.
-      //    Recover the links from the backup.
-      //  - holding nothing, but this directory has history (a `.bak` we could
-      //    not use, or transcripts): NOT a fresh install. Reading it as empty
-      //    would let the next save drop every session→SDK-session link. Refuse.
-      //  - holding nothing, no history: an interrupted first write on a fresh
-      //    install. Reading it as empty loses nothing.
-      // Recovery from a refusing case is to delete the file — that reads as
-      // ENOENT, i.e. legitimately empty.
+      // A zero-byte registry is ambiguous; the usual cause is a crash or power
+      // loss right after a write.
+      //  - holding entries: a real registry was truncated under a running
+      //    process. Refuse.
+      //  - holding nothing, `.bak` usable: a restart after that crash. Recover.
+      //  - holding nothing, the directory has history (an unusable `.bak`, or
+      //    transcripts): not a fresh install. Refuse.
+      //  - holding nothing, no history: an interrupted first write. Empty.
+      // To get out of a refusal, delete the file: ENOENT reads as empty.
       if (this.entries.length > 0) {
         this.onRegistryLoadFailure(
           new Error(`registry file is 0 bytes while ${this.entries.length} session(s) are held in memory`),
@@ -385,8 +347,8 @@ export class SessionRegistryFile {
       this.clearRegistryLoadError();
       return;
     }
-    // Skip the stat cache while we are in a failed state: the point of every
-    // subsequent call is to find out whether the file has become readable.
+    // No stat cache while failed: each call is to find out whether the file
+    // reads again.
     if (this.loadError === null && sameRegistryFile(this.registryStat, stat)) {
       return;
     }
@@ -394,17 +356,16 @@ export class SessionRegistryFile {
     try {
       text = readFileSync(file, "utf-8");
     } catch (err) {
-      // An I/O failure (EIO, EMFILE, EACCES) says nothing about the content:
-      // refuse, never recover over it.
+      // An I/O failure says nothing about the content: refuse, never recover
+      // over it.
       this.onRegistryLoadFailure(err);
       return;
     }
     const parsed = parseRegistryText(text);
     if (!parsed.ok) {
-      // Content that is not a registry. A process that has not had a good read
-      // yet (a start after a crash) recovers from the backup; one that has
-      // keeps refusing, so an operator editing the file is never overwritten
-      // under them.
+      // Not a registry. A process with no entries yet (a start after a crash)
+      // recovers from the backup; one holding entries keeps refusing, so an
+      // operator editing the file is never overwritten.
       if (this.entries.length === 0 && this.recoverRegistryFromBackup("registry file is corrupt")) return;
       this.onRegistryLoadFailure(parsed.err);
       return;
@@ -436,11 +397,10 @@ export class SessionRegistryFile {
   /**
    * Replace a 0-byte or corrupt registry with `_sessions.json.bak`, the copy
    * written after every link change. Only called while this process holds no
-   * entries. The bad file is kept as `_sessions.json.corrupt-<ts>`, never
-   * deleted. Returns false (and changes nothing) when there is no usable
-   * backup, or when the lock cannot be taken — the caller then refuses as
-   * before. A read-only store (the web process) never recovers: it fails
-   * closed, and the daemon's next start does the recovery.
+   * entries. The bad file is kept as `_sessions.json.corrupt-<ts>`. Returns
+   * false, changing nothing, when there is no usable backup or the lock cannot
+   * be taken; the caller then refuses. A read-only store (the web process)
+   * never recovers: it fails closed and leaves recovery to the daemon.
    */
   private recoverRegistryFromBackup(reason: string): boolean {
     if (this.readOnly) return false;
@@ -476,13 +436,11 @@ export class SessionRegistryFile {
           return true;
         }
 
-        // Keep the bad file under a second name, never rename it away: the
-        // primary path must exist until the recovered registry replaces it. A
-        // missing `_sessions.json` reads as a legitimately empty registry, so a
-        // failed write (ENOSPC) or a crash between a rename and the write would
-        // turn into "start empty", and the next link save would overwrite the
-        // backup. A hard link costs no space; the atomic write below then swaps
-        // a new inode in at the primary path and the link keeps the old one.
+        // Give the bad file a second name; never rename it away. A missing
+        // `_sessions.json` reads as empty, so a failed write or a crash after a
+        // rename would start empty and the next link save would overwrite the
+        // backup. The atomic write below swaps a new inode in at the primary
+        // path, and the hard link keeps the old one.
         const aside = `${file}.corrupt-${new Date().toISOString().replace(/[:.]/g, "-")}`;
         let asideMade = false;
         try {
@@ -496,7 +454,7 @@ export class SessionRegistryFile {
           writeJsonAtomicSync(file, { version: 1, sessions: parsed.sessions } satisfies SessionRegistry, { fsync: true });
         } catch (err) {
           // The bad file is still at the primary path, so the next load retries
-          // or refuses; drop the extra name so retries do not pile copies up.
+          // or refuses; drop the extra name so retries do not pile up copies.
           if (asideMade) { try { unlinkSync(aside); } catch { /* best effort */ } }
           throw err;
         }
@@ -533,22 +491,21 @@ export class SessionRegistryFile {
     }
   }
 
-  /** At start, (re)write the backup when it is missing or does not hold the
-   *  registry's links — a registry from before backups existed, or a backup
-   *  left behind by a write that failed in a process that has since exited.
-   *  Only when the registry holds a link: metadata-only stubs have nothing to
-   *  lose. A backup that differs only in stats/titles is left alone. */
+  /** At start, rewrite the backup when it is missing or does not hold the
+   *  registry's links (e.g. a backup write failed in a process that has since
+   *  exited). Only when the registry holds a link; a backup that differs only
+   *  in stats or titles is left alone. */
   seedBackup(): void {
     try {
       if (this.loadError !== null || !this.entries.some(holdsLink)) return;
       if (this.registryBackupHoldsLinks()) return;
-      // Behind from here until a backup write succeeds: if this attempt fails
-      // (or cannot take the lock), the next save of any kind retries it.
+      // Stale until a backup write succeeds; if this attempt fails, the next
+      // save of any kind retries it.
       this.registryBackupStale = true;
       withFileLockSync(this.lockPath, () => {
-        // Re-check under the lock, against a fresh read: the primary is always
-        // written before the backup, so a fresh good primary is never older
-        // than the backup and rewriting from it cannot lose a link.
+        // Re-check against a fresh read under the lock. The primary is always
+        // written before the backup, so it is never older and rewriting the
+        // backup from it cannot lose a link.
         this.registryStat = null;
         this.load();
         if (this.loadError !== null || !this.entries.some(holdsLink)) return;
@@ -556,7 +513,7 @@ export class SessionRegistryFile {
         this.writeRegistryBackup("seed");
       }, this.lockOptions);
     } catch (err) {
-      // Runs from the constructor: never let it stop the store starting.
+      // Runs from the constructor: must not stop the store starting.
       log.debug({ err }, "Skipped seeding the session registry backup");
     }
   }
@@ -570,10 +527,8 @@ export class SessionRegistryFile {
   }
 
   /**
-   * Record that the registry could not be read. Deliberately leaves
-   * `this.entries` and `this.registryStat` alone: the last state we
-   * successfully loaded is the best information we have, and resetting to `[]`
-   * is exactly what the next save() would have made permanent.
+   * Record that the registry could not be read. `entries` and `registryStat`
+   * stay as they are: the last good state is the best information there is.
    */
   private onRegistryLoadFailure(err: unknown): void {
     this.loadError = new SessionRegistryReadError(this.path, err);
@@ -588,35 +543,22 @@ export class SessionRegistryFile {
   }
 
   /**
-   * Guard for a mutator that changes WHICH SDK session a key resolves to
-   * (`setSdkSessionId`, `replaceSdkSessionId`, `clearSdkSessionId`,
-   * `retireSdkSessionId`, `migrateSessionKey`). Throws before anything is
-   * mutated in memory.
-   *
-   * These are hard refusals because getting them wrong is the data loss this
-   * class is guarding against: a link silently rewritten from a registry we
-   * could not read orphans a JSONL for good. A caller that cannot relink is
-   * better off failing loudly than continuing against a link it invented.
+   * Guard for a link mutator (changes which SDK session a key resolves to).
+   * Throws before anything is mutated: a link rewritten from a registry that
+   * could not be read orphans a JSONL for good.
    */
   assertLoaded(): void {
     if (this.loadError !== null) throw this.loadError;
   }
 
   /**
-   * Guard for a bookkeeping mutator (e.g. stats, timestamps, chat titles,
-   * participants, reply target). Returns false when the registry is
+   * Guard for a bookkeeping mutator. Returns false when the registry is
    * unreadable, and the caller returns without touching memory or disk.
    *
-   * These must NEVER throw. They sit on the inbound and turn-completion paths
-   * — `addParticipant` runs before the message is appended to the transcript,
-   * `updateStats` runs after the model has already produced its answer — and
-   * a throw there drops an inbound message or fails a turn that actually
-   * succeeded. A permanently unreadable registry would otherwise mean every
-   * message fails, which is a far worse outage than stats going stale.
-   *
-   * Returning false (rather than mutating and hoping) also keeps memory and
-   * disk consistent: a mutation applied but not persisted is a lie that the
-   * next reader would act on.
+   * Never throws: `addParticipant` runs before the message is appended and
+   * `updateStats` after the model answered, so a throw would drop a message or
+   * fail a good turn. Skipping, rather than mutating in memory only, keeps
+   * memory and disk consistent.
    */
   private canWrite(op: string): boolean {
     if (this.loadError === null) return true;
@@ -631,16 +573,10 @@ export class SessionRegistryFile {
   }
 
   /**
-   * Persist a bookkeeping change without letting ANY failure escape.
-   *
-   * The read-failure refusal is the expected case and is reported through
-   * `canWrite` (once per streak). A genuine write error — ENOSPC,
-   * EROFS, EACCES on the sessions directory — is not hidden either: it is
-   * logged at error level, once per streak, with the cause. But it must not
-   * propagate. `updateStats` runs after the model has already answered, and
-   * `addParticipant` runs before an inbound message is appended: a throw there
-   * fails a turn that succeeded or drops a message over a stat line. The
-   * in-memory state keeps the change; the next successful save publishes it.
+   * Persist a bookkeeping change; no failure escapes (see `canWrite`). A read
+   * failure is reported through `canWrite`; a write error (ENOSPC, EROFS,
+   * EACCES) is logged at error level once per streak, and the change stays in
+   * memory (`dirty`) for the next successful save.
    */
   saveBestEffort(op: string): void {
     try {
@@ -650,7 +586,6 @@ export class SessionRegistryFile {
         this.canWrite(op);
         return;
       }
-      // The change lives on in memory only — see `dirty`.
       this.dirty = true;
       if (!this.registryWriteErrorLogged) {
         this.registryWriteErrorLogged = true;
@@ -683,26 +618,19 @@ export class SessionRegistryFile {
   }
 
   save(): void {
-    // fsynced: a rename the disk never saw leaves a 0-byte file after power
-    // loss, and this file holds every session→SDK-session link.
-    //
-    // Refuse to publish state we could not read. Loud beats silent here: the
-    // alternative is writing `{version:1,sessions:[]}` over a file that still
-    // holds every session→SDK-session link, which is unrecoverable and, as
-    // shipped, had no log line at all.
+    // Never publish state that could not be read: it would overwrite a file
+    // that still holds every link. Writes are fsynced, since a rename the disk
+    // never saw leaves a 0-byte file after power loss.
     if (this.loadError !== null) throw this.loadError;
     const data: SessionRegistry = { version: 1, sessions: this.entries };
-    // Normally a re-entry (mutate already holds it), so this costs
-    // nothing; it is here so that no path can publish the registry without the
-    // lock — `migrateOldFormat` saves straight out of `load`. A lock
-    // that cannot be created falls through to the bare write, which then
-    // reports the real reason the directory is unusable.
+    // Usually a re-entry (mutate holds the lock); here so no path publishes
+    // without it (`migrateOldFormat` saves straight out of `load`). A lock that
+    // cannot be created falls through to the bare write, which then reports
+    // why the directory is unusable.
     let written = false;
-    // Record our own write's identity so the next load() doesn't
-    // re-read what we just wrote — taken INSIDE the lock, right after the
-    // rename: once the lock is released (the outermost frame here, as from
-    // `migrateOldFormat`) another process may publish, and a stat taken then
-    // would vouch for ITS file while memory still holds ours.
+    // Our own write's identity, so the next load() skips re-reading it. Taken
+    // inside the lock: after release another process may publish, and a later
+    // stat would vouch for its file while memory holds ours.
     let ownStat: RegistryFileIdentity | null = null;
     try {
       withFileLockSync(this.lockPath, () => {
@@ -711,12 +639,12 @@ export class SessionRegistryFile {
         ownStat = this.statRegistry();
       }, this.lockOptions);
     } catch (err) {
-      // Past the lock: the write itself failed, and that is the caller's news.
+      // The write itself failed: the caller's to handle.
       if (written) throw err;
       // A live holder is a refusal, not a reason to publish anyway.
       if (err instanceof FileLockTimeoutError) throw err;
-      // No exclusion: nothing guarantees the file is still ours by the time
-      // we stat it, so do not cache an identity — the next load re-reads.
+      // Unlocked: the file may not be ours by the time we stat it, so cache no
+      // identity and let the next load re-read.
       writeJsonAtomicSync(this.path, data, { fsync: true });
     }
     this.dirty = false;
@@ -736,24 +664,19 @@ export class SessionRegistryFile {
     }
   }
 
-  /** Migrate from the old simple key→value format */
+  /** Migrate the old key→value `_sdk_sessions.json`. */
   private migrateOldFormat(): void {
     const oldFile = join(this.dir, "_sdk_sessions.json");
     if (!existsSync(oldFile)) return;
 
-    // Idempotent, because a failed save leaves the migrated entries in memory
-    // (whichever save succeeds first publishes them) and the next load comes
-    // back here. A link is a duplicate when the registry already has an entry
-    // for the key with that id (active or not: a retired one stays retired) or
-    // any active entry for the key (one active entry per key).
+    // Idempotent: a failed save leaves the entries in memory and the next load
+    // comes back here. A link is a duplicate when the key already has an entry
+    // with that id (active or retired) or any active entry.
     //
-    // The old file is unlinked only after a save of this path succeeded. If a
-    // later mutation's save published the entries instead, `_sessions.json`
-    // exists and this is never called again, so the old file stays behind.
-    // The store never reads it again, but the archive image strip
-    // (archive-image-strip.ts: the daily sweep and `tomo sessions
-    // strip-images`) refuses to run while it exists. That is safe, and
-    // deleting the file by hand ends it.
+    // The old file is unlinked only after this path's own save. If another
+    // mutation's save published the entries first, this never runs again and
+    // the file stays: the store ignores it, but the archive image strip refuses
+    // to run while it exists. Deleting it by hand ends that.
     try {
       const data = JSON.parse(readFileSync(oldFile, "utf-8")) as Record<string, unknown>;
       const now = Date.now();

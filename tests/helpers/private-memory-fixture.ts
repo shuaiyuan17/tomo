@@ -24,7 +24,7 @@ import { CORPUS_TREE, type CorpusCase, type CorpusPaths } from "./private-memory
 const realFs = createRequire(import.meta.url)("node:fs") as typeof import("node:fs");
 
 export const GROUP = "telegram:-100123456";
-export const DM = "dm:owner";
+const DM = "dm:owner";
 
 // ---------------------------------------------------------------------------
 // The fixture root
@@ -107,7 +107,7 @@ export function releaseFixtureRoot(fx: FixtureRoot): void {
 // The fixture tree
 // ---------------------------------------------------------------------------
 
-export function writeFixtureFile(file: string, body = "made-up content\n"): void {
+function writeFixtureFile(file: string, body = "made-up content\n"): void {
   realFs.mkdirSync(dirname(file), { recursive: true });
   realFs.writeFileSync(file, body);
 }
@@ -194,9 +194,9 @@ export function makeFixtureTree(fx: FixtureRoot, ownGroupDir: string): FixtureTr
 // Scenarios: one guard each, built the way a live session builds its own
 // ---------------------------------------------------------------------------
 
-export type Bar = "group-session" | "summoned-turn";
-export interface SandboxEntry { extraRead: string[]; extraWrite: string[]; unsandboxed: boolean }
-export type Sandbox = (opts: { once: boolean }) => { groups: Record<string, SandboxEntry> } | undefined;
+type Bar = "group-session" | "summoned-turn";
+interface SandboxEntry { extraRead: string[]; extraWrite: string[]; unsandboxed: boolean }
+type Sandbox = (opts: { once: boolean }) => { groups: Record<string, SandboxEntry> } | undefined;
 
 export interface Scenario {
   name: string;

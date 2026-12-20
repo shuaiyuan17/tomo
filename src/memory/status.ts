@@ -36,7 +36,7 @@ export const MEMORY_STATUS_DAYS = 14;
 /** A last complete outside-edit scan older than this is flagged. */
 const OUTSIDE_SCAN_STALE_DAYS = 2;
 /** The owner's corrections are counted over this many days. */
-export const MEMORY_CORRECTION_DAYS = 30;
+const MEMORY_CORRECTION_DAYS = 30;
 const MEMORY_STATUS_WEEKS = 3;
 /** Enough of a file's top for its frontmatter (the prompt's list reads the same). */
 const DESCRIPTION_HEAD_BYTES = 16 * 1024;

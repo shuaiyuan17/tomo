@@ -328,7 +328,7 @@ function walk(
 
 /** pino's default censor, reused so shallow (`redact.paths`) and deep (the
  *  `formatters.log` hook) redaction are indistinguishable in the output. */
-export const LOG_CENSOR = "[Redacted]";
+const LOG_CENSOR = "[Redacted]";
 
 const LOG_WALK: WalkOptions = { censor: () => LOG_CENSOR, scrubStrings: true };
 

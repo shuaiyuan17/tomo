@@ -5,7 +5,7 @@ import { ownerT } from "../i18n/index.js";
 import { getSubscriptionProfileMonitor, type SubscriptionProfile, type SubscriptionProfileMonitor } from "./subscription-profiles.js";
 
 // Tests (and old mocked configs) may omit the section: both flags are off unless set.
-export function subscriptionProfilesEnabled(): boolean { return (config as { experimental?: Partial<TomoConfig["experimental"]> }).experimental?.subscriptionProfiles === true; }
+function subscriptionProfilesEnabled(): boolean { return (config as { experimental?: Partial<TomoConfig["experimental"]> }).experimental?.subscriptionProfiles === true; }
 export function subscriptionFailoverEnabled(): boolean { return (config as { experimental?: Partial<TomoConfig["experimental"]> }).experimental?.subscriptionFailover === true; }
 
 export function profileMonitorForModel(_model?: string): SubscriptionProfileMonitor | undefined {

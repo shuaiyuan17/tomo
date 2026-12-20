@@ -22,7 +22,7 @@ export interface BackupRun {
 
 /** Collects what `confirm()` writes, so the prompt does not land in the
  *  middle of `npm test`'s own output. */
-export function promptSink(): { stream: NodeJS.WritableStream; text: () => string } {
+function promptSink(): { stream: NodeJS.WritableStream; text: () => string } {
   let text = "";
   const stream = { write: (chunk: string | Uint8Array) => { text += String(chunk); return true; } };
   return { stream: stream as unknown as NodeJS.WritableStream, text: () => text };

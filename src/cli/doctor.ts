@@ -26,7 +26,7 @@ import type { CustomSkillsCheck } from "../workspace/skill-check.js";
 import { opencodeEnabledInRawConfig, opencodeRuntimeStatus, type OpencodeRuntimeStatus } from "../runtime/opencode/install.js";
 
 /** `info`: something doctor cannot check by itself; not counted as a problem. */
-export type CheckStatus = "ok" | "info" | "warn" | "fail";
+type CheckStatus = "ok" | "info" | "warn" | "fail";
 
 export interface CheckResult {
   name: string;
@@ -39,7 +39,7 @@ export interface CheckResult {
   items?: CheckItem[];
 }
 
-export interface CheckItem {
+interface CheckItem {
   status: "ok" | "info" | "warn";
   text: string;
 }
@@ -277,7 +277,7 @@ const MCP_ENV_FIX = "Write the values into ~/.tomo/config.json (autostart does n
  * and for OAuth servers the stored sign-in. Entries config dropped are
  * named and left to the Config line. Null with nothing configured.
  */
-export function mcpCheck(env: DoctorEnv): CheckResult | null {
+function mcpCheck(env: DoctorEnv): CheckResult | null {
   const servers = Object.entries(env.mcpServers ?? {});
   const dropped = droppedMcpEntries(env.configIssues);
   if (servers.length === 0 && dropped === 0) return null;
@@ -354,7 +354,7 @@ function droppedMcpEntries(issues: readonly string[]): number {
 }
 
 /** Plugins: where each config.plugins entry resolves to, or why it does not. Null with none configured. */
-export function pluginsCheck(env: DoctorEnv): CheckResult | null {
+function pluginsCheck(env: DoctorEnv): CheckResult | null {
   const results = env.plugins?.() ?? [];
   if (results.length === 0) return null;
   const items: CheckItem[] = results.map((r): CheckItem => {
@@ -380,7 +380,7 @@ export function pluginsCheck(env: DoctorEnv): CheckResult | null {
 }
 
 /** Skills: how many of the owner's own there are, and which ones Claude Code will not read as written. */
-export function skillsCheck(env: DoctorEnv): CheckResult | null {
+function skillsCheck(env: DoctorEnv): CheckResult | null {
   const found = env.customSkills?.();
   if (!found) return null;
   if (found.kind === "unreadable") {

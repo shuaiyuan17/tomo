@@ -22,7 +22,7 @@ export type WaitingOn = "owner" | "external";
  * One message the task sent out: task_reply (kind reply or notify), task_ask, or the
  * harness's fallback (an owner-triggered turn that called none of them).
  */
-export interface SubsessionSentMessage {
+interface SubsessionSentMessage {
   at: number;
   kind: "notify" | "reply" | "ask" | "fallback";
   text: string;
@@ -145,7 +145,7 @@ export function lastInputSeq(record: SubsessionRecord): number {
 }
 
 /** One status change, kept on the record (the newest TRANSITION_LOG_KEEP). */
-export interface SubsessionTransition {
+interface SubsessionTransition {
   at: number;
   from: SubsessionStatus | null;
   to: SubsessionStatus;

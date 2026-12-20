@@ -23,15 +23,15 @@ import { writesTodoStore } from "../todo-store-guard.js";
 export const SUBSESSION_MEMORY_WRITE_DENIAL =
   "Sub-sessions don't write Tomo's memory or the workspace prompt files (memory/, SOUL.md, AGENT.md, IDENTITY.md, CONTINUITY.md) with file tools or the shell. A file under memory/projects/ can be written with memory_write or memory_append, if you have them; put anything else worth remembering in your task_finish report, and the main session decides what to keep. Reading them is fine.";
 
-export const PROTECTED_PROMPT_FILES = ["SOUL.md", "AGENT.md", "IDENTITY.md", "CONTINUITY.md"] as const;
+const PROTECTED_PROMPT_FILES = ["SOUL.md", "AGENT.md", "IDENTITY.md", "CONTINUITY.md"] as const;
 
 /** The paths a task session may not write. Exported for tests. */
-export function protectedRoots(workspaceDir: string): string[] {
+function protectedRoots(workspaceDir: string): string[] {
   return [join(workspaceDir, "memory"), ...PROTECTED_PROMPT_FILES.map((f) => join(workspaceDir, f))];
 }
 
 /** Would this call write memory or a prompt file? */
-export function writesMemory(call: ToolCall, ctx: { cwd: string; workspaceDir: string }): boolean {
+function writesMemory(call: ToolCall, ctx: { cwd: string; workspaceDir: string }): boolean {
   return protectedRoots(ctx.workspaceDir).some((root) => writesTodoStore(call, { cwd: ctx.cwd, todosDir: root }));
 }
 

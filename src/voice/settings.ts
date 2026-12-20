@@ -22,7 +22,7 @@ export type VoiceSettingsChange =
   | { ok: false; reason: "speech_unavailable" | "speech_preparing" | "unsupported_language" | "write_failed" };
 
 /** How long the page waits for the locale list (the first one builds the helper). */
-export const VOICE_LOCALES_WAIT_MS = 15_000;
+const VOICE_LOCALES_WAIT_MS = 15_000;
 
 export interface VoiceSettingsDeps {
   /** The live config object's voice section; `language` is updated in place after a write. */

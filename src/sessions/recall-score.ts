@@ -1,10 +1,9 @@
 /**
  * Scoring for transcript recall (`recall_conversation`).
  *
- * The search this replaces was one lowercase substring test per message, so a
- * query only matched when its words appeared together, in order, exactly as
- * typed. Here a query is cut into tokens, every message is scored by which
- * tokens it holds, and rare tokens count more than common ones.
+ * A query is cut into tokens, every message is scored by which tokens it
+ * holds, and rare tokens count more than common ones, so the query's words
+ * need not appear together or in order.
  *
  * No dependency and no dictionary. Text in scripts written without spaces
  * (Han, kana) is cut into overlapping two-character pieces; everything else is
@@ -30,14 +29,14 @@
 const FUNCTION_CHARS = new Set("的了是在和吗呢吧啊么");
 
 /** A message must reach this score to be kept. */
-export const RECALL_MIN_SCORE = 0.5;
+const RECALL_MIN_SCORE = 0.5;
 /** Added when the whole query appears verbatim in the message. */
-export const PHRASE_BONUS = 0.5;
+const PHRASE_BONUS = 0.5;
 /** A query with at least this many tokens needs `MIN_HITS_LONG_QUERY` hits. */
 const LONG_QUERY_TOKENS = 3;
 const MIN_HITS_LONG_QUERY = 2;
-/** Tokens kept per query. A query is meant to be a few words; a pasted
- *  paragraph must not turn every message into dozens of substring tests. */
+/** Tokens kept per query: a pasted paragraph must not turn every message into
+ *  dozens of substring tests. */
 const MAX_TOKENS_PER_QUERY = 32;
 /**
  * Rarity stops counting below one message in this many. Document counts of
@@ -47,10 +46,9 @@ const MAX_TOKENS_PER_QUERY = 32;
 const RARITY_CEILING = 1000;
 
 /**
- * How much of one message is scored: its first this many characters. The
- * scan's clock is read between messages, so the work one message can cost has
- * to be bounded on its own, and a message this long is a pasted log or file,
- * not conversation.
+ * How many leading characters of one message are scored. The scan's clock is
+ * read only between messages, so one message's cost must be bounded on its
+ * own; a message this long is a pasted log or file, not conversation.
  */
 export const RECALL_MAX_SCORED_CHARS = 100_000;
 
@@ -59,7 +57,7 @@ const WORD_CHAR = /[\p{L}\p{N}\p{M}]/u;
 /** One run of spaceless-script characters, or one run of other word characters. */
 const SEGMENT = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]+|(?:(?![\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}])[\p{L}\p{N}\p{M}])+/gu;
 
-export type RecallTokenKind =
+type RecallTokenKind =
   /** A word: matched whole, never inside a longer word. */
   | "word"
   /** A two-character piece (or a lone character) of a spaceless script: matched as a substring. */
@@ -123,11 +121,10 @@ function scoredPart(content: string): string {
 }
 
 /**
- * Rewrites `lowerIndexes` (positions in `text.toLowerCase()`) into the
- * positions in `text` of the characters they came from. The two differ when
- * lowercasing lengthens the string ("İ" becomes two code units), and the
- * excerpt is cut from the original at the position a token was found in the
- * lowercased copy. One walk over the text however many positions there are.
+ * Rewrites `lowerIndexes` (positions in `text.toLowerCase()`) in place into
+ * the positions in `text` they came from. They differ when lowercasing
+ * lengthens the string ("İ" becomes two code units), and the excerpt is cut
+ * from the original. One walk over the text for all positions.
  */
 function mapToOriginal(text: string, lowerIndexes: number[]): void {
   const order = lowerIndexes.map((_, i) => i).sort((a, b) => lowerIndexes[a] - lowerIndexes[b]);
@@ -145,8 +142,8 @@ function mapToOriginal(text: string, lowerIndexes: number[]): void {
 }
 
 /**
- * Cut one query into tokens. Exported for tests; `RecallScorer` is the caller.
- * Returns an empty list for a query with nothing to cut ("的", "a", "!!").
+ * Cut one query into tokens. Exported for tests. Empty for a query with
+ * nothing to cut ("的", "a", "!!").
  */
 export function tokenizeRecallQuery(query: string): RecallToken[] {
   const tokens: RecallToken[] = [];
@@ -193,9 +190,8 @@ export function findIn(haystack: string, needle: string, wholeWords: boolean): n
     const gluedBefore = guardStart && isWordChar(charBefore(haystack, at));
     const gluedAfter = guardEnd && isWordChar(charAt(haystack, end));
     if (!gluedBefore && !gluedAfter) return at;
-    // An occurrence that starts inside a word is followed by more that do,
-    // one place further along each: skip to the end of that word instead of
-    // stepping through it, which is quadratic on a long run of one character.
+    // An occurrence that starts inside a word: skip to that word's end, since
+    // stepping one place at a time is quadratic on a long run of one character.
     let next = at + 1;
     if (gluedBefore) {
       while (next < haystack.length && isWordChar(charAt(haystack, next))) next++;
@@ -224,7 +220,7 @@ interface Candidate<T> {
   phraseMask: number;
 }
 
-export interface RecallScoredHit<T> {
+interface RecallScoredHit<T> {
   item: T;
   /** 0..1 for the share of the query matched, up to 1.5 with the verbatim bonus. */
   score: number;

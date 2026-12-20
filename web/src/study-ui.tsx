@@ -25,7 +25,7 @@ const ERRORS: Record<string, "error.memory_not_found" | "error.memory_limit" | "
 };
 
 /** Default structured skeleton while a Study resource loads (delayed by `motion-wait` so quick reads never flash). */
-export function StudyListSkeleton({ rows = 3 }: { rows?: number }) {
+function StudyListSkeleton({ rows = 3 }: { rows?: number }) {
   const { t } = useTranslation("common");
   return <div className="motion-wait space-y-3" role="status">
     <span className="sr-only">{t("state.loading")}</span>

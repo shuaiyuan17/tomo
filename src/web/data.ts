@@ -162,7 +162,7 @@ export function subagentModelReader(options: WebDataOptions): (sessionKey: strin
 /** Image types the browser may be sent, by extension; the file's signature must agree. */
 const MEDIA_TYPES: Record<string, string> = { ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp", ".heic": "image/heic" };
 /** At least the upload cap: a picture the page let the owner send must display. */
-export const MAX_MEDIA_BYTES = MAX_UPLOAD_BYTES;
+const MAX_MEDIA_BYTES = MAX_UPLOAD_BYTES;
 /** Channels whose inbound images the store files; "web" uploads are filed under `WEB_IMAGE_KEY`. */
 const INBOUND_CHANNELS = new Set(["telegram", "imessage", "web"]);
 /** The meta.sessionKey the web channel files the owner's uploads under. */
@@ -209,7 +209,7 @@ export function imagePaths(content: string): string[] {
 }
 
 /** Most files taken from one message's markers: past any channel's own per-message count, so every card a message shows opens. */
-export const MAX_MESSAGE_FILES = 100;
+const MAX_MESSAGE_FILES = 100;
 /** Inbound files the web may hand out: whatever the channels keep. Streamed, never read whole. */
 export const MAX_ATTACHMENT_BYTES = MAX_STORED_FILE_BYTES;
 /** Where the channels file inbound files and documents (channels/fileStore.ts, documentStore.ts). */

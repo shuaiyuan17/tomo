@@ -25,7 +25,7 @@ const reducedMotion = () => typeof matchMedia === "function" && matchMedia("(pre
  */
 export function sideRoomWidth(viewport: number): number { return Math.round(Math.min(420, Math.max(280, viewport * 0.28))); }
 /** The columns that trade places, by id. */
-export const SWAP_COLUMNS = ["home", "conversation"] as const;
+const SWAP_COLUMNS = ["home", "conversation"] as const;
 
 /**
  * `prepare()` before the state that swaps the columns changes; the glide

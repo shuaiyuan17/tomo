@@ -47,7 +47,7 @@ const useResultLabel = (name: string, isError: boolean) => {
   return isError ? t("trace.error") : name === "SubagentMessage" || name === "Agent" || name === "Task" ? t("trace.report") : t("trace.output");
 };
 /** A tool's trace icon; the Tasks panel marks its subagent and shell tasks with the same ones. */
-export const toolIcon = (name: string) => TOOL_ICONS[name] ?? WrenchIcon;
+const toolIcon = (name: string) => TOOL_ICONS[name] ?? WrenchIcon;
 
 /** Said to a screen reader after the title: the state the colour or shimmer shows. */
 function StateText({ status }: { status?: TraceStatus }) {

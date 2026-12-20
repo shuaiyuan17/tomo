@@ -50,7 +50,7 @@ export const SUBSESSION_EVENTS = [
 ] as const;
 export type SubsessionEvent = typeof SUBSESSION_EVENTS[number];
 
-export interface TransitionTarget {
+interface TransitionTarget {
   status: SubsessionStatus;
   waitingOn?: WaitingOn;
 }

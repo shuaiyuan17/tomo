@@ -35,7 +35,7 @@ export function MessageActions({ className, children, ...props }: ComponentProps
       className)} {...props}>{children}</div>;
 }
 
-export function MessageAction({ label, className, children, ...props }: ComponentProps<typeof Button> & { label: string }) {
+function MessageAction({ label, className, children, ...props }: ComponentProps<typeof Button> & { label: string }) {
   return <Tip label={label}>
     <Button type="button" variant="ghost" size="icon" aria-label={label}
       className={cn("size-7 rounded-lg text-muted-foreground hover:text-foreground [&_svg:not([class*='size-'])]:size-[15px]", className)} {...props}>{children}</Button>

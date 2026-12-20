@@ -44,7 +44,7 @@ export interface MemoryViewContext {
 }
 
 /** Bounds on what one overview reads beyond the scan: files, bytes, time. */
-export interface MemoryViewLimits { files: number; bytes: number; ms: number }
+interface MemoryViewLimits { files: number; bytes: number; ms: number }
 const OVERVIEW_LIMITS: MemoryViewLimits = { files: 800, bytes: 8 * 1024 * 1024, ms: 1500 };
 const FOLDER_PAGE = 100;
 const PERSON_BYTES = 64 * 1024;

@@ -64,7 +64,7 @@ const SESSION_KEY = (k: string) => k.length <= 128 && /^[a-z]+:[A-Za-z0-9_.@+:;-
  * id, a chat id, a file path, …); a wildcard path without one never shows a
  * value. Every shown string is also masked if it looks like a credential.
  */
-export const SHOWN_STRING_PATHS: ShownPath[] = [
+const SHOWN_STRING_PATHS: ShownPath[] = [
   shown("model"), shown("effort"), shown("city"), shown("timezone"), shown("workspaceDir"),
   shown("owner.name"), shown("owner.telegram"), shown("owner.imessage"), shown("owner.timezone"),
   shown("proactiveDelivery"), shown("lcm.groupCompactStyle"), shown("web.ownerIdentity"), shown("web.externalOrigin"), shown("web.tailnetPairing"), shown("web.tailnetOwner"),
@@ -104,7 +104,7 @@ export const SHOWN_STRING_PATHS: ShownPath[] = [
   shown("mcp.servers.*.type", MCP_TYPE, (k) => SERVER_NAME_RE.test(k)),
 ];
 /** True when every string value at `path` may be shown. */
-export function showsStringAt(path: string[], values: string[]): boolean {
+function showsStringAt(path: string[], values: string[]): boolean {
   return SHOWN_STRING_PATHS.some(({ pattern, value, key }) => {
     if (pattern.length !== path.length || !pattern.every((part, i) => part === "*" || part === path[i])) return false;
     const wild = pattern.flatMap((part, i) => part === "*" ? [path[i]] : []);
@@ -188,7 +188,7 @@ export function mcpServers(value: Record<string, unknown>): WebMcpServer[] {
 }
 
 /** `mcpServers`, or the older `mcp.servers` (what config.ts reads). */
-export function savedMcpServers(value: Record<string, unknown>): unknown {
+function savedMcpServers(value: Record<string, unknown>): unknown {
   return value.mcpServers ?? (isRecord(value.mcp) ? value.mcp.servers : undefined);
 }
 

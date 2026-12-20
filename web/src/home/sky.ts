@@ -10,7 +10,7 @@ import { i18n } from "../i18n/index.js";
  * the viewer's own clock. Also how much it dims and cools the room's light.
  */
 
-export type SkyPhase = HomeSky["phase"];
+type SkyPhase = HomeSky["phase"];
 export interface Sky { weather: HomeSky["weather"]; phase: SkyPhase; progress: number; tempC?: number; /** Reported by the daemon (weather conditions hold only then). */ known: boolean }
 
 /** The viewer's clock when no city is configured: dawn 6–7, day 7–18, dusk 18–19, night otherwise. */

@@ -39,7 +39,7 @@ const EXT: Record<string, string> = { "image/png": "png", "image/jpeg": "jpg", "
  * `MEDIA:web:file:<id>:<bytes>:<name>` (any other file; the name is
  * sanitised to [A-Za-z0-9._-]) or `MEDIA:web:gone`.
  */
-export const WEB_MEDIA_TOKEN = "MEDIA:web:";
+const WEB_MEDIA_TOKEN = "MEDIA:web:";
 export interface OutgoingFiled { id: string; type: string; name?: string; size?: number }
 const tokenFor = (entry: OutgoingFiled) => entry.type === OUTGOING_FILE_TYPE
   ? `${WEB_MEDIA_TOKEN}file:${entry.id}:${entry.size ?? 0}:${entry.name ?? "file"}` : `${WEB_MEDIA_TOKEN}${entry.id}`;

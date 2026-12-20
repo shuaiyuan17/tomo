@@ -227,7 +227,7 @@ function formatInterruptedMessage(rec: InboxRecord, i: number, total: number): s
  * order. A message longer than one part continues in the next. Nothing is
  * left out or shortened: a character not quoted here is a character lost.
  */
-export function interruptedNoteChunks(recs: readonly InboxRecord[], chunkSize = INTERRUPTED_NOTE_CHUNK): string[] {
+function interruptedNoteChunks(recs: readonly InboxRecord[], chunkSize = INTERRUPTED_NOTE_CHUNK): string[] {
   // By code point, so a cut never splits a surrogate pair.
   const all = Array.from(recs.map((rec, i) => formatInterruptedMessage(rec, i, recs.length)).join("\n"));
   const chunks: string[] = [];

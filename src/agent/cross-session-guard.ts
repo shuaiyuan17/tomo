@@ -93,7 +93,7 @@ export class OwnSubagents {
  * one of an earlier process's; it is asked only for what this process does
  * not know.
  */
-export function sendMessageTargetGate(own: OwnSubagents, fromBefore?: (agentId: string) => boolean): ToolGate {
+function sendMessageTargetGate(own: OwnSubagents, fromBefore?: (agentId: string) => boolean): ToolGate {
   return (call) => {
     if (call.name !== SEND_MESSAGE) return ALLOW;
     const to = isRecord(call.input) ? text(call.input.to) : undefined;

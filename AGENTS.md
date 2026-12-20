@@ -13,11 +13,17 @@ Published to npm as `tomo-ai` (`npm install -g tomo-ai`). Runtime data lives at 
 ```bash
 npm run build                  # tsc — compile src/ → dist/
 npm run dev                    # tsx watch, foreground with hot reload
-npm run lint                   # eslint (src/ + tests/ + web/)
+npm run lint                   # eslint (src/ + tests/ + web/); old violations in eslint-suppressions.json
+npm run lint:prune             # drop suppressions you fixed (lint fails until you do)
+npm run deps:check             # no import cycle in src/ (.dependency-cruiser.mjs)
+npm run deadcode               # knip: unused files, exports, dependencies
 npm run typecheck:tests        # tsc over tests/; new test files are picked up by themselves
 npm test                       # vitest — full suite
+npm run test:coverage          # with the coverage floor (vitest.config.ts)
 npx vitest run tests/<file>    # single test file (shared fixtures in tests/helpers/)
 ```
+
+Baselines (`eslint-suppressions.json`, the coverage floor) only move one way: never add a suppression or lower the floor to get a change through.
 
 ## Read before you change
 
@@ -84,6 +90,7 @@ Never parse a key or build a transcript path by hand: use `src/sessions/keys.ts`
 ## Code conventions
 
 - ESM, TypeScript strict, imports end in `.js`, named exports only.
+- A comment says why, an invariant, or a hazard the code cannot show. No history ("previously", "no longer", "used to"), no PR or issue numbers, no record of a review discussion, no restating what the next line does.
 - Log through `log` from `src/logger.ts` (not from `watch/bus.ts`, which the logger publishes to).
 - Config values are zod-validated: invalid entries collect into `configIssues` and `assertConfigValid()` refuses daemon startup (repair commands like `tomo config` still run).
 - A dependency the daemon must wire is checked where it is built, with `satisfies AllDeps<…>` (`src/all-deps.ts`).

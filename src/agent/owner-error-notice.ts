@@ -116,7 +116,7 @@ function recoveryHint(t: OwnerT<"notices">, cls: TurnErrorClass, report: Suppres
   }
 }
 
-export function formatOwnerNotice(report: SuppressedErrorReport, cls: TurnErrorClass, dropped: number, failedAt: number = Date.now()): OwnerText {
+function formatOwnerNotice(report: SuppressedErrorReport, cls: TurnErrorClass, dropped: number, failedAt: number = Date.now()): OwnerText {
   const t = ownerT("notices");
   const lines = [
     t("suppressed.header", { turn: report.turnKind, label: report.label }),

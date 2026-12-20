@@ -70,7 +70,7 @@ export function todosDir(): string {
 }
 
 /** The limits in force (config, falling back to the defaults field by field). */
-export function todoLimits(): TodoConfig {
+function todoLimits(): TodoConfig {
   return { ...DEFAULT_TODOS, ...(config.todos ?? {}) };
 }
 
@@ -131,7 +131,7 @@ export type TodoRule =
   | { kind: "already_owner"; id: string };
 
 /** The English text of a rule (unchanged from before rules had kinds). */
-export function todoRuleMessage(rule: TodoRule): string {
+function todoRuleMessage(rule: TodoRule): string {
   switch (rule.kind) {
     case "not_real_date": return `"${rule.input}" is not a real date.`;
     case "not_review_time": return `"${rule.input}" is not a review time. Use a number of days or weeks ("3d", "2w") or a date ("2026-12-01").`;

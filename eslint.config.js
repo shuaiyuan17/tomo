@@ -66,6 +66,22 @@ export default tseslint.config(
       "@typescript-eslint/no-explicit-any": "off",
     },
   },
+  // Shipped code only (tests are not type-linted: the cost is not worth it
+  // there). Violations that predate a rule are listed in eslint-suppressions.json,
+  // which may only shrink: fix one and `npm run lint` asks for its entry to go
+  // (`npm run lint:prune`).
+  {
+    files: ["src/**/*.ts", "web/src/**/*.{ts,tsx}"],
+    languageOptions: { parserOptions: { projectService: true, tsconfigRootDir: import.meta.dirname } },
+    rules: {
+      // A promise nobody awaits loses its rejection, and with it the error.
+      "@typescript-eslint/no-floating-promises": "error",
+      "@typescript-eslint/no-misused-promises": "error",
+      "@typescript-eslint/await-thenable": "error",
+      "max-lines": ["error", { max: 800, skipBlankLines: true, skipComments: true }],
+      "max-lines-per-function": ["error", { max: 150, skipBlankLines: true, skipComments: true }],
+    },
+  },
   {
     files: ["src/**/*.ts"],
     ignores: [...CLAUDE_SDK_ALLOWLIST, ...CLAUDE_SDK_TYPES_ONLY, OPENCODE_FOLDER],

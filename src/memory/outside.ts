@@ -52,11 +52,11 @@ import { isIncomingMemoryPath, isPeopleMemoryPath, MEMORY_PATH_MAX_DEPTH, memory
 import { OUTSIDE_ORIGIN } from "./origin.js";
 
 /** How long the nightly scan may walk the memory folder (it reads every file once). */
-export const OUTSIDE_SCAN_BUDGET_MS = 10_000;
+const OUTSIDE_SCAN_BUDGET_MS = 10_000;
 /** However busy the daemon is, the walk ends (incomplete) after this long on the clock. */
-export const OUTSIDE_SCAN_WALL_MS = 2 * 60 * 1000;
+const OUTSIDE_SCAN_WALL_MS = 2 * 60 * 1000;
 /** The daemon's walk hands the event loop back at least this often. */
-export const OUTSIDE_SCAN_YIELD_MS = 10;
+const OUTSIDE_SCAN_YIELD_MS = 10;
 
 /**
  * A file larger than this is not read by the scan: it keeps its last known
@@ -68,7 +68,7 @@ export const OUTSIDE_SCAN_YIELD_MS = 10;
 export const OUTSIDE_SCAN_MAX_FILE_BYTES = 1024 * 1024;
 
 /** One memory file as the scan saw it. `version` undefined: it exists but could not be read safely. */
-export interface ScannedFile {
+interface ScannedFile {
   path: string;
   version?: string;
   bytes: number;
@@ -90,7 +90,7 @@ export interface MemoryScan {
  * Is this path one the scan covers? `.md`, no hidden part, not the people
  * registry or attachments, no deeper than a memory path may be.
  */
-export function scanCovers(path: string): boolean {
+function scanCovers(path: string): boolean {
   const parts = path.split("/");
   return /\.md$/i.test(path) && parts.length <= MEMORY_PATH_MAX_DEPTH && !parts.some((p) => !p || p.startsWith("."))
     && !isPeopleMemoryPath(path) && !isIncomingMemoryPath(path);
@@ -206,12 +206,12 @@ export async function scanMemoryFilesAsync(memoryDir: string, now: number, opts:
 }
 
 /** The key a path is compared by: folded the way the private-memory guard compares paths (a case-insensitive disk sees one file). */
-export function memoryFileKey(path: string): string {
+function memoryFileKey(path: string): string {
   return foldPath(path);
 }
 
 /** One edit made outside the memory tools. */
-export interface OutsideEdit {
+interface OutsideEdit {
   path: string;
   kind: "created" | "changed" | "deleted";
   beforeVersion?: string;

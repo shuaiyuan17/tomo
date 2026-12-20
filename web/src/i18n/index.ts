@@ -32,7 +32,7 @@ function browserLanguages(): string[] {
  * localizeIndexHtml), read before the first render, so the first paint is in
  * that language; bootstrap's `locale` updates it later.
  */
-export function servedLocale(): string | undefined {
+function servedLocale(): string | undefined {
   if (typeof document === "undefined") return undefined;
   return document.documentElement.dataset.tomoLocale || undefined;
 }
@@ -78,7 +78,7 @@ syncDocument();
 i18n.on("languageChanged", syncDocument);
 
 /** The active locale, for `Intl` (always one of LOCALES). */
-export function locale(): Locale {
+function locale(): Locale {
   return isLocale(i18n.language) ? i18n.language : DEFAULT_LOCALE;
 }
 

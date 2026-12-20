@@ -13,7 +13,7 @@ import { scrubDeep } from "../credentials/redactor.js";
 /** The owner's own message asks for a cloud task (the words a request for one uses). */
 
 
-export { SUBSESSION_OWNER_TOOL_NAMES, SUBSESSION_SELF_TOOL_NAMES, SUBSESSION_TASK_TOOL_NAMES } from "./task-tool-names.js";
+export { SUBSESSION_SELF_TOOL_NAMES, SUBSESSION_TASK_TOOL_NAMES } from "./task-tool-names.js";
 
 function viaLabel(via: "main" | "panel" | undefined): string {
   return via === "main" ? " (handed to the main session)" : via === "panel" ? " (in the web task panel)" : "";

@@ -28,7 +28,7 @@ import { i18n, useTranslation } from "./i18n/index.js";
 /** The conversation shows link cards (the server says which may: WebSession.linkPreviews). */
 export const LinkCardsEnabled = createContext<{ sessionId: string } | null>(null);
 
-export const MAX_CARDS = 3;
+const MAX_CARDS = 3;
 
 /** The links of a message's text, in order, once each: bare URLs and markdown link targets, never inside code. */
 export function messageLinks(text: string): string[] {

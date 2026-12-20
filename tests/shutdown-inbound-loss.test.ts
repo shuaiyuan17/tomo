@@ -99,6 +99,24 @@ describe("shutdown does not silently drop inbound messages (#294)", () => {
     expect(sessionTranscript("imessage:556")).not.toContain("after the door closed");
   });
 
+  it("shuts the inbound door before the slow steps that come first", async () => {
+    resetConfig({ imessageInboundSettleMs: 80 });
+    const agent = new Agent();
+    const channel = new MockChannel("imessage");
+    agent.addChannel(channel);
+    await agent.start();
+    let release!: () => void;
+    const compactorStopped = new Promise<void>((resolve) => { release = resolve; });
+    (agent as unknown as { forceCompactor: { stop(): Promise<void> } }).forceCompactor.stop = () => compactorStopped;
+
+    const stopping = agent.stop();
+    const accepted = await channel.simulateMessage(makeMsg({ chatId: "558", text: "while the compactor stops" }));
+    release();
+    await stopping;
+
+    expect(accepted).toBe(false);
+  });
+
   it("leaves an ordinary stop with an empty batcher unchanged", async () => {
     resetConfig({ imessageInboundSettleMs: 80 });
     const agent = new Agent();

@@ -548,8 +548,9 @@ export interface Channel {
   reachable?(): boolean;
 
   /**
-   * Shut the inbound door. Synchronous and I/O-free by contract: it may only
-   * flip an in-memory flag and clear timers. The Agent calls it on every
+   * Shut the inbound door. Synchronous by contract, and it waits on nothing:
+   * it flips an in-memory flag, clears timers, and may begin a stop that
+   * teardown() awaits (Telegram's polling). The Agent calls it on every
    * channel first, so "no new work can enter" holds for the whole fleet in one
    * turn of the event loop, with nothing that can stall or reject in between.
    *

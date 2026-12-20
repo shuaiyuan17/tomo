@@ -189,6 +189,7 @@ export class TelegramChannel implements Channel {
   private readonly voiceAbort = new AbortController();
   private pollingRestartDelayMs = POLLING_RESTART_MIN_MS;
   private pollingRestartTimer: ReturnType<typeof setTimeout> | null = null;
+  private pollingStopped: Promise<void> | undefined;
   /** Resolves the `recovered` of a start() that could not reach Telegram. */
   private whenReachable: (() => void) | undefined;
   private ownerNotify: OwnerNotify | undefined;
@@ -1185,10 +1186,12 @@ export class TelegramChannel implements Channel {
   }
 
   /**
-   * `stopping` also stops `startPolling` from rearming itself. It does not
-   * stop grammY's current `getUpdates` loop (that needs `bot.stop()`, network
-   * work for `teardown()`), so updates may still arrive after this; `ingest`
-   * declines them at the entry.
+   * `stopping` also stops `startPolling` from rearming itself, and grammY's
+   * loop is stopped here, not at teardown. Its final `getUpdates` confirms
+   * the updates up to the one in hand at this call (grammY reads the offset
+   * then), and the loop asks for no more. An update of the same batch that
+   * `ingest` refuses after this is not confirmed: Telegram sends it again at
+   * the next start. Only the stop's network call is left for `teardown()`.
    */
   closeIngestion(): void {
     log.info("Telegram bot: closing ingestion");
@@ -1199,6 +1202,16 @@ export class TelegramChannel implements Channel {
       clearTimeout(this.pollingRestartTimer);
       this.pollingRestartTimer = null;
     }
+    void this.stopPolling();
+  }
+
+  /** grammY's stop, begun once; `teardown()` reports how it ended. */
+  private stopPolling(): Promise<void> {
+    if (!this.pollingStopped) {
+      this.pollingStopped = this.bot.stop();
+      this.pollingStopped.catch(() => { /* awaited and reported by teardown() */ });
+    }
+    return this.pollingStopped;
   }
 
   /**
@@ -1214,14 +1227,14 @@ export class TelegramChannel implements Channel {
   }
 
   /**
-   * `bot.stop()` ends the polling loop and makes one final `getUpdates` to
-   * confirm the offset, on the client timeout: nothing
-   * durable may wait behind it.
+   * Waits for the stop `closeIngestion()` began: one final `getUpdates` to
+   * confirm the offset, on the client timeout, so nothing durable may wait
+   * behind it.
    */
   async teardown(): Promise<void> {
     log.info("Telegram bot stopping");
     this.stopping = true;
-    await this.bot.stop();
+    await this.stopPolling();
   }
 
   async stop(): Promise<void> {

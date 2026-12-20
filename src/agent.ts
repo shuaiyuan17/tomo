@@ -1052,9 +1052,10 @@ export class Agent {
   /**
    * Shut down in five phases, ordered by what each one can lose.
    *
-   * 1. `closeIngestion()` on every channel: synchronous, no I/O, so every
-   *    inbound door is shut within one turn of the event loop. This bounds
-   *    the set of messages owed an answer.
+   * 1. `closeIngestion()` on every channel, before anything awaits:
+   *    synchronous, waiting on no I/O (Telegram's polling stop is awaited at
+   *    teardown), so every inbound door is shut within one turn of the event
+   *    loop. This bounds the set of messages owed an answer.
    * 2. `quiesce()`: let work already inside a channel's parse path finish
    *    landing in the batcher. A row refused at this stage would be lost, not
    *    replayed: imsg may be seconds into attachment loading, and Telegram has
@@ -1080,6 +1081,17 @@ export class Agent {
     // ends runs the deferred-restart check. From here on a restart request is
     // dropped, so `tomo stop` cannot be reversed by one.
     this.stopping = true;
+    // First, before any await: a refused message stays with its channel
+    // (imsg keeps its cursor, Telegram sends an unconfirmed update again).
+    for (const ch of this.channels) {
+      try {
+        ch.closeIngestion();
+      } catch (err) {
+        // I/O-free by contract, so this is a bug; still, one channel must not
+        // keep the others ingesting.
+        log.error({ err, channel: ch.name }, "Channel closeIngestion threw");
+      }
+    }
     this.subsessionWiring.stopService();
     this.wakes.stop();
     // Before any session is closed: closing empties its task set, and what is
@@ -1096,16 +1108,6 @@ export class Agent {
     const sweep = this.maintenance.stop();
     this.pendingNotesNotice.stop();
     this.commands.stop();
-
-    for (const ch of this.channels) {
-      try {
-        ch.closeIngestion();
-      } catch (err) {
-        // I/O-free by contract, so this is a bug; still, one channel must not
-        // keep the others ingesting.
-        log.error({ err, channel: ch.name }, "Channel closeIngestion threw");
-      }
-    }
 
     if (sweep) {
       await this.boundedShutdownStep("mcp token sweep", MCP_SWEEP_SHUTDOWN_TIMEOUT_MS, () => sweep);

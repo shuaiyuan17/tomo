@@ -23,6 +23,9 @@ import type { McpSdkServerConfigWithInstance } from "@anthropic-ai/claude-agent-
 
 installAgentTestHooks();
 
+/** sdkOptions only passes the server through: its instance is never touched here. */
+const server = { type: "sdk", name: "tomo-internal", instance: {} } as unknown as McpSdkServerConfigWithInstance;
+
 const OWNER = { identities: [{ name: "owner", channels: { telegram: "12345" }, replyPolicy: "last-active" as const }] };
 const savedOverrides = () => (JSON.parse(readFileSync(agentEnv.configFilePath, "utf-8")) as { sessionModelOverrides?: Record<string, string> }).sessionModelOverrides;
 type Internals = { liveSessionManager: { isAlive(key: string): boolean; dispatches: Map<string, Set<{ interrupted: boolean }>> } };
@@ -116,14 +119,12 @@ describe("model switch from the web (agent side)", () => {
     expect(agent.switchModelFromWeb("dm:owner", "sonnet", view.model.id)).toMatchObject({ ok: true, model: "claude-sonnet-5-5", changed: true });
     expect(JSON.parse(readFileSync(agentEnv.configFilePath, "utf-8")).model).toBe("claude-opus-5-5[1m]");
     // The SDK is handed the untagged id.
-    const server = { type: "sdk", name: "tomo-internal", instance: {} } as unknown as McpSdkServerConfigWithInstance;
     expect(sdkOptions(server, undefined, undefined, { sessionKey: "dm:other" }).model).toBe("claude-opus-5-5");
     await agent.stop();
   });
 
   it("hands the SDK tomo's id for a stored alias, and marks it current", () => {
     resetConfig({ ...OWNER, model: "opus-1m", sessionModelOverrides: { "dm:owner": "fable" } });
-    const server = { type: "sdk", name: "tomo-internal", instance: {} } as unknown as McpSdkServerConfigWithInstance;
     expect(sdkOptions(server, undefined, undefined, { sessionKey: "dm:other" }).model).toBe("claude-opus-5-5");
     expect(sdkOptions(server, undefined, "fable", { sessionKey: "dm:owner" }).model).toBe("claude-fable-5-2");
     const view = describeSessionModel(new Map([["dm:owner", "fable"]]), "dm:owner", false);
@@ -270,7 +271,6 @@ describe("Model page copy", () => {
 });
 
 describe("Model page effort", () => {
-  const server = { type: "sdk", name: "tomo-internal", instance: {} } as unknown as McpSdkServerConfigWithInstance;
   const sent = (key: string, model?: string) => sdkOptions(server, undefined, model, { sessionKey: key }).effort ?? null;
 
   it("shows the level each session starts with and where it comes from, as sdkOptions sends it", () => {

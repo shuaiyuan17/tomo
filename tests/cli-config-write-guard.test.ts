@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeAll, beforeEach, afterEach, afterAll, vi } from "vitest";
 import { execFile } from "node:child_process";
 import {
-  lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync, existsSync,
+  chmodSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync, existsSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
@@ -299,7 +299,7 @@ describe("`tomo init --force` over an existing config", () => {
     writeFileSync(cfg, CORRUPT);
     writeFileSync(bak, good);
 
-    writeInitConfig(cfg, bak, { model: "fresh" });
+    writeInitConfig(cfg, bak, undefined, { model: "fresh" });
 
     expect(readFileSync(bak, "utf-8")).toBe(good);            // the last recoverable version survives
     expect(JSON.parse(readFileSync(cfg, "utf-8"))).toEqual({ model: "fresh" });
@@ -313,9 +313,60 @@ describe("`tomo init --force` over an existing config", () => {
     const good = JSON.stringify(GOOD_CONFIG, null, 2);
     writeFileSync(cfg, good);
 
-    writeInitConfig(cfg, bak, { model: "fresh" });
+    writeInitConfig(cfg, bak, GOOD_CONFIG, { model: "fresh" });
 
     expect(readFileSync(bak, "utf-8")).toBe(good);
     expect(JSON.parse(readFileSync(cfg, "utf-8"))).toEqual({ model: "fresh" });
+  });
+
+  it("keeps what changed on disk while its prompts were open, and writes its own changes over the rest", async () => {
+    const { writeInitConfig } = await import("../src/cli/init.js");
+    const cfg = join(dir, ".tomo", "config.json");
+    const bak = join(dir, ".tomo", "config.json.bak");
+    mkdirSync(dirname(cfg), { recursive: true });
+    const loaded = { model: "old", sessionModelOverrides: { "dm:alex": "claude-opus-5" }, channels: { telegram: { token: "t", allowlist: ["-1"] } } };
+    // Meanwhile: the daemon's /model, and a group activated.
+    writeFileSync(cfg, JSON.stringify({ ...loaded, sessionModelOverrides: { "dm:alex": "claude-sonnet-5" }, channels: { telegram: { token: "t", allowlist: ["-1", "-2"] } } }));
+
+    const written = writeInitConfig(cfg, bak, loaded, { ...loaded, model: "fresh" });
+
+    const expected = { model: "fresh", sessionModelOverrides: { "dm:alex": "claude-sonnet-5" }, channels: { telegram: { token: "t", allowlist: ["-1", "-2"] } } };
+    expect(JSON.parse(readFileSync(cfg, "utf-8"))).toEqual(expected);
+    expect(written).toEqual(expected);
+  });
+
+  it("writes through a config.json that is a link, and refuses one whose target is gone, leaving the link", async () => {
+    const { writeInitConfig } = await import("../src/cli/init.js");
+    const cfg = join(dir, ".tomo", "config.json");
+    const bak = join(dir, ".tomo", "config.json.bak");
+    const target = join(dir, "dotfiles", "config.json");
+    mkdirSync(dirname(cfg), { recursive: true });
+    mkdirSync(dirname(target), { recursive: true });
+    writeFileSync(target, JSON.stringify({ model: "old" }));
+    symlinkSync(target, cfg);
+
+    writeInitConfig(cfg, bak, { model: "old" }, { model: "fresh" });
+    expect(lstatSync(cfg).isSymbolicLink()).toBe(true);
+    expect(JSON.parse(readFileSync(target, "utf-8"))).toEqual({ model: "fresh" });
+
+    // Its disk not mounted: not "no config".
+    rmSync(dirname(target), { recursive: true });
+    expect(() => writeInitConfig(cfg, bak, undefined, { model: "fresh" })).toThrow(/ENOENT/);
+    expect(lstatSync(cfg).isSymbolicLink()).toBe(true);
+  });
+
+  it.skipIf(process.getuid?.() === 0)("refuses a config.json it cannot read rather than replace it as unparseable", async () => {
+    const { writeInitConfig } = await import("../src/cli/init.js");
+    const cfg = join(dir, ".tomo", "config.json");
+    const bak = join(dir, ".tomo", "config.json.bak");
+    mkdirSync(dirname(cfg), { recursive: true });
+    writeFileSync(cfg, JSON.stringify(GOOD_CONFIG));
+    chmodSync(cfg, 0o000);
+    try {
+      expect(() => writeInitConfig(cfg, bak, undefined, { model: "fresh" })).toThrow(/EACCES/);
+    } finally {
+      chmodSync(cfg, 0o600);
+    }
+    expect(JSON.parse(readFileSync(cfg, "utf-8"))).toEqual(GOOD_CONFIG);
   });
 });

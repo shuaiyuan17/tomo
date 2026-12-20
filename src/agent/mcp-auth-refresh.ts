@@ -26,7 +26,7 @@ export const MCP_AUTH_REFRESH_WINDOW_MS = 60 * 60 * 1000;
  * Matched on the strings the CLI and MCP servers actually emit for 401s.
  * Kept narrow: a false positive spends one pointless token refresh.
  */
-export function isMcpAuthErrorText(text: string): boolean {
+function isMcpAuthErrorText(text: string): boolean {
   return /\b401\b|unauthoriz(?:ed|ation)|re-?authoriz|invalid_token|token (?:has )?expired/i.test(text);
 }
 

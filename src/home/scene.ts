@@ -49,7 +49,7 @@ export const ROOM_MAX = 20;
 export const SIZE_MAX = 20;
 
 /** `desk`, `guest-seat-2`: what ids, kinds, spots and asset names look like. */
-export const SLUG = /^[a-z][a-z0-9-]{0,39}$/;
+const SLUG = /^[a-z][a-z0-9-]{0,39}$/;
 /** A file in `home/assets/`. */
 export const ASSET_NAME = /^[a-z0-9][a-z0-9._-]{0,63}\.(png|jpe?g|webp|svg)$/;
 

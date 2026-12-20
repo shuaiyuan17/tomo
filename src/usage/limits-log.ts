@@ -10,7 +10,7 @@ import { errorMessage } from "../error-text.js";
 import { isEnoent } from "../fs-utils.js";
 
 /** Bump when a line's shape changes incompatibly. */
-export const LIMITS_LOG_VERSION = 1;
+const LIMITS_LOG_VERSION = 1;
 /** An unchanged sample is written again at most this often. */
 export const LIMITS_REPEAT_MS = 10 * 60_000;
 
@@ -52,7 +52,7 @@ const defined = <T extends object>(value: T): T =>
   Object.fromEntries(Object.entries(value).filter(([, v]) => v !== undefined)) as T;
 
 /** The windows of an `/api/oauth/usage` body, as samples (same reading as the Plan usage card). */
-export function oauthWindows(data: UsageResponse | null | undefined): LimitWindowSample[] {
+function oauthWindows(data: UsageResponse | null | undefined): LimitWindowSample[] {
   return usageWindows(data).map((w) => defined({
     // The view's id ends in a sort index, which is not part of the window's identity.
     window: w.id.replace(/:\d+$/, "").replace(/:+$/, ""),
@@ -67,7 +67,7 @@ export function oauthWindows(data: UsageResponse | null | undefined): LimitWindo
 }
 
 /** The window of an SDK `rate_limit_event` (already parsed by sdk-signals.ts). */
-export function rateLimitWindow(signal: Extract<SdkSignal, { kind: "rate_limit" }>): LimitWindowSample {
+function rateLimitWindow(signal: Extract<SdkSignal, { kind: "rate_limit" }>): LimitWindowSample {
   return defined({
     window: signal.limit ?? "unknown",
     // Unrounded: the display rounding in sdk-signals.ts would merge 0.901 and 0.904.
@@ -232,7 +232,7 @@ export const QUOTA_GATE_SAMPLE_MAX_AGE_MS = 6 * 60 * 60_000;
 /** A usage read that has not settled by then counts as failed: the next one may start. */
 export const QUOTA_REFRESH_TIMEOUT_MS = 60_000;
 
-export type QuotaGateWindow = "five_hour" | "weekly";
+type QuotaGateWindow = "five_hour" | "weekly";
 /** `resetsAt` (ms epoch): when that window next resets, when its sample said so. */
 export interface QuotaGateReading { window: QuotaGateWindow; percent: number; resetsAt?: number }
 
@@ -287,7 +287,7 @@ export const QUOTA_SAMPLE_MAX_AGE_MS = 30 * 60_000;
 export const QUOTA_REFRESH_MIN_INTERVAL_MS = 30 * 60_000;
 
 /** How long a task's own turn waits for a fresh usage read before the gate decides on what it has. */
-export const QUOTA_REFRESH_WAIT_MS = 15_000;
+const QUOTA_REFRESH_WAIT_MS = 15_000;
 
 /**
  * The quota gate's reading, kept current. Usage reads (`/api/oauth/usage`)

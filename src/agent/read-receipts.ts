@@ -29,7 +29,7 @@ export interface ReadBatch {
 }
 
 /** Sent-but-unread messages remembered at most; the oldest is forgotten first. */
-export const MAX_TRACKED_UNREAD = 512;
+const MAX_TRACKED_UNREAD = 512;
 
 export class ReadReceiptTracker {
   // uuid → the web request id it carries, if any. A uuid leaves the map the

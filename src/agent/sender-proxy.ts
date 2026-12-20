@@ -28,13 +28,13 @@ import type { TurnSender } from "./audience.js";
 
 export const SENDER_META_KEY = "tomo/sender";
 /** Where the CLI puts its id of the call in an MCP request's `_meta` (as Tomo's own tools read it, mcp/internal-server.ts). */
-export const CALL_ID_META_KEY = "claudecode/toolUseId";
+const CALL_ID_META_KEY = "claudecode/toolUseId";
 
 /** How long a call may run when the entry sets no `timeout` (ms), as long as a CLI tool call. */
 const DEFAULT_CALL_TIMEOUT_MS = 10 * 60 * 1000;
 
 /** What opens the connection to the real server; replaced in tests. */
-export type UpstreamConnect = (server: McpServerConfig) => Transport;
+type UpstreamConnect = (server: McpServerConfig) => Transport;
 
 export interface SenderProxyOptions {
   /** Who sent the turn in flight, per call; undefined: nobody is named. */
@@ -46,7 +46,7 @@ export interface SenderProxyOptions {
 }
 
 /** The connection the CLI would have made: the command with the entry's env over a minimal one, or the URL with its headers. */
-export function defaultConnect(server: McpServerConfig, cwd?: string): Transport {
+function defaultConnect(server: McpServerConfig, cwd?: string): Transport {
   if (server.type === "http") {
     return new StreamableHTTPClientTransport(new URL(server.url), { requestInit: { headers: { ...server.headers } } });
   }
@@ -64,7 +64,7 @@ export function defaultConnect(server: McpServerConfig, cwd?: string): Transport
 }
 
 /** The value of `tomo/sender` for one call: only the three fields, as strings. */
-export function senderMeta(sender: TurnSender): Record<string, string> {
+function senderMeta(sender: TurnSender): Record<string, string> {
   return { channel: sender.channel, id: sender.id, ...(sender.person ? { person: sender.person } : {}) };
 }
 

@@ -19,7 +19,7 @@ export function verifyOwnerKey(): string | undefined {
 }
 
 /** The reason a night is skipped while Claude auth is misconfigured. */
-export const VERIFY_AUTH_NOT_CONFIGURED = "Claude auth is not configured (tomo doctor says why)";
+const VERIFY_AUTH_NOT_CONFIGURED = "Claude auth is not configured (tomo doctor says why)";
 
 /**
  * The check's dependencies from config. `recall`: bound to the owner's DM

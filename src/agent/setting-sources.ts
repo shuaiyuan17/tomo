@@ -18,7 +18,7 @@ import { join } from "node:path";
  */
 export const SDK_SETTING_SOURCES = ["project"] as const;
 
-export type SdkSettingSource = (typeof SDK_SETTING_SOURCES)[number];
+type SdkSettingSource = (typeof SDK_SETTING_SOURCES)[number];
 
 /** The settings file each loaded source reads, resolved against `workspaceDir`
  *  (the query's `cwd`). A source with no file in the workspace contributes

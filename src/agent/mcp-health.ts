@@ -5,11 +5,11 @@ import { shortErrorMessage } from "../error-text.js";
 import { MCP_STATUS_MAX_SERVERS, type McpServerSeen } from "../mcp/connection-status-file.js";
 
 /** One automatic reconnect of a server, across all sessions, per this window. */
-export const MCP_AUTO_RECONNECT_INTERVAL_MS = 10 * 60 * 1000;
+const MCP_AUTO_RECONNECT_INTERVAL_MS = 10 * 60 * 1000;
 /** How long a turn waits for its pre-turn reconnects before it starts anyway. */
 export const MCP_PRE_TURN_WAIT_MS = 20_000;
 /** Consecutive failed reconnects of a server (any session) before the owner is told. */
-export const MCP_FAILURES_BEFORE_NOTICE = 3;
+const MCP_FAILURES_BEFORE_NOTICE = 3;
 
 export interface McpHealthMonitorDeps {
   /** The owner-notice path (Agent.notifyOwner): true once delivered. */

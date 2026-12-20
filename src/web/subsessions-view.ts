@@ -15,7 +15,7 @@ export const SUBSESSION_ENDED_VISIBLE_MS = 72 * 60 * 60 * 1000;
 export const MAX_RAIL_SUBSESSIONS = 24;
 const TITLE_LIMIT = 120;
 export const BRIEF_LIMIT = 8_000;
-export const REPORT_LIMIT = 20_000;
+const REPORT_LIMIT = 20_000;
 /** Earlier reports a detail carries at most (the newest), each clipped to BRIEF_LIMIT. */
 export const EARLIER_REPORTS_LIMIT = 2;
 const QUOTE_LIMIT = 2_000;

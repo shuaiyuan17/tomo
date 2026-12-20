@@ -17,7 +17,7 @@ import { TASK_SOCKET_ENV, TASK_TOKEN_ENV, type BridgeRequest, type BridgeRespons
 export const MCP_PROTOCOL_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 
 /** After stdin ends, how long calls still in flight may take before they are failed. */
-export const DRAIN_MS = 10_000;
+const DRAIN_MS = 10_000;
 
 type JsonRpcId = string | number;
 interface JsonRpcMessage { jsonrpc?: string; id?: JsonRpcId; method?: string; params?: Record<string, unknown> }

@@ -22,7 +22,6 @@ import { CROSS_SESSION_SETTINGS } from "../agent/cross-session-guard.js";
  * original text of the stretch being replaced.
  */
 
-export { FORCE_SUMMARY_TIMEOUT_MS };
 
 export interface ForceSummarizerOptions {
   /** Model alias or id (config lcm.forceCompactModel). */

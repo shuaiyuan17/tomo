@@ -37,7 +37,7 @@ const FILE_EXT = "bin";
 export const UPLOAD_TTL_MS = 12 * 60 * 60 * 1000;
 /** Staged uploads kept at once (all sessions, all tabs); past this a new one is refused. */
 export const MAX_STAGED_UPLOADS = 64;
-export const UPLOAD_ID = /^[a-f0-9]{32}$/;
+const UPLOAD_ID = /^[a-f0-9]{32}$/;
 const EXT: Record<string, string> = { "image/png": "png", "image/jpeg": "jpg", "image/gif": "gif", "image/webp": "webp", "image/heic": "heic" };
 const TYPE_OF = Object.fromEntries(Object.entries(EXT).map(([type, ext]) => [ext, type]));
 const STAGED_EXTS = [...Object.values(EXT), FILE_EXT];
@@ -312,7 +312,7 @@ export function recoverClaims(dir: string, recorded: (requestId: string) => bool
  * size: never read here) is until `finalize` or `release`. `image`: the type
  * of a file that is a picture by its leading bytes, staged as a file for its size.
  */
-export type ClaimedUpload = { id: string; kind: "image"; bytes: Buffer; type: string } | { id: string; kind: "file"; path: string; size: number; image?: string };
+type ClaimedUpload = { id: string; kind: "image"; bytes: Buffer; type: string } | { id: string; kind: "file"; path: string; size: number; image?: string };
 export interface UploadClaim { files: ClaimedUpload[]; release(): void; finalize(): void }
 /**
  * Daemon: CLAIM every upload of one message, atomically per file — each is

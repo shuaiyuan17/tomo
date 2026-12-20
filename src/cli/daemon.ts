@@ -154,7 +154,7 @@ export async function performStopWith(deps: StopDeps): Promise<StopOutcome> {
 }
 
 /** Real-world wiring for {@link performStopWith}. */
-export function performStop(): Promise<StopOutcome> {
+function performStop(): Promise<StopOutcome> {
   return performStopWith({
     autostartEnabled: isAutostartEnabled,
     stopLaunchd: stopLaunchdJob,

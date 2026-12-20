@@ -127,7 +127,7 @@ export const OPENCODE_HOST_CALLS = [
 export const OPENCODE_AGENT = "tomo";
 
 /** Nothing is permitted unless a session's own list says so (the last matching rule wins). */
-export const DENY_ALL: PermissionRule = { action: "*", resource: "*", effect: "deny" };
+const DENY_ALL: PermissionRule = { action: "*", resource: "*", effect: "deny" };
 
 /**
  * The rule list a session is created with: everything denied, then the named
@@ -150,7 +150,7 @@ export function sessionPermissions(grantableActions: readonly string[]): Permiss
  */
 export const INSTRUCTION_FILES = ["AGENTS.md"] as const;
 
-export interface OpencodeHostLogEntry {
+interface OpencodeHostLogEntry {
   level: string;
   message: unknown;
   [key: string]: unknown;

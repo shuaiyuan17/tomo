@@ -7,7 +7,7 @@ import type { TurnSource, WatchEvent, WatchIssue, WatchSnapshot } from "../proto
  * a renderable state. No Ink imports — fully unit-testable.
  */
 
-export type FeedKind =
+type FeedKind =
   | "user"
   | "assistant"
   | "tool"

@@ -46,13 +46,13 @@ const FAILURE_TTL_MS = 30_000;
 export const TAILSCALE_COMMANDS = ["tailscale", "/opt/homebrew/bin/tailscale", "/usr/local/bin/tailscale", "/Applications/Tailscale.app/Contents/MacOS/Tailscale"];
 
 /** Why a pairing was refused: the 403's error code, and the daemon log's reason. */
-export type PairRefusal = "tailnet_pairing_off" | "tailnet_pairing_unavailable" | "tailnet_identity_required"
+type PairRefusal = "tailnet_pairing_off" | "tailnet_pairing_unavailable" | "tailnet_identity_required"
   | "tailnet_owner_unknown" | "tailnet_identity_refused";
-export const PAIR_REFUSALS: readonly PairRefusal[] = ["tailnet_pairing_off", "tailnet_pairing_unavailable", "tailnet_identity_required",
+const PAIR_REFUSALS: readonly PairRefusal[] = ["tailnet_pairing_off", "tailnet_pairing_unavailable", "tailnet_identity_required",
   "tailnet_owner_unknown", "tailnet_identity_refused"];
 /** Why the owner's login is unknown (with `tailnet_owner_unknown`). */
-export type OwnerCause = "cli_unavailable" | "cli_failed" | "unreadable" | "tagged" | "no_owner";
-export const OWNER_CAUSES: readonly OwnerCause[] = ["cli_unavailable", "cli_failed", "unreadable", "tagged", "no_owner"];
+type OwnerCause = "cli_unavailable" | "cli_failed" | "unreadable" | "tagged" | "no_owner";
+const OWNER_CAUSES: readonly OwnerCause[] = ["cli_unavailable", "cli_failed", "unreadable", "tagged", "no_owner"];
 
 export type PairDecision = { ok: true; login: string } | { ok: false; reason: PairRefusal; login?: string; cause?: OwnerCause };
 

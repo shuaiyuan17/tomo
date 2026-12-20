@@ -24,13 +24,13 @@ import { join } from "node:path";
 import { isEnoent, readFileBoundedSync } from "../fs-utils.js";
 
 /** Bundled skills carry this prefix; the owner's own do not (bundled-skills.ts). */
-export const BUNDLED_SKILL_PREFIX = "tomo-";
+const BUNDLED_SKILL_PREFIX = "tomo-";
 /** At most this many directory entries are looked at. */
 export const MAX_SKILL_ENTRIES = 500;
 /** Only the top of a SKILL.md is read: the front matter is there. */
 const MAX_SKILL_HEAD_BYTES = 64 * 1024;
 
-export interface SkillProblem {
+interface SkillProblem {
   /** The skill's folder name. */
   name: string;
   problem: string;

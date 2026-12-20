@@ -10,7 +10,7 @@ import type { McpOAuthError } from "./oauth-errors.js";
 export type McpLiveRead = McpConnection[] | null | undefined;
 
 /** What the live session says about a server, or why it says nothing. */
-export type McpLiveLabel = McpConnectionState | "no-live-session" | "unknown" | "not-reported";
+type McpLiveLabel = McpConnectionState | "no-live-session" | "unknown" | "not-reported";
 
 /** Tomo's own OAuth bookkeeping for a configured OAuth server. */
 export type McpOAuthLabel = "ready" | "login-required" | "auth-pending" | "auth-failed";

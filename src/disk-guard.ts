@@ -32,7 +32,7 @@ export type DiskLevel = "ok" | "low" | "critical";
 /** GiB, as `df -h` and the macOS storage panel's "available" count them. */
 export const GIB = 1024 ** 3;
 /** Least time between two "still low" warnings. */
-export const DISK_LOW_REPEAT_MS = 60 * 60_000;
+const DISK_LOW_REPEAT_MS = 60 * 60_000;
 
 export function diskLevel(freeBytes: number, cfg: Pick<DiskGuardConfig, "lowFreeGB" | "criticalFreeGB">): DiskLevel {
   if (freeBytes < cfg.criticalFreeGB * GIB) return "critical";

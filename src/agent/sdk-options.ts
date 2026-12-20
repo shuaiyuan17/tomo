@@ -30,7 +30,7 @@ import { SUBSESSION_TASK_TOOL_NAMES } from "../mcp/subsession-tools.js";
 import { effectiveEffort } from "./effort.js";
 import { resolvePlugins } from "./plugins.js";
 import { SDK_SETTING_SOURCES } from "./setting-sources.js";
-import { DAEMON_ONLY_ENV, stampSessionIdentity, withoutDaemonOnlyEnv } from "./session-env.js";
+import { stampSessionIdentity, withoutDaemonOnlyEnv } from "./session-env.js";
 import { CREDENTIAL_TOOL_NAMES } from "../credentials/names.js";
 import { PERMISSION_TOOL_NAMES } from "../mcp/permission-tools.js";
 import { waitForRedaction, scrubDeep, WITHHELD_OUTPUT, withheldFallbackOutput, withholdDeep } from "../credentials/redactor.js";
@@ -461,7 +461,7 @@ function adaptiveThinkingForModel(
  *  `@memory/private/...` would get the file inlined (verified against the SDK).
  *  With this set the CLI only passes the path on and the model has to read it
  *  with a tool, which the guard does gate. Tomo never relies on @-mentions. */
-export const ALWAYS_ON_SDK_ENV = {
+const ALWAYS_ON_SDK_ENV = {
   CLAUDE_CODE_DISABLE_FILE_MENTIONS: "1",
 } as const;
 
@@ -474,7 +474,7 @@ export const ALWAYS_ON_SDK_ENV = {
  *  unprompted message that wakes the main session (11/29: about 8 progress
  *  messages from one task told twice not to send any). Its progress goes in
  *  task_plan / task_update, which wake nobody. */
-export const SUBSESSION_SDK_ENV = {
+const SUBSESSION_SDK_ENV = {
   CLAUDE_CODE_SILENT_TURN_REMINDER: "0",
 } as const;
 
@@ -485,11 +485,10 @@ export const SUBSESSION_SDK_ENV = {
  *  imports in them with no tool call. A group can write such a file in the
  *  workspace, and `@../memory/private/x.md` in it put that note into the
  *  conversation. */
-export const GROUP_SDK_ENV = {
+const GROUP_SDK_ENV = {
   CLAUDE_CODE_DISABLE_CLAUDE_MDS: "1",
 } as const;
 
-export { DAEMON_ONLY_ENV };
 
 export function buildSdkEnv(args: {
   subscriptionProfile?: SubscriptionProfile;

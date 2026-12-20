@@ -155,7 +155,7 @@ export function describeSessionModel(overrides: ReadonlyMap<string, string>, key
 
 /** Persist a model override into config.json. Returns false (after logging,
  *  leaving in-memory state untouched) if the file can't be read or written. */
-export function persistModelOverride(key: string, model: string): boolean {
+function persistModelOverride(key: string, model: string): boolean {
   try {
     mkdirSync(dirname(CONFIG_PATH), { recursive: true });
     // Shared config lock, re-read inside it (see saveConfig).

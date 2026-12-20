@@ -29,7 +29,7 @@ export interface OwnerConfig {
 
 /** Provider channels an owner can be bound on. */
 export const OWNER_CHANNELS = ["telegram", "imessage"] as const;
-export type OwnerChannel = typeof OWNER_CHANNELS[number];
+type OwnerChannel = typeof OWNER_CHANNELS[number];
 
 /** Legacy `identities[]` entry, still read (forever) to derive the owner. */
 export interface LegacyIdentity {
@@ -42,7 +42,7 @@ const idList = z
   .union([z.string(), z.number(), z.array(z.union([z.string(), z.number()]))])
   .transform((v) => (Array.isArray(v) ? v : [v]).map((x) => String(x).trim()).filter((x) => x !== ""));
 
-export const ownerSchema = z.object({
+const ownerSchema = z.object({
   name: z.string().trim().min(1, "expected a non-empty name"),
   displayName: z.string().trim().min(1).optional(),
   telegram: idList.optional(),

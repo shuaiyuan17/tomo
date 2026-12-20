@@ -17,11 +17,11 @@ import { WebError } from "./protocol.js";
  * `live-session-manager.ts`); nothing here talks to it.
  */
 
-export const PERSONA_NAMES = PROMPT_FILES as readonly WebPersonaName[];
+const PERSONA_NAMES = PROMPT_FILES as readonly WebPersonaName[];
 /** The largest persona file the page reads or writes (each is loaded whole into a prompt). */
 export const PERSONA_MAX_BYTES = 256 * 1024;
 
-export const isPersonaName = (name: string): name is WebPersonaName => (PERSONA_NAMES as readonly string[]).includes(name);
+const isPersonaName = (name: string): name is WebPersonaName => (PERSONA_NAMES as readonly string[]).includes(name);
 
 /** A file's version: the first 16 hex characters of the sha256 of its bytes. */
 export const personaRev = (bytes: Buffer): string => createHash("sha256").update(bytes).digest("hex").slice(0, 16);

@@ -217,8 +217,8 @@ export function ledgerFileName(ts: number): string {
 }
 
 /** Owner-only: the ledger mixes every session's trigger snippets. */
-export const LEDGER_FILE_MODE = 0o600;
-export const LEDGER_DIR_MODE = 0o700;
+const LEDGER_FILE_MODE = 0o600;
+const LEDGER_DIR_MODE = 0o700;
 
 /**
  * Called once per SDK result. `build` makes the row when its turn in the

@@ -32,7 +32,7 @@ const DAY_END_HOUR = 22;
 const NUDGE_COOLDOWN_MS = 6 * 60 * 60 * 1000;
 
 /** Where the cooldown lives — alongside the other daemon state under ~/.tomo/data. */
-export function defaultNudgeCooldownPath(): string {
+function defaultNudgeCooldownPath(): string {
   return join(config.tomoHome, "data", "lcm", "nudge-cooldown.json");
 }
 
@@ -90,7 +90,7 @@ export function dailyMemoryPassText(period: string, findings = ""): string {
 }
 
 /** The `said` check's part of the weekly step (§6.3), or "" when there is nothing to check. */
-export function saidCheckText(said: SaidLines, today: string): string {
+function saidCheckText(said: SaidLines, today: string): string {
   if (said.lines.length === 0) return "";
   return [
     "First, before you move any file (the paths below are where the lines are now), check that week's `said` lines against what the owner actually wrote. Run the searches for several lines at once where you can. For each line below, search the conversation around its date: recall_conversation with 2–4 distinctive words from the line, `after` the day before its date, `before` two days after, and `limit` 5. At most three searches a line. Also memory_search the fact, and bring any copy that disagrees into line with what you confirm.",
@@ -211,10 +211,10 @@ export function nudgeText(p: DuePromotion, sdkSessionId: string, sessionKey: str
  * The pass: a few searches, reads and edits. The `said` check: up to 20
  * lines × 3 recalls (5 excerpts of ≤400 characters each) and a search.
  */
-export const MEMORY_PASS_MIN_ROOM_TOKENS = 40_000;
-export const SAID_CHECK_MIN_ROOM_TOKENS = 150_000;
+const MEMORY_PASS_MIN_ROOM_TOKENS = 40_000;
+const SAID_CHECK_MIN_ROOM_TOKENS = 150_000;
 /** Where the memory tools write: the workspace's memory/ (the same root as the prompt's MEMORY_DIR). */
-export function defaultMemoryDir(): string {
+function defaultMemoryDir(): string {
   return join(defaultRuntimePaths.workspaceDir, "memory");
 }
 
@@ -235,7 +235,7 @@ export interface MemoryPassDeps {
  * daily and weekly levels. Never throws: whatever fails here (a scan, a
  * read), the nudge goes out with less of the step, never without the rollup.
  */
-export function buildMemoryPass(p: DuePromotion, sessionKey: string, deps: MemoryPassDeps): MemoryPass | undefined {
+function buildMemoryPass(p: DuePromotion, sessionKey: string, deps: MemoryPassDeps): MemoryPass | undefined {
   try {
     return memoryPassFor(p, sessionKey, deps);
   } catch (err) {

@@ -4,7 +4,7 @@ import { join } from "node:path";
 /** What the agent is called when nothing names it: the product's own name. */
 export const DEFAULT_AGENT_NAME = "Tomo";
 /** Longest name shown; anything longer is not a name line. */
-export const MAX_AGENT_NAME = 64;
+const MAX_AGENT_NAME = 64;
 /** IDENTITY.md is a few hundred bytes; only its head is read. */
 const IDENTITY_HEAD_BYTES = 16 * 1024;
 

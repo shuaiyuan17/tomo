@@ -50,7 +50,7 @@ const SAID_LINE_RE = /^\s*[-*]\s+(\d{4})-(\d{2})-(\d{2})\s+\[said\]\s/;
  */
 const ALREADY_CHECKED_RE = /no source found, checked \d{4}-\d{2}-\d{2}/i;
 
-export interface SaidLine {
+interface SaidLine {
   /** Relative to memory/. */
   path: string;
   /** 1-based. */

@@ -41,8 +41,6 @@ import type { RuntimeSession, SessionBackgroundTasks, SessionTooling, ShellCall 
 
 // Re-exported so existing `./live-session.js` imports keep working.
 export {
-  EXECUTION_ERROR_RESPONSE,
-  MAX_BUDGET_RESPONSE,
   QUERY_TIMEOUT_ERROR_PREFIX,
   STEER_MERGED,
   EMPTY_REPLY,
@@ -56,21 +54,14 @@ export { DELIVERY_TIMEOUT_MS } from "./turn-timeouts.js";
 export {
   MAX_MCP_AUTH_REFRESHES_PER_WINDOW,
   MCP_AUTH_REFRESH_WINDOW_MS,
-  isMcpAuthErrorText,
-  mcpServerFromToolName,
   type McpAuthRefreshOutcome,
 } from "./mcp-auth-refresh.js";
 export {
-  THINKING_MARKER,
   renderBlock,
-  renderResponseBlocks,
-  type BlockRender,
-  type RenderedTurn,
   type ResponseBlock,
 } from "./block-render.js";
-export { summarizeToolInput } from "./tool-summary.js";
 
-export type { MessageRequest, ReplyContext, SendOptions, SteerJoin, SteerOptions, TurnRequest, UnownedTurnFactory } from "./turn-request.js";
+export type { MessageRequest, ReplyContext, SendOptions, SteerOptions, TurnRequest, UnownedTurnFactory } from "./turn-request.js";
 import type { MessageRequest, ReplyContext, SendOptions, SteerOptions, TurnRequest, UnownedTurnFactory } from "./turn-request.js";
 
 /**

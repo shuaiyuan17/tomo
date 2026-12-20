@@ -71,10 +71,10 @@ import {
 } from "../tomo-event.js";
 
 /** Separates the channel name from the timestamp in an inbound stamp. */
-export const STAMP_SEPARATOR = " · ";
+const STAMP_SEPARATOR = " · ";
 
 /** How the inbound stamp names a web message from Tomo for iOS, in place of `web`. */
-export const IOS_STAMP_SOURCE = "tomo-ios";
+const IOS_STAMP_SOURCE = "tomo-ios";
 
 /**
  * The source an inbound stamp names: the channel, or for the web channel's
@@ -85,7 +85,7 @@ export function stampSource(channelName: string, client?: string): string {
 }
 
 /** Introduces the sender's own wall clock inside an inbound stamp. */
-export const SENDER_SEGMENT_LABEL = "sender";
+const SENDER_SEGMENT_LABEL = "sender";
 
 const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"] as const;
 

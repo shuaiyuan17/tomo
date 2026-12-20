@@ -50,7 +50,7 @@ export interface PeopleDirs {
 }
 
 /** Channels whose frontmatter key is treated as a handle binding. */
-export const HANDLE_CHANNELS = ["telegram", "imessage"] as const;
+const HANDLE_CHANNELS = ["telegram", "imessage"] as const;
 
 const RESERVED_KEYS = new Set(["name", "aliases", "timezone", ...HANDLE_CHANNELS]);
 /** Skip pathological files rather than pulling megabytes into every prompt build. */
@@ -312,7 +312,7 @@ export function findPersonByHandle(people: PersonRecord[], channel: string, send
 }
 
 /** All records whose canonical name or an alias matches (case/space-insensitive). */
-export function findPeopleByName(people: PersonRecord[], name: string): PersonRecord[] {
+function findPeopleByName(people: PersonRecord[], name: string): PersonRecord[] {
   const target = normalizeName(name);
   if (!target) return [];
   return people.filter(
@@ -357,7 +357,7 @@ export function findPersonByDisplayName(people: PersonRecord[], name: string): P
 }
 
 /** Resolve a sender to a person: stable handle first, then unambiguous name/alias. */
-export function resolveSender(
+function resolveSender(
   people: PersonRecord[],
   channel: string,
   senderName: string,

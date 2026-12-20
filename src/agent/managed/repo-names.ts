@@ -15,8 +15,8 @@ export interface ManagedRepoEntry {
 }
 
 /** `owner/name`, as GitHub allows them. */
-export const REPO_RE = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/[A-Za-z0-9._-]{1,100}$/;
-export const CREDENTIAL_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/;
+const REPO_RE = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/[A-Za-z0-9._-]{1,100}$/;
+const CREDENTIAL_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 
 /** A branch name Tomo will hand to the platform or to GitHub. */
 export function validBranchName(name: string): boolean {

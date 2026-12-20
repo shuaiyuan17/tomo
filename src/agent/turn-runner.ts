@@ -111,13 +111,12 @@ export interface RunWithRetryRequest {
 /** How graceful shutdown ended a turn — see `TurnSpec.onShutdown`. */
 export type ShutdownTurnEnd = "refused" | "interrupted";
 
-export { DELIVERY_FAILED_MARKER, SHUTDOWN_NOT_PROCESSED } from "./block-transcript.js";
 
 /**
  * Delivery back to the chat the turn came from (user turns). Carries the
  * turn's inbound attachments and its reply-threading target.
  */
-export interface ReplyTurnDelivery {
+interface ReplyTurnDelivery {
   kind: "reply";
   channel: Channel;
   chatId: string;
@@ -151,7 +150,7 @@ export interface ReplyTurnDelivery {
 }
 
 /** Delivery to a target resolved before the turn (cron turns). */
-export interface SendTurnDelivery {
+interface SendTurnDelivery {
   kind: "send";
   channel: Channel;
   chatId: string;
@@ -164,7 +163,7 @@ export interface SendTurnDelivery {
 
 /** Delivery whose target is resolved only after a non-silent, non-error
  *  response (continuity turns). */
-export interface DeferredSendTurnDelivery {
+interface DeferredSendTurnDelivery {
   kind: "deferred-send";
   resolveTarget(): { channel: Channel; chatId: string } | undefined;
   /** The turn still runs but its model output never reaches the chat. */
@@ -227,7 +226,7 @@ function excerptOf(text: string, max = 160): string {
 }
 
 /** The note for attachments named in a turn whose output is never delivered (a heartbeat, a sub-session report). */
-export function suppressedAttachmentsNote(paths: readonly string[]): string {
+function suppressedAttachmentsNote(paths: readonly string[]): string {
   const shown = paths.slice(0, 5).map((path) => excerptOf(path, 120)).join(", ") + (paths.length > 5 ? `, and ${paths.length - 5} more` : "");
   return `[not delivered] A background turn's reply named ${paths.length === 1 ? "an attachment" : `${paths.length} attachments`} (${shown}), `
     + `but that turn's text is never delivered, so nobody received ${paths.length === 1 ? "it" : "them"}. To show ${paths.length === 1 ? "it" : "them"}, send with send_message.`;
@@ -287,7 +286,7 @@ function isSuppressed(delivery: TurnDelivery): delivery is SendTurnDelivery | De
     && delivery.suppressDelivery === true;
 }
 
-export interface TurnErrorPolicy {
+interface TurnErrorPolicy {
   /** Which wording pending error notes and user-visible error messages get
    *  (`formatVisibleError`: a reply's, a cron job's, a continuity turn's, or
    *  `bare` with no prefix). */
@@ -549,7 +548,7 @@ function unansweredNote(prompt: string): string {
 }
 
 /** The ledger source a turn gets when its builder does not name one. */
-export function defaultUsageSource(source: TurnSource, key: string): UsageSource {
+function defaultUsageSource(source: TurnSource, key: string): UsageSource {
   switch (source) {
     case "user": return isGroupSessionKey(key) ? "group" : "owner";
     case "cron": return "system";

@@ -56,9 +56,9 @@ import { VoiceNotWantedError, type SendVoiceOptions } from "../channels/types.js
  */
 
 /** Spoken length cap in a private chat. */
-export const DM_MAX_SPOKEN_SECONDS = 90;
+const DM_MAX_SPOKEN_SECONDS = 90;
 /** Spoken length cap in a group: a voice reply there is for the one who spoke, not a broadcast. */
-export const GROUP_MAX_SPOKEN_SECONDS = 30;
+const GROUP_MAX_SPOKEN_SECONDS = 30;
 
 /** Rough speaking time of `text`: CJK about four characters a second, other scripts about fifteen. */
 export function estimateSpokenSeconds(text: string): number {

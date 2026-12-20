@@ -48,7 +48,7 @@ export interface BackgroundTurn {
   deliveryTarget?: ReplyTarget;
 }
 
-export interface DeferredInbound {
+interface DeferredInbound {
   kind: "inbound";
   since: number;
   /** One message each: only once they can run are passive groups' messages read together (`passive`). */
@@ -85,7 +85,7 @@ export interface WaitingTurn {
 export type TurnEnd = boolean | { deferred: Promise<boolean> };
 
 /** Can a group's turn run on the key now? `never`: not while the session is on the model it has. */
-export type SharedTurnReadiness = "ready" | "busy" | "never";
+type SharedTurnReadiness = "ready" | "busy" | "never";
 
 export interface DeferredGroupTurnsDeps {
   readiness(sessionKey: string): SharedTurnReadiness;
@@ -101,7 +101,7 @@ export interface DeferredGroupTurnsDeps {
   pollMs?: number;
 }
 
-export const DEFERRED_POLL_MS = 5_000;
+const DEFERRED_POLL_MS = 5_000;
 /** The owner hears that a group's turn is waiting after this long. */
 export const WAITING_NOTICE_MS = 30 * 60_000;
 /** A list that was refused again waits this long per refusal in a row (the attempt itself held the queue), up to the cap. */

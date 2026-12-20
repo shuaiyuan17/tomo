@@ -46,7 +46,7 @@ export function signInPaths(home: string = homedir(), env: NodeJS.ProcessEnv = p
 }
 
 /** Tomo's own package: what the daemon runs at its next start. */
-export const INSTALL_DIR = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
+const INSTALL_DIR = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 
 export interface PolicyPlacesInput {
   tomoHome: string;
@@ -213,7 +213,7 @@ export function configuredPrograms(file: Record<string, unknown>, env: NodeJS.Pr
 }
 
 /** The paths {@link configuredPrograms} starts from, as config.json spells them. */
-export function programPathsAsWritten(file: Record<string, unknown>, env: NodeJS.ProcessEnv = process.env, home: string = homedir(), workspaceDir?: string): string[] {
+function programPathsAsWritten(file: Record<string, unknown>, env: NodeJS.ProcessEnv = process.env, home: string = homedir(), workspaceDir?: string): string[] {
   const out = new Set<string>();
   const add = (path: string) => {
     const full = path.replace(/^~(?=\/|$)/, home).replace(/(.)\/+$/, "$1");

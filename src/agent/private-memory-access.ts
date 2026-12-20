@@ -166,7 +166,7 @@ function spellings(p: string, cwd: string): string[] | null {
  * 2.1.325's own split (its `extractGlobBaseDirectory`), so the guard judges
  * the directory the search walks, not the one it was told about.
  */
-export function absoluteGlobBaseDir(pattern: string): string {
+function absoluteGlobBaseDir(pattern: string): string {
   const firstGlob = pattern.search(/[*?[{]/);
   if (firstGlob === -1) return dirname(pattern);
   const literal = pattern.slice(0, firstGlob);

@@ -105,7 +105,7 @@ export function editMcpServers(configPath: string, backupPath: string, edit: Mcp
  * "__proto__" (no name to keep in a plain object) nor "." / ".." (a browser
  * rewrites them out of the URL that names the entry).
  */
-export function editableName(name: string): boolean {
+function editableName(name: string): boolean {
   return SERVER_NAME_RE.test(name) && name !== "__proto__" && name !== "." && name !== "..";
 }
 

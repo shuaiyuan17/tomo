@@ -5,7 +5,7 @@ import { joinText, ownerT, type Locale, type OwnerT, type OwnerText } from "../i
 /** Ended tasks the default `/tasks` reply lists; `/tasks all` lists every one from today. */
 export const RECENT_ENDED_LIMIT = 5;
 /** Characters of a task's description shown per line. */
-export const TASK_DESCRIPTION_LIMIT = 40;
+const TASK_DESCRIPTION_LIMIT = 40;
 
 function kindLabel(t: OwnerT<"tasks">, taskType: string): string {
   switch (taskType) {

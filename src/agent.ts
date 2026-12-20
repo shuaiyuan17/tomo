@@ -25,7 +25,6 @@ import { SubsessionWakes } from "./agent/subsessions/wakes.js";
 import { openTaskLines } from "./agent/subsessions/commands.js";
 import { TaskOwnerRouting } from "./agent/subsessions/owner-routing.js";
 import { InboxReplay } from "./agent/inbound-replay.js";
-export { interruptedNoteChunks } from "./agent/inbound-replay.js";
 import { openedPullRequests } from "./agent/subsessions/pull-request-refs.js";
 import { OpencodeHostService, opencodeContextNotice } from "./agent/opencode-wiring.js";
 import { createSessionRuntime, type SessionRuntimeDeps } from "./agent/session-runtime.js";

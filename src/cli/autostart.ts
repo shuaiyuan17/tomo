@@ -32,7 +32,7 @@ const checkCommand = new Command("check")
   });
 
 /** Where a reinstall's own output goes (see the reinstall command). */
-export const REINSTALL_LOG_PATH = join(defaultRuntimePaths.logsDir, "autostart-reinstall.log");
+const REINSTALL_LOG_PATH = join(defaultRuntimePaths.logsDir, "autostart-reinstall.log");
 
 const reinstallCommand = new Command("reinstall")
   .description("Rewrite the LaunchAgent from this version of Tomo and reload it (restarts Tomo)")

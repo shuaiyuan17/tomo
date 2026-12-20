@@ -22,12 +22,12 @@ import { join } from "node:path";
 export const SKILLS_DIR_MAX_ENTRIES = 256;
 /** How many skills a list carries at most. */
 export const SKILLS_LIST_MAX = 200;
-export const SKILL_NAME_MAX = 128;
+const SKILL_NAME_MAX = 128;
 export const SKILL_DESCRIPTION_MAX = 500;
 /** How much of a SKILL.md is read for its front matter. */
-export const SKILL_FRONT_MATTER_MAX_BYTES = 16 * 1024;
+const SKILL_FRONT_MATTER_MAX_BYTES = 16 * 1024;
 
-export interface SkillEntry {
+interface SkillEntry {
   /** As the skill is invoked: `name`, or `plugin:name` for a plugin's skill. */
   name: string;
   description: string;
@@ -89,7 +89,7 @@ function isMissing(err: unknown): boolean {
 }
 
 /** How many entries of the skills folder are read at most (before sorting); more marks the listing incomplete. */
-export const SKILLS_DIR_SCAN_MAX = 4096;
+const SKILLS_DIR_SCAN_MAX = 4096;
 
 /** Up to SKILLS_DIR_SCAN_MAX entries, read one at a time (a huge folder is never read whole), and whether there were more. */
 function scanSync(dir: string): { entries: Dirent[]; more: boolean } {

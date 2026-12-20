@@ -27,7 +27,7 @@ import { loadNodeSqlite, type SqliteDatabase } from "./sqlite.js";
  * per process, and SQLite keeps track of its own connections, but nothing
  * else in Tomo should open this file.)
  */
-export const MAINTENANCE_LOCK_FILENAME = "tomo.lock";
+const MAINTENANCE_LOCK_FILENAME = "tomo.lock";
 
 export function maintenanceLockPath(tomoHome: string): string {
   return join(tomoHome, MAINTENANCE_LOCK_FILENAME);

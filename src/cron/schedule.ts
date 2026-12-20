@@ -22,7 +22,7 @@ export const ONE_SHOT_STALE_AFTER_MS = 2 * 3_600_000;
  * with a window under that an on-time one-shot would be skipped by the scan
  * that should fire it, and unlike a recurring job it has no next slot.
  */
-export const ONE_SHOT_STALE_MIN_MS = 60_000;
+const ONE_SHOT_STALE_MIN_MS = 60_000;
 
 /**
  * DEFAULT STALENESS WINDOW FOR RECURRING JOBS — scales with the job's period.
@@ -44,9 +44,9 @@ export const ONE_SHOT_STALE_MIN_MS = 60_000;
  *
  * Per job: `staleAfterMs` overrides all of this (0 = always catch up).
  */
-export const STALE_WINDOW_MAX_MS = 12 * 3_600_000;
-export const STALE_WINDOW_MIN_MS = 5 * 60_000;
-export const CATCH_UP_PERIOD_MS = 25 * 3_600_000;
+const STALE_WINDOW_MAX_MS = 12 * 3_600_000;
+const STALE_WINDOW_MIN_MS = 5 * 60_000;
+const CATCH_UP_PERIOD_MS = 25 * 3_600_000;
 
 /**
  * The gap from a run's slot to the one after it: the interval for `every`;
@@ -56,7 +56,7 @@ export const CATCH_UP_PERIOD_MS = 25 * 3_600_000;
  * 25h. Without `slotMs`, the next occurrence after now is the slot. Null for
  * one-shots and for anything that cannot be evaluated.
  */
-export function schedulePeriodMs(schedule: CronSchedule, slotMs?: number): number | null {
+function schedulePeriodMs(schedule: CronSchedule, slotMs?: number): number | null {
   if (schedule.kind === "every") return everyIntervalReason(schedule.everyMs) === null ? schedule.everyMs : null;
   if (schedule.kind !== "cron") return null;
   try {

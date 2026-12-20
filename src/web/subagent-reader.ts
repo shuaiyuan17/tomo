@@ -27,7 +27,7 @@ import { fetchedPage, mayBeAssistant, metaModels, parseEntry, reportUnreadable, 
 export const PAGE_BYTES = 256 * 1024;
 /** One JSONL line may hold a large tool result; never read more than this for one. */
 export const MAX_LINE_BYTES = 8 * 1024 * 1024;
-export const TEXT_LIMIT = 8_000;
+const TEXT_LIMIT = 8_000;
 export const IO_LIMIT = 4_000;
 /** What stands for memory_check_list's answer in any web view (its findings quote private memory). */
 export const MEMORY_CHECK_WITHHELD = "[memory check findings hidden]";
@@ -40,7 +40,7 @@ export const MAX_LINE_ITEMS = 400;
 export const MAX_TODOS = 50;
 export const TODO_TEXT_LIMIT = 400;
 /** Characters kept of a source's title. */
-export const SOURCE_TITLE_LIMIT = 200;
+const SOURCE_TITLE_LIMIT = 200;
 export class SubagentReadError extends Error {
   constructor(readonly code: "invalid_cursor" | "transcript_not_found" | "transcript_reset") { super(code); }
 }
@@ -230,7 +230,7 @@ function sources(links: ReadonlyArray<WebLink | undefined>, redact?: ToolRedacti
   return kept.length ? kept : undefined;
 }
 
-export async function readRange(fd: FileHandle, start: number, end: number): Promise<Buffer> {
+async function readRange(fd: FileHandle, start: number, end: number): Promise<Buffer> {
   const buffer = Buffer.alloc(Math.max(0, end - start));
   let read = 0;
   while (read < buffer.length) {
@@ -335,15 +335,15 @@ export async function readSubagentPage(sdkSessionsDir: string, sdkSessionId: str
  * first assistant entry starts beyond this (an enormous prompt) shows no
  * badge: an accepted limit, so a lookup never reads a large file.
  */
-export const MODEL_HEAD_BYTES = 256 * 1024;
+const MODEL_HEAD_BYTES = 256 * 1024;
 const MODEL_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/;
 
 /** The subagent's sidecar written when it is spawned (`agent-<id>.meta.json`). */
-export function subagentMetaPath(sdkSessionsDir: string, sdkSessionId: string, taskId: string): string {
+function subagentMetaPath(sdkSessionsDir: string, sdkSessionId: string, taskId: string): string {
   return subagentMetaFile(subagentTranscriptPath(sdkSessionsDir, sdkSessionId, taskId));
 }
 /** A meta.json is a few hundred bytes; anything past this is not one. */
-export const META_MAX_BYTES = 16 * 1024;
+const META_MAX_BYTES = 16 * 1024;
 
 /** Open a file under `sdkSessionsDir` the same guarded way for every read here. */
 async function openUnder(sdkSessionsDir: string, path: string): Promise<FileHandle | undefined> {

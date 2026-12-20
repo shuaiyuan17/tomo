@@ -38,7 +38,7 @@ export function formatVisibleError(kind: VisibleErrorKind, detail: string, local
  * Narrower than the "auth" class: a rejected API key or a gateway's 401 is not
  * fixed by signing in to Claude.
  */
-export function needsClaudeLogin(text: string): boolean {
+function needsClaudeLogin(text: string): boolean {
   return /^Not logged in\b|Please run \/login\b/i.test(text.trim());
 }
 

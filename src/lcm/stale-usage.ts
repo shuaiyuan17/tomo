@@ -48,7 +48,7 @@ function usageTotal(u: Record<string, unknown>): number {
 }
 
 /** The reading the CLI takes from one usage object: the last valid `iterations` entry, else the top level (`Q9`). */
-export function effectiveUsageTotal(usage: unknown): number {
+function effectiveUsageTotal(usage: unknown): number {
   if (usage === null || typeof usage !== "object") return 0;
   const u = usage as Record<string, unknown>;
   const top = usageTotal(u);
@@ -148,7 +148,7 @@ export interface CapUsageResult {
  * root or a boundary (a missing parent, a cycle) gets no ceiling (Infinity):
  * it is left uncapped rather than capped at a partial sum.
  */
-export function ceilingsThrough(entries: SdkEntry[], overhead: number): (index: number) => number {
+function ceilingsThrough(entries: SdkEntry[], overhead: number): (index: number) => number {
   type Rec = { uuid?: string; parentUuid?: string | null; type?: string; subtype?: string };
   const byUuid = new Map<string, Rec>();
   for (const e of entries) if (!isRawJsonlLine(e) && e.uuid) byUuid.set(e.uuid, e as Rec);

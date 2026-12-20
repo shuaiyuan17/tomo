@@ -33,7 +33,7 @@ import type { AgentSpec, ManagedProvisioner } from "./provision.js";
 import { runTaskTool, type TaskToolDefinition, type ToolResultText } from "./tools.js";
 import { repoResource } from "./repos.js";
 
-export interface ManagedBackendConfig {
+interface ManagedBackendConfig {
   /** Keychain item (credential broker name) holding the Anthropic API key. */
   credentialName: string;
   /** Model for a task that names none. */
@@ -92,7 +92,7 @@ export interface ManagedBackendDeps {
 }
 
 /** Something about the setup, not the turn: no key, no record. */
-export class ManagedUnavailableError extends Error {}
+class ManagedUnavailableError extends Error {}
 
 const RECONNECT_TRIES = 5;
 const DEFAULT_QUIET_MS = 5 * 60_000;
@@ -105,7 +105,7 @@ const SEND_TIMEOUT_MS = 60_000;
 /** How long an interrupted turn gets to drain to idle before its stream is closed. */
 const INTERRUPT_TIMEOUT_MS = 30_000;
 /** A send not found in the history this long after it went out never landed. */
-export const SEND_SETTLE_MS = 5 * 60_000;
+const SEND_SETTLE_MS = 5 * 60_000;
 
 /** What a restart that died mid-call tells the agent about that call. */
 export const UNCERTAIN_RESULT = "Tomo restarted while this call was running, so it may or may not have taken effect. Check with task_status before calling it again.";
@@ -825,7 +825,7 @@ function textOf(content: ReadonlyArray<{ type: string; text?: string }>): string
 }
 
 /** "2500" (cents) → 2500; undefined for anything else. */
-export function centsOf(amount: string | undefined | null): number | undefined {
+function centsOf(amount: string | undefined | null): number | undefined {
   if (typeof amount !== "string" || !/^\d+$/.test(amount)) return undefined;
   return Number(amount);
 }

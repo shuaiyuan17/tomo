@@ -3,7 +3,7 @@ import { dirname } from "node:path";
 import { writeJsonAtomicSync } from "../fs-utils.js";
 import { log } from "../logger.js";
 
-export const IMESSAGE_DEDUPE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+const IMESSAGE_DEDUPE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const DEFAULT_MAX_ENTRIES = 50_000;
 
 interface DedupeEntry {

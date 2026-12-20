@@ -18,7 +18,7 @@ import type { ServiceHost } from "./service-host.js";
 
 export const SECRETS_UNKNOWN = "Tomo can't check the text against the credentials it holds: the credential broker is off (credentialBroker.enabled) or hasn't loaded them yet";
 /** Open tasks one group may hold when it is not the owner's equal (`groupPolicies` `subsessions`); it never takes the last of `maxOpen` either. */
-export const GROUP_MAX_OPEN = 2;
+const GROUP_MAX_OPEN = 2;
 
 /**
  * Models a task may use: aliases opus / sonnet / fable, or any full id that is not a Haiku model.

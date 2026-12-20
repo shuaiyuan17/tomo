@@ -28,7 +28,7 @@ const SOCKET_PATH_MAX = 103;
 const LINE_MAX = 4 * 1024 * 1024;
 
 /** An ACP stdio MCP server entry (`session/new.mcpServers[]`). */
-export interface AcpStdioMcpServer {
+interface AcpStdioMcpServer {
   name: string;
   /** Absolute path: ACP requires one. */
   command: string;
@@ -66,7 +66,7 @@ export interface TaskBridgeHostDeps {
 }
 
 /** The prefix of the server name the ACP backend registers the bridge under (`tomo_<random>`). */
-export const TASK_BRIDGE_SERVER_NAME = "tomo";
+const TASK_BRIDGE_SERVER_NAME = "tomo";
 
 /** How this install starts `tomo task-bridge`: this Node, the CLI entry beside this module. */
 export function defaultBridgeCommand(): { command: string; args: string[] } {
@@ -77,7 +77,7 @@ export function defaultBridgeCommand(): { command: string; args: string[] } {
 }
 
 /** The socket file name for a task key (`task:s12` → `task-s12.sock`). */
-export function socketNameFor(key: string): string {
+function socketNameFor(key: string): string {
   return `${key.replace(/[^A-Za-z0-9_-]/g, "-")}.sock`;
 }
 

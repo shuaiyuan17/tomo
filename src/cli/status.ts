@@ -265,7 +265,7 @@ export function renderIgnoredTelegramDms(dms: readonly IgnoredDm[] | undefined, 
 }
 
 /** Warnings about the Mac's Messages account; nothing when all is well. */
-export function renderImessageChecks(checks: ImessageChecks | undefined, now: number): string[] {
+function renderImessageChecks(checks: ImessageChecks | undefined, now: number): string[] {
   if (!checks) return [];
   const lines: string[] = [];
   const own = checks.ownerAddressOnThisMac;
@@ -281,7 +281,7 @@ export function renderImessageChecks(checks: ImessageChecks | undefined, now: nu
 }
 
 /** Can something on this machine accept a TCP connection on the port? */
-export function probePort(port: number, host = "127.0.0.1", timeoutMs = 750): Promise<boolean> {
+function probePort(port: number, host = "127.0.0.1", timeoutMs = 750): Promise<boolean> {
   return new Promise((resolve) => {
     let socket: ReturnType<typeof connect>;
     try { socket = connect({ port, host }); } catch { resolve(false); return; }

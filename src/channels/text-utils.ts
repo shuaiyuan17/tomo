@@ -17,7 +17,7 @@ export function isSatelliteService(service: unknown): boolean {
 }
 
 /** Longest excerpt (in code points) of the replied-to message quoted in the reply marker. */
-export const REPLY_CONTEXT_EXCERPT_LIMIT = 60;
+const REPLY_CONTEXT_EXCERPT_LIMIT = 60;
 
 // Bracket/angle characters are swapped for fullwidth lookalikes inside the
 // quoted excerpt so a crafted original can't forge privileged markers

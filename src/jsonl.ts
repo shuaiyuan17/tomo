@@ -30,7 +30,7 @@ export function isRawJsonlLine(value: unknown): value is RawJsonlLine {
  * message path. Read-only consumers skip such lines exactly like unparseable
  * ones; `preserveUnparseable` rewriters carry them verbatim.
  */
-export function isJsonlRecord(value: unknown): value is object {
+function isJsonlRecord(value: unknown): value is object {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 

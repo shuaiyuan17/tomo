@@ -40,7 +40,7 @@ export const RECHECK_FILES_PER_NIGHT = 10;
 /** A file judged at its current version is not re-checked again for this many days. */
 export const RECHECK_AFTER_DAYS = 60;
 /** One file is shown up to this much; the re-check covers only what is shown (a file's first 16 KB). */
-export const RECHECK_FILE_MAX_BYTES = 16 * 1024;
+const RECHECK_FILE_MAX_BYTES = 16 * 1024;
 /** The re-check's share of a night is at most one check session's worth. */
 export const RECHECK_MAX_BYTES = VERIFY_CHUNK_MAX_BYTES;
 /** What one file costs besides its text (its heading and notes in the prompt). */
@@ -79,7 +79,7 @@ export function recheckFileBytes(bytes: number): number {
 }
 
 /** Could this file be re-checked at all? */
-export function recheckablePath(path: string): boolean {
+function recheckablePath(path: string): boolean {
   return !isJournalMemoryPath(path) && !isArchiveMemoryPath(path);
 }
 

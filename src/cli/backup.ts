@@ -39,12 +39,12 @@ import { isRecordedProcessLive, readPidFileRecord } from "./pidfile.js";
 const TOMO_HOME = config.tomoHome;
 const PID_FILE = defaultRuntimePaths.pidFile;
 /** Where backups go when `backup.dir` is not set. */
-export function defaultBackupsDir(): string {
+function defaultBackupsDir(): string {
   return join(homedir(), "Backups", "tomo");
 }
 
 /** A `backup.dir` that cannot be used. Every subcommand refuses on it. */
-export class BackupDirError extends Error {}
+class BackupDirError extends Error {}
 
 /**
  * The backups directory: `backup.dir` from config.json when set, otherwise
@@ -57,7 +57,7 @@ export class BackupDirError extends Error {}
  * move multi-gigabyte archives off a disk; quietly writing them back onto
  * that disk is the outcome it was set to prevent.
  */
-export function resolveBackupsDir(): { dir: string; configured: boolean } {
+function resolveBackupsDir(): { dir: string; configured: boolean } {
   const backup = config.backup;
   if (backup?.error) {
     throw new BackupDirError(
@@ -87,7 +87,7 @@ export function resolveBackupsDir(): { dir: string; configured: boolean } {
  *   or a backup would copy itself and a restore would delete its own source.
  * - For `create`, it must be writable.
  */
-export function assertUsableBackupsDir(
+function assertUsableBackupsDir(
   dir: string,
   sources: readonly string[],
   opts: { write: boolean },
@@ -332,7 +332,7 @@ export function isCopyableEntry(src: string): boolean {
 const OPENCODE_DATA = "opencode";
 
 /** Whether `src` is OpenCode's folder under `dataSrc`, or something in it. */
-export function isOpencodeData(src: string, dataSrc: string): boolean {
+function isOpencodeData(src: string, dataSrc: string): boolean {
   return relative(dataSrc, src).split(sep)[0] === OPENCODE_DATA;
 }
 
@@ -355,7 +355,7 @@ export function dataBackupFilter(dataSrc: string, dbPath: string): (src: string)
  * link, anything) or `opencode.lock`. Only "not there" is no; a path that
  * cannot be looked at counts as there, so the restore takes the lock.
  */
-export function hasOpencode(tomoHome: string): boolean {
+function hasOpencode(tomoHome: string): boolean {
   return [join(tomoHome, "data", OPENCODE_DATA), opencodeLockPath(tomoHome)].some((path) => {
     try {
       lstatSync(path);
@@ -367,7 +367,7 @@ export function hasOpencode(tomoHome: string): boolean {
 }
 
 /** Whether a backup's `data/` holds `opencode` (anything under that name). One that cannot be looked at counts as there, so it is left out. */
-export function backupHasOpencode(backupData: string): boolean {
+function backupHasOpencode(backupData: string): boolean {
   try {
     lstatSync(join(backupData, OPENCODE_DATA));
     return true;
@@ -587,7 +587,7 @@ async function confirm(prompt: string): Promise<boolean> {
  * another ordinary directory at the same pathname resolves to the identical
  * string. `dev`+`ino` is what distinguishes the two.
  */
-export interface ResolvedBackup {
+interface ResolvedBackup {
   /** Canonical path, symlinks resolved. */
   path: string;
   /** Device id — an inode number is only unique within its filesystem. */
@@ -618,7 +618,7 @@ export interface ResolvedBackup {
  *    caller can prove later that it is still looking at the same directory
  *    and not a replacement wearing its name.
  */
-export function resolveBackupPath(date: string, backupsDir: string): ResolvedBackup | null {
+function resolveBackupPath(date: string, backupsDir: string): ResolvedBackup | null {
   if (!isBackupName(date)) return null;
   const candidate = join(backupsDir, date);
   try {

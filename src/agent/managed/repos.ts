@@ -46,7 +46,7 @@ export class GitHubError extends Error {
 export interface GitHubPull { number: number; url: string; head: string; base: string; headSha?: string }
 
 /** One entry of a tree, one level deep. */
-export interface GitHubTreeEntry { name: string; mode: string; type: string; sha: string }
+interface GitHubTreeEntry { name: string; mode: string; type: string; sha: string }
 
 /** One file of a commit Tomo makes: new contents (base64), or deleted. */
 export type TreeChange = { path: string; mode: "100644" | "100755"; blob: string } | { path: string; delete: true };
@@ -344,7 +344,7 @@ export interface TaskRepoDeps extends RepoDeps {
   updateRepo(key: string, patch: (repo: ManagedRepoState) => void): void;
 }
 
-export const PUSH_LIMITS = { files: 200, bytes: 2_000_000, fileBytes: 1_000_000 } as const;
+const PUSH_LIMITS = { files: 200, bytes: 2_000_000, fileBytes: 1_000_000 } as const;
 const MAX_PULLS = 3;
 
 /** A path Tomo will write in a commit: relative, no `..`, no `.git`. */
@@ -631,7 +631,7 @@ export function withRepoTools(tools: readonly TaskToolDefinition[], key: string,
 }
 
 /** task_finish with the repository's state added to the report (the tool is otherwise the same). */
-export function withRepoSummary(tool: TaskToolDefinition, summary: () => Promise<string | undefined>): TaskToolDefinition {
+function withRepoSummary(tool: TaskToolDefinition, summary: () => Promise<string | undefined>): TaskToolDefinition {
   return {
     ...tool,
     handler: (async (args: { report: string; owner_action?: string }, extra: unknown) => {

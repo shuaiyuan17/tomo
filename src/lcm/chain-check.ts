@@ -212,7 +212,7 @@ async function checkStaged(
  * starts with the same prefix (a workspace named `…-lcm-verify-client`) is
  * never touched. Exported for tests.
  */
-export function sweepStaleVerifyDirs(sdkSessionsDir: string, now = Date.now()): void {
+function sweepStaleVerifyDirs(sdkSessionsDir: string, now = Date.now()): void {
   const projects = dirname(sdkSessionsDir);
   const base = basename(sdkSessionsDir);
   let names: string[];

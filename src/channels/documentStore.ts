@@ -33,7 +33,7 @@ export const MAX_DOCUMENT_BYTES = 32 * 1024 * 1024;
  * Anthropic API document content blocks. Currently scoped to PDF; other text
  * formats can be added as the API support widens.
  */
-export const SUPPORTED_DOCUMENT_MIME_TYPES: ReadonlyArray<string> = [
+const SUPPORTED_DOCUMENT_MIME_TYPES: ReadonlyArray<string> = [
   "application/pdf",
 ];
 
@@ -51,7 +51,7 @@ export function isSupportedDocumentMime(mimeType: string | undefined): boolean {
  * — inside the notice shown to the model. Sixteen clears every real extension
  * (`json`, `yaml`, `xml`, `sqlite3`) with room to spare.
  */
-export const MAX_MIME_EXT_LENGTH = 16;
+const MAX_MIME_EXT_LENGTH = 16;
 
 /** Map a MIME type to a filesystem extension (no leading dot). Falls back to "bin". */
 export function documentMimeToExt(mimeType: string | undefined): string {

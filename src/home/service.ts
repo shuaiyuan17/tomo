@@ -23,9 +23,9 @@ import { HomeWeatherSource, type FetchLike } from "./weather.js";
 /** home-status is published at most this often (4 a second). */
 export const STATUS_MIN_INTERVAL_MS = 250;
 /** Expiries (stale turns, trouble timeouts, a rate limit's reset) are re-checked this often. */
-export const STATUS_TICK_MS = 15_000;
+const STATUS_TICK_MS = 15_000;
 /** The next scheduled job and the pet's mood are re-read this often (and on each cron event). */
-export const OUTSIDE_REFRESH_MS = 60_000;
+const OUTSIDE_REFRESH_MS = 60_000;
 /**
  * A turn's end is published before the daemon stops counting the turn as in
  * flight, and "is this sub-session at work" reads that count: the status is
@@ -33,7 +33,7 @@ export const OUTSIDE_REFRESH_MS = 60_000;
  */
 export const TURN_END_RECHECK_MS = 300;
 /** How long home_check waits for an open Home page to send its picture. */
-export const LOOK_TIMEOUT_MS = 6_000;
+const LOOK_TIMEOUT_MS = 6_000;
 const MAX_PENDING_LOOKS = 4;
 /**
  * "Is anyone looking?": an open Home page re-reads GET /home at least every
@@ -42,7 +42,7 @@ const MAX_PENDING_LOOKS = 4;
  */
 export const PRESENCE_MS = 90_000;
 /** A picture sent without being asked counts as "now" for this long. */
-export const UNASKED_SNAPSHOT_FRESH_MS = 10_000;
+const UNASKED_SNAPSHOT_FRESH_MS = 10_000;
 
 export interface HomeSnapshot { png: Buffer; revision: string; at: number; requestId?: string }
 export type LookResult =

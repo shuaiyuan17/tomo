@@ -759,7 +759,7 @@ export const CRON_EXPORTED_KEY = "legacy_cron_jobs_exported";
  * export reads it as an unreadable store and refuses to schedule (and says
  * so), instead of reading a missing file as a fresh install with no jobs.
  */
-export function cronPlaceholder(dbPath: string): { movedToDatabase: string; note: string } {
+function cronPlaceholder(dbPath: string): { movedToDatabase: string; note: string } {
   return {
     movedToDatabase: dbPath,
     note: "Tomo keeps its scheduled tasks in its database now (table cron_jobs). This file is deliberately not a jobs file, "
@@ -1088,7 +1088,7 @@ function nextRunOrTurnOff(job: CronJob, now: number, lastRunDue = false): number
  * - Recurring: moves to its next NORMAL slot from now (no catch-up), and gets
  *   an `interruptNotice` the owner report sends once.
  */
-export function settleInterruptedRun(job: CronJob, now: number, interruptedAt: number | null): void {
+function settleInterruptedRun(job: CronJob, now: number, interruptedAt: number | null): void {
   const startedAt = job.lastStartedAt ?? null;
   job.lastCompletedRunId = job.lastRunId ?? null;
   job.lastRunAt = interruptedAt ?? startedAt ?? now;

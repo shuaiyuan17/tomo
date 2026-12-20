@@ -22,7 +22,7 @@ export const EMPTY_REPLY = "[empty reply]";
 export const QUERY_TIMEOUT_ERROR_PREFIX = "Query timed out after";
 
 /** Fabricated reply for a turn the CLI cut short at the per-query budget. */
-export const MAX_BUDGET_RESPONSE = "I hit the spending limit for this turn before finishing.";
+const MAX_BUDGET_RESPONSE = "I hit the spending limit for this turn before finishing.";
 /** Fabricated reply for a turn that died inside the CLI (`error_during_execution` and friends). */
 export const EXECUTION_ERROR_RESPONSE = "Something went wrong while I was working on that and the turn stopped early.";
 

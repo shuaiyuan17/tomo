@@ -41,7 +41,7 @@ export const MEMORY_CHECK_PARK_AFTER = 3;
  * `recheck`, a file's existing content, from the rotating re-check
  * (memory/recheck.ts: no write ids).
  */
-export type MemoryCheckKind = "change" | "recheck";
+type MemoryCheckKind = "change" | "recheck";
 
 /** One finding as the check run records it. */
 export interface MemoryCheckFinding {
@@ -148,7 +148,7 @@ export function readUnresolvedMemoryChecks(db: TomoDb): MemoryCheckRow[] {
  * days, the last of them before `today`: the turn that last saw them has
  * had its chance. Returns how many. Throws on a database error.
  */
-export function parkStaleMemoryChecks(db: TomoDb, today: string): number {
+function parkStaleMemoryChecks(db: TomoDb, today: string): number {
   return db.run(
     "UPDATE memory_checks SET status = 'parked' WHERE status = 'open' AND times_listed >= ? AND last_listed_day IS NOT NULL AND last_listed_day < ?",
     MEMORY_CHECK_PARK_AFTER, today,

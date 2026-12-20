@@ -104,7 +104,7 @@ export interface GroupPolicy {
   tasks: boolean;
 }
 
-export interface GroupAccess {
+interface GroupAccess {
   files: {
     /** The file tools reach any path but the guards' own denies; `read` and `write` then add nothing. */
     everywhere: boolean;
@@ -151,7 +151,7 @@ export interface GroupAccess {
 /** {@link GroupAccess.memory}. */
 export interface MemoryView { visible: "all" | readonly string[]; core: boolean }
 /** What every group saw before `memory` was a setting. */
-export const ALL_MEMORY: MemoryView = Object.freeze({ visible: "all", core: true });
+const ALL_MEMORY: MemoryView = Object.freeze({ visible: "all", core: true });
 
 /** What all of `views` see: the folders each one names, MEMORY.md when each has it. */
 function sharedMemory(views: readonly MemoryView[]): MemoryView {

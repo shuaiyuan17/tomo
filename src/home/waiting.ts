@@ -8,14 +8,14 @@ import type { HomeSpot } from "./scene.js";
 
 /** Waiting visitors drawn at most (the caption still counts them all). */
 export const MAX_WAITING_DRAWN = 8;
-export const WAITING_GAP = 0.7;
+const WAITING_GAP = 0.7;
 /**
  * A waiting place is kept this far from the walls: a Tomo-sized walker's
  * radius and a grid cell, so it stands on free floor (nav.ts frees a cell
  * only if all of it keeps the radius) and the visitor can walk to a seat
  * from there instead of fading.
  */
-export const WAITING_WALL_GAP = NAV_RADIUS + NAV_CELL;
+const WAITING_WALL_GAP = NAV_RADIUS + NAV_CELL;
 /**
  * Where the `index`-th waiting visitor stands: in a row through the
  * overflow spot, across the way it faces (0, right, left, further right…),

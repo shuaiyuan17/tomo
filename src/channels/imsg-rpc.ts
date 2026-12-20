@@ -35,7 +35,7 @@ const STORAGE_ERRNOS = new Set(["ENOSPC", "EDQUOT", "EIO", "EROFS", "EMFILE", "E
  * says nothing about the row: it would fail any row, and passes. Never counted
  * toward giving up on one.
  */
-export function isStorageFailure(err: unknown): boolean {
+function isStorageFailure(err: unknown): boolean {
   for (let e = err, depth = 0; e && typeof e === "object" && depth < 5; e = (e as { cause?: unknown }).cause, depth++) {
     const { name, code, errcode } = e as { name?: unknown; code?: unknown; errcode?: unknown };
     if (name === "InboxPersistError") return true;
@@ -71,7 +71,7 @@ const DEFAULT_CAPABILITY_REPROBE_MIN_INTERVAL_MS = 30_000;
 // in their own child, so only that child is restarted: the watch stream is
 // never touched. At most DEFAULT_LANE_RESTART_LIMIT restarts per
 // DEFAULT_LANE_RESTART_WINDOW_MS; past that the client stops and tells the owner.
-export const MUTATION_LANE_BLOCKED = -32004;
+const MUTATION_LANE_BLOCKED = -32004;
 // imsg's "Delivery outcome unknown": the send may have completed or may still
 // be in flight, so it must not be retried.
 export const DELIVERY_OUTCOME_UNKNOWN = -32001;
@@ -107,7 +107,7 @@ export interface ImsgCapabilities {
   readReceipts: boolean;
 }
 
-export const NO_CAPABILITIES: ImsgCapabilities = {
+const NO_CAPABILITIES: ImsgCapabilities = {
   rpcMethods: new Set(),
   advancedFeatures: false,
   selectors: {},
@@ -128,7 +128,7 @@ export interface ImsgRpcDeps {
 }
 
 /** True for imsg's -32004 "Mutation lane blocked" error response. */
-export function isMutationLaneBlocked(err: unknown): boolean {
+function isMutationLaneBlocked(err: unknown): boolean {
   return err instanceof ImsgRpcResponseError && err.rpcCode === MUTATION_LANE_BLOCKED;
 }
 

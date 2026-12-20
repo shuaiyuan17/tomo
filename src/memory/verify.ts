@@ -51,7 +51,7 @@ import { VerifyReport } from "./verify-report.js";
 import { VERIFY_SESSION_REASONS, VERIFY_SESSION_TIMEOUT_MS, VerifySessionError, type VerifySession, type VerifySessionFailure } from "./verify-session.js";
 
 /** The check is due from this local hour. */
-export const VERIFY_HOUR = 3;
+const VERIFY_HOUR = 3;
 /**
  * A `running` verify row is live while its heartbeat (touched at the start
  * and end of each session) is newer than this: one session's limit and a
@@ -68,7 +68,7 @@ export const VERIFY_REPEATED_ERRORS = "two check sessions in a row ended with an
 /** This run's heartbeat went stale (the machine slept, say) and another check took over: it stops and records nothing more. */
 export const VERIFY_CLAIM_LOST = "another check took over (this one's heartbeat had gone stale)";
 /** How often a session in progress touches the heartbeat (and finds out if it lost its claim). */
-export const VERIFY_HEARTBEAT_MS = 60 * 1000;
+const VERIFY_HEARTBEAT_MS = 60 * 1000;
 /** Another check (the daemon's or a CLI run) holds the running row: nothing is recorded or spent. */
 export const VERIFY_ALREADY_RUNNING = "another check is running";
 /** A scheduled run found, under the claim, that the day is no longer due: nothing is recorded or spent. */
@@ -180,7 +180,7 @@ export function memoryVerifyRunning(db: TomoDb, now: number): boolean {
 }
 
 /** Record the running verify rows whose heartbeat stopped as interrupted. Returns how many. */
-export function closeStaleVerifyRuns(db: TomoDb, now: number): number {
+function closeStaleVerifyRuns(db: TomoDb, now: number): number {
   return db.transaction(() => db.run(
     `UPDATE memory_runs SET outcome = 'interrupted', reason = ?, ended_at = ?
      WHERE job = 'verify' AND outcome = 'running' AND ${HEARTBEAT} <= ?`,
@@ -282,7 +282,7 @@ function nightWide(kind: VerifySessionFailure): boolean {
 }
 
 /** Why the re-check did not run tonight (the log's and the CLI's words). */
-export const RECHECK_SKIPPED = {
+const RECHECK_SKIPPED = {
   backlog: "the changes left some for a later night",
   budget: "the changes used the night's budget",
   incomplete: "the changes portion did not complete",
@@ -693,7 +693,7 @@ export interface MemoryVerifySchedulerDeps {
 }
 
 /** How long a shutdown waits for an aborted check to save its verdicts and record itself interrupted. */
-export const VERIFY_SETTLE_MS = 5000;
+const VERIFY_SETTLE_MS = 5000;
 
 /** The daemon's hourly tick for the nightly check. */
 export class MemoryVerifyScheduler {

@@ -98,7 +98,7 @@ export const SYSTEM_READ_DIRS: readonly string[] = [
  * Normally Tomo's home is outside every allow and these are a second lock. When
  * the workspace IS Tomo's home (or contains it), they are the only lock.
  */
-export const TOMO_HOME_DENY_PREFIXES: readonly string[] = [
+const TOMO_HOME_DENY_PREFIXES: readonly string[] = [
   "config.json", "web-token", "web-access.log", "web-status.json", "tomo.pid", "watch.sock",
 ];
 
@@ -292,7 +292,7 @@ export function reachesTomoHome(extra: string, tomoHome: string | undefined, wor
  * yields `unresolvable`: no shell, no file tools, rather than a deny that
  * might name the wrong place. A missing home has nothing to protect.
  */
-export function protectedLinkTargets(tomoHome: string | undefined): { targets: string[]; unresolvable?: string } {
+function protectedLinkTargets(tomoHome: string | undefined): { targets: string[]; unresolvable?: string } {
   if (!tomoHome) return { targets: [] };
   let names: string[];
   try {
@@ -618,7 +618,7 @@ function inAllow(p: { real: string }, dirs: readonly string[], files: readonly s
   return dirs.some((d) => isInsideExact(p.real, d)) || files.some((f) => p.real === f);
 }
 
-export interface ResolvedGroupPathPolicy {
+interface ResolvedGroupPathPolicy {
   read: string[];
   readFiles: string[];
   write: string[];
@@ -629,7 +629,7 @@ export interface ResolvedGroupPathPolicy {
   otherTemps?: { prefix: string; own?: string };
 }
 
-export function resolveGroupPathPolicy(policy: GroupPathPolicy, cwd: string): ResolvedGroupPathPolicy {
+function resolveGroupPathPolicy(policy: GroupPathPolicy, cwd: string): ResolvedGroupPathPolicy {
   return {
     read: resolvedAllowDirs([...policy.readDirs, ...policy.writeDirs], cwd),
     readFiles: resolvedAllowDirs(policy.readFiles, cwd),

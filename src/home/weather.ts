@@ -30,14 +30,14 @@ import type { HomeSky } from "./status.js";
 
 export const WEATHER_TTL_MS = 30 * 60_000;
 export const WEATHER_FAILURE_TTL_MS = 5 * 60_000;
-export const WEATHER_TIMEOUT_MS = 5_000;
+const WEATHER_TIMEOUT_MS = 5_000;
 export const WEATHER_MAX_BYTES = 512 * 1024;
 /** After a want, stale answers are refreshed for this long. */
 export const WANTED_FOR_MS = 2 * 60 * 60_000;
 /** Dawn and dusk: the sun between these elevations (degrees), rising or setting. */
-export const TWILIGHT_DEGREES = 6;
+const TWILIGHT_DEGREES = 6;
 /** An answer older than this is not shown at all (the weather could be anything by now). */
-export const WEATHER_MAX_AGE_MS = 2 * 60 * 60_000;
+const WEATHER_MAX_AGE_MS = 2 * 60 * 60_000;
 
 /**
  * World Weather Online condition codes (what wttr.in reports), the full
@@ -117,7 +117,7 @@ function solarTerms(time: number): { declination: number; equationOfTime: number
 }
 
 /** The sun's elevation (degrees, refraction ignored) and whether it is before solar noon, at a place and UTC instant. */
-export function sunElevation(latitude: number, longitude: number, time: number): { elevation: number; rising: boolean } {
+function sunElevation(latitude: number, longitude: number, time: number): { elevation: number; rising: boolean } {
   const { declination, equationOfTime } = solarTerms(time);
   const minutes = ((time % DAY_MS) + DAY_MS) % DAY_MS / 60_000;
   const trueSolar = (((minutes + equationOfTime + 4 * longitude) % 1440) + 1440) % 1440;

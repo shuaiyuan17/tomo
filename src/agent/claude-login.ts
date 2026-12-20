@@ -25,7 +25,7 @@ const LOGIN_URL_RE = /https:\/\/[\w.-]*claude\.(?:com|ai)\/[\w/-]*oauth\/authori
  * Newer CLIs print a shortened link (no `state`) unless this is set. The full
  * one keeps the state check in {@link ClaudeLoginManager.complete}.
  */
-export const FULL_SIGN_IN_LINK_ENV = "CLAUDE_CODE_FULL_SIGN_IN_LINK";
+const FULL_SIGN_IN_LINK_ENV = "CLAUDE_CODE_FULL_SIGN_IN_LINK";
 
 interface PendingLogin {
   owner: string;
@@ -51,7 +51,7 @@ export type ClaudeLoginFailure =
   | { kind: "cancelled" } | { kind: "stopped" } | { kind: "verification_failed"; detail?: string };
 
 /** The English text of each (the error's message, as before kinds). */
-export function claudeLoginFailureMessage(failure: ClaudeLoginFailure): string {
+function claudeLoginFailureMessage(failure: ClaudeLoginFailure): string {
   switch (failure.kind) {
     case "other_owner_in_progress": return "Another owner already has a Claude login in progress";
     case "expired": return "Claude login expired after 10 minutes; run /login again";

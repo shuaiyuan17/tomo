@@ -72,8 +72,6 @@ afterEach(async () => {
   started.clear();
 });
 
-// --- The settings ----------------------------------------------------------
-
 const extras = { extraRead: [READ_DIR], extraWrite: [WRITE_DIR], unsandboxed: false };
 const bare = { extraRead: [], extraWrite: [], unsandboxed: false };
 interface Settings { entry?: typeof extras; legacy?: boolean; full?: boolean }
@@ -110,8 +108,6 @@ function configure(s: Settings): void {
     groupFullAccess: s.full ? [GROUP] : [],
   });
 }
-
-// --- A session, and what it may do -----------------------------------------
 
 const registry = (agent: AgentInstance) => (agent as unknown as { turnAudiences: TurnAudienceRegistry }).turnAudiences;
 const toolsOf = (agent: AgentInstance, key: string) => (createTomoInternalMcpServer(agent, key) as unknown as { tools: SdkTool[] }).tools;

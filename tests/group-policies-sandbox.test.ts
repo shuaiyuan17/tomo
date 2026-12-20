@@ -8,14 +8,12 @@ import { dirname, join } from "node:path";
 import type { GroupPolicyEntry } from "../src/permissions/policy-config.js";
 import type { GateDecision } from "../src/runtime/tool-gate.js";
 
-// ---------------------------------------------------------------------------
 // Each setting of a `groupPolicies` entry, RUN: the production gate rewrites
 // the command, and the result is executed under the real sandbox-exec (macOS
 // only). The file tools are asked the same question beside it. Nothing here
 // looks at the profile's text.
 //
 // The home directory is a made-up one, on the boot disk like a real one.
-// ---------------------------------------------------------------------------
 
 const fx = await vi.hoisted(async () => {
   const fs = await import("node:fs");

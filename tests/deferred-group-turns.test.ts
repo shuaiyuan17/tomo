@@ -28,7 +28,7 @@ import { transcriptFileStem } from "../src/sessions/store.js";
 
 installAgentTestHooks();
 
-// ===== A group's turn while the owner's session is busy (#1005) =====
+// A group's turn while the owner's session is busy.
 //
 // It may only run on the session once that was reloaded without the owner's
 // private context. Until then it waits: nothing is posted in the group, it

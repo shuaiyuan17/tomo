@@ -102,10 +102,10 @@ afterAll(() => {
 
 describe("send_message(delegate) carries the caller's audience", () => {
   /**
-   * The hole this PR closes. A delegated turn runs with `source: "cron"` on
-   * the TARGET session and used to register nothing, so a summoned group could
-   * launder itself into the owner's scope: the group turn is correctly scoped
-   * to the group, and the turn it spawns on `dm:shuai` was the owner.
+   * A delegated turn runs with `source: "cron"` on the TARGET session. If it
+   * registered no audience, a summoned group could launder itself into the
+   * owner's scope: the group turn is scoped to the group, and the turn it
+   * spawns on `dm:shuai` would be the owner.
    */
   it("keeps a summoned group's delegate to the owner group-scoped on the owner's session", async () => {
     ownerConfig();
@@ -343,7 +343,7 @@ describe("a group's background turn handed to the summoning session", () => {
   /**
    * The same hole from the other side: a job the GROUP scheduled fires on the
    * group key, gets handed to the summoning `dm:` session because the group is
-   * summoned, and used to run there with the owner's scope.
+   * summoned, and must not run there with the owner's scope.
    */
   it("runs under the group's audience, not the owner's", async () => {
     ownerConfig();
@@ -382,13 +382,12 @@ describe("a group's background turn handed to the summoning session", () => {
 
 describe("a harness-owned background turn overlapping a summoned turn", () => {
   /**
-   * Deliberately still unregistered: the owner owns a scheduled job outright,
-   * and registering "dm" beside a live group audience would fail the whole
-   * session closed for as long as they overlap. `scopedCallerKey` takes the
-   * union of what is live, though, so the cron turn is judged as the group
-   * while the overlap lasts — safe, and already logged at debug (068a2b7).
-   * Pinned here because "register everything that isn't a user turn" is the
-   * obvious next step from this PR and would turn this into a hard refusal.
+   * Deliberately unregistered: the owner owns a scheduled job outright, and
+   * registering "dm" beside a live group audience would fail the whole session
+   * closed for as long as they overlap. `scopedCallerKey` takes the union of
+   * what is live, though, so the cron turn is judged as the group while the
+   * overlap lasts: safe, and logged at debug. Registering every turn that is
+   * not a user turn would turn this into a hard refusal.
    */
   it("keeps the narrower scope and says so in the debug log", async () => {
     ownerConfig();

@@ -177,8 +177,8 @@ describe("background launch guard hook", () => {
   });
 });
 
-// What the hook answered before the guard was moved onto ToolCall, recorded
-// by running that code: the outputs and log lines here must never change.
+// The hook's answers, captured by running it rather than derived from its
+// code: the outputs and log lines here must never change.
 describe("backgroundLaunchGuardHooks: the recorded answers", () => {
   const deny = (reason: string) => ({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: reason } });
   const PENDING = deny("a rollup is pending");

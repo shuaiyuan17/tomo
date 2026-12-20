@@ -30,11 +30,9 @@ import { sharedTomoDb } from "../src/db/index.js";
 
 installAgentTestHooks();
 
-// ---------------------------------------------------------------------------
 // The durable inbox, end to end: a message the channel handed over is written
 // to disk before custody is acknowledged, so a daemon that dies before a turn
 // consumes it answers it on the next start instead of losing it.
-// ---------------------------------------------------------------------------
 
 const NOT_PROCESSED = "[not processed — shutting down]";
 

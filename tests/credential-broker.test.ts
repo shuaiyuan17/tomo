@@ -335,7 +335,6 @@ describe("CredentialBroker", () => {
 
   });
 
-  // Codex finding 1.
   describe("an unreadable state file fails closed", () => {
     it.each([
       ["corrupt JSON", "{ not json"],
@@ -375,7 +374,6 @@ describe("CredentialBroker", () => {
     });
   });
 
-  // Codex finding 2.
   describe("no prompt goes out unless the request is durably recorded", () => {
     it("refuses and sends nothing when the write fails, and a retry works once it recovers", async () => {
       const stateFile = new FlakyStateFile(statePath());
@@ -389,7 +387,6 @@ describe("CredentialBroker", () => {
     });
   });
 
-  // Codex finding 3.
   describe("a reply sent inside the window but delivered after it stays out of the model", () => {
     const expiredBroker = () => make({ now: () => Date.now() + CREDENTIAL_REQUEST_TIMEOUT_MS + 1 });
     async function requestThenDie(name = "x") {
@@ -555,8 +552,8 @@ describe("CredentialBroker", () => {
       expect(await broker.handleInbound(tg.ch, tgReply({ id: "42" }))).toBe(true);
     });
 
-    // Codex P1: the request used to stay open until the delete (and the store)
-    // had been awaited, so a second message meanwhile was captured too.
+    // A request still open while the delete (and the store) are awaited would
+    // capture a second message sent meanwhile too.
     it("claims the request before awaiting the delete: a second message meanwhile is ordinary, and cannot overwrite the value", async () => {
       const broker = make();
       await broker.request("x", "p", SESSION, TG);
@@ -700,8 +697,8 @@ describe("CredentialBroker", () => {
     });
   });
 
-  // Codex P1: a restart that could not load the stored values never retried,
-  // and the redactor then did not know them.
+  // A restart that cannot load the stored values must retry, or the redactor
+  // never knows them.
   describe("redaction after a restart that could not load the values", () => {
     afterEach(() => { vi.restoreAllMocks(); });
 
@@ -726,7 +723,7 @@ describe("CredentialBroker", () => {
       const keychainCall = { tool_input: { command: `echo "$(${keychainReadCommand("x")})"` }, tool_response: { stdout: `${FAKE}\n`, stderr: "" } };
       // Not ready, retry not yet due: the keychain command's output is withheld, shape kept.
       expect(await hook(keychainCall)).toEqual({ hookSpecificOutput: { hookEventName: "PostToolUse", updatedToolOutput: { stdout: WITHHELD_OUTPUT, stderr: "" } } });
-      // Other output is withheld too (Codex #593 P1): a value written to a file
+      // Other output is withheld too: a value written to a file
       // by one command and read back by another is not registered yet either.
       expect(await hook({ tool_input: { command: "cat /tmp/token" }, tool_response: { stdout: "a b" } }))
         .toEqual({ hookSpecificOutput: { hookEventName: "PostToolUse", updatedToolOutput: { stdout: WITHHELD_OUTPUT } } });
@@ -750,8 +747,8 @@ describe("CredentialBroker", () => {
       expect(scrubKnownSecrets(`x ${FAKE}`)).toContain("[REDACTED");
     });
 
-    // Codex round 2: the redactor started out "ready" and the Agent does not
-    // wait for the first load, so output before it returned passed unmasked.
+    // The Agent does not wait for the first load: a redactor that started out
+    // "ready" would pass output unmasked until it returned.
     it("is not ready before the first load returns: keychain output is withheld meanwhile", async () => {
       const first = make();
       await first.request("x", "p", SESSION, IM);

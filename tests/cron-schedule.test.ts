@@ -32,8 +32,8 @@ const SPELLINGS = UNITS.flatMap(([unit, ms]) =>
   unit.length > 1 ? [{ unit, ms }, { unit: `${unit}s`, ms }] : [{ unit, ms }],
 );
 
-// A bare letter followed by "s" used to be read as that letter's plural:
-// "5ms" meant five minutes and "3ss" three seconds. Both are refused now.
+// A bare letter takes no plural "s": "5ms" is not five minutes, nor "3ss"
+// three seconds. Both are refused.
 const PLURAL_LETTERS = ["5ms", "3ss", "2hs", "1ds"];
 
 const NOW = Date.UTC(2026, 0, 15, 12, 0, 0);
@@ -176,7 +176,7 @@ describe("`tomo cron add` refusal", () => {
   it("turns croner's throw into one line instead of a stack trace", () => {
     // `parseScheduleString` funnels anything it does not recognise into
     // `kind: "cron"`, so a typo reaches croner — which throws only when the
-    // expression is evaluated. The CLI used to print that stack at whoever
+    // expression is evaluated. The CLI must not print that stack at whoever
     // typed the command.
     const garbage = "whenever i feel like it";
     const parsed = parseCreatableSchedule(garbage);

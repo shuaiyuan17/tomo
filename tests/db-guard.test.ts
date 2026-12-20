@@ -99,8 +99,8 @@ describe("on every session", () => {
   });
 });
 
-// What the hook answered before the guard was moved onto ToolCall, recorded
-// by running that code: the outputs and log lines here must never change.
+// The hook's answers, captured by running it rather than derived from its
+// code: the outputs and log lines here must never change.
 describe("dbGuardHooks: the recorded answers", () => {
   const DENY = { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: DB_WRITE_DENIAL } };
   const ALLOWED = {};

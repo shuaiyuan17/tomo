@@ -57,7 +57,7 @@ describe("resolveGroupPolicy", () => {
       const on = resolve(policy({ subsessions: true }));
       expect([on.own, on.barred]).toEqual([DEFAULT_CHECKED, DEFAULT_CHECKED]);
       expect(resolve(policy({ subsessions: true, closed: true })).tasks).toBe(false);
-      // Preset owner gives them through groupFullAccess, at a start: written in since, nothing yet.
+      // Preset owner gives them only through groupFullAccess, which is read at startup: written in later, it gives nothing yet.
       expect(resolve(policy({ preset: "owner" })).tasks).toBe(false);
       expect(taskAccess(GROUP, policy({ preset: "owner" }))).toEqual(limitsOnly([GROUP], policy({ preset: "owner" })));
       for (const key of ["dm:alex", "task:s1"]) expect(resolve({ groupPolicies: { [key]: { subsessions: true } } }, key).tasks, key).toBe(false);

@@ -1,13 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-// ---------------------------------------------------------------------------
 // `subsessions` in a group's policy (permissions/group-policy.ts): the group's
 // own chat gets the sub-session tools, its tasks are its own (it sees and
 // steers only those), and a task it starts can do what the group's own chat
 // can, never more: private memory stays out of its reach as far as it is out
 // of the group's. Driven through what a session is handed (its tools and its
 // tool hooks), as tests/group-policy-pin.test.ts does.
-// ---------------------------------------------------------------------------
 
 vi.mock("node:fs", async (importOriginal) =>
   (await import("./helpers/sandbox-exec.js")).fsWithSandboxPresence(await importOriginal()));

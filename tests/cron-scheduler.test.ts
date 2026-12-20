@@ -67,8 +67,8 @@ describe("CronScheduler", () => {
     const scheduler = new CronScheduler(fakeAgent, store);
     const tickDone = tick(scheduler);
 
-    // Both jobs must be dispatched while NEITHER has completed. The old
-    // serial loop would hold job-b hostage until job-a's turn resolved.
+    // Both jobs must be dispatched while NEITHER has completed. A serial loop
+    // would hold job-b hostage until job-a's turn resolved.
     await waitFor(() => expect(inFlight).toHaveLength(2));
     expect(inFlight.map((c) => c.key).sort()).toEqual(["dm:alice", "dm:bob"]);
 
@@ -155,8 +155,8 @@ describe("CronScheduler", () => {
     await waitFor(() => expect(inFlight).toHaveLength(1));
 
     // "later" comes due while "slow" is still running. The next poll must
-    // dispatch it (the old whole-tick guard skipped every poll until the
-    // slow job finished) — and must NOT re-fire the in-flight "slow" job,
+    // dispatch it (a whole-tick guard would skip every poll until the slow
+    // job finished) — and must NOT re-fire the in-flight "slow" job,
     // which is still due on disk because markRun hasn't advanced it yet.
     makeDue(TEST_PATH, "later");
     const tick2 = tick(scheduler);
@@ -227,14 +227,12 @@ describe("CronScheduler", () => {
     expect(jobs.find((j) => j.name === "job-silent")?.lastStatus).toBe("ok");
   });
 
-  // --- restart / interrupted-run recovery -------------------------------
-  //
   // A cron run can outlive the daemon: `tomo restart` during a run, a crash,
   // a kill. nextRunAt only advances on completion and the in-flight guard is
   // memory-only, so the fresh process finds a job that is still "due".
 
-  // POLICY (2026-11-14): an interrupted run is never re-run automatically —
-  // after a crash or kill exactly as after a graceful restart.
+  // An interrupted run is never re-run automatically: after a crash or kill
+  // exactly as after a graceful restart.
   it("never re-fires a recurring job a crash interrupted; tells the owner once and waits for the next slot", async () => {
     const storeA = new CronStore(TEST_PATH);
     addEvery(storeA, { name: "quiet-hours", message: "Do the upgrade." });
@@ -580,8 +578,6 @@ describe("CronScheduler", () => {
     expect(bodies(calls)[1]).toBe('Scheduled task "hourly" triggered. tick');
   });
 
-  // --- failure handling around the store -------------------------------
-
   it("skips the due-scan while recovery cannot persist, and never re-fires the interrupted run", async () => {
     // Recovery is a precondition for the due-scan. An unreadable store would
     // also make getDueJobs throw, so it could not tell whether the scan was
@@ -754,8 +750,6 @@ describe("CronScheduler", () => {
     expect(second.notices).toEqual([]);
     expect(new CronStore(TEST_PATH).get(job.id)!.lastStatus).not.toBe("interrupted");
   });
-
-  // --- what the scheduler tells the rest of the daemon ---------------------
 
   it("publishes cron.fired and cron.done on the watch bus, ok only for a clean run", async () => {
     // The metrics exporter, the web UI's scheduled view and the watch TUI all

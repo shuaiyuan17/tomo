@@ -3,11 +3,10 @@ import { spawnSync } from "node:child_process";
 import { mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-// ---------------------------------------------------------------------------
-// `memory.visible` / `memory.core` in a group's policy (#1075), where the
-// guards hold it: the file tools, attachments, and the group's sandboxed shell
-// (profile text on any host; executed under the real sandbox-exec on macOS).
-// Unset, the group reads shared memory as before.
+// `memory.visible` / `memory.core` in a group's policy, where the guards hold
+// it: the file tools, attachments, and the group's sandboxed shell (profile
+// text on any host; executed under the real sandbox-exec on macOS). Unset, the
+// group reads all of shared memory.
 //
 //   <root>/home/.tomo/workspace/memory/
 //       MEMORY.md                 the core
@@ -17,7 +16,6 @@ import { join } from "node:path";
 //       groups/<own>/g.md         the group's own folder (always readable)
 //       linked -> <root>/outside  a link out of memory/ the policy does not open
 //       proj -> workspace/projects  a link out of memory/ with a folder the policy opens below it (open/)
-// ---------------------------------------------------------------------------
 
 const fx = await vi.hoisted(async () => {
   const fs = await import("node:fs");
@@ -140,7 +138,7 @@ describe("the file tools", () => {
     // At or above memory/, the walk goes through every folder (refused for groups already, as it passes private memory).
     for (const input of [{ pattern: "INFRA", path: MEM }, { pattern: "INFRA", path: fx.ws }, { pattern: "INFRA" }]) expect(await decision(VIEW, "Grep", input), JSON.stringify(input)).toBe("deny");
     expect(await decision(VIEW, "Glob", { pattern: "memory/infra/**", path: fx.ws })).toBe("deny");
-    // Unset: as before.
+    // Unset: nothing in shared memory is held back.
     expect(await decision(undefined, "Glob", { pattern: join(MEM, "infra", "**") })).toBe("allow");
   });
 
@@ -227,7 +225,7 @@ describe.runIf(sandboxRuns)("the shell, executed", () => {
     expect(r.out).toContain("OWN-NOTE");
   });
 
-  // REVERT-CATCHER, run: each of these printed the hidden text without the rule.
+  // Run: without the rule, each of these prints the hidden text.
   it.each([
     ["cat", "cat memory/infra/b.md"],
     ["cat, absolute", `cat ${q(join(MEM, "infra", "b.md"))}`],

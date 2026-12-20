@@ -3,12 +3,10 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync,
 import { networkInterfaces, tmpdir } from "node:os";
 import { join } from "node:path";
 
-// ---------------------------------------------------------------------------
 // `groupPolicies` through the Agent: when an edit counts and what the owner is
 // told, "Always allow" and its revoke, refusing instead of asking, and turns
 // and tasks that are not one group's alone. The settings themselves:
 // tests/group-policies-sandbox.test.ts; the check: tests/group-policy-config.test.ts.
-// ---------------------------------------------------------------------------
 
 vi.mock("node:fs", async (importOriginal) =>
   (await import("./helpers/sandbox-exec.js")).fsWithSandboxPresence(await importOriginal()));

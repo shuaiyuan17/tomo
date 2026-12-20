@@ -346,9 +346,8 @@ describe("compactSession", () => {
   });
 
   it.each(["", "   \n\t "])("refuses a blank summary and leaves the session untouched (%j)", (blank) => {
-    // Regression: `--summary "$(cat /tmp/x)"` after a reboot cleared /tmp
-    // passed "" through, and the period was replaced by an empty block with
-    // status ok.
+    // `--summary "$(cat /tmp/x)"` after a reboot cleared /tmp passes "": the
+    // period must not be replaced by an empty block with status ok.
     const events = seedFiveEvents();
     const original = readFileSync(path, "utf-8");
 

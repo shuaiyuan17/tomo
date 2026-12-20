@@ -94,7 +94,7 @@ describe("buildDocumentPath", () => {
       filename: "Lab Results — May 2026.pdf",
       timestamp: ts,
     });
-    // Hyphen char (—) should be replaced with underscore
+    // The em dash (—) becomes an underscore too.
     expect(result.filename).toBe("090102_tg_g123_Lab_Results___May_2026.pdf");
   });
 
@@ -168,9 +168,8 @@ describe("readBodyWithCap", () => {
   });
 
   it("falls back to arrayBuffer + post-check when body is missing", async () => {
-    // A Response with no body (e.g. some 204-style edge cases). We construct
-    // one by passing null body, then patch arrayBuffer to return a small
-    // payload — verifying we still get a Buffer back.
+    // A Response with no body (some 204-style edge cases), with arrayBuffer
+    // patched to return a small payload.
     const res = new Response(null);
     Object.defineProperty(res, "body", { value: null });
     res.arrayBuffer = async () => new Uint8Array([7, 8, 9]).buffer;

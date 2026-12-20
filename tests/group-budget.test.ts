@@ -3,12 +3,9 @@ import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync,
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-// ---------------------------------------------------------------------------
-// `budget.dailyUsd` and `model` in a group's policy (#1076): the check, the
-// day's spend as the cap counts it, what a group over its cap gets (one
-// fixed line, the owner one notice, no turn), and the model a group's
-// session runs on.
-// ---------------------------------------------------------------------------
+// `budget.dailyUsd` and `model` in a group's policy: the check, the day's
+// spend as the cap counts it, what a group over its cap gets (one fixed line,
+// the owner one notice, no turn), and the model a group's session runs on.
 
 vi.mock("node:fs", async (importOriginal) =>
   (await import("./helpers/sandbox-exec.js")).fsWithSandboxPresence(await importOriginal()));

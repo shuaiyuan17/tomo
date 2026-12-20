@@ -72,9 +72,9 @@ describe("credential redaction hook fails closed", () => {
     expect(await hook()({ tool_response: { stdout: FAKE } })).toEqual(withheld(WITHHELD_OUTPUT));
   });
 
-  // Codex #593 P1: the value need not come from a keychain command. Written to
-  // a file by one command and read back by another while the retry still runs,
-  // it is not registered yet and the reading command's input looks harmless.
+  // The value need not come from a keychain command. Written to a file by one
+  // command and read back by another while the retry still runs, it is not
+  // registered yet and the reading command's input looks harmless.
   it("withholds EVERY tool output once the cap passes, not only keychain reads", async () => {
     vi.useFakeTimers();
     markRedactionNotReady(() => new Promise<boolean>(() => {}), Date.now() - 60_000);
@@ -93,7 +93,7 @@ describe("credential redaction hook fails closed", () => {
     expect(WITHHELD_OUTPUT).toMatch(/not ready/i);
   });
 
-  // Codex #593 P2: the fallback walked the same object and could throw again.
+  // The fallback walks the same object, so it must not throw where the first walk did.
   it("withholds leaf by leaf when reading a field throws, without throwing itself", async () => {
     markRedactionReady();
     const response = { stdout: FAKE, get stderr(): string { throw new Error("getter"); }, interrupted: false };
@@ -111,8 +111,8 @@ describe("credential redaction hook fails closed", () => {
     });
   });
 
-  // Codex #593 round 2: past the depth limit both walks returned the subtree
-  // unchanged, so a value nested deep in (say) an MCP result passed through.
+  // Past the depth limit, a walk that returned the subtree unchanged would let
+  // a value nested deep in (say) an MCP result pass through.
   it("withholds a value nested past the depth limit while not ready", async () => {
     const out = await hook()({ tool_response: nested(40, FAKE) });
     expect(JSON.stringify(out)).not.toContain(FAKE);
@@ -126,7 +126,7 @@ describe("credential redaction hook fails closed", () => {
     expect(JSON.stringify(out)).toContain(TOO_DEEP_OUTPUT);
   });
 
-  // Codex #593 round 3: no matching past the limit (JSON escapes quotes and
+  // No matching past the limit (JSON escapes quotes and
   // backslashes, so a serialised search misses such a value); the unwalked
   // subtree is replaced, clean or not.
   it("replaces even a clean subtree past the depth limit when ready", async () => {
@@ -147,7 +147,7 @@ describe("credential redaction hook fails closed", () => {
     expect(JSON.stringify(out)).not.toContain(JSON.stringify(quoted).slice(1, -1));
   });
 
-  // Codex #593 round 4: while not ready, keys and numbers were kept as is.
+  // While not ready, a key or a number may itself be the value.
   it("while not ready, zeroes numbers and renames keys that are not identifiers", async () => {
     const response = { stdout: "x", [FAKE]: "v", pid: 918273645, big: 12n, ok: true, none: null, k0: "kept" };
     const out = await hook()({ tool_response: response }) as { hookSpecificOutput: { updatedToolOutput: Record<string, unknown> } };

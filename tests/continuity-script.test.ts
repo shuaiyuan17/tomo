@@ -92,10 +92,9 @@ describe("runContinuityScript", () => {
 
   it("returns as soon as the script exits, even with a background child on the pipes", async () => {
     // `'close'` fires only when EVERY holder of the child's stdio has let go,
-    // and a backgrounded grandchild inherits them. Resolving on it meant one
-    // `sleep 30 &` in the user's status script stopped the heartbeat for
-    // thirty seconds — a daemon started the same way stopped it forever, and
-    // the timeout could not help because it only killed the direct child.
+    // and a backgrounded grandchild inherits them. Resolving on it, one
+    // `sleep 30 &` in the user's status script would stop the heartbeat for
+    // thirty seconds, and a daemon started the same way would stop it forever.
     const path = writeScript("background.sh", "#!/bin/sh\nsleep 30 &\necho done-now\nexit 0\n");
 
     const startedAt = Date.now();
@@ -108,8 +107,8 @@ describe("runContinuityScript", () => {
   });
 
   it("kills the whole process group when the script times out", async () => {
-    // The timeout killed only the direct child, so anything the script had
-    // started survived it — and kept holding the pipes.
+    // Killing only the direct child would leave anything the script started
+    // alive, still holding the pipes.
     const pidFile = join(tmpDir, "grandchild.pid");
     const path = writeScript(
       "leaves-child.sh",
@@ -188,7 +187,7 @@ describe("ContinuityRunner", () => {
   });
 
   /**
-   * The heartbeat turn suppresses its own output (option A). The model is told
+   * The heartbeat turn suppresses its own output. The model is told
    * so in the EVENT ITSELF, not only in CONTINUITY.md: a model that believes
    * its reply will be read writes a reply instead of calling the tool that
    * would actually deliver one, and CONTINUITY.md is a file it may or may not

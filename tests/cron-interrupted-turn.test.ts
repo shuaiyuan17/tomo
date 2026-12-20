@@ -1,21 +1,21 @@
 /**
- * A cron run whose turn is cut short — by a graceful shutdown or by the
- * owner's Stop — is never recorded as finished.
+ * A cron run whose turn is cut short (by a graceful shutdown or by the
+ * owner's Stop) is never recorded as finished.
  *
- * P0-6 (audit 2026-11-13), shutdown: `agent.stop()` closes the live sessions;
- * LiveSessionManager converts the in-flight turn's "Session is closed"
- * rejection into a bare NO_REPLY, which TurnRunner reads as a successful
- * silent turn. The scheduler then acked the run "ok" — a one-shot was DELETED
- * with nothing delivered, a recurring job's half-done run was recorded as
- * complete. A run still queued behind another turn was refused by shutdown and
- * recorded as an error (burning a one-shot's retry) although it never started.
+ * Shutdown: `agent.stop()` closes the live sessions; LiveSessionManager
+ * converts the in-flight turn's "Session is closed" rejection into a bare
+ * NO_REPLY, which TurnRunner reads as a successful silent turn. Acked "ok",
+ * a one-shot would be DELETED with nothing delivered, and a recurring job's
+ * half-done run recorded as complete. A run still queued behind another turn
+ * is refused by shutdown; recorded as an error, it would burn a one-shot's
+ * retry although it never started.
  *
  * Stop (web UI → the SDK's interrupt) ends whichever turn is running in a
  * session, and that can be a cron job's. The stopped turn settles cleanly so
- * the owner gets no error notice, which the scheduler used to read as "ok"
- * the same way.
+ * the owner gets no error notice, which the scheduler could read as "ok" the
+ * same way.
  *
- * Decided for both: an interrupted run may have partly happened, so it is
+ * For both: an interrupted run may have partly happened, so it is
  * NEVER re-run automatically. A one-shot is parked and the owner is asked; a
  * recurring job records "interrupted" and waits for its next normal slot.
  *
@@ -134,7 +134,7 @@ describe("a cron run cut short by graceful shutdown is not recorded as finished"
     await agent.stop();
     await interruptedOnDisk(path, job.id);
 
-    // Before the fix: gone from disk, nothing delivered.
+    // Kept, not deleted with nothing delivered.
     const kept = new CronStore(path).get(job.id)!;
     expect(kept.enabled).toBe(false);
     expect(kept.nextRunAt).toBeNull();
@@ -303,7 +303,7 @@ describe("a cron run the owner stopped is not recorded as finished", () => {
       expect(mockSdk.interrupts).toBe(1);
       runs.release("too late");
 
-      // Before the fix: acked "ok" and deleted.
+      // Not acked "ok" and deleted.
       await interruptedOnDisk(path, job.id);
       const kept = new CronStore(path).get(job.id)!;
       expect(kept.enabled).toBe(false);

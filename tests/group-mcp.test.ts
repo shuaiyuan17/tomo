@@ -3,11 +3,9 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
-// ---------------------------------------------------------------------------
 // Which MCP servers a group may use (`mcpServers` of its policy), through the
 // Agent: each kind of turn, on the call itself and in what its session is
 // given. The real CLI: tests/e2e/group-mcp.e2e.ts.
-// ---------------------------------------------------------------------------
 
 vi.mock("../src/config.js", async () => (await import("./helpers/agent-mocks.js")).configModuleMock());
 vi.mock("../src/workspace/index.js", async () => (await import("./helpers/agent-mocks.js")).workspaceModuleMock());
@@ -56,7 +54,7 @@ const optionsOf = (key: string) => mockSdk.optionsBySession.filter((o) => o.sess
 const save = (value: unknown) => writeFileSync(agentEnv.configFilePath, JSON.stringify(value));
 const inGroup = (tg: MockChannel) => tg.simulateMessage(makeMsg({ chatId: GROUP_CHAT, isGroup: true, isMentioned: true, senderName: "Member", text: "hello" }));
 
-/** Nothing on disk is like an install before this setting; `told` leaves it as one after. */
+/** The owner's chat and the group's, each with a session; `policies` is in the config file as well as the live config. */
 async function boot(policies: Record<string, GroupPolicyEntry> = {}, over: Record<string, unknown> = {}, servers: string[] = SERVERS) {
   resetConfig({
     identities: [ownerIdentity("alex", { telegram: OWNER_CHAT })],

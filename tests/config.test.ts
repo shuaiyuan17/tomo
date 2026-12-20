@@ -30,8 +30,8 @@ describe("config", () => {
     expect(config.historyLimit).toBe(20);
     expect(config.imessageInboundSettleMs).toBe(1500);
 
-    // The fallbacks are no longer silent: each bad value is reported and the
-    // daemon refuses to start. An empty env var counts as unset, not invalid.
+    // No silent fallback: each bad value is reported and the daemon refuses to
+    // start. An empty env var counts as unset, not invalid.
     expect(configIssues.join("\n")).toContain("HISTORY_LIMIT");
     expect(configIssues.join("\n")).not.toContain("IMESSAGE_INBOUND_SETTLE_MS");
     expect(() => assertConfigValid()).toThrow(/HISTORY_LIMIT/);
@@ -119,8 +119,9 @@ describe("config file validation", () => {
     expect(config.groupSecret).toBe("open-sesame");
   });
 
-  // saveInboundFiles gates the path-only any-MIME store. It is a NEW key, so
-  // it must not quietly re-enable storage for an install that already said no.
+  // saveInboundFiles gates the path-only any-MIME store. Older configs lack the
+  // key, so it must not quietly re-enable storage for an install that already
+  // said no.
   it.each([
     ["defaults saveInboundFiles to saveInboundImages (on) when unspecified", {}, [true, true]],
     ["defaults saveInboundFiles to saveInboundImages (off) when unspecified", { saveInboundImages: false }, [false, false]],
@@ -140,7 +141,7 @@ describe("config file validation", () => {
     expect(off.configIssues).toEqual([]);
   });
 
-  // maxTurns / subsessions.maxTurns / TOMO_MAX_TURNS no longer cap anything.
+  // maxTurns / subsessions.maxTurns / TOMO_MAX_TURNS cap nothing.
   // An old config that sets them must still start (no configIssues, whatever
   // the value), and the daemon warns once that they are ignored.
   it.each([
@@ -158,7 +159,7 @@ describe("config file validation", () => {
     expect(loaded.retiredConfigNotice()).toMatch(/^maxTurns is no longer used; turns are not capped/);
   });
 
-  // The LiteLLM gateway was removed. A config or environment that still sets
+  // There is no LiteLLM gateway. A config or environment that still sets
   // it must start, whatever the block holds, with one warning; nothing of it
   // reaches the loaded config.
   const GATEWAY_NOTICE = "LiteLLM gateway support was removed; these settings are ignored and model calls go directly to Anthropic";
@@ -182,7 +183,7 @@ describe("config file validation", () => {
   });
 
   it("points no session at the old gateway: buildSdkEnv sets no ANTHROPIC_BASE_URL from it", async () => {
-    // Whatever the runner's shell has, so only the old gateway could set them.
+    // Whatever the runner's shell has, so only the retired gateway settings could set them.
     vi.stubEnv("ANTHROPIC_BASE_URL", undefined);
     vi.stubEnv("ANTHROPIC_API_KEY", undefined);
     await load(
@@ -285,9 +286,8 @@ describe("config file validation", () => {
     expect(() => assertConfigValid()).toThrow(/Invalid Tomo configuration/);
   });
 
-  // The BlueBubbles backend was removed on 2026-08-27, collapsing the provider
-  // to a single value. Live configs on disk carry `"provider": "imsg"`, so it
-  // must keep loading verbatim; an install that never set the key must end up
+  // iMessage has a single provider. Live configs on disk carry
+  // `"provider": "imsg"`, so it must keep loading verbatim; an install that never set the key must end up
   // with iMessage OFF rather than silently spawning an imsg child.
   it("keeps loading an existing imsg provider and its allowlist", async () => {
     const { config, configIssues, assertConfigValid, imessageConfigured } = await load({
@@ -304,7 +304,7 @@ describe("config file validation", () => {
     expect(imessageConfigured(config)).toBe(true);
   });
 
-  // A fresh install that skipped `tomo init` used to start an owner-less
+  // A fresh install that skipped `tomo init` must not start an owner-less
   // daemon whose web page could only say "Choose an owner in web.ownerIdentity".
   it("refuses to start before `tomo init` has written a config", async () => {
     const { assertSetUp } = await load(undefined);
@@ -772,9 +772,9 @@ describe("metrics", () => {
       metrics: { enabled: true, port: "not-a-port", activityLog: true, includeMessageText: false },
     });
 
-    // The whole-object fallback used to reset these to DEFAULT_METRICS, which
-    // has includeMessageText: true — transcript text into activity.ndjson for
-    // a user who explicitly opted out.
+    // A whole-object fallback would reset these to DEFAULT_METRICS, which has
+    // includeMessageText: true: transcript text into activity.ndjson for a
+    // user who explicitly opted out.
     expect(config.metrics.includeMessageText).toBe(false);
     expect(config.metrics.enabled).toBe(true);
     expect(config.metrics.activityLog).toBe(true);
@@ -882,7 +882,7 @@ describe("subsessions", () => {
   });
 
   it("takes the Phase 2 keys and refuses a bad mirror mode", async () => {
-    // `todos` (sub-sessions once kept a todo each) is no longer a key: an old file that still has it loads without an issue.
+    // `todos` is not a key Tomo reads: an old file that still has it loads without an issue.
     const { config, configIssues } = await load({ subsessions: { mirror: "lots", maxActiveHours: 0, todos: false } });
     expect(config.subsessions).toMatchObject({ mirror: "turn", maxActiveHours: 0 });
     expect(config.subsessions).not.toHaveProperty("todos");
@@ -1059,7 +1059,7 @@ describe("experimental subscription profiles", () => {
 /**
  * `FOO=` is how a shell, a launchd plist or a `.env` file blanks a variable
  * out. It must not beat the config file: `process.env.FOO ?? file.foo` only
- * falls through on undefined, so an empty string used to win and silently
+ * falls through on undefined, so an empty string would win and silently
  * disable a configured setting.
  *
  * Every module under test derives its paths from $HOME, so each load gets a
@@ -1095,14 +1095,13 @@ describe("empty-string env overrides", () => {
       { continuityScript: { path: "/tmp/continuity.sh" } }, { TOMO_CONTINUITY_SCRIPT: "" },
       (m) => m.config.continuityScript?.path, "/tmp/continuity.sh"],
     // `FOO=" "` reaches the process as a non-empty string, but there is no
-    // path in it — the old code trimmed it to "" and returned null, disabling
-    // a configured script.
+    // path in it: trimmed to "", it must not disable a configured script.
     ["treats a whitespace-only TOMO_CONTINUITY_SCRIPT as unset too",
       { continuityScript: { path: "/tmp/continuity.sh" } }, { TOMO_CONTINUITY_SCRIPT: "   " },
       (m) => m.config.continuityScript?.path, "/tmp/continuity.sh"],
     // resolve("") is the CURRENT WORKING DIRECTORY: a blank TOMO_WORKSPACE
-    // used to make whatever directory the daemon was launched from the
-    // workspace, and sdkSessionsDir is derived from that path.
+    // taken as given would make whatever directory the daemon was launched
+    // from the workspace, and sdkSessionsDir is derived from that path.
     ["keeps the default workspace when TOMO_WORKSPACE is empty",
       {}, { TOMO_WORKSPACE: "" }, (m, home) => relative(home, m.config.workspaceDir), ".tomo/workspace"],
     ["keeps the default sessions dir when SESSIONS_DIR is empty",
@@ -1155,7 +1154,7 @@ describe("empty-string env overrides", () => {
   it("renders the startup notice naming every ignored variable, and nothing when there are none", async () => {
     // `tomo start` prints this on BOTH paths — as a log line on a good boot,
     // and after the error when a config assertion fails — so the wording is
-    // pinned here rather than in start.ts, which has no test harness.
+    // pinned here, where the notice is built (src/config/validate.ts).
     const withBlanks = await load({ model: "claude-sonnet-5" }, { CLAUDE_MODEL: "", TOMO_CITY: "" });
     const notice = withBlanks.ignoredEnvOverridesNotice();
     expect(notice).toMatch(/^Ignoring blank environment overrides/);

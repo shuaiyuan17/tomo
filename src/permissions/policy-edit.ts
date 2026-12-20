@@ -25,7 +25,7 @@ import { isValidExtraPath, reachesTomoHome } from "../agent/group-fs-policy.js";
 import { withConfigLockSync } from "../config-file.js";
 import { groupPolicyEntrySchema, olderSettingsNaming } from "../config-group-policies.js";
 import { groupShellAllowlistSchema, groupSandboxSchema } from "../config-group-sandbox.js";
-import { backupFileIfExistsSync, isEnoent, writeJsonAtomicSync } from "../fs-utils.js";
+import { backupFileIfExistsSync, isEnoent, rewriteTargetSync, writeJsonAtomicSync } from "../fs-utils.js";
 import { isRecord } from "../is-record.js";
 import { MAX_CONFIG_BYTES } from "../mcp/config-edit.js";
 import { groupPolicyProblems, pathWithin, policyPathProblem, type GroupPolicyEntry, type PolicyPlaces, type PolicyProblem } from "./policy-config.js";
@@ -256,7 +256,7 @@ function write(target: PolicyEditTarget, file: File, key: string, next: GroupPol
   const after: File = { ...file, groupPolicies: policies };
   if (Buffer.byteLength(`${JSON.stringify(after, null, 2)}\n`) > MAX_CONFIG_BYTES) return { ok: false, error: "config_too_large" };
   backupFileIfExistsSync(target.configPath, target.backupPath, { mode: 0o600 });
-  writeJsonAtomicSync(target.configPath, after, { mode: 0o600 });
+  writeJsonAtomicSync(rewriteTargetSync(target.configPath), after, { mode: 0o600 });
   return { ok: true, entry: withoutGrants(next) };
 }
 

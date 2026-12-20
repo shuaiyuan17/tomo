@@ -1,10 +1,10 @@
-import { lstatSync, mkdirSync, readFileSync, realpathSync } from "node:fs";
+import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { config, CONFIG_PATH, EFFORT_LEVELS, PROACTIVE_DELIVERY_MODES, type TomoConfig } from "../config.js";
 import { parseBoolLike } from "../bool-like.js";
 import { withConfigLockSync } from "../config-file.js";
 import { backupConfigFile, modelChoices } from "../agent/model-switch.js";
-import { writeJsonAtomicSync } from "../fs-utils.js";
+import { readJsonObjectForRewriteSync, rewriteTargetSync, writeJsonAtomicSync } from "../fs-utils.js";
 import { LOCALES } from "../i18n/locales.js";
 import { log } from "../logger.js";
 import { canonicalModelId, DEFAULT_MODEL, resolveModelName } from "../models.js";
@@ -85,21 +85,6 @@ function fileValue(def: SettingDef, file: Record<string, unknown>): WebSettingVa
 
 const same = (a: WebSettingValue, b: WebSettingValue) => a === b;
 
-/**
- * config.json as it is on disk; {} only when there is none. A symlink whose
- * target is gone throws rather than reading as empty, so a save never
- * replaces the file with a near-empty one.
- */
-function readConfig(path: string): Record<string, unknown> {
-  try { lstatSync(path); } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === "ENOENT") return {};
-    throw err;
-  }
-  const parsed = JSON.parse(readFileSync(path, "utf-8")) as unknown;
-  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("config.json is not a JSON object");
-  return parsed as Record<string, unknown>;
-}
-
 export interface WebSettingsAccess {
   view(): WebSettings;
   save(key: WebSettingKey, value: WebSettingValue, from: WebSettingValue): WebSettingSaveResult;
@@ -135,7 +120,7 @@ export function createWebSettings(deps: WebSettingsDeps = {}): WebSettingsAccess
   return {
     view() {
       let file: Record<string, unknown>;
-      try { file = readConfig(configPath()); } catch { return { ok: false, error: "config_unreadable" }; }
+      try { file = readJsonObjectForRewriteSync(configPath()); } catch { return { ok: false, error: "config_unreadable" }; }
       return { ok: true, settings: settingDefs().map((def) => shown(def, file)) };
     },
     save(key, requested, from) {
@@ -149,13 +134,12 @@ export function createWebSettings(deps: WebSettingsDeps = {}): WebSettingsAccess
       try {
         mkdirSync(dirname(path), { recursive: true });
         withConfigLockSync(path, () => {
-          const file = readConfig(path);
+          const file = readJsonObjectForRewriteSync(path);
           if (!same(fileValue(def, file), from)) { outcome = { ok: false, error: "changed", setting: shown(def, file) }; return; }
           if (def.dropAtFallback && same(value, def.fallback)) delete file[def.key];
           else file[def.key] = value;
           (deps.backup ?? backupConfigFile)();
-          // Through a config.json symlink to the file it names: the rename would otherwise put a plain file where the link was.
-          writeJsonAtomicSync(lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink() ? realpathSync(path) : path, file, { mode: 0o600 });
+          writeJsonAtomicSync(rewriteTargetSync(path), file, { mode: 0o600 });
           if (def.apply === "live") (cfg() as unknown as Record<string, unknown>)[def.key] = value ?? def.fallback;
           outcome = { ok: true, setting: shown(def, file) };
         });

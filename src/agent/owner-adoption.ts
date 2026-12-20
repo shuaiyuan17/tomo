@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { config, CONFIG_PATH } from "../config.js";
 import { withConfigLockSync } from "../config-file.js";
 import { CronStore } from "../cron/store.js";
-import { writeJsonAtomicSync } from "../fs-utils.js";
+import { rewriteTargetSync, writeJsonAtomicSync } from "../fs-utils.js";
 import { log } from "../logger.js";
 import type { SessionStore } from "../sessions/index.js";
 import { backupConfigFile } from "./commands.js";
@@ -81,7 +81,7 @@ export class OwnerAdoption {
       }
       if (!changed) return;
       backupConfigFile();
-      writeJsonAtomicSync(CONFIG_PATH, cfg, { mode: 0o600 });
+      writeJsonAtomicSync(rewriteTargetSync(CONFIG_PATH), cfg, { mode: 0o600 });
     });
     const live = config.sessionModelOverrides;
     if (live[from] !== undefined) {

@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeAll, beforeEach, afterEach, afterAll, vi } from "vitest";
 import { execFile } from "node:child_process";
 import {
-  mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync, existsSync,
+  lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync, existsSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
@@ -92,6 +92,13 @@ describe("loadConfig", () => {
     // A directory where the config should be: not ENOENT, not emptiness.
     mkdirSync(CONFIG_PATH);
     expect(() => loadConfig()).toThrow(ConfigReadError);
+  });
+
+  it("throws for a config symlink whose target is gone, so a save cannot replace the link", () => {
+    symlinkSync(join(TEST_HOME, "unmounted", "config.json"), CONFIG_PATH);
+    expect(() => loadConfig()).toThrow(ConfigReadError);
+    expect(() => saveConfig({ model: "x" })).toThrow(ConfigReadError);
+    expect(lstatSync(CONFIG_PATH).isSymbolicLink()).toBe(true);
   });
 
   it("throws when the root is valid JSON but not an object", () => {

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync, existsSync } from "node:fs";
+import { lstatSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { editMcpServers } from "../src/mcp/config-edit.js";
@@ -30,6 +30,20 @@ describe("editMcpServers", () => {
     writeFileSync(file, "{ not json");
     expect(editMcpServers(file, backup, { op: "add", servers: { more: { command: "m" } } })).toEqual({ ok: false, error: "config_unreadable" });
     expect(readFileSync(file, "utf8")).toBe("{ not json");
+  });
+
+  it("refuses over a config symlink whose target is gone, and writes through a working one", () => {
+    symlinkSync(join(dir, "unmounted", "config.json"), file);
+    expect(editMcpServers(file, backup, { op: "add", servers: { notes: { command: "notes-mcp" } } })).toEqual({ ok: false, error: "config_unreadable" });
+    expect(lstatSync(file).isSymbolicLink()).toBe(true);
+
+    rmSync(file);
+    const real = join(dir, "real-config.json");
+    writeFileSync(real, JSON.stringify({ model: "x" }));
+    symlinkSync(real, file);
+    expect(editMcpServers(file, backup, { op: "add", servers: { notes: { command: "notes-mcp" } } })).toMatchObject({ ok: true });
+    expect(lstatSync(file).isSymbolicLink()).toBe(true);
+    expect(read(real)).toEqual({ model: "x", mcpServers: { notes: { command: "notes-mcp" } } });
   });
 
   it("refuses a name already there, and an entry that would not load, with the reason", () => {

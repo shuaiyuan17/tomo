@@ -351,7 +351,7 @@ export class SessionStore {
    * see `getSessionLink` and `hasSessionLink` for the runtime-neutral questions.
    */
   getSdkSessionId(key: string): string | undefined {
-    // Re-read to pick up external changes (e.g. `tomo sessions clear`).
+    // Re-read to pick up another process's changes (a CLI command).
     this.loadRegistry();
     this.noteStaleRead("getSdkSessionId");
     const entry = this.registry.find((e) => e.channelKey === key && e.unlinkedAt === null);
@@ -881,8 +881,7 @@ export class SessionStore {
    * Metadata-only stubs are excluded: callers treat each pair as resumable.
    */
   listSdkSessionIds(): [string, string][] {
-    // Reload so long-lived daemon paths see external changes such as
-    // `tomo sessions clear`.
+    // Reload so long-lived daemon paths see another process's changes.
     this.loadRegistry();
     this.noteStaleRead("listSdkSessionIds");
     return this.registry

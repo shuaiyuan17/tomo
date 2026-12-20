@@ -72,6 +72,13 @@ sessionsCommand
   .command("clear [key]")
   .description("Unlink a session (or all sessions)")
   .action((key) => {
+    // A live session stores its id again after its next turn (the link is
+    // owed), so a clear made while Tomo runs is undone. `/new` in the chat
+    // retires the conversation in the daemon itself.
+    if (daemonMayBeRunning()) {
+      console.error("Tomo is running, and a session it holds open would store its link again. Send /new in that chat instead, or stop Tomo first.");
+      process.exit(1);
+    }
     const store = new SessionStore(config.sessionsDir, 0, config.sdkSessionsDir);
 
     if (key) {

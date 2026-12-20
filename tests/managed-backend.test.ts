@@ -8,15 +8,20 @@ import { ManagedBackend, UNCERTAIN_RESULT, type ManagedBackendDeps, type Managed
 import { ManagedProvisioner } from "../src/agent/managed/provision.js";
 import { customToolsFrom, runTaskTool, type TaskToolDefinition } from "../src/agent/managed/tools.js";
 import type { ManagedRemoteState, SubsessionRecord } from "../src/agent/subsessions/types.js";
+import type { ManagedEvent } from "../src/agent/managed/api.js";
 import { FakeManagedApi, replyTurn } from "./helpers/fake-managed-api.js";
+import { taskRecord } from "./helpers/subsession-record.js";
 
 const KEY = "sk-ant-api03-test-key-0123456789abcdef";
 
+/** The fake API gives every event it emits or records an id; ManagedEvent's union does not promise one. */
+function idOf(ev: ManagedEvent): string {
+  if (!("id" in ev) || typeof ev.id !== "string") throw new Error(`event without an id: ${ev.type}`);
+  return ev.id;
+}
+
 function record(id = "s1", remote: Partial<ManagedRemoteState> = {}): SubsessionRecord {
-  return {
-    id, sessionKey: `task:${id}`, parentKey: "dm:owner", title: "Read a README", brief: "b", status: "active",
-    backend: "managed", remote: { budgetCents: 500, ...remote },
-  } as unknown as SubsessionRecord;
+  return taskRecord({ id, sessionKey: `task:${id}`, title: "Read a README", brief: "b", backend: "managed", remote: { budgetCents: 500, ...remote } });
 }
 
 interface Harness {
@@ -164,12 +169,12 @@ describe("ManagedBackend: custom tools", () => {
       if (sent.type === "user.message") {
         api.emit(s.id, { type: "session.status_running" });
         const use = api.emit(s.id, { type: "agent.custom_tool_use", name: "task_update", input: { line: "Using X, not Y" } });
-        api.emit(s.id, { type: "session.status_idle", stop_reason: { type: "requires_action", event_ids: [use.id] } });
+        api.emit(s.id, { type: "session.status_idle", stop_reason: { type: "requires_action", event_ids: [idOf(use)] } });
       } else if (sent.type === "user.custom_tool_result") {
         api.emit(s.id, { type: "session.status_running" });
         const fin = api.emit(s.id, { type: "agent.custom_tool_use", name: "task_finish", input: { report: "done" } });
-        if ((sent as { custom_tool_use_id: string }).custom_tool_use_id !== fin.id) {
-          api.emit(s.id, { type: "session.status_idle", stop_reason: { type: "requires_action", event_ids: [fin.id] } });
+        if ((sent as { custom_tool_use_id: string }).custom_tool_use_id !== idOf(fin)) {
+          api.emit(s.id, { type: "session.status_idle", stop_reason: { type: "requires_action", event_ids: [idOf(fin)] } });
         }
         // After the finish result, the agent ends its turn.
         api.script = (api2, s2, sent2) => {
@@ -195,7 +200,7 @@ describe("ManagedBackend: custom tools", () => {
       if (sent.type === "user.message") {
         api.emit(s.id, { type: "session.status_running" });
         const use = api.emit(s.id, { type: "agent.custom_tool_use", name: "task_ask", input: { question: "Merge it?" } });
-        api.emit(s.id, { type: "session.status_idle", stop_reason: { type: "requires_action", event_ids: [use.id] } });
+        api.emit(s.id, { type: "session.status_idle", stop_reason: { type: "requires_action", event_ids: [idOf(use)] } });
       } else if (sent.type === "user.custom_tool_result") {
         api.emit(s.id, { type: "session.status_running" });
         api.emit(s.id, { type: "session.status_idle", stop_reason: { type: "end_turn" } });
@@ -214,7 +219,7 @@ describe("ManagedBackend: custom tools", () => {
         api.emit(s.id, { type: "session.status_running" });
         const a = api.emit(s.id, { type: "agent.custom_tool_use", name: "task_update", input: { line: "" } });
         const b = api.emit(s.id, { type: "agent.custom_tool_use", name: "schedule_create", input: {} });
-        api.emit(s.id, { type: "session.status_idle", stop_reason: { type: "requires_action", event_ids: [a.id, b.id] } });
+        api.emit(s.id, { type: "session.status_idle", stop_reason: { type: "requires_action", event_ids: [idOf(a), idOf(b)] } });
       } else if (sent.type === "user.custom_tool_result" && results(api).length === 2) {
         api.emit(s.id, { type: "session.status_running" });
         api.emit(s.id, { type: "session.status_idle", stop_reason: { type: "end_turn" } });
@@ -239,7 +244,7 @@ describe("ManagedBackend: dropped connections and restarts", () => {
         const use = api.emit(s.id, { type: "agent.custom_tool_use", name: "task_update", input: { line: "a" } });
         // The connection dies before the client saw the idle.
         api.dropStreams(s.id);
-        api.record(s.id, { type: "session.status_idle", stop_reason: { type: "requires_action", event_ids: [use.id] } });
+        api.record(s.id, { type: "session.status_idle", stop_reason: { type: "requires_action", event_ids: [idOf(use)] } });
       } else if (sent.type === "user.custom_tool_result") {
         api.emit(s.id, { type: "session.status_running" });
         api.emit(s.id, { type: "session.status_idle", stop_reason: { type: "end_turn" } });
@@ -294,8 +299,8 @@ describe("ManagedBackend: dropped connections and restarts", () => {
     api.record(s.id, { type: "user.message", content: [{ type: "text", text: "old turn" }] });
     api.record(s.id, { type: "session.status_running" });
     const use = api.record(s.id, { type: "agent.custom_tool_use", name: "task_finish", input: { report: "r" } });
-    api.record(s.id, { type: "session.status_idle", stop_reason: { type: "requires_action", event_ids: [use.id] } });
-    const r = record("s1", { sessionId: s.id, toolResults: { [use.id]: { text: "Finished. The main session has the report." } } });
+    api.record(s.id, { type: "session.status_idle", stop_reason: { type: "requires_action", event_ids: [idOf(use)] } });
+    const r = record("s1", { sessionId: s.id, toolResults: { [idOf(use)]: { text: "Finished. The main session has the report." } } });
     const h = harness({ api, records: [r] });
     api.script = (a, sess, sent) => {
       if (sent.type === "user.custom_tool_result") {
@@ -306,7 +311,7 @@ describe("ManagedBackend: dropped connections and restarts", () => {
     const outcome = await h.backend.runTurn(r, { prompt: "<resume>", bare: false, resumeOnly: true });
     expect(outcome.ok).toBe(true);
     expect(h.calls).toEqual([]);
-    expect(results(api)).toEqual([{ id: use.id, text: "Finished. The main session has the report." }]);
+    expect(results(api)).toEqual([{ id: idOf(use), text: "Finished. The main session has the report." }]);
     // resumeOnly: the remote turn was picked up, and nothing new was sent.
     expect(userMessages(api)).toEqual([]);
     expect(api.calls).not.toContain("createSession");
@@ -316,8 +321,8 @@ describe("ManagedBackend: dropped connections and restarts", () => {
     const api = new FakeManagedApi();
     const s = api.addSession("sesn_old");
     const use = api.record(s.id, { type: "agent.custom_tool_use", name: "task_finish", input: { report: "r" } });
-    api.record(s.id, { type: "session.status_idle", stop_reason: { type: "requires_action", event_ids: [use.id] } });
-    const r = record("s1", { sessionId: s.id, toolInflight: use.id });
+    api.record(s.id, { type: "session.status_idle", stop_reason: { type: "requires_action", event_ids: [idOf(use)] } });
+    const r = record("s1", { sessionId: s.id, toolInflight: idOf(use) });
     const h = harness({ api, records: [r] });
     api.script = (a, sess, sent) => {
       if (sent.type === "user.custom_tool_result") {
@@ -327,7 +332,7 @@ describe("ManagedBackend: dropped connections and restarts", () => {
     };
     await h.backend.runTurn(r, { prompt: "<resume>", bare: false, resumeOnly: true });
     expect(h.calls).toEqual([]);
-    expect(results(api)).toEqual([{ id: use.id, text: UNCERTAIN_RESULT, isError: true }]);
+    expect(results(api)).toEqual([{ id: idOf(use), text: UNCERTAIN_RESULT, isError: true }]);
   });
 
   it("after a restart: a remote turn still running is drained before the new message goes out", async () => {
@@ -579,7 +584,7 @@ describe("ManagedBackend: stored credentials", () => {
         if (sent.type === "user.message") {
           api.emit(sess.id, { type: "session.status_running" });
           const call = api.emit(sess.id, { type: "agent.custom_tool_use", name: "leaky", input: {} });
-          api.emit(sess.id, { type: "session.status_idle", stop_reason: { type: "requires_action", event_ids: [call.id] } });
+          api.emit(sess.id, { type: "session.status_idle", stop_reason: { type: "requires_action", event_ids: [idOf(call)] } });
         } else if (sent.type === "user.custom_tool_result") {
           api.emit(sess.id, { type: "session.status_running" });
           api.emit(sess.id, { type: "session.status_idle", stop_reason: { type: "end_turn" } });
@@ -871,7 +876,7 @@ describe("ManagedBackend: review round 4", () => {
       if (sent.type !== "user.message") return;
       const s2 = api.sessions.get(sess.id)!;
       // No processed echo before running: running, the answer, the idle, and only then the message marked processed.
-      s2.events = s2.events.map((e) => (e.id === sent.id ? { ...e, processed_at: "9999-01-01T00:00:00.000Z" } as never : e));
+      s2.events = s2.events.map((e) => (idOf(e) === idOf(sent) ? { ...e, processed_at: "9999-01-01T00:00:00.000Z" } as never : e));
       for (const q of api.streams.get(sess.id) ?? []) q.push({ ...sent, processed_at: null } as never);
       api.emit(sess.id, { type: "session.status_running" });
       api.emit(sess.id, { type: "agent.message", content: [{ type: "text", text: "done" }] });

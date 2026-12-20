@@ -226,6 +226,22 @@ describe("buildSdkEnv: API-key routing", () => {
     expect(buildSdkEnv({ disableAutoCompact: false, model: mockConfig.model }).MCP_TOOL_TIMEOUT).toBe("120000");
     expect(buildSdkEnv({ disableAutoCompact: false, model: mockConfig.model, sessionKey: "dm:shuai" }).MCP_TOOL_TIMEOUT).toBe("120000");
   });
+
+  it("bounds an MCP tool call no tighter than the longest timeout a passSender entry sets", () => {
+    vi.stubEnv("MCP_TOOL_TIMEOUT", undefined);
+    resetConfig({ mcpServers: {
+      slow: { server: { type: "stdio", command: "slow", timeout: 30 * 60_000 }, passSender: true },
+      quick: { server: { type: "http", url: "https://example.invalid/mcp", timeout: 60_000 }, passSender: true },
+      // The CLI applies this one's own timeout; it does not raise everyone's bound.
+      direct: { server: { type: "stdio", command: "direct", timeout: 60 * 60_000 } },
+    } });
+    expect(buildSdkEnv({ disableAutoCompact: false, model: mockConfig.model }).MCP_TOOL_TIMEOUT).toBe(String(30 * 60_000));
+    expect(buildSdkEnv({ disableAutoCompact: false, model: mockConfig.model, sessionKey: "dm:shuai" }).MCP_TOOL_TIMEOUT).toBe(String(30 * 60_000));
+    resetConfig({ mcpServers: {
+      quick: { server: { type: "http", url: "https://example.invalid/mcp", timeout: 60_000 }, passSender: true },
+    } });
+    expect(buildSdkEnv({ disableAutoCompact: false, model: mockConfig.model }).MCP_TOOL_TIMEOUT).toBe("600000");
+  });
 });
 
 describe("sdkOptions: the serving model, named in the system prompt", () => {

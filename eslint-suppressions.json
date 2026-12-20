@@ -93,33 +93,8 @@
       "count": 1
     }
   },
-  "src/mcp/cron-tools.ts": {
-    "max-lines-per-function": {
-      "count": 1
-    }
-  },
-  "src/mcp/internal-server.ts": {
-    "max-lines-per-function": {
-      "count": 1
-    }
-  },
-  "src/mcp/memory-tools.ts": {
-    "max-lines-per-function": {
-      "count": 1
-    }
-  },
   "src/mcp/oauth.ts": {
     "max-lines": {
-      "count": 1
-    }
-  },
-  "src/mcp/pet-tools.ts": {
-    "max-lines-per-function": {
-      "count": 1
-    }
-  },
-  "src/mcp/subsession-tools.ts": {
-    "max-lines-per-function": {
       "count": 1
     }
   },

@@ -186,7 +186,7 @@ describe("buildUsageReport", () => {
     const report = await buildUsageReport({
       now: () => NOW,
       loadCredentials: async () => CREDS,
-      fetchImpl: (async (_url: string, init?: RequestInit) => {
+      fetchImpl: async (_url: unknown, init?: RequestInit) => {
         const headers = new Headers(init?.headers);
         seenAuth = headers.get("Authorization") ?? "";
         seenBeta = headers.get("anthropic-beta") ?? "";
@@ -195,7 +195,7 @@ describe("buildUsageReport", () => {
           seven_day: { utilization: 36, resets_at: "2026-08-02T14:59:59+00:00" },
           extra_usage: { is_enabled: true, monthly_limit: 5000, used_credits: 0, currency: "USD" },
         });
-      }) as unknown as typeof fetch,
+      },
     });
 
     expect(seenAuth).toBe("Bearer test-token");
@@ -211,7 +211,7 @@ describe("buildUsageReport", () => {
       now: () => NOW,
       authMethod: "api-key",
       loadCredentials: async () => { loaded = true; return CREDS; },
-      fetchImpl: (async () => { fetched = true; return okResponse({}); }) as unknown as typeof fetch,
+      fetchImpl: async () => { fetched = true; return okResponse({}); },
     });
     expect(loaded).toBe(false);
     expect(fetched).toBe(false);
@@ -230,7 +230,7 @@ describe("buildUsageReport", () => {
     const report = await buildUsageReport({
       now: () => NOW,
       loadCredentials: async () => ({ claudeAiOauth: { accessToken: "t", expiresAt: NOW - 1000 } }),
-      fetchImpl: (async () => { called = true; return okResponse({}); }) as unknown as typeof fetch,
+      fetchImpl: async () => { called = true; return okResponse({}); },
     });
     expect(called).toBe(false);
     expect(report).toContain("expired");
@@ -240,7 +240,7 @@ describe("buildUsageReport", () => {
     const report = await buildUsageReport({
       now: () => NOW,
       loadCredentials: async () => CREDS,
-      fetchImpl: (async () => new Response("", { status: 401 })) as unknown as typeof fetch,
+      fetchImpl: async () => new Response("", { status: 401 }),
     });
     expect(report).toContain("Re-login to Claude Code");
   });
@@ -271,10 +271,10 @@ describe("buildUsageReport", () => {
         now: () => NOW,
         loadCredentials: s.loadCredentials,
         refreshCredentials: s.refreshCredentials,
-        fetchImpl: (async (_url: string, init?: RequestInit) => {
+        fetchImpl: async (_url: unknown, init?: RequestInit) => {
           seenAuth.push(new Headers(init?.headers).get("Authorization") ?? "");
           return okResponse(USAGE_BODY);
-        }) as unknown as typeof fetch,
+        },
       });
       expect(s.state.refreshes).toBe(1);
       expect(seenAuth).toEqual(["Bearer fresh"]);
@@ -289,7 +289,7 @@ describe("buildUsageReport", () => {
         now: () => NOW,
         loadCredentials: s.loadCredentials,
         refreshCredentials: s.refreshCredentials,
-        fetchImpl: (async () => { fetched = true; return okResponse(USAGE_BODY); }) as unknown as typeof fetch,
+        fetchImpl: async () => { fetched = true; return okResponse(USAGE_BODY); },
       });
       expect(s.state.refreshes).toBe(1);
       expect(fetched).toBe(false);
@@ -305,7 +305,7 @@ describe("buildUsageReport", () => {
         now: () => NOW,
         loadCredentials: s.loadCredentials,
         refreshCredentials: s.refreshCredentials,
-        fetchImpl: (async () => { fetched = true; return okResponse(USAGE_BODY); }) as unknown as typeof fetch,
+        fetchImpl: async () => { fetched = true; return okResponse(USAGE_BODY); },
       });
       expect(s.state.refreshes).toBe(1);
       expect(fetched).toBe(false);
@@ -343,7 +343,7 @@ describe("buildUsageReport", () => {
         now: () => NOW,
         loadCredentials: async () => { if (loads++ > 0) return null as unknown as typeof CREDS; return valid; },
         refreshCredentials: async (): Promise<RefreshOutcome> => "completed",
-        fetchImpl: (async () => new Response("", { status: 401 })) as unknown as typeof fetch,
+        fetchImpl: async () => new Response("", { status: 401 }),
       });
       expect(report).toContain("couldn't read the Claude Code credentials after refreshing them");
       expect(report).not.toMatch(/re-login/i);
@@ -369,11 +369,11 @@ describe("buildUsageReport", () => {
         now: () => NOW,
         loadCredentials: s.loadCredentials,
         refreshCredentials: s.refreshCredentials,
-        fetchImpl: (async (_url: string, init?: RequestInit) => {
+        fetchImpl: async (_url: unknown, init?: RequestInit) => {
           const auth = new Headers(init?.headers).get("Authorization") ?? "";
           seenAuth.push(auth);
           return auth === "Bearer fresh" ? okResponse(USAGE_BODY) : new Response("", { status: 401 });
-        }) as unknown as typeof fetch,
+        },
       });
       expect(s.state.refreshes).toBe(1);
       expect(seenAuth).toEqual(["Bearer stale", "Bearer fresh"]);
@@ -388,7 +388,7 @@ describe("buildUsageReport", () => {
         now: () => NOW,
         loadCredentials: s.loadCredentials,
         refreshCredentials: s.refreshCredentials,
-        fetchImpl: (async () => { calls++; return new Response("", { status: 401 }); }) as unknown as typeof fetch,
+        fetchImpl: async () => { calls++; return new Response("", { status: 401 }); },
       });
       expect(s.state.refreshes).toBe(1);
       expect(calls).toBe(1);
@@ -403,7 +403,7 @@ describe("buildUsageReport", () => {
         now: () => NOW,
         loadCredentials: s.loadCredentials,
         refreshCredentials: s.refreshCredentials,
-        fetchImpl: (async () => new Response("", { status: 401 })) as unknown as typeof fetch,
+        fetchImpl: async () => new Response("", { status: 401 }),
       });
       expect(report).toContain("rejected the stored access token (401)");
       expect(report).toContain("If this persists, re-login");
@@ -417,7 +417,7 @@ describe("buildUsageReport", () => {
         now: () => NOW,
         loadCredentials: s.loadCredentials,
         refreshCredentials: s.refreshCredentials,
-        fetchImpl: (async () => { calls++; return new Response("", { status: 401 }); }) as unknown as typeof fetch,
+        fetchImpl: async () => { calls++; return new Response("", { status: 401 }); },
       });
       expect(s.state.refreshes).toBe(1);
       expect(calls).toBe(1);
@@ -439,8 +439,8 @@ describe("buildUsageReport", () => {
       try {
         const report = await buildUsageReport({
           now: () => NOW,
-          loadCredentials: async () => STALE as unknown as typeof CREDS,
-          fetchImpl: (async () => okResponse(USAGE_BODY)) as unknown as typeof fetch,
+          loadCredentials: async () => STALE,
+          fetchImpl: async () => okResponse(USAGE_BODY),
         });
         expect(spawned).toEqual([bin]);
         expect(report).toContain("expired");
@@ -589,7 +589,7 @@ describe("buildUsageReport", () => {
     const report = await buildUsageReport({
       now: () => NOW,
       loadCredentials: async () => CREDS,
-      fetchImpl: (async () => okResponse({
+      fetchImpl: async () => okResponse({
         limits: [
           // Every field the wrong type — must not throw, renders "Usage: n/a".
           { kind: 7, group: 7, percent: "x", severity: 7, resets_at: 7, scope: { model: { display_name: 7 }, surface: 7 }, is_active: "yes" },
@@ -598,7 +598,7 @@ describe("buildUsageReport", () => {
           "not-an-object",
           null,
         ],
-      })) as unknown as typeof fetch,
+      }),
     });
     expect(report).toContain("📊 Claude usage");
     expect(report).toContain("Session (5h):  5%");
@@ -642,8 +642,7 @@ describe("buildUsageReport", () => {
   it("aborts a genuinely stalled body read via the shared timeout signal", async () => {
     // Shorten the real deadline so the stalled body aborts fast instead of 10s.
     const original = AbortSignal.timeout;
-    (AbortSignal as unknown as { timeout: (ms: number) => AbortSignal }).timeout =
-      (ms: number) => original(Math.min(ms, 30));
+    const shortened = vi.spyOn(AbortSignal, "timeout").mockImplementation((ms: number) => original(Math.min(ms, 30)));
     try {
       const report = await buildUsageReport({
         now: () => NOW,
@@ -658,7 +657,7 @@ describe("buildUsageReport", () => {
       });
       expect(report).toBe("Claude usage unavailable: usage request timed out.");
     } finally {
-      (AbortSignal as unknown as { timeout: typeof original }).timeout = original;
+      shortened.mockRestore();
     }
   });
 });

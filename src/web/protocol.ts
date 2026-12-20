@@ -262,7 +262,7 @@ export interface WebSubsessionDoneResult { task: WebSubsession }
 export const SUBSESSION_ID = /^s[1-9]\d{0,8}$/;
 /**
  * A task id as the board (tasks.ts) and the `task` / `task-action` RPCs accept
- * it. Wider than the task routes in http.ts, which take only `SUBAGENT_ID`
+ * it. Wider than the task routes in api/routes.ts, which take only `SUBAGENT_ID`
  * (sdk-transcript.ts, no `.` or `:`): a task whose id holds either would be
  * listed on the board but every route for it would answer 404.
  */

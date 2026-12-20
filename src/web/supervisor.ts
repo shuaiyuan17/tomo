@@ -7,14 +7,15 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { WebChannel, WebLifecycle } from "../channels/web.js";
 import type { WebDataOptions } from "./data.js";
-import type { McpConnection, McpTool } from "../mcp/live-status.js";
+import type { McpConnection } from "../mcp/live-status.js";
 import type { McpConfigEdit } from "../mcp/config-edit.js";
-import { MAX_BUFFER_BYTES, rpcSchema, WebError, type WebMcpLive, type WebMcpEditResult, type WebMcpLoginCompleteResult, type WebMcpLoginResult, type WebMcpReconnectResult, type WebRestartResult, type WebSkillsLive, type GroupPolicyMoveInput, type GroupPolicySaveInput, type WebGroupPolicies, type WebGroupPolicySaveResult } from "./protocol.js";
+import { MAX_BUFFER_BYTES, rpcSchema, WebError, type WebMcpLive, type WebMcpEditResult, type WebMcpLoginCompleteResult, type WebMcpLoginResult, type WebMcpReconnectResult, type WebSkillsLive, type GroupPolicyMoveInput, type GroupPolicySaveInput, type WebGroupPolicies, type WebGroupPolicySaveResult } from "./protocol.js";
 import { validAccessToken } from "./access.js";
 import { errorMessage } from "../error-text.js";
 import { describeUnreadable } from "./sdk-transcript.js";
 import { describePairRefusal } from "./tailnet-pairing.js";
 import { writeWebStatus, type WebState, type WebStatusRecord } from "./status-file.js";
+import { answerRpc } from "./supervisor-rpc.js";
 
 export type DiagnosticLevel = "info" | "warn" | "error";
 
@@ -70,9 +71,6 @@ export interface SupervisorRuntime {
    *  than caps, so a child that ignored the deadline http.ts hands it would still show. */
   rpcDeadlineScale?: number;
 }
-
-/** Servers whose tools one `mcp-status` answer carries: bounds the answer with MAX_MCP_TOOLS per server. */
-const MAX_MCP_TOOL_SERVERS = 64;
 
 /** First retry delay; doubles per consecutive failure up to MAX_BACKOFF_MS. */
 const BASE_BACKOFF_MS = 500;
@@ -244,20 +242,9 @@ export class WebSupervisor implements WebLifecycle {
   private launch(): Promise<void> {
     if (this.stopping) return Promise.resolve();
     this.setState("starting");
-    const compiled = fileURLToPath(new URL("./child.js", import.meta.url));
-    const entry = this.runtime.childPath ?? (existsSync(compiled) ? compiled : fileURLToPath(new URL("./child.ts", import.meta.url)));
     let child: ChildProcess;
     try {
-      child = (this.runtime.fork ?? ((path, options) => fork(path, [], options)))(entry, {
-        stdio: ["ignore", "ignore", "ignore", "ipc"],
-        execArgv: ["--max-old-space-size=256", ...(entry.endsWith(".ts") ? ["--import", "tsx"] : [])],
-        // Do not give the HTTP process bot tokens, API keys, SDK hooks, or the
-        // live daemon log destination through its inherited environment. HOME
-        // (USERPROFILE on Windows) is passed on: it is no secret, and without it
-        // `homedir()` in the child falls back to the account's home, not the one
-        // the daemon resolved its paths against (a test run's temp home, say).
-        env: { PATH: process.env.PATH, HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE, LANG: process.env.LANG, TZ: process.env.TZ, TOMO_LOG_INLINE: "1", TOMO_LOG_FILE: "" },
-      });
+      child = this.spawnChild();
     } catch {
       // fork() can throw synchronously (EAGAIN under process pressure). That
       // is one more failed start, not a reason to stop retrying.
@@ -267,22 +254,9 @@ export class WebSupervisor implements WebLifecycle {
     }
     this.child = child;
     let ipcBytes = 0;
-    let activeRpc = 0;
-    let finished = false;
-    let ready = false;
     const heartbeatMs = this.runtime.heartbeatMs ?? 1_000;
     const startupMs = this.runtime.startupMs ?? 3_000;
-    // Time is measured as this daemon saw it while responsive: see tick().
-    let lastTick = this.now();
-    let startupElapsed = 0;
-    let silence = 0;
-    let suspected = false;
-    let reaped = false;
-    /** Set by a tick that found the limit passed; a kill needs a second such tick. */
-    let overdue = false;
-    let pongs = 0;
-    const launchedAt = lastTick;
-    let lastAnswer = lastTick;
+    const launchedAt = this.now();
     const send = (value: object): void => {
       if (this.child !== child || !child.connected) return;
       const bytes = Buffer.byteLength(JSON.stringify(value));
@@ -294,304 +268,17 @@ export class WebSupervisor implements WebLifecycle {
     this.unsubscribe?.();
     const unsubscribe = this.channel.events.subscribe((value) => send({ type: "event", value }));
     this.unsubscribe = unsubscribe;
-    const seconds = (ms: number) => `${Math.round(ms / 1000)}s`;
-    const loadText = () => `load ${this.loadPerCpu().toFixed(1)} per CPU`;
 
     return new Promise<void>((resolve) => {
-      const settle = () => { if (finished) return; finished = true; resolve(); };
-      /*
-       * One watchdog tick. A slow child is told apart from a dead one by
-       * these rules, each grounded in what a missed pong can mean:
-       * - Only time this daemon was itself responsive counts. A tick that
-       *   comes late means our own event loop stalled; the child's pong is
-       *   then likely queued behind this very callback. At most
-       *   MAX_CREDITED_BEATS of such a gap count against the child.
-       * - A kill takes two consecutive ticks past the limit with no answer
-       *   in between, and is then confirmed on setImmediate, after the I/O
-       *   poll of that loop turn: a pong (or ready) that arrived while the
-       *   daemon was stalled is queued behind the tick and read there, so
-       *   it still saves the child.
-       * - Silence first makes the child a suspect (logged); it is killed
-       *   only after KILL_AFTER_BEATS, so a child that pauses for seconds
-       *   but answers again is left alone.
-       * - The kill and startup limits stretch with the machine's load
-       *   (load per CPU, capped at MAX_LOAD_FACTOR): under load a live
-       *   child is slow, while a really hung one is still reaped.
-       * - Wall-clock time past WALL_BOUND_FACTOR times the limit counts as
-       *   past the limit too, so a daemon that keeps stalling cannot put
-       *   off reaping a hung child without end.
-       * Startup is judged by "ready" alone: pongs prove a live event loop,
-       * not a finished start.
-       */
-      const tick = () => {
-        const at = this.now();
-        const elapsed = Math.max(0, at - lastTick);
-        lastTick = at;
-        const credited = Math.min(elapsed, heartbeatMs * MAX_CREDITED_BEATS);
-        if (elapsed - credited >= heartbeatMs * SUSPECT_AFTER_BEATS) {
-          this.report(`Daemon event loop stalled for ${seconds(elapsed)} (${loadText()}); not counted against the web UI.`);
-        }
-        if (reaped) return;
-        // `past`: over the limit by responsive time; `wallPast`: over the
-        // wall-clock bound. `stillDue` re-checks that no answer came since.
-        const judge = (past: boolean, wallPast: boolean, stillDue: () => boolean, onReap: () => void) => {
-          if (!past && !wallPast) { overdue = false; return; }
-          if (!overdue) { overdue = true; return; }
-          // Decide after this loop turn's I/O poll: an answer that arrived
-          // during a stall is queued behind this very tick and is read there.
-          setImmediate(() => {
-            if (reaped || this.child !== child || !stillDue()) return;
-            reaped = true;
-            onReap();
-            child.kill("SIGKILL");
-          });
-        };
-        if (!ready) {
-          // Also after a "failed" report: a child that said so but hangs
-          // instead of exiting is reaped by the same deadline.
-          startupElapsed += credited;
-          const limit = startupMs * this.loadFactor();
-          judge(startupElapsed > limit, at - launchedAt > limit * WALL_BOUND_FACTOR, () => !ready, () => {
-            if (finished) return;
-            this.fail("startup timed out");
-            this.report(`Web UI startup timed out after ${seconds(startupElapsed)} (${loadText()}).`, "warn");
-            settle();
-          });
-          if (!reaped) send({ type: "ping" });
-          return;
-        }
-        silence += credited;
-        const wall = at - lastAnswer;
-        const killAfter = heartbeatMs * KILL_AFTER_BEATS * this.loadFactor();
-        const seen = pongs;
-        judge(silence > killAfter, wall > killAfter * WALL_BOUND_FACTOR, () => pongs === seen, () => {
-          this.fail(`heartbeat missed for ${seconds(silence)} (${loadText()})`);
-          this.report(`Web UI did not answer heartbeats for ${seconds(silence)} (${seconds(wall)} wall clock, ${loadText()}); restarting it.`, "warn");
-        });
-        if (!reaped && !overdue && !suspected && silence > heartbeatMs * SUSPECT_AFTER_BEATS) {
-          suspected = true;
-          this.report(`Web UI has not answered heartbeats for ${seconds(silence)} (${loadText()}); allowing up to ${seconds(killAfter)} before restarting it.`, "warn");
-        }
-        if (!reaped) send({ type: "ping" });
+      const run: Run = {
+        child, send, heartbeatMs, startupMs, launchedAt,
+        settle: () => { if (run.finished) return; run.finished = true; resolve(); },
+        finished: false, ready: false, activeRpc: 0,
+        lastTick: launchedAt, startupElapsed: 0, silence: 0, suspected: false, reaped: false, overdue: false, pongs: 0, lastAnswer: launchedAt,
       };
-      const heartbeat = setInterval(tick, heartbeatMs);
+      const heartbeat = setInterval(() => this.tick(run), heartbeatMs);
       heartbeat.unref();
-      child.on("message", (raw: unknown) => {
-        if (!raw || typeof raw !== "object" || this.child !== child) return;
-        const value = raw as Record<string, unknown>;
-        // Any message proves the child's event loop runs, not only a pong:
-        // an RPC that a backlog delivers ahead of its pong counts as well.
-        if (suspected) this.report(`Web UI answered again after ${seconds(silence)} without a heartbeat.`);
-        silence = 0; suspected = false; lastAnswer = this.now(); pongs++;
-        if (ready) overdue = false;
-        if (value.type === "pong") return;
-        if (value.type === "token_created") { this.report("Web access token created or replaced; use the new access link."); return; }
-        if (value.type === "tailnet_paired") {
-          this.report("Web access token given to a device signed in to Tailscale as the owner (web.tailnetPairing). To revoke: stop Tomo, remove web-token, restart.");
-          return;
-        }
-        if (value.type === "tailnet_pair_refused") {
-          const line = describePairRefusal(value);
-          // The web process already limits these (each refusal once a minute, at most 20 a minute).
-          if (line) this.report(line, "warn");
-          return;
-        }
-        if (value.type === "transcript_unreadable") { const line = describeUnreadable(value); if (line) this.report(line, "warn"); return; }
-        if (value.type === "ready" && typeof value.port === "number" && validAccessToken(value.accessToken)) {
-          // Too late: the startup deadline already gave up on (and killed) this child.
-          if (finished) return;
-          ready = true; silence = 0; overdue = false; lastAnswer = this.now();
-          this.boundPort = value.port;
-          const recovered = this.restarts;
-          this.lastError = null;
-          this.portInUseReported = false;
-          this.setState("running");
-          if (recovered >= BACKOFF_ALERT_AFTER) this.report(`Web UI recovered after ${recovered} consecutive failed start(s).`);
-          // Consecutive failures are forgotten only after a period of health,
-          // so a child that crashes right after "ready" still backs off.
-          clearTimeout(this.healthyTimer);
-          this.healthyTimer = setTimeout(() => {
-            if (this.child === child && !this.stopping) { this.restarts = 0; this.setState("running"); }
-          }, this.runtime.healthyResetMs ?? HEALTHY_RESET_MS);
-          this.healthyTimer.unref();
-          this.report(`Web UI: http://127.0.0.1:${value.port}/?t=${value.accessToken}`);
-          if (this.options.externalOrigin) this.report(`Web UI via Tailscale Serve: ${this.options.externalOrigin}/?t=${value.accessToken}`);
-          this.report(`For the private access link, run \`tomo web\` (it is also in ${join(this.options.tomoHome, "web-access.log")}).`);
-          settle();
-          return;
-        }
-        if (value.type === "failed") {
-          const portInUse = value.reason === "port_in_use";
-          this.fail(portInUse ? "port in use" : "child reported a startup failure");
-          // A busy port is retried too (whatever holds it may go away), but
-          // reported at error level, once per outage: it usually needs a
-          // config change.
-          this.report(portInUse ? "Web UI port is in use; choose another web.port and restart." : "Web UI could not start.",
-            portInUse && !this.portInUseReported ? "error" : "warn");
-          if (portInUse) this.portInUseReported = true;
-          settle();
-          return;
-        }
-        if (value.type !== "rpc" || !Number.isSafeInteger(value.id)) return;
-        const id = value.id as number;
-        const parsed = rpcSchema.safeParse(value.input);
-        const failure = (status: number, code: string) => send({ type: "result", id, error: { status, code } });
-        if (!parsed.success) { failure(400, "invalid_rpc"); return; }
-        if (activeRpc >= 32) { failure(429, "rpc_limit"); return; }
-        activeRpc++;
-        const run = async () => {
-          const input = parsed.data;
-          if (input.method === "snapshot") {
-            const result = { snapshot: this.channel.snapshot(), replay: input.cursor ? this.channel.events.after(input.cursor) : null };
-            // An overflowing replay is a gap, not a reason to kill a healthy
-            // child. Leave room for the IPC envelope around the snapshot.
-            if (Buffer.byteLength(JSON.stringify(result)) > MAX_BUFFER_BYTES - 1024) result.replay = null;
-            return result;
-          }
-          if (input.method === "epoch") return this.channel.events.epoch;
-          if (input.method === "request") return this.channel.request(input.requestId);
-          if (input.method === "compact") {
-            if (input.epoch !== this.channel.events.epoch) throw new WebError(409, "epoch_changed");
-            return this.channel.requestCompact();
-          }
-          if (input.method === "task") return this.channel.task(input.sessionId, input.taskId, input.output, input.command ?? false);
-          if (input.method === "context-events") return this.channel.contextEvents(input.sessionId);
-          if (input.method === "mcp-status") {
-            const live = await this.options.mcpStatus?.() ?? [];
-            // Each server's tools once (the first session that lists them), not per session.
-            const tools = new Map<string, McpTool[]>();
-            const sessions = live.flatMap((entry) => {
-              const sessionId = this.channel.sessionIdFor(entry.key);
-              if (!sessionId) return [];
-              const connections = entry.connections?.map(({ tools: list, ...connection }) => {
-                if (list?.length && !tools.has(connection.name) && tools.size < MAX_MCP_TOOL_SERVERS) tools.set(connection.name, list);
-                return connection;
-              }) ?? null;
-              return [{ sessionId, connections }];
-            });
-            const loaded = this.options.mcpLoaded?.();
-            const result: WebMcpLive = {
-              sessions,
-              oauth: this.options.mcpOAuth?.() ?? [],
-              tools: [...tools].map(([server, list]) => ({ server, tools: list })),
-              ...(loaded ? { loaded: loaded.fingerprints, missingEnv: loaded.missingEnv } : {}),
-            };
-            return result;
-          }
-          if (input.method === "skills") {
-            const live = await this.options.skills?.();
-            const result: WebSkillsLive = live === undefined ? "none" : live;
-            return result;
-          }
-          if (input.method === "mcp-reconnect") {
-            if (input.epoch !== this.channel.events.epoch) throw new WebError(409, "epoch_changed");
-            if (!this.channel.ownerId) throw new WebError(409, "owner_setup_required");
-            if (!this.options.mcpReconnect) throw new WebError(503, "service_unavailable");
-            const outcome = await this.options.mcpReconnect(input.server);
-            // Never under a running turn: the owner retries after the reply.
-            if (outcome === "busy") throw new WebError(409, "session_busy");
-            const result: WebMcpReconnectResult = { outcome };
-            return result;
-          }
-          if (input.method === "mcp-login" || input.method === "mcp-login-complete") {
-            if (input.epoch !== this.channel.events.epoch) throw new WebError(409, "epoch_changed");
-            if (!this.channel.ownerId) throw new WebError(409, "owner_setup_required");
-            if (!this.options.mcpLogin) throw new WebError(503, "service_unavailable");
-            return input.method === "mcp-login" ? this.options.mcpLogin.start(input.server) : this.options.mcpLogin.complete(input.redirect);
-          }
-          if (input.method === "mcp-edit") {
-            if (input.epoch !== this.channel.events.epoch) throw new WebError(409, "epoch_changed");
-            if (!this.channel.ownerId) throw new WebError(409, "owner_setup_required");
-            if (!this.options.mcpEdit) throw new WebError(503, "service_unavailable");
-            return this.options.mcpEdit(input.edit);
-          }
-          if (input.method === "group-policies") {
-            if (!this.channel.ownerId) throw new WebError(409, "owner_setup_required");
-            if (!this.options.groupPolicyPage) throw new WebError(503, "service_unavailable");
-            return this.options.groupPolicyPage.view();
-          }
-          if (input.method === "group-policy-save" || input.method === "group-policy-move") {
-            if (input.epoch !== this.channel.events.epoch) throw new WebError(409, "epoch_changed");
-            if (!this.channel.ownerId) throw new WebError(409, "owner_setup_required");
-            if (!this.options.groupPolicyPage) throw new WebError(503, "service_unavailable");
-            return input.method === "group-policy-save" ? this.options.groupPolicyPage.save(input.id, input.input) : this.options.groupPolicyPage.move(input.id, input.input);
-          }
-          if (input.method === "settings") {
-            if (!this.channel.ownerId) throw new WebError(409, "owner_setup_required");
-            if (!this.options.settings) throw new WebError(503, "service_unavailable");
-            return this.options.settings.view();
-          }
-          if (input.method === "setting-save") {
-            if (input.epoch !== this.channel.events.epoch) throw new WebError(409, "epoch_changed");
-            if (!this.channel.ownerId) throw new WebError(409, "owner_setup_required");
-            if (!this.options.settings) throw new WebError(503, "service_unavailable");
-            return this.options.settings.save(input.key, input.value, input.from);
-          }
-          if (input.method === "restart") {
-            if (input.epoch !== this.channel.events.epoch) throw new WebError(409, "epoch_changed");
-            if (!this.channel.ownerId) throw new WebError(409, "owner_setup_required");
-            if (!this.options.restart) throw new WebError(503, "service_unavailable");
-            const outcome = this.options.restart();
-            if (outcome === "busy") throw new WebError(409, "session_busy");
-            if (outcome === "stopping" || outcome === "failed") throw new WebError(503, "service_unavailable");
-            const result: WebRestartResult = { outcome };
-            return result;
-          }
-          if (input.method === "usage") return this.channel.usage(input.refresh);
-          if (input.method === "stop") {
-            if (input.epoch !== this.channel.events.epoch) throw new WebError(409, "epoch_changed");
-            return this.channel.stopOwnerTurn();
-          }
-          if (input.method === "task-action") {
-            if (input.epoch !== this.channel.events.epoch) throw new WebError(409, "epoch_changed");
-            return this.channel.taskAction(input.sessionId, input.taskId, input.action);
-          }
-          if (input.method === "model") return this.channel.model(input.sessionId);
-          if (input.method === "voice") return this.channel.voiceSettings();
-          if (input.method === "subsessions") { this.options.subsessionsViewed?.(); return this.channel.subsessionList(input.query); }
-          if (input.method === "subsession") { this.options.subsessionsViewed?.(); return this.channel.subsession(input.id); }
-          if (input.method === "subsession-message") {
-            if (input.epoch !== this.channel.events.epoch) throw new WebError(409, "epoch_changed");
-            return this.channel.messageSubsession(input.id, input.input);
-          }
-          if (input.method === "subsession-done") {
-            if (input.epoch !== this.channel.events.epoch) throw new WebError(409, "epoch_changed");
-            return this.channel.markSubsessionDone(input.id, input.input);
-          }
-          if (input.method === "home") return this.channel.home();
-          if (input.method === "home-snapshot") {
-            if (input.epoch !== this.channel.events.epoch) throw new WebError(409, "epoch_changed");
-            return this.channel.homeSnapshot(input.snapshot);
-          }
-          if (input.method === "credential-submit") {
-            if (input.epoch !== this.channel.events.epoch) throw new WebError(409, "epoch_changed");
-            return this.channel.submitCredential(input.id, input.input);
-          }
-          if (input.method === "permission-revoke") {
-            if (input.epoch !== this.channel.events.epoch) throw new WebError(409, "epoch_changed");
-            return this.channel.revokePermission(input.grantId);
-          }
-          if (input.method === "permission-decide") {
-            if (input.epoch !== this.channel.events.epoch) throw new WebError(409, "epoch_changed");
-            return this.channel.decidePermission(input.id, input.decision);
-          }
-          if (input.method === "voice-language") {
-            if (input.epoch !== this.channel.events.epoch) throw new WebError(409, "epoch_changed");
-            return this.channel.setVoiceLanguage(input.language);
-          }
-          if (input.method === "model-switch") {
-            if (input.epoch !== this.channel.events.epoch) throw new WebError(409, "epoch_changed");
-            return this.channel.switchModel(input.sessionId, input.model, input.from);
-          }
-          if (input.epoch !== this.channel.events.epoch) throw new WebError(409, "epoch_changed");
-          if (input.method === "dismiss") return this.channel.resolveInterrupted(input.requestId, "dismissed");
-          return this.channel.receive(input.input);
-        };
-        void run().then((result) => send({ type: "result", id, value: result }), (err: unknown) => {
-          if (err instanceof WebError) failure(err.status, err.code);
-          else failure(503, "service_unavailable");
-        }).finally(() => { activeRpc--; });
-      });
+      child.on("message", (raw: unknown) => this.onMessage(run, raw));
       // Runs once per child, from "exit" or from a spawn failure, after which
       // Node does not promise an "exit" event at all.
       let gone = false;
@@ -600,7 +287,7 @@ export class WebSupervisor implements WebLifecycle {
         gone = true;
         unsubscribe();
         clearInterval(heartbeat);
-        settle();
+        run.settle();
         if (this.child !== child) return;
         this.child = undefined; this.boundPort = null;
         clearTimeout(this.healthyTimer);
@@ -614,16 +301,215 @@ export class WebSupervisor implements WebLifecycle {
         // No pid: the spawn itself failed and no "exit" will follow.
         if (child.pid === undefined) onGone();
         else child.kill("SIGKILL");
-        settle();
+        run.settle();
       });
       child.once("exit", onGone);
-      const { sessionsDir, sdkSessionsDir, owner, port, tomoHome, externalOrigin, tailnetPairing, tailnetOwner, workspaceDir, cronDbPath, backupDir, todoLimits, agentName, locale, uploadsEnabled, fileUploadsEnabled, linkPreviewGroups } = this.options;
-      send({ type: "init", options: { sessionsDir, sdkSessionsDir, owner, port, tomoHome, externalOrigin, tailnetPairing, tailnetOwner, workspaceDir, cronDbPath, backupDir, todoLimits, agentName, locale, uploadsEnabled, fileUploadsEnabled, linkPreviewGroups,
-        assetsDir: this.options.assetsDir ?? fileURLToPath(new URL("../../dist/web-assets/", import.meta.url)),
-        ...(this.runtime.rpcDeadlineScale !== undefined ? { rpcDeadlineScale: this.runtime.rpcDeadlineScale } : {}) } });
+      send({ type: "init", options: this.initOptions() });
     });
   }
+
+  /** Start the web process, with none of the daemon's secrets in its environment. */
+  private spawnChild(): ChildProcess {
+    const compiled = fileURLToPath(new URL("./child.js", import.meta.url));
+    const entry = this.runtime.childPath ?? (existsSync(compiled) ? compiled : fileURLToPath(new URL("./child.ts", import.meta.url)));
+    return (this.runtime.fork ?? ((path, options) => fork(path, [], options)))(entry, {
+      stdio: ["ignore", "ignore", "ignore", "ipc"],
+      execArgv: ["--max-old-space-size=256", ...(entry.endsWith(".ts") ? ["--import", "tsx"] : [])],
+      // Do not give the HTTP process bot tokens, API keys, SDK hooks, or the
+      // live daemon log destination through its inherited environment. HOME
+      // (USERPROFILE on Windows) is passed on: it is no secret, and without it
+      // `homedir()` in the child falls back to the account's home, not the one
+      // the daemon resolved its paths against (a test run's temp home, say).
+      env: { PATH: process.env.PATH, HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE, LANG: process.env.LANG, TZ: process.env.TZ, TOMO_LOG_INLINE: "1", TOMO_LOG_FILE: "" },
+    });
+  }
+
+  private initOptions() {
+    const { sessionsDir, sdkSessionsDir, owner, port, tomoHome, externalOrigin, tailnetPairing, tailnetOwner, workspaceDir, cronDbPath, backupDir, todoLimits, agentName, locale, uploadsEnabled, fileUploadsEnabled, linkPreviewGroups } = this.options;
+    return { sessionsDir, sdkSessionsDir, owner, port, tomoHome, externalOrigin, tailnetPairing, tailnetOwner, workspaceDir, cronDbPath, backupDir, todoLimits, agentName, locale, uploadsEnabled, fileUploadsEnabled, linkPreviewGroups,
+      assetsDir: this.options.assetsDir ?? fileURLToPath(new URL("../../dist/web-assets/", import.meta.url)),
+      ...(this.runtime.rpcDeadlineScale !== undefined ? { rpcDeadlineScale: this.runtime.rpcDeadlineScale } : {}) };
+  }
+
+  private loadText(): string { return `load ${this.loadPerCpu().toFixed(1)} per CPU`; }
+
+  /*
+   * One watchdog tick. A slow child is told apart from a dead one by
+   * these rules, each grounded in what a missed pong can mean:
+   * - Only time this daemon was itself responsive counts. A tick that
+   *   comes late means our own event loop stalled; the child's pong is
+   *   then likely queued behind this very callback. At most
+   *   MAX_CREDITED_BEATS of such a gap count against the child.
+   * - A kill takes two consecutive ticks past the limit with no answer
+   *   in between, and is then confirmed on setImmediate, after the I/O
+   *   poll of that loop turn: a pong (or ready) that arrived while the
+   *   daemon was stalled is queued behind the tick and read there, so
+   *   it still saves the child.
+   * - Silence first makes the child a suspect (logged); it is killed
+   *   only after KILL_AFTER_BEATS, so a child that pauses for seconds
+   *   but answers again is left alone.
+   * - The kill and startup limits stretch with the machine's load
+   *   (load per CPU, capped at MAX_LOAD_FACTOR): under load a live
+   *   child is slow, while a really hung one is still reaped.
+   * - Wall-clock time past WALL_BOUND_FACTOR times the limit counts as
+   *   past the limit too, so a daemon that keeps stalling cannot put
+   *   off reaping a hung child without end.
+   * Startup is judged by "ready" alone: pongs prove a live event loop,
+   * not a finished start.
+   */
+  private tick(run: Run): void {
+    const { heartbeatMs } = run;
+    const at = this.now();
+    const elapsed = Math.max(0, at - run.lastTick);
+    run.lastTick = at;
+    const credited = Math.min(elapsed, heartbeatMs * MAX_CREDITED_BEATS);
+    if (elapsed - credited >= heartbeatMs * SUSPECT_AFTER_BEATS) {
+      this.report(`Daemon event loop stalled for ${seconds(elapsed)} (${this.loadText()}); not counted against the web UI.`);
+    }
+    if (run.reaped) return;
+    if (!run.ready) {
+      // Also after a "failed" report: a child that said so but hangs
+      // instead of exiting is reaped by the same deadline.
+      run.startupElapsed += credited;
+      const limit = run.startupMs * this.loadFactor();
+      this.judge(run, run.startupElapsed > limit, at - run.launchedAt > limit * WALL_BOUND_FACTOR, () => !run.ready, () => {
+        if (run.finished) return;
+        this.fail("startup timed out");
+        this.report(`Web UI startup timed out after ${seconds(run.startupElapsed)} (${this.loadText()}).`, "warn");
+        run.settle();
+      });
+      if (!run.reaped) run.send({ type: "ping" });
+      return;
+    }
+    run.silence += credited;
+    const wall = at - run.lastAnswer;
+    const killAfter = heartbeatMs * KILL_AFTER_BEATS * this.loadFactor();
+    const seen = run.pongs;
+    this.judge(run, run.silence > killAfter, wall > killAfter * WALL_BOUND_FACTOR, () => run.pongs === seen, () => {
+      this.fail(`heartbeat missed for ${seconds(run.silence)} (${this.loadText()})`);
+      this.report(`Web UI did not answer heartbeats for ${seconds(run.silence)} (${seconds(wall)} wall clock, ${this.loadText()}); restarting it.`, "warn");
+    });
+    if (!run.reaped && !run.overdue && !run.suspected && run.silence > heartbeatMs * SUSPECT_AFTER_BEATS) {
+      run.suspected = true;
+      this.report(`Web UI has not answered heartbeats for ${seconds(run.silence)} (${this.loadText()}); allowing up to ${seconds(killAfter)} before restarting it.`, "warn");
+    }
+    if (!run.reaped) run.send({ type: "ping" });
+  }
+
+  /** `past`: over the limit by responsive time; `wallPast`: over the wall-clock bound. `stillDue` re-checks that no answer came since. */
+  private judge(run: Run, past: boolean, wallPast: boolean, stillDue: () => boolean, onReap: () => void): void {
+    if (!past && !wallPast) { run.overdue = false; return; }
+    if (!run.overdue) { run.overdue = true; return; }
+    // Decide after this loop turn's I/O poll: an answer that arrived
+    // during a stall is queued behind this very tick and is read there.
+    setImmediate(() => {
+      if (run.reaped || this.child !== run.child || !stillDue()) return;
+      run.reaped = true;
+      onReap();
+      run.child.kill("SIGKILL");
+    });
+  }
+
+  private onMessage(run: Run, raw: unknown): void {
+    if (!raw || typeof raw !== "object" || this.child !== run.child) return;
+    const value = raw as Record<string, unknown>;
+    // Any message proves the child's event loop runs, not only a pong:
+    // an RPC that a backlog delivers ahead of its pong counts as well.
+    if (run.suspected) this.report(`Web UI answered again after ${seconds(run.silence)} without a heartbeat.`);
+    run.silence = 0; run.suspected = false; run.lastAnswer = this.now(); run.pongs++;
+    if (run.ready) run.overdue = false;
+    if (value.type === "pong") return;
+    if (value.type === "token_created") { this.report("Web access token created or replaced; use the new access link."); return; }
+    if (value.type === "tailnet_paired") {
+      this.report("Web access token given to a device signed in to Tailscale as the owner (web.tailnetPairing). To revoke: stop Tomo, remove web-token, restart.");
+      return;
+    }
+    if (value.type === "tailnet_pair_refused") {
+      const line = describePairRefusal(value);
+      // The web process already limits these (each refusal once a minute, at most 20 a minute).
+      if (line) this.report(line, "warn");
+      return;
+    }
+    if (value.type === "transcript_unreadable") { const line = describeUnreadable(value); if (line) this.report(line, "warn"); return; }
+    if (value.type === "ready" && typeof value.port === "number" && validAccessToken(value.accessToken)) { this.onReady(run, value.port, value.accessToken); return; }
+    if (value.type === "failed") {
+      const portInUse = value.reason === "port_in_use";
+      this.fail(portInUse ? "port in use" : "child reported a startup failure");
+      // A busy port is retried too (whatever holds it may go away), but
+      // reported at error level, once per outage: it usually needs a
+      // config change.
+      this.report(portInUse ? "Web UI port is in use; choose another web.port and restart." : "Web UI could not start.",
+        portInUse && !this.portInUseReported ? "error" : "warn");
+      if (portInUse) this.portInUseReported = true;
+      run.settle();
+      return;
+    }
+    if (value.type !== "rpc" || !Number.isSafeInteger(value.id)) return;
+    this.onRpc(run, value.id as number, value.input);
+  }
+
+  private onReady(run: Run, port: number, accessToken: string): void {
+    // Too late: the startup deadline already gave up on (and killed) this child.
+    if (run.finished) return;
+    run.ready = true; run.silence = 0; run.overdue = false; run.lastAnswer = this.now();
+    this.boundPort = port;
+    const recovered = this.restarts;
+    this.lastError = null;
+    this.portInUseReported = false;
+    this.setState("running");
+    if (recovered >= BACKOFF_ALERT_AFTER) this.report(`Web UI recovered after ${recovered} consecutive failed start(s).`);
+    // Consecutive failures are forgotten only after a period of health,
+    // so a child that crashes right after "ready" still backs off.
+    clearTimeout(this.healthyTimer);
+    this.healthyTimer = setTimeout(() => {
+      if (this.child === run.child && !this.stopping) { this.restarts = 0; this.setState("running"); }
+    }, this.runtime.healthyResetMs ?? HEALTHY_RESET_MS);
+    this.healthyTimer.unref();
+    this.report(`Web UI: http://127.0.0.1:${port}/?t=${accessToken}`);
+    if (this.options.externalOrigin) this.report(`Web UI via Tailscale Serve: ${this.options.externalOrigin}/?t=${accessToken}`);
+    this.report(`For the private access link, run \`tomo web\` (it is also in ${join(this.options.tomoHome, "web-access.log")}).`);
+    run.settle();
+  }
+
+  /** One RPC from the web process: at most 32 at once per child. */
+  private onRpc(run: Run, id: number, input: unknown): void {
+    const parsed = rpcSchema.safeParse(input);
+    const failure = (status: number, code: string) => run.send({ type: "result", id, error: { status, code } });
+    if (!parsed.success) { failure(400, "invalid_rpc"); return; }
+    if (run.activeRpc >= 32) { failure(429, "rpc_limit"); return; }
+    run.activeRpc++;
+    void answerRpc(this.channel, this.options, parsed.data).then((result) => run.send({ type: "result", id, value: result }), (err: unknown) => {
+      if (err instanceof WebError) failure(err.status, err.code);
+      else failure(503, "service_unavailable");
+    }).finally(() => { run.activeRpc--; });
+  }
 }
+
+/** One launched web process: how to reach it, and what the watchdog knows of it. */
+interface Run {
+  child: ChildProcess;
+  send(value: object): void;
+  /** Ends the launch's promise, once. */
+  settle(): void;
+  finished: boolean;
+  ready: boolean;
+  heartbeatMs: number;
+  startupMs: number;
+  activeRpc: number;
+  // Time is measured as this daemon saw it while responsive: see tick().
+  launchedAt: number;
+  lastTick: number;
+  startupElapsed: number;
+  silence: number;
+  suspected: boolean;
+  reaped: boolean;
+  /** Set by a tick that found the limit passed; a kill needs a second such tick. */
+  overdue: boolean;
+  pongs: number;
+  lastAnswer: number;
+}
+
+const seconds = (ms: number) => `${Math.round(ms / 1000)}s`;
 
 function formatDelay(ms: number): string {
   if (ms < 1000) return `${ms}ms`;

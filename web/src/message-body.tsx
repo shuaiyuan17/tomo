@@ -231,7 +231,7 @@ function useOverlayFocus(open: boolean, mounted: boolean, onClose: () => void) {
  * shows its beginning and says so. A PDF fills a taller box with the
  * browser's own viewer, in an iframe of its PDF route (no sandbox attribute:
  * no browser shows a PDF in a sandboxed frame; the response's CSP sandboxes
- * it where the viewer allows, src/web/http.ts shelfPdfCsp).
+ * it where the viewer allows, src/web/api/shelf.ts shelfPdfCsp).
  */
 function FilePreview({ name, preview, onClose, onDownload }: { name: string; preview: FilePreviewState | null; onClose: () => void; onDownload: (blob?: Blob) => void }) {
   const open = preview !== null;
@@ -270,7 +270,7 @@ function FilePreview({ name, preview, onClose, onDownload }: { name: string; pre
 
 const sentUrl = (sessionId: string, id: string) => `/api/v1/sessions/${sessionId}/outgoing/${id}`;
 const fileUrl = (sessionId: string, path: string) => `/api/v1/sessions/${sessionId}/file?path=${encodeURIComponent(path)}`;
-/** A chat's PDF route (src/web/http.ts): the frame's address for one the agent sent (`sent`) or the owner sent (`path`). */
+/** A chat's PDF route (src/web/api/files.ts): the frame's address for one the agent sent (`sent`) or the owner sent (`path`). */
 const sentPdfUrl = (sessionId: string, id: string) => `/api/v1/sessions/${sessionId}/pdf?sent=${id}`;
 const filePdfUrl = (sessionId: string, path: string) => `/api/v1/sessions/${sessionId}/pdf?path=${encodeURIComponent(path)}`;
 const mediaUrl = (sessionId: string, path: string) => `/api/v1/sessions/${sessionId}/media?path=${encodeURIComponent(path)}`;

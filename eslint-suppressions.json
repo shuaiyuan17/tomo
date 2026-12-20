@@ -170,19 +170,6 @@
       "count": 1
     }
   },
-  "src/web/http.ts": {
-    "max-lines": {
-      "count": 1
-    },
-    "max-lines-per-function": {
-      "count": 2
-    }
-  },
-  "src/web/supervisor.ts": {
-    "max-lines-per-function": {
-      "count": 3
-    }
-  },
   "web/src/command-palette.tsx": {
     "max-lines-per-function": {
       "count": 1

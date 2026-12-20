@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
@@ -6,6 +6,8 @@ import { deflateSync, crc32 } from "node:zlib";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { HttpDependencies } from "../src/web/http.js";
 import type { WebData } from "../src/web/data.js";
+import { ROUTES as ROUTE_TABLE } from "../src/web/api/routes.js";
+import type { Route as TableRoute } from "../src/web/api/route.js";
 import { startWebService, type Headers, type WebService } from "./helpers/web-http.js";
 
 /**
@@ -163,10 +165,26 @@ it("only the owner's own conversation can be aimed at", async () => {
   expect(reached).toEqual([]);
 });
 
-// A reminder, not a proof: it counts the branches of the one chain the writes are in.
-it("a write branch added to http.ts's chain needs a row here", () => {
-  const source = readFileSync(new URL("../src/web/http.ts", import.meta.url), "utf8");
-  const branches = source.split(/\n {6}\} else if \(/).slice(1).map((part) => part.slice(0, part.indexOf(") {\n")));
-  // MCP sign-in (2), MCP servers (3), group permissions (2) and cron changes (3: pause, edit, delete) share a branch each.
-  expect(branches.length + 1 + 2 + 1 + 2).toBe(Object.keys(ROUTES).length);
+describe("the route table (src/web/api/routes.ts)", () => {
+  const pathOf = (row: Route) => `/api/v1${row.path.split("?")[0]}`;
+  const methods = (route: TableRoute) => route.method === "*" ? ["*"] : typeof route.method === "string" ? [route.method] : [...route.method];
+  const writes = ROUTE_TABLE.filter((route) => route.method !== "GET" && route.gate !== "pair");
+
+  it("serves each row here by exactly one route, which names a write's gate", () => {
+    for (const [name, row] of Object.entries(ROUTES)) {
+      const serving = ROUTE_TABLE.filter((route) => methods(route).includes(row.method)
+        && (typeof route.path === "string" ? route.path === pathOf(row) : route.path.test(pathOf(row))));
+      expect(serving.map((route) => route.gate), name).toHaveLength(1);
+      // The table's `owner` gate is the whole of ownerWrite before anything else.
+      if (serving[0]!.gate === "owner") expect(row.checks, name).toEqual(FULL);
+      else expect([serving[0]!.gate, row.checks[0]], name).toEqual(["csrf", "csrf"]);
+    }
+  });
+
+  it("has a row here for every write it lists, by each of its methods", () => {
+    const missing = writes.flatMap((route) => methods(route).filter((method) => !Object.values(ROUTES).some((row) => row.method === method
+      && (typeof route.path === "string" ? route.path === pathOf(row) : route.path.test(pathOf(row))))).map((method) => `${method} ${String(route.path)}`));
+    expect(missing).toEqual([]);
+    expect(writes.length).toBeGreaterThan(0);
+  });
 });

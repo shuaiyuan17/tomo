@@ -18,12 +18,7 @@ import { cloudSpendRecorder } from "./spend.js";
 import type { UsageLedger } from "../../usage/ledger.js";
 import { customToolsFrom, type TaskToolDefinition } from "./tools.js";
 
-/**
- * The backend for cloud-hosted tasks (Claude Managed Agents). The API key
- * is read from the keychain when a client is made and handed to that
- * client alone: it never goes into process.env, where auth.ts would take
- * it over every local session (API billing for everything).
- */
+/** The backend for cloud-hosted tasks. Its API key never goes into process.env (see ./api.ts). */
 export function createManagedBackend(store: SubsessionStore, subsessions: () => SubsessionService | undefined, ledger: Pick<UsageLedger, "appendFor" | "lastCloudCents">): ManagedBackend {
   const keychain = new KeychainBackend();
   const m = () => config.managedAgents;
@@ -41,8 +36,6 @@ export function createManagedBackend(store: SubsessionStore, subsessions: () => 
       store.update(id, (r) => { if (r.remote?.repo) patch(r.remote.repo); });
     },
   };
-  // The task_* tools, task_finish adding what the repository holds to the
-  // report, and open_pr (refused unless the task may push).
   const tools = (key: string) => withRepoTools(buildTaskSelfTools({
     service: subsessions, key, managed: true,
   }) as unknown as TaskToolDefinition[], key, taskRepos);

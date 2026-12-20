@@ -13,9 +13,8 @@ import type { SubsessionService } from "./service.js";
  * MESSAGE_WAKE_RETRY_BASE_MS, doubling per attempt up to
  * MESSAGE_WAKE_RETRY_CAP_MS, with no attempt limit (see retryMessage).
  * The base is long enough not to hammer an API that just failed and short
- * enough that a blip costs seconds; the first five retries span about the
- * five minutes the old fixed retries did, and past that a quiet session
- * still reads the note within the cap.
+ * enough that a blip costs seconds; past the first five retries (about five
+ * minutes) a quiet session still reads the note within the cap.
  */
 export const MESSAGE_WAKE_RETRY_BASE_MS = 10_000;
 export const MESSAGE_WAKE_RETRY_CAP_MS = 5 * 60_000;
@@ -101,8 +100,8 @@ export class SubsessionWakes {
    * A silent turn on the owning session for the messages and reports its
    * tasks handed it (`subsession-message` notes: task_reply / task_ask and
    * harness notices; `subsession-report` notes: task_finish, which say
-   * themselves how to check the report). The notes ride in as the turn's pending-notes
-   * prefix; the turn decides whether and how the owner hears them. One
+   * themselves how to check the report). The notes ride in as the turn's
+   * pending-notes prefix; the turn decides whether and how the owner hears them. One
    * queued at a time per session, and it does not run when another turn has
    * already read them all. Unlike the mirror wake, not held back at the quota
    * pause: these are messages for the owner, not a look-along.
@@ -135,9 +134,10 @@ export class SubsessionWakes {
 
   /**
    * At start: notes (messages, reports) a task or the harness handed a
-   * session and no turn read yet. The service wakes the scopes its table names, but a
-   * table that can't be read names none, so every session with one is woken
-   * here too (merged with a wake already queued; a no-op once read).
+   * session and no turn read yet. The service wakes the scopes its table
+   * names, but a table that can't be read names none, so every session with
+   * one is woken here too (merged with a wake already queued; a no-op once
+   * read).
    */
   wakeUnread(): void {
     if (!this.subsessions) return;
@@ -153,21 +153,18 @@ export class SubsessionWakes {
   /**
    * After a message wake: a note it did not consume (the turn failed or was
    * cut short, and the note went back to the queue) gets another wake later,
-   * with exponential backoff (MESSAGE_WAKE_RETRY_BASE_MS doubling up to
-   * MESSAGE_WAKE_RETRY_CAP_MS) and no attempt limit: it keeps retrying at
-   * the cap while the note stays unread. One timer per session: a retry
-   * already pending covers a second failed wake, and a wake already queued
-   * needs none (its own turn decides again). A firing timer only asks for a
-   * wake, which merges with one queued meanwhile. So a new note whose wake
-   * fails while an earlier retry is still pending waits for that timer (at
-   * most the cap) instead of starting from the base: a wake call alone can't
-   * tell a new note from a repeated one, and a reset there would let repeated
-   * sends defeat the backoff. A turn that ran consumed what it read, and a
-   * note that came in during it queued its own wake, so a session that is
-   * quiet again makes no retry and its backoff resets.
-   * The backoff is in memory: after a restart, wakeUnread
-   * wakes every session with an unread note and a failure there starts
-   * from the base again. stop() drops the pending timers.
+   * with the backoff above, retrying at the cap while the note stays unread.
+   * One timer per session: a retry already pending covers a second failed
+   * wake, and a wake already queued needs none (its own turn decides again).
+   * A firing timer only asks for a wake, which merges with one queued
+   * meanwhile. So a new note whose wake fails while an earlier retry is
+   * pending waits for that timer (at most the cap) instead of starting from
+   * the base: a wake call alone can't tell a new note from a repeated one, and
+   * a reset there would let repeated sends defeat the backoff. A turn that ran
+   * consumed what it read, and a note that came in during it queued its own
+   * wake, so a session that is quiet again makes no retry and its backoff
+   * resets. The backoff is in memory: after a restart, wakeUnread wakes every
+   * session with an unread note, starting from the base.
    */
   private retryMessage(parentKey: string): void {
     if (!this.subsessions?.hasWakeNote(parentKey)) {

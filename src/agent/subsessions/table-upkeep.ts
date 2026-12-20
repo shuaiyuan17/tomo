@@ -3,8 +3,8 @@
  * before anything is scheduled), the startup reconcile with the session
  * registry, cron and the pending notes, and the sweep that archives and
  * forgets. Its own state is how the table read when this process started,
- * which is THE precondition of every destructive cleanup (mayCleanUp), and
- * which cloud tasks' remote sessions are being deleted.
+ * the precondition of every destructive cleanup (mayCleanUp), and which cloud
+ * tasks' remote sessions are being deleted.
  */
 import { log } from "../../logger.js";
 import { ownerT } from "../../i18n/index.js";
@@ -43,7 +43,6 @@ export interface TableUpkeepHost extends ServiceHost {
 export class TableUpkeep {
   constructor(private readonly host: TableUpkeepHost) {}
 
-  // The service's members under the names the methods below were written with.
   private get deps() { return this.host.deps(); }
   private get store(): SubsessionStore { return this.deps.store; }
 
@@ -65,10 +64,9 @@ export class TableUpkeep {
   private readonly releasing = new Set<string>();
 
   /**
-   * The table as read at start: the primary read cleanly ("ok"), or none yet
-   * ("missing"), and not marked untrusted. The precondition for any
-   * destructive cleanup in this process (see mayCleanUp). False after a
-   * `.bak` recovery or a lost table.
+   * The table read at start cleanly ("ok"), or there was none yet ("missing"),
+   * and it is not marked untrusted. The precondition for any destructive
+   * cleanup in this process (see mayCleanUp).
    */
   private trustedAtStart = false;
 
@@ -124,17 +122,17 @@ export class TableUpkeep {
   }
 
   /**
-   * THE one check before destructive cleanup (unlinking a registry entry,
+   * The one check before destructive cleanup (unlinking a registry entry,
    * archiving or forgetting a task, removing its cron jobs). The table this
-   * process started from must have been read cleanly from the primary and
-   * not be marked untrusted, and the record (when there is one) must not
-   * come from a backup: a status restored from `.bak` may be older than what
-   * happened (the lost primary may have reopened a task the backup says
-   * finished). Without a record: may an entry the table does not know be
-   * unlinked (the table must also have existed and hold tasks: an empty or
-   * missing one next to task entries in the registry is a lost table, not a
-   * cleanup). A loop over every task passes the `table` it read: reading it
-   * again per task costs the square of their number, on the main thread.
+   * process started from must have read cleanly and not be marked untrusted,
+   * and the record (when there is one) must not be `restored`: a status an
+   * earlier version restored from `.bak` may be older than what happened (the
+   * lost table may have reopened a task the backup says finished). Without a
+   * record: may an entry the table does not know be unlinked (the table must
+   * also have existed and hold tasks: an empty or missing one next to task
+   * entries in the registry is a lost table, not a cleanup). A loop over every
+   * task passes the `table` it read: reading it again per task costs the
+   * square of their number, on the main thread.
    */
   mayCleanUp(record?: SubsessionRecord, table?: SubsessionTable): boolean {
     if (!this.trustedAtStart) return false;
@@ -171,16 +169,16 @@ export class TableUpkeep {
   /**
    * Restart recovery: one synchronous pass over the table, before reconcile
    * and before anything is scheduled. No turn runs at start, so:
-   * - an ACTIVE task was cut short: it is queued to resume (or waits for the
+   * - an active task was cut short: it is queued to resume (or waits for the
    *   owner, if it restarted Tomo itself; or fails after too many restarts);
-   * - a WAITING task that still owes inputs (or its start) it does not hold
+   * - a waiting task that still owes inputs (or its start) it does not hold
    *   on purpose (`heldThrough`) had its last turn cut short after that turn
    *   moved it to waiting (task_ask): they are still owed a completed turn,
    *   so it is queued to resume too;
    * - every input still pending on those, and on a finished task, may have
    *   gone out in the turn that was cut short: `seenThrough` says so.
-   * Each task's decision is ONE transition (or update) that also moves it
-   * out of the state that triggers it, so running this twice (a crash in the
+   * Each task's decision is one transition (or update) that also moves it out
+   * of the state that triggers it, so running this twice (a crash in the
    * middle of it) gives the same table as running it once.
    */
   recover(): void {
@@ -238,8 +236,7 @@ export class TableUpkeep {
   /**
    * The table rules, at start. The table wins; writes go table-first.
    * Unlinking a registry entry the table does not know happens only when the
-   * table read cleanly AND holds tasks: an empty or recovered table next to
-   * task entries in the registry is a lost table, not a cleanup.
+   * table read cleanly and holds tasks (see mayCleanUp).
    */
   reconcile(startState: ReturnType<SubsessionStore["state"]>): void {
     const table = this.store.read();
@@ -257,9 +254,6 @@ export class TableUpkeep {
       if (highest >= table.nextId) this.store.reserveIdsThrough(highest);
     }
     if (orphans.length > 0 && this.mayCleanUp()) {
-      // "ok" as it was READ at start, and never recovered or lost since (the
-      // mark survives every write and restart): a table recovered from an
-      // older backup is "ok" on disk after its first write.
       for (const key of orphans) {
         log.warn({ key }, "Registry has a task session the task table does not know; unlinking it");
         this.host.safely(() => this.deps.unlinkRegistryEntry(key), "unlink orphan");
@@ -272,11 +266,9 @@ export class TableUpkeep {
       log.error({ orphans, startState, registryReadable, tasks: table.tasks.length }, "Task table looks lost; unlinking nothing until the owner checks it (/s trust)");
       this.store.markUntrusted("lost");
     }
-    // Recovered from the backup, or lost: nothing is cleaned up (no unlink,
-    // archive or forget) until the owner has looked and says it is right
-    // (/s trust); the mark never ends on its own. Told once per mark, and
-    // marked told only once the notice has gone out: a start cut short
-    // before sending it, or a send that failed, tells them again next start.
+    // The owner is told once per mark, and it is marked told only once the
+    // notice has gone out: a start cut short before sending it, or a send that
+    // failed, tells them again next start.
     const mark = this.store.read().untrusted;
     if (mark && !mark.notified) {
       const say = ownerT("subsessions");
@@ -289,12 +281,10 @@ export class TableUpkeep {
         this.host.notices.noticeOwner(registryReadable ? say("tableLost", { count: orphans.length }) : say("tableLostUnknown"), told);
       }
     }
-    // Messages and reports a task handed to its owning session whose note is
-    // still unread: the wake queued for them lived in memory; the note is on
-    // disk, so the wake is owed again.
-    // A question's note stands only while its task waits on it: one left on
-    // disk by a withdrawal that could not be written (the wait ended, or
-    // never began) is taken back now.
+    // A message or report note still unread is on disk, but its wake lived in
+    // memory: the wake is owed again. A question's note stands only while its
+    // task waits on it: one left on disk by a withdrawal that could not be
+    // written (the wait ended, or never began) is taken back now.
     const standing = new Set(this.store.list().map((t) => t.askViaMain?.note).filter((n): n is string => !!n));
     // The owner's session too: a notice about sub-sessions as a whole has no task.
     let ownerKey: string | undefined;

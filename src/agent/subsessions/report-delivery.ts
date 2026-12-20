@@ -48,7 +48,6 @@ export class ReportDelivery {
 
   constructor(private readonly host: ReportDeliveryHost) {}
 
-  // The service's members under the names the methods below were written with.
   private get deps() { return this.host.deps(); }
   private get store(): SubsessionStore { return this.deps.store; }
   private outward(effect: () => void): void { this.host.outward(effect); }
@@ -63,27 +62,25 @@ export class ReportDelivery {
   }
 
   /**
-   * The report goes to the owning session as a PINNED pending note (never
-   * dropped by the note cap), then a silent turn there to tell the owner.
-   * The note and the `reportDelivered` mark commit in ONE transaction; a note
-   * already queued for the same report (left by an older Tomo, or by a mark
-   * that could not be written) is not added twice: only the wake and the mark
-   * follow.
+   * The report goes to the owning session as a pinned pending note (never
+   * dropped by the note cap), then a silent turn there to tell the owner. A
+   * note already queued for the same report (left by an older Tomo, or by a
+   * mark that could not be written) is not added twice: only the wake and the
+   * mark follow. The wake is in memory; the note makes it durable, since every
+   * start wakes the owning session again for a delivered report whose note is
+   * still unread (see reconcile).
    */
   deliverReport(record: SubsessionRecord): void {
-    // An earlier report kept unread whose own note was never written (it
-    // failed, and died with the process) gets that note first: until it is
-    // on disk, nothing else holds its text once the record goes.
+    // An earlier report kept unread whose own note was never written gets
+    // that note first: until it is on disk, nothing else holds its text once
+    // the record goes.
     if (!this.deliverEarlierReports(record)) {
       this.retryReport(record.id);
       return;
     }
     if (this.reportNotePending(record)) {
       // Its note is on disk already (a note that did not commit is not held
-      // in memory either): wake, then mark. The wake itself is in memory;
-      // what makes it durable is the note: every start wakes the owning
-      // session again for a delivered report whose note is still unread
-      // (see reconcile).
+      // in memory either): wake, then mark.
       this.clearReportRetry(record.id);
       this.wakeForReport(record);
       this.markReportDelivered(record.id, record.reportSeq);
@@ -103,12 +100,10 @@ export class ReportDelivery {
       "",
       reportCheck(record.id),
     ].join("\n"), { name: reportNoteName(record) });
-    // ONE TRANSACTION: the note and the delivered mark commit together, or
-    // neither does (then nothing is held in memory, and the whole delivery is
-    // tried again). No window with the note on disk and the record still
-    // saying undelivered, so no second note. The wake goes after the commit;
-    // a start that finds a delivered report's note unread wakes the owning
-    // session again (see reconcile).
+    // The note and the delivered mark commit in one transaction, or neither
+    // does (then nothing is held in memory, and the whole delivery is tried
+    // again): no window with the note on disk and the record still saying
+    // undelivered, so no second note. The wake goes after the commit.
     const seq = record.reportSeq;
     const committed = this.deps.queuePendingNoteWith(record.parentKey, note, () => {
       this.store.update(record.id, (r) => { if (r.reportSeq === seq) r.reportDelivered = true; });

@@ -6,8 +6,8 @@ import type { SubsessionStatus, WaitingOn } from "./types.js";
  * lock (compare-and-set on the status read inside the lock), and nothing else
  * writes `status`.
  *
- * Two rules shape the table:
- * - AUTONOMOUS WORK GOES THROUGH THE SCHEDULER. A start, a cron check-back,
+ * Three rules shape the table:
+ * - Autonomous work goes through the scheduler. A start, a cron check-back,
  *   a background report on a task waiting on something external and a
  *   resume after a restart all land in `queued`; `start` (the scheduler) is
  *   the only autonomous way to `active`, so the slot cap and the quota gate
@@ -17,7 +17,7 @@ import type { SubsessionStatus, WaitingOn } from "./types.js";
  *   A finished task stays finished while it answers what it is sent; a turn
  *   of it with none of the owner's words (a `note`) waits for a slot in the
  *   service's driver (`waitsForSlot`), since no status change marks it.
- * - THE OWNER IS NEVER QUEUED. A message from the owner (or a relay from the
+ * - The owner is never queued. A message from the owner (or a relay from the
  *   owning session that carries the owner's own words) gets its turn
  *   whatever the slots say, and wakes a waiting task. Nothing autonomous
  *   wakes a waiting(owner) task: a cron firing there is kept for the owner's

@@ -43,24 +43,23 @@ import {
 
 /**
  * The task table: rows of Tomo's database (`subsessions`, one per task, and
- * `subsessions_state`, the table-wide fields), until 0.16 the file
- * `~/.tomo/data/subsessions.json`.
+ * `subsessions_state`, the table-wide fields).
  *
  * It is the reconcile source for everything else a task touches (registry,
  * cron, pending notes). Every read-modify-write is one database transaction
  * (`BEGIN IMMEDIATE`, see src/db), so what was read is what is judged and
  * written, and a write changes only the rows that changed: a heartbeat is one
- * row, not the whole table twice. AN UNREADABLE TABLE IS NOT AN EMPTY ONE: a
+ * row, not the whole table twice. An unreadable table is not an empty one: a
  * table never written reads as empty (`missing`); a database that cannot be
  * opened, or a row that does not parse, refuses every read and write
  * (`unreadable`) rather than letting the startup reconcile see "no tasks" and
  * unlink every task's registry entry.
  *
- * THE OLD FILE is never read for its tasks: no released Tomo kept tasks
- * there that the database lacks (sub-sessions first shipped in 0.16, already
- * in the database). A table file at the old path (a development build's, or
- * an earlier version's rollback export, which froze the rows it copied) is
- * left as it is, with a warning (see warnAboutLeftoverFiles); the
+ * The old file `data/subsessions.json` is never read for its tasks: no
+ * released Tomo kept tasks there that the database lacks (sub-sessions
+ * shipped in 0.16, in the database). A table file at that path (a development
+ * build's, or an earlier version's rollback export, which froze the rows it
+ * copied) is left as it is, with a warning (see warnAboutLeftoverFiles); the
  * placeholder an earlier version of this store left there is ignored.
  */
 export type SubsessionStoreState = "ok" | "missing" | "unreadable";
@@ -109,15 +108,14 @@ export type TransitionOutcome =
 
 /**
  * `meta` row an earlier version's `tomo db export subsessions` (the rollback
- * export, now removed) set: that version then imports the file over the rows
- * at its next start. This version never imports it, so the mark is cleared
- * (see clearRollbackMark): going back to that version after this one has
- * written must not put the exported, older tasks over the rows.
+ * export) set: that version imports the file over the rows at its next start.
+ * This version never imports it, so the mark is cleared (see
+ * clearRollbackMark): going back to that version after this one has written
+ * must not put the exported, older tasks over the rows.
  */
 const SUBSESSIONS_EXPORTED_KEY = "legacy_subsessions_exported";
 
 export class SubsessionStore {
-  /** The database the table lives in. */
   readonly dbPath: string;
   private cached: SubsessionTable | null = null;
   private lastState: SubsessionStoreState | null = null;
@@ -242,7 +240,7 @@ export class SubsessionStore {
   }
 
   /**
-   * THE one place a task's status changes. Under the lock, reads the current
+   * The one place a task's status changes. Under the lock, reads the current
    * status, asks the state machine, and writes the result with `patch` in the
    * same write (compare-and-set: what was read is what is judged). An illegal
    * event is refused and logged (thrown when strict); a legal no-op ("same")
@@ -342,8 +340,8 @@ export class SubsessionStore {
       const out = fn(table);
       if (changed && !changed() && before.written) return out;
       writeRows(db, before, table);
-      // Once it is committed: inside another store's transaction (a report
-      // note and its delivered mark, see the service), that is the outer one.
+      // Cache and notify once committed; inside another store's transaction (a
+      // report note and its delivered mark), that is the outer commit.
       const written = clone(table);
       // The newest write's table wins the cache, whatever order the hooks
       // run in (a listener that writes from a hook commits a newer one).
@@ -519,8 +517,8 @@ function isLeftoverTable(path: string): boolean {
 
 /**
  * Task titles by id, read-only, for the web process's cost page: never
- * imports, never writes, and best-effort (an empty map when the database or
- * the table is not there yet).
+ * writes, and best-effort (an empty map when the database or the table is
+ * not there yet).
  */
 export function readSubsessionTitles(dbPath: string): Map<string, string> {
   const titles = new Map<string, string>();
@@ -596,8 +594,7 @@ function parseRecord(raw: unknown, index: number): SubsessionRecord {
   const createdAt = num("createdAt", 0);
   const pendingInput = parseInputs(r.pendingInput);
   const lastSeq = pendingInput.at(-1)?.seq ?? 0;
-  // `progress` (the old task_progress line) is no longer kept: a record
-  // written before is read without it.
+  // `progress` (an older record's task_progress line) is dropped on read.
   const kept = { ...r };
   delete kept.progress;
   delete kept.restored;
@@ -801,7 +798,7 @@ function parseLastFailure(value: unknown): { lastFailure?: SubsessionRecord["las
   } };
 }
 
-/** A well-formed question handed to the main session, kept only on a task waiting for the owner. */
+/** A well-formed pause reason, kept only on a task waiting for the owner. */
 function parsePausedBy(value: unknown, status: SubsessionStatus, waitingOn: unknown): { pausedBy?: SubsessionRecord["pausedBy"] } {
   if (status !== "waiting" || waitingOn !== "owner" || !value || typeof value !== "object") return { pausedBy: undefined };
   const kind = (value as Record<string, unknown>).kind;
@@ -915,7 +912,7 @@ function parsePlan(raw: unknown[]): SubsessionPlanStep[] {
   return [...byText.values()].slice(0, PLAN_MAX_STEPS);
 }
 
-/** The capped logs. pendingInput is NOT one of them: accepted input is never dropped. */
+/** The capped logs. pendingInput is not one of them: accepted input is never dropped. */
 function trimLists(record: SubsessionRecord): void {
   if (record.sent.length > SENT_KEEP) record.sent = record.sent.slice(-SENT_KEEP);
   if (record.transitions.length > TRANSITION_LOG_KEEP) record.transitions = record.transitions.slice(-TRANSITION_LOG_KEEP);

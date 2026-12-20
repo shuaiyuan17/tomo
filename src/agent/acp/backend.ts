@@ -291,8 +291,6 @@ export class AcpBackend implements TaskBackend {
     await Promise.all([...new Set([...this.live.keys(), ...this.opening.keys(), ...this.ending.keys()])].map((id) => this.end(id, KILL_GRACE_MS, "shutdown")));
   }
 
-  // ---------------------------------------------------------------------
-
   private async ensureReady(record: SubsessionRecord, state: AcpTaskState, agent: AcpAgentConfig, turn: BackendTurn): Promise<Live> {
     let live = this.live.get(record.id);
     if (live && !live.conn.alive) {

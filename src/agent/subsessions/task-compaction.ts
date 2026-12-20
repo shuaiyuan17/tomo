@@ -29,7 +29,6 @@ export interface TaskCompactionHost extends ServiceHost {
 export class TaskCompaction {
   constructor(private readonly host: TaskCompactionHost) {}
 
-  // The service's members under the names the methods below were written with.
   private get deps() { return this.host.deps(); }
   private get store(): SubsessionStore { return this.deps.store; }
 

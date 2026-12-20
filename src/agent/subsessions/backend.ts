@@ -4,8 +4,8 @@
  * session a task's turns run on goes through a TaskBackend, picked per
  * record. `local` (the default) is the session in this process, through
  * the agent's turn runner and session registry: a Claude Agent SDK session,
- * or, for the owner's task on a `provider/model` the OpenCode runtime serves,
- * an OpenCode one (the same backend with OPENCODE_TRAITS).
+ * or, for a task on a `provider/model` the OpenCode runtime serves (see
+ * runtime/select.ts), an OpenCode one (the same backend with OPENCODE_TRAITS).
  */
 import type { SubsessionRecord } from "./types.js";
 import type { TaskTurnOutcome } from "./service.js";

@@ -19,7 +19,7 @@
  * - a remote turn still running is drained before anything new is sent.
  *
  * The API key is read from the keychain per client and handed to the SDK
- * client explicitly (see ./api.ts): never put in process.env.
+ * client explicitly, never through process.env (see ./api.ts).
  */
 import { randomUUID } from "node:crypto";
 import { log } from "../../logger.js";

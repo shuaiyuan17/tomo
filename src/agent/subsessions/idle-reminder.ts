@@ -60,7 +60,7 @@ export class IdleReminder {
   private get deps() { return this.host.deps(); }
   private get store(): SubsessionStore { return this.deps.store; }
 
-  /** Drops the timer (the service is stopping, or it is armed again). */
+  /** Drops the timer (the service is stopping, or it is re-armed). */
   stop(): void {
     if (this.timer) clearTimeout(this.timer);
     this.timer = undefined;
@@ -113,9 +113,9 @@ export class IdleReminder {
   }
 
   /**
-   * One timer for the idle reminder, armed for the earliest reminder still
-   * ahead (a task that was busy when its came up is looked at again by the
-   * five-minute recheck, and a new turn starts its stretch again).
+   * Arms the timer for the earliest reminder still ahead. A task that was
+   * busy when its reminder came up is looked at again by the five-minute
+   * recheck; a new turn starts its stretch again.
    */
   arm(): void {
     this.stop();

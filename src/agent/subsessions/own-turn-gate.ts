@@ -44,7 +44,6 @@ export interface OwnTurnGateHost extends ServiceHost {
 export class OwnTurnGate {
   constructor(private readonly host: OwnTurnGateHost) {}
 
-  // The service's members under the names the methods below were written with.
   private get deps() { return this.host.deps(); }
   private get store(): SubsessionStore { return this.deps.store; }
 
@@ -74,7 +73,7 @@ export class OwnTurnGate {
    * gate looks at the usage again before its turn. Armed at the pause and,
    * for pauses made before a restart, at start(). A task no longer in that
    * same pause when the timer fires (lifted, cancelled, paused anew) is left
-   * alone. Without a reset time it waits for a word, as before.
+   * alone. Without a reset time it waits for a word.
    */
   armQuotaResume(record: SubsessionRecord): void {
     const resetsAt = record.pausedBy?.kind === "quota" ? record.pausedBy.resetsAt : undefined;
@@ -178,12 +177,10 @@ export class OwnTurnGate {
       log.info({ id: record.id, window: reading.window, percent: reading.percent, threshold }, "Quota window nearly used; pausing a sub-session for the owner");
       const windowName = reading.window === "weekly" ? "weekly (all models)" : "5-hour";
       const vars = { id: record.id, title: record.title, percent };
-      // With the reset time known it goes on by itself then (armQuotaResume).
       const t = ownerT("subsessions");
       const notice = reading.resetsAt !== undefined
         ? (reading.window === "weekly" ? t("quotaHighWeeklyResumes", vars) : t("quotaHighResumes", vars))
         : (reading.window === "weekly" ? t("quotaHighWeekly", vars) : t("quotaHigh", vars));
-      // Kept with the pause: a go-ahead is good until this window resets.
       return this.host.pause(record, { kind: "quota", ...(reading.resetsAt !== undefined ? { resetsAt: reading.resetsAt } : {}), reason: `the ${windowName} quota window is at ${percent}% (pauses at ${threshold}%, subsessions.quotaPauseAtPct)` },
         notice, newOwnerInputPending) ? "paused" : "again";
     }

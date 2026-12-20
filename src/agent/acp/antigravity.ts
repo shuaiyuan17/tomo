@@ -8,7 +8,7 @@
  *
  * - **The owner's own settings.** An `allow: ["command(x)"]` rule in
  *   ~/.gemini/antigravity-cli/settings.json lets a matching command run
- *   OUTSIDE the sandbox with no permission request. So every task has a
+ *   outside the sandbox with no permission request. So every task has a
  *   gemini directory of its own (`--gemini-dir`) holding only the settings
  *   written here, again before every start. The sign-in is not in there: the
  *   CLI keeps it in the system keychain and reads it itself.
@@ -21,7 +21,7 @@
  * - **A sandbox that is not there.** Where sandbox-exec can't be used,
  *   `--sandbox` has no effect and says nothing, and no ACP message tells. So
  *   each start has the agent run one fixed command first (`fenceProbe`) and
- *   reads what the TOOL printed, never what the model says about it.
+ *   reads what the tool printed, never what the model says about it.
  */
 import { randomBytes } from "node:crypto";
 import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -119,7 +119,7 @@ export function grantProblem(cwd: string): string | undefined {
 
 /**
  * What `cwd` needs read besides itself for `git diff` and `git log` to work:
- * a linked worktree's main `.git`. The `.git` FILE there only names a path,
+ * a linked worktree's main `.git`. The `.git` file there only names a path,
  * so it is followed only when git's own back link agrees (the worktree's
  * entry in the main repository points back at this file). Nothing for a
  * subdirectory of a repository: its history holds more than what was given.
@@ -185,8 +185,8 @@ export interface FenceProbe {
  * everything granted, create a file next to it, one in the session's own
  * directory (a hook put there would run unsandboxed) and one in the task's
  * `cwd` (it may be in a temporary or cache directory, which the sandbox leaves
- * writable; 1.5.32 refuses it there too). The decoy is a random value in the owner's own reach,
- * so only the sandbox can be what refuses it.
+ * writable; 1.5.32 refuses it there too). The decoy is a random value in the
+ * owner's own reach, so only the sandbox can be what refuses it.
  */
 export function fenceProbe(home: AntigravityHome, cwd: string): FenceProbe {
   const tag = randomBytes(6).toString("hex");

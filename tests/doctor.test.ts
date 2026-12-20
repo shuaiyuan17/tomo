@@ -84,6 +84,18 @@ describe("tomo doctor", () => {
     expect(await failures(healthy({ now, ignoredDms: { telegram: [{ id: "111", lastSeenAt: now - 60_000 }] } }))).toEqual([]);
   });
 
+  it("says the last run was killed when its report was left running", async () => {
+    const env = healthy({ daemonPid: null, startupReport: { pid: 7, startedAt: 1, updatedAt: 2, state: "running", channels: {} } });
+    expect((await failures(env)).find((r) => r.name === "Tomo")).toMatchObject({ status: "fail", detail: "not running; the last run ended without a clean stop (killed, or the Mac lost power)" });
+  });
+
+  it("notes, without failing, that the running Tomo was restarted after a crash", async () => {
+    const env = healthy({ startupReport: { pid: 42, startedAt: 1, updatedAt: 2, state: "running", channels: {},
+      previousExit: { state: "crashed", pid: 7, at: 1, problem: { reason: "out of memory" } } } });
+    expect(await failures(env)).toEqual([]);
+    expect((await runDoctorChecks(env)).find((r) => r.name === "Last restart")).toMatchObject({ status: "info", detail: "after the last run crashed: out of memory" });
+  });
+
   it("says autostart won't retry a start that failed on setup", async () => {
     const env = healthy({ daemonPid: null, startupReport: { pid: 7, startedAt: 1, updatedAt: 2, state: "failed", waitingForFix: true,
       problem: { setup: true, reason: "Tomo isn't set up yet. Run `tomo init` first." }, channels: {} } });
@@ -173,7 +185,7 @@ describe("tomo doctor changes nothing", () => {
         cwd: REPO_ROOT, env: { HOME: home, PATH: "/usr/bin:/bin", TOMO_WORKSPACE: join(home, "workspace"), SESSIONS_DIR: join(home, "sessions") }, timeout: 60_000,
       }, (_err, stdout, stderr) => resolve({ output: stdout + stderr }));
     });
-    expect(output).toContain("the last start crashed: Out of memory.");
+    expect(output).toContain("the last run crashed: Out of memory.");
     expect(snapshot(home)).toEqual(before);
   }, 90_000);
 

@@ -14,7 +14,7 @@ import { ownerSessionKey } from "../owner.js";
 import type { HomeSubsession } from "../home/status-reducer.js";
 import type { WebChannelOptions } from "../channels/web.js";
 import type { WebSupervisorOptions } from "../web/supervisor.js";
-import { readStartupReport, setupProblemKey, StartupReporter, startupReportPath, type StartupReport } from "../startup-report.js";
+import { readStartupReport, setupProblemKey, StartupReporter, startupReportPath, uncleanExit, uncleanExitToTell, type StartupReport, type UncleanExit } from "../startup-report.js";
 import { explainStartupFailure, RELAUNCH_EXIT_CODE, RELAUNCH_ON_EXIT_ENV, runningUnderLaunchAgent, startupFailureExit, type StartupProblem } from "../startup-errors.js";
 
 /**
@@ -124,6 +124,7 @@ async function startForeground(): Promise<void> {
 
   const { cfg, envNotice } = await loadCheckedConfig();
   const { config } = cfg;
+  await refuseNewerDatabase(config.dbPath);
   const { Agent } = await import("../agent.js");
   // The crash path's one salvage step; set once the agent exists.
   const salvage: { inbound: (() => void) | null } = { inbound: null };
@@ -185,6 +186,7 @@ async function startForeground(): Promise<void> {
   petScheduler.start();
   observers.watchServer.start();
   startupReporter?.running();
+  await tellUncleanExit(agent, log);
 }
 
 /**
@@ -213,7 +215,9 @@ function claimDaemon(): void {
   // What `tomo start` / `tomo status` read to say how this start went. The
   // previous report first: how many starts in a row failed the same way.
   previousStartupReport = readStartupReport(startupReportPath(TOMO_HOME));
-  startupReporter = new StartupReporter(startupReportPath(TOMO_HOME));
+  // The pid file is ours, so the run that wrote that report is gone: how it
+  // ended is carried into this one, for `tomo status` and `tomo doctor`.
+  startupReporter = new StartupReporter(startupReportPath(TOMO_HOME), process.pid, Date.now, uncleanExit(previousStartupReport));
   startupReporter.write();
 
   // Second, still before any await: the lock the maintenance commands
@@ -266,6 +270,33 @@ async function loadCheckedConfig(): Promise<{ cfg: ConfigModule; envNotice: stri
   return { cfg, envNotice };
 }
 
+/**
+ * A database a newer Tomo migrated (a rollback after an upgrade) ends the
+ * start here, as a config the person has to fix does: every store would
+ * refuse it, and a daemon that ran on regardless would keep nothing it was
+ * told. Any other trouble opening it is left to the stores, which report a
+ * damaged database to the owner themselves.
+ */
+async function refuseNewerDatabase(dbPath: string): Promise<void> {
+  const { existsSync } = await import("node:fs");
+  const { DbSchemaTooNewError, openTomoDb } = await import("../db/index.js");
+  if (!existsSync(dbPath)) return;
+  try {
+    openTomoDb(dbPath, { readOnly: true }).close();
+  } catch (err) {
+    if (!(err instanceof DbSchemaTooNewError)) return;
+    const problem = {
+      setup: true,
+      reason: `${dbPath} was written by a newer Tomo (schema version ${err.found}; this one reads up to ${err.supported}).`,
+      fix: "Install the newer Tomo again (`npm install -g tomo-ai`), then `tomo restart`. To go back to this version, first export the data with the newer one (`tomo db export`).",
+    };
+    console.error(`${problem.reason} ${problem.fix}`);
+    const { code } = await endFailedStart(problem);
+    const { exitProcess } = await import("../process-handlers.js");
+    exitProcess(code);
+  }
+}
+
 /** The real logger, the config notices, and the process error handlers upgraded to it. */
 async function startLogging(
   cfg: ConfigModule,
@@ -285,6 +316,8 @@ async function startLogging(
   if (mcpEnvNotice) log.warn({ mcpMissingEnv: cfg.mcpMissingEnvVars }, mcpEnvNotice);
   startupReporter?.mcpMissingEnv(cfg.mcpMissingEnvVars);
   await warnOnAutostartDrift(log);
+  const previousExit = startupReporter?.current().previousExit;
+  if (previousExit) log.warn({ previousExit }, "The previous run ended without a clean stop");
 
   // Upgrade the bootstrap handlers to pino, and give the exception path its
   // one salvage step, through a mutable holder: `agent` does not exist yet, and
@@ -743,6 +776,21 @@ async function startObservers(
     }
   }
   return { watchServer, metricsExporter, activityLog };
+}
+
+/**
+ * Once the channels are up: tell the owner the previous run crashed or was
+ * killed (once per streak, see uncleanExitToTell), since nothing else would.
+ */
+async function tellUncleanExit(agent: Agent, log: Log): Promise<void> {
+  const exit: UncleanExit | null = uncleanExitToTell(previousStartupReport);
+  if (!exit) return;
+  const { ownerT } = await import("../i18n/index.js");
+  const t = ownerT("notices");
+  const text = exit.state === "crashed" && exit.problem
+    ? t("previousRunCrashed", { reason: exit.problem.reason })
+    : t("previousRunKilled");
+  void agent.notifyOwner(text).catch((err: unknown) => log.warn({ err }, "Could not tell the owner the previous run ended without a clean stop"));
 }
 
 /**

@@ -58,10 +58,10 @@ export const pullRequestKey = (url: string): string => url.toLowerCase();
 
 // ---------------------------------------------------------------- the command
 
-/** Words of one simple command, quotes removed. */
 /** A link one call printed; `unsure`: another command of that call may have printed it. */
 export type OpenedPullRequest = PullRequestRef & { unsure?: true };
 
+/** Words of one simple command, quotes removed. */
 type Words = string[];
 /** Stands among a command's words for "it reads a file, or a heredoc with something expanded in it". */
 const READS_FILE = "\0<";

@@ -23,10 +23,10 @@ import type { PermissionAccess } from "./broker.js";
  * A group with a `groupPolicies` entry has its grants written there, into
  * `files.read` / `files.write`, and the whole setting passes the check a start
  * would give it before anything is written. Any other group's go to
- * `groupSandbox`, as before: a grant never moves a group from one setting to
- * the other, which would leave it named in both.
+ * `groupSandbox`: a grant never moves a group from one setting to the other,
+ * which would leave it named in both.
  *
- * A group still running on the legacy `groupShellAllowlist` (no entry in
+ * A group on the legacy `groupShellAllowlist` (no entry in
  * `groupSandbox.groups`) keeps `unsandboxed: true` when an entry is created
  * for it, so writing a grant can never quietly sandbox a trusted group.
  */

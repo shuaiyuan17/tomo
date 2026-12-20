@@ -16,7 +16,6 @@ import { useTranslation } from "./i18n/index.js";
 import { deferred, say, type Message, type MessageKey } from "./i18n/message.js";
 import { card, Empty, meta, Status, type Mutator } from "./study-ui.js";
 
-/** Keys this file picks at runtime, from a literal map (tests/i18n-catalogs.test.ts). */
 // i18n-dynamic: study:mcp.status.*
 // i18n-dynamic: study:mcp.oauth.*
 // i18n-dynamic: study:mcp.reconnect.*

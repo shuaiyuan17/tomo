@@ -22,7 +22,6 @@ export interface TaskMirrorHost extends ServiceHost {
 export class TaskMirror {
   constructor(private readonly host: TaskMirrorHost) {}
 
-  // The service's members under the names the methods below were written with.
   private get deps() { return this.host.deps(); }
   private get store(): SubsessionStore { return this.deps.store; }
 
@@ -84,8 +83,8 @@ export class TaskMirror {
    * the owning session to see it. Only when the owner wrote to the task
    * directly (words the owning session has no other way to learn): what the
    * task itself said, the owner has already read, and it waits, as the
-   * mirror note, for the session's next turn. Nor while the 5-hour window is at the quota pause: a silent
-   * turn on the main conversation is exactly what that headroom is kept for.
+   * mirror note, for the session's next turn. Nor at the quota pause
+   * (mirrorTurnAllowed).
    */
   mirrorAfterRound(id: string): void {
     if (this.deps.config().mirror !== "turn" || !this.deps.mirrorWake) return;
@@ -97,7 +96,8 @@ export class TaskMirror {
 
   /**
    * May a mirror turn run now? Not while the quota window is at the quota
-   * pause. Asked when the wake is queued AND when it runs (the window can
+   * pause: that headroom is kept for the main conversation, not a silent
+   * turn. Asked when the wake is queued and again when it runs (the window can
    * fill while it waits behind the session's other turns).
    */
   mirrorTurnAllowed(): boolean {

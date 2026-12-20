@@ -41,15 +41,11 @@ function describeReadFailure(err: ConfigReadError): string {
 }
 
 /**
- * A submenu hit an unreadable config. Report and return to the menu — do not
- * end the command.
- *
- * The message is worded to be true of both ways this happens, because the
- * caller cannot tell them apart and the common one is the less obvious one:
- * every `configXxx()` opens with `loadConfig()`, so the usual case is a load
- * failure at submenu open, where no save was ever attempted. The other is a
- * save refused mid-submenu. In both, this action wrote nothing, and in both,
- * earlier submenus in the same run may already have saved.
+ * A submenu hit an unreadable config: report and return to the menu, without
+ * ending the command. The message holds for both causes, which the caller
+ * cannot tell apart: a load failure at submenu open (the usual one), or a
+ * save refused mid-submenu. In both, this action wrote nothing, and earlier
+ * submenus in the same run may already have saved.
  */
 function reportSubmenuReadFailure(err: ConfigReadError): void {
   p.log.error(
@@ -80,11 +76,9 @@ async function runConfig(): Promise<void> {
     }
 
     // Read the config once, up front. A parse failure does not end the
-    // command — the submenus that never touch config.json are still useful,
-    // and refusing to show cron status because of a trailing comma is its own
-    // small outage. It does take every read-modify-write submenu off the menu,
-    // because each of those is loadConfig() -> mutate one key -> saveConfig()
-    // and would publish a config missing everything we could not read.
+    // command: the submenus that never touch config.json stay useful. It takes
+    // every read-modify-write submenu off the menu, since each would save a
+    // config missing everything that could not be read.
     let readError: ConfigReadError | null = null;
     try {
       loadConfig();
@@ -117,10 +111,9 @@ async function runConfig(): Promise<void> {
 
     for (;;) {
       // Everything that calls loadConfig()/saveConfig() is unavailable while
-      // the file cannot be read. `sessions` is in this list rather than the
-      // one below because it is not a view: it renders config-derived model
-      // overrides and all three of its actions save. `tomo sessions` is the
-      // read-only surface for that data and still works.
+      // the file cannot be read. `sessions` is here, not below: it renders
+      // config-derived model overrides and all its actions save
+      // (`tomo sessions` is the read-only surface and still works).
       const options: Array<{ value: string; label: string; hint?: string }> = readError ? [] : [
         { value: "auth", label: "Anthropic authentication", hint: "Claude subscription or API key" },
         { value: "model", label: "Model", hint: "set default model" },
@@ -131,8 +124,7 @@ async function runConfig(): Promise<void> {
         { value: "language", label: "Language", hint: "English or 简体中文, for Tomo's own messages" },
         { value: "proactive", label: "Proactive messages", hint: "your chat, or the app with a ping" },
       ];
-      // These read no config at all, so an unparseable config.json cannot
-      // affect them and they stay available.
+      // These read no config at all, so they stay available.
       options.push(
         { value: "cron", label: "Scheduled tasks", hint: "cron job status" },
         { value: "costs", label: "Cost analysis", hint: "usage and spending breakdown" },
@@ -167,9 +159,8 @@ async function runConfig(): Promise<void> {
         if (choice === "autostart") await configAutostart();
       } catch (err) {
         if (!(err instanceof ConfigReadError)) throw err;
-        // The config went bad underneath a running session. Report, remember
-        // it so the next pass offers only the submenus that do not read the
-        // file, and keep the menu alive rather than dumping the user out.
+        // The config went bad under a running menu: report, and offer only the
+        // submenus that do not read the file from the next pass on.
         reportSubmenuReadFailure(err);
         readError = err;
       }

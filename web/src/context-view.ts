@@ -7,7 +7,6 @@ import { matchLocale } from "../../src/i18n/locales.js";
 
 registerNamespace("context", enContext, zhContext);
 
-/** Keys this file picks at runtime, from a literal map (tests/i18n-catalogs.test.ts). */
 // i18n-dynamic: context:fill.*
 
 /** Pure helpers for the Study's Context page: how full, made of what, rolled up into what. */
@@ -129,9 +128,9 @@ function isoWeekStart(year: number, week: number): Date {
 /**
  * A rollup block's tag as the period it covers: `daily 2026-11-12` → "Thu,
  * Nov 12, 2026", `weekly 2026-W45` → "Nov 2 – Nov 8, 2026" (both years when the
- * week spans New Year), `monthly 2026-10`
- * → "October 2026", `yearly 2025` → "2025". A compact summary from before
- * rollups (`legacy`) is named as such; anything else is shown as written.
+ * week spans New Year), `monthly 2026-10` → "October 2026", `yearly 2025` →
+ * "2025". A compact summary from before rollups (`legacy`) is named as such;
+ * anything else is shown as written.
  */
 export function rollupTitle(tag: string, locale: string = activeLocale()): string {
   if (tag === "legacy") return i18n.t("context:rollups.legacy");
@@ -146,7 +145,6 @@ export function rollupTitle(tag: string, locale: string = activeLocale()): strin
   if (match && +match[2] >= 1 && +match[2] <= 53) {
     const from = isoWeekStart(+match[1], +match[2]);
     const to = new Date(from); to.setUTCDate(from.getUTCDate() + 6);
-    // A week that spans New Year names both years.
     const sameYear = from.getUTCFullYear() === to.getUTCFullYear();
     return i18n.t("common:format.range", { lng: matchLocale(locale) ?? undefined, from: text(from, { month: "short", day: "numeric", ...(sameYear ? {} : { year: "numeric" }) }), to: text(to, { month: "short", day: "numeric", year: "numeric" }) });
   }

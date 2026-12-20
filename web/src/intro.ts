@@ -11,7 +11,7 @@ import { useEffect, useLayoutEffect, useState, type CSSProperties } from "react"
  * Shell and title are CSS (`html[data-intro] [data-intro=…]` in styles.css), on while `data-intro`
  * is on <html>: from the first render until the whole entrance is over. Content comes from data that
  * may arrive after the first paint, so each piece decides when it is ready (`useIntro`): ready in the
- * first moment, it rises in on the same beat; ready later, it simply appears, as it always did.
+ * first moment, it rises in on the same beat; ready later, it simply appears.
  *
  * Off under reduced motion and in a tab opened in the background (nobody watches it come in).
  * Everything is over within INTRO_MS of the first render.

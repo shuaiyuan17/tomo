@@ -76,7 +76,6 @@ export interface SubsessionServiceDeps {
    * lead its message), with no pending notes or stamp in front.
    */
   runTaskTurn(key: string, prompt: string, opts: { bare: boolean }): Promise<TaskTurnOutcome>;
-  /** Is a turn in flight on the key right now? */
   hasTurnInFlight?(key: string): boolean;
   /**
    * Does the key's live session still have its own background work (a
@@ -198,10 +197,11 @@ export interface SubsessionServiceDeps {
   acpPlace?(agent: string, cwd?: string, readOnly?: boolean): { ok: true; agent: string; cwd: string; scratch?: boolean; readOnly?: boolean } | { ok: false; error: string };
   /**
    * An acp task was archived or forgotten (only what mayCleanUp allows):
-   * delete the scratch directory and the agent home Tomo made for it. Never an owner-given cwd.
-   * `busy`: its agent (or the agent's processes) may still be running, so
-   * nothing was deleted; `skipped`: not a directory Tomo made for it. Throws
-   * when the deletion failed. Busy or failed: the sweep tries again.
+   * delete the scratch directory and the agent home Tomo made for it, never
+   * an owner-given cwd. `busy`: its agent (or the agent's processes) may
+   * still be running, so nothing was deleted; `skipped`: not a directory Tomo
+   * made for it. Throws when the deletion failed. Busy or failed: the sweep
+   * tries again.
    */
   acpRemoveScratch?(record: SubsessionRecord): "removed" | "absent" | "skipped" | "busy";
   /**
@@ -249,8 +249,9 @@ export interface TaskOpencodeDeps {
 export type SpawnResult = { ok: true; record: SubsessionRecord } | { ok: false; error: string };
 
 /**
- * How a task's words went: `main` as a note to the owning session, `panel` kept in the web task panel. `waiting`
- * (task_ask): the task now waits for the owner.
+ * How a task's words went: `main` as a note to the owning session, `panel`
+ * kept in the web task panel. `waiting` (task_ask): the task now waits for
+ * the owner.
  */
 export interface SpeakResult {
   ok: boolean;

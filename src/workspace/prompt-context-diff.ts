@@ -4,12 +4,12 @@
  * model to read the files again (`rereadNote`).
  *
  * A note is only ever a list of whole lines added or removed. That is exact
- * only for a SMALL change that leaves the structure alone: a line's meaning in
+ * only for a small change that leaves the structure alone: a line's meaning in
  * the index can depend on where it sits (the headings above it), so each
- * noted line carries the full heading path it sits under. A change is noted only when
- * every kept line keeps its relative order and count, no heading line is
- * added or removed, and at most MAX_NOTED_LINES lines (MAX_NOTED_CHARS
- * characters) change in all. For anything else the model reads the files
+ * noted line carries the full heading path it sits under. A change is noted
+ * only when every kept line keeps its relative order and count, no heading
+ * line is added or removed, and at most MAX_NOTED_LINES lines
+ * (MAX_NOTED_CHARS characters) change in all. For anything else the model reads the files
  * again itself.
  *
  * Pure: no filesystem access, so it is safe to import where the workspace

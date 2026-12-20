@@ -1,15 +1,15 @@
 /**
  * Whose a subagent is: the audiences of the turn that started it, kept for
- * as long as the agent can run (#1028).
+ * as long as the agent can run.
  *
- * WHY. Tomo judges a tool call by the turns live on its session
- * (audience.ts). A background subagent outlives its turn: started on a
- * summoned group's turn, its later calls found no turn live on the owner's
- * `dm:` session and were judged as the owner's.
+ * Tomo judges a tool call by the turns live on its session (audience.ts). A
+ * background subagent outlives its turn: started on a summoned group's turn,
+ * its later calls would find no turn live on the owner's `dm:` session and be
+ * judged as the owner's.
  *
- * HOW AN AGENT IS RECOGNISED (checked on CLI 2.1.346, held by
- * tests/e2e/subagent-audience.e2e.ts). Each tool call of a subagent carries
- * its `agent_id`, the same one for its whole life: moved to the background,
+ * How an agent is recognised (checked on CLI 2.1.346, held by
+ * tests/e2e/subagent-audience.e2e.ts): each tool call of a subagent carries
+ * its `agent_id`, the same for its whole life: moved to the background,
  * resumed with SendMessage (by id; a name the CLI would also take is refused
  * before it, cross-session-guard.ts), resumed by a new process after a restart.
  * The order of events at a start is
@@ -19,19 +19,19 @@
  *      for it before the agent's first request.
  * So 1 notes the launch with its caller's audiences, 3 gives the agent an
  * entry from the launches still open (of several, all their audiences
- * together, which is never more than any of them allows), and 2, which is
- * exact but may be handled late (the stream can be held up by delivery),
- * settles it, as well as any other agent that was held to the same launch. A
- * launch whose call has its result with no 2 before it started nothing. A subagent's own launches are its audiences', so a whole tree
- * keeps those of its root. A settled entry is never widened: whoever
- * resumes the agent, it stays what it was.
+ * together, which is never more than any of them allows), and 2, exact but
+ * possibly handled late (delivery can hold up the stream), settles it and any
+ * other agent held to the same launch. A launch whose call has its result with
+ * no 2 before it started nothing. A subagent's own launches are its
+ * audiences', so a whole tree keeps those of its root. A settled entry is
+ * never widened: whoever resumes the agent, it stays what it was.
  *
- * WHAT IS NOT KNOWN. An agent that is resumed, or makes a call, with no entry
- * was started before this file existed, or the file was lost. On a `dm:` session that has had a group's
- * turn it may be the group's, and is judged as a turn nobody can be named
- * for; on any other it is judged as before, by the turns live. An agent
- * that STARTS with no launch noted came of a tool no group's turn has (a
- * workflow), and is the owner's if they ran one, else the live turns'.
+ * What is not known: an agent resumed, or making a call, with no entry (it
+ * predates the file, or the file was lost). On a `dm:` session that has had a
+ * group's turn it may be the group's, and is judged as a turn nobody can be
+ * named for; on any other it is judged by the turns live. An agent that starts
+ * with no launch noted came of a tool no group's turn has (a workflow), and is
+ * the owner's if they ran one, else the live turns'.
  */
 import { mkdirSync, readFileSync, renameSync } from "node:fs";
 import { dirname } from "node:path";

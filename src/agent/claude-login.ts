@@ -10,9 +10,8 @@ const LOGIN_TIMEOUT_MS = 10 * 60 * 1000;
 /**
  * How long `claude auth login` may take to print its sign-in link. It prints
  * it within a second or two; past this the CLI is printing something we do not
- * recognize, and /login says so instead of waiting out the whole flow
- * (2026-12-10: the CLI started shortening the link, the old pattern never
- * matched, and /login sat silent for minutes).
+ * recognize (a changed link format, say), and /login says so instead of
+ * sitting silent through the whole flow.
  */
 const LOGIN_URL_WAIT_MS = 60 * 1000;
 /**
@@ -50,7 +49,7 @@ export type ClaudeLoginFailure =
   | { kind: "none_waiting" } | { kind: "other_owner" } | { kind: "verifying" } | { kind: "invalid_code" } | { kind: "state_mismatch" }
   | { kind: "cancelled" } | { kind: "stopped" } | { kind: "verification_failed"; detail?: string };
 
-/** The English text of each (the error's message, as before kinds). */
+/** The English text of each, used as the error's message. */
 function claudeLoginFailureMessage(failure: ClaudeLoginFailure): string {
   switch (failure.kind) {
     case "other_owner_in_progress": return "Another owner already has a Claude login in progress";
@@ -338,15 +337,14 @@ export function verifyClaudeLogin(): Promise<void> {
 /**
  * The Claude Code binary to run `auth login` and the verification prompt with.
  *
- * Not a bare "claude" from PATH: under launchd PATH is minimal, so the
- * user's ~/.local/bin install is invisible and the login fails with
- * `spawn claude ENOENT` — at exactly the moment every model turn is failing
- * on an expired token and /login is the only way back. The Agent SDK already
- * ships the platform binary it runs the sessions with, so logging in through
- * that same binary also writes the credentials the sessions will read.
+ * Not a bare "claude" from PATH first: under launchd PATH is minimal, so a
+ * ~/.local/bin install is invisible and the login would fail with `spawn
+ * claude ENOENT`, just when an expired token makes /login the only way back.
+ * The SDK ships the platform binary it runs the sessions with, and logging in
+ * through it writes the credentials the sessions read.
  *
  * Order: an explicit TOMO_CLAUDE_PATH, the SDK's bundled platform binary,
- * then "claude" from PATH as before.
+ * then "claude" from PATH.
  */
 export function resolveClaudeExecutable(
   env: NodeJS.ProcessEnv = process.env,
@@ -371,10 +369,10 @@ export function resolveClaudeExecutable(
 }
 
 /**
- * The SDK's platform packages in the order the SDK itself tries them
- * (mirrors its resolver, Android included): on
- * Linux npm installs both the glibc and the musl build, and the glibc binary
- * will not even start on a musl system, so musl goes first there.
+ * The SDK's platform packages in the order the SDK's own resolver tries them,
+ * Android included. On Linux npm installs both the glibc and the musl build,
+ * and the glibc binary will not start on a musl system, so musl goes first
+ * there.
  */
 export function bundledPackageNames(platform: string, arch: string, isMusl: () => boolean): string[] {
   if (platform === "android") return [`claude-agent-sdk-linux-${arch}-android`];

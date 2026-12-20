@@ -9,7 +9,7 @@ import { ENTER_MS } from "./motion.js";
  * last streamed block is still fading in (`cameAt`: when each turn's latest
  * block came, by blockKey). The recorded message is another element: swapped
  * in at once it would cut that fade short, so whether a reply's last words
- * faded in hung on how quickly the turn was written down.
+ * faded in would hang on how quickly the turn was written down.
  */
 export function holdFor(shown: HistoryPage, next: HistoryPage, cameAt: ReadonlyMap<string, number>, now: number): number {
   if (shown === next || shown.revision !== next.revision || !cameAt.size) return 0;

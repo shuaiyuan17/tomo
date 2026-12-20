@@ -59,7 +59,7 @@ export function readWatchRowFields(data: Record<string, unknown>): ImsgWatchRowF
  * The known slash command a message text is, if any. `/task` / `/tasks` also
  * match in any case, with surrounding whitespace (the phone may capitalize or
  * pad it); every other command must start the text, lower-case. An unknown
- * `/word` is not a command — the caller treats it as an ordinary message.
+ * `/word` is not a command: the caller treats it as an ordinary message.
  */
 export function parseWatchRowCommand(text: string): { command: string; args: string } | undefined {
   const tasksCommand = parseTasksCommand(text);

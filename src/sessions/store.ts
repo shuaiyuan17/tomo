@@ -1456,7 +1456,8 @@ export class SessionStore {
     const stem = this.safeKey(key);
     const messages = readJsonlTailSync<SessionMessage>(join(this.dir, `${stem}.jsonl`), this.tailLimit);
     if (messages.length >= this.tailLimit) return messages;
-    const sidecarFiles = this.files.legacySidecarsFor(stem).reverse();
+    // A reader: a directory it cannot list serves the active tail alone.
+    const sidecarFiles = this.files.legacySidecarsFor(stem, this.files.listDir() ?? []).reverse();
     if (sidecarFiles.length === 0) return messages;
     const older: SessionMessage[] = [];
     for (const sidecar of sidecarFiles) {
@@ -1510,7 +1511,7 @@ export class SessionStore {
   countRecentUserMessages(key: string): number {
     let count = 0;
     const stem = this.safeKey(key);
-    const newestSidecar = this.files.legacySidecarsFor(stem).slice(-1);
+    const newestSidecar = this.files.legacySidecarsFor(stem, this.files.listDir() ?? []).slice(-1);
     for (const file of [join(this.dir, `${stem}.jsonl`), ...newestSidecar]) {
       for (const msg of iterateJsonlBackwardsSync<SessionMessage>(file)) {
         if (msg.role === "user") count++;

@@ -105,11 +105,9 @@ export function CronList({ jobs, actions, focus = null, sessions, editor }: { jo
   const { t } = useTranslation("cron");
   const sorted = useMemo(() => [...jobs].sort((a, b) => Number(b.enabled) - Number(a.enabled) || (a.nextRunAt ?? Infinity) - (b.nextRunAt ?? Infinity)), [jobs]);
   const [highlighted, setHighlighted] = useState<string | null>(null);
-  // A job added while the list is open rises in; one deleted fades and the list closes up.
   const appeared = useAppeared(sorted.map(jobKey), "cron");
   const shown = useExiting(sorted, jobKey);
   const present = !!focus && jobs.some((job) => job.id === focus);
-  // Scroll to and briefly highlight the linked job once it is listed.
   useEffect(() => {
     if (!focus || !present) return;
     const row = document.getElementById(cronRowId(focus));

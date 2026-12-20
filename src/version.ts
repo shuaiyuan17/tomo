@@ -121,9 +121,8 @@ export function isNewer(latest: string, current: string): boolean {
   return comparePrerelease(a.pre, b.pre) > 0;
 }
 
-// The registry response is remote input: it was once returned with no shape
-// check at all, then interpolated into a command line and compared by
-// `isNewer`. Only a complete version (SEMVER_RE above) is acted on.
+// The registry response is remote input, interpolated into a command line and
+// compared by `isNewer`: only a complete version (SEMVER_RE) is acted on.
 
 export async function fetchLatestVersion(): Promise<string | null> {
   try {
@@ -146,9 +145,8 @@ export async function fetchLatestVersion(): Promise<string | null> {
 export class VersionChecker {
   private agent: Agent;
   private timer: ReturnType<typeof setInterval> | null = null;
-  /** Initial delayed check. Held so stop() can cancel it — an un-cancelled
-   *  one fires against a checker the daemon has already torn down, and holds
-   *  the event loop open for the rest of its delay. */
+  /** Initial delayed check, held so stop() can cancel it: otherwise it fires
+   *  against a torn-down checker and holds the event loop open. */
   private initialTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(agent: Agent) {

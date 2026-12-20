@@ -151,7 +151,7 @@ export function reportNoteName(record: SubsessionRecord): string {
   return `${record.id}#${record.reportSeq ?? 1}`;
 }
 
-/** `s12` → 12 (0 for anything else). */
+/** `task:s12` → 12 (0 for anything else). */
 export function taskNumber(key: string): number {
   const m = /^task:s(\d+)$/.exec(key);
   return m ? Number(m[1]) : 0;

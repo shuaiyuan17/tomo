@@ -11,11 +11,11 @@ import { endOf, pastEnd } from "./rubber-band.js";
  * height, no animated scroll position.
  *
  * The glide is a critically damped spring: no overshoot, and a change that
- * comes mid-way carries on from the place AND the speed the list has then. It
+ * comes mid-way carries on from the place and the speed the list has then. It
  * runs as Web Animations (a short list of keyframes computed here), off the
  * main thread, so a busy page does not make it stutter.
  *
- * The transform goes on the box INSIDE each visible row, not on the rows or
+ * The transform goes on the box inside each visible row, not on the rows or
  * the list: the Message Scroller measures the rows to know where the reader
  * is, and must read where they are, not where they seem to be.
  */

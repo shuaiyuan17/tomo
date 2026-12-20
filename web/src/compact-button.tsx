@@ -12,9 +12,8 @@ import type { WebCompactState } from "../../src/web/protocol.js";
 
 /**
  * Asks Tomo to compact the owner's session (Tomo runs the lcm compact skill
- * itself). Disabled while tasks run — the server refuses then too. A light
- * non-modal Popover confirms (a modal Radix dialog's inline style is
- * blocked by the CSP).
+ * itself). Disabled while tasks run: the server refuses then too. A light
+ * non-modal Popover confirms.
  */
 export function CompactButton({ bootstrap, refresh, ownerSession, running, request }:
   { bootstrap?: WebBootstrap; refresh: () => Promise<WebBootstrap>; ownerSession: boolean; running: number; request?: WebCompactState }) {

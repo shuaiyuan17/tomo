@@ -52,9 +52,8 @@ export interface StatusReport {
     failing: number;
     upcoming: Array<{ name: string; nextRunAt: number }>;
     /**
-     * Set when the cron store could not be read. The counts are then
-     * zero because nothing could be counted — which is NOT the same as a
-     * store with no jobs, so it is reported separately.
+     * Set when the cron store could not be read. The counts are then zero
+     * because nothing could be counted, which is not a store with no jobs.
      */
     unreadable?: string;
 };
@@ -85,10 +84,9 @@ export async function gatherStatus(): Promise<StatusReport> {
       costUsd: e.stats?.totalCostUsd ?? 0,
     }));
 
-  // An unreadable jobs file degrades this one section instead of taking the
-  // whole report down — daemon state, config issues and channels are exactly
-  // what someone runs `tomo status` for when something is broken. It is still
-  // never reported as "no scheduled tasks".
+  // An unreadable cron store degrades this one section, not the whole report
+  // (`tomo status` is what gets run when something is broken), and is never
+  // reported as "no scheduled tasks".
   const { jobs, unreadablePath } = readCronJobsSafely(new CronStore());
 
   let web: StatusReport["web"];
@@ -125,8 +123,7 @@ export async function gatherStatus(): Promise<StatusReport> {
     ? recentIgnoredTelegramDms(readIgnoredDms(ignoredDmsPath(config.tomoHome)), Date.now()).filter((e) => !isOwnerHandle(config.owner, "telegram", e.id))
     : [];
 
-  // Status is what gets run when something is broken; a failed comparison
-  // must not take the rest of the report down with it.
+  // A failed comparison must not take the rest of the report down with it.
   let autostartDrift: AutostartDrift | null = null;
   try { autostartDrift = checkAutostartDrift(); } catch { /* reported nowhere else either */ }
   return {
@@ -295,7 +292,7 @@ function probePort(port: number, host = "127.0.0.1", timeoutMs = 750): Promise<b
 function renderWeb(web: NonNullable<StatusReport["web"]>, now: number): string {
   if (web.listening === null) return `daemon not running (port ${web.port})`;
   const rec = web.record;
-  // A connectable port is OUR web UI only if the supervisor says its child is
+  // A connectable port is our web UI only if the supervisor says its child is
   // running: while it is starting, backing off or failed (typically "port in
   // use"), the listener may be someone else.
   const supervisedDown = rec !== null && rec.state !== "running";

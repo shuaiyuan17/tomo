@@ -4,9 +4,9 @@ import type { CronJob } from "../cron/types.js";
 
 /**
  * The store could not be read (the database cannot be opened, or an old jobs
- * file is in the way). That is an error rather than an empty store (silently
- * reporting "no scheduled tasks" over an unreadable one is how a real backlog
- * goes unnoticed), so the CLI says so in one line instead of a stack trace.
+ * file is in the way). An error, not an empty store: "no scheduled tasks" over
+ * an unreadable one would hide a real backlog. The CLI says so in one line
+ * instead of a stack trace.
  */
 export function cronStoreErrorMessage(err: CronStoreReadError): string {
   return `cron store unreadable: ${err.path}${err.detail ? ` (${err.detail})` : ""}`;
@@ -40,14 +40,10 @@ export interface SafeCronRead {
 }
 
 /**
- * Read the job list for a surface that must keep working without it — the
- * status report, the watch snapshot, the metrics scrape. Those must degrade
- * to "the cron section is unavailable" rather than failing whole: a scrape
- * that 500s or a `tomo watch` client that gets dropped because the store is
- * corrupt hides every OTHER thing they were reporting.
- *
- * The caller gets the path back rather than a bare empty list precisely so it
- * can say "unreadable" instead of "none". Non-read errors still propagate.
+ * Read the job list for a surface that must keep working without it (the
+ * status report, the watch snapshot, the metrics scrape): failing whole would
+ * hide everything else they report. The path comes back so the caller can say
+ * "unreadable" instead of "none". Non-read errors still propagate.
  */
 export function readCronJobsSafely(store: { list(): CronJob[] }): SafeCronRead {
   try {
@@ -59,13 +55,10 @@ export function readCronJobsSafely(store: { list(): CronJob[] }): SafeCronRead {
 }
 
 /**
- * The `tomo cron add` refusal line for a schedule that cannot be created.
- *
- * Both refusals are one line: `parseScheduleString` accepts anything it does
- * not recognise as `kind: "cron"`, so a typo reaches croner, and croner throws
- * only when the expression is evaluated — which used to surface as a raw
- * stack trace under the user's command. The MCP tool has always formatted its
- * half; this is the same shape for the CLI.
+ * The `tomo cron add` refusal line for a schedule that cannot be created, in
+ * the MCP tool's shape. `parseScheduleString` takes anything it does not
+ * recognise as `kind: "cron"`, so a typo reaches croner, which throws only
+ * when the expression is evaluated.
  */
 export function cronAddRefusal(
   scheduleText: string,

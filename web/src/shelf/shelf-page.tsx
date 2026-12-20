@@ -31,7 +31,7 @@ import { shelfCategory, shelfChips, shelfFiltered, shelfWeeks, type ShelfCategor
 
 registerNamespace("shelf", enShelf, zhShelf);
 
-/** The Study's card surface (study-ui.ts), restated so this chunk does not pull the Study's in. */
+/** The Study's card surface (study-ui.tsx), restated so this chunk does not pull the Study's in. */
 const card = "rounded-xl border bg-card shadow-(--shadow-card)";
 
 /** Keys this file picks at runtime, from a literal map (tests/i18n-catalogs.test.ts). */
@@ -101,7 +101,6 @@ export function ShelfPage({ folder, name, inert }: { folder: string | null; name
   const [reload, setReload] = useState(0);
   useEffect(() => onResume(() => setReload((n) => n + 1)), []);
   const [resource, refresh] = useResource<WebShelf>("/shelf", reload);
-  // The list arrives with its cards rising in only when its skeleton had shown; a quick read is simply there.
   const waited = useWaitShown(resource.state === "loading");
   const [spinning, setSpinning] = useState(false);
   const [chip, setChip] = useState<ShelfCategory | "all">("all");
@@ -116,8 +115,8 @@ export function ShelfPage({ folder, name, inert }: { folder: string | null; name
   // Each list starts on All: a chip picked at the top is not carried into a folder, nor back.
   useEffect(() => { setChip("all"); }, [folder]);
   // The item the address names is never filtered out of sight (a link, Back): the chips go back to All.
-  // When the address changes, the list arrives, or the split goes (the narrow list is then all there is to
-  // show it): a chip picked beside a preview still filters, the preview staying.
+  // Only when the address changes, the list arrives or the split goes (then the narrow list is all that
+  // shows it): beside a preview, a chip picked afterwards still filters.
   useEffect(() => {
     if (item) setChip((current) => current !== "all" && shelfCategory(item.kind) !== current ? "all" : current);
   // eslint-disable-next-line react-hooks/exhaustive-deps -- not on each chip
@@ -200,7 +199,6 @@ function ShelfList({ items, folders, chip, onChip, name, select, enter }: { item
   const today = useToday();
   const chips = useMemo(() => shelfChips(items), [items]);
   const current = chip !== "all" && chips.includes(chip) ? chip : "all";
-  // The selected chip's dark fill: one shared element, gliding to the chip picked.
   const chipPill = useId();
   const weeks = useMemo(() => shelfWeeks(shelfFiltered(items, current), today), [items, current, today]);
   let index = 0;
@@ -363,8 +361,6 @@ const FolderCard = memo(function FolderCard({ folder }: { folder: WebShelfFolder
 const ShelfCard = memo(function ShelfCard({ item, autoOpen, selected, select }: { item: WebShelfItem; autoOpen: boolean; selected: boolean; select: boolean }) {
   const { t } = useTranslation("shelf");
   const url = shelfFileUrl(shelfPath(item));
-  // Closing a preview opened by its address puts the list's address back (replacing it: Back then leaves the Shelf),
-  // and says so, as replaceState alone does not: the route follows, and the same link opens it again.
   const backToList = closeToList;
   const file = useFileOpener(item.name, url, backToList);
   const [picture, setPicture] = useState<string | undefined>();
@@ -383,7 +379,6 @@ const ShelfCard = memo(function ShelfCard({ item, autoOpen, selected, select }: 
   };
   const closePicture = () => { pictureOpening.current++; if (picture) URL.revokeObjectURL(picture); setPicture(undefined); backToList(); };
   const open = () => {
-    // Beside the list: the first pick is a step (Back returns to the list), a change of pick is not.
     if (select || item.kind === "page") { openShelfItem(item.name, item.folder ?? null); return; }
     // A note, text or picture opens through its address too, so the address always says what is open
     // (and a window widened past the split shows the same item in the pane).

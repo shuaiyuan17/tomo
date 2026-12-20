@@ -1,7 +1,7 @@
-// The memory jobs' run record (`memory_runs` in tomo.db, §6 of the
-// memory-loop design): one row per attempt at the daily memory pass and the
-// weekly upkeep, written by the harness (the rollup runner, forced
-// compaction), never by the model. `tomo memory status` reads it.
+// The memory jobs' run record (`memory_runs` in tomo.db): one row per attempt
+// at the daily memory pass and the weekly upkeep, written by the harness (the
+// rollup runner, forced compaction), never by the model. `tomo memory status`
+// reads it.
 //
 // Bookkeeping only: every call here logs a failure and returns, so a broken
 // database never costs a rollup.
@@ -35,11 +35,10 @@ export interface MemoryRunRow {
   /** `verify`: the changes it checked (marked verified), and the findings it recorded. */
   checked: number | null;
   found: number | null;
-  /** `verify`: the files the rotating re-check judged (stage 4; null before it, or for the other jobs). */
+  /** `verify`: the files the rotating re-check judged (null on rows older than the column, and for the other jobs). */
   rechecked: number | null;
 }
 
-/** The reasons the harness skips a memory step, as recorded. */
 /**
  * The compaction may have taken only part of the day: what is left still
  * comes due for a rollup with the pass, and any such attempt outranks this

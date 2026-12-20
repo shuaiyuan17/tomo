@@ -59,7 +59,7 @@ export interface TurnTally {
   /**
    * Messages it sent that could not be delivered, by their text: the turn's
    * result keeps the inputs it carried (a completed turn whose answer was
-   * lost is not an answered turn). Only a later send of the SAME text clears
+   * lost is not an answered turn). Only a later send of the same text clears
    * one: a send of anything else answers something else, and leaves the lost
    * one lost.
    */

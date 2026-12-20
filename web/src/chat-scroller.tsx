@@ -19,13 +19,11 @@ import { i18n, useTranslation } from "./i18n/index.js";
  * what Tomo adds on its hooks: the "N new messages" pill and a quoted-message
  * jump.
  *
- * A new turn is not anchored near the top: the scroller would hold a spacer
- * of nearly a screen under it for the reply, mostly empty while the reply is
- * short or not there yet. Only the rows the conversation opened with may be
- * scroll anchors (that is all "last-anchor" needs); after that a message goes
- * in at the end and, while the reader is there, the view follows the end, so
- * a sent message (and its picture, once loaded) is just fully shown, then the
- * reply as it grows.
+ * A new turn is not anchored near the top (`openingAnchors` in chat-rows.ts):
+ * the scroller would hold a spacer of nearly a screen under it for the reply,
+ * mostly empty while the reply is short or not there yet. While the reader is
+ * at the end the view follows it, so a sent message (and its picture, once
+ * loaded) is just fully shown, then the reply as it grows.
  *
  * How the rows travel when something changes (a glide, after a layout done at
  * once) is chat-glide.ts.
@@ -138,7 +136,6 @@ function JumpOverlay({ keys, lastRowId, baseline, onJump }: {
   // At the end (or following it) the scroller reports nothing to scroll toward.
   const atEnd = !end;
   const joined = keys.join("\n");
-  // `joined` stands in for `keys`, a fresh array every render.
   // eslint-disable-next-line react-hooks/exhaustive-deps -- `joined` stands in for `keys`, a fresh array every render
   const unseen = useMemo(() => atEnd ? NONE : unseenKeys(baseline.current!, keys), [atEnd, joined]);
   // eslint-disable-next-line react-hooks/exhaustive-deps -- `joined` stands in for `keys`, a fresh array every render
@@ -156,7 +153,7 @@ export const ChatRow = memo(function ChatRow({ row, children }: { row: Row; chil
 /**
  * Floats above the composer when the reader is up in the history; fades out at the end. It sits at the
  * right edge of the reading column (in line with the composer's send button), not in its middle, where it
- * covered the line being read.
+ * would cover the line being read.
  */
 function JumpToLatest({ visible, unseen, onJump }: { visible: boolean; unseen: number; onJump: () => void }) {
   useTranslation("chat");

@@ -45,19 +45,11 @@ export const updateCommand = new Command("update")
   });
 
 /**
- * Re-exec the CLI to restart the daemon, passing the update reason as ONE argv
- * entry.
- *
- * This used to run `spawn("tomo", [...], { shell: true })`. With `shell: true`
- * Node joins the file and every argument with spaces and hands the result to
- * `sh -c` UNQUOTED, so the reason was word-split by the shell: commander saw
- * `--reason Updated` plus four stray positionals (which it accepts silently),
- * and every post-update restart told the agent the reason was `Updated`. It
- * also made the registry-supplied `latest` a shell metacharacter sink.
- *
- * `process.execPath` + `process.argv[1]` is how `daemon.ts` already re-execs
- * the CLI; the PATH lookup is only a fallback for the case where argv[1] is
- * missing.
+ * Re-exec the CLI to restart the daemon, passing the update reason as one argv
+ * entry. Never `shell: true`: Node would hand the joined, unquoted command to
+ * `sh -c`, word-splitting the reason and making the registry-supplied `latest`
+ * a shell metacharacter sink. The PATH lookup is only a fallback for a
+ * missing argv[1].
  */
 export function spawnPostUpdateRestart(
   current: string,

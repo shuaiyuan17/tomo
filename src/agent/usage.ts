@@ -7,8 +7,6 @@ import { formatUsageReport, type UsageResponse } from "./usage-format.js";
 import { inheritedEnv } from "../child-env.js";
 import { CROSS_SESSION_CLI_ARGS } from "./cross-session-guard.js";
 
-// The credential readers and the report formatting live in their own modules;
-// what is imported from here is passed on.
 export { keychainErrorMessage } from "./usage-credentials.js";
 export { formatCountdown, formatReset, formatUsageReport, subscriptionLabel, usageWindows } from "./usage-format.js";
 export type { UsageResponse } from "./usage-format.js";
@@ -22,9 +20,9 @@ const REFRESH_TIMEOUT_MS = 30_000;
 const REFRESH_KILL_GRACE_MS = 2_000;
 
 /**
- * What happened to the delegated refresh. "completed" means Claude Code ran to
- * exit — it had its chance to refresh, so a still-stale token afterwards is a
- * real failure. "timed_out" / "failed_to_start" mean it never got that chance.
+ * What happened to the delegated refresh. "completed": Claude Code ran to exit
+ * and had its chance, so a still-stale token afterwards is a real failure.
+ * "timed_out" / "failed_to_start": it never got that chance.
  */
 export type RefreshOutcome = "completed" | "timed_out" | "failed_to_start";
 
@@ -38,18 +36,17 @@ interface UsageDeps {
   /**
    * Ask Claude Code itself to refresh its stored OAuth access token (it rotates
    * the refresh token and persists both under its own cross-process lock).
-   * Resolves whether or not a refresh happened — callers re-read the
+   * Resolves whether or not a refresh happened; callers re-read the
    * credentials to find out. Tomo never refreshes or writes the credentials
    * itself. Defaults to running the binary `/login` uses (`resolveClaudeExecutable`).
    */
   refreshCredentials?: () => Promise<RefreshOutcome>;
   /**
    * Anthropic auth mode for direct Claude sessions (`config.auth.method`).
-   * "api-key" means there is no subscription session/weekly cap at all — usage
-   * is billed per-token in the Console — so we short-circuit to a pointer
-   * instead of a zeroed/empty subscription report. This is the authoritative
-   * signal; we do NOT infer api-key mode from a merely-absent Keychain token
-   * (a stale token can linger after switching auth modes).
+   * "api-key" has no subscription cap (usage is billed per token in the
+   * Console), so the report is a pointer instead of an empty subscription
+   * block. This is the authoritative signal: api-key mode is never inferred
+   * from the Keychain (a stale token can linger after switching modes).
    */
   authMethod?: "subscription" | "api-key";
   /** Language of the `/usage` reply (default: config `locale`). */
@@ -58,17 +55,16 @@ interface UsageDeps {
 
 /**
  * Reads the current Claude subscription usage (5-hour and 7-day windows) and
- * returns a chat-native, multi-line report string. Never throws — every failure
- * mode (missing Keychain entry, non-macOS, expired/invalid token, network
- * error, non-200) resolves to a friendly one-line message.
+ * returns a multi-line chat report. Never throws: every failure (missing
+ * Keychain entry, expired or invalid token, network error, non-200) resolves
+ * to a one-line message.
  */
 export async function buildUsageReport(deps: UsageDeps = {}): Promise<OwnerText> {
-  // Unset: English text, and the system default for clock times, as before.
+  // No locale: English text, and the system default for clock times.
   const locale = deps.locale ?? formatLocale();
   const result = await fetchUsage(deps);
   if (!result.ok) return result.render(locale ?? "en");
-  // The format phase must not throw out of the never-throws boundary: malformed
-  // endpoint data is guarded per-field, and this catch is the final backstop.
+  // Malformed endpoint data is guarded per field; this catch is the backstop.
   try {
     return formatUsageReport(result.data, (deps.now ?? Date.now)(), result.subscriptionType, locale);
   } catch {
@@ -76,7 +72,7 @@ export async function buildUsageReport(deps: UsageDeps = {}): Promise<OwnerText>
   }
 }
 
-/** Why usage could not be read — distinct so a UI can say which. */
+/** Why usage could not be read, distinct so a UI can say which. */
 type UsageFailure =
   | "api_key" | "no_token" | "credentials_unreadable" | "token_expired" | "refresh_pending"
   | "unauthorized" | "network" | "timeout" | "http_error" | "bad_response";
@@ -96,7 +92,7 @@ export const requestFailure = (kind: "timeout" | "network"): UsageResult =>
 
 /**
  * The structured half of `/usage`: credentials (with Claude Code's delegated
- * refresh), the request, and the parsed body — or a classified failure whose
+ * refresh), the request, and the parsed body, or a classified failure whose
  * message is the same text `/usage` prints. Never throws.
  */
 export async function fetchUsage(deps: UsageDeps = {}): Promise<UsageResult> {
@@ -104,9 +100,6 @@ export async function fetchUsage(deps: UsageDeps = {}): Promise<UsageResult> {
   const now = deps.now ?? Date.now;
   const loadCredentials = deps.loadCredentials ?? readClaudeCredentials;
 
-  // API-key auth has no session/weekly subscription cap — report that plainly
-  // instead of an empty or zeroed subscription block. Authoritative config
-  // signal, so it wins even if a stale Keychain OAuth token is still present.
   if (deps.authMethod === "api-key") {
     return fail("api_key", (t: OwnerT<"usage">) => t("failure.apiKey"));
   }
@@ -115,15 +108,15 @@ export async function fetchUsage(deps: UsageDeps = {}): Promise<UsageResult> {
   try {
     creds = await loadCredentials();
   } catch (err) {
+    // Only our own fixed messages reach the chat, never an arbitrary err.message.
     if (!(err instanceof UsageCredentialError)) return fail("credentials_unreadable", (t: OwnerT<"usage">) => t("failure.credentialsGeneric"));
     const kind = err.kind;
     return fail(kind === "keychain_not_found" || kind === "file_missing" ? "no_token" : "credentials_unreadable",
       (t: OwnerT<"usage">) => credentialFailureText(t, kind));
   }
 
-  // Parsed JSON can be semantically malformed (e.g. a literal `null`, which is
-  // typeof "object"): accessing `.claudeAiOauth` on it would throw outside any
-  // catch. Guard the shape before extraction.
+  // A literal `null` parses fine (typeof "object") and would throw on
+  // `.claudeAiOauth` outside any catch.
   if (!creds || typeof creds !== "object") {
     return fail("credentials_unreadable", (t: OwnerT<"usage">) => t("failure.malformed"));
   }
@@ -135,12 +128,11 @@ export async function fetchUsage(deps: UsageDeps = {}): Promise<UsageResult> {
   }
   let token: string = initialToken;
 
-  // The access token in the Keychain is short-lived; Claude Code refreshes it
-  // (and rotates the refresh token) only when it next makes an API call. So an
-  // expired `expiresAt` is the normal state between agent turns, not a broken
-  // login. Delegate the refresh to Claude Code and re-read — never refresh
-  // here: a rotated refresh token that isn't written back exactly as Claude
-  // Code expects would break the agent itself.
+  // The access token is short-lived and Claude Code refreshes it (rotating the
+  // refresh token) only on its next API call, so an expired `expiresAt` is the
+  // normal state between turns. The refresh is delegated to Claude Code and
+  // the credentials re-read; refreshing here would risk writing a rotated
+  // refresh token back in a way Claude Code does not expect, breaking the agent.
   let refreshAttempted = false;
   let lastOutcome: RefreshOutcome | undefined;
   if (isExpired(oauth?.expiresAt, now())) {
@@ -161,9 +153,9 @@ export async function fetchUsage(deps: UsageDeps = {}): Promise<UsageResult> {
   let res = await requestUsage(fetchImpl, token);
   if (typeof res === "string") return requestFailure(res);
 
-  // A 401 with a future `expiresAt` still usually means a stale token (e.g. it
-  // was rotated by another Claude Code process after we read it). Give Claude
-  // Code one chance to refresh, and retry once only if the token changed.
+  // A 401 with a future `expiresAt` usually still means a stale token (another
+  // Claude Code process rotated it after the read). Claude Code gets one chance
+  // to refresh; retried once, only if the token changed.
   if (res.status === 401 && oauth?.refreshToken && !refreshAttempted) {
     const { outcome, oauth: fresh, readFailed } = await refreshAndReload(deps, loadCredentials);
     if (readFailed) return fail("credentials_unreadable", (t: OwnerT<"usage">) => t("failure.rereadFailed"));
@@ -177,8 +169,7 @@ export async function fetchUsage(deps: UsageDeps = {}): Promise<UsageResult> {
   }
 
   if (res.status === 401 && oauth?.refreshToken) {
-    // Only claim "it'll refresh next turn" when Claude Code never got to try;
-    // once it ran and the token is still rejected, say so honestly.
+    // "It will refresh next turn" only when Claude Code never got to try.
     return lastOutcome === "completed" ? fail("unauthorized", (t: OwnerT<"usage">) => t("failure.rejectedAfterRefresh")) : fail("refresh_pending", (t: OwnerT<"usage">) => t("failure.refreshPending"));
   }
   if (res.status === 401 || res.status === 403) {
@@ -226,8 +217,6 @@ function isExpired(expiresAt: number | undefined, nowMs: number): boolean {
  * the signal is tied to the response stream, so a stalled body aborts as well.
  */
 async function requestUsage(fetchImpl: typeof fetch, token: string): Promise<Response | "timeout" | "network"> {
-  // Without a deadline, /usage could hang indefinitely on an unresponsive
-  // endpoint.
   const signal = AbortSignal.timeout(REQUEST_TIMEOUT_MS);
   try {
     return await fetchImpl(USAGE_ENDPOINT, {
@@ -277,9 +266,8 @@ export const CLAUDE_REFRESH_ARGS = ["-p", "/usage", "--safe-mode", "--no-session
 
 /**
  * Delegate the OAuth refresh to Claude Code: `claude -p /usage` refreshes an
- * expiring access token at startup — under Claude Code's own refresh lock,
- * writing the rotated tokens back in its own storage format — and `/usage` is
- * a local command, so no model call is made. `--safe-mode` keeps the user's
+ * expiring access token at startup (under its own refresh lock, in its own
+ * storage format), and `/usage` is a local command, so no model call is made. `--safe-mode` keeps the user's
  * hooks, plugins and MCP servers from running.
  *
  * Resolves by `timeoutMs` at the latest, whatever the child does: at the

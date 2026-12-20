@@ -17,7 +17,6 @@ import { useNow } from "./use-now.js";
 
 registerNamespace("machine", enMachine, zhMachine);
 
-/** Keys this file picks at runtime, from a literal map (tests/i18n-catalogs.test.ts). */
 // i18n-dynamic: machine:memory.pressure.*
 // i18n-dynamic: machine:disks.role.*
 // i18n-dynamic: machine:processes.kind.*

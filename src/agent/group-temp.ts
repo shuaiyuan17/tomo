@@ -1,5 +1,5 @@
 /**
- * A group's own temp directory (#1028).
+ * A group's own temp directory.
  *
  * The shared ones, `/tmp` and the per-user temp directory, hold what every
  * other conversation leaves there: the output of background commands (the CLI
@@ -68,7 +68,7 @@ export function sharedCliTempDirs(): string[] {
 /**
  * The temp files some of macOS's own tools make in `/tmp` whatever the
  * environment says: `diff <(a) <(b)` and `ed`. The profile lets a file of such
- * a name be MADE and nothing else: a tool goes on with the one it just made,
+ * a name be made and nothing else: a tool goes on with the one it just made,
  * and another conversation's `diff.original` cannot be read, changed or moved
  * to where it could. (Not even deleted, since that is half of a move, so these
  * tools leave theirs behind for macOS to clear.)

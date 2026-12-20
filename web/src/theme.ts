@@ -17,7 +17,7 @@ let latestSwitch = 0;
 let runningFade: ViewTransition | null = null;
 
 /**
- * Changes the theme as ONE surface: `apply` must change the document
+ * Changes the theme as one surface: `apply` must change the document
  * synchronously (the `dark` class). While it does, `data-theme-switch` on
  * `<html>` switches off every per-element CSS transition (styles.css), so no
  * control trails behind the page in its own ~120 ms colour fade. Where the

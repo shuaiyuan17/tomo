@@ -1,10 +1,7 @@
 /**
- * The wake limit for a task's unprompted messages: how often a task_reply
- * with nothing from the owner to answer may wake the main session. Its own
- * state is two maps, keyed by task: when such a message last woke the main
- * session, and the messages held since then with the timer that wakes for
- * them. The notes themselves are on the owning session's queue; this only
- * decides when the main session is woken to read them.
+ * The wake limit for a task's unprompted messages (see NOTIFY_WAKE_WINDOW_MS).
+ * The notes themselves are on the owning session's queue; this only decides
+ * when the main session is woken to read them.
  */
 import { messageNoteNameOf } from "./notes.js";
 import type { SubsessionServiceDeps } from "./service-types.js";
@@ -16,8 +13,8 @@ import type { SubsessionServiceDeps } from "./service-types.js";
  * way but wake nothing: they ride in with whatever turn the main session runs
  * next, and if none has read them by the end of the window, one wake brings
  * them all. Answers to the owner and questions (task_ask) are never held, nor
- * is a report. 11/29: a task sent about 8 progress messages in one stretch,
- * each one a turn on the main session.
+ * is a report. Without the limit, a task that sends a run of progress
+ * messages costs the main session a turn for each.
  *
  * In memory on purpose: a restart starts every window over, and the start's
  * own wake for unread notes reads what was held. A restart is rare and wakes

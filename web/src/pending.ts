@@ -5,7 +5,7 @@ import { i18n } from "./i18n/index.js";
 export function recordedReplyIds(history: HistoryPage): Set<string> {
   return new Set(history.messages.filter((m) => m.role === "assistant").flatMap((m) => [m.requestId, m.turnId]).filter((id): id is string => !!id));
 }
-/** Messages this owner sent from the browser that the transcript does not show yet (#381). */
+/** Messages this owner sent from the browser that the transcript does not show yet. */
 export function pendingUserMessages(requests: WebRequest[], history: HistoryPage, sessionId: string, withImages: ReadonlySet<string> = new Set()): WebRequest[] {
   const recorded = new Set(history.messages.filter((m) => m.role === "user").map((m) => m.requestId));
   // An image- or file-only message has no text, but this tab still shows its bubble (with the attachments).
@@ -25,7 +25,7 @@ export function pendingLabel(request: WebRequest): string {
 }
 /**
  * Badge for a recorded history bubble whose request did not end cleanly, by
- * requestId — every such bubble, not just the latest request.
+ * requestId: every such bubble, not just the latest request.
  */
 export function historyBadge(requestId: string | undefined, requests: WebRequest[]): string | undefined {
   if (!requestId) return undefined;
@@ -52,8 +52,8 @@ export function trimRequests(requests: WebRequest[]): WebRequest[] {
 }
 
 /**
- * Is `sent` still a resend of the interrupted `original` — the same text, or
- * the owner's edit of it — rather than something else typed over it? An edit
+ * Is `sent` still a resend of the interrupted `original` (the same text, or
+ * the owner's edit of it) rather than something else typed over it? An edit
  * keeps at least half of the original's words; replacing the draft with other
  * content does not.
  */
@@ -73,12 +73,12 @@ export function isResendOf(original: string, sent: string): boolean {
   return originalWords.filter((w) => sentWords.has(w)).length / originalWords.length >= 0.5;
 }
 
-/** An interrupted request the owner is resending from the composer. */
 /**
+ * An interrupted request the owner is resending from the composer.
  * `imageKeys` / `fileKeys`: the tray items its images / files were re-attached
  * as (a message without text is a resend by these). `restoring`: its images
- * are still being read back — not sendable yet, and never counted as the resend.
- * `expected`: how many attachments the ORIGINAL had (images + files) — the
+ * are still being read back: not sendable yet, and never counted as the resend.
+ * `expected`: how many attachments the original had (images + files); the
  * resend counts only if every one of them came back and was sent.
  */
 export interface Resend { requestId: string; original: string; imageKeys?: string[]; fileKeys?: string[]; restoring?: boolean; expected?: number;
@@ -93,7 +93,7 @@ export function applyRestored(current: Resend | null, token: number, imageKeys: 
   if (!current || current.token !== token) return current;
   return { ...current, imageKeys, restoring: false };
 }
-/** After a send was accepted: clear the resend it was sent as — not another one the owner started meanwhile. */
+/** After a send was accepted: clear the resend it was sent as, not another one the owner started meanwhile. */
 export function resendAfterSend(current: Resend | null, sentAs: Resend | null): Resend | null {
   if (!current) return null;
   return sentAs && current.requestId === sentAs.requestId && current.token === sentAs.token ? null : current;
@@ -109,11 +109,12 @@ export function resendAfterDraftChange(resend: Resend | null, draft: string): Re
   return resend && (draft.trim() || attachedKeys(resend).length || resend.restoring) ? resend : null;
 }
 /**
- * The interrupted request to dismiss once `sent` was ACCEPTED — only if it
+ * The interrupted request to dismiss once `sent` was accepted, only if it
  * really was that message: its text (or an edit of it), or, for one without
- * text, at least one of its re-attached images or files (`sentKeys`: the tray items sent).
- * Only once its attachments were all restored, and only if the send took
- * every one of them: a send that left one behind keeps the original queued.
+ * text, at least one of its re-attached images or files (`sentKeys`: the tray
+ * items sent). Only once its attachments were all restored, and only if the
+ * send took every one of them: a send that left one behind keeps the original
+ * queued.
  */
 export function dismissAfterAcceptedSend(resend: Resend | null, sent: string, sentKeys: readonly string[] = []): string | null {
   if (!resend || resend.restoring) return null;

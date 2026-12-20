@@ -83,12 +83,12 @@ export type FulfillInput = { value: string } | { cancel: true };
  * take the owner's next typed message in that private chat; the web UI shows a
  * password card whose value comes through `fulfill`, outside `/messages`.
  *
- * `handleInbound` runs at the top of `Agent.enqueueMessage`, before routing, the
- * transcript and the first log line that prints message text. When in doubt it
- * swallows a chat message: a false capture costs the owner a repeated sentence
- * and they are told, while a false pass is permanent. So a reply racing the
- * prompt is captured; while a request is open, owner messages on the OTHER chat
- * channels are dropped (one may be the value); and if the state file cannot be
+ * `handleInbound` runs in `InboundDispatcher.enqueueMessage` right after
+ * admission, before routing, the transcript and the first log line that prints
+ * message text. When in doubt it swallows a chat message: a false capture costs
+ * the owner a repeated sentence and they are told, while a false pass is
+ * permanent. So a reply racing the prompt is captured; while a request is open,
+ * owner messages on the other chat channels are dropped (one may be the value); and if the state file cannot be
  * read, the chat channels it still names a request for are held back until it
  * can. The web UI's chat is never held or dropped: a value never arrives there.
  */
@@ -202,7 +202,7 @@ export class CredentialBroker {
       return { ok: false, error: `The request for ${unanswered} timed out and the owner has not written there since, so their next message could still be its answer and would be stored as ${name}. Ask for ${unanswered} again, or ask for ${name} once the owner has written.` };
     }
 
-    // Durable BEFORE the prompt: without the record, a restart would send the
+    // Durable before the prompt: without the record, a restart would send the
     // owner's reply to the model. No record, no prompt.
     const expiresAt = this.now() + this.timeoutMs;
     const cleanPurpose = purpose.replace(/\p{C}+/gu, " ").replace(/\s+/g, " ").trim().slice(0, MAX_PURPOSE_LENGTH);
@@ -351,7 +351,7 @@ export class CredentialBroker {
     this.markConsumed(channel, message);
     const valid = (message.attachmentCount ?? 0) === 0 && acceptableValue(value);
 
-    // CLAIM the request synchronously, before the first await. Deleting the
+    // Claim the request synchronously, before the first await. Deleting the
     // message and writing the keychain both wait, and a second message landing
     // meanwhile must find no open request: otherwise it is captured too and an
     // ordinary sentence overwrites the value, or a later "cancel" is undone.
@@ -444,7 +444,7 @@ export class CredentialBroker {
     this.tell(pending, `The request for ${secretRefFor(pending.name)} timed out with no answer.`);
   }
 
-  /** A timed-out request: a message SENT inside it may still be delivered late. */
+  /** A timed-out request: a message sent inside it may still be delivered late. */
   private closeWindow(pending: PendingRequest): void {
     if (pending.channel !== "web") this.unanswered.set(pending.channel, pending.name);
     this.state.closedWindows.push({ ...pending, startsAt: pending.expiresAt - this.timeoutMs });
@@ -471,8 +471,8 @@ export class CredentialBroker {
   }
 
   /** Logged, not thrown: this runs on the inbound path, and the in-memory answer
-   *  still keeps the message from the model. The old file errs the safe way, since
-   *  it still shows the request as open. */
+   *  still keeps the message from the model. The file left unwritten errs the safe
+   *  way, since it still shows the request as open. */
   private persist(): boolean {
     try {
       this.deps.stateFile.save(this.state);

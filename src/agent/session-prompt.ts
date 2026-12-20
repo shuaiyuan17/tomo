@@ -43,7 +43,7 @@ export function promptIsOwners(groupKey: string | undefined): boolean {
   return groupKey !== undefined && resolveGroupPolicy(groupKey, config).own.privateMemory === "open";
 }
 
-/** The shared memory a group's own session sees (its `memory` policy); undefined for any other key. Fixed when the session is built: a change resumes it (live-session-manager.ts `groupSessionLimits`). */
+/** The shared memory a group's own session sees (its `memory` policy); undefined for any other key. Fixed when the session is built: a change resumes it (`SessionAccess.groupSessionLimits`). */
 export function groupMemoryView(sessionKey: string | undefined): MemoryView | undefined {
   return sessionKey !== undefined && isGroupSessionKey(sessionKey) ? resolveGroupPolicy(sessionKey, config).own.memory : undefined;
 }
@@ -51,8 +51,7 @@ export function groupMemoryView(sessionKey: string | undefined): MemoryView | un
 /** Is the session's audience a group? */
 export function isGroupSession(sessionContext: SessionPromptInput | undefined): boolean {
   const subsession = sessionContext?.subsession;
-  // A sub-session takes its owning scope's group-ness: privacy follows the
-  // scope that spawned it (parentKey), never the task key itself.
+  // Privacy follows the scope that spawned a sub-session, never the task key.
   return subsession ? subsession.groupScope : sessionContext ? isGroupSessionKey(sessionContext.sessionKey) : false;
 }
 
@@ -72,29 +71,27 @@ export function buildSessionPrompt(sessionContext: SessionPromptInput | undefine
     : buildSystemPrompt({ isGroup: isGroup && !promptIsOwners(sessionContext?.sessionKey), shared: !isGroup && sessionContext?.sharedPrompt === true, subsessions: config.subsessions.enabled,
       ...(isGroup && !seesAllMemory(groupMemoryView(sessionContext?.sessionKey)) ? { memoryView: groupMemoryView(sessionContext?.sessionKey) } : {}), onContext: sessionContext?.onPromptContext });
 
-  // The small amount of runtime context that cannot live in the user-editable
-  // workspace prompt. It goes AFTER the cache boundary (see
-  // workspace/system-prompt-blocks.ts): it names this one session, so before
-  // the marker it would stop every other session sharing the prefix.
+  // Runtime context that cannot live in the user-editable workspace prompt.
+  // It goes after the cache boundary (workspace/system-prompt-blocks.ts): it
+  // names this one session, so before the marker it would stop every other
+  // session sharing the prefix.
   const dynamicSections: string[] = [];
   if (sessionContext) dynamicSections.push(renderSessionSection(sessionContext));
 
   return {
     blocksFor(model) {
-      // Tell the agent which model is actually serving this session. A model can't
-      // reliably introspect its own identity, so surface it as a fact in the prompt
-      // rather than leaving the agent to guess. Built once per live session: a
-      // /model switch closes the session, so the resume that follows carries the
-      // new line. It names the model Tomo asked for; a gateway that routes the
-      // request to another model is not seen here.
+      // A model cannot reliably introspect its own identity, so the prompt
+      // states it. Built once per live session: a /model switch closes the
+      // session and the resume carries the new line. It names the model Tomo
+      // asked for; a gateway routing to another model is not seen here.
       const resolvedModel = model;
       const resolvedLabel = modelLabel(resolvedModel);
       const modelDisplay = resolvedLabel === resolvedModel ? resolvedModel : `${resolvedModel} — ${resolvedLabel}`;
       return assembleSystemPrompt(staticPrompt, [...dynamicSections, renderRuntimeSection(modelDisplay)]);
     },
     isGroup,
-    // Decided when it is read, where `sdkOptions` always decided it (after
-    // the model), not when the static prompt is built.
+    // Decided when read (after `sdkOptions` resolves the model), not when the
+    // static prompt is built.
     get sharedVariant() {
       return !isGroup && !sessionContext?.subsession && sessionContext?.sharedPrompt === true;
     },

@@ -32,7 +32,7 @@ export function askNoteName(note: string): string | undefined {
 }
 
 /**
- * The name of a `subsession-message` note, read from its OUTER envelope only
+ * The name of a `subsession-message` note, read from its outer envelope only
  * (after an interrupted-note marker, if any): the body may quote a tag.
  * Undefined for any other note.
  */
@@ -45,7 +45,7 @@ export function messageNoteNameOf(note: string): string | undefined {
 
 /** Every `subsession-message` note starts its opening tag with this. */
 export const MESSAGE_NOTE_MARKER = '<tomo-event type="subsession-message"';
-/** Is this a `subsession-report` note, by its OUTER envelope only (as messageNoteNameOf: the body may quote a tag)? */
+/** Is this a `subsession-report` note, by its outer envelope only (as messageNoteNameOf: the body may quote a tag)? */
 export function isReportNote(note: string): boolean {
   const head = note.startsWith(INTERRUPTED_NOTE_MARKER) ? note.slice(INTERRUPTED_NOTE_MARKER.length).replace(/^\n/, "") : note;
   return head.startsWith('<tomo-event type="subsession-report"');

@@ -7,13 +7,13 @@ import { getSdkSessionPath } from "../sessions/store.js";
 import { drainOldInodeAfterRename, pathStillOnInode, readWholeFileFromFd, sleepMs } from "./transcript-io.js";
 
 /**
- * Attach records written AFTER a compact, but parented on a record it
+ * Attaches records written after a compact, but parented on a record it
  * removed, to the summary that replaced that record.
  *
  * A compact rewrites the file; the CLI that has the session open keeps its
  * own conversation in memory. When the range reached the end of the file
- * (`tomo lcm compact --to-time <now>`), whatever that CLI writes next — the
- * result of the very tool call that ran the compact, or a whole turn — names
+ * (`tomo lcm compact --to-time <now>`), whatever that CLI writes next (the
+ * result of the very tool call that ran the compact, or a whole turn) names
  * a parent that is gone. The SDK's loader then starts the chain at that
  * record and silently drops everything before it, the summaries included.
  * Neither the rewrite nor its pre-publish check can see these records: they

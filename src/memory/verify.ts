@@ -1,4 +1,4 @@
-// The nightly memory check (§4 of the memory-loop design), stage 2: SHADOW.
+// The nightly memory check.
 //
 // Once a local day from VERIFY_HOUR (an hourly tick; a daemon that was down
 // then runs it at its next tick), when the ledger has unverified rows, the
@@ -7,26 +7,28 @@
 // whose only tools are read-only memory, recall over the owner's DM, and
 // `report_checks` (mcp/verify-tools.ts). The changes a session gave every
 // verdict are marked verified and its fails and holds appended to
-// `memory_checks`; the rest stay unverified for one more offer. The run is one `memory_runs` row (job
-// `verify`) with how many changes it checked and how many findings it made.
-// A session that ends early (timeout, turn limit, no result) keeps what it
-// validly reported and the next chunk still runs; only what would stop every
-// session (Claude unavailable, a shutdown, the database) ends the night.
+// `memory_checks`; the rest stay unverified for one more offer. The run is
+// one `memory_runs` row (job `verify`) with how many changes it checked and
+// how many findings it made. A session that ends early (timeout, turn limit,
+// no result) keeps what it validly reported and the next chunk still runs;
+// only what would stop every session (Claude unavailable, a shutdown, the
+// database) ends the night.
 //
-// Stage 4 (§7): before the claim, one scan of the memory folder records
-// edits made outside the memory tools (memory/outside.ts; the first scan of
-// an install only takes a baseline). After the changes, in the same run and
-// inside the same night's budget, a rotating re-check reads a few files whole
-// through the temporal lens (memory/recheck.ts): only when the changes left
-// nothing for a later night, all their sessions completed, and the bytes
-// they used leave room. An owner correction the evidence lens recognised is
-// attributed to the write that added the corrected lines (attributeCorrection).
+// Before the claim, one scan of the memory folder records edits made outside
+// the memory tools (memory/outside.ts; the first scan of an install only
+// takes a baseline). After the changes, in the same run and inside the same
+// night's budget, a rotating re-check reads a few files whole through the
+// temporal lens (memory/recheck.ts): only when the changes left nothing for a
+// later night, all their sessions completed, and the bytes they used leave
+// room. An owner correction the evidence lens recognised is attributed to the
+// write that added the corrected lines (attributeCorrection).
 //
-// SHADOW: the findings go nowhere but the table, `tomo memory status`
-// (counts), `tomo memory checks` (the owner's terminal) and one log line of
-// counts. No message, no note, no nudge.
+// The run itself sends nothing: its findings go to the table, `tomo memory
+// status` (counts), `tomo memory checks` (the owner's terminal) and one log
+// line of counts. Only with `memory.verify.act` on does memory/close.ts put
+// them before the owner's DM.
 //
-// PRIVACY: the session has the owner's private reach (private/ memory, the DM
+// Privacy: the session has the owner's private reach (private/ memory, the DM
 // and the group chats through recall). It shares no session with anyone: no
 // live session, no transcript, no prompt variant is touched, so a summoned
 // group changes nothing here and it runs whatever the summon state. Its
@@ -86,8 +88,8 @@ export interface MemoryVerifyDeps {
   /** The memory store the read tools use (no ledger needed: they only read). */
   memoryStore: () => MemoryStore;
   /**
-   * The memory folder, for the outside-edit scan and the rotating re-check
-   * (stage 4). Unset: neither runs (only the changes are checked).
+   * The memory folder, for the outside-edit scan and the rotating re-check.
+   * Unset: neither runs (only the changes are checked).
    */
   memoryDir?: string;
   /** The re-check's file and byte limits (default RECHECK_FILES_PER_NIGHT, RECHECK_MAX_BYTES). */
@@ -143,7 +145,8 @@ export interface MemoryVerifyResult {
    * Set when the run's outcome could not be written (its row is still
    * `running`): writes it as it ended (same outcome, end time and counts);
    * true once written. The daemon's scheduler calls it at its next ticks;
-   * a row never written is failed by the next daemon start (closeInterrupted).
+   * a row never written goes stale and is recorded interrupted
+   * (closeStaleVerifyRuns).
    */
   retryFinish?: () => boolean;
 }
@@ -227,7 +230,7 @@ export interface VerifyClaim {
 /**
  * Claim tonight's run, in one write transaction (BEGIN IMMEDIATE, so the
  * daemon and a CLI run cannot both pass). While a live check runs: "busy",
- * and NOTHING is written (no skip either: nothing that uses up the day while
+ * and nothing is written (no skip either: nothing that uses up the day while
  * another run may still be interrupted and refund). Else: record stale
  * running rows interrupted, give up on the rows that had their last offer
  * or waited too long (only here or in tidyVerifyRows, never under a live
@@ -249,7 +252,6 @@ export function claimVerifyRun(db: TomoDb, period: string, now: number, unavaila
       if (scheduled && !memoryVerifyDue(db, now)) return "not-due" as const;
       closeStaleVerifyRuns(db, now);
       const retired = { gaveUp: giveUpUnverified(db), agedOut: ageOutUnverified(db, now) };
-      // Nothing to check: no change waiting and no file due for the re-check.
       const skip = !hasVerifyRows(db, now) && !rechecksDue ? VERIFY_NOTHING_TO_CHECK : unavailable;
       if (skip) {
         // Once per period and reason, as MemoryRuns.skipped.
@@ -298,8 +300,9 @@ async function scanBeforeClaim(deps: MemoryVerifyDeps, db: () => TomoDb, started
     const conn = db();
     if (!hasOutsideSchema(conn)) return { due: [] };
     basis = outsideScanBasis(conn);
-    // In the daemon: a walk that hands the event loop back, so chat handling goes on meanwhile.
-    // A shutdown ends it early (an incomplete scan, looked at again next night).
+    // A walk that hands the event loop back, so chat handling goes on
+    // meanwhile. A shutdown ends it early (an incomplete scan, looked at again
+    // next night).
     scan = await scanMemoryFilesAsync(deps.memoryDir, started, { signal, ...(deps.scanYieldMs !== undefined ? { yieldMs: deps.scanYieldMs } : {}) });
   } catch (err) {
     log.warn({ err: errorText(err) }, "Memory check: the memory folder could not be scanned (no outside-edit scan, no re-check tonight)");
@@ -352,10 +355,8 @@ export async function runMemoryVerify(deps: MemoryVerifyDeps, signal: AbortSigna
   // interrupted allowance with no work done).
   if (signal.aborted) return { ...empty, ...withOutside, outcome: "interrupted", reason: VERIFY_STOPPED };
 
-  // One write transaction decides it all (claimVerifyRun): another check
-  // live → nothing recorded; else nothing eligible, or no check possible
-  // (no owner, Claude not configured) → the skip; else this run's row. No
-  // model call without that row.
+  // One write transaction decides it all (claimVerifyRun). No model call
+  // without this run's row.
   const unavailable = deps.recall === undefined ? VERIFY_NO_OWNER : deps.unavailable?.();
   let claim: ReturnType<typeof claimVerifyRun>;
   try { claim = claimVerifyRun(db(), period, started, unavailable, deps.scheduled === true, due.length > 0); } catch { claim = undefined; }
@@ -679,8 +680,8 @@ export interface MemoryVerifySchedulerDeps {
   /** Record stale runs interrupted and retire ineligible rows (tidyVerifyRows), each tick before the due check. */
   tidy?: () => void;
   /**
-   * Stage 3 (memory/close.ts notifyUrgentFindings): queue the owner's note
-   * for urgent findings no note covers yet. Each tick that is not mid-run,
+   * memory/close.ts notifyUrgentFindings: queue the owner's note for urgent
+   * findings no note covers yet. Each tick that is not mid-run,
    * whether or not a check is due, and after each run; it reads state, so
    * whatever a stop interrupted is picked up next time. Does nothing in
    * shadow (it asks memory.verify.act itself).

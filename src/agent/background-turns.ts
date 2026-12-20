@@ -64,7 +64,7 @@ export interface BackgroundTurnsDeps {
   maybeNudgeCompact: (key: string) => void;
   ownerNoticeTarget: (sessionKey: string, turnKind: OwnerText, groupKey?: string) => OwnerNoticeTarget | undefined;
   reportSuppressedError: (sessionKey: string, target: OwnerNoticeTarget, detail: string) => void;
-  /** The agent's own entry for a scheduled turn (`Agent.handleCronMessage`), looked up at call time: the restate turn goes through it, as before the split. */
+  /** The agent's own entry for a scheduled turn (`Agent.handleCronMessage`), looked up at call time: the restate turn goes through it. */
   handleCronMessage: (message: string, sessionKey: string, options: CronTurnOptions) => Promise<boolean>;
 }
 
@@ -91,7 +91,7 @@ export class BackgroundTurns {
       });
   }
 
-  /** Handle a continuity heartbeat — runs on the first active DM session (queued). */
+  /** A continuity heartbeat: runs on the owner's session, else the first channel's last chat (queued). */
   async handleContinuity(prompt: string): Promise<void> {
     const dmKey = this.deps.router.ownerSessionKey();
     let key: string;

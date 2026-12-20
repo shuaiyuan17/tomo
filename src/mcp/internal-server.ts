@@ -76,13 +76,12 @@ function callIdOf(extra: unknown): string | undefined {
  * Runtime-neutral: nothing here knows which agent runtime will serve them.
  *
  * Built per LiveSession, bound to that session's key so tool handlers know
- * which session is calling (the runtime itself passes no caller context). The key
- * alone is not the caller's SCOPE — a summoned group's turn runs on the
- * owner's dm: key — so anything scoped resolves it through the agent's turn
- * audience registry at call time: `agent.scopedCallerKey` for the cron tools,
- * `delegateToSession`'s own lookup for `send_message(mode: "delegate")`.
- * Delegate-to-self is intentionally not blocked (see Agent.delegateToSession
- * for rationale).
+ * which session is calling (the runtime passes no caller context). The key
+ * alone is not the caller's scope: a summoned group's turn runs on the
+ * owner's dm: key, so anything scoped resolves it at call time through the
+ * agent's turn audience registry (`agent.scopedCallerKey` for the cron tools,
+ * `delegateToSession`'s own lookup for `send_message(mode: "delegate")`).
+ * Delegate-to-self is not blocked (see ProactiveSendService.delegateToSession).
  */
 export function buildTomoInternalTools(agent: Agent, callerSessionKey: string): RuntimeTool[] {
   const identityHint = config.owner
@@ -91,11 +90,11 @@ export function buildTomoInternalTools(agent: Agent, callerSessionKey: string): 
   /** The turn in flight belongs to a `groupFullAccess` group (Agent.fullAccessGroup): nothing is barred, and it counts as the owner's own below. */
   const fullAccessTurn = (): boolean => agent.fullAccessGroup(callerSessionKey) !== undefined;
   /**
-   * Is the turn in flight this session's own? Resolved per tool call — the
-   * server is built once per live session (live-session-manager.ts), but a
-   * dm: session's audience changes turn to turn while a group is summoned
-   * into it. False for a summoned-group turn (unless the group is in
-   * `groupFullAccess`) and for a mixed batch.
+   * Is the turn in flight this session's own? Resolved per tool call: the
+   * server is built once per live session, but a dm: session's audience
+   * changes turn to turn while a group is summoned into it. False for a
+   * summoned-group turn (unless the group is in `groupFullAccess`) and for a
+   * mixed batch.
    */
   const isOwnAudience = (): boolean => agent.isOwnAudienceTurn(callerSessionKey) || fullAccessTurn();
   /** The key the schedule and todo tools work under: the turn's scope, or this session's own for a full-access turn. */
@@ -132,8 +131,8 @@ export function buildTomoInternalTools(agent: Agent, callerSessionKey: string): 
   /**
    * A call a group turn may not make by itself, put to the owner (in full
    * only privately, PermissionBroker.requestAction). Judged by the group the
-   * turn belongs to, also when it runs on the owner's dm: session. Undefined when no single group can
-   * be asked: the caller's own refusal stands.
+   * turn belongs to, also when it runs on the owner's dm: session. Undefined
+   * when no single group can be asked: the caller's own refusal stands.
    */
   const askOwner = async (request: { tool: string; summary: string; detail?: string }, run: () => Promise<string>) => {
     const groupKey = askingGroup();
@@ -153,7 +152,7 @@ export function buildTomoInternalTools(agent: Agent, callerSessionKey: string): 
    * What a group's own session's policy turns off (`tomoTools.deny`), left out
    * of its list. Decided when the session is built, like `taskGroupSession`; a
    * change resumes an idle session with the new list (live-session-manager.ts
-   * `groupToolLimits`), and the gate refuses a call by the policy as it is now
+   * `groupToolsChanged`), and the gate refuses a call by the policy as it is now
    * (private-memory-guard.ts `policyToolDenial`).
    */
   const denied = isGroupSessionKey(callerSessionKey) && !fullAccessSession ? resolveGroupPolicy(callerSessionKey, config).own.tomoToolsDeny : [];
@@ -415,14 +414,12 @@ export function buildTomoInternalTools(agent: Agent, callerSessionKey: string): 
         searchHint: "unsend delete retract undo sent message telegram imessage imsg",
       },
     ),
-    // Scoped to the caller, like buildPeopleTools/buildRecallTools below:
-    // the cron store is one table shared by every session, and a group
-    // chat must not be able to read, remove, aim, or re-enable the owner's
-    // DM jobs.
-    // A getter, not the key: a summoned group's turns run on the owner's
-    // dm: session, so the key alone would give the group the owner's scope.
-    // A `groupFullAccess` group summoned in works with the owner's own jobs
-    // and todos, as the owner's turn does; in its own chat, with the group's.
+    // Scoped to the caller: the cron store is one table shared by every
+    // session, and a group chat must not read, remove, aim or re-enable the
+    // owner's DM jobs. A getter, not the key: a summoned group's turns run on
+    // the owner's dm: session, so the key alone would give the group the
+    // owner's scope. A `groupFullAccess` group summoned in works with the
+    // owner's jobs and todos; in its own chat, with the group's.
     ...buildCronTools(undefined, () => scheduleScope()),
     ...buildTodoTools({ caller: () => scheduleScope() }),
     // Per call, like the people tools below: a summoned group's turn on the
@@ -465,11 +462,12 @@ export function buildTomoInternalTools(agent: Agent, callerSessionKey: string): 
     // on it may not by itself (scope undefined): task_spawn becomes a
     // request to the owner in that group (askOwner), and runs as the
     // owner's own once allowed. The others stay refused: their answers
-    // would show the owner's tasks to the group. A `groupFullAccess` group's own session gets
-    // them too, scoped to the group: its tasks report back to it. So does a
-    // group whose policy has `subsessions` on, for its own turns only; its
-    // tasks get the group's limits (group-policy.ts taskAccess), and no
-    // message of its chat counts as the owner's own words (`groupScope`).
+    // would show the owner's tasks to the group. A `groupFullAccess` group's
+    // own session gets them too, scoped to the group: its tasks report back
+    // to it. So does a group whose policy has `subsessions` on, for its own
+    // turns only; its tasks get the group's limits (group-policy.ts
+    // taskAccess), and no message of its chat counts as the owner's own words
+    // (`groupScope`).
     ...((ownerSession || fullAccessSession || taskGroupSession) && agent.subsessions ? buildTaskOwnerTools({
       service: () => agent.subsessions,
       scope: () => (taskGroupSession ? agent.groupTaskScope(callerSessionKey)
@@ -495,13 +493,10 @@ export function buildTomoInternalTools(agent: Agent, callerSessionKey: string): 
       reserveCompact: (sdkSessionId) => agent.reserveCompact(callerSessionKey, sdkSessionId),
       finishCompact: (reservation) => agent.finishCompact(reservation),
     }),
-    // Group sessions never see private people records through these tools —
-    // same boundary as the private memory subtree they live in.
-    //
-    // A getter, for the same reason as the cron tools above: the session key
-    // alone says "private DM" for a turn a SUMMONED GROUP is steering, since
-    // that group's messages run on the owner's dm: session. `isOwnAudience`
-    // resolves the turn's real audience and fails closed on a mixed batch.
+    // Group sessions never see private people records through these tools:
+    // the same boundary as the private memory subtree they live in. A getter,
+    // as for the cron tools above; `isOwnAudience` fails closed on a mixed
+    // batch.
     ...buildPeopleTools({
       includePrivate: () => (isOwnAudience() && !isGroupSessionKey(callerSessionKey)) || fullAccessTurn(),
       // A group whose `memory.visible` does not name people/ sees no record at all (as its prompt's roster).
@@ -512,14 +507,11 @@ export function buildTomoInternalTools(agent: Agent, callerSessionKey: string): 
         return !isMemoryPathVisible("people", agent.barredGroupAccess(callerSessionKey, groupKey ?? MIXED_AUDIENCE_KEY, { once: false }).memory);
       },
     }),
-    // Bound to the calling session's key: recall can only read the caller's
-    // own transcript, so group sessions cannot search DM history.
-    //
-    // Binding the key is not enough during a summon: the caller's own
-    // transcript IS the owner's private DM history, and the turn asking for
-    // it belongs to a group. Rather than silently searching a narrower
-    // slice, recall refuses for the duration of such a turn — the owner can
-    // ask again in their own DM, or dismiss the summon.
+    // Bound to the calling session's key: recall reads only the caller's own
+    // transcript, so group sessions cannot search DM history. During a summon
+    // that transcript is the owner's private DM history and the turn belongs
+    // to a group, so recall refuses for such a turn (canSearch) rather than
+    // search a narrower slice.
     ...buildRecallTools({
       search: (opts) => agent.searchSessionTranscript(callerSessionKey, opts),
       recall: (opts) => agent.recallSessionTranscript(callerSessionKey, opts),
@@ -583,14 +575,6 @@ function withoutDenied(tools: RuntimeTool[], denied: readonly string[]): Runtime
 }
 
 /**
- * A sub-session's tools: a whitelist, not the main set minus a few. It
- * reports through its task_* tools, schedules check-backs on its own key,
- * reads the people roster and memory, and (the owner's tasks) writes under
- * memory/projects/. No send_message (it speaks only to its owning scope,
- * through task_reply and task_ask), no other memory writes, no people writes,
- * no todos, no home, no credentials.
- */
-/**
  * The tools of an owner's task as a host that registers one catalog for
  * every session needs them (runtime/opencode): names, descriptions and
  * schemas of the owner-scoped set, whatever any record says. Not for calling:
@@ -600,6 +584,14 @@ export function ownerTaskToolCatalog(agent: Agent): RuntimeTool[] {
   return buildSubsessionTools(agent, taskSessionKey("s1"), { ownerScoped: true });
 }
 
+/**
+ * A sub-session's tools: a whitelist, not the main set minus a few. It
+ * reports through its task_* tools, schedules check-backs on its own key,
+ * reads the people roster and memory, and (the owner's tasks) writes under
+ * memory/projects/. No send_message (it speaks only to its owning scope,
+ * through task_reply and task_ask), no other memory writes, no people writes,
+ * no todos, no home, no credentials.
+ */
 function buildSubsessionTools(agent: Agent, taskKey: string, catalog?: { ownerScoped: true }): RuntimeTool[] {
   // Privacy follows the owning scope; unknown fails closed (as a group).
   const groupScope = (): boolean => (catalog ? false : agent.isPrivateMemoryBarred(taskKey));

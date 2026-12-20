@@ -130,8 +130,7 @@ export async function readHistoryPage(
   const hasMore = tail.length > 100;
   const selected = tail.slice(0, 100).reverse();
   // Hash only the selected page, not every scanned line.
-  const messages: HistoryRecord[] = selected.map(({ fileName, ordinal, line, order, ...message }) => {
-    void order;
+  const messages: HistoryRecord[] = selected.map(({ fileName, ordinal, line, order: _order, ...message }) => {
     const id = createHash("sha256").update(`${fileName}:${ordinal}:${line}`).digest("base64url");
     return { id, ...message };
   });

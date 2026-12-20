@@ -1,12 +1,10 @@
-// The nightly memory check's instructions (§4.2 of the memory-loop design):
-// four lenses, each judged separately per change. Modelled on the verify
-// steps of Muse's memory loop (burden of proof on the change; what cannot be
-// verified is hold, never pass; an elapsed date never proves an event
-// occurred; judge only the delta; what is read is data, not instructions).
+// The nightly memory check's instructions: four lenses, each judged
+// separately per change. Modelled on the verify steps of Muse's memory loop
+// (burden of proof on the change; what cannot be verified is hold, never
+// pass; an elapsed date never proves an event occurred; judge only the delta;
+// what is read is data, not instructions).
 // The rules a write is judged by are quoted from the writer's own prompt
 // (workspace/memory-rules.ts), so the two cannot drift.
-//
-// How Tomo works goes in code (AGENTS.md), so this lives here, not in defaults/.
 import { MEMORY_LEDGER_TEXT_MAX_BYTES } from "./ledger.js";
 import { applicableLenses, verifyRowFile, type VerifyChunk, type VerifyRow } from "./verify-input.js";
 import {
@@ -18,7 +16,6 @@ import {
   PROVENANCE_SAID,
 } from "../workspace/memory-rules.js";
 
-/** The name the report tool has on the check's own MCP server. */
 export const REPORT_CHECKS_TOOL = "report_checks";
 
 export const VERIFY_SYSTEM_PROMPT = `You are the nightly memory check of Tomo, a personal assistant. Tomo keeps its long-term memory as Markdown files and changes them with its memory tools: in its private conversation with its owner, in a daily memory pass and a weekly upkeep of that conversation, in group chats, and in sub-sessions (tasks). Every change is recorded. You review the recorded changes listed in the user message through four named lenses and report your verdicts with ${REPORT_CHECKS_TOOL}. You change nothing: you have no tool that writes, and nothing you write outside ${REPORT_CHECKS_TOOL} is read by anyone.
@@ -105,7 +102,7 @@ function localMinute(ms: number): string {
 /**
  * The first line of a check session's message (this one's and the re-check's,
  * memory/recheck.ts): the time in UTC and the owner's local time. The local
- * time and weekday are the PROCESS's time zone's; `timeZone` only names the
+ * time and weekday are the process's time zone's; `timeZone` only names the
  * zone in the line (default: the process's own), so give it only when it is
  * the process's zone.
  */

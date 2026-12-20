@@ -18,11 +18,6 @@ export function renameIfPresent(from: string, to: string): boolean {
   }
 }
 
-export interface PendingNotesFile {
-  version: 1;
-  notes: Record<string, string[]>;
-}
-
 /**
  * `_legacy_stems.json`: legacy transcript filename stem → every session key
  * ever seen to own it.

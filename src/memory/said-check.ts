@@ -1,7 +1,7 @@
 // What the weekly memory upkeep is handed: the week's `said` lines to check
-// against the conversation (§6.3 of the memory design), and the two cores'
-// sizes. Synchronous and bounded: it runs in the rollup runner, on the
-// daemon's event loop, right before the nudge is sent.
+// against the conversation, and the two cores' sizes. Synchronous and
+// bounded: it runs in the rollup runner, on the daemon's event loop, right
+// before the nudge is sent.
 import { realpathSync } from "node:fs";
 import { join } from "node:path";
 import { isEnoent } from "../fs-utils.js";

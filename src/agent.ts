@@ -60,7 +60,7 @@ import type { ChannelHealth } from "./startup-report.js";
 import type { ShellCall } from "./runtime/session.js";
 import type { QueryResult, ReplyContext, TurnRequest } from "./agent/live-session.js";
 import { isSilentReply } from "./agent/text-utils.js";
-import type { OwnerTurnMessage, TurnOrigin, TurnSender } from "./agent/audience.js";
+import { MIXED_AUDIENCE_KEY, type OwnerTurnMessage, type TurnOrigin, type TurnSender } from "./agent/audience.js";
 import type { InboundItem } from "./agent/inbound-batcher.js";
 import { subagentTranscriptExists } from "./agent/cross-session-guard.js";
 import { RunningAgentsLedger } from "./agent/running-agents-ledger.js";
@@ -114,20 +114,18 @@ export { InboxPersistError };
 export type { SendResult, SessionCatalog } from "./agent/proactive-send.js";
 
 /**
- * Deadlines for the two channel-side shutdown steps. Both exist because
- * `start.ts` cannot call `process.exit()` until `stop()` resolves, so an
- * unbounded await here is a daemon that will not die: `quiesce` waits on
- * attachment IO and a network download, and `teardown` waits on grammY's final
- * `getUpdates`, whose own client timeout defaults to 500 seconds.
+ * Deadlines for the two channel-side shutdown steps. `start.ts` cannot call
+ * `process.exit()` until `stop()` resolves, so an unbounded await here is a
+ * daemon that will not die: `quiesce` waits on attachment IO and a download,
+ * `teardown` on grammY's final `getUpdates` (client timeout 500 s by default).
  */
 const CHANNEL_QUIESCE_TIMEOUT_MS = 10_000;
 /**
  * How long shutdown waits for an in-flight OAuth refresh sweep. A token
- * exchange is one HTTP round-trip; anything slower is a hung endpoint we
- * should not hold the daemon open for.
+ * exchange is one HTTP round-trip; anything slower is a hung endpoint.
  */
 const MCP_SWEEP_SHUTDOWN_TIMEOUT_MS = 3_000;
-/** The channel `teardown` deadline: the second step described above `CHANNEL_QUIESCE_TIMEOUT_MS`. */
+/** The channel `teardown` deadline (see `CHANNEL_QUIESCE_TIMEOUT_MS`). */
 const CHANNEL_TEARDOWN_TIMEOUT_MS = 10_000;
 /** How long shutdown waits for queued usage-ledger rows (local appends). */
 const USAGE_LEDGER_SHUTDOWN_TIMEOUT_MS = 2_000;
@@ -264,7 +262,7 @@ export class Agent {
   /**
    * Durable record of every accepted inbound message until a turn consumes
    * it (see DurableInbox). Undefined when `config.inbox` is off or the log
-   * could not be opened — the in-memory path then runs exactly as before.
+   * could not be opened: messages are then held in memory only.
    */
   private inbox: DurableInbox | undefined;
   /** Subagents/background commands running per session, mirrored to disk (see running-agents-ledger.ts). */
@@ -276,15 +274,15 @@ export class Agent {
   private turnRunner: TurnRunner;
   private liveSessionManager: LiveSessionManager;
   /**
-   * Set the moment `stop()` begins. A deferred restart claimed after that
-   * point would spawn a helper that brings the daemon straight back up — so
-   * `tomo stop` on a session that had just asked for a restart would look like
-   * it failed. Shutdown wins; the request is dropped, with a line saying so.
+   * Set when `stop()` begins. A deferred restart claimed after that would
+   * spawn a helper that brings the daemon back up, so `tomo stop` right after a
+   * restart request would seem to fail. Shutdown wins: the request is dropped,
+   * with a log line.
    */
   private stopping = false;
   /** Owner notices about a moved-aside pending notes file: sent once the channels are up. */
   private readonly pendingNotesNotice: PendingNotesNotice;
-  /** End time of each session's last successful turn this process saw — the
+  /** End time of each session's last successful turn this process saw: the
    *  start of the range an owner notice suggests compacting. */
   private readonly lastGoodTurnAt = new Map<string, number>();
   /** Owner DMs for errors kept out of a chat (rate-limited). */
@@ -394,7 +392,7 @@ export class Agent {
       settlePendingNotes: (sessionKey, drained) => this.pendingNotesQueue.settle(sessionKey, drained),
       restoreInterruptedPendingNotes: (sessionKey, drained) => this.pendingNotesQueue.restoreInterrupted(sessionKey, drained),
       // A live session keeps the MEMORY.md / roster it was built with; a small
-      // change rides in ahead of the turn as a note. NOT through the durable
+      // change rides in ahead of the turn as a note. Not through the durable
       // queue: replayed after a restart it would describe a prompt the new
       // session does not have. A turn that did not complete rolls the
       // session's snapshot back instead.
@@ -417,8 +415,8 @@ export class Agent {
         this.wakes.releaseMirror(ticket.key);
         if (told) this.subsessions?.markMirrorSeen(ticket.upTo);
       },
-      // Persisted (sessions' pending-notes file): a reply the owner never got
-      // must still be known to the next turn if the daemon restarts first.
+      // A durable pending note: a reply the owner never got must still be
+      // known to the next turn if the daemon restarts first.
       queueDeliveryFailureNote: (sessionKey, note, ownerOnly) => {
         const event = formatTomoEvent("errors", note, { name: "delivery" });
         this.queuePendingNote(sessionKey, ownerOnly && isDmSessionKey(sessionKey) ? markOwnerAudience(event) : event);
@@ -441,8 +439,8 @@ export class Agent {
       join(config.tomoHome, "data", "summons.json"),
       config.summonExpiryMinutes * 60_000,
     );
-    // A summon from before this start: the owner's session may hold agents of its group.
-    if (config.owner) this.turnScope.noteInitialSummons(ownerSessionKey(config.owner), summons.keys());
+    // A summon from before this start: the owner's session may hold agents of its group (of an unknown one, when the file is unreadable).
+    if (config.owner) this.turnScope.noteInitialSummons(ownerSessionKey(config.owner), summons.isUnreadable() ? [MIXED_AUDIENCE_KEY] : summons.keys());
     this.router = new OwnerRouter(config.owner, this.sessions, config.channelAllowlists, summons,
       (from, to) => this.ownerAdoption.adoptLegacySession(from, to));
     this.ownerNotices = new OwnerNotices({
@@ -770,7 +768,6 @@ export class Agent {
       groupTitle: (groupKey) => this.sessions.getEntry(groupKey)?.chatTitle,
     } satisfies AllDeps<PermissionBrokerWiringDeps>);
 
-    // Load persistent per-session model overrides
     for (const [key, model] of Object.entries(config.sessionModelOverrides)) {
       this.modelOverrides.set(key, model);
     }
@@ -833,12 +830,11 @@ export class Agent {
     try { this.getChannel("web")?.mirrorMedia?.(sessionKey, ref, path, opts); } catch (err) { log.debug({ err }, "Attachment not mirrored to the web view"); }
   }
 
-  /** Look up a channel by name */
   private getChannel(name: string): Channel | undefined {
     return this.channels.find((ch) => ch.name === name);
   }
 
-  /** Snapshot of group metadata for the system prompt — null for non-group sessions. */
+  /** Group metadata for the system prompt; undefined for a non-group session. */
   private buildGroupContext(sessionKey: string): { chatTitle?: string; participants?: string[]; isPassive: boolean } | undefined {
     if (!isGroupSessionKey(sessionKey)) return undefined;
     const parsed = parseRawSessionKey(sessionKey);
@@ -875,10 +871,9 @@ export class Agent {
     this.warnIfChannelHasNoOwner(channel.name);
     channel.onOwnMessageObserved?.((chatId, id, text) => this.permissionBroker.observePrompt(channel.name, chatId, id, text));
     channel.onMessage((msg) => this.inboundDispatcher.enqueueMessage(channel, msg));
-    // Same allowlist the ingress path enforces, offered to the channel early
-    // so it can decline to DOWNLOAD what enqueueMessage is about to drop. It
-    // is advisory: the channel still dispatches, and the decision below is
-    // still the one that counts.
+    // The ingress allowlist, offered early so the channel can skip downloading
+    // what enqueueMessage will drop. Advisory: the channel still dispatches,
+    // and enqueueMessage's decision is the one that counts.
     channel.onAdmission?.((chatId) => this.router.isAllowed(channel.name, chatId));
     // A channel fault the channel cannot fix itself goes to the owner's DM.
     channel.onOwnerNotice?.(async (notice) => {
@@ -915,10 +910,10 @@ export class Agent {
 
   /**
    * Browser messages the previous run accepted and never finished (web
-   * request journal). They are NOT re-run — one may already have been handed
-   * to the model and partly acted on — so the owner's session is told once,
-   * on its next turn, and the browser shows them as interrupted.
-   * Returns true once the note is durably queued (written and fsynced).
+   * request journal). They are not re-run (one may already have been handed
+   * to the model and partly acted on): the owner's session is told once, on
+   * its next turn, and the browser shows them as interrupted.
+   * True once the note is durably queued.
    */
   noteInterruptedWebRequests(items: Array<{ timestamp: number; text?: string }>, chatId: string): boolean {
     if (items.length === 0) return true;
@@ -934,7 +929,7 @@ export class Agent {
    * Daemon start: log the owner notices once (multi-identity pick, legacy
    * adoption, no owner, ignored allowlist DM entries), adopt a legacy
    * per-channel owner session if one is due, and make sure the owner's `dm:`
-   * session entry exists — so every channel added later binds to that one
+   * session entry exists, so every channel added later binds to that one
    * session. Writes nothing for an install whose owner session is linked.
    */
   prepareOwner(): void {
@@ -956,8 +951,8 @@ export class Agent {
 
   /**
    * Admission fails closed, so a provider channel nobody is bound to answers
-   * no DM at all. Say so once at startup, loudly, with the fix — otherwise a
-   * fresh iMessage setup just looks broken.
+   * no DM at all. Say so once at startup, with the fix, or a fresh iMessage
+   * setup just looks broken.
    */
   private warnIfChannelHasNoOwner(channelName: string): void {
     if (channelName === "web") return;
@@ -1006,12 +1001,11 @@ export class Agent {
   }
 
   /**
-   * Serialize work on a session key across ALL ingress paths (user, cron,
-   * continuity). Each task runs FIFO so only one send() is in flight per
-   * key at any time — prevents LiveSession's shared currentRequest slot
-   * from being stomped by overlapping callers. (With config `steering`,
-   * user messages may bypass this queue via LiveSession.steer(), which is
-   * the one sanctioned concurrent path.)
+   * Serializes work on a session key across all ingress paths (user, cron,
+   * continuity), FIFO, so only one send() is in flight per key and
+   * overlapping callers cannot clobber LiveSession's shared currentRequest
+   * slot. With `steering`, a user message may bypass the queue through
+   * LiveSession.steer(), the one sanctioned concurrent path.
    */
   private enqueueForSession<T>(sessionKey: string, task: () => Promise<T>): Promise<T> {
     return this.sessionQueue.enqueue(sessionKey, task);
@@ -1027,11 +1021,11 @@ export class Agent {
     return identity ? `dm:${identity}` : undefined;
   }
 
-  /** A summon lapsed from inactivity (lazy-detected by the router). Always brief
-   *  the dm session so its "summoned" context is cleared; only post the
-   *  group-facing handback notice when the lapse was caught while routing a real
-   *  group message (`notifyGroup`) — a guard read from `/summon`/`/status`/
-   *  `/dismiss` must not emit a spurious group message. */
+  /** A summon lapsed from inactivity (lazy-detected by the router). The dm
+   *  session is always told, so its "summoned" context is cleared; the group
+   *  hears of it only when the lapse was caught while routing a real group
+   *  message (`notifyGroup`), not on a read from `/summon`, `/status` or
+   *  `/dismiss`. */
   private handleSummonExpired(channelName: string, chatId: string, identity: string, notifyGroup: boolean): void {
     const rawKey = `${channelName}:${chatId}`;
     const groupLabel = this.sessions.getEntry(rawKey)?.chatTitle ?? rawKey;
@@ -1053,10 +1047,10 @@ export class Agent {
   /**
    * The system-prompt variant the turn being dispatched on `key` needs
    * (LiveSessionManagerDeps.promptVariant). Only the owner's dm: session has
-   * two: its full prompt, and the SHARED one without private index lines and
+   * two: its full prompt, and the shared one without private index lines and
    * private people (workspace buildSystemPrompt `shared`).
    *
-   * - A turn that is not the owner's alone MUST run on the shared one: a
+   * - A turn that is not the owner's alone must run on the shared one: a
    *   summoned group's message, a batch mixing the owner with a group, a
    *   group's delegate, cron job or restart notice handed to this session,
    *   and any turn overlapping one of those. `isOwnAudienceTurn` is the same
@@ -1064,9 +1058,8 @@ export class Agent {
    * - The owner's own turn (and a cron, heartbeat or rollup turn, which
    *   register no audience) wants the shared one while a group is summoned
    *   into the session, so the group's next message finds it ready, and the
-   *   full one otherwise — which is how a session goes back after a summon
-   *   ends: no event, just the next turn. Asking also runs the summon's
-   *   lazy expiry check.
+   *   full one otherwise: after a summon ends the next turn goes back, with no
+   *   event. Asking also runs the summon's lazy expiry check.
    */
   private promptVariantFor(key: string): PromptVariantNeed {
     if (!isDmSessionKey(key)) return { shared: false, required: false };
@@ -1141,7 +1134,7 @@ export class Agent {
     return outcome;
   }
 
-  /** Context-pressure nudge after a completed turn — see ContextNudger. */
+  /** Context-pressure nudge after a completed turn (see ContextNudger). */
   private maybeNudgeCompact(key: string, ctx: QueryResult | null = this.liveSessionManager.lastResult(key)): void {
     this.contextNudger.maybeNudgeCompact(key, ctx);
   }
@@ -1223,25 +1216,22 @@ export class Agent {
   }
 
   // Proactive messaging (send_message, list_sessions, rename_group_chat,
-  // react_to_message, edit_message, unsend_message MCP tools) — thin
-  // delegates so the MCP server wiring keeps calling Agent's public surface.
-  // See agent/proactive-send.ts.
+  // react_to_message, edit_message, unsend_message): thin delegates to
+  // agent/proactive-send.ts on Agent's public surface, which the MCP server calls.
 
   async sendToSession(target: string, text: string, callerSessionKey?: string, options?: { replyTo?: string; effect?: string }): Promise<SendResult> {
     return this.proactive.sendToSession(target, text, callerSessionKey, options);
   }
 
   /**
-   * `send_message(mode: "delegate")`. The delegated turn runs on the TARGET
-   * session, so the caller's audience has to be resolved HERE, while the
-   * calling turn is still live in the registry, and handed down — by the time
-   * the turn runs, the caller's registration is gone.
+   * `send_message(mode: "delegate")`. The delegated turn runs on the target
+   * session, so the caller's audience is resolved here, while the calling turn
+   * is still live in the registry, and handed down: by the time the turn
+   * runs, the caller's registration is gone.
    *
-   * Refuses outright when the caller's own turn is unattributable (a coalesced
-   * batch spanning the owner's DM and a summoned group, or two groups). That
-   * turn cannot say which audience the request came from, and a delegate is
-   * precisely the operation that would launder the ambiguity into full scope
-   * on another session.
+   * Refuses when the caller's own turn is unattributable (a coalesced batch
+   * spanning the owner's DM and a summoned group, or two groups): a delegate
+   * would launder that ambiguity into full scope on another session.
    */
   async delegateToSession(target: string, request: string, callerSessionKey?: string): Promise<SendResult> {
     let callerAudiences: string[] | undefined;
@@ -1278,7 +1268,7 @@ export class Agent {
   }
 
   /** Transcript recall for the internal MCP server (recall_conversation).
-   *  Callers pass the session key the server instance was bound to — the
+   *  Callers pass the session key the server instance was bound to: the
    *  tool can only read its own session's history. */
   searchSessionTranscript(
     sessionKey: string,
@@ -1299,21 +1289,17 @@ export class Agent {
   /**
    * May the turn in flight on `sessionKey` search the group chats too
    * (recall_conversation `scope: "all"`)? Only the owner's own private turn
-   * on their DM session, running on the FULL prompt.
+   * on their DM session, running on the full prompt.
    *
    * The same reading the prompt-variant dispatch makes (`promptVariantFor`),
-   * not a second one: a turn that needs the shared prompt (a summoned
-   * group's, a mixed batch, a group's delegate, cron job or restart notice,
-   * and the owner's own turns while a group is summoned in) is one a group can
-   * read, and group chat history must not be pulled into it. On top of that
-   * the live session must actually HAVE the full prompt: a session built on
-   * the shared one is one a group has been, or is about to be, reading, and a
-   * session whose variant is unknown fails closed.
+   * not a second one: a turn that needs the shared prompt is one a group can
+   * read, and group chat history must not be pulled into it. The live
+   * session must also have the full prompt: one built on the shared prompt
+   * is one a group has been, or is about to be, reading, and a session whose
+   * variant is unknown fails closed.
    */
   canRecallGroupChats(sessionKey: string): boolean {
     if (!config.owner || sessionKey !== ownerSessionKey(config.owner)) return false;
-    // Also false for a turn that is not the owner's alone: that one is
-    // `required` to be shared.
     if (this.promptVariantFor(sessionKey).shared) return false;
     return this.liveSessionManager.hasSharedPrompt(sessionKey) === false;
   }
@@ -1326,7 +1312,7 @@ export class Agent {
     return groupRecallSourcesOf(this.sessions.listAllSessions());
   }
 
-  /** Scored recall of one GROUP's transcript, for a `scope: "all"` search.
+  /** Scored recall of one group's transcript, for a `scope: "all"` search.
    *  Anything that is not a group session key reads nothing. */
   recallGroupTranscript(
     groupKey: string,
@@ -1349,7 +1335,7 @@ export class Agent {
     this.pendingNotesQueue.queueError(sessionKey, visibleError);
   }
 
-  /** Restart handshake on a Bash result — see RestartCoordinator. */
+  /** Restart handshake on a Bash result (see RestartCoordinator). */
   private handleToolResult(
     sessionKey: string,
     toolName: string,
@@ -1367,7 +1353,7 @@ export class Agent {
     this.subsessionWiring.pullRequestsNoted();
   }
 
-  /** End-of-turn restart fallback — see RestartCoordinator. */
+  /** End-of-turn restart fallback (see RestartCoordinator). */
   private handleTurnComplete(sessionKey: string): void {
     this.restarts.handleTurnComplete(sessionKey);
   }
@@ -1377,15 +1363,15 @@ export class Agent {
     return this.pendingNotesQueue.drain(sessionKey, {
       holdOwnerAudience: !this.isOwnAudienceTurn(sessionKey),
       holdFullPrompt: !this.turnRunsOnFullPrompt(sessionKey),
-      // With the memory loop no longer acting, its urgent note is dropped, not delivered.
-      // Its findings are then no longer noted (same write), so turning act
-      // back on queues a new note at the next tick.
+      // With `memory.verify.act` off, its urgent note is dropped, not
+      // delivered, and its findings are un-noted in the same write, so turning
+      // act back on queues a new note at the next tick.
       ...(config.memory?.verify?.act === true ? {} : { drop: isMemoryCheckNote, onDrop: () => { clearUrgentMemoryChecksNotified(sharedTomoDb(config.dbPath)); } }),
     });
   }
 
   /**
-   * Will the turn about to run on this session get the owner's FULL prompt?
+   * Will the turn about to run on this session get the owner's full prompt?
    * Asked when its notes are drained, before the session is handed over (and
    * before any reload for the variant): the owner's own turn with no group
    * summoned in, on a live session already on the full prompt. One still on
@@ -1522,9 +1508,9 @@ export class Agent {
 
   /**
    * Route a chat message typed in the `tomo watch` TUI into the owner's dm
-   * session. Resolves once the turn is queued — the reply reaches the TUI as
-   * a transcript event (and lands in the dm channel like any other reply),
-   * so callers don't wait out a multi-minute turn for an ack.
+   * session. Resolves once the turn is queued: the reply reaches the TUI as a
+   * transcript event (and the dm channel like any other reply), so callers
+   * don't wait out a multi-minute turn for an ack.
    */
   async handleWatchChat(text: string): Promise<void> {
     const key = this.router.ownerSessionKey();
@@ -1593,14 +1579,14 @@ export class Agent {
   }
 
   /**
-   * DM the configured OWNER (no agent query); never falls back to another
+   * DM the configured owner (no model call); never falls back to another
    * private chat. Resolves false when nothing was sent.
    */
   async notifyOwner(text: OwnerText): Promise<boolean> {
     return this.ownerNotices.notifyOwner(text);
   }
 
-  /** Send a direct notification to the user's DM channel (no agent query) */
+  /** Message the owner with no model call. With no owner configured, the first private session gets it; never a group. */
   async sendNotification(text: OwnerText): Promise<void> {
     return this.ownerNotices.sendNotification(text);
   }
@@ -1611,17 +1597,17 @@ export class Agent {
     this.usageLedger.markStarted();
     // Before a session of this run reports its own.
     const mcpServersSeen = seenMcpServerNames(mcpConnectionStatusPath(config.tomoHome));
-    // Snapshot what the PREVIOUS run left BEFORE any channel starts ingesting:
+    // Snapshot what the previous run left before any channel starts ingesting:
     // a message accepted while another channel is still starting is already
     // dispatched by live ingress, and replaying it too would run it twice (or
     // misread its fresh turn as interrupted).
     const recovered = this.inbox?.pending() ?? [];
     // Open (check, migrate, import the old notes file into) the database now,
-    // not at the first note: a damaged file is found and moved aside at start,
-    // and the owner hears about it below rather than at some later turn.
+    // not at the first note: damage is found at start, and the owner hears
+    // about it below rather than at some later turn.
     this.sessions.preparePendingNotes();
     try {
-      // Sub-session restart recovery runs BEFORE any channel ingests, so no
+      // Sub-session restart recovery runs before any channel ingests, so no
       // input can reach a task recovery has not looked at yet. It schedules
       // nothing: dispatch opens with start() below, after the inbox replay.
       this.subsessions?.recoverAtStartup();
@@ -1675,15 +1661,12 @@ export class Agent {
     this.maintenance.start(this.sessions, this.mcpOAuthManager, (id) => this.liveSessionManager.keyForSdkSession(id) !== undefined);
     log.info("Tomo is running");
 
-    // Check for restart reason and notify via continuity-style message.
-    // An attributed reason (the restart was initiated from a session — its
-    // key rides in the reason file, stamped from TOMO_SESSION_KEY) routes to
-    // that session and ONLY that session: the reason is its resume-context,
-    // and delivering it anywhere else leaks that session's context across
-    // session boundaries (worst case DM→group) and reads to the receiver as
-    // its own pending work. Unattributed reasons (auto-update, a human in a
-    // terminal, pre-upgrade plain-text files) keep the legacy delivery to
-    // the blessed continuity session.
+    // A restart reason attributed to a session (its key rides in the reason
+    // file, stamped from TOMO_SESSION_KEY) goes to that session only: it is
+    // that session's resume context, and anywhere else it would leak across
+    // session boundaries (worst case DM to group) and read as the receiver's
+    // own pending work. An unattributed reason (auto-update, a human in a
+    // terminal, an old plain-text file) goes to the continuity session.
     const restart = consumeRestartReasonFile(RESTART_REASON_FILE);
     if (restart) {
       const { reason, sessionKey } = restart;
@@ -1699,26 +1682,23 @@ export class Agent {
   /**
    * Shut down in five phases, ordered by what each one can lose.
    *
-   * 1. `closeIngestion()` on every channel — synchronous, no I/O, so the whole
-   *    fleet's inbound door is shut within one turn of the event loop. This
-   *    bounds the set of messages we owe the user.
-   * 2. `quiesce()` — let work already INSIDE a channel's parse path finish
+   * 1. `closeIngestion()` on every channel: synchronous, no I/O, so every
+   *    inbound door is shut within one turn of the event loop. This bounds
+   *    the set of messages owed an answer.
+   * 2. `quiesce()`: let work already inside a channel's parse path finish
    *    landing in the batcher. A row refused at this stage would be lost, not
    *    replayed: imsg may be seconds into attachment loading, and Telegram has
    *    already told the server it has the update.
-   * 3. Drain the batcher into the transcript. Durable, and now working against
-   *    a set that cannot grow.
+   * 3. Drain the batcher into the transcript, against a set that cannot grow.
    * 4. Stop the manager: reject in-flight turns and let them flush the blocks
-   *    they delivered. Also durable.
-   * 5. Only now, physical channel teardown — the slow, fallible part.
+   *    they delivered.
+   * 5. Only now, channel teardown: the slow, fallible part.
    *
-   * The order of 4 and 5 is the whole point of the split. Tearing a channel
-   * down first meant the manager drained into a dead channel, so blocks
-   * produced during shutdown were recorded `[delivery failed]` for messages
-   * that would otherwise have shipped. And awaiting teardown BEFORE the drain
-   * staked every durable write on grammY's final `getUpdates`, which carries a
-   * 500 s default client timeout — one stalled network call and nothing was
-   * recorded at all.
+   * 4 must come before 5. Tearing a channel down first would drain the
+   * manager into a dead channel, recording `[delivery failed]` for blocks that
+   * would have shipped; awaiting teardown before the drain would stake every
+   * durable write on grammY's final `getUpdates` (500 s default client
+   * timeout).
    *
    * Hence the nested `finally`s: the recording and the manager stop run even
    * if quiesce fails, and teardown runs even if they do. Both awaits are
@@ -1726,9 +1706,9 @@ export class Agent {
    */
   async stop(): Promise<void> {
     log.info("Shutting down");
-    // Set BEFORE anything awaits: turns are still draining, and each one that
+    // Set before anything awaits: turns are still draining, and each one that
     // ends runs the deferred-restart check. From here on a restart request is
-    // dropped rather than honoured, so `tomo stop` cannot be reversed by one.
+    // dropped, so `tomo stop` cannot be reversed by one.
     this.stopping = true;
     this.subsessionWiring.stopService();
     this.wakes.stop();
@@ -1751,8 +1731,8 @@ export class Agent {
       try {
         ch.closeIngestion();
       } catch (err) {
-        // Contractually I/O-free, so this is a bug rather than a failure mode
-        // — but one channel must not keep the others ingesting.
+        // I/O-free by contract, so this is a bug; still, one channel must not
+        // keep the others ingesting.
         log.error({ err, channel: ch.name }, "Channel closeIngestion threw");
       }
     }
@@ -1769,17 +1749,16 @@ export class Agent {
       );
     } finally {
       try {
-        // The batcher is guaranteed not to grow again. These are messages the
-        // user has already sent and we are choosing not to answer; the
-        // transcript record is what keeps that a visible non-answer instead of
-        // a silent drop.
+        // The batcher cannot grow any more. These messages were sent and will
+        // not be answered; the transcript record makes that a visible
+        // non-answer, not a silent drop.
         this.inboundDispatcher.recordUnprocessedInbound();
 
-        // A rewind still working would otherwise hold its key past shutdown
-        // (turns parked behind it) or publish a fork mid-teardown. Abort it —
-        // it stops between waits and attempts and discards any fork — and
-        // give it a bounded moment to finish. LiveSessionManager.stop()
-        // releases any hold a stalled one still has.
+        // A rewind still working would hold its key past shutdown (turns
+        // parked behind it) or publish a fork mid-teardown. Abort it (it stops
+        // between waits and attempts and discards any fork) and give it a
+        // bounded moment. LiveSessionManager.stop() releases any hold a
+        // stalled one still has.
         await this.rewinds.stop((run) => this.boundedShutdownStep("rewind", REWIND_SHUTDOWN_TIMEOUT_MS, run));
 
         // Closing the live sessions rejects their in-flight turns, and those
@@ -1812,10 +1791,10 @@ export class Agent {
    * Run one shutdown step under a deadline, swallowing failures.
    *
    * Neither a rejection nor a stall may propagate: every caller is on the path
-   * to `process.exit()`, and a shutdown step that hangs is indistinguishable
-   * from a daemon that refuses to die. The timer is cleared on the fast path
-   * so it cannot hold the loop open, and the abandoned work is left running
-   * rather than cancelled — there is no cancellation to hand a channel.
+   * to `process.exit()`, and a step that hangs is a daemon that will not die.
+   * The timer is cleared on the fast path so it cannot hold the loop open; work
+   * past the deadline is left running, as there is no cancellation to hand a
+   * channel.
    */
   private async boundedShutdownStep(label: string, timeoutMs: number, run: () => Promise<unknown>): Promise<void> {
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -1836,12 +1815,12 @@ export class Agent {
   }
 
   /**
-   * Crash-path entry point for {@link recordUnprocessedInbound}.
+   * Crash-path entry point for `InboundDispatcher.recordUnprocessedInbound`.
    *
    * Called from the `uncaughtException` handler, where nothing may be awaited
-   * and no channel may be trusted. This one step is worth taking anyway: it is
-   * a synchronous append to the local transcript, and it is what stops a crash
-   * turning an already-received message into a silent non-answer (#294).
+   * and no channel may be trusted. This step is a synchronous append to the
+   * local transcript, and it stops a crash turning an already-received
+   * message into a silent non-answer.
    */
   recordUnprocessedInboundOnCrash(): void {
     this.inboundDispatcher.recordUnprocessedInbound();

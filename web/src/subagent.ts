@@ -231,18 +231,18 @@ export async function followStep(io: {
 
 /**
  * What the transcript shows: assistant text (and messages sent to the
- * subagent) always in full; a single tool
- * call as its own row; a run of two or more consecutive tool calls folded
- * into one group, keyed by its first tool_use id (stable while the run grows,
- * so an open/closed choice survives incremental updates). Thinking is a step
- * like a call: it does not break a run, and folds into the group with the
- * calls around it (`steps`, in order; `tools` stays the calls alone). A run
- * with fewer than two calls shows its rows as they are.
+ * subagent) always in full; a single tool call as its own row; a run of two or
+ * more consecutive tool calls folded into one group, keyed by its first
+ * tool_use id (stable while the run grows, so an open/closed choice survives
+ * incremental updates). Thinking is a step like a call: it does not break a
+ * run, and folds into the group with the calls around it (`steps`, in order;
+ * `tools` stays the calls alone). A run with fewer than two calls shows its
+ * rows as they are.
  *
- * Per TURN (up to a message sent to the subagent; the chat calls this once
+ * Per turn (up to a message sent to the subagent; the chat calls this once
  * per turn), two more blocks:
- * - `todos`: the agent's todo list as the turn's LAST successful TodoWrite
- *   left it — one block however many calls rewrote it, standing where the
+ * - `todos`: the agent's todo list as the turn's last successful TodoWrite
+ *   left it: one block however many calls rewrote it, standing where the
  *   first one was made (so it does not move while the turn runs). TodoWrite
  *   calls are not steps: they neither join nor split a run.
  * - `sources`: the pages the turn used (sourcesOf), one block right after the
@@ -260,7 +260,7 @@ export type ViewBlock =
   | { kind: "card"; key: string; rows: ToolRow[] }
   | { kind: "todos"; key: string; row: TodosRow }
   | { kind: "sources"; key: string; sources: WebSource[] }
-  /** A turn's blocks from its seventh card on, folded under "N more activities" (`cards`: how many cards are in it). */
+  /** A turn's blocks past its first MAX_TURN_CARDS cards, folded under "N more activities" (`cards`: how many cards are in it). */
   | { kind: "more"; key: string; cards: number; blocks: ViewBlock[] };
 
 export function groupRows(rows: ViewRow[]): ViewBlock[] {
@@ -285,7 +285,6 @@ export function groupRows(rows: ViewRow[]): ViewBlock[] {
       const first = turn.tools.find((tool) => sourcesOf([tool]).length)!;
       blocks.splice(turn.afterTools, 0, { kind: "sources", key: `sources:${first.toolUseId}`, sources });
     }
-    // Past MAX_TURN_CARDS cards, the rest of the turn (cards and lines, in order) folds into one row.
     const cardsAt = blocks.flatMap((block, i) => i >= turn.start && block.kind === "card" ? [i] : []);
     if (cardsAt.length > MAX_TURN_CARDS) {
       const from = cardsAt[MAX_TURN_CARDS];
@@ -380,7 +379,7 @@ function kindText(kind: ToolKind, count: number): string {
   }
 }
 
-/** "Ran 5 commands, read 3 files, edited a file, fed the pet" — by what the calls did, in order of first use. */
+/** "Ran 5 commands, read 3 files, edited a file, fed the pet": by what the calls did, in order of first use. */
 export function groupSummary(tools: ToolRow[]): string {
   const counts = new Map<string, { n: number; text: (count: number) => string }>();
   for (const tool of tools) {

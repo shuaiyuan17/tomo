@@ -90,7 +90,6 @@ export class ContinuityRunner {
     log.info("Continuity runner stopped");
   }
 
-  /** Watch for manual trigger file */
   private watchTrigger(): void {
     const triggerFile = join(this.triggerDir, "continuity.trigger");
     try {

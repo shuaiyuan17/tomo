@@ -29,20 +29,19 @@ cronCommand
       }
       staleAfterMs = parsedStale;
     }
-    // Same refusal the MCP tool makes, through the same function. A schedule
-    // with no future occurrence would be stored enabled with `nextRunAt: null`
-    // and never fire, and "Next run: never" under a "Created job" line is not
-    // a no. An expression croner cannot parse at all is one line here too —
-    // it used to come out as a raw croner stack trace at whoever typed it.
+    // The MCP tool's refusal, through the same function. A schedule with no
+    // future occurrence would be stored enabled with `nextRunAt: null` and
+    // never fire. An expression croner cannot parse is one line too, not a
+    // stack trace (see cronAddRefusal).
     const parsed = parseCreatableSchedule(opts.schedule);
     if (parsed.kind !== "ok") {
       console.error(cronAddRefusal(opts.schedule, parsed));
       process.exit(1);
     }
     const schedule = parsed.schedule;
-    // Pass opts.once through as-is (undefined when not provided). The store
-    // defaults deleteAfterRun=true for "at" schedules, false otherwise — so
-    // one-time schedules ("in 20m", "2026-05-01", etc.) auto-clean after firing.
+    // opts.once passes through as is (undefined when not given): the store
+    // defaults deleteAfterRun to true for "at" schedules, false otherwise, so
+    // one-time schedules ("in 20m", "2026-05-01") clean up after firing.
     const job = store.add({
       name: opts.name,
       schedule,
@@ -112,8 +111,8 @@ cronCommand
       process.exit(1);
     }
     if (job === "unschedulable") {
-      // Enabling would leave `enabled: true, nextRunAt: null` — a job this
-      // command would report as enabled and the scan would never pick up.
+      // Enabling would leave `enabled: true, nextRunAt: null`: reported as
+      // enabled, never picked up by the scan.
       const existing = store.get(id)!;
       console.error(
         `Cannot enable job ${id}: ${unschedulableReason(existing.schedule, Date.now())}, ` +
@@ -152,7 +151,7 @@ cronCommand
   .command("disable <id>")
   .description("Disable a task without deleting it")
   .action((id) => withCronStore(() => {
-    // Disabling never refuses — the sentinel is only reachable when enabling.
+    // Disabling never refuses: the sentinel is only reachable when enabling.
     const job = store.setEnabled(id, false);
     if (!job || job === "unschedulable") {
       console.error(`Job ${id} not found`);

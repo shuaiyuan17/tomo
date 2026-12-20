@@ -15,7 +15,7 @@ const FRAME_QUALITY = 60;
  * say why there is no current picture, so a stale or wallpaper-only image is
  * never presented as the live screen. `unconfirmed` means the lock state
  * could not be established (the check failed, timed out or was incomplete):
- * nothing is captured then — fail closed.
+ * nothing is captured then (fail closed).
  */
 type ScreenStatus = "live" | "locked" | "away" | "unconfirmed" | "unavailable" | "too_large";
 export interface ScreenFrame { status: ScreenStatus; capturedAt: number; jpeg?: Buffer }
@@ -96,7 +96,7 @@ export class ScreenLoop {
 class UnconfirmedScreenError extends Error {}
 
 /**
- * The lock state of THIS process's own login session, from
+ * The lock state of this process's own login session, from
  * `CGSessionCopyCurrentDictionary`. Using our own session (not the first
  * entry of a list of sessions) means another user's session can never be
  * mistaken for ours. Fail closed: anything incomplete is `unknown`.
@@ -158,7 +158,7 @@ export function parseShot(stdout: string): ScreenShot {
  * The real source on macOS: one `osascript -l JavaScript` run per frame,
  * bounded in time (a hung helper is killed and reads as unconfirmed) and in
  * output size. The picture exists only in the helper's memory, its stdout
- * pipe and this process's memory — never in a file.
+ * pipe and this process's memory, never in a file.
  *
  * Limitation: without Screen Recording permission macOS still returns an
  * image, showing only the desktop picture; that cannot be told apart cheaply

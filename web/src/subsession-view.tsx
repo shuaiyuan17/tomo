@@ -55,9 +55,10 @@ type Status = "loading" | "ready" | "gone" | "error";
  *
  * Until anything has been said, the view leads with what the task is doing
  * (its plan, decisions and updates) under the brief, at full size. Once there
- * is a message or a report, that folds into one line under the brief, above the chat (the step
- * it is on), which opens it again. A task that had finished when it was
- * opened leads with its report, above the brief, and the view opens there.
+ * is a message or a report, that folds into one line (the step it is on)
+ * between the brief and the chat, which opens it again. A task that had
+ * finished when it was opened leads with its report, above the brief, and the
+ * view opens there.
  */
 export function SubsessionView({ summary, revision, onBack, send, done, work }: { summary: WebSubsession; revision: number; onBack: () => void; send?: SubsessionSend; done?: SubsessionDone;
   /** Its own subagents and background commands, as the rail draws them (TasksPanel's SubsessionWork); absent when it has none. */
@@ -82,14 +83,12 @@ export function SubsessionView({ summary, revision, onBack, send, done, work }: 
       });
     return () => { controller.abort(); clearTimeout(timer); };
   }, [id, revision, reload]);
-  // The task as Done (or a message to it, which answers the ask too) returned it, while the list still shows the ask it cleared: the list can lag (coalesced),
-  // or no longer carry the task at all (an old one leaves it once it no longer needs the owner), and the rail
-  // then keeps the summary it was opened with. A list showing anything else wins: a newer report, or the same
-  // one asking again (the main conversation put it back, which is newer activity than Done answered with).
+  // The task as Done (or a message to it, which answers the ask too) returned it, while the list still shows
+  // the ask it cleared: the list can lag (coalesced), or no longer carry the task (an old one leaves it once it
+  // no longer needs the owner) so the rail keeps the summary it was opened with. A list showing anything else
+  // wins: a newer report, or the same one asking again (the main conversation put it back, newer activity).
   const [marked, setMarked] = useState<{ task: WebSubsession; report: number }>();
   const current = marked && summary.ownerAction !== undefined && summary.reportSeq === marked.report && summary.lastActivityAt <= marked.task.lastActivityAt ? marked.task : summary;
-  // What the list says now wins over the last detail read (it is the newer of the two).
-  // `background` is dropped, not set false, when it ends: take it from the list alone.
   const shown = withListBackground(detail, current);
   const state = subsessionState(shown);
   // Not before the conversation has been read: a message must have somewhere to show.
@@ -112,8 +111,8 @@ export function SubsessionView({ summary, revision, onBack, send, done, work }: 
     });
   };
   // Which report leads is settled when the view is opened, so nothing changes place under the reader: the report
-  // of a task that was already finished is read first, at the top. A report that arrives while the view is open
-  // (the task finishes, or finishes again) stays at the end of what was said, where it arrives, and leads the next time.
+  // of a task that was already finished is read first, at the top. One that arrives while the view is open stays
+  // at the end of what was said, where it arrives, and leads the next time.
   const [led, setLed] = useState<{ report: string | undefined }>();
   if (detail && led === undefined) setLed({ report: shown.status === "finished" ? detail.report : undefined });
   const reportFirst = led?.report !== undefined && detail?.report === led.report;
@@ -150,7 +149,7 @@ export function SubsessionView({ summary, revision, onBack, send, done, work }: 
       <p className="m-0 mt-0.5 tracking-[0.02em] text-[11px] text-muted-foreground [overflow-wrap:anywhere]" data-testid="subsession-state">
         {isWorkingState(state) ? <span className="shimmer">{subsessionStateLabel(shown)}</span> : <span className={cn(asksOwner(state) && "font-medium text-foreground/80")}>{subsessionStateLabel(shown)}</span>}
         {reason ? <> · <span data-testid="subsession-reason">{reason}</span></> : null}
-        {/* How full its context window was when its last turn ended: the detail's once read, so one opened after it left the list is not stale. */}
+        {/* How full its context window was when its last turn ended (see shownContext). */}
         {context ? <> · <span data-testid="subsession-context" data-high={contextIsHigh(context) ? "" : undefined}
           className={cn("tabular-nums", contextIsHigh(context) && "font-medium text-warn")}>{t("subsession.context.reading", { reading: context.text })}</span></> : null}</p>
       <PullRequestRow list={(detail ?? current).pullRequests} />
@@ -260,7 +259,7 @@ export function Updates({ updates, compactions, roomy }: { updates?: WebSubsessi
   </section>;
 }
 
-/** True while `el` overflows its clamped box (measures after layout and on width changes). */
+/** Whether the box `ref` goes on overflows its clamp (measured after layout and on width changes). */
 function useClampedOverflow(text: string, open: boolean) {
   const ref = useRef<HTMLDivElement>(null);
   const [long, setLong] = useState(() => text.split("\n").length > 3 || text.length > 180);
@@ -337,8 +336,8 @@ function SummaryMark({ look }: { look: ProgressSummary["look"] }) {
  * The brief and the conversation. `overview`: what the task is doing, shown at
  * full size after the brief while nothing has been said. `fold`: the same,
  * folded into one line, between the brief and the conversation once something
- * has been said. `follow`: keep to the
- * end as lines arrive (the chat leads); otherwise it opens at the top.
+ * has been said. `follow`: keep to the end as lines arrive (the chat leads);
+ * otherwise it opens at the top.
  */
 export function Chat({ rows, status, id, onRetry, overview, fold, follow }: { rows: SubsessionChatRow[]; status: Status; id: string; onRetry: (message: PendingSubsessionMessage) => void; overview?: ReactNode; fold?: ReactNode; follow: boolean }) {
   const { t } = useTranslation("tasks");
@@ -399,8 +398,6 @@ function TaskMessage({ id, text, at, tag }: { id: string; text: string; at: numb
 function PendingBubble({ message, onRetry }: { message: PendingSubsessionMessage; onRetry: () => void }) {
   const { t } = useTranslation("tasks");
   const failed = message.state === "failed";
-  // An ended or missing task is final. Anything else may pass (the table or the task's inbox recovers, the network may
-  // not have delivered it): it is sent again with the same id, which the task drops if it already has it.
   const retry = failed && canRetrySend(message.error);
   return <div data-from="owner" data-pending={message.state} className="flex flex-col items-end">
     <div className={cn(bubble, "opacity-70")}><Text breaks>{message.text}</Text></div>
@@ -450,7 +447,7 @@ function SubsessionComposer({ id, writable, ended, onSend }: { id: string; writa
   const input = useRef<HTMLTextAreaElement>(null);
   useLayoutEffect(() => { fitSubsessionComposer(input.current); }, [draft]);
   // A width change (the rail dragged, the view hidden under a task and shown again) re-wraps the
-  // text: measure again, as the chat's composer does. Our own height change is not one.
+  // text: measure again, as the chat's composer does. Its own height change is not one.
   useEffect(() => {
     const element = input.current;
     if (!element || typeof ResizeObserver === "undefined") return;

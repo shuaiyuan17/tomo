@@ -60,9 +60,9 @@ export function checkImessageOwnerHandle(raw: string): ImessageHandleCheck {
     };
   }
   if (digits.length === 11 && digits.startsWith("1")) {
-    // Ambiguous: a NANP number with its country code, OR an 11-digit
-    // national number elsewhere (a Chinese mobile "150 1234 5678"). Never
-    // assume — guessing wrong hands owner access to a stranger.
+    // Ambiguous: a NANP number with its country code, or an 11-digit national
+    // number elsewhere (a Chinese mobile "150 1234 5678"). Never assume:
+    // guessing wrong hands owner access to a stranger.
     return {
       kind: "confirm",
       handle: `+${digits}`,
@@ -86,9 +86,8 @@ export function checkTelegramUserId(raw: string): { kind: "ok"; id: string } | {
 }
 
 /**
- * The owner's session id, from the name they gave. First word, lowercased —
- * the rule `tomo init` has always used, so re-running setup derives the same
- * key — falling back to "owner".
+ * The owner's session id, from the name they gave: the first word, lowercased
+ * (so re-running setup derives the same key), falling back to "owner".
  */
 export function deriveOwnerName(userName: string): string {
   // Only [a-z0-9_-]: the session key `dm:<name>` must be canonical, or the
@@ -124,10 +123,10 @@ export type OwnerHandlePromptResult =
   | { kind: "cancelled" };
 
 /**
- * Ask for the owner's iMessage handle(s) — comma-separated — until every entry
- * is valid, or the user EXPLICITLY confirms going without (a blank answer
- * alone is not enough: with no handle every iMessage DM is ignored, and that
- * must be a choice).
+ * Ask for the owner's iMessage handles, comma-separated, until every entry is
+ * valid, or the user explicitly confirms going without (a blank answer alone
+ * is not enough: with no handle every iMessage DM is ignored, and that must be
+ * a choice).
  */
 export async function promptImessageOwnerHandles(prompts: PromptPort): Promise<OwnerHandlePromptResult> {
   for (;;) {
@@ -232,10 +231,10 @@ function writeOwner(cfg: RawConfig, owner: OwnerConfig): void {
 }
 
 /**
- * Make sure the file has an `owner` block, and return it. An owner the
- * daemon already derives from legacy `identities` is written out as-is (same
- * name, so the same session); `identities` itself is left in place — only the
- * explicit Convert action removes it. With no owner at all, `name` is used.
+ * Make sure the file has an `owner` block, and return it. An owner the daemon
+ * already derives from legacy `identities` is written out as is (same name, so
+ * the same session); `identities` itself stays: only the explicit Convert
+ * action removes it. With no owner at all, `name` is used.
  */
 export function ensureOwnerBlock(cfg: RawConfig, name: string): OwnerConfig {
   const { owner } = currentOwner(cfg);
@@ -269,7 +268,7 @@ export function setOwnerDisplayName(cfg: RawConfig, displayName: string): OwnerC
 }
 
 /**
- * Convert legacy `identities` into an `owner` block — config only, nothing
+ * Convert legacy `identities` into an `owner` block: config only, nothing
  * under the data dir changes. The owner is exactly the one the daemon already
  * uses (`web.ownerIdentity`, else the first identity), so the session key does
  * not move. Returns the other identities' `dm:` keys, whose sessions are left

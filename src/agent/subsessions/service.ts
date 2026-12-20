@@ -47,9 +47,10 @@ const STOP_TIMEOUT_MS = 30_000;
 const SWEEP_INTERVAL_MS = 60 * 60 * 1000;
 /**
  * While Tomo runs, how often tasks waiting on their check-back are looked at:
- * a job can go away mid-run (a one-shot disabled after an interrupt, after
- * its retries ran out, or skipped as too late, a bad interval held disabled, a job removed by hand),
- * and nothing else would wake the task before the next restart.
+ * a job can go away mid-run (a one-shot disabled after an interrupt, after its
+ * retries ran out, or skipped as too late; a bad interval held disabled; a job
+ * removed by hand), and nothing else would wake the task before the next
+ * restart.
  */
 export const EXTERNAL_WAIT_CHECK_MS = 5 * 60_000;
 const MAX_TURNS_WITHOUT_PROGRESS = 3;
@@ -70,8 +71,8 @@ export const ACTIVE_HEARTBEAT_MS = 60_000;
  * here with a small host object and reached through the methods below.
  *
  * Every status change goes through `store.transition` (see state-machine.ts).
- * Runtime facts — which task has a driver running, tool calls seen in the
- * current turn, whether a "continue" is owed — live here in memory and are
+ * Runtime facts (which task has a driver running, tool calls seen in the
+ * current turn, whether a "continue" is owed) live here in memory and are
  * never persisted: after a restart, the persisted lifecycle plus
  * `resumeNeeded` is all that is needed.
  */
@@ -267,12 +268,10 @@ export class SubsessionService {
     this.taskBackends = new TaskBackends(deps, { safeGet: (id) => this.safeGet(id), modelOf: (record) => this.modelOf(record) });
   }
 
-  /** The backend a task's turns run on (TaskBackends.backendFor). */
   private backendFor(record: TaskRef): TaskBackend {
     return this.taskBackends.backendFor(record);
   }
 
-  /** What the task's backend is like (see BackendTraits). */
   private traitsOf(record: TaskRef): BackendTraits {
     return this.backendFor(record).traits;
   }
@@ -339,7 +338,7 @@ export class SubsessionService {
     }
   }
 
-  /** The model recorded for a task key, if any. */
+  /** The model a task key runs on: its record's, else `subsessions.defaultModel`. */
   modelFor(key: string): string | undefined {
     return this.modelOf(this.safeByKey(key));
   }
@@ -670,7 +669,7 @@ export class SubsessionService {
   // ---------------------------------------------------------------------
 
   /**
-   * THE one place autonomous work gets a slot: a queued task (new, woken by
+   * The one place autonomous work gets a slot: a queued task (new, woken by
    * cron, or resuming after a restart) becomes active while fewer than
    * maxRunning are. Owner input never waits here.
    */
@@ -727,7 +726,7 @@ export class SubsessionService {
     }
   }
 
-  /** queued → active and run. `/s <id> start` (Phase 1b) calls this past the slot cap. */
+  /** queued → active and run, past the slot cap (`/s <id> start`, the owner's word). */
   startTask(id: string, reason: string): boolean {
     return this.startQueued(id, reason, true, true);
   }
@@ -779,7 +778,7 @@ export class SubsessionService {
    * May the task run a turn now, on its own history? A turn on a key with no
    * live session resumes the SDK session the registry links. While the
    * registry cannot be read, that link is unknown (a fresh process holds an
-   * empty last-good state), and a turn would start a NEW conversation: the
+   * empty last-good state), and a turn would start a new conversation: the
    * task is held, and looked at again shortly. Readable, with no link, for a
    * task that completed a turn: its history is gone, and starting over could
    * repeat what it did, so it fails, said plainly. Every dispatch (a start,
@@ -1111,8 +1110,9 @@ export class SubsessionService {
    * then, the owner's own messages included, is kept and goes out with that
    * word. `budgetToldAt` is written once the notice went out: without it
    * nothing raises the cap (see planNextTurn), so after a crash or a failed
-   * notice their next word stops it and tells them again, and a task that is queued or waits on something
-   * external here needs nothing: its next turn finds the cap and stops.
+   * notice their next word stops it and tells them again. A task that is
+   * queued or waits on something external here needs nothing: its next turn
+   * finds the cap and stops.
    */
   private pauseAtBudget(id: string, budget: { spentCents: number; capCents: number }): void {
     const record = this.safeGet(id);
@@ -1143,7 +1143,7 @@ export class SubsessionService {
 
   /**
    * The owner wrote and the task answered nothing through its tools: what it
-   * wrote as text goes out once, through the same prefixed path, BEFORE the
+   * wrote as text goes out once, through the same prefixed path, before the
    * turn's result is written. If the send fails, nothing is kept aside: the
    * owner's input stays on the record (marked as possibly seen, like any
    * input of a turn that did not complete) and the next turn answers again.
@@ -1275,7 +1275,7 @@ export class SubsessionService {
       return true;
     }
     // Still active, so it owes a continue until a transition out of active is
-    // WRITTEN. Marked before anything below writes: a pause, a wait or the
+    // written. Marked before anything below writes: a pause, a wait or the
     // progress count that throws leaves the task with a turn owed, never
     // active with no driver and nothing planned.
     this.continueOwed.add(id);
@@ -1396,7 +1396,6 @@ export class SubsessionService {
   /** Does the scope have unseen words the owner wrote to one of its tasks (what a mirror turn is for)? */
   hasUnseenOwnerWords(scope: string): boolean { return this.mirror.hasUnseenOwnerWords(scope); }
 
-  /** Does the scope have conversation it has not seen? */
   hasUnseenMirror(scope: string): boolean { return this.mirror.hasUnseenMirror(scope); }
 
   /** The turn that carried a mirror note completed: those lines are seen. */
@@ -1409,7 +1408,7 @@ export class SubsessionService {
   // Transitions
   // ---------------------------------------------------------------------
 
-  /** Every status change: the store's compare-and-set, then a question handed to the main session that it ended is withdrawn. */
+  /** Every status change: the store's compare-and-set, then what follows it (see transitionThen). */
   private transition(id: string, event: SubsessionEvent, opts: TransitionOptions = {}): TransitionOutcome {
     const { outcome, after } = this.transitionThen(id, event, opts);
     after();

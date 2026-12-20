@@ -36,7 +36,7 @@ export interface TaskBoardOptions {
   now?: () => number;
   retainMs?: number;
   /**
-   * Called ONCE per send (see `publish`) to take one snapshot of who may see
+   * Called once per send (see `publish`) to take one snapshot of who may see
    * what; the function it returns routes each stored slot (e.g. a session
    * key) to its browser session id, or undefined while hidden. Every slot in
    * one send is routed by the same snapshot, so a rule change mid-send cannot
@@ -50,7 +50,7 @@ export interface TaskBoardOptions {
 
 /**
  * The daemon-side state behind the web "working now" panel: each visible
- * session's live tasks (REPLACE, from the `tasks` watch event) plus tasks that
+ * session's live tasks (each `tasks` watch event replaces them) plus tasks that
  * ended within the retention window. Runs in the daemon so a browser that
  * connects late still sees what just finished. Publishes one session's full
  * list whenever it changes.
@@ -64,7 +64,7 @@ export class TaskBoard {
   private shownSlots = new Map<string, Map<string, string>>();
   /** tool_use id per slot and task (never published; used to read a shell's full command). */
   private toolUses = new Map<string, Map<string, string>>();
-  /** Models learned per slot and task (kept across REPLACE updates). */
+  /** Models learned per slot and task (kept when an update replaces the live tasks). */
   private models = new Map<string, Map<string, string>>();
   /**
    * Per slot: tasks that ended, kept past the panel's retention window (up to
@@ -107,8 +107,8 @@ export class TaskBoard {
   /**
    * A task the browser can see right now, by its browser session id: exactly
    * the set the last `publish` sent (expiry, the owner rule and the capacity
-   * share all applied) — re-run first, so it is current. Returns the slot it
-   * is stored under. Nothing the panel does not show can be opened.
+   * share all applied), re-run first so it is current. Returns the slot it is
+   * stored under. Nothing the panel does not show can be opened.
    */
   locate(sessionId: string, taskId: string): { slot: string; task: WebTask } | undefined {
     this.publish();
@@ -271,9 +271,9 @@ export class TaskBoard {
   }
 
   /**
-   * THE GATE. Every send to the browser — after an event, a capacity change,
-   * the retention timer, an owner-key re-check, or a reconnect snapshot —
-   * goes through here, and nowhere else calls `send`.
+   * The gate: every send to the browser (after an event, a capacity change,
+   * the retention timer, an owner-key re-check, or a reconnect snapshot) goes
+   * through here, and nowhere else calls `send`.
    *
    * It expires ended tasks, routes each stored slot once, now, and shares
    * the board's capacity among the slots the browser may see only: running
@@ -425,7 +425,6 @@ export function settledTimes(tasks: ReadonlyMap<string, WebTask>): Map<string, n
   const children = new Map<string, WebTask[]>();
   for (const task of tasks.values()) {
     const parent = task.parentTaskId;
-    // Watchers (ambient) do not hold their parent: the rail does not show them as its work by default.
     if (parent && parent !== task.taskId && tasks.has(parent) && !task.ambient) children.set(parent, [...(children.get(parent) ?? []), task]);
   }
   const result = new Map<string, number | undefined>();

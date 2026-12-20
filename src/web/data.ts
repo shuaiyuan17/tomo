@@ -83,9 +83,9 @@ export interface WebDataOptions {
  * Which session key the browser shows as the owner conversation: the
  * canonical `dm:<owner>` key when it exists; otherwise a single legacy
  * per-channel DM key bound to the owner; none when several legacy keys match
- * (ambiguous). Everything that exposes owner-session data to the browser —
- * the catalog here and the task panel in channels/web.ts — must use this one
- * rule, or a session the catalog hides could leak through another path.
+ * (ambiguous). Everything that exposes owner-session data to the browser (the
+ * catalog here, the task panel in channels/web.ts) must use this one rule, or
+ * a session the catalog hides could leak through another path.
  */
 export function selectOwnerSessionKey(owner: OwnerConfig | undefined, keys: readonly string[]): string | undefined {
   if (!owner) return undefined;
@@ -98,15 +98,14 @@ export function selectOwnerSessionKey(owner: OwnerConfig | undefined, keys: read
 }
 
 /**
- * The active registry keys, re-read only when the registry FILE changed.
- *
- * The web task gate asks for the owner key once a second while a DM task is
- * on the board, and a fresh `readSnapshot` is a whole read and JSON parse of
- * `_sessions.json` each time. Keyed on inode, size, mtime and ctime (ns): the
- * registry is published by atomic rename, so every write is a new inode, and
- * a permission change moves ctime — so a change is still seen by the very
- * next call, exactly as with no cache. Only a successful read is remembered;
- * a missing or unreadable file goes the uncached way every time (fails closed).
+ * The active registry keys, re-read only when the registry file changed. The
+ * web task gate asks for the owner key once a second while a DM task is on
+ * the board, and each `readSnapshot` reads and parses `_sessions.json` whole.
+ * Keyed on inode, size, mtime and ctime (ns): the registry is published by
+ * atomic rename (a new inode per write) and a permission change moves ctime,
+ * so the very next call sees any change, as with no cache. Only a successful
+ * read is remembered; a missing or unreadable file is read uncached every
+ * time (fails closed).
  */
 function registryKeysReader(options: WebDataOptions): () => string[] {
   const file = SessionStore.registryFile(options.sessionsDir);
@@ -126,9 +125,9 @@ function registryKeysReader(options: WebDataOptions): () => string[] {
 }
 
 /**
- * Reads the owner key from the session registry on every call — re-parsed
- * only when the file changed (see registryKeysReader), so a registry change
- * is still honoured by the very next task event (fails closed).
+ * The owner key, from the session registry on every call (parsed again only
+ * when the file changed, see registryKeysReader), so the very next task event
+ * honours a registry change (fails closed).
  */
 export function ownerSessionKeyReader(options: WebDataOptions): () => string | undefined {
   const keys = registryKeysReader(options);
@@ -182,9 +181,9 @@ export function imageSessionKeys(key: string, owner: OwnerConfig | undefined, is
   if (isOwnerSession && owner) {
     for (const id of ownerBindings(owner, "telegram")) keys.push(`telegram_${id}`);
     // A chat GUID can carry the handle in any of its written forms; the
-    // binding is reduced with the shared normaliser (#480) and each form it
-    // stands for is tried: +E.164, bare digits, tel: URI; emails as written
-    // and lowercased.
+    // binding is reduced with the shared normaliser and each form it stands
+    // for is tried: +E.164, bare digits, tel: URI; emails as written and
+    // lowercased.
     for (const handle of ownerBindings(owner, "imessage")) {
       const normal = normalizeImessageHandle(handle);
       const forms = new Set([handle, normal, ...(normal.startsWith("+") ? [normal.slice(1), `tel:${normal}`] : [])]);
@@ -195,8 +194,8 @@ export function imageSessionKeys(key: string, owner: OwnerConfig | undefined, is
 }
 
 /**
- * Paths named by the image/sticker markers at the START of a message — where
- * the channel layer puts them (other markers may come first) — capped at
+ * Paths named by the image/sticker markers at the start of a message, where
+ * the channel layer puts them (other markers may come first), capped at
  * MAX_MESSAGE_IMAGES. See channels/imageStore.ts.
  */
 export function imagePaths(content: string): string[] {
@@ -216,7 +215,7 @@ export const MAX_ATTACHMENT_BYTES = MAX_STORED_FILE_BYTES;
 const ATTACHMENT_ROOTS = ["incoming-files", "incoming-documents"];
 
 /**
- * Paths named by the file and document markers at the START of a message
+ * Paths named by the file and document markers at the start of a message
  * (see channels/fileStore.ts `formatFileMarker`, documentStore.ts
  * `formatDocumentMarker`), capped at MAX_MESSAGE_FILES. A file notice reads
  * `<name> (<type>, <size>) saved to <path>`, notices joined by "; " and the
@@ -304,9 +303,9 @@ export class WebData {
 
   /**
    * The owner's clock, whose midnights split the Cost page's days: the
-   * owner's people record (public memory only — the web process never reads
-   * memory/private), else this machine's zone. Read per request: a record
-   * edited because he travelled moves the days at once.
+   * owner's people record (public memory only: the web process never reads
+   * memory/private), else this machine's zone. Read per request, so a record
+   * edited after a trip moves the days at once.
    */
   ownerTimeZone(): string {
     return ownerTimeZone(this.options.owner, this.options.workspaceDir);
@@ -519,9 +518,9 @@ export class WebData {
    */
   async mediaFile(id: string, path: string): Promise<{ type: string; bytes: Buffer }> {
     const refuse = () => new WebError(404, "media_not_found");
-    // Named by a served history page — or, in the owner's conversation, one
-    // of the owner's own browser uploads (an interrupted request's bubble
-    // shows them before any history names them).
+    // Named by a served history page or, in the owner's conversation, one of
+    // the owner's own browser uploads (an interrupted request's bubble shows
+    // them before any history names them).
     const catalog = this.catalog();
     const named = this.media.get(id)?.has(path) || (id === catalog.ownerId && isImageFiledFor(basename(path), [WEB_IMAGE_KEY]));
     if (!catalog.keys.has(id) || !named || !this.options.workspaceDir) throw refuse();
@@ -623,7 +622,7 @@ export class WebData {
    * MAX_ATTACHMENT_BYTES, any type (the browser never renders it as served).
    * The caller reads or destroys `stream`, which closes the file.
    *
-   * `pdf`: for the browser's own viewer (the session PDF route) — the same
+   * `pdf`: for the browser's own viewer (the session PDF route): the same
    * gates, and also a `.pdf` name on disk and bytes that start with `%PDF-`
    * (isPdfBytes), or the same 404.
    */
@@ -692,7 +691,7 @@ export class WebData {
     const key = catalog.keys.get(id);
     if (!key) throw new WebError(404, "session_not_found");
     const entry = SessionStore.readSnapshot(this.options.sessionsDir, this.options.sdkSessionsDir).find((e) => e.channelKey === key);
-    // The owner's DM shows its calls whole; a group's keep #464's withholding.
+    // The owner's DM shows its calls whole; a group's withhold what reaches private memory (session-tools.ts).
     const owner = id === catalog.ownerId && !isGroupSessionKey(key);
     try { return await readSessionTools(this.options.sdkSessionsDir, (entry && claudeSessionId(entry)) || undefined, query, { workspaceDir: this.options.workspaceDir, owner }); }
     catch (error) {
@@ -720,14 +719,14 @@ export class WebData {
       const page = await readHistoryPage(this.options, key, cursor);
       // Transcripts keep no structured attachment record, only the channel
       // layer's text marker; a message the owner typed could contain a
-      // look-alike. So only images named at the start of an INBOUND user
+      // look-alike. So only images named at the start of an inbound user
       // message from a messaging channel count, and only files filed under
       // this session's own channel chats (the image store's own naming).
       const allowed = this.media.get(id) ?? new Set<string>();
       const files = this.files.get(id) ?? new Set<string>();
       const filedAs = imageSessionKeys(key, this.options.owner, owner);
       // A picture the agent sent: its MEDIA:/STICKER: tag becomes the id it
-      // was filed under at delivery, or "gone" — the path never goes out.
+      // was filed under at delivery, or "gone". The path never goes out.
       page.messages = page.messages.map((message) => message.role !== "assistant" ? message
         : (({ mediaRef, ...shown }) => ({ ...shown, content: this.outgoing.rewrite(key, [shown.requestId, shown.turnId, mediaRef], shown.content).content }))(message));
       for (const message of page.messages) {

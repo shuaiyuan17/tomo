@@ -12,15 +12,16 @@
  *
  * When the stream ends or fails, events were lost and cannot be asked for
  * again. Every open queue is told (`lost`; not a second time while one is
- * still unread at its tail), in order with its events, and the pump subscribes again after a
- * pause that grows while the stream keeps failing or ending early. What a
+ * still unread at its tail), in order with its events, and the pump
+ * subscribes again after a pause that grows while the stream keeps failing or
+ * ending early. What a
  * session does about it is the session's: one with a turn in flight fails
  * that turn, one without has nothing to fail. A queue can only be opened
  * while the pump is attached, so a prompt is never sent into a stream nobody
  * reads.
  *
  * It also answers the one question nobody else will. A session's tools are
- * permitted by Tomo's plugin, call by call (plugin.ts, NO GATE, NO TOOL);
+ * permitted by Tomo's plugin, call by call (plugin.ts, "No gate, no tool");
  * where the plugin is not in place OpenCode asks instead, and waits. The pump
  * rejects every such question, which fails the tool call and ends the turn,
  * and tells the session `unguarded`.

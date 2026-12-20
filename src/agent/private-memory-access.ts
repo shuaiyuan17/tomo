@@ -8,31 +8,31 @@ import type { ToolCall } from "../runtime/tool-gate.js";
 import { claudeToolCall } from "./claude-tool-call.js";
 
 /*
- * The #464 private-memory predicate for one tool call, in a module free of
- * config and logging so the web process can ask it too (it hides the output
- * of a call that reached memory/private). See private-memory-guard.ts for the
- * full rationale; it re-exports these.
+ * The private-memory predicate for one tool call, in a module free of config
+ * and logging so the web process can ask it too (it hides the output of a
+ * call that reached memory/private). See private-memory-guard.ts for the
+ * rationale; it re-exports these.
  *
  * Each predicate judges a runtime-neutral `ToolCall` (runtime/tool-gate.ts) by
  * its `kind` and normalized fields. The functions that take a Claude tool name
  * and input (`isPrivateMemoryAccess`, `barredSearch`, `isHomeWrite`, ...) are
- * the same predicates behind the Claude adapter (`claudeToolCall`), kept for
- * the callers that hold a Claude call: the web process, the tests.
+ * the same predicates behind the Claude adapter (`claudeToolCall`), for the
+ * callers that hold a Claude call: the web process, the tests.
  *
- * AN EMPTY STRING IS A STRING. The adapter passes `""` through, and each rule
+ * An empty string is a string. The adapter passes `""` through, and each rule
  * here that reads `""` as "not given" (a search's `path`, a pattern) says so
- * with its own truthiness test, as it always has.
+ * with its own truthiness test.
  */
 
 /**
- * The `send_message` tool AS A HOOK SEES IT.
+ * The `send_message` tool as a hook sees it.
  *
  * Spelled out rather than imported from `mcp/internal-server.ts`: that module
  * pulls the whole tool surface (the SDK, zod, the cron store, the people
  * registry) into this file's import graph, and this file is loaded by the
- * permission hooks and unit-tested against a stub config. `tests/permissions.
- * test.ts` asserts this string against the real `TOMO_INTERNAL_MCP_NAME`, so
- * the two cannot drift apart unnoticed.
+ * permission hooks and unit-tested against a stub config.
+ * `tests/summon-private-tools.test.ts` asserts this string against the real
+ * `TOMO_INTERNAL_MCP_NAME`, so the two cannot drift apart.
  */
 export const SEND_MESSAGE_TOOL = "mcp__tomo-internal__send_message";
 
@@ -44,7 +44,7 @@ const SEND_MESSAGE_NAME = "send_message";
  * Is this call `send_message`? By the normalized MCP server and tool, so the
  * rule holds whatever a runtime calls the tool. `name` must be a string: the
  * Claude adapter splits whatever it is handed, and a name that is not a
- * string was never this tool (the guard has always compared with `===`).
+ * string is never this tool.
  */
 export function isSendMessageCall(call: ToolCall): boolean {
   return call.kind === "mcp" && typeof call.name === "string"
@@ -61,24 +61,24 @@ export function messageOf(call: ToolCall): string | undefined {
   return typeof message === "string" ? message : undefined;
 }
 
-/** Every value a composed message would hand a channel to OPEN AND SHIP: the
- *  `MEDIA:` paths and the `STICKER:` values — the same extraction the delivery
- *  paths run, so guard and sender agree on what counts as a tag.
+/** Every value a composed message would hand a channel to open and ship: the
+ *  `MEDIA:` paths and the `STICKER:` values, by the same extraction the
+ *  delivery paths run, so guard and sender agree on what counts as a tag.
  *
- *  STICKERS ARE FILES TOO. On Telegram a sticker value is a `file_id` and names
- *  nothing on disk, but on iMessage it IS a local path (`sendSticker` expands a
+ *  Stickers are files too. On Telegram a sticker value is a `file_id` and names
+ *  nothing on disk, but on iMessage it is a local path (`sendSticker` expands a
  *  leading `~` and, when the native sticker RPC is unavailable, falls back to a
  *  plain `send { file }`), so `STICKER:~/.tomo/workspace/memory/private/x.md`
- *  shipped the file as an attachment from a turn that could not Read it. A
- *  `file_id` judged as a path resolves under the workspace and lands nowhere
- *  near private/, so checking every sticker value costs Telegram nothing. */
+ *  would ship the file from a turn that cannot Read it. A `file_id` judged as
+ *  a path resolves under the workspace and lands nowhere near private/, so
+ *  checking every sticker value costs Telegram nothing. */
 export function attachmentPathsIn(message: string): string[] {
   const { mediaPaths, stickerIds } = extractAttachments(message);
   return [...mediaPaths, ...stickerIds];
 }
 
 /**
- * {@link landsInPrivate} for a path a tool was handed, as spelled AND with a
+ * {@link landsInPrivate} for a path a tool was handed, as spelled and with a
  * leading `~` expanded. A file tool expands `~` itself and `path.resolve`
  * does not: unexpanded, `~/.tomo/workspace/memory/private/x` resolves to
  * `<cwd>/~/…` and lands nowhere. Both spellings are judged, so the answer
@@ -94,7 +94,7 @@ function toolPathLandsIn(p: string, ctx: { cwd: string; memoryDir: string; priva
 }
 
 /**
- * Would this file-tool call WRITE at-or-inside Tomo's home (`<ws>/home/`)?
+ * Would this file-tool call write at or inside Tomo's home (`<ws>/home/`)?
  *
  * The second barred directory, write-only: a scene is not private, so reading
  * it stays open, but the home is the owner conversation's alone. Judged by
@@ -114,9 +114,9 @@ export function isHomeWrite(toolName: string, toolInput: unknown, ctx: { cwd: st
 }
 
 /**
- * Would this tool call reach one of `dataDirs` — Tomo's own state under
+ * Would this tool call reach one of `dataDirs`, Tomo's own state under
  * `~/.tomo/data/` (session transcripts, the inbox, the usage ledger, running
- * agents, …)? Barred for reads AND writes on a barred turn, like private
+ * agents, …)? Barred for reads and writes on a barred turn, like private
  * memory: those files hold every conversation's content, DMs included, and a
  * group gets what it needs from them through harness tools, never by reading
  * them. Same predicates as private memory, with each data dir as both the
@@ -159,8 +159,8 @@ function spellings(p: string, cwd: string): string[] | null {
 }
 
 /**
- * The base directory the CLI really searches for an ABSOLUTE Glob pattern,
- * which REPLACES the `path` argument: everything before the last `/` that
+ * The base directory the CLI really searches for an absolute Glob pattern,
+ * which replaces the `path` argument: everything before the last `/` that
  * precedes the first glob character (`/`, if that is the only one), or the
  * pattern's parent when it has no glob character at all. Mirrors Claude Code
  * 2.1.325's own split (its `extractGlobBaseDirectory`), so the guard judges
@@ -176,7 +176,7 @@ function absoluteGlobBaseDir(pattern: string): string {
 
 /**
  * The directory a search really walks, `~`-expanded but not resolved: for a
- * glob with an absolute pattern, the pattern's base directory (which REPLACES
+ * glob with an absolute pattern, the pattern's base directory (which replaces
  * `path`); otherwise `path`, or the cwd. An empty `path` or pattern counts as
  * not given.
  */
@@ -189,21 +189,20 @@ export function effectiveSearchRoot(call: SearchCall, cwd: string): string {
 
 /**
  * Would this search walk a barred directory? On a barred turn the test is the
- * search's EFFECTIVE ROOT alone: at, inside, or ABOVE a barred directory is
+ * search's effective root alone: at, inside, or above a barred directory is
  * refused without asking whether the pattern could reach the barred tree.
- * Deciding that from a pattern is the arm that kept leaking —
- * `Grep({ path: "~/.tomo", glob: "data/usage/*.ndjson" })` matched none of the
- * probe paths, and `~` was never expanded at all — so a barred turn searches
- * a specific subdirectory or not at all.
+ * Deciding that from a pattern leaks (`Grep({ path: "~/.tomo", glob:
+ * "data/usage/*.ndjson" })` matches none of the probe paths), so a barred
+ * turn searches a specific subdirectory or not at all.
  *
  * The effective root is what the CLI walks: for a Glob with an absolute
  * pattern that is the pattern's base directory (see absoluteGlobBaseDir), not
  * `path`; otherwise `path`, or the cwd. It is `~`-expanded and compared both
- * as spelled and as it REALLY resolves — `Glob({ pattern:
- * "/tmp/ok/link/**\/*.md" })` with `link -> memory/private` searches private/
- * — as is each barred dir. A root that cannot be resolved is refused. A
- * pattern that climbs with `..` is refused, and so is a Grep filter whose
- * absolute literal prefix could reach a barred dir.
+ * as spelled and as it really resolves (`Glob({ pattern:
+ * "/tmp/ok/link/**\/*.md" })` with `link -> memory/private` searches
+ * private/), as is each barred dir. A root that cannot be resolved is
+ * refused. A pattern that climbs with `..` is refused, and so is a Grep
+ * filter whose absolute literal prefix could reach a barred dir.
  */
 export function callIsBarredSearch(call: ToolCall, ctx: { cwd: string; barredDirs: readonly string[] }): boolean {
   if (!isSearchCall(call)) return false;
@@ -237,37 +236,35 @@ export function barredSearch(
  *  intentionally conservative:
  *
  *  - File ops (Read/Edit/Write/MultiEdit/NotebookEdit): deny when the file_path
- *    lands at-or-inside the private dir — lexically, OR after symlinks are
- *    resolved, OR because it steers through a `..` segment anywhere in the
+ *    lands at or inside the private dir: lexically, after symlinks are
+ *    resolved, or because it steers through a `..` segment anywhere in the
  *    memory tree. See {@link landsInPrivate}.
- *  - Glob: deny when the search root is at-or-inside MEMORY_DIR, or when the
- *    pattern could match any path at-or-inside private/. Wildcard segments
+ *  - Glob: deny when the search root is at or inside MEMORY_DIR, or when the
+ *    pattern could match any path at or inside private/. Wildcard segments
  *    like `pri*` are evaluated by minimatch against synthetic probe paths, so
  *    `memory/pri*\/*.md` is denied just like `memory/private/*.md`. The root
- *    is judged both as SPELLED and as it REALLY resolves — see
- *    {@link searchFrames}. Probes are
- *    spelled both relatively and ABSOLUTELY, because an absolute pattern
- *    anchors itself and is reachable from a root that is not private/'s
- *    ancestor; a pattern containing `..` under a memory-reachable root is
- *    refused outright rather than modelled.
+ *    is judged both as spelled and as it really resolves (see
+ *    {@link searchFrames}). Probes are spelled both relatively and
+ *    absolutely, because an absolute pattern anchors itself and is reachable
+ *    from a root that is not private/'s ancestor; a pattern containing `..`
+ *    under a memory-reachable root is refused outright rather than modelled.
  *  - Grep: same logic against the `glob` filter when present, plus a root
  *    check that mirrors ripgrep's default-recursive behaviour.
- *  - `send_message`: deny when a `MEDIA:` or `STICKER:` tag in the composed message names a
- *    path that lands in private/. THE ATTACHMENT IS THE READ — the file is
- *    opened by the channel and its contents go to the target chat, so a tool
- *    that never touches `file_path` was the way to ship `memory/private/x` into
- *    a group from a turn that could not Read it. Relative paths resolve against
- *    the workspace, the same cwd the agent runs in.
- *  - Bash: see {@link bashTouchesMemory}. NOT THE DECIDING ARM — the hook
+ *  - `send_message`: deny when a `MEDIA:` or `STICKER:` tag in the composed
+ *    message names a path that lands in private/. The attachment is the read:
+ *    the channel opens the file and its contents go to the target chat, so a
+ *    tool that never touches `file_path` could otherwise ship
+ *    `memory/private/x` into a group from a turn that cannot Read it.
+ *    Relative paths resolve against the workspace, the agent's cwd.
+ *  - Bash: see {@link bashTouchesMemory}. Not the deciding arm: the hook
  *    sandboxes every Bash call while the bar is up (`./bash-sandbox.ts`), and
  *    withholds the shell only if it cannot (see
- *    {@link PRIVATE_MEMORY_BASH_WITHHELD}). Shell expansion and, worse,
- *    interpreter arguments happen after the hook fires, so the tokens here are
- *    not the paths the command will touch; the kernel sees those. Kept as a
- *    described-shape predicate for callers that want to ask the narrower
- *    question.
+ *    {@link PRIVATE_MEMORY_BASH_WITHHELD}). Shell expansion and interpreter
+ *    arguments happen after the hook fires, so the tokens here are not the
+ *    paths the command will touch; the kernel sees those. Kept as a
+ *    described-shape predicate for callers that want the narrower question.
  *
- *  Containment is case-folded throughout — see {@link isInside}. False
+ *  Containment is case-folded throughout (see {@link isInside}). False
  *  positives are tolerable because the agent always has an alternative path
  *  through Read on a named public file. */
 export function isPrivateMemoryAccess(
@@ -301,7 +298,7 @@ export function callReachesPrivateMemory(
     case "glob": {
       // `""` is kept here, unlike in the search-root rule: it resolves to the cwd.
       const rootRaw = typeof call.path === "string" ? call.path : ctx.cwd;
-      // A search rooted AT private/ (or reached through a symlink into it) is
+      // A search rooted at private/ (or reached through a symlink into it) is
       // denied on the root alone, whatever the pattern says.
       if (toolPathLandsIn(rootRaw, ctx)) return true;
       const pattern = call.pattern ?? "";

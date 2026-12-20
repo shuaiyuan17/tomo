@@ -30,12 +30,10 @@ export class ConfigReadError extends Error {
 /**
  * Read the config, or return undefined when there is no file at all.
  *
- * Absent is a normal state (a fresh install has no config); anything else —
- * EACCES, EIO, a trailing comma left by a hand-edit — is a failure, not
- * emptiness. Reading a failure as `{}` is what made every `configXxx()` a
- * read-modify-write that persisted a config containing only the key just
- * edited, silently destroying the bot token, allowlists, identities,
- * groupSecret, mcpServers, plugins and auth — while printing success.
+ * Absent is a normal state (a fresh install); anything else (EACCES, EIO, a
+ * trailing comma from a hand edit) is a failure, not emptiness. Read as `{}`,
+ * every menu's read-modify-write would save a config holding only the key just
+ * edited, destroying the token, allowlists, MCP servers and auth.
  */
 function readConfigFile(path: string): Record<string, unknown> | undefined {
   let raw: string;
@@ -77,34 +75,22 @@ export function configSaveCount(): number {
 }
 
 /**
- * Neither this nor {@link loadConfig} takes a path override, deliberately.
- * An earlier revision let tests pass a temp path, which meant the test
- * isolated only on a build that had the parameter — run against one without
- * it, the same test wrote the developer's real ~/.tomo/config.json. That
- * happened. Tests isolate by $HOME instead (see
- * tests/cli-config-write-guard.test.ts), which holds on every revision;
- * removing the parameter makes the old mistake a compile error.
+ * Neither this nor {@link loadConfig} takes a path override: a test isolated
+ * by a path parameter would, run against a build without it, write the
+ * developer's real ~/.tomo/config.json. Tests isolate by $HOME instead (see
+ * tests/cli-config-write-guard.test.ts), which holds on every revision.
  */
 export function saveConfig(cfg: Record<string, unknown>): void {
-  // Re-check the file at write time, not just at load time. Two reasons, and
-  // both are data loss:
-  //  - the backup is a copy of THIS file, so rotating it from a file we
-  //    cannot parse would replace a good `.bak` with a broken one — the
-  //    second save is what makes the damage unrecoverable;
-  //  - the caller assembled `cfg` from whatever load returned, so writing it
-  //    over content we never understood publishes a config with the missing
-  //    keys gone.
-  // The file can also have been hand-edited between load and save (the config
-  // UI is a long-lived interactive session), so the load-time check alone is
-  // not enough.
+  // Re-read the file at write time (readConfigFile throws if it no longer
+  // parses), since it can be hand-edited while the menu is open. Rotating the
+  // backup from an unparseable file would replace a good `.bak` with a broken
+  // one, and writing over content never understood would drop its keys.
   //
-  // LOST UPDATES. `tomo config` is long-lived and the daemon writes the same
-  // file (group activation, /model, owner-session adoption moving a model
-  // override). Writing `cfg` whole would revert whatever the daemon wrote
-  // since this menu loaded. So: take the shared config lock, re-read, and
-  // write a field-level three-way merge of (what we loaded, what we want,
-  // what is there now). `cfg` is then updated in place to what was written,
-  // so the menu's next save merges against the right base.
+  // The daemon writes the same file (group activation, /model, owner-session
+  // adoption), so writing `cfg` whole would revert its changes since this menu
+  // loaded. Under the shared config lock, write a field-level three-way merge
+  // of (what we loaded, what we want, what is there now), then update `cfg` in
+  // place to what was written so the next save merges against the right base.
   mkdirSync(dirname(CONFIG_PATH), { recursive: true });
   withConfigLockSync(CONFIG_PATH, () => {
     const theirs = readConfigFile(CONFIG_PATH) ?? {};
@@ -121,15 +107,11 @@ export function saveConfig(cfg: Record<string, unknown>): void {
 }
 
 /**
- * Rotate `path` into `backupPath` only if it currently parses.
- *
- * `backupFileIfExistsSync` is content-blind, so calling it directly on a
- * config that has gone bad replaces the one good backup with the broken file
- * — which is what made the damage in this issue unrecoverable after a second
- * write. Callers that intend to overwrite regardless (`tomo init --force`)
- * want to skip the rotation, not abort, so this reports rather than throws.
- *
- * Returns true when a backup was taken.
+ * Rotate `path` into `backupPath` only if it currently parses:
+ * `backupFileIfExistsSync` is content-blind, and would replace the one good
+ * backup with a broken file. Callers that overwrite regardless
+ * (`tomo init --force`) want to skip the rotation, not abort, so this reports
+ * rather than throws. Returns true when a backup was taken.
  */
 export function backupConfigIfParseableSync(path: string, backupPath: string): boolean {
   try {

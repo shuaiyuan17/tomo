@@ -9,9 +9,10 @@ import type { OpencodeRuntimeStatus } from "../runtime/opencode/install.js";
  *
  * It is a separate process from the daemon, and the sign-in must have one
  * holder (its refresh token rotates, and the database is one folder). So a
- * sign-in or a sign-out runs only with Tomo stopped, runtime on or off: it takes Tomo's maintenance
- * lock (`tomo.lock`, which a running Tomo holds for its whole life and `tomo
- * backup restore` takes) and keeps it until the host is closed. No Tomo can
+ * sign-in or a sign-out runs only with Tomo stopped, runtime on or off: it
+ * takes Tomo's maintenance lock (`tomo.lock`, which a running Tomo holds for
+ * its whole life and `tomo backup restore` takes) and keeps it until the host
+ * is closed. No Tomo can
  * start under it and no restore can swap `data/` away from the open database;
  * OpenCode's own lock (`opencode.lock`) keeps a second sign-in and `tomo
  * runtime install | remove` out.

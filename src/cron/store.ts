@@ -42,18 +42,15 @@ export interface CronJobEdit {
  * scheduler and schedule_* tools, `tomo cron`, `tomo config`, the web
  * process) goes through this class.
  *
- * EVERY CHANGE IS ONE WRITE TRANSACTION. A mutator reads the jobs, changes
+ * Every change is one write transaction. A mutator reads the jobs, changes
  * them and writes back the rows it changed, all under SQLite's write lock
  * (`BEGIN IMMEDIATE`), so no other process can write in between. That is the
- * whole of the concurrency story: it replaces the old `jobs.json` lock, the
- * three-way merge against a stale snapshot and the revision check before the
- * rename (#356, a848a8f3). Reads see the last committed state.
+ * whole of the concurrency story. Reads see the last committed state.
  *
  * The record is kept as JSON (column `job`), with the fields worth querying
- * mirrored as generated columns for `tomo db dump` and `sqlite3`. The domain
- * logic below (run tokens, interruption settling, stale skips) is unchanged.
+ * mirrored as generated columns for `tomo db dump` and `sqlite3`.
  *
- * THE OLD FILE (`data/cron/jobs.json`) is imported once, by the daemon at
+ * The old file (`data/cron/jobs.json`) is imported once, by the daemon at
  * start ({@link importLegacyCronJobs}), and then replaced by a placeholder an
  * older Tomo cannot read as a jobs file. Until a real jobs file is imported,
  * every call here refuses ({@link CronStoreReadError}): that file is newer
@@ -146,10 +143,8 @@ export class CronStore {
 
   private insert(opts: Parameters<CronStore["add"]>[0], requireNextRun: boolean): CronJob | "unschedulable" {
     // The one schedule check the store itself owes: an unusable `every`
-    // interval is not a state this store may represent at all (unlike a past
-    // `at` time, which every fired one-shot is). A caller that skipped
-    // `parseCreatableSchedule` — an older CLI, a future surface — must not be
-    // able to write `every 0s` in.
+    // interval is not a state it may represent (unlike a past `at` time, which
+    // every fired one-shot is), whoever skipped `parseCreatableSchedule`.
     if (opts.schedule.kind === "every") {
       const bad = everyIntervalReason(opts.schedule.everyMs);
       if (bad !== null) throw new InvalidScheduleError(bad);
@@ -199,21 +194,19 @@ export class CronStore {
   /**
    * Enable or disable a job. Enabling recomputes the next run; a one-shot
    * ("at") job whose time already passed fires on the next poll, with its
-   * retry budget reset — re-enabling a failed reminder is a manual retry.
+   * retry budget reset: re-enabling a failed reminder is a manual retry.
    *
    * `guard` runs against the job inside the write transaction, so ownership
    * is checked against the state the change applies to. Returns `"refused"`
    * when the guard rejects, distinct from `undefined` (not found).
    *
-   * Returns `"unschedulable"` — leaving the job as it was — when enabling it
-   * would produce the dead-job shape `enabled: true, nextRunAt: null`: a job
-   * every surface reports as scheduled and the 30s scan never picks up. Note
-   * this is NOT the same test as `unschedulableReason` alone: a one-shot whose
-   * time has passed is re-armed to fire on the next poll, which is the whole
-   * point of re-enabling one. It bites the recurring kinds — most obviously a
-   * `cron` expression with no future occurrence left, which `add`-time
-   * validation never saw because the job was created while it still had one.
-   * Callers wanting the WHY call `unschedulableReason(job.schedule, now)`.
+   * Returns `"unschedulable"`, leaving the job as it was, when enabling it
+   * would produce `enabled: true, nextRunAt: null`: reported as scheduled,
+   * never picked up by the scan. Not the same test as `unschedulableReason`: a
+   * one-shot whose time has passed is re-armed to fire on the next poll. It
+   * bites the recurring kinds, such as a `cron` expression with no future
+   * occurrence left. Callers wanting the reason call
+   * `unschedulableReason(job.schedule, now)`.
    */
   setEnabled(id: string, enabled: boolean): CronJob | undefined | "unschedulable";
   setEnabled(id: string, enabled: boolean, guard: (job: CronJob) => boolean): CronJob | undefined | "refused" | "unschedulable";
@@ -240,18 +233,15 @@ export class CronStore {
         }
         // Whoever re-enabled it has seen it; a later interruption is news again.
         if (job.interruptNotifiedAt != null) job.interruptNotifiedAt = null;
-        // Re-enabling adjudicates an interrupted run that recovery has ALREADY
-        // settled: whoever re-enabled it has decided the job should run again,
-        // so clear the state that would otherwise make the next daemon start
-        // settle (and for a one-shot, immediately re-disable) it a second time.
+        // Re-enabling adjudicates an interrupted run recovery has already
+        // settled: whoever re-enabled it wants the job to run again, so clear
+        // the state that would make the next start settle (and, for a
+        // one-shot, re-disable) it a second time.
         //
-        // "Settled" is BOTH halves: the status says interrupted AND the run
-        // token is acknowledged. The status alone is not enough — recovery
-        // stamps it on a *resumed recurring* job too, and that job then gets
-        // dispatched again with the status still set, so a disable→enable
-        // during the resumed run would acknowledge the LIVE token and the next
-        // restart would re-fire it with no [resumed] marker. Checking
-        // isInterrupted means a live run is never mistaken for a settled one.
+        // "Settled" is both halves: the status says interrupted and the run
+        // token is acknowledged. A recurring job keeps the status while its
+        // next run is live; acknowledging that live token here would hide an
+        // interruption of it from the next restart.
         if (job.lastStatus === "interrupted" && !isInterrupted(job)) {
           job.lastStatus = null;
           job.lastCompletedRunId = job.lastRunId ?? null;
@@ -259,8 +249,7 @@ export class CronStore {
           delete job.resumeAttempts;
         }
       } else {
-        // Clear rather than leave a stale timestamp that list/detail views
-        // would show as a "next run" that will never fire.
+        // Otherwise list and detail views would show a "next run" that never fires.
         job.nextRunAt = null;
       }
       return job;
@@ -360,16 +349,11 @@ export class CronStore {
   }
 
   /**
-   * Record — durably, BEFORE the agent turn is dispatched — that a run has
+   * Record durably, before the agent turn is dispatched, that a run has
    * started. `nextRunAt` only advances once a run completes (markRun), and the
    * scheduler's in-flight guard lives in memory, so without this a daemon that
-   * restarts mid-run comes back up, sees a due job, and fires it a second time.
-   *
-   * The durable flag is a run *token*, not a timestamp comparison:
-   * `lastRunId !== lastCompletedRunId` means "dispatched, never acknowledged".
-   * Wall-clock ordering would misread a clock that jumped (NTP step, DST-era
-   * system time fix, a VM resumed from a snapshot) between dispatch and
-   * completion; ids are immune.
+   * restarts mid-run would see a due job and fire it a second time. The record
+   * is a run token (see isInterrupted).
    *
    * `dueBy` (the scheduler always passes it) makes this the claim of a due
    * run: the job must still be enabled with `nextRunAt` at or before it, read
@@ -390,13 +374,10 @@ export class CronStore {
       const runId = randomUUID().slice(0, 8);
       job.lastStartedAt = Date.now();
       job.lastRunId = runId;
-      // This dispatch supersedes any earlier interrupted run: whatever marker
-      // recovery left is being delivered right now. The status goes with it:
-      // from here on the interruption is being acted on, not waiting to be.
-      // Leaving `lastStatus: "interrupted"` behind on a live run makes the job
-      // look settled to anything that reads the status (setEnabled did
-      // exactly that), and it is stale besides — this run's outcome is what
-      // markRun is about to write.
+      // This dispatch supersedes a legacy resume marker, and the status goes
+      // with it: left on a live run, `lastStatus: "interrupted"` would make the
+      // job look settled to anything that reads the status, and this run's
+      // outcome is what markRun writes next.
       if (job.interruptedAt != null) {
         job.interruptedAt = null;
         if (job.lastStatus === "interrupted") job.lastStatus = null;
@@ -406,15 +387,15 @@ export class CronStore {
   }
 
   /**
-   * Undo `markStarted` for a run that never reached the model — shutdown
-   * refused its turn while it was still queued. Nothing ran, so nothing is
-   * recorded: the run token is acknowledged (recovery must not read it as an
-   * interrupted run, which would burn a one-shot's single retry and stamp a
-   * misleading [resumed] marker), and the fields markStarted overwrote are put
-   * back. `nextRunAt` was never advanced, so the job is still due and fires
-   * normally on the next start, unless that comes later than its staleness
-   * window (counted from now for a one-shot: `heldAt`). A no-op if another
-   * dispatch has since taken the token.
+   * Undo `markStarted` for a run that never reached the model (shutdown
+   * refused its turn while it was queued, or it waits for a busy session).
+   * Nothing ran, so nothing is recorded: the run token is acknowledged
+   * (recovery must not settle it as an interrupted run), and the
+   * fields markStarted overwrote are put back. `nextRunAt` was never
+   * advanced, so the job is still due and fires normally on the next start,
+   * unless that comes later than its staleness window (counted from now for a
+   * one-shot: `heldAt`). A no-op if another dispatch has since taken the
+   * token.
    */
   rollbackStarted(
     id: string,
@@ -452,7 +433,7 @@ export class CronStore {
 
   /**
    * Last-resort bookkeeping for a run whose turn finished but whose outcome
-   * could not be written (markRun kept throwing — disk full, permissions).
+   * could not be written (markRun kept throwing: disk full, permissions).
    * The run is acknowledged, so recovery will not treat it as interrupted,
    * and the job is parked: disabled, with no next run. A one-shot that
    * already did its work must never come back through the failure-retry path
@@ -472,21 +453,20 @@ export class CronStore {
   }
 
   /**
-   * Settle runs that were dispatched but never acknowledged — the daemon was
+   * Settle runs that were dispatched but never acknowledged: the daemon was
    * restarted, crashed or killed mid-turn, or a graceful shutdown could not
    * write the interrupted status. Called before the scheduler's first
    * due-scan, so the normal path never sees a job in a half state.
    *
-   * POLICY (decided 2026-11-14): an interrupted run may have done all, some or
-   * none of its work, so it is NEVER re-run automatically — no [resumed]
-   * fire. Every interrupted run is settled by settleInterruptedRun: a
+   * An interrupted run may have done all, some or none of its work, so it is
+   * never re-run automatically. Each is settled by settleInterruptedRun: a
    * single-fire job is parked and the owner asked whether to run it again; a
    * recurring job records "interrupted", moves to its next normal slot and the
    * owner is told once.
    *
-   * Also settles state older versions left behind for an automatic resume (a
-   * job still carrying an `interruptedAt` marker): a one-shot queued for its
-   * retry is parked instead, a recurring job's pending resume is dropped.
+   * Also settles a legacy resume marker (`interruptedAt`) older stores carry:
+   * a one-shot queued for its retry is parked instead, a recurring job's
+   * pending resume is dropped.
    */
   recoverInterrupted(): { parked: InterruptedSkip[]; recurring: CronJob[] } {
     return this.mutate((jobs) => {
@@ -497,10 +477,8 @@ export class CronStore {
         const legacyResume = !isInterrupted(job) && job.interruptedAt != null;
         if (!isInterrupted(job) && !legacyResume) continue;
         const wasEnabled = job.enabled;
-        // legacyResume: an older daemon settled the run and queued an automatic
-        // resume. Same incident, new policy: no resume. Either way the moment
-        // of the interruption is unknown here — the daemon was not alive to see
-        // it — so it is not invented.
+        // Either way the moment of the interruption is unknown here (the
+        // daemon was not alive to see it), so it is not invented.
         settleInterruptedRun(job, now, null);
         if (isSingleFire(job)) {
           parked.push({ job: { ...job }, reason: wasEnabled ? "once-interrupted" : "once-disabled" });
@@ -521,11 +499,10 @@ export class CronStore {
       const now = Date.now();
       job.lastRunAt = now;
       job.lastStatus = status;
-      // Acknowledge the dispatch token — this is what makes the run "completed"
-      // for isInterrupted, independent of any clock.
+      // Acknowledge the dispatch token: this is what makes the run "completed"
+      // for isInterrupted.
       job.lastCompletedRunId = job.lastRunId ?? null;
-      // Drops the legacy resume counter older versions kept (nothing counts
-      // resumes now).
+      // The legacy resume counter (see CronJob.resumeAttempts).
       if (status !== "error") delete job.resumeAttempts;
 
       if (status !== "error" && job.deleteAfterRun) {
@@ -533,23 +510,20 @@ export class CronStore {
         return;
       }
 
-      // Compute next run for recurring jobs
       if (job.schedule.kind === "every") {
-        // Advance from the scheduled due time, not from run completion —
-        // otherwise every run's duration (an agent turn can take minutes)
-        // accumulates as drift. If the daemon was down long enough that the
-        // next slot is already in the past, restart the cadence from now
-        // instead of burst-firing missed runs.
+        // Advance from the scheduled due time, not from run completion, or
+        // every run's duration accumulates as drift. If the next slot is
+        // already past, restart the cadence from now instead of burst-firing
+        // missed runs.
         const scheduled = job.nextRunAt ?? now;
         const next = scheduled + job.schedule.everyMs;
         job.nextRunAt = next > now ? next : nextRunOrTurnOff(job, now);
       } else if (job.schedule.kind !== "at") {
         job.nextRunAt = nextRunOrTurnOff(job, now);
       } else if (status === "error" && (job.retryCount ?? 0) < ONE_SHOT_MAX_RETRIES) {
-        // A one-shot job IS the deliverable (a reminder, usually) — a failed
-        // run gets a bounded number of delayed retries instead of being
-        // silently disabled. Recurring jobs need none of this: their next
-        // scheduled run is the retry.
+        // A one-shot is the deliverable (usually a reminder): a failed run gets
+        // a bounded number of delayed retries instead of being silently
+        // disabled. A recurring job's next slot is its retry.
         job.retryCount = (job.retryCount ?? 0) + 1;
         job.nextRunAt = now + ONE_SHOT_RETRY_DELAY_MS;
       } else {
@@ -561,7 +535,7 @@ export class CronStore {
 
   /**
    * Skip runs that are due but so far past their slot that firing now would
-   * be wrong — the daemon was down across it. A recurring job moves to its
+   * be wrong (the daemon was down across it). A recurring job moves to its
    * next slot from `now` and does not fire for the missed one. A one-shot has
    * no next slot: it is parked exactly like an interrupted one (disabled, no
    * next run, kept), so `setEnabled` still brings it back, and the owner is
@@ -577,8 +551,7 @@ export class CronStore {
       const skipped: StaleSkip[] = [];
       for (const job of jobs) {
         if (!job.enabled || job.nextRunAt === null || exclude.has(job.id)) continue;
-        // A job still carrying an older version's resume marker is not a
-        // missed slot; recoverInterrupted settles it, so never skip it here.
+        // A legacy resume marker is not a missed slot; recoverInterrupted settles it.
         if (job.interruptedAt != null) continue;
         const singleFire = isSingleFire(job);
         if (singleFire && (job.retryCount ?? 0) > 0) continue;
@@ -594,7 +567,7 @@ export class CronStore {
           skipped.push({ job: { ...job }, lateByMs, windowMs });
           continue;
         }
-        // `every`: keep the phase — the next slot on the job's own grid, not
+        // `every`: keep the phase, the next slot on the job's own grid, not
         // `now + interval` (a 09:00 daily job skipped at 16:00 stays a 09:00 job).
         const next = job.schedule.kind === "every" && everyIntervalReason(job.schedule.everyMs) === null
           ? dueAt + (Math.floor(lateByMs / job.schedule.everyMs) + 1) * job.schedule.everyMs
@@ -619,8 +592,8 @@ export class CronStore {
 
   /**
    * Interrupted one-shots that were parked (not retried) and that the owner
-   * has not been told about yet — including ones parked by older versions,
-   * which did so silently. The scheduler reports each once.
+   * has not been told about yet, including ones older versions parked
+   * silently. The scheduler reports each once.
    */
   unreportedParkedOneShots(): CronJob[] {
     return this.list().filter((job) =>
@@ -676,7 +649,7 @@ export class CronStore {
   }
 
   /**
-   * Record that the owner was told about these skips — exactly the notices
+   * Record that the owner was told about these skips: exactly the notices
    * that were sent. A job skipped again since then keeps the newer skips.
    */
   markSkipNoticesSent(sent: ReadonlyArray<{ id: string; notice: SkipNotice }>): void {
@@ -802,8 +775,8 @@ function readLegacy(path: string): LegacyState {
  * Refuse after a rollback export, and while a real jobs file sits at the
  * legacy path that is not in the table: it is newer than the table (written
  * by an older Tomo, or by `tomo db export cron`), and only the daemon's start
- * imports it. One that will not read refuses too: as before, an unreadable
- * store is not an empty one.
+ * imports it. One that will not read refuses too: an unreadable store is not
+ * an empty one.
  */
 function assertLegacyImported(db: TomoDb, legacyPath: string): void {
   if (metaValue(db, CRON_EXPORTED_KEY) !== undefined) {
@@ -824,18 +797,19 @@ export type CronImportOutcome =
   | { kind: "unreadable"; error: CronStoreReadError };
 
 /**
- * THE DAEMON'S, at start, before anything schedules: import a jobs file at the
- * legacy path into the database, in one transaction, and replace it with the
- * placeholder.
+ * Run by the daemon at start, before anything schedules: import a jobs file
+ * at the legacy path into the database, in one transaction, and replace it
+ * with the placeholder.
  *
  * After a rollback export (CRON_EXPORTED_KEY) the file replaces the table:
  * the older Tomo continued from it, so it is the newest truth, deletions
  * included. Otherwise (a first upgrade, or an older Tomo that started a new
  * file after the placeholder was deleted) it is merged in: its jobs are
- * added, and win over a row with the same id. Its digest is recorded in the same transaction until the rename
- * lands, so a crash in between does not import it again later over newer
- * rows. No dual writes: the file is never written again, apart from the
- * placeholder; `tomo db export cron` writes it for a rollback.
+ * added, and win over a row with the same id. Its digest is recorded in the
+ * same transaction, so a crash before the placeholder lands does not import
+ * it again later over newer rows. No dual writes: the file is never written
+ * again, apart from the placeholder; `tomo db export cron` writes it for a
+ * rollback.
  *
  * Jobs with an `every` interval that could never be honoured (a hand-edited
  * file, a version predating the bounds) are imported disabled with no next
@@ -974,8 +948,8 @@ export function legacyCronFileReplaceable(path: string): boolean {
 
 /**
  * The store could not be read. Distinct from "no jobs": an unreadable or
- * corrupt store must never be mistaken for an empty one — that reading would
- * let interrupted-run recovery "succeed" with nothing to recover. `path` is
+ * corrupt store must never be mistaken for an empty one, which would let
+ * interrupted-run recovery "succeed" with nothing to recover. `path` is
  * the database, or the jobs file that is in the way.
  */
 export class CronStoreReadError extends Error {
@@ -1005,10 +979,9 @@ export function parseCronStore(path: string, raw: string): { jobs: CronJob[] } {
   if (data === null || typeof data !== "object" || !Array.isArray(data.jobs)) {
     throw new CronStoreReadError(path, new Error("missing or malformed `jobs` array"));
   }
-  // Each entry has to be a job record, not merely present: a `null` or a
-  // truncated object would otherwise surface later as a TypeError from the
-  // first `job.id` / `job.schedule.kind` access — in the scheduler's due-scan,
-  // not here — and would never be recognised as the read failure it is.
+  // Each entry has to be a job record: a `null` or a truncated object would
+  // otherwise surface later as a TypeError in the scheduler's due-scan, never
+  // recognised as the read failure it is.
   const bad = data.jobs.findIndex((entry) => !isJobRecord(entry));
   if (bad !== -1) {
     throw new CronStoreReadError(path, new Error(`jobs[${bad}] is not a job record`));
@@ -1022,8 +995,8 @@ const SCHEDULE_KINDS: ReadonlySet<string> = new Set(["at", "every", "cron"]);
  * Shape check for one persisted job: every field `CronJob` declares as
  * required, with the type the store and scheduler dereference without
  * checking. Optional fields (the run-token and resume bookkeeping) are left
- * alone — records written before they existed have none, and every reader
- * already tolerates their absence.
+ * alone: records written before they existed have none, and every reader
+ * tolerates their absence.
  */
 function isJobRecord(entry: unknown): entry is CronJob {
   if (entry === null || typeof entry !== "object") return false;
@@ -1078,14 +1051,15 @@ function nextRunOrTurnOff(job: CronJob, now: number, lastRunDue = false): number
  *   never settled twice.
  * - `lastStatus: "interrupted"` and `lastInterruptedAt` record it. The latter
  *   survives later runs, so the history keeps the interruption.
- * - `interruptedAt` is the moment of the interruption when it was seen
- *   (graceful shutdown); null when it was not (crash / kill, settled on the
- *   next start), in which case the run's start time stands in.
- * - No `interruptedAt` marker: there is no automatic resume to carry it.
- * - Single-fire (deleteAfterRun, or any "at" schedule): kept, parked —
- *   disabled, no next run — and left unreported, so the owner report names it
+ * - The `interruptedAt` argument is the moment of the interruption when it
+ *   was seen (graceful shutdown); null when it was not (crash / kill, settled
+ *   on the next start), in which case the run's start time stands in.
+ * - The job's legacy `interruptedAt` marker is cleared: there is no automatic
+ *   resume to carry.
+ * - Single-fire (deleteAfterRun, or any "at" schedule): kept and parked
+ *   (disabled, no next run) and left unreported, so the owner report names it
  *   and asks whether to run it again (unreportedParkedOneShots).
- * - Recurring: moves to its next NORMAL slot from now (no catch-up), and gets
+ * - Recurring: moves to its next normal slot from now (no catch-up), and gets
  *   an `interruptNotice` the owner report sends once.
  */
 function settleInterruptedRun(job: CronJob, now: number, interruptedAt: number | null): void {
@@ -1099,7 +1073,7 @@ function settleInterruptedRun(job: CronJob, now: number, interruptedAt: number |
   if (isSingleFire(job)) {
     job.enabled = false;
     job.nextRunAt = null;
-    // A new incident: the owner has not been told about THIS one.
+    // A new incident: the owner has not been told about this one.
     if (job.interruptNotifiedAt != null) job.interruptNotifiedAt = null;
     return;
   }
@@ -1108,9 +1082,9 @@ function settleInterruptedRun(job: CronJob, now: number, interruptedAt: number |
     const slot = job.nextRunAt;
     const every = job.schedule.kind === "every" ? job.schedule.everyMs : null;
     if (every !== null && everyIntervalReason(every) === null && job.nextRunAt !== null) {
-      // Keep the job's own grid: advance the interrupted run's scheduled slot
-      // by whole periods to the first one in the future — however long the
-      // downtime — rather than re-anchoring the cadence at recovery time.
+      // Keep the job's own grid: advance the interrupted run's slot by whole
+      // periods to the first one in the future, however long the downtime,
+      // rather than re-anchoring the cadence at recovery time.
       const scheduled = job.nextRunAt;
       job.nextRunAt = scheduled + (Math.floor(Math.max(0, now - scheduled) / every) + 1) * every;
     } else {
@@ -1134,12 +1108,13 @@ export const MAX_INTERRUPT_NOTICE_RUNS = 10;
  * markUnacked / recovery). Within a live daemon that just means "in flight";
  * read at scheduler start it means the previous daemon died mid-run.
  *
- * Compares run *tokens*, not timestamps: `lastStartedAt > lastRunAt` would
+ * Compares run tokens, not timestamps: `lastStartedAt > lastRunAt` would
  * misjudge a job whose clock stepped backwards between dispatch and
- * completion, in the direction that re-fires work.
+ * completion (NTP step, a VM resumed from a snapshot), in the direction that
+ * re-fires work.
  *
  * Jobs written before these fields existed have no `lastRunId`, so they read
- * as never-interrupted — the pre-upgrade backlog is not retro-flagged.
+ * as never interrupted.
  */
 export function isInterrupted(job: CronJob): boolean {
   const runId = job.lastRunId;

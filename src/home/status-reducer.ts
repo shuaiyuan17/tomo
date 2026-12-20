@@ -10,44 +10,44 @@ import { HOME_SUBSESSION_TYPE, type HomeStatus, type HomeSubagent, type HomeTool
  *
  * Decisions, in one place:
  *
- * - TURNS. Every turn.start opens a turn for its session; turn.end (or a
+ * - Turns. Every turn.start opens a turn for its session; turn.end (or a
  *   turn.requeue, which is a declined steer that never ran: turn.start went
  *   out but no turn.end will) closes the one with the same requestId, else
  *   the oldest open one of that session. `working` = any turn open anywhere.
  *   A turn still open after TURN_STALE_MS is dropped (a lost turn.end must
  *   not leave the room busy for ever).
- * - WHO (`by`). source user + a group key → group; source user + a dm: key
+ * - Who (`by`): source user + a group key → group; source user + a dm: key
  *   (only the owner has one) → owner; cron → cron; continuity → heartbeat;
  *   anything else → other. With several turns open, the owner's wins; among
  *   the rest the most recently started. A summoned group's turn runs on the
  *   owner's dm: key and therefore reads as the owner's (the key is all the
  *   bus carries).
- * - TOOL. tool.start/tool.end carry a name, not a call id, so each session
+ * - Tool: tool.start/tool.end carry a name, not a call id, so each session
  *   keeps a list of open calls; tool.end closes the newest open call of that
  *   name (or the newest call, for "?"); a session's calls all close with its
  *   turn. `tool` is the kind of the most recent open call in the `by`
  *   session, else in any session. Names map by toolKind() below.
- * - TASKS. From the `tasks` event (REPLACE per session). A subagent is a
- *   non-ambient `local_agent` task with no end status yet, foreground or
- *   background; `tasks` counts the other non-ambient, running, BACKGROUND
- *   tasks (shells, monitors, workflows). Ambient tasks (watchers) are left
+ * - Tasks: from the `tasks` event (which replaces the session's list). A
+ *   subagent is a non-ambient `local_agent` task with no end status yet,
+ *   foreground or background; `tasks` counts the other non-ambient, running,
+ *   background tasks (shells, monitors, workflows). Ambient tasks (watchers) are left
  *   out of both. A subagent's `id` is a hash of its session and task id
  *   (stable for its life, reveals neither); `type` its subagent_type,
  *   lowercased and reduced to what a scene key can name; `task` its
- *   description, clipped, ONLY when `mayShowTask(sessionKey)` says the
+ *   description, clipped, only when `mayShowTask(sessionKey)` says the
  *   browser may already read that session (the Tasks panel's rule).
- * - SUB-SESSIONS. The owner's running sub-sessions (`context.subsessions`,
+ * - Sub-sessions: the owner's running sub-sessions (`context.subsessions`,
  *   read while building a status: the daemon decides which are running and
  *   which the browser may see) are visitors too, among the subagents by
  *   when they started: `type` "subsession", `task` the title (never the
  *   brief), `id` a hash of the task id.
- * - TROUBLE. retry → "retry" for that session until its turn ends or it
+ * - Trouble: retry → "retry" for that session until its turn ends or it
  *   makes progress (a tool starts); an API error → "error" until that
  *   session's next turn starts, at most TROUBLE_ERROR_MS; a rate limit
  *   rejected → "rate_limit" (account-wide) until a later allowed report,
  *   its resetsAt, or RATE_LIMIT_MS. Several at once: rate_limit, then
  *   error, then retry.
- * - COMPACTING. The SDK's own compaction (sdk signal `compacting`), or a
+ * - Compacting: the SDK's own compaction (sdk signal `compacting`), or a
  *   shell call running `tomo lcm compact` (how Tomo compacts on purpose),
  *   until it ends, the session's compact_boundary arrives, the turn ends,
  *   or COMPACT_STALE_MS passes.

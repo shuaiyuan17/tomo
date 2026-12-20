@@ -16,12 +16,12 @@
  * A record that cannot be read is an error, never an empty record: only a
  * missing file (ENOENT, from the read itself) means "no record". Two kinds,
  * told apart by `ContextStoreError.unreadable`:
- * - UNREADABLE: the file could not be opened or read (EMFILE, EIO, EACCES,
+ * - Unreadable: the file could not be opened or read (EMFILE, EIO, EACCES,
  *   ...). Its content was never seen, so nothing is known to be wrong with
  *   it: the caller keeps it where it is and writes nothing over it, and the
  *   last good state read or written in this process stays available
  *   (`lastGood`).
- * - DAMAGED: it was read and is not a record of this conversation (not JSON,
+ * - Damaged: it was read and is not a record of this conversation (not JSON,
  *   an unknown format, another conversation's, invalid). The record holds
  *   summaries of the owner's own conversation and guards nothing, so the
  *   conversation goes on without it, the owner is told, and the file is set
@@ -138,7 +138,7 @@ export class OpencodeContextStore {
 
   /**
    * The state last read from or written to the record in this process, while
-   * the file cannot be read (UNREADABLE in the header). Undefined when there
+   * the file cannot be read ("unreadable" in the header). Undefined when there
    * is none, or the last read found the file damaged or gone.
    */
   lastGood(key: string, sessionID: string): ContextState | undefined {

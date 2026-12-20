@@ -10,14 +10,14 @@ import { Deadline, type MachineSource, type VolumeSample } from "./source.js";
  * It lives in the web process, not the daemon, so nothing here can hold up a
  * conversation. Two rates:
  *
- * - WITH THE PAGE OPEN the browser asks every few seconds, and only a request
+ * - With the page open, the browser asks every few seconds, and only a request
  *   reads the process list, swap and the disks. Nobody asking means none of
  *   that runs; several viewers share one reading (SHARE_MS).
- * - ALWAYS, once a minute (STEP_MS), the two figures of the hour's curve: CPU
- *   (a system call, or a line of /proc) and memory (one `vm_stat`, or one file of /proc). The
- *   curve is for "why was it slow ten minutes ago", which a curve that starts
- *   when the page opens cannot answer, and this costs a few ms a minute.
- *   Kept in memory only.
+ * - Always, once a minute (STEP_MS), the two figures of the hour's curve: CPU
+ *   (a system call, or a line of /proc) and memory (one `vm_stat`, or one
+ *   file of /proc). The curve is for "why was it slow ten minutes ago", which
+ *   a curve that starts when the page opens cannot answer, and this costs a
+ *   few ms a minute. Kept in memory only.
  */
 
 /** One point of the curve a minute, for an hour. */

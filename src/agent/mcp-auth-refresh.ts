@@ -9,13 +9,13 @@ export type McpAuthRefreshOutcome = "refreshed" | "failed" | "skipped" | "supers
  * How many token exchanges one session may trigger from tool errors, per
  * server, within MCP_AUTH_REFRESH_WINDOW_MS.
  *
- * A RATE, not a lifetime quota. Its job is to bound the damage when
- * `isMcpAuthErrorText` misreads an unrelated upstream error — each refresh
+ * A rate, not a lifetime quota. Its job is to bound the damage when
+ * `isMcpAuthErrorText` misreads an unrelated upstream error: each refresh
  * re-mounts the server, so an unbounded path would exchange a token per
- * failing tool call. A lifetime quota would do that too, but it would also
+ * failing tool call. A lifetime quota would bound that too, but would also
  * strand a long-lived session permanently: a token stored without `expiresAt`
  * is invisible to the proactive sweep (`isExpiring` is false for it), so this
- * backstop is the ONLY thing that can renew it, and a session outliving the
+ * backstop is the only thing that can renew it, and a session outliving the
  * quota would never recover.
  */
 export const MAX_MCP_AUTH_REFRESHES_PER_WINDOW = 3;
@@ -41,7 +41,7 @@ export function mcpServerFromToolName(name: string | undefined): string | null {
 
 /** One LiveSession's MCP auth-error reporting and its refresh rate window. */
 export class McpAuthRefresher {
-  /** Servers with a refresh attempt in flight — no duplicate concurrent asks. */
+  /** Servers with a refresh attempt in flight: no duplicate concurrent asks. */
   private mcpAuthRefreshInFlight = new Set<string>();
   /** Per-server timestamps of exchanges actually triggered, pruned to the window. */
   private mcpAuthRefreshAttempts = new Map<string, number[]>();
@@ -52,7 +52,7 @@ export class McpAuthRefresher {
   ) {}
 
   /**
-   * A mounted MCP server just rejected a tool call for authorization reasons —
+   * A mounted MCP server just rejected a tool call for authorization reasons:
    * with harness-managed OAuth that means the Bearer token baked into this
    * session at build time has expired. Tell the host once per server so it can
    * refresh and re-mount; a repeat inside the same session would only queue

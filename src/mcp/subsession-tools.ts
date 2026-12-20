@@ -10,7 +10,6 @@ import type { RepoSpawn } from "../agent/managed/repos.js";
 import { permissionActionSummary } from "../permissions/broker.js";
 import { scrubDeep } from "../credentials/redactor.js";
 
-/** The owner's own message asks for a cloud task (the words a request for one uses). */
 
 
 export { SUBSESSION_SELF_TOOL_NAMES, SUBSESSION_TASK_TOOL_NAMES } from "./task-tool-names.js";
@@ -121,7 +120,7 @@ export function formatTaskDetail(r: SubsessionRecord, now = Date.now(), backgrou
   return lines.join("\n");
 }
 
-/** task_spawn's `model`. The ids that run on OpenCode are named only when there are some: otherwise the text is as it always was. */
+/** task_spawn's `model`. The ids that run on OpenCode are named only when there are some. */
 function modelDescription(providerModels: readonly string[]): string {
   const claude = "opus (default), sonnet for routine work, fable when the owner asks for it. No haiku.";
   if (providerModels.length === 0) return claude;

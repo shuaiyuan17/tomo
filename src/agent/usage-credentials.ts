@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { inheritedEnv } from "../child-env.js";
 
 const KEYCHAIN_SERVICE = "Claude Code-credentials";
-/** Fallback credentials file used on Linux / non-macOS installs. */
+/** Where Claude Code keeps credentials off macOS. */
 const CREDENTIALS_FILE = join(homedir(), ".claude", ".credentials.json");
 
 /** Shape of the OAuth blob stored in the Keychain / credentials file. */
@@ -46,17 +46,15 @@ function readKeychainCredentials(): Promise<ClaudeCredentials> {
       (err, stdout, stderr) => {
         if (err) {
           const code = err.code;
-          // ONLY the `security` binary being absent (non-macOS / not on PATH)
-          // may fall back to the on-disk credentials file. Node reports this as
-          // a string "ENOENT" code; a real Keychain error carries a numeric
-          // exit code instead.
+          // Only a missing `security` binary falls back to the credentials
+          // file. Node reports it as the string code "ENOENT"; a Keychain
+          // error carries a numeric exit code.
           if (code === "ENOENT") {
             reject(new UsageCredentialError("security_missing", true));
             return;
           }
-          // Operational Keychain failures (item-not-found, locked, access
-          // denied, timeout) must NOT fall back to a possibly-stale on-disk
-          // credential — surface an actionable message instead.
+          // Keychain failures (not found, locked, denied, timeout) never fall
+          // back to a possibly stale file credential.
           reject(new UsageCredentialError(keychainErrorKind(err, stderr), false));
           return;
         }
@@ -82,12 +80,9 @@ export function keychainErrorMessage(err: ExecFileException, stderr: string | Bu
 
 /** Which fixed failure a `security` non-ENOENT exit is. */
 function keychainErrorKind(err: ExecFileException, stderr: string | Buffer | undefined): CredentialFailure {
-  // When Node's own execFile `timeout` fires, it kills the child and sets
-  // killed=true WITH the kill signal — that pair is the timeout signature.
-  // Require both: a child terminated externally by SIGTERM has killed=false
-  // (Node didn't kill it), so it must NOT be mislabeled a timeout — it falls
-  // through to the generic message. Checked first because a timeout usually
-  // leaves stderr empty, which the stderr branches can't distinguish.
+  // Node's own execFile `timeout` sets killed=true together with the signal;
+  // a child killed externally has killed=false and is not a timeout. Checked
+  // first: a timeout usually leaves stderr empty.
   if (err.killed === true && err.signal != null) {
     return "keychain_timeout";
   }
@@ -162,9 +157,3 @@ export class UsageCredentialError extends Error {
     this.name = "UsageCredentialError";
   }
 }
-
-/**
- * Surface only our own curated credential messages; anything else collapses to
- * a fixed string. This structurally guarantees no arbitrary err.message (which
- * a future layer could populate with sensitive data) reaches the chat.
- */

@@ -42,7 +42,7 @@ export class TaskBackends {
 
   /**
    * The backend a task's turns run on: the record says, set at spawn. A name
-   * it does not know runs locally, as before there was a table. A local task
+   * it does not know runs locally. A local task
    * whose session the manager builds on OpenCode gets that runtime's traits.
    */
   backendFor(record: TaskRef): TaskBackend {

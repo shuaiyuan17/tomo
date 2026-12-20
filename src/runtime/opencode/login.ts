@@ -9,15 +9,16 @@
  * the database, not to a directory, so the host the daemon later starts for
  * the workspace finds it.
  *
- * NO TOKEN LEAVES THIS FILE. The host is narrowed to the calls below, none of
- * which returns a credential's value (`credential.list` does, and is not
+ * No token leaves this file. The host is narrowed to the calls below, none
+ * of which returns a credential's value (`credential.list` does, and is not
  * among them). `--status` reads the database itself
- * ({@link readStoredOpenaiSignIns}) and returns a label, never the value. What is printed is the sign-in link and the device code, which
- * are meant for the owner's eyes; every other line that carries text from
- * the host (an error, a failure message) goes through `withoutSecrets`.
- * OpenCode's own log lines are dropped.
+ * ({@link readStoredOpenaiSignIns}) and returns a label, never the value.
+ * What is printed is the sign-in link and the device code, which are meant
+ * for the owner's eyes; every other line that carries text from the host (an
+ * error, a failure message) goes through `withoutSecrets`. OpenCode's own log
+ * lines are dropped.
  *
- * ONE HOLDER. The refresh token rotates: two hosts on one sign-in would each
+ * One holder. The refresh token rotates: two hosts on one sign-in would each
  * refresh it and the slower one would be signed out. So the command
  * (cli/login-openai.ts) opens a host here only with Tomo stopped, holding
  * Tomo's maintenance lock and OpenCode's own (`acquireOpencodeLock`,
@@ -213,11 +214,11 @@ export class SignInStoreError extends Error {
 
 /**
  * The ChatGPT sign-ins stored in `<stateDir>/sessions.db`, read straight from
- * the database, READ-ONLY: for `tomo login openai --status`, which runs while
+ * the database, read-only: for `tomo login openai --status`, which runs while
  * Tomo (and its host, on the same database) runs, so it takes no lock and
  * starts no host. Nothing is created: no folder, no database where there is
- * none. The one exception is SQLite's own: it may create the `-shm` beside a WAL
- * database it reads (it needs it to read one); nothing else is written.
+ * none. The one exception is SQLite's own: it may create the `-shm` beside a
+ * WAL database it reads (it needs it to read one).
  *
  * A row of OpenCode's `credential` table is one when its integration is
  * `openai`, it is the active one (OpenCode keeps replaced credentials,
@@ -424,8 +425,8 @@ function messageOf(err: unknown): string {
 /**
  * `text` with anything shaped like a credential cut out: a JWT, an `sk-` key,
  * a bearer value, the whole value of a field named like a secret (quoted, or
- * up to the next separator or line end), a prefixed id or token (`rt_…`), and any
- * unbroken run of 32 or more token characters. Meant for the host's own words
+ * up to the next separator or line end), a prefixed id or token (`rt_…`), and
+ * any unbroken run of 32 or more token characters. Meant for the host's own words
  * (an error, a failure message, a label); the sign-in link goes through
  * {@link signInLink} instead, or it could not be opened.
  *

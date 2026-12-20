@@ -13,7 +13,6 @@ import { McpRestartNotice } from "./study-mcp.js";
 import { useResource, useRestartPolling } from "./study-data.js";
 import { card, meta, type Mutator } from "./study-ui.js";
 
-/** Keys this file picks at runtime, from literal maps (tests/i18n-catalogs.test.ts). */
 // i18n-dynamic: study:settings.key.*
 // i18n-dynamic: study:settings.option.*
 // i18n-dynamic: study:settings.error.*
@@ -127,7 +126,7 @@ function useOptionLabel() {
   };
 }
 
-/** A list to pick from, as the voice language picks: non-modal (a modal menu's inline style is blocked by the CSP). */
+/** A list to pick from, as the voice language picks. */
 function Picker({ setting, value, labelId, disabled, onChange }: { setting: WebSetting; value: WebSettingValue; labelId: string; disabled: boolean; onChange: (value: WebSettingValue) => void }) {
   const label = useOptionLabel();
   const valueId = useId();

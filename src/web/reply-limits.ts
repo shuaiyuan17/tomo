@@ -1,6 +1,6 @@
 /**
  * Limits of a web reply or reaction the browser shares with the daemon.
- * Kept out of protocol.ts on purpose: importing a VALUE from there pulls zod
+ * Kept out of protocol.ts on purpose: importing a value from there pulls zod
  * into the page bundle, and zod's JIT probe (`Function("")`) is an eval the
  * page's CSP (script-src 'self') refuses.
  */

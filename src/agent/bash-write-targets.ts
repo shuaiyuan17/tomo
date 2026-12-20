@@ -1,4 +1,4 @@
-// Bash write-verb and write-target parsing for the agent-profile guard (moved from permissions.ts).
+// Bash write-verb and write-target parsing for the agent-profile guard.
 //
 // This is policy, not a sandbox (see the header of agent-profile-guard.ts): a
 // text scan of a command, not a shell.
@@ -12,24 +12,18 @@ import { isAbsolute, resolve as pathResolve } from "node:path";
 import { type AgentProfile } from "../config.js";
 import { isInsideExact, pathCandidates, abs, isInside, realResolve, realDir, bashTokens } from "./permission-paths.js";
 
-// ---------------------------------------------------------------------------
-// The verb list.
+// The verb list: commands that write. Matched by whole token anywhere in the
+// command, not in command position: `echo x | tee /etc/hosts` puts the write
+// past a pipe, and tracking command position means parsing the shell. So a
+// command merely mentioning one of these words is refused under `readonly`,
+// the right direction to be wrong in.
 //
-// Every entry is a command that WRITES. It is long, it is still incomplete, and
-// it is matched by whole TOKEN anywhere in the command rather than in command
-// position — `echo x | tee /etc/hosts` puts the write on the far side of a
-// pipe, and tracking command position means parsing the shell. The cost is that
-// a command merely mentioning one of these words is refused under `readonly`;
-// on a mode whose whole promise is "this agent does not write", that is the
-// right direction to be wrong in.
+// A command given with a path (`/bin/rm`, `./node_modules/.bin/x`) is matched
+// by its basename, and only in command position, so an argument such as
+// `/tmp/rm` stays a path.
 //
-// A command given WITH A PATH (`/bin/rm`, `./node_modules/.bin/x`) is matched
-// by its basename, and that one does look at command position: only the word a
-// segment runs is reduced, so an argument such as `/tmp/rm` stays a path.
-//
-// `kill`/`killall`/`pkill` are NOT here. They are how a reviewer clears a hung
-// simulator, and a signal is not a filesystem write.
-// ---------------------------------------------------------------------------
+// `kill`/`killall`/`pkill` are not here: a reviewer clears a hung simulator
+// with them, and a signal is not a filesystem write.
 
 /** Single-token commands that write. */
 const WRITE_VERBS = new Set([
@@ -40,21 +34,19 @@ const WRITE_VERBS = new Set([
   "wget",
 ]);
 
-/** A token this rule needs to see. A RegExp where the flag has spellings that
- *  a literal compare misses — `sed -i.bak`, `sed -i''`. */
+/** A token a rule needs to see. A RegExp where the flag has spellings a literal
+ *  compare misses (`sed -i.bak`, `sed -i''`). */
 type TokenMatch = string | RegExp;
 
 /**
  * Rules of the form "all of these tokens are present ⇒ this command writes".
  *
- * ADJACENCY IS NOT REQUIRED, deliberately: `git -C /repo push` puts a flag
- * between head and subcommand, `xcrun simctl erase` puts another command in
- * front, and `curl -sSL -o out` separates the two by a cluster. That is also
- * why `git log $(git merge-base main HEAD)` survives — `git` is present, but
- * `merge-base` is not `merge`.
- *
- * The cost is over-matching on a command that merely names both tokens
- * (`git log --grep merge`). Same call as the single-token list above.
+ * Adjacency is not required: `git -C /repo push` puts a flag between head and
+ * subcommand, `xcrun simctl erase` puts another command in front, and
+ * `curl -sSL -o out` separates the two by a cluster. (`git log $(git
+ * merge-base main HEAD)` passes: `merge-base` is not `merge`.) The cost is
+ * over-matching a command that merely names both tokens (`git log --grep
+ * merge`), as with the single-token list.
  */
 const WRITE_TOKEN_SETS: Array<{ label: string; tokens: TokenMatch[] }> = [
   { label: "git push", tokens: ["git", "push"] },
@@ -95,14 +87,13 @@ const WRITE_TOKEN_SETS: Array<{ label: string; tokens: TokenMatch[] }> = [
 ];
 
 /**
- * Write verbs whose BARE (separator-free) arguments are usually paths.
+ * Write verbs whose bare (separator-free) arguments are usually paths.
  *
- * Only these resolve a bare token against the workspace for the deny check.
- * The alternative — resolving bare tokens for EVERY write verb — denies
- * `git commit -m memory`, because `memory` is then a path that lands on a
- * denyPath. The four accidents this rule exists for (`rm -rf memory`,
- * `rm -rf *`, `git clean -fdx`, `rm -rf .`) are all in here, and a token with
- * a `/` in it is resolved for every write verb regardless.
+ * Only these resolve a bare token against the workspace for the deny check;
+ * doing it for every write verb would deny `git commit -m memory`. The
+ * accidents this exists for (`rm -rf memory`, `rm -rf *`, `git clean -fdx`,
+ * `rm -rf .`) are covered, and a token with a `/` is resolved for every write
+ * verb regardless.
  */
 const BARE_ARG_IS_PATH = new Set([
   "rm", "rmdir", "mv", "cp", "tee", "dd", "truncate", "shred", "unlink",
@@ -112,13 +103,12 @@ const BARE_ARG_IS_PATH = new Set([
   "find -delete", "sed -i", "perl -i", "rsync --delete", "curl -o",
 ]);
 
-/** Tokens that mean "everything under the current directory". As the target of
- *  a write verb they are the most destructive thing a confused agent types, and
- *  they name no path at all — so for the deny check they stand in for the cwd
- *  the subagent inherited, which is the workspace. */
+/** Tokens that mean "everything under the current directory". They name no
+ *  path, so for the deny check they stand for the cwd the subagent inherited,
+ *  the workspace. */
 const CWD_TARGETS = new Set(["*", ".", "./", "*/", "*.*"]);
 
-/** The directory ABOVE the current one. `rm -rf ..` removes the parent, which
+/** The directory above the current one. `rm -rf ..` removes the parent, which
  *  takes the cwd with it; `../x` needs no entry here, it resolves as a path. */
 const PARENT_TARGETS = new Set(["..", "../"]);
 
@@ -126,10 +116,9 @@ const PARENT_TARGETS = new Set(["..", "../"]);
 const PREFIXES: ReadonlySet<string> = new Set(["sudo", "command", "env", "nice", "nohup", "time", "exec", "xargs"]);
 
 /**
- * Index of the word in COMMAND POSITION of a segment: the first token, past
+ * Index of the word in command position of a segment: the first token, past
  * `VAR=value` assignments and prefixes like `sudo`/`xargs` (and their flags).
- * A writer named anywhere else — `grep 'rm' file`, a commit message — is an
- * argument, not a command.
+ * A writer named anywhere else (`grep 'rm' file`) is an argument.
  */
 export function commandWordIndex(tokens: string[]): number {
   let i = 0;
@@ -267,7 +256,7 @@ export function writeVerbIn(cmd: string): string | null {
   return rule ? rule.label : null;
 }
 
-/** A path a command is about to WRITE to, with the phrasing its denial needs. */
+/** A path a command is about to write to, with the phrasing its denial needs. */
 interface WriteTarget {
   path: string;
   why: string;
@@ -276,11 +265,10 @@ interface WriteTarget {
 /**
  * Everything this command may write to, for the `denyPaths` check only.
  *
- * Relative tokens are included HERE and nowhere else: on the deny side they are
- * resolved against the workspace, which is the cwd a subagent inherits when it
- * has no worktree of its own, and that is what turns `rm -rf memory` — typed by
- * an agent that thought it was somewhere else — into a denial instead of a
- * restore-from-backup.
+ * Relative tokens are included here and nowhere else: on the deny side they are
+ * resolved against the workspace, the cwd a subagent without a worktree
+ * inherits, which turns `rm -rf memory` from an agent that thought it was
+ * elsewhere into a denial.
  */
 export function writeTargets(cmd: string, verb: string | null, redirects: string[], cwd: string): WriteTarget[] {
   const targets: WriteTarget[] = redirects
@@ -288,10 +276,10 @@ export function writeTargets(cmd: string, verb: string | null, redirects: string
     .map((target) => ({ path: target, why: "the redirection target is" }));
   if (!verb) return targets;
 
-  // Judged PER SEGMENT. The whole-line scan held `rm -rf /tmp/scratch` to every
-  // token of `xcodebuild … | sed 's/^/  /'` before it — and `sed`'s lone `/`
-  // is an ancestor of every denyPath, so the compound was refused as "`rm`
-  // writes to `/`". A verb's targets are the words of its own segment.
+  // Judged per segment: a verb's targets are the words of its own segment. A
+  // whole-line scan would hold `rm -rf /tmp/scratch` to the tokens of
+  // `xcodebuild … | sed 's/^/  /'` before it, and `sed`'s lone `/` is an
+  // ancestor of every denyPath.
   for (const span of segmentSpans(cmd)) {
     const segVerb = writeVerbIn(span.segment);
     if (!segVerb) continue;
@@ -316,12 +304,10 @@ export function writeTargets(cmd: string, verb: string | null, redirects: string
         }
       }
     }
-    // Two commands that destroy the tree while naming neither a path nor a `*`.
-    // `git reset --hard` is the twin of `git clean -fdx`: it throws away every
-    // uncommitted change under the cwd, which for a subagent that never moved
-    // is the workspace. Both push the segment's cwd — which `git -C <dir>` /
-    // `--work-tree=<dir>` may have repointed (segmentCwd); without that flag
-    // they push the process cwd, which is the conservative direction.
+    // Two commands that destroy the tree while naming neither a path nor a `*`:
+    // `git clean -fdx` and `git reset --hard` (every uncommitted change under
+    // the cwd). Both push the segment's cwd, which `git -C <dir>` /
+    // `--work-tree=<dir>` may repoint (segmentCwd), else the process cwd.
     if (segVerb === "git clean" && /(^|\s)-[a-zA-Z]*[xf]/.test(segment)) {
       targets.push({ path: segCwd, why: "`git clean` targets the working directory" });
     }
@@ -333,9 +319,9 @@ export function writeTargets(cmd: string, verb: string | null, redirects: string
 }
 
 /**
- * The command split at `;`, `|`, `&&`, `||` and newlines — outside quotes,
- * since `maskQuotedOperators` has already blanked the operators inside them.
- * Each piece is judged on its own verb and its own words.
+ * The command split at `;`, `|`, `&&`, `||` and newlines outside quotes
+ * ({@link maskQuotedOperators} blanks those inside). Each piece is judged on
+ * its own verb and words.
  */
 export function commandSegments(cmd: string): string[] {
   return segmentSpans(cmd).map(({ segment }) => segment);
@@ -380,9 +366,9 @@ export function segmentSpans(cmd: string): SegmentSpan[] {
 }
 
 /**
- * The directory a git segment actually operates in: `git -C <dir>` and
- * `--work-tree=<dir>` repoint it, and a worktree agent lives in exactly that
- * shape (`git -C /tmp/wt commit`). Without the flag, the process cwd.
+ * The directory a git segment operates in: `git -C <dir>` and
+ * `--work-tree=<dir>` repoint it (a worktree agent's `git -C /tmp/wt commit`).
+ * Without the flag, the process cwd.
  */
 export function segmentCwd(tokens: string[], cwd: string): string {
   for (let i = 0; i < tokens.length; i++) {
@@ -403,7 +389,7 @@ export function segmentCwd(tokens: string[], cwd: string): string {
  *
  * `>&` is two things in the shell. Followed by a number or `-` it duplicates or
  * closes a file descriptor (`2>&1`, `>&2`, `>&-`, `>&2-`) and writes no file;
- * followed by anything else it sends stdout and stderr to that FILE, whatever
+ * followed by anything else it sends stdout and stderr to that file, whatever
  * the name looks like (`>& _log`). See {@link FD_OPERAND}.
  */
 const REDIRECT_OPERATOR = />>?(?:(&)|\s*\|)?\s*/g;
@@ -414,42 +400,33 @@ const FD_OPERAND = /^(\d+-?|-)$/;
 /** Characters that end an unquoted word, besides whitespace. */
 const OPERATOR_CHARS = ";|&()<>";
 
-/** Redirection targets that write nowhere a policy can care about. Without
- *  these, `… > /dev/null` — the most common redirection there is — would need
- *  `/dev` in every writeRoots list. */
+/** Redirection targets that write nowhere a policy cares about; without them
+ *  `… > /dev/null` would need `/dev` in every writeRoots list. */
 export const HARMLESS_REDIRECT_TARGET = /^\/dev\/(null|stdout|stderr|tty|fd\/\d+)$/;
 
 /**
  * Contains a `/`, a `.` or a `~`, or starts with a letter or a `$`. `5` and
  * `3` do not; `out.log`, `/tmp/x`, `outlog` and `$OUT` do.
  *
- * REDUNDANT WITH {@link maskQuotedOperators}, AND KEPT ANYWAY. Every
+ * Redundant with {@link maskQuotedOperators} and kept anyway: every
  * non-path-shaped target this rejects (`awk '$1 > 5'`, `cmd 2>3`) is either
- * already inside quotes, where the mask has blanked the operator, or relative,
- * where the allow side declines to judge it. There is no test that goes red on
- * this line alone, and that is the honest status of it: a second, cheap guard
- * on a parse that is a regex over a shell grammar, not a parser.
+ * inside quotes, where the mask blanked the operator, or relative, which the
+ * allow side does not judge. A second, cheap guard on a regex over a shell
+ * grammar; no test depends on it alone.
  */
 function looksLikeRedirectTarget(token: string): boolean {
   return /[/.~]/.test(token) || /^[A-Za-z$]/.test(token);
 }
 
 /**
- * Blank out shell OPERATORS that sit inside quotes, leaving the quoted text
- * itself alone.
+ * Blank out shell operators inside quotes, leaving the quoted text alone.
  *
- * Deleting the whole quoted run would lose `> "/tmp/out"`'s target; leaving the
- * run untouched keeps `echo 'a > b'`'s `>` as a redirection. Blanking only the
- * operator characters is the one option that gets both of those right.
+ * Deleting the whole quoted run would lose `> "/tmp/out"`'s target; leaving it
+ * untouched would read `echo 'a > b'`'s `>` as a redirection.
  *
- * AND IT IS WRONG FOR A QUOTED SUB-SHELL, WHICH IS THE SAME BYTES.
- * `sh -c 'cat x > /etc/passwd'` is a quoted run containing a `>` that IS a
- * redirection, and this blanks it. There is no way to tell that from
- * `awk '$1 > 5' f` without knowing that `sh -c` re-parses its argument as a
- * command — a shell parser, which is the thing this file exists to avoid
- * needing. Recorded as limit 4 in the header rather than papered over: it is
- * the `$(…)` hole wearing different clothes, and it belongs to the sandbox
- * that does not exist yet.
+ * Wrong for a quoted sub-shell: in `sh -c 'cat x > /etc/passwd'` the `>` is a
+ * redirection, and telling it from `awk '$1 > 5' f` needs a shell parser
+ * (limit 4 in the header of agent-profile-guard.ts).
  */
 function maskQuotedOperators(cmd: string): string {
   let out = "";
@@ -470,15 +447,14 @@ function maskQuotedOperators(cmd: string): string {
  * `>` / `>>` / `>&` targets, each as the one word the shell builds: a quoted or
  * backslash-escaped space stays inside it (`> "/a b/c"` is `/a b/c`).
  *
- * Two guards, because each lets through what the other stops. QUOTED regions
- * have their operators blanked, so `echo 'a > b'` and `awk '$1 > 5' f` carry no
- * redirection — the `>` is data, not syntax. And the target must LOOK like a
- * path, which stops `cmd 2>3` and any other numeric target from being read as
- * a filename; after `>&` the shell's own rule decides instead.
+ * Two guards, each stopping what the other lets through. Quoted regions have
+ * their operators blanked, so `echo 'a > b'` and `awk '$1 > 5' f` carry no
+ * redirection. And the target must look like a path, so `cmd 2>3` is not read
+ * as a filename; after `>&` the shell's own rule decides instead.
  *
- * `anyQuoteState` skips the first guard and reads every `>` as an operator. It
- * is for a caller that hands over a PIECE of a command, cut where a quote may
- * have been open, so the quotes in it no longer pair up.
+ * `anyQuoteState` skips the first guard and reads every `>` as an operator,
+ * for a caller handing over a piece of a command cut where a quote may have
+ * been open.
  */
 export function redirectTargets(cmd: string, anyQuoteState = false): string[] {
   const targets: string[] = [];
@@ -592,17 +568,17 @@ function operatorSplitWords(text: string): string[] {
  * The quote-aware words (`whole`) the flat `tokens` do not already hold: a path
  * with a quoted or escaped space or operator, which the flat split cut in two.
  *
- * ADDED to the flat tokens, not swapped for them. The flat split is what sees
- * inside a quoted sub-shell (`sh -c 'rm -rf /x'`) and a quoted `$(…)`; a
- * quote-aware split alone would make each of those one opaque word.
+ * Added to the flat tokens, not swapped for them: the flat split sees inside a
+ * quoted sub-shell (`sh -c 'rm -rf /x'`) and a quoted `$(…)`, which a
+ * quote-aware split alone makes one opaque word.
  */
 function wordsBeyond(whole: string[], tokens: string[]): string[] {
   const seen = new Set(tokens);
   return whole.filter((word) => !seen.has(word));
 }
 
-/** Absolute, or home-relative and therefore absolute once the shell expands it
- *  — the only two shapes whose destination this code can know. */
+/** Absolute, or home-relative (absolute once the shell expands it): the only
+ *  two shapes whose destination this code can know. */
 export function isAbsoluteish(token: string): boolean {
   return token.startsWith("/") || token.startsWith("~");
 }
@@ -617,26 +593,23 @@ function allPathCandidates(cmd: string): string[] {
   return out;
 }
 
-/** Tokens that name a path relatively or absolutely — used by the read fence,
- *  which is a deny rule and can afford to resolve a relative token against the
+/** Tokens that name a path relatively or absolutely, for the read fence: a
+ *  deny rule, so it can afford to resolve a relative token against the
  *  workspace. */
 export function pathishTokens(cmd: string): string[] {
   return allPathCandidates(cmd).filter((token) => isAbsoluteish(token) || token.includes("/"));
 }
 
-/** Leading `~` / `~/`, which the shell expands and `path.resolve` does not —
- *  without this, `cat ~/.ssh/id_rsa` resolves to `<cwd>/~/.ssh/id_rsa` and
- *  misses a `~/.ssh` entry entirely. `~user` is left alone: it is not a form
- *  anything here produces, and the raw-text pass still sees it. */
+/** Leading `~` / `~/`, which the shell expands and `path.resolve` does not
+ *  (`cat ~/.ssh/id_rsa` would resolve to `<cwd>/~/.ssh/id_rsa`). `~user` is
+ *  left alone: nothing here produces it, and the raw-text pass still sees it. */
 export function expandTilde(p: string): string {
   if (p === "~") return homedir();
-  // The rest is attached AS SPELLED, not through `path.join`: join collapses
-  // `..` lexically, before any symlink is followed, and the kernel does the
-  // opposite. `~/link/../secret.png` with `link -> memory/private/sub` is
-  // `~/secret.png` to join and `memory/private/secret.png` to open(2). Kept
-  // verbatim, the callers' real-path walk (`realResolve`) sees the `..` and
-  // resolves it in the kernel's order, and their lexical pass collapses it
-  // as before.
+  // The rest is attached as spelled, not through `path.join`, which collapses
+  // `..` lexically before any symlink is followed: `~/link/../secret.png` with
+  // `link -> memory/private/sub` is `~/secret.png` to join and
+  // `memory/private/secret.png` to open(2). Kept verbatim, the callers'
+  // `realResolve` resolves the `..` in the kernel's order.
   if (!p.startsWith("~/")) return p;
   const rest = p.slice(2);
   return rest ? `${homedir().replace(/\/+$/, "")}/${rest}` : homedir();
@@ -646,8 +619,8 @@ export function expandTilde(p: string): string {
  * Both spellings of a configured root: as the operator wrote it, and as the
  * kernel resolves it. `/tmp` is a symlink to `/private/tmp` on macOS and
  * `$TMPDIR` sits under `/var` (itself a link to `/private/var`), so a root
- * compared in one spelling against a path resolved in the other never matches
- * — which fails OPEN on a writeRoot and fails open on a deny list too.
+ * compared in one spelling against a path resolved in the other never matches,
+ * which fails open on a deny list.
  */
 function rootSpellings(root: string, cwd: string, canonical = false): string[] {
   const real = realDir(root, cwd, canonical);
@@ -657,15 +630,14 @@ function rootSpellings(root: string, cwd: string, canonical = false): string[] {
 /**
  * Does `p` land on or inside one of `roots`?
  *
- * A DENY predicate, so it uses the case-folded {@link isInside} and tests both
- * the lexical path and the real one: a symlink into `~/.ssh` is denied even
- * though nothing in the path spells it, and a path that cannot be resolved at
- * all is still judged on its lexical form rather than passing for free.
+ * A deny predicate, so it uses the case-folded {@link isInside} and tests both
+ * the lexical path and the real one: a symlink into `~/.ssh` is denied though
+ * the path does not spell it, and an unresolvable path is still judged on its
+ * lexical form.
  *
- * `includeAncestors` adds the containment the other way round, and it belongs
- * only on the WRITE side. `rm -rf ~/Developer` is not "inside" the denyPath
- * `~/Developer/bloom`, and it destroys it anyway; a `cat` of an ancestor
- * directory does nothing of the kind.
+ * `includeAncestors` adds containment the other way round, for the write side
+ * only: `rm -rf ~/Developer` destroys the denyPath `~/Developer/app`; a `cat`
+ * of an ancestor does not.
  */
 export function landsIn(p: string, roots: string[], cwd: string, includeAncestors: boolean): boolean {
   if (roots.length === 0) return false;
@@ -686,13 +658,11 @@ export function landsIn(p: string, roots: string[], cwd: string, includeAncestor
 /**
  * Does `p` land on or inside one of the profile's writeRoots?
  *
- * An ALLOW predicate, so it uses the case-SENSITIVE {@link isInsideExact} and
- * an unresolvable path answers false — the same conservative fold the
- * `.claude/skills/` re-allow in `skills-guard.ts` makes, and for the same
- * reason: a comparison that fails here costs a denial, while one that
- * over-matches hands out a write. Folding the case here would accept
- * `<root>/../OTHER` spellings on a case-sensitive volume that are genuinely
- * different directories.
+ * An allow predicate, so it uses the case-sensitive {@link isInsideExact} and
+ * an unresolvable path answers false (as the `.claude/skills/` re-allow in
+ * `skills-guard.ts` does): a miss here costs a denial, an over-match hands out
+ * a write. Folding case would accept spellings that are different directories
+ * on a case-sensitive volume.
  */
 export function landsInWriteRoot(p: string, profile: AgentProfile, cwd: string): boolean {
   const real = realResolve(expandTilde(p), cwd);

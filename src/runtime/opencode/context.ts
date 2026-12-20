@@ -24,7 +24,7 @@
  * model call (`view`), positions and ids alike. Only the creation times come
  * from the host (`sessions.context`), for the periods a rollup is about.
  *
- * A BROKEN RECORD. The record holds summaries of the owner's own
+ * A broken record. The record holds summaries of the owner's own
  * conversation; it guards nothing. So a record that does not fit the
  * conversation (corrupt, unknown format, another conversation's, an id the
  * history does not have) does not stop the session, and is not taken for an
@@ -36,7 +36,7 @@
  * over it until it is readable or gone: a forced compaction refuses
  * (`stuck`), and a rollup or prune fails on the record itself, saying why.
  *
- * AN UNREADABLE RECORD is not a broken one (unreadable is not empty): a file
+ * An unreadable record is not a broken one (unreadable is not empty): a file
  * that could not be opened or read (EMFILE, EIO, EACCES) was never seen, so
  * it is left where it is and nothing is written over it. The call is sent
  * the view over the last good state this process read or wrote
@@ -74,7 +74,7 @@ export interface OpencodeContextDeps {
    * an owner's task: it has no such tool, so the stretch stays raw.
    */
   archive?: boolean;
-  /** The record could not be used (see A BROKEN RECORD): told once until it can be again. */
+  /** The record could not be used (see "A broken record" in the header): told once until it can be again. */
   onBroken?: (broken: BrokenRecord) => void;
 }
 
@@ -85,7 +85,7 @@ export interface BrokenRecord {
   /** Where it was moved; undefined when it could not be, or was not (`unreadable`). */
   movedTo: string | undefined;
   reason: string;
-  /** It could not be read at all, so it was left where it is (AN UNREADABLE RECORD). */
+  /** It could not be read at all, so it was left where it is ("An unreadable record" in the header). */
   unreadable?: boolean;
 }
 
@@ -138,9 +138,9 @@ export class OpencodeContext {
   private carryChars = INSTRUCTION_CARRY_CHARS;
   /** How many instruction files the view last left out (`toldDropped`). */
   private droppedTold = 0;
-  /** A record that could not be used nor moved aside is in place: no forced compaction writes over it (see A BROKEN RECORD). */
+  /** A record that could not be used nor moved aside is in place: no forced compaction writes over it ("A broken record"). */
   private stuck = false;
-  /** The owner was told the record cannot be read, and it has not been readable since (AN UNREADABLE RECORD). */
+  /** The owner was told the record cannot be read, and it has not been readable since ("An unreadable record"). */
   private unreadableTold = false;
 
   constructor(private readonly deps: OpencodeContextDeps) {}
@@ -160,7 +160,7 @@ export class OpencodeContext {
 
   /**
    * The messages to send for one model call (the context hook): the plain
-   * `messages` when the record cannot be used (see A BROKEN RECORD).
+   * `messages` when the record cannot be used ("A broken record" in the header).
    */
   view(messages: readonly unknown[], request: { system?: unknown; tools?: unknown } = {}): unknown[] {
     let rendered: unknown[];
@@ -200,7 +200,7 @@ export class OpencodeContext {
   }
 
   /**
-   * See AN UNREADABLE RECORD: the file stays as it is. The view over the last
+   * See "An unreadable record" in the header: the file stays as it is. The view over the last
    * good state when there is one (and it fits these messages), else the plain
    * messages.
    */
@@ -222,7 +222,7 @@ export class OpencodeContext {
     return rendered ?? [...messages];
   }
 
-  /** See A BROKEN RECORD. */
+  /** See "A broken record" in the header. */
   private broken(err: unknown): void {
     const path = this.deps.store.path(this.deps.key, this.deps.sessionID);
     const movedTo = this.deps.store.setAside(this.deps.key, this.deps.sessionID);
@@ -369,11 +369,11 @@ export class OpencodeContext {
       renderView(messages, state);
     } catch (err) {
       if (isUnreadable(err)) {
-        // Not known to be damaged: nothing is written over it (AN UNREADABLE RECORD).
+        // Not known to be damaged: nothing is written over it ("An unreadable record").
         log.error({ err, key: this.deps.key }, "OpenCode context: the record cannot be read; no forced compaction over it");
         return null;
       }
-      // The model was sent the plain history (see A BROKEN RECORD): compact that.
+      // The model was sent the plain history ("A broken record"): compact that.
       this.broken(err);
       state = EMPTY_CONTEXT;
     }
@@ -451,7 +451,7 @@ export class OpencodeContext {
       outcome.afterTokens = this.estimate(messages, after);
       onRound?.();
     }
-    // Still over the line: the carried instruction files go too, as before they were carried (context-view.ts, INSTRUCTION FILES).
+    // Still over the line: the carried instruction files go too (context-view.ts, "Instruction files").
     if (safe !== undefined && !under() && !signal?.aborted && this.carryChars > 0) {
       const withFiles = outcome.afterTokens;
       this.carryChars = 0;

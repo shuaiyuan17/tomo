@@ -122,7 +122,7 @@ export function activityKindText(kind: ActivityKind, count: number): string {
 }
 
 const REACTIONS: Record<string, string> = { love: "❤️", like: "👍", dislike: "👎", laugh: "😂", emphasize: "‼️", question: "❓" };
-/** The owner's own conversation is "you"; another one by its key until cards look names up. */
+/** The owner's own conversation is "you"; another one is named by its key. */
 const isOwnerTarget = (target: string) => /^dm:/.test(target);
 
 /**

@@ -12,7 +12,7 @@ import { CROSS_SESSION_SETTINGS } from "../agent/cross-session-guard.js";
 /**
  * One session of the nightly memory check (memory/verify.ts), the way
  * `lcm/force-summarizer.ts` makes its call: a fresh CLI child through the
- * same SDK path and auth env the live sessions use, with NOTHING of any
+ * same SDK path and auth env the live sessions use, with nothing of any
  * session's context. Its system prompt is the check's own; its tools are
  * exactly the ones handed in (an in-process MCP server: no built-in tools,
  * no other MCP server, no settings files, no CLAUDE.md, no plugins, no
@@ -169,7 +169,6 @@ export function sdkVerifySession(opts: SdkVerifySessionOptions): VerifySession {
       if (!gotResult) throw new VerifySessionError("ended-early");
     } catch (err) {
       if (!gotResult) {
-        // No result message, so nothing to account the session's cost from.
         log.info("Memory check: a session ended without usage (no result came back; its cost is not recorded)");
       }
       if (err instanceof VerifySessionError && err.kind !== "ended-early") throw err;

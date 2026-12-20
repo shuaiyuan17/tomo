@@ -2,12 +2,12 @@
  * The Claude side of the tool gate (`runtime/tool-gate.ts`): a PreToolUse
  * payload in, a `ToolCall` for the guards; a `GateDecision` out, the hook
  * output the CLI reads. No SDK import: the payload and the output are typed
- * structurally, as the guards have always typed them.
+ * structurally.
  *
  * Which Claude tool is which kind is decided here and nowhere else. The write
- * tools and the path they name come from `permission-paths.ts`, the subagent tools
- * and their background default from `spawn-gate.ts`, so the adapter and the
- * guards not yet moved onto `ToolCall` cannot disagree.
+ * tools and the path they name come from `permission-paths.ts`, the subagent
+ * tools and their background default from `spawn-gate.ts`, so the adapter and
+ * the guards that still read the raw payload cannot disagree.
  */
 import type { GateDecision, ToolCall, ToolCallKind, ToolCaller, ToolGate } from "../runtime/tool-gate.js";
 import { FILE_WRITE_TOOLS, filePathOf } from "./permission-paths.js";
@@ -51,7 +51,7 @@ function kindOf(toolName: string, fields: Record<string, unknown>): ToolCallKind
  * arrays are read like any object (the guards do the same), so they give
  * undefined fields.
  *
- * `background`, as the pending-compact guard has always judged it
+ * `background`, as the pending-compact guard judges it
  * (`startsBackgroundTask`): Monitor always; an Agent/Task call unless it says
  * `run_in_background: false` (`agentRunsInBackground`, an unreadable input
  * included); any other tool only with `run_in_background: true`.
@@ -70,8 +70,8 @@ export function claudeToolCall(toolName: string, toolInput: unknown, caller?: To
 }
 
 /**
- * A PreToolUse payload as a `ToolCall`, with the caller the guards read off
- * the payload today:
+ * A PreToolUse payload as a `ToolCall`, with the caller as the guards read it
+ * off the payload:
  * - `agentId` exactly when `agent_id` is truthy, the guards' own test for "a
  *   subagent made this call" (`!input.agent_id`);
  * - `agentType` whenever `agent_type` is not null or undefined, an empty

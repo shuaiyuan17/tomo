@@ -14,7 +14,7 @@ import { STARTER_SCENE } from "./starter.js";
  *
  * Reads `<workspace>/home/scene.json` (files.ts: bounded, a plain file in
  * the real `home` directory), checks it whole (check.ts) against the
- * pictures in `home/assets/`, and keeps the LAST GOOD scene, persisted to
+ * pictures in `home/assets/`, and keeps the last good scene, persisted to
  * `lastGoodPath` so a restart with a broken file still shows a room. A
  * broken write (Tomo's or anyone's) never takes the room down: the view
  * keeps the last good scene and lists the problems. With no good scene ever,

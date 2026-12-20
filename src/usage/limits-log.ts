@@ -82,11 +82,12 @@ function rateLimitWindow(signal: Extract<SdkSignal, { kind: "rate_limit" }>): Li
 
 /**
  * Append-only quota history at `~/.tomo/data/usage/limits.ndjson`: one line
- * per `/api/oauth/usage` read and per SDK `rate_limit_event`. Only records —
- * nothing reads it yet. A sample identical to the last one written for the
- * same stream (oauth-usage, or one rate-limit type) within LIMITS_REPEAT_MS is
- * skipped, so a polling page or a chatty turn does not grow the file. Never
- * throws: a failed write is a warn in the log and the caller carries on.
+ * per `/api/oauth/usage` read and per SDK `rate_limit_event`, read by the Cost
+ * page's quota bar and the sub-session quota gate. A sample identical to the
+ * last one written for the same stream (oauth-usage, or one rate-limit type)
+ * within LIMITS_REPEAT_MS is skipped, so a polling page or a chatty turn does
+ * not grow the file. Never throws: a failed write is a warn in the log and the
+ * caller carries on.
  */
 export class LimitsLog {
   readonly path: string;
@@ -262,7 +263,7 @@ export function readQuotaGateReading(path: string, now = Date.now()): QuotaGateR
 }
 
 /**
- * When the newest COMPLETE `/api/oauth/usage` sample in the file's tail was
+ * When the newest complete `/api/oauth/usage` sample in the file's tail was
  * taken (ms epoch): one whose account-wide windows (5-hour, weekly all
  * models) all carry a reading. A read that left one out says nothing new
  * about it, so it does not count as fresh. Undefined: none, or unreadable.

@@ -14,7 +14,7 @@ const RECONNECT_DELAYS_MS = [1000, 2000, 5000];
 
 /**
  * Client side of the watch socket: connects, parses NDJSON frames, and
- * reconnects forever with backoff — the TUI stays open 24/7 while the daemon
+ * reconnects forever with backoff: the TUI stays open 24/7 while the daemon
  * may restart underneath it. Each (re)connect yields a fresh snapshot frame.
  */
 export class WatchClient {

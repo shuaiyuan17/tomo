@@ -12,7 +12,7 @@ const RAIL_KEY_STEP_LARGE = 64;
 
 export interface RailBounds { min: number; max: number }
 
-/** The stylesheet's width for the pinned rail (main.tsx: w-[300px]; at 1024 and below the rail is an overlay and is not resized, so 280 there is only a floor); never below RAIL_MIN. */
+/** The stylesheet's width for the pinned rail (main.tsx: w-[300px]; below 1024px the rail is an overlay and is not resized, so 280 there is only a floor); never below RAIL_MIN. */
 export function railDefaultWidth(viewport: number): number {
   return viewport <= 1024 ? 280 : 300;
 }
@@ -33,9 +33,8 @@ export function clampRailWidth(width: number, bounds: RailBounds): number {
 
 /**
  * localStorage, or undefined where the browser refuses it. Reading the
- * PROPERTY can throw (SecurityError when storage is blocked), not just
- * getItem/setItem, so it is fetched inside the try too; without storage the
- * width lives in memory only.
+ * property itself can throw (SecurityError when storage is blocked), not just
+ * getItem/setItem; without storage the width lives in memory only.
  */
 export function safeLocalStorage(): Storage | undefined {
   try { return typeof window === "undefined" ? undefined : window.localStorage; } catch { return undefined; }
@@ -73,7 +72,7 @@ export function railWidthForKey(key: string, shift: boolean, width: number, boun
 /**
  * The rail's width state and the separator's handlers.
  *
- * DRAGGING NEVER REFLOWS THE CHAT PER FRAME (the #500 lesson). While the
+ * Dragging never reflows the chat per frame. While the
  * pointer moves, only a thin guide line follows it: a transform written
  * straight to a fixed element, at most once per frame, with no React state
  * (so the page does not even re-render). The rail and the chat keep their

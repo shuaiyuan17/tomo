@@ -14,7 +14,6 @@ import { useTranslation } from "./i18n/index.js";
 import { card, Empty, meta, Status, type Mutator } from "./study-ui.js";
 import { CoreSelf, CoreSelfSide, isPersonaFile, PersonaFileView } from "./study-persona.js";
 
-/** Keys this file picks at runtime, from a literal map (tests/i18n-catalogs.test.ts). */
 // i18n-dynamic: study:memory.section.*
 // i18n-dynamic: study:memory.channel.*
 // i18n-dynamic: study:memory.lens.*
@@ -23,8 +22,8 @@ import { CoreSelf, CoreSelfSide, isPersonaFile, PersonaFileView } from "./study-
 // i18n-dynamic: study:memory.verdict.*
 
 /**
- * The Study's Memory page (`docs/web-ui.md`, Memory): one page in sections —
- * you, people, groups, topics, folders, journal, other — from
+ * The Study's Memory page (`docs/web-ui.md`, Memory): one page in sections
+ * (you, people, groups, topics, folders, journal, other) from
  * `/memory/overview`, each opening a file, a folder or the whole list; a file
  * opens in a reader with the rest of its section beside it on a wide screen.
  * A file is `#study/memory/<path>` (links from activity cards open it the
@@ -672,7 +671,7 @@ function TreeView({ reload, onOpen }: { reload: number; onOpen: (path: string) =
   </Status>;
 }
 
-/** Literal search (journals left out, as before), the hits grouped by section. */
+/** Literal search (the server leaves journals out), the hits grouped by section. */
 function SearchResults({ query, reload, overview, onOpen }: { query: string; reload: number; overview?: WebMemoryOverview; onOpen: (path: string) => void }) {
   const { t } = useTranslation("study");
   const [search] = useResource<WebMemorySearch>(`/memory/search?q=${encodeURIComponent(query)}`, reload);
@@ -722,9 +721,8 @@ export function bodyOf(content: string): { body: string; offset: number; fields:
   return { body: lines.slice(close + 1).join("\n"), offset: close + 1, fields: lines.slice(1, close) };
 }
 
-/** Frontmatter lines the reader does not show otherwise: not the description (shown above), not a people record's own fields (handles never). */
+/** Frontmatter lines the reader does not show otherwise: not the description (shown above), never a handle, not a people record's own fields (on its card). */
 export function otherFields(fields: string[], person: boolean): string[] {
-  // Handles never, in any file; a people record's own fields are on its card.
   const shown = new Set(["telegram", "imessage", ...(person ? ["name", "aliases", "timezone"] : [])]);
   const out: string[] = []; let skipping = false;
   for (const line of fields) {

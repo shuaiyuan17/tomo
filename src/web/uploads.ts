@@ -8,15 +8,15 @@ import { DEFAULT_STORAGE_POLICY, MAX_STORED_FILE_BYTES, roomChecker, StorageRefu
 import { sniffImageType } from "./image-type.js";
 
 /**
- * Images the owner attached in the browser, between upload and send.
+ * Files the owner attached in the browser, between upload and send.
  *
- * The web process stages each upload under `<tomoHome>/data/web/uploads/`
- * as `<id>.<ext>` (a random 128-bit id; the type from the file's own leading
- * bytes, never from the browser). Sending a message names the ids; the
- * daemon then TAKES them (read + delete) and files them through the
- * channels' own inbound image store (`memory/incoming-images/…`, the same
- * names and marker as Telegram and iMessage). An upload never sent expires
- * after UPLOAD_TTL_MS and is swept.
+ * The web process stages each image under `<tomoHome>/data/web/uploads/` as
+ * `<id>.<ext>` (see newUploadId; the type from the file's own leading bytes,
+ * never from the browser). Sending a message names the ids; the daemon then
+ * takes them (read + delete) and files them through the channels' own inbound
+ * image store (`memory/incoming-images/…`, the same names and marker as
+ * Telegram and iMessage). An upload never sent expires after UPLOAD_TTL_MS
+ * and is swept.
  *
  * Any other file (when file uploads are on) is staged as `<id>.bin`, with no
  * name and no type: both come with the message that sends it, and the daemon
@@ -24,9 +24,8 @@ import { sniffImageType } from "./image-type.js";
  * (`memory/incoming-files/…`, the same names, cap and marker as iMessage).
  * It is written to disk as it arrives, never held in memory, in a sibling
  * directory (`uploads.partial/`) until it is whole: what is in the staging
- * directory is always a complete upload.
- * Staged and filed copies are written 0600/0644-style data files — never
- * executable, never run.
+ * directory is always a complete upload. Staged and filed copies are
+ * 0600/0644-style data files: never executable, never run.
  */
 export const MAX_UPLOAD_BYTES = 20 * 1024 * 1024;
 /** Any other file: what the inbound file store keeps from the owner (channels/inbound-storage.ts). */
@@ -50,21 +49,21 @@ export class UploadError extends Error {
 }
 
 /**
- * Where an upload that is GONE for good is recorded (`<id>`, empty): sent
- * (its message recorded), discarded, or expired. A sibling of the staging
- * directory, so the staged set stays exactly the uploads. Written BEFORE the
- * staged or claimed file is removed, and never by a claim or its release —
- * so "gone" is one file's existence, not an inference from two lookups that
- * a claim landing and releasing in between can fool (see peekUpload).
- * Tombstones are kept GONE_TTL_MS, past the TTL: after that the id's own
- * date answers (newUploadId), so a kept upload's answer is always definite.
+ * An upload gone for good (sent with its message recorded, discarded, or
+ * expired) is recorded as an empty `<id>` file in a sibling of the staging
+ * directory, so the staged set stays exactly the uploads. It is written before
+ * the staged or claimed file is removed, and never by a claim or its release,
+ * so "gone" is one file's existence, not an inference from two lookups that a
+ * claim landing and releasing in between can fool (see peekUpload).
+ * Tombstones are kept GONE_TTL_MS, past the TTL: after that the id's own date
+ * answers (newUploadId), so a kept upload's answer is always definite.
  */
 export const GONE_TTL_MS = 2 * UPLOAD_TTL_MS;
 /**
- * An upload id: when it was staged (48-bit ms, 12 hex) then 80 random bits —
- * still unguessable, and it dates itself, so an id of any age has a definite
+ * An upload id: when it was staged (48-bit ms, 12 hex) then 80 random bits.
+ * Still unguessable, and it dates itself, so an id of any age has a definite
  * answer: one staged longer ago than the TTL is gone, record or no record.
- * (The kept tray that asks is new with this scheme: no older id is ever asked about.)
+ * No id older than this scheme is ever asked about.
  */
 function newUploadId(now: number): string {
   return Math.max(0, Math.floor(now)).toString(16).padStart(12, "0").slice(-12) + randomBytes(10).toString("hex");
@@ -107,7 +106,7 @@ export function sweepUploads(dir: string, now = Date.now()): number {
 
 /**
  * Web process, before staging: HEIC becomes JPEG (PNG when it has alpha), as
- * the iMessage channel does — the model cannot read HEIC. A failed
+ * the iMessage channel does, since the model cannot read HEIC. A failed
  * conversion keeps the original; the daemon's marker then says so.
  */
 export async function convertUpload(bytes: Buffer): Promise<Buffer> {
@@ -125,9 +124,9 @@ export async function convertUpload(bytes: Buffer): Promise<Buffer> {
 
 /**
  * Web process: check and stage one upload. An image (by its bytes) is staged
- * as one; anything else is refused, or — with `allowFiles` — staged as a
- * plain file (at most MAX_UPLOAD_FILE_BYTES). `allowImages` false: every
- * upload is a plain file.
+ * as one; anything else is refused, or with `allowFiles` staged as a plain
+ * file (at most MAX_UPLOAD_FILE_BYTES). `allowImages` false: every upload is
+ * a plain file.
  */
 export function stageUpload(dir: string, bytes: Buffer, now = Date.now(), allowFiles = false, allowImages = true): { uploadId: string; type: string; size: number; kind: UploadKind } {
   // Images off (saveInboundImages false) but files on: a picture goes as a plain file.
@@ -229,8 +228,8 @@ export function discardUpload(dir: string, uploadId: string): void {
 }
 
 /**
- * Daemon: read one staged upload WITHOUT removing it (it goes only once the
- * message that names it is durably recorded — see removeUpload). Undefined
+ * Daemon: read one staged image without removing it (it goes only once the
+ * message that names it is durably recorded: see claimUploads). Undefined
  * when the id is malformed, unknown, expired, or no longer an image by its bytes.
  */
 export function readUpload(dir: string, uploadId: string, now = Date.now()): { bytes: Buffer; type: string } | undefined {
@@ -253,9 +252,9 @@ export function readUpload(dir: string, uploadId: string, now = Date.now()): { b
  * Web process: a staged upload the page still holds after a reload (its tray
  * is kept in sessionStorage): an image's bytes, for the thumbnail, or a
  * file's size; "claimed" while a message that names it is being filed;
- * "unsettled" when it cannot tell (see markGone). Undefined — gone — only
- * when the id is malformed or recorded gone (sent, discarded, expired) —
- * the page then drops it.
+ * "unsettled" when it cannot tell (see markGone). Undefined (gone, and the
+ * page drops it) only when the id is malformed or recorded gone (sent,
+ * discarded, expired).
  */
 export function peekUpload(dir: string, uploadId: string, now = Date.now()): { kind: "image"; bytes: Buffer; type: string } | { kind: "file"; size: number } | { kind: "claimed" } | { kind: "unsettled" } | undefined {
   if (!UPLOAD_ID.test(uploadId)) return undefined;
@@ -286,7 +285,7 @@ function stagedUpload(dir: string, uploadId: string, now: number): { kind: "imag
 
 /**
  * Daemon start: claims a crash left behind (claimed, receipt maybe not
- * written). A claim whose request has a receipt was recorded — its staged
+ * written). A claim whose request has a receipt was recorded: its staged
  * copy is no longer needed and goes. Any other goes back to staging under
  * its original upload id, so the page can send it again. Returns how many
  * were put back.
@@ -315,9 +314,9 @@ export function recoverClaims(dir: string, recorded: (requestId: string) => bool
 type ClaimedUpload = { id: string; kind: "image"; bytes: Buffer; type: string } | { id: string; kind: "file"; path: string; size: number; image?: string };
 export interface UploadClaim { files: ClaimedUpload[]; release(): void; finalize(): void }
 /**
- * Daemon: CLAIM every upload of one message, atomically per file — each is
- * renamed to `<name>.claim-<tag>` (a rename either happens or not, so two
- * messages naming one upload cannot both get it) — then read and checked
+ * Daemon: claim every upload of one message, atomically per file (each is
+ * renamed to `<name>.claim-<tag>`; a rename either happens or not, so two
+ * messages naming one upload cannot both get it), then read and check it
  * (unexpired, an image). Every id is checked before any is used: a
  * duplicate, a missing or a bad one releases the claims taken so far and
  * answers undefined, leaving every upload as it was. `release` puts the

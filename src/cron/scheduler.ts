@@ -9,11 +9,10 @@ import { formatDuration } from "./format.js";
 import { formatDateTime, joinText, ownerT, type OwnerText } from "../i18n/index.js";
 
 /**
- * Due-scan cadence. Exported because it is also the floor on how often a job
- * can fire: `MIN_EVERY_MS` in schedule.ts mirrors it, and a test pins the two
- * together so shortening one without the other cannot go unnoticed.
+ * Due-scan cadence, and so the floor on how often a job can fire:
+ * `MIN_EVERY_MS` in schedule.ts mirrors it, and a test pins the two together.
  */
-export const POLL_INTERVAL_MS = 30_000; // Check every 30s
+export const POLL_INTERVAL_MS = 30_000;
 /**
  * How many times an outcome write is retried before the job is parked. The
  * turn already ran; what is failing is bookkeeping, so retrying is cheap and
@@ -33,18 +32,15 @@ export class CronScheduler {
   private store: CronStore;
   private agent: Agent;
   private timer: ReturnType<typeof setInterval> | null = null;
-  // Jobs currently running an agent turn. A run can outlast the 30s poll
-  // (agent queries are slow) and nextRunAt only advances after the run
-  // completes, so due-job scans must skip these — but ONLY these: holding a
-  // whole-tick guard instead would make one slow job delay every job that
-  // becomes due while it runs.
+  // Jobs currently running an agent turn. A run can outlast the poll and
+  // nextRunAt only advances after it completes, so due-scans skip these, and
+  // only these: a whole-tick guard would make one slow job delay every job
+  // that becomes due while it runs.
   private inFlight = new Set<string>();
   /**
-   * Runs whose turn finished but whose outcome could not be written to the
-   * store. Their nextRunAt is therefore still in the past, so they would be
-   * re-dispatched on the next scan — a duplicate run, from a failed write
-   * instead of a restart. Held out of the
-   * scan and retried on every tick.
+   * Runs whose turn finished but whose outcome could not be written. Their
+   * nextRunAt is still in the past, so the next scan would dispatch them
+   * again. Held out of the scan and retried on every tick.
    */
   private pendingAcks = new Map<string, PendingAck>();
   /** Interrupted-run recovery has completed (once per process). */
@@ -60,7 +56,7 @@ export class CronScheduler {
 
   start(): void {
     log.info("Cron scheduler started");
-    // The first tick runs recovery before it scans — see tick().
+    // The first tick runs recovery before it scans (see tick()).
     void this.tick();
     this.timer = setInterval(() => void this.tick(), POLL_INTERVAL_MS);
   }
@@ -78,21 +74,19 @@ export class CronScheduler {
     // still looks due on disk.
     this.flushPendingAcks();
 
-    // Settling runs the previous daemon left in flight is a PRECONDITION for
-    // scanning, not a best-effort side quest. The in-flight guard is
-    // memory-only and nextRunAt only advances when a run completes, so a scan
-    // that runs before recovery lands re-fires whatever was mid-turn when the
-    // daemon went down (`tomo restart` from inside a cron turn being the
-    // common case) — re-running work that may have partly happened, which
-    // the policy forbids (see CronStore.recoverInterrupted). If recovery
-    // cannot persist, skip the scan entirely
-    // and retry on the next tick; a late job beats a duplicated one.
+    // Settling runs the previous daemon left in flight is a precondition for
+    // scanning. The in-flight guard is memory-only and nextRunAt only advances
+    // when a run completes, so a scan before recovery would re-fire whatever
+    // was mid-turn when the daemon went down (commonly `tomo restart` from
+    // inside a cron turn), which CronStore.recoverInterrupted forbids. If
+    // recovery cannot persist, skip the scan and retry next tick: a late job
+    // beats a duplicated one.
     if (!this.ensureRecovered()) return;
 
-    // Lateness before the due-scan: after downtime, runs missed by more than
-    // their staleness window do not fire in this one tick: a recurring job
-    // moves to its next slot, a one-shot is parked. Done BEFORE the owner report below so an
-    // outage's skips and parked one-shots go out as ONE message.
+    // Lateness before the due-scan: runs missed by more than their staleness
+    // window do not fire (a recurring job moves to its next slot, a one-shot
+    // is parked). Before the owner report, so an outage's skips and parked
+    // one-shots go out as one message.
     try {
       const busy = new Set([...this.inFlight, ...this.pendingAcks.keys()]);
       const skipped = this.store.skipStaleRuns(busy);
@@ -102,9 +96,9 @@ export class CronScheduler {
       log.error({ err }, "Cron staleness check failed");
     }
 
-    // Tell the owner what will not happen on its own: skipped runs and parked
-    // one-shots. On the first tick, whenever something new happens, and —
-    // until a report goes through — every OWNER_REPORT_RETRY_MS.
+    // Tell the owner what will not happen on its own: on the first tick,
+    // whenever something new happens, and every OWNER_REPORT_RETRY_MS until a
+    // report goes through.
     this.reportToOwnerIfDue();
 
     // The scan-and-dispatch below is synchronous (execute() marks the job
@@ -116,16 +110,14 @@ export class CronScheduler {
         .getDueJobs()
         .filter((job) => !this.inFlight.has(job.id) && !this.pendingAcks.has(job.id));
     } catch (err) {
-      // getDueJobs can throw on disk errors; don't let it become an
-      // unhandled rejection that kills the daemon.
+      // An unhandled rejection here would kill the daemon.
       log.error({ err }, "Cron tick failed");
       return;
     }
-    // Dispatch due jobs concurrently: a job's agent turn can take minutes,
-    // and running them serially would delay every other due job by that
-    // much. Jobs on the same session still serialize through the agent's
-    // per-session queue; markRun stays safe because it's fully synchronous
-    // (no interleaving within a single load-mutate-save).
+    // Dispatch due jobs concurrently: a turn can take minutes, and running
+    // them serially would delay every other due job by that much. Jobs on the
+    // same session still serialize through the agent's per-session queue;
+    // each markRun is one synchronous write transaction.
     await Promise.allSettled(dueJobs.map((job) => this.execute(job.id)));
   }
 
@@ -167,10 +159,9 @@ export class CronScheduler {
     if (this.reportingToOwner || Date.now() < this.nextOwnerReportAt) return;
     this.nextOwnerReportAt = Date.now() + OWNER_REPORT_RETRY_MS;
     this.reportingToOwner = true;
-    // Caught HERE, at the call site: reportToOwner handles its expected
-    // failures itself, but anything unexpected escaping it must not become
-    // an unhandled rejection that takes the daemon down. Everything it would
-    // have reported is still pending on disk and is retried later.
+    // Caught here: reportToOwner handles its expected failures itself, but
+    // anything unexpected must not become an unhandled rejection that takes
+    // the daemon down. What it would have reported stays pending on disk.
     void this.reportToOwner()
       .catch((err: unknown) => { log.error({ err }, "Cron owner report failed unexpectedly; will retry"); })
       .finally(() => { this.reportingToOwner = false; });
@@ -180,16 +171,17 @@ export class CronScheduler {
    * One DM to the owner (direct, no model turn) covering everything that will
    * not happen on its own:
    *
-   * - recurring runs skipped as stale — so an outage is not discovered weeks
+   * - jobs turned off because their schedule cannot be evaluated;
+   * - recurring runs skipped as stale, so an outage is not discovered weeks
    *   later as "the backup never ran that night";
-   * - one-shots skipped as stale: each named with the time it was due;
-   * - one-shots parked after an interruption — a reminder that would
-   *   otherwise never arrive. Each job is reported once (interruptNotifiedAt).
+   * - one-shots skipped as stale, each named with the time it was due;
+   * - one-shots parked after an interruption (each reported once:
+   *   interruptNotifiedAt);
+   * - recurring runs that were interrupted.
    *
-   * Batched: an outage's worth of skips and parks lands in one message. Both
-   * are pending ON DISK (skipNotice, interruptNotifiedAt), so a failed DM or a
-   * restart loses nothing; a failed attempt is retried after
-   * OWNER_REPORT_RETRY_MS.
+   * All of it is pending on disk (scheduleErrorNotice, skipNotice,
+   * interruptNotifiedAt, interruptNotice), so a failed DM or a restart loses
+   * nothing; a failed attempt is retried after OWNER_REPORT_RETRY_MS.
    */
   private async reportToOwner(): Promise<void> {
     let parked: CronJob[];
@@ -323,24 +315,22 @@ export class CronScheduler {
     const job = this.store.get(jobId);
     if (!job) return;
 
-    // Snapshot the fields we need: markStarted reloads the store from disk,
-    // which replaces the object `job` points at.
+    // `job` is read once, before markStarted changes the stored row.
     const { name, message, sessionKey } = job;
     const interruptedAt = job.interruptedAt ?? null;
     // What markStarted overwrites, for rolling it back if shutdown refuses the
     // turn before it ever reaches the model.
     const prior = { lastStartedAt: job.lastStartedAt ?? null, interruptedAt, lastStatus: job.lastStatus };
 
-    // Everything past this point is inside the try, so no failure — including
-    // a markStarted write error — can leave the job wedged in `inFlight`
-    // (which would make it invisible to every later scan in this process).
+    // Everything past this point is inside the try, so no failure (a
+    // markStarted write error included) can leave the job wedged in
+    // `inFlight`, invisible to every later scan in this process.
     this.inFlight.add(jobId);
     try {
-      // Persist "this run started" BEFORE dispatching. markStarted is
-      // synchronous, so it lands on disk within the same synchronous stretch
-      // as the in-flight guard: a daemon killed at any point from here on
-      // leaves an unacknowledged run token, which recovery reads on the next
-      // start, and settles it as interrupted (never re-run automatically).
+      // Persist "this run started" before dispatching, in the same synchronous
+      // stretch as the in-flight guard: a daemon killed at any point from here
+      // on leaves an unacknowledged run token, which recovery settles on the
+      // next start as interrupted.
       let runId = this.store.markStarted(jobId, Date.now());
       if (runId === undefined) {
         // Removed, disabled or moved to a later slot between the due-scan and
@@ -356,30 +346,31 @@ export class CronScheduler {
         `Scheduled task "${name}" triggered. ${message}`,
         { name },
       );
-      // The turn's outcome and the recording of that outcome are separate
-      // failures with opposite handling: a turn that reports failure earns a
-      // retry, a write that fails after a SUCCESSFUL turn must never be
-      // recorded as one (that is how a completed one-shot ends up back on the
-      // failure-retry path and runs twice). So the outcome is captured first
-      // and persisted second, by a path that cannot invent an error.
+      // The turn's outcome and the recording of it are separate failures with
+      // opposite handling: a turn that reports failure earns a retry, while a
+      // write that fails after a successful turn must never be recorded as a
+      // failure (a completed one-shot would run twice). So the outcome is
+      // captured first and persisted second, by a path that cannot invent an
+      // error.
       let ok: boolean;
       let shutdown: "refused" | "interrupted" | undefined;
       let empty = false;
       let stopped = false;
       let gone = false;
       try {
-        // handleCronMessage never rejects — it reports the turn's outcome so
-        // real agent failures land in lastStatus instead of reading as "ok".
-        // waitForHandoff makes a run that is handed to a summoned session
-        // resolve when that turn actually completes, not when it is queued.
+        // handleCronMessage never rejects: it reports the turn's outcome, so
+        // agent failures land in lastStatus instead of reading as "ok".
+        // waitForHandoff makes a run handed to a summoned session resolve when
+        // that turn completes, not when it is queued.
         ok = await this.agent.handleCronMessage(cronMessage, sessionKey, {
           waitForHandoff: true,
           jobId,
           jobName: name,
           onShutdown: (kind) => { shutdown = kind; },
           // Waiting for the owner's session, the run has not started: on disk
-          // the job is due (after a crash it runs if still inside its window; it is not parked as interrupted), and this
-          // process keeps it out of the scan through `inFlight`.
+          // the job is due (after a crash it runs if still inside its window,
+          // and is not parked as interrupted), and this process keeps it out
+          // of the scan through `inFlight`.
           whileWaiting: {
             release: () => {
               try {
@@ -412,16 +403,15 @@ export class CronScheduler {
         log.info({ jobId, name }, "Cron run dropped while it waited: the job is no longer due, or could not be claimed");
         return;
       }
-      // GRACEFUL SHUTDOWN IS NOT AN OUTCOME (audit P0-6). Before this, a run
-      // cut short by `tomo restart`/`update`/`stop` resolved as a successful
-      // NO_REPLY and was acked "ok" — a one-shot deleted with nothing
-      // delivered, a recurring job's half-done run recorded as complete.
+      // Graceful shutdown is not an outcome: acked "ok", a one-shot would be
+      // deleted with nothing delivered, and a half-done recurring run
+      // recorded as complete.
       //
-      // - refused before it reached the model: nothing happened, so
-      //   markStarted is rolled back and the job simply runs after the
-      //   restart, as scheduled;
-      // - cut short mid-turn (whoever asked for the restart, the job's own
-      //   turn included): it may have partly run, so it is NEVER re-run
+      // - Refused before it reached the model: nothing happened, so
+      //   markStarted is rolled back and the job runs after the restart, as
+      //   scheduled.
+      // - Cut short mid-turn (whoever asked for the restart, the job's own
+      //   turn included): it may have partly run, so it is never re-run
       //   automatically. A one-shot is parked and the owner is asked after the
       //   restart; a recurring job records "interrupted" and waits for its
       //   next normal slot.
@@ -445,14 +435,10 @@ export class CronScheduler {
         watchBus.publish({ type: "cron.done", jobId, name, ok: false });
         return;
       }
-      // STOPPED BY THE OWNER IS NOT AN OUTCOME EITHER. Stop in the web UI ends
-      // whichever turn is running in the owner conversation, and that can be
-      // this job's. The turn settles cleanly (no error notice), which read
-      // here as "ok": a one-shot deleted half-done, a recurring run recorded
-      // as complete. Same rule as a shutdown mid-turn: it may have partly
-      // run, so it is never re-run automatically. A one-shot is parked and
-      // the owner asked; a recurring job records "interrupted" and waits for
-      // its next normal slot. The owner is told right away.
+      // Stopped by the owner is not an outcome either. Stop in the web UI ends
+      // whichever turn is running in the owner conversation, which can be
+      // this job's, and the turn settles cleanly. Settled as a shutdown
+      // mid-turn is, except that the owner is told right away.
       if (stopped) {
         try {
           this.store.markInterruptedByShutdown(jobId, runId);
@@ -461,7 +447,7 @@ export class CronScheduler {
           // The token stays unacknowledged; restart recovery settles it.
           log.error({ err, jobId, runId }, "Could not record a cron run stopped by the owner; restart recovery will settle it");
         }
-        // He pressed Stop a moment ago: say now what became of the job, not at the next poll.
+        // The owner pressed Stop a moment ago: say now what became of the job, not at the next poll.
         this.nextOwnerReportAt = 0;
         this.reportToOwnerIfDue();
         watchBus.publish({ type: "cron.done", jobId, name, ok: false });
@@ -489,8 +475,8 @@ export class CronScheduler {
 
   /**
    * Record a finished run's outcome. On a write failure the run is queued for
-   * retry rather than dropped — an unrecorded outcome leaves the job due,
-   * which is how a completed run gets repeated.
+   * retry rather than dropped: an unrecorded outcome leaves the job due, and
+   * a completed run would be repeated.
    */
   private ackRun(jobId: string, outcome: CronOutcome, runId: string): void {
     try {
@@ -527,12 +513,9 @@ export class CronScheduler {
         );
       } catch (err) {
         // The store is unwritable. Keep holding the job out of the scan (this
-        // process will not repeat it) and keep trying. Residual ambiguity: if
-        // the daemon restarts while in this state the run token is still
-        // unacknowledged, so recovery treats the run as interrupted — a
-        // one-shot is parked rather than re-fired, a recurring job is recorded
-        // interrupted and waits for its next slot. Both are the safe reading
-        // of "we do not know".
+        // process will not repeat it) and keep trying. A restart in this state
+        // leaves the run token unacknowledged, so recovery settles the run as
+        // interrupted: the safe reading of "we do not know".
         log.error({ err, jobId, runId: pending.runId }, "Cron job could not be parked after a failed outcome write");
       }
     }

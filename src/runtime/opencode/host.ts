@@ -135,8 +135,8 @@ const DENY_ALL: PermissionRule = { action: "*", resource: "*", effect: "deny" };
  * `execute` is denied, the tools behind it become direct tools. And never
  * `allow` at all: an `ask` is offered to the model like an `allow`, but runs
  * only once something answers it, and the one thing that does is Tomo's
- * plugin, for a call its gate approved (plugin.ts, NO GATE, NO TOOL). With
- * the plugin not there, the call waits and does not run.
+ * plugin, for a call its gate approved (plugin.ts, "No gate, no tool").
+ * With the plugin not there, the call waits and does not run.
  */
 export function sessionPermissions(grantableActions: readonly string[]): PermissionRule[] {
   return [DENY_ALL, ...grantableActions.map((action): PermissionRule => ({ action, resource: "*", effect: "ask" }))];

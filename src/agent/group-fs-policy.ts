@@ -14,29 +14,30 @@ import { groupTempPrefix, sharedCliTempDirs } from "./group-temp.js";
 import { SHELF_DIR } from "../shelf/files.js";
 
 /**
- * The ONE path policy for a group turn, shared by the Bash sandbox profile
+ * The one path policy for a group turn, shared by the Bash sandbox profile
  * (`./bash-sandbox.ts`) and the file-tool guard (`./private-memory-guard.ts`).
  *
- * DEFAULT DENY. A group turn may read the system directories a shell needs,
+ * Default deny: a group turn may read the system directories a shell needs,
  * read and write the workspace (not write memory/: the memory tools do that;
  * nor home/ or .claude/, below) and its own temp dir (group-temp.ts; summoned
  * into the owner's session, the shared ones), and touch whatever its group
- * entry in `groupSandbox` adds. Everything else is out of reach — the owner's
+ * entry in `groupSandbox` adds. Everything else is out of reach: the owner's
  * home directory, Tomo's own config, logs and state, other checkouts.
  *
- * PERMANENT DENIES WIN over every allow, the group's extras included: private
+ * Permanent denies win over every allow, the group's extras included: private
  * memory, the workspace's `secrets/` and `shelf/`, Tomo's config file, logs and
- * state, the login keychains and `~/.ssh` — fixed paths, so nothing depends on what exists
- * when the policy is built. The rest of Tomo's home is unreachable because no
- * allow covers it: an extra that would is dropped ({@link reachesTomoHome}). The workspace's `home/` (the
- * scene) and `.claude/` (settings, hooks, skills the CLI loads) are read-only.
+ * state, the login keychains and `~/.ssh`. They are fixed paths, so nothing
+ * depends on what exists when the policy is built. The rest of Tomo's home is
+ * unreachable because no allow covers it: an extra that would is dropped
+ * ({@link reachesTomoHome}). The workspace's `home/` (the scene) and `.claude/`
+ * (settings, hooks, skills the CLI loads) are read-only.
  *
- * WHY ONE POLICY. With the shell boxed in and the file tools not, a group could
+ * Why one policy: with the shell boxed in and the file tools not, a group could
  * `Write` the config file and flip itself to unsandboxed; with the file tools
  * boxed in and the shell not, the same through `echo >`. Both enforcement
  * points therefore ask this module, so they cannot disagree.
  *
- * Paths here are as SPELLED; the profile builder and {@link groupPathDenial}
+ * Paths here are as spelled; the profile builder and {@link groupPathDenial}
  * resolve them (the kernel matches resolved paths).
  */
 
@@ -48,7 +49,7 @@ export interface GroupSandboxEntry {
   /** Extra directories the group may read and write. */
   extraWrite: string[];
   /** Full trust: Bash runs unsandboxed and the file tools keep only the
-   *  private-memory guards (the old `groupShellAllowlist` behaviour). */
+   *  private-memory guards (what `groupShellAllowlist` grants). */
   unsandboxed: boolean;
   /** "Always allow" grants by durable grant id: provenance and the revoke
    *  handle. The sandbox reads `extraRead` / `extraWrite`, never this. */
@@ -68,7 +69,7 @@ export interface GroupSandboxConfig {
 }
 
 /** Is `p` acceptable as an extra directory? Absolute (or `~`-rooted), no `..`
- *  segment, and not `/` or the home directory itself — granting either would
+ *  segment, and not `/` or the home directory itself: granting either would
  *  make the allowlist meaningless. */
 export function isValidExtraPath(p: string, home: string = homedir()): boolean {
   if (typeof p !== "string" || p.length === 0) return false;
@@ -89,14 +90,14 @@ export const SYSTEM_READ_DIRS: readonly string[] = [
 ];
 
 /**
- * Names directly in Tomo's home that are denied BY PREFIX: each file Tomo
- * writes there, together with the siblings its writers create — the config's
- * `.bak` and hand-made `.bak-*` copies, the atomic writer's `<name>.<pid>.<uuid>.tmp`,
- * and the `<name>.lock` directories. A prefix, so a sibling made later is
+ * Names directly in Tomo's home that are denied by prefix: each file Tomo
+ * writes there, together with the siblings its writers create (the config's
+ * `.bak` and hand-made `.bak-*` copies, the atomic writer's
+ * `<name>.<pid>.<uuid>.tmp`, and the `<name>.lock` directories). A prefix, so a sibling made later is
  * covered without being listed. `data/` and `logs/` are denied as subpaths.
  *
  * Normally Tomo's home is outside every allow and these are a second lock. When
- * the workspace IS Tomo's home (or contains it), they are the only lock.
+ * the workspace is Tomo's home (or contains it), they are the only lock.
  */
 const TOMO_HOME_DENY_PREFIXES: readonly string[] = [
   "config.json", "web-token", "web-access.log", "web-status.json", "tomo.pid", "watch.sock",
@@ -111,7 +112,7 @@ export interface GroupPathPolicy {
   writeDirs: string[];
   /** Permanent read + write denies; emitted after every allow. */
   denyDirs: string[];
-  /** Permanent read + write denies of every path STARTING WITH one of these. */
+  /** Permanent read + write denies of every path starting with one of these. */
   denyPrefixes: string[];
   /** Permanent write denies; emitted after every allow. */
   writeDenyDirs: string[];
@@ -134,15 +135,15 @@ export interface GroupPathPolicy {
   tempDir?: string;
   /** The temp directories of all groups, by how they begin, and the turn's own among them: the others are closed, also inside a directory the owner listed. Real paths. */
   otherTemps?: { prefix: string; own?: string };
-  /** Every other group's memory, for the SHELL only; see {@link OtherGroupMemoryDeny}. */
+  /** Every other group's memory, for the shell only; see {@link OtherGroupMemoryDeny}. */
   otherGroupMemory?: OtherGroupMemoryDeny;
-  /** The shared memory a group's `memory` policy leaves out, for the SHELL only; see {@link HiddenMemoryDeny}. */
+  /** The shared memory a group's `memory` policy leaves out, for the shell only; see {@link HiddenMemoryDeny}. */
   hiddenMemory?: HiddenMemoryDeny;
 }
 
 /**
  * Read + write denies of the part of memory/ a group's `memory` policy does
- * not open: ONE rule over memory/ with what it sees carved out inside the deny
+ * not open: one rule over memory/ with what it sees carved out inside the deny
  * (as {@link OtherGroupMemoryDeny}), so a folder made later is in it. What
  * stays: the folders it names (`keepDirs`, as spelled under memory/; `"all"`
  * when only MEMORY.md is held back), its own folder, inbound attachments
@@ -166,20 +167,19 @@ export interface HiddenMemoryDeny {
  * of `memory/groups/` (the directory itself, so it cannot be listed, and a
  * file lying directly in it, which is no group's) except `ownDir`.
  *
- * WHY THE SHELL NEEDS ITS OWN. The file tools refuse another group's folder
- * in the guard (`callReachesOtherGroupMemory`), by name and by real path.
- * The shell had only this profile, which denied private/ and Tomo's state
- * but not `memory/groups/<other>/`: `cat`, `grep -r .` or `cp` from a
- * group's shell returned what another group chat had saved.
+ * The shell needs its own rule: the file tools refuse another group's folder
+ * in the guard (`callReachesOtherGroupMemory`), by name and by real path, but
+ * the shell has only this profile. Without this rule, `cat`, `grep -r .` or
+ * `cp` from a group's shell would return what another group chat had saved.
  *
- * ONE RULE OVER THE DIRECTORY, NEVER A LIST OF ITS FOLDERS. A deny per folder
+ * One rule over the directory, never a list of its folders: a deny per folder
  * that exists now misses a group whose folder is created later, by the
  * memory tools in the harness, while a command started by this turn is still
  * running. So the rule is "all of groups/ but the own folder", which covers a
  * folder made at any time. With no single group behind the turn (several
  * audiences on a summoned turn) `ownDir` is absent and every folder is denied.
  *
- * ALIASES. The rule denies paths, so a second name for another group's file
+ * Aliases: the rule denies paths, so a second name for another group's file
  * in an allowed place (a hard link, a symlink nested in that folder pointing
  * out of it) reads through. A group shell cannot make one: memory/ is not
  * writable from it, and `link(2)` of a file under another group's folder is
@@ -187,7 +187,7 @@ export interface HiddenMemoryDeny {
  * `file-link` deny, measured). A symlink it makes elsewhere that points into
  * another group's folder resolves into it and is denied there. Aliases made
  * by the owner, by an `unsandboxed` group's shell or by any process outside
- * the sandbox are OUT OF SCOPE, for the same reason an unsandboxed group's
+ * the sandbox are out of scope, for the same reason an unsandboxed group's
  * shell is: the owner chose them. A nested symlink that points at an allowed
  * file shows only what was allowed anyway. Links directly in groups/ are
  * still followed and their targets denied ({@link linkTargets}), except a
@@ -267,7 +267,7 @@ function realOrSpelled(p: string): string {
 /**
  * Would granting `extra` reach into Tomo's home outside the workspace? True for
  * Tomo's home itself, any directory above it, and anything inside it that is
- * not inside the workspace. Such an extra is DROPPED, not narrowed: the
+ * not inside the workspace. Such an extra is dropped, not narrowed: the
  * default-deny profile is what keeps the config file, logs, state and anything
  * created there later out of reach, and an extra over that tree would undo it
  * for every path the fixed denies do not name.
@@ -282,7 +282,7 @@ export function reachesTomoHome(extra: string, tomoHome: string | undefined, wor
 }
 
 /**
- * The targets of protected entries in Tomo's home that are SYMLINKS.
+ * The targets of protected entries in Tomo's home that are symlinks.
  *
  * A prefix deny is matched against the path the kernel opens, and a symlink is
  * opened at its target: `~/.tomo/config.json -> <workspace>/x` would leave the
@@ -303,12 +303,12 @@ function protectedLinkTargets(tomoHome: string | undefined): { targets: string[]
   }
   const targets: string[] = [];
   for (const name of names) {
-    // Case- and Unicode-INSENSITIVE, like every deny: on a case-insensitive volume
-    // `Config.json` is opened by `config.json`, and the kernel matches the
-    // name as stored, which the exact-case prefix would miss. Such an entry
-    // is denied by its own path.
-    // Folded with foldPath (NFKC + lowercase), the same fold every deny uses,
-    // so Unicode-equivalent spellings (e.g. a long s) cannot slip past.
+    // Case- and Unicode-insensitive, like every deny: on a case-insensitive
+    // volume `Config.json` is opened by `config.json`, and the kernel matches
+    // the name as stored, which the exact-case prefix would miss. Such an
+    // entry is denied by its own path. foldPath (NFKC + lowercase) is the fold
+    // every deny uses, so Unicode-equivalent spellings (a long s) cannot slip
+    // past.
     const folded = foldPath(name);
     if (!TOMO_HOME_DENY_PREFIXES.some((prefix) => folded.startsWith(foldPath(prefix)))) continue;
     const entry = join(tomoHome, name);
@@ -338,7 +338,7 @@ function protectedLinkTargets(tomoHome: string | undefined): { targets: string[]
  */
 export function otherGroupMemoryDeny(groupsDir: string, ownDir: string | undefined): OtherGroupMemoryDeny {
   // An own folder that is not one name directly in groups/ carves nothing
-  // out: every folder is denied, the safe reading of a key we did not expect.
+  // out: every folder is denied, the safe reading of an unexpected key.
   const ownName = ownDir === undefined ? undefined : basename(ownDir);
   const ownOk = ownDir !== undefined && dirname(ownDir) === groupsDir && ownName !== "." && ownName !== ".." && ownName !== "";
   const deny: OtherGroupMemoryDeny = { groupsDir, ...(ownOk ? { ownDir } : {}), linkTargets: [] };
@@ -371,7 +371,7 @@ export function otherGroupMemoryDeny(groupsDir: string, ownDir: string | undefin
       link = lstatSync(entry).isSymbolicLink();
     } catch (err) {
       // Only ENOENT means it went away since readdir; anything else means
-      // we cannot say what it is (fail closed).
+      // what it is cannot be told (fail closed).
       if (isEnoent(err)) continue;
       return { ...deny, unresolvable: `${entry} cannot be examined` };
     }
@@ -484,7 +484,7 @@ export function groupPathPolicy(input: GroupPathPolicyInput): GroupPathPolicy {
     // git is pointed away from ~/.gitconfig (GIT_CONFIG_GLOBAL=/dev/null).
     readFiles: [],
     writeDirs,
-    // FIXED PATHS, never an enumeration of what exists now: a deny list built
+    // Fixed paths, never an enumeration of what exists now: a deny list built
     // from `readdir` misses whatever is created after it is built. Everything
     // else under Tomo's home is out of reach because nothing grants it (the
     // profile denies by default and `reachesTomoHome` drops any extra over it).
@@ -574,7 +574,7 @@ export function hiddenMemoryDeny(view: NonNullable<GroupPathPolicyInput["memoryV
 /**
  * `p` as spelled (absolute) and as the kernel resolves it; null when it cannot
  * be resolved (a symlink loop), which every caller reads as "no". The real path
- * keeps the on-disk spelling (realpath(3)), so the ALLOW side can compare it
+ * keeps the on-disk spelling (realpath(3)), so the allow side can compare it
  * exactly.
  */
 function spellingsOf(p: string, cwd: string): { spelled: string; real: string } | null {
@@ -600,15 +600,15 @@ function resolvedAllowDirs(dirs: readonly string[], cwd: string): string[] {
   });
 }
 
-/** Inside a permanent deny, as spelled OR as resolved? CASE-FOLDED: over-matching
+/** Inside a permanent deny, as spelled or as resolved? Case-folded: over-matching
  *  a deny only refuses more, which is the safe direction. */
 function hitsDeny(p: { spelled: string; real: string }, denies: readonly string[]): boolean {
   return denies.some((d) => isInside(p.spelled, d) || isInside(p.real, d));
 }
 
 /**
- * Inside an allow? Judged on the RESOLVED path only (a symlink in the workspace
- * pointing out of it opens the target, not the link), and EXACTLY: on a
+ * Inside an allow? Judged on the resolved path only (a symlink in the workspace
+ * pointing out of it opens the target, not the link), and exactly: on a
  * case-sensitive volume `/work/Project` and `/work/project` are different
  * directories, and granting one must not grant the other. On a case-insensitive
  * volume realpath(3) returns the on-disk spelling for both sides, so nothing
@@ -642,14 +642,14 @@ function resolveGroupPathPolicy(policy: GroupPathPolicy, cwd: string): ResolvedG
   };
 }
 
-/** In another group's temp directory, as spelled OR as resolved? */
+/** In another group's temp directory, as spelled or as resolved? */
 function hitsOtherTemp(p: { spelled: string; real: string }, temps: ResolvedGroupPathPolicy["otherTemps"]): boolean {
   if (!temps) return false;
   const prefix = foldPath(temps.prefix);
   return [p.spelled, p.real].some((at) => foldPath(at).startsWith(prefix) && !(temps.own !== undefined && isInside(at, temps.own)));
 }
 
-/** Starts with a denied prefix, as spelled OR as resolved? Case-folded, like
+/** Starts with a denied prefix, as spelled or as resolved? Case-folded, like
  *  every deny. */
 function hitsDenyPrefix(p: { spelled: string; real: string }, prefixes: readonly string[]): boolean {
   const spelled = foldPath(p.spelled);
@@ -679,7 +679,7 @@ function writeDenial(p: string, cwd: string, r: ResolvedGroupPathPolicy): string
   if (r.writeDenyFolder && [s.spelled, s.real].some((at) => inNamedFolder(at, r.writeDenyFolder!))) {
     return `${p} is in a ${r.writeDenyFolder.name} folder, which is never writable from a group turn`;
   }
-  // Nor is a directory ABOVE a denied path: overwriting or replacing it would
+  // Nor is a directory above a denied path: overwriting or replacing it would
   // move the protected tree out from under its name.
   if ([...r.deny, ...r.writeDeny, ...(r.otherTemps ? [r.otherTemps.prefix] : [])].some((d) => isInside(d, s.spelled) || isInside(d, s.real))) return `${p} contains a protected path and is not writable from a group turn`;
   if (!inAllow(s, r.write)) return `${p} is outside what this group may write`;
@@ -696,8 +696,8 @@ function writeDenial(p: string, cwd: string, r: ResolvedGroupPathPolicy): string
  * - `glob` / `grep` / `list`: the search's effective root must be readable,
  *   and no permanent deny may sit at, inside or above it (the same structural
  *   rule as `barredSearch`).
- * - send_message: every `MEDIA:` / `STICKER:` path must be readable — the
- *   attachment IS a read.
+ * - send_message: every `MEDIA:` / `STICKER:` path must be readable: the
+ *   attachment is a read.
  */
 export function callGroupPathDenial(call: ToolCall, cwd: string, policy: GroupPathPolicy): string | null {
   const pathTool = call.kind === "read" || call.kind === "write";

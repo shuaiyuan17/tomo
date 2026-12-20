@@ -73,9 +73,9 @@ export async function configSessions(): Promise<void> {
     if (action === "clear-session") {
       const confirm = await p.confirm({ message: `Clear session "${key}"? This will start a new conversation.` });
       if (p.isCancel(confirm) || !confirm) continue;
-      // Save first. saveConfig refuses when config.json cannot be parsed, and
-      // clearing the SDK session is not undoable — doing it first would retire
-      // the conversation and then abort, leaving the override behind.
+      // Save first: saveConfig refuses when config.json cannot be parsed, and
+      // clearing the SDK session cannot be undone, so clearing first could
+      // retire the conversation and then abort, leaving the override behind.
       delete overrides[key];
       cfg.sessionModelOverrides = overrides;
       saveConfig(cfg);

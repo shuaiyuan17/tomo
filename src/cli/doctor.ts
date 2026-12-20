@@ -1,6 +1,6 @@
 /**
  * `tomo doctor`: check everything a working Tomo needs, and give a one-line
- * fix for each problem. STRICTLY READ-ONLY: it reads files, asks programs
+ * fix for each problem. Strictly read-only: it reads files, asks programs
  * for their status, and makes read-only network calls (Telegram's getMe).
  * It never writes config, state, credentials or permissions, never starts or
  * stops anything, and never sends a message.
@@ -197,9 +197,8 @@ export async function runDoctorChecks(env: DoctorEnv): Promise<CheckResult[]> {
         add({ name: "Messages database", status: "ok", detail: "readable from this terminal" });
       }
       // Asking macOS whether a program may control Messages either needs the
-      // privacy database (more permissions, and the answer is keyed to a
-      // program we would have to guess) or shows the very prompt we'd check
-      // for. So: say where to look.
+      // privacy database (more permissions, keyed to a program we would have to
+      // guess) or shows the very prompt we would check for: say where to look.
       add({ name: "Automation", status: "info", detail: "can't be checked without a macOS prompt; check it by hand",
         fix: "System Settings → Privacy & Security → Automation → your terminal app (or node, if Tomo starts at login) → Messages on. Not listed yet: macOS asks the first time Tomo sends." });
       // Only what the running Tomo saw: the file starts clean at each start.
@@ -220,10 +219,9 @@ export async function runDoctorChecks(env: DoctorEnv): Promise<CheckResult[]> {
     for (const [name, health] of Object.entries(live?.channels ?? {})) {
       if (name === "web") continue;
       if (health.state !== "down") continue;
-      // The same failure the check above already reported (a rejected bot
-      // token): one line, not two, keeping the running Tomo's fix (it says
-      // to restart, which the channel needs to come back). A different
-      // failure keeps its own line.
+      // The same failure a check above reported (a rejected bot token) becomes
+      // one line, with the running Tomo's fix (restart, which the channel needs
+      // to come back). A different failure keeps its own line.
       const same = results.findIndex((r) => r.name === label(name) && r.status === "fail" && sameReason(r.detail, health.problem.reason));
       if (same >= 0) results[same] = fromProblem(label(name), health.problem);
       else add(fromProblem(`${label(name)} (running Tomo)`, health.problem));

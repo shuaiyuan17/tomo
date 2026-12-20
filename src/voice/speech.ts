@@ -10,10 +10,10 @@ import { inheritedEnv } from "../child-env.js";
 import { findFfmpeg } from "../ffmpeg.js";
 
 /**
- * ON-DEVICE SPEECH RECOGNITION (Apple SpeechAnalyzer + SpeechTranscriber).
+ * On-device speech recognition (Apple SpeechAnalyzer + SpeechTranscriber).
  *
  * The recognizer is a small Swift program, `native/tomo-speech.swift`, shipped
- * as SOURCE in the npm package and compiled on first use with the Xcode
+ * as source in the npm package and compiled on first use with the Xcode
  * command line tools' `swiftc` (well under a few seconds). The binary is cached under
  * `<tomoHome>/cache/speech/tomo-speech-<hash of the source>`, so an upgrade
  * that changes the source builds a new one and an unchanged one is reused.
@@ -22,7 +22,7 @@ import { findFfmpeg } from "../ffmpeg.js";
  * notarization story for a prebuilt executable inside an npm tarball, no
  * architecture matrix, and the Speech framework is the OS's own anyway.
  *
- * NEVER THE "INSTALL DEVELOPER TOOLS" DIALOG. `/usr/bin/swiftc` is an `xcrun`
+ * Never the "Install developer tools" dialog. `/usr/bin/swiftc` is an `xcrun`
  * shim: on a Mac without the command line tools (or Xcode) running it opens
  * macOS's dialog offering to install them. The daemon builds the helper at
  * start, and a voice message or the web Config tab can ask for it again, so
@@ -32,8 +32,8 @@ import { findFfmpeg } from "../ffmpeg.js";
  *
  * Degrades quietly: on a platform other than macOS, without `swiftc`, on a
  * macOS older than 26 (the helper reports `unsupported-os`), or whenever a
- * transcription fails or times out, the caller gets `{ ok: false }` and keeps
- * its old behaviour (the audio file's path only). Nothing here throws.
+ * transcription fails or times out, the caller gets `{ ok: false }` and falls
+ * back to the audio file's path only. Nothing here throws.
  */
 
 /** What a transcription came to. `reason` is one of the helper's error codes, or a local one. */
@@ -89,7 +89,7 @@ export interface AppleSpeechEngineOptions {
   platform?: NodeJS.Platform;
   source?: string;
   exec?: ExecFn;
-  /** The compiler. Default: `/usr/bin/swiftc`, the `xcrun` shim (see NEVER THE DIALOG). */
+  /** The compiler. Default: `/usr/bin/swiftc`, the `xcrun` shim (see the module header). */
   swiftc?: string;
   /**
    * Are the developer tools there, so that `swiftc` compiles instead of
@@ -264,7 +264,7 @@ export class AppleSpeechEngine implements SpeechEngine {
     const dir = join(this.options.tomoHome, "cache", "speech");
     const target = join(dir, `tomo-speech-${hash}`);
     if (isExecutableFile(target)) return target;
-    // Not the shim without the tools: it would open macOS's install dialog (NEVER THE DIALOG).
+    // Not the shim without the tools: it would open macOS's install dialog (see the module header).
     if (!(await this.developerTools().catch(() => false))) {
       log.info("The Xcode command line tools are not installed, so the speech helper is not built; voice messages will not be transcribed (install them with `xcode-select --install`)");
       return null;
@@ -320,7 +320,6 @@ export class AppleSpeechEngine implements SpeechEngine {
   }
 
   async transcribe(audioPath: string, locale: string, signal?: AbortSignal): Promise<TranscriptionOutcome> {
-    // A build in progress is shared and carries on; only this call stops waiting for it.
     if (this.platform !== "darwin") return { ok: false, reason: "unsupported-platform" };
     const first = await this.run(audioPath, locale, signal);
     if (first.ok || first.reason !== "unreadable-audio" || !this.ffmpeg || signal?.aborted) return first;

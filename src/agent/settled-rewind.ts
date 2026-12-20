@@ -34,7 +34,7 @@ function fileVersion(path: string): { version: string; mtimeMs: number } {
 
 /**
  * Wait until the file has not changed for `quietMs`, measured from its last
- * modification — so a transcript that went quiet long ago costs no wait.
+ * modification, so a transcript that went quiet long ago costs no wait.
  * Resolves false if it was still changing at `maxWaitMs`.
  */
 async function waitForQuietFile(path: string, quietMs: number, maxWaitMs: number, pollMs: number, signal?: AbortSignal): Promise<boolean> {
@@ -57,14 +57,13 @@ async function waitForQuietFile(path: string, quietMs: number, maxWaitMs: number
 /**
  * prepareSessionRewind, made robust to the writer /rewind itself just stopped.
  *
- * Closing a live session ends the SDK's event stream at once, but the CLI
- * child is still exiting and appends its exit-time records (last-prompt,
- * cost-state, …) to the transcript afterwards. A snapshot taken in that window
- * trips the guard. So: wait for the transcript to go quiet, prepare, and
- * publish; if the guard still trips — during prepare or at `publish` — discard
- * the fork and try again, up to `attempts` times in all. Any other failure is
- * final. `publish` must be synchronous (the guard must not yield before the
- * link swap); a throw from it discards the fork.
+ * Closing a live session ends the SDK's event stream at once, but the exiting
+ * CLI child then appends exit-time records (last-prompt, cost-state, …) to the
+ * transcript; a snapshot taken in that window trips the guard. So: wait for
+ * the transcript to go quiet, prepare, and publish; if the guard trips (in
+ * prepare or at `publish`), discard the fork and try again, up to `attempts`
+ * in all. Any other failure is final. `publish` must be synchronous (nothing
+ * may yield before the link swap); a throw from it discards the fork.
  */
 export async function prepareSettledSessionRewind(
   sessionId: string,
@@ -149,11 +148,10 @@ export class RewindCoordinator {
   private async rewindNow(key: string, count: number): Promise<RewindOutcome> {
     const stopping = () => new RewindError({ kind: "stopping" });
     if (this.deps.isStopping()) throw stopping();
-    // A brand-new conversation has no stored SDK id until its first turn
-    // returns a result — so a FIRST turn that is stuck has none either. There
-    // is nothing to fork, but the owner still needs the turn stopped.
-    // Always suspended, even then: the first turn may still be building its
-    // session (not yet busy), and only the hold plus the interrupt stop it.
+    // A stuck first turn may have no stored SDK id yet: nothing to fork, but
+    // the turn still has to stop. Suspended even then: the first turn may still
+    // be building its session (not yet busy), and only the hold plus the
+    // interrupt stop it.
     const stopOnly = !this.deps.getSdkSessionId(key);
     const suspension = await this.deps.suspendForRewind(key);
     try {

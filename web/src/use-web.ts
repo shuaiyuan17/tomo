@@ -58,7 +58,7 @@ export interface WebStore {
   discardRecordedBlocks(recordedIds: Set<string>): void;
   refreshBootstrap(): Promise<WebBootstrap>;
   /** The POST answer for a message this tab sent: its bubble shows at once,
-   *  before the request event or the transcript catches up (#381). */
+   *  before the request event or the transcript catches up. */
   acceptRequest(request: WebRequest): void;
   /** The daemon's answer to a mutation of an existing request (dismiss): it replaces the local copy. */
   applyRequest(request: WebRequest): void;
@@ -215,7 +215,7 @@ export function useWebStore(): WebStore {
     });
 
     const snapshot = (value: WebSnapshot) => {
-      // Atomic update: one notification for the whole snapshot instead of a dozen renders.
+      // One notification for the whole snapshot, not one per field.
       setState((old) => applySnapshotState(old, value));
       refresh();
     };
@@ -253,8 +253,6 @@ export function useWebStore(): WebStore {
             const turns = dropTransientTurn(old.turns, event.sessionId);
             return turns === old.turns ? old : { ...old, turns };
           });
-          // Tool calls show inline in the chat (the running one in its group's
-          // summary), not as a separate line above the composer.
           emitToolEvent(event.sessionId);
           break;
         case "turn": {

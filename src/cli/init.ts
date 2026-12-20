@@ -89,11 +89,8 @@ export const initCommand = new Command("init")
     const configPath = CONFIG_PATH;
     const isReinit = existsSync(configPath) && !opts.force;
 
-    // 1. Prerequisites check (before anything else). Tomo runs Claude Code
-    // from the Agent SDK's bundled binary (sessions and /login alike), so no
-    // separately installed `claude` on PATH is required — only a login, or an
-    // API key.
-    // The current config (for --force: merged onto, never rebuilt from scratch).
+    // Prerequisites first (see checkClaudeRuntime). The current config, for
+    // --force: merged onto, never rebuilt from scratch.
     let existingConfig: Record<string, unknown> | undefined;
     if (existsSync(configPath)) {
       try {
@@ -170,7 +167,7 @@ export const initCommand = new Command("init")
       }
     }
 
-    // 2. Safety disclaimer (first-time users only)
+    // Safety disclaimer, first-time users only.
     const isFirstTime = !existsSync(configPath);
     if (isFirstTime) {
       p.note(
@@ -203,14 +200,12 @@ export const initCommand = new Command("init")
       }
     }
 
-    // 3. Personalization
     const personality = isReinit ? null : await askPersonality();
     if (personality === null && !isReinit) {
       p.cancel("Setup cancelled.");
       process.exit(0);
     }
 
-    // 2. Directories
     const s = p.spinner();
     s.start("Creating directory structure");
     const dirs = [
@@ -227,8 +222,8 @@ export const initCommand = new Command("init")
     }
     s.stop("Directory structure ready");
 
-    // 3. Workspace templates. `--force` never overwrites the user's own
-    // personality / rules / memory files without asking.
+    // Workspace templates. `--force` never overwrites the user's own
+    // personality, rules or memory files without asking.
     const ownFiles = ["SOUL.md", "AGENT.md", "IDENTITY.md", join("memory", "MEMORY.md")]
       .filter((f) => existsSync(join(WORKSPACE_DIR, f)));
     let overwriteOwnFiles = false;
@@ -256,7 +251,7 @@ export const initCommand = new Command("init")
       }
     }
 
-    // Skills — write directly to .claude/skills/ with tomo- prefix
+    // Skills go straight to .claude/skills/, with the tomo- prefix.
     const skillsDir = join(DEFAULTS_DIR, "skills");
     const claudeSkillsDir = join(WORKSPACE_DIR, ".claude", "skills");
     if (existsSync(skillsDir)) {
@@ -284,7 +279,6 @@ export const initCommand = new Command("init")
       s.stop("Workspace unchanged (files already exist)");
     }
 
-    // 4. Configuration
     let channelsPicked: InitChannel[] = [];
     let webOnly = false;
     if (!isReinit) {
@@ -400,7 +394,7 @@ export const initCommand = new Command("init")
       p.note(ownerSummary(finalOwner) + sessionNote, "Owner");
     }
 
-    // 4b. Autostart (first-time only, macOS only)
+    // Autostart: first time only, macOS only.
     let autostartedNow = false;
     let autostartAskedAt = Date.now();
     if (!isReinit && isMacOS()) {
@@ -425,7 +419,6 @@ export const initCommand = new Command("init")
       }
     }
 
-    // 5. Summary
     const agentLabel = personality ? personality.agentName : "your assistant";
     p.note(
       [
@@ -468,12 +461,9 @@ export const initCommand = new Command("init")
 
 /**
  * Write the config `tomo init` assembled, rotating the previous file into
- * `backupPath` only if it parses.
- *
- * `tomo init --force` overwrites an existing config on purpose, so the .bak
- * is the only copy of what was there. Rotating it content-blind meant a
- * corrupt config replaced a good backup — losing the last recoverable
- * version rather than preserving it. Exported for tests.
+ * `backupPath` only if it parses: `--force` overwrites the config on purpose,
+ * so the .bak is the only copy of what was there, and a corrupt config must
+ * not replace a good backup.
  */
 export function writeInitConfig(configPath: string, backupPath: string, config: Record<string, unknown>): void {
   mkdirSync(dirname(configPath), { recursive: true });
@@ -538,7 +528,6 @@ async function askPersonality(): Promise<Personality | null> {
   const userName = await p.text({
     message: "What should your assistant call you?",
     placeholder: "Your name or nickname",
-    // Left empty, MEMORY.md said "call them ." and the session was dm:owner.
     validate: requireUserName,
   });
   if (p.isCancel(userName)) return null;
@@ -561,7 +550,6 @@ async function askPersonality(): Promise<Personality | null> {
 }
 
 function applyPersonality(file: string, content: string, p: Personality): string {
-  // Replace "Tomo" with the chosen agent name in all templates
   if (p.agentName !== "Tomo") {
     content = content.replace(/\bTomo\b/g, p.agentName);
   }

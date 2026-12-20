@@ -1,4 +1,4 @@
-// Group-session / summoned-turn guard for memory/private/ (moved from permissions.ts).
+// Group-session / summoned-turn guard for memory/private/.
 import { config } from "../config.js";
 import { log } from "../logger.js";
 import { HOME_SCENE_DIR, MEMORY_DIR, PRIVATE_MEMORY_DIR, PRIVATE_MEMORY_SUBDIR } from "../workspace/index.js";
@@ -26,36 +26,31 @@ import type { PermissionAssessment } from "../permissions/broker.js";
 import { ALLOW, deny, type GateDecision, type ToolCall, type ToolGate } from "../runtime/tool-gate.js";
 import { asPreToolUseHook, claudeToolCall } from "./claude-tool-call.js";
 
-// ---------------------------------------------------------------------------
-// Group-session guard for memory/private/
-// ---------------------------------------------------------------------------
-
 /**
- * Why the turn in flight may not reach `memory/private/` — or `null` when it
+ * Why the turn in flight may not reach `memory/private/`, or `null` when it
  * may.
  *
- * Two bars, not one, because the session key is not the whole story. A GROUP
- * session is barred for its whole life. A `dm:` session is barred only for the
- * duration of a SUMMONED turn: `/summon` routes a group's messages onto the
- * owner's dm: session (router `summonGroup`), so `isGroupSessionKey("dm:x")`
- * is false for turns that any participant of that group can steer.
+ * Two bars, because the session key is not the whole story. A group session
+ * is barred for its whole life. A `dm:` session is barred only for a summoned
+ * turn: `/summon` routes a group's messages onto the owner's dm: session
+ * (router `summonGroup`), so `isGroupSessionKey("dm:x")` is false for turns
+ * that any participant of that group can steer.
  */
 export type PrivateMemoryBar = "group-session" | "summoned-turn";
 
 /**
- * The ONE place the bar is decided, so every enforcement point agrees.
+ * The one place the bar is decided, so every enforcement point agrees.
  *
  * Read by the PreToolUse hook (sdk-options.ts; through it, the `send_message`
  * tool), by `Agent.isPrivateMemoryBarred` (the outbound `MEDIA:` check in
  * delivery-pipeline.ts and proactive-send.ts) and `Agent.isAttachmentBarred`,
  * and by the memory tools' `access` and the permission tool's `scope` getters
- * (mcp/internal-server.ts). A second, independently-written copy of this rule
- * is how one of them ends up open while the others are shut.
+ * (mcp/internal-server.ts). A second copy of this rule is how one of them
+ * ends up open while the others are shut.
  *
- * `isGroup` rather than the session key, deliberately: this module has no
- * business parsing session keys (that is `sessions/keys.ts`), and taking the
- * answer as a parameter keeps its import graph small enough that the guard can
- * be unit-tested without booting the world.
+ * Takes `isGroup` rather than the session key: parsing keys is
+ * `sessions/keys.ts`'s job, and the small import graph lets the guard be
+ * unit-tested on its own.
  */
 export function privateMemoryBarFor(
   isGroup: boolean,
@@ -70,14 +65,14 @@ export function privateMemoryBarFor(
   return null;
 }
 
-/** Denial text for a group session — the session is barred for its lifetime. */
+/** Denial text for a group session: the session is barred for its lifetime. */
 export const PRIVATE_MEMORY_GROUP_DENIAL =
   `\`memory/${PRIVATE_MEMORY_SUBDIR}/\` is DM-only and not accessible from group sessions. Scans rooted at \`memory/\` are also blocked — use Read on a specific public memory file.`;
 
 /**
  * Denial text for a summoned turn. Names the reason and the way round it, so
  * the model can say why rather than retrying with a different spelling of the
- * same path. Deliberately does NOT say the file exists.
+ * same path. Does not say whether the file exists.
  */
 export const PRIVATE_MEMORY_SUMMONED_DENIAL =
   `\`memory/${PRIVATE_MEMORY_SUBDIR}/\` is unavailable during a summoned turn. This turn's messages come from a group summoned into this session (or span several audiences), so the owner's private memory is not readable from it — the session key says "private DM", but a group is steering. Scans rooted at \`memory/\` are blocked for the same reason: use Read on a specific public memory file, or ask again in the owner's own DM (\`/dismiss\` ends the summon).`;
@@ -123,8 +118,7 @@ export const AMBIGUOUS_PATH_DENIAL =
 
 /**
  * Denial text for a write into Tomo's home on a barred turn. The home is the
- * owner conversation's alone (the design the owner approved): a group may
- * look at the scene, not change it.
+ * owner conversation's alone: a group may look at the scene, not change it.
  */
 export function homeWriteDenialReason(bar: PrivateMemoryBar): string {
   return `\`home/\` (your home, the room the owner sees in the web UI) can only be changed from the owner's own conversation. ${bar === "group-session"
@@ -133,36 +127,31 @@ export function homeWriteDenialReason(bar: PrivateMemoryBar): string {
 }
 
 /**
- * Why the shell is withheld when it cannot be SANDBOXED — the fallback, no
- * longer the rule.
+ * Why the shell is withheld when it cannot be sandboxed.
  *
- * Filtering the command TEXT was never the answer, and still isn't.
- * {@link bashTouchesMemory} is a token scan over what the model typed, and any
- * interpreter writes a path that text never spells:
+ * Filtering the command text cannot scope a shell. {@link bashTouchesMemory}
+ * is a token scan over what the model typed, and any interpreter builds a
+ * path the text never spells:
  *
  *     node -e 'process.stdout.write(require("node:fs")
  *       .readFileSync("mem"+"ory/pri"+"vate/note.txt","utf8"))'
  *
- * — no `memory`, no `private`, no `$`, no backtick, no glob, nothing for a
- * regex to find. `python -c`, `perl -e`, `osascript -e`, `bash ./script.sh`,
- * and any script the agent wrote on an earlier turn are the same shape, and
- * they are not a list that can be completed: the argument to an interpreter is
- * a program, and deciding what a program reads is not a job for a regex.
+ * No `memory`, no `private`, no `$`, no backtick, no glob: nothing for a
+ * regex to find. `python -c`, `perl -e`, `osascript -e`, `bash ./script.sh`
+ * and any script written on an earlier turn are the same shape, and the list
+ * cannot be completed: an interpreter's argument is a program.
  *
- * The text was the wrong LAYER, though, not the only one. A barred turn now gets
- * its shell, wrapped in a `sandbox-exec` profile that denies
- * `memory/private/` in the kernel — see `./bash-sandbox.ts`. The assembled path
- * above gets `EPERM` at `open(2)`, where the path is resolved and the spelling
- * has stopped mattering.
+ * So a barred turn gets its shell wrapped in a `sandbox-exec` profile that
+ * denies `memory/private/` in the kernel (`./bash-sandbox.ts`): the path
+ * above gets `EPERM` at `open(2)`, where the spelling no longer matters.
  *
- * This text is what remains for the case where that wrap cannot be built: a
- * malformed tool input (`sandboxedBashInput`), or `sandboxedBashCommand`
- * returning null — no `sandbox-exec` or no shell on the host, a policy marked
- * `unresolvable`, a foreign PreToolUse hook that could rewrite the wrap away,
- * a deny directory whose real path cannot be established, or the profile or
- * command failing to build. The fallback is WITHHOLD, never an unsandboxed
- * shell, so a host without the sandbox is no worse off than it was and a host
- * with it is not trusted to have it.
+ * This text is for when that wrap cannot be built: a malformed tool input
+ * (`sandboxedBashInput`), or `sandboxedBashCommand` returning null (no
+ * `sandbox-exec` or no shell on the host, a policy marked `unresolvable`, a
+ * foreign PreToolUse hook that could rewrite the wrap away, a deny directory
+ * whose real path cannot be established, or the profile or command failing
+ * to build). The fallback is to withhold the shell, never to run it
+ * unsandboxed.
  */
 export const PRIVATE_MEMORY_BASH_WITHHELD =
   `The Bash tool is not available on this turn. It normally runs inside a \`sandbox-exec\` profile that makes \`memory/${PRIVATE_MEMORY_SUBDIR}/\` unreadable at the kernel level, but that sandbox could not be set up on this host — and an unsandboxed shell is not offered as a substitute, because no filter over command text can scope a shell away from a directory (any interpreter can assemble a path the text never spells). Use Read on a named public file (MEMORY.md is already in your prompt), or Glob/Grep outside the memory tree.`;
@@ -173,8 +162,9 @@ export const LOCAL_FETCH_DENIAL =
 
 /**
  * A web fetch of a group with `localhost` off. Claude's tool is judged by the
- * address; it follows a redirect on the same host and port only (or between a name and its `www.`). OpenCode's does, so
- * there the tool is refused and the sandboxed shell (curl) does the fetching.
+ * address: it follows a redirect on the same host and port only (or between a
+ * name and its `www.`). OpenCode's follows any redirect, so there the tool is
+ * refused and the sandboxed shell (curl) does the fetching.
  */
 async function webFetchDecision(call: ToolCall): Promise<GateDecision> {
   if (call.name === "webfetch") return deny("This group's policy keeps it away from services on this machine, which this tool could be led to by a redirect. Fetch with curl in the shell, where that is held, or use websearch.");
@@ -284,20 +274,20 @@ export function privateMemoryBashDenial(bar: PrivateMemoryBar): string {
 
 /** The SDK's `Monitor` tool: runs `command` in a shell (or opens a
  *  WebSocket) and streams each line back as an event, for as long as the
- *  watch lasts — past the end of the turn that started it. */
+ *  watch lasts, past the end of the turn that started it. */
 export const MONITOR_TOOL = "Monitor";
 
 /**
- * Tools refused outright on a barred turn (audit P0-3).
+ * Tools refused outright on a barred turn.
  *
  * `Monitor` runs `command` in a shell and streams every stdout line back to
- * the model — a shell the Bash arm below never saw, unsandboxed. `Workflow`
+ * the model: a shell the Bash arm below never sees, unsandboxed. `Workflow`
  * runs a script of subagents. The schedulers (`CronCreate`, `ScheduleWakeup`,
  * `RemoteTrigger`) fire a fresh SDK-initiated turn later, with no inbound
  * audience attached, which on a `dm:` session resolves to the owner's scope.
  * `EnterWorktree` / `ExitWorktree` run git, with the hooks and commands the
  * repository names, outside the sandbox.
- * None of them is needed in a group; tomo's own `schedule_create`, which
+ * None of them is needed in a group; Tomo's own `schedule_create`, which
  * records the caller's scope, is the way to schedule from one.
  *
  * (A background subagent keeps the audiences of the turn that started it,
@@ -336,42 +326,39 @@ export const WORKTREE_DENIAL =
  *  allow with the input rewritten. {@link privateMemoryGuardHooks} is this
  *  gate as a Claude PreToolUse hook; per SDK docs, PreToolUse denies bypass
  *  canUseTool, so this enforces even in bypassPermissions mode. See
- *  {@link isPrivateMemoryAccess} for per-tool rules — substring matching wasn't
- *  enough since parent-dir scans, alternate relative paths, and shell `cd`
+ *  {@link isPrivateMemoryAccess} for per-tool rules: substring matching is not
+ *  enough, since parent-dir scans, alternate relative paths and shell `cd`
  *  tricks reach private/ without spelling the full path.
  *
- *  WHAT IT READS OFF THE CALL. The `kind` and its normalized fields wherever
- *  they carry what a rule needs: the shell's `command`, a `read` / `write`
- *  path, a search's `path` and pattern, the MCP server and tool, the caller.
+ *  What it reads off the call: the `kind` and its normalized fields wherever
+ *  they carry what a rule needs (the shell's `command`, a `read` / `write`
+ *  path, a search's `path` and pattern, the MCP server and tool, the caller);
  *  `name` and `input` where they do not: the tools refused by name
  *  ({@link barredToolDenial}), the text of a `send_message`, the path on a
  *  permission card ({@link toolPathOf}), the rewrite (which copies the whole
  *  raw input), and the log lines, which name the tool as the model knows it.
  *
- *  `bar` is a GETTER, resolved on every tool call, not a boolean fixed when the
- *  gate is built. The gate is installed once per live session
- *  (live-session-manager.ts), but a dm: session's entitlement changes turn to
- *  turn while a group is summoned into it — a fixed boolean would either leave
- *  the summoned window open or lock the owner out of their own memory for the
+ *  `bar` is a getter, resolved on every tool call. The gate is installed once
+ *  per live session, but a dm: session's entitlement changes turn to turn
+ *  while a group is summoned into it: a fixed boolean would either leave the
+ *  summoned window open or lock the owner out of their own memory for the
  *  life of the session.
  *
- *  THE SHELL IS REWRITTEN, NOT DENIED, while the bar is up. The command is wrapped in
- *  a `sandbox-exec` profile that denies `memory/private/` in the kernel
- *  (`./bash-sandbox.ts`) and handed back as the decision's `rewrite` (for
- *  Claude: the hook's `updatedInput`), so
- *  the turn keeps its shell and the directory stays unreachable however the path
- *  is spelled. `updatedInput` is the SDK's documented seam for this
- *  ("`updatedInput` - Modified tool input (PreToolUse only)") and is returned
- *  WITHOUT a `permissionDecision`: the CLI collects the rewritten input
- *  independently of the decision, so a bare rewrite neither approves the call
- *  nor suppresses the other PreToolUse guards — `deny` from any of them still
- *  wins. Only when the wrap is unavailable does the old outright deny stand;
- *  see {@link PRIVATE_MEMORY_BASH_WITHHELD}.
+ *  While the bar is up the shell is rewritten, not denied: the command is
+ *  wrapped in a `sandbox-exec` profile that denies `memory/private/` in the
+ *  kernel (`./bash-sandbox.ts`) and handed back as the decision's `rewrite`
+ *  (for Claude: the hook's `updatedInput`), so the turn keeps its shell and
+ *  the directory stays unreachable however the path is spelled.
+ *  `updatedInput` is returned without a `permissionDecision`: the CLI
+ *  collects the rewritten input independently of the decision, so a bare
+ *  rewrite neither approves the call nor suppresses the other PreToolUse
+ *  guards, and a `deny` from any of them still wins. Only when the wrap is
+ *  unavailable is the shell denied; see {@link PRIVATE_MEMORY_BASH_WITHHELD}.
  *
- *  SUBAGENTS GO THROUGH HERE TOO. The SDK propagates the session's hooks into
+ *  Subagents go through here too. The SDK propagates the session's hooks into
  *  Agent-tool children, so a delegated `Bash` call on a barred turn reaches
- *  this same PreToolUse callback and is sandboxed by the same arm. That matters:
- *  `agentProfileGuardHooks` (agent-profile-guard.ts) fails OPEN for a subagent
+ *  this same callback and is sandboxed by the same arm. That matters:
+ *  `agentProfileGuardHooks` (agent-profile-guard.ts) fails open for a subagent
  *  type with no profile, so a subagent is not a way round the bar only because
  *  this guard is not scoped to the main thread. */
 export function privateMemoryGate(
@@ -380,7 +367,7 @@ export function privateMemoryGate(
   pluginDirs: () => readonly string[] = () => [],
   /**
    * The group's access this call is judged by. `once`: may this call use the
-   * session's Allow-once grants? Only a FOREGROUND call of the MAIN agent may
+   * session's Allow-once grants? Only a foreground call of the main agent may
    * (see {@link callMayUseOnceGrants}); a getter that has no such grants ignores it.
    */
   groupAccess: BarredGroupAccessFor = () => undefined,
@@ -401,10 +388,10 @@ export function privateMemoryGate(
   const homeCtx = { cwd: config.workspaceDir, homeDir: HOME_SCENE_DIR };
   const dataCtx = { cwd: config.workspaceDir, dataDirs: harnessDataDirs() };
   const searchCtx = { cwd: config.workspaceDir, barredDirs: [PRIVATE_MEMORY_DIR, ...dataCtx.dataDirs] };
-  // The settings files the query actually loads, so the shell arm can refuse when
-  // one of them carries a PreToolUse hook that could undo the sandbox rewrite.
-  // Derived from the same constant the query option uses (setting-sources.ts) —
-  // the list must not be able to drift.
+  // The settings files the query loads, so the shell arm can refuse when one
+  // of them carries a PreToolUse hook that could undo the sandbox rewrite.
+  // Derived from the same constant the query option uses (setting-sources.ts),
+  // so the list cannot drift.
   const settingsFiles = loadedSettingsFiles(config.workspaceDir);
   // A gate that throws refuses the call (the adapter's entry says
   // `onFailure: "block"`): nothing here is caught and turned into an allow.
@@ -418,7 +405,7 @@ export function privateMemoryGate(
     const steering = (): string | undefined => scopedCallerKey(agentId);
     const ownGroupFor = (why: PrivateMemoryBar): string | undefined =>
       why === "group-session" && taskGroup ? taskGroup.key : groupKeyFor(why, sessionKey, steering);
-    // By NAME: these are single tools of one runtime, and no kind describes them.
+    // By name: these are single tools of one runtime, and no kind describes them.
     const outlives = barredToolDenial(call.name, reason);
     if (outlives) {
       log.warn(
@@ -456,7 +443,7 @@ export function privateMemoryGate(
     const once = callMayUseOnceGrants(call);
     const accessFor = (groupKey: string) => groupAccess(groupKey, { once, agentId });
     if (isShell) {
-      // A turn belonging to an allowlisted group runs its shell UNSANDBOXED.
+      // A turn belonging to an allowlisted group runs its shell unsandboxed.
       // That is full trust, not a narrower hole: the Read/Edit/Glob/Grep/
       // MEDIA denials below still fire, but an unsandboxed shell can read
       // the same paths, so allowlisting a group hands its participants the
@@ -491,8 +478,8 @@ export function privateMemoryGate(
       }
     } else if (!callReachesPrivateMemory(call, ctx)) {
       // Searches, structurally: rooted at, inside or above any barred dir
-      // is refused, whatever the pattern says (the predicates above judge
-      // the pattern, which is the arm that kept leaking).
+      // is refused, whatever the pattern says (judging the pattern alone
+      // leaks).
       if (callIsBarredSearch(call, searchCtx)) {
         log.warn({ key: sessionKey, tool: call.name, bar: reason }, "Blocked a search over a barred directory");
         return deny(barredSearchDenialReason(reason));
@@ -570,7 +557,7 @@ export function privateMemoryGuardHooks(
  * The group whose access governs this barred turn, or `undefined` when
  * the turn gets the default policy (no extras, sandboxed).
  *
- * - `group-session`: the session IS the group, so its own key decides.
+ * - `group-session`: the session is the group, so its own key decides.
  * - `summoned-turn`: the session key is the owner's `dm:` key and says nothing
  *   about who is steering. The key comes from `scopedCallerKey`, the same
  *   resolution session-scoped MCP tools are judged by (`Agent.scopedCallerKey`
@@ -607,8 +594,8 @@ function groupAccessFor(
 }
 
 /**
- * May this tool call use an Allow-once grant? Only the main agent's own FILE
- * TOOL calls (Read, Write, Edit, Grep, Glob, ...), never the shell.
+ * May this tool call use an Allow-once grant? Only the main agent's own
+ * file-tool calls (Read, Write, Edit, Grep, Glob, ...), never the shell.
  *
  * Bash is out entirely, foreground included: a sandbox profile is inherited by
  * every process the command starts, and a child that detaches (`setsid`,
@@ -616,7 +603,8 @@ function groupAccessFor(
  * turn has ended, where neither the turn's end nor a revoke can reach it. A
  * file-tool call is one operation in this process and ends with the call.
  * A subagent (the call's `caller` has an `agentId`; for Claude, the hook input
- * carries `agent_id`) is not the turn the owner answered. Always-allow grants are config, and reach both.
+ * carries `agent_id`) is not the turn the owner answered. Always-allow grants
+ * are config, and reach both.
  */
 export function callMayUseOnceGrants(call: ToolCall): boolean {
   // A subagent made the call exactly when the caller has an id; an agent type
@@ -631,7 +619,7 @@ export function mayUseOnceGrants(input: { tool_name: string; tool_input: unknown
 }
 
 /**
- * The ONE group a barred turn is attributable to, or `undefined` (see
+ * The one group a barred turn is attributable to, or `undefined` (see
  * {@link groupAccessFor} for the rules). Exported for `request_permission`,
  * which must ask on behalf of exactly the group whose policy the guard will
  * then apply.
@@ -650,9 +638,9 @@ export function groupKeyFor(
 
 /**
  * The path a file tool was pointed at, for the trigger line on a permission
- * card. Read from the raw input, in this order whatever the tool: the kind's
- * normalized path is one field per tool (a notebook's `notebook_path`, a
- * search's `path`), and this line has always taken the first of the three.
+ * card. Read from the raw input, the first of the three fields present
+ * whatever the tool, rather than the kind's normalized path (one field per
+ * tool: a notebook's `notebook_path`, a search's `path`).
  */
 function toolPathOf(toolInput: unknown): string {
   const ti = toolInput && typeof toolInput === "object" ? toolInput as Record<string, unknown> : {};
@@ -661,13 +649,13 @@ function toolPathOf(toolInput: unknown): string {
 }
 
 /**
- * May this barred turn SHIP `path` as an attachment (`MEDIA:` / `STICKER:`)?
- * True when it must be dropped. The attachment is a read — the channel opens
- * the file and puts it in the chat — so a sandboxed group is held to the same
- * read policy as its file tools (allowed roots and extras, minus the permanent
- * denies); an unsandboxed group to the private-memory, other-group and
- * permanent denies alone. Used by reply delivery and by direct sends; the tool guard judges
- * `send_message` the same way.
+ * May this barred turn ship `path` as an attachment (`MEDIA:` / `STICKER:`)?
+ * True when it must be dropped. The attachment is a read (the channel opens
+ * the file and puts it in the chat), so a sandboxed group is held to the same
+ * read policy as its file tools (allowed roots and extras, minus the
+ * permanent denies); an unsandboxed group to the private-memory, other-group
+ * and permanent denies alone. Used by reply delivery and by direct sends; the
+ * tool guard judges `send_message` the same way.
  */
 export function attachmentBarredFor(
   path: string,
@@ -793,7 +781,7 @@ export function groupPolicy(
  * schema and drops a rewrite that fails it, so returning `{ command }` alone
  * would quietly lose whichever other fields the model set.
  *
- * A non-string `command` returns `null` rather than being coerced — a shape this
+ * A non-string `command` returns `null` rather than being coerced: a shape this
  * code does not recognise is a shape it cannot prove it has sandboxed.
  */
 export function sandboxedBashInput(
@@ -814,7 +802,7 @@ export function sandboxedBashInput(
  * and the command it wraps, or `null` to withhold the shell.
  *
  * The command is the call's normalized `command` (set only when the runtime
- * sent a string: never coerced). The replacement is every field of the RAW
+ * sent a string: never coerced). The replacement is every field of the raw
  * input, copied, with the wrapped line under `command`, the field the Bash
  * tool reads it from: a runtime whose shell tool names that field otherwise
  * has to say so before this rewrite is of use to it. A raw input that is not
@@ -835,16 +823,16 @@ function sandboxedShellInput(
  * Would attaching `p` surface private memory? For the outbound side, where the
  * caller has already decided the turn is barred.
  *
- * Shares {@link landsInPrivate} with the tool guard — lexical containment, the
- * `..`-anywhere-under-memory rule, AND the symlink-resolved comparison, so a
+ * Shares {@link landsInPrivate} with the tool guard (lexical containment, the
+ * `..`-anywhere-under-memory rule, and the symlink-resolved comparison), so a
  * link parked under a public directory that points into private/ is caught by
  * the path it really opens rather than the one it is spelled with. The two
- * sides of the fence must answer the same question the same way, or the model
- * learns that what it cannot read it can still send.
+ * sides of the fence must answer the same question the same way, or what the
+ * model cannot read it can still send.
  */
 export function isPrivateAttachmentPath(p: string): boolean {
   // `~` expanded first: `path.resolve` does not, so `~/.tomo/workspace/memory/
-  // private/x` resolved to `<ws>/~/.tomo/…` and passed — while the iMessage
+  // private/x` would resolve to `<ws>/~/.tomo/…` and pass, while the iMessage
   // sticker sender expands it and opens the real file.
   const path = expandTilde(p);
   if (landsInPrivate(path, { cwd: config.workspaceDir, memoryDir: MEMORY_DIR, privateDir: PRIVATE_MEMORY_DIR })) return true;

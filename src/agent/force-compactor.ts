@@ -11,7 +11,7 @@ import type { QueryResult } from "./sdk-result.js";
 import type { RunningTaskRecord } from "./running-agents-ledger.js";
 
 /**
- * FORCED COMPACTION — the daemon half (the disk half is lcm/force-compact.ts).
+ * Forced compaction: the daemon half (the disk half is lcm/force-compact.ts).
  *
  * When a session's context is about to blow up (a turn ends at or over
  * `lcm.forceCompactAtPct`) or already has (a turn ends on "Prompt is too
@@ -22,22 +22,22 @@ import type { RunningTaskRecord } from "./running-agents-ledger.js";
  *      (`LiveSessionManager.holdForForceCompact`): the one rewrite slot of the
  *      session is reserved (no `tomo lcm` / `lcm_rollup` / second forced run
  *      can start, and none already running is overtaken), and no turn is
- *      handed a session until the compaction is over — the session never runs
+ *      handed a session until the compaction is over: the session never runs
  *      a model turn in the middle of it. Unlike a normal compact, background
- *      work does NOT defer it: that is the point.
+ *      work does not defer it.
  *   1. Stop the background work: its running subagents and commands are
  *      recorded as interrupted in the running-agents ledger (the same record a
- *      restart leaves, #623), THEN the session is closed — which is what stops
- *      them — and its CLI child is waited for. A ledger write that fails
+ *      restart leaves), then the session is closed, which is what stops them,
+ *      and its CLI child is waited for. A ledger write that fails
  *      aborts before anything is closed.
  *   2–5. `forceCompactSession`: prune, summarize the oldest stretch with a
  *      separate model call, archive as a fallback, cap stale usage readings.
  *   6. One note into the session (what was done), on the owner's DM a second,
  *      owner-only note asking for the daily memory pass of the days it took
  *      (they no longer come due for a rollup, which is where it runs; those
- *      days' passes are recorded as skipped in `memory_runs`), the interrupted-agents note
- *      and its resume turn (like after a restart), and ONE owner notice —
- *      for a group only its name, never its content.
+ *      days' passes are recorded as skipped in `memory_runs`), the
+ *      interrupted-agents note and its resume turn (like after a restart), and
+ *      one owner notice: for a group only its name, never its content.
  *
  * A key that keeps refilling is not compacted forever: at most
  * FORCE_COMPACT_MAX_PER_HOUR runs per key in an hour, then the owner is told
@@ -93,10 +93,10 @@ export class ForceCompactor {
   }
 
   /**
-   * Shutdown, BEFORE the live sessions (and with them the holds and the
+   * Shutdown, before the live sessions (and with them the holds and the
    * rewrite slots) are released: no new run starts, a running one stops
    * before its next rewrite (its summary call is aborted), and this waits for
-   * it, bounded — so no rewrite is published after its slot is gone.
+   * it, bounded, so no rewrite is published after its slot is gone.
    */
   async stop(timeoutMs = 20_000): Promise<void> {
     this.shutdown.abort();
@@ -117,7 +117,7 @@ export class ForceCompactor {
 
   /**
    * Called after every turn. True when a forced compaction is running for
-   * the key (started now or already) — the caller then skips the nudge.
+   * the key (started now or already); the caller then skips the nudge.
    * Synchronous up to the hold, so no other turn can slip in between.
    */
   maybeStart(key: string, reading: QueryResult | null, reason: ForceCompactReason): boolean {
@@ -151,7 +151,7 @@ export class ForceCompactor {
     // The reading calibrates the compaction's estimate only when the turn
     // reached the API: a turn the CLI refused locally (no tokens in or out)
     // reports the CLI's own estimate, built on the very stale usage this run
-    // is about to cap — taking it as the truth would compact far too much.
+    // is about to cap. Taking it as the truth would compact far too much.
     const reachedApi = !!real && real.inputTokens + real.cacheReadTokens + real.cacheCreationTokens > 0;
     const run = this.run(hold, { reason, contextUsed: reachedApi ? real.contextUsed : undefined, contextMax, beforePct })
       .catch((err) => log.error({ err, key }, "Forced compaction failed"))
@@ -245,7 +245,7 @@ export class ForceCompactor {
       await this.deps.notifyOwner(notice).catch((err) => log.warn({ err, key }, "Could not tell the owner about a forced compaction"));
       return;
     }
-    // "ok" from the rewrite is not recovery (11/25: the CLI still refused
+    // "ok" from the rewrite is not recovery (the CLI can still refuse
     // locally). The verdict waits for the session's next turn.
     this.pendingVerify.set(key, { notice, session, before: args.beforePct, after: Math.round((report.afterTokens / report.contextMax) * 100) });
   }
@@ -261,7 +261,7 @@ export class ForceCompactor {
     const reachedApi = !!reading && reading.inputTokens + reading.cacheReadTokens + reading.cacheCreationTokens > 0;
     // Judged once, on the turn's real outcome: a turn that ended normally
     // after reaching the API recovered; one refused for size is still over.
-    // Any other failure says nothing about size — wait for the next turn.
+    // Any other failure says nothing about size: wait for the next turn.
     if (reason === "turn-failed" || (reason === "threshold" && !reachedApi)) return;
     this.pendingVerify.delete(key);
     const recovered = reason === "threshold";

@@ -1,16 +1,16 @@
 /**
- * The doorbell (config `proactiveDelivery`, #1024): where a message Tomo sends
+ * The doorbell (config `proactiveDelivery`): where a message Tomo sends
  * the owner on its own goes.
  *
  * - `"chat"` (the default): the owner's last active private chat, full text,
- *   exactly as before. Nothing in this file touches that path.
+ *   unchanged. Nothing in this file touches that path.
  * - `"app"`: the text goes to the owner's conversation in the web UI and the
  *   iOS app (the owner's transcript, which open pages read live), and the chat
  *   gets one fixed line saying there is something new. The line never carries
  *   the message text.
  * - `"app-only"`: the same without the line.
  *
- * PROACTIVE means a message no owner message asked for: a scheduled job's or
+ * Proactive means a message no owner message asked for: a scheduled job's or
  * any other harness turn's reply on the owner's session, a background turn
  * the SDK started after a turn ended, a `send_message` to the owner from
  * anything but the owner's own turn or a group's (a heartbeat, a sub-session
@@ -23,17 +23,17 @@
  * the turn that answers a credential request (pinned to the chat it was
  * asked in).
  *
- * Pictures and files are not text: they still go to the chat as before, so
+ * Pictures and files are not text: they still go to the chat, so
  * nothing the owner needs is held back, and are mirrored into the app as
  * every non-web delivery's are.
  *
- * FALLBACK. The route is taken only while the web UI is serving the owner's
+ * The route is taken only while the web UI is serving the owner's
  * conversation (`appReady`). With the web UI off or down, a proactive message
  * goes to the chat in full, as in `"chat"`, so it is never only somewhere the
- * owner cannot open. The transcript record IS the delivery of a routed text:
+ * owner cannot open. The transcript record is the delivery of a routed text:
  * when it cannot be written, the text goes to the chat in full and the
- * waiting ping is taken back (`Agent.appendAssistantRecord`, the notice and
- * `send_message` paths). A routed turn's error text is recorded too.
+ * waiting ping is taken back (`DeliveryRouting.appendAssistantRecord`, the
+ * notice and `send_message` paths). A routed turn's error text is recorded too.
  *
  * Several messages close together ring once: the first rings after a short
  * gather (so the conversation has the message before the phone does), and
@@ -54,7 +54,7 @@ export const DOORBELL_SHUTDOWN_TIMEOUT_MS = 3_000;
 
 /**
  * The name a routed delivery carries, and the channel its transcript record
- * shows (the web UI labels it "App"). NOT "web": code keyed on "web" means
+ * shows (the web UI labels it "App"). Not "web": code keyed on "web" means
  * the web channel's own request-bound turns (attachment mirroring, steering,
  * reply context), which a routed delivery is not. Like "terminal" (watch
  * chat), it is a record label, never a channel Tomo can look up.
@@ -194,7 +194,7 @@ function defaultClearTimer(handle: unknown): void {
 /**
  * A delivery target routed to the app. Text is "delivered" by being recorded
  * (the caller's transcript write is what the app reads) and rings the chat;
- * a picture, sticker or file goes to the chat as before. Nothing else of the
+ * a picture, sticker or file goes to the chat. Nothing else of the
  * chat's (typing, threading, effects, grouped sends) is offered.
  */
 class DoorbellOutlet implements Channel {
@@ -203,15 +203,12 @@ class DoorbellOutlet implements Channel {
   constructor(readonly chat: Channel, private readonly bell: Doorbell) {}
 
   async send(message: OutgoingMessage): Promise<void> {
-    // KNOWN LIMIT: when the picture's send fails ambiguously (a timeout), the
-    // delivery pipeline cannot tell that its caption went elsewhere, and the
-    // record marks the caption as not known to have arrived although the app
-    // shows it. Freeing the caption would mean claiming the picture provably
-    // unsent, which could resend it.
     // The ring first: a caption is the app's whatever becomes of its picture,
     // so a picture that fails (or times out) in the chat does not take the
     // ping with it. The caller still hears of the failure, and its record
-    // marks the piece as not known to have arrived.
+    // marks the piece as not known to have arrived, although the app shows the
+    // caption: freeing the caption would mean claiming the picture provably
+    // unsent, which could resend it.
     if (message.text.trim()) this.bell.ring(this.chat, message.chatId);
     if (message.photo !== undefined || message.sticker !== undefined) {
       await this.chat.send({ chatId: message.chatId, text: "", ...(message.photo !== undefined ? { photo: message.photo } : {}), ...(message.sticker !== undefined ? { sticker: message.sticker } : {}) });

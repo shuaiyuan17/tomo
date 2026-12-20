@@ -3,7 +3,7 @@
  * turns run in another vendor's agent CLI (the ACP backend). The CLI starts
  * `tomo task-bridge` as a stdio MCP server; that process forwards every
  * tools/list and tools/call here, and the task's `task_*` tools run in this
- * process against the same SubsessionService a local task uses — the same
+ * process against the same SubsessionService a local task uses: the same
  * tool objects (buildTaskSelfTools), validated and run like a cloud task's
  * (customToolsFrom / runTaskTool). The other side only sees names,
  * descriptions and schemas.
@@ -95,7 +95,6 @@ export class TaskBridgeHost {
 
   constructor(private readonly deps: TaskBridgeHostDeps) {}
 
-  /** The open bridge of a task, if any. */
   get(key: string): OpenTaskBridge | undefined {
     return this.open.get(key);
   }

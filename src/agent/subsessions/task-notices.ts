@@ -29,7 +29,6 @@ export interface TaskNoticesHost extends ServiceHost {
 export class TaskNotices {
   constructor(private readonly host: TaskNoticesHost) {}
 
-  // The service's members under the names the methods below were written with.
   private get deps() { return this.host.deps(); }
   private get store(): SubsessionStore { return this.deps.store; }
 
@@ -105,11 +104,8 @@ export class TaskNotices {
   }
 
   /**
-   * A harness notice about a task: handed to the owning session
-   * (record.parentKey: a group's task to that group, never the owner's DM)
-   * as a pinned note with a wake, which decides whether and how the owner
-   * hears it; only when that note cannot be saved does it go straight to
-   * the chat (tellDirect), so it is never lost.
+   * A harness notice about a task, to `record.parentKey` as the file header
+   * says: the owning session decides whether and how the owner hears it.
    */
   tellScope(record: SubsessionRecord, notice: OwnerText, cause: NoticeCause, told?: () => void): void {
     if (this.noticeToMain(record.parentKey, notice, cause, record)) {
@@ -120,7 +116,7 @@ export class TaskNotices {
   }
 
   /**
-   * The notice as a PINNED `subsession-message` note on `key` (never dropped
+   * The notice as a pinned `subsession-message` note on `key` (never dropped
    * by the note cap, kept across a restart, which wakes for it again), and a
    * merged silent wake there. Named by the task and the notice's words: the
    * same notice while the first is still unread adds nothing. False when it

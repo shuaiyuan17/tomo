@@ -11,14 +11,14 @@ import { FORCE_SUMMARY_SYSTEM_PROMPT, FORCE_SUMMARY_TIMEOUT_MS, forceSummaryProm
 import { CROSS_SESSION_SETTINGS } from "../agent/cross-session-guard.js";
 
 /**
- * The summary call of a forced compaction (`lcm/force-compact.ts`, step 3).
+ * The summary call of a forced compaction (`force-compact.ts`, step 2).
  *
- * The session being compacted cannot write its own summary — it is the thing
- * that no longer fits — so this is a separate, clean model call: a fresh CLI
- * child through the same SDK path (and the same auth/routing env) the live
- * sessions use, with NOTHING of the session's context: no system prompt
- * beyond the summary instructions (force-summary-prompt.ts), no tools, no MCP servers, no settings files,
- * no plugins, one turn, and nothing persisted to disk. Its only input is the
+ * The session being compacted is what no longer fits, so it cannot write its
+ * own summary. This is a separate, clean model call: a fresh CLI child through
+ * the same SDK path (and auth and routing env) the live sessions use, with
+ * nothing of the session's context: no system prompt beyond the summary
+ * instructions (force-summary-prompt.ts), no tools, no MCP servers, no
+ * settings files, no plugins, one turn, and nothing persisted to disk. Its only input is the
  * original text of the stretch being replaced.
  */
 
@@ -85,12 +85,11 @@ export function sdkForceSummarizer(opts: ForceSummarizerOptions): (stretch: Stre
           cwd: tmpdir(),
           abortController,
           // The CLI titles a new session with a second model call fed the
-          // same first prompt — here that would double the cost of a call
-          // whose input runs to about 150K estimated tokens
-          // (FORCE_COMPACT_MAX_INPUT_TOKENS): DISABLE_TERMINAL_TITLE turns
-          // titling off. And its own retries back off for minutes on an
-          // overloaded API while the session is held; this call has a
-          // fallback (archiving), so two retries are enough.
+          // same first prompt, which would double the cost of an input of
+          // about 150K estimated tokens (FORCE_COMPACT_MAX_INPUT_TOKENS):
+          // DISABLE_TERMINAL_TITLE turns that off. The CLI's own retries back
+          // off for minutes on an overloaded API while the session is held;
+          // this call falls back to archiving, so two retries are enough.
           env: {
             ...buildSdkEnv({ disableAutoCompact: true, model, subscriptionProfile }),
             CLAUDE_CODE_DISABLE_TERMINAL_TITLE: "1",

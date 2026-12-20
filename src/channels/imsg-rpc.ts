@@ -12,10 +12,7 @@ import { inheritedEnv } from "../child-env.js";
 export { ImsgRpcResponseError } from "./imsg-rpc-connection.js";
 
 const STATUS_PROBE_TIMEOUT_MS = 15_000;
-// Backstop for a write that parked on 'drain': if a still-alive child never
-// drains within this window, treat it as wedged, settle the parked write (so
-// the chain recovers) and restart the child (its watch replays from the
-// committed cursor, so delivery is preserved).
+// Backstop for a write parked on 'drain' (see ImsgRpcConnection.enqueueWrite).
 const DEFAULT_DRAIN_WAIT_TIMEOUT_MS = 10_000;
 export const DEFAULT_CHAT_DB_PATH = join(homedir(), "Library", "Messages", "chat.db");
 // Backoff schedule for restarting a crashed `imsg rpc` child. The last entry
@@ -44,26 +41,22 @@ function isStorageFailure(err: unknown): boolean {
   }
   return false;
 }
-// Silent retry schedule for a DEGRADED startup capability probe. The common
+// Silent retry schedule for a degraded startup capability probe. The common
 // cause is a boot-order race: after a reboot (every macOS update) the daemon
 // comes up before Messages.app has relaunched with the bridge dylib injected,
-// so the first probe reports advanced_features=false even though the bridge
-// appears on its own moments later (#258). Retries are quiet; the loud
-// actionable warning fires only after the whole schedule is exhausted, by
-// which point the bridge is genuinely absent and the `imsg launch` advice is
-// accurate. These are the gaps BETWEEN probe attempts (122s summed), and each
-// probe can itself take up to STATUS_PROBE_TIMEOUT_MS (15s), so the warning
-// lands ~2 minutes after start when probes answer promptly and up to ~4
-// minutes when every probe times out — a bound on retry pacing, not a
-// wall-clock deadline. The schedule is finite, not a forever-loop: after it,
-// on-demand re-probes (below) take over.
+// so the first probe reports advanced_features=false though the bridge
+// appears moments later. Retries are quiet; the actionable warning fires only
+// once the schedule is exhausted, when the bridge is genuinely absent and the
+// `imsg launch` advice is accurate. These are the gaps between attempts (122s
+// summed); each probe can itself take up to STATUS_PROBE_TIMEOUT_MS, so the
+// warning lands 2 to 4 minutes after start. After the schedule, on-demand
+// re-probes (below) take over.
 const DEFAULT_CAPABILITY_RETRY_DELAYS_MS = [2_000, 5_000, 10_000, 15_000, 30_000, 60_000];
 // Floor between on-demand capability re-probes (a capability-gated call that
 // found the cached answer false). Each probe spawns `imsg status --json`, and
-// gated sites fire per message / per typing start — the floor keeps the
-// degraded steady state at one cheap subprocess per 30s instead of one per
-// call, while still picking a late-appearing bridge up within ~30s of the
-// next gated call.
+// gated sites fire per message and per typing start: the floor keeps the
+// degraded steady state at one subprocess per 30s, and a late bridge is still
+// picked up within ~30s of the next gated call.
 const DEFAULT_CAPABILITY_REPROBE_MIN_INTERVAL_MS = 30_000;
 // imsg's "Mutation lane blocked" refusal: an earlier mutation on that child is
 // still in flight, and imsg refuses every later mutation on the same process
@@ -80,27 +73,25 @@ const DEFAULT_LANE_RESTART_WINDOW_MS = 10 * 60_000;
 
 export interface ImsgCapabilities {
   /**
-   * RPC methods advertised by the installed imsg binary. Provenance (verified
-   * against imsg v0.13.4 source): this is `kSupportedRPCMethods` in
-   * Sources/imsg/RPCServer.swift — a STATIC list compiled into the CLI. It
-   * proves the CLI process we spawn can dispatch the method; it says NOTHING
-   * about the bridge dylib actually running inside Messages.app (which may be
+   * RPC methods advertised by the installed imsg binary: `kSupportedRPCMethods`
+   * in Sources/imsg/RPCServer.swift (imsg v0.13.4), a static list compiled into
+   * the CLI. It proves the spawned CLI can dispatch the method, and says
+   * nothing about the bridge dylib running inside Messages.app (which may be
    * older: the injected copy persists across brew upgrades until Messages
-   * truly relaunches). Never gate a bridge-side surface on this alone.
+   * relaunches). Never gate a bridge-side surface on this alone.
    */
   rpcMethods: Set<string>;
   /** IMCore bridge injected into Messages.app (advanced features live). */
   advancedFeatures: boolean;
   /**
-   * Per-selector availability probed by the bridge — the LIVE signal: `imsg
+   * Per-selector availability probed by the bridge, the live signal: `imsg
    * status` asks the injected dylib, which answers with the selector dict
    * compiled into it. 0.13+ dylibs emit every key they know as an explicit
-   * true/false (a dictionary literal), which makes the two negative shapes
-   * distinguishable: key === false means the bridge probed the OS and the
-   * IMCore surface is missing (a real OS limit, e.g. the macOS 26 edit
-   * selectors); key ABSENT means the running dylib predates the feature
-   * entirely (e.g. a 0.12.x bridge never mentions `stickerSend`) — a state
-   * that heals only via a real Messages relaunch with the newer dylib.
+   * true/false, so the two negatives differ: `false` means the bridge probed
+   * the OS and the IMCore surface is missing (a real OS limit, e.g. the macOS
+   * 26 edit selectors); an absent key means the running dylib predates the
+   * feature (a 0.12.x bridge never mentions `stickerSend`), which heals only
+   * with a real Messages relaunch on the newer dylib.
    */
   selectors: Record<string, boolean>;
   typingIndicators: boolean;
@@ -136,9 +127,9 @@ function isMutationLaneBlocked(err: unknown): boolean {
  * The two `imsg rpc` children, the watch cursor and the capability probe.
  * Owned by {@link ImsgChannel}.
  *
- * - The WATCH child only holds the `watch.subscribe` stream. It is restarted
+ * - The watch child only holds the `watch.subscribe` stream. It is restarted
  *   with backoff when it dies, and resubscribes from the committed cursor.
- * - The MUTATION child carries every other request (sends, tapbacks, edits,
+ * - The mutation child carries every other request (sends, tapbacks, edits,
  *   typing, read receipts). It is spawned on first use and again after it
  *   goes away, and it is the only one restarted on -32004, so recovering a
  *   blocked mutation lane never interrupts or replays the watch stream.
@@ -196,20 +187,19 @@ export class ImsgRpcClient {
   /**
    * How the last capability probe ended: null = it answered (even if it
    * reported the bridge down), otherwise the error it threw. The exhaustion
-   * warning branches on this — "bridge not injected" and "probe keeps
-   * failing" are operationally different failures with different remedies,
-   * and naming the wrong one sends the operator to the wrong subsystem.
+   * warning branches on this: "bridge not injected" and "probe keeps failing"
+   * have different remedies.
    */
   private lastCapabilityProbeError: unknown = null;
   /** Exclusive chat.db rowid cursor; watch resubscribes after this row. */
   private lastRowId = 0;
   // Lowest rowid whose dispatch failed and hasn't been re-handled yet. While
-  // set, the cursor refuses to advance PAST it (never skip a failed real
-  // message) and a resubscribe from the committed cursor replays the gap.
+  // set, the cursor does not advance past it (a failed real message is never
+  // skipped) and a resubscribe from the committed cursor replays the gap.
   private failedRowId: number | null = null;
-  // Serializes watch-notification processing. Rows arrive in rowid order on the
-  // stream, but each row's handler awaits attachment IO — without this chain a
-  // later row could overtake an earlier one and reach the agent out of order.
+  // Serializes watch-notification processing. Rows arrive in rowid order, but
+  // each handler awaits attachment IO: without this chain a later row could
+  // reach the agent before an earlier one.
   private watchChain: Promise<void> = Promise.resolve();
   // Bumped whenever the current subscription is torn down (crash, gap
   // recovery). Chain links captured under an older generation short-circuit,
@@ -275,15 +265,11 @@ export class ImsgRpcClient {
   }
 
   private async startOnce(): Promise<void> {
-    // Capability probe: `imsg status --json` reports the injected bridge's
-    // selector availability. Failure is non-fatal — the channel degrades to
-    // basic send/watch (AppleScript transport needs no bridge). A degraded
-    // first probe is usually a boot-order race (daemon up before Messages.app
-    // has the bridge injected, #258), so it is NOT warned about here: the
-    // silent retry loop below re-probes with backoff and only warns once the
-    // schedule is exhausted, and capability-gated call sites keep re-probing
-    // on demand after that — a bridge that appears later is picked up without
-    // a daemon restart.
+    // `imsg status --json` reports the injected bridge's selector
+    // availability. Failure is non-fatal: the channel degrades to basic
+    // send/watch (the AppleScript transport needs no bridge). A degraded first
+    // probe is not warned about here (see DEFAULT_CAPABILITY_RETRY_DELAYS_MS);
+    // a bridge that appears later is picked up without a daemon restart.
     try {
       this.capabilities = await this.probeCapabilitiesFn();
       this.lastCapabilityProbeError = null;
@@ -304,10 +290,9 @@ export class ImsgRpcClient {
     // loudly (missing binary, missing Full Disk Access, ...).
     await this.spawnChildAndSubscribe();
 
-    // Start the capability retry loop only once startup has SUCCEEDED. If the
-    // subscribe above throws, start() rejects and nothing here has armed a
-    // timer — otherwise a channel that never started would keep spawning
-    // `imsg status` probes and eventually warn about a bridge it isn't using.
+    // Only after the subscribe succeeded: a channel that never started would
+    // otherwise keep spawning `imsg status` probes and eventually warn about a
+    // bridge it isn't using.
     if (!this.capabilities.advancedFeatures) {
       log.info({ retryDelaysMs: this.capabilityRetryDelaysMs }, "imsg bridge not available yet (advanced_features=false); re-probing quietly with backoff");
       this.scheduleCapabilityRetry(0);
@@ -341,9 +326,9 @@ export class ImsgRpcClient {
 
   /**
    * True only when the whole edit path is live: the IMCore bridge is injected,
-   * the installed imsg advertises `message.edit`, AND the bridge selector probe
-   * confirmed an edit selector exists. Gated the same way as typing/read so a
-   * partial capability set can never reach `message.edit` (see #227).
+   * the installed imsg advertises `message.edit`, and the bridge selector probe
+   * confirmed an edit selector exists, so a partial capability set never
+   * reaches `message.edit`.
    */
   isEditSupported(): boolean {
     return this.capabilities.advancedFeatures
@@ -377,9 +362,9 @@ export class ImsgRpcClient {
     this.watch = conn;
     this.watchSpawnedAt = Date.now();
 
-    // Subscribe to the all-chat watch stream. `since_rowid` resumes from the
-    // persisted cursor so messages that arrived while we were down replay
-    // (the GUID dedupe store drops any we already dispatched).
+    // `since_rowid` resumes from the persisted cursor so messages that arrived
+    // while the child was down replay (the GUID dedupe store drops any already
+    // dispatched).
     try {
       const result = await conn.request("watch.subscribe", {
         attachments: true,
@@ -391,9 +376,8 @@ export class ImsgRpcClient {
       this.subscriptionId = typeof subscription === "number" ? subscription : null;
       log.info({ subscription: this.subscriptionId, sinceRowId: this.lastRowId || undefined }, "imsg watch subscribed");
     } catch (err) {
-      // The child spawned but the subscribe failed (FDA missing, startup
-      // error, ...). Kill the child we just started before propagating —
-      // otherwise it leaks as a live `imsg rpc` process with dangling pipes.
+      // The subscribe failed (FDA missing, startup error, ...): kill the child
+      // before propagating, or it leaks as a live `imsg rpc` process.
       if (this.watch === conn) {
         this.watch = null;
         this.subscriptionId = null;
@@ -436,7 +420,6 @@ export class ImsgRpcClient {
         this.scheduleRestart("restart failed");
       });
     }, delay);
-    // Don't hold the process open just for a pending restart.
     this.restartTimer.unref?.();
   }
 
@@ -446,9 +429,8 @@ export class ImsgRpcClient {
     const watch = this.watch;
     this.watch = null;
     this.subscriptionId = null;
-    // Killing settles in-flight requests — otherwise a send awaited during
-    // shutdown would never resolve (its timeout timer is unref'd, so it may
-    // never fire before the process exits).
+    // Killing settles in-flight requests: a send awaited during shutdown would
+    // otherwise never resolve (its unref'd timeout may never fire).
     watch?.kill("stopped");
     const mutation = this.mutation;
     this.mutation = null;
@@ -592,22 +574,17 @@ export class ImsgRpcClient {
   }
 
   private handleWatchNotification(conn: ImsgRpcConnection, payload: Record<string, unknown>): void {
-    // Notification (no id)
     if (payload.method === "message") {
       const params = payload.params as Record<string, unknown> | undefined;
       const message = params?.message as Record<string, unknown> | undefined;
       if (!message) return;
-      // Serialize through a FIFO chain: rows arrive in rowid order, but each
-      // handler awaits attachment IO, so without this a later row could reach
-      // the agent before an earlier one. Capture the generation so that if the
-      // subscription is torn down (crash / gap recovery) while rows are queued,
-      // those stale rows short-circuit instead of dispatching out of order.
+      // See `watchChain` and `watchGeneration`.
       const generation = this.watchGeneration;
       this.watchChain = this.watchChain.then(() => {
         if (generation !== this.watchGeneration) return;
         const busy = { rowId: typeof message.id === "number" ? message.id : 0, since: Date.now() };
         this.rowsInHandling.add(busy);
-        // One reaction, as before (no extra microtask turns per row).
+        // One reaction: no extra microtask turns per row.
         return this.deps.onWatchMessage(message, generation).then(() => {
           this.rowsInHandling.delete(busy);
         }, (err: unknown) => {
@@ -664,7 +641,7 @@ export class ImsgRpcClient {
 
   /**
    * Persist the exclusive rowid cursor once a row is fully handled. Refuses to
-   * advance PAST an unresolved failed row (that would skip it); reaching the
+   * advance past an unresolved failed row (that would skip it); reaching the
    * failed row again (successful replay) clears the floor.
    */
   advanceCursor(rowId: number): void {
@@ -692,15 +669,14 @@ export class ImsgRpcClient {
   /**
    * A real message failed to dispatch. Mark its rowid as the failed floor and
    * tear down the subscription so it resubscribes from the last committed
-   * cursor — replaying the failed row and everything after it, in order. The
-   * generation bump in handleChildDown abandons any rows already queued behind
-   * the failure so they don't reach the agent out of order.
+   * cursor, replaying the failed row and everything after it in order. The
+   * generation bump in handleChildDown abandons rows already queued behind the
+   * failure so they don't reach the agent out of order.
    */
   recoverFromGap(rowId: number, err: unknown): void {
     // A row without a numeric rowid (parsed as 0) can't be replayed by
-    // since_rowid. Flooring at 0 would block every future cursor commit (all
-    // real rowids are > 0) and the floor could never clear — the cursor file
-    // would silently freeze forever. Log and move on instead.
+    // since_rowid, and a floor at 0 would block every future cursor commit
+    // (all real rowids are > 0) and never clear. Log and move on.
     if (rowId <= 0) {
       log.error({ err }, "imsg dispatch failed for a row with no rowid; cannot replay — skipping");
       return;
@@ -712,8 +688,8 @@ export class ImsgRpcClient {
       watch.kill("dispatch gap recovery");
       this.handleChildDown(watch, "dispatch gap recovery");
     } else {
-      // No live child (a restart is already in flight) — it will resubscribe
-      // from the (un-advanced) committed cursor and replay the failed row.
+      // A restart is already in flight: it resubscribes from the un-advanced
+      // committed cursor and replays the failed row.
       this.scheduleRestart("dispatch gap recovery");
     }
   }
@@ -721,38 +697,30 @@ export class ImsgRpcClient {
   // --- Capability probe ---
 
   /**
-   * Silent startup retry loop for a degraded capability probe (#258). The
-   * common cause is a boot-order race — the daemon starts before Messages.app
-   * has come up with the bridge dylib injected (every macOS-update reboot) —
-   * so retries stay QUIET: no warning until the whole schedule is exhausted,
-   * and a retry that finds the bridge simply swaps the snapshot in (one info
-   * line from reprobeCapabilities) and ends the loop. Once exhausted, the
-   * loud warning fires — worded for what actually happened (bridge reported
-   * absent vs. probe kept failing; see the branch below) — and on-demand
-   * re-probes take over so a bridge that appears even later is still picked
-   * up without a restart. Only armed after start() has fully succeeded, so a
-   * failed startup never leaks a probing loop for a dead channel.
-   * Never calls `imsg launch` itself: that kills and relaunches Messages.app
-   * and must stay a human decision.
+   * Silent startup retry loop for a degraded capability probe (see
+   * DEFAULT_CAPABILITY_RETRY_DELAYS_MS). A retry that finds the bridge swaps
+   * the snapshot in (one info line from reprobeCapabilities) and ends the loop.
+   * Once exhausted, it logs once, worded for what happened, and on-demand
+   * re-probes take over. Armed only after start() succeeded, so a failed
+   * startup never leaks a probing loop. Never calls `imsg launch` itself: that
+   * kills and relaunches Messages.app and must stay a human decision.
    */
   private scheduleCapabilityRetry(attempt: number): void {
     if (this.stopping || this.capabilityRetryTimer) return;
     if (attempt >= this.capabilityRetryDelaysMs.length) {
       // The bridge (`imsg launch`, SIP off) is optional: without it the
-      // IMCore-backed RPCs — send.rich, tapback, message.unsend, group.rename,
-      // typing — have no live path and would block until their request
-      // timeouts, so the channel gates each of them on advancedFeatures.
-      // Inbound watch and plain AppleScript `send` still work. Say so once,
-      // after the silent retries, at info: running without it is a supported
-      // setup, not a fault.
+      // IMCore-backed RPCs (send.rich, tapback, message.unsend, group.rename,
+      // typing) have no live path and would block until their request
+      // timeouts, so the channel gates each on advancedFeatures. Inbound watch
+      // and plain AppleScript `send` still work, so a probe that answered is
+      // logged at info: running without the bridge is a supported setup.
       //
-      // Two operationally different failures reach this point, and the
-      // warning must say which it saw — a confidently wrong remedy is worse
-      // than none (#258's original sin):
-      // - the probe ANSWERED with advanced_features=false → the bridge is
-      //   genuinely not injected and `imsg launch` is the accurate remedy;
-      // - the probe kept THROWING (missing/broken binary, spawn error,
-      //   timeout, malformed JSON) → capabilities are UNKNOWN, the bridge may
+      // The two failures have different remedies, and a wrong one is worse
+      // than none:
+      // - the probe answered advanced_features=false: the bridge is not
+      //   injected, and `imsg launch` is the remedy;
+      // - the probe kept throwing (missing/broken binary, spawn error,
+      //   timeout, malformed JSON): capabilities are unknown, the bridge may
       //   be fine, and `imsg launch` likely won't help.
       if (this.lastCapabilityProbeError == null) {
         log.info(
@@ -771,24 +739,20 @@ export class ImsgRpcClient {
       this.capabilityRetryTimer = null;
       if (this.stopping) return;
       void this.reprobeCapabilities("startup retry").then(() => {
-        if (this.stopping || this.capabilities.advancedFeatures) return; // healed (or shutting down) — silently done
+        if (this.stopping || this.capabilities.advancedFeatures) return; // healed, or shutting down
         this.scheduleCapabilityRetry(attempt + 1);
       });
     }, this.capabilityRetryDelaysMs[attempt]);
-    // Don't hold the process open just for a pending capability retry.
     timer.unref?.();
     this.capabilityRetryTimer = timer;
   }
 
   /**
-   * Legible failure mode for a closed capability gate: names exactly what the
-   * gate read and what it saw, plus a one-line verdict on WHICH link of the
-   * chain broke and what (if anything) heals it. Logged at every refusal
-   * point so a reader seeing "stickers not sending" can tell, from the logs
-   * alone, whether the bridge lacks the surface or the gate misread it —
-   * absence of a key from a probe is otherwise indistinguishable from
-   * "probed and refused" (the exact confusion that shipped these gates
-   * pointing at signals nobody had verified; see the provenance notes on
+   * Legible failure mode for a closed capability gate: what the gate read and
+   * what it saw, plus a one-line verdict on which link of the chain broke and
+   * what (if anything) heals it. Logged at every refusal point, so the logs
+   * alone tell whether the bridge lacks the surface or the gate misread it (an
+   * absent key and a probed-false one otherwise look alike; see
    * ImsgCapabilities).
    *
    * The checks mirror the gate conditions in short-circuit order:
@@ -835,20 +799,18 @@ export class ImsgRpcClient {
 
   /**
    * Fire-and-forget re-probe for capability-gated call sites that found the
-   * cached answer false. The gated call itself still skips exactly as before
-   * (no subprocess, no latency on its path) — the probe runs in the
-   * background so the NEXT call sees a fresh answer. No-op when:
+   * cached answer false. The gated call itself still skips (no subprocess, no
+   * latency on its path); the probe runs in the background so the next call
+   * sees a fresh answer. No-op when:
    * - the bridge is already up (a per-selector false, e.g. editSupported on
-   *   macOS 26, is a real OS limit a re-probe cannot change) — UNLESS the
+   *   macOS 26, is a real OS limit a re-probe cannot change), unless the
    *   caller passes `evenIfBridged`, for selectors whose absence means "the
-   *   injected bridge predates the feature" rather than "the OS removed it":
-   *   the rich-link selectors appear when Messages relaunches with a newer
-   *   bridge dylib, an event the daemon survives with advanced_features true
-   *   throughout — so without the opt-in this gate would return early
-   *   forever and the cached selector snapshot could never heal,
-   * - the startup retry loop still owns probing, or
-   * - a probe ran within the last capabilityReprobeMinIntervalMs (keeps the
-   *   degraded steady state at ≤1 subprocess per interval, not one per call).
+   *   injected bridge predates the feature": the rich-link selectors appear
+   *   when Messages relaunches with a newer bridge dylib, which the daemon
+   *   survives with advanced_features true throughout, so without the opt-in
+   *   the cached selector snapshot could never heal;
+   * - the startup retry loop still owns probing; or
+   * - a probe ran within the last capabilityReprobeMinIntervalMs.
    */
   maybeReprobeCapabilities(options: { evenIfBridged?: boolean } = {}): void {
     if (this.stopping) return;
@@ -865,7 +827,7 @@ export class ImsgRpcClient {
   /**
    * For an action that only exists through the bridge: is the bridge up right
    * now? A cached false is not trusted on its own (a startup probe that failed,
-   * or a bridge injected after the last probe): unless a probe ANSWERED within
+   * or a bridge injected after the last probe): unless a probe answered within
    * the re-probe interval, run one now and wait for it. A probe that throws
    * keeps the cached answer. Returns the verdict, plus whether it rests on a
    * probe that answered (false = capabilities unknown).
@@ -881,13 +843,11 @@ export class ImsgRpcClient {
 
   /**
    * Re-run the capability probe and swap in the fresh snapshot. Single-flight:
-   * concurrent callers coalesce into one subprocess and share its promise. A probe FAILURE keeps the
-   * cached snapshot — callers only re-probe while degraded, so there is
-   * nothing to lose — and logs at debug (failures while degraded are expected
-   * noise, and the actionable warning already fired once at startup). The only
-   * non-debug output is one info line when the bridge transitions to
-   * available, so a transient boot-order race that resolves itself resolves
-   * without ever warning.
+   * concurrent callers share one subprocess. A probe failure keeps the cached
+   * snapshot and logs at debug (expected while degraded; the actionable
+   * warning fires once from the startup loop). The only non-debug output is
+   * one info line when the bridge becomes available, so a boot-order race
+   * that resolves itself never warns.
    */
   private reprobeCapabilities(reason: string): Promise<void> {
     if (this.stopping) return Promise.resolve();
@@ -902,8 +862,8 @@ export class ImsgRpcClient {
   private async runCapabilityReprobe(reason: string): Promise<void> {
     try {
       const caps = await this.probeCapabilitiesFn();
-      // stop() may have run while the probe was in flight — a stopped channel
-      // must not mutate its snapshot (or log an upgrade it can't honor).
+      // A channel stopped while the probe was in flight must not mutate its
+      // snapshot (or log an upgrade it can't honor).
       if (this.stopping) return;
       this.lastCapabilityProbeError = null;
       const hadBridge = this.capabilities.advancedFeatures;

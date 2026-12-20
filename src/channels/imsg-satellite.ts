@@ -5,14 +5,10 @@ import { isTransientSqliteError } from "./imsg-attachment-lookup.js";
 /**
  * Resolves a message GUID to its chat.db `message.service` value.
  *
- * Why this exists: satellite messages (Apple's low-bandwidth emergency relay)
- * are identified by `service = "iMessageLite"` — see tomo#208. The BlueBubbles
- * backend (removed 2026-08-27) serialized that service into its webhook payload
- * and so could read it for free.
- * imsg's JSON (v0.12.3) exposes no service field on message rows, so the imsg
- * channel reads it straight from chat.db (Full Disk Access is already required
- * for imsg to function). Verified live 2026-07-07: `SELECT DISTINCT service
- * FROM message` returns `iMessage` and `iMessageLite`.
+ * Satellite messages (Apple's low-bandwidth emergency relay) are identified by
+ * `service = "iMessageLite"`. imsg's JSON (v0.12.3) exposes no service field on
+ * message rows, so the channel reads it straight from chat.db (imsg already
+ * needs Full Disk Access).
  */
 export interface ServiceLookup {
   /** chat.db `message.service` for a GUID, or undefined when unknown/unavailable. */
@@ -26,8 +22,8 @@ export const NULL_SERVICE_LOOKUP: ServiceLookup = {
   close: () => {},
 };
 
-// Minimal shape of the node:sqlite surface we use, so this file type-checks
-// without depending on @types for the experimental built-in.
+// The node:sqlite surface used here, so this file type-checks without @types
+// for the experimental built-in.
 interface SqliteStatement {
   get(...params: unknown[]): Record<string, unknown> | undefined;
 }
@@ -44,7 +40,7 @@ export interface SqliteModule {
  * (lazy, so construction never throws), prepares one statement, and caches
  * results in a small LRU so a hot chat doesn't re-hit sqlite per message. Any
  * failure (no Full Disk Access, missing DB, schema drift) degrades to
- * `undefined` — satellite tagging is best-effort and must never block delivery.
+ * `undefined`: satellite tagging is best-effort and must never block delivery.
  * A busy/locked database is retried on the next call; anything else disables
  * the lookup, logged once. Once closed it stays closed: a straggling caller
  * must not reopen the handle after channel teardown.
@@ -63,8 +59,8 @@ export class ChatDbServiceLookup implements ServiceLookup {
     options: { maxCache?: number; loadSqlite?: () => SqliteModule } = {},
   ) {
     this.maxCache = options.maxCache ?? 512;
-    // Through src/db/sqlite.ts, which loads node:sqlite lazily and without
-    // its ExperimentalWarning. Injectable so tests can supply a mock sqlite layer.
+    // src/db/sqlite.ts loads node:sqlite lazily and without its
+    // ExperimentalWarning. Injectable for tests.
     this.loadSqlite = options.loadSqlite ?? (() => loadNodeSqlite() as unknown as SqliteModule);
   }
 

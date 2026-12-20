@@ -5,12 +5,12 @@ import { log } from "./logger.js";
  *
  * Everything here goes through the platform tz database (`Intl`), so DST is
  * handled by the data rather than by arithmetic: a stored value is always a
- * REGION identifier (`Asia/Tokyo`), never a fixed offset, and the offset is
+ * region identifier (`Asia/Tokyo`), never a fixed offset, and the offset is
  * derived again for every render.
  *
  * A bad value must never take anything down with it. A hand-edited record can
  * hold any string at all, and it is read on the message path and on every
- * prompt build — so validation returns `undefined` instead of throwing, and
+ * prompt build, so validation returns `undefined` instead of throwing, and
  * the warning is emitted at most once per distinct value.
  */
 
@@ -19,10 +19,10 @@ const warned = new Set<string>();
 /**
  * Bound on the memo above; a pathological registry cannot grow it forever.
  *
- * Past the cap we STOP RECORDING rather than clearing: clearing the set made
- * the memo useless exactly when it mattered — a registry holding one more bad
- * value than the cap would forget everything and warn for all of them again on
- * the very next render, turning "log once" into a log storm. Not recording
+ * Past the cap values stop being recorded rather than the set being cleared:
+ * a registry holding one more bad value than the cap would otherwise forget
+ * everything and warn for all of them again on the very next render, turning
+ * "log once" into a log storm. Not recording
  * costs at most one uncounted repeat per value beyond the cap, and the
  * suppression notice below says the ceiling was reached.
  */
@@ -32,7 +32,7 @@ let suppressionAnnounced = false;
 
 /**
  * The regions of the tz database. Used only as a fallback for a runtime
- * without `Intl.supportedValuesOf` — on Node 24 (this package's floor) the
+ * without `Intl.supportedValuesOf`; on Node 24 (this package's floor) the
  * real list is available and is exactly these ten prefixes.
  */
 const TZ_REGIONS = new Set([
@@ -51,26 +51,26 @@ const SUPPORTED_ZONES: ReadonlySet<string> | null = (() => {
 })();
 
 /**
- * Is this a region identifier — `Continent/City` — rather than one of the
+ * Is this a region identifier (`Continent/City`) rather than one of the
  * pseudo-zones that behave like a stored offset?
  *
  * The rejected set is the whole point of the feature, so it is checked on the
- * RAW value as well as on the canonical one:
+ * raw value as well as on the canonical one:
  *
- * - `+09:00` / `-05:00` — an offset wearing a zone's clothes.
- * - anything without a `/` — `UTC`, `GMT`, and the legacy all-caps aliases
+ * - `+09:00` / `-05:00`: an offset wearing a zone's clothes.
+ * - anything without a `/`: `UTC`, `GMT`, and the legacy all-caps aliases
  *   `EST`, `MST`, `HST`, `EST5EDT`, `CST6CDT`, `Zulu`, `Universal`. These are
  *   the dangerous ones: ICU quietly resolves `EST` to `America/Panama`, a zone
  *   that never observes DST, so a record meaning "New York" would read an hour
- *   wrong every summer — and would look perfectly healthy while doing it.
- * - the `Etc/` namespace — `Etc/GMT+8`, `Etc/UTC`, `Etc/Zulu`. Fixed offsets
+ *   wrong every summer, and would look perfectly healthy while doing it.
+ * - the `Etc/` namespace: `Etc/GMT+8`, `Etc/UTC`, `Etc/Zulu`. Fixed offsets
  *   by construction, and `Etc/GMT+8` would put a bare numeric offset into the
  *   prompt-cached participants block.
  *
  * Checking the raw value matters because canonicalization is ICU-version
  * dependent: `EST` resolves to a real-looking `America/…` name on this build,
  * so a canonical-only test would let it through on some hosts and not others.
- * Region ALIASES still work — `US/Pacific`, `Asia/Kolkata`, `Europe/Kyiv` all
+ * Region aliases still work: `US/Pacific`, `Asia/Kolkata`, `Europe/Kyiv` all
  * canonicalize into the allowlist and are accepted.
  */
 function isRegionZone(raw: string, canonical: string): boolean {
@@ -91,7 +91,7 @@ function isRegionZone(raw: string, canonical: string): boolean {
 /**
  * The canonical IANA name for `value` (`asia/tokyo` → `Asia/Tokyo`,
  * `US/Pacific` → `America/Los_Angeles`), or undefined when it is not a region
- * identifier this codebase will store and render. Silent — callers that want
+ * identifier this codebase will store and render. Silent: callers that want
  * the log use `validTimeZone`.
  */
 export function canonicalTimeZone(value: string | undefined): string | undefined {
@@ -112,8 +112,8 @@ export function isValidTimeZone(value: string | undefined): boolean {
 }
 
 /**
- * Canonical time zone for a value that came off disk, or undefined — logging
- * an unusable one ONCE. Use this on read paths (prompt build, message
+ * Canonical time zone for a value that came off disk, or undefined, logging
+ * an unusable one once. Use this on read paths (prompt build, message
  * envelope, tool output) where a broken record must degrade to "no time zone"
  * quietly.
  */
@@ -138,7 +138,7 @@ export function validTimeZone(value: string | undefined, context: Record<string,
 }
 
 /**
- * Wall clock in `timeZone` as `MM/DD HH:mm ZZZ` — the host's own zone when it
+ * Wall clock in `timeZone` as `MM/DD HH:mm ZZZ`; the host's own zone when it
  * is undefined. Recomputed per call from the tz database, so a DST transition
  * needs no code change and no stored offset.
  *

@@ -18,7 +18,6 @@ export interface OwnerAskHost extends ServiceHost {
 export class OwnerAsk {
   constructor(private readonly host: OwnerAskHost) {}
 
-  // The service's members under the names the methods below were written with.
   private get deps() { return this.host.deps(); }
   private get store(): SubsessionStore { return this.deps.store; }
 
@@ -39,9 +38,8 @@ export class OwnerAsk {
     const record = this.store.get(id);
     if (!record || record.parentKey !== scope) return { ok: false, reason: "unknown" };
     if (!needsOwner(record)) return { ok: false, reason: "nothing" };
-    // Under the lock, and only the ask of the report the owner answered: a
-    // task_finish that landed since is a new report (a new reportSeq) whose
-    // ask they have not answered, even when its words are the same.
+    // Checked again under the lock: a task_finish that landed since is a new
+    // report (a new reportSeq) the owner has not answered, even with the same words.
     const seq = report ?? 1;
     // A number past the latest report answers nothing the task asked.
     if (seq > reportNumber(record)) return { ok: false, reason: "nothing" };

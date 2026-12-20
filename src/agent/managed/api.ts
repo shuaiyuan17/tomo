@@ -2,11 +2,11 @@
  * The slice of the Claude Managed Agents API (beta) a cloud-hosted task uses,
  * behind one narrow interface so the backend can be driven by a fake in tests.
  *
- * THE API KEY: it is handed to this client explicitly and nowhere else. It
- * must never reach `process.env`: auth.ts gives ANTHROPIC_API_KEY the highest
- * priority, and a key there would silently move every Claude Code session
- * this daemon starts onto API billing. The client is also told not to read
- * any credential, base URL or auth token from the environment.
+ * The API key is handed to this client explicitly and nowhere else. It must
+ * never reach `process.env`: auth.ts gives ANTHROPIC_API_KEY the highest
+ * priority, so a key there would silently move every Claude Code session this
+ * daemon starts onto API billing. The client reads no credential, base URL or
+ * auth token from the environment either.
  */
 import Anthropic from "@anthropic-ai/sdk";
 import type {

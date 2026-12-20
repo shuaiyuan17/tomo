@@ -16,13 +16,13 @@ import { compactSessionGated, type CompactRequest, type CompactResult, type Stag
  * SDK reading the file differently from how we wrote it. A summary whose
  * parent link the loader does not follow, or a successor still pointing at a
  * removed uuid, makes the loader start the chain somewhere later and silently
- * drop everything before it — the summary blocks included. Only the loader
+ * drop everything before it, the summary blocks included. Only the loader
  * can say what it will load, and it says so the same way after an SDK upgrade
  * changes the format (tests/lcm-chain-contract.test.ts pins this).
  *
  * How: the staged rewrite is written, under the same session id, into a
- * throwaway project directory next to the real one — the layout the SDK
- * resolves a `dir` to — and loaded from there. The real session file is not
+ * throwaway project directory next to the real one (the layout the SDK
+ * resolves a `dir` to) and loaded from there. The real session file is not
  * touched until the check has passed.
  *
  * What "intact" means, comparing the loader's chain of the live file with the
@@ -30,11 +30,11 @@ import { compactSessionGated, type CompactRequest, type CompactResult, type Stag
  *   - the new summary block is on the chain;
  *   - no removed event is still on it;
  *   - every event that was on the chain and was not removed still is, in the
- *     same order — the older blocks before the summary, the fresh tail after
- *     it (a missing one is an orphaned segment).
+ *     same order: the older blocks before the summary, the fresh tail after
+ *     it (a missing one is an orphaned segment);
  *   - no kept event, on the chain or off it, points at a parent the rewrite
  *     removed (several roots, and parents that were already missing, are fine).
- * Records the open CLI writes AFTER the publish are relink.ts's job.
+ * Records the open CLI writes after the publish are relink.ts's job.
  * Events the SDK appended between the first read and the snapshot are allowed.
  *
  * Fail closed: when either read throws or comes back empty, or the range is
@@ -129,7 +129,7 @@ export async function compactSessionChecked(req: CompactRequest, opts: ChainChec
   const loadChain = opts.loadChain ?? sdkLoadChain;
   const refuse = (error: string): CompactResult => ({ success: false, eventsRemoved: 0, eventsAfter: 0, error });
 
-  // Read BEFORE the rewrite takes its snapshot: an SDK append that lands in
+  // Read before the rewrite takes its snapshot: an SDK append that lands in
   // between is then an extra at the end of the staged chain (allowed), never
   // an event the staged copy lacks.
   let before: string[];
@@ -208,7 +208,7 @@ async function checkStaged(
 /**
  * Remove verify dirs a killed process left behind (each holds a full session
  * copy). Only a dir whose name is exactly `<project dir>-lcm-verify-<32 hex>`
- * AND that holds our marker file is ours: a real project dir that merely
+ * and that holds the marker file is ours: a real project dir that merely
  * starts with the same prefix (a workspace named `…-lcm-verify-client`) is
  * never touched. Exported for tests.
  */

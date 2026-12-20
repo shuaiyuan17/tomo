@@ -14,7 +14,7 @@ import { block, boolLike, validated } from "./validate.js";
 export interface VoiceConfig { language: string; reply: boolean; replyInGroups: boolean; replyTextToo: boolean }
 
 /** The voice language when none is set. */
-export const DEFAULT_VOICE_LANGUAGE = "en-US";
+const DEFAULT_VOICE_LANGUAGE = "en-US";
 
 /** A BCP-47 tag as SpeechTranscriber names its locales (`en-US`, `zh-CN`, `yue-CN`). */
 export const voiceLanguageSchema = z.string().trim().regex(/^[A-Za-z]{2,3}(?:[-_][A-Za-z0-9]{2,8}){0,3}$/).max(35)

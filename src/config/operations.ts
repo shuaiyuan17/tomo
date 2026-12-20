@@ -10,7 +10,7 @@ export interface LogsConfig {
   keep: number;
 }
 
-export const DEFAULT_LOGS: LogsConfig = { maxSizeMB: 50, keep: 5 };
+const DEFAULT_LOGS: LogsConfig = { maxSizeMB: 50, keep: 5 };
 
 /** Free-space guard for the disk holding `~/.tomo`, src/disk-guard.ts. */
 export interface DiskGuardConfig {
@@ -28,7 +28,7 @@ export interface DiskGuardConfig {
   path: string | null;
 }
 
-export const DEFAULT_DISK_GUARD: DiskGuardConfig = { enabled: true, lowFreeGB: 8, criticalFreeGB: 3, checkMinutes: 5, path: null };
+const DEFAULT_DISK_GUARD: DiskGuardConfig = { enabled: true, lowFreeGB: 8, criticalFreeGB: 3, checkMinutes: 5, path: null };
 
 export interface MetricsConfig {
   /** Serve Prometheus metrics + write the activity log. Default false. */

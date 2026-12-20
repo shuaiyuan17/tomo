@@ -18,12 +18,18 @@ afterEach(() => { rmSync(join(stateDir, ".."), { recursive: true, force: true })
 
 const plugin = { id: "tomo-host", setup: async () => {} };
 
+/** The options createHost hands OpenCode, as far as these tests read them. */
+interface CreateOptions extends Record<string, unknown> {
+  config: Record<string, unknown> & { content: string };
+  log: { level: string; emit(entry: unknown): void };
+}
+
 describe("createHost", () => {
   it("creates the host on Tomo's own database, config folder and pty folder, with nothing read from the project or from Claude Code", async () => {
-    const created: Array<Record<string, any>> = [];
+    const created: CreateOptions[] = [];
     const fake = new FakeOpencodeHost();
     const logged: unknown[] = [];
-    const host = await createHost({ OpenCode: { create: async (options) => { created.push(options); return fake; } } }, { stateDir, workspaceDir, plugin, log: (entry) => logged.push(entry) });
+    const host = await createHost({ OpenCode: { create: async (options) => { created.push(options as CreateOptions); return fake; } } }, { stateDir, workspaceDir, plugin, log: (entry) => logged.push(entry) });
 
     // What comes back is the narrow interface over the host, not the host.
     expect(callPaths(host).sort()).toEqual([...OPENCODE_HOST_CALLS].sort());
@@ -64,7 +70,7 @@ describe("createHost", () => {
   });
 
   it("starts from the bundled model catalog only when asked to", async () => {
-    const created: Array<Record<string, any>> = [];
+    const created: Array<Record<string, unknown>> = [];
     const mod = { OpenCode: { create: async (options: Record<string, unknown>) => { created.push(options); return new FakeOpencodeHost(); } } };
     await createHost(mod, { stateDir, workspaceDir, plugin, log: () => {}, fetchModels: false });
     await createHost(mod, { stateDir, workspaceDir, plugin, log: () => {} });
@@ -73,7 +79,7 @@ describe("createHost", () => {
 
   it("a log listener that throws does not reach OpenCode", async () => {
     let emit: (entry: unknown) => void = () => {};
-    await createHost({ OpenCode: { create: async (options) => { emit = (options.log as any).emit; return new FakeOpencodeHost(); } } }, { stateDir, workspaceDir, plugin, log: () => { throw new Error("logger"); } });
+    await createHost({ OpenCode: { create: async (options) => { emit = (options.log as CreateOptions["log"]).emit; return new FakeOpencodeHost(); } } }, { stateDir, workspaceDir, plugin, log: () => { throw new Error("logger"); } });
     expect(() => emit({ level: "warn", message: "x" })).not.toThrow();
   });
 

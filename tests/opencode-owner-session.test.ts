@@ -348,7 +348,7 @@ describe("a task's own group folder", () => {
 describe("everything else stays on Claude", () => {
   it("hands the selector a task's parent and scope: the owner's task on a listed model is chosen for OpenCode, a group's is not", async () => {
     const { agent } = setup({ runtimes: ON });
-    let parent = OWNER;
+    let parent: string | undefined = OWNER;
     Object.assign(agent, { subsessions: new Proxy({}, { get: (_target, name) => (name === "modelFor" ? () => GPT : name === "parentKeyOf" ? () => parent : () => undefined) }) });
     oc.choices.length = 0;
     const deps = (agent as unknown as { liveSessionManager: { deps: { opencode: { chooseRuntime(key: string): unknown }; getModelOverride(key: string): string | undefined } } }).liveSessionManager.deps;
@@ -357,7 +357,7 @@ describe("everything else stays on Claude", () => {
     parent = GROUP;
     expect(deps.opencode.chooseRuntime("task:s1")).toEqual({ runtime: "claude", model: undefined, refused: "the task was not started from the owner's conversation" });
     // No record (a task that is gone, an unreadable table): no task to judge, so Claude.
-    parent = undefined as unknown as string;
+    parent = undefined;
     expect(deps.opencode.chooseRuntime("task:s1")).toEqual({ runtime: "claude", model: undefined, refused: "only the owner's conversation can run on this model" });
     expect(oc.choices.map((input) => [input.key, input.task])).toEqual([
       ["task:s1", { parentKey: OWNER, groupScope: false }],
@@ -376,7 +376,7 @@ describe("everything else stays on Claude", () => {
     await drainQueue(agent);
     await agent.stop();
     expect(tg.delivered.map((d) => d.text)).toEqual(["from claude"]);
-    // As before there was a second runtime: the override is handed on as it is.
+    // The override is handed on to Claude as it is.
     expect(claudeModels().at(-1)).toBe(GPT);
     expect(oc.moduleLoads).toBe(loadsBefore);
     expect({ starts: oc.hostStarts, warm: oc.warmLoads, status: oc.statusAsked }).toEqual({ starts: 0, warm: 0, status: 0 });
@@ -447,7 +447,7 @@ describe("/model and provider/model ids", () => {
     const off = setup({ runtimes: { opencode: { enabled: false, models: [GPT] } } });
     expect(await modelReply(off.tg, OWNER_CHAT)).not.toContain(GPT);
     expect(off.agent.webModelView(OWNER).options.map((option) => option.id)).not.toContain(GPT);
-    // Claude models only, as before: the picker's list is unchanged without the extra argument.
+    // Claude models only: the same list as the picker gives without the extra argument.
     expect(off.agent.webModelView(OWNER).options).toEqual(describeSessionModel(new Map(), OWNER, false).options);
     await off.agent.stop();
   });

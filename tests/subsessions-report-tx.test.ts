@@ -8,12 +8,10 @@ import { closeSharedTomoDbs, sharedTomoDb, TomoDb } from "../src/db/index.js";
 import { makeSessionStore } from "./helpers/session-store-fixtures.js";
 import { flush, subsessionHarness } from "./helpers/subsession-harness.js";
 
-// ---------------------------------------------------------------------------
 // A finished task's report reaches the owning session as a pending note, and
 // the task is marked "report delivered": both rows in tomo.db, written in ONE
 // transaction (the pending-notes store and the task table share the
 // process's connection). Real stores here, no fakes for either half.
-// ---------------------------------------------------------------------------
 
 let dir = "";
 beforeEach(() => { dir = mkdtempSync(join(tmpdir(), "tomo-report-tx-")); });

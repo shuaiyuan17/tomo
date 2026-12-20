@@ -26,11 +26,11 @@ describe("LaunchAgent respawn throttle", () => {
   });
 
   it("gives the daemon its full bounded shutdown before launchd SIGKILLs it", () => {
-    // launchd's default ExitTimeOut is 20s. Tomo's graceful shutdown is
-    // bounded at ~33s, so without this key every `launchctl bootout`, every
-    // restart through launchd, and every logout SIGKILLed the daemon
-    // mid-flush — after the registry save had started and before the
-    // transcript was written.
+    // launchd's default ExitTimeOut is 20s. Tomo's graceful shutdown may run
+    // up to SHUTDOWN_DEADLINE_MS (50s), so without this key every `launchctl
+    // bootout`, every restart through launchd, and every logout would SIGKILL
+    // the daemon mid-flush — after the registry save had started and before
+    // the transcript was written.
     expect(LAUNCH_AGENT_EXIT_TIMEOUT_SEC).toBe(Math.ceil(DAEMON_STOP_TIMEOUT_MS / 1000));
     expect(LAUNCH_AGENT_EXIT_TIMEOUT_SEC).toBeGreaterThanOrEqual(33);
     expect(buildPlist()).toMatch(

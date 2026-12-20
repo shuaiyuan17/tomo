@@ -10,13 +10,11 @@ import { classifyFailure, failureCategory, failureHint } from "../src/agent/subs
 import { type SubsessionConfig } from "../src/config.js";
 import { flush, spawnTask, subsessionHarness, type SubsessionHarness } from "./helpers/subsession-harness.js";
 
-// ---------------------------------------------------------------------------
 // The harness's own notices about sub-sessions (paused: no progress, failing,
 // stopped, the active-hours cap, the quota; failed; dropped check-back; the
-// sub-session list itself): with ownerMessages "via-main" (the default) they
-// go to the owning session as a pinned note with a wake, never straight to
-// the chat; "direct" keeps sending them to the chat.
-// ---------------------------------------------------------------------------
+// sub-session list itself) go to the owning session as a pinned note with a
+// wake, never straight to the chat. The one exception: a session registry that
+// cannot be read, which the main session could not load either.
 
 type H = SubsessionHarness;
 type OnTurn = (key: string, prompt: string, h: H) => TaskTurnOutcome | Promise<TaskTurnOutcome>;

@@ -5,7 +5,7 @@ import { canonicalModelId, DEFAULT_MODEL, MODEL_ALIASES, PICKER_MODELS, modelLab
 
 describe("model resolution", () => {
   it("maps short names to full model IDs, with no [1m] tag", () => {
-    // All natively 1M (SDK 0.3.332 registry: native_1m), so the tag is gone.
+    // All natively 1M (the SDK's registry: native_1m), so no alias carries the tag.
     expect(MODEL_ALIASES["opus"]).toBe("claude-opus-5-5");
     expect(MODEL_ALIASES["opus-1m"]).toBe("claude-opus-5-5");
     expect(MODEL_ALIASES["sonnet"]).toBe("claude-sonnet-5-5");

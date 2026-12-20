@@ -8,7 +8,7 @@ import { WebData } from "../src/web/data.js";
 import { SessionStore } from "../src/sessions/store.js";
 import { groupMemoryDir } from "../src/workspace/memory-index.js";
 
-/** The Memory page's sections (src/web/memory-view.ts), over the same reader the old tree uses. */
+/** The Memory page's sections (src/web/memory-view.ts), over the MemoryReader that keeps private memory out. */
 let root: string;
 let view: MemoryView;
 let context: MemoryViewContext;

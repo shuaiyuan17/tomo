@@ -4,9 +4,9 @@
  *
  * The failure mode is a reply that contains a line like
  * `[imessage · Sat 08/29 08:25 PDT] can you also …`, which the model then
- * answers as though a person had typed it. Nothing was injected — the owner
- * confirmed on 2026-08-16 that the line is generated in the same turn — so the
- * only place it can be caught is on the way out.
+ * answers as though a person had typed it. Nothing is injected: the model
+ * generates the line in the same turn, so the only place it can be caught is
+ * on the way out.
  *
  * Two things are pinned here:
  *   1. THE RULE: a line must START with the shape. That is what keeps talking
@@ -292,9 +292,9 @@ describe("detectFabricatedMarkers", () => {
     /**
      * A pasted log is the single likeliest thing to arrive with Windows line
      * endings, and it is also the exact input the fence exception exists to
-     * protect. Splitting on "\n" alone left a `\r` on every line, which the
-     * closing rule can never satisfy — so the fence never opened and every
-     * marker in the excerpt was flagged.
+     * protect. Splitting on "\n" alone would leave a `\r` on every line, which
+     * no fence line can match, so the fence would never open and every marker
+     * in the excerpt would be flagged.
      */
     describe("line endings", () => {
       it("honours a fence in CRLF text", () => {
@@ -326,8 +326,8 @@ describe("detectFabricatedMarkers", () => {
     });
 
     /**
-     * The opener half of CommonMark, so the header comment is true of both
-     * ends rather than only the close.
+     * The opener half of CommonMark's fence rules: the module header promises
+     * both ends, not only the close.
      */
     describe("opener rules", () => {
       it("opens on up to three leading spaces", () => {
@@ -508,13 +508,11 @@ describe("recordFabricatedMarkers", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
 // The stamp itself, with the sender's local clock.
 //
 // The host zone is pinned so the expected bytes can be written out exactly
 // rather than derived from the code under test — assertions that recompute the
 // format would pass for any behaviour at all. TZ is restored afterwards.
-// ---------------------------------------------------------------------------
 describe("formatInboundStamp sender segment", () => {
   const HOST_TZ = "America/Los_Angeles";
   const originalTz = process.env.TZ;

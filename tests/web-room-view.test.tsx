@@ -24,11 +24,13 @@ let root: Root;
 beforeEach(() => { states.length = 0; backdrops.length = 0; made = 0; root = createRoot(document.createElement("div")); });
 afterEach(() => { act(() => root.unmount()); });
 
+const idle = (at: number): HomeStatus => ({ at, subagents: [], tasks: 0, working: false, compacting: false });
+
 it("tells the stage when only how full Tomo's context is has changed, and not for nothing", () => {
   const now = Date.UTC(2026, 0, 2, 12);
   const scene = {} as HomeScene;
   const handle = { current: null };
-  const base = { at: now, subagents: [], tasks: 0, working: false, compacting: false, cron: [], jobs: [] } as unknown as HomeStatus;
+  const base = idle(now);
   const show = (fill: number) => act(() => root.render(createElement(RoomView, {
     scene, revision: "r", status: { ...base, fill }, now, label: "room", handle, onFailure: () => {},
   })));
@@ -42,7 +44,7 @@ it("tells the stage when only how full Tomo's context is has changed, and not fo
 
 it("hands the stage the theme's backdrop: the scene's, or a clear canvas over the page's light one", () => {
   const now = Date.UTC(2026, 0, 2, 12);
-  const status = { at: now, subagents: [], tasks: 0, working: false, compacting: false, cron: [], jobs: [] } as unknown as HomeStatus;
+  const status = idle(now);
   const show = (backdrop?: "scene" | "clear") => act(() => root.render(createElement(RoomView, {
     scene: {} as HomeScene, revision: "r", status, now, label: "room", handle: { current: null }, onFailure: () => {}, backdrop,
   })));
@@ -54,7 +56,7 @@ it("hands the stage the theme's backdrop: the scene's, or a clear canvas over th
 
 it("a theme switch on a live stage hands it the new backdrop, without making a new stage", () => {
   const now = Date.UTC(2026, 0, 2, 12);
-  const status = { at: now, subagents: [], tasks: 0, working: false, compacting: false, cron: [], jobs: [] } as unknown as HomeStatus;
+  const status = idle(now);
   const scene = {} as HomeScene;
   const handle = { current: null };
   const show = (backdrop: "scene" | "clear") => act(() => root.render(createElement(RoomView, {

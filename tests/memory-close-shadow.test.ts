@@ -8,8 +8,7 @@ import { tmpdir } from "node:os";
 // stage 2 handed it: the daily and weekly memory steps, the rollup nudges
 // the runner sends (with open findings in the table), and the owner DM's
 // tool list. tests/fixtures/memory-close-shadow.json was written by THIS
-// file run against stage 2's code (origin/memory-verify), before stage 3
-// existed; a change to it is a change to shadow mode. Notes: stage 2 queues
+// file run against stage 2's code, before stage 3 existed; a change to it is a change to shadow mode. Notes: stage 2 queues
 // none, and in shadow the urgent notifier the daemon ticks queues none
 // either (the second test; stage 2 had no notifier, so it is not in the
 // fixture).

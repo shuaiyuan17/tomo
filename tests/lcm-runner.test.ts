@@ -5,24 +5,19 @@
  * (Cooldown persistence is rollup-cooldown.test.ts; the default store's
  * wiring is rollup-cooldown-wiring.test.ts.)
  *
- * LCM rollup nudge turns are silent by CONSTRUCTION.
- *
- * The rollup prompt ends with "After the rollup finishes, reply NO_REPLY so we
- * don't send a user-facing message for this housekeeping turn". Under #292's
- * end-of-turn delivery that was enough: the turn was joined into one response
- * and the trailing token suppressed all of it.
- *
- * With per-block delivery the token comes too late to stop an earlier
- * narration block ("Rolling up 2026-08-27…"), which is already on the owner's
- * phone. So the nudge sets `suppressDelivery` unconditionally rather than
- * trusting the model to say the right word — and, crucially, it does so for
- * DM sessions too. It used to pass `isGroupSessionKey(sessionKey)`, which is
- * exactly `false` for the owner's DM: the one session that leaked.
+ * LCM rollup nudge turns are silent by construction. The rollup prompt ends
+ * with "reply NO_REPLY", but each completed block ships as it closes, so the
+ * token comes too late to stop an earlier narration block ("Rolling up
+ * 2026-08-27…"), which is already on the owner's phone. So the nudge sets
+ * `suppressDelivery` unconditionally rather than trusting the model to say the
+ * right word, and for DM sessions too: a flag computed as
+ * `isGroupSessionKey(sessionKey)` is `false` for the owner's DM and leaks there.
  */
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { MemoryRuns } from "../src/memory/runs.js";
 
 vi.mock("../src/config.js", async () => (await import("./helpers/agent-mocks.js")).configModuleMock());
 vi.mock("../src/logger.js", async () => (await import("./helpers/agent-mocks.js")).loggerModuleMock());
@@ -75,6 +70,7 @@ function runnerFor(sessionKey: string, { summoned = () => false, memory, turnOk 
   cooldowns: InstanceType<typeof NudgeCooldownStore>;
   runs: RunEvent[];
   closes: CloseEvent[];
+  agent: { handleCronMessage: (text: string, key: string, options: Nudge["options"]) => Promise<boolean> };
 } {
   const nudges: Nudge[] = [];
   const runs: RunEvent[] = [];
@@ -95,7 +91,7 @@ function runnerFor(sessionKey: string, { summoned = () => false, memory, turnOk 
       closes.push({ upToId, exclude: [...exclude], ...(ok ? {} : { failed: true as const }) });
       return ok ? 0 : undefined;
     },
-  };
+  } satisfies Pick<MemoryRuns, "begin" | "finish" | "skipped" | "closeInterrupted" | "lastRunId">;
   const agent = {
     listActiveSessions: () => [[sessionKey, "sdk-session-1"]] as Array<[string, string]>,
     hasBackgroundWork: (_key: string) => hasBackgroundWork(),
@@ -116,7 +112,7 @@ function runnerFor(sessionKey: string, { summoned = () => false, memory, turnOk 
   // In-memory cooldown (null path): these cases nudge the same period, and
   // a shared file would let the first one's cooldown suppress the second.
   const cooldowns = new NudgeCooldownStore(null);
-  return { runner: new RollupRunner(agent as never, cooldowns, { memoryDir: () => "/nonexistent-memory-root", ...memory }, recorder as never), nudges, cooldowns, runs, closes };
+  return { runner: new RollupRunner(agent as never, cooldowns, { memoryDir: () => "/nonexistent-memory-root", ...memory }, recorder), nudges, cooldowns, runs, closes, agent };
 }
 
 /** `checkAll` is private; the scheduler is the only production caller. */
@@ -137,7 +133,7 @@ beforeEach(() => {
 afterEach(() => { vi.useRealTimers(); });
 
 describe("rollup nudge delivery suppression", () => {
-  // "dm:owner" is the session that used to leak.
+  // "dm:owner" is the session a group-only suppression leaks in.
   it.each(["dm:owner", "telegram:-1001234567"])("suppresses delivery for the rollup turn of %s", async (sessionKey) => {
     const { runner, nudges } = runnerFor(sessionKey);
     await checkAll(runner);
@@ -212,6 +208,9 @@ describe("which period a tick nudges", () => {
       { level: "daily", period: "2026-08-26", childCount: 5 },
       { level: "daily", period: "2026-08-27", childCount: 5 },
     ];
+    // The rollup never lands, so the first period stays due: only its cooldown
+    // can make the next tick pass it over.
+    fixture.rollupLands = false;
     const { runner, nudges } = runnerFor("dm:owner");
     await checkAll(runner);
     // Within the 6h cooldown the first is skipped, so the second is asked for
@@ -376,7 +375,7 @@ describe("the memory step never costs the rollup (§4.2)", () => {
     const { runner, nudges, cooldowns } = runnerFor("dm:owner", { memory: { memoryDir: () => memDir } });
     await checkAll(runner);
     expect(nudges[0].text).toContain("No calls before 9.");
-    // The cooldown is untouched: a completed turn holds it as before.
+    // The cooldown holds: a completed turn arms it whether or not the rollup landed.
     expect(cooldowns.get("dm:owner:weekly:2026-W34", Date.now())).toBeDefined();
     cooldowns.clear("dm:owner:weekly:2026-W34");
     fixture.rollupLands = true;
@@ -460,7 +459,7 @@ describe("the memory step's run record (memory_runs) and the ledger origin", () 
     const { runner, runs, nudges, cooldowns } = runnerFor("dm:owner");
     await checkAll(runner);
     expect(runs).toEqual([{ begin: "pass:2026-08-27" }, { finish: 1, outcome: "ran", reason: "could not confirm the rollup landed" }]);
-    // Unchanged nudge behaviour: the cooldown holds, and the next ask still carries the step (no rollup-only retry).
+    // The nudge treats it as landed: the cooldown holds, and the next ask still carries the step (no rollup-only retry).
     expect(cooldowns.get("dm:owner:daily:2026-08-27", Date.now())).toBeDefined();
     fixture.dueThrowsFrom = 0;
     vi.setSystemTime(new Date("2026-08-28T19:00:00"));
@@ -488,10 +487,9 @@ describe("the memory step's run record (memory_runs) and the ledger origin", () 
 
   it("a nudge dropped because a group was summoned in is recorded as skipped", async () => {
     let summoned = false;
-    const { runner, runs } = runnerFor("dm:owner", { summoned: () => summoned });
-    const agentRunner = runner as unknown as { agent: { handleCronMessage: (t: string, k: string, o: Nudge["options"]) => Promise<boolean> } };
-    const real = agentRunner.agent.handleCronMessage;
-    agentRunner.agent.handleCronMessage = (t, k, o) => { summoned = true; return real(t, k, o); };
+    const { runner, runs, agent } = runnerFor("dm:owner", { summoned: () => summoned });
+    const real = agent.handleCronMessage;
+    agent.handleCronMessage = (t, k, o) => { summoned = true; return real(t, k, o); };
     await checkAll(runner);
     expect(runs).toEqual([{ begin: "pass:2026-08-27" }, { finish: 1, outcome: "skipped", reason: "a group was summoned in before it ran" }]);
   });

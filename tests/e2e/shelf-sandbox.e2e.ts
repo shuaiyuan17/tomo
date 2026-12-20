@@ -146,8 +146,8 @@ it("a file named .pdf is never run as a page in the app's origin by the PDF rout
   put("renamed.pdf", script("renamed"));
   put("polyglot.pdf", `%PDF-1.4\n${script("polyglot")}`);
   await page.evaluate(() => {
-    (window as unknown as { ran: unknown[] }).ran = [];
-    window.addEventListener("message", (e) => (window as unknown as { ran: unknown[] }).ran.push(e.data));
+    (window as typeof window & { ran: unknown[] }).ran = [];
+    window.addEventListener("message", (e) => (window as typeof window & { ran: unknown[] }).ran.push(e.data));
   });
   const served = (name: string) => page.waitForResponse((r) => r.url().includes(`/api/v1/shelf/pdf?name=${name}`));
   const renamed = served("renamed.pdf");
@@ -165,7 +165,7 @@ it("a file named .pdf is never run as a page in the app's origin by the PDF rout
   expect(pdf.status()).toBe(200);
   // Time for a script to run and post, had either frame been a page.
   await page.waitForTimeout(1_000);
-  expect(await page.evaluate(() => (window as unknown as { ran: unknown[] }).ran)).toEqual([]);
+  expect(await page.evaluate(() => (window as typeof window & { ran: unknown[] }).ran)).toEqual([]);
   const headers = await pdf.allHeaders();
   expect(headers["content-type"]).toBe("application/pdf");
   expect(headers["x-content-type-options"]).toBe("nosniff");

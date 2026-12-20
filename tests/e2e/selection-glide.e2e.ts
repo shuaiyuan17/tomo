@@ -81,7 +81,7 @@ async function track(page: Page, selector: string, act: () => Promise<void>, ms 
   await page.evaluate(({ selector, extra }) => {
     const read = new Function(extra) as () => unknown;
     const state = { out: [] as unknown[], stop: false };
-    (window as unknown as { glide$: typeof state }).glide$ = state;
+    (window as typeof window & { glide$: typeof state }).glide$ = state;
     const round = (v: number) => Math.round(v * 10) / 10;
     const tick = () => {
       const pills = [...document.querySelectorAll(selector)].map((el) => { const r = el.getBoundingClientRect(); return { top: round(r.top), left: round(r.left), width: round(r.width), height: round(r.height) }; });
@@ -92,7 +92,7 @@ async function track(page: Page, selector: string, act: () => Promise<void>, ms 
   }, { selector, extra });
   await act();
   await page.waitForTimeout(ms);
-  return page.evaluate(() => { const state = (window as unknown as { glide$: { out: Frame[]; stop: boolean } }).glide$; state.stop = true; return state.out; });
+  return page.evaluate(() => { const state = (window as typeof window & { glide$: { out: Frame[]; stop: boolean } }).glide$; state.stop = true; return state.out; });
 }
 const box = (page: Page, selector: string): Promise<Box> => page.locator(selector).first().evaluate((el) => { const r = el.getBoundingClientRect(); return { top: r.top, left: r.left, width: r.width, height: r.height }; });
 const navRow = (name: string) => `#sidebar nav button:has-text("${name}")`;
@@ -216,7 +216,7 @@ it("nothing glides on a reload, on a resize across the breakpoints, or while Mot
   // Sampled from the reloaded document's start, every frame.
   await page.addInitScript((selector) => {
     const out: Frame[] = [];
-    (window as unknown as { reload$: Frame[] }).reload$ = out;
+    (window as typeof window & { reload$: Frame[] }).reload$ = out;
     const tick = () => {
       const row = [...document.querySelectorAll("#sidebar nav button")].find((b) => b.textContent?.trim() === "The Study");
       const r = row?.getBoundingClientRect();
@@ -228,7 +228,7 @@ it("nothing glides on a reload, on a resize across the breakpoints, or while Mot
   }, NAV_PILL);
   await page.reload();
   await page.waitForTimeout(1200);
-  const frames = await page.evaluate(() => (window as unknown as { reload$: Frame[] }).reload$);
+  const frames = await page.evaluate(() => (window as typeof window & { reload$: Frame[] }).reload$);
   // With its row on every frame (the page's entrance lifts the row and its pill together).
   const shown = frames.filter((f) => f.pills.length);
   expect(shown.length).toBeGreaterThan(3);

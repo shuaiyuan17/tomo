@@ -14,8 +14,6 @@ import type { IncomingMessage } from "../../src/channels/types.js";
 import type { ServiceLookup } from "../../src/channels/imsg-satellite.js";
 import { NULL_ATTACHMENT_LOOKUP } from "../../src/channels/imsg-attachment-lookup.js";
 
-// --- Fake `imsg rpc` child ----------------------------------------------
-
 export type RpcRequest = { jsonrpc: string; id: number; method: string; params: Record<string, unknown> };
 
 class FakeStdin extends EventEmitter {

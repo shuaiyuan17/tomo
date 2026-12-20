@@ -9,8 +9,8 @@ import { renderIgnoredTelegramDms } from "../src/cli/status.js";
 const ROOT = mkdtempSync(join(tmpdir(), "tomo-ignored-dms-"));
 afterAll(() => rmSync(ROOT, { recursive: true, force: true }));
 
-// A mistyped owner Telegram ID used to look like a bot that never answers:
-// the reason was only in the log.
+// Without this record, a mistyped owner Telegram ID looks like a bot that
+// never answers: the reason is only in the log.
 describe("ignored Telegram DMs, for tomo status / doctor", () => {
   it("keeps the latest few senders, newest first, one entry each, in an owner-only file", () => {
     const path = join(ROOT, "a", "ignored-dms.json");

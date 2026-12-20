@@ -6,6 +6,7 @@ import { i18n } from "../web/src/i18n/index.js";
 import { subsessionView } from "../src/web/subsessions-view.js";
 import type { WebSubsession } from "../src/web/protocol.js";
 import type { SubsessionRecord } from "../src/agent/subsessions/types.js";
+import { taskRecord } from "./helpers/subsession-record.js";
 
 // A cloud task (Claude Managed Agents) shows a cloud next to its model name, in the rail and in its opened view.
 describe("cloud tasks in the web UI", () => {
@@ -35,8 +36,7 @@ describe("cloud tasks in the web UI", () => {
   });
 
   it("the daemon sends backend and spend for a cloud task, and nothing extra for a local one", () => {
-    const base = { id: "s3", sessionKey: "task:s3", parentKey: "dm:o", title: "t", brief: "b", status: "active", createdAt: 1, lastActivityAt: 1, activeMs: 0,
-      conversationSeq: 0, transitions: [], pendingInput: [] } as unknown as SubsessionRecord;
+    const base = taskRecord({ id: "s3", sessionKey: "task:s3", parentKey: "dm:o", title: "t", brief: "b" });
     const managed = { ...base, backend: "managed", remote: { budgetCents: 500, spentCents: 37 } } as SubsessionRecord;
     expect(subsessionView(managed, "dm:o", 1, false)).toMatchObject({ backend: "managed", spentUsd: 0.37, budgetUsd: 5 });
     const local = subsessionView(base, "dm:o", 1, false)!;

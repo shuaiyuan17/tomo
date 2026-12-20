@@ -58,7 +58,7 @@ function harness(opencode: TaskOpencodeDeps | undefined, deps: Partial<Subsessio
 }
 
 const traitsOf = (h: SubsessionHarness, id: string) =>
-  (h.service as unknown as { traitsOf(r: unknown): unknown }).traitsOf(h.store.get(id)!);
+  h.service["traitsOf"](h.store.get(id)!);
 const idleNotes = (h: SubsessionHarness) => (h.notes.get(OWNER) ?? []).filter((n) => /^s\d+:idle:/.test(messageNoteNameOf(n) ?? ""));
 
 function spawn(h: SubsessionHarness, parentKey: string, model?: string) {
@@ -130,7 +130,7 @@ describe("a task on an OpenCode model: traits", () => {
     expect(traitsOf(on, gpt.record.id)).toBe(OPENCODE_TRAITS);
     expect(traitsOf(on, sonnet.record.id)).toBe(LOCAL_TRAITS);
     // A record passed without its parent (a narrow pick) is looked up.
-    const narrow = (on.service as unknown as { traitsOf(r: unknown): unknown }).traitsOf({ id: gpt.record.id, sessionKey: gpt.record.sessionKey });
+    const narrow = on.service["traitsOf"]({ id: gpt.record.id, sessionKey: gpt.record.sessionKey });
     expect(narrow).toBe(OPENCODE_TRAITS);
     await flush();
   });

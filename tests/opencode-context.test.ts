@@ -450,7 +450,7 @@ describe("OpencodeContext", () => {
   });
 
   it("an unreadable record is left as it is: the last good state (or the plain history), one notice, nothing written over it; used again once readable", async () => {
-    // From the review: a read error (EMFILE, EACCES) set the record aside, and a forced compaction rebuilt it from empty.
+    // Set aside on a read error (EMFILE, EACCES), the record would be rebuilt from empty by a forced compaction.
     config.lcm.dailyFreshTail = 2;
     const { store, context, notices } = make("eacces");
     store.write("k", "ses_c", { blocks: [block()] });
@@ -691,7 +691,7 @@ describe("OpencodeContext", () => {
     await context.forceCompact(undefined);
     expect(store.read("k", "ses_c").pruned).toEqual([{ through: "m3", minChars: 500, images: true }]);
     expect(JSON.stringify(context.view(messages))).toContain("N".repeat(4000));
-    // An id that is not among the messages: the last stored user message, as before.
+    // An id that is not among the messages: the boundary falls back to the last stored user message.
     const other = make("force-prompt-unknown", async () => { throw new Error("no"); });
     other.context.view(messages);
     other.context.turnStarted("msg_elsewhere");

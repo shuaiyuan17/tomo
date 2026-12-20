@@ -133,7 +133,7 @@ it("under reduced motion nothing scales (a control dims instead); the row tint s
   let release = await hold(page, tasks);
   await page.waitForTimeout(150);
   expect(await scaleOf(tasks)).toBe(1);
-  // It dims a little instead, at once (iOS draws no tap box any more).
+  // It dims a little instead, at once (the browser's own tap box is off).
   expect(Number(await tasks.evaluate((node) => getComputedStyle(node).opacity))).toBeLessThan(1);
   await release();
   const row = page.locator("#sidebar nav").getByRole("button", { name: "Shelf", exact: true });

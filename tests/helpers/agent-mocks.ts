@@ -1,12 +1,12 @@
 import { vi } from "vitest";
 import { resolveOwner, type OwnerConfig } from "../../src/owner.js";
 
-// ---------------------------------------------------------------------------
 // Shared mock state + module factories for the Agent integration suites.
 //
-// This module must not (transitively) import anything from src/ at runtime:
-// the vi.mock factories in each test file load it with a dynamic import, and
-// a src import here would win the race against the module mocks.
+// This module must not (transitively) import a module the test files mock
+// (config, workspace, the SDK, the logger): the vi.mock factories in each test
+// file load it with a dynamic import, and such an import here would win the
+// race against the module mocks. src/owner.ts reaches none of them.
 //
 // Each test file registers the module mocks itself (vi.mock is per-file):
 //
@@ -17,11 +17,9 @@ import { resolveOwner, type OwnerConfig } from "../../src/owner.js";
 //
 // Vitest isolates test files, so this state is fresh per file; the
 // installAgentTestHooks() beforeEach (see agent-harness.ts) resets it per test.
-// ---------------------------------------------------------------------------
 
-// ---------------------------------------------------------------------------
-// Mock SDK — queue-based approach avoids async-generator timing issues
-// ---------------------------------------------------------------------------
+// The mock SDK feeds events through a queue rather than an async generator, to
+// avoid generator timing issues.
 
 type MockTextBlock = { type: "text"; text: string };
 type MockThinkingBlock = {
@@ -195,7 +193,6 @@ function createMockQuery(prompt: AsyncGenerator, sessionKey = "", systemPrompt =
   const failWith = mockSdk.failNextQuery;
   mockSdk.failNextQuery = null;
 
-  // Event queue + waiter for the consumer side
   const eventQueue: unknown[] = [];
   let waitResolve: (() => void) | null = null;
   let closed = false;
@@ -220,7 +217,6 @@ function createMockQuery(prompt: AsyncGenerator, sessionKey = "", systemPrompt =
     },
   });
 
-  // Background consumer: read from the prompt generator, push events to queue
   queryState.inFlight++;
   if (queryState.inFlight > queryState.maxConcurrent) {
     queryState.maxConcurrent = queryState.inFlight;
@@ -230,7 +226,6 @@ function createMockQuery(prompt: AsyncGenerator, sessionKey = "", systemPrompt =
       for await (const userMsg of prompt) {
         if (closed) break;
 
-        // Extract text from user message content blocks
         let text = "";
         const content = (userMsg as { message?: { content?: Array<{ type: string; text?: string }> } })
           ?.message?.content;
@@ -359,10 +354,6 @@ function createMockQuery(prompt: AsyncGenerator, sessionKey = "", systemPrompt =
   return iterable;
 }
 
-// ---------------------------------------------------------------------------
-// Mocked config / workspace state
-// ---------------------------------------------------------------------------
-
 /** What the mocked buildSystemPrompt appends for the group prompt and for the dm: session's shared variant. */
 export const GROUP_PROMPT_MARK = "\n[mock: group prompt]";
 export const SHARED_PROMPT_MARK = "\n[mock: shared variant]";
@@ -434,7 +425,7 @@ export const mockConfig = {
   steering: true,
   /** config `proactiveDelivery`: "chat", as by default (tests/agent-doorbell.test.ts changes it). */
   proactiveDelivery: "chat" as "chat" | "app" | "app-only",
-  /** Off by default here so the pre-inbox shutdown/recording suites keep
+  /** Off by default here so the shutdown/recording suites keep
    *  pinning the in-memory path (which is also the fallback when a write to
    *  the inbox fails). tests/durable-inbox-agent.test.ts turns it on. */
   inbox: false,
@@ -456,7 +447,7 @@ export const mockConfig = {
     server: { type: "http"; url: string };
     oauth?: { clientId?: string; scopes: string[]; tokenStoreKey: string };
   }>,
-  /** Sub-sessions on, as by default (src/config.ts DEFAULT_SUBSESSIONS), so
+  /** Sub-sessions on, as by default (DEFAULT_SUBSESSIONS, src/config/subsessions.ts), so
    *  every agent test runs with them; tests/subsessions-agent.test.ts also turns them off. */
   subsessions: { enabled: true, maxRunning: 2, maxOpen: 5, maxContextTokens: null as number | null, defaultModel: null as string | null, mirror: "turn" as "turn" | "note", maxActiveHours: 24 },
   runtimes: { opencode: { enabled: false, models: [] as string[] } },
@@ -477,10 +468,6 @@ export const agentEnv = {
   configBackupPath: "",
   restartReasonFilePath: "",
 };
-
-// ---------------------------------------------------------------------------
-// Module factories for vi.mock
-// ---------------------------------------------------------------------------
 
 export function configModuleMock() {
   return {

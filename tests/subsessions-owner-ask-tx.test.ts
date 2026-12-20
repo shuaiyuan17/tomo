@@ -8,13 +8,11 @@ import { closeSharedTomoDbs, sharedTomoDb } from "../src/db/index.js";
 import { makeSessionStore } from "./helpers/session-store-fixtures.js";
 import { flush, subsessionHarness } from "./helpers/subsession-harness.js";
 
-// ---------------------------------------------------------------------------
 // The owner-ask path through the main session (ownerMessages "via-main"):
 // task_ask puts a question note on the owning session's queue and makes the
 // task wait on it. Both rows live in tomo.db and are written in ONE
 // transaction. And a finished task's report: exactly one note, across a
 // restart too. Real stores, no fakes for either half.
-// ---------------------------------------------------------------------------
 
 let dir = "";
 beforeEach(() => { dir = mkdtempSync(join(tmpdir(), "tomo-ask-tx-")); });

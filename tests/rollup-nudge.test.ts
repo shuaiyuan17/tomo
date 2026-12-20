@@ -11,9 +11,8 @@ const promo = (level: "daily" | "weekly", replacesExistingBlock = false) => ({
 describe("rollup nudge text", () => {
   it("tells the writer to pair an interval with the date when duration is load-bearing", () => {
     const text = nudgeText(promo("daily"), "sess-1", "dm:someone");
-    // The guidance itself...
     expect(text).toMatch(/elapsed interval carries meaning/);
-    // ...and the worked example, which is what actually gets imitated.
+    // The worked example is what actually gets imitated.
     expect(text).toContain('"opened 8/7, sat 17 days"');
     // The reason, without which this reads as "add more words".
     expect(text).toMatch(/arithmetic they will not actually do/);

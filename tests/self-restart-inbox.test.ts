@@ -58,14 +58,12 @@ beforeEach(() => {
   rmSync(REQUEST_DIR, { recursive: true, force: true });
 });
 
-// ---------------------------------------------------------------------------
 // A turn that runs `tomo restart` itself is cut short by the restart it asked
 // for. It is still an interrupted turn (work after the restart call may be
 // unfinished, so the note and the inbox record stay), but the note says the
 // turn restarted Tomo itself instead of reading like an accident, and nothing
 // reaches the owner. Attribution needs the turn's own main-thread Bash call
-// and a helper that actually started; anything else keeps the old wording.
-// ---------------------------------------------------------------------------
+// and a helper that actually started; anything else keeps the accident wording.
 
 type AgentInstance = InstanceType<typeof Agent>;
 

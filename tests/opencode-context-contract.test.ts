@@ -55,7 +55,8 @@ describe.skipIf(!installed)("Tomo's context management on the pinned @opencode/s
   let tmp = "";
   let workspace = "";
   let runtime: OpencodeRuntime;
-  let raw: any;
+  /** The host as OpenCode gave it, for the calls Tomo's narrow interface leaves out. */
+  let raw: { sessions: Record<"context" | "compact", (input: { sessionID: string }) => Promise<unknown>> & { list(input: { location: { directory: string } }): Promise<unknown> } };
   let contexts: OpencodeContexts;
   const hostLog: string[] = [];
   const notices: BrokenRecord[] = [];
@@ -108,7 +109,7 @@ describe.skipIf(!installed)("Tomo's context management on the pinned @opencode/s
       readyTimeoutMs: 60_000,
       startHost: async (plugin, directory): Promise<OpencodeHost> => {
         const mod = await loadOpencode({ runtimeDir: RUNTIME_DIR, dataDir: join(tmp, "data") });
-        return createHost({ OpenCode: { create: async (options: unknown) => (raw = await mod.OpenCode.create(options as never)) } } as never, {
+        return createHost({ OpenCode: { create: async (options: unknown) => (raw = await mod.OpenCode.create(options as never) as typeof raw) } } as never, {
           stateDir: join(tmp, "state"), workspaceDir: directory, plugin,
           log: (entry) => { hostLog.push(JSON.stringify(entry)); },
           providers: { ollama: { settings: { baseURL: `${url}/v1` } } }, fetchModels: false,
@@ -231,8 +232,8 @@ describe.skipIf(!installed)("Tomo's context management on the pinned @opencode/s
     expect(await stored(o.id)).toContain("STEP-ONE-YYY");
 
     // A summary block over the first turn: it ends on the assistant message that made the call, so the result goes with it.
-    const firstTurnEnd = JSON.parse(await stored(o.id)).filter((m: any) => m.type === "assistant")[1].id as string;
-    const firstUser = JSON.parse(await stored(o.id)).find((m: any) => m.type === "user").id as string;
+    const firstTurnEnd = JSON.parse(await stored(o.id)).filter((m: { type: string }) => m.type === "assistant")[1].id as string;
+    const firstUser = JSON.parse(await stored(o.id)).find((m: { type: string }) => m.type === "user").id as string;
     contexts.store.write("dm:context-stable", o.id, { blocks: [{ firstId: firstUser, lastId: firstTurnEnd, text: "BLOCK-OVER-S1", tokens: 3, messages: 3, createdAt: "2026-12-14T00:00:00.000Z" }], ...(context.state().pruned ? { pruned: context.state().pruned } : {}) });
     model.reply({ text: "S4" });
     await o.session.send({ text: "S4-USER four" });

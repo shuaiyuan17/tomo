@@ -176,7 +176,7 @@ describe("todoStoreGuardHooks", () => {
   });
 });
 
-// §6 of the design: is data/todos/ out of a group's reach? The private-memory
+// data/todos/ is out of a group's reach: the private-memory
 // guard already bars all of data/ on a barred turn; pinned here for the store.
 describe("a group session cannot read the store", () => {
   const groupHook = (privateMemoryGuardHooks("telegram:-100123", () => "group-session").PreToolUse[0].hooks[0]) as unknown as Hook;

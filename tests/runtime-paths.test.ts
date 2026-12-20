@@ -23,8 +23,8 @@ describe("runtime paths", () => {
   });
 
   it("ignores a blank workspace/session override and reports it by name", () => {
-    // resolve("") is the current working directory — a blank TOMO_WORKSPACE
-    // used to make wherever the daemon was launched from the workspace.
+    // resolve("") is the current working directory: a blank TOMO_WORKSPACE
+    // taken as set would make wherever the daemon was launched the workspace.
     const paths = createRuntimePaths({
       homeDir: "/Users/tester",
       env: { TOMO_WORKSPACE: "", SESSIONS_DIR: "   " },

@@ -35,7 +35,7 @@ const CHAT: BuildHooksArgs = {
   resumeGate: (taskId: string) => (taskId === "capped" ? "resume cap reached" : null),
   crossSession: { own: new OwnSubagents() },
   memoryStoreGuard: () => "enforce",
-} as unknown as BuildHooksArgs;
+} as BuildHooksArgs;
 
 /** A sub-session: its own memory guard in place of the memory-store one, and no nudge. */
 const TASK: BuildHooksArgs = { ...CHAT, sessionKey: "task:s1", subsessionMemoryGuard: true, subagentTaskToolGuard: true };

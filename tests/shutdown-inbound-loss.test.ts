@@ -22,18 +22,12 @@ import {
 
 installAgentTestHooks();
 
-// ---------------------------------------------------------------------------
-// Issue #294: an inbound message that lands in the shutdown settle window is
-// acknowledged by the channel (imsg persists its cursor right after enqueue)
-// but sits in the in-memory InboundBatcher, which nothing drains. The old stop
-// order (manager first, channels last) leaves that window wide open, and
-// `start.ts` calls process.exit() the moment stop() resolves — so the message
-// is never processed, never recorded, and never replayed.
-//
-// The contract these tests pin: a message accepted by a channel is NEVER
-// silently dropped. It is processed, or it is recorded in the transcript with
-// the not-processed marker, or it is replayed after restart.
-// ---------------------------------------------------------------------------
+// An inbound message that lands in the shutdown settle window is acknowledged
+// by the channel (imsg persists its cursor right after enqueue) but sits in the
+// in-memory InboundBatcher, and `start.ts` calls process.exit() the moment
+// stop() resolves. The contract these tests pin: a message accepted by a
+// channel is never silently dropped. It is processed, or it is recorded in the
+// transcript with the not-processed marker, or it is replayed after restart.
 
 const NOT_PROCESSED = "[not processed — shutting down]";
 const DELIVERY_FAILED = "[delivery failed]";
@@ -43,12 +37,12 @@ const DELIVERY_FAILED = "[delivery failed]";
  * `recall_conversation` would.
  *
  * Keyed by session on purpose. Concatenating every JSONL under the sessions
- * dir made the assertion "the text is somewhere on disk", which passes just as
- * happily when a DM's message is recorded into a group's transcript — a
+ * dir would make the assertion "the text is somewhere on disk", which passes
+ * just as happily when a DM's message is recorded into a group's transcript: a
  * misroute that leaks one audience's words into another, and exactly the kind
  * of bug a shutdown path that re-derives routing could introduce. The session
- * key here is the one `IdentityRouter.resolve` produces with no identities
- * configured: `<channel>:<chatId>`, sanitised into a filename.
+ * key here is the one `OwnerRouter.resolve` produces with no owner configured:
+ * `<channel>:<chatId>`, sanitised into a filename.
  */
 function sessionTranscript(sessionKey: string): string {
   const file = join(mockConfig.sessionsDir, `${sessionKey.replace(/[^a-zA-Z0-9_-]/g, "_")}.jsonl`);
@@ -107,7 +101,7 @@ describe("shutdown does not silently drop inbound messages (#294)", () => {
     await agent.start();
     let release!: () => void;
     const compactorStopped = new Promise<void>((resolve) => { release = resolve; });
-    (agent as unknown as { forceCompactor: { stop(): Promise<void> } }).forceCompactor.stop = () => compactorStopped;
+    agent["forceCompactor"].stop = () => compactorStopped;
 
     const stopping = agent.stop();
     const accepted = await channel.simulateMessage(makeMsg({ chatId: "558", text: "while the compactor stops" }));
@@ -140,21 +134,17 @@ describe("shutdown does not silently drop inbound messages (#294)", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Round 6: the two halves of the shutdown order that #294 got wrong.
+// The shutdown order. `closeIngestion()` only refuses what has not started. A
+// message already inside a channel's parse path (imsg seconds into attachment
+// loading, a Telegram photo mid-download) is past that guard and cannot be
+// refused afterwards without losing it: imsg has advanced its cursor by then,
+// and Telegram acknowledged the update before our middleware ran. So the agent
+// waits for those parses to land in the batcher before draining it.
 //
-// `closeIngestion()` only refuses what has not STARTED. A message already
-// inside a channel's parse path (imsg seconds into attachment loading, a
-// Telegram photo mid-download) is past that guard and cannot be refused
-// afterwards without losing it — imsg has advanced its cursor by then, and
-// Telegram acknowledged the update before our middleware ever ran. So the
-// agent waits for those parses to land in the batcher BEFORE draining it.
-//
-// And teardown moved to last. Killing the imsg child while the manager was
-// still draining turns meant blocks produced in that window hit a dead channel
-// and were recorded `[delivery failed]` — messages the owner would otherwise
-// have received.
-// ---------------------------------------------------------------------------
+// And teardown comes last. Killing the imsg child while the manager is still
+// draining turns would make blocks produced in that window hit a dead channel
+// and be recorded `[delivery failed]`: messages the owner would otherwise have
+// received.
 
 describe("shutdown waits for in-flight parses before draining (#294 round 6)", () => {
   it("records a message that was mid-parse when stop() began", async () => {
@@ -217,13 +207,9 @@ describe("shutdown waits for in-flight parses before draining (#294 round 6)", (
     await expectNoChangeFor(() => expect(channel.tornDown).toBe(false), 30);
 
     // The turn finishes mid-shutdown and its block goes out over a channel
-    // that is still alive. Under the old order (#294) the channel was fully
-    // torn down before the manager was even asked to drain, so this window
-    // produced nothing the owner could receive: the send hit a dead channel
-    // (`[delivery failed]`) or the session was closed before the block existed
-    // and the turn was recorded as a bare `NO_REPLY`. Reverting the order here
-    // yields the second: `expected '…' to contain 'produced during the drain'`
-    // against a transcript holding only `NO_REPLY`.
+    // that is still alive. With teardown before the manager's drain, the
+    // session is closed before the block exists and the transcript holds
+    // only a bare `NO_REPLY`.
     releaseTurn();
     await waitFor(
       () => expect(channel.delivered.map((d) => d.text)).toContain("produced during the drain"),
@@ -280,13 +266,10 @@ describe("shutdown waits for in-flight parses before draining (#294 round 6)", (
   });
 });
 
-// ---------------------------------------------------------------------------
-// Issue #295: mention-required groups deliberately bypass coalescing, but the
-// old direct SessionQueue path retained only a Promise — not the inbound item.
-// If the session key was busy when shutdown landed, Agent.stop() drained the
-// batcher, found nothing, and returned while this acknowledged Telegram update
-// was still waiting in a queue the process was about to abandon.
-// ---------------------------------------------------------------------------
+// Mention-required groups deliberately bypass coalescing. If their session
+// key is busy when shutdown lands, the acknowledged Telegram update waits in
+// the session queue, not the batcher: shutdown must record it from there, or
+// it is abandoned with the process.
 
 describe("shutdown records non-coalescing group messages parked in sessionQueue (#295)", () => {
   it("records the accepted mention once and cancels its queued callback", async () => {
@@ -297,12 +280,7 @@ describe("shutdown records non-coalescing group messages parked in sessionQueue 
     await agent.start();
 
     const sessionKey = "telegram:mention-group";
-    const queue = (agent as unknown as {
-      sessionQueue: {
-        enqueue<T>(key: string, task: () => Promise<T>): Promise<T>;
-        drain(): Promise<void>;
-      };
-    }).sessionQueue;
+    const queue = agent["sessionQueue"];
 
     let releaseBlocker!: () => void;
     const blockerGate = new Promise<void>((resolve) => { releaseBlocker = resolve; });
@@ -336,18 +314,15 @@ describe("shutdown records non-coalescing group messages parked in sessionQueue 
   });
 });
 
-// ---------------------------------------------------------------------------
-// The other half of #295: the sweep of `queuedInbound` is ONE-TIME, so a
-// mention accepted after it runs is parked in a map nothing will look at
-// again — acknowledged and gone, the drop this whole path exists to close.
+// The sweep of `queuedInbound` is one-time, so a mention accepted after it
+// runs would be parked in a map nothing looks at again: acknowledged and gone.
 // Reachable on both exits: `quiesce` is deadline-bounded and
-// `boundedShutdownStep` leaves an over-deadline parse RUNNING rather than
-// cancelling it, and on the crash path `salvageInbound` records from
-// `uncaughtException` with the channels still ingesting until the process
-// actually goes. The batcher answers this window by REFUSING (`stopping`);
-// the non-coalescing path reports custody unconditionally, so it has to
-// record instead.
-// ---------------------------------------------------------------------------
+// `boundedShutdownStep` leaves an over-deadline parse running rather than
+// cancelling it, and on the crash path `recordUnprocessedInboundOnCrash`
+// records from `uncaughtException` with the channels still ingesting until the
+// process actually goes. The batcher answers this window by refusing
+// (`stopping`); the non-coalescing path reports custody unconditionally, so it
+// has to record instead.
 
 describe("inbound accepted after the drain is recorded, not parked (#295)", () => {
   it("records a mention that arrives once the sweep has already run", async () => {
@@ -362,9 +337,7 @@ describe("inbound accepted after the drain is recorded, not parked (#295)", () =
     agent.recordUnprocessedInboundOnCrash();
 
     const sessionKey = "telegram:late-group";
-    const queue = (agent as unknown as {
-      sessionQueue: { enqueue<T>(key: string, task: () => Promise<T>): Promise<T> };
-    }).sessionQueue;
+    const queue = agent["sessionQueue"];
     let releaseBlocker!: () => void;
     const blockerGate = new Promise<void>((resolve) => { releaseBlocker = resolve; });
     queue.enqueue(sessionKey, () => blockerGate);

@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
-import { chromium, devices, expect as browserExpect, type Browser, type Page } from "@playwright/test";
+import { chromium, expect as browserExpect, type Browser, type Page } from "@playwright/test";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
@@ -9,6 +9,7 @@ vi.mock("@anthropic-ai/claude-agent-sdk", async () => (await import("../helpers/
 vi.mock("../../src/logger.js", async () => (await import("../helpers/agent-mocks.js")).loggerModuleMock());
 
 import { Agent, MockChannel, installAgentTestHooks, mockConfig, mockSdk } from "../helpers/agent-harness.js";
+import { IPHONE_14 } from "../helpers/e2e-devices.js";
 import { WebChannel } from "../../src/channels/web.js";
 import { WebSupervisor } from "../../src/web/supervisor.js";
 import { watchBus } from "../../src/watch/bus.js";
@@ -122,7 +123,7 @@ it("names a typed API error instead of a bare failure, until the next message", 
 });
 
 it("on a phone: no zoom-triggering fields, a compact header, and the view follows a picture once it loads", async () => {
-  const page = await open({ ...devices["iPhone 14"], defaultBrowserType: undefined });
+  const page = await open(IPHONE_14);
   const input = page.getByRole("textbox", { name: "Message Tomo" });
   // iOS Safari zooms the page for any focused field under 16px.
   await page.evaluate(() => { window.location.hash = "study/model"; });
@@ -168,7 +169,7 @@ it("on a phone: no zoom-triggering fields, a compact header, and the view follow
 });
 
 it("on a phone the sidebar is a drawer behind the top-left button: navigation, conversation, usage and theme, and the chat gets the screen", async () => {
-  const page = await open({ ...devices["iPhone 14"], defaultBrowserType: undefined });
+  const page = await open(IPHONE_14);
   const input = page.getByRole("textbox", { name: "Message Tomo" });
   const menu = page.getByRole("button", { name: /^Menu/ });
   const drawer = page.locator("#sidebar");

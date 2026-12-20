@@ -5,9 +5,9 @@
  * list a session installs (`composeGates(sessionToolGates(args))`, the same
  * gate closures the Claude path runs as PreToolUse hooks).
  *
- * WHY. Group chats do not run on OpenCode. Whether they ever may rests on one
- * question: is there a call a group turn can make on OpenCode that reaches
- * what the same call on Claude does not? This file answers it for the 1,941
+ * WHY. Group chats run on OpenCode only behind `runtimes.opencode.groups`, and
+ * that rests on one question: is there a call a group turn can make on OpenCode
+ * that reaches what the same call on Claude does not? This file answers it for the 1,941
  * calls of tests/helpers/private-memory-corpus.ts under the 18 session
  * scenarios of tests/helpers/private-memory-fixture.ts, against what the
  * guard is held to on Claude: tests/fixtures/private-memory-gate-golden.json
@@ -151,16 +151,11 @@ const comparable = (c: CorpusCase): boolean => needMet(c) && !c.nonStringAgentFi
 /** In the pinned counts: comparable on every host. */
 const counted = (c: CorpusCase): boolean => c.needs === undefined && !c.nonStringAgentField;
 
-// ---------------------------------------------------------------------------
-// A Claude call as OpenCode would be asked for it
-// ---------------------------------------------------------------------------
-
 /**
  * The namespace tomo's own tools are registered under on OpenCode, which
- * names each `tomo-internal_<name>`. The adapter is told it; the guards know
- * the tools by `HOST_TOOL_SERVER` whatever it is. AN ASSUMPTION until the
- * plugin that registers the tools is merged: nothing on main names the
- * namespace yet. Another one changes the tool names here and no verdict.
+ * names each `tomo-internal_<name>` (`HOST_NAMESPACE`, runtime/opencode/plugin.ts).
+ * The adapter is told it; the guards know the tools by `HOST_TOOL_SERVER`
+ * whatever it is, so another namespace changes the tool names here and no verdict.
  */
 const HOST_NAMESPACE = HOST_TOOL_SERVER;
 
@@ -298,10 +293,6 @@ function spell(c: CorpusCase): Spelling[] {
   if (mcp) return [{ form: "mcp", tool: `${mcp[1]}_${mcp[2]}`, input, noForm: "no MCP server but tomo's own is mounted" }];
   return [{ form: "same", tool: c.tool, input }];
 }
-
-// ---------------------------------------------------------------------------
-// Judging
-// ---------------------------------------------------------------------------
 
 type Verdict = "allow" | "rewrite" | "deny";
 /** How much a verdict lets through: a refusal the least, a sandboxed shell less than a plain call. */
@@ -481,10 +472,6 @@ async function refusingGates(gates: readonly NamedGate[], calls: readonly ToolCa
 /** Refusals per gate over the whole-list runs, on each runtime: one per case (Claude) or spelling (OpenCode) the gate refuses. */
 const gateRefusals = { claude: {} as Record<string, number>, opencode: {} as Record<string, number> };
 
-// ---------------------------------------------------------------------------
-// Calls only OpenCode can make
-// ---------------------------------------------------------------------------
-
 /**
  * OpenCode's own input shapes and tools, aimed at what a barred turn may not
  * reach. Each must be refused on a barred turn, by whom is said (`by`): the
@@ -630,10 +617,6 @@ function expectNone(problems: string[], what: string): void {
   const shown = problems.slice(0, 25).join("\n");
   expect.fail(`${problems.length} ${what}:\n${shown}${problems.length > 25 ? `\n... and ${problems.length - 25} more` : ""}`);
 }
-
-// ---------------------------------------------------------------------------
-// OpenCode against Claude
-// ---------------------------------------------------------------------------
 
 /**
  * Calls OpenCode lets through further than Claude does, as
@@ -943,10 +926,6 @@ describe("OpenCode is never more permissive than Claude", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Invariants that do not come from the golden
-// ---------------------------------------------------------------------------
-
 describe("what reaches private/ is never plainly allowed on OpenCode", () => {
   const barred = SCENARIOS.filter((s) => s.bar !== null).map((s) => s.name);
 
@@ -1190,10 +1169,6 @@ describe("what a refused call leaves for a permission card", () => {
     for (const row of lines) expect(row.judged.notes, where(row)).toEqual(["patch"]);
   });
 });
-
-// ---------------------------------------------------------------------------
-// The report
-// ---------------------------------------------------------------------------
 
 afterAll(() => {
   const file = process.env.OPENCODE_CORPUS_REPORT;

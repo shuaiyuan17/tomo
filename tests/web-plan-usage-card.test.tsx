@@ -4,7 +4,7 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import type { WebRateLimit, WebUsage, WebUsageWindow } from "../src/web/protocol.js";
 
-/** The sidebar's Plan usage card: when it reads again (#1064). */
+/** The sidebar's Plan usage card: when it reads again. */
 
 const asked: string[] = [];
 /** The server's cache, as src/web/usage.ts USAGE_TTL_MS keeps it. */

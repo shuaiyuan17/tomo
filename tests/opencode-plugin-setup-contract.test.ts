@@ -1,9 +1,9 @@
 // What happens on the REAL pinned @opencode/sdk when Tomo's plugin is not in
 // place where a session runs. OpenCode sets a plugin up per location; when
 // `setup` throws it logs "failed to load plugin", takes back every hook that
-// run had registered and serves the location anyway. Found in the review of
-// this change: a `shell` call then ran with no gate asked, OpenCode's own
-// system prompt and the daemon's environment.
+// run had registered and serves the location anyway: a `shell` call then
+// runs with no gate asked, OpenCode's own system prompt and the daemon's
+// environment.
 //
 // So nothing here relies on the gate refusing. A session's rules never allow
 // a tool outright; only the plugin's permission hook does, for a call its
@@ -31,6 +31,7 @@ import {
   type OpencodeModule,
   type SessionBinding,
 } from "../src/runtime/opencode/index.js";
+import type { OpencodePluginContext } from "../src/runtime/opencode/plugin.js";
 import { SCRIPTED_MODEL, ScriptedModelServer } from "./helpers/scripted-model-server.js";
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -84,27 +85,27 @@ describe.skipIf(!installed)("a location where Tomo's plugin is not in place", ()
     const bindings = new BindingRegistry([note]);
     const plugin = tomoPlugin(bindings);
     const state = { runs: 0 };
-    let raw: any;
-    const host: OpencodeHost = await createHost({ OpenCode: { create: async (options) => (raw = await mod.OpenCode.create(options)) } }, {
+    let raw: { location: { reload(input: { location: { directory: string } }): Promise<unknown> } };
+    const host: OpencodeHost = await createHost({ OpenCode: { create: async (options) => (raw = await mod.OpenCode.create(options) as typeof raw) } }, {
       stateDir: join(tmp, name, "state"),
       workspaceDir: workspace,
       plugin: {
         ...plugin,
-        setup: async (context: any) => {
+        setup: async (context: OpencodePluginContext) => {
           state.runs += 1;
           if (!failing(state.runs)) return plugin.setup(context);
           if (failure.at === "start") throw new Error("boom in setup");
           let registered = 0;
-          const failingHook = (hook: (...args: any[]) => unknown) => (...args: any[]) => {
+          const failingHook = <Args extends unknown[], R>(hook: (...args: Args) => R) => (...args: Args): R => {
             if (failure.at === "registration" && registered++ === failure.index) throw new Error(`boom at registration ${failure.index}`);
             return hook(...args);
           };
-          const domain = (inner: any) => ({ ...inner, hook: failingHook(inner.hook.bind(inner)) });
+          const domain = <D extends OpencodePluginContext["session"]>(inner: D): D => ({ ...inner, hook: failingHook(inner.hook.bind(inner)) });
           return plugin.setup({
             ...context,
             tool: {
               ...domain(context.tool),
-              transform: failingHook((edit: (editor: any) => void) => context.tool.transform((editor: any) => edit(failure.at === "tools callback" ? { ...editor, add: () => { throw new Error("boom in the tools callback"); } } : editor))),
+              transform: failingHook((edit: Parameters<OpencodePluginContext["tool"]["transform"]>[0]) => context.tool.transform((editor) => edit(failure.at === "tools callback" ? { ...editor, add: () => { throw new Error("boom in the tools callback"); } } : editor))),
             },
             session: domain(context.session),
             shell: domain(context.shell),
@@ -160,7 +161,7 @@ describe.skipIf(!installed)("a location where Tomo's plugin is not in place", ()
         if (item.event.type.startsWith("session.execution.") && item.event.type !== "session.execution.started") { end = item.event.type; break; }
       }
       clearTimeout(quiet);
-      (model as unknown as { script: unknown[] }).script.length = 0;
+      model.clearScript();
       return { seen, end, sent: JSON.stringify(model.requests.slice(at + 1)) };
     }
     return { host, raw: () => raw, plugin, workspace, judged, logged, state, session: session.id, turn, model };

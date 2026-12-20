@@ -62,7 +62,7 @@ describe("an owner message whose start cannot be written", () => {
       const task = spawn(h);
       await flush();
       expect(h.service.get(task.id)?.status).toBe("queued");
-      const store = h.store as unknown as { transition: (id: string, event: string, ...rest: unknown[]) => unknown };
+      const store = h.store as { transition: (id: string, event: string, ...rest: unknown[]) => unknown };
       const real = store.transition.bind(h.store);
       // Fails at once, and again at the first recheck.
       let fails = 2;
@@ -108,8 +108,8 @@ describe("an owner message to a queued task whose record can't be read just then
       const { h, task, fails } = await setup();
       const deliver = h.service.ownerMessage.bind(h.service);
       // The message lands; the read the start makes right after fails.
-      const real = (h.store as unknown as { transition: (...a: unknown[]) => unknown }).transition.bind(h.store);
-      (h.store as unknown as { transition: (...a: unknown[]) => unknown }).transition = (...a: unknown[]) => {
+      const real = (h.store as { transition: (...a: unknown[]) => unknown }).transition.bind(h.store);
+      (h.store as { transition: (...a: unknown[]) => unknown }).transition = (...a: unknown[]) => {
         const out = real(...a);
         if (a[1] === "owner_message") fails.get = 1;
         return out;
@@ -130,8 +130,8 @@ describe("an owner message to a queued task whose record can't be read just then
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     try {
       const { h, task, fails } = await setup();
-      const real = (h.store as unknown as { transition: (...a: unknown[]) => unknown }).transition.bind(h.store);
-      (h.store as unknown as { transition: (...a: unknown[]) => unknown }).transition = (...a: unknown[]) => {
+      const real = (h.store as { transition: (...a: unknown[]) => unknown }).transition.bind(h.store);
+      (h.store as { transition: (...a: unknown[]) => unknown }).transition = (...a: unknown[]) => {
         const out = real(...a);
         if (a[1] === "owner_message") fails.get = 1;
         return out;

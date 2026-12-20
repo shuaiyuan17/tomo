@@ -900,7 +900,7 @@ describe("tomo memory status and tomo memory checks", () => {
     expect(memoryStatusRefusal({ TOMO_SESSION_KEY: "telegram:-100" }, "tomo memory checks")).toBe("tomo memory checks is for the owner's own conversation, not a group's.");
     expect(memoryStatusRefusal({ TOMO_SESSION_KEY: "dm:shuai" }, "tomo memory checks")).toBeUndefined();
     expect(memoryStatusRefusal({}, "tomo memory verify")).toBeUndefined();
-    // A sub-session's shell: refused for what prints finding text or runs the check; status (counts) as before.
+    // A sub-session's shell: refused for what prints finding text or runs the check; status (counts) is not.
     expect(memoryStatusRefusal({ TOMO_SESSION_KEY: "task:s4" }, "tomo memory checks")).toBe("tomo memory checks is for the owner's own conversation, not a sub-session's.");
     expect(memoryStatusRefusal({ TOMO_SESSION_KEY: "task:s4" }, "tomo memory verify")).toBe("tomo memory verify is for the owner's own conversation, not a sub-session's.");
     expect(memoryStatusRefusal({ TOMO_SESSION_KEY: "task:s4" })).toBeUndefined();

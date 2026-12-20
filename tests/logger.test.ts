@@ -3,7 +3,6 @@ import { watchBus } from "../src/watch/bus.js";
 
 // src/logger.ts: the issue tap that turns warn/error lines into `tomo watch`
 // issue events, and the module-level hygiene that keeps `npm test` quiet.
-// These lived in watch-bus.test.ts, but the unit under test is the logger.
 
 afterEach(() => {
   watchBus.reset();
@@ -29,10 +28,10 @@ describe("logger issue tap", () => {
 
   it("scrubs credentials out of the error message it publishes", async () => {
     // grammY echoes the request URL in its error text, and the URL carries
-    // the bot token. `err.message` is read straight off the Error here — the
-    // pino `err` serializer never sees this value — so the token went out to
-    // every `tomo watch` client and into logs/activity.ndjson, a file on disk
-    // that ends up attached to bug reports.
+    // the bot token. The tap reads `err.message` straight off the Error — the
+    // pino `err` serializer never sees this value — so without its own scrub
+    // the token reaches every `tomo watch` client and logs/activity.ndjson, a
+    // file on disk that ends up attached to bug reports.
     const { log } = await import("../src/logger.js");
     watchBus.reset();
     const token = "8123456789:AAHfake-Token-Value_for-tests-01234567";
@@ -54,13 +53,12 @@ describe("logger issue tap", () => {
 
 describe("logger module hygiene", () => {
   it("does not add a process 'exit' listener per evaluation", async () => {
-    // Each pino TRANSPORT is a worker thread, and pino registers a
+    // Each pino transport is a worker thread, and pino registers a
     // `process.on("exit")` teardown hook for it. Vitest gives every test file
     // a fresh module registry inside one worker process, so logger.ts is
-    // evaluated once per file: the eleventh evaluation printed
-    // `MaxListenersExceededWarning: 11 exit listeners added to [process]`
-    // into the middle of `npm test`, with a hundred-odd worker threads behind
-    // it. Under test the logger writes through a direct destination instead.
+    // evaluated once per file: with a transport, the eleventh evaluation prints
+    // `MaxListenersExceededWarning` into the middle of `npm test`. Under test
+    // the logger writes through a direct destination instead.
     const before = process.listenerCount("exit");
 
     for (let i = 0; i < 12; i++) {

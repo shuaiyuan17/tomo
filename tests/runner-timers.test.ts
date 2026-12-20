@@ -18,9 +18,9 @@ const inMemoryCooldowns = () => new NudgeCooldownStore(null);
 
 /**
  * Both background runners arm TWO timers in start(): a one-shot initial-delay
- * check and the recurring interval. stop() used to clear only the interval, so
- * the initial check survived teardown — it fired against a runner the daemon
- * had already stopped, and until it fired it held the event loop open.
+ * check and the recurring interval. stop() must clear both: an initial check
+ * that survives teardown fires against a runner the daemon has already
+ * stopped, and until it fires it holds the event loop open.
  *
  * Asserted as a DELTA rather than an absolute count: pino lazily arms its own
  * timer on the first log call, which start() makes, so an absolute
@@ -29,7 +29,7 @@ const inMemoryCooldowns = () => new NudgeCooldownStore(null);
 describe("background runners release their timers on stop()", () => {
   beforeEach(() => {
     vi.useFakeTimers();
-    // RollupRunner.checkAll() short-circuits outside 08:00-22:00 local, so pin
+    // RollupRunner.checkAll() short-circuits outside 07:00-22:00 local, so pin
     // the clock into the daytime window or the test passes for the wrong reason.
     vi.setSystemTime(new Date(2026, 7, 30, 12, 0, 0));
   });
@@ -62,11 +62,11 @@ describe("background runners release their timers on stop()", () => {
 
   it("a RollupRunner tick whose session lookup throws is contained", async () => {
     // checkAll()'s per-session body is guarded, but listActiveSessions() (a
-    // disk read) sits outside the try. Unawaited and uncaught, that rejection
-    // reaches the process as an unhandled rejection, which Node turns into an
-    // exit — the daemon dies because the session registry was briefly
-    // unreadable. Captured here at the process level because that is exactly
-    // the surface that kills the daemon.
+    // disk read) is not, and the timer does not await checkAll(). An uncaught
+    // rejection there reaches the process as an unhandled rejection, which
+    // Node turns into an exit — the daemon dies because the session registry
+    // was briefly unreadable. Captured here at the process level because that
+    // is exactly the surface that kills the daemon.
     const unhandled: unknown[] = [];
     const onUnhandled = (err: unknown) => unhandled.push(err);
     process.on("unhandledRejection", onUnhandled);

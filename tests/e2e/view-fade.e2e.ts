@@ -54,7 +54,7 @@ async function open(hash = "", options: BrowserContextOptions = {}, setup?: (pag
   await page.addInitScript(() => {
     const seen = new WeakSet<Animation>();
     const fades: Record<string, number> = {};
-    (window as unknown as { fades$: typeof fades }).fades$ = fades;
+    (window as typeof window & { fades$: typeof fades }).fades$ = fades;
     const look = () => {
       for (const animation of document.getAnimations()) {
         const name = (animation as CSSAnimation).animationName ?? "";
@@ -77,7 +77,7 @@ async function open(hash = "", options: BrowserContextOptions = {}, setup?: (pag
   await browserExpect.poll(() => page.evaluate(() => document.documentElement.hasAttribute("data-intro"))).toBe(false);
   return page;
 }
-const fades = (page: Page) => page.evaluate(() => ({ ...(window as unknown as { fades$: Record<string, number> }).fades$ }));
+const fades = (page: Page) => page.evaluate(() => ({ ...(window as typeof window & { fades$: Record<string, number> }).fades$ }));
 const viewFadesRunning = (page: Page) => page.evaluate(() => document.getAnimations().filter((a) => (a as CSSAnimation).animationName === "view-fade").length);
 
 const VIEWS = ["conversation", "study", "shelf", "home"] as const;
@@ -87,7 +87,7 @@ interface Frame { views: Partial<Record<(typeof VIEWS)[number], number>>; scroll
 async function watchViews(page: Page, act: () => Promise<void>, done: (frame: Frame) => boolean): Promise<Frame[]> {
   await page.evaluate((ids) => {
     const state = { out: [] as unknown[], stop: false };
-    (window as unknown as { views$: typeof state }).views$ = state;
+    (window as typeof window & { views$: typeof state }).views$ = state;
     const tick = () => {
       const views: Record<string, number> = {};
       for (const id of ids) {
@@ -101,10 +101,10 @@ async function watchViews(page: Page, act: () => Promise<void>, done: (frame: Fr
     requestAnimationFrame(tick);
   }, [...VIEWS]);
   await act();
-  const last = () => page.evaluate(() => (window as unknown as { views$: { out: Frame[] } }).views$.out.at(-1)!);
+  const last = () => page.evaluate(() => (window as typeof window & { views$: { out: Frame[] } }).views$.out.at(-1)!);
   await browserExpect.poll(async () => done(await last()), { timeout: 10_000 }).toBe(true);
   await page.waitForTimeout(150);
-  return page.evaluate(() => { const s = (window as unknown as { views$: { out: Frame[]; stop: boolean } }).views$; s.stop = true; return s.out; });
+  return page.evaluate(() => { const s = (window as typeof window & { views$: { out: Frame[]; stop: boolean } }).views$; s.stop = true; return s.out; });
 }
 const fmt = (frames: Frame[]) => frames.map((f) => Object.entries(f.views).map(([id, o]) => `${id}:${o.toFixed(2)}`).join("+") || "-").join(" ");
 const onScreen = (frame: Frame) => Object.keys(frame.views);
@@ -204,13 +204,13 @@ it("a Study page switched to fades in; the page the Study opens on does not fade
   const page$ = '[role="tabpanel"] > div';
   await page.evaluate((selector) => {
     const state = { out: [] as number[], stop: false };
-    (window as unknown as { tab$: typeof state }).tab$ = state;
+    (window as typeof window & { tab$: typeof state }).tab$ = state;
     const tick = () => { const el = document.querySelector(selector); state.out.push(el ? Number(getComputedStyle(el).opacity) : -1); if (!state.stop) requestAnimationFrame(tick); };
     requestAnimationFrame(tick);
   }, page$);
   await page.getByRole("tab", { name: "Cost", exact: true }).click();
   await page.waitForTimeout(400);
-  const opacity = await page.evaluate(() => { const s = (window as unknown as { tab$: { out: number[]; stop: boolean } }).tab$; s.stop = true; return s.out; });
+  const opacity = await page.evaluate(() => { const s = (window as typeof window & { tab$: { out: number[]; stop: boolean } }).tab$; s.stop = true; return s.out; });
   expect(opacity.filter((o) => o > 0.02 && o < 0.98).length, opacity.join(",")).toBeGreaterThanOrEqual(2);
   expect(opacity.at(-1)).toBe(1);
   expect(await fades(page)).toMatchObject({ "view-fade:page": 1 });

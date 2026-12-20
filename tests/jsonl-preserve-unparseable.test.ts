@@ -12,7 +12,8 @@ import { randomUUID } from "node:crypto";
 import { tmpdir } from "node:os";
 
 /** A mid-file torn line: a power loss cut it, a later append landed behind it,
- *  so hasPartialTail no longer sees it and every rewrite used to delete it. */
+ *  so hasPartialTail does not see it, and a rewrite that drops what it cannot
+ *  parse deletes it. */
 const TORN = '{"type":"assistant","uuid":"torn-1","message":{"role":"assis';
 
 function mkUserEvent(parentUuid: string | null, ts: string, text: string) {
@@ -70,9 +71,9 @@ describe("parseJsonl", () => {
   });
 
   it("carries a line that is valid JSON but not an object", () => {
-    // `null` is the dangerous one: it parses, so it used to be handed out as a
-    // record, and every `evt.type` read on it throws. A bare number or string
-    // is equally un-rewritable. All are carried instead.
+    // `null` is the dangerous one: it parses, so handed out as a record it
+    // makes every `evt.type` read throw. A bare number or string is equally
+    // un-rewritable. All are carried instead.
     const scalars = 'null\n42\n"hello"\n{"real":true}\n';
     const records = parseJsonl(scalars, { preserveUnparseable: true });
     expect(records.map(isRawJsonlLine)).toEqual([true, true, true, false]);
@@ -129,10 +130,10 @@ describe("parseJsonl", () => {
     expect(reportRawJsonlLines(parseJsonl('{"a":1}\n'), { op: "test" })).toBe(0);
   });
 
-  it("never lets a carried line stringify as an empty object", () => {
+  it("gives a carried line back only through serializeJsonlRecord: JSON.stringify makes it \"{}\"", () => {
     const [raw] = parseJsonl(TORN, { preserveUnparseable: true });
-    // A symbol key is invisible to JSON.stringify, so a raw line that leaked
-    // into a plain stringify would silently become "{}" — worse than dropping.
+    // A symbol key is invisible to JSON.stringify: a raw line that leaks into a
+    // plain stringify silently becomes "{}", worse than dropping it.
     expect(JSON.stringify(raw)).toBe("{}");
     expect(serializeJsonlRecord(raw)).toBe(TORN);
   });

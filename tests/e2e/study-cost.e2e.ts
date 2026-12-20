@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
-import { chromium, devices, expect as browserExpect, type Browser, type Page } from "@playwright/test";
+import { chromium, expect as browserExpect, type Browser, type Page } from "@playwright/test";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
@@ -9,6 +9,7 @@ vi.mock("@anthropic-ai/claude-agent-sdk", async () => (await import("../helpers/
 vi.mock("../../src/logger.js", async () => (await import("../helpers/agent-mocks.js")).loggerModuleMock());
 
 import { Agent, MockChannel, installAgentTestHooks, mockConfig } from "../helpers/agent-harness.js";
+import { IPHONE_14 } from "../helpers/e2e-devices.js";
 import { seedCostLedger, type CostFixtureOptions } from "../helpers/cost-fixture.js";
 import { WebChannel } from "../../src/channels/web.js";
 import { WebSupervisor } from "../../src/web/supervisor.js";
@@ -113,7 +114,7 @@ it("an empty ledger says nothing is recorded yet, with no quota bar", async () =
 
 it("a ledger a few days old shows those days and leaves the rest of the calendar blank; on a phone too", async () => {
   await boot({ days: 3, overcountedDays: 0, limits: false });
-  const page = await open({ ...devices["iPhone 14"], defaultBrowserType: undefined });
+  const page = await open(IPHONE_14);
   await browserExpect(page.getByRole("region", { name: "Ten weeks" }).getByRole("button")).toHaveCount(3);
   await browserExpect(page.getByText(/^since /)).toBeVisible();
   await browserExpect(page.locator("#study").getByRole("region", { name: "Plan usage" })).toHaveCount(0);
@@ -207,7 +208,7 @@ it("the tab underline is drawn at its own width (not a 1px bar stretched), and a
   // Polled as a whole: the layout animation can start a frame after the tab turns active, so a single
   // "no transform" reading may come before it, and a read just after can catch its last frames.
   // A scaled 1px bar stretches its rounded ends into a long smear; this bar is its real width, so it settles.
-  const drawn = () => underline.evaluate((bar) => {
+  const drawn = () => underline.evaluate((bar: HTMLElement) => {
     const tab = document.querySelector<HTMLElement>('[role="tab"][data-state="active"]')!.getBoundingClientRect();
     const box = bar.getBoundingClientRect();
     const style = getComputedStyle(bar);
@@ -224,7 +225,7 @@ it("the tab underline is drawn at its own width (not a 1px bar stretched), and a
     return [first, await drawn()];
   }, { timeout: 8_000 }).toEqual([settled, settled]);
 
-  const phone = await open({ ...devices["iPhone 14"], defaultBrowserType: undefined }, "study/cron");
+  const phone = await open(IPHONE_14, "study/cron");
   await browserExpect(phone.getByRole("tab", { name: "Cron" })).toHaveAttribute("data-state", "active");
   const seen = await phone.getByRole("tab", { name: "Cron" }).evaluate((tab) => {
     const strip = tab.closest('[role="tablist"]')!.getBoundingClientRect(), box = tab.getBoundingClientRect();

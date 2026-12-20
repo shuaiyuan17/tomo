@@ -31,8 +31,10 @@ function Probe() {
 interface Fade { update: () => void; ran: boolean; classInUpdate: boolean | null; skipped: boolean; run: () => void; end: (ok?: boolean) => Promise<void> }
 let fades: Fade[] = [];
 let skipRunsUpdate = true;
+/** happy-dom has no startViewTransition: the tests put their stand-in on the document. */
+const viewDoc = document as unknown as { startViewTransition?: ReturnType<typeof vi.fn> };
 function stubViewTransitions(): void {
-  (document as unknown as { startViewTransition: unknown }).startViewTransition = vi.fn((update: () => void) => {
+  viewDoc.startViewTransition = vi.fn((update: () => void) => {
     let finish!: () => void, fail!: (error: Error) => void;
     const finished = new Promise<void>((resolve, reject) => { finish = resolve; fail = reject; });
     let ready!: (error: Error) => void;
@@ -56,7 +58,7 @@ function stubViewTransitions(): void {
     };
   });
 }
-const startViewTransition = () => (document as unknown as { startViewTransition?: ReturnType<typeof vi.fn> }).startViewTransition;
+const startViewTransition = () => viewDoc.startViewTransition;
 const nextFrame = () => act(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
 
 beforeEach(() => {
@@ -77,7 +79,7 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount());
   host.remove();
-  delete (document as unknown as { startViewTransition?: unknown }).startViewTransition;
+  delete viewDoc.startViewTransition;
   vi.restoreAllMocks();
 });
 

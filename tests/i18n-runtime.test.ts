@@ -59,9 +59,9 @@ describe("owner text", () => {
 });
 
 /**
- * Dates and numbers with config `locale` unset must be formatted exactly as
- * before there was a setting: `Intl` is handed `undefined` (the system's
- * own default, whatever it is, en-GB or de-DE), never an explicit "en".
+ * Dates and numbers with config `locale` unset are formatted in the
+ * system's own default: `Intl` is handed `undefined` (whatever the default
+ * is, en-GB or de-DE), never an explicit "en".
  * Only a configured locale is passed through. The process default cannot
  * be changed from inside a test, so the locale argument each formatter
  * receives is what is checked.
@@ -86,7 +86,7 @@ describe("Intl locale when config locale is unset", () => {
     const resetsAt = new Date(AT + 3 * 86_400_000).toISOString();
     expect(localesPassedTo(Date.prototype, "toLocaleTimeString", () => formatReset(resetsAt, AT, formatLocale()))).toEqual([undefined]);
     expect(formatReset(resetsAt, AT, formatLocale()).countdown).toBe("3d 0h");
-    // /tasks has always written a 24-hour en-US clock.
+    // /tasks writes a 24-hour en-US clock whatever the locale.
     const list = { running: [], ended: [{ taskId: "t", taskType: "local_bash", description: "build", state: "completed", startedAt: AT - 60_000, endedAt: AT } as never] };
     expect(localesPassedTo(Date.prototype, "toLocaleTimeString", () => formatTaskList(list, { now: AT, locale: formatLocale() }))).toEqual(["en-US"]);
   });

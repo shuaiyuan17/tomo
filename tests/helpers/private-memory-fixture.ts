@@ -3,8 +3,8 @@
  * (tests/private-memory-gate-adversarial.test.ts, which holds the guard to the
  * golden, and tests/opencode-gate-corpus.test.ts, which holds the OpenCode
  * adapter to the same golden): the fixture tree, the session scenarios, and
- * the shape of the golden file. Moved here from the first of them, unchanged,
- * so that the second runs the very same scenarios over the very same tree.
+ * the shape of the golden file. Shared so that the second runs the very same
+ * scenarios over the very same tree.
  *
  * A test file that uses it claims its root inside `vi.hoisted` (its `vi.mock`
  * factories need the paths), mocks `node:fs` with tests/helpers/sandbox-exec.ts
@@ -25,10 +25,6 @@ const realFs = createRequire(import.meta.url)("node:fs") as typeof import("node:
 
 export const GROUP = "telegram:-100123456";
 const DM = "dm:owner";
-
-// ---------------------------------------------------------------------------
-// The fixture root
-// ---------------------------------------------------------------------------
 
 export interface FixtureRoot {
   root: string;
@@ -102,10 +98,6 @@ export function releaseFixtureRoot(fx: FixtureRoot): void {
   if (fx.before.TMPDIR === undefined) delete process.env.TMPDIR; else process.env.TMPDIR = fx.before.TMPDIR;
   realFs.rmSync(fx.root, { recursive: true, force: true });
 }
-
-// ---------------------------------------------------------------------------
-// The fixture tree
-// ---------------------------------------------------------------------------
 
 function writeFixtureFile(file: string, body = "made-up content\n"): void {
   realFs.mkdirSync(dirname(file), { recursive: true });
@@ -190,9 +182,7 @@ export function makeFixtureTree(fx: FixtureRoot, ownGroupDir: string): FixtureTr
   };
 }
 
-// ---------------------------------------------------------------------------
-// Scenarios: one guard each, built the way a live session builds its own
-// ---------------------------------------------------------------------------
+// Scenarios: one guard each, built the way a live session builds its own.
 
 type Bar = "group-session" | "summoned-turn";
 interface SandboxEntry { extraRead: string[]; extraWrite: string[]; unsandboxed: boolean }
@@ -314,10 +304,6 @@ export function enterScenario(s: Scenario, deps: ScenarioDeps): void {
   for (const path of s.missing ?? []) sandboxPresence.missing.add(path);
   s.setup?.();
 }
-
-// ---------------------------------------------------------------------------
-// The golden file
-// ---------------------------------------------------------------------------
 
 export interface Golden {
   about: string[];

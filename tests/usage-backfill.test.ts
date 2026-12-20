@@ -9,7 +9,7 @@ import { buildCostReport } from "../src/usage/cost-report.js";
 const LA = "America/Los_Angeles";
 const at = (iso: string) => Date.parse(iso);
 
-// The command that wrote backfill.ndjson is gone; installs that ran it keep the history.
+// Nothing writes backfill.ndjson any more; an install that has one keeps its history.
 describe("backfilled history", () => {
   let usage: string;
   beforeEach(() => { usage = mkdtempSync(join(tmpdir(), "tomo-backfill-")); });

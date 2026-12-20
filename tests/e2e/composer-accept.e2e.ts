@@ -17,7 +17,7 @@ import { solidPng } from "../helpers/png.js";
 
 /**
  * When a message sent from the composer counts as accepted, and what leaves
- * the composer then (#1066): the POST's answer, the request stream, or
+ * the composer then: the POST's answer, the request stream, or
  * "Check message status", each the same way.
  */
 installAgentTestHooks();
@@ -62,7 +62,7 @@ async function hookSends(post: "hold" | "lose", hide = false) {
     const raw = sessionStorage.getItem(key);
     if (!raw) return;
     const { post, hide } = JSON.parse(raw) as { post: string; hide: boolean };
-    const w = window as unknown as { sentIds: string[]; releaseSend?: () => void };
+    const w = window as typeof window & { sentIds: string[]; releaseSend?: () => void };
     w.sentIds = [];
     const real = window.fetch.bind(window);
     window.fetch = async (input, init) => {
@@ -90,10 +90,10 @@ async function hookSends(post: "hold" | "lose", hide = false) {
   await page.reload();
   await connected();
 }
-const releaseSend = () => page.evaluate(() => (window as unknown as { releaseSend: () => void }).releaseSend());
+const releaseSend = () => page.evaluate(() => (window as typeof window & { releaseSend: () => void }).releaseSend());
 /** The daemon's own word on the last sent request, read past the hooked stream. */
 const lastSentState = () => page.evaluate(async () => {
-  const id = (window as unknown as { sentIds: string[] }).sentIds.at(-1);
+  const id = (window as typeof window & { sentIds: string[] }).sentIds.at(-1);
   const response = await fetch(`/api/v1/messages/${id}`, { credentials: "same-origin", headers: { "x-tomo-request": "1" } });
   return ((await response.json()) as { state: string }).state;
 });
@@ -156,7 +156,7 @@ it("after a reload, a confirmed send still leaves the handed-over draft (its tex
   await field().fill("keep me out");
   await field().press("Enter");
   await browserExpect(checkButton()).toBeVisible();
-  // Settled: the daemon no longer keeps the request's text.
+  // Settled: the daemon has dropped the request's text.
   await browserExpect.poll(lastSentState).toBe("completed");
   // The page reloads itself with the draft handed over (safe-reload.ts), and its stream now sees the request.
   await page.evaluate((key) => { sessionStorage.removeItem(key); sessionStorage.setItem("tomo-draft-handoff", "keep me out"); }, HOOK);

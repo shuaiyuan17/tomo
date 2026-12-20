@@ -69,7 +69,7 @@ afterEach(() => {
 const REGISTRY = () => join(dir, "_sessions.json");
 const JOBS = () => join(dir, "data", "tomo.db");
 
-function registryOnDisk(): { sessions: { channelKey: string; sdkSessionId: string; chatTitle?: string }[] } {
+function registryOnDisk(): { sessions: { channelKey: string; sdkSessionId: string; chatTitle?: string; participantIds?: Record<string, string[]> }[] } {
   return JSON.parse(readFileSync(REGISTRY(), "utf-8"));
 }
 
@@ -93,10 +93,8 @@ function failRegistryWrite(path: string): void {
   throw Object.assign(new Error("ENOSPC: no space left on device"), { code: "ENOSPC" });
 }
 
-// ---------------------------------------------------------------------------
 // In-process: the lock is held for the whole read-modify-write, and the read
 // inside it is a real read.
-// ---------------------------------------------------------------------------
 
 describe("registry writes under the advisory lock", () => {
   it("holds _sessions.json.lock across the write", () => {
@@ -123,8 +121,8 @@ describe("registry writes under the advisory lock", () => {
 
     // Pin the mtime to a whole second before anything is compared: utimes
     // takes seconds, and a sub-millisecond mtime (Linux keeps nanoseconds)
-    // does not survive the /1000 round trip exactly — CI failed on a 0.0003ms
-    // difference that had nothing to do with the stat cache. The read below
+    // does not survive the /1000 round trip exactly, which would fail the
+    // comparison for a reason unrelated to the stat cache. The read below
     // makes the store re-stat the pinned file, so its cache matches `before`.
     const pinnedSec = Math.floor(Date.now() / 1000) - 1;
     utimesSync(REGISTRY(), pinnedSec, pinnedSec);
@@ -226,7 +224,7 @@ describe("registry hot path: no lock when nothing changes", () => {
     const store = newSessionStore();
     store.addParticipant("telegram:-1", "Ada");
     store.addParticipant("telegram:-1", "Ada", "u1");
-    const entry = registryOnDisk().sessions.find((e) => e.channelKey === "telegram:-1") as unknown as { participantIds?: Record<string, string[]> };
+    const entry = registryOnDisk().sessions.find((e) => e.channelKey === "telegram:-1")!;
     expect(entry.participantIds).toEqual({ u1: ["Ada"] });
   });
 
@@ -304,11 +302,9 @@ describe("registry hot path: no lock when nothing changes", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
 // Across real processes. The property is cross-process by construction: every
 // store API is synchronous, so nothing inside one process can interleave with
 // itself.
-// ---------------------------------------------------------------------------
 
 const FIXTURE = fileURLToPath(new URL("./fixtures/store-write-race.ts", import.meta.url));
 const TSX = fileURLToPath(new URL("../node_modules/.bin/tsx", import.meta.url));

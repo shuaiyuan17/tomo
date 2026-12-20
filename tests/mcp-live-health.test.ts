@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 
 vi.mock("../src/config.js", async () => (await import("./helpers/agent-mocks.js")).configModuleMock());
 vi.mock("../src/workspace/index.js", async () => (await import("./helpers/agent-mocks.js")).workspaceModuleMock());
@@ -7,7 +7,7 @@ vi.mock("../src/logger.js", async () => (await import("./helpers/agent-mocks.js"
 
 import { Agent, MockChannel, drainQueue, expectNoChangeFor, installAgentTestHooks, makeMsg, mockSdk, resetConfig } from "./helpers/agent-harness.js";
 import { log } from "../src/logger.js";
-import { McpHealthMonitor } from "../src/agent/mcp-health.js";
+import { McpHealthMonitor, type McpHealthMonitorDeps } from "../src/agent/mcp-health.js";
 import { mergeMcpStatus } from "../src/mcp/status-merge.js";
 import { McpLiveStatus, sanitizeMcpConnections, scrubMcpError, scrubMcpText } from "../src/mcp/live-status.js";
 import { mcpSecretLiterals } from "../src/mcp/external-config.js";
@@ -150,7 +150,7 @@ describe("what a status read keeps", () => {
 
 describe("McpHealthMonitor", () => {
   let now = 1_000_000;
-  let notifyOwner: ReturnType<typeof vi.fn>;
+  let notifyOwner: Mock<McpHealthMonitorDeps["notifyOwner"]>;
   let monitor: McpHealthMonitor;
   const failing = vi.fn(async (_server: string) => { throw new Error("still down"); });
   beforeEach(() => {

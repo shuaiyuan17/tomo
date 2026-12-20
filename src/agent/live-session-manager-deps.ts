@@ -22,23 +22,16 @@ import type { ReplyContext, TurnRequest } from "./turn-request.js";
 import type { SessionContext } from "./sdk-options.js";
 import type { SubagentScope } from "./subagent-audiences.js";
 
-/**
- * What `LiveSessionManager` (live-session-manager.ts) needs from the rest of
- * the agent, and the few shapes it hands back. Types only: the manager's own
- * collaborators (session-links.ts, session-mcp.ts, ...) and its callers
- * depend on this contract, not on the manager module.
- */
+/** What `LiveSessionManager` needs from the agent, and the shapes it returns. Types only, so collaborators need not import the manager. */
 
 /** Which system-prompt variant a turn on a key needs (see LiveSessionManagerDeps.promptVariant). */
 export interface PromptVariantNeed {
   /** The shared variant: the dm: prompt without private index lines and private people. */
   shared: boolean;
   /**
-   * The turn may run on nothing else. True for a turn a group is steering,
-   * which must never see the full prompt. False for the owner's own turn: it
-   * moves to the wanted variant when the session can be closed right now, and
-   * otherwise runs on the one that is live (their own private context is
-   * theirs to see; a shared prompt only shows them less).
+   * The turn may run on nothing else: true for a group-steered turn. The
+   * owner's own turn moves to the wanted variant only when the session can
+   * close now (a shared prompt only shows them less).
    */
   required: boolean;
 }
@@ -72,11 +65,7 @@ export interface OpencodeSessionHooks {
   backgroundLaunchDenial(): string | null;
   spawnDenial(): string | null;
   resumeGate?: (taskId: string) => string | null;
-  /**
-   * A group's title, participants and listen mode as the session is built
-   * (`buildGroupContext`, as the Claude path's `SessionContext.group`): the
-   * prompt's Group Chat Context block. Absent for a key that is not a group's.
-   */
+  /** A group's title, participants and listen mode at build, for the prompt's Group Chat Context. */
   group?: SessionContext["group"];
 }
 
@@ -87,55 +76,32 @@ export interface OpencodeSessionRequest {
 }
 
 /**
- * What the manager needs to run a key's session on OpenCode. With the switch
- * off (`enabled()` false) the only thing asked is `getSessionLink`, for a
- * key that has no Claude conversation to resume or whose resume failed: a
- * key left on OpenCode keeps its conversations when the switch is turned off.
- * With it on, `chooseRuntime` is asked for every session built, and the rest
- * is used after it answered "opencode" or for a key linked on OpenCode.
+ * What the manager needs to run a key on OpenCode. Switch off: only
+ * `getSessionLink` (a key left there keeps its conversations). On:
+ * `chooseRuntime` for every build, the rest once it answers "opencode".
  */
 export interface OpencodeSessionDeps {
   /** `runtimes.opencode.enabled`, read each time. */
   enabled(): boolean;
-  /**
-   * `runtimes.opencode.groups`, read each time: a `dm:` session on OpenCode
-   * serves a turn that is not the owner's own (a summoned group's) with its
-   * shared prompt (`foreignTurnOnOpencode`). Absent: false.
-   */
+  /** `runtimes.opencode.groups`, read each time (a summoned turn on an OpenCode `dm:` gets its shared prompt). Absent: false. */
   groups?(): boolean;
-  /**
-   * Retire the key's Claude conversation and keep the links parked on its
-   * entry with the key, in one registry write (the store's
-   * `retireSdkSessionId`). Throws when the write fails, with nothing changed.
-   */
+  /** Retire the key's Claude conversation keeping its parked links, in one registry write; throws, unchanged, on failure. */
   retireKeepingParked(key: string): void;
   /** Which runtime a new session for `key` runs on, and on which model (runtime/select.ts), from the model chosen for the key. */
   chooseRuntime(key: string): RuntimeChoice;
-  /**
-   * The OpenCode host, started on first use. Rejects, with a message the
-   * owner is shown, when it is not installed or does not load: the turn
-   * fails with it and nothing runs. `key`: the session it is for (the message
-   * says how to switch that one back).
-   */
+  /** The OpenCode host, started on first use; rejects with an owner-facing message when missing, failing the turn. */
   runtime(key: string): Promise<OpencodeSessionRuntime>;
   buildRequest(key: string, model: ModelRef, hooks: OpencodeSessionHooks): OpencodeSessionRequest;
-  /**
-   * OpenCode no longer has `sessionId`, the key's conversation: may a new one
-   * take its place? Absent: yes. No for a task that has finished a turn: it
-   * would go on without its history and could repeat what it did.
-   */
+  /** OpenCode lost the conversation: may a new one replace it? Not for a task that finished a turn. Absent: yes. */
   mayStartOver?(key: string, sessionId: string): boolean;
   /** The key's active registry link and its runtime. */
   getSessionLink(key: string): { runtime: RuntimeId; id: string } | undefined;
   /** The OpenCode conversation the key resumes: its active link when that is an OpenCode one, else the one set aside. */
   resumeId(key: string): string | undefined;
   /**
-   * Make `to` the runtime of the key's active link, setting the other
-   * runtime's link aside with `seenSeq`, the last transcript seq its session
-   * has seen (SessionStore.switchRuntimeLink), and recording `handoff`, what
-   * the session of `to` is owed, in the same write when it is a switch.
-   * Returns the id now active for `to`, if any. `startId`: the session `to`
-   * starts on.
+   * Make `to` the runtime of the key's active link, setting the other aside
+   * with the last seq it saw and recording the `handoff` owed, in one write.
+   * Returns `to`'s active id; `startId`: the session `to` starts on.
    */
   switchRuntimeLink(key: string, to: RuntimeId, seenSeq: number, startId?: string, handoff?: { sinceSeq: number; untilSeq: number; skip?: readonly number[] }): { id: string | undefined };
   /** A turn of `key` on OpenCode completed (or failed): Tomo's context check for it (agent/opencode-context-nudger.ts). */
@@ -150,39 +116,22 @@ export interface OpencodeSessionDeps {
   skipHandoffInput(key: string, owed: OwedHandoff, skip: readonly number[]): void;
   /** The last transcript seq before the key's current conversation began, if on record (SessionStore.conversationStartSeq). */
   conversationStartSeq(key: string): number | undefined;
-  /**
-   * The key's transcript records with seq in [fromSeq, toSeq], oldest first,
-   * read from the whole transcript (archives included, not only the tail held
-   * in memory), at most the newest `limit`, and whether every file could be
-   * read (SessionStore.readTranscriptRange).
-   */
+  /** Transcript records with seq in [fromSeq, toSeq] across archives, the newest `limit`, and whether all were readable. */
   transcriptRange(key: string, fromSeq: number, toSeq: number, limit: number): { records: SessionMessage[]; complete: boolean };
 }
 
-/**
- * The narrow surface the session lifecycle needs from the Agent: the durable
- * SDK-session registry, per-session option assembly (MCP wiring, group
- * context), and the post-turn context-pressure hook.
- */
+/** What the session lifecycle needs from the agent's collaborators. */
 export interface LiveSessionManagerDeps {
   /**
-   * The workspace prompt parts whose change retires the live sessions that
-   * compact in-process (SOUL, AGENT, IDENTITY, harness rules; see
-   * PromptRetirement.sweep), hashed to detect a change. Not MEMORY.md or the
-   * people roster: those reach a live session as a note instead (see
-   * `promptContextSnapshot` and PromptContextNotes.take). Per-session blocks
-   * and the SDK cache-boundary marker do not belong here either. A block array
-   * is accepted and flattened, so the marker itself never moves the hash.
+   * The prompt parts whose change retires in-process-compacting sessions
+   * (PromptRetirement.sweep), hashed. Not memory or roster (told as notes), not
+   * per-session blocks; an array is flattened so the cache marker never counts.
    */
   buildIdentityPrompt(): string | readonly string[];
   /**
-   * MEMORY.md and roster lines as a prompt built now for `key` would hold
-   * (`promptContextSnapshot` in workspace/index.ts), re-read before each turn
-   * and compared with the lines the session's prompt was built from (handed
-   * over by the prompt build itself, `SessionContext.onPromptContext`).
-   * `strict: true` throws rather than return a partial read; `strict: false`
-   * reads as the prompt builder does. Optional: without it a live session is
-   * never told of a memory change.
+   * MEMORY.md and roster lines as a prompt built now for `key` would hold,
+   * compared before each turn with those the prompt was built from.
+   * `strict` throws rather than read partly. Absent: never told.
    */
   promptContextSnapshot?(key: string, opts: { strict: boolean }): PromptContextLines;
   getSdkSessionId(key: string): string | undefined;
@@ -192,17 +141,10 @@ export interface LiveSessionManagerDeps {
    */
   setSdkSessionId(key: string, sessionId: string, replaces?: string, runtime?: RuntimeId): void;
   clearSdkSessionId(key: string): void;
-  /**
-   * The persisted SDK usage baseline for the session `key` links to: what a
-   * resumed session's cumulative cost/token totals are differenced against.
-   */
+  /** The persisted usage baseline a resumed session's cumulative totals are differenced against. */
   getUsageBaseline(key: string, sdkSessionId: string): UsageBaseline | undefined | Promise<UsageBaseline | undefined>;
   updateStats(key: string, result: QueryResult): void;
-  /**
-   * One SDK result's usage-ledger row (see UsageRecorder), for every result,
-   * background turns included. The row also carries the cumulative snapshot
-   * that `getUsageBaseline` reads back first on the next resume.
-   */
+  /** One result's usage-ledger row, background turns included; it carries the snapshot `getUsageBaseline` reads back. */
   recordUsage?(key: string, build: () => UsageLedgerRow | undefined, onWritten: () => void): void;
   /** Transcript messages for pre-resume repair. */
   getSessionMessages(key: string): SessionMessage[];
@@ -218,54 +160,24 @@ export interface LiveSessionManagerDeps {
   subagentFromBefore?: (key: string, agentId: string) => boolean;
   /** External MCP servers with OAuth, authorize-URL forwarding bound to the key. */
   buildExternalMcpServers(key: string): Promise<Record<string, McpServerConfig>>;
-  /**
-   * For a group's own session: the configured MCP servers its policy names
-   * now, which can change while the session is live. Undefined for every other
-   * key: no limit.
-   */
+  /** A group's own session: the MCP servers its policy names now. Undefined for other keys: no limit. */
   groupMcpServers?(key: string): readonly string[] | undefined;
-  /**
-   * For a group's own session (not the owner's equal's): whether its policy
-   * gives it the sub-session tools now (`subsessions`). Its tool list is fixed
-   * when the session is built, so an idle session built the other way is closed
-   * before a turn and resumed with the new list. Undefined for every other key.
-   */
+  /** A group's own session: does its policy give it the task tools now? Changed, an idle session is rebuilt before a turn. */
   groupTasksOn?(key: string): boolean | undefined;
-  /**
-   * For a group's own session (not the owner's equal's): what else of its
-   * policy is fixed into the session when it is built (Tomo's tools it turns
-   * off, file writes), as one comparable string. Handled like `groupTasksOn`.
-   */
+  /** A group's own session: the rest of its policy fixed at build (tools off, file writes) as one string, handled like `groupTasksOn`. */
   groupSessionLimits?(key: string): string | undefined;
-  /**
-   * For a group's own session, the owner's equal's too: its policy's `model`
-   * (null: none), which it is opened with. Changed, an idle session is
-   * resumed as for `groupSessionLimits`. Undefined for any other key.
-   */
+  /** A group's (or owner's equal's) policy `model`, null for none; changed, an idle session is resumed. */
   groupSessionModel?(key: string): string | null | undefined;
   /** Group metadata snapshot for the system prompt; undefined for non-groups. */
   buildGroupContext(key: string): SessionContext["group"];
-  /**
-   * A sub-session's own prompt and limits; undefined for every other key.
-   * Such a session gets no MEMORY.md / roster snapshot (its prompt has
-   * neither), so it never takes memory-change notes, and an identity-prompt
-   * change does not retire it (its prompt does not include the identity).
-   */
+  /** A sub-session's prompt and limits: no memory snapshot, no identity retirement. Undefined for other keys. */
   subsessionContext?(key: string): SessionContext["subsession"];
-  /**
-   * The prompt variant the turn being dispatched on `key` needs, read at
-   * dispatch (and when a session is built) from what is live then: the
-   * audiences of every turn registered on the key, and whether a group is
-   * summoned into it. Only a dm: key ever answers `shared`. Absent: every
-   * session has the full prompt.
-   */
+  /** The prompt variant the turn on `key` needs, read at dispatch and build; only a dm: key answers `shared`. */
   promptVariant?(key: string): PromptVariantNeed;
   /**
-   * Does the turn currently in flight on `key` belong to that session?
-   * (`TurnScope.isOwnAudienceTurn`.) False while a summoned group is steering a
-   * dm: session, and for a batch spanning several audiences. Read per tool
-   * call by the private-memory PreToolUse guard, so it must be a live query
-   * and not a value snapshotted at session creation.
+   * Does the turn in flight on `key` belong to that session
+   * (`TurnScope.isOwnAudienceTurn`)? False on a summoned group's or a mixed
+   * turn. Read per tool call by the guard, so a live query.
    */
   isOwnAudienceTurn(key: string, agentId?: string): boolean;
   /** Who sent the turn in flight on `key`, when one person did (TurnScope.soleSender). Read per MCP call. */
@@ -274,18 +186,11 @@ export interface LiveSessionManagerDeps {
   refusesSteer?(key: string): boolean;
   /** Does the turn in flight on `key` belong to a `groupFullAccess` group? (`SessionAccess.fullAccessGroup`.) A live query, like the one above. */
   fullAccess?(key: string, agentId?: string): boolean;
-  /**
-   * The key the turn in flight on `key` is scoped to (`TurnScope.scopedCallerKey`),
-   * which is the steering group's key on a summoned turn. Read per tool call by
-   * the private-memory guard so a summoned turn inherits its group's
-   * access; a live query for the same reason as above.
-   */
+  /** The key the turn in flight is scoped to (`TurnScope.scopedCallerKey`): the group's on a summoned turn. Live, per call. */
   scopedCallerKey(key: string, agentId?: string): string;
   /** Whose the key's subagents are (subagent-audiences.ts). Undefined for a key that needs none of it. */
   subagents?(key: string): (SubagentScope & { matched(callId: string | undefined, agentId: string): void; answered(callId: string, failed: boolean): void }) | undefined;
-  /** What the guard holds a barred turn of `groupKey` on session `key` to, per
-   *  tool call (its policy plus live Allow-once grants). Optional: absent ⇒
-   *  the policy alone. */
+  /** What the guard holds a barred turn of `groupKey` to, per call (policy plus Allow-once grants); absent: the policy. */
   groupAccess?(key: string, groupKey: string, opts: { once: boolean; agentId?: string }): BarredGroupAccess;
   /** A sandboxed call on `key`, for a later permission card's trigger line. */
   noteSandboxedCall?(key: string, text: string): void;
@@ -300,24 +205,11 @@ export interface LiveSessionManagerDeps {
   onCompacted?(key: string): void;
   /** Post-turn context-pressure check (ContextNudger.maybeNudgeCompact). */
   maybeNudgeCompact(key: string, ctx: QueryResult | null): void;
-  /**
-   * After a turn: is the context full enough (or did the turn end on "Prompt
-   * is too long") for the harness to compact the session itself
-   * (agent/force-compactor.ts)? True when a forced compaction was started;
-   * the nudge ladder is then skipped for this turn. Absent: never.
-   */
+  /** After a turn: start a forced compaction (force-compactor.ts)? True when started; the nudges are then skipped. */
   onContextOverflow?(key: string, reading: QueryResult | null, reason: "threshold" | "prompt-too-long" | "turn-failed"): boolean;
-  /**
-   * A mounted external MCP server rejected a tool call for authorization
-   * reasons: refresh its OAuth token (non-interactively) so the refreshed
-   * config comes back through hotMountExternalMcpServer. The outcome feeds
-   * the reporting session's retry budget.
-   */
+  /** An external MCP server refused a call for authorization: refresh its OAuth token non-interactively. */
   refreshExternalMcpToken(serverName: string): Promise<McpAuthRefreshOutcome>;
-  /**
-   * The owner-notice path (OwnerNotices.notifyOwner), for an MCP server automatic
-   * reconnects could not bring back. Absent: logged only.
-   */
+  /** The owner-notice path (OwnerNotices.notifyOwner), for a server reconnects could not bring back. Absent: logged only. */
   notifyOwner?(text: OwnerText): Promise<boolean>;
   /** The last MCP state seen per server, on change (`McpHealthMonitorDeps.onServerStates`). Absent: not recorded. */
   recordMcpServerStates?(servers: Record<string, McpServerSeen>): boolean;

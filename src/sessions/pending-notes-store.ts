@@ -5,7 +5,12 @@ import { deleteMeta, digestOf, metaValue, setMeta } from "../db/legacy.js";
 import { fsyncDirQuietly, isEnoent, writeJsonAtomicSync } from "../fs-utils.js";
 import { log } from "../logger.js";
 import { fileTimestamp } from "./transcript-names.js";
-import type { PendingNotesFile } from "./store-support.js";
+
+/** The pre-SQLite notes file, and what a rollback export writes. */
+interface PendingNotesFile {
+  version: 1;
+  notes: Record<string, string[]>;
+}
 
 /** The pre-SQLite file, in the sessions directory. Imported once, then renamed. */
 export const LEGACY_PENDING_NOTES_FILENAME = "_pending_notes.json";

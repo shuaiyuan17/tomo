@@ -6,6 +6,7 @@ import { RECALL_SCAN_BUDGET, type RecallScanBudget, type TranscriptRecall, type 
 import { RECALL_MAX_SCORED_CHARS } from "../sessions/recall-score.js";
 import { shortErrorMessage } from "../error-text.js";
 import { isGroupSessionKey } from "../sessions/keys.js";
+import type { SessionStore } from "../sessions/store.js";
 
 /** Per-message excerpt cap, so one giant transcript entry cannot flood the
  *  tool result. */
@@ -394,6 +395,24 @@ export function groupRecallSourcesOf(entries: readonly { channelKey: string; cha
     if (!titles.has(key) || entry.chatTitle) titles.set(key, entry.chatTitle ?? titles.get(key));
   }
   return [...titles].map(([key, title]) => ({ key, ...(title ? { title } : {}) }));
+}
+
+/**
+ * Recall bound to one session's own transcript, and the group chats a
+ * `scope: "all"` search reads, from a session store: the registry gives the
+ * groups (no transcript is listed or sized to find them), and anything that is
+ * not a group key reads nothing as one.
+ */
+export function storeRecallSource(
+  store: Pick<SessionStore, "searchTranscript" | "recallTranscript" | "listAllSessions">,
+  key: string,
+): Pick<RecallToolDeps, "search" | "recall"> & Pick<RecallScopeAllDeps, "groups" | "recallGroup"> {
+  return {
+    search: (opts) => store.searchTranscript(key, opts),
+    recall: (opts) => store.recallTranscript(key, opts),
+    groups: () => groupRecallSourcesOf(store.listAllSessions()),
+    recallGroup: (groupKey, opts) => (isGroupSessionKey(groupKey) ? store.recallTranscript(groupKey, opts) : { hits: [], matched: 0, scanned: 0 }),
+  };
 }
 
 /** The phrasings of one call: `queries` then `query`, trimmed, without blanks or repeats. */

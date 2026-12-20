@@ -23,7 +23,7 @@ export const RECHECK_TOOL_NAMES = [...MEMORY_READ_TOOL_NAMES, "recall_conversati
 /** Private reach, nothing writable. */
 export const VERIFY_MEMORY_ACCESS: MemoryAccess = { privateBarred: false, canWrite: false, canWriteCore: false };
 
-/** The daemon binds it through the Agent, the CLI to a read-only store. */
+/** `storeRecallSource` on the daemon's session store, or on the CLI's read-only one. */
 export interface VerifyRecallSource {
   search(opts: RecallSearchOpts): SessionMessage[];
   recall(opts: RecallScoredOpts): TranscriptRecall;

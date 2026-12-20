@@ -324,9 +324,9 @@ describe("scope all: refused on every turn a group can read", () => {
   it("the group-side read never opens a session that is not a group", async () => {
     const { agent } = await setup();
     const opts = { queries: [DM_PHRASE], fromTime: 0, limit: 20 };
-    expect(agent.recallSessionTranscript(OWNER_DM, opts).hits).toHaveLength(1);
-    expect(agent.recallGroupTranscript(OWNER_DM, opts).hits).toEqual([]);
-    expect(agent.groupRecallSources().map((g) => g.key)).toEqual([GROUP]);
+    expect(agent.recallSource(OWNER_DM).recall(opts).hits).toHaveLength(1);
+    expect(agent.recallSource(OWNER_DM).recallGroup(OWNER_DM, opts).hits).toEqual([]);
+    expect(agent.recallSource(OWNER_DM).groups().map((g) => g.key)).toEqual([GROUP]);
   });
 
   it("a sub-session has no recall tool at all", () => {

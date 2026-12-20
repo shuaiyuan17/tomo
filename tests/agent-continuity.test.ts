@@ -147,14 +147,14 @@ describe("continuity delivery", () => {
     await agent.handleContinuity("System: Free time.");
 
     expect(tg.sent).toHaveLength(0);
-    expect(agent.searchSessionTranscript("dm:shuai", { query: "flight check-in" })).toHaveLength(0);
+    expect(agent.recallSource("dm:shuai").search({ query: "flight check-in" })).toHaveLength(0);
 
     // The same thought, sent the way a heartbeat is supposed to send it.
     const result = await agent.sendToSession("shuai", "Your flight check-in opens in an hour.");
     expect(result.ok).toBe(true);
     expect(tg.sent.map((m) => m.text)).toEqual(["Your flight check-in opens in an hour."]);
 
-    const recorded = agent.searchSessionTranscript("dm:shuai", { query: "flight check-in" });
+    const recorded = agent.recallSource("dm:shuai").search({ query: "flight check-in" });
     expect(recorded).toHaveLength(1);
     expect(recorded[0].role).toBe("assistant");
     expect(recorded[0].channel).toBe("telegram");

@@ -174,10 +174,10 @@ describe("send_message direct mode", () => {
     ]);
     // The send is recorded on dm:shuai — the session recall_conversation is
     // bound to — not a parallel telegram:12345 transcript.
-    const recorded = agent.searchSessionTranscript("dm:shuai", { query: "distinctive marker" });
+    const recorded = agent.recallSource("dm:shuai").search({ query: "distinctive marker" });
     expect(recorded).toHaveLength(1);
     expect(recorded[0].content).toBe("[proactive] distinctive marker");
-    expect(agent.searchSessionTranscript("telegram:12345", { query: "distinctive marker" })).toHaveLength(0);
+    expect(agent.recallSource("telegram:12345").search({ query: "distinctive marker" })).toHaveLength(0);
 
     await agent.stop();
   });

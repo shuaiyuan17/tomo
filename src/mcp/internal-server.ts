@@ -189,9 +189,10 @@ function sessionPeopleTools({ agent, key: callerSessionKey, isOwnAudience, fullA
 
 /** Only the caller's own transcript; during a summon it is the owner's private history, so recall refuses that turn. */
 function sessionRecallTools({ agent, key: callerSessionKey, ownerSession, isOwnAudience }: CallerScope): RuntimeTool[] {
+  const source = () => agent.recallSource(callerSessionKey);
   return buildRecallTools({
-    search: (opts) => agent.searchSessionTranscript(callerSessionKey, opts),
-    recall: (opts) => agent.recallSessionTranscript(callerSessionKey, opts),
+    search: (opts) => source().search(opts),
+    recall: (opts) => source().recall(opts),
     // Counted so the share of searches that find nothing can be watched
     // (tomo_recall_searches_total). The outcome only: never the query.
     onSearch: ({ matched, stopped }) => watchBus.publish({
@@ -203,8 +204,8 @@ function sessionRecallTools({ agent, key: callerSessionKey, ownerSession, isOwnA
     ...(ownerSession ? {
       scopeAll: {
         allowed: () => agent.canRecallGroupChats(callerSessionKey),
-        groups: () => agent.groupRecallSources(),
-        recallGroup: (key: string, opts: Parameters<Agent["recallGroupTranscript"]>[1]) => agent.recallGroupTranscript(key, opts),
+        groups: () => source().groups(),
+        recallGroup: (key, opts) => source().recallGroup(key, opts),
       },
     } : {}),
   });

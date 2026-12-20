@@ -2,8 +2,7 @@ import { ownerT, type OwnerText } from "./i18n/index.js";
 import type { Channel, MessageReaction } from "./channels/types.js";
 import type { CompactReservation } from "./lcm/background-gate.js";
 import { config, RESTART_REASON_FILE } from "./config.js";
-import type { TranscriptRecall } from "./sessions/transcript-search.js";
-import { groupRecallSourcesOf, type RecallGroupSource } from "./mcp/recall-tools.js";
+import { storeRecallSource } from "./mcp/recall-tools.js";
 import { buildTomoInternalTools, createTomoInternalMcpServer, ownerTaskToolCatalog } from "./mcp/internal-server.js";
 import type { SessionMessage } from "./sessions/types.js";
 import { isGroupSessionKey } from "./sessions/keys.js";
@@ -276,25 +275,6 @@ export class Agent extends AgentParts {
     return this.proactive.listSessionCatalog();
   }
 
-  /** Transcript recall for the internal MCP server (recall_conversation).
-   *  Callers pass the session key the server instance was bound to: the
-   *  tool can only read its own session's history. */
-  searchSessionTranscript(
-    sessionKey: string,
-    opts: { query?: string; fromTime?: number; toTime?: number; limit?: number },
-  ): SessionMessage[] {
-    return this.sessions.searchTranscript(sessionKey, opts);
-  }
-
-  /** Scored transcript recall (recall_conversation with a query), bound to
-   *  the caller's session key like `searchSessionTranscript`. */
-  recallSessionTranscript(
-    sessionKey: string,
-    opts: { queries: string[]; fromTime?: number; toTime?: number; limit?: number; budget?: { maxMs: number; maxBytes: number } },
-  ): TranscriptRecall {
-    return this.sessions.recallTranscript(sessionKey, opts);
-  }
-
   /**
    * May the turn search group chats too (recall_conversation `scope: "all"`)?
    * Only the owner's own private turn on their DM, by the same reading as
@@ -306,22 +286,9 @@ export class Agent extends AgentParts {
     return this.liveSessionManager.hasSharedPrompt(sessionKey) === false;
   }
 
-  /** The group chats a `scope: "all"` recall reads: every group session the
-   *  registry knows, once each, with its latest chat title. From the session
-   *  registry (re-read only when its file changed), not the transcripts: no
-   *  transcript is listed or sized to find the groups. */
-  groupRecallSources(): RecallGroupSource[] {
-    return groupRecallSourcesOf(this.sessions.listAllSessions());
-  }
-
-  /** Scored recall of one group's transcript, for a `scope: "all"` search.
-   *  Anything that is not a group session key reads nothing. */
-  recallGroupTranscript(
-    groupKey: string,
-    opts: { queries: string[]; fromTime?: number; toTime?: number; limit?: number; budget?: { maxMs: number; maxBytes: number } },
-  ): TranscriptRecall {
-    if (!isGroupSessionKey(groupKey)) return { hits: [], matched: 0, scanned: 0 };
-    return this.sessions.recallTranscript(groupKey, opts);
+  /** Recall over a session's transcript and the group chats, from the daemon's session store (the memory check). */
+  recallSource(sessionKey: string): ReturnType<typeof storeRecallSource> {
+    return storeRecallSource(this.sessions, sessionKey);
   }
 
   /**

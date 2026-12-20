@@ -200,38 +200,6 @@ function deviceOfNearest(path: string): string | null {
   }
 }
 
-// Each local backup is a full copy (no dedupe) of a multi-gigabyte tree, and
-// local backups are one of three legs (local, iCloud, R2), so a week of local
-// history is enough. Override with TOMO_BACKUP_RETENTION_DAYS.
-export const DEFAULT_RETENTION_DAYS = 7;
-/** Ten years. Past this a value is a typo or a units mix-up, not a policy. */
-export const MAX_RETENTION_DAYS = 3650;
-
-/**
- * Resolve the retention window from `TOMO_BACKUP_RETENTION_DAYS`.
- *
- * Anything not a finite value in [1, MAX_RETENTION_DAYS] falls back to the
- * default and says so, including an empty string (how a shell profile most
- * often "unsets" a variable). A non-number such as `"7d"` would make the
- * cutoff NaN and silently stop pruning; `0` or less would delete every
- * backup, the one just made included; a huge value disables pruning as
- * thoroughly as NaN.
- */
-export function resolveRetentionDays(raw: string | undefined): number {
-  if (raw === undefined) return DEFAULT_RETENTION_DAYS;
-  const parsed = Number(raw);
-  if (raw.trim() === "" || !Number.isFinite(parsed) || parsed < 1 || parsed > MAX_RETENTION_DAYS) {
-    console.warn(
-      `Ignoring TOMO_BACKUP_RETENTION_DAYS=${JSON.stringify(raw)} `
-      + `(expected a number of days between 1 and ${MAX_RETENTION_DAYS}); using ${DEFAULT_RETENTION_DAYS}.`,
-    );
-    return DEFAULT_RETENTION_DAYS;
-  }
-  return parsed;
-}
-
-const RETENTION_DAYS = resolveRetentionDays(process.env.TOMO_BACKUP_RETENTION_DAYS);
-
 function timestamp(): string {
   const now = new Date();
   const pad = (n: number) => String(n).padStart(2, "0");
@@ -485,7 +453,7 @@ function listBackups(backupsDir: string): { name: string; path: string; date: Da
 }
 
 function pruneOldBackups(backupsDir: string): number {
-  const cutoff = Date.now() - RETENTION_DAYS * 86_400_000;
+  const cutoff = Date.now() - config.backup.retentionDays * 86_400_000;
   const backups = listBackups(backupsDir);
   let removed = 0;
   for (const b of backups) {
@@ -717,7 +685,7 @@ backupCommand
     const size = dirSize(dest);
     console.log(`\nBackup complete: ${formatBytes(size)}`);
     if (pruned > 0) {
-      console.log(`Pruned ${pruned} backup(s) older than ${RETENTION_DAYS} days.`);
+      console.log(`Pruned ${pruned} backup(s) older than ${config.backup.retentionDays} days.`);
     }
   });
 

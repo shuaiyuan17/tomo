@@ -1176,19 +1176,19 @@ describe("empty-string env overrides", () => {
 describe("backup", () => {
   it("defaults to no directory and no error", async () => {
     const { config, configIssues } = await load({});
-    expect(config.backup).toEqual({ dir: null, error: null });
+    expect(config.backup).toEqual({ dir: null, error: null, retentionDays: 7 });
     expect(configIssues).toEqual([]);
   });
 
   it("expands ~ in backup.dir", async () => {
     const { config, configIssues } = await load({ backup: { dir: "~/elsewhere/backups" } });
-    expect(config.backup).toEqual({ dir: join(currentHome(), "elsewhere", "backups"), error: null });
+    expect(config.backup).toEqual({ dir: join(currentHome(), "elsewhere", "backups"), error: null, retentionDays: 7 });
     expect(configIssues).toEqual([]);
   });
 
   it("keeps an absolute backup.dir as is", async () => {
     const { config } = await load({ backup: { dir: "/mnt/disk/backups" } });
-    expect(config.backup).toEqual({ dir: "/mnt/disk/backups", error: null });
+    expect(config.backup).toEqual({ dir: "/mnt/disk/backups", error: null, retentionDays: 7 });
   });
 
   it("does not let a config.json that cannot be read stand for an unset backup.dir", async () => {
@@ -1260,6 +1260,36 @@ describe("backup", () => {
     expect(config.backup.dir).toBeNull();
     expect(config.backup.error).toMatch(/^backup/);
     expect(configIssues.join("\n")).toContain("backup");
+  });
+
+  it.each<[string, Record<string, unknown> | undefined, Record<string, string>, number]>([
+    ["from TOMO_BACKUP_RETENTION_DAYS", undefined, { TOMO_BACKUP_RETENTION_DAYS: "14" }, 14],
+    ["from backup.retentionDays", { backup: { retentionDays: 30 } }, {}, 30],
+    ["with the variable over the file", { backup: { retentionDays: 30 } }, { TOMO_BACKUP_RETENTION_DAYS: "3" }, 3],
+    ["at either bound", undefined, { TOMO_BACKUP_RETENTION_DAYS: "3650" }, 3650],
+    // `export TOMO_BACKUP_RETENTION_DAYS=` is how a shell profile most often unsets it.
+    ["unset by a blank variable", undefined, { TOMO_BACKUP_RETENTION_DAYS: "" }, 7],
+  ])("takes the retention window %s", async (_title, file, env, days) => {
+    const { config, configIssues } = await load(file, env);
+    expect(config.backup.retentionDays).toBe(days);
+    expect(configIssues).toEqual([]);
+  });
+
+  it.each([
+    // Number("7d") is NaN: every `date < NaN` is false, so nothing would ever be pruned.
+    ["a typo with a unit", "7d"],
+    ["words", "a week"],
+    // 0 puts the cutoff at now; the backup just made is minute-granular and so older.
+    ["zero, which would delete the backup it just made", "0"],
+    ["negative", "-1"],
+    // A units mix-up or a stray zero stops pruning as silently as NaN.
+    ["past any plausible policy", "3651"],
+    ["a week in milliseconds", "604800000"],
+  ])("refuses %s (%j) as a config issue and keeps the default", async (_title, raw) => {
+    const { config, configIssues } = await load(undefined, { TOMO_BACKUP_RETENTION_DAYS: raw });
+    expect(config.backup).toEqual({ dir: null, error: null, retentionDays: 7 });
+    expect(configIssues).toHaveLength(1);
+    expect(configIssues[0]).toContain("TOMO_BACKUP_RETENTION_DAYS");
   });
 });
 

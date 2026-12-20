@@ -59,7 +59,20 @@ export interface BackupConfig {
    *  the disk the setting keeps it off, so `tomo backup` refuses
    *  (src/cli/backup.ts). */
   error: string | null;
+  /** Days of local backups `tomo backup create` keeps (`backup.retentionDays`,
+   *  TOMO_BACKUP_RETENTION_DAYS). Default 7: each is a full copy, and the local
+   *  one is one leg of three. */
+  retentionDays: number;
 }
+
+const DEFAULT_BACKUP_RETENTION_DAYS = 7;
+
+/**
+ * At least a day: 0 would prune the backup just made (its name is
+ * minute-granular, so older than now). At most ten years: past that a value
+ * is a units mix-up (a week in milliseconds), and pruning silently stops.
+ */
+const retentionDaysSchema = z.coerce.number().finite().min(1, "expected at least 1 (day)").max(3650, "expected at most 3650 (days)");
 
 /**
  * Validate the metrics block field by field.
@@ -135,19 +148,25 @@ const backupDirSchema = z.string().trim().min(1, "expected a non-empty path").re
 );
 
 export function parseBackupConfig(raw: unknown, fileProblems: readonly string[]): BackupConfig {
-  // An unreadable config.json says nothing about whether `backup.dir` was set,
-  // and the default could be the disk the setting keeps the archive off.
-  if (fileProblems.length > 0) return { dir: null, error: fileProblems.join("; ") };
   const before = issues.length;
   const entry = block("backup", raw);
   const dirRaw = validated("backup.dir", backupDirSchema, entry.dir, null);
   // `validated` falls back to the default directory, the one outcome to avoid
   // here, so the problem is also carried on the value for `tomo backup`.
-  const error = issues.length > before ? issues.slice(before).join("; ") : null;
-  if (error) return { dir: null, error };
-  if (dirRaw === null) return { dir: null, error: null };
+  const dirIssues = issues.slice(before);
+  const retentionDays = validated(
+    "backup.retentionDays (TOMO_BACKUP_RETENTION_DAYS)",
+    retentionDaysSchema,
+    envVar("TOMO_BACKUP_RETENTION_DAYS") ?? entry.retentionDays,
+    DEFAULT_BACKUP_RETENTION_DAYS,
+  );
+  // An unreadable config.json says nothing about whether `backup.dir` was set,
+  // and the default could be the disk the setting keeps the archive off.
+  const problems = fileProblems.length > 0 ? fileProblems : dirIssues;
+  if (problems.length > 0) return { dir: null, error: problems.join("; "), retentionDays };
+  if (dirRaw === null) return { dir: null, error: null, retentionDays };
   // `~` only. Not expandUserPath: its `$VAR` expansion turns an unset
   // variable into "", so `~/$DISK/backups` could quietly become a directory
   // on the home disk.
-  return { dir: expandTilde(dirRaw, HOME), error: null };
+  return { dir: expandTilde(dirRaw, HOME), error: null, retentionDays };
 }

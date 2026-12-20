@@ -13,19 +13,10 @@ declare module "i18next" {
 }
 
 declare const ownerTextBrand: unique symbol;
-/**
- * Text Tomo itself writes to a person (a command reply, an owner notice, the
- * permission DM), already in their language. The owner-facing outlets take
- * this type and nothing else, so a fixed English string cannot reach them
- * without going through a catalog: build one with {@link ownerT}, or say
- * explicitly that the text is not ours to translate with {@link raw}.
- */
+/** The only type owner-facing outlets take, so fixed English cannot reach them except through {@link ownerT} or an explicit {@link raw}. */
 export type OwnerText = string & { readonly [ownerTextBrand]: true };
 
-/**
- * Text passed through unchanged: model output, a file name, an error message
- * from a library, a value the person typed. Never wrap fixed copy in it.
- */
+/** Model output, names, library errors, typed values. Never fixed copy. */
 export function raw(text: string): OwnerText {
   return text as OwnerText;
 }
@@ -35,14 +26,7 @@ export function joinText(parts: readonly OwnerText[], separator = "\n"): OwnerTe
   return parts.join(separator) as OwnerText;
 }
 
-/**
- * The daemon's i18next instance. No current language lives on it: every
- * message picks its locale explicitly through {@link ownerT}, so one
- * conversation's language can never leak into another's. Text written for
- * the model (system prompt, tomo-event blocks, heartbeat prompts, tool
- * descriptions) stays English and never goes through here; so do logs and
- * the CLI.
- */
+/** No current language: every message picks its locale, so one conversation's language never leaks into another's. */
 const i18n = i18next.createInstance();
 void i18n.init({
   fallbackLng: DEFAULT_LOCALE,
@@ -66,22 +50,13 @@ export function ownerLocale(): Locale {
 /** A translator for one namespace in one locale. Keys are checked against the English catalog by tsc. */
 export type OwnerT<NS extends ServerNamespace> = (key: ParseKeys<NS>, options?: TOptions) => OwnerText;
 
-/**
- * Translate keys of `ns` into `locale` (default: {@link ownerLocale}, read
- * now, so a test or a future reload sees the current setting). Numbers and
- * dates go through the built-in `{{value, number}}` / `{{value, datetime}}`
- * / `{{value, relativetime}}` formatters, which are `Intl` underneath.
- */
+/** `locale` read now by default. Numbers and dates via the `Intl`-backed formatters. */
 export function ownerT<NS extends ServerNamespace>(ns: NS, locale: Locale = ownerLocale()): OwnerT<NS> {
   const fixed = i18n.getFixedT(locale, ns) as unknown as (key: string, options?: TOptions) => string;
   return (key, options) => fixed(key as string, options) as OwnerText;
 }
 
-/**
- * The locale to hand `Intl` for dates and numbers: config `locale` when it
- * is set, else undefined (the system's own default). Text falls back to
- * English instead: {@link ownerLocale}.
- */
+/** Config `locale`, else the system default; text falls back to English instead. */
 export function formatLocale(): Locale | undefined {
   return config.locale ?? undefined;
 }

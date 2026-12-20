@@ -7,7 +7,7 @@ vi.mock("../src/logger.js", async () => (await import("./helpers/agent-mocks.js"
 
 const { Agent, MockChannel, installAgentTestHooks, resetConfig } = await import("./helpers/agent-harness.js");
 const { NoChannelStartedError } = await import("../src/agent/channel-starter.js");
-const { ChannelStartRetrying } = await import("../src/channels/types.js");
+const { ChannelStartRetrying, markNothingSent } = await import("../src/channels/types.js");
 type OwnerNotify = import("../src/channels/types.js").OwnerNotify;
 type ChannelHealth = import("../src/startup-report.js").ChannelHealth;
 
@@ -68,6 +68,38 @@ describe("owner notices when a channel could not start", () => {
     await expect(agent.notifyOwner("hello" as never)).resolves.toBe(true);
     await agent.sendNotification("again" as never);
     expect(imessage.sent.map((m) => m.chatId)).toEqual(["alex@example.com", "alex@example.com"]);
+    await agent.stop();
+  });
+});
+
+describe("an owner notice its first chat refuses", () => {
+  class RefusingChannel extends MockChannel {
+    constructor(name: string, private readonly error: Error) { super(name); }
+    override async send(): Promise<undefined> { throw this.error; }
+  }
+
+  it("goes to the owner's next chat when the refusal proves nothing was sent", async () => {
+    resetConfig({ owner: { name: "alex", telegram: ["111"], imessage: ["alex@example.com"] } });
+    const agent = new Agent();
+    agent.addChannel(new RefusingChannel("telegram", markNothingSent(new Error("401: Unauthorized"))));
+    const imessage = new MockChannel("imessage");
+    agent.addChannel(imessage);
+    await agent.start();
+    await expect(agent.notifyOwner("hello" as never)).resolves.toBe(true);
+    expect(imessage.sent.map((m) => m.chatId)).toEqual(["alex@example.com"]);
+    await agent.stop();
+  });
+
+  // A send that may have arrived is not sent again elsewhere.
+  it("is not sent twice when the failure leaves it unknown whether it arrived", async () => {
+    resetConfig({ owner: { name: "alex", telegram: ["111"], imessage: ["alex@example.com"] } });
+    const agent = new Agent();
+    agent.addChannel(new RefusingChannel("telegram", new Error("socket hang up")));
+    const imessage = new MockChannel("imessage");
+    agent.addChannel(imessage);
+    await agent.start();
+    await expect(agent.notifyOwner("hello" as never)).rejects.toThrow("socket hang up");
+    expect(imessage.sent).toEqual([]);
     await agent.stop();
   });
 });

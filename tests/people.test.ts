@@ -20,7 +20,7 @@ import {
 } from "../src/people.js";
 import { normalizeImessageHandle } from "../src/sessions/keys.js";
 import { log } from "../src/logger.js";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 
@@ -279,6 +279,20 @@ describe("people store", () => {
       expect(autoBindHandle("telegram", "42", "Secret Friend", dirs)).toBeUndefined();
       const publicOnly = loadPeople({ includePrivate: false, dirs });
       expect(publicOnly[0].handles).toEqual({});
+    });
+  });
+
+  describe.runIf(process.getuid?.() !== 0)("autoBindHandle over private records it cannot read", () => {
+    it("binds nothing while the private directory cannot be listed", () => {
+      writePerson(dirs.privateDir, "secret.md", `---\nname: Secret Friend\ntelegram: 42\n---\n`);
+      writePerson(dirs.publicDir, "impostor.md", `---\nname: Secret Friend\n---\n`);
+      chmodSync(dirs.privateDir, 0o000);
+      try {
+        expect(autoBindHandle("telegram", "42", "Secret Friend", dirs)).toBeUndefined();
+      } finally {
+        chmodSync(dirs.privateDir, 0o755);
+      }
+      expect(loadPeople({ includePrivate: false, dirs })[0].handles).toEqual({});
     });
   });
 

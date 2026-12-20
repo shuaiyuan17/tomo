@@ -549,7 +549,8 @@ export function autoBindHandle(
 ): PersonRecord | undefined {
   try {
     if (!(HANDLE_CHANNELS as readonly string[]).includes(channel)) return undefined;
-    const all = loadPeople({ includePrivate: true, dirs });
+    // Strict: a record that cannot be read may hold this handle already.
+    const all = loadPeople({ includePrivate: true, dirs, strict: true });
     if (findPersonByHandle(all, channel, senderId)) return undefined;
     const person = findPersonByDisplayName(all.filter((p) => !p.isPrivate), senderName);
     if (!person || person.handles[channel]) return undefined;

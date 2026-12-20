@@ -246,8 +246,9 @@ function ownerEntry(lockPath: string): { name: string; owner: LockOwner | null }
   } catch {
     return null;
   }
-  if (names.length !== 1) return null;
-  return { name: names[0], owner: readOwner(join(lockPath, names[0])) };
+  const [name, ...others] = names;
+  if (name === undefined || others.length > 0) return null;
+  return { name, owner: readOwner(join(lockPath, name)) };
 }
 
 function readOwner(file: string): LockOwner | null {

@@ -216,12 +216,12 @@ export function takePendingRestartRequest(
   requestDir: string = DEFAULT_REQUEST_DIR,
   onDiscard?: OnRestartRequestDiscard,
 ): RestartRequest | null {
-  const claimed = claimForSession(sessionKey, requestDir, onDiscard);
-  if (claimed.length === 0) return null;
-  for (const extra of claimed.slice(1)) {
+  const [taken, ...extras] = claimForSession(sessionKey, requestDir, onDiscard);
+  if (taken === undefined) return null;
+  for (const extra of extras) {
     onDiscard?.({ path: extra.path, reason: "superseded", request: extra.request });
   }
-  return claimed[0].request;
+  return taken.request;
 }
 
 /**
@@ -392,7 +392,7 @@ export function consumeRestartRequestFromToolResult(
   const id = text
     .slice(markerIndex + RESTART_REQUEST_MARKER.length)
     .split(/\s/, 1)[0];
-  if (!REQUEST_ID_RE.test(id)) return null;
+  if (id === undefined || !REQUEST_ID_RE.test(id)) return null;
 
   const path = requestPath(id, requestDir);
   let raw: string;

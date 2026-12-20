@@ -181,16 +181,17 @@ export function resolveOwner(input: {
     issues.push(`owner: ${detail}`);
   }
 
-  if (input.identities.length === 1) {
-    return { owner: ownerFromIdentity(input.identities[0]), source: "identity", notices, issues };
+  const [firstIdentity, ...laterIdentities] = input.identities;
+  if (firstIdentity && laterIdentities.length === 0) {
+    return { owner: ownerFromIdentity(firstIdentity), source: "identity", notices, issues };
   }
 
-  if (input.identities.length > 1) {
+  if (firstIdentity) {
     const wanted = input.webOwnerIdentity?.toLowerCase();
     const named = wanted !== undefined
       ? input.identities.find((id) => id.name.toLowerCase() === wanted)
       : undefined;
-    const picked = named ?? input.identities[0];
+    const picked = named ?? firstIdentity;
     const others = input.identities.filter((id) => id !== picked).map((id) => id.name);
     notices.push({
       level: "warn",
@@ -208,8 +209,9 @@ export function resolveOwner(input: {
       if (isDmAllowlistEntry(channel, id)) dmEntries.push({ channel, id });
     }
   }
-  if (dmEntries.length === 1) {
-    const [{ channel, id }] = dmEntries;
+  const [onlyDmEntry, ...moreDmEntries] = dmEntries;
+  if (onlyDmEntry && moreDmEntries.length === 0) {
+    const { channel, id } = onlyDmEntry;
     notices.push({
       level: "warn",
       message:

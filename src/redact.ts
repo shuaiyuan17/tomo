@@ -91,7 +91,8 @@ export function isSecretFieldName(name: string): boolean {
   if (segments.some((word) => SECRET_WORDS.includes(word))) return true;
   // `key` only counts when something in front of it says which kind.
   const keyAt = segments.lastIndexOf("key");
-  if (keyAt > 0 && SECRET_KEY_QUALIFIERS.includes(segments[keyAt - 1])) return true;
+  const qualifier = keyAt > 0 ? segments[keyAt - 1] : undefined;
+  if (qualifier !== undefined && SECRET_KEY_QUALIFIERS.includes(qualifier)) return true;
   // `apikey` written as one word survives the split as one segment, which the
   // SECRET_WORDS check above already caught; this covers `apikeys`.
   return segments.includes("apikeys");

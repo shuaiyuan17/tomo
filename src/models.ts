@@ -66,8 +66,8 @@ export const PICKER_MODELS: ReadonlyArray<{ id: string; label: string; hint: str
  * (`claude-sonnet-5[1m]`) keep it.
  */
 export function normalizeModelId(model: string): string {
-  const match = /^(.*)\[1m\]$/i.exec(model);
-  return match && NATIVE_1M_MODELS.has(match[1]) ? match[1] : model;
+  const [, untagged] = /^(.*)\[1m\]$/i.exec(model) ?? [];
+  return untagged !== undefined && NATIVE_1M_MODELS.has(untagged) ? untagged : model;
 }
 
 /**

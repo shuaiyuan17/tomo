@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -228,6 +228,9 @@ describe("the record", () => {
     expect(open().audiencesOf(DM, "o2")).toEqual([MIXED_AUDIENCE_KEY]);
     chmodSync(path, 0);
     expect(open().audiencesOf(DM, "o3")).toEqual([MIXED_AUDIENCE_KEY]);
+    // The unreadable file is moved aside as it is, not written over by the next record.
+    const aside = readdirSync(join(dir, "data")).filter((f) => f.includes(".broken-")).map((f) => statSync(join(dir, "data", f)).mode & 0o777);
+    expect(aside).toContain(0);
   });
 
   it("a group that is the owner's equal has nothing to keep", () => {

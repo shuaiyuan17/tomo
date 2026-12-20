@@ -388,7 +388,24 @@ export type ChannelFaultNotice =
   /** imsg kept refusing with -32004 and its restarts for the window ran out. */
   | { kind: "imsgLaneBlocked"; restarts: number; windowMs: number }
   /** One iMessage kept failing to be handled and was skipped, so the ones after it get through. */
-  | { kind: "imsgMessageSkipped"; sender: string; at: number };
+  | { kind: "imsgMessageSkipped"; sender: string; at: number }
+  /** Telegram did not answer at start, and still does not: the channel keeps trying. */
+  | { kind: "telegramUnreachable" }
+  /** Telegram refused the bot token while polling (revoked): the channel keeps trying, but only a new token helps. */
+  | { kind: "telegramTokenRefused" };
+
+/**
+ * Thrown by {@link Channel.start} when the channel could not come up for a
+ * passing reason (the network is down, the provider is busy) and keeps trying
+ * by itself, on a timer that closeIngestion() clears. The channel stays
+ * loaded; `recovered` resolves once it is up.
+ */
+export class ChannelStartRetrying extends Error {
+  constructor(message: string, readonly recovered: Promise<void>) {
+    super(message);
+    this.name = "ChannelStartRetrying";
+  }
+}
 
 /** The owner-notice path a channel is handed; resolves false when nothing was delivered. */
 export type OwnerNotify = (notice: ChannelFaultNotice) => Promise<boolean>;
@@ -523,11 +540,19 @@ export interface Channel {
   /** Returns a stop function. */
   startTyping(chatId: string): StopTyping;
 
+  /**
+   * Rejects with {@link ChannelStartRetrying} when the channel could not come
+   * up for a passing reason and keeps trying by itself.
+   */
   start(): Promise<void>;
 
+  /** False while such a start is still retrying: nothing can be sent through it yet. */
+  reachable?(): boolean;
+
   /**
-   * Shut the inbound door. Synchronous and I/O-free by contract: it may only
-   * flip an in-memory flag and clear timers. The Agent calls it on every
+   * Shut the inbound door. Synchronous by contract, and it waits on nothing:
+   * it flips an in-memory flag, clears timers, and may begin a stop that
+   * teardown() awaits (Telegram's polling). The Agent calls it on every
    * channel first, so "no new work can enter" holds for the whole fleet in one
    * turn of the event loop, with nothing that can stall or reject in between.
    *
@@ -552,7 +577,7 @@ export interface Channel {
   /**
    * Release the physical resources: kill the child process, end the polling
    * connection, close file handles. Slow and fallible (grammY's final
-   * `getUpdates` rides a 500 s client timeout), so it runs last, once the
+   * `getUpdates` rides a 120 s client timeout), so it runs last, once the
    * agent has finished draining: nothing durable may wait behind it, and
    * after it the channel can no longer send.
    */

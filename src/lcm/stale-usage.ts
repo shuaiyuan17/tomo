@@ -1,5 +1,5 @@
 import { closeSync, existsSync, openSync } from "node:fs";
-import { writeFileAtomicSync } from "../fs-utils.js";
+import { refuseIfReplaced, writeFileAtomicSync } from "../fs-utils.js";
 import { getSdkSessionPath } from "../sessions/index.js";
 import { isRawJsonlLine, parseJsonl, reportRawJsonlLines, serializeJsonlRecord } from "../jsonl.js";
 import { log } from "../logger.js";
@@ -7,9 +7,8 @@ import { errorMessage } from "../error-text.js";
 import { computeContextStatsFromEvents } from "./stats.js";
 import {
   drainOldInodeAfterRename,
-  readSinceOffsetFromFd,
+  readLateAppends,
   readWholeFileFromFd,
-  sleepMs,
   type SdkEntry,
   type SdkEvent,
 } from "./transcript-io.js";
@@ -207,29 +206,13 @@ export function capStaleUsageInFile(args: { sdkSessionId: string; sdkSessionsDir
     const snapshot = readWholeFileFromFd(fd);
     const events: SdkEntry[] = parseJsonl<SdkEvent>(snapshot.text, { preserveUnparseable: true });
     reportRawJsonlLines(events, { sessionId: args.sdkSessionId, op: "cap-usage" });
-    const late: SdkEntry[] = [];
-    const seenLateUuids = new Set<string>();
-    let cursor = snapshot.size;
-    let partial = false;
-    for (let pass = 0; pass < 8; pass++) {
-      const r = readSinceOffsetFromFd(fd, cursor);
-      for (const e of r.events) {
-        if (!isRawJsonlLine(e) && e.uuid) {
-          if (seenLateUuids.has(e.uuid)) continue;
-          seenLateUuids.add(e.uuid);
-        }
-        late.push(e);
-      }
-      cursor = r.readUpTo;
-      partial = r.hasPartialTail;
-      if (!partial) break;
-      if (pass < 7) sleepMs(5);
-    }
+    const { late, seenLateUuids, cursor, partial } = readLateAppends(fd, snapshot.size);
     if (partial) return { success: false, capped: 0, error: "Partial SDK write in flight; retry" };
     const all = [...events, ...late];
     const capped = capStaleUsage(all, ceilingsThrough(all, args.overhead));
     if (capped === 0) return { success: true, capped: 0 };
-    writeFileAtomicSync(path, all.map(serializeJsonlRecord).join("\n") + "\n", { fsync: true });
+    // Refused when another rewrite published meanwhile: renaming would undo it.
+    writeFileAtomicSync(path, all.map(serializeJsonlRecord).join("\n") + "\n", { fsync: true, beforeRename: refuseIfReplaced(path, fd) });
     drainOldInodeAfterRename({ sourceFd: fd, startOffset: cursor, path, removedUuids: new Set(), summaryUuid: "", seenLateUuids });
     log.info({ sessionId: args.sdkSessionId, capped, overhead: args.overhead }, "Capped stale usage readings after a forced compaction");
     return { success: true, capped };

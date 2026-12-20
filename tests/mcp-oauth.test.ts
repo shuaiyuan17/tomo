@@ -260,6 +260,29 @@ describe("McpOAuthManager", () => {
     expect(readFileSync(keychainPath, "utf-8")).toBe(keychainContent);
   });
 
+  it("gives up on a provider that never answers, as unreachable", async () => {
+    resetDir();
+    const realTimeout = AbortSignal.timeout.bind(AbortSignal);
+    const timeout = vi.spyOn(AbortSignal, "timeout").mockImplementation(() => realTimeout(20));
+    const errors: string[] = [];
+    const manager = new McpOAuthManager({
+      workspaceDir: TEST_DIR,
+      fetchImpl: (_input, init) => new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener("abort", () => reject(init.signal!.reason as Error));
+      }),
+      onServerAuthError: (_name, err) => { errors.push(err.message); },
+    });
+    const servers = await manager.buildServersWithAuth({
+      github: {
+        server: { type: "http", url: "https://api.githubcopilot.com/mcp/" },
+        oauth: { authorizationServer: "https://auth.example", clientId: "client-123", scopes: [], tokenStoreKey: "github" },
+      },
+    }, async () => {});
+    expect(servers).toEqual({});
+    expect(errors).toEqual(["MCP OAuth: the provider could not be reached or is having trouble"]);
+    expect(timeout).toHaveBeenCalledWith(30_000);
+  }, 5_000);
+
   it("does not read keychain.json as an OAuth store", async () => {
     resetDir();
     const secretsDir = join(TEST_DIR, "secrets");

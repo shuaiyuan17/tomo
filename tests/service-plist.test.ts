@@ -39,6 +39,16 @@ describe("LaunchAgent respawn throttle", () => {
   });
 });
 
+describe("LaunchAgent process group", () => {
+  // When Tomo exits, crashed or killed, launchd kills what is left of its
+  // process group: the imsg child, Claude CLI sessions, stdio MCP servers.
+  // Nothing else reaps them; with AbandonProcessGroup they would outlive it.
+  it("leaves AbandonProcessGroup unset, so launchd reaps Tomo's children", () => {
+    expect(parsePlist(buildPlist())).not.toHaveProperty("AbandonProcessGroup");
+    expect(buildPlist()).not.toMatch(/<key>AbandonProcessGroup<\/key>/);
+  });
+});
+
 describe("LaunchAgent scheduling priority", () => {
   it("runs the daemon as an interactive process", () => {
     expect(buildPlist()).toMatch(/<key>ProcessType<\/key>\s*<string>Interactive<\/string>/);

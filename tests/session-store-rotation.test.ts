@@ -41,7 +41,7 @@ const env = vi.hoisted(() => {
       failTempWrite: false,
       /** Make appendFileSync onto the rewritten temp file fail. */
       failTempAppend: false,
-      /** Make appendFileSync onto a month archive fail. */
+      /** Make the append onto a month archive fail. */
       failArchiveAppend: false,
     },
   };
@@ -84,6 +84,12 @@ vi.mock("node:fs", async (orig) => {
         (err as NodeJS.ErrnoException).code = env.hooks.failLockOpen;
         throw err;
       }
+      // An archive is appended through an fd opened for append (appendLinesSync).
+      if (env.hooks.failArchiveAppend && typeof path === "string" && path.includes("_archive_") && String(flags).startsWith("a")) {
+        const err = new Error(`EACCES: permission denied, open '${path}'`);
+        (err as NodeJS.ErrnoException).code = "EACCES";
+        throw err;
+      }
       return (actual.openSync as (...a: unknown[]) => number)(path, flags, mode);
     }) as typeof actual.openSync,
     renameSync: ((from: unknown, to: unknown) => {
@@ -99,11 +105,6 @@ vi.mock("node:fs", async (orig) => {
       if (env.hooks.failTempAppend && typeof path === "string" && path.includes(".rotate-tmp")) {
         const err = new Error(`ENOSPC: no space left on device, write '${String(path)}'`);
         (err as NodeJS.ErrnoException).code = "ENOSPC";
-        throw err;
-      }
-      if (env.hooks.failArchiveAppend && typeof path === "string" && path.includes("_archive_")) {
-        const err = new Error(`EACCES: permission denied, open '${String(path)}'`);
-        (err as NodeJS.ErrnoException).code = "EACCES";
         throw err;
       }
       return (actual.appendFileSync as (...a: unknown[]) => unknown)(path, data, opts);

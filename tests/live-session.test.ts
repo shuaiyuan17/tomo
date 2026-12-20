@@ -25,7 +25,7 @@ const mcpRuntime = vi.hoisted(() => ({
   calls: [] as Array<Record<string, unknown>>,
 }));
 
-const interruptState = vi.hoisted(() => ({ calls: 0, fail: false }));
+const interruptState = vi.hoisted(() => ({ calls: 0, fail: false, hang: false }));
 /** The CLI child's exit, as the SDK's asyncDispose waits for it; null: already exited. */
 const exitState = vi.hoisted(() => ({
   gate: null as Promise<void> | null,
@@ -81,7 +81,11 @@ vi.mock("@anthropic-ai/claude-agent-sdk", () => ({
       close: () => { done = true; wake?.(); },
       [Symbol.asyncDispose]: async () => { await exitState.gate; },
       transport: { process: exitState.child },
-      interrupt: async () => { interruptState.calls++; if (interruptState.fail) throw new Error("not connected"); },
+      interrupt: async () => {
+        interruptState.calls++;
+        if (interruptState.fail) throw new Error("not connected");
+        if (interruptState.hang) await new Promise(() => {});
+      },
       getContextUsage: async () => ({ totalTokens: 100, maxTokens: 1000, percentage: 10, categories: [] }),
       getTaskOutput: async (taskId: string) => taskId === "b1" ? { output: "line 1\nline 2", size: 4096 } : { output: 7 },
     };
@@ -109,6 +113,7 @@ const {
   EMPTY_REPLY,
   STEER_MERGED,
   SdkResultError,
+  TurnInterruptedError,
 } = await import("../src/agent/live-session.js");
 const { log } = await import("../src/logger.js");
 type UsageLedgerRow = import("../src/usage/ledger.js").UsageLedgerRow;
@@ -474,6 +479,7 @@ beforeEach(() => {
   mcpRuntime.calls = [];
   interruptState.calls = 0;
   interruptState.fail = false;
+  interruptState.hang = false;
 });
 
 afterEach(() => {
@@ -716,6 +722,32 @@ describe("LiveSession timeouts", () => {
     harness.pushEvent(resultEvent());
     await expect(p).resolves.toBe("done");
     expect(session.isBusy()).toBe(false);
+  });
+
+  it("counts a tool's progress frames as activity only while the call is younger than the window", async () => {
+    vi.useFakeTimers();
+    const { session, harness } = makeSession({ timeoutMs: 1000 });
+    const p = session.send({ text: "call a server that hangs" });
+    const rejected = expect(p).rejects.toThrow("Query timed out after 1 second");
+    await flushMicrotasks();
+    const progress = (elapsedSeconds: number) => harness.pushEvent({
+      type: "tool_progress", tool_use_id: "t1", tool_name: "mcp__slow__call", parent_tool_use_id: null, elapsed_time_seconds: elapsedSeconds, heartbeat: true,
+    });
+    // Young: each frame keeps the turn going.
+    await vi.advanceTimersByTimeAsync(900);
+    progress(0.9);
+    await flushMicrotasks(20);
+    await vi.advanceTimersByTimeAsync(900);
+    expect(session.isAlive()).toBe(true);
+    // A full window old: the frames go on, the clock does not reset.
+    progress(1.8);
+    await flushMicrotasks(20);
+    await vi.advanceTimersByTimeAsync(50);
+    progress(1.85);
+    await flushMicrotasks(20);
+    await vi.advanceTimersByTimeAsync(50);
+    await rejected;
+    expect(session.isAlive()).toBe(false);
   });
 
   it("closes the live session when a promoted steered turn goes inactive", async () => {
@@ -1830,6 +1862,23 @@ describe("LiveSession.stop (owner Stop) and SDK signals", () => {
     await expect(session.stop()).resolves.toBe(false);
     harness.pushEvent(interrupted(harness.uuids[0]));
     await expect(turn).rejects.toBeInstanceOf(SdkResultError);
+  });
+
+  it("a CLI that never takes the stop gets the hard stop, so the owner's Stop returns", async () => {
+    vi.useFakeTimers();
+    const { session } = makeSession();
+    const turn = session.send({ text: "long job" });
+    const failed = expect(turn).rejects.toBeInstanceOf(TurnInterruptedError);
+    await flushMicrotasks();
+    interruptState.hang = true;
+    let answer: boolean | undefined;
+    void session.stop().then((stopped) => { answer = stopped; });
+    await vi.advanceTimersByTimeAsync(4_999);
+    expect(answer).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(answer).toBe(true);
+    await failed;
+    expect(session.isAlive()).toBe(false);
   });
 
   it("only hard account-wide quota windows notify the profile the child used", async () => {

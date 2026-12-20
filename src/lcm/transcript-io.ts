@@ -23,9 +23,9 @@ export interface SdkEvent extends TranscriptEvent {
   type: string;
   message?: {
     role: string;
-    content: any;
+    content: unknown;
   };
-  [key: string]: any;
+  [key: string]: unknown;
 }
 
 /** `readWholeFileFromFd` on a path. Exported for tests only. */
@@ -182,15 +182,31 @@ export function drainOldInodeAfterRename(args: {
   return { appended, partialStillPending };
 }
 
-/** True while `path` still names the inode `fd` was opened on (same dev + ino). */
-export function pathStillOnInode(path: string, fd: number): boolean {
-  try {
-    const opened = fstatSync(fd);
-    const current = statSync(path);
-    return opened.dev === current.dev && opened.ino === current.ino;
-  } catch {
-    return false;
+/**
+ * The lines appended past `cursor` since a snapshot, kept as they are (the
+ * rewrites that change no chain: prune, the usage cap), a uuid only once.
+ * Retries while a line is half-written; `partial`: one still was, and the
+ * rewrite must not rename over it.
+ */
+export function readLateAppends(fd: number, cursor: number): { late: SdkEntry[]; seenLateUuids: Set<string>; cursor: number; partial: boolean } {
+  const late: SdkEntry[] = [];
+  const seenLateUuids = new Set<string>();
+  let partial = false;
+  for (let pass = 0; pass < 8; pass++) {
+    const r = readSinceOffsetFromFd(fd, cursor);
+    for (const e of r.events) {
+      if (!isRawJsonlLine(e) && e.uuid) {
+        if (seenLateUuids.has(e.uuid)) continue;
+        seenLateUuids.add(e.uuid);
+      }
+      late.push(e);
+    }
+    cursor = r.readUpTo;
+    partial = r.hasPartialTail;
+    if (!partial) break;
+    if (pass < 7) sleepMs(5);
   }
+  return { late, seenLateUuids, cursor, partial };
 }
 
 /**

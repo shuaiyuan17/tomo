@@ -1,5 +1,5 @@
 import type { WebUsageProfile } from "../web/protocol.js";
-import { closeSync, fstatSync, openSync, readSync } from "node:fs";
+import { closeSync, fstatSync, openSync, readSync, statSync } from "node:fs";
 import { join } from "node:path";
 import type { SdkSignal } from "../agent/sdk-signals.js";
 import { usageWindows, type UsageResponse } from "../agent/usage.js";
@@ -7,12 +7,15 @@ import { log } from "../logger.js";
 import { appendLineSerial } from "./append.js";
 import { usageDataDir } from "./dir.js";
 import { errorMessage } from "../error-text.js";
-import { isEnoent } from "../fs-utils.js";
+import { isEnoent, writeFileAtomicSync } from "../fs-utils.js";
 
 /** Bump when a line's shape changes incompatibly. */
 const LIMITS_LOG_VERSION = 1;
 /** An unchanged sample is written again at most this often. */
 export const LIMITS_REPEAT_MS = 10 * 60_000;
+/** Past this size the file is cut to its last LIMITS_KEEP_BYTES of whole lines: every reader reads only its tail. */
+const LIMITS_TRIM_BYTES = 4 * 1024 * 1024;
+const LIMITS_KEEP_BYTES = 1024 * 1024;
 
 export type LimitSource = "oauth-usage" | "rate-limit-event" | "profile-usage";
 
@@ -137,9 +140,26 @@ export class LimitsLog {
         if (previous && previous.key === key && now - previous.at < LIMITS_REPEAT_MS) return undefined;
         const sample: LimitSample = { v: LIMITS_LOG_VERSION, ts: new Date(now).toISOString(), source, windows, ...(profiles ? { profiles } : {}) };
         return JSON.stringify(sample);
-      }, () => this.last.set(stream, { key, at: now }));
+      }, () => {
+        this.last.set(stream, { key, at: now });
+        this.trimIfLarge();
+      });
     } catch (err) {
       await this.warn(err);
+    }
+  }
+
+  /**
+   * Runs inside the append chain, so no append of this process lands between
+   * the read and the rename; the daemon is the file's only writer.
+   */
+  private trimIfLarge(): void {
+    try {
+      if (statSync(this.path).size <= LIMITS_TRIM_BYTES) return;
+      const tail = readTail(this.path, LIMITS_KEEP_BYTES);
+      writeFileAtomicSync(this.path, tail.slice(tail.indexOf("\n") + 1));
+    } catch (err) {
+      log.warn({ err: errorMessage(err), path: this.path }, "Could not trim the usage-limit history");
     }
   }
 
@@ -181,14 +201,12 @@ export function readLatestLimitSample(path: string): LimitSample | undefined {
   return fallback;
 }
 
-/** The well-formed samples in the file's tail, newest first. [] for no file; throws when it cannot be read. */
-function readTailSamples(path: string): LimitSample[] {
-  let text: string;
-  let fd: number | undefined;
+/** The last `bytes` of the file (from mid-line, as a rule). Throws like openSync. */
+function readTail(path: string, bytes: number): string {
+  const fd = openSync(path, "r");
   try {
-    fd = openSync(path, "r");
     const size = fstatSync(fd).size;
-    const start = Math.max(0, size - LIMITS_TAIL_BYTES);
+    const start = Math.max(0, size - bytes);
     const buffer = Buffer.alloc(size - start);
     let read = 0;
     while (read < buffer.length) {
@@ -196,12 +214,20 @@ function readTailSamples(path: string): LimitSample[] {
       if (n === 0) break;
       read += n;
     }
-    text = buffer.toString("utf8", 0, read);
+    return buffer.toString("utf8", 0, read);
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/** The well-formed samples in the file's tail, newest first. [] for no file; throws when it cannot be read. */
+function readTailSamples(path: string): LimitSample[] {
+  let text: string;
+  try {
+    text = readTail(path, LIMITS_TAIL_BYTES);
   } catch (err) {
     if (isEnoent(err)) return [];
     throw err;
-  } finally {
-    if (fd !== undefined) closeSync(fd);
   }
   const out: LimitSample[] = [];
   const lines = text.split("\n");

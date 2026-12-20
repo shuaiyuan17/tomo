@@ -213,6 +213,14 @@ async function runLaunchctl(
  *  `tomo stop` gives the daemon. */
 export const LAUNCH_AGENT_EXIT_TIMEOUT_SEC = Math.ceil(DAEMON_STOP_TIMEOUT_MS / 1000);
 
+/**
+ * How long the daemon's shutdown may run before it exits without finishing
+ * (shutdownOnSignal in cli/start.ts): inside launchd's grace period, so the
+ * overrun is recorded and the pid file released before launchd's SIGKILL,
+ * which would do neither.
+ */
+export const SHUTDOWN_DEADLINE_MS = DAEMON_STOP_TIMEOUT_MS - 10_000;
+
 export interface PlistInputs {
   /** The node binary launchd runs. Default: a stable alias of `process.execPath`. */
   nodePath?: string;
@@ -232,6 +240,7 @@ export function buildPlist(inputs: PlistInputs = {}): string {
   const stdoutPath = escapeXml(join(logDir, "launchd.out.log"));
   const stderrPath = escapeXml(join(logDir, "launchd.err.log"));
   const EXIT_TIMEOUT_SEC = LAUNCH_AGENT_EXIT_TIMEOUT_SEC;
+  const SHUTDOWN_DEADLINE_SEC = SHUTDOWN_DEADLINE_MS / 1000;
 
   return `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -270,15 +279,16 @@ export function buildPlist(inputs: PlistInputs = {}): string {
     <key>ThrottleInterval</key>
     <integer>30</integer>
 
-    <!-- How long launchd waits after SIGTERM before SIGKILL. The default is
-         20s and Tomo's graceful shutdown is bounded well above that (~33s:
-         channel drains, a final registry save, the transcript flush), so the
-         default killed the daemon mid-flush on every "launchctl bootout",
-         every "tomo restart" through launchd, and every logout or reboot.
-         Derived from DAEMON_STOP_TIMEOUT_MS, which is the same bound
-         "tomo stop" waits for — the two must not drift apart. -->
+    <!-- How long launchd waits after SIGTERM before SIGKILL (default 20s).
+         Tomo's shutdown drains channels, turns and transcripts, and gives up
+         on its own after ${SHUTDOWN_DEADLINE_SEC}s; launchd's 20s would kill
+         it mid-flush. The same bound "tomo stop" waits for. -->
     <key>ExitTimeOut</key>
     <integer>${EXIT_TIMEOUT_SEC}</integer>
+
+    <!-- No AbandonProcessGroup: when Tomo exits, crashed or killed, launchd
+         kills what is left of its process group (the imsg child, Claude CLI
+         sessions, stdio MCP servers), which nothing else would reap. -->
 
     <!-- Tomo is what answers the owner's messages, so it is scheduled like
          an app in the foreground rather than as a background job: launchd

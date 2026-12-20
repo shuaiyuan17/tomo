@@ -1,5 +1,5 @@
 import { Command } from "commander";
-import { existsSync, mkdirSync, copyFileSync, writeFileSync, readFileSync, readdirSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, copyFileSync, writeFileSync, readFileSync, readdirSync, readlinkSync, statSync } from "node:fs";
 import { join, dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import * as p from "@clack/prompts";
@@ -12,7 +12,9 @@ import { chatDbReadError, checkTelegramToken, telegramPrivateSenders } from "./s
 import { terminalAppName } from "../startup-errors.js";
 import { startupReportPath } from "../startup-report.js";
 import { getRunningPid, isPidAlive } from "./status-info.js";
-import { writeJsonAtomicSync } from "../fs-utils.js";
+import { readJsonObjectForRewriteSync, rewriteTargetSync, writeJsonAtomicSync } from "../fs-utils.js";
+import { threeWayMerge, withConfigLockSync } from "../config-file.js";
+import { errorMessage } from "../error-text.js";
 import { backupConfigIfParseableSync, loadConfig, saveConfig } from "./config/shared.js";
 import { currentOwner, deriveOwnerName } from "./config/owner-setup.js";
 import { defaultRuntimePaths } from "../runtime-paths.js";
@@ -87,18 +89,20 @@ export const initCommand = new Command("init")
     p.intro("Welcome to Tomo");
 
     const configPath = CONFIG_PATH;
-    const isReinit = existsSync(configPath) && !opts.force;
-
     // Prerequisites first (see checkClaudeRuntime). The current config, for
     // --force: merged onto, never rebuilt from scratch.
-    let existingConfig: Record<string, unknown> | undefined;
-    if (existsSync(configPath)) {
-      try {
-        const parsed = JSON.parse(readFileSync(configPath, "utf-8")) as unknown;
-        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) existingConfig = parsed as Record<string, unknown>;
-      } catch {
-        p.log.warn("The existing config.json does not parse; --force will replace it (it is kept as a backup only if it parses).");
-      }
+    let existing: ReturnType<typeof readExistingConfig>;
+    try {
+      existing = readExistingConfig(configPath);
+    } catch (err) {
+      p.log.error(`${configPath} is there but cannot be read (${errorMessage(err)}). Fix that (mount its disk, or its permissions) and run \`tomo init\` again: init does not write over a config it cannot read.`);
+      p.outro("Setup incomplete");
+      process.exit(1);
+    }
+    const isReinit = existing !== undefined && !opts.force;
+    const existingConfig = typeof existing === "object" ? existing : undefined;
+    if (existing === "unparseable") {
+      p.log.warn("The existing config.json does not parse; --force will replace it (it is kept as a backup only if it parses).");
     }
 
     // An API key to save to config.json: pasted below, or ANTHROPIC_API_KEY from this shell.
@@ -168,7 +172,7 @@ export const initCommand = new Command("init")
     }
 
     // Safety disclaimer, first-time users only.
-    const isFirstTime = !existsSync(configPath);
+    const isFirstTime = existing === undefined;
     if (isFirstTime) {
       p.note(
         [
@@ -377,11 +381,11 @@ export const initCommand = new Command("init")
       });
 
       const { config, kept, replaced } = mergeInitConfig(existingConfig, freshConfig, setup.channels);
-      writeInitConfig(configPath, CONFIG_BACKUP_PATH, config);
+      const written = writeInitConfig(configPath, CONFIG_BACKUP_PATH, existingConfig, config);
       p.log.success(kept.length > 0
         ? `Config saved. Replaced: ${replaced.join(", ")}. Kept as they were: ${kept.join(", ")}.`
         : "Config saved");
-      const finalOwner = currentOwner(config).owner ?? owner;
+      const finalOwner = currentOwner(written).owner ?? owner;
       let sessionNote = "";
       try {
         const pre = precreateOwnerSessionUnlessAdoptable(finalOwner, SESSIONS_DIR, defaultRuntimePaths.sdkSessionsDir);
@@ -460,15 +464,53 @@ export const initCommand = new Command("init")
   });
 
 /**
- * Write the config `tomo init` assembled, rotating the previous file into
- * `backupPath` only if it parses: `--force` overwrites the config on purpose,
- * so the .bak is the only copy of what was there, and a corrupt config must
- * not replace a good backup.
+ * config.json as `tomo init` reads it: undefined when nothing is there,
+ * "unparseable" when it does not parse (`--force` replaces it). Throws when
+ * it is there but cannot be read (a permission, a link onto a disk that is not
+ * mounted): that is neither, and init must not write over it.
  */
-export function writeInitConfig(configPath: string, backupPath: string, config: Record<string, unknown>): void {
+export function readExistingConfig(path: string): Record<string, unknown> | "unparseable" | undefined {
+  if (!lstatSync(path, { throwIfNoEntry: false })) {
+    // A Tomo home linked to a disk that is not mounted reads as no config at
+    // all; init would then ask every question and fail creating the folder.
+    const home = dirname(path);
+    if (lstatSync(home, { throwIfNoEntry: false })?.isSymbolicLink() && !statSync(home, { throwIfNoEntry: false })) {
+      throw Object.assign(new Error(`${home} is a link to ${readlinkSync(home)}, which is not there`), { code: "ENOENT" });
+    }
+    return undefined;
+  }
+  try {
+    return readJsonObjectForRewriteSync(path);
+  } catch (err) {
+    // A read error carries an errno code; bad JSON or a non-object does not.
+    if ((err as NodeJS.ErrnoException).code !== undefined) throw err;
+    return "unparseable";
+  }
+}
+
+/**
+ * Write the config `tomo init` assembled from `loaded` (what it read before
+ * its prompts). Under the config lock, as a three-way merge onto what is there
+ * now, so a change made while the prompts were open (the daemon's /model, a
+ * group activated, a `tomo config` edit) is kept. The previous file is rotated
+ * into `backupPath` only if it parses: `--force` overwrites on purpose, so the
+ * .bak is the only copy of what was there, and a corrupt config must not
+ * replace a good backup. Returns what was written.
+ */
+export function writeInitConfig(
+  configPath: string,
+  backupPath: string,
+  loaded: Record<string, unknown> | undefined,
+  config: Record<string, unknown>,
+): Record<string, unknown> {
   mkdirSync(dirname(configPath), { recursive: true });
-  backupConfigIfParseableSync(configPath, backupPath);
-  writeJsonAtomicSync(configPath, config, { mode: 0o600 });
+  return withConfigLockSync(configPath, () => {
+    const now = readExistingConfig(configPath);
+    const merged = typeof now === "object" ? threeWayMerge(loaded ?? {}, config, now) as Record<string, unknown> : config;
+    backupConfigIfParseableSync(configPath, backupPath);
+    writeJsonAtomicSync(rewriteTargetSync(configPath), merged, { mode: 0o600 });
+    return merged;
+  });
 }
 
 /** Whether the config init just wrote leaves the web UI on (it is on unless turned off). */

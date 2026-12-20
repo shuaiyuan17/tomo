@@ -2,6 +2,7 @@ import { existsSync, lstatSync, readFileSync, realpathSync } from "node:fs";
 import { basename, dirname, join, relative, sep } from "node:path";
 import { log } from "../logger.js";
 import type { GroupPathPolicy } from "./group-fs-policy.js";
+import { errorMessage } from "../error-text.js";
 import { isEnoent } from "../fs-utils.js";
 import { groupTempEnv, TOOL_TEMP_FILES } from "./group-temp.js";
 import { hasLookupPrefix, kernelName, placesOnTheWay } from "./permission-paths.js";
@@ -653,7 +654,7 @@ export function sandboxedBashCommand(
       ...(hiddenMemory ? { hiddenMemory } : {}),
       ...(policy.otherTemps ? { otherTemps: policy.otherTemps } : {}),
     }), policy.tempDir);
-  } catch {
-    return warnOnce("could not build the sandboxed command");
+  } catch (err) {
+    return warnOnce(`could not build the sandboxed command: ${errorMessage(err)}`);
   }
 }

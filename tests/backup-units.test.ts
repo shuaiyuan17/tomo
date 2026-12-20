@@ -2,9 +2,9 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } fro
 import { createServer, type Server } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
-  DEFAULT_RETENTION_DAYS, MAX_RETENTION_DAYS, copyIfExists, isBackupName, isCopyableEntry, resolveRetentionDays,
+  copyIfExists, isBackupName, isCopyableEntry,
   workspaceBackupFilter,
 } from "../src/cli/backup.js";
 
@@ -13,48 +13,6 @@ import {
  * nothing mocked. The commands themselves are driven end to end in
  * backup-commands.test.ts and backup-restore.test.ts.
  */
-
-describe("resolveRetentionDays", () => {
-  let warn: MockInstance<typeof console.warn>;
-  beforeEach(() => { warn = vi.spyOn(console, "warn").mockImplementation(() => {}); });
-  afterEach(() => vi.restoreAllMocks());
-
-  it("uses the default silently when the variable is unset", () => {
-    expect(resolveRetentionDays(undefined)).toBe(DEFAULT_RETENTION_DAYS);
-    expect(warn).not.toHaveBeenCalled();
-  });
-
-  it.each(["1", "14", String(MAX_RETENTION_DAYS)])("accepts %s days, the boundaries included", (raw) => {
-    expect(resolveRetentionDays(raw)).toBe(Number(raw));
-    expect(warn).not.toHaveBeenCalled();
-  });
-
-  // Each rejection falls back to the default AND says so once, naming the
-  // variable, so the override is not silently ignored.
-  it.each([
-    // `export TOMO_BACKUP_RETENTION_DAYS=` is how a shell profile most often
-    // "unsets" a variable, and it is worth distinguishing from never setting
-    // it: someone meant to configure this and did not.
-    ["set but empty", ""],
-    // Number("7d") is NaN; the cutoff becomes NaN and every `date < NaN`
-    // comparison is false, so nothing is ever pruned and nothing says so.
-    ["a typo with a unit", "7d"],
-    ["words", "a week"],
-    // 0 puts the cutoff at now; the just-created backup's own timestamp is
-    // minute-granular and therefore strictly older, so it is pruned too.
-    ["zero, which would delete the backup it just made", "0"],
-    ["negative", "-1"],
-    // An upper bound matters for the same reason the lower one does: a units
-    // mix-up (ms, seconds) or a stray zero disables pruning just as silently
-    // and just as completely as NaN did.
-    ["past any plausible policy", String(MAX_RETENTION_DAYS + 1)],
-    ["a week in milliseconds", "604800000"],
-  ])("falls back on %s (%j) and warns once", (_label, raw) => {
-    expect(resolveRetentionDays(raw)).toBe(DEFAULT_RETENTION_DAYS);
-    expect(warn).toHaveBeenCalledOnce();
-    expect(String(warn.mock.calls[0][0])).toContain("TOMO_BACKUP_RETENTION_DAYS");
-  });
-});
 
 describe("isBackupName", () => {
   it("accepts the timestamp() shape", () => {

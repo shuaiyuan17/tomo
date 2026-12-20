@@ -81,11 +81,32 @@ describe("DM admission (fails closed)", () => {
     agent.addChannel(im);
     mockSdk.responseFn = () => "hi owner";
 
-    await im.simulateMessage(makeMsg({ chatId: `SMS;-;${OWNER_HANDLE}`, senderId: OWNER_HANDLE, text: "hello" }));
+    await im.simulateMessage(makeMsg({ chatId: `iMessage;-;${OWNER_HANDLE}`, senderId: OWNER_HANDLE, text: "hello" }));
     await drainQueue(agent);
 
-    expect(im.sent.map((m) => m.chatId)).toEqual([`SMS;-;${OWNER_HANDLE}`]);
+    expect(im.sent.map((m) => m.chatId)).toEqual([`iMessage;-;${OWNER_HANDLE}`]);
     expect(mockSdk.promptsBySession.map((p) => p.sessionKey)).toEqual(["dm:alex"]);
+
+    await agent.stop();
+  });
+
+  // An SMS or RCS sender number can be spoofed; the owner writes over iMessage only.
+  it.each(["SMS", "RCS"])("refuses the owner's handle in a %s chat GUID", async (service) => {
+    useRealAdmission();
+    resetConfig({
+      channelAllowlists: {},
+      identities: [{ name: "alex", channels: { imessage: "+1 (555) 555-0123" }, replyPolicy: "last-active" }],
+    });
+    const agent = new Agent();
+    const im = new MockChannel("imessage");
+    agent.addChannel(im);
+    mockSdk.responseFn = () => "hi owner";
+
+    await im.simulateMessage(makeMsg({ chatId: `${service};-;${OWNER_HANDLE}`, senderId: OWNER_HANDLE, text: "hello" }));
+    await drainQueue(agent);
+
+    expect(im.sent).toEqual([]);
+    expect(mockSdk.promptsBySession).toEqual([]);
 
     await agent.stop();
   });

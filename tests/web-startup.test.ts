@@ -10,6 +10,8 @@ const fixture = await vi.hoisted(async () => {
   const { join } = await import("node:path");
   return { root: join(tmpdir(), `tomo-web-startup-${process.pid}-${Math.random().toString(36).slice(2)}`),
     enabled: true, constructionFails: false, registered: [] as Channel[], messages: [] as string[], warnings: [] as unknown[], errors: [] as unknown[],
+    /** What the agent was asked to tell the owner. */
+    ownerNotices: [] as string[],
     /** "<part> start" / "<part> stop", in call order. */
     lifecycle: [] as string[],
     /** The part whose stop throws, if any. */
@@ -48,6 +50,7 @@ vi.mock("../src/process-handlers.js", () => ({ installBootstrapErrorHandlers: ()
 vi.mock("../src/agent.js", () => ({ Agent: class {
   prepareOwner() {}
   setChannelHealthListener() {}
+  async notifyOwner(text: string) { fixture.ownerNotices.push(String(text)); return true; }
   webSubsessions() { return undefined; }
   onSubsessionsChanged() { return () => {}; }
   setQuotaRefresh() { fixture.lifecycle.push("quota refresh set"); }
@@ -87,20 +90,26 @@ vi.mock("../src/voice/reply.js", async (original) => ({ ...await original<typeof
 } }));
 
 import { startCommand } from "../src/cli/start.js";
+import { openTomoDb } from "../src/db/index.js";
+import { readStartupReport, startupReportPath } from "../src/startup-report.js";
 import { watchBus } from "../src/watch/bus.js";
 const WEB_UNAVAILABLE = "Web UI unavailable; messaging channels remain active.";
 const initialSigint = process.listeners("SIGINT");
 const initialSigterm = process.listeners("SIGTERM");
+const initialSighup = process.listeners("SIGHUP");
+const initialExit = process.listeners("exit");
 beforeEach(() => {
   mkdirSync(fixture.root, { recursive: true }); fixture.enabled = true; fixture.constructionFails = false;
   mkdirSync(`${fixture.root}/assets`, { recursive: true });
   writeFileSync(`${fixture.root}/assets/index.html`, "<!doctype html><title>Tomo — Conversation</title>");
-  fixture.registered = []; fixture.messages = []; fixture.warnings = []; fixture.errors = []; fixture.lifecycle = []; fixture.failingStop = null; assertChannels.mockClear(); watchBus.reset();
+  fixture.registered = []; fixture.messages = []; fixture.warnings = []; fixture.errors = []; fixture.lifecycle = []; fixture.failingStop = null; fixture.ownerNotices = []; assertChannels.mockClear(); watchBus.reset();
 });
 afterEach(async () => {
   for (const channel of fixture.registered) await channel.stop();
   for (const listener of process.listeners("SIGINT")) if (!initialSigint.includes(listener)) process.removeListener("SIGINT", listener);
   for (const listener of process.listeners("SIGTERM")) if (!initialSigterm.includes(listener)) process.removeListener("SIGTERM", listener);
+  for (const listener of process.listeners("SIGHUP")) if (!initialSighup.includes(listener)) process.removeListener("SIGHUP", listener);
+  for (const listener of process.listeners("exit")) if (!initialExit.includes(listener)) process.removeListener("exit", listener);
   rmSync(fixture.root, { recursive: true, force: true });
 });
 afterAll(() => watchBus.reset());
@@ -190,4 +199,64 @@ it("still refuses startup without an existing messaging channel", async () => {
     await expect(startCommand.parseAsync(["--foreground"], { from: "user" })).rejects.toThrow("startup refused");
     expect(fixture.registered).toEqual([]);
   } finally { exit.mockRestore(); error.mockRestore(); }
+});
+it("on a second SIGTERM while stopping (tomo restart under launchd sends two), stops once", async () => {
+  const exit = vi.spyOn(process, "exit").mockImplementation((() => { fixture.lifecycle.push("exit"); }) as () => never);
+  try {
+    await startCommand.parseAsync(["--foreground"], { from: "user" });
+    fixture.lifecycle = [];
+    const [onSigterm] = process.listeners("SIGTERM").filter((listener) => !initialSigterm.includes(listener)) as Array<() => void>;
+    onSigterm();
+    onSigterm();
+    await vi.waitFor(() => expect(fixture.lifecycle).toContain("exit"));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(fixture.lifecycle.filter((line) => line === "agent stop")).toHaveLength(1);
+    expect(exit).toHaveBeenCalledOnce();
+  } finally { exit.mockRestore(); }
+});
+// A foreground run whose terminal closes: Node's default for SIGHUP is to die with no cleanup.
+it("on SIGHUP stops as on SIGTERM", async () => {
+  const exit = vi.spyOn(process, "exit").mockImplementation((() => { fixture.lifecycle.push("exit"); }) as () => never);
+  try {
+    await startCommand.parseAsync(["--foreground"], { from: "user" });
+    fixture.lifecycle = [];
+    const added = process.listeners("SIGHUP").filter((listener) => !initialSighup.includes(listener)) as Array<() => void>;
+    expect(added).toHaveLength(1);
+    added[0]!();
+    await vi.waitFor(() => expect(fixture.lifecycle).toContain("exit"));
+    expect(fixture.lifecycle.slice(-2)).toEqual(["agent stop", "exit"]);
+  } finally { exit.mockRestore(); }
+});
+it("refuses to start on a database a newer Tomo migrated, and says so in the startup report", async () => {
+  const dbPath = `${fixture.root}/scheduler-db/data/tomo.db`;
+  mkdirSync(`${fixture.root}/scheduler-db/data`, { recursive: true });
+  const db = openTomoDb(dbPath);
+  db.exec("PRAGMA user_version = 9999");
+  db.close();
+  const exit = vi.spyOn(process, "exit").mockImplementation(() => { throw new Error("startup refused"); });
+  const error = vi.spyOn(console, "error").mockImplementation(() => {});
+  try {
+    await expect(startCommand.parseAsync(["--foreground"], { from: "user" })).rejects.toThrow("startup refused");
+    expect(fixture.registered).toEqual([]);
+    const report = readStartupReport(startupReportPath(fixture.root));
+    expect(report?.state).toBe("failed");
+    expect(report?.problem).toMatchObject({ setup: true, reason: expect.stringContaining("was written by a newer Tomo (schema version 9999") });
+  } finally { exit.mockRestore(); error.mockRestore(); }
+});
+it("after a run that was killed, carries how it ended into the new report and tells the owner once", async () => {
+  mkdirSync(`${fixture.root}/data`, { recursive: true });
+  // A pid no process has: the run that wrote this report is gone.
+  writeFileSync(startupReportPath(fixture.root), JSON.stringify({ pid: 2 ** 22 + 1, startedAt: 1, updatedAt: 2, state: "running", channels: {} }));
+  await startCommand.parseAsync(["--foreground"], { from: "user" });
+  const report = readStartupReport(startupReportPath(fixture.root));
+  expect(report?.previousExit).toEqual({ state: "vanished", pid: 2 ** 22 + 1, at: 2 });
+  expect(fixture.ownerNotices).toEqual([expect.stringContaining("ended without a clean stop")]);
+  expect(fixture.warnings).toContain("The previous run ended without a clean stop");
+});
+it("after a clean stop, tells the owner nothing", async () => {
+  mkdirSync(`${fixture.root}/data`, { recursive: true });
+  writeFileSync(startupReportPath(fixture.root), JSON.stringify({ pid: 2 ** 22 + 1, startedAt: 1, updatedAt: 2, state: "stopped", channels: {} }));
+  await startCommand.parseAsync(["--foreground"], { from: "user" });
+  expect(readStartupReport(startupReportPath(fixture.root))).not.toHaveProperty("previousExit");
+  expect(fixture.ownerNotices).toEqual([]);
 });

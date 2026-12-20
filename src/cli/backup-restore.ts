@@ -16,6 +16,7 @@ import {
 } from "node:fs";
 import { basename, dirname, join, relative, sep } from "node:path";
 import { isPidAlive } from "../file-lock.js";
+import { isEnoent } from "../fs-utils.js";
 
 /**
  * Staged, all-or-nothing restore of the directory legs of a backup.
@@ -781,11 +782,15 @@ function linkLock(target: string, pid: number): boolean {
   }
 }
 
+/** Null: no lock file, or one with no pid in it. One that cannot be read may be a live restore's, so it is refused as held. */
 function readLockPid(lockPath: string): number | null {
+  let text: string;
   try {
-    const n = Number.parseInt(readFileSync(lockPath, "utf-8").trim(), 10);
-    return Number.isInteger(n) && n > 0 ? n : null;
-  } catch {
-    return null;
+    text = readFileSync(lockPath, "utf-8");
+  } catch (err) {
+    if (isEnoent(err)) return null;
+    throw new RestoreLockHeldError(lockPath, null);
   }
+  const n = Number.parseInt(text.trim(), 10);
+  return Number.isInteger(n) && n > 0 ? n : null;
 }

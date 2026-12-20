@@ -1,9 +1,10 @@
 import type { Channel, IncomingMessage } from "../channels/types.js";
 import { config } from "../config.js";
+import { ownerT, type OwnerText } from "../i18n/index.js";
 import { log } from "../logger.js";
 import type { OwnerRouter, SessionResolution } from "../router.js";
 import { isDmSessionKey, isTaskSessionKey, taskIdFromSessionKey } from "../sessions/keys.js";
-import { formatTomoEvent, markOwnerAudience } from "../tomo-event.js";
+import { formatTomoEvent, markOwnerAudience, neutralizeTomoEventTags } from "../tomo-event.js";
 import { INBOX_STALE_NOT_PROCESSED, restoreMessage, type DurableInbox, type InboxRecord } from "./durable-inbox.js";
 import type { InboundItem } from "./inbound-batcher.js";
 import type { PendingNotesQueue } from "./pending-notes-queue.js";
@@ -18,14 +19,32 @@ export interface InboxReplayDeps {
   getChannel(name: string): Channel | undefined;
   /** Queue a note for a session's next turn; false when it could not be kept. */
   queuePendingNote(sessionKey: string, note: string): boolean;
-  /** Hand a message on to the session it resolves to (Agent.dispatchInbound). */
-  dispatchInbound(channel: Channel, message: IncomingMessage, resolution: SessionResolution, inboxId: string | undefined): boolean;
+  /** Hand a message on to the session it resolves to (Agent.dispatchInbound); `recorded` when its user entry is in the transcript already. */
+  dispatchInbound(channel: Channel, message: IncomingMessage, resolution: SessionResolution, inboxId: string | undefined, recorded?: Pick<InboundItem, "userRecorded" | "recordedSeq">): boolean;
   /** A group's message that was waiting for the owner's session goes back to its place in that line (agent/deferred-group-turns.ts), which also decides when it has waited too long. */
   keepWaiting(channel: Channel, message: IncomingMessage, resolution: SessionResolution, inboxId: string, since: number): void;
   /** A group's messages to the owner's session that came back too old to run: tell the owner, privately. False when that could be neither told nor put on record. */
   groupMessagesGivenUp(sessionKey: string, messages: readonly IncomingMessage[], channelName: string): Promise<boolean>;
   /** Write messages to the transcript with a not-processed marker (Agent.recordInboundItems). */
   recordInboundItems(pending: Map<string, Array<Pick<InboundItem, "message" | "inboxId" | "userRecorded"> & { channel: Pick<Channel, "name"> }>>, marker: string): void;
+  notifyOwner(text: OwnerText): Promise<boolean>;
+}
+
+/**
+ * Starts that may dispatch one message again. A message still waiting after
+ * that many has, most likely, taken the daemon down each time it ran: it is
+ * recorded as not processed and the owner told, rather than replayed at every
+ * start for the whole replay window. Two, not one, so a message that only sat
+ * in its queue across one restart too many is not given up.
+ */
+const INBOX_MAX_REPLAYS = 2;
+
+/** Transcript marker for a message given up on after {@link INBOX_MAX_REPLAYS} replays. */
+export const INBOX_GIVEN_UP_NOT_PROCESSED = "[not processed — Tomo stopped while handling it, again after restarting, so it was given up]";
+
+function recordedPart(rec: InboxRecord): Pick<InboundItem, "userRecorded" | "recordedSeq"> | undefined {
+  if (!rec.userRecorded) return undefined;
+  return { userRecorded: true, ...(rec.recordedSeq !== undefined ? { recordedSeq: rec.recordedSeq } : {}) };
 }
 
 /** What the durable inbox still holds from the previous run, settled once at start. Holds no state of its own. */
@@ -39,8 +58,8 @@ export class InboxReplay {
   private get pendingNotesQueue(): Pick<PendingNotesQueue, "queueNotesWith"> { return this.deps.pendingNotesQueue(); }
   private getChannel(name: string): Channel | undefined { return this.deps.getChannel(name); }
   private queuePendingNote(sessionKey: string, note: string): boolean { return this.deps.queuePendingNote(sessionKey, note); }
-  private dispatchInbound(channel: Channel, message: IncomingMessage, resolution: SessionResolution, inboxId: string | undefined): boolean {
-    return this.deps.dispatchInbound(channel, message, resolution, inboxId);
+  private dispatchInbound(channel: Channel, message: IncomingMessage, resolution: SessionResolution, inboxId: string | undefined, recorded?: Pick<InboundItem, "userRecorded" | "recordedSeq">): boolean {
+    return this.deps.dispatchInbound(channel, message, resolution, inboxId, recorded);
   }
   private recordInboundItems(pending: Parameters<InboxReplayDeps["recordInboundItems"]>[0], marker: string): void {
     this.deps.recordInboundItems(pending, marker);
@@ -61,6 +80,8 @@ export class InboxReplay {
    * - too old (`inboxReplayMaxAgeMinutes`), or their channel is gone → the
    *   transcript records them with a not-processed marker, as a graceful
    *   shutdown would have.
+   * - replayed {@link INBOX_MAX_REPLAYS} times already → the same, with the
+   *   owner told.
    */
   replayInbox(records: InboxRecord[]): void {
     if (!this.inbox || records.length === 0) return;
@@ -71,6 +92,7 @@ export class InboxReplay {
     // itself gets its own wording (see selfRestartLead).
     const interrupted = new Map<string, { session: string; selfRestart: boolean; recs: InboxRecord[] }>();
     const stale = new Map<string, Array<{ channel: Pick<Channel, "name">; message: IncomingMessage; inboxId: string; userRecorded?: boolean }>>();
+    const givenUp = new Map<string, Array<{ channel: Pick<Channel, "name">; message: IncomingMessage; inboxId: string; userRecorded?: boolean }>>();
     const replay: Array<{ rec: InboxRecord; channel: Channel }> = [];
     for (const rec of records) {
       const key = rec.resolution.sessionKey;
@@ -121,7 +143,13 @@ export class InboxReplay {
             continue;
           }
         }
-        stale.set(recordAt, [...(stale.get(recordAt) ?? []), { channel: channel ?? { name: rec.channel }, message, inboxId: rec.id, ...(rec.waitingSince !== undefined ? { userRecorded: true } : {}) }]);
+        stale.set(recordAt, [...(stale.get(recordAt) ?? []), { channel: channel ?? { name: rec.channel }, message, inboxId: rec.id, ...(rec.waitingSince !== undefined || rec.userRecorded ? { userRecorded: true } : {}) }]);
+        continue;
+      }
+      // A sub-session's message may wait in the task's queue across restarts: never given up on here.
+      if (!forTask && (rec.replays ?? 0) >= INBOX_MAX_REPLAYS) {
+        const message = restoreMessage({ ...rec.message, images: undefined, documents: undefined });
+        givenUp.set(key, [...(givenUp.get(key) ?? []), { channel, message, inboxId: rec.id, ...(rec.userRecorded ? { userRecorded: true } : {}) }]);
         continue;
       }
       replay.push({ rec, channel });
@@ -178,6 +206,14 @@ export class InboxReplay {
     }
     if (stale.size > 0) this.recordInboundItems(stale, INBOX_STALE_NOT_PROCESSED);
 
+    if (givenUp.size > 0) {
+      const count = [...givenUp.values()].reduce((n, items) => n + items.length, 0);
+      log.error({ sessions: [...givenUp.keys()], count, replays: INBOX_MAX_REPLAYS }, "Durable inbox: messages still unanswered after their last replay; recorded as not processed");
+      this.recordInboundItems(givenUp, INBOX_GIVEN_UP_NOT_PROCESSED);
+      void this.deps.notifyOwner(ownerT("notices")("inbox.givenUp", { count }))
+        .catch((err) => log.warn({ err }, "Could not tell the owner about messages given up on"));
+    }
+
     const perSession = new Map<string, number>();
     for (const { rec } of replay) perSession.set(rec.resolution.sessionKey, (perSession.get(rec.resolution.sessionKey) ?? 0) + 1);
     for (const [key, count] of perSession) {
@@ -188,8 +224,9 @@ export class InboxReplay {
       ));
       log.info({ sessionKey: key, count }, "Durable inbox: replaying messages received before the restart");
     }
+    this.inbox.countReplays(replay.map(({ rec }) => rec.id));
     for (const { rec, channel } of replay) {
-      this.dispatchInbound(channel, restoreMessage(rec.message), rec.resolution, rec.id);
+      this.dispatchInbound(channel, restoreMessage(rec.message), rec.resolution, rec.id, recordedPart(rec));
     }
   }
 }
@@ -219,7 +256,7 @@ function formatInterruptedMessage(rec: InboxRecord, i: number, total: number): s
   const sender = rec.message.senderName ? `${rec.message.senderName}: ` : "";
   const attachments = [...(rec.message.images ?? []), ...(rec.message.documents ?? [])]
     .map((a) => `\n  [attachment ${a.mediaType}: ${a.savedPath ?? "not saved"}]`).join("");
-  return `Message ${i + 1}${total > 1 ? ` of ${total}` : ""} (${new Date(rec.receivedAt).toISOString()}) — ${sender}${text}${attachments}`;
+  return `Message ${i + 1}${total > 1 ? ` of ${total}` : ""} (${new Date(rec.receivedAt).toISOString()}) — ${neutralizeTomoEventTags(`${sender}${text}`)}${attachments}`;
 }
 
 /**

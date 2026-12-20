@@ -198,6 +198,16 @@ describe("UsageLedger.lastSnapshot — the ledger is where a resume finds its ba
     expect(new UsageLedger(dir).lastSnapshot("dm:owner", "sid-1")).toEqual(snap(1));
   });
 
+  it("a newer month file it cannot read is no answer: never an older file's baseline", async () => {
+    const oct = new Date(2026, 9, 15).getTime();
+    const ledger = new UsageLedger(dir);
+    await ledger.append(row(oct, { sdkSessionId: "sid-1", snapshot: snap(1) }));
+    // Where November's rows would be: a directory reads as EISDIR, for every uid.
+    mkdirSync(join(dir, ledgerFileName(ts)));
+    expect(new UsageLedger(dir).lastSnapshot("dm:owner", "sid-1")).toBeUndefined();
+    expect(log.warn).toHaveBeenCalledWith(expect.objectContaining({ file: ledgerFileName(ts) }), expect.stringContaining("usage ledger"));
+  });
+
   it("builds a session's rows strictly one after another, even across month files", async () => {
     const ledger = new UsageLedger(dir);
     const order: string[] = [];

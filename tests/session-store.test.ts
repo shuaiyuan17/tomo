@@ -1,9 +1,9 @@
 import { afterAll, describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import type { SessionMessage } from "../src/sessions/types.js";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { makeSessionStore, writeTranscript as writeTranscriptIn } from "./helpers/session-store-fixtures.js";
+import { makeSessionStore, transcriptPath, writeTranscript as writeTranscriptIn } from "./helpers/session-store-fixtures.js";
 
 const TEST_DIR = mkdtempSync(join(tmpdir(), "tomo-test-sessions-"));
 // The root is unique to this run, so nothing else will clean it up.
@@ -16,6 +16,29 @@ describe("SessionStore", () => {
 
   afterEach(() => {
     rmSync(TEST_DIR, { recursive: true, force: true });
+  });
+
+  it("ends a torn last line before appending, so the new record is not lost with it", () => {
+    writeTranscriptIn(TEST_DIR, "telegram:123", [{ role: "user", content: "before", channel: "telegram", timestamp: Date.now(), seq: 1 }]);
+    appendFileSync(transcriptPath(TEST_DIR, "telegram:123"), '{"role":"user","content":"half');
+    makeSessionStore(TEST_DIR).append("telegram:123", { role: "assistant", content: "after", channel: "telegram", timestamp: Date.now() });
+    const lines = readFileSync(transcriptPath(TEST_DIR, "telegram:123"), "utf-8").trim().split("\n");
+    expect(lines).toHaveLength(3);
+    expect(JSON.parse(lines[2])).toMatchObject({ content: "after" });
+    expect(makeSessionStore(TEST_DIR).get("telegram:123").messages.map((m) => m.content)).toEqual(["before", "after"]);
+  });
+
+  it("removes the temp files of a rewrite a killed process left, once they are old", () => {
+    const old = join(TEST_DIR, "dm_owner.jsonl.rotate-tmp.123.abcdef01");
+    const recent = join(TEST_DIR, "_sessions.json.123.00000000-1111-4222-8333-444444444444.tmp");
+    writeFileSync(old, "x");
+    writeFileSync(recent, "x");
+    const hourAgo = (Date.now() - 2 * 60 * 60 * 1000) / 1000;
+    utimesSync(old, hourAgo, hourAgo);
+    makeSessionStore(TEST_DIR);
+    const names = readdirSync(TEST_DIR);
+    expect(names).not.toContain("dm_owner.jsonl.rotate-tmp.123.abcdef01");
+    expect(names).toContain("_sessions.json.123.00000000-1111-4222-8333-444444444444.tmp");
   });
 
   it("appends messages and persists as JSONL", () => {

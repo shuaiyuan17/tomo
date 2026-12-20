@@ -89,9 +89,13 @@ export function renderStartOutcome(outcome: StartupWaitOutcome, pid: number): { 
     return { lines, ok: true };
   }
   const channels = outcome.report.channels;
-  const down = Object.entries(channels).filter(([name, h]) => !HIDDEN_CHANNELS.has(name) && h.state === "down").length;
+  const downs = Object.entries(channels).flatMap(([name, h]) => (!HIDDEN_CHANNELS.has(name) && h.state === "down" ? [h] : []));
+  const down = downs.length;
+  // A channel down for anything but a setup problem is one that keeps trying by itself (the start fails otherwise).
+  const toFix = downs.filter((h) => h.problem.setup === true).length;
+  const what = toFix === down ? `off until you fix ${down === 1 ? "it" : "them"}` : toFix === 0 ? "not connected yet; Tomo keeps trying" : "down";
   if (down === 0) lines.push(`Tomo is running (PID ${pid}).`);
-  else if (anyMessagingChannelUp(channels)) lines.push(`Tomo is running (PID ${pid}), but ${down === 1 ? "one channel is" : `${down} channels are`} off until you fix ${down === 1 ? "it" : "them"}:`);
+  else if (anyMessagingChannelUp(channels)) lines.push(`Tomo is running (PID ${pid}), but ${down === 1 ? "one channel is" : `${down} channels are`} ${what}:`);
   else lines.push(`Tomo is running (PID ${pid}), but no chat channel could start:`);
   lines.push(...renderChannelHealth(channels));
   lines.push(...renderMcpMissingEnv(outcome.report.mcpMissingEnv));

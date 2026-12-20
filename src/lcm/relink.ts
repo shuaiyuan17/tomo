@@ -1,10 +1,10 @@
 import { closeSync, existsSync, openSync } from "node:fs";
 import { log } from "../logger.js";
-import { writeFileAtomicSync } from "../fs-utils.js";
+import { refuseIfReplaced, writeFileAtomicSync } from "../fs-utils.js";
 import { isRecord } from "../is-record.js";
 import { errorMessage } from "../error-text.js";
 import { getSdkSessionPath } from "../sessions/store.js";
-import { drainOldInodeAfterRename, pathStillOnInode, readWholeFileFromFd, sleepMs } from "./transcript-io.js";
+import { drainOldInodeAfterRename, readWholeFileFromFd, sleepMs } from "./transcript-io.js";
 
 /**
  * Attaches records written after a compact, but parented on a record it
@@ -53,7 +53,7 @@ export function relinkCompactOrphans(sdkSessionId: string, sdkSessionsDir: strin
     writeFileAtomicSync(path, lines.join("\n"), {
       fsync: true,
       // Another rewrite published meanwhile: renaming would undo it.
-      beforeRename: () => { if (!pathStillOnInode(path, source)) throw new Error("the session file was replaced meanwhile"); },
+      beforeRename: refuseIfReplaced(path, source),
     });
     drainOldInodeAfterRename({
       sourceFd: source, startOffset: snapshot.size, path,

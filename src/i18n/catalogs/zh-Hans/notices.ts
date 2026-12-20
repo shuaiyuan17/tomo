@@ -19,6 +19,7 @@ export const notices = {
     autoResumeFailed_other: "⚠️ {{session}} 里有 {{count}} 个 subagent 已自动续跑 {{max}} 次，又被重启打断，Tomo 不再续它们，记为失败：\n{{agents}}\n如果还需要，请让我续上或重跑。",
   },
   inbox: {
+    givenUp_other: "⚠️ Tomo 回复 {{count}} 条消息时停止了，每次重启后再试又停止，所以已放弃。消息留在对话里，标为未处理。如果仍需要回复，请重新发送：Tomo 停止可能正是它引起的。",
     unsaved: "⚠️ Tomo 没能在回复前把一条收到的 {{channel}} 消息存到磁盘。现在正在回复它，但如果 Tomo 先崩溃，这条消息会丢失。请检查 ~/.tomo/data 所在的磁盘。",
     unmarked_other: "⚠️ Tomo 没能在磁盘上记下它已开始回复 {{session}} 里的 {{count}} 条消息。回复会照常进行；如果 Tomo 在回复完成前崩溃，重启后这些消息可能会被回复两次。请检查 ~/.tomo/data 所在的磁盘。",
   },
@@ -38,8 +39,12 @@ export const notices = {
   doorbellPing: "有新消息，去 App 里看。",
   diskCritical: "⚠️ 放 Tomo 数据的那块盘快满了：只剩 {{free}} GB（低于 {{critical}} GB 就会提醒）。写满之后 Tomo 会卡住不回，直到腾出空间。备份和归档整理已经先停了，等空间回来再继续。值得先看的大目录：~/.tomo/workspace/tmp、~/.tomo/workspace/memory/incoming-images、~/.claude/projects、~/Library/Caches。",
   databaseDamaged: "⚠️ Tomo 的数据库（{{file}}）没通过启动自检。Tomo 没有动它，待处理笔记暂时只存在内存里，修好之前重启就会丢，子会话也先关着。修复：`tomo stop`，然后 `tomo db repair`（把坏库原样拷到一边、新建一个，并告诉你怎么把旧笔记读出来），再 `tomo start`。",
+  previousRunCrashed: "⚠️ Tomo 上次运行时崩溃了（{{reason}}），刚刚重新启动。当时手上的事可能没做完；详情见 `tomo status` 和日志。",
+  previousRunKilled: "⚠️ Tomo 上次没有正常退出（进程被强行结束，或者 Mac 断电了），刚刚重新启动。当时手上的事可能没做完；详情见 `tomo status`。",
   imsgLaneBlocked: "⚠️ iMessage 一直拒绝发送（imsg rpc 错误 -32004，mutation lane blocked）。Tomo 在过去 {{minutes}} 分钟里已重启 imsg rpc 进程 {{restarts}} 次，现在暂停重启，在它恢复之前 iMessage 的回复可能会失败。可以先看看 `imsg status`；重启 Messages.app 或 Tomo 通常能解决。",
   imsgMessageSkipped: "⚠️ {{sender}} 在 {{at}} 发的一条 iMessage 一直处理失败，为了不挡住后面的消息，我跳过了它，可能没有处理。麻烦去“信息”里看一眼，需要回的话告诉我。",
+  telegramUnreachable: "⚠️ Tomo 连不上 Telegram（网络或 Telegram 出了问题）。其他渠道照常工作，我会在后台继续重试 Telegram；在那边发的消息会等连上之后再处理。",
+  telegramTokenRefused: "⚠️ Telegram 不再接受 Tomo 的 bot token（已被撤销或更换）。在你用 `tomo config` 设置新 token 并运行 `tomo restart` 之前，Telegram 都无法使用。",
   mcpDown: "⚠️ MCP 服务器“{{server}}”挂了：连续 {{failures}} 次重连失败。重新连上之前，它的工具都用不了。可以试试 /mcp reconnect {{server}}（或在 web 的 MCP 页面点“重新连接”），或用 /new 开一个新的 session。",
   mcpOAuth: {
     authorize: "{{server}} 需要 MCP 登录。\n",

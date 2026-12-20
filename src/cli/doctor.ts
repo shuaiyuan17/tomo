@@ -10,7 +10,7 @@
  */
 import { observeServe, serveFinding, type ServeObservation } from "./tailscale-serve.js";
 import { Command } from "commander";
-import type { ChannelHealth, StartupReport } from "../startup-report.js";
+import { uncleanExit, type ChannelHealth, type StartupReport, type UncleanExit } from "../startup-report.js";
 import type { StartupProblem } from "../startup-errors.js";
 import type { ImessageChecks } from "../channels/imsg-self-echo.js";
 import { IMESSAGE_SETUP_URL } from "../docs-links.js";
@@ -214,9 +214,11 @@ export async function runDoctorChecks(env: DoctorEnv): Promise<CheckResult[]> {
 
   // The running daemon, or why the last one ended
   const report = env.startupReport;
+  const ended = env.daemonPid === null ? uncleanExit(report) : null;
   if (env.daemonPid !== null) {
     const live = report && report.pid === env.daemonPid ? report : null;
     add({ name: "Tomo", status: "ok", detail: `running (PID ${env.daemonPid})` });
+    if (live?.previousExit) add({ name: "Last restart", status: "info", detail: `after the last ${exitWords(live.previousExit)}`, fix: "`tomo logs` has what happened" });
     for (const [name, health] of Object.entries(live?.channels ?? {})) {
       if (name === "web") continue;
       if (health.state !== "down") continue;
@@ -230,9 +232,9 @@ export async function runDoctorChecks(env: DoctorEnv): Promise<CheckResult[]> {
     if (env.webEnabled && env.webState && (env.webState.state === "failed" || env.webState.state === "backoff")) {
       add({ name: "Web UI", status: "fail", detail: `not serving${env.webState.lastError ? ` (${env.webState.lastError})` : ""}`, fix: "See `tomo status`; if another program holds the port, change web.port in config.json and `tomo restart`" });
     }
-  } else if (report && (report.state === "failed" || report.state === "crashed")) {
+  } else if (report && ended) {
     const down = Object.entries(report.channels).filter((e): e is [string, Extract<ChannelHealth, { state: "down" }>] => e[1].state === "down");
-    add({ name: "Tomo", status: "fail", detail: `not running; the last start ${report.state === "failed" ? "failed" : "crashed"}${report.problem ? `: ${report.problem.reason}` : ""}`, fix: lastStartFix(report.problem?.fix, down.length > 0, report.waitingForFix === true) });
+    add({ name: "Tomo", status: "fail", detail: `not running; the last ${exitWords(ended)}`, fix: lastStartFix(report.problem?.fix, down.length > 0, report.waitingForFix === true) });
     for (const [name, health] of down) add(fromProblem(label(name), health.problem));
   } else {
     add({ name: "Tomo", status: "warn", detail: "not running", fix: "Start it: `tomo start`" });
@@ -460,6 +462,12 @@ function sameReason(a: string, b: string): boolean {
 }
 
 /** What to do about a start that failed; under autostart, that it won't retry by itself. */
+/** The rest of "the last …": how a run ended badly, and why when known. */
+function exitWords(exit: UncleanExit): string {
+  if (exit.state === "vanished") return "run ended without a clean stop (killed, or the Mac lost power)";
+  return `${exit.state === "failed" ? "start failed" : "run crashed"}${exit.problem ? `: ${exit.problem.reason}` : ""}`;
+}
+
 function lastStartFix(fix: string | undefined, channelsDown: boolean, waitingForFix: boolean): string {
   const again = waitingForFix ? "`tomo restart`" : "`tomo start`";
   const base = fix ?? (channelsDown ? `Fix the channel below, then ${again}` : waitingForFix ? `Fix it, then ${again}` : "See `tomo logs`, then `tomo start`");

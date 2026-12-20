@@ -26,23 +26,32 @@ const SIGN_INS: readonly string[] = [
   ".npmrc", ".pypirc", ".gem/credentials", ".cargo/credentials", ".cargo/credentials.toml",
 ];
 
-/** {@link SIGN_INS} as absolute paths, with where the environment moved gh's and git's. */
-export function signInPaths(home: string = homedir(), env: NodeJS.ProcessEnv = process.env): string[] {
+/**
+ * {@link SIGN_INS} as absolute paths, with where the environment moved gh's and
+ * git's. `unresolvable`: one of them exists and cannot be listed, so a link in
+ * it, which leads out of its deny, cannot be found.
+ */
+export function signInPaths(home: string = homedir(), env: NodeJS.ProcessEnv = process.env): { paths: string[]; unresolvable?: string } {
   const moved = [
     env.GH_CONFIG_DIR,
     ...(env.XDG_CONFIG_HOME ? [join(env.XDG_CONFIG_HOME, "gh"), join(env.XDG_CONFIG_HOME, "git", "credentials")] : []),
     env.CLAUDE_CONFIG_DIR, env.CODEX_HOME,
   ].filter((p): p is string => typeof p === "string" && isAbsolute(p));
   const all = [...SIGN_INS.map((name) => join(home, name)), ...moved];
+  let unresolvable: string | undefined;
   // What lies directly in one of them and is a link (`~/.claude/projects`, kept
   // in a synced folder): a deny follows the link it is given, not one inside it.
   const linked = all.flatMap((dir) => {
     try {
       return readdirSync(dir, { withFileTypes: true }).filter((e) => e.isSymbolicLink()).map((e) => join(dir, e.name))
         .filter((p) => kernelRealPath(p) !== null);
-    } catch { return []; }
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException).code;
+      if (code !== "ENOENT" && code !== "ENOTDIR") unresolvable ??= `${dir} cannot be listed`;
+      return [];
+    }
   });
-  return [...all, ...linked];
+  return { paths: [...all, ...linked], ...(unresolvable ? { unresolvable } : {}) };
 }
 
 /** Tomo's own package: what the daemon runs at its next start. */
@@ -78,7 +87,7 @@ export function policyPlaces(input: PolicyPlacesInput): PolicyPlaces {
     ...[ws, ...above].flatMap((dir) => CLI_LOADED_FILES.map((name) => join(dir, name))), ...PROMPT_FILES.map((name) => join(ws, name))];
   const closed = [
     join(ws, "memory", "private"), join(ws, "secrets"), join(ws, SHELF_DIR), ...input.dataDirs,
-    ...signInPaths(input.home ?? homedir()),
+    ...signInPaths(input.home ?? homedir()).paths,
   ];
   const spelledHome = input.home ?? homedir();
   // Who can write at a link that leads to one of these decides where it leads.

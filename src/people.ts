@@ -368,20 +368,15 @@ export function resolveSenderTimeZone(
   return personTimeZone(resolveSender(people, channel, senderName, senderId));
 }
 
-/**
- * Sender prefix for group transcript lines: the wire display name, annotated
- * with the canonical name when they differ: `ja 🚀 (John Appleseed)`. The name the
- * group sees comes first; that is who Tomo should address.
- */
-export function annotateSenderName(
+/** The name on a group sender's people record, when it is not their display name: `ja 🚀` is John Appleseed. */
+export function senderCanonicalName(
   people: PersonRecord[],
   channel: string,
   senderName: string,
   senderId?: string,
-): string {
+): string | undefined {
   const person = resolveSender(people, channel, senderName, senderId);
-  if (!person || normalizeName(person.name) === normalizeName(senderName)) return senderName;
-  return `${senderName} (${person.name})`;
+  return person && normalizeName(person.name) !== normalizeName(senderName) ? person.name : undefined;
 }
 
 function slugForName(name: string): string {

@@ -23,6 +23,8 @@ export const notices = {
     autoResumeFailed_other: "⚠️ {{count}} subagents in {{session}} were cut off by a restart again after {{max}} automatic resumes, so Tomo has stopped resuming them and counts them as failed:\n{{agents}}\nIf they are still needed, ask for them to be resumed or rerun.",
   },
   inbox: {
+    givenUp_one: "⚠️ Tomo stopped while answering a message, and again each time it restarted and tried, so it has given up on it. The message is kept in the conversation, marked as not processed. If it still needs an answer, send it again: it may be what stopped Tomo.",
+    givenUp_other: "⚠️ Tomo stopped while answering {{count}} messages, and again each time it restarted and tried, so it has given up on them. They are kept in the conversation, marked as not processed. If they still need an answer, send them again: they may be what stopped Tomo.",
     unsaved: "⚠️ Tomo could not save an incoming {{channel}} message to disk before answering it. It is being answered now, but would be lost if Tomo crashed first. Check the disk under ~/.tomo/data.",
     unmarked_one: "⚠️ Tomo could not record on disk that it started answering a message in {{session}}. The reply is going ahead; if Tomo crashes before it finishes, the message may be answered twice after the restart. Check the disk under ~/.tomo/data.",
     unmarked_other: "⚠️ Tomo could not record on disk that it started answering {{count}} messages in {{session}}. The reply is going ahead; if Tomo crashes before it finishes, the message may be answered twice after the restart. Check the disk under ~/.tomo/data.",
@@ -44,8 +46,12 @@ export const notices = {
   doorbellPing: "Something new for you. Open the app to read it.",
   diskCritical: "⚠️ The disk holding Tomo's data is almost full: {{free}} GB left (Tomo warns below {{critical}} GB). If it fills up, Tomo stops answering until space is freed. Backups and archive maintenance are paused until there is room again. Big folders worth checking: ~/.tomo/workspace/tmp, ~/.tomo/workspace/memory/incoming-images, ~/.claude/projects, ~/Library/Caches.",
   databaseDamaged: "⚠️ Tomo's database ({{file}}) failed its startup check. Tomo has not changed it, and is keeping notes for upcoming turns in memory only, so they are lost if Tomo restarts before it is fixed, and sub-sessions are off until then. To fix: `tomo stop`, then `tomo db repair` (copies the damaged file aside and starts a fresh one; it prints how to read the old notes back), then `tomo start`.",
+  previousRunCrashed: "⚠️ Tomo's last run crashed ({{reason}}) and it has just started again. Anything it was doing then may not have finished; `tomo status` and the log have the details.",
+  previousRunKilled: "⚠️ Tomo's last run ended without a clean stop (it was killed, or the Mac lost power) and it has just started again. Anything it was doing then may not have finished; `tomo status` has the details.",
   imsgLaneBlocked: "⚠️ iMessage keeps refusing to send (imsg rpc error -32004, mutation lane blocked). Tomo restarted the imsg rpc process {{restarts}} times in the last {{minutes}} minutes and has stopped restarting it for now, so iMessage replies may fail until it clears. Check `imsg status`; restarting Messages.app or Tomo usually clears it.",
   imsgMessageSkipped: "⚠️ An iMessage from {{sender}} ({{at}}) kept failing on my side, so I skipped it to let the ones after it through. It may not have been handled. Please check it in Messages, and tell me if it needs an answer.",
+  telegramUnreachable: "⚠️ Tomo can't reach Telegram (the network or Telegram is down). I'm running on the other channels and keep trying Telegram in the background; messages sent there wait until it connects.",
+  telegramTokenRefused: "⚠️ Telegram no longer accepts Tomo's bot token (it was revoked or changed). Telegram stays offline until you set the new token with `tomo config` and run `tomo restart`.",
   mcpDown: "⚠️ MCP server \"{{server}}\" is down: {{failures}} reconnects in a row failed. Its tools fail until it reconnects. Try /mcp reconnect {{server}} (or Reconnect on the web MCP page), or /new for a fresh session.",
   mcpOAuth: {
     authorize: "MCP login required for {{server}}.\n",

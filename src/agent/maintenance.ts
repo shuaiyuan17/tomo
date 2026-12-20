@@ -1,6 +1,9 @@
 import { config } from "../config.js";
 import { sharedTomoDb } from "../db/index.js";
+import { readdirSync } from "node:fs";
+import { join } from "node:path";
 import { diskPressure } from "../disk-guard.js";
+import { sweepStaleTempFiles } from "../fs-utils.js";
 import { log } from "../logger.js";
 import { type McpOAuthManager, TOKEN_REFRESH_SWEEP_INTERVAL_MS } from "../mcp/oauth.js";
 import { pruneMemoryCheckText } from "../memory/checks.js";
@@ -32,6 +35,15 @@ function sweepMemory(dir: string) {
   }
 }
 
+/** Temp files of rewrites a killed process left in Tomo's home and data folders (the sessions folder sweeps its own). */
+function sweepStaleTemps(tomoHome: string): void {
+  const data = join(tomoHome, "data");
+  let subdirs: string[] = [];
+  try { subdirs = readdirSync(data, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => join(data, e.name)); } catch { /* none yet */ }
+  const removed = [tomoHome, data, ...subdirs].reduce((n, dir) => n + sweepStaleTempFiles(dir), 0);
+  if (removed > 0) log.info({ removed }, "Removed temp files of interrupted rewrites");
+}
+
 export class AgentMaintenance {
   private tokens?: ReturnType<typeof setInterval>;
   private history?: ReturnType<typeof setInterval>;
@@ -58,6 +70,7 @@ export class AgentMaintenance {
       this.tokens = setInterval(refresh, TOKEN_REFRESH_SWEEP_INTERVAL_MS).unref();
     }
 
+    sweepStaleTemps(config.tomoHome);
     const dir = memoryHistoryDir(config.tomoHome);
     sweepMemory(dir);
     this.history = setInterval(() => sweepMemory(dir), MEMORY_HISTORY_SWEEP_INTERVAL_MS).unref();

@@ -217,6 +217,16 @@ describe("buildSdkEnv: API-key routing", () => {
     vi.stubEnv("ENABLE_PROMPT_CACHING_1H", "0");
     expect(buildSdkEnv({ disableAutoCompact: false, model: mockConfig.model, sessionKey: "dm:shuai" }).ENABLE_PROMPT_CACHING_1H).toBe("0");
   });
+
+  it("bounds an MCP tool call (the CLI's default is unbounded) unless the environment sets its own bound", () => {
+    vi.stubEnv("MCP_TOOL_TIMEOUT", undefined);
+    // Both branches: nothing session-specific, and a session's own env.
+    expect(buildSdkEnv({ disableAutoCompact: false, model: mockConfig.model }).MCP_TOOL_TIMEOUT).toBe("600000");
+    expect(buildSdkEnv({ disableAutoCompact: false, model: mockConfig.model, sessionKey: "dm:shuai" }).MCP_TOOL_TIMEOUT).toBe("600000");
+    vi.stubEnv("MCP_TOOL_TIMEOUT", "120000");
+    expect(buildSdkEnv({ disableAutoCompact: false, model: mockConfig.model }).MCP_TOOL_TIMEOUT).toBe("120000");
+    expect(buildSdkEnv({ disableAutoCompact: false, model: mockConfig.model, sessionKey: "dm:shuai" }).MCP_TOOL_TIMEOUT).toBe("120000");
+  });
 });
 
 describe("sdkOptions: the serving model, named in the system prompt", () => {

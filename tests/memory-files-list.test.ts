@@ -126,6 +126,14 @@ describe("reading the tree for the list", () => {
       expect(collectMemoryFiles({ memoryDir: mem, excludePrivate: false }).unreadableDirs).toEqual(["work"]);
     } finally { chmodSync(join(mem, "work"), 0o755); }
   });
+
+  it("reports a folder whose names can be listed and whose files cannot be examined", () => {
+    put("work/a.md", topic("A."));
+    chmodSync(join(mem, "work"), 0o444);
+    try {
+      expect(collectMemoryFiles({ memoryDir: mem, excludePrivate: false }).unreadableDirs).toEqual(["work"]);
+    } finally { chmodSync(join(mem, "work"), 0o755); }
+  });
 });
 
 describe("folding", () => {

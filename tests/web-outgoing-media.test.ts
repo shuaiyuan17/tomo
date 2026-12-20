@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { MAX_OUTGOING_BYTES, MAX_OUTGOING_FILE_BYTES, OUTGOING_FILE_TYPE, OutgoingMediaError, OutgoingMediaStore } from "../src/web/outgoing-media.js";
@@ -90,6 +90,50 @@ describe("OutgoingMediaStore", () => {
     unlinkSync(join(root, "store", file));
     symlinkSync(write("other.png", PNG), join(root, "store", file));
     expect(store.read("dm:owner", id)).toBeUndefined();
+  });
+});
+
+describe("OutgoingMediaStore retention", () => {
+  const index = () => join(root, "store", "index.jsonl");
+  const stored = () => readdirSync(join(root, "store")).filter((name) => /^[a-f0-9]{32}\./.test(name)).sort();
+  /** A store as a fresh daemon run has it: its first filing prunes. */
+  const run = (retention = { maxAgeMs: 60_000, maxBytes: 1e9 }) => new OutgoingMediaStore(join(root, "store"), { isPrivate, retention });
+
+  it("past its age, an entry leaves the index and its file the disk; history then says gone. A line it cannot read stays", () => {
+    const old = write("old.png", PNG);
+    const { id } = run().file("dm:owner", ["req-1"], old);
+    writeFileSync(index(), readFileSync(index(), "utf8").replace(/"at":\d+/, `"at":${Date.now() - 120_000}`) + "not json\n");
+    const fresh = run().file("dm:owner", ["req-2"], write("new.png", PNG));
+    expect(stored()).toEqual([`${fresh.id}.png`]);
+    expect(readFileSync(index(), "utf8")).not.toContain(id);
+    expect(readFileSync(index(), "utf8")).toContain("not json\n");
+    expect(run().rewrite("dm:owner", ["req-1"], `MEDIA:${old}`).content).toBe("MEDIA:web:gone");
+    expect(run().read("dm:owner", fresh.id)?.bytes.equals(PNG)).toBe(true);
+  });
+
+  it("past its byte cap, the oldest go first", () => {
+    const ids = [1, 2, 3].map((n) => run({ maxAgeMs: 60_000, maxBytes: PNG.length * 2 }).file("dm:owner", [`req-${n}`], write(`${n}.png`, PNG)).id);
+    expect(stored()).toEqual(ids.slice(1).map((id) => `${id}.png`).sort());
+  });
+
+  it("removes a stored file no index line names once it is old (a filing killed between its writes), never a recent one", () => {
+    mkdirSync(join(root, "store"), { recursive: true });
+    const orphan = join(root, "store", `${"a".repeat(32)}.png`);
+    const recent = join(root, "store", `${"b".repeat(32)}.png`);
+    writeFileSync(orphan, PNG);
+    writeFileSync(recent, PNG);
+    const hoursAgo = (Date.now() - 2 * 60 * 60 * 1000) / 1000;
+    utimesSync(orphan, hoursAgo, hoursAgo);
+    const { id } = run().file("dm:owner", ["r"], write("a.png", PNG));
+    expect(stored()).toEqual([`${"b".repeat(32)}.png`, `${id}.png`].sort());
+  });
+
+  it("ends a torn last index line before filing the next entry", () => {
+    const first = run().file("dm:owner", ["req-1"], write("1.png", PNG));
+    appendFileSync(index(), '{"id":"torn');
+    const second = run().file("dm:owner", ["req-2"], write("2.png", PNG));
+    expect(run().lookup("dm:owner", ["req-2"], join(root, "2.png"))?.id).toBe(second.id);
+    expect(run().lookup("dm:owner", ["req-1"], join(root, "1.png"))?.id).toBe(first.id);
   });
 });
 

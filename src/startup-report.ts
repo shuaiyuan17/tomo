@@ -45,6 +45,45 @@ export interface StartupReport {
    * environment says this: under launchd it differs from a terminal's.
    */
   mcpMissingEnv?: Record<string, string[]>;
+  /** How the run before this one ended, when it did not stop cleanly. */
+  previousExit?: UncleanExit;
+}
+
+/**
+ * A run that ended without a clean stop. `vanished`: its report still said
+ * `starting` or `running`, so it was killed (SIGKILL, launchd's exit
+ * timeout, power loss) before it could write anything. `at` is when its
+ * report was last written.
+ */
+export interface UncleanExit {
+  state: "failed" | "crashed" | "vanished";
+  pid: number;
+  at: number;
+  problem?: StartupProblem;
+}
+
+/**
+ * How the run that wrote `report` ended, read once its process is gone; null
+ * when it stopped cleanly or there is no report.
+ */
+export function uncleanExit(report: StartupReport | null): UncleanExit | null {
+  if (!report || report.state === "stopped") return null;
+  const state = report.state === "failed" || report.state === "crashed" ? report.state : "vanished";
+  return { state, pid: report.pid, at: report.updatedAt, ...(report.problem ? { problem: report.problem } : {}) };
+}
+
+/**
+ * The unclean end of the previous run the owner should hear about at this
+ * start: a run that crashed or was killed, not one that failed to start
+ * (that one never answered anybody). Once per streak: a run that itself
+ * followed a crash already told them, so a crash loop does not message the
+ * owner every half minute.
+ */
+export function uncleanExitToTell(previous: StartupReport | null): UncleanExit | null {
+  const exit = uncleanExit(previous);
+  if (!exit || exit.state === "failed") return null;
+  const before = previous?.previousExit;
+  return before && before.state !== "failed" ? null : exit;
 }
 
 export function startupReportPath(tomoHome: string): string {
@@ -67,10 +106,20 @@ export function readStartupReport(path: string): StartupReport | null {
     const parsed = JSON.parse(readFileSync(path, "utf8")) as Partial<StartupReport> | null;
     if (!parsed || typeof parsed.pid !== "number" || typeof parsed.state !== "string"
       || !parsed.channels || typeof parsed.channels !== "object") return null;
+    // Read by status and doctor, and by the next start to tell the owner: a shape another version wrote is left out.
+    if (parsed.previousExit !== undefined && !isUncleanExit(parsed.previousExit)) delete parsed.previousExit;
     return parsed as StartupReport;
   } catch {
     return null;
   }
+}
+
+function isUncleanExit(value: unknown): value is UncleanExit {
+  const exit = value as Partial<UncleanExit> | null;
+  return typeof exit === "object" && exit !== null
+    && (exit.state === "failed" || exit.state === "crashed" || exit.state === "vanished")
+    && typeof exit.pid === "number" && typeof exit.at === "number"
+    && (exit.problem === undefined || (typeof exit.problem === "object" && exit.problem !== null && typeof exit.problem.reason === "string"));
 }
 
 /** What identifies "the same setup problem" across starts: the reason and each down channel's reason. */
@@ -85,9 +134,14 @@ export function setupProblemKey(problem: StartupProblem, channels: Record<string
 export class StartupReporter {
   private report: StartupReport;
 
-  constructor(private readonly path: string, pid = process.pid, private readonly now: () => number = Date.now) {
+  constructor(
+    private readonly path: string,
+    pid = process.pid,
+    private readonly now: () => number = Date.now,
+    previousExit: UncleanExit | null = null,
+  ) {
     const t = now();
-    this.report = { pid, startedAt: t, updatedAt: t, state: "starting", channels: {} };
+    this.report = { pid, startedAt: t, updatedAt: t, state: "starting", channels: {}, ...(previousExit ? { previousExit } : {}) };
   }
 
   current(): StartupReport { return this.report; }

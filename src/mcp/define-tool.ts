@@ -26,3 +26,11 @@ export function defineTool<Shape extends RuntimeToolShape>(
     ...(extras?.annotations !== undefined ? { annotations: extras.annotations } : {}),
   };
 }
+
+/** A tool's text result, ok or failed. */
+export type ToolText = { content: Array<{ type: "text"; text: string }>; isError?: boolean };
+
+/** A tool's answer as one text block; `isError` when the call failed. */
+export function textResult(text: string, isError = false): ToolText {
+  return { content: [{ type: "text", text }], ...(isError ? { isError: true } : {}) };
+}

@@ -230,6 +230,52 @@ describe("imsg rpc child lifecycle", () => {
     await channel.stop();
   });
 
+  it("replaces a mutation child that answers nothing after three timeouts in a row, and sends none of them again", async () => {
+    vi.useFakeTimers();
+    let hung = true;
+    const { channel, requests, mutationChildren } = makeChannel({
+      responder: (req, child) => {
+        if (req.method === "send" && hung) return;
+        child.respond(req.id, req.method === "watch.subscribe" ? { subscription: 1 } : { ok: true });
+      },
+    });
+    await channel.start();
+
+    const timedOut = ["one", "two", "three"].map((text) => channel.send({ chatId: DM_GUID, text }).then(() => null, (e: Error) => e.message));
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(await Promise.all(timedOut)).toEqual(Array(3).fill(expect.stringMatching(/timed out/)));
+    expect(mutationChildren()[0].killed).toBe(true);
+
+    hung = false;
+    await channel.send({ chatId: DM_GUID, text: "four" });
+    expect(mutationChildren()).toHaveLength(2);
+    const sendsOn = (i: number) => mutationChildren()[i].stdin.lines.map((l) => (JSON.parse(l) as RpcRequest).params.text);
+    expect(sendsOn(0)).toEqual(["one", "two", "three"]);
+    expect(sendsOn(1)).toEqual(["four"]);
+    expect(requests().filter((r) => r.method === "send")).toHaveLength(4);
+    await channel.stop();
+  });
+
+  it("keeps a mutation child that answers between its timeouts", async () => {
+    vi.useFakeTimers();
+    let n = 0;
+    const { channel, mutationChildren } = makeChannel({
+      responder: (req, child) => {
+        if (req.method === "send" && n++ % 2 === 0) return;
+        child.respond(req.id, req.method === "watch.subscribe" ? { subscription: 1 } : { ok: true });
+      },
+    });
+    await channel.start();
+    for (let i = 0; i < 6; i++) {
+      const sent = channel.send({ chatId: DM_GUID, text: `m${i}` }).catch(() => {});
+      await vi.advanceTimersByTimeAsync(30_000);
+      await sent;
+    }
+    expect(mutationChildren()).toHaveLength(1);
+    expect(mutationChildren()[0].killed).toBe(false);
+    await channel.stop();
+  });
+
   it("rejects in-flight requests when the child dies and does not restart after stop", async () => {
     vi.useFakeTimers();
     const { channel, children, spawnFn, mutationChildren } = makeChannel({

@@ -38,6 +38,19 @@ beforeEach(() => { home = mkdtempSync(join(tmpdir(), "tomo-limits-")); clock = N
 afterEach(() => rmSync(home, { recursive: true, force: true }));
 
 describe("LimitsLog", () => {
+  it("cuts the file to its last megabyte of whole lines once it outgrows 4 MB (readers only read its tail)", async () => {
+    const log = new LimitsLog(home, () => clock);
+    mkdirSync(usageDataDir(home), { recursive: true });
+    const old = JSON.stringify({ v: 1, ts: "2026-01-01T00:00:00.000Z", source: "oauth-usage", windows: [], pad: "x".repeat(1000) });
+    writeFileSync(log.path, `${old}\n`.repeat(4200));
+    await log.recordOAuthUsage(OAUTH);
+    const text = readFileSync(log.path, "utf8");
+    expect(text.length).toBeLessThanOrEqual(1024 * 1024 + 2000);
+    const samples = lines(log);
+    expect(samples.length).toBeGreaterThan(900);
+    expect(samples.at(-1)).toMatchObject({ ts: "2026-11-15T20:00:00.000Z", source: "oauth-usage" });
+  });
+
   it("writes an oauth-usage line under data/usage/limits.ndjson", async () => {
     const log = new LimitsLog(home, () => clock);
     expect(log.path).toBe(join(usageDataDir(home), "limits.ndjson"));

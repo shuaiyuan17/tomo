@@ -341,6 +341,9 @@ export class UsageLedger {
    * falls back to the row before it. Rows that never landed are not here, so
    * a failed append leaves the baseline where it was and the next row
    * carries that turn. Call after `idle()` so rows still queued count.
+   *
+   * A month file that cannot be read is `undefined` too, never a step back to
+   * an older file: its row would be an older baseline than the registry's copy.
    */
   lastSnapshot(sessionKey: string, sdkSessionId: string): UsageBaseline | null | undefined {
     const key = snapshotKey(sessionKey, sdkSessionId);
@@ -348,15 +351,18 @@ export class UsageLedger {
     let files: string[];
     try {
       files = readdirSync(this.dir).filter((f) => LEDGER_FILE_RE.test(f)).sort().reverse().slice(0, SNAPSHOT_LOOKBACK_FILES);
-    } catch {
+    } catch (err) {
+      if (!isEnoent(err)) log.warn({ err, dir: this.dir }, "Cannot list the usage ledger; a resume takes its baseline from the session registry");
       return undefined;
     }
     for (const file of files) {
       let text: string;
       try {
         text = readFileSync(join(this.dir, file), "utf8");
-      } catch {
-        continue;
+      } catch (err) {
+        if (isEnoent(err)) continue;
+        log.warn({ err, file }, "Cannot read a usage ledger file; a resume takes its baseline from the session registry");
+        return undefined;
       }
       const lines = text.split("\n");
       for (let i = lines.length - 1; i >= 0; i--) {
@@ -457,12 +463,15 @@ export function writeLedgerStarted(dir: string, now: number): number {
   return startedAt;
 }
 
-/** When the ledger first started (ms epoch); undefined: never, or the marker is unreadable. */
+/** When the ledger first started (ms epoch); undefined: never, or the marker is unreadable (logged). */
 export function readLedgerStarted(dir: string): number | undefined {
   try {
     const value = (JSON.parse(readFileSync(join(dir, LEDGER_STARTED_FILE), "utf8")) as { startedAt?: unknown }).startedAt;
-    return typeof value === "number" && Number.isFinite(value) ? value : undefined;
-  } catch {
+    if (typeof value === "number" && Number.isFinite(value)) return value;
+    throw new Error("no startedAt time in it");
+  } catch (err) {
+    // Costs from before the marker are then left out of every total.
+    if (!isEnoent(err)) log.warn({ err }, "Could not read the usage ledger's start marker");
     return undefined;
   }
 }

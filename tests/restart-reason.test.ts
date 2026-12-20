@@ -1,4 +1,20 @@
-import { describe, expect, it, beforeEach, afterEach } from "vitest";
+import { describe, expect, it, beforeEach, afterEach, vi } from "vitest";
+
+// Lets a test make the next write under a path prefix land half its bytes and fail (a full disk, a kill).
+const tear = vi.hoisted(() => ({ prefix: "" }));
+vi.mock("node:fs", async (importOriginal) => {
+  const orig = await importOriginal<typeof import("node:fs")>();
+  const writeFileSync = ((path: unknown, data: unknown, ...rest: unknown[]) => {
+    if (tear.prefix && String(path).startsWith(tear.prefix) && typeof data === "string") {
+      tear.prefix = "";
+      orig.writeFileSync(path as string, data.slice(0, Math.floor(data.length / 2)));
+      throw Object.assign(new Error("ENOSPC: no space left on device"), { code: "ENOSPC" });
+    }
+    return (orig.writeFileSync as (...a: unknown[]) => void)(path, data, ...rest);
+  }) as typeof orig.writeFileSync;
+  return { ...orig, writeFileSync, default: { ...orig, writeFileSync } };
+});
+
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -58,6 +74,13 @@ describe("write/consume round trips", () => {
     writeRestartReasonFile(reasonFile, { reason: "second" });
     expect(existsSync(sidecarFile)).toBe(false);
     expect(consumeRestartReasonFile(reasonFile)).toEqual({ reason: "second" });
+  });
+
+  it("a write cut short leaves the previous reason whole, never half of the new one", () => {
+    writeRestartReasonFile(reasonFile, { reason: "previous reason" });
+    tear.prefix = reasonFile;
+    expect(() => writeRestartReasonFile(reasonFile, { reason: "a much longer new reason" })).toThrow(/ENOSPC/);
+    expect(consumeRestartReasonFile(reasonFile)).toEqual({ reason: "previous reason" });
   });
 
   it("consumes an old-binary plain-text reason (no sidecar) as unattributed", () => {

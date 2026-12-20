@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { clearSecretValuesForTests, registerSecretValue } from "../src/credentials/redactor.js";
@@ -116,6 +116,16 @@ describe("ManagedBackend: one turn", () => {
     const params = h.api.agents[0].params as { tools: Array<{ type: string; name?: string }> };
     expect(params.tools.map((t) => t.name ?? t.type)).toEqual(["agent_toolset_20260401", "task_update", "task_ask", "task_finish"]);
     expect(h.api.environments[0].params).toMatchObject({ config: { type: "cloud", networking: { type: "unrestricted" } } });
+  });
+
+  it("a provisioning file it cannot read is kept, and nothing is provisioned over it", async () => {
+    const h = harness();
+    writeFileSync(join(dir, "managed-agents.json"), "{ not json");
+    const outcome = await h.backend.runTurn(record(), { prompt: "x", bare: false });
+    expect(outcome.ok).toBe(false);
+    expect(outcome.failure?.detail).toContain("fix or delete it");
+    expect([h.api.agents.length, h.api.environments.length]).toEqual([0, 0]);
+    expect(readFileSync(join(dir, "managed-agents.json"), "utf8")).toBe("{ not json");
   });
 
   it("does nothing for a /compact turn (the platform compacts on its own)", async () => {
@@ -262,6 +272,20 @@ describe("ManagedBackend: dropped connections and restarts", () => {
     const outcome = await h.backend.runTurn(record(), { prompt: "go", bare: false });
     expect(outcome.ok).toBe(false);
     expect(outcome.failure?.detail).toContain("lost the connection");
+  });
+
+  it("a task table that cannot be written fails the turn at once: it is not a lost connection to retry", async () => {
+    const api = new FakeManagedApi();
+    const s = api.addSession("sesn_w", { status: "idle" });
+    api.record(s.id, { type: "session.usage", usage: { list_cost: { amount: "7", currency: "USD" } } });
+    const h = harness({ api, records: [record("s1", { sessionId: s.id })], deps: {
+      updateRemote: () => { throw new Error("task table unwritable"); },
+    } });
+    const outcome = await h.backend.runTurn(record("s1", { sessionId: s.id }), { prompt: "go", bare: false });
+    expect(outcome.ok).toBe(false);
+    expect(outcome.failure?.detail).toContain("task table unwritable");
+    expect(outcome.failure?.detail).not.toContain("lost the connection");
+    expect(api.calls.filter((c) => c === "openStream")).toHaveLength(1);
   });
 
   it("after a restart: a result this process already produced is sent again, not run again", async () => {
@@ -873,6 +897,22 @@ describe("ManagedBackend: review round 4", () => {
     expect(userMessages(api)).toEqual([]);
     expect(h.records.get("s1")!.remote).toMatchObject({ deliveredThrough: 2 });
     expect(h.records.get("s1")!.remote?.pendingSend).toBeUndefined();
+  });
+
+  it("a pending send the task table cannot be read for is neither skipped by prepare nor sent again", async () => {
+    const api = new FakeManagedApi();
+    const s = api.addSession("sesn_u");
+    api.record(s.id, { type: "session.status_idle", stop_reason: { type: "end_turn" } });
+    const r = record("s1", { sessionId: s.id, pendingSend: { marker: "tomo-send-unread", at: Date.now() - 10 * 60_000, throughSeq: 2 } });
+    // What the wiring hands over when the store throws: no record, and no write.
+    const h = harness({ api, records: [r], deps: {
+      getRecord: () => undefined,
+      updateRemote: () => { throw new Error("task table unreadable"); },
+    } });
+    await expect(h.backend.prepare(r)).rejects.toThrow(/unreadable/);
+    const outcome = await h.backend.runTurn(r, { prompt: "x", bare: false, throughSeq: 2 });
+    expect(outcome.ok).toBe(false);
+    expect(userMessages(api)).toEqual([]);
   });
 
   it("with no ids in the send's answer, a stale idle before our message is processed does not end the turn", async () => {

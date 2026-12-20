@@ -11,6 +11,8 @@ import { failureFromProviderCode, McpOAuthError, systemErrorCode, toMcpOAuthErro
 
 const TOKEN_REFRESH_SKEW_MS = 5 * 60 * 1000;
 const AUTH_TIMEOUT_MS = 10 * 60 * 1000;
+/** One request to a provider, body included: a stalled one would hold the refresh or the login behind it for good. */
+const REQUEST_TIMEOUT_MS = 30_000;
 /**
  * How often the host should sweep stored tokens for imminent expiry. A live
  * session's Authorization header is minted once, at session build, so without
@@ -973,7 +975,7 @@ export class McpOAuthManager {
   /** Every request of this flow. A fetch error can quote the address or the headers it was given. */
   private async request(url: string, init: RequestInit): Promise<Response> {
     try {
-      return await this.fetchImpl(url, init);
+      return await this.fetchImpl(url, { ...init, signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
     } catch (err) {
       const code = systemErrorCode(err);
       // An address of the provider's that is none is not an outage.

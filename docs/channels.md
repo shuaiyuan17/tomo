@@ -40,7 +40,7 @@ Uses the local [imsg CLI](https://github.com/openclaw/imsg) on a Mac signed in t
 - Group chat observes all messages and only responds when relevant (replies `NO_REPLY` to stay silent)
 - Inbound tapbacks and built-in reply context; message editing is gated on a live macOS selector probe
 
-Only the bound handle's DMs are answered; iMessage groups need the group secret (or an explicit `allowlist` entry with the group's chat GUID). Setting it up, including which Apple ID to use: [imessage-setup.md](imessage-setup.md). Configuration: [configuration.md](configuration.md#imessage).
+Only the bound handle's DMs are answered, and only when they arrive over iMessage: a text message (SMS) or RCS message is ignored even from your own number, since anyone can send one that claims it. In a group, such a message is still read, but it never counts as yours (`/summon`, approving a request). iMessage groups need the group secret (or an explicit `allowlist` entry with the group's chat GUID). Setting it up, including which Apple ID to use: [imessage-setup.md](imessage-setup.md). Configuration: [configuration.md](configuration.md#imessage).
 
 ## Files
 

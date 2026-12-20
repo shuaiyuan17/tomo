@@ -114,6 +114,7 @@ export class InboundBatcher {
     message: IncomingMessage,
     resolution: SessionResolution,
     inboxId?: string,
+    recorded?: Pick<InboundItem, "userRecorded" | "recordedSeq">,
   ): boolean {
     // Past drainForShutdown nothing here will ever run again, so accepting an
     // item would drop it silently. Ingestion is closed and the channels are
@@ -128,7 +129,7 @@ export class InboundBatcher {
     }
 
     const receivedAt = Date.now();
-    const item: InboundItem = { channel, message, resolution, ...(inboxId ? { inboxId } : {}) };
+    const item: InboundItem = { channel, message, resolution, ...(inboxId ? { inboxId } : {}), ...recorded };
 
     const batch = this.pendingBatches.get(sessionKey) ?? [];
     batch.push(item);

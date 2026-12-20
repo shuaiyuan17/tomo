@@ -280,7 +280,7 @@ describe("the owner DM exists from the start and every channel binds to it", () 
     agent.addChannel(im);
     agent.addChannel(web);
     mockSdk.responseFn = () => "ok";
-    await im.simulateMessage(makeMsg({ chatId: `SMS;-;${HANDLE}`, senderId: HANDLE, text: "first ever message" }));
+    await im.simulateMessage(makeMsg({ chatId: `iMessage;-;${HANDLE}`, senderId: HANDLE, text: "first ever message" }));
     await drainQueue(agent);
     await tg.simulateMessage(makeMsg({ chatId: TG_ID, senderId: TG_ID, text: "second" }));
     await drainQueue(agent);

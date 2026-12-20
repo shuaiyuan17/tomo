@@ -56,6 +56,17 @@ export function readWatchRowFields(data: Record<string, unknown>): ImsgWatchRowF
 }
 
 /**
+ * Did a row arrive over iMessage, chat.db's `message.service`? iMessageLite is
+ * iMessage relayed by satellite. Only iMessage vouches for its sender: an SMS
+ * or RCS sender number is whatever the sending network claims, so anyone can
+ * send one "from" the owner's number. Anything else, unknown values included,
+ * is not iMessage.
+ */
+export function isImessageService(service: string): boolean {
+  return service === "iMessage" || service === "iMessageLite";
+}
+
+/**
  * The known slash command a message text is, if any. `/task` / `/tasks` also
  * match in any case, with surrounding whitespace (the phone may capitalize or
  * pad it); every other command must start the text, lower-case. An unknown

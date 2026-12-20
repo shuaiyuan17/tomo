@@ -312,9 +312,7 @@ export class SubagentAudiences {
     try {
       raw = readFileSync(this.opts.path, "utf8");
     } catch (err) {
-      if (isEnoent(err)) return;
-      log.warn({ err, path: this.opts.path }, "Cannot read whose the subagents are; those from before count as nobody's");
-      this.lost = true;
+      if (!isEnoent(err)) this.setAside(err, "cannot be read");
       return;
     }
     try {
@@ -331,14 +329,19 @@ export class SubagentAudiences {
         });
       }
     } catch (err) {
-      this.lost = true;
-      this.agents.clear();
-      const aside = `${this.opts.path}.broken-${this.now()}`;
-      try { renameSync(this.opts.path, aside); } catch { /* the next write replaces it */ }
-      log.warn({ err, aside }, "Cannot tell whose the subagents are: the record is damaged; those from before count as nobody's");
-      // Said on disk at once: the next start finds a good file, and must not take their absence for an answer.
-      this.persist();
+      this.setAside(err, "is damaged");
     }
+  }
+
+  /** The record on disk cannot be used: its bytes are moved aside, not written over. */
+  private setAside(err: unknown, why: string): void {
+    this.lost = true;
+    this.agents.clear();
+    const aside = `${this.opts.path}.broken-${this.now()}`;
+    try { renameSync(this.opts.path, aside); } catch { /* the next write replaces it */ }
+    log.warn({ err, aside }, `Cannot tell whose the subagents are: the record ${why}; those from before count as nobody's`);
+    // Said on disk at once: the next start finds a good file, and must not take their absence for an answer.
+    this.persist();
   }
 
   /** Before the agent runs. A failure is logged: this run still knows, the next one would not and counts the agent as nobody's. */

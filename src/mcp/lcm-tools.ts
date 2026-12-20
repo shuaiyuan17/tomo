@@ -1,4 +1,4 @@
-import { defineTool } from "./define-tool.js";
+import { defineTool, textResult } from "./define-tool.js";
 import type { RuntimeTool } from "../runtime/types.js";
 import { z } from "zod";
 import { compactSessionChecked } from "../lcm/chain-check.js";
@@ -42,19 +42,11 @@ export interface LcmToolDeps {
  * same way afterwards.
  */
 export function buildLcmTools(deps: LcmToolDeps): RuntimeTool[] {
-  const fail = (error: string) => ({
-    content: [{ type: "text" as const, text: JSON.stringify({ status: "error", error }) }],
-    isError: true,
-  });
+  const fail = (error: string) => textResult(JSON.stringify({ status: "error", error }), true);
   const deferred = (reservation: Extract<CompactReservation, { ok: false }>, what: string) => {
     const refusal = compactRefusal(reservation, what);
     log.info({ key: deps.sessionKey, what, reason: refusal.reason }, "lcm tool: deferred while background work runs");
-    return {
-      content: [{
-        type: "text" as const,
-        text: JSON.stringify({ ...refusal, note: "Reply NO_REPLY to finish the housekeeping turn." }),
-      }],
-    };
+    return textResult(JSON.stringify({ ...refusal, note: "Reply NO_REPLY to finish the housekeeping turn." }));
   };
 
   return [
@@ -118,21 +110,16 @@ export function buildLcmTools(deps: LcmToolDeps): RuntimeTool[] {
           { key: deps.sessionKey, blockTag: resolved.blockTag, eventsRemoved: result.eventsRemoved },
           "lcm_rollup: block written from the tool path",
         );
-        return {
-          content: [{
-            type: "text" as const,
-            text: JSON.stringify({
-              status: "ok",
-              blockTag: resolved.blockTag,
-              description: resolved.description,
-              eventsRemoved: result.eventsRemoved,
-              eventsAfter: result.eventsAfter,
-              ...(result.replaced ? { replaced: result.replaced } : {}),
-              ...summaryBudgetReport(level, summaryBudgetCheck(level, args.summary)),
-              note: "The live session reloads after this turn. Reply NO_REPLY to finish the housekeeping turn.",
-            }),
-          }],
-        };
+        return textResult(JSON.stringify({
+          status: "ok",
+          blockTag: resolved.blockTag,
+          description: resolved.description,
+          eventsRemoved: result.eventsRemoved,
+          eventsAfter: result.eventsAfter,
+          ...(result.replaced ? { replaced: result.replaced } : {}),
+          ...summaryBudgetReport(level, summaryBudgetCheck(level, args.summary)),
+          note: "The live session reloads after this turn. Reply NO_REPLY to finish the housekeeping turn.",
+        }));
       },
       { alwaysLoad: true, searchHint: "lcm rollup compact summarize period daily weekly monthly yearly block no shell" },
     ),
@@ -173,18 +160,13 @@ export function buildLcmTools(deps: LcmToolDeps): RuntimeTool[] {
         if (!result.success) return fail(result.error ?? "prune failed");
         const pruned = result.pruned.length;
         log.info({ key: deps.sessionKey, pruned, chars: result.totalCharsRemoved, dryRun: args.dry_run === true }, "lcm_prune");
-        return {
-          content: [{
-            type: "text" as const,
-            text: JSON.stringify({
-              status: "ok",
-              ...(args.dry_run ? { dryRun: true } : {}),
-              pruned,
-              charsRemoved: result.totalCharsRemoved,
-              ...(pruned > 0 && !args.dry_run ? { note: "The live session reloads after this turn. On a housekeeping turn, reply NO_REPLY to finish." } : {}),
-            }),
-          }],
-        };
+        return textResult(JSON.stringify({
+          status: "ok",
+          ...(args.dry_run ? { dryRun: true } : {}),
+          pruned,
+          charsRemoved: result.totalCharsRemoved,
+          ...(pruned > 0 && !args.dry_run ? { note: "The live session reloads after this turn. On a housekeeping turn, reply NO_REPLY to finish." } : {}),
+        }));
       },
       { alwaysLoad: true, searchHint: "lcm prune tool results images free context" },
     ),

@@ -144,10 +144,33 @@ function senderSegment(now: Date, senderTimeZone?: string): string {
  * The tag that marks a summoned group's message on a `dm:` session:
  * `[group "Title"]`, or a bare `[group]` when the title is unknown.
  *
+ * The title is a JSON string: any member can rename a group, and a raw quote
+ * or line break in it would let the rest of the title pass for a sender, a
+ * second tag or a line of its own.
+ *
  * Single source of truth: InboundTurns.formatGroupText prefixes with this.
  */
 export function formatGroupTag(label?: string): string {
-  return `[group${label ? ` "${label}"` : ""}]`;
+  return `[group${label ? ` ${quoteLabel(label)}` : ""}]`;
+}
+
+/**
+ * A group sender's label as it heads their message (`<label>: <text>`).
+ * Display names are the sender's own choice, so one that would make the line
+ * read as a harness marker (`System`, which gives the legacy `System: …`, or
+ * anything opening with `[` or `<`) or that breaks the line is quoted as a
+ * JSON string. Every other label stays as it is.
+ */
+export function formatGroupSender(label: string): string {
+  return MARKER_LIKE_SENDER_RE.test(label) || LINE_BREAKING_RE.test(label) ? quoteLabel(label) : label;
+}
+
+/** Control characters, and the two separators a reader may take as a line break. */
+const LINE_BREAKING_RE = /[\p{Cc}\u2028\u2029]/u;
+
+/** A JSON string, with U+2028/U+2029 escaped too (JSON.stringify leaves them raw). */
+function quoteLabel(label: string): string {
+  return JSON.stringify(label).replace(/\u2028/g, "\\u2028").replace(/\u2029/g, "\\u2029");
 }
 
 /**
@@ -189,7 +212,10 @@ const STAMP_LINE_RE = new RegExp(
 );
 
 /** `[group "Family"] ja: …` / `[group] ja: …`; see formatGroupTag. */
-const GROUP_TAG_LINE_RE = new RegExp(`${LINE_START}\\[group(?: "[^"]*")?\\](?:\\s|$)`);
+const GROUP_TAG_LINE_RE = new RegExp(`${LINE_START}\\[group(?: "(?:[^"\\\\]|\\\\.)*")?\\](?:\\s|$)`);
+
+/** A sender label formatGroupSender quotes: see there. */
+const MARKER_LIKE_SENDER_RE = new RegExp(`${LINE_START}(?:[[<]|system\\b)`, "i");
 
 /** `<tomo-event type="cron" …>` and its closing tag; see src/tomo-event.ts. */
 const TOMO_EVENT_LINE_RE = new RegExp(`${LINE_START}<\\/?${escapeRe(TOMO_EVENT_OPEN_TAG.slice(1))}\\b`);

@@ -166,8 +166,12 @@ export interface CreateHostOptions {
    * directory is refused for another one.
    */
   workspaceDir: string;
-  /** Tomo's plugin (plugin.ts). The only one: no other is configured or discovered. */
-  plugin: { id: string; setup: (context: any) => unknown };
+  /**
+   * Tomo's plugin (plugin.ts). The only one: no other is configured or
+   * discovered. Its `setup` is handed to OpenCode, which calls it with its
+   * plugin context; nothing here calls it, so its parameter is `never`.
+   */
+  plugin: { id: string; setup: (context: never) => unknown };
   /** OpenCode's own log lines, `warn` and above. */
   log: (entry: OpencodeHostLogEntry) => void;
   /** OpenCode's `providers` config block, for a provider that needs settings (a local model server's URL). */

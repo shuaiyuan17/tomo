@@ -1,5 +1,5 @@
 import { ownerT, type OwnerText } from "../i18n/index.js";
-import type { Channel } from "../channels/types.js";
+import { isNothingSent, type Channel } from "../channels/types.js";
 import { config } from "../config.js";
 import { log } from "../logger.js";
 import { OWNER_CHANNELS, isOwnerHandle, ownerBindings } from "../owner.js";
@@ -61,7 +61,7 @@ export class OwnerNotices {
    * agent/owner-error-notice.ts). `groupKey` names the group a summoned turn
    * belongs to when it runs on the owner's dm: session.
    *
-   * - a group: reported to the owner's DM (resolveOwnerNoticeTarget), never
+   * - a group: reported to the owner's DM (ownerNoticeTargets), never
    *   the group; for a summoned group, to the dm: session it ran on;
    * - an identity's dm: session: reported in that DM: the error was held
    *   back there, so this is the only visible trace of it;
@@ -109,13 +109,14 @@ export class OwnerNotices {
    * `deliverTo` (a dm: session the turn ran on) must be the owner's session;
    * any other dm: key (a former identity's) gets no notice.
    *
-   * Undefined when there is no owner or no owner DM on a loaded channel.
+   * Every such chat, best first; empty when there is no owner or no owner DM
+   * on a loaded channel.
    */
-  private resolveOwnerNoticeTarget(deliverTo: string | undefined): { channel: Channel; chatId: string } | undefined {
+  private ownerNoticeTargets(deliverTo: string | undefined): Array<{ channel: Channel; chatId: string }> {
     const owner = config.owner;
     const ownerKey = this.router.ownerSessionKey();
-    if (!owner || !ownerKey) return undefined;
-    if (deliverTo !== undefined && dmSessionKeyForIdentity(dmIdentityFromSessionKey(deliverTo) ?? "") !== ownerKey) return undefined;
+    if (!owner || !ownerKey) return [];
+    if (deliverTo !== undefined && dmSessionKeyForIdentity(dmIdentityFromSessionKey(deliverTo) ?? "") !== ownerKey) return [];
     // The persisted last-active target is used only while it is still one of
     // the owner's current private handles: a rebinding, or a group id, must
     // not carry a notice somewhere else.
@@ -124,34 +125,49 @@ export class OwnerNotices {
     const persisted = this.router.getReplyTarget(ownerKey);
     const configured = this.router.deriveReplyTargetFromConfig(owner.name);
     // In that order, then any other handle of the owner: the first on a
-    // channel that is running (one that could not start is not loaded).
+    // channel that is running (one that could not start is not loaded, and
+    // one still retrying its start cannot send).
     const candidates: Array<ReplyTarget | undefined> = [persisted, configured,
       ...OWNER_CHANNELS.map((channelName): ReplyTarget | undefined => {
         const first = ownerBindings(owner, channelName)[0];
         return first ? { channelName, chatId: first } : undefined;
       })];
+    const targets: Array<{ channel: Channel; chatId: string }> = [];
     for (const target of candidates) {
       if (!isPrivateBinding(target)) continue;
       const channel = this.getChannel(target.channelName);
-      if (channel) return { channel, chatId: target.chatId };
+      if (!channel || channel.reachable?.() === false || targets.some((t) => t.channel === channel)) continue;
+      targets.push({ channel, chatId: target.chatId });
     }
-    return undefined;
+    return targets;
   }
 
   /** The owner's private chat on a running channel, resolved as strictly as for a notice; undefined when there is none. */
   ownerPrivateChat(): { channel: Channel; chatId: string } | undefined {
-    return this.resolveOwnerNoticeTarget(undefined);
+    return this.ownerNoticeTargets(undefined)[0];
   }
 
-  /** Deliver an owner notice; false (nothing sent) when no owner target. */
+  /**
+   * Deliver an owner notice; false (nothing sent) when no owner target. A
+   * chat that refused it with nothing sent (a revoked token) hands it to the
+   * owner's next one; any other failure may have delivered it, and throws.
+   */
   async sendOwnerNotice(text: OwnerText, deliverTo: string | undefined): Promise<boolean> {
-    const target = this.resolveOwnerNoticeTarget(deliverTo);
-    if (!target) {
+    const targets = this.ownerNoticeTargets(deliverTo);
+    if (targets.length === 0) {
       log.warn({ deliverTo }, "Owner error notice dropped: no configured owner identity with a reachable DM");
       return false;
     }
-    await this.deliver(target, text);
-    return true;
+    for (const [i, target] of targets.entries()) {
+      try {
+        await this.deliver(target, text);
+        return true;
+      } catch (err) {
+        if (!isNothingSent(err) || i === targets.length - 1) throw err;
+        log.warn({ err, channel: target.channel.name }, "Owner notice refused; trying the owner's next chat");
+      }
+    }
+    return false;
   }
 
   /**
@@ -221,7 +237,7 @@ export class OwnerNotices {
     const channel = this.getChannel(target.channelName);
     if (!channel) {
       // Its channel is not running: reach the owner on one that is.
-      const other = config.owner ? this.resolveOwnerNoticeTarget(undefined) : undefined;
+      const other = config.owner ? this.ownerPrivateChat() : undefined;
       if (other) await this.deliver(other, text);
       return;
     }

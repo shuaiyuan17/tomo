@@ -3,6 +3,7 @@
  * browser requests reached the transcript, and the note for the ones a
  * restart cut off.
  */
+import { log } from "../logger.js";
 import type { OwnerRouter } from "../router.js";
 import type { SessionStore } from "../sessions/index.js";
 import { formatTomoEvent } from "../tomo-event.js";
@@ -18,7 +19,11 @@ export function recordedWebRequests(router: Pick<OwnerRouter, "resolve">, sessio
   try {
     const key = router.resolve("web", chatId, false).sessionKey;
     return new Set(sessions.get(key).messages.flatMap((m) => m.role === "user" && m.requestId && wanted.has(m.requestId) ? [m.requestId] : []));
-  } catch { return new Set(); }
+  } catch (err) {
+    // Found as none: each keeps its interrupted text, the safe side.
+    log.warn({ err }, "Could not read the owner's transcript to match browser requests; treating them as not recorded");
+    return new Set();
+  }
 }
 
 /** The owner session's note about browser messages a restart left unanswered (at least one). */

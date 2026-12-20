@@ -30,6 +30,7 @@ import { resolveGroupPolicy } from "../permissions/group-policy.js";
 import { homeService } from "../home/service.js";
 import { watchBus } from "../watch/bus.js";
 import { toClaudeMcpServer } from "./claude-server.js";
+import { textResult } from "./define-tool.js";
 import type { RuntimeTool } from "../runtime/types.js";
 
 export const TOMO_INTERNAL_MCP_NAME = "tomo-internal";
@@ -57,7 +58,7 @@ export function createTomoInternalMcpServer(agent: Agent, callerSessionKey: stri
     // agent's may have ended since, and the handler judges by the turns live now.
     handler: async (args, extra) => {
       const refusal = agent.ownToolRefusal(callerSessionKey, callIdOf(extra));
-      return refusal ? { content: [{ type: "text" as const, text: refusal }], isError: true } : tool.handler(args, extra);
+      return refusal ? textResult(refusal, true) : tool.handler(args, extra);
     },
   })));
 }

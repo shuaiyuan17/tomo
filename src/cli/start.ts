@@ -3,6 +3,7 @@ import { spawn } from "node:child_process";
 import { join } from "node:path";
 import { defaultRuntimePaths } from "../runtime-paths.js";
 import { acquirePidFile, readPidFileRecord, releasePidFile } from "./pidfile.js";
+import { SHUTDOWN_DEADLINE_MS } from "./service.js";
 import { acquireMaintenanceLock, maintenanceLockPath, type MaintenanceLock } from "../db/lock.js";
 import { getRunningPid } from "./status-info.js";
 import { opencodeSignInMayBeOpen } from "../runtime/opencode/install.js";
@@ -14,7 +15,7 @@ import { ownerSessionKey } from "../owner.js";
 import type { HomeSubsession } from "../home/status-reducer.js";
 import type { WebChannelOptions } from "../channels/web.js";
 import type { WebSupervisorOptions } from "../web/supervisor.js";
-import { readStartupReport, setupProblemKey, StartupReporter, startupReportPath, type StartupReport } from "../startup-report.js";
+import { readStartupReport, setupProblemKey, StartupReporter, startupReportPath, uncleanExit, uncleanExitToTell, type StartupReport, type UncleanExit } from "../startup-report.js";
 import { explainStartupFailure, RELAUNCH_EXIT_CODE, RELAUNCH_ON_EXIT_ENV, runningUnderLaunchAgent, startupFailureExit, type StartupProblem } from "../startup-errors.js";
 
 /**
@@ -124,6 +125,7 @@ async function startForeground(): Promise<void> {
 
   const { cfg, envNotice } = await loadCheckedConfig();
   const { config } = cfg;
+  await refuseNewerDatabase(config.dbPath);
   const { Agent } = await import("../agent.js");
   // The crash path's one salvage step; set once the agent exists.
   const salvage: { inbound: (() => void) | null } = { inbound: null };
@@ -185,6 +187,7 @@ async function startForeground(): Promise<void> {
   petScheduler.start();
   observers.watchServer.start();
   startupReporter?.running();
+  await tellUncleanExit(agent, log);
 }
 
 /**
@@ -198,7 +201,7 @@ function claimDaemon(): void {
   if (!acquired.ok) {
     console.error(
       acquired.holder === null
-        ? `Could not take the pid-file lock (${PID_FILE}.lock stayed busy). Another tomo process may be starting or stopping; refusing to start a second instance. Check \`tomo status\` and retry.`
+        ? `Could not make sure no other Tomo is running: ${PID_FILE} could not be read, or its lock (${PID_FILE}.lock) stayed busy. Another tomo process may be starting or stopping; refusing to start a second instance. Check \`tomo status\` and retry.`
         : `Tomo is already running (PID ${acquired.holder}). Refusing to start a second instance.`,
     );
     process.exit(1);
@@ -213,7 +216,9 @@ function claimDaemon(): void {
   // What `tomo start` / `tomo status` read to say how this start went. The
   // previous report first: how many starts in a row failed the same way.
   previousStartupReport = readStartupReport(startupReportPath(TOMO_HOME));
-  startupReporter = new StartupReporter(startupReportPath(TOMO_HOME));
+  // The pid file is ours, so the run that wrote that report is gone: how it
+  // ended is carried into this one, for `tomo status` and `tomo doctor`.
+  startupReporter = new StartupReporter(startupReportPath(TOMO_HOME), process.pid, Date.now, uncleanExit(previousStartupReport));
   startupReporter.write();
 
   // Second, still before any await: the lock the maintenance commands
@@ -266,6 +271,33 @@ async function loadCheckedConfig(): Promise<{ cfg: ConfigModule; envNotice: stri
   return { cfg, envNotice };
 }
 
+/**
+ * A database a newer Tomo migrated (a rollback after an upgrade) ends the
+ * start here, as a config the person has to fix does: every store would
+ * refuse it, and a daemon that ran on regardless would keep nothing it was
+ * told. Any other trouble opening it is left to the stores, which report a
+ * damaged database to the owner themselves.
+ */
+async function refuseNewerDatabase(dbPath: string): Promise<void> {
+  const { existsSync } = await import("node:fs");
+  const { DbSchemaTooNewError, openTomoDb } = await import("../db/index.js");
+  if (!existsSync(dbPath)) return;
+  try {
+    openTomoDb(dbPath, { readOnly: true }).close();
+  } catch (err) {
+    if (!(err instanceof DbSchemaTooNewError)) return;
+    const problem = {
+      setup: true,
+      reason: `${dbPath} was written by a newer Tomo (schema version ${err.found}; this one reads up to ${err.supported}).`,
+      fix: "Install the newer Tomo again (`npm install -g tomo-ai`), then `tomo restart`. To go back to this version, first export the data with the newer one (`tomo db export`).",
+    };
+    console.error(`${problem.reason} ${problem.fix}`);
+    const { code } = await endFailedStart(problem);
+    const { exitProcess } = await import("../process-handlers.js");
+    exitProcess(code);
+  }
+}
+
 /** The real logger, the config notices, and the process error handlers upgraded to it. */
 async function startLogging(
   cfg: ConfigModule,
@@ -285,6 +317,8 @@ async function startLogging(
   if (mcpEnvNotice) log.warn({ mcpMissingEnv: cfg.mcpMissingEnvVars }, mcpEnvNotice);
   startupReporter?.mcpMissingEnv(cfg.mcpMissingEnvVars);
   await warnOnAutostartDrift(log);
+  const previousExit = startupReporter?.current().previousExit;
+  if (previousExit) log.warn({ previousExit }, "The previous run ended without a clean stop");
 
   // Upgrade the bootstrap handlers to pino, and give the exception path its
   // one salvage step, through a mutable holder: `agent` does not exist yet, and
@@ -522,7 +556,10 @@ async function addWebChannel(deps: { agent: Agent; cfg: ConfigModule; log: Log; 
   const { WEB_CHAT_ID } = await import("../web/protocol.js");
   const { OutgoingMediaStore, outgoingImagesDir } = await import("../web/outgoing-media.js");
   // No private-memory guard, no copying (fail closed: pictures are then refused, not filed).
-  const guard = await import("../agent/private-memory-guard.js").catch(() => undefined);
+  const guard = await import("../agent/private-memory-guard.js").catch((err: unknown) => {
+    log.error({ err }, "The private-memory guard did not load; the web UI refuses the pictures Tomo sends");
+    return undefined;
+  });
   const { uploadsDir } = await import("../web/uploads.js");
   const web = new WebChannel(config.owner, undefined, {
     uploads: { dir: uploadsDir(config.tomoHome), workspaceDir: imageStoreBaseDir, fileDir: fileStoreBaseDir },
@@ -746,7 +783,22 @@ async function startObservers(
 }
 
 /**
- * On SIGINT or SIGTERM: stop every part (`stopParts`, which hands back what
+ * Once the channels are up: tell the owner the previous run crashed or was
+ * killed (once per streak, see uncleanExitToTell), since nothing else would.
+ */
+async function tellUncleanExit(agent: Agent, log: Log): Promise<void> {
+  const exit: UncleanExit | null = uncleanExitToTell(previousStartupReport);
+  if (!exit) return;
+  const { ownerT } = await import("../i18n/index.js");
+  const t = ownerT("notices");
+  const text = exit.state === "crashed" && exit.problem
+    ? t("previousRunCrashed", { reason: exit.problem.reason })
+    : t("previousRunKilled");
+  void agent.notifyOwner(text).catch((err: unknown) => log.warn({ err }, "Could not tell the owner the previous run ended without a clean stop"));
+}
+
+/**
+ * On SIGINT, SIGTERM or SIGHUP: stop every part (`stopParts`, which hands back what
  * is still settling), then the agent, then exit.
  *
  * The process always exits, with the code a clean stop has: a stop that
@@ -760,31 +812,83 @@ function stopOnSignal(log: Log, agent: Agent, stopParts: () => Promise<void>): v
   // that could only signal itself (scheduleRestart in src/agent/commands.ts)
   // asks for a non-zero exit so launchd brings it back.
   const exitCode = (): number => (process.env[RELAUNCH_ON_EXIT_ENV] === "1" ? RELAUNCH_EXIT_CODE : 0);
+  const onSignal = shutdownOnSignal({
+    log,
+    stopParts,
+    stopAgent: () => agent.stop(),
+    deadlineMs: SHUTDOWN_DEADLINE_MS,
+    exit: (outcome) => {
+      if (outcome === "overran") {
+        startupReporter?.ended("crashed", { reason: `Shutdown did not finish within ${SHUTDOWN_DEADLINE_MS / 1000}s; Tomo exited without finishing it.` });
+      } else {
+        startupReporter?.stopped();
+      }
+      releasePidFile(PID_FILE);
+      process.exit(exitCode());
+    },
+  });
+  process.on("SIGINT", onSignal);
+  process.on("SIGTERM", onSignal);
+  // Only a foreground run in a terminal gets one (the terminal closed): the
+  // background daemon has no controlling terminal, and launchd stops with
+  // SIGTERM. Node's default would die with no cleanup.
+  process.on("SIGHUP", onSignal);
+}
+
+/**
+ * The signal handler's shutdown: one per process, however many signals come
+ * (`tomo restart` under launchd sends two: `kickstart -k`, then its own
+ * SIGTERM), and bounded by `deadlineMs` whatever a step does. `exit` is
+ * called exactly once.
+ */
+export function shutdownOnSignal(deps: {
+  log: { warn: (obj: object, msg: string) => void; error: (obj: object, msg: string) => void };
+  stopParts: () => Promise<void>;
+  stopAgent: () => Promise<void>;
+  deadlineMs: number;
+  exit: (outcome: "stopped" | "overran") => void;
+}): () => void {
+  const { log } = deps;
+  let stopping = false;
+  let exited = false;
+  let deadline: NodeJS.Timeout | undefined;
+  const exitOnce = (outcome: "stopped" | "overran"): void => {
+    if (exited) return;
+    exited = true;
+    clearTimeout(deadline);
+    deps.exit(outcome);
+  };
   const shutdown = async (): Promise<void> => {
     try {
-      await stopParts();
+      await deps.stopParts();
     } catch (err) {
       log.error({ err }, "A part of Tomo failed to stop; stopping the agent anyway");
     }
     // `agent.stop()` bounds and swallows its own steps; a throw escaping it
     // is logged, and the exit still happens.
     try {
-      await agent.stop();
+      await deps.stopAgent();
     } catch (err) {
       log.error({ err }, "Agent shutdown failed; exiting anyway");
     }
-    startupReporter?.stopped();
-    releasePidFile(PID_FILE);
-    process.exit(exitCode());
+    exitOnce("stopped");
   };
-  const onSignal = (): void => {
+  return () => {
+    if (stopping) {
+      log.warn({}, "Already shutting down; signal ignored");
+      return;
+    }
+    stopping = true;
+    deadline = setTimeout(() => {
+      log.error({ deadlineMs: deps.deadlineMs }, "Shutdown did not finish in time; exiting without it");
+      exitOnce("overran");
+    }, deps.deadlineMs);
+    deadline.unref();
     shutdown().catch((err: unknown) => {
       log.error({ err }, "Shutdown failed; exiting anyway");
-      process.exit(exitCode());
+      exitOnce("stopped");
     });
   };
-  process.on("SIGINT", onSignal);
-  process.on("SIGTERM", onSignal);
 }
 
 async function startDaemon(): Promise<void> {

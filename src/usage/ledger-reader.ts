@@ -1,5 +1,6 @@
 import { closeSync, fstatSync, openSync, readdirSync, readSync, statSync } from "node:fs";
 import { join } from "node:path";
+import { isEnoent } from "../fs-utils.js";
 import { isWellFormedTaskId, taskIdFromSessionKey } from "../sessions/keys.js";
 import { BACKFILL_FILE, LEDGER_FILE_RE, readLedgerStarted, USAGE_SOURCES, usageCategory, type UsageCategory, type UsageLedgerRow, type UsageSource } from "./ledger.js";
 
@@ -108,6 +109,10 @@ interface CachedFile {
  * (a partial last line waits for its newline); one that shrank, or was
  * replaced, is read again whole. A request stats each file and reads only
  * what is new.
+ *
+ * `strict`: a file or folder that is there and cannot be read throws, rather
+ * than reading as no rows (or as the rows cached before the failure). For a
+ * cap, where missing rows would read as nothing spent.
  */
 export class LedgerReader {
   /** Insertion order is recency: a file read is moved to the end. */
@@ -117,16 +122,19 @@ export class LedgerReader {
   constructor(private readonly dir: string, private readonly maxFiles = 26) {}
 
   /** Month files present, oldest first (`YYYY-MM.ndjson`). */
-  files(): string[] {
+  files(strict = false): string[] {
     try { return readdirSync(this.dir).filter((f) => LEDGER_FILE_RE.test(f)).sort(); }
-    catch { return []; }
+    catch (err) {
+      if (strict && !isEnoent(err)) throw err;
+      return [];
+    }
   }
 
-  /** Rows of the month files named (see `files`); unreadable files read as empty. */
-  rows(files: readonly string[]): CostRow[][] {
-    const present = new Set(this.files());
+  /** Rows of the month files named (see `files`); unreadable files read as empty unless `strict`. */
+  rows(files: readonly string[], strict = false): CostRow[][] {
+    const present = new Set(this.files(strict));
     for (const key of this.cache.keys()) if (!present.has(key) && key !== BACKFILL_FILE) this.cache.delete(key);
-    const out = files.map((file) => (present.has(file) ? this.read(file) : []));
+    const out = files.map((file) => (present.has(file) ? this.read(file, strict) : []));
     for (const key of this.cache.keys()) {
       if (this.cache.size <= Math.max(this.maxFiles, files.length)) break;
       this.cache.delete(key);
@@ -141,17 +149,23 @@ export class LedgerReader {
    * here even if a backfill wrote it; without a marker there is no history to
    * add.
    */
-  backfillRows(): CostRow[] {
+  backfillRows(strict = false): CostRow[] {
     const startedAt = readLedgerStarted(this.dir);
     if (startedAt === undefined) return [];
-    const rows = this.read(BACKFILL_FILE);
+    const rows = this.read(BACKFILL_FILE, strict);
     return rows.every((row) => row.ts < startedAt) ? rows : rows.filter((row) => row.ts < startedAt);
   }
 
-  private read(file: string): CostRow[] {
+  private read(file: string, strict: boolean): CostRow[] {
     const path = join(this.dir, file);
     let st;
-    try { st = statSync(path); } catch { this.cache.delete(file); return []; }
+    try { st = statSync(path); } catch (err) {
+      this.cache.delete(file);
+      if (strict && !isEnoent(err)) throw err;
+      return [];
+    }
+    // Opened, a directory reads as no rows.
+    if (strict && !st.isFile()) throw new Error(`${path} is not a file`);
     const identity = `${st.dev}:${st.ino}`;
     let cached = this.cache.get(file);
     if (cached && cached.identity === identity && cached.mtimeMs === st.mtimeMs && st.size === cached.consumed) {
@@ -192,7 +206,8 @@ export class LedgerReader {
       this.cache.delete(file);
       this.cache.set(file, cached);
       return cached.rows;
-    } catch {
+    } catch (err) {
+      if (strict) throw err;
       return cached.rows;
     } finally {
       if (fd !== undefined) closeSync(fd);

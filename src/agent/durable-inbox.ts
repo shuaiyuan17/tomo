@@ -90,6 +90,11 @@ export interface InboxRecord {
   receivedAt: number;
   /** A group's message waiting for the owner's session, since when ({@link DurableInbox.markWaiting}). Its user entry is in the transcript already: a replay must not write it again. */
   waitingSince?: number;
+  /** Its user entry is in the transcript, at `recordedSeq` when known ({@link DurableInbox.markRecorded}): a replay must not write it again. */
+  userRecorded?: boolean;
+  recordedSeq?: number;
+  /** How many starts dispatched it again ({@link DurableInbox.countReplays}). */
+  replays?: number;
   status: InboxStatus;
   startedAt?: number;
   /**
@@ -122,7 +127,7 @@ export type AcceptResult =
   | { status: "unpersisted"; reason: "closed" | "failed" };
 
 /** A write the inbox makes, as named to the test fault seam. */
-export type InboxWrite = "accept" | "waiting" | "start" | "selfRestart" | "done";
+export type InboxWrite = "accept" | "recorded" | "waiting" | "replay" | "start" | "selfRestart" | "done";
 
 export interface DurableInboxOptions {
   /** Tomo's database (`RuntimePaths.dbPath`). */
@@ -203,7 +208,8 @@ export function restoreMessage(persisted: PersistedMessage): IncomingMessage {
     if (!path) return undefined;
     try {
       return readFileSync(path).toString("base64");
-    } catch {
+    } catch (err) {
+      if (!isEnoent(err)) log.warn({ err, path }, "A saved attachment could not be read back for a replayed message");
       return undefined;
     }
   };
@@ -615,6 +621,42 @@ export class DurableInbox {
       "Durable inbox: could not record that a turn started; a crash before it ends could answer these messages twice",
     );
     return todo;
+  }
+
+  /**
+   * This record's message is in the transcript (its entry at `seq`, when
+   * known). Best effort: lost, a replay writes the entry a second time.
+   */
+  markRecorded(id: string, seq: number | undefined): void {
+    if (this.closed) return;
+    try {
+      this.write("recorded", [id], () => {
+        if (seq === undefined) this.db.run("UPDATE inbox SET record = json_set(record, '$.userRecorded', json('true')) WHERE id = ? AND status = 'received'", id);
+        else this.db.run("UPDATE inbox SET record = json_set(record, '$.userRecorded', json('true'), '$.recordedSeq', ?) WHERE id = ? AND status = 'received'", seq, id);
+      });
+    } catch (err) {
+      log.warn({ err, path: this.dbPath }, "Durable inbox: could not record that a message is in the transcript");
+    }
+  }
+
+  /**
+   * A start is about to dispatch these again. Counted in a commit of its own
+   * before the dispatch, so a message that takes the daemon down with it is
+   * given up on after a few starts (InboxReplay) rather than replayed at
+   * every one. Best effort: a count that cannot be written is logged and the
+   * messages replayed all the same.
+   */
+  countReplays(ids: readonly string[]): void {
+    if (this.closed || ids.length === 0) return;
+    try {
+      this.write("replay", ids, () => {
+        for (const id of ids) {
+          this.db.run("UPDATE inbox SET record = json_set(record, '$.replays', COALESCE(json_extract(record, '$.replays'), 0) + 1) WHERE id = ? AND status = 'received'", id);
+        }
+      });
+    } catch (err) {
+      log.error({ err, path: this.dbPath, ids }, "Durable inbox: could not count a replay; a message that stops Tomo may be replayed past the limit");
+    }
   }
 
   /**

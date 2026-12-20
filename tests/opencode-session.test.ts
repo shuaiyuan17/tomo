@@ -515,7 +515,7 @@ describe("a turn", () => {
   beforeEach(async () => { o = await opened(); });
   afterEach(() => { o.session.close(); });
 
-  it("hands the prompt over with its files inline, and says so once the host has admitted it", async () => {
+  it("hands the prompt over with its files inline, and says so as it goes out, before the host answers", async () => {
     let admit!: () => void;
     o.host.promptGate = new Promise<void>((resolve) => { admit = resolve; });
     const handedOff = vi.fn();
@@ -533,7 +533,8 @@ describe("a turn", () => {
         { uri: "data:application/pdf;base64,cGRm", source: { type: "inline" }, name: "a.pdf" },
       ],
     }]);
-    expect(handedOff).not.toHaveBeenCalled();
+    // The host may run it before the call returns: a crash then must not send it again.
+    expect(handedOff).toHaveBeenCalledTimes(1);
     admit();
     await tick();
     expect(handedOff).toHaveBeenCalledTimes(1);

@@ -1,6 +1,6 @@
-import { copyFileSync, existsSync, readFileSync } from "node:fs";
+import { closeSync, copyFileSync, openSync, readFileSync } from "node:fs";
 import { log } from "../logger.js";
-import { writeFileAtomicSync } from "../fs-utils.js";
+import { isEnoent, refuseIfReplaced, writeFileAtomicSync } from "../fs-utils.js";
 import type { SessionMessage } from "./types.js";
 import { getSdkSessionPath } from "./store.js";
 import { errorMessage } from "../error-text.js";
@@ -35,9 +35,24 @@ export function repairSdkSessionFile(path: string, transcript: SessionMessage[] 
     transcriptFilled: 0,
     placeholderFilled: 0,
   };
-  if (!existsSync(path)) return result;
+  // Read through an fd that stays open to the rename, so a file another
+  // rewrite (a compact from a terminal) published meanwhile is not undone.
+  let fd: number;
+  try {
+    fd = openSync(path, "r");
+  } catch (err) {
+    if (!isEnoent(err)) result.error = `Could not open the SDK session file: ${errorMessage(err)}`;
+    return result;
+  }
+  try {
+    return repairFromFd(path, fd, transcript, result);
+  } finally {
+    closeSync(fd);
+  }
+}
 
-  const raw = readFileSync(path, "utf-8");
+function repairFromFd(path: string, fd: number, transcript: SessionMessage[], result: SdkSessionRepairResult): SdkSessionRepairResult {
+  const raw = readFileSync(fd, "utf-8");
   if (!raw.trim()) return result;
 
   const trailingNewline = raw.endsWith("\n");
@@ -87,7 +102,13 @@ export function repairSdkSessionFile(path: string, transcript: SessionMessage[] 
   if (result.changedBlocks === 0) return result;
 
   copyFileSync(path, `${path}.repair.bak`);
-  writeFileAtomicSync(path, out.join("\n") + (trailingNewline ? "\n" : ""), { fsync: true });
+  try {
+    writeFileAtomicSync(path, out.join("\n") + (trailingNewline ? "\n" : ""), { fsync: true, beforeRename: refuseIfReplaced(path, fd) });
+  } catch (err) {
+    // FileReplacedError among them: another rewrite published, keep it.
+    result.error = errorMessage(err);
+    return result;
+  }
   result.repaired = true;
   log.warn(
     { path, changedEvents: result.changedEvents, changedBlocks: result.changedBlocks },

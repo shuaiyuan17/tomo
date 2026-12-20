@@ -12,20 +12,18 @@ import { runBackupCommand } from "./helpers/backup-cli.js";
  * test is imported and therefore before `BACKUPS_DIR` (computed at module
  * load from `homedir()`) exists; `node:os`, `src/config.js` and the daemon PID
  * path are mocked to the same temp tree. Nothing here can touch the real
- * `~/Backups/tomo`, `~/.tomo`, or a running daemon. The retention override is
- * cleared before the module reads it, so the prune runs on the default.
+ * `~/Backups/tomo`, `~/.tomo`, or a running daemon. The mocked config keeps
+ * local backups for `paths.retentionDays`.
  */
 const paths = vi.hoisted(() => {
   const home = `/tmp/tomo-backup-commands-${process.pid}`;
   const originalHome = process.env.HOME;
-  const originalRetention = process.env.TOMO_BACKUP_RETENTION_DAYS;
   process.env.HOME = home;
-  delete process.env.TOMO_BACKUP_RETENTION_DAYS;
   const tomoHome = `${home}/.tomo`;
   return {
     home,
     originalHome,
-    originalRetention,
+    retentionDays: 7,
     backups: `${home}/Backups/tomo`,
     tomoHome,
     // Read lazily by the config mock, so each describe picks its install:
@@ -68,6 +66,7 @@ vi.mock("../src/config.js", () => ({
     dbPath: join(paths.tomoHome, "data", "tomo.db"),
     // The free-space refusal has its own tests (disk-guard.test.ts); off here so a full test disk cannot fail these.
     diskGuard: { enabled: false, lowFreeGB: 8, criticalFreeGB: 3, checkMinutes: 5, path: null },
+    backup: { dir: null, error: null, retentionDays: paths.retentionDays },
   },
   CONFIG_PATH: join(paths.tomoHome, "config.json"),
 }));
@@ -80,8 +79,8 @@ vi.mock("../src/runtime-paths.js", () => ({
   },
 }));
 
-const { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } = await import("node:fs");
-const { backupCommand, setPromptOutput, DEFAULT_RETENTION_DAYS, keepOpencodeData, opencodeRestoreLines } = await import("../src/cli/backup.js");
+const { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } = await import("node:fs");
+const { backupCommand, setPromptOutput, keepOpencodeData, opencodeRestoreLines } = await import("../src/cli/backup.js");
 const { acquireOpencodeLock, installOpencodeRuntime, removeOpencodeRuntime } = await import("../src/runtime/opencode/install.js");
 const { acquireMaintenanceLock } = await import("../src/db/lock.js");
 
@@ -91,7 +90,6 @@ afterAll(() => {
   rmSync(paths.home, { recursive: true, force: true });
   if (paths.originalHome === undefined) delete process.env.HOME;
   else process.env.HOME = paths.originalHome;
-  if (paths.originalRetention !== undefined) process.env.TOMO_BACKUP_RETENTION_DAYS = paths.originalRetention;
 });
 
 beforeEach(() => {
@@ -281,7 +279,7 @@ describe("create: retention prune", () => {
 
   it("removes only backup directories past the window, keeping newer ones, foreign entries and the new backup", async () => {
     liveFixture();
-    const expired = backupName(new Date(Date.now() - (DEFAULT_RETENTION_DAYS + 3) * DAY));
+    const expired = backupName(new Date(Date.now() - (paths.retentionDays + 3) * DAY));
     const recent = backupName(new Date(Date.now() - 2 * DAY));
     for (const name of [expired, recent]) {
       mkdirSync(join(paths.backups, name, "data"), { recursive: true });
@@ -302,7 +300,7 @@ describe("create: retention prune", () => {
     const created = left.filter((n) => ![recent, "2020-01-01_0000-keep", "notes", "2020-01-01_0001"].includes(n));
     expect(created).toHaveLength(1);
     expect(existsSync(join(paths.backups, created[0], "config.json"))).toBe(true);
-    expect(logs.join("\n")).toContain(`Pruned 1 backup(s) older than ${DEFAULT_RETENTION_DAYS} days.`);
+    expect(logs.join("\n")).toContain(`Pruned 1 backup(s) older than ${paths.retentionDays} days.`);
   });
 
   it("prunes nothing, and says nothing about it, when every backup is inside the window", async () => {
@@ -368,6 +366,19 @@ describe("restore: refuses while the daemon runs", () => {
     expect(readFileSync(join(paths.tomoHome, "config.json"), "utf-8")).toContain("live");
   });
 
+  it.skipIf(process.getuid?.() === 0)("refuses, touching nothing, when the pid file cannot be read: it may name a live daemon", async () => {
+    backupAndLive();
+    writeFileSync(paths.pidFile, `${process.pid}\n`);
+    chmodSync(paths.pidFile, 0o000);
+
+    const { errors, exitCodes } = await run(["restore", BACKUP_NAME]);
+
+    expect(errors.join("\n")).toContain("Tomo daemon may be running");
+    expect(exitCodes).toContain(1);
+    expect(existsSync(join(paths.tomoHome, "data", "restored.txt"))).toBe(false);
+    expect(readFileSync(join(paths.tomoHome, "config.json"), "utf-8")).toContain("live");
+  });
+
   it("goes ahead over a stale pid file whose process is gone", async () => {
     backupAndLive();
     // The pid of a child that has already exited and been reaped.
@@ -423,6 +434,25 @@ describe("the database (data/tomo.db)", () => {
     const { errors, exitCodes } = await run(["restore", name]);
     expect(exitCodes).toEqual([1]);
     expect(errors.join("\n")).toMatch(/data\/: staged copy failed its check/);
+    expect(errors.join("\n")).toContain("Nothing was replaced");
+    expect(readFileSync(join(paths.tomoHome, "data", "cron", "jobs.json"), "utf-8")).toBe('{"jobs":["live"]}');
+  });
+
+  // This Tomo would refuse to start on it: restoring it would leave the owner with no working Tomo.
+  it("restore refuses a backup whose database a newer Tomo wrote, and replaces nothing", async () => {
+    liveFixture();
+    const { openTomoDb } = await import("../src/db/index.js");
+    openTomoDb(dbPath()).close();
+    expect((await run(["create"])).exitCodes).toEqual([]);
+    const name = readdirSync(paths.backups)[0];
+    const staged = openTomoDb(join(paths.backups, name, "data", "tomo.db"));
+    staged.run("PRAGMA user_version = 9999");
+    staged.close();
+    writeFileSync(join(paths.tomoHome, "data", "cron", "jobs.json"), '{"jobs":["live"]}');
+
+    const { errors, exitCodes } = await run(["restore", name]);
+    expect(exitCodes).toEqual([1]);
+    expect(errors.join("\n")).toMatch(/written by a newer Tomo \(schema version 9999/);
     expect(errors.join("\n")).toContain("Nothing was replaced");
     expect(readFileSync(join(paths.tomoHome, "data", "cron", "jobs.json"), "utf-8")).toBe('{"jobs":["live"]}');
   });

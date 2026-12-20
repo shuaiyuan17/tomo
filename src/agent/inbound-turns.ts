@@ -3,11 +3,11 @@ import { config } from "../config.js";
 import { ownerT, type OwnerText } from "../i18n/index.js";
 import { log } from "../logger.js";
 import {
-  annotateSenderName,
   autoBindHandle,
   createPeopleSnapshot,
   findPersonByHandle,
   resolveSenderTimeZone,
+  senderCanonicalName,
   type PeopleSnapshot,
 } from "../people.js";
 import { groupSpending, resolveGroupPolicy } from "../permissions/group-policy.js";
@@ -15,7 +15,7 @@ import type { GroupSandboxReload } from "../permissions/sandbox-reload.js";
 import type { OwnerRouter, SessionResolution } from "../router.js";
 import type { SessionStore } from "../sessions/index.js";
 import { isDmSessionKey, isGroupSessionKey, parseRawSessionKey } from "../sessions/keys.js";
-import { formatTomoEvent } from "../tomo-event.js";
+import { formatTomoEvent, neutralizeTomoEventTags } from "../tomo-event.js";
 import { voiceReplyNote, type VoiceReplier } from "../voice/reply.js";
 import { groupMemoryDir } from "../workspace/memory-index.js";
 import type { InboxTurnHooks, UserTurnRequest } from "./agent-turn-types.js";
@@ -25,7 +25,7 @@ import type { DeferredGroupTurns } from "./deferred-group-turns.js";
 import type { DeliveryRouting } from "./delivery-routing.js";
 import type { GroupBudget } from "./group-budget.js";
 import type { InboundItem } from "./inbound-batcher.js";
-import { formatGroupTag, stampSource } from "./inbound-markers.js";
+import { formatGroupSender, formatGroupTag, stampSource } from "./inbound-markers.js";
 import { SteerDeclinedError } from "./live-session.js";
 import { isSilentReply } from "./text-utils.js";
 import type { OwnerNoticeTarget, ShutdownTurnEnd, TurnRunner } from "./turn-runner.js";
@@ -74,7 +74,7 @@ export interface InboundTurnsDeps {
     channel: Pick<Channel, "name">,
     message: IncomingMessage,
     content: string,
-    opts: { webRequestId: boolean },
+    opts: { webRequestId: boolean; inboxId?: string },
   ) => number | undefined;
   deferInbound: (key: string, items: readonly InboundItem[], refused: boolean) => void;
   voiceReplier: () => VoiceReplier | undefined;
@@ -161,7 +161,7 @@ export class InboundTurns {
     this.deps.recordLatestInboundMessage(key, channel, message, textForAgent);
 
     if (!userRecorded) {
-      const seq = this.deps.appendInboundUser(key, channel, message, textForAgent, { webRequestId: true });
+      const seq = this.deps.appendInboundUser(key, channel, message, textForAgent, { webRequestId: true, ...(item?.inboxId ? { inboxId: item.inboxId } : {}) });
       if (item) item.recordedSeq = seq;
     }
 
@@ -232,7 +232,7 @@ export class InboundTurns {
           log.error({ sessionKey: key, messageId: message.id }, "Web message reached the batch path; its transcript record has no requestId (canCoalesce should exclude web)");
         } catch { /* ignore */ }
       }
-      if (!userRecorded) item.recordedSeq = this.deps.appendInboundUser(key, channel, message, transcriptText, { webRequestId: false });
+      if (!userRecorded) item.recordedSeq = this.deps.appendInboundUser(key, channel, message, transcriptText, { webRequestId: false, ...(item.inboxId ? { inboxId: item.inboxId } : {}) });
     }
 
     if (!destination) return;
@@ -270,8 +270,9 @@ export class InboundTurns {
     people: PeopleSnapshot,
   ): string {
     if (!message.isGroup) return message.text;
-    const sender = annotateSenderName(people.scoped(false), channel.name, message.senderName, message.senderId);
-    const prefixed = `${sender}: ${message.text}`;
+    const canonical = senderCanonicalName(people.scoped(false), channel.name, message.senderName, message.senderId);
+    // The name the group sees first: that is who Tomo addresses.
+    const prefixed = `${formatGroupSender(message.senderName)}${canonical ? ` (${canonical})` : ""}: ${message.text}`;
     if (!isDmSessionKey(sessionKey)) return prefixed;
     const label = message.chatTitle ?? this.deps.sessions.getEntry(`${channel.name}:${message.chatId}`)?.chatTitle;
     return `${formatGroupTag(label)} ${prefixed}`;
@@ -333,7 +334,8 @@ export class InboundTurns {
     try {
       await this.runUserTurn({
         key,
-        promptText: `${switchNote}${turn.body}${reminder}${voiceNote}`,
+        // The body is what people wrote, framed; only the notes around it are the harness's.
+        promptText: `${switchNote}${neutralizeTomoEventTags(turn.body)}${reminder}${voiceNote}`,
         ...(transcriptSeqs.length > 0 ? { transcriptSeqs } : {}),
         sourceChannelName: last.channel.name,
         stampSource: stampSource(last.channel.name, last.message.client),

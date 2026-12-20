@@ -45,7 +45,7 @@ import type { InboundItem } from "./agent/inbound-batcher.js";
 import type { RunningAgentsLedger } from "./agent/running-agents-ledger.js";
 import type { InterruptedAgentNotices } from "./agent/interrupted-agent-notices.js";
 import type { DeferredGroupTurns } from "./agent/deferred-group-turns.js";
-import type { DurableInbox } from "./agent/durable-inbox.js";
+import type { DurableInbox, InboxRecord } from "./agent/durable-inbox.js";
 import type { ChatCommandHandler } from "./agent/commands.js";
 import { boundCommandHandoff, isDetachableCommand } from "./agent/command-handoff.js";
 import type { TaskBoard } from "./web/tasks.js";
@@ -437,7 +437,11 @@ export class Agent {
     // A channel fault the channel cannot fix itself goes to the owner's DM.
     channel.onOwnerNotice?.(async (notice) => {
       const text = channelFaultText(notice);
-      if (await this.notifyOwner(text).catch(() => false)) return true;
+      const told = await this.notifyOwner(text).catch((err: unknown) => {
+        log.warn({ err, channel: channel.name, notice: notice.kind }, "Could not tell the owner about a channel fault");
+        return false;
+      });
+      if (told) return true;
       // A skipped message must not go unsaid: their session hears of it, and keeps it across a restart.
       if (notice.kind !== "imsgMessageSkipped") return false;
       const owner = this.router.ownerSessionKey();
@@ -985,22 +989,29 @@ export class Agent {
     if (opencodeWarming) await opencodeWarming;
     // A channel broken by a setup mistake is reported and left out; the rest run (agent/channel-starter.ts).
     const configured = this.channels.map((ch) => ch.name);
-    this.channels = await startChannels(this.channels, { onHealth: (name, health) => this.channelHealthListener?.(name, health) });
+    const whenUp = new Map<string, () => void>();
+    this.channels = await startChannels(this.channels, {
+      onHealth: (name, health) => {
+        this.channelHealthListener?.(name, health);
+        if (health.state === "up") whenUp.get(name)?.();
+      },
+    });
     const down = new Set(configured.filter((name) => !this.channels.some((ch) => ch.name === name)));
+    const retrying = new Set(this.channels.filter((ch) => ch.reachable?.() === false).map((ch) => ch.name));
     // A file moved aside before now (this start, or a run that went away before telling the owner).
     this.pendingNotesNotice.start();
     this.tellDatabaseDamaged();
     // A message whose channel did not come up stays in the inbox for the
-    // next start: answering it now could not be delivered. Interrupted ones
+    // next start, and one whose channel is still retrying waits for it to
+    // come up: answering either now could not be delivered. Interrupted ones
     // need no channel; they become notes.
-    const replayNow = recovered.filter((rec) => !(rec.status === "received" && down.has(rec.channel)));
+    const waits = (rec: InboxRecord) => rec.status === "received" && (down.has(rec.channel) || retrying.has(rec.channel));
     // Ahead of the inbox: a group message replayed there that never waited goes behind them.
     this.deferredTurns.load();
-    try {
-      this.inboxReplay.replayInbox(replayNow);
-    } catch (err) {
-      // Replay is recovery, never a startup prerequisite.
-      log.error({ err }, "Durable inbox replay failed");
+    this.replayInbox(recovered.filter((rec) => !waits(rec)));
+    for (const name of retrying) {
+      const held = recovered.filter((rec) => rec.status === "received" && rec.channel === name);
+      if (held.length > 0) whenUp.set(name, () => { whenUp.delete(name); if (!this.stopping) this.replayInbox(held); });
     }
     this.deferredTurns.poll();
     try {
@@ -1045,12 +1056,22 @@ export class Agent {
     }
   }
 
+  /** Replay is recovery, never a startup prerequisite. */
+  private replayInbox(records: InboxRecord[]): void {
+    try {
+      this.inboxReplay.replayInbox(records);
+    } catch (err) {
+      log.error({ err }, "Durable inbox replay failed");
+    }
+  }
+
   /**
    * Shut down in five phases, ordered by what each one can lose.
    *
-   * 1. `closeIngestion()` on every channel: synchronous, no I/O, so every
-   *    inbound door is shut within one turn of the event loop. This bounds
-   *    the set of messages owed an answer.
+   * 1. `closeIngestion()` on every channel, before anything awaits:
+   *    synchronous, waiting on no I/O (Telegram's polling stop is awaited at
+   *    teardown), so every inbound door is shut within one turn of the event
+   *    loop. This bounds the set of messages owed an answer.
    * 2. `quiesce()`: let work already inside a channel's parse path finish
    *    landing in the batcher. A row refused at this stage would be lost, not
    *    replayed: imsg may be seconds into attachment loading, and Telegram has
@@ -1076,6 +1097,17 @@ export class Agent {
     // ends runs the deferred-restart check. From here on a restart request is
     // dropped, so `tomo stop` cannot be reversed by one.
     this.stopping = true;
+    // First, before any await: a refused message stays with its channel
+    // (imsg keeps its cursor, Telegram sends an unconfirmed update again).
+    for (const ch of this.channels) {
+      try {
+        ch.closeIngestion();
+      } catch (err) {
+        // I/O-free by contract, so this is a bug; still, one channel must not
+        // keep the others ingesting.
+        log.error({ err, channel: ch.name }, "Channel closeIngestion threw");
+      }
+    }
     this.subsessionWiring.stopService();
     this.wakes.stop();
     // Before any session is closed: closing empties its task set, and what is
@@ -1092,16 +1124,6 @@ export class Agent {
     const sweep = this.maintenance.stop();
     this.pendingNotesNotice.stop();
     this.commands.stop();
-
-    for (const ch of this.channels) {
-      try {
-        ch.closeIngestion();
-      } catch (err) {
-        // I/O-free by contract, so this is a bug; still, one channel must not
-        // keep the others ingesting.
-        log.error({ err, channel: ch.name }, "Channel closeIngestion threw");
-      }
-    }
 
     if (sweep) {
       await this.boundedShutdownStep("mcp token sweep", MCP_SWEEP_SHUTDOWN_TIMEOUT_MS, () => sweep);

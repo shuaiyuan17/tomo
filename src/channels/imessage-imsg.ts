@@ -21,7 +21,7 @@ import { ATTACHMENT_SEND, OwnAddressWatch, SelfEchoGuard, destinationOfMessage, 
 import { loadNodeSqlite } from "../db/sqlite.js";
 import { startTypingLoop } from "./typing-loop.js";
 import { DEFAULT_INBOUND_WATCHDOG_INTERVAL_MS, ImsgInboundWatchdog, newestInboundRowAfter } from "./imsg-inbound-watchdog.js";
-import { composeInboundText, parseWatchRowCommand, readWatchRowFields, type ImsgWatchRowFields } from "./imsg-watch-row.js";
+import { composeInboundText, isImessageService, parseWatchRowCommand, readWatchRowFields, type ImsgWatchRowFields } from "./imsg-watch-row.js";
 
 const TEXT_CHUNK_LIMIT = 4000;
 /**
@@ -776,7 +776,7 @@ export class ImsgChannel implements Channel {
     // replay deduped away). `generation` is re-checked after every await that
     // precedes a side effect.
     const row = readWatchRowFields(data);
-    const { chatGuid, guid, text, isFromMe, sender, senderName, timestampMs, isGroup, threadOriginatorGuid } = row;
+    const { chatGuid, guid, text, isFromMe, senderName, timestampMs, isGroup, threadOriginatorGuid } = row;
     if (!chatGuid) {
       // Malformed/unjoined row: nothing to dispatch, deterministic on replay.
       this.rpc.advanceCursor(rowId);
@@ -832,12 +832,19 @@ export class ImsgChannel implements Channel {
       return;
     }
 
+    const origin = this.rowOrigin(row);
+    if (!origin) {
+      if (guid) this.messageGuidDedupe.record(guid);
+      this.rpc.advanceCursor(rowId);
+      return;
+    }
+    const { senderId, service } = origin;
+
     // iMessage has no @mention system: every group message counts as mentioned.
     const isMentioned = isGroup;
 
     const slashCommand = parseWatchRowCommand(text);
     if (slashCommand) {
-      const senderId = sender ? this.normalizeAddress(sender) : undefined;
       for (const handler of this.commandHandlers) {
         // A throwing command handler propagates to handleWatchMessage →
         // recoverFromGap (halt + floor + resubscribe), so the command row is
@@ -901,12 +908,9 @@ export class ImsgChannel implements Channel {
     const files = [...loaded.files, ...this.intake.waitingNotices(waitingFiles, pendingForMarkers.length > 0)];
     const fileMarker = formatFileMarker(files);
 
-    // Satellite (iMessageLite) detection via chat.db (imsg-satellite.ts).
-    // Only when there's real text: a marker on an attachment-only/ghost row
-    // says nothing, and the guard avoids a sqlite hit on every such row.
-    const isSatelliteMessage = Boolean(text.trim())
-      && isSatelliteService(this.serviceLookup.serviceForGuid(guid));
-    const satelliteMarker = isSatelliteMessage ? SATELLITE_MARKER : "";
+    // Only on real text: a satellite marker on an attachment-only or ghost row
+    // says nothing.
+    const satelliteMarker = text.trim() && isSatelliteService(service) ? SATELLITE_MARKER : "";
 
     // Reply context gates on thread_originator_guid only, which chat.db sets
     // solely on genuine long-press → Reply messages. reply_to_guid mirrors a
@@ -940,9 +944,7 @@ export class ImsgChannel implements Channel {
       // Verbatim, never normalized (see the class doc).
       chatId: chatGuid,
       senderName,
-      // Normalized so the same person matches whether the handle is reported
-      // as "+1 (415) 555-1234" or "+14155551234" across restarts.
-      senderId: sender ? this.normalizeAddress(sender) : undefined,
+      senderId,
       text: composedText,
       images: images.length > 0 ? images : undefined,
       documents: documents.length > 0 ? documents : undefined,
@@ -1032,6 +1034,8 @@ export class ImsgChannel implements Channel {
     if (data.is_reaction_add !== true) return;
     // Our own tapback coming back from the owner's own address (imsg-self-echo.ts).
     if (this.selfEcho.check({ ...row, text: "" })) return;
+    const origin = this.rowOrigin(row);
+    if (!origin) return;
     if (row.guid && this.messageGuidDedupe.checkAndRecord(row.guid)) return;
 
     const reactionType = typeof data.reaction_type === "string" ? data.reaction_type : "";
@@ -1048,7 +1052,7 @@ export class ImsgChannel implements Channel {
       id: row.guid,
       chatId: chatGuid,
       senderName: row.senderName,
-      senderId: row.sender ? this.normalizeAddress(row.sender) : undefined,
+      senderId: origin.senderId,
       text: formatReactionMarker(reaction, original),
       timestamp: row.timestampMs,
       isGroup: row.isGroup,
@@ -1411,6 +1415,30 @@ export class ImsgChannel implements Channel {
    *  ids compare equal to configured owner handles however either is spelled. */
   private normalizeAddress(addr: string): string {
     return normalizeImessageHandle(addr);
+  }
+
+  /**
+   * Who an inbound row may speak as, by the service it arrived on
+   * (isImessageService). Only an iMessage row carries its sender's id. A DM
+   * that came another way is dropped (undefined): only the owner's DMs are
+   * answered, and the owner writes over iMessage. In a group such a row is
+   * kept with no sender id, so it cannot pass as the owner (`/summon`, an
+   * approval). A service chat.db does not give throws: the row replays, and
+   * one that never resolves is skipped and the owner told (handleWatchMessage).
+   */
+  private rowOrigin(row: ImsgWatchRowFields): { senderId: string | undefined; service: string } | undefined {
+    const service = this.serviceLookup.serviceForGuid(row.guid);
+    if (service === undefined) throw new Error(`imsg: chat.db gave no service for message ${row.guid || "(no guid)"}`);
+    if (isImessageService(service)) {
+      // Normalized so the same person matches whether the handle is reported
+      // as "+1 (415) 555-1234" or "+14155551234" across restarts.
+      return { senderId: row.sender ? this.normalizeAddress(row.sender) : undefined, service };
+    }
+    if (!row.isGroup) {
+      log.info({ chatId: row.chatGuid, service }, "Dropped a direct message that did not arrive over iMessage: its sender cannot be verified");
+      return undefined;
+    }
+    return { senderId: undefined, service };
   }
 }
 

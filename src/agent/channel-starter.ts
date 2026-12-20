@@ -1,15 +1,19 @@
 /**
- * Starts the channels so that one broken by a setup mistake does not take the
- * others down. A channel that fails for a reason we recognise as a setup
- * problem (imsg missing, no Full Disk Access, a Telegram token Telegram does
- * not accept) is reported as down with a reason and a fix, torn down, and
- * left out until the next start: fixing it takes the person, and a restart.
+ * Starts the channels so that one that cannot start does not take the others
+ * down.
  *
- * Anything else (a network error, a timeout, a bug) fails the start, so the
- * LaunchAgent restarts a clean process; so does a start where no channel comes
- * up. There is no retry inside the process.
+ * - A setup problem we recognise (imsg missing, no Full Disk Access, a
+ *   Telegram token Telegram does not accept) is reported as down with a reason
+ *   and a fix, torn down, and left out until the next start: fixing it takes
+ *   the person, and a restart.
+ * - A passing failure the channel retries by itself (it rejects with
+ *   {@link ChannelStartRetrying}: Telegram unreachable) is reported as down,
+ *   kept, and reported up when it recovers.
+ * - Anything else (a failure nobody recognised, a bug) fails the start: the
+ *   channel's state is unknown, a clean process is the safe retry, and the
+ *   LaunchAgent paces it. So does a start where no channel came up at all.
  */
-import type { Channel } from "../channels/types.js";
+import { ChannelStartRetrying, type Channel } from "../channels/types.js";
 import { log } from "../logger.js";
 import { explainChannelStartError, type StartupProblem } from "../startup-errors.js";
 import type { ChannelHealth } from "../startup-report.js";
@@ -31,10 +35,10 @@ export interface StartChannelsOptions {
 }
 
 /**
- * Start every channel. Resolves with the channels that are up; the ones that
- * failed with a setup problem have been torn down. Rejects (with the channel's
- * own error) when one failed for any other reason, and with
- * {@link NoChannelStartedError} when none came up.
+ * Start every channel. Resolves with the channels that are up or retrying;
+ * the ones that failed with a setup problem have been torn down. Rejects
+ * (with the channel's own error) when one failed for any other reason, and
+ * with {@link NoChannelStartedError} when every one failed on a setup problem.
  */
 export async function startChannels(channels: readonly Channel[], opts: StartChannelsOptions = {}): Promise<Channel[]> {
   const explain = opts.explain ?? ((name: string, err: unknown) => explainChannelStartError(name, err));
@@ -56,6 +60,15 @@ export async function startChannels(channels: readonly Channel[], opts: StartCha
       return { ch, ok: true as const };
     } catch (err) {
       const problem = explain(ch.name, err);
+      if (err instanceof ChannelStartRetrying) {
+        log.warn({ channel: ch.name }, `${ch.name} could not start yet: ${problem.reason}`);
+        report(ch.name, { state: "down", since: now(), problem });
+        err.recovered.then(() => {
+          log.info({ channel: ch.name }, `${ch.name} is up`);
+          report(ch.name, { state: "up", since: now() });
+        }, () => {});
+        return { ch, ok: true as const };
+      }
       log.error({ err, channel: ch.name, fix: problem.fix }, `${ch.name} could not start: ${problem.reason}`);
       report(ch.name, { state: "down", since: now(), problem });
       // Not a setup mistake we can name: let a fresh process try.

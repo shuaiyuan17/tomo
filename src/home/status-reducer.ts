@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import type { WatchEvent, WatchTask } from "../watch/protocol.js";
 import { isDmSessionKey, isGroupSessionKey } from "../sessions/keys.js";
+import { parseMcpToolName } from "../mcp/names.js";
 import { HOME_SUBSESSION_TYPE, type HomeStatus, type HomeSubagent, type HomeToolKind, type HomeTurnSource } from "./status.js";
 
 /**
@@ -84,9 +85,9 @@ export function toolKind(name: string): HomeToolKind {
   if (SEARCH.has(name)) return "search";
   if (WEB.has(name)) return "web";
   if (SUBAGENT.has(name)) return "subagent";
-  const mcp = /^mcp__(.+?)__(.+)$/.exec(name);
+  const mcp = parseMcpToolName(name);
   if (!mcp) return "other";
-  const [, server, tool] = mcp;
+  const { server, tool } = mcp;
   if (server === "tomo-internal") return tool === "recall_conversation" ? "search" : "other";
   const words = `${server} ${tool}`.toLowerCase();
   if (/browser|playwright|puppeteer|chrome|fetch|http|web|url|navigate/.test(words)) return "web";

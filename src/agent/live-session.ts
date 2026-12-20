@@ -17,7 +17,6 @@ import { silentTurnSteerNote } from "../continuity-defaults.js";
 import type { UsageBaseline } from "../sessions/types.js";
 import type { UsageRecorder } from "../usage/ledger.js";
 import { SessionUsageMeter } from "./session-usage-meter.js";
-export { ESTIMATED_READING_WARN_AFTER } from "./session-usage-meter.js";
 import {
   STEER_MERGED,
   EMPTY_REPLY,
@@ -49,29 +48,6 @@ import type { RuntimeSession, SessionBackgroundTasks, SessionTooling, ShellCall 
  */
 const STOP_ANSWER_TIMEOUT_MS = 5_000;
 
-// Re-exported for callers that import them from `./live-session.js`.
-export {
-  QUERY_TIMEOUT_ERROR_PREFIX,
-  STEER_MERGED,
-  EMPTY_REPLY,
-  SdkResultError,
-  SteerDeclinedError,
-  TurnInterruptedError,
-  describeResultFailure,
-  type QueryResult,
-} from "./sdk-result.js";
-export { DELIVERY_TIMEOUT_MS } from "./turn-timeouts.js";
-export {
-  MAX_MCP_AUTH_REFRESHES_PER_WINDOW,
-  MCP_AUTH_REFRESH_WINDOW_MS,
-  type McpAuthRefreshOutcome,
-} from "./mcp-auth-refresh.js";
-export {
-  renderBlock,
-  type ResponseBlock,
-} from "./block-render.js";
-
-export type { MessageRequest, ReplyContext, SendOptions, SteerOptions, TurnRequest, UnownedTurnFactory } from "./turn-request.js";
 import type { MessageRequest, ReplyContext, SendOptions, SteerOptions, TurnRequest, UnownedTurnFactory } from "./turn-request.js";
 
 /** A block handed to one request's `onBlock`, kept so `supersedes` can take it back. */

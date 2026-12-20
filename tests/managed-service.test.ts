@@ -7,7 +7,7 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { DEFAULT_SUBSESSIONS, type SubsessionConfig } from "../src/config.js";
+import { DEFAULT_SUBSESSIONS, type SubsessionConfig } from "../src/config/subsessions.js";
 import { SubsessionService } from "../src/agent/subsessions/service.js";
 import { SubsessionStore } from "../src/agent/subsessions/store.js";
 import { ManagedBackend } from "../src/agent/managed/backend.js";

@@ -39,7 +39,8 @@ vi.mock("node:fs", async (importOriginal) => {
 vi.mock("../src/logger.js", async () => (await import("./helpers/agent-mocks.js")).loggerModuleMock());
 
 const { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } = await import("node:fs");
-const { SessionStore, transcriptFileStem, legacyTranscriptFileStem } = await import("../src/sessions/store.js");
+const { SessionStore } = await import("../src/sessions/store.js");
+const { transcriptFileStem, legacyTranscriptFileStem } = await import("../src/sessions/transcript-names.js");
 
 const TEST_ROOT = join(tmpdir(), `tomo-test-move-race-${process.pid}`);
 const KEY = "imessage:any;-;alex.smith@example.com";

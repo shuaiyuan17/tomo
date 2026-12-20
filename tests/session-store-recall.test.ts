@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { SessionMessage } from "../src/sessions/types.js";
-import { transcriptFileStem } from "../src/sessions/store.js";
+import { transcriptFileStem } from "../src/sessions/transcript-names.js";
 import { makeSessionStore, transcriptPath, writeTranscript } from "./helpers/session-store-fixtures.js";
 
 // `recallTranscript`: the scored search behind `recall_conversation`. The
@@ -294,7 +294,7 @@ describe("time budget inside one file", () => {
 
 describe("default recall budget", () => {
   it("is bound by time, with the byte cap far past what the time budget can read", async () => {
-    const { RECALL_SCAN_BUDGET } = await import("../src/sessions/store.js");
+    const { RECALL_SCAN_BUDGET } = await import("../src/sessions/transcript-search.js");
     expect(RECALL_SCAN_BUDGET.maxMs).toBe(300);
     // A transcript that grows a megabyte or two a month must not hit the byte
     // cap first: 300 ms scans tens of megabytes, so the cap sits well above that.

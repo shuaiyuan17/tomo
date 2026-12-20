@@ -15,7 +15,7 @@
 // counted in a small append-only file beside the database (the database may
 // be what failed), so `tomo memory status` can say how many writes the
 // ledger is missing.
-import { appendFileDurableSync, isEnoent } from "../fs-utils.js";
+import { appendLinesSync, isEnoent } from "../fs-utils.js";
 import { readFileSync, mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { log } from "../logger.js";
@@ -168,7 +168,7 @@ export class MemoryLedger {
     log.warn({ err, tool: w.tool, origin: w.origin }, "Memory write not recorded in the ledger");
     try {
       mkdirSync(dirname(this.opts.missedPath), { recursive: true });
-      appendFileDurableSync(this.opts.missedPath, `${JSON.stringify({ at: w.at, tool: w.tool, origin: w.origin, path: w.path, ...(w.toPath ? { toPath: w.toPath } : {}), reason: String(reason).slice(0, 200) })}\n`);
+      appendLinesSync(this.opts.missedPath, `${JSON.stringify({ at: w.at, tool: w.tool, origin: w.origin, path: w.path, ...(w.toPath ? { toPath: w.toPath } : {}), reason: String(reason).slice(0, 200) })}\n`, { durable: true });
     } catch (e) {
       log.error({ err: e, tool: w.tool, origin: w.origin }, "Memory write not recorded in the ledger, and not counted either");
     }

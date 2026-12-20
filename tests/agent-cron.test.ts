@@ -6,7 +6,7 @@ import { getCompactTriggerPath } from "../src/lcm/compact.js";
 import { CONTINUITY_DELIVERY_NOTE } from "../src/continuity-defaults.js";
 import { formatTomoEvent } from "../src/tomo-event.js";
 import { isWarmTailCandidate } from "../src/lcm/blocks.js";
-import { ESTIMATED_READING_WARN_AFTER } from "../src/agent/live-session.js";
+import { ESTIMATED_READING_WARN_AFTER } from "../src/agent/session-usage-meter.js";
 import { watchBus } from "../src/watch/bus.js";
 import type { WatchEvent } from "../src/watch/protocol.js";
 

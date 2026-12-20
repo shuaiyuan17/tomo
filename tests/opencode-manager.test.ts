@@ -22,7 +22,8 @@ import { FakeOpencodeHost, runPluginSetup, type PluginHarness } from "./helpers/
 import { makeSessionStore } from "./helpers/session-store-fixtures.js";
 import type { ClaudeOpenRequest, ClaudeSessionRuntime } from "../src/agent/claude-runtime.js";
 import type { HandoffTicket } from "../src/agent/session-links.js";
-import { LiveSessionManager, type LiveSessionManagerDeps, type OpencodeSessionDeps, type OpencodeSessionHooks } from "../src/agent/live-session-manager.js";
+import { LiveSessionManager } from "../src/agent/live-session-manager.js";
+import { type LiveSessionManagerDeps, type OpencodeSessionDeps, type OpencodeSessionHooks } from "../src/agent/live-session-manager-deps.js";
 import { buildOpencodeRequest, opencodeContextNotice } from "../src/agent/opencode-wiring.js";
 import { PRIVATE_MEMORY_GATE, sessionHookArgs } from "../src/agent/sdk-options.js";
 import { sessionToolGates } from "../src/agent/tool-gates.js";

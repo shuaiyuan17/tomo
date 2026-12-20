@@ -10,7 +10,8 @@ import {
   type RecallScopeAllDeps,
   type RecallScoredOpts,
 } from "../src/mcp/recall-tools.js";
-import { SessionStore, type TranscriptRecall } from "../src/sessions/store.js";
+import { SessionStore } from "../src/sessions/store.js";
+import { type TranscriptRecall } from "../src/sessions/transcript-search.js";
 import type { SessionMessage } from "../src/sessions/types.js";
 
 // recall_conversation with scope "all": one search budget shared by several transcripts.

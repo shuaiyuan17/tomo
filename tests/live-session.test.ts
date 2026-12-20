@@ -108,15 +108,9 @@ vi.mock("../src/logger.js", () => ({
   log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
 }));
 
-const {
-  LiveSession,
-  MAX_MCP_AUTH_REFRESHES_PER_WINDOW,
-  MCP_AUTH_REFRESH_WINDOW_MS,
-  EMPTY_REPLY,
-  STEER_MERGED,
-  SdkResultError,
-  TurnInterruptedError,
-} = await import("../src/agent/live-session.js");
+const { LiveSession } = await import("../src/agent/live-session.js");
+const { MAX_MCP_AUTH_REFRESHES_PER_WINDOW, MCP_AUTH_REFRESH_WINDOW_MS } = await import("../src/agent/mcp-auth-refresh.js");
+const { EMPTY_REPLY, STEER_MERGED, SdkResultError, TurnInterruptedError } = await import("../src/agent/sdk-result.js");
 const { log } = await import("../src/logger.js");
 type UsageLedgerRow = import("../src/usage/ledger.js").UsageLedgerRow;
 const TIMEOUT_MS = 10 * 60 * 1000;
@@ -130,7 +124,6 @@ function makeSession(settings?: LiveSessionSettings) {
 
 describe("LiveSession.interrupt (/rewind)", () => {
   it("rejects the turn with TurnInterruptedError and ships nothing the SDK hands over afterwards", async () => {
-    const { TurnInterruptedError } = await import("../src/agent/live-session.js");
     const unownedBlocks: string[] = [];
     const factory = vi.fn(() => ({
       resolve: () => {},

@@ -26,7 +26,7 @@ import type { DeliveryRouting } from "./delivery-routing.js";
 import type { GroupBudget } from "./group-budget.js";
 import type { InboundItem } from "./inbound-batcher.js";
 import { formatGroupSender, formatGroupTag, stampSource } from "./inbound-markers.js";
-import { SteerDeclinedError } from "./live-session.js";
+import { SteerDeclinedError } from "./sdk-result.js";
 import { isSilentReply } from "./text-utils.js";
 import type { OwnerNoticeTarget, ShutdownTurnEnd, TurnRunner } from "./turn-runner.js";
 import type { TurnScope } from "./turn-scope.js";

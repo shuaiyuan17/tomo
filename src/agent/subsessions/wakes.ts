@@ -31,7 +31,7 @@ export interface SubsessionWakesDeps {
   isOwnAudienceTurn(key: string): boolean;
   /** The registry's active entries (SessionStore.listActiveEntries). */
   listActiveEntries(): Array<{ channelKey: string }>;
-  /** A silent `task-relay` continuity turn on `key` (Agent.processContinuity). */
+  /** A silent `task-relay` continuity turn on `key` (BackgroundTurns.processContinuity). */
   runRelayTurn(prompt: string, key: string, turnKind: OwnerText): Promise<void>;
 }
 

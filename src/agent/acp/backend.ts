@@ -34,7 +34,7 @@ import { lstatSync, mkdirSync, realpathSync } from "node:fs";
 import { scratchIdentity } from "./scratch.js";
 import { dirname } from "node:path";
 import { log } from "../../logger.js";
-import { acpAgentKind, type AcpAgentConfig } from "../../config.js";
+import { acpAgentKind, type AcpAgentConfig } from "../../config/acp.js";
 import { antigravityEnv, antigravityHome, fenceProbe, gitDirsFor, prepareAntigravityHome, type AntigravityHome, type ReportedCall } from "./antigravity.js";
 import { truncate } from "../../truncate.js";
 import { formatReopenEvent } from "../subsessions/prompt.js";

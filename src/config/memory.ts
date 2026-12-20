@@ -11,9 +11,9 @@ import { expandTilde } from "./paths.js";
  * them, an urgent one is noted at once, and the weekly upkeep gets a health
  * line instead of its `said` list (src/memory/close.ts).
  */
-export interface MemoryVerifyConfig { enabled: boolean; model: string; act: boolean }
+interface MemoryVerifyConfig { enabled: boolean; model: string; act: boolean }
 
-export const DEFAULT_MEMORY_VERIFY: MemoryVerifyConfig = { enabled: true, model: "sonnet", act: false };
+const DEFAULT_MEMORY_VERIFY: MemoryVerifyConfig = { enabled: true, model: "sonnet", act: false };
 
 /**
  * `storeGuard`: what happens to a direct file write to `memory/**\/*.md`

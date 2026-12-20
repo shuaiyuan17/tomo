@@ -43,6 +43,7 @@ const { todoStoreGuardHooks, TODO_STORE_WRITE_DENIAL } = await import("../src/ag
 const { resumeGateHooks } = await import("../src/agent/running-agents-ledger.js");
 const { subagentDeniedTaskTools } = await import("../src/agent/subsessions/subagent-tool-guard.js");
 const { mcpServerFromToolName } = await import("../src/agent/mcp-auth-refresh.js");
+const { parseMcpToolName } = await import("../src/mcp/names.js");
 const { SANDBOX_EXEC_PATH, SANDBOX_SHELL_PATH } = await import("../src/agent/bash-sandbox.js");
 const { sandboxRunsHere } = await import("./helpers/sandbox-exec.js");
 
@@ -208,14 +209,14 @@ describe("claudeToolCall: MCP names", () => {
     for (const [name, server, tool] of cases) {
       expect(normalized(claudeToolCall(name, {})), name).toEqual({ kind: "mcp", server, tool, background: false });
       expect(mcpServerFromToolName(name), name).toBe(server);
-      // The same regex tool-summary.ts and home/status-reducer.ts use.
-      expect(/^mcp__(.+?)__(.+)$/.exec(name)?.slice(1), name).toEqual([server, tool]);
+      expect(parseMcpToolName(name), name).toEqual({ server, tool });
     }
   });
 
   it("a name with no server or no tool is not an MCP call", () => {
     for (const name of ["mcp__", "mcp__a", "mcp__a__", "mcp_a__b", "Mcp__a__b", "xmcp__a__b"]) {
       expect(claudeToolCall(name, {}).kind, name).toBe("other");
+      expect(parseMcpToolName(name), name).toBeNull();
     }
   });
 });

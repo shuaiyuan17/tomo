@@ -476,12 +476,6 @@ export function configModuleMock() {
     get CONFIG_BACKUP_PATH() { return agentEnv.configBackupPath; },
     TOMO_HOME: "/tmp/tomo-mock",
     get RESTART_REASON_FILE() { return agentEnv.restartReasonFilePath; },
-    // The sub-session tools' schema reads it (owner turns build them when sub-sessions are on).
-    EFFORT_LEVELS: ["low", "medium", "high", "xhigh", "max"] as const,
-    // The Study's Settings read it (settings/web-settings.ts).
-    PROACTIVE_DELIVERY_MODES: ["chat", "app", "app-only"] as const,
-    // The per-agent profile guard reads it on a subagent's call.
-    RESERVED_AGENT_TYPE: "(unknown)",
   };
 }
 

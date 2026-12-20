@@ -40,23 +40,13 @@ import { parseAcpConfig, type AcpConfig } from "./config/acp.js";
 // environment. Each section of it is parsed by its module under src/config/;
 // this module composes them and is the one the rest of the code imports.
 
-export { DEFAULT_TODOS, type TodoConfig };
-export { envVar, ignoredEnvOverrideNames, ignoredEnvOverridesNotice } from "./config/validate.js";
+// What building `config` found (ignored environment overrides, retired keys,
+// MCP servers missing variables, an unreadable file): read here, so the
+// reader has the values only once the build above them has run.
+export { ignoredEnvOverrideNames, ignoredEnvOverridesNotice } from "./config/validate.js";
 export { retiredConfigKeys, retiredConfigNotice } from "./config/retired.js";
 export { configFileUnreadable } from "./config/file.js";
-export { EFFORT_LEVELS, type EffortLevel } from "./config/models.js";
-export { PROACTIVE_DELIVERY_MODES, type ProactiveDeliveryMode } from "./config/turns.js";
 export { mcpConfigFingerprints, mcpMissingEnvNotice, mcpMissingEnvVars } from "./config/extensions.js";
-export { RESERVED_AGENT_TYPE, type AgentProfile } from "./config/agent-profiles.js";
-export type { LcmConfig } from "./config/lcm.js";
-export { DEFAULT_DISK_GUARD, DEFAULT_LOGS, type BackupConfig, type DiskGuardConfig, type LogsConfig, type MetricsConfig } from "./config/operations.js";
-export { DEFAULT_MEMORY_VERIFY, type MemoryVerifyConfig } from "./config/memory.js";
-export { DEFAULT_VOICE_LANGUAGE, voiceLanguageSchema, type VoiceConfig } from "./config/voice.js";
-export {
-  DEFAULT_IDLE_COMPACT, DEFAULT_SUBSESSIONS, MIN_AUTO_COMPACT_WINDOW, type IdleCompactConfig, type SubsessionConfig,
-} from "./config/subsessions.js";
-export { DEFAULT_MANAGED_AGENTS, type ManagedAgentsConfig } from "./config/managed-agents.js";
-export { acpAgentKind, DEFAULT_ACP_AGENTS, type AcpAgentConfig, type AcpConfig } from "./config/acp.js";
 
 export const TOMO_HOME = defaultRuntimePaths.tomoHome;
 export const CONFIG_PATH = defaultRuntimePaths.configPath;

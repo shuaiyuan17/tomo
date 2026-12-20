@@ -99,7 +99,8 @@ vi.mock("../src/logger.js", () => ({
   log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
 }));
 
-const { LiveSessionManager, SHUTDOWN_NOT_PROCESSED } = await import("../src/agent/live-session-manager.js");
+const { LiveSessionManager } = await import("../src/agent/live-session-manager.js");
+const { SHUTDOWN_NOT_PROCESSED } = await import("../src/agent/block-transcript.js");
 const { TurnRunner } = await import("../src/agent/turn-runner.js");
 const { DeliveryPipeline } = await import("../src/agent/delivery-pipeline.js");
 const { isSilentReply } = await import("../src/agent/text-utils.js");

@@ -17,7 +17,7 @@ import { flush, subsessionHarness } from "./helpers/subsession-harness.js";
 import { taskRecord } from "./helpers/subsession-record.js";
 import { AcpConnection, AcpClosedError } from "../src/agent/acp/client.js";
 import { AcpBackend, decidePermission } from "../src/agent/acp/backend.js";
-import type { AcpAgentConfig } from "../src/config.js";
+import type { AcpAgentConfig } from "../src/config/acp.js";
 import type { SubsessionRecord } from "../src/agent/subsessions/types.js";
 import type { BackendTurn } from "../src/agent/subsessions/backend.js";
 

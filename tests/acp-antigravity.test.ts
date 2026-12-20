@@ -9,7 +9,7 @@ import { antigravityHome, antigravitySettings, fenceProbe, gitDirsFor, prepareAn
 import { AcpBackend } from "../src/agent/acp/backend.js";
 import { removeAcpTaskDirs } from "../src/agent/acp/wiring.js";
 import { dataBackupFilter } from "../src/cli/backup.js";
-import type { AcpAgentConfig } from "../src/config.js";
+import type { AcpAgentConfig } from "../src/config/acp.js";
 import { buildAcpSubsessionPrompt, formatStartEvent } from "../src/agent/subsessions/prompt.js";
 import type { BackendTurn } from "../src/agent/subsessions/backend.js";
 import type { AcpTaskState, SubsessionRecord } from "../src/agent/subsessions/types.js";

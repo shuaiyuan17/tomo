@@ -1,5 +1,6 @@
 /** One-line, secret-scrubbed summaries of tool calls and results for logs and the watch bus. */
 
+import { parseMcpToolName } from "../mcp/names.js";
 import { redactSecrets, scrubSecretValues } from "../redact.js";
 
 /**
@@ -103,14 +104,14 @@ export function toolTitle(name: string, input?: Record<string, unknown>): string
  * nothing after the tool's name.
  */
 function mcpTitle(name: string, input?: Record<string, unknown>): string | undefined {
-  const m = /^mcp__(.+?)__(.+)$/.exec(name);
-  if (!m) return undefined;
+  const mcp = parseMcpToolName(name);
+  if (!mcp) return undefined;
   // A field named like a secret (`password`, `token`, …) is never the one shown, whatever its value looks like.
   const named = (redactSecrets(input ?? {}) ?? {}) as Record<string, unknown>;
   const first = Object.entries(input ?? {}).find(([key, value]) => typeof value === "string" && value.trim() !== "" && named[key] === value)?.[1] as string | undefined;
   // Scrubbed whole before the clip: a secret cut in two would no longer match the scrubber.
   const said = first === undefined ? undefined : scrubSecretValues(first).replace(/\s+/g, " ").trim();
-  return `${m[1]} · ${m[2]}${said ? ` "${said.length > 80 ? `${said.slice(0, 80)}…` : said}"` : ""}`;
+  return `${mcp.server} · ${mcp.tool}${said ? ` "${said.length > 80 ? `${said.slice(0, 80)}…` : said}"` : ""}`;
 }
 
 /**

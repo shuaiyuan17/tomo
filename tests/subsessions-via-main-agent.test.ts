@@ -8,7 +8,7 @@ vi.mock("../src/logger.js", async () => (await import("./helpers/agent-mocks.js"
 import { randomUUID } from "node:crypto";
 import { Agent, MockChannel, installAgentTestHooks, makeMsg, mockConfig, mockSdk, peekPendingNotes, resetConfig, waitFor } from "./helpers/agent-harness.js";
 import { formatTomoEvent } from "../src/tomo-event.js";
-import { MESSAGE_WAKE_RETRY_BASE_MS, MESSAGE_WAKE_RETRY_CAP_MS } from "../src/agent.js";
+import { MESSAGE_WAKE_RETRY_BASE_MS, MESSAGE_WAKE_RETRY_CAP_MS } from "../src/agent/subsessions/wakes.js";
 import type { BackoffTimers } from "../src/agent/keyed-backoff.js";
 
 installAgentTestHooks();

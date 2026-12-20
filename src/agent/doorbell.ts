@@ -41,7 +41,7 @@
  * the quiet minute.
  */
 import type { Channel, OutgoingMessage, StopTyping } from "../channels/types.js";
-import type { ProactiveDeliveryMode } from "../config.js";
+import type { ProactiveDeliveryMode } from "../config/turns.js";
 import { log } from "../logger.js";
 
 /** Wait this long after the first message before ringing, so a burst rings once. */

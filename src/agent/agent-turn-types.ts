@@ -80,7 +80,7 @@ export interface CronTurnOptions {
   deliveryTarget?: ReplyTarget;
   /** When this turn is handed to an active summoned dm session, resolve once
    *  that turn has run, not once it is queued. Callers that record a completion
-   *  (CronScheduler.markRun) must set this. Off by default because the delegate
+   *  (CronStore.markRun) must set this. Off by default because the delegate
    *  path calls this from inside a session turn the handoff target may be
    *  waiting on (BackgroundTurns.processCronMessage). */
   waitForHandoff?: boolean;

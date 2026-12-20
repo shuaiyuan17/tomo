@@ -45,7 +45,8 @@ vi.mock("../src/file-lock.js", async (importOriginal) => {
     },
   };
 });
-import { SessionStore, SessionRegistryReadError } from "../src/sessions/store.js";
+import { SessionStore } from "../src/sessions/store.js";
+import { SessionRegistryReadError } from "../src/sessions/session-registry-file.js";
 import { makeSessionStore } from "./helpers/session-store-fixtures.js";
 import { claudeSessionId, entryRuntime, setEntryRuntime } from "../src/sessions/store-support.js";
 import { DEFAULT_RUNTIME, parseRuntimeId, type RuntimeId } from "../src/runtime/ids.js";

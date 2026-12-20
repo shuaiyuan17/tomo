@@ -3,9 +3,10 @@ import { loseTableToBackup, readTableFile, writeTableFile } from "./helpers/subs
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { type SubsessionConfig } from "../src/config.js";
+import { type SubsessionConfig } from "../src/config/subsessions.js";
 import { flush, spawnTask, subsessionHarness, type SubsessionHarness } from "./helpers/subsession-harness.js";
-import { ACTIVE_HEARTBEAT_MS, ENDED_KEEP_MS, FINISHED_KEEP_MS, REGISTRY_RECHECK_MS } from "../src/agent/subsessions/service.js";
+import { ACTIVE_HEARTBEAT_MS, REGISTRY_RECHECK_MS } from "../src/agent/subsessions/service.js";
+import { ENDED_KEEP_MS, FINISHED_KEEP_MS } from "../src/agent/subsessions/table-upkeep.js";
 import { formatMirrorNote, formatOwnerMessageEvent, MIRROR_ENTRY_MAX } from "../src/agent/subsessions/prompt.js";
 import { appendInput, needsOwner, type SubsessionRecord, HARNESS } from "../src/agent/subsessions/types.js";
 

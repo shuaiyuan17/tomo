@@ -128,7 +128,7 @@ export class ChatCommandHandler {
 
   async handle(channel: Channel, command: string, chatId: string, senderName: string, args?: string, senderId?: string): Promise<void> {
     const t = ownerT("commands");
-    // The same admission as inbound messages (Agent.enqueueMessage), checked
+    // The same admission as inbound messages (InboundDispatcher.enqueueMessage), checked
     // before resolving so a disallowed chat cannot touch routing state, and
     // silent: chats outside the allowlist never get a reply.
     if (!this.deps.router.isAllowed(channel.name, chatId)) {

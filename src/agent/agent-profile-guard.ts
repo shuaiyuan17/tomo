@@ -1,5 +1,6 @@
 // Per-agent permission scoping, config `agentProfiles`.
-import { config, RESERVED_AGENT_TYPE, type AgentProfile } from "../config.js";
+import { config } from "../config.js";
+import { RESERVED_AGENT_TYPE, type AgentProfile } from "../config/agent-profiles.js";
 import { log } from "../logger.js";
 import type { ToolCall, ToolGate } from "../runtime/tool-gate.js";
 import { ALLOW, deny } from "../runtime/tool-gate.js";

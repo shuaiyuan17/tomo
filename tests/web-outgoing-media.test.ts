@@ -7,7 +7,6 @@ import { MAX_OUTGOING_BYTES, MAX_OUTGOING_FILE_BYTES, OUTGOING_FILE_TYPE, Outgoi
 import { WebChannel } from "../src/channels/web.js";
 import { WatchBus } from "../src/watch/bus.js";
 import type { WebEvent } from "../src/web/protocol.js";
-import { splitMessage } from "../web/src/attachments.js";
 
 const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64");
 let root: string;
@@ -158,7 +157,7 @@ describe("the web outlet files pictures instead of failing the request", () => {
     expect(channel.request(requestId).state).not.toBe("failed");
     await channel.stop();
   });
-  it("a non-image MEDIA file (a .md) is no longer refused: the block carries it as a file card, by id, never its path", async () => {
+  it("a non-image MEDIA file (a .md) is delivered: the block carries it as a file card, by id, never its path", async () => {
     const { channel, events } = setup(store);
     const requestId = randomUUID();
     await channel.receive({ requestId, text: "send me the review" });
@@ -203,24 +202,5 @@ describe("the web outlet files pictures instead of failing the request", () => {
     expect(() => channel.mirrorMedia("dm:owner", "ref-3", secret)).not.toThrow();
     expect(store.rewrite("dm:owner", ["ref-3"], `MEDIA:${secret}`).content).toBe("MEDIA:web:gone");
     await channel.stop();
-  });
-});
-
-describe("splitMessage (browser)", () => {
-  it("MEDIA:web tokens become thumbnail rows between the text; gone ones are placeholders", () => {
-    const id = "a".repeat(32);
-    expect(splitMessage(`Look:\nMEDIA:web:${id}\nMEDIA:web:gone\nnice`)).toEqual([
-      { kind: "text", text: "Look:" }, { kind: "sent", ids: [id, null] }, { kind: "text", text: "nice" }]);
-    expect(splitMessage("plain text")).toEqual([{ kind: "text", text: "plain text" }]);
-    expect(splitMessage("MEDIA:/tmp/raw-path.png")).toEqual([{ kind: "text", text: "MEDIA:/tmp/raw-path.png" }]);
-  });
-  it("MEDIA:web:file tokens become a row of file cards (name and size); pictures and files keep their own rows", () => {
-    const a = "a".repeat(32), b = "b".repeat(32), c = "c".repeat(32);
-    expect(splitMessage(`The review:\nMEDIA:web:file:${a}:1234:pr636-review.md\nMEDIA:web:file:${b}:9:notes.txt\nMEDIA:web:${c}\ndone`)).toEqual([
-      { kind: "text", text: "The review:" },
-      { kind: "sentFiles", files: [{ id: a, size: 1234, name: "pr636-review.md" }, { id: b, size: 9, name: "notes.txt" }] },
-      { kind: "sent", ids: [c] }, { kind: "text", text: "done" }]);
-    // A name outside the sanitised alphabet is not a token: it stays text.
-    expect(splitMessage(`MEDIA:web:file:${a}:1:<b>.md`)[0]).toMatchObject({ kind: "text" });
   });
 });

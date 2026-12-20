@@ -66,16 +66,6 @@ vi.mock("../src/agent/live-session.js", () => {
   }
   return {
     LiveSession: FakeLiveSession,
-    QUERY_TIMEOUT_ERROR_PREFIX: "Query timed out after",
-    STEER_MERGED: "",
-    DELIVERY_TIMEOUT_MS: 60_000,
-    TurnInterruptedError: class TurnInterruptedError extends Error {
-      constructor(message = "Turn stopped by /rewind.") {
-        super(message);
-        this.name = "TurnInterruptedError";
-      }
-    },
-    SdkResultError: class SdkResultError extends Error {},
   };
 });
 

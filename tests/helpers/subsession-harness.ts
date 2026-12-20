@@ -1,5 +1,6 @@
-import { DEFAULT_SUBSESSIONS, type SubsessionConfig } from "../../src/config.js";
-import { SubsessionService, type SubsessionServiceDeps, type TaskTurnOutcome } from "../../src/agent/subsessions/service.js";
+import { DEFAULT_SUBSESSIONS, type SubsessionConfig } from "../../src/config/subsessions.js";
+import { SubsessionService } from "../../src/agent/subsessions/service.js";
+import { type SubsessionServiceDeps, type TaskTurnOutcome } from "../../src/agent/subsessions/service-types.js";
 import { SubsessionStore } from "../../src/agent/subsessions/store.js";
 
 /**

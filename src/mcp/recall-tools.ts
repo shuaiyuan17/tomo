@@ -2,7 +2,7 @@ import { defineTool, textResult } from "./define-tool.js";
 import type { RuntimeTool } from "../runtime/types.js";
 import { z } from "zod";
 import type { SessionMessage } from "../sessions/types.js";
-import { RECALL_SCAN_BUDGET, type RecallScanBudget, type TranscriptRecall, type TranscriptRecallHit } from "../sessions/store.js";
+import { RECALL_SCAN_BUDGET, type RecallScanBudget, type TranscriptRecall, type TranscriptRecallHit } from "../sessions/transcript-search.js";
 import { RECALL_MAX_SCORED_CHARS } from "../sessions/recall-score.js";
 import { shortErrorMessage } from "../error-text.js";
 import { isGroupSessionKey } from "../sessions/keys.js";

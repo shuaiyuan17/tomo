@@ -27,7 +27,7 @@ export interface ManagedAgentsConfig {
   repos: Record<string, ManagedRepoEntry>;
 }
 
-export const DEFAULT_MANAGED_AGENTS: ManagedAgentsConfig = {
+const DEFAULT_MANAGED_AGENTS: ManagedAgentsConfig = {
   enabled: false,
   credentialName: "anthropic-managed-agents-key",
   defaultModel: "claude-opus-5-5",

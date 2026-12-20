@@ -134,7 +134,7 @@
 import { renderResponseBlocks, type ResponseBlock } from "../../agent/block-render.js";
 import { EMPTY_REPLY, EXECUTION_ERROR_RESPONSE, SdkResultError, SteerDeclinedError, type QueryResult } from "../../agent/sdk-result.js";
 import { DELIVERY_TIMEOUT_MS, formatTimeout, normalizeTimeoutMs, queryTimeoutError } from "../../agent/turn-timeouts.js";
-import type { ReplyContext } from "../../agent/live-session.js";
+import type { ReplyContext } from "../../agent/turn-request.js";
 import { log } from "../../logger.js";
 import { isTaskSessionKey } from "../../sessions/keys.js";
 import { USAGE_LEDGER_VERSION, type UsageLedgerRow, type UsageRecorder } from "../../usage/ledger.js";

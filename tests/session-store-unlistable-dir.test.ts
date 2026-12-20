@@ -25,7 +25,8 @@ vi.mock("node:fs", async (importOriginal) => {
 vi.mock("../src/logger.js", async () => (await import("./helpers/agent-mocks.js")).loggerModuleMock());
 
 const { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } = await import("node:fs");
-const { SessionStore, transcriptFileStem, legacyTranscriptFileStem } = await import("../src/sessions/store.js");
+const { SessionStore } = await import("../src/sessions/store.js");
+const { transcriptFileStem, legacyTranscriptFileStem } = await import("../src/sessions/transcript-names.js");
 
 const TEST_ROOT = mkdtempSync(join(tmpdir(), "tomo-test-unlistable-dir-"));
 afterAll(() => rmSync(TEST_ROOT, { recursive: true, force: true }));

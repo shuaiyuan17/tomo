@@ -14,7 +14,7 @@ import { buildOpencodeLcmTools, withOpencodeLcmTools } from "../src/mcp/opencode
 import { OpencodeContextNudger } from "../src/agent/opencode-context-nudger.js";
 import { OpencodeContextStore } from "../src/runtime/opencode/context-store.js";
 import { OpencodeContext } from "../src/runtime/opencode/context.js";
-import type { QueryResult } from "../src/agent/live-session.js";
+import type { QueryResult } from "../src/agent/sdk-result.js";
 import type { RuntimeTool, RuntimeToolResult } from "../src/runtime/types.js";
 
 const BIG = "B".repeat(3000);

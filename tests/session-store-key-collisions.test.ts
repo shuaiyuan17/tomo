@@ -19,7 +19,8 @@ import type { SessionMessage } from "../src/sessions/types.js";
 vi.mock("../src/logger.js", async () => (await import("./helpers/agent-mocks.js")).loggerModuleMock());
 
 const { log } = await import("../src/logger.js");
-const { SessionStore, transcriptFileStem, legacyTranscriptFileStem } = await import("../src/sessions/store.js");
+const { SessionStore } = await import("../src/sessions/store.js");
+const { transcriptFileStem, legacyTranscriptFileStem } = await import("../src/sessions/transcript-names.js");
 const { holdFileLockAsLiveOwner } = await import("./helpers/lock-fixtures.js");
 
 const warn = vi.mocked(log.warn);

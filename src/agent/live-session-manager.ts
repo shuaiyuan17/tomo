@@ -17,8 +17,8 @@ import { isDmSessionKey } from "../sessions/keys.js";
 import type { SkillList } from "../workspace/skills-dir.js";
 import type { UsageLedgerRow } from "../usage/ledger.js";
 import { SHUTDOWN_NOT_PROCESSED } from "./block-transcript.js";
-import { DELIVERY_TIMEOUT_MS, QUERY_TIMEOUT_ERROR_PREFIX, STEER_MERGED, SdkResultError, TurnInterruptedError, type QueryResult } from "./live-session.js";
-import { SharedPromptUnavailableError, SteerDeclinedError } from "./sdk-result.js";
+import { DELIVERY_TIMEOUT_MS } from "./turn-timeouts.js";
+import { QUERY_TIMEOUT_ERROR_PREFIX, STEER_MERGED, SdkResultError, SharedPromptUnavailableError, SteerDeclinedError, TurnInterruptedError, type QueryResult } from "./sdk-result.js";
 import { spawnDenial } from "./spawn-gate.js";
 import { usesLcmCompact } from "./sdk-options.js";
 import { ClaudeRuntime, type ClaudeSessionRuntime } from "./claude-runtime.js";
@@ -39,11 +39,7 @@ import { PromptRetirement, TASK_REPORT_WAIT_MS } from "./prompt-retirement.js";
 import { SessionLinkStore } from "./session-link-store.js";
 import { SessionSkills } from "./session-skills.js";
 
-export type { ForceCompactHold, LiveSessionManagerDeps, OpencodeSessionDeps, OpencodeSessionHooks, PromptContextTicket, PromptVariantNeed } from "./live-session-manager-deps.js";
 import type { ForceCompactHold, LiveSessionManagerDeps } from "./live-session-manager-deps.js";
-
-export { PROMPT_RETIRE_BACKGROUND_WAIT_MS, TASK_REPORT_WAIT_MS } from "./prompt-retirement.js";
-export { SKILLS_RELOAD_WAIT_MS } from "./session-skills.js";
 
 /**
  * How long a turn that requires the shared prompt variant (a group steers it)
@@ -107,10 +103,6 @@ function isRecoverableSessionError(errMsg: string): boolean {
 export const SHUTDOWN_FLUSH_TIMEOUT_MS = Math.min(DELIVERY_TIMEOUT_MS, 5_000);
 /** How long shutdown waits for a hot-mount already inside `setMcpServers` before closing its session. */
 export const SHUTDOWN_MCP_DRAIN_TIMEOUT_MS = 2_000;
-
-/** Defined with the other transcript markers (block-transcript.ts) to keep
- *  this module free of import cycles. */
-export { SHUTDOWN_NOT_PROCESSED } from "./block-transcript.js";
 
 /**
  * Owns the live-session lifecycle: creation (with SDK-session resume and
@@ -729,7 +721,7 @@ export class LiveSessionManager {
     // Only a conversation with no known account (first run after upgrade) may be moved by the CLI without failover.
     const allowAccountSwitch = !!profile && !!resumeId && (subscriptionFailoverEnabled() || boundProfile === undefined);
     // What the CLI about to start will find in the skills folder; a later
-    // change is reloaded between turns (preTurnSkills).
+    // change is reloaded between turns (`SessionSkills.preTurn`).
     const skillsAtStart = this.skills.signatureAtStart();
     const mcp = await this.mcp.prepare(key);
     // Read where the tools are: the internal server below decides from the same config.

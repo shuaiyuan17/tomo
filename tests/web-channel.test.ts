@@ -556,3 +556,12 @@ describe("WebChannel read receipts", () => {
     expect(channel.request(id).read).toBeUndefined();
   });
 });
+
+describe("cron change events", () => {
+  it("tells the page to re-read /cron when a job fires or finishes, with no payload", () => {
+    const { bus, events } = webChannel();
+    bus.publish({ type: "cron.fired", jobId: "j", name: "Secret job name" });
+    bus.publish({ type: "cron.done", jobId: "j", name: "Secret job name", ok: true });
+    expect(events).toEqual([{ type: "cron" }, { type: "cron" }]);
+  });
+});

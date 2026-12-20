@@ -81,11 +81,6 @@ export function appendLinesSync(path: string, text: string, opts?: { mode?: numb
   if (opts?.durable) fsyncDirQuietly(dirname(path));
 }
 
-/** Append `content` (whole lines) and fsync it, so it is on disk before whatever the caller does next. */
-export function appendFileDurableSync(path: string, content: string): void {
-  appendLinesSync(path, content, { durable: true });
-}
-
 /**
  * The temp names a rewrite is staged under: `writeFileAtomicSync`'s
  * `<file>.<pid>.<uuid>.tmp` (`<file>.<uuid>.tmp` for the web token and

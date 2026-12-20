@@ -644,9 +644,9 @@ describe("McpOAuthManager", () => {
     });
   });
 
-  // Issue #299 defect 1: getFreshToken only runs at session-build time, so a
-  // token that expires while a session is live was never refreshed. The sweep
-  // is the only thing that re-reads the store for a running daemon.
+  // getFreshToken only runs at session-build time, so a token that expires
+  // while a session is live is refreshed by nothing else: the sweep is the only
+  // thing that re-reads the store for a running daemon.
   describe("proactive refresh sweep", () => {
     const servers: Record<string, ExternalMcpServerConfig> = {
       "cloudflare-api": {
@@ -791,19 +791,17 @@ describe("McpOAuthManager", () => {
     // caller that answered "skipped" would also leave one exchange.
     type Via = "sweep" | "401" | "build";
     it.each<{ name: string; calls: Array<[Via, string[]]>; flushBetween?: boolean; remounted?: string[] }>([
-      // Codex review, objection 1: serialization was keyed by server name, so
-      // two servers sharing one tokenStoreKey could each spend the same
-      // rotating refresh token. ONE sweep over both siblings, re-mounting each
-      // of them exactly once.
+      // Keyed by server name instead, two servers sharing one tokenStoreKey
+      // would each spend the same rotating refresh token. ONE sweep over both
+      // siblings, re-mounting each of them exactly once.
       { name: "one sweep over two servers sharing the key", calls: [["sweep", ["alpha", "beta"]]], remounted: ["alpha", "beta"] },
       { name: "a 401 on each of two sibling servers at once", calls: [["401", ["alpha"]], ["401", ["beta"]]] },
-      // Codex round 3, finding 1: the build path (getFreshToken) never
-      // registered its own exchange, so two sibling session builds could spend
-      // the same rotating refresh token concurrently.
+      // The build path (getFreshToken) registers its own exchange, or two
+      // sibling session builds would spend the same rotating refresh token.
       { name: "two sibling session builds at once", calls: [["build", ["alpha"]], ["build", ["beta"]]] },
-      // Codex round 4, finding 3: a sibling 401 while a build's refresh is out
-      // used to be told "skipped"; it adopts that refresh's outcome instead.
-      // The flush lets the build reach its exchange before the 401 arrives.
+      // A sibling 401 while a build's refresh is out adopts that refresh's
+      // outcome, not "skipped". The flush lets the build reach its exchange
+      // before the 401 arrives.
       { name: "a sibling 401 while a build's refresh is out", calls: [["build", ["alpha"]], ["401", ["beta"]]], flushBetween: true },
       { name: "a sweep and a 401 on the same server", calls: [["sweep", ["alpha"]], ["401", ["alpha"]]] },
     ])("performs one exchange for $name", async ({ calls, flushBetween, remounted }) => {
@@ -849,8 +847,8 @@ describe("McpOAuthManager", () => {
       expect(storedRecord(tokenStorePath, "cloudflare").refreshToken).toBe("rotated-refresh");
     });
 
-    // Codex review, objection 1: a slow refresh must not clobber a fresher
-    // record written for the same key while it was in flight.
+    // A slow refresh must not clobber a fresher record written for the same
+    // key while it was in flight.
     it("discards a refresh whose store record moved under it", async () => {
       const tokenStorePath = seedStore({ cloudflare: record({ revision: 3, expiresAt: NOW - 1_000 }) });
       const { gate, release } = tokenGate();
@@ -885,7 +883,6 @@ describe("McpOAuthManager", () => {
       expect(stored.refreshToken).toBe("login-refresh");
     });
 
-    // Codex round 3, finding 2.
     it("hot-mounts every server sharing the key when one of them completes a login", async () => {
       resetDir();
       const login = (server: ExternalMcpServerConfig["server"]): ExternalMcpServerConfig => ({
@@ -931,9 +928,9 @@ describe("McpOAuthManager", () => {
       expect(betaReady).toBeDefined();
     });
 
-    // Codex round 4, finding 1: `updatedAt` is a millisecond clock reading, so
-    // a login written in the same millisecond as the refresh's expectation was
-    // indistinguishable from no write at all.
+    // `updatedAt` is a millisecond clock reading, so a login written in the
+    // same millisecond as the refresh's expectation is indistinguishable from
+    // no write at all by time: the revision has to tell them apart.
     it("discards a refresh superseded by a login written in the same millisecond", async () => {
       // updatedAt === NOW, and the manager's clock is pinned to NOW, so every
       // write in this test carries the identical timestamp.
@@ -1004,7 +1001,6 @@ describe("McpOAuthManager", () => {
       expect(storedRecord(tokenStorePath, "cloudflare")).toBeUndefined();
     });
 
-    // Codex round 4, finding 2.
     it("does not adopt a superseding record that is itself expiring", async () => {
       let clock = NOW;
       const tokenStorePath = seedStore({ cloudflare: record({ revision: 1, expiresAt: NOW - 1_000 }) });
@@ -1052,13 +1048,6 @@ describe("McpOAuthManager", () => {
     });
   });
 });
-
-// ---------------------------------------------------------------------------
-// The loopback callback listener. `req.headers.host` is whatever the client
-// sent, and `new URL(path, `http://${host}`)` throws on a malformed one —
-// inside a 'request' listener, which makes it an uncaughtException and takes
-// the daemon with it.
-// ---------------------------------------------------------------------------
 
 describe("McpOAuthManager: a sign-in refused before its link is out", () => {
   it("fails the sign-in without an unhandled rejection", async () => {
@@ -1136,6 +1125,10 @@ describe("McpOAuthManager: a token store it cannot read", () => {
   });
 });
 
+// The loopback callback listener. `req.headers.host` is whatever the client
+// sent, and `new URL(path, `http://${host}`)` throws on a malformed one —
+// inside a 'request' listener, which makes it an uncaughtException and takes
+// the daemon with it.
 describe("OAuth callback listener", () => {
   /** Speak raw HTTP so the Host header can be malformed on purpose — no
    *  client library will send these. Resolves with the status line. */
@@ -1165,8 +1158,8 @@ describe("OAuth callback listener", () => {
     const port = portOf(callback.redirectUri);
     try {
       // Every one of these makes `new URL(url, `http://${host}`)` throw
-      // "Invalid URL" — including the empty value, which the old
-      // `?? "127.0.0.1"` fallback did not cover because "" is not nullish.
+      // "Invalid URL" — including the empty value, which a
+      // `?? "127.0.0.1"` fallback would not cover because "" is not nullish.
       for (const host of ["]", "a b", "%%%", "", "x:99999999"]) {
         const status = await rawRequest(
           port,
@@ -1219,11 +1212,9 @@ describe("OAuth callback listener", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// A refresh the issuer REJECTS. The sweep runs every minute and used to leave
-// no trace of one: a revoked refresh token was posted 1,440 times a day in
-// total silence.
-// ---------------------------------------------------------------------------
+// A refresh the issuer REJECTS. The sweep runs every minute: without a backoff
+// and a log line, a revoked refresh token is posted 1,440 times a day in total
+// silence.
 
 describe("McpOAuthManager — rejected refreshes", () => {
   const servers = (): Record<string, ExternalMcpServerConfig> => ({
@@ -1310,8 +1301,8 @@ describe("McpOAuthManager — rejected refreshes", () => {
   });
 
   // A refresh response without expires_in is legal. Spreading `undefined`
-  // over the stored value made `isExpiring` read the record as "never
-  // expires": the sweep stopped looking at it and the access token died in
+  // over the stored value would make `isExpiring` read the record as "never
+  // expires": the sweep would stop looking at it and the access token die in
   // silence. Every row checks the record it wrote is not one the sweep wants
   // to refresh again at once.
   const CLOCK = 1_000_000;
@@ -1332,10 +1323,10 @@ describe("McpOAuthManager — rejected refreshes", () => {
       stored: CLOCK + 60 * 60 * 1000,
     },
     {
-      // In the future, so the old `previous > now` test kept it — and inside
-      // the 5-minute skew, so `isExpiring` said "refresh me" the moment it was
-      // written back. Each sweep re-posted the refresh token and stored the
-      // same near-expiry reading again, for as many sweeps as the skew holds.
+      // In the future, so a `previous > now` test would keep it — and inside
+      // the 5-minute skew, so `isExpiring` would say "refresh me" the moment it
+      // was written back: each sweep would re-post the refresh token and store
+      // the same near-expiry reading again, for as many sweeps as the skew holds.
       name: "replaces an expiry that is in the future but inside the refresh skew",
       seeded: CLOCK + 60_000,
       stored: CLOCK + 60 * 60 * 1000,

@@ -24,7 +24,7 @@ const installed = existsSync(join(PACKAGES, "sdk", "package.json"));
 // The slice of the package Tomo calls, written by hand as Tomo's own code will
 // write it (src/ never imports the package's types).
 interface Registration { dispose: () => Promise<void> }
-type Hook = (name: string, callback: (event: any) => unknown) => Promise<Registration>;
+type Hook = <Event>(name: string, callback: (event: Event) => unknown) => Promise<Registration>;
 interface PluginContext {
   tool: {
     transform: (edit: (editor: { namespace: (ns: { name: string; description: string }) => void; add: (tool: Record<string, unknown>) => void }) => void) => Promise<Registration>;
@@ -238,7 +238,7 @@ describe.skipIf(!installed)("the pinned @opencode/sdk", () => {
   });
 
   it("has the calls a turn and a sign-in are made of", () => {
-    const at = (path: string) => path.split(".").reduce<any>((value, key) => value?.[key], host);
+    const at = (path: string) => path.split(".").reduce<unknown>((value, key) => (value !== null && (typeof value === "object" || typeof value === "function") ? Reflect.get(value, key) : undefined), host);
     for (const path of ["sessions.prompt", "sessions.interrupt", "sessions.context", "model.list", "integration.list", "integration.oauth.connect", "integration.oauth.status", "close"]) {
       expect(typeof at(path), path).toBe("function");
     }

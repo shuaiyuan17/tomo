@@ -152,7 +152,7 @@ describe("EventPump", () => {
   });
 
   it("counts a stream that connects and ends at once as one more failure: the pauses keep growing", async () => {
-    // From the review of this change: such a stream used to start the pauses over each time, and loop at the first one.
+    // Counted as a stream that held, it would start the pauses over each time and loop at the first one.
     const host = new FakeOpencodeHost();
     const pauses: number[] = [];
     let clock = 0;
@@ -178,7 +178,7 @@ describe("EventPump", () => {
   });
 
   it("tells an idle queue of a lost stream once, however often the stream is lost again", async () => {
-    // From the review: 238 `lost` items piled up in 300 ms in a queue nobody was reading.
+    // Told on every loss, a queue nobody reads piles up `lost` items (238 in 300 ms).
     const host = new FakeOpencodeHost();
     const started = start(host);
     await started.whenAttached();
@@ -195,8 +195,8 @@ describe("EventPump", () => {
   });
 
   it("tells a reader of every loss it has not heard of yet: one it already took does not hide the next", async () => {
-    // From the review: an idle session took the first `lost` and ignored it; a
-    // second loss, after a turn was prompted, was dropped and the turn hung.
+    // An idle session may take the first `lost` and ignore it; a second loss,
+    // after a turn was prompted, must still reach it or the turn hangs.
     const host = new FakeOpencodeHost();
     const started = start(host);
     await started.whenAttached();
@@ -214,7 +214,7 @@ describe("EventPump", () => {
   });
 
   it("refuses to open a queue while it is not attached: before it started, and between two subscriptions", async () => {
-    // From the review: a queue opened in the pause after a loss heard nothing of it, and a turn prompted then lost its end.
+    // A queue opened in the pause after a loss would hear nothing of it, and a turn prompted then would lose its end.
     const host = new FakeOpencodeHost();
     pump = new EventPump(host, { sleep: (_ms, signal) => new Promise<void>((resolve) => { signal.addEventListener("abort", () => resolve(), { once: true }); }) });
     expect(() => pump!.open("ses_early")).toThrow("not attached");
@@ -248,7 +248,6 @@ describe("EventPump", () => {
   });
 
   it("rejects a second read while one is waiting, and leaves the first one to get its item", async () => {
-    // From the review: the second read used to take the place of the first, which then never returned.
     const host = new FakeOpencodeHost();
     const started = start(host);
     await started.whenAttached();
@@ -332,8 +331,8 @@ describe("EventPump", () => {
   });
 
   it("forgets a question's failed tries once it is answered, so a later one still gets its own", async () => {
-    // From the review: every question that had failed once stayed in the table for good, and after 1,000 of
-    // them a new failure got no timed retry at all.
+    // Kept for good, questions that failed once fill the table, and past its 1,000 a new failure gets
+    // no timed retry at all.
     const host = new FakeOpencodeHost();
     const pauses: number[] = [];
     const failed = new Set<string>();
@@ -403,7 +402,7 @@ describe("EventPump", () => {
   });
 
   it("leaves a question whose tries are used up alone when it looks again for others, until a reattach", async () => {
-    // From the review: every look made for another failed question tried this one once more, without end.
+    // Otherwise every look made for another failed question tries this one once more, without end.
     const host = new FakeOpencodeHost();
     let releases: Array<() => void> = [];
     host.replyFails = () => true;
@@ -442,7 +441,7 @@ describe("EventPump", () => {
   });
 
   it("leaves a question that got no place in a full table alone when it looks again for others, until a reattach", async () => {
-    // From the review: with no count of its own, such a question was tried again by every timed look.
+    // With no count of its own, such a question would be tried again by every timed look.
     const host = new FakeOpencodeHost();
     let releases: Array<() => void> = [];
     host.replyFails = () => true;

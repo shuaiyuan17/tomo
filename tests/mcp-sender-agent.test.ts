@@ -1,9 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-// ---------------------------------------------------------------------------
-// `passSender` (#1073) through the agent: the sender a group turn registers,
-// and the server the session is handed for an entry that opts in.
-// ---------------------------------------------------------------------------
+// `passSender` through the agent: the sender a group turn registers, and the
+// server the session is handed for an entry that opts in.
 
 vi.mock("node:fs", async (importOriginal) =>
   (await import("./helpers/sandbox-exec.js")).fsWithSandboxPresence(await importOriginal()));

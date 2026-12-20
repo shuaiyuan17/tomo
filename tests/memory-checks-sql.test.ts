@@ -55,7 +55,7 @@ function overlap(a: string, b: string): boolean {
   return left.some((x) => right.some((y) => (short(x) || short(y) ? x === y : x.includes(y) || y.includes(x))));
 }
 
-/** The attribution as it was: every earlier row read, the path followed in JS. */
+/** The straightforward attribution, as the reference: every earlier row read, the path followed in JS. */
 function referenceAttribution(id: number): number | undefined {
   const c = db.get<{ path: string; to_path: string | null; removed: string | null }>("SELECT path, to_path, removed FROM memory_writes WHERE id = ?", id);
   if (!c || !c.removed || correctionLines(c.removed).length === 0) return undefined;
@@ -163,7 +163,7 @@ describe("correction attribution", () => {
 });
 
 describe("correction summary", () => {
-  /** The summary as it was: one findings scan per correction. */
+  /** The straightforward summary, as the reference: one findings scan per correction. */
   function referenceSummary(since: number) {
     const out = { total: 0, passed: 0, flagged: 0, neverSeen: 0, byOrigin: {} as Record<string, number> };
     for (const c of db.all<{ at: number; path: string; to_path: string | null; removed: string | null; corrects_write: number | null }>(

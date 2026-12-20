@@ -280,7 +280,7 @@ describe("the nightly run", () => {
   });
 
   it("a shutdown before the claim (during the scan) claims nothing: no run row, the day not used up", async () => {
-    // From the review: the run was claimed anyway and, with only re-checks due, recorded as "skipped: nothing to check".
+    // A claim here would record the run, with only re-checks due, as "skipped: nothing to check" and use up the day.
     hand("a.md", topic("- a\n"));
     const session = vi.fn(passAll);
     const stop = new AbortController();

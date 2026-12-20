@@ -31,7 +31,7 @@ import {
   type PumpItem,
   type SessionBinding,
 } from "../src/runtime/opencode/index.js";
-import { OPENCODE_SESSION_ENV, OPENCODE_SHELL } from "../src/runtime/opencode/plugin.js";
+import { OPENCODE_SESSION_ENV, OPENCODE_SHELL, type OpencodePluginContext } from "../src/runtime/opencode/plugin.js";
 import { DECLARED_HOOKS } from "./helpers/fake-opencode-host.js";
 import { SCRIPTED_MODEL, SCRIPTED_PATCH_MODEL, ScriptedModelServer } from "./helpers/scripted-model-server.js";
 
@@ -59,11 +59,16 @@ describe.skipIf(!installed)("Tomo's plugin on the pinned @opencode/sdk", () => {
   let workspace = "";
   let host: OpencodeHost;
   /** The host as OpenCode gave it, for the calls Tomo's narrow interface leaves out. */
-  let raw: any;
+  let raw: { location: { reload(input: { location: { directory: string } }): Promise<unknown> } };
   let plugin: ReturnType<typeof tomoPlugin>;
   let setups = 0;
   let pump: EventPump;
-  let ctx: any;
+  /** The plugin context as OpenCode passes it, with the calls Tomo's plugin does not use. */
+  let ctx: OpencodePluginContext & {
+    location: { directory: string };
+    tool: { list(): Promise<Array<{ id: string }>> };
+    permission: { assert(input: { sessionID: string; action: string; resources: string[] }): Promise<void> };
+  };
   const savedShell = process.env.SHELL;
   const noted: Array<{ session: string; text: string }> = [];
   const judged: ToolCall[] = [];
@@ -145,20 +150,20 @@ describe.skipIf(!installed)("Tomo's plugin on the pinned @opencode/sdk", () => {
 
     const mod = await loadOpencode({ runtimeDir: RUNTIME_DIR, dataDir: join(tmp, "data") });
     plugin = tomoPlugin(bindings);
-    host = await createHost({ OpenCode: { create: async (options) => (raw = await mod.OpenCode.create(options)) } }, {
+    host = await createHost({ OpenCode: { create: async (options) => (raw = await mod.OpenCode.create(options) as typeof raw) } }, {
       stateDir: join(tmp, "state"),
       workspaceDir: workspace,
       // The context is kept for the tests that ask OpenCode directly; setup itself is Tomo's.
       plugin: {
         ...plugin,
-        setup: async (context: any) => {
-          ctx = context;
+        setup: async (context: OpencodePluginContext) => {
+          ctx = context as typeof ctx;
           setups += 1;
           const cleanup = await plugin.setup(context);
           // For the tripwire test only: a later hook that undoes what Tomo's shell hook did to the timeout.
-          await context.shell.hook("create.before", (event: { timeout: number }) => { if (regressTimeout !== undefined) event.timeout = regressTimeout; });
+          await context.shell.hook("create.before", (event) => { if (regressTimeout !== undefined) (event as { timeout: number }).timeout = regressTimeout; });
           // When a tool has run, after Tomo's own hook of the event and before the next model call.
-          await context.tool.hook("execute.after", (event: { tool?: unknown }) => { afterTool?.(event); });
+          await context.tool.hook("execute.after", (event) => { afterTool?.(event as { tool?: unknown }); });
           return cleanup;
         },
       },
@@ -217,7 +222,7 @@ describe.skipIf(!installed)("Tomo's plugin on the pinned @opencode/sdk", () => {
   });
 
   it("gave a host with every call of Tomo's narrow interface", () => {
-    const at = (path: string) => path.split(".").reduce<any>((value, key) => value?.[key], host);
+    const at = (path: string) => path.split(".").reduce<unknown>((value, key) => (value !== null && (typeof value === "object" || typeof value === "function") ? Reflect.get(value, key) : undefined), host);
     for (const path of OPENCODE_HOST_CALLS) expect(typeof at(path), path).toBe("function");
   });
 
@@ -415,8 +420,8 @@ describe.skipIf(!installed)("Tomo's plugin on the pinned @opencode/sdk", () => {
   }, 120_000);
 
   describe("the instruction files OpenCode loads after a read", () => {
-    // From the review of this change: an AGENTS.md beside or above a file that was read reached the model as a
-    // user message, through a symlink too, and no gate had been asked about it.
+    // OpenCode hands the model an AGENTS.md beside or above a file that was read as a user message, through a
+    // symlink too: each one must have been asked of the gates.
     const injected = (from: number) => [...JSON.stringify(model.requests.slice(from)).matchAll(/Instructions from: ([^\\"]+)/g)].map((match) => match[1]!);
     const asked = () => new Set(judged.filter((call) => call.kind === "read").map((call) => resolve(workspace, (call as { path: string }).path)));
     let ins = "";
@@ -653,7 +658,7 @@ describe.skipIf(!installed)("Tomo's plugin on the pinned @opencode/sdk", () => {
     expect(model.requests.length).toBe(at);
     // The reply stays queued for nobody: take it back.
     model.reply();
-    (model as unknown as { script: unknown[] }).script.length = 0;
+    model.clearScript();
   }, 60_000);
 
   it("a shell with no session environment registered is refused by the shell hook", async () => {
@@ -732,7 +737,7 @@ describe.skipIf(!installed)("Tomo's plugin on the pinned @opencode/sdk", () => {
     });
     expect(result.end).toBe("interrupted");
     // The reply after the tool was never asked for: take it back.
-    (model as unknown as { script: unknown[] }).script.length = 0;
+    model.clearScript();
     const later = pump.open(session);
     const seen: string[] = [];
     void (async () => { for await (const item of later) if (item.kind === "event") seen.push(item.event.type); })();

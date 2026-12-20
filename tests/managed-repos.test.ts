@@ -28,6 +28,7 @@ import { FakeManagedApi, type FakeSession } from "./helpers/fake-managed-api.js"
 import { readTableFile } from "./helpers/subsession-table.js";
 import { configLoader } from "./helpers/config-loader.js";
 import type { ManagedEvent } from "../src/agent/managed/api.js";
+import type { RuntimeToolResult } from "../src/runtime/types.js";
 
 const READ = "github_pat_11READTOKEN0123456789_abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUV";
 const WRITE = "github_pat_11WRITETOKEN012345678_abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUV";
@@ -321,7 +322,7 @@ describe("push_branch", () => {
     expect(gh.head("tomo/s3-fix-typo").parent).toBe(ROOT);
     const firstSha = gh.branches.get("tomo/s3-fix-typo")!;
     expect(state).toMatchObject({ pushedSha: firstSha, pushes: 1 });
-    expect(state.pushingSha).toBeUndefined();
+    expect(state.pushingShas).toEqual([firstSha]);
 
     expect((await push(tool, [{ path: "docs/new.md", delete: true }], "Drop the new file")).isError).toBe(false);
     expect(gh.filesAt("tomo/s3-fix-typo")).toEqual({ "README.md": "hello world\n" });
@@ -650,9 +651,7 @@ describe("the report's repository lines", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// End to end: the service, the backend, the fake platform and fake GitHub
-// ---------------------------------------------------------------------------
+// End to end: the service, the backend, the fake platform and fake GitHub.
 
 let dir = "";
 beforeEach(() => { dir = mkdtempSync(join(tmpdir(), "tomo-managed-repos-")); });
@@ -718,10 +717,18 @@ function harness(gh: FakeGitHub) {
   return { ...h, taskRepos, repos, keychain };
 }
 
+/** The text of a tool result's first block. */
+const firstText = (result: RuntimeToolResult): string => {
+  const block = result.content[0];
+  if (block?.type !== "text") throw new Error("the result has no text block first");
+  return block.text;
+};
+
 /** The agent: commits a change with push_branch, opens a pull request, then finishes. */
 function publishingAgent(api: FakeManagedApi, s: FakeSession, sent: ManagedEvent) {
   const toolCall = (name: string, input: unknown) => {
     const c = api.emit(s.id, { type: "agent.custom_tool_use", name, input });
+    if (c.type !== "agent.custom_tool_use") throw new Error(`emitted ${c.type}`);
     api.emit(s.id, { type: "session.status_idle", stop_reason: { type: "requires_action", event_ids: [c.id] } });
   };
   if (sent.type === "user.message") {
@@ -729,7 +736,8 @@ function publishingAgent(api: FakeManagedApi, s: FakeSession, sent: ManagedEvent
     toolCall("push_branch", { message: "Fix a typo", files: [{ path: "README.md", content: "hello, world\n" }] });
   } else if (sent.type === "user.custom_tool_result") {
     const answered = (sent as { custom_tool_use_id: string }).custom_tool_use_id;
-    const name = (s.events.find((e) => e.id === answered) as { name?: string } | undefined)?.name;
+    const call = s.events.find((e) => e.type === "agent.custom_tool_use" && e.id === answered);
+    const name = call?.type === "agent.custom_tool_use" ? call.name : undefined;
     api.emit(s.id, { type: "session.status_running" });
     if (name === "push_branch") toolCall("open_pr", { title: "Fix a typo", body: "One word." });
     else if (name === "open_pr") toolCall("task_finish", { report: "Fixed the typo." });
@@ -754,7 +762,8 @@ describe("a cloud task on a repository, end to end", () => {
     h.service.start();
     const checked = await checkRepo(h.taskRepos, "owner/repo");
     expect(checked.ok).toBe(true);
-    const r = h.service.spawn("dm:owner", { title: "Fix a typo", brief: "Fix the typo in the README.", backend: "managed", repo: (checked as { repo: never }).repo });
+    if (!checked.ok) throw new Error(checked.error);
+    const r = h.service.spawn("dm:owner", { title: "Fix a typo", brief: "Fix the typo in the README.", backend: "managed", repo: checked.repo });
     expect(r.ok).toBe(true);
     await vi.waitFor(() => expect(h.store.get("s1")).toMatchObject({ status: "finished", reportDelivered: true }), { timeout: 3_000 });
 
@@ -762,7 +771,7 @@ describe("a cloud task on a repository, end to end", () => {
     expect(repo.pushBranch).toBe("tomo/s1-fix-a-typo");
     // The sandbox gets the read-only token, at the commit the task started from.
     const session = [...h.api.sessions.values()][0];
-    const created = (session as unknown as { createParams: Record<string, unknown> }).createParams;
+    const created = session.createParams as Record<string, unknown>;
     expect(created.resources).toEqual([
       { type: "github_repository", url: "https://github.com/Owner/Repo", authorization_token: READ, checkout: { type: "commit", sha: ROOT } },
     ]);
@@ -798,7 +807,8 @@ describe("a cloud task on a repository, end to end", () => {
     };
     h.service.start();
     const checked = await checkRepo(h.taskRepos, "owner/repo", "dev");
-    expect(h.service.spawn("dm:owner", { title: "Read", brief: "Read the code.", backend: "managed", repo: (checked as { repo: never }).repo }).ok).toBe(true);
+    if (!checked.ok) throw new Error(checked.error);
+    expect(h.service.spawn("dm:owner", { title: "Read", brief: "Read the code.", backend: "managed", repo: checked.repo }).ok).toBe(true);
     await vi.waitFor(() => expect(h.api.sent.some((s) => s.event.type === "user.message")).toBe(true), { timeout: 3_000 });
     expect(h.store.get("s1")!.remote!.repo).toEqual({ ...readRepo(), checkout: "dev" });
     const start = (h.api.sent.find((s) => s.event.type === "user.message")!.event as { content: Array<{ text: string }> }).content[0].text;
@@ -854,7 +864,7 @@ describe("task_spawn repo", () => {
       managedReady: async () => undefined,
       managedRepo: async (...args) => { checkedWith = args; return answer; },
     }).find((t) => t.name === "task_spawn")!;
-    const spawn = async (args: Record<string, unknown>) => (await spawnTool.handler({ title: "Fix it", brief: "b", ...args } as never, {})).content[0].text;
+    const spawn = async (args: Record<string, unknown>) => firstText(await spawnTool.handler({ title: "Fix it", brief: "b", ...args } as never, {}));
     expect(await spawn({ repo: "owner/repo" })).toContain("only for backend");
     expect(await spawn({ backend: "managed", branch: "dev" })).toContain("branch needs repo");
     expect(await spawn({ backend: "managed", repo: "owner/repo", branch: "dev" })).toContain("not on the cloud tasks' repository list");
@@ -871,7 +881,7 @@ describe("the record keeps the repository whole or not at all", () => {
   it("drops a write repository with no branch after a reload, and keeps a good one with its state", () => {
     const path = join(dir, "subsessions.json");
     const store = new SubsessionStore(path, { strictTransitions: true });
-    const repo = { ...readRepo(), access: "write" as const, writeCredential: "github-owner-repo-write" };
+    const repo: Omit<ManagedRepoState, "pushBranch"> = { ...readRepo(), access: "write", writeCredential: "github-owner-repo-write" };
     store.create({ parentKey: "dm:o", title: "a", brief: "b", managed: { budgetCents: 100, repo: { ...repo, pushBranch: (id) => `tomo/${id}-a` } } });
     store.create({ parentKey: "dm:o", title: "a", brief: "b", managed: { budgetCents: 100, repo } });
     const pulls = [{ number: 1, url: "u", head: "tomo/s1-a", base: "main" }];
@@ -884,7 +894,7 @@ describe("the record keeps the repository whole or not at all", () => {
 
 describe("GitHub client details", () => {
   it("the push probe is yes on 422, no only on GitHub's own refusal, and unknown otherwise (a rate limit is a 403 too)", async () => {
-    const probe = (status: number, body: unknown) => createGitHubApi(READ, (async () => new Response(JSON.stringify(body), { status })) as unknown as typeof fetch).canPush("owner/repo");
+    const probe = (status: number, body: unknown) => createGitHubApi(READ, async () => new Response(JSON.stringify(body), { status })).canPush("owner/repo");
     expect(await probe(422, { message: "Object does not exist" })).toBe(true);
     expect(await probe(403, { message: "Resource not accessible by personal access token" })).toBe(false);
     expect(await probe(403, { message: "You have exceeded a secondary rate limit." })).toBeUndefined();
@@ -894,22 +904,23 @@ describe("GitHub client details", () => {
 
   it("pull request lookups read every page", async () => {
     const urls: string[] = [];
-    const fetchFake = (async (url: string) => {
+    const fetchFake: typeof fetch = async (input) => {
+      const url = String(input);
       urls.push(url);
       const page = Number(new URL(url).searchParams.get("page"));
       const rows = Array.from({ length: page === 1 ? 100 : 3 }, (_, i) => ({ number: page * 1000 + i, html_url: "u", head: { ref: "h" }, base: { ref: "main" } }));
       return new Response(JSON.stringify(rows), { status: 200 });
-    }) as unknown as typeof fetch;
+    };
     expect(await createGitHubApi(WRITE, fetchFake).pullsFrom("owner/repo", "tomo/s3-x")).toHaveLength(103);
     expect(urls).toHaveLength(2);
   });
 
   it("a branch moves fast-forward only, and a deletion goes into the tree as a null sha", async () => {
-    const seen: Array<{ url: string; method: string; body: unknown }> = [];
-    const fetchFake = (async (url: string, init: { method: string; body?: string }) => {
-      seen.push({ url, method: init.method, body: init.body ? JSON.parse(init.body) : undefined });
-      return new Response(JSON.stringify({ sha: "t" }), { status: init.method === "PATCH" ? 200 : 201 });
-    }) as unknown as typeof fetch;
+    const seen: Array<{ url: string; method: string | undefined; body: unknown }> = [];
+    const fetchFake: typeof fetch = async (url, init) => {
+      seen.push({ url: String(url), method: init?.method, body: typeof init?.body === "string" ? JSON.parse(init.body) : undefined });
+      return new Response(JSON.stringify({ sha: "t" }), { status: init?.method === "PATCH" ? 200 : 201 });
+    };
     const api = createGitHubApi(WRITE, fetchFake);
     await api.moveBranch("owner/repo", "tomo/s3-x", "abc");
     await api.createTree("owner/repo", "base", [{ path: "gone.md", delete: true }]);
@@ -926,10 +937,10 @@ describe("the SDK client never writes a request out", () => {
       vi.spyOn(console, level).mockImplementation((...args: unknown[]) => { printed.push(args.map((a) => (typeof a === "string" ? a : JSON.stringify(a))).join(" ")); });
     }
     const bodies: string[] = [];
-    const fetchFake = (async (_url: unknown, init?: { body?: unknown }) => {
+    const fetchFake: typeof fetch = async (_url, init) => {
       bodies.push(String(init?.body ?? ""));
       return new Response(JSON.stringify({ id: "sesn_1", type: "session", status: "idle" }), { status: 200, headers: { "content-type": "application/json" } });
-    }) as unknown as typeof fetch;
+    };
     const api = createSdkManagedApi({ apiKey: "sk-ant-api03-test-key-0123456789abcdef", fetch: fetchFake });
     await api.createSession({
       agent: "agent_1", environment_id: "env_1",

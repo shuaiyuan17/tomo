@@ -3,8 +3,8 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { nodeSupported, nodeVersionProblem } from "../src/node-version.js";
 
-// On an older Node, `tomo` used to crash loading `node:sqlite`; npm's
-// `engines` check only warns. The entry point now says what to install.
+// On an older Node, loading `node:sqlite` crashes, and npm's `engines` check
+// only warns: the entry point checks first and says what to install.
 describe("the Node.js version check", () => {
   it("accepts what package.json engines accepts", () => {
     for (const v of ["24.0.0", "v24.11.1", "25.2.0", "26.1.0", "v100.0.0"]) expect(nodeSupported(v)).toBe(true);

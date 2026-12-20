@@ -2,8 +2,8 @@ import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
-// Bundled defaults that used to write memory files directly. With the store
-// guard on, those writes are refused, so new installs must not ask for them.
+// Bundled defaults must not ask for direct writes of memory files: with the
+// store guard on, those writes are refused.
 const defaults = join(import.meta.dirname, "..", "defaults");
 const read = (rel: string) => readFileSync(join(defaults, rel), "utf8");
 

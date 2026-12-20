@@ -15,6 +15,7 @@ import { OpencodeContextNudger } from "../src/agent/opencode-context-nudger.js";
 import { OpencodeContextStore } from "../src/runtime/opencode/context-store.js";
 import { OpencodeContext } from "../src/runtime/opencode/context.js";
 import type { QueryResult } from "../src/agent/live-session.js";
+import type { RuntimeTool, RuntimeToolResult } from "../src/runtime/types.js";
 
 const BIG = "B".repeat(3000);
 const conversation = (): unknown[] => [
@@ -40,10 +41,16 @@ function context(): OpencodeContext {
   });
 }
 
-type Handle = { name: string; handler: (args: Record<string, unknown>, extra: unknown) => Promise<{ content: Array<{ text: string }>; isError?: boolean }> };
-const tool = (ctx: OpencodeContext | undefined, name: string): Handle =>
-  buildOpencodeLcmTools({ sessionKey: "k", context: () => ctx }).find((t) => t.name === name) as unknown as Handle;
-const body = (res: { content: Array<{ text: string }> }) => JSON.parse(res.content[0]!.text) as Record<string, unknown>;
+const tool = (ctx: OpencodeContext | undefined, name: string): RuntimeTool => {
+  const found = buildOpencodeLcmTools({ sessionKey: "k", context: () => ctx }).find((t) => t.name === name);
+  if (!found) throw new Error(`no tool ${name}`);
+  return found;
+};
+const body = (res: RuntimeToolResult) => {
+  const block = res.content[0];
+  if (block?.type !== "text") throw new Error("the result has no text block first");
+  return JSON.parse(block.text) as Record<string, unknown>;
+};
 
 describe("lcm_rollup on OpenCode", () => {
   const saved = config.lcm.dailyFreshTail;

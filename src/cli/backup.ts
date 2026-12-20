@@ -35,7 +35,7 @@ import {
 import { defaultRuntimePaths } from "../runtime-paths.js";
 import { acquireOpencodeLock, opencodeLockBusyMessage, opencodeLockPath, opencodeSignInMayBeOpen } from "../runtime/opencode/install.js";
 import { isLiveDbFile, snapshotDb, verifyDbFile } from "../db/backup.js";
-import { isRecordedProcessLive, readPidFileRecord } from "./pidfile.js";
+import { daemonMayBeRunning, readPidFileRecord } from "./pidfile.js";
 
 const TOMO_HOME = config.tomoHome;
 const PID_FILE = defaultRuntimePaths.pidFile;
@@ -762,15 +762,15 @@ backupCommand
   .command("restore <date>")
   .description("Restore from a backup (e.g. 2026-04-10_1430)")
   .action(async (date: string) => {
-    if (existsSync(PID_FILE)) {
-      // Not a bare kill(pid, 0): the pid file carries an identity line, a pid
-      // reused by an unrelated process must not block a restore, and EPERM
-      // (a daemon owned by another uid) counts as alive.
-      const record = readPidFileRecord(PID_FILE);
-      if (record && isRecordedProcessLive(record)) {
-        console.error("Tomo daemon is running. Run `tomo stop` first.");
-        process.exit(1);
-      }
+    // Not a bare kill(pid, 0): the pid file carries an identity line, a pid
+    // reused by an unrelated process must not block a restore, and EPERM (a
+    // daemon owned by another uid) counts as alive.
+    if (daemonMayBeRunning(PID_FILE)) {
+      console.error(readPidFileRecord(PID_FILE)
+        ? "Tomo daemon is running. Run `tomo stop` first."
+        : `Tomo daemon may be running: ${PID_FILE} cannot be read or names no pid. Run \`tomo stop\` first, or remove that file if Tomo is not running.`);
+      process.exit(1);
+      return;
     }
 
     const target = backupsDirOrExit("restore", { write: false });

@@ -80,7 +80,7 @@ vi.mock("../src/runtime-paths.js", () => ({
   },
 }));
 
-const { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } = await import("node:fs");
+const { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } = await import("node:fs");
 const { backupCommand, setPromptOutput, DEFAULT_RETENTION_DAYS, keepOpencodeData, opencodeRestoreLines } = await import("../src/cli/backup.js");
 const { acquireOpencodeLock, installOpencodeRuntime, removeOpencodeRuntime } = await import("../src/runtime/opencode/install.js");
 const { acquireMaintenanceLock } = await import("../src/db/lock.js");
@@ -364,6 +364,19 @@ describe("restore: refuses while the daemon runs", () => {
     expect(errors.join("\n")).toContain("Tomo daemon is running");
     expect(exitCodes).toContain(1);
     expect(readFileSync(join(paths.tomoHome, "data", "live.txt"), "utf-8")).toBe("live");
+    expect(existsSync(join(paths.tomoHome, "data", "restored.txt"))).toBe(false);
+    expect(readFileSync(join(paths.tomoHome, "config.json"), "utf-8")).toContain("live");
+  });
+
+  it.skipIf(process.getuid?.() === 0)("refuses, touching nothing, when the pid file cannot be read: it may name a live daemon", async () => {
+    backupAndLive();
+    writeFileSync(paths.pidFile, `${process.pid}\n`);
+    chmodSync(paths.pidFile, 0o000);
+
+    const { errors, exitCodes } = await run(["restore", BACKUP_NAME]);
+
+    expect(errors.join("\n")).toContain("Tomo daemon may be running");
+    expect(exitCodes).toContain(1);
     expect(existsSync(join(paths.tomoHome, "data", "restored.txt"))).toBe(false);
     expect(readFileSync(join(paths.tomoHome, "config.json"), "utf-8")).toContain("live");
   });

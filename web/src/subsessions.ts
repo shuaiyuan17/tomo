@@ -55,10 +55,43 @@ export function isWorkingState(state: ReturnType<typeof subsessionState>): boole
 export function asksOwner(state: ReturnType<typeof subsessionState>): boolean {
   return state === "waitingOwner" || state === "needsYou";
 }
-/** What a task that asks the owner something says it needs: its question, or what its report asks them to do. */
-export function ownerAsk(task: Pick<WebSubsession, "status" | "ownerAction"> & { waitingReason?: string }): string | undefined {
-  return task.status === "finished" ? task.ownerAction : task.status === "waiting" ? task.waitingReason : undefined;
+/** What a task that asks the owner something says it needs: what its report asks them to do, or the question it waits on (why it waits, from a daemon that does not send the question or for a pause). */
+export function ownerAsk(task: Pick<WebSubsession, "status" | "ownerAction" | "ask"> & { waitingReason?: string }): string | undefined {
+  return task.status === "finished" ? task.ownerAction : task.status === "waiting" ? task.ask ?? task.waitingReason : undefined;
 }
+/** A question as two texts are compared: on one line, without the mark of a cut. */
+const oneLine = (text: string) => text.replace(/\s+/g, " ").trim().replace(/…$/, "");
+/**
+ * The question a waiting task asks is the last thing the task said in its
+ * conversation (task_ask writes it there, whole; what the owner wrote after
+ * does not count): the opened view then leaves it out of its header, where
+ * it would stand a second time, cut.
+ */
+export function askEndsConversation(ask: string | undefined, conversation: readonly Pick<WebSubsessionDetail["conversation"][number], "from" | "kind" | "text">[] | undefined): boolean {
+  const last = conversation?.filter((entry) => entry.from === "task").at(-1);
+  if (!ask || !last || last.kind !== "ask") return false;
+  const asked = oneLine(ask);
+  return asked.length > 0 && oneLine(last.text).startsWith(asked);
+}
+/**
+ * What a task that asks the owner something says in the rail's list: what its report asks them to
+ * do, or the question it waits on. Nothing for one that asks nothing, or whose question the list
+ * does not carry (an older daemon).
+ */
+export function subsessionAsk(task: ShownTask & Pick<WebSubsession, "ask">): string | undefined {
+  const state = subsessionState(task);
+  return state === "needsYou" ? task.ownerAction : state === "waitingOwner" ? task.ask : undefined;
+}
+/** The rail's listed sub-sessions in two groups, each in the order given: those that ask the owner something, which lead the rail, and the rest. */
+export function railSubsessionGroups<T extends ShownTask>(tasks: readonly T[]): { asking: T[]; rest: T[] } {
+  const asks = (task: T) => asksOwner(subsessionState(task));
+  return { asking: tasks.filter(asks), rest: tasks.filter((task) => !asks(task)) };
+}
+/** How many sub-sessions ask the owner something: what the Tasks button counts first. */
+export function askingSubsessions(tasks: readonly ShownTask[]): number {
+  return tasks.filter((task) => asksOwner(subsessionState(task))).length;
+}
+
 /**
  * How a plan step is drawn: the step in progress moves (shimmer, accent)
  * only while the task is actually working; waiting for the owner or on
@@ -250,9 +283,9 @@ export function canRetrySend(error: string | undefined): boolean {
   return error !== "subsession_ended" && error !== "subsession_not_found" && error !== "subsession_secret";
 }
 
-/** Plan, done steps, a line of "Decisions and updates" or a checkpoint: something to show of what the task is doing. */
-export function hasProgress(detail: Pick<WebSubsessionDetail, "plan" | "doneSteps" | "updates" | "checkpoint">): boolean {
-  return !!detail.plan?.length || !!detail.doneSteps?.length || !!detail.updates?.some((u) => updateText(u)) || !!detail.checkpoint;
+/** Plan, done steps, a line of "Decisions and updates" (a compaction is one) or a checkpoint: something to show of what the task is doing. */
+export function hasProgress(detail: Pick<WebSubsessionDetail, "plan" | "doneSteps" | "updates" | "checkpoint" | "compactions">): boolean {
+  return !!detail.plan?.length || !!detail.doneSteps?.length || !!detail.updates?.some((u) => updateText(u)) || !!detail.checkpoint || !!detail.compactions?.length;
 }
 
 /**
@@ -266,13 +299,22 @@ export function leadsWithChat(rows: readonly SubsessionChatRow[]): boolean {
 }
 
 /**
+ * A finished task is read from its report: it goes first, above the brief
+ * (earlier reports stay where they were, with the conversation).
+ */
+export function reportLeads(rows: readonly SubsessionChatRow[]): SubsessionChatRow[] {
+  const report = rows.find((row) => row.kind === "report" && row.seq === undefined);
+  return report ? [report, ...rows.filter((row) => row !== report)] : [...rows];
+}
+
+/**
  * The folded line: the step it is on, else the next one, else its latest
  * decision or update (a line of its own before a milestone), else the last
  * step it finished. `done` / `total`: steps ticked off and all steps, while
  * it has a plan.
  */
 export interface ProgressSummary { text: string; look: "running" | "paused" | "pending" | "update" | "done"; done: number; total?: number }
-export function progressSummary(detail: Pick<WebSubsessionDetail, "plan" | "doneSteps" | "updates" | "checkpoint">, running: boolean): ProgressSummary | undefined {
+export function progressSummary(detail: Pick<WebSubsessionDetail, "plan" | "doneSteps" | "updates" | "checkpoint" | "compactions">, running: boolean): ProgressSummary | undefined {
   const done = detail.doneSteps?.length ?? 0;
   const plan = detail.plan ?? [];
   const total = plan.length ? { total: done + plan.length } : {};
@@ -285,8 +327,10 @@ export function progressSummary(detail: Pick<WebSubsessionDetail, "plan" | "done
   const last = detail.doneSteps?.at(-1);
   if (last) return { text: last.text, look: "done", done };
   if (lines[0]) return { text: updateText(lines[0]), look: "update", done };
-  // Only a checkpoint: the folded line names it, so it can still be opened.
-  return detail.checkpoint ? { text: i18n.t("tasks:subsession.checkpoint.heading"), look: "update", done } : undefined;
+  // Only a checkpoint: the folded line names it, so it can still be opened. Only a compaction: the newest.
+  if (detail.checkpoint) return { text: i18n.t("tasks:subsession.checkpoint.heading"), look: "update", done };
+  const compacted = detail.compactions?.at(-1);
+  return compacted ? { text: compactionText(compacted), look: "update", done } : undefined;
 }
 
 /** A row of the chat, in order: the brief, then every line of the conversation, then the report. */
@@ -362,7 +406,7 @@ export function shownContext(detail: Pick<WebSubsession, "context"> | undefined,
   return detail ? detail.context : summary.context;
 }
 
-/** The task's context as its header shows it: "222k / 1M" with the share used for the bar, or "222k" alone when the window is not known. */
+/** The task's context as its header's state line shows it: "222k / 1M", or "222k" alone when the window is not known. */
 export function contextReading(context: WebSubsession["context"]): { text: string; used: number; max?: number } | undefined {
   if (!context) return undefined;
   const max = context.max !== undefined && context.max > 0 ? context.max : undefined;
@@ -370,14 +414,21 @@ export function contextReading(context: WebSubsession["context"]): { text: strin
 }
 
 /**
- * The newest compaction as "222k → 42k" ("222k" alone until the size after
- * it is known; no sizes when neither is). Only the newest: the record keeps
- * the last few, so their number is not how often it was compacted.
+ * A compaction's sizes as "222k → 42k" ("222k" alone until the size after
+ * it is known; nothing when neither is).
  */
-export function lastCompaction(compactions: readonly WebSubsessionCompaction[] | undefined): { at: number; sizes?: string } | undefined {
-  const last = compactions?.at(-1);
-  if (!last) return undefined;
-  const sizes = last.before !== undefined && last.after !== undefined ? `${tokenCount(last.before)} → ${tokenCount(last.after)}`
-    : last.before !== undefined ? tokenCount(last.before) : last.after !== undefined ? `→ ${tokenCount(last.after)}` : undefined;
-  return { at: last.at, ...(sizes ? { sizes } : {}) };
+export function compactionSizes(compaction: Pick<WebSubsessionCompaction, "before" | "after">): string | undefined {
+  const { before, after } = compaction;
+  return before !== undefined && after !== undefined ? `${tokenCount(before)} → ${tokenCount(after)}`
+    : before !== undefined ? tokenCount(before) : after !== undefined ? `→ ${tokenCount(after)}` : undefined;
+}
+/** A compaction as a line of "Decisions and updates": "Compacted: 222k → 42k", or "Compacted" when no size is known. */
+export function compactionText(compaction: Pick<WebSubsessionCompaction, "before" | "after">): string {
+  const sizes = compactionSizes(compaction);
+  return sizes ? i18n.t("tasks:subsession.context.compacted", { sizes }) : i18n.t("tasks:subsession.context.compactedNoSizes");
+}
+/** At this share of its window and above, an opened task's context reading is drawn in the warn colour. */
+export const CONTEXT_WARN_SHARE = 0.8;
+export function contextIsHigh(reading: { used: number; max?: number } | undefined): boolean {
+  return !!reading?.max && reading.used / reading.max >= CONTEXT_WARN_SHARE;
 }

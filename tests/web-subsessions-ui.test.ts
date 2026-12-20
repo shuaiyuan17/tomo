@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { activeSubsessions, canRetrySend, folded, hasProgress, leadsWithChat, progressSummary, planStepLook, showableTime, updateText, pendingFor, updatePending, isOpenSubsession, subsessionChatRows, subsessionState, subsessionStateLabel, isWorkingState, subsessionsRefreshMs, SUBSESSIONS_BACKGROUND_REFRESH_MS, msToNextLocalDay, startOfLocalDay, todaysSubsessions, watchLocalDay, withListBackground, tokenCount, contextReading, lastCompaction, shownContext } from "../web/src/subsessions.js";
+import { activeSubsessions, canRetrySend, folded, hasProgress, leadsWithChat, progressSummary, planStepLook, showableTime, updateText, pendingFor, updatePending, isOpenSubsession, subsessionChatRows, subsessionState, subsessionStateLabel, isWorkingState, subsessionsRefreshMs, SUBSESSIONS_BACKGROUND_REFRESH_MS, msToNextLocalDay, startOfLocalDay, todaysSubsessions, watchLocalDay, withListBackground, tokenCount, contextReading, compactionSizes, compactionText, contextIsHigh, shownContext } from "../web/src/subsessions.js";
 import type { WebSubsession, WebSubsessionDetail } from "../src/web/protocol.js";
 
 const task = (extra: Partial<WebSubsession> = {}): WebSubsession => ({ id: "s1", title: "T", status: "active", working: false,
@@ -132,6 +132,8 @@ describe("sub-sessions in the Tasks rail", () => {
     expect(hasProgress({ updates: [{ at: 1, kind: "milestone", milestone: "started" }] })).toBe(true);
     expect(hasProgress({ updates: [{ at: 1, kind: "milestone", milestone: "teleported" as never }] })).toBe(false);
     expect(hasProgress({ checkpoint: "Pushed branch x" })).toBe(true);
+    expect(hasProgress({ compactions: [{ at: 1, by: "auto" }] })).toBe(true);
+    expect(hasProgress({ compactions: [] })).toBe(false);
   });
 
   it("folds what it is doing into one line: the step it is on, else the next, else its latest own update, else its last done step", () => {
@@ -147,6 +149,8 @@ describe("sub-sessions in the Tasks rail", () => {
     expect(progressSummary({ updates: [updates[0]] }, false)).toEqual({ text: "Finished", look: "update", done: 0 });
     expect(progressSummary({}, false)).toBeUndefined();
     expect(progressSummary({ checkpoint: "Pushed branch x" }, false)).toEqual({ text: "Checkpoint", look: "update", done: 0 });
+    // Nothing but compactions: the newest is the line.
+    expect(progressSummary({ compactions: [{ at: 1, by: "auto", before: 368_000, after: 40_000 }, { at: 2, by: "auto", before: 222_000, after: 42_000 }] }, false)).toEqual({ text: "Compacted: 222k → 42k", look: "update", done: 0 });
   });
 
   it("keeps a sent message until a read of the conversation has it, so it never blinks out", () => {
@@ -314,12 +318,18 @@ describe("a task's context window in its header", () => {
     expect(contextReading(undefined)).toBeUndefined();
   });
 
-  it("says the newest compaction's before → after, and never counts them (the record keeps only the last few)", () => {
-    expect(lastCompaction(undefined)).toBeUndefined();
-    expect(lastCompaction([])).toBeUndefined();
-    expect(lastCompaction([{ at: 5, by: "auto", before: 222_000, after: 42_000 }])).toEqual({ at: 5, sizes: "222k → 42k" });
-    expect(lastCompaction([{ at: 5, by: "auto", before: 368_000, after: 40_000 }, { at: 9, by: "main", before: 222_000 }])).toEqual({ at: 9, sizes: "222k" });
-    expect(lastCompaction([{ at: 5, by: "limit" }])).toEqual({ at: 5 });
+  it("says a compaction's before → after, as a line of the task's updates", () => {
+    expect(compactionSizes({ before: 222_000, after: 42_000 })).toBe("222k → 42k");
+    expect(compactionSizes({ before: 222_000 })).toBe("222k");
+    expect(compactionSizes({})).toBeUndefined();
+    expect(compactionText({ before: 222_000, after: 42_000 })).toBe("Compacted: 222k → 42k");
+    expect(compactionText({})).toBe("Compacted");
+  });
+
+  it("counts as high from four fifths of the window, and never without a window", () => {
+    expect([[799_999, 1_000_000], [800_000, 1_000_000], [210_000, 200_000]].map(([used, max]) => contextIsHigh({ used, max }))).toEqual([false, true, true]);
+    expect(contextIsHigh({ used: 900_000 })).toBe(false);
+    expect(contextIsHigh(undefined)).toBe(false);
   });
 
   it("takes the reading from the detail once it is read: a task that left the list while open keeps no old one in view", () => {

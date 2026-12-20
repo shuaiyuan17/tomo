@@ -21,6 +21,15 @@ export function Mark({ className }: { className?: string }) {
   return <svg className={cn("size-10 shrink-0 fill-none stroke-primary stroke-2 [stroke-linecap:round]", className)} viewBox="0 0 40 40" aria-hidden="true"><path d="M 32 14 C 36 20, 32 32, 20 32 C 8 32, 5 22, 10 14 C 14 7, 26 6, 30 12" /></svg>;
 }
 
+/**
+ * What the Tasks button's badge counts: the sub-sessions that ask the owner something while there
+ * are any (drawn in the warn colour: the rail may be closed, and those wait on them), else what is
+ * running. Nothing when neither.
+ */
+export function tasksBadge({ asking, running }: { asking: number; running: number }): { count: number; kind: "asking" | "running" } | undefined {
+  return asking > 0 ? { count: asking, kind: "asking" } : running > 0 ? { count: running, kind: "running" } : undefined;
+}
+
 /** A layer toggle in the top bar (pressed while its layer is open). */
 interface Toggle { ref: Ref<HTMLButtonElement>; pressed: boolean; onToggle: () => void }
 
@@ -51,7 +60,8 @@ export const AppHeader = memo(function AppHeader({ headerRef, title, menu, chat,
   menu: Toggle;
   /** Home only: the conversation beside the room, with a dot for a reply not seen yet. */
   chat?: Toggle & { unread: boolean };
-  tasks: Toggle & { running: number };
+  /** `asking`: sub-sessions that ask the owner something. While there are any the badge counts those, in the warn colour; else what is running. */
+  tasks: Toggle & { running: number; asking: number };
   /** Offered with the owner conversation only. */
   screen?: Toggle;
   /** While a group is read: where its permissions are set, a link into the Study. */
@@ -63,6 +73,7 @@ export const AppHeader = memo(function AppHeader({ headerRef, title, menu, chat,
   const { t } = useTranslation();
   // The count the page loads with just shows; one that changes after rolls.
   const settled = useSettled(connection === "live");
+  const badge = tasksBadge(tasks);
   return <header ref={headerRef} data-testid="app-header" data-intro="shell" className="relative z-10 flex h-(--app-header) shrink-0 items-center gap-3 border-b px-5 pt-[env(safe-area-inset-top)] max-overlay:px-4 max-phone:gap-2 max-phone:px-2.5">
     <Tip label={t("header.menu")} side="bottom">
       <Button ref={menu.ref} variant="ghost" size="icon" aria-expanded={menu.pressed} aria-controls="sidebar" aria-label={t("header.menuLabel")}
@@ -89,11 +100,14 @@ export const AppHeader = memo(function AppHeader({ headerRef, title, menu, chat,
       {permissions && <Tip label={t("header.permissions")} side="bottom">
         <Button asChild variant="ghost" size="icon" className={toggleClass}><a href={permissions} aria-label={t("header.permissions")}><ShieldCheck strokeWidth={1.75} /></a></Button>
       </Tip>}
-      <ToggleButton toggle={tasks} controls="tasks-rail" title={t("header.tasks")} label={tasks.running ? t("header.tasksRunning", { count: tasks.running }) : t("header.tasks")}>
+      <ToggleButton toggle={tasks} controls="tasks-rail" title={t("header.tasks")}
+        label={tasks.asking ? (tasks.running ? t("header.tasksAskingRunning", { count: tasks.asking, running: tasks.running }) : t("header.tasksAsking", { count: tasks.asking }))
+          : tasks.running ? t("header.tasksRunning", { count: tasks.running }) : t("header.tasks")}>
         <ListChecks strokeWidth={1.75} />
-        <AnimatePresence initial={false}>{tasks.running > 0 && <m.span key="badge" aria-hidden="true" data-testid="tasks-badge"
+        <AnimatePresence initial={false}>{badge && <m.span key="badge" aria-hidden="true" data-testid="tasks-badge" data-badge={badge.kind}
           {...badgeMotion()} {...(settled ? undefined : { initial: false, exit: INSTANT_EXIT })}
-          className="absolute -top-0.5 -right-0.5 min-w-4 rounded-full bg-primary px-1 text-center text-[10px] leading-4 font-semibold text-primary-foreground ring-2 ring-background"><RollingCount value={tasks.running} quiet={!settled} /></m.span>}</AnimatePresence>
+          className={cn("absolute -top-0.5 -right-0.5 min-w-4 rounded-full px-1 text-center text-[10px] leading-4 font-semibold ring-2 ring-background transition-colors duration-200",
+            badge.kind === "asking" ? "bg-warn text-background" : "bg-primary text-primary-foreground")}><RollingCount value={badge.count} quiet={!settled} /></m.span>}</AnimatePresence>
       </ToggleButton>
       {screen && <ToggleButton toggle={screen} controls="screen-window" title={t("header.screen")} label={t("header.screenLabel")}><Monitor strokeWidth={1.75} /></ToggleButton>}
       <span role="status" data-connection={connection} className="ml-1.5 flex items-center gap-2 tracking-[0.02em] text-xs text-muted-foreground max-phone:ml-0.5">

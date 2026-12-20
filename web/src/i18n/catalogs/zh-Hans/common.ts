@@ -15,6 +15,7 @@ export const common = {
     menu: "菜单", menuLabel: "菜单：对话、书房、用量和主题", homeLink: "Tomo 首页",
     chat: "在房间旁打开对话", chatUnread: "在房间旁打开对话，有新消息",
     tasks: "任务", tasksRunning_other: "任务，{{count}} 个进行中",
+    tasksAsking_other: "任务，{{count}} 个等你处理", tasksAskingRunning_other: "任务，{{count}} 个等你处理，{{running}} 个进行中",
     screen: "屏幕", screenLabel: "屏幕（只读实时画面）",
   },
   tasksRail: { resize: "调整任务面板宽度" },

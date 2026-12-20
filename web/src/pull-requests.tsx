@@ -7,10 +7,12 @@ import { LINK_PROPS, safeHref } from "./links.js";
 
 /**
  * The pull requests (GitHub) and merge requests (GitLab) a sub-session
- * opened: small chips under its title in the rail, and a card in its opened
- * view. Each is a link to the request. Its state is a shape and a colour, and
- * in words for a screen reader and on hover; while the host has not answered
- * there is only the number. A title is other people's text, shown as text.
+ * opened: small chips under its title in the rail, and the same chips, all
+ * of them, in one row under its opened view's header. Each is a link to the
+ * request. Its state is a shape and a colour, and in words for a screen
+ * reader and on hover (in the opened view with its title and the lines it
+ * changes); while the host has not answered there is only the number. A
+ * title is other people's text, shown as text.
  */
 
 /** Keys this file picks at runtime, from a literal map (tests/i18n-catalogs.test.ts). */
@@ -92,31 +94,30 @@ export function PullRequestChips({ list, onOpenRow }: { list: readonly WebPullRe
   </div>;
 }
 
-/** An opened task's pull requests, a row each: what it is called, its number and state in words, and how many lines it changes. */
-export function PullRequestCard({ list }: { list: readonly WebPullRequest[] | undefined }) {
+/** A request as an opened task names it on hover and to a screen reader: its number and state, what it is called, how many lines it changes. */
+export function pullRequestDetail(pr: WebPullRequest): string {
+  const label = pullRequestLabel(pr);
+  const named = pr.title ? i18n.t("tasks:subsession.pullRequest.titled", { label, title: pr.title }) : label;
+  return pr.additions !== undefined && pr.deletions !== undefined
+    ? i18n.t("tasks:subsession.pullRequest.changed", { request: named, additions: formatNumber(pr.additions), deletions: formatNumber(pr.deletions) }) : named;
+}
+
+/**
+ * An opened task's pull requests: one row of chips under its header, every one of them (a task
+ * opens ten at most), going on to a second line where they do not fit. A chip is the request's
+ * number, its state's shape and its checks; what it is called and the lines it changes are its
+ * hover text and what a screen reader hears.
+ */
+export function PullRequestRow({ list }: { list: readonly WebPullRequest[] | undefined }) {
   const { t } = useTranslation("tasks");
   const rows = (list ?? []).filter((pr) => safeHref(pr.url));
   if (!rows.length) return null;
-  return <ul aria-label={t("subsession.pullRequest.heading")} data-testid="subsession-pull-requests" className="m-0 mt-2.5 max-h-[32vh] list-none overflow-y-auto rounded-xl border bg-card p-0">
-    {rows.map((pr) => { const { Icon, tone, state, ci } = lookOf(pr); const label = pullRequestLabel(pr);
-      return <li key={pr.url} className="border-t first:border-t-0">
-        <a href={pr.url} {...LINK_PROPS} data-press="row" aria-label={pr.title ? t("subsession.pullRequest.titled", { label, title: pr.title }) : label} title={pr.title ? t("subsession.pullRequest.titled", { label, title: pr.title }) : label}
-          className="flex gap-2 px-2.5 py-2 text-foreground no-underline transition-colors hover:bg-foreground/[0.04] focus-visible:-outline-offset-2">
-          <Icon aria-hidden="true" className={cn("mt-0.5 size-3.5 shrink-0", tone)} strokeWidth={2} />
-          <span className="block min-w-0 flex-1">
-            <span data-pull-request-title className="block truncate text-[12.5px] leading-[1.4] font-medium">{pr.title ?? projectOf(pr.url)}</span>
-            <span className="flex items-center gap-[5px] text-[11px] leading-normal text-muted-foreground tabular-nums">
-              <span>{pullRequestNumber(pr)}</span>
-              {state ? <><span aria-hidden="true" className="before:content-['·']" /><span data-pull-request-state className={cn("inline-flex min-w-0 items-center gap-[3px]", (ci ?? state).tone)}>{ci ? <CiMark ci={pr.ci} /> : null}
-                <span className="first-letter:uppercase">{i18n.t((ci ?? state).label)}</span></span></> : null}
-              {pr.additions !== undefined && pr.deletions !== undefined ? <span data-pull-request-lines className="ml-auto shrink-0">
-                <span className="text-pr-open">+{formatNumber(pr.additions)}</span>{" "}<span className="text-destructive">−{formatNumber(pr.deletions)}</span></span> : null}
-            </span>
-          </span></a></li>; })}
+  return <ul aria-label={t("subsession.pullRequest.heading")} data-testid="subsession-pull-requests" className="m-0 mt-2 flex list-none flex-wrap gap-1 p-0">
+    {rows.map((pr) => { const { Icon, tone, state, ci } = lookOf(pr); const detail = pullRequestDetail(pr);
+      return <li key={pr.url} className="flex">
+        <a href={pr.url} {...LINK_PROPS} aria-label={detail} title={detail} data-pull-request={pr.number} data-state={state ? pr.state : undefined}
+          className={cn(CHIP, "transition-colors hover:border-foreground/25 hover:text-foreground")}>
+          <Icon aria-hidden="true" className={cn("size-[11.5px] shrink-0", tone)} strokeWidth={2.2} /><span>{pullRequestNumber(pr)}</span>{ci ? <CiMark ci={pr.ci} /> : null}</a></li>; })}
   </ul>;
 }
 
-/** "acme/app": what names a request whose title is not known. */
-function projectOf(url: string): string {
-  return new URL(url).pathname.slice(1).replace(/\/(?:pull|-\/merge_requests)\/\d+$/, "");
-}

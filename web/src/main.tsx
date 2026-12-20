@@ -3,7 +3,7 @@ import { createRoot } from "react-dom/client";
 import type { WebSession } from "../../src/web/protocol.js";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { markSubsessionDone, messageSubsession, taskAction, type WebBootstrap } from "./api.js";
-import { activeSubsessions, useSubsessions } from "./subsessions.js";
+import { activeSubsessions, askingSubsessions, useSubsessions } from "./subsessions.js";
 import { useWebSelector, useWebStore, type WebState, type WebStore } from "./use-web.js";
 import { onResume, repaint } from "./resume.js";
 import { trackKeyboardViewport } from "./keyboard-viewport.js";
@@ -224,6 +224,8 @@ export function App() {
     [sessions, selectedId, ownerConversation, setTasksOpen, setHomeChatOpen]);
   // A sub-session running now counts on the Tasks button like a running subagent.
   const running = runningTasks + activeSubsessions(subsessionList.tasks);
+  // Those that ask the owner something: the button counts them first, so it says so while the rail is closed.
+  const asking = askingSubsessions(subsessionList.tasks);
   // The owner writes to one of their sub-sessions from its chat in the rail, and marks what its report asked done (same gate as a message).
   const railSubsessions = useMemo(() => ({ tasks: subsessionList.tasks, revision: subsessionRevision,
     ...(bootstrap?.ownerId ? { send: async (id: string, requestId: string, text: string) => {
@@ -337,7 +339,7 @@ export function App() {
 
   const menuToggle = useMemo(() => ({ ref: menuButton, pressed: drawer, onToggle: toggleMenu }), [drawer, toggleMenu]);
   const chatToggle = useMemo(() => home ? { ref: chatButton, pressed: chatPanel, unread: chatUnread, onToggle: toggleChat } : undefined, [home, chatPanel, chatUnread, toggleChat]);
-  const tasksToggle = useMemo(() => ({ ref: tasksButton, pressed: railOpen, running, onToggle: toggleTasks }), [railOpen, running, toggleTasks]);
+  const tasksToggle = useMemo(() => ({ ref: tasksButton, pressed: railOpen, running, asking, onToggle: toggleTasks }), [railOpen, running, asking, toggleTasks]);
   const screenToggle = useMemo(() => screenAllowed ? { ref: screenButton, pressed: screen, onToggle: toggleScreen } : undefined, [screenAllowed, screen, toggleScreen]);
   const chatPanelProp = useMemo(() => chatPanelMounted ? { open: chatPanel, modal: chatModal, shown: chatMotion.shown, slide: chatMotion.toggled, onClose: closeChat,
     ...(overlay ? {} : { swap: { main: chatMain, onToggle: toggleChatMain } }) } : undefined,

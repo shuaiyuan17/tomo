@@ -1,4 +1,4 @@
-import { lazy, memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { lazy, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ChevronRight, ListChecks, X } from "lucide-react";
 import type { WebSession, WebSubsession, WebTask } from "../../src/web/protocol.js";
 import { Button } from "@/components/ui/button";
@@ -15,7 +15,7 @@ import { ChunkBoundary } from "./chunk-boundary.js";
 import { type TaskRow, type TreeGuide, buildTaskView, subsessionWork, formatElapsed, lastStep, modelLabel, railSections, rowElapsed, stateLabel, taskKind, treeGuides } from "./tasks.js";
 import { i18n, useTranslation } from "./i18n/index.js";
 import { formatAge, formatDate, formatNumber } from "./i18n/format.js";
-import { asksOwner, isOpenSubsession, isWorkingState, subsessionState, subsessionStateLabel, todaysSubsessions, useToday } from "./subsessions.js";
+import { asksOwner, isOpenSubsession, isWorkingState, railSubsessionGroups, subsessionAsk, subsessionState, subsessionStateLabel, todaysSubsessions, useToday } from "./subsessions.js";
 import { SubsessionView, type SubsessionDone, type SubsessionSend } from "./subsession-view.js";
 import { StatusMark, subsessionMark, taskMark, type MarkStatus } from "./status-mark.js";
 import { PullRequestChips } from "./pull-requests.js";
@@ -75,6 +75,20 @@ export function TasksPanel({ tasks, sessions, onClose, footer, control, subsessi
   const ambient = useMemo(() => tasks.some((task) => task.ambient), [tasks]);
   const subs = useMemo(() => todaysSubsessions(subsessions?.tasks ?? [], today), [subsessions?.tasks, today]);
   const sections = useMemo(() => railSections(view.groups, !!subsessions?.tasks.length), [view.groups, subsessions?.tasks.length]);
+  // Those that ask the owner something lead the rail, in a group of their own; the rest stay under "Sub-sessions".
+  const { asking, rest } = useMemo(() => railSubsessionGroups(subs.shown), [subs.shown]);
+  const askingIds = useMemo(() => asking.map((task) => task.id), [asking]);
+  // One that starts to ask drops in at the top while its old row closes up below (and the other way when answered).
+  // Not the list as it first comes: only a row that moves while the rail is looked at.
+  const listed = (subsessions?.tasks.length ?? 0) > 0;
+  const arrived = useAppeared(askingIds, "asking", listed, { anywhere: true });
+  const settled = useAppeared(useMemo(() => rest.map((task) => task.id), [rest]), "subsessions", listed, { anywhere: true });
+  // A row that only changed group is not also left behind to close up where it was: it is one row, listed once.
+  const restIds = useMemo(() => new Set(rest.map((task) => task.id)), [rest]);
+  const leaving = useExiting(rest, subsessionKey).filter(({ item, exiting }) => !(exiting && askingIds.includes(item.id)));
+  const answered = useExiting(asking, subsessionKey).filter(({ item, exiting }) => !(exiting && restIds.has(item.id)));
+  useRowFocusKept(askingIds.join(" "));
+  const subMotion = (id: string, exiting: boolean, fresh: Set<string>) => exiting ? "motion-exit pointer-events-none" : fresh.has(id) ? "motion-drop" : undefined;
   const overNow = useRef<string | undefined>(undefined);
   const handleBackFromTask = useCallback(() => { setCameBack(true); setBackToSub(overNow.current); setOpened(undefined); }, []);
   const handleBackFromSub = useCallback(() => { setCameBack(true); setBackToSub(undefined); setOpenedSub(undefined); }, [setOpenedSub]);
@@ -121,10 +135,17 @@ export function TasksPanel({ tasks, sessions, onClose, footer, control, subsessi
             <EmptyDescription className="text-[12.5px]">{t("empty")}</EmptyDescription>
           </EmptyHeader>
         </Empty>
-          : sections.map((group) => group === "subsessions" ? <div className="[&+&]:mt-4" key="subsessions" data-testid="subsessions">
+          : <>
+            {answered.length > 0 && <div className="mb-4" data-testid="subsessions-asking">
+              <GroupHeading tone="text-warn">{t("subsession.asking")}</GroupHeading>
+              <ul className="m-0 list-none space-y-0.5 p-0">
+                {answered.map(({ item: task, exiting }) => <SubsessionCard key={task.id} task={task} motion={subMotion(task.id, exiting, arrived)} onOpen={() => setOpenedSub(task.id)} />)}
+              </ul>
+            </div>}
+            {sections.map((group) => group === "subsessions" ? (leaving.length > 0 || subs.earlier.length > 0) && <div className="[&+&]:mt-4" key="subsessions" data-testid="subsessions">
             <GroupHeading>{t("subsession.group")}</GroupHeading>
             <ul className="m-0 list-none space-y-0.5 p-0">
-              {subs.shown.map((task) => <SubsessionCard key={task.id} task={task} onOpen={() => setOpenedSub(task.id)} />)}
+              {leaving.map(({ item: task, exiting }) => <SubsessionCard key={task.id} task={task} motion={subMotion(task.id, exiting, settled)} onOpen={() => setOpenedSub(task.id)} />)}
               {subs.earlier.length > 0 && <li><button type="button" data-press="row" data-testid="subsessions-earlier" aria-expanded={showEarlier} onClick={() => setShowEarlier((old) => !old)}
                 className={FOLD_ROW}>
                 <ChevronRight aria-hidden="true" className={cn("size-3.5 shrink-0 transition-transform", showEarlier && "rotate-90")} />{t("subsession.earlier", { count: subs.earlier.length, n: formatNumber(subs.earlier.length) })}</button>
@@ -139,6 +160,7 @@ export function TasksPanel({ tasks, sessions, onClose, footer, control, subsessi
             <GroupRows sessionId={group.sessionId} rows={group.rows} openFolds={openFolds} setOpenFolds={setOpenFolds}
               onOpen={handleOpenTask} />
           </div>)}
+          </>}
         {footer}
       </div>
       <div aria-hidden="true" className="pointer-events-none absolute top-0 right-2 left-0 h-3 bg-linear-to-t from-transparent to-background" />
@@ -169,9 +191,9 @@ const INDENT = 16;
 const lineX = (level: number, depth: number) => (level - depth) * INDENT + 1;
 
 /** A section's label: the conversation its tasks belong to, or "Sub-sessions". One line; a long group name is cut (its `tag` never is), and whole in its tooltip. */
-function GroupHeading({ children, tag }: { children: ReactNode; tag?: string }) {
+function GroupHeading({ children, tag, tone }: { children: ReactNode; tag?: string; /** A colour of its own (the group that asks the owner). */ tone?: string }) {
   const text = useRef<HTMLSpanElement>(null);
-  return <p data-rail-group className="eyebrow mt-1 mb-1 flex min-w-0 px-2.5">
+  return <p data-rail-group className={cn("eyebrow mt-1 mb-1 flex min-w-0 px-2.5", tone)}>
     <span ref={text} className="truncate" onMouseEnter={() => { const el = text.current; if (el) el.title = el.scrollWidth > el.clientWidth ? el.textContent ?? "" : ""; }}>{children}</span>
     {tag && <span className="shrink-0 whitespace-pre">{tag}</span>}</p>;
 }
@@ -181,23 +203,19 @@ const FOLD_ROW = "flex w-full cursor-pointer items-center gap-2 rounded-xl px-2.
 const ROW = "flex w-full cursor-pointer gap-2 rounded-xl px-2.5 py-2 text-left transition-[background-color,opacity] duration-200 hover:bg-foreground/[0.06] focus-visible:outline-offset-0";
 
 /**
- * What every row of the rail is made of, a subagent, a command or a sub-session alike: its state's
- * mark, its title on a line of its own (two at most, then cut), under it one small line of what it
- * is (`meta`: kind or id, model, state in words, time, each a part), and, when there is one, the
- * step it is on or what it asks (`detail`, two lines at most). `time` stands at the end of the
- * title's first line, whole: the title wraps or is cut beside it.
+ * A subagent's or a command's row: its state's mark, its title on a line of its own (two at most,
+ * then cut), under it one small line of what it is (`meta`: kind, model, state in words, time, each
+ * a part), and, when there is one, the step it is on (`detail`, two lines at most).
  *
  * The small line is one line wherever its parts fit. Where they do not (the narrowest rail, a row
  * nested as deep as rows go) it goes on to a second rather than cut a part: only a kind and a
  * model's name are ever cut (NAME, MODEL_NAME), each to a length of its own.
  */
-function RowText({ mark, progress, title, time, dim, meta, detail }: { mark: MarkStatus; progress?: WebSubsession["progress"]; title: ReactNode; time?: ReactNode; dim: boolean; meta: ReactNode[]; detail?: ReactNode }) {
+function RowText({ mark, title, dim, meta, detail }: { mark: MarkStatus; title: ReactNode; dim: boolean; meta: ReactNode[]; detail?: ReactNode }) {
   const parts = meta.filter((part) => part !== null && part !== undefined && part !== false);
-  return <><StatusMark status={mark} progress={progress} />
+  return <><StatusMark status={mark} />
     <span className="block min-w-0 flex-1">
-      <span className="flex items-start gap-2">
-        <span data-row-title className={cn("line-clamp-2 min-w-0 flex-1 text-[13px] leading-normal font-medium [overflow-wrap:anywhere]", dim && "text-muted-foreground")}>{title}</span>
-        {time}</span>
+      <span data-row-title className={cn("line-clamp-2 min-w-0 text-[13px] leading-normal font-medium [overflow-wrap:anywhere]", dim && "text-muted-foreground")}>{title}</span>
       {/* Each part carries its "·" before it, and the line is drawn one separator's width to the left of its
           box, which clips: the first part of every line (the first of all, and one that wrapped) has its
           separator cut off, so a line never ends on a "·" and never starts with one. */}
@@ -236,7 +254,7 @@ function TaskElapsed({ task, childrenRunning, settledAt, running }: { task: WebT
 }
 
 /**
- * How long ago a sub-session last did something ("now", "11m", "2w"), the moment itself on hover and for a
+ * How long ago a sub-session last did something ("now", "11m", "2w"), at the end of its small line, the moment itself on hover and for a
  * screen reader. One at work is active now: its record is only written when its state changes, so the time there
  * can be as old as the turn. Only sub-sessions have it: a subagent's or a command's time is how long it ran, in its small line.
  */
@@ -244,7 +262,7 @@ function LastActive({ at, working }: { at: number; working: boolean }) {
   const { t } = useTranslation("tasks");
   const minutes = useMinutesSince(at);
   const full = working ? t("subsession.activeNowTitle") : t("subsession.lastActive", { when: formatDate(at, { dateStyle: "medium", timeStyle: "short" }) });
-  return <time data-row-last-active dateTime={working ? undefined : new Date(at).toISOString()} title={full} aria-label={full} className="shrink-0 text-[11px] leading-[19.5px] whitespace-nowrap text-muted-foreground tabular-nums">
+  return <time data-row-last-active dateTime={working ? undefined : new Date(at).toISOString()} title={full} aria-label={full} className="shrink-0 text-[11px] leading-normal whitespace-nowrap text-muted-foreground tabular-nums">
     {working || minutes < 1 ? t("subsession.activeNow") : formatAge(minutes)}</time>;
 }
 
@@ -271,23 +289,82 @@ const TaskCard = memo(function TaskCard({ task, depth, guide, onOpen, motion, ch
   </li>;
 });
 
-/** A sub-session: its title, then its id, state and the plan step it is on (or what it asks of the owner). Opens as a chat. */
-export const SubsessionCard = memo(function SubsessionCard({ task, onOpen }: { task: WebSubsession; onOpen: () => void }) {
+/** A separator of a sub-session's small line: a fixed-width "·", as between a command's parts. */
+/** Between the parts of a row's small line. The dot is decoration; the spaces around it are what a screen reader has between the parts. */
+const DOT = <> <span aria-hidden="true">·</span> </>;
+
+/**
+ * A sub-session's row is drawn in another list once it asks the owner something (and back once
+ * answered), so the row the keyboard was on is taken away and focus would fall to the page. This
+ * puts it on the row's new place. `groups`: changes whenever a row changes group.
+ */
+function useRowFocusKept(groups: string) {
+  const focused = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    const note = (event: FocusEvent) => {
+      const target = event.target instanceof HTMLElement ? event.target : undefined;
+      focused.current = target?.matches("[data-subsession-row] > button") ? target.parentElement!.dataset.subsessionRow : undefined;
+    };
+    document.addEventListener("focusin", note);
+    return () => document.removeEventListener("focusin", note);
+  }, []);
+  useLayoutEffect(() => {
+    const id = focused.current;
+    if (id === undefined || (document.activeElement && document.activeElement !== document.body)) return;
+    document.querySelector<HTMLElement>(`[data-subsession-row="${CSS.escape(id)}"] > button`)?.focus();
+  }, [groups]);
+}
+
+/**
+ * A sub-session's row, two lines: its title (two lines at most, then cut), and under it one small
+ * line, cut where it does not fit: its id, where it runs when that is not here (a cloud, an agent
+ * CLI's name), and the one thing to know, which is the plan step it is on, with its state in words
+ * before it unless the mark alone says it (at work on a step); how long ago it was last active
+ * stands at the end of that line, whole. The model is not in the list: the row's hover text and the
+ * opened task have it. The state is always in the row's text, for a screen reader even where it is
+ * not drawn.
+ *
+ * One that asks the owner something (waiting for them, or its report needs them) turns around:
+ * what it asks is the body, at the title's size (three lines at most), and its id and title are
+ * the small line above. Opens as a chat.
+ */
+export const SubsessionCard = memo(function SubsessionCard({ task, onOpen, motion }: { task: WebSubsession; onOpen: () => void;
+  /** The entrance or exit it plays (the rail's lists set it). */ motion?: string }) {
   const { t } = useTranslation("tasks");
   const state = subsessionState(task);
   const open = isOpenSubsession(task);
-  const detail = state === "needsYou" ? task.ownerAction : open ? task.step : undefined;
+  const asks = asksOwner(state);
+  const label = subsessionStateLabel(task);
   // With chips under its button, the row's tint is the whole item's.
   const chips = !!task.pullRequests?.length;
-  return <li data-subsession-row={task.id} className={cn(chips && "rounded-xl transition-[background-color] duration-200 hover:bg-foreground/[0.06]")}>
-    <button type="button" data-press="row" onClick={onOpen} title={`${task.title}\n\n${t("subsession.openTitle", { id: task.id })}`} className={cn(ROW, chips && "pb-0 hover:bg-transparent")}>
-      <RowText mark={subsessionMark(state)} progress={task.progress} title={task.title} time={<LastActive at={task.lastActivityAt} working={state === "working"} />} dim={!open}
-        meta={[<span data-subsession-id className="font-mono text-[10.5px]">{task.id}</span>,
-          (task.model || task.backend === "managed" || task.agent) && <span data-row-model title={task.model} className={cn(MODEL_NAME, "inline-flex items-center gap-0.5")}>
-            {task.backend === "managed" && <CloudMark {...cloudSpend(task)} />}{task.agent && <AgentMark agent={task.agent} />}
-            {task.agent ? agentModelLabel(task.agent, task.model) : task.model ? modelLabel(task.model) : null}</span>,
-          <span data-row-state className={cn(isWorkingState(state) && "shimmer", asksOwner(state) && "font-medium text-foreground")}>{subsessionStateLabel(task)}</span>]}
-        detail={detail} />
+  const model = task.agent ? agentModelLabel(task.agent, task.model) : task.model ? modelLabel(task.model) : undefined;
+  const where = task.backend === "managed" ? <CloudMark {...cloudSpend(task)} />
+    : task.agent ? <span data-row-agent className="inline-flex max-w-[8em] items-center gap-0.5 align-bottom"><AgentMark agent={task.agent} /><span className="truncate">{task.agent}</span></span> : null;
+  const time = <LastActive at={task.lastActivityAt} working={state === "working"} />;
+  const id = <span data-subsession-id className="font-mono text-[10.5px]">{task.id}</span>;
+  const step = open ? task.step : undefined;
+  // At work on a step, the mark and the step say it; any other state is said in words.
+  const quiet = (state === "working" || state === "active") && step !== undefined;
+  const ask = subsessionAsk(task);
+  return <li ref={motion?.includes("motion-exit") ? measureExit : undefined} data-subsession-row={task.id} data-asks={asks || undefined}
+    className={cn(chips && "rounded-xl transition-[background-color] duration-200 hover:bg-foreground/[0.06]", motion)}>
+    <button type="button" data-press="row" onClick={onOpen} title={[task.title, model, t("subsession.openTitle", { id: task.id })].filter(Boolean).join("\n\n")} className={cn(ROW, chips && "pb-0 hover:bg-transparent")}>
+      <StatusMark status={subsessionMark(state)} progress={task.progress} />
+      {asks ? <span className="block min-w-0 flex-1">
+        <span className="flex min-h-[19.5px] items-center gap-2 text-[11px] leading-normal text-muted-foreground">
+          <span data-row-title className="min-w-0 flex-1 truncate">{id}{DOT}{task.title}</span>{time}</span>
+        <span data-row-detail className="mt-px line-clamp-3 text-[13px] leading-normal text-foreground [overflow-wrap:anywhere]">
+          {ask === undefined ? <span data-row-state>{label}</span>
+            : <><span data-row-state className="sr-only">{t("subsession.asks", { state: label, ask })}</span><span aria-hidden="true">{ask}</span></>}</span>
+      </span> : <span className="block min-w-0 flex-1">
+        <span data-row-title className={cn("line-clamp-2 min-w-0 text-[13px] leading-normal font-medium [overflow-wrap:anywhere]", !open && "text-muted-foreground")}>{task.title}</span>
+        <span className="mt-px flex min-w-0 items-baseline gap-2 text-[11px] leading-normal text-muted-foreground tabular-nums">
+          <span data-row-meta className="block min-w-0 flex-1 truncate">
+            {id}{where ? <>{DOT}{where}</> : null}
+            {quiet ? <span data-row-state className="sr-only"> {label}</span> : <>{DOT}<span data-row-state className={cn(isWorkingState(state) && "shimmer")}>{label}</span></>}
+            {step !== undefined ? <>{DOT}<span data-row-detail>{step}</span></> : null}</span>
+          {time}</span>
+      </span>}
     </button>
     {chips ? <PullRequestChips list={task.pullRequests!} onOpenRow={onOpen} /> : null}
   </li>;
@@ -312,6 +389,7 @@ function FoldedShells({ count, depth, guide, open, onToggle, motion }:
 interface Line { key: string; depth: number; motion?: string; task?: WebTask; fold?: { count: number; open: boolean; id: string };
   childrenRunning?: boolean; settledAt?: number }
 
+const subsessionKey = (task: WebSubsession) => task.id;
 const rowKey = (row: TaskRow) => (row.folded ? `folded:${row.foldKey}` : row.task.taskId);
 
 /** One session's rows: new cards drop in, leaving ones fade and collapse. */

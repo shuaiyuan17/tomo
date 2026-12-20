@@ -329,7 +329,8 @@ export class TaskBoard {
       });
       for (let round = 0; room > 0 && queues.some((q) => q.tasks.length > round); round++) {
         for (const queue of queues) {
-          if (room > 0 && queue.tasks[round]) { picked.get(queue.id)!.push(queue.tasks[round]); room--; }
+          const task = queue.tasks[round];
+          if (room > 0 && task) { picked.get(queue.id)!.push(task); room--; }
         }
       }
     }

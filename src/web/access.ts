@@ -17,12 +17,13 @@ export class WebAccess {
     return createHmac("sha256", this.token).update(`${origin}\n${value}`).digest("hex");
   }
   session(req: IncomingMessage, origin: string): string | undefined {
-    const cookies = (req.headers.cookie ?? "").split(";").map((v) => v.trim()).filter((v) => v.startsWith("tomo_web="));
-    if (cookies.length !== 1) return;
-    const value = cookies[0].slice("tomo_web=".length);
-    const match = /^([a-f0-9]{64})\.(\d{1,16})\.([a-f0-9]{64})$/.exec(value);
-    if (!match || Number(match[2]) <= this.now() || Number(match[2]) > this.now() + SESSION_MS
-      || !equal(match[3], this.signature(`${match[1]}.${match[2]}`, origin))) return;
+    const [cookie, ...others] = (req.headers.cookie ?? "").split(";").map((v) => v.trim()).filter((v) => v.startsWith("tomo_web="));
+    if (cookie === undefined || others.length > 0) return;
+    const value = cookie.slice("tomo_web=".length);
+    const [, nonce, expires, mac] = /^([a-f0-9]{64})\.(\d{1,16})\.([a-f0-9]{64})$/.exec(value) ?? [];
+    if (nonce === undefined || expires === undefined || mac === undefined
+      || Number(expires) <= this.now() || Number(expires) > this.now() + SESSION_MS
+      || !equal(mac, this.signature(`${nonce}.${expires}`, origin))) return;
     return value;
   }
   require(req: IncomingMessage, origin: string): string {

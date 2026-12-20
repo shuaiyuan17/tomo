@@ -203,7 +203,7 @@ export function subsessionUpdates(record: SubsessionRecord): WebSubsessionUpdate
     && isTimestamp(t.at) && typeof t.event === "string" && typeof t.to === "string");
   log.forEach((t, i) => {
     const event = t.event as SubsessionEvent;
-    const milestone = event === "start" ? (i > 0 && log[i - 1].from === null ? "started" : undefined)
+    const milestone = event === "start" ? (i > 0 && log[i - 1]?.from === null ? "started" : undefined)
       : t.to === "cancelled" || t.to === "failed" ? t.to : MILESTONES[event];
     // A cancel says why when the reason was the canceller's own words; the harness's fixed reasons are English, not shown.
     const reason = milestone === "cancelled" && t.said === true && typeof t.reason === "string" ? joinedLine(t.reason, PROGRESS_TEXT_MAX) : "";

@@ -56,6 +56,11 @@ const DATED = /^\d{4}-\d{2}-\d{2}/;
 const lower = (part: string) => part.toLowerCase();
 const digits = (text: string) => text.replace(/\D/g, "");
 const basename = (path: string) => path.split("/").at(-1)!;
+/** A path's first segment: `a` of `a/b`, the whole of a path without a slash. */
+const topOf = (path: string) => {
+  const slash = path.indexOf("/");
+  return slash === -1 ? path : path.slice(0, slash);
+};
 const clip = (text: string) => Array.from(text).length > CLIP ? Array.from(text).slice(0, CLIP - 1).join("") + "…" : text;
 
 /** A top-level folder that is a section of its own (or not memory notes), never a "folder". */
@@ -69,12 +74,12 @@ export function categoryOf(path: string, opts: { person?: boolean; ownerPath?: s
   const parts = path.split("/");
   if (isCoreMemoryPath(path) && parts.length === 1) return "you";
   if (opts.ownerPath !== undefined && path === opts.ownerPath) return "you";
-  if (parts.length >= 3 && lower(parts[0]) === "groups") return "group";
+  if (parts.length >= 3 && lower(topOf(path)) === "groups") return "group";
   if (parts.length === 2 && isPeopleMemoryPath(path) && opts.person) return "person";
   if (isJournalMemoryPath(path)) return "journal";
   if (isArchiveMemoryPath(path)) return "archive";
   if (parts.length === 1) return isIncomingMemoryPath(path) ? "other" : "topic";
-  if (!isReservedTop(parts[0])) return "folder";
+  if (!isReservedTop(topOf(path))) return "folder";
   return "other";
 }
 
@@ -199,6 +204,7 @@ export class MemoryView {
       if (file === core) continue;
       const category = categoryOf(file.path, { person: people.has(file.path), ownerPath });
       const parts = file.path.split("/");
+      const top = topOf(file.path);
       switch (category) {
         case "you": {
           // A second core in another case (a case-sensitive disk) is a topic; the owner's record is its card.
@@ -216,6 +222,7 @@ export class MemoryView {
         }
         case "group": {
           const dir = parts[1];
+          if (dir === undefined) break;
           const group = groups.get(dir) ?? { dir, ...conversationOf(groupNames, dir), files: 0, modifiedAt: 0 };
           group.files++; group.modifiedAt = Math.max(group.modifiedAt, file.modifiedAt);
           addMarks(group, markOf(file.path));
@@ -224,15 +231,16 @@ export class MemoryView {
         }
         case "topic": topics.push(file); break;
         case "folder": {
-          const folder = folders.get(parts[0]) ?? { path: parts[0], files: 0, modifiedAt: 0, dated: false, names: [] };
-          if (parts.length === 2) {
+          const folder = folders.get(top) ?? { path: top, files: 0, modifiedAt: 0, dated: false, names: [] };
+          const name = parts[1];
+          if (parts.length === 2 && name !== undefined) {
             if (isReadme(file.path)) folder.readme = file;
-            else folder.names.push(parts[1]);
+            else folder.names.push(name);
           }
           if (!(parts.length === 2 && isReadme(file.path))) folder.files++;
           folder.modifiedAt = Math.max(folder.modifiedAt, file.modifiedAt);
           addMarks(folder, markOf(file.path));
-          folders.set(parts[0], folder);
+          folders.set(top, folder);
           break;
         }
         case "journal": {
@@ -243,7 +251,7 @@ export class MemoryView {
           break;
         }
         case "archive": out.other.archived++; break;
-        default: out.other.files++; if (parts.length > 1) otherFolders.add(parts[0]); break;
+        default: out.other.files++; if (parts.length > 1) otherFolders.add(top); break;
       }
     }
     for (const file of topics) {

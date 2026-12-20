@@ -13,8 +13,8 @@ export const securityHeaders = {
 export function checkRequest(req: IncomingMessage, port: number, api: boolean, externalOrigin?: string): string {
   const origins = [`http://127.0.0.1:${port}`, ...(externalOrigin ? [externalOrigin] : [])];
   const origin = origins.find((value) => new URL(value).host === req.headers.host);
-  let hostCount = 0;
-  for (let i = 0; i < req.rawHeaders.length; i += 2) if (req.rawHeaders[i].toLowerCase() === "host") hostCount++;
+  // rawHeaders alternates names and values.
+  const hostCount = req.rawHeaders.filter((value, i) => i % 2 === 0 && value.toLowerCase() === "host").length;
   if (hostCount !== 1 || !origin || !req.url?.startsWith("/") || req.url.startsWith("//")) {
     throw new WebError(403, "invalid_host");
   }

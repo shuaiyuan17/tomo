@@ -31,7 +31,7 @@ export function checkedImage(bytes: Buffer): string | undefined {
 export function checkedAudio(bytes: Buffer): string | undefined {
   if (bytes.length >= 12 && bytes.subarray(4, 8).toString("latin1") === "ftyp" && /^(M4A |M4B |mp42|mp41|isom|iso[2-6]|dash)$/.test(bytes.subarray(8, 12).toString("latin1"))) return "audio/mp4";
   if (bytes.length >= 3 && bytes.subarray(0, 3).toString("latin1") === "ID3") return "audio/mpeg";
-  if (bytes.length >= 2 && bytes[0] === 0xff && (bytes[1] & 0xe0) === 0xe0) return "audio/mpeg";
+  if (bytes.length >= 2 && bytes[0] === 0xff && (bytes.readUInt8(1) & 0xe0) === 0xe0) return "audio/mpeg";
   return undefined;
 }
 
@@ -51,7 +51,7 @@ function imageSize(b: Buffer, type: string): { width: number; height: number } |
     let at = 2;
     while (at + 9 < b.length) {
       if (b[at] !== 0xff) { at++; continue; }
-      const marker = b[at + 1];
+      const marker = b.readUInt8(at + 1);
       if (marker === 0xff) { at++; continue; }
       // Start of frame (baseline, progressive, …), not DHT / JPG / DAC.
       if (marker >= 0xc0 && marker <= 0xcf && ![0xc4, 0xc8, 0xcc].includes(marker)) return { width: b.readUInt16BE(at + 7), height: b.readUInt16BE(at + 5) };

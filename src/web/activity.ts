@@ -241,8 +241,14 @@ export function failureReason(name: string, output: string): string | undefined 
   const text = output.trim().replace(new RegExp(`^${tool}(?: failed)?: `), "");
   // A refusal some tools return as JSON (request_permission: {status: "denied", reason}): its reason.
   const reason = json(text)?.reason;
-  if (typeof reason === "string" && reason.trim()) return clean(reason.trim().split("\n")[0], ACTIVITY_LINE_LIMIT).text;
-  return text ? clean(text.split("\n")[0], ACTIVITY_LINE_LIMIT).text : undefined;
+  if (typeof reason === "string" && reason.trim()) return clean(firstLine(reason.trim()), ACTIVITY_LINE_LIMIT).text;
+  return text ? clean(firstLine(text), ACTIVITY_LINE_LIMIT).text : undefined;
+}
+
+/** `text` up to its first line break. */
+function firstLine(text: string): string {
+  const end = text.indexOf("\n");
+  return end === -1 ? text : text.slice(0, end);
 }
 
 const json = (text: string): Record<string, unknown> | undefined => {
@@ -265,10 +271,10 @@ const TODO_ID = "t-\\d+";
  */
 const TODO_LINE = new RegExp(`^${TODO_ID} (.+?)(?: · next: .*)? · waiting on (?:me|owner|external) · (due|review) ([^·]+?)(?: · snoozed (\\d+)(?:/(\\d+))?)?(?: · .*)?$`);
 function todoLine(line: string): Partial<ToolOutcome> {
-  const m = TODO_LINE.exec(line);
-  if (!m) return {};
-  return { title: clean(m[1], ACTIVITY_LINE_LIMIT).text, review: clean(m[3], 40).text, ...(m[2] === "due" ? { due: true } : {}),
-    ...(m[4] ? { snoozes: Number(m[4]) } : {}), ...(m[5] ? { maxSnoozes: Number(m[5]) } : {}) };
+  const [, title, kind, when, snoozes, maxSnoozes] = TODO_LINE.exec(line) ?? [];
+  if (title === undefined || when === undefined) return {};
+  return { title: clean(title, ACTIVITY_LINE_LIMIT).text, review: clean(when, 40).text, ...(kind === "due" ? { due: true } : {}),
+    ...(snoozes ? { snoozes: Number(snoozes) } : {}), ...(maxSnoozes ? { maxSnoozes: Number(maxSnoozes) } : {}) };
 }
 /** A job's schedule as the page words it: one date (`firesOnce`), an interval (`everyMs`), or a cron expression (`cron`, `tz`) shown as written. */
 function scheduleParts(schedule: unknown): Partial<ToolOutcome> {
@@ -284,10 +290,10 @@ const count = (n: number): ToolOutcome => ({ count: n });
 
 /** react_to_message's `Target: {"channel","at","text"}` line (src/mcp/message-tools.ts), read strictly: anything off is none. */
 function reactedTarget(text: string): ToolOutcome["reacted"] {
-  const found = /^Target: (\{.*\})$/m.exec(text);
-  if (!found) return undefined;
+  const target = /^Target: (\{.*\})$/m.exec(text)?.[1];
+  if (target === undefined) return undefined;
   try {
-    const { channel, at, text: said } = JSON.parse(found[1]) as Record<string, unknown>;
+    const { channel, at, text: said } = JSON.parse(target) as Record<string, unknown>;
     if (typeof channel !== "string" || !/^[a-z]{1,32}$/.test(channel) || typeof at !== "number" || !Number.isFinite(at) || typeof said !== "string") return undefined;
     return { channel, at, text: clean(said, ACTIVITY_LINE_LIMIT).text };
   } catch { return undefined; }
@@ -303,7 +309,7 @@ export function toolOutcome(name: string, output: string): ToolOutcome | undefin
   const tool = internalToolName(name);
   if (!tool) return undefined;
   const text = output.trim();
-  const first = text.split("\n")[0];
+  const first = firstLine(text);
   const noop = (): ToolOutcome => ({ noop: clean(first, ACTIVITY_LINE_LIMIT).text });
   let m: RegExpExecArray | null;
   switch (tool) {
@@ -322,10 +328,12 @@ export function toolOutcome(name: string, output: string): ToolOutcome | undefin
       return new RegExp(`^${TASK_ID} no longer needs the owner\\.`).test(text) ? {} : undefined;
     case "task_needs_owner":
       return new RegExp(`^${TASK_ID} shows as needing the owner again: `).test(text) ? {} : undefined;
-    case "task_status":
+    case "task_status": {
       if (text === "No sub-sessions.") return count(0);
-      if (((m = new RegExp(`^${TASK_ID}: .*\\nStatus: ([^\\n—]+)`).exec(text)))) return { status: m[1].trim() };
+      const status = new RegExp(`^${TASK_ID}: .*\\nStatus: ([^\\n—]+)`).exec(text)?.[1];
+      if (status !== undefined) return { status: status.trim() };
       return text.split("\n").every((l) => new RegExp(`^${TASK_ID} \\[`).test(l)) ? count(text.split("\n").length) : undefined;
+    }
     case "send_message":
       if (((m = /^OK \((direct|delegate)\)\.(?: (.+))?$/s.exec(text)))) return m[2] ? { note: clean(m[2].replace(/\s+/g, " "), ACTIVITY_LINE_LIMIT).text } : {};
       return undefined;
@@ -339,7 +347,7 @@ export function toolOutcome(name: string, output: string): ToolOutcome | undefin
     case "todo_add":
       return ((m = new RegExp(`^Added (${TODO_ID}) `).exec(text))) ? { id: m[1], ...todoLine(first.slice("Added ".length)) } : undefined;
     case "todo_resolve":
-      return ((m = new RegExp(`^(Done|Dropped|Snoozed|Handed to the owner): (${TODO_ID}) `).exec(text))) ? { id: m[2], ...todoLine(first.slice(m[1].length + 2)) } : undefined;
+      return ((m = new RegExp(`^(Done|Dropped|Snoozed|Handed to the owner): (${TODO_ID}) `).exec(text))) ? { id: m[2], ...todoLine(first.slice(first.indexOf(": ") + 2)) } : undefined;
     case "todo_list":
       if (/^No (?:open|due|mine|owner) todos\.$/.test(text)) return count(0);
       return text.split("\n").every((l) => new RegExp(`^${TODO_ID} `).test(l)) ? count(text.split("\n").length) : undefined;
@@ -379,8 +387,10 @@ export function toolOutcome(name: string, output: string): ToolOutcome | undefin
     case "home_check":
       if (((m = /^home_check: .*: (?:no problems|(\d+) problems?)/.exec(text)))) return count(m[1] ? Number(m[1]) : 0);
       return undefined;
-    case "upsert_person":
-      return ((m = /^(Created|Updated) person record:/.exec(text))) ? { status: m[1].toLowerCase() } : undefined;
+    case "upsert_person": {
+      const verb = /^(Created|Updated) person record:/.exec(text)?.[1];
+      return verb === undefined ? undefined : { status: verb.toLowerCase() };
+    }
     // src/memory/store.ts: "Saved <path> (version v)." and, after it, a note (a file over its budget).
     case "memory_write": case "memory_str_replace": case "memory_append":
       if (!((m = /^Saved \S.* \(version [^)\s]+\)\.(?: ([\s\S]+))?$/.exec(text)))) return undefined;
@@ -393,7 +403,7 @@ export function toolOutcome(name: string, output: string): ToolOutcome | undefin
       return /^\S.* \(version [^)\s]+\) has \d+ lines; offset \d+ is past the end\.$/.test(text) ? count(0) : undefined;
     case "memory_list": {
       const lines = text.split("\n");
-      if (/^\((?:no memory files under .+|no topic files yet)\)$/.test(lines[0])) return count(0);
+      if (/^\((?:no memory files under .+|no topic files yet)\)$/.test(first)) return count(0);
       const files = lines.filter((l) => l.startsWith("- "));
       return files.length && lines.every((l) => l.startsWith("- ") || /^\(.+\)$/.test(l)) ? count(files.length) : undefined;
     }

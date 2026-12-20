@@ -62,7 +62,7 @@ async function hookSends(post: "hold" | "lose", hide = false) {
     const raw = sessionStorage.getItem(key);
     if (!raw) return;
     const { post, hide } = JSON.parse(raw) as { post: string; hide: boolean };
-    const w = window as unknown as { sentIds: string[]; releaseSend?: () => void };
+    const w = window as typeof window & { sentIds: string[]; releaseSend?: () => void };
     w.sentIds = [];
     const real = window.fetch.bind(window);
     window.fetch = async (input, init) => {
@@ -90,10 +90,10 @@ async function hookSends(post: "hold" | "lose", hide = false) {
   await page.reload();
   await connected();
 }
-const releaseSend = () => page.evaluate(() => (window as unknown as { releaseSend: () => void }).releaseSend());
+const releaseSend = () => page.evaluate(() => (window as typeof window & { releaseSend: () => void }).releaseSend());
 /** The daemon's own word on the last sent request, read past the hooked stream. */
 const lastSentState = () => page.evaluate(async () => {
-  const id = (window as unknown as { sentIds: string[] }).sentIds.at(-1);
+  const id = (window as typeof window & { sentIds: string[] }).sentIds.at(-1);
   const response = await fetch(`/api/v1/messages/${id}`, { credentials: "same-origin", headers: { "x-tomo-request": "1" } });
   return ((await response.json()) as { state: string }).state;
 });

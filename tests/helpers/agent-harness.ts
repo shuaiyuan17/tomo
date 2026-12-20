@@ -163,10 +163,10 @@ export class MockChannel implements Channel {
 
 // Copy every field EXCEPT the `owner` accessor (spreading would freeze its
 // derived value into a data property and then call the setter with it).
-const { owner: _derivedOwner, ...DEFAULT_CONFIG_VALUES } = Object.getOwnPropertyDescriptors(mockConfig) as unknown as Record<string, unknown>;
+const { owner: _derivedOwner, ...DEFAULT_CONFIG_VALUES }: PropertyDescriptorMap = Object.getOwnPropertyDescriptors(mockConfig);
 void _derivedOwner;
 const DEFAULTS: Record<string, unknown> = Object.fromEntries(
-  Object.entries(DEFAULT_CONFIG_VALUES).map(([key, descriptor]) => [key, (descriptor as PropertyDescriptor).value]),
+  Object.entries(DEFAULT_CONFIG_VALUES).map(([key, descriptor]) => [key, descriptor.value]),
 );
 
 export function resetConfig(overrides: Partial<typeof mockConfig> = {}) {
@@ -210,11 +210,33 @@ export function makeMsg(overrides: Partial<IncomingMessage> = {}): IncomingMessa
   };
 }
 
+/** The Agent members tests reach past `private`, typed as the Agent declares them (an indexed access type reads a private member). */
+interface AgentInternals {
+  liveSessionManager: AgentType["liveSessionManager"];
+  sessions: AgentType["sessions"];
+  router: AgentType["router"];
+  turnAudiences: AgentType["turnAudiences"];
+  backgroundTurns: AgentType["backgroundTurns"];
+  stopping: AgentType["stopping"];
+  commands: AgentType["commands"];
+  sessionQueue: AgentType["sessionQueue"];
+  pendingNotesQueue: AgentType["pendingNotesQueue"];
+  turnRunner: AgentType["turnRunner"];
+  inboundDispatcher: AgentType["inboundDispatcher"];
+  doorbell: AgentType["doorbell"];
+  deferredTurns: AgentType["deferredTurns"];
+  handleToolResult: AgentType["handleToolResult"];
+}
+
+/** The agent itself, its private members visible. The one cast lives here, so a test that reaches inside keeps the real types. */
+export function agentInternals(agent: AgentType): AgentInternals {
+  return agent as unknown as AgentInternals;
+}
+
 /** Wait for the agent's internal message queues to drain (tasks may enqueue
  *  more work; SessionQueue.drain re-checks until settled). */
 export async function drainQueue(agent: AgentType): Promise<void> {
-  const queue = (agent as unknown as { sessionQueue: { drain(): Promise<void> } }).sessionQueue;
-  await queue.drain();
+  await agentInternals(agent).sessionQueue.drain();
 }
 
 /** Run one plain owner turn on `chatId` so the session and its reply target
@@ -236,22 +258,18 @@ export function ownerIdentity(name: string, channels: Record<string, string>) {
 
 /** How many SDK `query()` calls (live sessions built) there have been. */
 export function queryCallCount(): number {
-  return (sdkMockModule.query as unknown as { mock: { calls: unknown[] } }).mock.calls.length;
+  return vi.mocked(sdkMockModule.query).mock.calls.length;
 }
 
 /** The `options` the most recent SDK `query()` call was built with. */
 export function lastQueryOptions(): Record<string, unknown> & { env?: Record<string, string | undefined> } {
-  const calls = (sdkMockModule.query as unknown as { mock: { calls: Array<[{ options?: Record<string, unknown> }]> } }).mock.calls;
-  const options = calls.at(-1)?.[0]?.options;
+  const options = vi.mocked(sdkMockModule.query).mock.calls.at(-1)?.[0]?.options;
   if (!options) throw new Error("no SDK query() has been made yet");
   return options;
 }
 
 export function peekPendingNotes(agent: AgentType, sessionKey: string): string[] {
-  const queue = (agent as unknown as {
-    pendingNotesQueue: { peekNotes(key: string): string[] };
-  }).pendingNotesQueue;
-  return queue.peekNotes(sessionKey);
+  return agentInternals(agent).pendingNotesQueue.peekNotes(sessionKey);
 }
 
 // The ceiling only matters when the assertion never passes: a passing wait returns

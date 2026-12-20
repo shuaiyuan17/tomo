@@ -1,7 +1,6 @@
 import { expect } from "vitest";
-import { Agent, MockChannel, drainQueue, makeMsg, mockConfig, mockSdk, ownerIdentity, resetConfig } from "./agent-harness.js";
+import { Agent, MockChannel, agentInternals, drainQueue, makeMsg, mockConfig, mockSdk, ownerIdentity, resetConfig } from "./agent-harness.js";
 import { createTomoInternalMcpServer } from "../../src/mcp/internal-server.js";
-import type { TurnAudienceRegistry } from "../../src/agent/audience.js";
 import type { GroupPolicyEntry } from "../../src/permissions/policy-config.js";
 
 // A group's session as the SDK is handed it: its tools, its tool hooks and its
@@ -38,7 +37,7 @@ export async function boot(policies: Record<string, GroupPolicyEntry>, extra: Re
   return agent;
 }
 
-export const registry = (agent: AgentInstance) => (agent as unknown as { turnAudiences: TurnAudienceRegistry }).turnAudiences;
+export const registry = (agent: AgentInstance) => agentInternals(agent).turnAudiences;
 const toolsOf = (agent: AgentInstance, key: string) => (createTomoInternalMcpServer(agent, key) as unknown as { tools: SdkTool[] }).tools;
 export const toolNames = (agent: AgentInstance, key: string) => toolsOf(agent, key).map((t) => t.name);
 export const text = (r: ToolResult) => r.content.map((c) => c.text).join("\n");
@@ -64,7 +63,7 @@ export function optionsOf(key: string): Record<string, unknown> {
 
 /** The session's own PreToolUse hooks on one call, as the CLI merges them: "deny" with its reason, or the rewritten command. */
 export async function judge(key: string, tool_name: string, tool_input: Record<string, unknown>, audiences?: { agent: AgentInstance; of: string[][] }): Promise<{ deny: string } | { command?: string }> {
-  const options = optionsOf(key) as unknown as { hooks: { PreToolUse: Array<{ hooks: Hook[] }> } };
+  const options = optionsOf(key) as { hooks: { PreToolUse: Array<{ hooks: Hook[] }> } };
   const ids = audiences ? audiences.of.map((a) => registry(audiences.agent).begin(key, a)) : [];
   try {
     let command: string | undefined;

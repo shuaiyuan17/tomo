@@ -67,13 +67,13 @@ async function sample(page: Page, read: string, act: () => Promise<unknown>, ms 
   await page.evaluate((read) => {
     const pick = new Function(`return (${read})()`) as () => number | null;
     const state = { out: [] as Array<number | null>, stop: false };
-    (window as unknown as { s$: typeof state }).s$ = state;
+    (window as typeof window & { s$: typeof state }).s$ = state;
     const tick = () => { state.out.push(pick()); if (!state.stop) requestAnimationFrame(tick); };
     requestAnimationFrame(tick);
   }, read);
   await act();
   await page.waitForTimeout(ms);
-  return page.evaluate(() => { const s = (window as unknown as { s$: { out: Array<number | null>; stop: boolean } }).s$; s.stop = true; return s.out; });
+  return page.evaluate(() => { const s = (window as typeof window & { s$: { out: Array<number | null>; stop: boolean } }).s$; s.stop = true; return s.out; });
 }
 const height = (selector: string) => `() => { const el = document.querySelector(${JSON.stringify(selector)}); return el ? Math.round(el.getBoundingClientRect().height * 10) / 10 : null; }`;
 const strictlyBetween = (values: Array<number | null>, low: number, high: number) => values.filter((v): v is number => v !== null && v > low + 1 && v < high - 1);

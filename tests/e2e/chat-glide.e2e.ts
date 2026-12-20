@@ -56,10 +56,10 @@ function seed(count: number): void {
 async function open(options: BrowserContextOptions = {}, opening = false): Promise<Page> {
   const page = await browser.newPage({ viewport: { width: 1280, height: 800 }, ...options });
   await page.addInitScript(() => {
-    const w = window as unknown as { held$: Animation[]; sizes$: number[] };
+    const w = window as typeof window & { held$: Animation[]; sizes$: number[] };
     w.held$ = []; w.sizes$ = [];
     // Every message that fades in, and every one whose fade is cut short.
-    const fades = window as unknown as { came$: Element[]; cut$: string[] }; fades.came$ = []; fades.cut$ = [];
+    const fades = window as typeof window & { came$: Element[]; cut$: string[] }; fades.came$ = []; fades.cut$ = [];
     const message = (event: AnimationEvent) => event.animationName === "motion-enter" && (event.target as Element).matches("[data-slot=message-entrance], article.message") ? event.target as Element : null;
     document.addEventListener("animationstart", (event) => { const el = message(event); if (el) fades.came$.push(el); }, true);
     document.addEventListener("animationcancel", (event) => { const el = message(event); if (el) fades.cut$.push(el.textContent ?? ""); }, true);
@@ -88,10 +88,10 @@ const history = (page: Page) => page.getByLabel("Conversation history");
 const topOf = (page: Page, text: string) => page.getByText(text, { exact: true }).last().evaluate((el) => el.getBoundingClientRect().top);
 const toEnd = (page: Page) => history(page).evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight);
 /** How many of the list's glides run. */
-const gliding = (page: Page) => page.evaluate(() => (window as unknown as { held$: Animation[] }).held$.filter((a) => a.playState === "paused").length);
+const gliding = (page: Page) => page.evaluate(() => (window as typeof window & { held$: Animation[] }).held$.filter((a) => a.playState === "paused").length);
 /** Moves every held glide to `ms`; to its end when left out. */
 const clock = (page: Page, ms?: number) => page.evaluate((ms) => {
-  for (const a of (window as unknown as { held$: Animation[] }).held$) if (a.playState === "paused") { if (ms === undefined) a.finish(); else a.currentTime = ms; }
+  for (const a of (window as typeof window & { held$: Animation[] }).held$) if (a.playState === "paused") { if (ms === undefined) a.finish(); else a.currentTime = ms; }
 }, ms);
 /** The next message's answer, given by hand. */
 function hold(): (text: string) => void {
@@ -106,7 +106,7 @@ function inbound(content: string, role: "user" | "assistant" = "user"): void {
   watchBus.publish({ type: "transcript", ts: Date.now(), sessionKey: "dm:owner", role, channel: "telegram", text: "x" });
 }
 /** How often a message with `text` in it faded in. */
-const fadedIn = (page: Page, text: string) => page.evaluate((text) => (window as unknown as { came$: Element[] }).came$.filter((el) => el.textContent?.includes(text)).length, text);
+const fadedIn = (page: Page, text: string) => page.evaluate((text) => (window as typeof window & { came$: Element[] }).came$.filter((el) => el.textContent?.includes(text)).length, text);
 /** What the browser tells the page when its tab is left, and come back to. */
 const background = (page: Page, hidden: boolean) => page.evaluate((hidden) => { Object.defineProperty(document, "hidden", { configurable: true, get: () => hidden }); document.dispatchEvent(new Event("visibilitychange")); }, hidden);
 const MULTI = "One\nTwo\nThree\nFour\nFive";
@@ -121,7 +121,7 @@ it("a sent message: the draft leaves as its bubble comes, the list is at its end
   const before = await topOf(page, LAST);
   // Every state the page is ever in: the bubble and the draft are never both there, nor both gone.
   await page.evaluate(() => {
-    const w = window as unknown as { states$: Set<string> }; w.states$ = new Set();
+    const w = window as typeof window & { states$: Set<string> }; w.states$ = new Set();
     const field = document.querySelector<HTMLTextAreaElement>("#message")!;
     const look = () => { w.states$.add(`${field.value ? "draft" : "-"}/${document.querySelector("[data-message-id^='sent:']") ? "bubble" : "-"}`); requestAnimationFrame(look); };
     requestAnimationFrame(look);
@@ -142,7 +142,7 @@ it("a sent message: the draft leaves as its bubble comes, the list is at its end
   const after = await topOf(page, LAST);
   expect(onTheWay).toBeLessThan(before - 1);
   expect(onTheWay).toBeGreaterThan(after + 1);
-  expect(await page.evaluate(() => [...(window as unknown as { states$: Set<string> }).states$].sort())).toEqual(["-/bubble", "draft/-"]);
+  expect(await page.evaluate(() => [...(window as typeof window & { states$: Set<string> }).states$].sort())).toEqual(["-/bubble", "draft/-"]);
 });
 
 it("what comes while the list still moves carries on from where it is", async () => {
@@ -178,7 +178,7 @@ for (const [where, width] of [["", 1280], [", on a phone", 390]] as const) it(`a
   const before = await places(page);
   // Every place the conversation has in any frame from here on, and every glide.
   await page.evaluate(() => {
-    const w = window as unknown as { held$: Animation[]; tops$: Set<string> }, view = document.querySelector("[data-slot=message-scroller-viewport]")!;
+    const w = window as typeof window & { held$: Animation[]; tops$: Set<string> }, view = document.querySelector("[data-slot=message-scroller-viewport]")!;
     w.held$ = []; w.tops$ = new Set();
     const look = () => { w.tops$.add(`${view.scrollTop} ${view.clientHeight} ${view.querySelector("[data-message-id]:nth-last-child(2) [data-slot=chat-row-box]")!.getBoundingClientRect().top}`); requestAnimationFrame(look); };
     look();
@@ -199,18 +199,18 @@ for (const [where, width] of [["", 1280], [", on a phone", 390]] as const) it(`a
   mockSdk.queryControllers.at(-1)!.pushEvent({ type: "prompt_suggestion", suggestion: "And the rest" });
   await browserExpect(page.getByRole("button", { name: "And the rest" })).toBeVisible();
   await page.evaluate(() => new Promise<void>((done) => {
-    const w = window as unknown as { offered$: boolean }; w.offered$ = false;
+    const w = window as typeof window & { offered$: boolean }; w.offered$ = false;
     const left = () => document.querySelector("[data-slot=suggestion] button");
     (left() as HTMLButtonElement).click();
     const look = () => { const el = left(); if (!el) { done(); return; } if (!el.closest("[inert][aria-hidden=true]")) w.offered$ = true; requestAnimationFrame(look); };
     requestAnimationFrame(look);
   }));
-  expect(await page.evaluate(() => (window as unknown as { offered$: boolean }).offered$)).toBe(false);
+  expect(await page.evaluate(() => (window as typeof window & { offered$: boolean }).offered$)).toBe(false);
   await browserExpect(input(page)).toHaveValue("And the rest");
   expect(await places(page)).toEqual(before);
   // Nor did anything move in between.
-  expect(await page.evaluate(() => (window as unknown as { tops$: Set<string> }).tops$.size)).toBe(1);
-  expect(await page.evaluate(() => (window as unknown as { held$: Animation[] }).held$.length)).toBe(0);
+  expect(await page.evaluate(() => (window as typeof window & { tops$: Set<string> }).tops$.size)).toBe(1);
+  expect(await page.evaluate(() => (window as typeof window & { held$: Animation[] }).held$.length)).toBe(0);
 });
 
 it("rows the reader scrolls to while the list moves move with it: no gap opens between them", async () => {
@@ -297,7 +297,7 @@ it("every message that comes while the page is looked at comes in the same way, 
   inbound("And then it worked."); await comes("And then it worked.");
   expect(await fadedIn(page, "The read of this failed.")).toBe(1);
 
-  expect(await page.evaluate(() => (window as unknown as { cut$: string[] }).cut$)).toEqual([]);
+  expect(await page.evaluate(() => (window as typeof window & { cut$: string[] }).cut$)).toEqual([]);
   expect(await fadedIn(page, LAST)).toBe(0);
 });
 
@@ -371,7 +371,7 @@ it("a sent picture has its size from the first moment: its message never changes
   let filed!: () => void; const late = new Promise<void>((done) => { filed = done; });
   await page.route("**/media?path=*", async (route) => { await late; await route.continue(); });
   await page.evaluate(() => {
-    const w = window as unknown as { heights$: Set<number> }; w.heights$ = new Set();
+    const w = window as typeof window & { heights$: Set<number> }; w.heights$ = new Set();
     const look = () => { const row = document.querySelector("[data-message-id^='sent:']"); if (row) w.heights$.add(Math.round(row.getBoundingClientRect().height)); requestAnimationFrame(look); };
     requestAnimationFrame(look);
   });
@@ -387,7 +387,7 @@ it("a sent picture has its size from the first moment: its message never changes
   filed();
   await browserExpect(thumb).toHaveAttribute("data-loaded", "true");
   await page.waitForTimeout(100);
-  expect(await page.evaluate(() => [...(window as unknown as { heights$: Set<number> }).heights$])).toHaveLength(1);
+  expect(await page.evaluate(() => [...(window as typeof window & { heights$: Set<number> }).heights$])).toHaveLength(1);
 });
 
 it("text selected in the conversation stays selected as messages come and the list moves", async () => {
@@ -404,7 +404,7 @@ it("text selected in the conversation stays selected as messages come and the li
 
 /** Counts every time the page puts the list somewhere. */
 const countWrites = (page: Page) => history(page).evaluate((el) => {
-  const w = window as unknown as { writes$: number; pulled$: number | null }, place = Object.getOwnPropertyDescriptor(Element.prototype, "scrollTop")!, to = Element.prototype.scrollTo;
+  const w = window as typeof window & { writes$: number; pulled$: number | null }, place = Object.getOwnPropertyDescriptor(Element.prototype, "scrollTop")!, to = Element.prototype.scrollTo;
   w.writes$ = 0; w.pulled$ = null;
   // `pulled$`: where the list is, past its end, as Safari has it in a bounce. A write ends that.
   Object.defineProperty(Element.prototype, "scrollTop", { configurable: true,
@@ -412,7 +412,7 @@ const countWrites = (page: Page) => history(page).evaluate((el) => {
     set(this: Element, v: number) { if (this === el) { w.writes$++; w.pulled$ = null; } place.set!.call(this, v); } });
   Element.prototype.scrollTo = function (this: Element, ...args: unknown[]) { if (this === el) { w.writes$++; w.pulled$ = null; } return (to as (...args: unknown[]) => void).apply(this, args); } as typeof to;
 });
-const writes = (page: Page) => page.evaluate(() => (window as unknown as { writes$: number }).writes$);
+const writes = (page: Page) => page.evaluate(() => (window as typeof window & { writes$: number }).writes$);
 
 it("a flick that goes on past the end never scrolls the list (it would end Safari's bounce), and the end is still followed", async () => {
   seed(30);
@@ -438,9 +438,9 @@ it("what comes while the list is pulled past its end: no write as long as it is 
     ([...document.querySelectorAll<HTMLElement>("[data-message-id]")].at(-1)!).style.paddingBottom = `${px}px`;
     requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(() => done())));
   }), px);
-  const pull = () => history(page).evaluate((el) => { (window as unknown as { pulled$: number }).pulled$ = el.scrollHeight - el.clientHeight + 30; el.dispatchEvent(new Event("scroll")); return el.scrollHeight; });
+  const pull = () => history(page).evaluate((el) => { (window as typeof window & { pulled$: number }).pulled$ = el.scrollHeight - el.clientHeight + 30; el.dispatchEvent(new Event("scroll")); return el.scrollHeight; });
   /** Where the rows' glides start. */
-  const starts = () => page.evaluate(() => (window as unknown as { held$: Animation[] }).held$.filter((a) => a.playState === "paused" && (a.effect as KeyframeEffect).target!.matches("[data-slot=chat-row-box]"))
+  const starts = () => page.evaluate(() => (window as typeof window & { held$: Animation[] }).held$.filter((a) => a.playState === "paused" && (a.effect as KeyframeEffect).target!.matches("[data-slot=chat-row-box]"))
     .map((a) => new DOMMatrix(String((a.effect as KeyframeEffect).getKeyframes()[0]!.transform)).m42));
   await pull();
   // 12px more at the end: the list is still 18px past it, and the browser brings it back.
@@ -470,7 +470,7 @@ it("what comes while the list is pulled past its end: no write as long as it is 
   await browserExpect(history(page)).not.toHaveAttribute("data-autoscrolling");
   await pull();
   await history(page).evaluate((el) => {
-    const w = window as unknown as { pulled$: number };
+    const w = window as typeof window & { pulled$: number };
     w.pulled$ -= 18;
     ([...el.querySelectorAll<HTMLElement>("[data-message-id]")].at(-1)!).style.paddingBottom = "100px";
     el.dispatchEvent(new Event("scroll"));
@@ -494,5 +494,5 @@ it("with reduced motion everything is simply in place: no glide for a message, a
   mockSdk.queryControllers.at(-1)!.pushEvent({ type: "prompt_suggestion", suggestion: "Try it again" });
   await browserExpect(page.getByRole("button", { name: "Try it again" })).toBeVisible();
   await browserExpect.poll(() => toEnd(page)).toBeLessThan(2);
-  expect(await page.evaluate(() => (window as unknown as { held$: Animation[] }).held$.length)).toBe(0);
+  expect(await page.evaluate(() => (window as typeof window & { held$: Animation[] }).held$.length)).toBe(0);
 });

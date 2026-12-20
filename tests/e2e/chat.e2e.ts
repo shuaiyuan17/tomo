@@ -202,7 +202,7 @@ it("loads the Study as a lazy chunk under the CSP, cached immutable and compress
     if (/^\/assets\/study-[\w-]+\.js$/.test(new URL(response.url()).pathname)) chunks.push(response.headers());
   });
   await page.evaluate(() => {
-    const w = window as unknown as { __csp: string[] }; w.__csp = [];
+    const w = window as typeof window & { __csp: string[] }; w.__csp = [];
     document.addEventListener("securitypolicyviolation", (event) => w.__csp.push(event.violatedDirective));
   });
   // Not on the chat's critical path: nothing of the Study is fetched until it is opened.
@@ -212,7 +212,7 @@ it("loads the Study as a lazy chunk under the CSP, cached immutable and compress
   expect(chunks).toHaveLength(1);
   expect(chunks[0]["cache-control"]).toBe("public, max-age=31536000, immutable");
   expect(chunks[0]["content-encoding"]).toBe("br");
-  expect(await page.evaluate(() => (window as unknown as { __csp: string[] }).__csp)).toEqual([]);
+  expect(await page.evaluate(() => (window as typeof window & { __csp: string[] }).__csp)).toEqual([]);
 });
 
 it("a Study chunk that fails to load shows Reload in its place; the rest of the app stays", async () => {
@@ -761,7 +761,7 @@ it("motion: only what is new rises in (never the history, on load or reload); do
   // Every entrance animation the page starts on a message (its row's entrance element, or a streamed block), and every one cut short.
   await page.addInitScript(() => {
     type Seen = { el: Element; text: string };
-    const w = window as unknown as { entrances: Seen[]; cancelled: Seen[] }; w.entrances = []; w.cancelled = [];
+    const w = window as typeof window & { entrances: Seen[]; cancelled: Seen[] }; w.entrances = []; w.cancelled = [];
     // Both the text at the event and the element are kept: an entrance can start before the bubble's text is in it,
     // so the text is also read again when the test asks (the entrance element is the same one from pending bubble to
     // recorded message). Each event reads as both, so a filter sees what was there then and what is there now.
@@ -772,8 +772,8 @@ it("motion: only what is new rises in (never the history, on load or reload); do
     document.addEventListener("animationstart", record(w.entrances), true);
     document.addEventListener("animationcancel", record(w.cancelled), true);
   });
-  const entrances = () => page.evaluate(() => (window as unknown as { entrances: { el: Element; text: string }[] }).entrances.map(({ el, text }) => `${text}\n${el.textContent ?? ""}`));
-  const cancelled = () => page.evaluate(() => (window as unknown as { cancelled: { el: Element; text: string }[] }).cancelled.map(({ el, text }) => `${text}\n${el.textContent ?? ""}`));
+  const entrances = () => page.evaluate(() => (window as typeof window & { entrances: { el: Element; text: string }[] }).entrances.map(({ el, text }) => `${text}\n${el.textContent ?? ""}`));
+  const cancelled = () => page.evaluate(() => (window as typeof window & { cancelled: { el: Element; text: string }[] }).cancelled.map(({ el, text }) => `${text}\n${el.textContent ?? ""}`));
   const input = page.getByRole("textbox", { name: "Message Tomo" });
   const dots = page.locator("[data-slot=thinking-dots]");
   mockSdk.responseFn = () => "An old reply.";
@@ -1272,7 +1272,7 @@ it("opens at the last turn; a sent message (a tall picture too) is just fully sh
   const t = Date.now() - 600_000;
   for (let i = 0; i < 30; i++) store.append("dm:owner", { role: i % 2 ? "assistant" : "user", channel: "web", content: i % 2 ? tall(i) : `Question ${i}?`, timestamp: t + i * 1_000 });
   await page.addInitScript(() => {
-    const w = window as unknown as { cspViolations: string[] };
+    const w = window as typeof window & { cspViolations: string[] };
     w.cspViolations = [];
     document.addEventListener("securitypolicyviolation", (event) => w.cspViolations.push(event.violatedDirective));
   });
@@ -1368,7 +1368,7 @@ it("opens at the last turn; a sent message (a tall picture too) is just fully sh
   await page.getByRole("button", { name: /jump to latest/i }).click();
   await browserExpect.poll(gap).toBeLessThan(2);
   // The scroller sets its spacer through the DOM: no <style> element, nothing the CSP refused.
-  expect(await page.evaluate(() => [document.querySelectorAll("style").length, (window as unknown as { cspViolations: string[] }).cspViolations])).toEqual([0, []]);
+  expect(await page.evaluate(() => [document.querySelectorAll("style").length, (window as typeof window & { cspViolations: string[] }).cspViolations])).toEqual([0, []]);
 });
 
 // (The same-day case is the first half of the next test.)
@@ -2211,7 +2211,7 @@ it("the page comes in on a cold start — frame, then names, then what was loade
     }
     const seen: Record<string, { delay: number; end: number }> = {};
     const flags: { attrAt?: number; viewFade?: true } = {};
-    (window as unknown as { __intro: unknown }).__intro = { seen, flags };
+    (window as typeof window & { __intro: unknown }).__intro = { seen, flags };
     const layer = (el: Element) => el.matches('[data-testid="app-header"]') ? "shell" : el.matches('[data-testid="header-title"]') ? "title"
       : el.matches('[data-intro="shell"]') ? "frame" : el.matches('[data-slot="message-scroller"]') ? "content"
       : el.matches("#sidebar nav") ? "nav" : el.closest("#sidebar") ? "sidebar"
@@ -2232,7 +2232,7 @@ it("the page comes in on a cold start — frame, then names, then what was loade
     requestAnimationFrame(look);
   });
   type Intro = { seen: Record<string, { delay: number; end: number }>; flags: { attrAt?: number; viewFade?: true } };
-  const intro = () => page.evaluate(() => (window as unknown as { __intro: Intro }).__intro);
+  const intro = () => page.evaluate(() => (window as typeof window & { __intro: Intro }).__intro);
   // A fresh load, read once what it loads is on screen (and its rise has had time to start).
   const coldStart = async (hash = "") => {
     await page.goto(`${url}/${hash}`);

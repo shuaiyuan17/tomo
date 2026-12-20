@@ -2,20 +2,15 @@ import { afterAll, describe, expect, it, vi, beforeEach, afterEach } from "vites
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-// ---------------------------------------------------------------------------
-// ONE REGISTRY READ PER INBOUND MESSAGE.
-//
 // Loading the people registry is synchronous and proportional to its size: a
 // readdir, then a stat and a readFile per record, on the path a message takes
-// to the model. Handling one group message used to do that three times over
-// (the transcript line, the prompt line, the sender's time zone) and a
-// coalesced batch multiplied it by the item count.
+// to the model. One inbound message, or one coalesced batch, reads it once for
+// the transcript line, the prompt line and the sender's time zone together.
 //
 // The counter below is the real disk read — `readdirSync` on the public people
 // directory, which every load performs exactly once — rather than a spy on an
 // exported function, so a refactor that reintroduces a load cannot hide behind
 // module boundaries.
-// ---------------------------------------------------------------------------
 
 // One unique directory per run, created before the hoisted vi.mock factories
 // below read it (a fixed name would collide with a concurrent vitest run).
@@ -183,8 +178,8 @@ describe("people registry reads on the inbound path", () => {
     await first;
     await drainQueue(agent);
 
-    // Three messages, one turn, ONE read. Each item alone used to cost two
-    // `formatGroupText` loads plus one for its time zone.
+    // Three messages, one turn, one read: no item loads the registry for its
+    // own annotation or time zone.
     expect(counter.registryLoads).toBe(1);
 
     // Fail loudly if this ever stops exercising the batch path — otherwise the

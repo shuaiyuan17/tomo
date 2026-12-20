@@ -290,7 +290,7 @@ describe("crash-path inbound salvage", () => {
     exit.mockImplementation(() => order.push("exit"));
 
     target.emit("uncaughtException", new Error("boom"), "uncaughtException");
-    // #294: a crash must not turn an already-received message into a silent
+    // A crash must not turn an already-received message into a silent
     // non-answer, so the transcript append happens before we go.
     expect(order).toEqual(["salvage", "exit"]);
   });
@@ -389,14 +389,14 @@ function runChild(mode: string): Promise<{ code: number; stdout: string; stderr:
  * The behaviour under test is "does the process die?", which no in-process
  * test can answer — Node's default action for an unhandled rejection is to
  * terminate the very process running the assertions. So: real children with
- * the handlers installed. Without them (main), the same rejection kills the
+ * the handlers installed. Without the handlers the same rejection kills the
  * child; that is Node's default, not src, so it is not run here. A non-Error
  * reason goes down the same survival path; its rendering (not "[object
  * Object]") is checked in-process ("keeps a non-Error reason inspectable"). A
- * startup rejection nobody awaits (cli.ts's sync parse() with an uncaught async
- * start action) is just a later floating rejection, so the handlers survive it
- * as they survive the row below: the half-started daemon that raiseFatal exists
- * to prevent.
+ * startup rejection nobody awaits (cli.ts's sync parse() with an async start
+ * action) is just another floating rejection, which the handlers survive as
+ * in the first test here, leaving a half-started daemon: that is why the start
+ * command fails through raiseFatal instead.
  */
 describe("synthetic rejection and exception in a real process", () => {
   it("survives a synthetic unhandled rejection WITH the handlers", { timeout: 60_000 }, async () => {

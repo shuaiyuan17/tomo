@@ -1,31 +1,27 @@
 /**
  * Mid-turn outbound delivery: one completed content block, one delivery.
  *
- * #292 removed streaming and moved delivery to the END of the turn. That fixed
- * the "dozens of messages" newline-splitting of the streaming era but cost the owner the
- * ability to be answered mid-turn: while the agent waits 20 minutes on a
- * subagent, text it already produced sits in a buffer.
+ * No partial-token streaming (that split replies into dozens of messages at
+ * newlines), and no delivery held to the end of the turn either (while the
+ * agent waits 20 minutes on a subagent, text it already wrote would sit in a
+ * buffer). Each `text` content block ships as soon as the SDK closes it, while
+ * the turn is still running. Newlines inside a block stay inside one message.
+ * Nothing inspects the model's words to decide what ships; block type decides.
  *
- * The contract pinned here is the third option: no streaming, but each `text`
- * content block ships as soon as the SDK closes it — WHILE THE TURN IS STILL
- * RUNNING, rather than after it ends. Newlines inside a block stay inside one
- * message. Nothing inspects the model's words to decide what ships; block TYPE
- * decides.
- *
- * SCOPE OF THE ORDERING CLAIM. These tests assert that a block reaches the
+ * Scope of the ordering claim: these tests assert that a block reaches the
  * channel before the turn ends, and that blocks reach it in model order. They
  * deliberately do NOT assert that a block lands before the CLI runs the tool
  * the model announced alongside it — that is not true and this layer cannot
- * make it true. The SDK's `Query.readMessages()` (0.3.246) drains the
- * transport into its own internal queue on its own schedule, so the CLI starts
- * and finishes the announced tool regardless of how fast Tomo consumes events
- * or how slow a channel send is. Awaiting delivery orders OUR sends; it does
- * not throttle the CLI. The owner's requirement was "my text reaches him while
- * the turn is still running", which is what is pinned here.
+ * make it true. The SDK's `Query.readMessages()` drains the transport into its
+ * own internal queue on its own schedule, so the CLI starts and finishes the
+ * announced tool regardless of how fast Tomo consumes events or how slow a
+ * channel send is. Awaiting delivery orders our sends; it does not throttle
+ * the CLI. The owner's requirement is "my text reaches him while the turn is
+ * still running", which is what is pinned here.
  *
- * These tests drive the REAL stack — LiveSession over a scripted mock SDK,
+ * These tests drive the real stack — LiveSession over a scripted mock SDK,
  * through TurnRunner, through DeliveryPipeline, into a fake channel — because
- * the regression is an ORDERING property that no single unit can express.
+ * the contract is an ordering property that no single unit can express.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Channel, OutgoingMessage, StopTyping } from "../src/channels/types.js";
@@ -89,8 +85,8 @@ vi.mock("@anthropic-ai/claude-agent-sdk", () => ({
           if (eventQueue.length === 0) return;
           const event = eventQueue.shift()!;
           if (event.type === "__effect") {
-            // Work the CLI does BETWEEN stream events (running the tool it
-            // just announced). Never yielded — only its position matters.
+            // A marker in Tomo's own consumption of the stream (see above),
+            // never yielded: only its position matters.
             (event.run as () => void)();
             continue;
           }
@@ -122,8 +118,6 @@ const { markDefiniteFailure, markNothingSent, markPartsSent } = await import("..
 const { undeliveredBlockNote } = await import("../src/agent/turn-runner.js");
 const { PartialDeliveryError } = await import("../src/agent/delivery-pipeline.js");
 
-// --- event builders -------------------------------------------------------
-
 const textBlock = (text: string) => ({ type: "text", text });
 const thinkingBlock = (thinking: string) => ({ type: "thinking", thinking, signature: "sig" });
 const toolUseBlock = (name: string, id: string) => ({ type: "tool_use", id, name, input: {} });
@@ -146,8 +140,6 @@ const result = () => ({
   duration_ms: 1,
   usage: { input_tokens: 1, output_tokens: 1 },
 });
-
-// --- harness --------------------------------------------------------------
 
 /** Records every send in the ONE ordered log the ordering tests assert on. */
 class OrderedChannel implements Channel {
@@ -318,8 +310,6 @@ afterEach(() => {
   for (const r of rigs) r.close();
 });
 
-// ---------------------------------------------------------------------------
-
 describe("CLI API error delivery", () => {
   it.each([
     "API Error: means the remote service could not complete a request.",
@@ -336,8 +326,9 @@ describe("CLI API error delivery", () => {
    * The CLI reports an API failure as a SYNTHETIC assistant message: the
    * `error` field names the kind and the one text block is the CLI's own
    * error line. Not every such line starts with "API Error:" (a failed login
-   * reads "Not logged in · Please run /login"), so the text classifier let it
-   * through and the chat received it as if the model had said it.
+   * reads "Not logged in · Please run /login"), so a classifier reading the
+   * text alone would ship it as if the model had said it: the typed `error`
+   * field is what marks it.
    */
   const NOT_LOGGED_IN = "Not logged in · Please run /login";
   const apiErrorMessage = (text: string, error = "authentication_failed") => ({ ...assistant([textBlock(text)]), error });
@@ -481,12 +472,10 @@ describe("CLI API error delivery", () => {
 
 describe("a completed text block reaches the channel while the turn is still running", () => {
   /**
-   * THE regression test for #292. The owner's complaint, stated as something
-   * that is actually true: a reply written before a 20-minute tool call must
-   * reach him DURING the turn — not held in a buffer until the turn ends.
-   *
-   * Under #292 both sends landed after `result` was consumed, so both would
-   * fall on the far side of TURN-ENDING. That is exactly what this catches.
+   * The owner's need, stated as something that is actually true: a reply
+   * written before a 20-minute tool call reaches him during the turn, not held
+   * in a buffer until the turn ends. Delivery held to the end of the turn would
+   * put both sends after `result` was consumed, on the far side of TURN-ENDING.
    *
    * NOT asserted, and not true: that A lands before the CLI executes `Bash`.
    * By the time A is on the phone the CLI has very likely already started, and
@@ -553,34 +542,26 @@ describe("a completed text block reaches the channel while the turn is still run
 });
 
 /**
- * A `thinking` block that HAS TEXT IN IT, with showThinking off, is DROPPED
+ * A `thinking` block that has text in it, with showThinking off, is dropped
  * (with a warn giving its length), never delivered: `shipBlock` drops it
  * before the NO_REPLY rule, a suppressed turn's policy or the marker guard
  * ever look at it (src/agent/live-session.ts).
  *
- * WHY, EMPIRICALLY. showThinking off starts the SDK with thinking
- * `display: "omitted"`, which strips the reasoning and leaves a
- * signature-only block whose `thinking` string is EMPTY. One session's
- * transcript for 2026-08-28 (since the 01:13 restart, flag off) held 173 such
- * blocks — all empty, which is what real reasoning looks like under
- * `omitted` — and 21 `thinking` blocks with non-empty text. Every one of the
- * 21 was prose the model addressed to the owner: a reply written after a tool
- * result, a progress line after a steered message. Six were answers he was
- * waiting for and never received. None was reasoning that leaked past
- * `omitted`.
+ * Why: showThinking off starts the SDK with thinking `display: "omitted"`,
+ * which strips the reasoning and leaves a signature-only block whose
+ * `thinking` string is empty. One day of one session's transcript held 173
+ * such empty blocks and 21 non-empty ones, and every one of the 21 was prose
+ * the model addressed to the owner (a reply after a tool result, a progress
+ * line after a steered message), not leaked reasoning. But under `omitted`
+ * the text that arrives is a summary of the block, not the block: delivered as
+ * a reply it is words the model did not write. So it is dropped, and the
+ * PostToolBatch nudge (`takeUndeliveredReply`, below) has the model say such a
+ * reply again as text.
  *
- * HISTORY. Between 2026-08-28 and 2026-09-09 such a block was rendered like
- * a `text` block. It is dropped again because under `omitted` the text that
- * arrives is a summary of the block, not the block: delivered as a reply it is
- * words the model did not write. What is left of that episode is the
- * PostToolBatch nudge (`takeUndeliveredReply`, below), so a reply the model
- * put in a thinking block is said again as text.
- *
- * The rule is TYPE + LENGTH ONLY, never content. Nothing below reads the
- * prose to judge whether it is "really" a reply — that is the inspection #292
- * exists to prevent. Empty (or whitespace-only) thinking is dropped silently;
- * non-empty thinking is dropped with a warn. With the flag ON a thinking
- * block ships as its own 💭-marked message.
+ * The rule is type and length only, never content. Nothing below reads the
+ * prose to judge whether it is "really" a reply. Empty (or whitespace-only)
+ * thinking is dropped silently; non-empty thinking is dropped with a warn.
+ * With the flag on a thinking block ships as its own 💭-marked message.
  */
 describe("thinking blocks", () => {
   it("remembers a dropped reply until a text block ships, for the PostToolBatch nudge", async () => {
@@ -757,41 +738,17 @@ describe("the reply target is spent by the first block that ships", () => {
 });
 
 /**
- * The 2026-08-28 lost reply: what actually happened.
+ * A turn's blocks belong to that turn alone. A block goes out through its own
+ * turn's sink the instant it completes, so no shared buffer survives for a
+ * later turn to consume or suppress: a heartbeat's NO_REPLY cannot swallow the
+ * owner's answer. These tests keep that cross-turn contamination structurally
+ * impossible.
  *
- * THE REPORT. A DM turn produced a ~700-char block at 08:33:33 and then sat in
- * an MCP tool until 08:40:42. The owner received exactly one 31-char message
- * and never the long one.
- *
- * THE CAUSE, ESTABLISHED FROM THE LOG. `tomo.log` at 08:33:33 reads
- * `Routing unowned SDK turn to default delivery target
- * {"session":"dm:shuai","reason":"assistant_thinking"}`. The block the owner
- * never saw was emitted by the model as a `thinking` block, not a `text` one,
- * and with `showThinking` off `ef69851` dropped it BY DESIGN — renderBlock
- * decides what ships from the block TYPE and nothing else. There was no
- * interleaving between turns, and nothing was dropped on the unowned path.
- * The delivery layer behaved exactly as specified; the model simply put its
- * reply somewhere replies are not read from.
- *
- * WHAT CHANGED AS A RESULT, IN TWO STEPS. First, VISIBILITY: an unowned turn
- * opening with a hidden thinking block logs at warn with the block's length
- * (LiveSession.claimFirstUnownedEvent), so the shape is legible in the log
- * instead of taking a forensics pass. Then, once a day of transcript showed
- * that a NON-EMPTY thinking block under `display: "omitted"` is always a
- * misplaced message and never leaked reasoning (173 empty vs 21 non-empty, all
- * 21 messages), DELIVERY: such a block was rendered like a `text` block, until
- * 2026-09-09, when it went back to being dropped (what arrives under
- * `omitted` is a summary, not the block). See the "thinking blocks" describe
- * above. The rule is decided from the block's type and length alone — its
- * prose is never inspected.
- *
- * THE TESTS BELOW ARE A GUARD, NOT AN EXPLANATION. They pin that a turn's
- * blocks belong to that turn alone — cross-turn contamination was the leading
- * hypothesis before the log settled it, and per-block delivery is what makes it
- * structurally impossible (a block goes out through its OWN turn's sink the
- * instant it completes, so no shared buffer survives for a later turn to
- * consume). Keeping them costs little and forecloses a real failure mode; they
- * are simply not the account of what went wrong that day.
+ * The other way a reply goes missing is by design: a reply the model writes
+ * inside a `thinking` block with showThinking off is dropped (see "thinking
+ * blocks" above). An unowned turn that opens with such a block logs a warn
+ * with its length (LiveSession.claimFirstUnownedEvent), so that shape is
+ * legible in the log.
  */
 /** A short window in which a send that wrongly claimed the session would have
  *  been dispatched. Absence can only be shown by waiting; this names the wait. */
@@ -810,8 +767,8 @@ describe("a turn's blocks belong to that turn alone", () => {
       while (harness.inputs.length === 0) await new Promise((r) => setTimeout(r, 1));
       harness.enqueue([assistant([textBlock("A1")]), assistant([toolUseBlock("codex", "t1")])]);
 
-      // A1 is already on the owner's phone — DURING the turn, with the tool
-      // still outstanding. #292 would still have it buffered here.
+      // A1 is already on the owner's phone — during the turn, with the tool
+      // still outstanding.
       await vi.waitFor(() => expect(toA).toEqual(["A1"]));
 
       // The heartbeat turn is dispatched now, while A is still in flight. It
@@ -856,8 +813,8 @@ describe("a turn's blocks belong to that turn alone", () => {
       // reads a file or calls an MCP tool before it says anything.
       harness.enqueue([assistant([toolUseBlock("Bash", "t1")])]);
 
-      // The turn is in flight, and the session says so. Claiming only on
-      // text/thinking left isBusy() false right here, which is the whole bug.
+      // The turn is in flight, and the session says so. A claim made only on
+      // text or thinking would leave isBusy() false right here.
       await vi.waitFor(() => expect(session.isBusy()).toBe(true));
 
       // A heartbeat/cron/user send arrives mid-tool. It must QUEUE, not claim:
@@ -892,9 +849,10 @@ describe("a turn's blocks belong to that turn alone", () => {
     const harness = harnessRef.current!;
 
     try {
-      // Both callers find the session idle in the same tick. "await
-      // waitForIdle(); this.currentRequest = req;" let both through — the
-      // second silently replacing the first's request and clearing its parts.
+      // Both callers find the session idle in the same tick. A claim of the
+      // form "await waitForIdle(); this.currentRequest = req;" would let both
+      // through, the second silently replacing the first's request and
+      // clearing its parts.
       const first = session.send({ text: "first" });
       const second = session.send({ text: "second" });
       await quietWindow();
@@ -923,16 +881,15 @@ describe("a turn's blocks belong to that turn alone", () => {
     const harness = harnessRef.current!;
 
     try {
-      // The 2026-08-28 08:33 shape: a ~700-char reply written inside a
-      // thinking block, on an unowned turn, with showThinking off, followed by
-      // a long tool call. It was shipped as a message between 2026-08-28 and
-      // 2026-09-09; since then it is dropped again, because under `omitted`
-      // the text that arrives is a summary of the block rather than the block
-      // (see the live-session header). Nothing reaches the default target.
+      // A ~700-char reply written inside a thinking block, on an unowned turn,
+      // with showThinking off, followed by a long tool call. It is dropped,
+      // because under `omitted` the text that arrives is a summary of the
+      // block rather than the block (see shipBlock in live-session.ts).
+      // Nothing reaches the default target.
       harness.enqueue([assistant([thinkingBlock("x".repeat(700))]), assistant([toolUseBlock("Bash", "t1")])]);
 
-      // The claim-time warn from #293 stays: this shape is worth seeing in the
-      // log whatever we now do with it.
+      // The claim-time warn: a reply lost this way is otherwise invisible in
+      // the log.
       await vi.waitFor(() => expect(log.warn).toHaveBeenCalledWith(
         expect.objectContaining({ session: "dm:owner", chars: 700 }),
         expect.stringContaining("thinking block"),
@@ -949,7 +906,7 @@ describe("a turn's blocks belong to that turn alone", () => {
       {} as never,
       "dm:owner",
       // The default-target sink LiveSessionManager installs
-      // (Agent.createUnownedTurnRequest in production).
+      // (BackgroundTurns.createUnownedTurnRequest in production).
       () => ({ resolve: () => {}, reject: () => {}, onBlock: (b) => { unowned.push(b); } }),
       {},
     );
@@ -959,8 +916,8 @@ describe("a turn's blocks belong to that turn alone", () => {
       // No send() in flight: this turn was initiated by the SDK itself.
       harness.enqueue([assistant([textBlock("orphan narration")]), result()]);
 
-      // Delivered, not dropped. Losing it silently is the failure mode the
-      // 2026-08-28 repro is suspected of.
+      // Delivered, not dropped: nobody asked for this turn, so a silent drop
+      // would leave no trace at all.
       await vi.waitFor(() => expect(unowned).toEqual(["orphan narration"]));
     } finally {
       session.close();
@@ -989,10 +946,10 @@ describe("a turn's blocks belong to that turn alone", () => {
 describe("the transcript records what was DELIVERED, not what was composed", () => {
   /**
    * The transcript is what `recall_conversation` reads back as "things I told
-   * him". Writing an entry before the send meant a turn whose second block
-   * failed still recorded both, so the agent would later act on a message the
-   * owner never received. Entries are therefore written after the send
-   * resolves, and a failed send is recorded with a marker instead.
+   * him". Written before the send, a turn whose second block failed would
+   * still record both, and the agent would later act on a message the owner
+   * never received. Entries are therefore written after the send resolves,
+   * and a failed send is recorded with a marker instead.
    */
   it("marks a block whose send threw, and records the one that succeeded clean", async () => {
     const r = rig();
@@ -1034,12 +991,10 @@ describe("the transcript records what was DELIVERED, not what was composed", () 
 });
 
 /**
- * P0-5 (audit 2026-11-13): an ordinary user turn records `transcript: "always"`
- * — the CLEAN joined response, once, after the turn. A block whose send threw
- * was marked in its deferred slot, but that slot was only ever flushed when the
- * turn itself died, so a turn that carried on normally recorded the clean text
- * of a block the owner never received, queued nothing for the next turn, and
- * never retried. The owner got nothing; the model and recall believed he had.
+ * An ordinary user turn records `transcript: "always"`: the clean joined
+ * response, once, after the turn. A block whose send failed must not hide
+ * inside that clean text: if it does, the owner got nothing while the model
+ * and recall believe he did, and nothing is queued for the next turn.
  */
 describe("an `always` turn whose block failed to send does not claim it was delivered", () => {
   it("records per-block entries with the marker instead of the clean joined response", async () => {
@@ -1137,19 +1092,18 @@ describe("undeliveredBlockNote: three different facts, three wordings", () => {
 });
 
 /**
- * THE TRANSCRIPT IS ORDERED BY DISPATCH, NOT BY SETTLEMENT.
+ * The transcript is ordered by dispatch, not by settlement.
  *
  * A block's transcript entry can only be written once its send has settled —
  * writing on intent claims deliveries that never happened. But settle order is
  * not model order: a block that blows the 60s delivery budget is abandoned and
  * the turn moves on, while its promise keeps running. Appending at settle time
- * therefore produced `B, A`, or `B, [delivery failed] A`, or — when the wedged
- * send never settled at all — no entry for A whatsoever, all while the PR
- * claimed an ordered `[delivery failed] A, B`.
+ * would give `B, A`, or `B, [delivery failed] A`, or — when the wedged send
+ * never settles at all — no entry for A whatsoever.
  *
- * The fix is slot reservation: a block takes its place in the transcript when
- * its send is ATTEMPTED (which LiveSession serializes, so it is model order)
- * and fills that slot when the send settles or is given up on. A slot is filled
+ * Hence slot reservation: a block takes its place in the transcript when its
+ * send is attempted (which LiveSession serializes, so it is model order) and
+ * fills that slot when the send settles or is given up on. A slot is filled
  * exactly once, so a late-settling send changes nothing.
  */
 describe("a wedged block keeps its place in the transcript", () => {
@@ -1247,8 +1201,8 @@ describe("a wedged block keeps its place in the transcript", () => {
  * response, once, AFTER runWithRetry succeeds. The no-retry-after-ship guard
  * makes "it never succeeds" routine: a turn that has already put a block on the
  * owner's phone is refused a retry (a retry would re-send it) and throws
- * instead. So the owner held text the transcript had never heard of, and recall
- * would later contradict what he was actually told.
+ * instead. Without per-block entries the owner would hold text the transcript
+ * had never heard of, and recall would later contradict what he was told.
  */
 describe("blocks that shipped before the turn died reach the transcript", () => {
   it("records the shipped block, then the error, in that order", async () => {
@@ -1271,11 +1225,10 @@ describe("blocks that shipped before the turn died reach the transcript", () => 
  * The fabricated fallback follows the same rule as every other send.
  *
  * LiveSessionManager's fabricated responses (a whole response string, such as
- * the one a turn cut short at shutdown resolves with) never produced content
- * blocks, so they never
- * reached the per-block sink and are delivered once, after the turn. That path
- * used to append its transcript entry and THEN send, so a channel throw left a
- * clean entry for a message that never arrived.
+ * the one a turn cut short at shutdown resolves with) never produce content
+ * blocks, so they never reach the per-block sink and are delivered once, after
+ * the turn. The entry is written after the send: written first, a channel
+ * throw would leave a clean entry for a message that never arrived.
  */
 describe("the fabricated-response fallback transcribes after it sends", () => {
   const FABRICATED = "A whole response that never had content blocks.";
@@ -1308,18 +1261,17 @@ describe("the fabricated-response fallback transcribes after it sends", () => {
 });
 
 /**
- * DECIDED (owner, 2026-08-28): OPTION A.
- *
  * Continuity turns (heartbeat, post-restart notice) are unbidden — nobody asked
  * a question — so their own text blocks are never delivered. To speak from one,
  * the model calls `send_message`. Turns the user DID ask for, and delegated
  * proactive turns (whose whole purpose is to produce a message), are unaffected.
  *
- * The alternative was to keep relying on the prompt's closing `NO_REPLY`, which
- * per-block delivery can no longer honour: a turn that narrates, calls a tool
- * and only then answers NO_REPLY has already shipped the narration, and a sent
- * message cannot be recalled. Silence for a turn nobody asked for must not
- * depend on the model's cooperation, so it is enforced by the delivery policy.
+ * The prompt's closing `NO_REPLY` cannot carry this under per-block delivery:
+ * a turn that narrates, calls a tool and only then answers NO_REPLY has
+ * already shipped the narration, and a sent message cannot be recalled.
+ * Silence for a turn nobody asked for must not depend on the model's
+ * cooperation, so it is enforced by the delivery policy (the owner's choice,
+ * "option A").
  */
 describe("continuity-shaped turns ship nothing of their own (option A)", () => {
   /** The continuity turn's real shape, as processContinuity builds it. */
@@ -1332,10 +1284,8 @@ describe("continuity-shaped turns ship nothing of their own (option A)", () => {
     transcript: "on-delivery",
   });
 
-  // Under the old contract a heartbeat's narration was already gone by the
-  // time the NO_REPLY meant to silence it was written; now it never ships.
-  // And suppression is not a judgement about the content, it is a property of
-  // the turn: a heartbeat with real news must route it through send_message.
+  // Suppression is not a judgement about the content, it is a property of the
+  // turn: a heartbeat with real news must route it through send_message.
   it.each([
     ["the narration block of a text -> tool -> NO_REPLY heartbeat", [
       assistant([textBlock("Checking in on the morning routine…")]),
@@ -1377,13 +1327,12 @@ describe("continuity-shaped turns ship nothing of their own (option A)", () => {
  * A slow channel must not look like a dead model.
  *
  * LiveSession kills a turn that goes quiet for `timeoutMs` — that timer exists
- * to notice a MODEL that stopped producing. Before this fix it was refreshed
- * on the event carrying a block and then never again for the whole duration of
- * `await onBlock`, because refreshes only happen while we are consuming SDK
- * events and during a send we are not. Real events piled up in the SDK's own
- * queue where the timer could not see them. A wedged iMessage send therefore
- * ran the clock down on a healthy turn and closed the session: the owner got
- * his late message AND a spurious "Query timed out" error.
+ * to notice a model that stopped producing. Refreshes only happen while SDK
+ * events are consumed, and none are consumed during `await onBlock`, while
+ * real events pile up in the SDK's own queue where the timer cannot see them.
+ * Left running, a wedged iMessage send would run the clock down on a healthy
+ * turn and close the session: the owner would get his late message and a
+ * spurious "Query timed out" error. So the timer is suspended for the send.
  */
 describe("inactivity accounting is suspended while a block is being delivered", () => {
   beforeEach(() => { vi.useFakeTimers(); });
@@ -1409,8 +1358,8 @@ describe("inactivity accounting is suspended while a block is being delivered", 
       await vi.advanceTimersByTimeAsync(5);
       expect(delivered).toEqual(["A"]); // now parked inside `await onBlock`
 
-      // Five inactivity windows pass with the send still outstanding. Under
-      // the old code the timer fired here and closed the session.
+      // Five inactivity windows pass with the send still outstanding; a timer
+      // still running would fire here and close the session.
       await vi.advanceTimersByTimeAsync(5_000);
 
       release();
@@ -1467,15 +1416,14 @@ describe("a block that fabricates an inbound marker is MARKED, not truncated", (
    * The failure: the model writes a line that looks like a fresh inbound
    * message — `[imessage · Sat 08/29 08:25 PDT] …`, `[group "X"] ja: …`,
    * `<tomo-event …>`, `System: …` — inside its own reply, and then answers it
-   * as if the owner had typed it. The owner confirmed (2026-08-16) that
-   * nothing is injected mid-turn: the line is the model's own output, so the
-   * outlet is the only place that can see it.
+   * as if the owner had typed it. Nothing is injected mid-turn: the line is
+   * the model's own output, so the outlet is the only place that can see it
+   * (changing the inbound envelope does not reach it).
    *
-   * #274 went after the INBOUND envelope and was the wrong end. What is pinned
-   * here is the outbound policy the owner chose: the words still ship, whole,
-   * with one advisory line on top. Truncation is what scaffold-filter.ts does
-   * for training-scaffold leaks; a fabricated marker is not that — the prose
-   * around it is usually a real reply.
+   * What is pinned here is the outbound policy the owner chose: the words
+   * still ship, whole, with one advisory line on top. Truncation is what
+   * scaffold-filter.ts does for training-scaffold leaks; a fabricated marker
+   * is not that — the prose around it is usually a real reply.
    */
   let events: Array<Record<string, unknown>>;
   let unsubscribe: () => void;

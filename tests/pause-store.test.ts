@@ -1,6 +1,6 @@
 import { afterAll, describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 
-// Root-safe read failure: the suite can run as root, where chmod fails no read.
+// Reads fail through a mock, not chmod: the suite can run as root, where chmod cannot make a file unreadable.
 const failRead = vi.hoisted(() => ({ path: null as string | null }));
 vi.mock("node:fs", async (importOriginal) => {
   const orig = await importOriginal<typeof import("node:fs")>();

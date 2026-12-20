@@ -121,8 +121,8 @@ describe("a restart already in flight drains the requests it supersedes", () => 
     expect(hoisted.spawnCalls).toHaveLength(1);
 
     // A second request while the first restart is in flight. Returning early
-    // left this file on disk: the daemon restarts, and within the TTL the next
-    // turn's fallback claims it and restarts AGAIN, announcing "second".
+    // would leave this file on disk: the daemon restarts, and within the TTL
+    // the next turn's fallback claims it and restarts AGAIN, announcing "second".
     file("dm:shuai", "second");
     agent.restarts.handleTurnComplete("dm:shuai");
 

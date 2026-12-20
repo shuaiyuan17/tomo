@@ -9,11 +9,9 @@ import * as fsUtils from "../src/fs-utils.js";
 import { TranscriptFiles } from "../src/sessions/transcript-files.js";
 import { makeSessionStore } from "./helpers/session-store-fixtures.js";
 
-// ---------------------------------------------------------------------------
 // Pending notes as rows in tomo.db (src/sessions/pending-notes-store.ts):
 // the one-time import of _pending_notes.json, per-session writes, re-keys,
 // rollback of a write that fails half-way, and a damaged database.
-// ---------------------------------------------------------------------------
 
 const ROOT = mkdtempSync(join(tmpdir(), "tomo-pending-db-"));
 afterAll(() => rmSync(ROOT, { recursive: true, force: true }));
@@ -134,7 +132,7 @@ describe("importing _pending_notes.json", () => {
     const told: string[] = [];
     store.onPendingNotesQuarantined = (aside) => told.push(aside);
 
-    // Main read it as empty, and this write replaced every session's notes.
+    // Were the file read as empty, this write would replace every session's notes.
     store.setPendingNotes("telegram:-987", ["new"]);
     expect(store.getPendingNotes("telegram:-987")).toEqual(["new"]);
     const asides = asidesIn(dir);

@@ -373,10 +373,8 @@ describe("people store", () => {
     });
   });
 
-  // -------------------------------------------------------------------------
   // The request-scoped snapshot: one read shared by every consumer handling
   // one inbound message, with the narrower scope derived rather than re-read.
-  // -------------------------------------------------------------------------
   describe("createPeopleSnapshot", () => {
     it("reads nothing until it is asked for records", () => {
       // The public directory does not even exist yet; creating a snapshot must
@@ -422,12 +420,10 @@ describe("people store", () => {
     });
   });
 
-  // -------------------------------------------------------------------------
   // Optional `timezone` frontmatter. Everything the system prompt shows is the
-  // STATIC identifier — no clock reading, no numeric offset — because that
+  // static identifier — no clock reading, no numeric offset — because that
   // block is prompt-cached; the live reading rides the message envelope
   // instead (tests/inbound-markers.test.ts).
-  // -------------------------------------------------------------------------
   describe("timezone", () => {
     it("parses the timezone and round-trips it with every other field", () => {
       const source = `---\nname: Alice Example\naliases: ali\ntelegram: 1000\nimessage: +15550000000\ntimezone: Asia/Tokyo\nbirthday: 1990-04-01\n---\n\nSome notes.\n`;
@@ -582,7 +578,7 @@ describe("iMessage handles: one normal form shared with sessions/keys", () => {
       expect(normalizeHandle("imessage", raw)).toBe(expected);
       expect(normalizeHandle("imessage", raw)).toBe(normalizeImessageHandle(raw));
     }
-    // Other channels are only trimmed, as before.
+    // Other channels are only trimmed.
     expect(normalizeHandle("telegram", " 12345 ")).toBe("12345");
   });
 
@@ -594,8 +590,9 @@ describe("iMessage handles: one normal form shared with sessions/keys", () => {
   }
 
   it("records written in any earlier form still match the sender", () => {
-    // Hand-written, written by the OLD upsert ("1 (415) 555-1234" → "14155551234"),
-    // already E.164, legacy decorations, international, email, DM GUID.
+    // Forms records on disk can hold: hand-written, written by an older upsert
+    // ("1 (415) 555-1234" → "14155551234"), already E.164, legacy decorations,
+    // international, email, DM GUID.
     const sender = "+14155551234";
     for (const stored of [
       "+1 (415) 555-1234",
@@ -614,7 +611,8 @@ describe("iMessage handles: one normal form shared with sessions/keys", () => {
   });
 
   it("every stored/sender pair the old people normalizer matched still matches", () => {
-    // Frozen copy of the pre-unification people.ts normalizer, as an oracle.
+    // A frozen copy of the older people.ts normalizer, as an oracle: records it
+    // matched are on disk and must keep matching.
     const legacy = (v: string) => {
       const t = v.trim();
       return t.includes("@") ? t.toLowerCase() : t.replace(/[^\d+]/g, "");
@@ -643,12 +641,12 @@ describe("iMessage handles: one normal form shared with sessions/keys", () => {
   });
 
   it("no longer matches across countries or folds non-phone ids into digits", () => {
-    // A bare 10-digit number has no country: it must not match +1…, and
-    // never did. (Sweden's +46 95 550 123 vs a bare 4695550123 is the
-    // case normalizeImessageHandle exists to keep apart.)
+    // A bare 10-digit number has no country: it must not match +1…. (Sweden's
+    // +46 95 550 123 vs a bare 4695550123 is the case normalizeImessageHandle
+    // exists to keep apart.)
     expect(matchStored("4155551234", "+14155551234")).toBe(false);
     expect(matchStored("4695550123", "+4695550123")).toBe(false);
-    // The old normalizer reduced a business-chat URN to "1234".
+    // A business-chat URN is not folded into its digits ("1234").
     expect(matchStored("urn:biz:1234-abc", "1234")).toBe(false);
     expect(matchStored("urn:biz:1234-abc", "urn:biz:1234-abc")).toBe(true);
   });
@@ -689,11 +687,10 @@ describe("loadPeople strict", () => {
 /**
  * A broken person file is worth one log line, not one per message.
  *
- * `loadPeople` runs on the inbound path — several times per message before the
- * request-scoped snapshot, once per message after it — and every one of those
- * loads re-read the same malformed record and re-warned about it. A single
- * hand-edited or half-written file therefore produced a warning per message,
- * indefinitely, and buried the log it was written to be visible in.
+ * `loadPeople` runs on the inbound path, once per message, and every load
+ * re-reads the same malformed record. Warning on each load would log one
+ * hand-edited or half-written file once per message, indefinitely, and bury
+ * the line meant to make it visible.
  */
 describe("loadPeople — malformed person file warnings", () => {
   const root = join(TEST_DIR, "warn-once");

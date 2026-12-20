@@ -1,12 +1,11 @@
 /**
  * The rollup nudge cooldown must survive a daemon restart.
  *
- * `RollupRunner` nudges a due period at most once per 6h. That window used to
- * live in a bare in-memory Map, so every restart re-armed every period.
- * Observed in prod on 2026-08-29: daemon restarted 08:14, runner re-nudged
- * `daily 2026-08-28` at 08:16 — one hour after the 07:15 nudge. Each nudge is a
- * full model turn that rewrites the whole day summary, so the duplicate is not
- * free.
+ * `RollupRunner` nudges a due period at most once per 6h. Held only in
+ * memory, that window re-arms every period on every restart: the daemon
+ * restarts at 08:14 and the runner re-nudges `daily 2026-08-28` at 08:16, one
+ * hour after the 07:15 nudge. Each nudge is a full model turn that rewrites
+ * the whole day summary, so the duplicate is not free.
  *
  * A restart is modelled here the way the process does it: throw the runner away
  * and build a NEW one over a NEW store reading the SAME file.
@@ -141,13 +140,11 @@ describe("rollup nudge cooldown persistence", () => {
 
   it("arms no cooldown when the nudge turn THREW, not just when it resolved false", async () => {
     // `handleCronMessage` funnels every failure into `false` through a
-    // terminal `.catch(() => false)`, so today it cannot reject — which is
-    // exactly the hidden dependency being removed. The cooldown giveback
-    // lived only in the `!delivered` branch, so this loop's correctness
-    // rested on an implementation detail of a method it does not own: narrow
-    // that catch and an exception leaves a 6h debounce on work nobody did,
-    // with the period due, un-nudged, and skipped by every heartbeat in the
-    // window. Force the rejection directly.
+    // terminal catch, so today it does not reject. The runner must not rest on
+    // that detail of a method it does not own: with the giveback only in the
+    // `!delivered` branch, narrowing that catch would leave a 6h debounce on
+    // work nobody did, with the period due, un-nudged, and skipped by every
+    // heartbeat in the window. Force the rejection directly.
     const store = new NudgeCooldownStore(FILE);
     const threw = bootRunner(store, { rejects: true });
     await checkAll(threw.runner);

@@ -3,13 +3,11 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-// ---------------------------------------------------------------------------
 // Action requests (PermissionBroker.requestAction): a tool call a group turn
 // may not make by itself is put to the owner; their real reply with
 // one word lets it run, once, exactly as asked. Through the broker, the
 // memory tools (a write outside the group's folder) and the sub-session
 // tools (a summoned group's task_spawn / task_cancel / task_message).
-// ---------------------------------------------------------------------------
 
 const tree = vi.hoisted(() => {
   const { mkdtempSync, realpathSync } = process.getBuiltinModule("node:fs");
@@ -105,7 +103,7 @@ function harness(opts: { timeoutMs?: number; card?: "offline" | "rejected"; owne
   return { broker, chat, dm, notes, cards, say, settled };
 }
 
-/** askOwner as internal-server.ts builds it, for a turn of GROUP. */
+/** askOwner as callerScope (src/mcp/caller-scope.ts) builds it, for a turn of GROUP, minus the group lookup and the long pending note. */
 function askOwnerFor(broker: Broker, sessionKey: string) {
   return async (request: { tool: string; summary: string; detail?: string }, run: () => Promise<string>) => {
     const result = await broker.requestAction({ sessionKey, groupKey: GROUP, ...request, run });
@@ -202,10 +200,10 @@ describe("an action request", () => {
     expect(run).toHaveBeenCalledTimes(1);
   });
 
-  // Deliberately relaxed at the owner's request (#949 made a cut call web-card-only):
-  // a call longer than one message holds is cut, says so, and a real reply
-  // allows it. The other #949 checks stay: the owner only, a real reply to the
-  // unedited request, normalized text.
+  // By the owner's choice a call longer than one message holds is not left to
+  // the web card: it is cut, says so, and a real reply allows it. The reply
+  // still has to be the owner's, a real reply to the unedited request, and its
+  // text is normalized.
   it.each(["offline", "rejected"] as const)("asks a long call even without the web card (%s), and a reply allows it", async (card) => {
     const h = harness({ card });
     const run = vi.fn(async () => "done");
@@ -379,8 +377,6 @@ describe("an action request", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-
 describe("a group's memory write outside its folder", () => {
   const OWN = groupMemoryDir(GROUP);
   const GROUP_ACCESS = { privateBarred: true, canWrite: true, canWriteCore: false, groupDir: OWN };
@@ -445,8 +441,6 @@ describe("a group's memory write outside its folder", () => {
     expect(h.chat.sent).toEqual([]);
   });
 });
-
-// ---------------------------------------------------------------------------
 
 describe("a summoned group's sub-session calls", () => {
   let dir = "";

@@ -13,7 +13,7 @@ import {
 import { SessionStore, type TranscriptRecall } from "../src/sessions/store.js";
 import type { SessionMessage } from "../src/sessions/types.js";
 
-// ===== recall_conversation scope "all": one budget, several transcripts =====
+// recall_conversation with scope "all": one search budget shared by several transcripts.
 
 const DAY = 24 * 60 * 60 * 1000;
 const T0 = Date.parse("2026-11-01T00:00:00Z");

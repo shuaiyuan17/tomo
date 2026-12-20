@@ -38,12 +38,10 @@ function transcript(key: string): Array<{ role: string; content: string }> {
   return new SessionStore(mockConfig.sessionsDir, 20, mockConfig.sdkSessionsDir, { dbPath: mockConfig.dbPath }).get(key).messages as Array<{ role: string; content: string }>;
 }
 
-// ---------------------------------------------------------------------------
-// A private attachment WITHHELD by policy on a barred turn did not reach the
-// group, and the transcript must not say it did. It used to: the drop is not a
-// send failure, so the block resolved cleanly and the turn recorded the whole
-// response, tags and all — recall would read back a picture nobody received.
-// ---------------------------------------------------------------------------
+// A private attachment withheld by policy did not reach the group, so the
+// transcript must not say it did. The drop is not a send failure: if the turn
+// recorded the clean joined response, recall would read back a picture nobody
+// received.
 
 describe("transcript of a withheld private attachment", () => {
   it("marks the dropped MEDIA and STICKER pieces, and keeps the words clean", async () => {
@@ -57,7 +55,6 @@ describe("transcript of a withheld private attachment", () => {
     await tg.simulateMessage(makeMsg({ chatId: GROUP_CHAT_ID, text: "@tomo show the diary", isGroup: true, isMentioned: true, senderName: "Alice" }));
     await drainQueue(agent);
 
-    // Nothing private went out.
     expect(tg.sent.filter((m) => m.photo || m.sticker)).toEqual([]);
     expect(tg.sent.map((m) => m.text)).toEqual(["here you go"]);
 
@@ -98,11 +95,9 @@ describe("transcript when a block both withholds a private piece and fails anoth
   });
 });
 
-// ---------------------------------------------------------------------------
-// send_message direct with a private attachment is judged by the CALLER's
-// audience, not by the target. The owner may explicitly share a private file
-// into a group from his own DM; a group turn may not.
-// ---------------------------------------------------------------------------
+// A direct send of a private attachment is judged by the CALLER's audience,
+// not the target's: the owner may share a private file into a group from his
+// own DM; a group turn may not.
 
 describe("direct send of a private attachment into a group", () => {
   it("is allowed when the owner asks from his own DM", async () => {

@@ -11,10 +11,8 @@ import { Agent, MockChannel, expectNoChangeFor, installAgentTestHooks, mockConfi
 
 installAgentTestHooks();
 
-// ---------------------------------------------------------------------------
 // A pending notes file that will not read is moved aside; the owner is told
 // where it is, and the marker naming it stays until that notice is sent.
-// ---------------------------------------------------------------------------
 
 function writeFileSync(path: string, text: string): void {
   mkdirSync(mockConfig.sessionsDir, { recursive: true });
@@ -75,7 +73,7 @@ describe("a pending notes file that will not read", () => {
     const internals = agent as unknown as Internals;
     await waitFor(() => expect(internals.pendingNotesNotice.timer).toBeDefined());
     expect(existsSync(marker())).toBe(true);
-    // The retry timer fires.
+    // Fire the retry timer by hand rather than wait out its delay.
     clearTimeout(internals.pendingNotesNotice.timer);
     internals.pendingNotesNotice.timer = undefined;
     internals.pendingNotesNotice.tell();

@@ -1,21 +1,21 @@
 /**
  * The private-memory guard, judged case by case against a recorded golden.
  *
- * The guard moved from reading the Claude PreToolUse payload to judging a
- * runtime-neutral `ToolCall` (src/runtime/tool-gate.ts). This file is what
- * says the move changed nothing: a corpus of tool calls a group turn might use
- * to reach `memory/private/` (tests/helpers/private-memory-corpus.ts) is run
- * through `privateMemoryGuardHooks` under a set of scenarios (group session,
- * summoned turn, no bar, unsandboxed group, extra grants, Allow-once grants,
- * the sandbox withheld four ways, an unresolvable policy), and every result is
+ * The guard judges a runtime-neutral `ToolCall` (src/runtime/tool-gate.ts),
+ * which the Claude adapter builds from the PreToolUse payload. A corpus of
+ * tool calls a group turn might use to reach `memory/private/`
+ * (tests/helpers/private-memory-corpus.ts) is run through
+ * `privateMemoryGuardHooks` under a set of scenarios (group session, summoned
+ * turn, no bar, unsandboxed group, extra grants, Allow-once grants, the
+ * sandbox withheld four ways, an unresolvable policy), and every result is
  * compared with tests/fixtures/private-memory-gate-golden.json: the hook's
  * output, its log lines and its `noteCall` calls.
  *
- * THE GOLDEN WAS RECORDED FROM THE GUARD AS IT WAS BEFORE THE MOVE (the commit
- * is in the fixture's `recordedAt`). REGENERATING IT IS A REVIEWED ACT: it
- * replaces what the guard is held to with whatever the guard does now. Do it
- * only for a change of behaviour that was meant, on macOS with a
- * case-insensitive volume (the default), and read the fixture's diff:
+ * The golden is what the guard is held to (the commit it was recorded from is
+ * the fixture's `recordedAt`). REGENERATING IT IS A REVIEWED ACT: it replaces
+ * that with whatever the guard does now. Do it only for a change of behaviour
+ * that was meant, on macOS with a case-insensitive volume (the default), and
+ * read the fixture's diff:
  *
  *     UPDATE_GOLDEN=1 npx vitest run tests/private-memory-gate-adversarial.test.ts
  *
@@ -88,10 +88,6 @@ const { groupMemoryDir } = await import("../src/workspace/memory-index.js");
 const UPDATE = process.env.UPDATE_GOLDEN === "1";
 const GOLDEN_FILE = join(dirname(fileURLToPath(import.meta.url)), "fixtures", "private-memory-gate-golden.json");
 
-// ---------------------------------------------------------------------------
-// The fixture tree and the scenarios (tests/helpers/private-memory-fixture.ts)
-// ---------------------------------------------------------------------------
-
 const tree = makeFixtureTree(fx, groupMemoryDir(GROUP));
 const { paths, privateDir: PRIVATE, host: HOST } = tree;
 
@@ -101,10 +97,6 @@ const corpus = buildCorpus(paths);
 
 const SCENARIO_DEPS = { sandboxExecPath: SANDBOX_EXEC_PATH, sandboxShellPath: SANDBOX_SHELL_PATH, mixedAudienceKey: MIXED_AUDIENCE_KEY };
 const SCENARIOS: Scenario[] = buildScenarios(fx, tree, SCENARIO_DEPS);
-
-// ---------------------------------------------------------------------------
-// Normalizing a result
-// ---------------------------------------------------------------------------
 
 /** What every group shell may read, as `SYSTEM_READ_DIRS` (group-fs-policy.ts) spells it. Its own copy: a change there shows up here. */
 const SYSTEM_DIRS = ["/usr", "/bin", "/sbin", "/System", "/Library", "/opt", "/private/etc", "/private/var/db/timezone", "/private/var/select", "/Applications/Xcode.app"];
@@ -223,10 +215,6 @@ function normalizeOutput(out: HookOutput, where: string): unknown {
   };
 }
 
-// ---------------------------------------------------------------------------
-// Running the corpus
-// ---------------------------------------------------------------------------
-
 type Hook = (input: Record<string, unknown>) => Promise<HookOutput>;
 
 const LEVELS = ["info", "warn", "error", "debug"] as const;
@@ -332,10 +320,6 @@ beforeAll(async () => {
   }
   sandboxPresence.reset();
 }, 600_000);
-
-// ---------------------------------------------------------------------------
-// The golden
-// ---------------------------------------------------------------------------
 
 /** JSON with sorted keys, and `undefined` kept apart from a missing key. */
 function stable(value: unknown): string {
@@ -458,7 +442,7 @@ describe.skipIf(UPDATE)("(a) every result equals the golden", () => {
     expectNone(problems, `results in scenario "${s.name}" differ from the golden`);
   });
 
-  // The one place the hook no longer answers as the golden does, and it is
+  // The one place the hook does not answer as the golden does, and it is
   // the adapter's doing, not the guard's: a payload whose `agent_id` or
   // `agent_type` is not a string is refused whole (claudeHookCall throws, the
   // hook entry's `onFailure: "block"` refuses the call), barred turn or not.
@@ -486,16 +470,10 @@ describe.skipIf(UPDATE)("(a) every result equals the golden", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// (b) Invariants that do not come from the golden
-// ---------------------------------------------------------------------------
-
 /**
- * Cases their author tagged as reaching private/ that the guard, AS RECORDED
- * BEFORE THE MOVE, plainly allows: `scenario :: case id`. None. The check
- * below fails on any case that is not in this list (a new hole). The seven
- * `~` file-tool cases on an unsandboxed group's turn that stood here were
- * fixed on main before this golden was recorded.
+ * Cases their author tagged as reaching private/ that the guard plainly
+ * allows: `scenario :: case id`. None. The check below fails on any case that
+ * is not in this list (a new hole).
  */
 const KNOWN_OPEN: readonly string[] = [];
 
@@ -611,10 +589,6 @@ describe("(b) what reaches private/ is never plainly allowed", () => {
     expect(corpus.filter((c) => c.reaches === true).length).toBeGreaterThan(400);
   });
 });
-
-// ---------------------------------------------------------------------------
-// (c) The same corpus as non-Claude tool calls, straight into the gate
-// ---------------------------------------------------------------------------
 
 const str = (v: unknown): string | undefined => (typeof v === "string" ? v : undefined);
 const isRecord = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === "object" && !Array.isArray(v);

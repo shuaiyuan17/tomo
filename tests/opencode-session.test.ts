@@ -251,7 +251,7 @@ describe("prepare", () => {
   });
 
   it("fails a start whose event stream never connects within readyTimeoutMs, closes its host, and starts the host again on the next prepare", async () => {
-    // From the review: prepare() waited for ever on a stream that never attached, and every later build queued behind it.
+    // If this fails, prepare() waits for ever on a stream that never attaches, and every later build queues behind it.
     const host = new FakeOpencodeHost();
     host.models = [MODEL];
     const subscribe = host.events.subscribe;
@@ -1625,7 +1625,7 @@ describe("nothing runs without a turn of Tomo's", () => {
   });
 
   it("a turn sent while the stream is down waits for it, however many tries to subscribe again fail: its prompt goes out once attached", async () => {
-    // From the review: every failed try says `lost` again, and that failed a turn nothing of which had been sent.
+    // If this fails, every failed try to subscribe again reports `lost` and fails a turn nothing of which was sent.
     o.host.endStream();
     await tick();
     o.host.subscribeError = new Error("still down");

@@ -43,8 +43,8 @@ const isFiledFile = (value: unknown): value is WebFiledFile => {
  * The file is rewritten (temp + fsync + rename + directory fsync) on load and
  * after every {@link COMPACT_EVERY} appends.
  */
-export const MAX_JOURNAL_RECEIPTS = 4096;
-export const COMPACT_EVERY = 1000;
+const MAX_JOURNAL_RECEIPTS = 4096;
+const COMPACT_EVERY = 1000;
 
 const TERMINAL: ReadonlySet<RequestState> = new Set(["completed", "failed", "refused", "unknown", "interrupted"]);
 
@@ -99,7 +99,7 @@ function copyPayload(entry: Payload): Payload {
   return out as Payload;
 }
 
-export class JournalUnavailableError extends Error {
+class JournalUnavailableError extends Error {
   constructor(cause: unknown) { super("Web request journal is unreadable"); this.cause = cause; this.name = "JournalUnavailableError"; }
 }
 

@@ -11,7 +11,7 @@ import type { BrokerState, BrokerStateFile, CredentialBackend, PendingRequest } 
 export const CREDENTIAL_REQUEST_TIMEOUT_MS = 5 * 60_000;
 /** Allowance for clock differences when judging a message's send time. */
 const WINDOW_SLACK_MS = 2 * 60_000;
-export const MAX_SECRET_LENGTH = 8192;
+const MAX_SECRET_LENGTH = 8192;
 const MAX_PURPOSE_LENGTH = 200;
 const CANCEL_WORDS = new Set(["cancel", "取消"]);
 /** Where an owner's typed message can carry a value. The web UI's chat never

@@ -15,7 +15,7 @@ export interface MemoryFile { path: string; content: string; modifiedAt: number;
 export interface MemoryScan { files: Array<{ path: string; modifiedAt: number; bytes: number }>; dirs: string[]; truncated: boolean; missing: boolean }
 const MAX_FILE = 256 * 1024;
 /** What {@link MemoryReader.head} reads by default: room for a frontmatter block. */
-export const HEAD_BYTES = 8 * 1024;
+const HEAD_BYTES = 8 * 1024;
 
 /**
  * Read-only, bounded access to the workspace memory tree for the web Study.

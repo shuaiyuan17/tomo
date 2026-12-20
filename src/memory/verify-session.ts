@@ -27,7 +27,7 @@ export const VERIFY_MCP_NAME = "tomo-verify";
 /** One session may take this long before it is stopped (and counts as failed). */
 export const VERIFY_SESSION_TIMEOUT_MS = 20 * 60 * 1000;
 /** Each search is a turn; enough for about 50 changes with a few searches each. */
-export const VERIFY_SESSION_MAX_TURNS = 150;
+const VERIFY_SESSION_MAX_TURNS = 150;
 
 /**
  * How a check session ended without completing. `unavailable` (Claude

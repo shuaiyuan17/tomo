@@ -15,9 +15,9 @@ import type { WebCronJob, WebCronScheduleInput } from "../../src/web/protocol.js
  * and the daemon pins its own, as `schedule_create` does.
  */
 export const SCHEDULE_MODES = ["days", "every", "once", "custom"] as const;
-export type ScheduleMode = (typeof SCHEDULE_MODES)[number];
+type ScheduleMode = (typeof SCHEDULE_MODES)[number];
 export const EVERY_UNITS = ["minutes", "hours", "days"] as const;
-export type EveryUnit = (typeof EVERY_UNITS)[number];
+type EveryUnit = (typeof EVERY_UNITS)[number];
 /** Monday first, as a week is read; cron's numbers (0 is Sunday). */
 export const WEEK = [1, 2, 3, 4, 5, 6, 0] as const;
 

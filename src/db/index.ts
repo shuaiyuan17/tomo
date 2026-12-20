@@ -253,7 +253,7 @@ export class TomoDb {
 }
 
 /** The sidecar files SQLite keeps beside a database in WAL (and rollback) mode. */
-export const DB_SIDECAR_SUFFIXES = ["-wal", "-shm", "-journal"] as const;
+const DB_SIDECAR_SUFFIXES = ["-wal", "-shm", "-journal"] as const;
 
 /** Every path that belongs to the database at `path`. */
 export function dbFamily(path: string): string[] {

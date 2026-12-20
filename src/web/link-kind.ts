@@ -9,7 +9,7 @@ export type AppleMusicLink =
   | { kind: "music"; type: "song"; storefront: string; id: string }
   | { kind: "music"; type: "album"; storefront: string; id: string }
   | { kind: "music"; type: "playlist"; storefront: string; id: string };
-export interface PlaceLink { kind: "place"; provider: "apple" | "google" }
+interface PlaceLink { kind: "place"; provider: "apple" | "google" }
 export type LinkKind = AppleMusicLink | PlaceLink | { kind: "page" };
 
 /** The longest URL a card is made for. */

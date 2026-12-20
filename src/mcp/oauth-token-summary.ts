@@ -7,7 +7,7 @@
 import { isEnoent, readFileBoundedSync } from "../fs-utils.js";
 import { isRecord } from "../is-record.js";
 
-export interface OAuthTokenSummary {
+interface OAuthTokenSummary {
   expiresAt?: number;
   hasRefreshToken: boolean;
   /** The issuer rejected the stored client: only a new sign-in helps. */

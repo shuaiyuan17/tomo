@@ -36,8 +36,8 @@ export interface AgentSpec {
   model: string;
 }
 
-export const AGENT_NAME = "tomo-task";
-export const ENVIRONMENT_NAME = "tomo-tasks";
+const AGENT_NAME = "tomo-task";
+const ENVIRONMENT_NAME = "tomo-tasks";
 
 /**
  * The agent's tools: the built-in toolset (bash, files, web) plus the task_*
@@ -45,7 +45,7 @@ export const ENVIRONMENT_NAME = "tomo-tasks";
  * away with the session, so there is nothing a call could take that the
  * brief did not already hand over; an ask would only stall an unattended run.
  */
-export function agentParams(spec: AgentSpec) {
+function agentParams(spec: AgentSpec) {
   return {
     name: AGENT_NAME,
     description: "A long-running Tomo task (a sub-session) in a cloud sandbox.",

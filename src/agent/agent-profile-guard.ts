@@ -180,7 +180,7 @@ function shellCommandOf(call: ToolCall): string | undefined {
  * ones. Everything else is a write rule and only the write tools and the
  * shell reach it.
  */
-export function agentProfileCallDenial(profile: AgentProfile, call: ToolCall, cwd: string): string | null {
+function agentProfileCallDenial(profile: AgentProfile, call: ToolCall, cwd: string): string | null {
   const secret = secretMentionDenial(profile, call, cwd);
   if (secret) return secret;
 

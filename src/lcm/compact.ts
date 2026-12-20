@@ -134,7 +134,7 @@ export interface CompactResult {
 }
 
 /** A summary block a rebuild replaced, as reported to the caller. */
-export interface ReplacedBlock {
+interface ReplacedBlock {
   blockTag: string;
   /** Length (characters) of the replaced block's summary text. */
   length: number;

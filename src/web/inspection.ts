@@ -21,13 +21,13 @@ import { webSessionId } from "./owner.js";
  * and confirmation does not invalidate the confirmation, while any edit to
  * the job itself does.
  */
-export function cronRevision(job: CronJob): string {
+function cronRevision(job: CronJob): string {
   const { id, name, schedule, message, sessionKey, enabled, deleteAfterRun } = job;
   return createHash("sha256").update(JSON.stringify({ id, name, schedule, message, sessionKey, enabled, deleteAfterRun })).digest("hex");
 }
 
 /** What the Study shows of a job: its intent and run state, never internal bookkeeping. */
-export function webCronJob(job: CronJob): WebCronJob {
+function webCronJob(job: CronJob): WebCronJob {
   return { revision: cronRevision(job), id: job.id, name: job.name, enabled: job.enabled, schedule: job.schedule, scheduleLabel: formatSchedule(job.schedule),
     message: job.message, sessionKey: job.sessionKey, sessionId: webSessionId(job.sessionKey), deleteAfterRun: job.deleteAfterRun, createdAt: job.createdAt,
     nextRunAt: job.nextRunAt, lastRunAt: job.lastRunAt, lastStatus: job.lastStatus, interruptedAt: job.interruptedAt ?? null };

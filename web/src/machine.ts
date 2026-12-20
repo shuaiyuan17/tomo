@@ -7,7 +7,7 @@ import { formatNumber, formatUnit, formatUnitPair } from "./i18n/format.js";
 export const BUSY_PERCENT = 90;
 export const FULL_PERCENT = 90;
 /** Rows shown of the busiest processes. */
-export const SHOWN_PROCESSES = 10;
+const SHOWN_PROCESSES = 10;
 
 /** 0–100 → "37%"; a small one keeps a decimal ("0.4%"). */
 export function percent(value: number): string {

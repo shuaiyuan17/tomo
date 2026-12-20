@@ -11,7 +11,6 @@ import { Text } from "./markdown.js";
 import { PullRequestRow } from "./pull-requests.js";
 import { ModelBadge } from "./model-badge.js";
 import { IdPill } from "./id-pill.js";
-export { IdPill };
 import { useAgentName } from "./agent-name.js";
 import { useToggleHeight } from "./motion.js";
 import { RAIL_SCROLL, useScrollbarInPadding } from "./rail-scroll.js";

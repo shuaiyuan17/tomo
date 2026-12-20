@@ -11,7 +11,7 @@ import { getSdkSessionPath } from "../sessions/index.js";
  * `[Compacted section — N events summarized]` with no tag, then a blank line,
  * then the summary.
  */
-export function summaryHeader(eventCount: number, blockTag?: string): string {
+function summaryHeader(eventCount: number, blockTag?: string): string {
   return blockTag
     ? `[${blockTag} — ${eventCount} events summarized]`
     : `[Compacted section — ${eventCount} events summarized]`;
@@ -28,7 +28,7 @@ export function summaryEventText(summary: string, eventCount: number, blockTag?:
  * `event` may be singular. Only the header's start is matched; what follows
  * it does not matter.
  */
-export function summarizedEventCount(content: string): number | undefined {
+function summarizedEventCount(content: string): number | undefined {
   const match = content.match(/^\[(?:[^\]]+? — )?(\d+) events? summarized\]/);
   return match ? parseInt(match[1], 10) : undefined;
 }

@@ -49,7 +49,7 @@ export type PolicyMoveChange =
   /** Its folder list goes, with the Always allow records in it: it reaches every folder, until it is narrowed. */
   | { kind: "folderList" };
 
-export interface PolicyMove {
+interface PolicyMove {
   entry: GroupPolicyEntry;
   changes: PolicyMoveChange[];
   /** Names this very proposal: it depends on the disk too, which `rev` does not cover. */

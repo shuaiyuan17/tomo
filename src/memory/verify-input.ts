@@ -137,7 +137,7 @@ export interface VerifySelection {
 }
 
 /** The cutoff before which an unverified row is given up on. */
-export function verifyAgeCutoff(now: number, days = VERIFY_MAX_AGE_DAYS): number {
+function verifyAgeCutoff(now: number, days = VERIFY_MAX_AGE_DAYS): number {
   return now - days * DAY_MS;
 }
 

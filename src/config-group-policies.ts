@@ -47,7 +47,7 @@ export function isWholeGroupKey(key: string): boolean {
   return !/(:|;)$/.test(key);
 }
 
-export const groupPoliciesSchema = z.record(
+const groupPoliciesSchema = z.record(
   z.string().refine(isWholeGroupKey, "must be a group session key (telegram:-100…, imessage:any;+;…)"),
   groupPolicyEntrySchema,
 );

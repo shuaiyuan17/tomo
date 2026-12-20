@@ -21,7 +21,7 @@ import { TERMINAL_STATUSES, type SubsessionRecord } from "./types.js";
  */
 export const PROMPT_CACHE_TTL_MS = 60 * 60_000;
 /** A task whose idle reminder is due but could not be given yet (it was busy) is looked at again this soon. */
-export const IDLE_RECHECK_MS = 60_000;
+const IDLE_RECHECK_MS = 60_000;
 /** How much of a task's checkpoint (or last step) the idle reminder quotes. */
 const IDLE_NOTE_EXCERPT = 600;
 

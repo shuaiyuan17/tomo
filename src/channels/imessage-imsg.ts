@@ -44,7 +44,7 @@ const MULTIPART_TIMEOUT_MS = 40_000;
  * selector, so a handle must first be resolved to a known GUID or the op
  * degraded. A handle is anything without the GUID's `;` separators.
  */
-export function isImsgChatGuid(chatId: string): boolean {
+function isImsgChatGuid(chatId: string): boolean {
   return chatId.includes(";");
 }
 

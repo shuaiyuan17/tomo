@@ -25,7 +25,7 @@ function formatter(timeZone: string): Intl.DateTimeFormat {
 }
 
 /** The zone's offset from UTC at `ts`, in ms (local = ts + offset). */
-export function zoneOffsetMs(ts: number, timeZone: string): number {
+function zoneOffsetMs(ts: number, timeZone: string): number {
   const parts: Record<string, number> = {};
   for (const part of formatter(timeZone).formatToParts(new Date(ts))) {
     if (part.type !== "literal") parts[part.type] = Number(part.value);
@@ -80,7 +80,7 @@ export function localParts(ts: number, timeZone: string): LocalParts {
   return { date: `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())}`, hour: d.getUTCHours() };
 }
 
-export const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 /** Is `date` a real `YYYY-MM-DD` calendar date? */
 export function isCalendarDate(date: string): boolean {

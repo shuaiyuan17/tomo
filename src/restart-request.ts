@@ -6,7 +6,7 @@ import { defaultRuntimePaths } from "./runtime-paths.js";
 import { TOMO_SESSION_KEY_ENV } from "./restart-reason.js";
 import { childEnv } from "./child-env.js";
 
-export const RESTART_REQUEST_MARKER = "TOMO_RESTART_REQUEST:";
+const RESTART_REQUEST_MARKER = "TOMO_RESTART_REQUEST:";
 const REQUEST_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const DEFAULT_REQUEST_DIR = join(dirname(defaultRuntimePaths.restartReasonFile), "restart-requests");
 
@@ -30,7 +30,7 @@ const DEFAULT_REQUEST_DIR = join(dirname(defaultRuntimePaths.restartReasonFile),
 export const RESTART_REQUEST_TTL_MS = 10 * 60 * 1000;
 
 /** Why a request file was thrown away. Surfaced so callers can log it. */
-export type RestartRequestDiscardDetail =
+type RestartRequestDiscardDetail =
   | { reason: "expired"; request: RestartRequest }
   | { reason: "malformed" }
   /** Filed by a session of a daemon that is no longer this process. */
@@ -339,7 +339,7 @@ export function formatRestartRequestResult(request: RestartRequest): string {
  * request would otherwise start a real detached `<runner> restart` process.
  * A test that exercises the launch mocks `spawn` and unsets it.
  */
-export const RESTART_HELPER_ENV = "TOMO_RESTART_HELPER";
+const RESTART_HELPER_ENV = "TOMO_RESTART_HELPER";
 
 export function restartHelperDisabled(env: NodeJS.ProcessEnv = process.env): boolean {
   return env[RESTART_HELPER_ENV]?.trim().toLowerCase() === "off";

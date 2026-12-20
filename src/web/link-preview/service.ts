@@ -18,7 +18,7 @@ import { LinkFetchError, safeFetch, type SafeFetchOptions, type SafeFetchResult 
  */
 
 /** A page's head is read to here at most. */
-export const PAGE_MAX_BYTES = 512 * 1024;
+const PAGE_MAX_BYTES = 512 * 1024;
 const JSON_MAX_BYTES = 256 * 1024;
 const PREVIEW_TTL_MS = 24 * 3_600_000;
 const FAILURE_TTL_MS = 10 * 60_000;
@@ -34,8 +34,8 @@ const TILE_TTL_MS = 7 * 24 * 3_600_000;
 const CONCURRENT = 4;
 const QUEUE_MAX = 64;
 
-export const TILE_ZOOM_MIN = 2;
-export const TILE_ZOOM_MAX = 18;
+const TILE_ZOOM_MIN = 2;
+const TILE_ZOOM_MAX = 18;
 
 type Fetch = (url: string, options: SafeFetchOptions) => Promise<SafeFetchResult>;
 export interface LinkPreviewOptions {
@@ -263,4 +263,3 @@ function dropEmpty<const T extends object>(value: T): T {
   return Object.fromEntries(Object.entries(value).filter(([, v]) => v !== undefined && v !== "")) as T;
 }
 
-export { applePlace, googlePlace } from "./places.js";

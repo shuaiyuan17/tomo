@@ -17,7 +17,7 @@ export const WEB_TEST_TOKEN = "tomo_web_" + "a".repeat(64);
 export const API_HEADERS = { "x-tomo-request": "1", "sec-fetch-site": "same-origin" } as const;
 
 export type Headers = Record<string, string | undefined>;
-export interface WebResponse { status: number; text: string; headers: IncomingMessage["headers"]; json<T = Record<string, unknown>>(): T }
+interface WebResponse { status: number; text: string; headers: IncomingMessage["headers"]; json<T = Record<string, unknown>>(): T }
 
 export interface WebService {
   service: Awaited<ReturnType<typeof startWebHttp>>;

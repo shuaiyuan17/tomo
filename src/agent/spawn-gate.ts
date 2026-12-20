@@ -86,7 +86,7 @@ export function spawnGateEnabled(pct: number): boolean {
  * (src/i18n/AGENTS.md: text for the model is not translated); the model relays
  * it in the conversation's language.
  */
-export function spawnGateMessage(pct: number, lcmManaged = true): string {
+function spawnGateMessage(pct: number, lcmManaged = true): string {
   const first = lcmManaged
     ? "compact first (lcm compact / daily rollup), then start new background agents"
     : "no new background agents until this session is compacted";

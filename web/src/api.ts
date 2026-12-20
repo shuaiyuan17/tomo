@@ -103,7 +103,7 @@ export interface StreamHandlers {
  * this is dead even if no error says so (iOS drops a suspended page's
  * sockets without telling the reader), and is given up for a reconnect.
  */
-export const STREAM_IDLE_MS = 45_000;
+const STREAM_IDLE_MS = 45_000;
 export async function stream(cursor: string, signal: AbortSignal, handlers: StreamHandlers, idleMs = STREAM_IDLE_MS): Promise<void> {
   const response = await fetch(`/api/v1/events?cursor=${encodeURIComponent(cursor)}`, {
     signal, credentials: "same-origin", headers: { "x-tomo-request": "1" },

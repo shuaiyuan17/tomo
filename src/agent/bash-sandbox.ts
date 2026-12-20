@@ -357,7 +357,7 @@ export function shellSingleQuote(s: string): string {
  * TMPDIR), describe the terminal and locale, or scope Tomo's own CLI to the
  * session (`TOMO_SESSION_KEY`, `TOMO_DAEMON_PID` — identifiers, not secrets).
  */
-export const SANDBOX_ENV_ALLOWLIST: readonly string[] = [
+const SANDBOX_ENV_ALLOWLIST: readonly string[] = [
   "PATH", "HOME", "USER", "LOGNAME", "SHELL", "TMPDIR", "TERM", "COLORTERM",
   "LANG", "LC_ALL", "LC_CTYPE", "LC_COLLATE", "LC_MESSAGES", "LC_MONETARY", "LC_NUMERIC", "LC_TIME",
   "TZ", "TOMO_SESSION_KEY", "TOMO_DAEMON_PID",

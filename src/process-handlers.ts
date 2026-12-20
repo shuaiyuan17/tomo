@@ -15,7 +15,7 @@ export const REJECTION_LOG_BURST = 5;
 export const REJECTION_LOG_WINDOW_MS = 60_000;
 
 /** The two pino levels these handlers use. Structural, so `log` satisfies it. */
-export interface ErrorLogger {
+interface ErrorLogger {
   error: (obj: Record<string, unknown>, msg: string) => void;
   fatal: (obj: Record<string, unknown>, msg: string) => void;
 }
@@ -115,7 +115,7 @@ export function installBootstrapErrorHandlers(): () => void {
  * release among them): run each one now, each on its own, so a second throw
  * cannot stop the rest. They are idempotent cleanups.
  */
-export function forceExitProcess(code: number): void {
+function forceExitProcess(code: number): void {
   for (const listener of process.listeners("exit")) {
     try { (listener as (code: number) => void).call(process, code); } catch { /* keep going */ }
   }

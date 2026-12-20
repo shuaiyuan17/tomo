@@ -11,7 +11,7 @@ import { windowCanvasSize } from "./sky-canvas.js";
  * scaled contents, then whatever rests on it.
  */
 
-export interface MeshEntry { material: MeshStandardMaterial; base: Color }
+interface MeshEntry { material: MeshStandardMaterial; base: Color }
 type Weight = "show" | "glow" | "tint" | "bob" | "spin" | "swing" | "pulse";
 export interface PartRuntime {
   node: LayoutNode;
@@ -28,7 +28,7 @@ export interface PartRuntime {
 /** A sign with nothing to say (its values are all empty) is not drawn. */
 export interface SignRuntime { node: LayoutNode; canvas: HTMLCanvasElement; texture: { needsUpdate: boolean }; panel: Object3D | null; text: string | null; color: string; background: string }
 /** A window's sky: redrawn by the stage when the sky changes, and while its weather moves. */
-export interface WindowRuntime { canvas: HTMLCanvasElement; texture: { needsUpdate: boolean } }
+interface WindowRuntime { canvas: HTMLCanvasElement; texture: { needsUpdate: boolean } }
 export interface Built { root: Object3D; parts: PartRuntime[]; signs: SignRuntime[]; windows: WindowRuntime[]; owned: Array<{ dispose(): void }> }
 
 const RAD = Math.PI / 180;

@@ -53,7 +53,7 @@ import { sessionToolGates } from "./tool-gates.js";
 import { resolveGroupPolicy } from "../permissions/group-policy.js";
 
 /** Tomo's records of how it manages each OpenCode conversation's context (runtime/opencode/context-store.ts). Created on the first write. */
-export function opencodeContextDir(tomoHome: string): string {
+function opencodeContextDir(tomoHome: string): string {
   return join(opencodeDataDir(tomoHome), "context");
 }
 
@@ -66,7 +66,7 @@ export function opencodeContextDir(tomoHome: string): string {
 export const OWNER_BUILTIN_TOOLS = ["shell", "read", "write", "edit", "patch", "glob", "grep", "webfetch", "websearch"] as const;
 
 /** What the owner is shown when a turn could not run because the runtime is not there. */
-export function opencodeUnavailableMessage(status: Exclude<OpencodeRuntimeStatus, { state: "installed" }>): string {
+function opencodeUnavailableMessage(status: Exclude<OpencodeRuntimeStatus, { state: "installed" }>): string {
   const what = status.state === "missing"
     ? "the OpenCode runtime is not installed"
     : status.state === "outdated"
@@ -76,7 +76,7 @@ export function opencodeUnavailableMessage(status: Exclude<OpencodeRuntimeStatus
 }
 
 /** What the owner is shown when the runtime is installed but this daemon did not load it when it started. */
-export function opencodeNotLoadedMessage(failure: string | undefined): string {
+function opencodeNotLoadedMessage(failure: string | undefined): string {
   const why = failure === undefined ? "it was installed, or switched on, after that" : `it did not load: ${failure}`;
   return `This conversation is set to a model that runs on OpenCode, and the OpenCode runtime was not loaded when Tomo started (${why}). Nothing was run. Restart Tomo (\`tomo restart\`) and try again, or switch back with /model <a Claude model>.`;
 }

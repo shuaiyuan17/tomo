@@ -18,7 +18,7 @@ import { withoutDaemonOwnedEnv } from "../child-env.js";
  * production `~/.tomo/logs/tomo.log` — a second writer the log rotation would
  * otherwise have to share the file with.
  */
-export const DAEMON_ONLY_ENV = ["TOMO_LOG_FILE"] as const;
+const DAEMON_ONLY_ENV = ["TOMO_LOG_FILE"] as const;
 
 export function withoutDaemonOnlyEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   for (const name of DAEMON_ONLY_ENV) delete env[name];

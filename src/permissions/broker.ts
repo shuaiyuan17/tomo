@@ -58,10 +58,10 @@ import { isGroupSessionKey, normalizeImessageHandle } from "../sessions/keys.js"
 
 export type PermissionAccess = "read" | "write";
 export type PermissionDecision = "once" | "always" | "deny";
-export type PermissionOutcome = "allowed_once" | "allowed_always" | "denied" | "timed_out";
+type PermissionOutcome = "allowed_once" | "allowed_always" | "denied" | "timed_out";
 export type DecisionChannel = "web" | "imessage" | "telegram";
 
-export const PERMISSION_REQUEST_TIMEOUT_MS = 5 * 60_000;
+const PERMISSION_REQUEST_TIMEOUT_MS = 5 * 60_000;
 export const MAX_REASON_LENGTH = 300;
 /** Longer than this, an action is not put to the owner at all. (A chat message shows only its start; the web card has it whole.) */
 const MAX_SUMMARY_LENGTH = 2_500;
@@ -92,7 +92,7 @@ const CHAT_CHANNELS: readonly string[] = ["imessage", "telegram"];
 /** How long a reply waits for a request still being posted to its chat. */
 const POST_WAIT_MS = 5_000;
 /** How many requests one group may have open at once. */
-export const MAX_OPEN_PER_GROUP = 3;
+const MAX_OPEN_PER_GROUP = 3;
 /** Unambiguous letters and digits: no I/O/0/1, so a code reads back right. */
 const CODE_LETTERS = "ABCDEFGHJKLMNPQRSTUVWXYZ";
 const CODE_DIGITS = "23456789";
@@ -298,7 +298,7 @@ export function permissionLedgerPath(tomoHome: string): string {
  * resolved the way the kernel sees it (a missing tail is kept). Null when it
  * cannot be: a `..` segment, a dangling link, a loop.
  */
-export function resolveRequestedPath(p: string, workspaceDir: string): string | null {
+function resolveRequestedPath(p: string, workspaceDir: string): string | null {
   const trimmed = p.trim();
   if (!trimmed || trimmed.includes("\0")) return null;
   const expanded = expandTilde(trimmed);

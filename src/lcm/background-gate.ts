@@ -16,7 +16,7 @@
  * (agent/compact-reservations.ts). The next nudge tries again.
  */
 
-export type CompactRefusalReason =
+type CompactRefusalReason =
   | "background-tasks"
   | "awaiting-task-report"
   | "backgrounding"

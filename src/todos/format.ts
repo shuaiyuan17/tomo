@@ -13,7 +13,7 @@ export function canSeeTodo(item: Pick<TodoItem, "session">, callerKey?: string):
 }
 
 /** `2026-11-20`, in the process's local time. */
-export function shortDate(iso: string): string {
+function shortDate(iso: string): string {
   const d = new Date(iso);
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
@@ -61,7 +61,7 @@ export function formatDue(due: TodoItem[], options: { now: number; max: number; 
 }
 
 /** Items the default `/todo` shows from Tomo's own list. */
-export const TODO_LIST_MINE_LIMIT = 10;
+const TODO_LIST_MINE_LIMIT = 10;
 
 /**
  * The `/todo` reply: plain text (iMessage shows markdown raw). What waits on

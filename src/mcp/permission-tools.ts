@@ -6,7 +6,7 @@ import { MAX_REASON_LENGTH, type PermissionBroker } from "../permissions/broker.
 export const PERMISSION_TOOL_NAMES = ["request_permission"] as const;
 
 /** Who the turn in flight asks for: one group, or why it cannot ask. */
-export type PermissionScope = { groupKey: string } | { refusal: string };
+type PermissionScope = { groupKey: string } | { refusal: string };
 
 export interface PermissionToolDeps {
   broker: PermissionBroker;

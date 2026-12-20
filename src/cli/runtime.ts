@@ -23,10 +23,10 @@ async function load() {
 }
 
 /** Said before the download: what is about to land on disk. */
-export const OPENCODE_INSTALL_NOTE = "About 360 MB, installed only because you asked. The pinned tree includes a prebuilt library with LGPL-licensed FFmpeg code (from @opentui/core), and `npm audit` reports advisories in it.";
+const OPENCODE_INSTALL_NOTE = "About 360 MB, installed only because you asked. The pinned tree includes a prebuilt library with LGPL-licensed FFmpeg code (from @opentui/core), and `npm audit` reports advisories in it.";
 
 /** One line for a status, shared with `tomo doctor`'s wording. */
-export function describeRuntimeStatus(status: import("../runtime/opencode/install.js").OpencodeRuntimeStatus): string {
+function describeRuntimeStatus(status: import("../runtime/opencode/install.js").OpencodeRuntimeStatus): string {
   switch (status.state) {
     case "installed": return `installed (@opencode/sdk ${status.version}) in ${status.dir}`;
     case "missing": return `not installed (this Tomo uses @opencode/sdk ${status.pinned})`;

@@ -47,13 +47,13 @@ export function runTailscaleInteractive(command: string, args: string[]): Promis
   });
 }
 
-export type TailscaleCli =
+type TailscaleCli =
   | { kind: "ok"; command: string; statusJson: string }
   | { kind: "missing" }
   | { kind: "failed" };
 
 /** The first place whose `tailscale status --json` answers with JSON. */
-export async function findTailscale(run: TailscaleRunner = runTailscaleQuietly, commands: readonly string[] = tailscaleCommands()): Promise<TailscaleCli> {
+async function findTailscale(run: TailscaleRunner = runTailscaleQuietly, commands: readonly string[] = tailscaleCommands()): Promise<TailscaleCli> {
   let ran = false;
   for (const command of commands) {
     try {
@@ -143,7 +143,7 @@ export function proxyIsPort(proxy: string | null, port: number): boolean {
   }
 }
 
-export async function readServeRoute(command: string, host: string, run: TailscaleRunner = runTailscaleQuietly): Promise<ServeRoute> {
+async function readServeRoute(command: string, host: string, run: TailscaleRunner = runTailscaleQuietly): Promise<ServeRoute> {
   return serveRouteFor(await run(command, ["serve", "status", "--json"]), host);
 }
 

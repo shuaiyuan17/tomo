@@ -56,7 +56,7 @@ import { ContextStoreError, EMPTY_CONTEXT, type ContextState, type OpencodeConte
 import { conversationView, idBefore, turnMessageId, newestId, prunable, renderView, selectForcedStretch, summaryInput, withBlock, withPruneMark, ContextViewError, INSTRUCTION_CARRY_CHARS, type DroppedInstructions } from "./context-view.js";
 
 /** When each stored message of a conversation was created: what `sessions.context` answers, as far as it is read here. */
-export type StoredMessages = ReadonlyArray<{ id?: unknown; time?: { created?: unknown } }>;
+type StoredMessages = ReadonlyArray<{ id?: unknown; time?: { created?: unknown } }>;
 
 export interface OpencodeContextDeps {
   store: OpencodeContextStore;
@@ -99,7 +99,7 @@ export interface PruneOutcome {
   dryRun: boolean;
 }
 
-export interface ForceCompactStepReport {
+interface ForceCompactStepReport {
   from: string;
   to: string;
   events: number;

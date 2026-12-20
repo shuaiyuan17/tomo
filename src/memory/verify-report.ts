@@ -13,7 +13,7 @@ import { MEMORY_CHECK_LENSES, removedSomething, type MemoryCheckFinding, type Me
 import { applicableLenses, verifyRowFile, type VerifyRow } from "./verify-input.js";
 
 /** One lens's verdict on an entry, as `report_checks` takes it. */
-export interface ReportedVerdict {
+interface ReportedVerdict {
   verdict: MemoryCheckVerdict;
   reason?: string;
   evidence?: string;

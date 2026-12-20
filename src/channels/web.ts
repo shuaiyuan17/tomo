@@ -47,7 +47,7 @@ export const MODEL_RETRY_DELAYS_MS = [1_000, 3_000, 10_000];
 export const OWNER_KEY_CHECK_MS = 1_000;
 /** Interrupted requests the owner has not dealt with; past this, new browser
  *  messages are refused (503 interrupted_backlog) rather than dropping any. */
-export const MAX_INTERRUPTED_BACKLOG = 64;
+const MAX_INTERRUPTED_BACKLOG = 64;
 /** Snapshot bytes left for reply blocks and pending request text after the receipts envelope and the task panel. */
 const SNAPSHOT_MAILBOX_BYTES = MAX_BUFFER_BYTES - 64 * 1024 - MAX_SNAPSHOT_TASK_BYTES;
 /** Tomo's reactions on web messages kept (and shipped in the snapshot): the most recent ones. */

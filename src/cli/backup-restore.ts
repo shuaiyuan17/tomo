@@ -172,7 +172,7 @@ function occupancy(dest: string): RecoveryHint["occupiedBy"] {
  * file), so it is built as a floor: the logical size is taken wherever it
  * exceeds the block count, never the other way round.
  */
-export function measureTree(path: string, leaveOut: readonly string[] = []): { entries: number; bytes: number; allocated: number } {
+function measureTree(path: string, leaveOut: readonly string[] = []): { entries: number; bytes: number; allocated: number } {
   const st = lstatSync(path);
   if (!st.isDirectory()) return { entries: 1, bytes: st.size, allocated: allocatedSize(st) };
 
@@ -232,7 +232,7 @@ function allocatedSize(st: Stats): number {
  * it happened. An aggregate count-and-total, which this replaces, could not
  * tell one missing empty directory from one extra one.
  */
-export function manifestTree(root: string, leaveOut: readonly string[] = []): string[] {
+function manifestTree(root: string, leaveOut: readonly string[] = []): string[] {
   const out: string[] = [];
   const walk = (path: string, rel: string): void => {
     if (rel !== "" && !rel.includes("/") && leaveOut.includes(rel)) return;
@@ -258,7 +258,7 @@ export function manifestTree(root: string, leaveOut: readonly string[] = []): st
 }
 
 /** The first entry on which two manifests disagree, worded for a message. */
-export function firstDifference(want: string[], got: string[]): string | null {
+function firstDifference(want: string[], got: string[]): string | null {
   const describe = (line: string | undefined): string => {
     if (line === undefined) return "nothing";
     const [rel, kind, extra] = line.split("\t");

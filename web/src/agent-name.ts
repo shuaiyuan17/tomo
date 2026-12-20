@@ -6,7 +6,7 @@ import { createContext, useContext } from "react";
  * daemon. The product itself — the tomo. mark, the page title, the favicon,
  * "restart Tomo" — keeps its own name.
  */
-export const DEFAULT_AGENT_NAME = "Tomo";
+const DEFAULT_AGENT_NAME = "Tomo";
 export function agentNameOf(value: string | undefined | null): string {
   const name = value?.trim();
   return name ? name : DEFAULT_AGENT_NAME;

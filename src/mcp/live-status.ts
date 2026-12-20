@@ -18,7 +18,7 @@ export interface McpConnection {
 const STATES: ReadonlySet<string> = new Set<McpConnectionState>(MCP_CONNECTION_STATES);
 
 const TOOL_NAME_RE = /^[A-Za-z0-9._:@-]{1,128}$/;
-export const MAX_MCP_ERROR_CHARS = 240;
+const MAX_MCP_ERROR_CHARS = 240;
 /**
  * What a status read keeps of an error before the daemon scrubs the
  * configured values out of it and cuts it to MAX_MCP_ERROR_CHARS
@@ -26,7 +26,7 @@ export const MAX_MCP_ERROR_CHARS = 240;
  * before that scrub could recognise it.
  */
 const MAX_MCP_RAW_ERROR_CHARS = 4000;
-export const MAX_MCP_TOOLS = 100;
+const MAX_MCP_TOOLS = 100;
 export const MAX_MCP_TOOL_DESCRIPTION_CHARS = 200;
 
 /** One line, at most `max` characters. */

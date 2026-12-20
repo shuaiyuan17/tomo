@@ -36,7 +36,7 @@ const MCP_RESTART_ERROR: Record<string, string> = {
 const badge = "rounded-md text-[11px] font-normal tracking-[0.02em]";
 
 /** `plugin:<plugin>:<server>` → its parts; null for any other name. */
-export function pluginServer(name: string): { plugin: string; server: string } | null {
+function pluginServer(name: string): { plugin: string; server: string } | null {
   const match = /^plugin:([^:]+):(.+)$/.exec(name);
   return match ? { plugin: match[1]!, server: match[2]! } : null;
 }
@@ -127,7 +127,7 @@ const MCP_PASTE_RESULT: Record<WebMcpLoginCompleteResult["status"], MessageKey> 
  * another device pastes the address it ended on. `onStarted` lets the card
  * look again until the server is signed in.
  */
-export function McpSignIn({ server, mutator, onStarted }: { server: string; mutator: Mutator; onStarted: () => void }) {
+function McpSignIn({ server, mutator, onStarted }: { server: string; mutator: Mutator; onStarted: () => void }) {
   const { t } = useTranslation(["study", "common"]);
   const [busy, setBusy] = useState(false);
   const [url, setUrl] = useState<string | null>(null);

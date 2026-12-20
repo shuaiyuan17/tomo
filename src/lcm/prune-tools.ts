@@ -35,7 +35,7 @@ export interface PruneToolsRequest {
   archivePath?: string;
 }
 
-export interface PrunedEntry {
+interface PrunedEntry {
   category: "tool" | "image";
   tool?: string;
   mediaType?: string;

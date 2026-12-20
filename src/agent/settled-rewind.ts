@@ -37,7 +37,7 @@ function fileVersion(path: string): { version: string; mtimeMs: number } {
  * modification — so a transcript that went quiet long ago costs no wait.
  * Resolves false if it was still changing at `maxWaitMs`.
  */
-export async function waitForQuietFile(path: string, quietMs: number, maxWaitMs: number, pollMs: number, signal?: AbortSignal): Promise<boolean> {
+async function waitForQuietFile(path: string, quietMs: number, maxWaitMs: number, pollMs: number, signal?: AbortSignal): Promise<boolean> {
   const deadline = Date.now() + maxWaitMs;
   const initial = fileVersion(path);
   let version = initial.version;

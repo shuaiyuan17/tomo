@@ -23,7 +23,7 @@ import { card, meta, Status, type Mutator } from "./study-ui.js";
  * page loaded.
  */
 
-export const PERSONA_ORDER = ["SOUL.md", "AGENT.md", "IDENTITY.md", "CONTINUITY.md"] as const satisfies readonly WebPersonaName[];
+const PERSONA_ORDER = ["SOUL.md", "AGENT.md", "IDENTITY.md", "CONTINUITY.md"] as const satisfies readonly WebPersonaName[];
 export const isPersonaFile = (name: string): name is WebPersonaName => (PERSONA_ORDER as readonly string[]).includes(name);
 
 const ROLE = { "SOUL.md": "soul", "AGENT.md": "agent", "IDENTITY.md": "identity", "CONTINUITY.md": "continuity" } as const satisfies Record<WebPersonaName, string>;

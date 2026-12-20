@@ -127,7 +127,7 @@ export interface WatchSessionInfo {
   totalQueries: number;
 }
 
-export interface WatchCronJobInfo {
+interface WatchCronJobInfo {
   id: string;
   name: string;
   enabled: boolean;

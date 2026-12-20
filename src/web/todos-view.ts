@@ -9,9 +9,9 @@ import { MAX_WEB_TODO_RESOLUTIONS, WebError, type WebTodoItem, type WebTodoResol
 import { isEnoent } from "../fs-utils.js";
 
 /** `todos.json` holds a few dozen one-line items; anything larger is not read. */
-export const MAX_TODO_FILE_BYTES = 1024 * 1024;
+const MAX_TODO_FILE_BYTES = 1024 * 1024;
 /** How much of the end of `done.ndjson` is read: a few hundred records, far more than the 20 shown. */
-export const TODO_DONE_TAIL_BYTES = 256 * 1024;
+const TODO_DONE_TAIL_BYTES = 256 * 1024;
 
 export interface WebTodosOptions {
   /** The todo store directory (`<tomoHome>/data/todos`). */

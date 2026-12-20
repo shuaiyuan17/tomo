@@ -20,7 +20,7 @@ const ERROR_KINDS: ReadonlySet<string> = new Set<SdkErrorKind>([
   "cloud_credential_error", "unknown",
 ]);
 
-export type RateLimitStatus = "allowed" | "allowed_warning" | "rejected";
+type RateLimitStatus = "allowed" | "allowed_warning" | "rejected";
 
 export type SdkSignal =
   /** The API call failed and the CLI is waiting to try again. */

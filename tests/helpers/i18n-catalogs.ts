@@ -1,7 +1,7 @@
 import { baseKey, flattenCatalog, isOptionalPluralForm, placeholdersOf } from "../../src/i18n/catalog.js";
 import { findUsedKeys, isDynamic, type Source } from "./i18n-ast.js";
 
-export { readSources, type Source } from "./i18n-ast.js";
+export { readSources } from "./i18n-ast.js";
 
 /** One app's catalogs and the source that uses them. */
 export interface CatalogSet {

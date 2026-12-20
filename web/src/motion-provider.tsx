@@ -14,7 +14,7 @@ import { motionLoaded } from "./motion.js";
 const loadFeatures = chunk(() => import("./motion-features.js").then((m) => { motionLoaded(); return m.domLayout; }));
 
 /** With `prefers-reduced-motion: reduce`, every Motion animation (springs, fades, exits, imperative `animate()`) completes at once, as CSS ones do. */
-export function syncReducedMotion(): () => void {
+function syncReducedMotion(): () => void {
   const query = typeof window !== "undefined" ? window.matchMedia?.("(prefers-reduced-motion: reduce)") : undefined;
   if (!query) return () => {};
   const apply = () => { MotionGlobalConfig.instantAnimations = query.matches; };

@@ -39,7 +39,7 @@ import { PromptRetirement, TASK_REPORT_WAIT_MS } from "./prompt-retirement.js";
 import { SessionLinkStore } from "./session-link-store.js";
 import { SessionSkills } from "./session-skills.js";
 
-export type { ForceCompactHold, LiveSessionManagerDeps, OpencodeSessionDeps, OpencodeSessionHooks, OpencodeSessionRequest, PromptContextTicket, PromptVariantNeed } from "./live-session-manager-deps.js";
+export type { ForceCompactHold, LiveSessionManagerDeps, OpencodeSessionDeps, OpencodeSessionHooks, PromptContextTicket, PromptVariantNeed } from "./live-session-manager-deps.js";
 import type { ForceCompactHold, LiveSessionManagerDeps } from "./live-session-manager-deps.js";
 
 export { PROMPT_RETIRE_BACKGROUND_WAIT_MS, TASK_REPORT_WAIT_MS } from "./prompt-retirement.js";
@@ -58,9 +58,9 @@ export const PROMPT_VARIANT_SWITCH_WAIT_MS = 5 * 60_000;
 export const PROMPT_VARIANT_SWITCH_POLL_MS = 1_000;
 
 /** Upper bound on how long /rewind waits for a stopped session to wind down. */
-export const REWIND_SUSPEND_TIMEOUT_MS = 10_000;
+const REWIND_SUSPEND_TIMEOUT_MS = 10_000;
 /** How long a forced compaction lets a turn already running on the session finish before interrupting it. */
-export const FORCE_COMPACT_IDLE_WAIT_MS = 5 * 60_000;
+const FORCE_COMPACT_IDLE_WAIT_MS = 5 * 60_000;
 
 /** How often the idle reaper looks (capped by the timeout itself). */
 export const IDLE_REAP_SWEEP_MS = 60_000;

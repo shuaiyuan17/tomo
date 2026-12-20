@@ -29,7 +29,7 @@ export function isSmooth(shape: HomeShape, smooth = false): boolean {
  */
 export function roundSteps(radius: number): number { return radius < 0.015 ? 1 : radius < 0.06 ? 2 : radius < 0.3 ? 3 : 4; }
 
-export const PICTURE_MAX_PX = 1024;
+const PICTURE_MAX_PX = 1024;
 /** All sign canvases together stay under this many pixels (GPU memory). */
 export const SIGN_PIXEL_BUDGET = 8_000_000;
 

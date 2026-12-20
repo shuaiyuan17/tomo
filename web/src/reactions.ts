@@ -55,7 +55,7 @@ export function parseTapback(content: string): { reaction: ReactionKind; reply?:
   return match ? { reaction: reactionKind(match[1]) } : undefined;
 }
 
-export type ReactionFrom = "you" | "agent" | "participant";
+type ReactionFrom = "you" | "agent" | "participant";
 export interface ShownReaction {
   from: ReactionFrom; reaction: ReactionKind; pending?: boolean;
   /** A recorded tapback's own time and channel (its pill says them: the line that would is not shown). */
@@ -69,7 +69,7 @@ function pendingQuote(request: WebRequest): ReplyContext | undefined {
 }
 
 /** A quote this long names its message even with older history not loaded yet (a short "OK" does not). */
-export const DISTINCTIVE_QUOTE = 24;
+const DISTINCTIVE_QUOTE = 24;
 
 /**
  * The one message a quote can only mean: the only loaded match, and either nothing older is left to load
@@ -161,7 +161,7 @@ export function sameReactCalls(a: readonly AgentReactCall[], b: readonly AgentRe
 
 const squeezed = (text: string) => text.replace(/\s+/g, " ").trim();
 /** The daemon's cut of a Target's text (proactive-send REACTED_TEXT_LIMIT), in code points. */
-export const REACTED_TEXT_LIMIT = 60;
+const REACTED_TEXT_LIMIT = 60;
 
 /**
  * Whether a recorded message's content is the one a Target's text names: the daemon sends the record's

@@ -73,7 +73,7 @@ export function wanderOnly(at: CharacterPlace): boolean {
 export interface CharacterPlace { who: Mover; spot: string; at: Vec3; place: string; queue?: number }
 
 /** Every place each character can be, in the scene's order, each once (defined spots only). */
-export function characterPlaces(scene: HomeScene): Map<Mover, CharacterPlace[]> {
+function characterPlaces(scene: HomeScene): Map<Mover, CharacterPlace[]> {
   const c = scene.characters, spots = scene.spots ?? {};
   const out = new Map<Mover, CharacterPlace[]>();
   const add = (who: Mover, spot: string, place: string, at: Vec3 | undefined = spots[spot]?.at, queue?: number) => {

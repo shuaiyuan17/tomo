@@ -5,7 +5,7 @@ import { watchBus, type WatchBus } from "../watch/bus.js";
 import type { WatchEvent } from "../watch/protocol.js";
 import type { CronJob } from "../cron/types.js";
 
-export const DEFAULT_METRICS_PORT = 9464;
+const DEFAULT_METRICS_PORT = 9464;
 
 /**
  * Binding beyond loopback would expose turn/cost/session telemetry to the

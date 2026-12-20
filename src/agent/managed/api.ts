@@ -58,7 +58,7 @@ export function isNotFound(err: unknown): boolean {
   return err instanceof Anthropic.NotFoundError || (typeof err === "object" && err !== null && (err as { status?: unknown }).status === 404);
 }
 
-export const DEFAULT_MANAGED_BASE_URL = "https://api.anthropic.com";
+const DEFAULT_MANAGED_BASE_URL = "https://api.anthropic.com";
 
 /**
  * The real client. `apiKey` is the only credential it uses: `authToken` is

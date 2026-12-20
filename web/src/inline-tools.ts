@@ -18,7 +18,7 @@ import { i18n } from "./i18n/index.js";
 export interface ToolsState { transcript: string; end: number; items: SubagentItem[]; complete: boolean; unreadable: boolean }
 export const NO_TOOLS: ToolsState = { transcript: "", end: 0, items: [], complete: true, unreadable: false };
 /** Items kept in memory for one conversation; the oldest go first. */
-export const MAX_KEPT_TOOL_ITEMS = 2_000;
+const MAX_KEPT_TOOL_ITEMS = 2_000;
 
 /** A fresh scan (`from`) replaces; a tail read (`after`) appends what is new, by item id (a byte offset, so stable). */
 export function mergeTools(state: ToolsState, page: SessionTools, kind: "full" | "newer"): ToolsState {

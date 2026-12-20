@@ -24,11 +24,11 @@ import { failureReason, toolOutcome } from "./activity.js";
  * since. A token that no longer names the current transcript, or an offset
  * past its end, is a reset: read again with `from`.
  */
-export const MAX_SCAN_BYTES = 16 * 1024 * 1024;
+const MAX_SCAN_BYTES = 16 * 1024 * 1024;
 /** Tool and result items in one answer; the newest are kept. */
-export const MAX_TOOL_ITEMS = 800;
+const MAX_TOOL_ITEMS = 800;
 /** How far back an `after` read looks for the calls of results it got without them. */
-export const PAIR_LOOKBACK_BYTES = 2 * 1024 * 1024;
+const PAIR_LOOKBACK_BYTES = 2 * 1024 * 1024;
 export const PRIVATE_HIDDEN = "[private memory content hidden]";
 export const UNPAIRED_HIDDEN = "(output hidden — call not in view)";
 
@@ -127,7 +127,7 @@ function toolLine(text: string, offset: number, scope: PrivateScope): { items: S
 }
 
 /** A call as the chat counts and keeps them: an ordinary call or a parsed TodoWrite list. */
-export function isCallItem(item: SubagentItem): item is CallItem { return item.kind === "tool" || item.kind === "todos"; }
+function isCallItem(item: SubagentItem): item is CallItem { return item.kind === "tool" || item.kind === "todos"; }
 
 /** A call a result is paired with: did it reach memory/private, and which tool it was. */
 export interface KnownCall { private: boolean; name: string }

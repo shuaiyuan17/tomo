@@ -16,7 +16,7 @@ const EXCERPT_LEAD_CHARS = 100;
 const MAX_RESULTS = 100;
 const MAX_QUERIES = 3;
 /** Without `after`, a search looks this far back. */
-export const RECALL_DEFAULT_WINDOW_DAYS = 365;
+const RECALL_DEFAULT_WINDOW_DAYS = 365;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 export interface RecallSearchOpts {
@@ -264,7 +264,7 @@ export function formatRecallResults(messages: SessionMessage[], limit: number, w
 }
 
 /** One conversation's part of a `scope: "all"` search. */
-export interface RecallSourceResult {
+interface RecallSourceResult {
   /** Null for this conversation; otherwise the group's label, e.g. `group "Book club"`. */
   label: string | null;
   /** Absent when the budget was spent before this conversation's turn came. */

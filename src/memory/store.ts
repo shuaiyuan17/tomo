@@ -115,7 +115,7 @@ export const LIST_MAX_ENTRIES = 300;
 const READ_DEFAULT_LINES = 2000;
 const READ_MAX_CHARS = 100_000;
 
-export const PEOPLE_PATH_REFUSAL = "People records are written with upsert_person.";
+const PEOPLE_PATH_REFUSAL = "People records are written with upsert_person.";
 export const PRIVATE_BARRED_REFUSAL =
   `memory/${PRIVATE_MEMORY_SUBDIR}/ is not available on this turn: a group is part of this conversation. Ask again in the owner's own conversation.`;
 export const CORE_WRITE_REFUSAL =
@@ -126,19 +126,19 @@ export function groupWriteRefusal(groupDir: string): string {
 }
 export const MIXED_WRITE_REFUSAL =
   "This turn's messages come from more than one chat, so nothing can be saved to memory from it. Save it on a turn from a single chat.";
-export const HIDDEN_MEMORY_REFUSAL =
+const HIDDEN_MEMORY_REFUSAL =
   "That part of memory is not open to this group: the owner's policy for it names the folders it sees. Answer from what it can read, or say that the owner can look in their own chat.";
 export const OTHER_GROUP_REFUSAL =
   "That folder holds what another group chat saved; it is not available on this turn.";
 /** After an owner's write that put something new where group chats can read it (§8.2 of the design). */
-export function sharedReminder(rel: string): string {
+function sharedReminder(rel: string): string {
   return isCoreMemoryPath(rel)
     ? `${rel} is shared: group chats have it in every prompt. If what you added is private (see Layout), put it in private/MEMORY.md instead.`
     : `${rel} is shared: group chats can read it. If this is private (see Layout), move it under private/.`;
 }
 
 /** After a sub-session created a file: it has no Layout list to judge by, so the main conversation does. */
-export function subsessionSharedReminder(rel: string): string {
+function subsessionSharedReminder(rel: string): string {
   return `${rel} is shared: group chats can read it. If any of it is private (health, money, home, family, other people's details, work that isn't public), say so in your task_finish report so the main conversation moves it under private/.`;
 }
 
@@ -174,11 +174,11 @@ const PROVENANCE_LINE_RE = /^[-*]\s+\d{4}-\d{2}-\d{2}\s+\[(?:said|inferred|from:
 const INDEX_LINE_RE = /^[-*]\s+\[[^\]\n]+\]\(\s*(?!\/\/)[^()\s:]+\.md(?:#[^()\s]*)?\s*\)\s*(?:$|[—–:-]\s*\S)/i;
 
 /** The reminder after a write that added fact lines to a core without the source prefix. Reminds, never refuses. */
-export function provenanceReminder(rel: string, missing: number): string {
+function provenanceReminder(rel: string, missing: number): string {
   return `${missing === 1 ? "A new line" : `${missing} new lines`} in ${rel} ${missing === 1 ? "has" : "have"} no source: write each fact as \`- YYYY-MM-DD [said|inferred|from:<source>] <fact>\` (see Provenance).`;
 }
 
-export const SUBSESSION_WRITE_REFUSAL =
+const SUBSESSION_WRITE_REFUSAL =
   `A sub-session writes memory only under ${SUBSESSION_WRITE_FOLDER}/ (not MEMORY.md, private/ or other folders). Put anything else in your task_finish report; the main conversation decides where it goes.`;
 export const SUBSESSION_OP_REFUSAL =
   "A sub-session can create, replace and append to files under projects/, but not edit in place, move or delete. Replace the whole file with memory_write, or ask in your report.";
@@ -186,11 +186,11 @@ export const CONTENT_FILE_REFUSAL =
   "content_file is not available on this turn: a group is part of this conversation. Pass the text as content.";
 
 /** The line a sub-session's write carries, so the main conversation can find what it wrote (memory_search the id). */
-export function subsessionMark(id: string, date: string): string {
+function subsessionMark(id: string, date: string): string {
   return `<!-- written by sub-session ${id}, ${date} -->`;
 }
 
-export const READ_ONLY_REFUSAL =
+const READ_ONLY_REFUSAL =
   "Memory is read-only here. Put what should be saved in your report; the main conversation decides what to keep.";
 
 /**

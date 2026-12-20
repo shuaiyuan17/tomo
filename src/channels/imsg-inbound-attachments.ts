@@ -32,7 +32,7 @@ import { DEFAULT_CHAT_DB_PATH } from "./imsg-rpc.js";
  * HEICs would serialise into ten deadlines of inbound-FIFO stall. Images past
  * the budget are delivered in their original format and marked unconverted.
  */
-export const MESSAGE_CONVERSION_BUDGET_MS = 60_000;
+const MESSAGE_CONVERSION_BUDGET_MS = 60_000;
 
 /**
  * Deferred attachments. Messages can surface a message row in chat.db before
@@ -45,22 +45,22 @@ export const MESSAGE_CONVERSION_BUDGET_MS = 60_000;
  * {@link DEFERRED_ATTACHMENT_TIMEOUT_MS}. Whatever lands is delivered as a
  * follow-up inbound message from the same sender and chat.
  */
-export const DEFERRED_ATTACHMENT_POLL_INTERVAL_MS = 5_000;
-export const DEFERRED_ATTACHMENT_TIMEOUT_MS = 180_000;
+const DEFERRED_ATTACHMENT_POLL_INTERVAL_MS = 5_000;
+const DEFERRED_ATTACHMENT_TIMEOUT_MS = 180_000;
 /**
  * The same for a message with a file among them (anything but an image or a
  * PDF): a long video can take many minutes to download. Giving up on a file
  * is told to the agent, which was promised a follow-up.
  */
-export const DEFERRED_FILE_TIMEOUT_MS = 20 * 60_000;
+const DEFERRED_FILE_TIMEOUT_MS = 20 * 60_000;
 /**
  * Longest a follow-up hand-off may take (waiting for its FIFO turn plus each
  * handler's answer). Past it the handler counts as not-accepted for this poll
  * and is retried at the next one — but a call still running is never repeated.
  */
-export const DEFERRED_FOLLOWUP_DISPATCH_TIMEOUT_MS = 30_000;
+const DEFERRED_FOLLOWUP_DISPATCH_TIMEOUT_MS = 30_000;
 /** Longest shutdown waits for a deferred-attachment re-check already running. */
-export const DEFERRED_CHECK_STOP_WAIT_MS = 10_000;
+const DEFERRED_CHECK_STOP_WAIT_MS = 10_000;
 /** Bound on remembered finished deferred-attachment watches (replay dedupe). */
 const DEFERRED_ATTACHMENT_DONE_MEMORY = 256;
 /**
@@ -68,7 +68,7 @@ const DEFERRED_ATTACHMENT_DONE_MEMORY = 256;
  * `[Sent …]` marker (no follow-up promised) with a warning — a flood of
  * never-landing attachments must not grow timers without bound.
  */
-export const MAX_DEFERRED_ATTACHMENT_WATCHES = 32;
+const MAX_DEFERRED_ATTACHMENT_WATCHES = 32;
 
 /**
  * chat.db's synthetic link-preview rows, and only those.
@@ -184,10 +184,10 @@ interface DeferredAttachmentWatch {
  * declared size, which keeps the old behaviour.
  */
 /** How long an audio attachment that has not landed yet is waited for (see storeUnsupportedAttachment). */
-export const AUDIO_ARRIVAL_WAIT_MS = 5_000;
+const AUDIO_ARRIVAL_WAIT_MS = 5_000;
 const AUDIO_ARRIVAL_POLL_MS = 250;
 
-export function shortOfDeclaredSize(onDisk: { att: Record<string, unknown>; path: string; size: number }): boolean {
+function shortOfDeclaredSize(onDisk: { att: Record<string, unknown>; path: string; size: number }): boolean {
   if (typeof onDisk.att.converted_path === "string" && onDisk.path === onDisk.att.converted_path) return false;
   const declared = onDisk.att.total_bytes ?? onDisk.att.byte_size;
   return typeof declared === "number" && declared > 0 && onDisk.size < declared;

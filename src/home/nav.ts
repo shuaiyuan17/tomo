@@ -39,9 +39,9 @@ import type { HomeScene } from "./scene.js";
 
 export const NAV_CELL = 0.1;
 /** Taller than this is in the way; lower can be stepped over. */
-export const NAV_STEP = 0.12;
+const NAV_STEP = 0.12;
 /** Starting at or above this is overhead; a Tomo-sized character walks under it. */
-export const NAV_HEADROOM = 0.9;
+const NAV_HEADROOM = 0.9;
 /** A Tomo-sized character's footprint radius. */
 export const NAV_RADIUS = 0.25;
 
@@ -59,13 +59,13 @@ export const NAV_PET: WalkerSize = { radius: 0.1, headroom: 0.35 };
 /** The longest hop (horizontal) between a perch and the floor. */
 export const NAV_MAX_HOP = 1.2;
 /** Landing cells considered beyond the nearest one. */
-export const NAV_APPROACH_SLACK = 0.3;
+const NAV_APPROACH_SLACK = 0.3;
 /**
  * What a metre hopped costs, in metres walked, when choosing a landing. A
  * little over 1, so that of two landings on the same straight line the walk
  * goes on to the nearer one instead of hopping from further out.
  */
-export const NAV_HOP_COST = 1.5;
+const NAV_HOP_COST = 1.5;
 /** An obstacle is what a perch is on when its top is within this of the perch's height (and its footprint holds it). */
 export const NAV_PERCH_TOLERANCE = 0.15;
 /** A hop rises this far above the perch; what starts higher than that is above it. */
@@ -242,7 +242,7 @@ function inRoom(grid: NavGrid, x: number, z: number): boolean {
  * and whose top is within NAV_PERCH_TOLERANCE of its height. Both ends are
  * inside the room (the room is a rectangle), so the hop is too.
  */
-export function clearHop(grid: NavGrid, at: Vec3, point: FloorPoint): boolean {
+function clearHop(grid: NavGrid, at: Vec3, point: FloorPoint): boolean {
   if (!inRoom(grid, at[0], at[2]) || !inRoom(grid, point[0], point[1])) return false;
   const blocks = hopBlocks(grid, at, point);
   return !grid.hurdles.some(blocks);
@@ -306,7 +306,7 @@ export function landings(grid: NavGrid, at: Vec3, options: { regions?: readonly 
 }
 
 /** The nearest free cell to `at` (in `regions`, when given), at any distance. */
-export function nearestFloor(grid: NavGrid, at: Vec3, regions?: readonly number[]): Landing | undefined {
+function nearestFloor(grid: NavGrid, at: Vec3, regions?: readonly number[]): Landing | undefined {
   let best: Landing | undefined;
   for (let k = 0; k < grid.blocked.length; k++) {
     if (grid.region[k] < 0 || (regions && !regions.includes(grid.region[k]))) continue;
@@ -356,7 +356,7 @@ function traverse(grid: NavGrid, a: FloorPoint, b: FloorPoint): boolean {
 }
 
 /** Drops every point a straight line can skip: from each kept point, the furthest one in clear sight. */
-export function straighten(grid: NavGrid, points: readonly FloorPoint[]): FloorPoint[] {
+function straighten(grid: NavGrid, points: readonly FloorPoint[]): FloorPoint[] {
   if (points.length <= 2) return [...points];
   const out: FloorPoint[] = [points[0]];
   let i = 0;

@@ -77,7 +77,7 @@ export async function buildUsageReport(deps: UsageDeps = {}): Promise<OwnerText>
 }
 
 /** Why usage could not be read — distinct so a UI can say which. */
-export type UsageFailure =
+type UsageFailure =
   | "api_key" | "no_token" | "credentials_unreadable" | "token_expired" | "refresh_pending"
   | "unauthorized" | "network" | "timeout" | "http_error" | "bad_response";
 export type UsageResult =
@@ -207,7 +207,7 @@ export async function fetchUsage(deps: UsageDeps = {}): Promise<UsageResult> {
 }
 
 /** A `Retry-After` value (seconds, or an HTTP date) as milliseconds from `nowMs`; undefined when absent or unreadable. */
-export function retryAfter(value: string | null, nowMs: number): number | undefined {
+function retryAfter(value: string | null, nowMs: number): number | undefined {
   if (value === null || value.trim() === "") return undefined;
   const text = value.trim();
   if (/^\d+$/.test(text)) return Number(text) * 1000;

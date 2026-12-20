@@ -96,7 +96,7 @@ export type Entry =
   | { kind: "other" };
 
 /** Why a line or block could not be read. Enumerated: these, never text from the file, cross the process boundary. */
-export const PROBLEM_CODES = ["not_json", "no_type", "no_content", "bad_block", "unknown_block"] as const;
+const PROBLEM_CODES = ["not_json", "no_type", "no_content", "bad_block", "unknown_block"] as const;
 export type Problem = typeof PROBLEM_CODES[number];
 
 /**
@@ -237,7 +237,7 @@ export function searchResultLinks(parts: readonly ResultPart[]): WebLink[] {
   return links;
 }
 
-export const TODO_STATUSES = ["pending", "in_progress", "completed"] as const;
+const TODO_STATUSES = ["pending", "in_progress", "completed"] as const;
 export interface Todo { content: string; status: typeof TODO_STATUSES[number]; activeForm?: string }
 
 /**

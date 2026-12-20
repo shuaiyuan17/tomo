@@ -40,7 +40,7 @@ export async function startOffline(channel: TelegramChannel, bot: OfflineBot): P
 }
 
 export const ALICE = { id: 7, is_bot: false, first_name: "Alice" } as const;
-export const PRIVATE_CHAT = { id: 42, type: "private" } as const;
+const PRIVATE_CHAT = { id: 42, type: "private" } as const;
 
 /** One `message` update from Alice in a private chat; `message` overrides
  *  any field (chat, from, text, document, ...). */

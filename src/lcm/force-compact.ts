@@ -58,7 +58,7 @@ export const FORCE_COMPACT_MAX_ROUNDS = 8;
 /** Fresh tail kept when the configured one leaves nothing older to compact. */
 export const FORCE_COMPACT_MIN_TAIL = 4;
 /** A summary longer than this (estimated tokens) is refused and the stretch archived instead. */
-export const FORCE_SUMMARY_MAX_TOKENS = 8_000;
+const FORCE_SUMMARY_MAX_TOKENS = 8_000;
 
 interface Ev extends TranscriptEvent {
   type: string;
@@ -115,7 +115,7 @@ export interface ForceCompactOptions {
   loadChain?: ChainCheckOptions["loadChain"];
 }
 
-export interface ForceCompactStep {
+interface ForceCompactStep {
   from: string;
   to: string;
   events: number;
@@ -182,7 +182,7 @@ function isToolResultTurn(e: Ev | undefined): boolean {
  * Records off it (an abandoned branch after a rewind or an edit) take part in
  * none of that. Exported for tests.
  */
-export function activeChain(events: readonly Ev[]): Ev[] {
+function activeChain(events: readonly Ev[]): Ev[] {
   return resolveActiveChain(events).chain;
 }
 
@@ -192,7 +192,7 @@ export function activeChain(events: readonly Ev[]): Ev[] {
  * means the parent walk does not tell what the SDK will load (it may stitch
  * by timestamp), and nothing computed on a partial chain can be trusted.
  */
-export function resolveActiveChain(events: readonly Ev[]): { chain: Ev[]; complete: boolean } {
+function resolveActiveChain(events: readonly Ev[]): { chain: Ev[]; complete: boolean } {
   const byUuid = new Map<string, Ev>();
   for (const e of events) if (e.uuid) byUuid.set(e.uuid, e);
   let leaf: Ev | undefined;

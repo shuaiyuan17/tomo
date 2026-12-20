@@ -71,7 +71,7 @@ const CJK = /[\u3000-\u303f\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af\
  * inside a sentence ("meet at <link> at six", "<a> or <b>") stays, since the
  * sentence would not read without it; so does a link with words of its own.
  */
-export function remarkHideLinks(urls: ReadonlySet<string>) {
+function remarkHideLinks(urls: ReadonlySet<string>) {
   return () => (tree: Root) => {
     const visit = (parent: Parent) => {
       const kept: Parent["children"] = [];

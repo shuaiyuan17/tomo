@@ -218,7 +218,7 @@ function programPaths(text: string): string[] {
  * space in it sits in the flat tokens as its pieces, and those go. Only the
  * first occurrence goes: the same path named again is an argument.
  */
-export function withoutProgramPaths(segment: string, tokens: string[], programs = programPaths(segment)): string[] {
+function withoutProgramPaths(segment: string, tokens: string[], programs = programPaths(segment)): string[] {
   const out = [...tokens];
   for (const program of programs) {
     for (const piece of out.includes(program) ? [program] : bashTokens(program)) dropFirst(out, piece);

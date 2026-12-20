@@ -44,7 +44,7 @@ export const COMPACT_RESERVATION_REWRITE_SAFETY_MS = 30 * 60 * 1000;
 /** After an allowed background launch, refuse reservations this long. */
 export const BACKGROUND_LAUNCH_SETTLE_MS = 30 * 1000;
 
-export const BACKGROUND_LAUNCH_DENIAL =
+const BACKGROUND_LAUNCH_DENIAL =
   "A context rollup/compact is pending on this session, and the session reloads when it finishes — " +
   "a background task started now would be killed by that reload. Run this in the foreground instead, " +
   "or launch it after the reload (normally at the end of this turn).";

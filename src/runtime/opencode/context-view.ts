@@ -58,7 +58,7 @@ import { summaryEventText } from "../../lcm/summary-reader.js";
 import type { ContextBlock, ContextState, PruneMark } from "./context-store.js";
 
 /** A message of the context hook, as far as the view reads it. */
-export interface HookMessage {
+interface HookMessage {
   id?: unknown;
   role?: unknown;
   content?: unknown;
@@ -109,14 +109,14 @@ function spanEnd(messages: readonly unknown[], index: number): number {
   return end;
 }
 
-export interface BlockSpan {
+interface BlockSpan {
   block: ContextBlock;
   from: number;
   to: number;
 }
 
 /** Where each block's stretch is among `messages`. Throws `ContextViewError` when the record does not fit them. */
-export function blockSpans(messages: readonly unknown[], state: ContextState, at = positions(messages)): BlockSpan[] {
+function blockSpans(messages: readonly unknown[], state: ContextState, at = positions(messages)): BlockSpan[] {
   const spans: BlockSpan[] = [];
   for (const block of state.blocks) {
     const from = at.get(block.firstId);
@@ -251,7 +251,7 @@ function carriedInstructions(messages: readonly unknown[], spans: readonly Block
 }
 
 /** An instruction file OpenCode loaded after a `read` and stored as a message of its own. */
-export function isInstruction(message: unknown): boolean {
+function isInstruction(message: unknown): boolean {
   return (message as { metadata?: { instruction?: unknown } } | null)?.metadata?.instruction !== undefined;
 }
 

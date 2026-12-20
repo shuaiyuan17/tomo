@@ -73,10 +73,10 @@ export const execWithTimeout: ExecFn = (file, args, timeoutMs, signal) => new Pr
 });
 
 /** The helper's source, next to the package root (`dist/voice/` and `src/voice/` both sit two levels down). */
-export const SPEECH_HELPER_SOURCE = fileURLToPath(new URL("../../native/tomo-speech.swift", import.meta.url));
+const SPEECH_HELPER_SOURCE = fileURLToPath(new URL("../../native/tomo-speech.swift", import.meta.url));
 
 /** One transcription, model download on first use of a locale included. */
-export const TRANSCRIBE_TIMEOUT_MS = 45_000;
+const TRANSCRIBE_TIMEOUT_MS = 45_000;
 /** Building the helper (a cold module cache can take a while). */
 const COMPILE_TIMEOUT_MS = 180_000;
 /** After a failed build, how long before trying again (not on every voice message). */

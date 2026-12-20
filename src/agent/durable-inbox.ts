@@ -58,17 +58,17 @@ import { fileTimestamp } from "../sessions/transcript-names.js";
  * side, raised loudly when it happens (see markStarted).
  */
 
-export type InboxStatus = "received" | "started";
+type InboxStatus = "received" | "started";
 
 /** An attachment as persisted: never the bytes, only where to find them again. */
-export interface PersistedImage {
+interface PersistedImage {
   mediaType: string;
   savedPath?: string;
   isSticker?: boolean;
   conversionFailed?: boolean;
 }
 
-export interface PersistedDocument {
+interface PersistedDocument {
   mediaType: string;
   filename?: string;
   savedPath?: string;
@@ -153,7 +153,7 @@ const DEFAULT_PRUNE_EVERY = 500;
 export const INBOX_IMPORTED_KEY = "legacy_inbox_imported";
 
 /** `meta` row: when a rollback export was written (see exportInboxToFile). Cleared by the import of its file. */
-export const INBOX_EXPORTED_KEY = "legacy_inbox_exported";
+const INBOX_EXPORTED_KEY = "legacy_inbox_exported";
 
 /** The old log's file name, in `data/`. */
 export const LEGACY_INBOX_FILENAME = "inbox.jsonl";
@@ -246,7 +246,7 @@ interface Row {
 }
 
 /** One message as the old log, or a row, describes it (for the merge). */
-export interface LegacyInboxMessage {
+interface LegacyInboxMessage {
   id: string;
   status: RowStatus;
   at: number;
@@ -314,7 +314,7 @@ type LogLine = RecvLine | MarkLine | SelfRestartLine;
  * message, the way the log-based inbox loaded it. Lines that do not parse (a
  * torn tail) are counted and skipped: the file itself is kept aside.
  */
-export function replayLegacyInboxLog(text: string, now: () => number = Date.now): { messages: LegacyInboxMessage[]; unreadable: number } {
+function replayLegacyInboxLog(text: string, now: () => number = Date.now): { messages: LegacyInboxMessage[]; unreadable: number } {
   const live = new Map<string, LegacyInboxMessage>();
   const seen = new Map<string, number>();
   let unreadable = 0;
@@ -363,7 +363,7 @@ function isCompactionTemp(path: string, name: string): boolean {
 }
 
 /** Where a rollback export is written before it is published (see exportInboxToFile). */
-export function stagedExportPath(path: string): string {
+function stagedExportPath(path: string): string {
   return `${path}.export-staged`;
 }
 

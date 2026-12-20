@@ -14,21 +14,20 @@ import { COMPACTIONS_KEEP, MAIN_RELEASABLE_PAUSES, type PauseKind, TERMINAL_STAT
 
 export { MESSAGE_NOTE_MARKER, messageNoteNameOf };
 import type { FinishOutcome, MirrorNote, OwnerMessageResult, PlanOutcome, SpawnResult, SpeakResult, SubsessionServiceDeps, TaskTurnOutcome } from "./service-types.js";
-export type { FinishOutcome, MainRelease, MirrorNote, OwnerMessageResult, PlanOutcome, SpawnResult, SpeakResult, SubsessionServiceDeps, TaskTurnOutcome } from "./service-types.js";
+export type { FinishOutcome, MirrorNote, OwnerMessageResult, PlanOutcome, SpawnResult, SpeakResult, SubsessionServiceDeps, TaskTurnOutcome } from "./service-types.js";
 import { hasNewOwnerInput, hasPendingInput, isOwnerInput, mainMayRelease, sameQuestion, truncate } from "./record-helpers.js";
-export { planNeedsReason } from "./record-helpers.js";
 import { ReportDelivery } from "./report-delivery.js";
 export { REPORT_RETRY_MAX, REPORT_RETRY_MS } from "./report-delivery.js";
 import { IdleReminder } from "./idle-reminder.js";
 import { SlotWaitLog, unreadMessages, type InputWait, type SlotHolders, type UnreadMessages } from "./input-wait.js";
-export { IDLE_RECHECK_MS, PROMPT_CACHE_TTL_MS } from "./idle-reminder.js";
+export { PROMPT_CACHE_TTL_MS } from "./idle-reminder.js";
 export { NOTIFY_WAKE_WINDOW_MS } from "./notify-wake.js";
 import type { ServiceHost, TaskRef } from "./service-host.js";
 import { SETTLE_RETRY_MS, planNextTurn, type PlannedTurn, type TurnInFlight, type TurnTally } from "./turn-plan.js";
 export { SETTLE_RETRY_MS };
 import { TaskBackends } from "./task-backends.js";
 import { SpawnAdmission, validateAgentModel, validateTaskModel, type SpawnInput } from "./spawn-admission.js";
-export { GROUP_MAX_OPEN, validateAgentModel, validateTaskModel } from "./spawn-admission.js";
+export { validateTaskModel } from "./spawn-admission.js";
 import { TaskInput } from "./task-input.js";
 import { OwnerAsk } from "./owner-ask.js";
 import { TaskSpeech } from "./task-speech.js";
@@ -41,11 +40,10 @@ export { BACKGROUND_WAIT_MAX_MS, BACKGROUND_WAIT_REASON, CRON_RECHECK_MS } from 
 import { TableUpkeep } from "./table-upkeep.js";
 export { ENDED_KEEP_MS, FINISHED_KEEP_MS, MAX_INTERRUPT_STREAK } from "./table-upkeep.js";
 import { OwnTurnGate } from "./own-turn-gate.js";
-export { QUOTA_PAUSE_PERCENT } from "./own-turn-gate.js";
 import { TaskMirror } from "./task-mirror.js";
 import { TaskCompaction } from "./task-compaction.js";
 
-export const STOP_TIMEOUT_MS = 30_000;
+const STOP_TIMEOUT_MS = 30_000;
 const SWEEP_INTERVAL_MS = 60 * 60 * 1000;
 /**
  * While Tomo runs, how often tasks waiting on their check-back are looked at:
@@ -54,8 +52,7 @@ const SWEEP_INTERVAL_MS = 60 * 60 * 1000;
  * and nothing else would wake the task before the next restart.
  */
 export const EXTERNAL_WAIT_CHECK_MS = 5 * 60_000;
-export const MAX_TURNS_WITHOUT_PROGRESS = 3;
-export { MAX_FAIL_STREAK };
+const MAX_TURNS_WITHOUT_PROGRESS = 3;
 /** The fallback send of an unanswered owner message is cut at this length. */
 const FALLBACK_MAX = 3500;
 /** Turns held while the session registry cannot be read: how soon it is looked at again. */

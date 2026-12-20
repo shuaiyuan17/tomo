@@ -39,7 +39,7 @@ import { findFfmpeg } from "../ffmpeg.js";
 export const MAX_FILE_BYTES = MAX_DOCUMENT_BYTES;
 
 /** Why a file has no `savedPath`. */
-export type FileNoticeStatus =
+type FileNoticeStatus =
   /** Bytes are on disk at `savedPath`. */
   | "saved"
   /** Over the limit (`limitBytes`, else {@link MAX_FILE_BYTES}); nothing was written. */
@@ -200,7 +200,7 @@ export function formatBytes(bytes: number | undefined): string {
  * Keeping the sender's name matters: `dmit-207121-id_rsa.zip` tells you what
  * you are looking at; `220446_imessage_….bin` does not.
  */
-export const MAX_ATTACHMENT_NAME_LENGTH = 120;
+const MAX_ATTACHMENT_NAME_LENGTH = 120;
 
 export function sanitizeAttachmentFilename(
   filename: string | undefined,

@@ -52,7 +52,7 @@ export function startupReportPath(tomoHome: string): string {
 }
 
 /** Never throws: a report that cannot be written only costs the CLI its explanation. */
-export function writeStartupReport(path: string, report: StartupReport): boolean {
+function writeStartupReport(path: string, report: StartupReport): boolean {
   try {
     mkdirSync(dirname(path), { recursive: true });
     writeJsonAtomicSync(path, report, { mode: 0o600 });

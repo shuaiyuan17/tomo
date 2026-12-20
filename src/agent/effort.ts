@@ -1,7 +1,7 @@
 import type { EffortLevel, TomoConfig } from "../config.js";
 
 /** Where a session's effort comes from. */
-export type EffortSource =
+type EffortSource =
   /** Its `sessionEffortOverrides` entry. */
   | "session"
   /** The top-level `effort`. */

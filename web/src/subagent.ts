@@ -37,8 +37,8 @@ export type ViewRow = { kind: "text" | "message"; id: string; text: string; trun
  * Every request carries the generation it was made in; switching mode or
  * jumping bumps the generation, and a response from an older one is ignored.
  */
-export type TranscriptMode = "follow" | "browse";
-export type TranscriptStatus = "loading" | "ready" | "missing" | "error" | "gone";
+type TranscriptMode = "follow" | "browse";
+type TranscriptStatus = "loading" | "ready" | "missing" | "error" | "gone";
 export interface TranscriptState {
   mode: TranscriptMode;
   gen: number;

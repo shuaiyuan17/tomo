@@ -135,7 +135,7 @@ export function parseMeminfo(text: string): { memory: MemorySample | null; swap:
 }
 
 /** Share of the last 10 s in which some (warning) or all (critical) work waited for memory, in percent. */
-export const PSI_STALL_PERCENT = 10;
+const PSI_STALL_PERCENT = 10;
 /** `/proc/pressure/memory`. Linux has no pressure level of its own, so these lines are ours. */
 export function parsePsi(text: string): Pressure | null {
   const avg = (kind: "some" | "full") => Number(new RegExp(`^${kind} avg10=([\\d.]+)`, "m").exec(text)?.[1] ?? Number.NaN);

@@ -32,9 +32,9 @@ const GIB = 1024 ** 3;
 /** One file from the owner: a long phone video, with room to spare. */
 export const MAX_STORED_FILE_BYTES = 2 * GIB;
 /** One file from a group. */
-export const MAX_GROUP_STORED_FILE_BYTES = 512 * MIB;
+const MAX_GROUP_STORED_FILE_BYTES = 512 * MIB;
 /** Everything one group chat may store in a (local) day. */
-export const MAX_GROUP_DAY_BYTES = 2 * GIB;
+const MAX_GROUP_DAY_BYTES = 2 * GIB;
 /** Up to this size a file only has to leave a tenth of the reserve free, and may be copied while the chat waits. */
 export const SMALL_FILE_BYTES = MAX_DOCUMENT_BYTES;
 /** Free space is re-read each time this much has been written. */

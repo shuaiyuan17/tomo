@@ -45,7 +45,7 @@ export function redactText(text: string): string {
 }
 
 /** Field names whose value is masked whole, whatever it looks like (case-insensitive, any depth). */
-export const SECRET_KEY = /password|passwd|secret|token|api[_-]?key|apikey|access[_-]?key|auth|authorization|credential|cookie|session|private[_-]?key/i;
+const SECRET_KEY = /password|passwd|secret|token|api[_-]?key|apikey|access[_-]?key|auth|authorization|credential|cookie|session|private[_-]?key/i;
 
 /**
  * A tool call's input for the browser: a field whose NAME is secret-ish

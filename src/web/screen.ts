@@ -7,8 +7,8 @@ export type ScreenRate = typeof SCREEN_RATES[number];
 /** A frame larger than this is not sent (the browser would only fall further behind). */
 export const MAX_FRAME_BYTES = 1536 * 1024;
 /** Longest edge of a sent frame, and its JPEG quality (sips' 0–100 scale). */
-export const FRAME_MAX_EDGE = 1600;
-export const FRAME_QUALITY = 60;
+const FRAME_MAX_EDGE = 1600;
+const FRAME_QUALITY = 60;
 
 /**
  * What the browser is told with every tick. `live` carries a JPEG; the others
@@ -17,7 +17,7 @@ export const FRAME_QUALITY = 60;
  * could not be established (the check failed, timed out or was incomplete):
  * nothing is captured then — fail closed.
  */
-export type ScreenStatus = "live" | "locked" | "away" | "unconfirmed" | "unavailable" | "too_large";
+type ScreenStatus = "live" | "locked" | "away" | "unconfirmed" | "unavailable" | "too_large";
 export interface ScreenFrame { status: ScreenStatus; capturedAt: number; jpeg?: Buffer }
 
 /** Whether this session's screen may be captured right now. */
@@ -93,7 +93,7 @@ export class ScreenLoop {
 }
 
 /** The lock state could not be established; nothing was captured. */
-export class UnconfirmedScreenError extends Error {}
+class UnconfirmedScreenError extends Error {}
 
 /**
  * The lock state of THIS process's own login session, from
@@ -121,7 +121,7 @@ export function consoleStateFromSession(session: unknown): ConsoleState {
  * and encodes JPEG at FRAME_QUALITY in memory. It prints one JSON line to
  * stdout; nothing is written to disk.
  */
-export const CAPTURE_SCRIPT = `
+const CAPTURE_SCRIPT = `
 ObjC.import("AppKit"); ObjC.import("CoreGraphics");
 function run() {
   const ref = $.CGSessionCopyCurrentDictionary();

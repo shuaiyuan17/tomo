@@ -352,8 +352,7 @@ export function recallAcross(
   const sources: Source[] = [ownSource, ...groupSources];
   const queue: Source[] = [...groupSources, ownSource];
   let bytesLeft = budget.maxBytes;
-  for (let i = 0; i < queue.length; i++) {
-    const source = queue[i];
+  for (const [i, source] of queue.entries()) {
     const share = queue.length - i;
     const msLeft = budget.maxMs - (clock() - startedAt);
     if (msLeft <= 0 || bytesLeft <= 0) {

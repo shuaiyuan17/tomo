@@ -1184,7 +1184,7 @@ function withBearer(
 
 function parseResourceMetadataUrl(header: string): string | null {
   const match = /resource_metadata=(?:"([^"]+)"|([^,\s]+))/i.exec(header);
-  return match ? (match[1] ?? match[2]) : null;
+  return match?.[1] ?? match?.[2] ?? null;
 }
 
 function authorizationServerMetadataUrls(issuer: string): string[] {

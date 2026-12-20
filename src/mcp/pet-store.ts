@@ -201,10 +201,8 @@ export class PetStore {
     state = this.normalize(state);
     if (state.recovering) return state;
 
-    const currentIdx = STAGE_ORDER.indexOf(state.stage);
-    if (currentIdx >= STAGE_ORDER.length - 1) return state;
-
-    const nextStage = STAGE_ORDER[currentIdx + 1];
+    const nextStage = STAGE_ORDER[STAGE_ORDER.indexOf(state.stage) + 1];
+    if (nextStage === undefined) return state;
     const threshold = STAGE_THRESHOLDS[nextStage];
     if (!threshold) return state;
 

@@ -42,7 +42,8 @@ export function describeValue(value: unknown, label?: string): string {
 
 /** Last path segment of an issue label: `auth.apiKey (ANTHROPIC_…)` → `apiKey`. */
 function fieldNameOf(label: string): string {
-  return label.split(" ")[0].split(".").pop()!.replace(/\[\d+\]$/, "");
+  const [path = ""] = label.split(" ", 1);
+  return path.slice(path.lastIndexOf(".") + 1).replace(/\[\d+\]$/, "");
 }
 
 /** Validate one value. Absent (undefined/null) → default, no issue. Invalid →

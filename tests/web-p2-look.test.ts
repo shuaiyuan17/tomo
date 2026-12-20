@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { readdirSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
-/** The look the owner picked from before/after sheets (P2 polish): kept from drifting back. */
+/** The look the owner picked from before/after sheets: kept from drifting back. */
 const web = resolve(import.meta.dirname, "../web/src");
 const css = readFileSync(resolve(web, "styles.css"), "utf8");
 const source = (file: string) => readFileSync(resolve(web, file), "utf8");

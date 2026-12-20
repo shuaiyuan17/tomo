@@ -38,7 +38,7 @@ describe("a sub-session's row", () => {
     const time = one("[data-row-last-active]")!;
     const meta = one("[data-row-meta]")!;
     expect(title.textContent).toBe("Retry offline pack downloads");
-    // The time is no longer beside the title: it ends the small line.
+    // The time is not beside the title: it ends the small line.
     expect(time.parentElement).not.toBe(title.parentElement);
     expect(time.parentElement).toBe(meta.parentElement);
     expect(time.previousElementSibling).toBe(meta);

@@ -35,7 +35,7 @@ describe("the Study's Context tab", () => {
     expect(requested).toEqual([`/sessions/${session.id}/context`]);
     expect(html).toContain("Context window · Owner conversation");
     expect(html).toMatch(/role="meter"/);
-    // The old page listed these as if they filled the window.
+    // A flat list of SDK rows would show these as if they filled the window.
     expect(html).not.toContain("Free space");
     expect(html).toContain("Rolled-up history");
   });

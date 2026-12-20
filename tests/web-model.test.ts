@@ -33,7 +33,7 @@ describe("model switch from the web (agent side)", () => {
     const agent = new Agent();
     const tg = new MockChannel("telegram");
     agent.addChannel(tg);
-    // `litellm`: a block Tomo no longer reads (the removed gateway); the switch's rewrite keeps it.
+    // `litellm`: a retired block Tomo does not read; the switch's rewrite keeps it.
     const litellm = { mode: "chatgpt-subscription", baseUrl: "http://localhost:4000", apiKey: "sk-gw" };
     writeFileSync(agentEnv.configFilePath, JSON.stringify({ model: "claude-haiku-4-5", litellm }) + "\n");
     await tg.simulateMessage(makeMsg({ chatId: "12345", text: "Hi" }));
@@ -82,7 +82,7 @@ describe("model switch from the web (agent side)", () => {
     dispatches.delete("dm:owner");
     expect(agent.switchModelFromWeb("dm:owner", "haiku", "claude-opus-4-8")).toMatchObject({ ok: false, reason: "model_changed" });
     expect(agent.switchModelFromWeb("dm:owner", "not a model", current)).toEqual({ ok: false, reason: "unknown_model" });
-    // A provider/model name: the gateway that served those was removed.
+    // A provider/model name: only the retired LiteLLM gateway could serve one.
     expect(agent.switchModelFromWeb("dm:owner", "chatgpt/gpt-5.5", current)).toEqual({ ok: false, reason: "unknown_model" });
     expect(savedOverrides()).toBeUndefined();
     expect(mockConfig.sessionModelOverrides["dm:owner"]).toBeUndefined();

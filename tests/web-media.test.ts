@@ -87,7 +87,7 @@ describe("mediaFile", () => {
     await expect(data.mediaFile(webSessionId("telegram:-1"), good)).rejects.toMatchObject({ status: 404 });
   });
   it("serves an image as large as the web upload cap", async () => {
-    // The page accepts images up to MAX_UPLOAD_BYTES and files them unchanged; one past the old 15 MB read cap must still display.
+    // The page accepts images up to MAX_UPLOAD_BYTES and files them unchanged, so one that size must still display.
     const big = join(images, name("telegram_test-owner", "big-0001"));
     writeFileSync(big, Buffer.concat([PNG, Buffer.alloc(MAX_UPLOAD_BYTES - PNG.length)]));
     inbound([big]);
@@ -95,7 +95,7 @@ describe("mediaFile", () => {
     expect(await data.mediaFile(ownerId, big)).toMatchObject({ type: "image/png" });
   });
   it("reads the session catalog once per history page or media request, however many messages it holds", async () => {
-    // A page of web messages, each naming an upload: the catalog (a registry read) used to be read again per message.
+    // A page of web messages, each naming an upload: the catalog is a registry read, not one to repeat per message.
     for (let i = 0; i < 100; i++) inbound([join(images, name("web_owner", `guid-${i}`))], { channel: "web" });
     const catalog = vi.spyOn(data, "catalog");
     const page = await data.history(ownerId);

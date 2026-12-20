@@ -18,10 +18,10 @@ const { ProactiveSendService } = await import("../src/agent/proactive-send.js");
 
 /**
  * The owner reads his DM on the web, but a reply can go out on iMessage (a
- * turn he started there, a send_message). Its picture used to show on the
- * web as "no longer available": only the web outlet filed what it sent.
- * Now every delivered attachment of the conversation is filed for the web
- * view under a ref the transcript record carries.
+ * turn he started there, a send_message). Every delivered attachment of the
+ * conversation is filed for the web view under a ref the transcript record
+ * carries; if only the web outlet filed what it sent, such a picture would
+ * show on the web as "no longer available".
  */
 const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64");
 class FakeChannel implements Channel {
@@ -201,7 +201,7 @@ describe("send_message (proactive) mirrors what it delivered", () => {
     expect(result.ok).toBe(true);
     expect(mirrored).toEqual([{ sessionKey: "telegram:12345", ref: expect.any(String), path: picture }]);
     expect(transcript[0][3]).toEqual({ mediaRef: mirrored[0].ref });
-    // Text only: nothing mirrored, the record exactly as before (three arguments).
+    // Text only: nothing mirrored, and the record call keeps its three arguments.
     await service.sendToSession("telegram:12345", "plain", "telegram:12345");
     expect(transcript[1]).toHaveLength(3);
   });

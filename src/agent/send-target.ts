@@ -2,38 +2,32 @@ import { dmSessionKeyForIdentity, isDmSessionKey, isTaskSessionKey } from "../se
 import { isOwnerHandle, ownerSessionKey, type OwnerConfig } from "../owner.js";
 
 /**
- * Pure helpers for `send_message` target resolution. No I/O, no config, no
- * channel imports — safe to import from tests without triggering the rest of
- * the agent's startup graph.
+ * Pure helpers for `send_message` target resolution: no I/O, config or channel
+ * imports, so tests can load them without the agent's startup graph.
  */
 
 export interface NormalizedSendTarget {
   sessionKey: string;
   identityName?: string;
   /** Set when a raw `<channel>:<chatId>` target was canonicalized to a dm:
-   *  key — the caller named a specific channel, so delivery should stay
-   *  pinned there even though the record belongs to the dm session. */
+   *  key: the caller named a channel, so delivery stays pinned there while the
+   *  record belongs to the dm session. */
   rawReplyTarget?: { channelName: string; chatId: string };
 }
 
 /**
- * Canonicalize a `send_message` target to its session key form.
- *
- * - **A bare name** (no colon): the owner's `name` or `displayName`
- *   (case-insensitive), or the literal `"owner"`. Returns `dm:<lowercased
- *   name>` so the result matches the inbound DM key built in `router.ts`.
- *   Returns `null` for any other name.
- * - **`dm:<name>` key**: lowercases the name part. Caller passing
- *   `dm:Alex` lands on the same `dm:alex` session as the inbound path,
- *   preventing a duplicate-cased shadow session from being created.
- * - **`<channel>:<chatId>` key**: if the chat is one of the owner's DM
- *   handles, canonicalized to the owner's `dm:` key — inbound traffic for the
- *   chat lives on the dm session, so recording or delegating under the raw
- *   key would split the conversation's history across two transcripts and
- *   hide the sent message from `recall_conversation` (#203). Other raw keys
- *   (groups, other chats) are returned unchanged.
- * - **`task:<id>` key**: `null`. A sub-session has no chat to send to; the
- *   owner talks to one through the task tools, never `send_message`.
+ * - A bare name (no colon): the owner's `name` or `displayName`
+ *   (case-insensitive), or the literal `"owner"`, gives the owner's dm key, the
+ *   one the inbound path builds. Any other name gives `null`.
+ * - `dm:<name>`: the name part is lowercased, so `dm:Alex` lands on the same
+ *   `dm:alex` session as the inbound path instead of a differently cased shadow.
+ * - `<channel>:<chatId>`: one of the owner's DM handles becomes the owner's
+ *   `dm:` key, where that chat's inbound traffic lives; recording under the raw
+ *   key would split the history across two transcripts and hide the message
+ *   from `recall_conversation`. Other raw keys (groups, other chats) pass
+ *   through unchanged.
+ * - `task:<id>`: `null`. A sub-session has no chat; the owner reaches one
+ *   through the task tools.
  */
 export function normalizeSendTarget(
   target: string,

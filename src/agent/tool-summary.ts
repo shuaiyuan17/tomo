@@ -5,15 +5,13 @@ import { redactSecrets, scrubSecretValues } from "../redact.js";
 /**
  * Tool summaries are the daemon's highest-volume path for other people's
  * secrets: the model reads config files, token stores and `.env`s on request,
- * and these two functions put the result into a log line AND onto the watch
- * bus. Scrubbing here rather than at each call site covers both — the watch
- * publish in `publishToolStart` never goes through pino's `logMethod` hook.
+ * and these functions put the result into a log line and onto the watch bus.
+ * Scrubbing here covers both; the watch publish in `publishToolStart` never
+ * goes through pino's `logMethod` hook.
  */
 export function summarizeToolResult(content: unknown, name?: string): string {
   if (name !== undefined && isMemoryCheckTool(name)) return MEMORY_CHECK_RESULT_WITHHELD;
-  // Tool results arrive as either a string or an array of content blocks
-  // ({type:"text",text:"..."} | {type:"image",...} | etc.). We flatten to a
-  // short readable string for log lines — no need to be exhaustive.
+  // A string or an array of content blocks, flattened to a short line.
   if (content == null) return "(empty)";
   if (typeof content === "string") return scrubSecretValues(content.slice(0, 500));
   if (Array.isArray(content)) {
@@ -41,12 +39,11 @@ export function summarizeToolInput(name: string, input?: Record<string, unknown>
 /**
  * The nightly memory check's two tools (memory_check_list,
  * memory_check_resolve: memory/close.ts) carry private memory both ways: the
- * list's answer quotes findings (lines, reasons, evidence, paths) and a
- * resolve's note says what was in them. More closed than any other private
- * memory call, whatever its length: its input is summarized as the tool, the
- * id and the outcome only (never the note) and its result as a fixed line,
- * in the daemon log and on the watch bus alike. Matched by tool name, with
- * or without the MCP prefix, so another runtime's naming is covered too.
+ * list quotes findings (lines, reasons, evidence, paths) and a resolve's note
+ * says what was in them. So, in the daemon log and on the watch bus, the input
+ * is summarized as tool, id and outcome only (never the note) and the result
+ * as a fixed line. Matched by name with or without the MCP prefix, so another
+ * runtime's naming is covered too.
  */
 export function isMemoryCheckTool(name: string): boolean {
   return /(?:^|__)memory_check_(?:list|resolve)$/.test(name);
@@ -81,7 +78,7 @@ function memoryCheckInput(name: string, input?: Record<string, unknown>): string
 }
 
 /**
- * A tool call's one-line title for a READER (the web UI's folded rows), where
+ * A tool call's one-line title for a reader (the web UI's folded rows), where
  * `summarizeToolInput` is for logs. The model writes a short description with
  * every Bash command ("Run the test suite"); that says what the call was for
  * better than the command does, and the command is one click away in the row.

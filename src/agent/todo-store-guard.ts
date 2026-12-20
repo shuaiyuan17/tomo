@@ -7,38 +7,33 @@ import { landsInPrivate } from "./private-memory-reach.js";
 import { storeCommandSegments, commandWordIndex, expandTilde, landsIn, redirectTargets } from "./bash-write-targets.js";
 
 /**
- * Why the todo store has a guard of its own, on EVERY session (the owner's
- * DM included): the todo rules — required fields, length limits, the open
- * cap, the snooze cap, four actions and no annotations — are only worth
- * anything if nothing else writes the file. An agent with Edit will fix a
- * JSON file by hand the moment a tool says no, and that is the failure the
- * primitive exists to stop (see `src/todos/store.ts`).
+ * The todo store has a guard of its own on every session, the owner's DM
+ * included: the todo rules (required fields, length limits, the open and
+ * snooze caps, four actions, no annotations) hold only if nothing else writes
+ * the file. An agent with Edit will fix a JSON file by hand the moment a tool
+ * says no, which is what the primitive exists to stop (`src/todos/store.ts`).
  *
  * Groups and summoned turns are already kept out of all of `data/` by the
- * private-memory guard (file tools denied, Bash in a kernel sandbox that
- * denies `data/` to reads and writes). This guard adds the owner's own,
- * unsandboxed turns, for writes:
+ * private-memory guard (file tools denied, Bash in a kernel sandbox). This
+ * guard adds the owner's own, unsandboxed turns, for writes:
  *
  * - Write / Edit / MultiEdit / NotebookEdit at or inside the store directory
- *   (lexical, symlink-resolved, and any `..` under it — the same
+ *   (lexical, symlink-resolved, and any `..` under it: the same
  *   `landsInPrivate` rules as the home guard);
- * - Bash WRITES only: a redirection, `tee`, `cp`/`mv`/`rm`/`ln`, `sed -i`,
+ * - Bash writes only: a redirection, `tee`, `cp`/`mv`/`rm`/`ln`, `sed -i`,
  *   `perl -i`, `truncate` or `dd of=` whose target is in the store (or, for
  *   `rm`/`mv`, an ancestor of it: `rm -rf ~/.tomo/data`). Reads and quoted
  *   text are not judged. `cd` between segments is followed.
  *
  * The Bash arm is a text filter on an unsandboxed shell and cannot be complete
- * (an interpreter can assemble a path the text never spells). It is a guard
- * against habit, not against an adversary: the owner's DM is trusted, and the
- * adversarial case (a group steering the model) is the kernel sandbox's.
- * When the check itself throws, only a call whose input names the store is
- * denied (see {@link todoGateDecision}); the hook is also registered with
- * `onFailure: "block"` for anything that escapes.
+ * (an interpreter can assemble a path the text never spells). It guards
+ * against habit, not an adversary: the owner's DM is trusted, and the
+ * adversarial case (a group steering the model) is the kernel sandbox's. When
+ * the check itself throws, see {@link todoGateDecision}; the hook is also
+ * registered with `onFailure: "block"` for anything that escapes.
  *
- * The guard judges a `ToolCall` (runtime/tool-gate.ts), so any runtime's
- * write or shell call is held to it: {@link writesTodoStore} reads only the
- * call's kind, `path` and `command`. The `(toolName, toolInput)` functions
- * are the same judgement for a Claude call.
+ * The guard judges a runtime-neutral `ToolCall` (runtime/tool-gate.ts):
+ * {@link writesTodoStore} reads only the call's kind, `path` and `command`.
  */
 
 export const TODO_STORE_WRITE_DENIAL =
@@ -66,9 +61,9 @@ export function writesTodoStore(call: ToolCall, ctx: { cwd: string; todosDir: st
 }
 
 /**
- * Only WRITES: a `>`/`>>` redirection, or one of {@link WRITE_VERBS}, whose
+ * Only writes: a `>`/`>>` redirection, or one of {@link WRITE_VERBS}, whose
  * target lands in the store. Quoted text (a grep pattern, a commit message)
- * and read-only commands pass. `cd` between segments is followed.
+ * and read-only commands pass.
  */
 function bashWritesInto(command: string, ctx: { cwd: string; todosDir: string }): boolean {
   for (const { segment, tokens, cwd } of storeCommandSegments(command, ctx.cwd)) {
@@ -92,7 +87,7 @@ function writerAt(tokens: string[], at: number): string | null {
 }
 
 /**
- * For writers whose SOURCE is only read, just the destination: `cp`/`ln`
+ * For writers whose source is only read, just the destination: `cp`/`ln`
  * write their last operand (or `-t <dir>`), `dd` its `of=`. Undefined for the
  * rest, whose every operand is written (`rm`, `tee`, `sed -i`, ... and `mv`,
  * which also removes its source).

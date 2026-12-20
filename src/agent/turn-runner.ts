@@ -61,16 +61,10 @@ export interface RunWithRetryRequest {
   steerAudience?: string[];
   /** Provenance stamped on the SDK user message (see `originForSource`). */
   origin?: MessageOrigin;
-  /**
-   * This turn's own reply text will never reach the chat (`suppressDelivery`).
-   * Carried down to the LiveSession so a user message steered INTO this turn
-   * can be told that answering in reply text delivers nothing — see
-   * LiveSession.steer.
-   */
+  /** This turn's own reply text never reaches the chat (`suppressDelivery`; see TurnRequest.silentDelivery). */
   silentDelivery?: boolean;
-  /** Receives ONE completed delivery unit the moment the SDK closes it —
-   *  while the turn is still running, not after it ends (LiveSession's
-   *  TurnRequest.onBlock). Awaited, so blocks ship in model order. */
+  /** One completed delivery unit, while the turn is still running (see
+   *  TurnRequest.onBlock). */
   onBlock?: (block: string, outgoing?: string) => Promise<void>;
   /** The block last handed to `onBlock` was given up on (LiveSession's
    *  TurnRequest.onBlockAbandoned). Closes that block's transcript slot in
@@ -80,24 +74,22 @@ export interface RunWithRetryRequest {
    *  the channel can (LiveSession's TurnRequest.onBlockRetract). */
   onBlockRetract?: (block: string, outgoing: string, seq: number) => Promise<void>;
   /**
-   * True once `onBlock` has ATTEMPTED a send. Delivery is irreversible: there
-   * is no unsend, so a turn that has already put a block on the owner's phone
-   * must not be re-run from the top on a recoverable session error. The host's
-   * retry consults this before resuming (see LiveSessionManager.runWithRetry).
+   * True once `onBlock` has attempted a send. Delivery is irreversible, so a
+   * turn that has already put a block on the owner's phone must not be re-run
+   * from the top on a recoverable session error
+   * (LiveSessionManager.runWithRetry).
    */
   hasShipped?: () => boolean;
   /**
-   * SHUTDOWN IS ABOUT TO SWALLOW THIS TURN'S REJECTION.
-   *
+   * Shutdown is about to swallow this turn's rejection. While stopping,
    * LiveSessionManager converts an in-flight "Session is closed" into a
-   * SUCCESSFUL `NO_REPLY` while stopping, to keep the SDK session link across
-   * a restart. That resolution skips the rejection path in `runDelivery`, so
-   * the per-block transcript slots this turn is holding would never be
-   * appended — a block the owner is already reading would be missing from the
-   * transcript entirely, and the success path would record `NO_REPLY` over the
-   * top of it. The manager calls this BEFORE converting: filled slots are
-   * appended in order, still-open ones are closed with the failure marker.
-   * Returns true if anything was recorded.
+   * successful `NO_REPLY`, to keep the SDK session link across a restart. That
+   * skips the rejection path in `runDelivery`, so the turn's per-block
+   * transcript slots would never be appended: a block the owner is reading
+   * would be missing from the transcript, with `NO_REPLY` recorded over it.
+   * The manager calls this before converting: filled slots are appended in
+   * order, open ones closed with the failure marker. True if anything was
+   * recorded.
    */
   flushOnShutdown?: () => boolean;
   /**
@@ -108,7 +100,7 @@ export interface RunWithRetryRequest {
   onShutdownInterrupted?: () => void;
 }
 
-/** How graceful shutdown ended a turn — see `TurnSpec.onShutdown`. */
+/** How graceful shutdown ended a turn: see `TurnSpec.onShutdown`. */
 export type ShutdownTurnEnd = "refused" | "interrupted";
 
 
@@ -126,12 +118,9 @@ interface ReplyTurnDelivery {
   /** Steer into the session's in-flight turn instead of queueing one. */
   steer?: boolean;
   /**
-   * Where the steered message(s) must be ANSWERED if the turn they join turns
-   * out to be silent — the GROUP key for a summoned-group message (which runs
-   * on the owner's dm: session), this session's key otherwise. ONE ENTRY PER
-   * MESSAGE, in the same order the batch numbers them, because the note refers
-   * to them by ordinal. Steer-only; nothing else reads it. See
-   * LiveSession.steer.
+   * Where the steered message(s) must be answered if the turn they join is
+   * silent: see SteerOptions.audience. One entry per message, in the batch's
+   * own order, because the note refers to them by ordinal.
    */
   steerAudience?: string[];
   /**
@@ -141,8 +130,9 @@ interface ReplyTurnDelivery {
    * otherwise after the text, once the turn is over (runDelivery). A message
    * steered into the turn takes that over (ReplyContext.voice): from then on
    * each block (in a private chat), or the combined answer (otherwise), is
-   * spoken when the latest message it answers was. `group`: where the reply lands is a group (false
-   * for a summoned group's turn, which answers in the owner's DM). It picks
+   * spoken when the latest message it answers was. `group`: where the reply
+   * lands is a group (false for a summoned group's turn, which answers in the
+   * owner's DM). It picks
    * the gate (`voice.replyInGroups` for a group, `voice.reply` otherwise;
    * `voiceReplyAllowed`) and the shorter spoken cap.
    */
@@ -201,11 +191,11 @@ const MAX_BLOCK_RETRY_DELAY_MS = 10_000;
 
 /**
  * Is a failed block safe to send again, once? Only when the channel reports
- * that the failed send put NOTHING on the wire (`isNothingSent`). "Definite"
+ * that the failed send put nothing on the wire (`isNothingSent`). "Definite"
  * is not enough: a long text goes out as several chunks, and a refusal on
- * chunk 2 is definite while chunk 1 is already on the phone — re-sending the
- * block would repeat it. Ambiguous failures (timeout, dead bridge) and partial
- * deliveries are never re-sent; they are recorded as they are.
+ * chunk 2 is definite while chunk 1 is already on the phone. Ambiguous
+ * failures (timeout, dead bridge) and partial deliveries are never re-sent;
+ * they are recorded as they are.
  */
 function retryableBlockFailure(err: unknown): boolean {
   return !(err instanceof PartialDeliveryError) && isNothingSent(err);
@@ -241,15 +231,13 @@ interface BlockOutcome {
 }
 
 /**
- * The note the NEXT turn sees for a block that did not (fully) arrive. Three
- * different facts, three different wordings — the model must not be told
- * "not delivered" about text that may be on the phone, nor "unknown" about
- * pieces known to have landed:
+ * The note the next turn sees for a block that did not (fully) arrive. Three
+ * facts, three wordings: the model must not be told "not delivered" about text
+ * that may be on the phone, nor "unknown" about pieces known to have landed.
  *
- * - NOT DELIVERED: the channel vouched nothing went out (`isNothingSent`);
- * - PARTIALLY DELIVERED: some pieces are known to have arrived — named;
- * - UNKNOWN: a timeout, a dead bridge, an abandoned send — it may or may not
- *   have arrived.
+ * - NOT delivered: the channel vouched nothing went out (`isNothingSent`);
+ * - PARTIALLY delivered: some pieces are known to have arrived, and are named;
+ * - UNKNOWN: a timeout, a dead bridge, an abandoned send.
  */
 export function undeliveredBlockNote(channelName: string | undefined, block: string, err: unknown): string {
   const where = channelName ? ` to ${channelName}` : "";
@@ -274,12 +262,10 @@ export function undeliveredBlockNote(channelName: string | undefined, block: str
 }
 
 /**
- * Does this turn's own model output reach the chat at all?
- *
- * Independent of the model's cooperation, and of which target shape the turn
- * uses — a turn that must stay silent whatever the model writes says so here,
- * rather than relying on a trailing NO_REPLY that per-block delivery can no
- * longer honour retroactively (earlier blocks have already shipped).
+ * Does this turn's own model output reach the chat at all? Independent of the
+ * model: a turn that must stay silent whatever the model writes says so here,
+ * since per-block delivery cannot honour a trailing NO_REPLY retroactively
+ * (earlier blocks have already shipped).
  */
 function isSuppressed(delivery: TurnDelivery): delivery is SendTurnDelivery | DeferredSendTurnDelivery {
   return (delivery.kind === "send" || delivery.kind === "deferred-send")
@@ -291,7 +277,7 @@ interface TurnErrorPolicy {
    *  (`formatVisibleError`: a reply's, a cron job's, a continuity turn's, or
    *  `bare` with no prefix). */
   visibleError: VisibleErrorKind;
-  /** Agent-error RESPONSE handling. "deliver" sends the visible error to the
+  /** Agent-error response handling. "deliver" sends the visible error to the
    *  chat; "note-only" only queues the pending error note. */
   response: "deliver" | "note-only";
   /** log.warn message when a response error is kept out of the chat. */
@@ -306,7 +292,7 @@ interface TurnErrorPolicy {
   thrownLogMessage: string;
   /**
    * Who to tell when an error is kept out of the chat by this policy
-   * (`response: "note-only"`, `thrown: "note-only" | "ignore"`) — on any
+   * (`response: "note-only"`, `thrown: "note-only" | "ignore"`), on any
    * session, the owner's DM included. Errors a policy delivers visibly are
    * never reported, and interrupted turns are not errors. See
    * agent/owner-error-notice.ts.
@@ -378,14 +364,13 @@ export interface TurnSpec {
   /** Transcript policy: "always" appends any response, even silent or error
    *  text (user turns); "on-delivery" appends only responses actually sent to
    *  the chat (cron and continuity turns). Every delivered message must be
-   *  recorded — an unrecorded delivery is invisible to recall_conversation
-   *  (#203). */
+   *  recorded: an unrecorded delivery is invisible to recall_conversation. */
   transcript: "always" | "on-delivery";
   errors: TurnErrorPolicy;
   /**
-   * This turn IS the restatement of a reply that was dropped as a thinking
+   * This turn is the restatement of a reply that was dropped as a thinking
    * block (see `undeliveredReplyAtTurnEnd`). A restate turn never requests
-   * another one, whatever it ends on — one repair per episode, no chain.
+   * another one, whatever it ends on: one repair per episode, no chain.
    */
   restate?: boolean;
   /**
@@ -393,7 +378,7 @@ export interface TurnSpec {
    *
    * - `"refused"`: the prompt never reached the model (`SHUTDOWN_NOT_PROCESSED`);
    * - `"interrupted"`: the turn was mid-flight when its live session closed,
-   *   and LiveSessionManager resolved it as a bare NO_REPLY — which otherwise
+   *   and LiveSessionManager resolved it as a bare NO_REPLY, which otherwise
    *   reads as a successful silent turn.
    *
    * The cron scheduler uses it to avoid recording either as a finished run.
@@ -410,17 +395,16 @@ export interface TurnSpec {
   onEmpty?: () => void;
   /**
    * The owner stopped this turn (web Stop → the SDK's interrupt). It settles
-   * like a finished turn — what it had already said is delivered and
-   * recorded, nothing is reported as an error — and still returns true. But
-   * it did NOT finish, so a caller that records outcomes (cron) uses this to
-   * record an interruption, never "ok".
+   * like a finished turn (what it had said is delivered and recorded, nothing
+   * is reported as an error) and still returns true, but a caller that records
+   * outcomes (cron) uses this to record an interruption, never "ok".
    */
   onStopped?: () => void;
   /**
    * The turn was refused before anything reached the model: a group is
    * steering it, and the dm: session could not be reloaded with the shared
    * prompt in time (SharedPromptUnavailableError). When set, this takes the
-   * refused turn INSTEAD of the thrown-error policy: the caller keeps it
+   * refused turn instead of the thrown-error policy: the caller keeps it
    * until it can run (agent/deferred-group-turns.ts). The turn returns false.
    */
   onSharedPromptUnavailable?: () => void;
@@ -448,7 +432,7 @@ export interface TurnRunnerDeps {
    *  finish normally: put them back, marked as possibly partly answered. */
   restoreInterruptedPendingNotes?(sessionKey: string, drained: string): void;
   /** A memory-change note for the key's live session (never durable: see
-   *  LiveSessionManager.takePromptContextNote), put ahead of the notes. */
+   *  PromptContextNotes.take), put ahead of the notes. */
   takePromptContextNote?(sessionKey: string): PromptContextTicket | undefined;
   /** The turn that carried the note ended: `told` when it ran to its normal
    *  result, else the session goes back to its earlier snapshot. */
@@ -481,9 +465,9 @@ export interface TurnRunnerDeps {
   /** Is `memory/private/` closed to the turn in flight on this session?
    *  (Agent.isPrivateMemoryBarred.) Resolved at send time, not turn start: the
    *  answer changes turn to turn while a group is summoned into a dm: session.
-   *  Drives the drop of private `MEDIA:` attachments in the delivery pipeline —
+   *  Drives the drop of private `MEDIA:` attachments in the delivery pipeline,
    *  the outbound half of the fence whose inbound half is the PreToolUse guard
-   *  in agent/private-memory-guard.ts. */
+   *  (agent/private-memory-guard.ts). */
   isPrivateMemoryBarred(sessionKey: string): boolean;
   /** On a barred turn, must this attachment be dropped? (Agent.isAttachmentBarred.) */
   isAttachmentBarred?(sessionKey: string, path: string): boolean;
@@ -498,10 +482,9 @@ export interface TurnRunnerDeps {
    */
   blockRetryDelayMs?: number;
   /**
-   * Queue a DURABLE note for the session's next turn — one that survives a
-   * restart. Used for blocks that did not (fully) reach the chat: the next
-   * turn must know, even if the daemon restarts first. Falls back to the
-   * in-memory error note when unwired. `ownerOnly`: it quotes a
+   * Queue a durable note for the session's next turn, for blocks that did not
+   * (fully) reach the chat: the next turn must know, even if the daemon
+   * restarts first. Falls back to the in-memory error note when unwired. `ownerOnly`: it quotes a
    * message written in the session's own chat, so on the owner's session it
    * waits for the owner's next turn.
    */
@@ -529,7 +512,7 @@ export interface TurnRunnerDeps {
 
 /**
  * SDK message provenance for a turn's ingress. A person's channel message is
- * `human` — the SDK fails closed at its strict isHuman() gates when the origin
+ * `human`: the SDK fails closed at its strict isHuman() gates when the origin
  * is absent, so a relayed message must say so explicitly. Harness-composed
  * turns (cron, continuity) are not a person typing; none of the SDK's other
  * kinds (`task-notification` is its own background-task surface, `peer` and
@@ -570,11 +553,9 @@ export function usageAttributionFor(spec: Pick<TurnSpec, "source" | "key" | "pro
 /**
  * Prefix `[<channel> · <weekday> <mm/dd> <hh:mm> <tz>]` onto a prompt, plus a
  * `· sender <mm/dd> <hh:mm> <tz>` segment when the sender keeps a different
- * clock from the host (see `formatInboundStamp` for when it is omitted).
- *
- * The stamp itself is built by `formatInboundStamp` — one formatter shared
- * with the outlet-side guard that spots the model FABRICATING this shape (see
- * src/agent/inbound-markers.ts), so the two cannot drift apart.
+ * clock from the host. Built by `formatInboundStamp`, the formatter the
+ * outlet-side guard that spots the model fabricating this shape also uses
+ * (inbound-markers.ts), so the two cannot drift.
  */
 export function injectTimestamp(text: string, channelName?: string, senderTimeZone?: string): string {
   return `${formatInboundStamp(channelName, new Date(), senderTimeZone)} ${text}`;
@@ -601,7 +582,7 @@ export class TurnRunner {
 
   /**
    * Run one turn end to end. Resolves true when the turn ran cleanly, false
-   * when it errored — errors are fully handled here (logged, surfaced to the
+   * when it errored. Errors are fully handled here (logged, surfaced to the
    * chat where the spec allows), so the boolean is a status report for
    * callers like CronScheduler.markRun. Never rejects.
    */
@@ -627,7 +608,7 @@ export class TurnRunner {
       notes = spec.bare ? "" : this.deps.drainPendingNotes(spec.key);
       contextNote = spec.bare ? undefined : this.deps.takePromptContextNote?.(spec.key);
       mirrorNote = spec.bare ? undefined : this.deps.takeMirrorNote?.(spec.key);
-      // The memory note stays FIRST: a replaced session strips it by prefix.
+      // The memory note stays first: a replaced session strips it by prefix.
       const prompt = spec.bare ? spec.prompt : (contextNote?.prefix ?? "") + (mirrorNote?.prefix ?? "") + notes
         + (spec.stampChannelName !== undefined
           ? injectTimestamp(spec.prompt, spec.stampChannelName, spec.stampSenderTimeZone)
@@ -662,23 +643,22 @@ export class TurnRunner {
       inFlight.delete(spec);
       if (inFlight.size === 0 && this.running.get(spec.key) === inFlight) this.running.delete(spec.key);
       if (!declined) {
-        // Notes are consumed only by a turn that took them AND ran to its
+        // Notes are consumed only by a turn that took them and ran to its
         // normal result. Never taken (session build failed, refused for
         // shutdown): back as they were. Taken but not finished (cut short by
         // shutdown, aborted, failed): back, marked as possibly partly
-        // answered — they may be the only copy of a message whose inbox
+        // answered, since they may be the only copy of a message whose inbox
         // record is already done.
         //
-        // A turn the owner STOPPED ends with a normal result, so its notes
-        // are settled (cleared) — on purpose: Stop is the owner's explicit
-        // decision that this turn, recovery note included, needs no further
-        // answer.
+        // A turn the owner stopped ends with a normal result, so its notes are
+        // settled: Stop is the owner's decision that this turn, recovery note
+        // included, needs no further answer.
         if (notes) {
           if (!spec.promptTaken) this.deps.restorePendingNotes?.(spec.key, notes);
           else if (spec.completed && !spec.shutdownInterrupted) this.deps.settlePendingNotes?.(spec.key, notes);
           else this.deps.restoreInterruptedPendingNotes?.(spec.key, notes);
         }
-        // Unlike the notes above, a STOPPED turn does not count as told: Stop
+        // Unlike the notes above, a stopped turn does not count as told: Stop
         // says this turn needs no further answer, not that the model took in
         // the memory change it carried. Rolled back, it is told again.
         const told = spec.promptTaken === true && spec.completed === true && !spec.shutdownInterrupted
@@ -781,17 +761,15 @@ export class TurnRunner {
           : {}),
       });
     } catch (err) {
-      // THE TURN DIED WITH BLOCKS ALREADY ON THE OWNER'S PHONE.
-      //
-      // `transcript: "always"` records the turn's joined response, once, after
-      // runWithRetry SUCCEEDS — so on this path it records nothing at all,
-      // while the owner is holding text the transcript has never heard of. The
-      // no-retry-after-ship guard (LiveSessionManager) makes that reachable by
-      // design: it refuses to re-run a turn that already shipped, and throws.
-      // Anything the sink shipped is flushed here, in dispatch order, ahead of
-      // the `[error] …` entry the thrown-error path records for the failure
-      // itself. ("on-delivery" turns have already recorded theirs as they
-      // settled; this only closes out anything still in flight.)
+      // The turn died, possibly with blocks already on the owner's phone.
+      // `transcript: "always"` records the joined response only after
+      // runWithRetry succeeds, so on this path it would record nothing while
+      // the owner holds text the transcript has never seen (reachable by
+      // design: the manager refuses to re-run a turn that already shipped, and
+      // throws). Anything the sink shipped is flushed here, in dispatch order,
+      // ahead of the `[error] …` entry the thrown-error path records.
+      // ("on-delivery" turns recorded theirs as they settled; this only closes
+      // out anything still in flight.)
       await this.deliverCutOffReply(spec, sink, err);
       sink.flushBlockTranscript();
       this.recordSpokenBlocks(spec, sink.spokenAudio());
@@ -806,14 +784,14 @@ export class TurnRunner {
     // The turn reached its result (a shutdown cut is told apart by
     // spec.shutdownInterrupted, set during the run). An error-shaped response
     // (`API Error: 429`, overloaded, a usage limit) returns normally too, but
-    // the model never handled the turn: its pending notes — a durable-inbox
-    // `interrupted` note, an `interrupted-agents` list — must go back, not be
+    // the model never handled the turn: its pending notes (a durable-inbox
+    // `interrupted` note, an `interrupted-agents` list) must go back, not be
     // settled as consumed.
     spec.completed = !isAgentErrorResponse(rawResponse);
 
     if (reply?.steer && rawResponse === STEER_MERGED) {
-      // Steered message merged into the in-flight turn — that turn's owner
-      // records and delivers the combined reply; nothing to deliver here.
+      // Merged into the in-flight turn, whose owner records and delivers the
+      // combined reply.
       const failed = spec.replyContext?.joinedFailure;
       if (failed) {
         // That turn failed, so this message has no answer. Its notes go back,
@@ -830,69 +808,52 @@ export class TurnRunner {
       return !failed;
     }
 
-    // AN EMPTY REPLY IS SILENT BUT NOT A SUCCESS. The turn ended with no text
-    // anywhere and the model did not choose NO_REPLY; from here on it is
-    // handled as a NO_REPLY (nothing delivered, NO_REPLY in the transcript),
-    // and the caller is told it was empty so cron does not record "ok".
+    // An empty reply is silent but not a success (EMPTY_REPLY): handled as a
+    // NO_REPLY from here on, and the caller is told so cron does not record "ok".
     const empty = rawResponse === EMPTY_REPLY;
     if (empty) spec.onEmpty?.();
-    // STOPPED BY THE OWNER IS NOT A FINISHED RUN. The outcome is on this
-    // request's own context (set by the session at the result), so it does
-    // not depend on that session still existing: a compact reload closes it
-    // in the manager's completion bookkeeping, before control returns here.
+    // Stopped by the owner is not a finished run (see ReplyContext.stopped).
     if (spec.replyContext?.stopped) {
       log.info({ key: spec.key, source: spec.source }, "turn was stopped by the owner before it finished");
       spec.onStopped?.();
     }
 
-    // The scaffold-leak filter already ran PER BLOCK in renderBlock, as each
-    // block shipped — running it here over the joined response would cut every
-    // later block at the first leaked marker.
+    // The scaffold-leak filter already ran per block in renderBlock; running it
+    // over the joined response would cut every later block at the first leaked
+    // marker.
     const response = empty ? "NO_REPLY" : rawResponse;
     // One response log per turn, whatever the ingress and whether or not the
-    // response ships (silent and suppressed turns still get a line). The
-    // channel label comes from the delivery spec, never from resolveTarget —
-    // deferred-send turns must not resolve a target for a response that is
-    // about to be suppressed.
+    // response ships. The channel label comes from the delivery spec, never
+    // from resolveTarget: a deferred-send turn must not resolve a target for a
+    // response about to be suppressed.
     const logChannel = delivery.kind === "deferred-send" ? undefined : delivery.channel.name;
     log.info({ channel: logChannel, session: spec.key }, "Tomo: %s", response);
 
-    // Trailing bare-NO_REPLY line(s) silence the ENTIRE response by design
-    // (owner decision 2026-07-08): the agent narrates housekeeping turns and
-    // ends with NO_REPLY, and that narration is not for the channel. Only
-    // trailing lines are inspected, so prose that merely *mentions* NO_REPLY
-    // mid-line still delivers — that's all that remains of the #222
-    // protection. The accepted tradeoff: a substantive reply that erroneously
-    // ends with a bare NO_REPLY line is eaten whole; the agent's contract is
-    // to never end a real reply with the token. `response` (unstripped) still
-    // drives the error checks below so they see the model's literal output.
+    // Trailing bare-NO_REPLY line(s) silence the entire response: the agent
+    // narrates housekeeping turns and ends with NO_REPLY, and that narration
+    // is not for the channel. Prose that mentions NO_REPLY mid-line still
+    // delivers. The accepted tradeoff: a real reply that wrongly ends with a
+    // bare NO_REPLY line is eaten whole. `response` (unstripped) still drives
+    // the error checks below, so they see the model's literal output.
     const { visible: deliverText, hadTrailingNoReply } = stripTrailingNoReply(response);
     const silent = hadTrailingNoReply || deliverText.length === 0 || spec.silentMatcher(deliverText);
 
     // "always" records the model's literal output even when it never ships
     // (user turns keep silent and error text in the transcript); "on-delivery"
-    // records only what actually reached the chat (#203).
+    // records only what actually reached the chat.
     //
-    // NOT WHEN THE SINK HAS ALREADY RECORDED. `always` turns defer their
-    // per-block entries precisely so this line can record the joined response
-    // instead — the two are alternatives, never both. Shutdown is the one path
-    // that reaches here with both: the sink flushed the blocks the owner
-    // actually received, and `response` is the manager's FABRICATED
-    // "NO_REPLY". Appending it on top would assert silence for a turn that
-    // spoke. Nothing else can flush and then arrive here (the turn-died path
-    // rethrows), so this guard only ever bites on shutdown.
-    //
-    // NOR WHEN A BLOCK FAILED TO SEND. The joined response is the CLEAN text of
-    // every block — recording it would claim the failed one was delivered, and
-    // recall would later read back something the owner never received. The
-    // per-block entries say exactly what landed and mark what did not, so they
-    // are recorded instead (the same entries the turn-died path flushes).
+    // Not when the sink has already recorded: `always` turns defer their
+    // per-block entries so this line can record the joined response instead,
+    // never both. Only shutdown reaches here with both (the turn-died path
+    // rethrows): the sink flushed the blocks the owner received, and
+    // `response` is the manager's fabricated "NO_REPLY", which would assert
+    // silence for a turn that spoke.
     if (spec.transcript === "always" && reply && !sink.recordedAny()) {
       // A block that withheld a private attachment, or failed to send, makes
-      // the joined response a false record: record the per-block entries
-      // (which mark those pieces) instead.
-      // Should that leave nothing (every such block was superseded), the
-      // response is recorded after all.
+      // the joined (clean) response a false record that recall would read
+      // back: the per-block entries, which mark those pieces, are recorded
+      // instead. Should that leave nothing (every such block was superseded),
+      // the response is recorded after all.
       const recordedPerBlock = (sink.withheldAny() || sink.deliveryFailed()) && sink.flushBlockTranscript();
       // A trailing bare NO_REPLY block shipped nothing (renderBlock drops it),
       // but the joined response keeps one NO_REPLY at its end for the silence
@@ -906,15 +867,11 @@ export class TurnRunner {
     // The blocks that went out as voice (makeBlockSink): their audio, after the text.
     this.recordSpokenBlocks(spec, sink.spokenAudio());
 
-    // SHUTDOWN REFUSED THIS TURN — the prompt never reached the model.
-    //
-    // The transcript append above has already recorded the refusal for turns
-    // whose policy is to record everything (user turns), which is the whole
-    // point of refusing with this marker rather than a bare NO_REPLY: the
-    // owner's message must not read back after the restart as one Tomo
-    // deliberately declined to answer. Nothing may be DELIVERED for it — the
-    // marker is a note to the transcript, not a reply, and the channels are
-    // about to stop anyway. `false`: the turn did not run.
+    // Shutdown refused this turn: the prompt never reached the model. The
+    // append above recorded the marker for user turns, so the owner's message
+    // does not read back after the restart as one Tomo declined to answer.
+    // Nothing is delivered: the marker is a note to the transcript, not a
+    // reply. `false`: the turn did not run.
     if (response === SHUTDOWN_NOT_PROCESSED) {
       spec.onShutdown?.("refused");
       await stopTyping({ clear: true });
@@ -953,8 +910,8 @@ export class TurnRunner {
       log.info(spec.silentLog ?? "Silent reply (no message sent)");
       await stopTyping({ clear: true });
       // A turn whose only content was a dropped thinking block resolves as a
-      // bare NO_REPLY (live-session.ts) and exits HERE — so this is the path
-      // the turn-end repair most often has to run from.
+      // bare NO_REPLY (live-session.ts) and exits here, so this is the path
+      // the turn-end repair most often runs from.
       this.maybeRequestRestate(spec, delivery);
       return true;
     }
@@ -965,17 +922,15 @@ export class TurnRunner {
     // never handed to onBlock. Errors do not land here: an SDK error result
     // (budget, execution error) rejects as SdkResultError, and an
     // error-shaped response was handled above.
-    // The whole response went out in one send below (no block had shipped).
+    // True when the whole response went out in the one send below.
     let fallbackDelivered = false;
     if (!sink.handledAny()) {
       const target = this.resolveSendTarget(delivery);
       if (target) {
-        // AFTER THE SEND, NEVER BEFORE — the same rule the per-block sink
-        // follows. This used to record the entry first and deliver second, so a
-        // channel throw left a CLEAN transcript entry for a message that never
-        // arrived, and recall would later read it back as something the owner
-        // was told. The error still propagates (the thrown-error path surfaces
-        // it); it just no longer leaves a lie behind it.
+        // Recorded after the send, never before (the per-block sink's rule):
+        // recorded first, a channel throw would leave a clean transcript entry
+        // for a message that never arrived, which recall would read back as
+        // something the owner was told. The error still propagates.
         try {
           const receipt = await this.deps.delivery.deliverResponse(
             spec.key,
@@ -1006,14 +961,14 @@ export class TurnRunner {
       }
     }
     await stopTyping({ clear: true });
-    // VOICE IN, VOICE OUT: the reply has shipped as text; now also spoken.
-    // Spoken from what the chat SHOWS, never from the model's raw text: a
+    // Voice in, voice out: the reply has shipped as text; now also spoken.
+    // Spoken from what the chat shows, never from the model's raw text: a
     // block refused as error/silent text is not read, a superseded one is
     // not, and the outlet guard's advisory over a fabricated inbound marker
     // is read with the block it marks. Nothing for a stopped turn, nor when a
     // send failed or withheld a piece (the voice would say what the chat
     // does not show).
-    // INSIDE THE TURN, ON PURPOSE: this holds the session queue while `say`
+    // Inside the turn on purpose: this holds the session queue while `say`
     // and the upload run (seconds, usually), so a follow-up waits for it.
     // Detached, the voice could land after the next turn's reply, its MEDIA
     // record would follow the next turn's records in the transcript (which
@@ -1053,27 +1008,17 @@ export class TurnRunner {
    * The turn's outbound sink: one completed block in, at most one channel
    * message out, immediately.
    *
-   * TRAILING NO_REPLY, DECIDED (2026-08-28). Under end-of-turn delivery a
-   * trailing bare `NO_REPLY` suppressed the ENTIRE turn, earlier blocks
-   * included. Mid-turn that is not expressible — those blocks are already on
-   * the owner's phone, and a sent message cannot be recalled. The alternative
-   * was to hold the last block back until `result` so a trailing NO_REPLY
-   * could still cancel it; that was rejected because the final block is
-   * precisely the one the owner is waiting for, and holding it would reinstate
-   * the end-of-turn latency per-block delivery exists to remove — for every turn, to
-   * salvage a rare one. It would not even have saved the reported cron repro,
-   * where the narration is an EARLIER block than the token.
+   * A bare-NO_REPLY block suppresses only itself: earlier blocks are already
+   * on the owner's phone and cannot be recalled. Holding the last block back
+   * until `result` so a trailing NO_REPLY could cancel it would delay the
+   * block the owner is waiting for on every turn, to salvage a rare one. Per
+   * block the rule holds exactly: a block whose trailing line is bare
+   * NO_REPLY ships nothing, its MEDIA: and STICKER: attachments included, so
+   * a turn that is only NO_REPLY sends nothing.
    *
-   * So: a bare-NO_REPLY block suppresses ONLY ITSELF. The invariant that
-   * matters (owner decision 2026-07-08) still holds exactly, per block — a
-   * block whose trailing line is bare NO_REPLY ships nothing, its MEDIA: and
-   * STICKER: attachments included. A whole turn that is only NO_REPLY still
-   * sends nothing, because its one block sends nothing.
-   *
-   * Consequence worth naming: a cron turn that narrates in an early block and
-   * ends with NO_REPLY now delivers that early block. Turns that must stay
-   * silent whatever the model writes should use `suppressDelivery`, which is
-   * honoured here and does not depend on the model's cooperation.
+   * So a cron turn that narrates in an early block and ends with NO_REPLY
+   * delivers that early block. Turns that must stay silent whatever the model
+   * writes use `suppressDelivery`, which is honoured here.
    */
   private makeBlockSink(spec: TurnSpec): {
     onBlock: (block: string, outgoing?: string) => Promise<void>;
@@ -1094,14 +1039,14 @@ export class TurnRunner {
     const reply = delivery.kind === "reply" ? delivery : undefined;
     const suppressed = isSuppressed(delivery);
 
-    // "This turn's output was the sink's job", not "bytes left the machine" —
+    // "This turn's output was the sink's job", not "bytes left the machine":
     // a block whose MEDIA: path is missing legitimately sends nothing. Set
-    // BEFORE the send so a channel failure cannot make the post-turn fallback
+    // before the send so a channel failure cannot make the post-turn fallback
     // re-deliver the whole response on top of blocks that already landed.
     let handledAny = false;
-    // "A send was ATTEMPTED against the channel" — the irreversible bit. Once
-    // true the turn can never be retried from the top, because a retry would
-    // regenerate and re-send blocks the owner may already be holding.
+    // "A send was attempted against the channel": the irreversible bit. Once
+    // true the turn is never retried from the top, which would regenerate and
+    // re-send blocks the owner may already be holding.
     let shipped = false;
     // Resolved lazily, on the first block that actually ships. Continuity
     // turns resolve their target only for a response that speaks, and an
@@ -1109,16 +1054,16 @@ export class TurnRunner {
     let sender: BlockSender | undefined;
     let channelName: string | undefined;
     let sendTarget: { channel: Channel; chatId: string } | undefined;
-    // Set once runWithRetry has settled — see runDelivery.
+    // Set once runWithRetry has settled (runDelivery).
     let ended = false;
     // The block whose send is in flight. Delivery is serialized, so there is
     // at most one; named in the note if it is abandoned.
     let inFlightBlock: string | undefined;
 
-    // Entries are appended in DISPATCH order, not settle order: a block takes
+    // Entries are appended in dispatch order, not settle order: a block takes
     // its slot before its send is attempted and fills it when the send settles,
-    // is abandoned, or the turn dies. See block-transcript.ts. `always` turns
-    // hold their entries back — they record the joined response after a
+    // is abandoned, or the turn dies (block-transcript.ts). `always` turns
+    // hold their entries back: they record the joined response after a
     // successful turn, and want these only on the path where that never runs.
     //
     // `recordedAny` is true once a per-block entry has actually reached the
@@ -1126,12 +1071,12 @@ export class TurnRunner {
     // the post-turn `always` append, which must not record a joined response on
     // top of blocks the sink already wrote (see runDelivery).
     let recordedAny = false;
-    // Per block that took a transcript slot: a piece WITHHELD by policy, or
-    // its send FAILED for good (after its one permitted re-send) or was
+    // Per block that took a transcript slot: a piece withheld by policy, or
+    // its send failed for good (after its one permitted re-send) or was
     // abandoned. Read by the post-turn `always` append, which must then record
     // the per-block entries instead of the clean joined response. A block a
-    // later message SUPERSEDED is out of that response and of those entries,
-    // so its outcome no longer counts.
+    // later message superseded is out of that response and of those entries,
+    // so its outcome does not count.
     const outcomes: BlockOutcome[] = [];
     let inFlightOutcome: BlockOutcome | undefined;
     const counts = (pick: (o: BlockOutcome) => boolean): boolean => outcomes.some((o) => !o.superseded && pick(o));
@@ -1144,13 +1089,6 @@ export class TurnRunner {
       { defer: spec.transcript !== "on-delivery" },
     );
 
-    // `block` is the model's words and drives every decision below; `outgoing`
-    // is the copy that goes on the wire, which the outlet guard may have
-    // prefixed with an advisory. Only `sender.deliver` sees the difference —
-    // classification, silence policy and the transcript stay verbatim.
-    // True when the block's text went out (a picture or sticker withheld or
-    // failed aside); false when it was not sent or failed.
-    // `onSlot` is handed the block's transcript slot and outcome once it is reserved (onBlock, for supersedes).
     // The audio of each block that went out as voice, in order.
     const spoken: string[] = [];
     // Does this block go out as voice (see deliverBlock)? Asked per block:
@@ -1160,6 +1098,13 @@ export class TurnRunner {
       if (!this.deps.voiceReplyAlone?.({ channel: reply.channel, chatId: reply.chatId, isGroup: false })) return false;
       return speaksWhole(outgoing);
     };
+    // `block` is the model's words and drives every decision below; `outgoing`
+    // is the copy that goes on the wire, which the outlet guard may have
+    // prefixed with an advisory. Only `sender.deliver` sees the difference:
+    // classification, silence policy and the transcript stay verbatim.
+    // True when the block's text went out (a picture or sticker withheld or
+    // failed aside); false when it was not sent or failed.
+    // `onSlot` is handed the block's transcript slot and outcome once it is reserved (onBlock, for supersedes).
     const deliverBlock = async (
       block: string,
       outgoing: string = block,
@@ -1169,7 +1114,7 @@ export class TurnRunner {
     ): Promise<boolean> => {
       if (suppressed) {
         // A silent turn's text goes nowhere, and neither do the pictures and
-        // files it names — the model was told to use send_message, but one
+        // files it names: the model was told to use send_message, but one
         // that wrote MEDIA: here believes it showed them (a heartbeat, a
         // sub-session report, a silent cron run). Say so, once per block, so
         // the next turn does not claim a delivery that never was.
@@ -1182,9 +1127,9 @@ export class TurnRunner {
         return false;
       }
       // Classified on the model's literal words, then handled once, after the
-      // turn, by the spec's error policy — never shipped as if it were a reply.
+      // turn, by the spec's error policy, never shipped as if it were a reply.
       if (isAgentErrorResponse(block)) return false;
-      // The 2026-07-08 invariant, per block: text and attachments together.
+      // The trailing-NO_REPLY rule, per block: text and attachments together.
       if (endsWithTrailingNoReply(block)) return false;
       if (spec.silentMatcher(block)) return false;
 
@@ -1209,23 +1154,20 @@ export class TurnRunner {
       }
 
       handledAny = true;
-      // Set BEFORE the await, not after: an ambiguous send failure (timeout,
-      // bridge child death) may already have put this block on the owner's
-      // phone. Anything that keys off "did this turn ship" must treat an
-      // attempted send as shipped — see LiveSessionManager's no-retry-after-
-      // ship rule, where guessing wrong means a duplicate message.
+      // Set before the await: an ambiguous send failure (timeout, bridge child
+      // death) may already have put this block on the owner's phone, and
+      // LiveSessionManager's no-retry-after-ship rule would send a duplicate.
       shipped = true;
-      // The slot is taken HERE, before the send — this is the only moment
-      // guaranteed to be in model order. Filling it later, whenever the send
-      // happens to settle, is what let a fast block B overtake a wedged block A
-      // in the transcript.
+      // The slot is taken here, before the send: the only moment guaranteed to
+      // be in model order. Taken when the send settles, a fast block B could
+      // overtake a wedged block A in the transcript.
       const slot = transcript.reserve(block);
       const outcome: BlockOutcome = { failed: false, withheld: false, superseded: false };
       outcomes.push(outcome);
       onSlot?.(slot, outcome);
       inFlightBlock = block;
       inFlightOutcome = outcome;
-      // VOICE INSTEAD OF TEXT (src/voice/reply.ts): on a private chat's voice
+      // Voice instead of text (src/voice/reply.ts): on a private chat's voice
       // turn, a block the voice can say whole goes out as a voice message, in
       // place of its text, inside this block's own delivery (its budget, its
       // slot; the synthesis capped well inside it). The text is recorded as
@@ -1252,42 +1194,36 @@ export class TurnRunner {
         // its text went out.
         delivered = true;
         // Every delivered message must be recorded, or it is invisible to
-        // recall_conversation (#203). "always" records the turn's literal
-        // response instead, once, after the turn.
+        // recall_conversation. "always" records the turn's literal response
+        // instead, once, after the turn.
         //
-        // Recorded AFTER the send resolves, never before. Writing on intent
-        // made the transcript claim deliveries that never happened: in an
-        // A-succeeds / B-throws turn the owner had only A on his phone while
-        // the transcript showed both, so recall_conversation would later
-        // "remember" telling him something he never received.
+        // Recorded after the send resolves, never before: written on intent,
+        // an A-succeeds / B-throws turn would leave the transcript showing both
+        // while the owner has only A, and recall_conversation would later
+        // "remember" telling them something they never received.
         //
-        // A piece WITHHELD by policy (a private attachment on a barred turn)
+        // A piece withheld by policy (a private attachment on a barred turn)
         // is recorded marked, like one that failed: it did not reach anyone.
         slot.settle(deliveredEntry(block, receipt));
       } catch (err) {
-        // KNOWN LIMITATION — ambiguous-failure reordering. A throw here is
+        // Known limitation, ambiguous-failure reordering: a throw here is
         // swallowed so a dead channel cannot abort a turn that is still doing
-        // useful work; the turn continues and the NEXT block ships normally.
-        // But an iMessage send that fails ambiguously (timeout, bridge child
-        // death — see channels/imessage-imsg.ts, the `ImsgRpcResponseError`
-        // discrimination around the rich-send fallback) may ALREADY have
-        // dispatched. If block A times out and block B then sends cleanly, a
-        // late-arriving A can land on the phone AFTER B — the owner reads them
-        // out of model order. Only the channel can fix this properly (an
-        // idempotent send with a dispatch receipt); until then we prefer a
-        // possibly-reordered pair over a turn that dies on one bad send.
+        // useful work, and the next block ships normally. But an iMessage send
+        // that fails ambiguously (timeout, bridge child death; see the
+        // `ImsgRpcResponseError` handling in channels/imessage-imsg.ts) may
+        // already have dispatched, so a late block A can land after block B.
+        // Only the channel can fix this (an idempotent send with a dispatch
+        // receipt); a possibly-reordered pair beats a turn that dies on one
+        // bad send.
         //
-        // ONE RE-SEND, AND ONLY WHEN THE CHANNEL SAYS NOTHING WENT OUT. The
-        // first provider call was refused (Telegram 429, chat briefly
-        // unavailable) with nothing before it, so trying again cannot
-        // duplicate. Ambiguous and partial failures are never re-sent.
+        // One re-send, and only when the channel says nothing went out (a
+        // Telegram 429, a chat briefly unavailable), so it cannot duplicate.
         //
-        // AND NEVER FOR A BLOCK THE TURN HAS GIVEN UP ON. A send that outlived
-        // its delivery budget was abandoned (its slot closed out, its note
-        // queued) and the turn moved on — or the turn has since ended, been
-        // /rewind-ed or shut down. Re-sending then would deliver a stale reply
-        // after the conversation has continued. Checked before AND after the
-        // back-off, since either can happen while we wait.
+        // Never for a block the turn has given up on (abandoned for its
+        // delivery budget, or the turn ended, was /rewind-ed or shut down):
+        // that would deliver a stale reply after the conversation moved on.
+        // Checked before and after the back-off, since either can happen
+        // during it.
         const givenUp = (): boolean => ended || !slot.isOpen();
         let failure: unknown = err;
         if (givenUp()) {
@@ -1313,17 +1249,14 @@ export class TurnRunner {
         if (!slot.isOpen()) return false;
         log.error({ err: failure, sessionKey: spec.key }, "Block delivery failed");
         outcome.failed = true;
-        // The next turn must know: without this the model carries on as if the
-        // owner had read the block, and nothing else tells it otherwise.
-        // Durable — it must survive a restart before that next turn.
+        // The next turn must know, or the model carries on as if the owner had
+        // read the block. Durable: it must survive a restart before that turn.
         this.queueDeliveryNote(spec.key, undeliveredBlockNote(channelName, block, failure));
-        // Still recorded, but MARKED. Dropping it would lose the fact that the
-        // turn composed this text at all; recording it clean would assert a
-        // delivery that did not happen. The marker is also the honest answer
-        // for an ambiguous failure, which may or may not have landed. A no-op
-        // if the block was already abandoned for blowing its delivery budget —
-        // that outcome was recorded, in order, when we gave up on it.
-        // A block that withheld a private piece AND failed another still
+        // Still recorded, but marked: dropping it would lose the fact that the
+        // turn composed this text; recording it clean would assert a delivery
+        // that did not happen. The marker is also the honest answer for an
+        // ambiguous failure.
+        // A block that withheld a private piece and failed another still
         // withheld it: the joined response must not be recorded either way.
         if (failure instanceof PartialDeliveryError && failure.withheld) outcome.withheld = true;
         slot.settle(failedDeliveryEntry(block, failure));
@@ -1348,11 +1281,10 @@ export class TurnRunner {
     // named by how many still-shown copies came before it.
     //
     // A superseded block also leaves an `always` transcript, whether or not the
-    // channel could take it back (owner decision 12/12, LiveSession
-    // dropSuperseded): its entry is held until the turn's end, and a turn
-    // that then fails (or had a send fail) writes the held entries instead of
-    // the joined response — which no longer has it. An `on-delivery` entry is
-    // already written and stays.
+    // channel could take it back (LiveSession.dropSuperseded): its entry is
+    // held until the turn's end, and a turn that then fails (or had a send
+    // fail) writes the held entries instead of the joined response, which no
+    // longer has it. An `on-delivery` entry is already written and stays.
     const onBlockRetract = async (_block: string, outgoing: string, seq: number): Promise<void> => {
       const entry = handed[seq];
       if (!entry || entry.outgoing !== outgoing) return;
@@ -1380,10 +1312,8 @@ export class TurnRunner {
       },
       handledAny: () => handledAny,
       hasShipped: () => shipped,
-      // Shared by BOTH paths on which the post-turn recording never runs: the
-      // turn threw, and shutdown converting its rejection into a bare
-      // NO_REPLY. Filled slots are appended in order; still-open ones are
-      // closed with the failure marker.
+      // For both paths on which the post-turn recording never runs: the turn
+      // threw, or shutdown converted its rejection into a bare NO_REPLY.
       flushBlockTranscript: () => { transcript.flushAll(); return recordedAny; },
       recordedAny: () => recordedAny,
       withheldAny: () => counts((o) => o.withheld),
@@ -1419,9 +1349,9 @@ export class TurnRunner {
     }
     log.error({ err, sessionKey: spec.key }, spec.errors.thrownLogMessage);
 
-    // This text is SHOWN — in the chat (`[error] …`, a group's included) or in
-    // an owner notice — so it is the short message only: never stderr or RPC
-    // payloads (those are in the log line above), never "[object Object]".
+    // This text is shown (in the chat, a group's included, or in an owner
+    // notice), so it is the short message only: never stderr or RPC payloads
+    // (those are in the log line above), never "[object Object]".
     const detail = shortErrorMessage(err);
     if (spec.errors.thrown === "ignore") {
       this.reportSuppressed(spec, detail);
@@ -1450,7 +1380,7 @@ export class TurnRunner {
       if (shownWith !== undefined) {
         if (target) this.appendTranscript(spec, shownWith, target.channel.name);
       } else if (target && await this.sendError(spec, target, visibleError)) {
-        // A delivered message must be recorded, whatever it says (#203). This
+        // A delivered message must be recorded, whatever it says. This
         // is also the entry that follows the turn's already-shipped blocks on a
         // turn that died mid-delivery, so recall reads back what the owner
         // actually saw: the blocks, then the failure.
@@ -1468,7 +1398,7 @@ export class TurnRunner {
    * sink (outlet rules, attachments, transcript slot), and when the error
    * itself is for the chat it rides in the same message, so the owner gets
    * one message, not the half reply and then the error. Marked on the error
-   * (`errorShownWith`) so handleThrownError does not send it again.
+   * (`cutOffErrorShown`) so handleThrownError does not send it again.
    */
   private async deliverCutOffReply(
     spec: TurnSpec,
@@ -1481,10 +1411,10 @@ export class TurnRunner {
     if (!turnId || !partial.turnIds.includes(turnId)) return;
     const withError = spec.errors.thrown === "deliver" && !isSuppressed(spec.delivery);
     // The error rides the reply's own send, whose text is read for MEDIA:/
-    // STICKER: tags; it went out as plain text before, so any tag in it (an
-    // API error quoting a path) is defused here and never sends a file.
+    // STICKER: tags, so any tag in it (an API error quoting a path) is
+    // defused here and never sends a file.
     const visibleError = withError ? defuseAttachmentTags(formatVisibleError(spec.errors.visibleError, shortErrorMessage(err))) : undefined;
-    // Joined only where it makes ONE message: a text-only reply that fits a
+    // Joined only where it makes one message: a text-only reply that fits a
     // single message on every channel. One that names a picture or sticker (or
     // holds a tag cut part-way through its path; a bare trailing tag was
     // already dropped with the mark) or one long enough to be split goes out
@@ -1507,7 +1437,7 @@ export class TurnRunner {
       sink.onBlockAbandoned();
       return;
     }
-    // KNOWN LIMITATION, chosen: a joined send that fails AMBIGUOUSLY (a
+    // Known limitation, chosen: a joined send that fails ambiguously (a
     // timeout, a reset before the provider answered) may have landed, error
     // and all, yet counts as not delivered, so the error goes out again on its
     // own. A second copy of an error beats an owner who never learns the turn
@@ -1552,10 +1482,10 @@ export class TurnRunner {
 
   /**
    * The turn-end half of the dropped-reply repair. The mid-turn half is a
-   * PostToolBatch hook (sdk-options): a block dropped BEFORE a tool call is
+   * PostToolBatch hook (sdk-options.ts): a block dropped before a tool call is
    * repaired on the next request. A block dropped with no tool call after it
-   * — the turn simply ended on it — reaches the end of the turn with the
-   * session's flag still set, and the only way to repair it is a new turn.
+   * reaches the end of the turn with the session's flag still set, and only a
+   * new turn can repair it.
    * Called from the two completion paths a dropped block can end on (silent,
    * and delivered-then-dropped); not from suppressed or steer-merged turns,
    * whose output was never going to reach the chat from here. Never from a

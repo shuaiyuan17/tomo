@@ -2,18 +2,14 @@
 
 import { QUERY_TIMEOUT_ERROR_PREFIX } from "./sdk-result.js";
 
-const DEFAULT_TIMEOUT_MS = 10 * 60 * 1000; // 10 minute timeout per send()/steer()
+const DEFAULT_TIMEOUT_MS = 10 * 60 * 1000; // per send()/steer()
 
 /**
- * How long ONE block's delivery may take before we give up on it.
- *
- * Separate from the inactivity timeout on purpose, and much shorter. The
- * inactivity timeout asks "is the MODEL still working?" and kills the session
- * when the answer is no. This one asks "is the CHANNEL still taking bytes?"
- * and answers only for this block — a wedged iMessage send loses its own
- * message and nothing else. Sixty seconds is far beyond a healthy send (tens
- * of milliseconds) and far below the ten-minute inactivity window, so it fires
- * only on a genuine hang.
+ * How long one block's delivery may take. Separate from the inactivity
+ * timeout, which asks whether the model is still working and closes the
+ * session; this one asks whether the channel is still taking bytes and fails
+ * only this block, so a wedged iMessage send loses its own message and nothing
+ * else. Far above a healthy send, far below the inactivity window.
  */
 export const DELIVERY_TIMEOUT_MS = 60 * 1000;
 

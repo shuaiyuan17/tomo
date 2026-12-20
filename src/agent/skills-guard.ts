@@ -1,15 +1,11 @@
-// canUseTool: re-allow `.claude/skills/` under bypassPermissions (moved from permissions.ts).
+// canUseTool: re-allow `.claude/skills/` under bypassPermissions.
 import { config } from "../config.js";
 import { isInsideExact, pathCandidates, realResolve, realDir, bashTokens } from "./permission-paths.js";
 
-// ---------------------------------------------------------------------------
-// canUseTool: re-allow `.claude/skills/` under bypassPermissions
-// ---------------------------------------------------------------------------
-
 const SKILLS_DIR = `${config.workspaceDir}/.claude/skills/`;
 
-/** The same directory as {@link SKILLS_DIR} without its trailing slash — the
- *  containment root, which `path.relative` needs unsuffixed. */
+/** {@link SKILLS_DIR} without its trailing slash: the containment root, which
+ *  `path.relative` needs unsuffixed. */
 const SKILLS_ROOT = `${config.workspaceDir}/.claude/skills`;
 
 /** The trees the SDK protects under `bypassPermissions`, and therefore the
@@ -19,19 +15,18 @@ const PROTECTED_ROOTS = [`${config.workspaceDir}/.claude`, `${config.workspaceDi
 
 /** SDK canUseTool callback. The SDK auto-approves most tools under
  *  `bypassPermissions`, but writes to `.claude/`, `.git/`, etc. are protected
- *  and fall through to canUseTool. We narrowly re-allow `.claude/skills/` so
- *  tomo can manage its own skill library; every other protected path stays
- *  denied. See https://code.claude.com/docs/en/agent-sdk/permissions#permission-modes.
+ *  and fall through to canUseTool. Only `.claude/skills/` is re-allowed, so
+ *  Tomo can manage its own skill library. See
+ *  https://code.claude.com/docs/en/agent-sdk/permissions#permission-modes.
  *
- *  CONTAINMENT, NOT `startsWith`/`includes`. This is an ALLOW predicate, so a
- *  string test that over-matches hands back exactly what the SDK protected:
- *  `<ws>/.claude/skills/../settings.local.json` starts with the skills prefix
- *  and lands in `.claude/`, and a Bash command that merely MENTIONS the skills
- *  path — in a comment, in an echo, after the `rm` that does the damage — was
- *  approved whole. Paths go through {@link realResolve} (which collapses `..`
- *  and follows symlinks, including a link whose target does not exist yet, the
- *  normal case for a file about to be written) and then an exact containment
- *  test. */
+ *  This is an allow predicate, so it tests containment, never
+ *  `startsWith`/`includes`: an over-matching string test hands back what the
+ *  SDK protected (`<ws>/.claude/skills/../settings.local.json` starts with the
+ *  skills prefix and lands in `.claude/`; a Bash command that merely mentions
+ *  the skills path, after the `rm` that does the damage, would pass whole).
+ *  Paths go through {@link realResolve} (collapses `..`, follows symlinks,
+ *  including one whose target does not exist yet, the normal case for a file
+ *  about to be written) and then an exact containment test. */
 export async function skillsCanUseTool(
   toolName: string,
   input: Record<string, unknown>,
@@ -40,8 +35,7 @@ export async function skillsCanUseTool(
   if (filePath && landsInSkills(filePath)) {
     return { behavior: "allow", updatedInput: input };
   }
-  // Bash mkdir / touch / etc. — allow only if every path the command names is
-  // inside the skills dir. See bashStaysInSkills.
+  // Bash mkdir, touch, etc.: see bashStaysInSkills.
   if (toolName === "Bash" && typeof input.command === "string" && bashStaysInSkills(input.command)) {
     return { behavior: "allow", updatedInput: input };
   }
@@ -83,45 +77,33 @@ function landsInProtectedNonSkills(p: string): boolean {
 }
 
 /** Words that move the shell's working directory. Every relative token after
- *  one of these is resolved against a cwd this predicate does not know, so a
- *  command containing any of them is refused outright — the same call `$`,
- *  backtick and `~` already get. */
+ *  one is resolved against a cwd this predicate does not know, so a command
+ *  containing any of them is refused outright, like `$`, backtick and `~`. */
 const CHANGES_DIRECTORY = new Set(["cd", "pushd", "popd", "chdir"]);
 
-/** A token with `..` as a path SEGMENT — `../x`, `a/../../b`, a bare `..`.
+/** A token with `..` as a path segment (`../x`, `a/../../b`, a bare `..`).
  *  Not a substring test: `..foo` and `a..b` are ordinary names. */
 function hasDotDotSegment(token: string): boolean {
   return token.split("/").includes("..");
 }
 
 /**
- * May this Bash command be auto-approved as skill-library housekeeping?
+ * May this Bash command be auto-approved as skill-library housekeeping? All
+ * required: at least one token really lands inside the skills dir; no token
+ * lands elsewhere in a protected tree (`.claude/skills/../settings.local.json`,
+ * `.git/config`); and the command has none of the words whose target this
+ * cannot see. Anything else is denied, which costs a permission prompt, not a
+ * capability. The unseeable words:
  *
- * Three conditions, all required. At least one token has to really land inside
- * the skills dir (otherwise there is nothing to re-allow), no token may land
- * anywhere else in a protected tree (`.claude/skills/../settings.local.json`,
- * `.git/config`), and the command must contain no `$`, no backtick and no `~`
- * — each of which produces a word this cannot see, and the last of which is
- * how a mention of the skills path smuggles a `~/.claude/...` target past a
- * token scan. Everything else is denied, which costs the caller a permission
- * prompt rather than a capability.
- *
- * TWO MORE WORDS THIS CANNOT SEE, and they belong in that same list.
- *
- * `cd` moves the cwd, and every relative token is resolved here against the
- * WORKSPACE — a fixed root that has nothing to do with where the command will
- * actually run. `cd /ws/.claude/skills && rm -rf ../settings.local.json` was
- * ALLOWED: the first token lands in skills, and `../settings.local.json`
- * resolved against `/ws` is `/settings.local.json`, which is in no protected
- * tree at all. Run for real it deletes the permissions file the SDK routed
- * this callback here to protect. Any `cd`/`pushd`/`popd` is now refused.
- *
- * And `..` in any token, whatever the cwd turns out to be. A traversal that
- * happens to land back inside a protected tree is already caught by
- * `landsInProtectedNonSkills`, but that check only answers for the one root
- * this predicate guessed; a `..` token is by construction a path whose target
- * depends on a directory this code does not know, which is exactly the class
- * of word the paragraph above refuses.
+ * - `$`, backtick and `~`; `~` is how a mention of the skills path smuggles a
+ *   `~/.claude/...` target past a token scan.
+ * - `cd`/`pushd`/`popd`/`chdir`: relative tokens are resolved here against the
+ *   workspace, not where the command runs. `cd /ws/.claude/skills && rm -rf
+ *   ../settings.local.json` would resolve to `/settings.local.json`, in no
+ *   protected tree, and delete the file this callback exists to protect.
+ * - `..` in any token: `landsInProtectedNonSkills` answers only for the root
+ *   this predicate guessed, and a `..` target depends on a directory it does
+ *   not know.
  */
 function bashStaysInSkills(cmd: string): boolean {
   if (/[$`~]/.test(cmd)) return false;

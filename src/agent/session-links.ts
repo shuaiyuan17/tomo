@@ -246,10 +246,10 @@ export class SessionLinks {
   /**
    * The turn that carried this hand-off ended. `told`: it ran to its result
    * and was not stopped or cut by shutdown (the turn runner's rule for the
-   * memory note). Told, and carried by the prompt that last reached a
-   * session: settled, in the registry too. Otherwise it stays owed, and the
-   * next turn renders it anew. A ticket the key no longer holds (another
-   * switch replaced it, /new dropped it) changes nothing.
+   * memory note). Told and carried by the prompt that last reached a session:
+   * settled, in the registry too. Otherwise it stays owed and the next turn
+   * renders it anew. A ticket the key no longer holds (another switch replaced
+   * it, /new dropped it) changes nothing.
    */
   settleHandoff(ticket: HandoffTicket, told: boolean): void {
     const taken = this.handoffTaken.get(ticket.key);

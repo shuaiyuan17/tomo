@@ -28,7 +28,7 @@ export class SessionQueue {
     return result;
   }
 
-  /** Test/support helper: wait for currently queued work to settle. */
+  /** Wait for currently queued work to settle (tests). */
   async drain(maxPasses = 5): Promise<void> {
     for (let i = 0; i < maxPasses; i++) {
       const pending = Array.from(this.queues.values());

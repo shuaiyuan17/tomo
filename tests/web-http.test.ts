@@ -11,8 +11,9 @@ import { webSessionId } from "../src/web/owner.js";
 import { checkRequest, CsrfTokens } from "../src/web/security.js";
 import type { WebBootstrap } from "../src/web/protocol.js";
 import { sendMessage } from "../web/src/api.js";
-import type { IncomingMessage } from "node:http";
-import { startWebService, WEB_TEST_TOKEN, type Headers, type WebService } from "./helpers/web-http.js";
+import { request, type IncomingMessage } from "node:http";
+import { API_HEADERS, startWebService, WEB_TEST_TOKEN, type Headers, type WebService } from "./helpers/web-http.js";
+import { MAX_BUFFER_BYTES } from "../src/web/protocol.js";
 
 let root: string;
 let web: WebService;
@@ -21,6 +22,7 @@ let handoff: ReturnType<typeof vi.fn>;
 /** Every write RPC that reached the daemon (one carrying the page's epoch): a refused write must send none. The cron and upload routes write without an RPC, so for them only the response guards the refusal. */
 let writeRpcs: string[];
 let bootstrap: WebBootstrap;
+let snapshots = 0;
 const accessToken = WEB_TEST_TOKEN;
 const externalOrigin = "https://test-node.test-tailnet.ts.net";
 let now: number;
@@ -61,6 +63,7 @@ beforeEach(async () => {
       if (input.method === "subsession") return channel.subsession(input.id);
       if (input.method === "subsession-message") return channel.messageSubsession(input.id, input.input);
       if (input.method === "subsession-done") return channel.markSubsessionDone(input.id, input.input);
+      snapshots++;
       return { snapshot: channel.snapshot(), replay: input.cursor ? channel.events.after(input.cursor) : null };
     } });
   bootstrap = web.boot;
@@ -194,6 +197,148 @@ describe("local HTTP boundary", () => {
   it("refuses to listen with an external origin and no access token", async () => {
     await expect(startWebHttp(0, { accessToken: "", externalOrigin, assetsDir: root,
       data: {} as WebData, rpc: async () => ({}), subscribe: () => () => {} })).rejects.toThrow("Web access token required");
+  });
+  it("offers mobile heartbeats alone after the first login", async () => {
+    const text = await web.readSse("/api/v1/events?heartbeat=fast", read => read.includes("event: snapshot"));
+    expect(text).toContain("event: snapshot");
+    expect(text).not.toContain("csrfToken");
+  });
+  it("never trades an access token for a login on the events route", async () => {
+    const result = await call(`/api/v1/events?bootstrap=1&t=${accessToken}`, { headers: { cookie: undefined } });
+    expect(result.status).toBe(401);
+    expect(result.headers["set-cookie"]).toBeUndefined();
+  });
+  it("bootstraps a cookie session and replays transient events with one snapshot", async () => {
+    expect(bootstrap.capabilities?.streamBootstrap).toBe(true);
+    const before = snapshots;
+    channel.events.publish({ type: "invalidate" });
+    const cursor = channel.events.cursor();
+    channel.events.publish({ type: "tool", sessionId: bootstrap.ownerId!, tool: "Read", state: "completed" });
+    const text = await web.readSse(`/api/v1/events?bootstrap=1&cursor=${cursor}`, read => read.includes('"tool":"Read"'));
+    expect(snapshots - before).toBe(1);
+    expect(text).not.toContain("event: snapshot");
+    expect(text.indexOf("event: bootstrap")).toBeLessThan(text.indexOf("event: update"));
+    expect(text).toContain("event: bootstrap");
+    expect(JSON.parse(text.split("data: ")[1]!.split("\n")[0]!)).toMatchObject({
+      csrfToken: bootstrap.csrfToken, ownerId: bootstrap.ownerId, epoch: bootstrap.epoch,
+      cursor: channel.events.cursor(), capabilities: bootstrap.capabilities, resync: false,
+    });
+  });
+  /** An open SSE stream read over node:http (no timers of its own), for tests that fake setInterval. */
+  function openStream(path: string) {
+    let text = ""; let closed = false;
+    const waiters: Array<() => void> = [];
+    const wake = () => { for (const waiter of waiters.splice(0)) waiter(); };
+    const req = request({ host: "127.0.0.1", port: web.port, path, headers: { ...API_HEADERS, cookie: web.cookie } }, (res) => {
+      res.setEncoding("utf8");
+      res.on("data", (part: string) => { text += part; wake(); });
+      res.on("close", () => { closed = true; wake(); });
+    });
+    req.on("error", () => { closed = true; wake(); });
+    req.end();
+    const until = async (holds: (read: string) => boolean) => {
+      while (!holds(text)) {
+        if (closed) throw new Error(`stream closed before the condition held: ${text.slice(0, 200)}`);
+        await new Promise<void>((resolve) => waiters.push(resolve));
+      }
+      return text;
+    };
+    return { until, closed: () => until(() => closed), get text() { return text; }, close: () => req.destroy() };
+  }
+  const heartbeats = (text: string) => text.split(": heartbeat\n\n").length - 1;
+  /** Advance the faked interval clock, then publish a marker and wait for it: every heartbeat due by then has arrived before it. */
+  async function heartbeatsAfter(stream: ReturnType<typeof openStream>, ms: number) {
+    vi.advanceTimersByTime(ms);
+    const marks = stream.text.split("event: update").length;
+    channel.events.publish({ type: "invalidate" });
+    return heartbeats(await stream.until((read) => read.split("event: update").length > marks));
+  }
+  it.each([["bootstrap=1", "event: bootstrap"], ["heartbeat=fast", "event: snapshot"]])("sends a mobile stream (%s) a heartbeat every 5 seconds", async (query, first) => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    const stream = openStream(`/api/v1/events?${query}`);
+    try {
+      await stream.until((read) => read.includes(first));
+      expect(await heartbeatsAfter(stream, 4_999)).toBe(0);
+      expect(await heartbeatsAfter(stream, 1)).toBe(1);
+      // One step per beat: two beats in one synchronous advance would find the first unflushed and drop the client as slow.
+      expect(await heartbeatsAfter(stream, 5_000)).toBe(2);
+      expect(await heartbeatsAfter(stream, 5_000)).toBe(3);
+    } finally { stream.close(); vi.useRealTimers(); }
+  });
+  it("keeps a plain browser stream at a heartbeat every 15 seconds", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    const stream = openStream("/api/v1/events");
+    try {
+      await stream.until((read) => read.includes("event: snapshot"));
+      expect(await heartbeatsAfter(stream, 14_999)).toBe(0);
+      expect(await heartbeatsAfter(stream, 1)).toBe(1);
+      expect(await heartbeatsAfter(stream, 15_000)).toBe(2);
+    } finally { stream.close(); vi.useRealTimers(); }
+  });
+  it("starts no heartbeat for a stream whose first frame overflowed the buffer", async () => {
+    await web.close();
+    let oversized = false;
+    web = await startWebService({ assetsDir: join(root, "assets"),
+      data: new WebData({ sessionsDir: join(root, "sessions"), sdkSessionsDir: join(root, "sdk"), owner: { name: "owner", telegram: ["test-owner"], imessage: [] } }),
+      subscribe: (fn) => channel.events.subscribe(fn),
+      rpc: async () => ({ snapshot: { ...channel.snapshot(), ...(oversized ? { pad: "x".repeat(MAX_BUFFER_BYTES) } : {}) }, replay: null }) });
+    oversized = true;
+    const intervals = vi.spyOn(globalThis, "setInterval");
+    try {
+      const stream = openStream("/api/v1/events?bootstrap=1");
+      await stream.closed();
+      expect(stream.text).not.toContain("csrfToken");
+      expect(intervals).not.toHaveBeenCalled();
+    } finally { intervals.mockRestore(); }
+  });
+  it("refuses a bootstrap stream from another site without leaking its CSRF token", async () => {
+    for (const headers of [{ origin: "https://evil.example" }, { "sec-fetch-site": "cross-site" }, { "x-tomo-request": undefined }]) {
+      const before = snapshots;
+      const result = await call("/api/v1/events?bootstrap=1", { headers });
+      expect(result.status, JSON.stringify(headers)).toBe(403);
+      expect(result.text).not.toContain("csrfToken");
+      expect(result.text).not.toContain(bootstrap.csrfToken);
+      expect(snapshots).toBe(before);
+    }
+  });
+  it("marks a bootstrap stream no-store and resyncs it without a cursor or with another epoch's", async () => {
+    const statuses: Array<string | undefined> = [];
+    for (const query of ["", `&cursor=${randomUUID()}:3`]) {
+      const response = await fetch(`${web.base}/api/v1/events?bootstrap=1${query}`, { headers: { ...API_HEADERS, cookie: web.cookie } });
+      statuses.push(response.headers.get("cache-control") ?? undefined);
+      const reader = response.body!.getReader();
+      let text = "";
+      while (!text.includes("\n\n")) text += new TextDecoder().decode((await reader.read()).value);
+      await reader.cancel();
+      expect(text, query).toContain("event: bootstrap");
+      expect(JSON.parse(text.split("data: ")[1]!.split("\n")[0]!), query).toMatchObject({ resync: true, csrfToken: bootstrap.csrfToken, cursor: channel.events.cursor() });
+    }
+    expect(statuses).toEqual(["no-store", "no-store"]);
+  });
+  it("delivers in order only the events after the bootstrap frame's watermark", async () => {
+    await web.close();
+    let armed = false;
+    web = await startWebService({ assetsDir: join(root, "assets"),
+      data: new WebData({ sessionsDir: join(root, "sessions"), sdkSessionsDir: join(root, "sdk"), owner: { name: "owner", telegram: ["test-owner"], imessage: [] } }),
+      subscribe: (fn) => channel.events.subscribe(fn), rpc: async (input) => {
+        if (input.method !== "snapshot") throw new Error(`unexpected rpc: ${input.method}`);
+        if (!armed) return { snapshot: channel.snapshot(), replay: null };
+        // The stream is subscribed by now: one event lands before the watermark, two after it, all before the RPC answers.
+        channel.events.publish({ type: "tool", sessionId: "s", tool: "Covered", state: "completed" });
+        const snapshot = channel.snapshot();
+        channel.events.publish({ type: "tool", sessionId: "s", tool: "First", state: "completed" });
+        channel.events.publish({ type: "tool", sessionId: "s", tool: "Second", state: "completed" });
+        await Promise.resolve();
+        return { snapshot, replay: null };
+      } });
+    armed = true;
+    const text = await web.readSse("/api/v1/events?bootstrap=1", (read) => read.includes('"tool":"Second"'));
+    const frames = text.split("\n\n").filter(Boolean);
+    expect(frames[0]).toContain("event: bootstrap");
+    const watermark = Number(JSON.parse(frames[0]!.split("data: ")[1]!).cursor.split(":")[1]);
+    const updates = frames.slice(1).filter((frame) => frame.includes("event: update"));
+    expect(updates.map((frame) => JSON.parse(frame.split("data: ")[1]!).tool)).toEqual(["First", "Second"]);
+    expect(updates.map((frame) => Number(/^id: [^:]+:(\d+)$/m.exec(frame)![1]))).toEqual([watermark + 1, watermark + 2]);
   });
   it("delivers snapshot before transient replay without resurrecting settled blocks", async () => {
     channel.events.publish({ type: "invalidate" });

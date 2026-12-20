@@ -16,7 +16,8 @@ export interface StartupProblem {
   /**
    * A setup mistake only the person can fix (a missing program, permission or
    * token): retrying cannot help, so the other channels run without this one.
-   * Anything else fails the whole start, as a fresh process may do better.
+   * Anything else fails the whole start, as a fresh process may do better,
+   * unless the channel retries by itself (`ChannelStartRetrying`).
    */
   setup?: boolean;
 }

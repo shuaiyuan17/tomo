@@ -574,7 +574,7 @@ export interface Channel {
   /**
    * Release the physical resources: kill the child process, end the polling
    * connection, close file handles. Slow and fallible (grammY's final
-   * `getUpdates` rides a 500 s client timeout), so it runs last, once the
+   * `getUpdates` rides a 120 s client timeout), so it runs last, once the
    * agent has finished draining: nothing durable may wait behind it, and
    * after it the channel can no longer send.
    */

@@ -39,7 +39,7 @@ describe("SubsessionService", () => {
     await flush();
     expect(reads).toBe(1);
     h.service.noteToolUse("task:s99");
-    expect((h.service as unknown as { tally: Map<string, unknown> }).tally.has("s99")).toBe(false);
+    expect(h.service["tally"].has("s99")).toBe(false);
   });
 
   it("runs at most maxRunning tasks; the rest wait queued until a slot frees", async () => {
@@ -220,7 +220,7 @@ describe("SubsessionService", () => {
     h.service.relay(waiter.id, "any news?");
     await flush();
     expect(h.store.get(waiter.id)?.status).toBe("queued");
-    const svc = h.service as unknown as { startTask: (id: string, why: string) => boolean; schedule: () => void };
+    const svc = h.service;
     const real = svc.startTask.bind(h.service);
     const spy = vi.spyOn(svc, "startTask").mockImplementationOnce(() => { throw new Error("disk full"); });
     expect(h.service.relay(waiter.id, "check now please", said("check now please")).ok).toBe(true);
@@ -1076,7 +1076,7 @@ describe("SubsessionService: the task_finish refusal streak (after #635)", () =>
     expect(h.store.get(t.id)?.status).toBe("waiting");
     // Not counted toward the streak: refusing it again and again never forces it.
     for (let i = 0; i < MAX_FINISH_REFUSALS + 1; i++) expect(h.service.finish(t.sessionKey, "done")).toMatchObject({ ok: false, unread: 1 });
-    const refusals = (h.service as unknown as { finishing: { finishRefusals: Map<string, unknown> } }).finishing.finishRefusals;
+    const refusals = h.service["finishing"].finishRefusals;
     expect(refusals.has(t.id)).toBe(false);
     // Once nothing is unread, it finishes.
     h.store.update(t.id, (r) => { r.pendingInput = []; });

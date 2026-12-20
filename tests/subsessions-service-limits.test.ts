@@ -137,7 +137,7 @@ describe("SubsessionService: the quota gate", () => {
   it("a lifted quota pause holds until that window resets; when the window fills again after it, the task pauses again", async () => {
     const h = harness({}, working());
     let clock = Date.now();
-    (h.service as unknown as { deps: { now: () => number } }).deps.now = () => clock;
+    h.service["deps"].now = () => clock;
     const resetsAt = clock + 3_600_000;
     h.quota = { window: "five_hour", percent: 90, resetsAt };
     h.service.start();
@@ -162,7 +162,7 @@ describe("SubsessionService: the quota gate", () => {
   it("one go-ahead covers usage on either window until the pausing window resets; with no reset time known it lasts an hour", async () => {
     const h = harness({}, working());
     let clock = Date.now();
-    (h.service as unknown as { deps: { now: () => number } }).deps.now = () => clock;
+    h.service["deps"].now = () => clock;
     h.quota = 90; // a reading with no reset time
     h.service.start();
     const t = spawn(h);
@@ -291,7 +291,7 @@ describe("SubsessionService: the quota gate", () => {
   it("decides on the reading taken just before the turn (freshenQuota is awaited first)", async () => {
     const h = harness({}, working());
     // The file is stale (nothing known); the fresh read finds the week at 90%.
-    (h.service as unknown as { deps: { freshenQuota: () => Promise<void> } }).deps.freshenQuota = async () => {
+    h.service["deps"].freshenQuota = async () => {
       await new Promise((r) => setTimeout(r, 5));
       h.quota = { window: "weekly", percent: 90 };
     };
@@ -382,7 +382,7 @@ describe("SubsessionService: the quota gate", () => {
 describe("SubsessionService: a usage pause goes on by itself at its window's reset", () => {
   function clocked(h: Harness, start = Date.now()): { set: (t: number) => void; now: () => number } {
     let clock = start;
-    (h.service as unknown as { deps: { now: () => number } }).deps.now = () => clock;
+    h.service["deps"].now = () => clock;
     return { set: (t) => { clock = t; }, now: () => clock };
   }
 

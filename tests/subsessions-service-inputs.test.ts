@@ -884,7 +884,7 @@ describe("SubsessionService: append-only inputs and one recovery phase", () => {
     const h = harness();
     h.registry.add("task:s1"); h.sdk.add("task:s1"); h.registry.add("task:s2");
     h.service.start();
-    (h.service as unknown as { deps: { unlinkRegistryEntry: () => void } }).deps.unlinkRegistryEntry = () => { throw new Error("disk full"); };
+    h.service["deps"].unlinkRegistryEntry = () => { throw new Error("disk full"); };
     expect(h.service.trust()).toEqual({ ok: true, unlinked: 0, failed: 1 });
   });
 
@@ -1082,7 +1082,7 @@ describe("SubsessionService: append-only inputs and one recovery phase", () => {
       h.service.start();
       let asked = 0;
       h.registryReadable = false;
-      const readable = (h.service as unknown as { deps: { registryReadable: () => boolean } }).deps;
+      const readable = h.service["deps"];
       const real = readable.registryReadable;
       readable.registryReadable = () => {
         asked += 1;

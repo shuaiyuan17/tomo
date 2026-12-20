@@ -69,7 +69,7 @@ afterEach(() => {
 const REGISTRY = () => join(dir, "_sessions.json");
 const JOBS = () => join(dir, "data", "tomo.db");
 
-function registryOnDisk(): { sessions: { channelKey: string; sdkSessionId: string; chatTitle?: string }[] } {
+function registryOnDisk(): { sessions: { channelKey: string; sdkSessionId: string; chatTitle?: string; participantIds?: Record<string, string[]> }[] } {
   return JSON.parse(readFileSync(REGISTRY(), "utf-8"));
 }
 
@@ -224,7 +224,7 @@ describe("registry hot path: no lock when nothing changes", () => {
     const store = newSessionStore();
     store.addParticipant("telegram:-1", "Ada");
     store.addParticipant("telegram:-1", "Ada", "u1");
-    const entry = registryOnDisk().sessions.find((e) => e.channelKey === "telegram:-1") as unknown as { participantIds?: Record<string, string[]> };
+    const entry = registryOnDisk().sessions.find((e) => e.channelKey === "telegram:-1")!;
     expect(entry.participantIds).toEqual({ u1: ["Ada"] });
   });
 

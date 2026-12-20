@@ -61,7 +61,7 @@ function world(opts: { outcomes?: Outcome[] } = {}): World {
     hasUnseenOwnerWords: (k: string) => w.unseenOwnerWords.has(k),
     mirrorTurnAllowed: () => w.mirrorAllowed,
     mirrorNote: (k: string) => w.mirror.get(k),
-  } as unknown as SubsessionService;
+  } as SubsessionService;
   const next = (): Outcome => w.outcomes.shift() ?? "read";
   w.wakes = new SubsessionWakes({
     enqueue: (key, task) => {
@@ -175,7 +175,7 @@ describe("SubsessionWakes: message wakes", () => {
     expect(w.notes.get("task:s1")).toBe(1);
 
     const broken = world();
-    (broken.wakes as unknown as { deps: { listActiveEntries: () => never } }).deps.listActiveEntries = () => { throw new Error("registry unreadable"); };
+    broken.wakes["deps"].listActiveEntries = () => { throw new Error("registry unreadable"); };
     expect(() => broken.wakes.wakeUnread()).not.toThrow();
   });
 
@@ -213,8 +213,8 @@ describe("SubsessionWakes: message wakes", () => {
     await fc.assert(fc.asyncProperty(fc.array(step, { minLength: 1, maxLength: 6 }), async (steps) => {
       const w = world();
       let maxPending = 0;
-      const origSet = (w.wakes as unknown as { retry: { timerApi: BackoffTimers } }).retry.timerApi.set;
-      (w.wakes as unknown as { retry: { timerApi: BackoffTimers } }).retry.timerApi.set = (fn, ms) => {
+      const origSet = w.wakes["retry"]["timerApi"].set;
+      w.wakes["retry"]["timerApi"].set = (fn, ms) => {
         const h = origSet(fn, ms);
         maxPending = Math.max(maxPending, pendingTimers(w).length);
         return h;

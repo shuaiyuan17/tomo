@@ -27,7 +27,7 @@ describe("SessionQueue", () => {
     expect(events).toEqual(["first:start", "first:end", "second"]);
 
     await queue.drain();
-    expect((queue as unknown as { queues: Map<string, Promise<void>> }).queues.size).toBe(0);
+    expect(queue["queues"].size).toBe(0);
   });
 
   it("keeps later work running after an earlier task rejects", async () => {

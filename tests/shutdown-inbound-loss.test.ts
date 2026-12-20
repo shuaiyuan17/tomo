@@ -101,7 +101,7 @@ describe("shutdown does not silently drop inbound messages (#294)", () => {
     await agent.start();
     let release!: () => void;
     const compactorStopped = new Promise<void>((resolve) => { release = resolve; });
-    (agent as unknown as { forceCompactor: { stop(): Promise<void> } }).forceCompactor.stop = () => compactorStopped;
+    agent["forceCompactor"].stop = () => compactorStopped;
 
     const stopping = agent.stop();
     const accepted = await channel.simulateMessage(makeMsg({ chatId: "558", text: "while the compactor stops" }));
@@ -280,12 +280,7 @@ describe("shutdown records non-coalescing group messages parked in sessionQueue 
     await agent.start();
 
     const sessionKey = "telegram:mention-group";
-    const queue = (agent as unknown as {
-      sessionQueue: {
-        enqueue<T>(key: string, task: () => Promise<T>): Promise<T>;
-        drain(): Promise<void>;
-      };
-    }).sessionQueue;
+    const queue = agent["sessionQueue"];
 
     let releaseBlocker!: () => void;
     const blockerGate = new Promise<void>((resolve) => { releaseBlocker = resolve; });
@@ -342,9 +337,7 @@ describe("inbound accepted after the drain is recorded, not parked (#295)", () =
     agent.recordUnprocessedInboundOnCrash();
 
     const sessionKey = "telegram:late-group";
-    const queue = (agent as unknown as {
-      sessionQueue: { enqueue<T>(key: string, task: () => Promise<T>): Promise<T> };
-    }).sessionQueue;
+    const queue = agent["sessionQueue"];
     let releaseBlocker!: () => void;
     const blockerGate = new Promise<void>((resolve) => { releaseBlocker = resolve; });
     queue.enqueue(sessionKey, () => blockerGate);

@@ -22,9 +22,9 @@ const { log } = await import("../src/logger.js");
 const { SessionStore, transcriptFileStem, legacyTranscriptFileStem } = await import("../src/sessions/store.js");
 const { holdFileLockAsLiveOwner } = await import("./helpers/lock-fixtures.js");
 
-const warn = log.warn as unknown as ReturnType<typeof vi.fn>;
-const info = log.info as unknown as ReturnType<typeof vi.fn>;
-const debug = log.debug as unknown as ReturnType<typeof vi.fn>;
+const warn = vi.mocked(log.warn);
+const info = vi.mocked(log.info);
+const debug = vi.mocked(log.debug);
 
 const TEST_ROOT = mkdtempSync(join(tmpdir(), "tomo-test-key-collisions-"));
 // The root is unique to this run, so nothing else will clean it up.

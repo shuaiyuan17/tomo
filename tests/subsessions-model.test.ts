@@ -698,7 +698,7 @@ async function drain(w: World): Promise<void> {
     if (runtime[name].size > 0) w.violate(`drain: ${runtime[name].size} left in ${name}`);
   }
   // The report retries live in the service's report delivery (report-delivery.ts).
-  const reportTimers = (w.proc.service as unknown as { reports: { reportTimers: { size: number } } }).reports.reportTimers;
+  const reportTimers = w.proc.service["reports"]["reportTimers"];
   if (reportTimers.size > 0) w.violate(`drain: ${reportTimers.size} left in reportTimers`);
   for (const r of w.records()) {
     if (r.status === "active" || r.status === "queued") w.violate(`drain: ${r.id} stuck ${r.status}`);

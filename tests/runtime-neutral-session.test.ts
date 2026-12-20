@@ -24,7 +24,7 @@ import { watchBus } from "../src/watch/bus.js";
 installAgentTestHooks();
 afterEach(() => { vi.unstubAllEnvs(); });
 
-const internalServer = { type: "sdk", name: "tomo-internal", instance: {} } as unknown as McpSdkServerConfigWithInstance;
+const internalServer = { type: "sdk", name: "tomo-internal", instance: {} } as McpSdkServerConfigWithInstance;
 const taskContext = (groupScope: boolean) => ({ sessionKey: "task:s1", subsession: { staticPrompt: "task prompt", groupScope } });
 
 it("serializes claims and releases the next waiter after a failed claim", async () => {

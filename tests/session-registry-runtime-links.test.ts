@@ -258,7 +258,7 @@ describe("session registry: switching a conversation between runtimes", () => {
   it("links a session that already exists in the same write, so the entry is never a stub with a parked link", () => {
     const store = ownerOnClaude();
     const saves: string[] = [];
-    const registryIo = (store as unknown as { registryIo: { save: () => void } }).registryIo;
+    const registryIo = store["registryIo"];
     const save = registryIo.save.bind(registryIo);
     vi.spyOn(registryIo, "save").mockImplementation(() => { save(); saves.push(String(entryOn(REGISTRY, OWNER)!.sdkSessionId)); });
 
@@ -348,7 +348,7 @@ describe("session registry: switching a conversation between runtimes", () => {
   });
 
   it("drops a parked baseline that was measured on another session", () => {
-    const entry = { sdkSessionId: "", parked: { claude: { id: "sdk-a", seenSeq: 1, usageBaseline: baselineFor("sdk-other", 9) } } } as unknown as SessionEntry;
+    const entry = { sdkSessionId: "", parked: { claude: { id: "sdk-a", seenSeq: 1, usageBaseline: baselineFor("sdk-other", 9) } } } as SessionEntry;
     expect(parkedLink(entry, "claude")).toEqual({ id: "sdk-a", seenSeq: 1 });
     expect(parkedLink(entry, "opencode")).toBeUndefined();
     expect(parkedLink({ sdkSessionId: "" } as SessionEntry, "claude")).toBeUndefined();
@@ -377,7 +377,7 @@ describe("session registry: what the other mutators do with a parked link", () =
   it("moves it to the new id in one write: a failed save leaves it where it was", () => {
     const store = ownerOnOpencode();
     const before = readFileSync(REGISTRY, "utf-8");
-    const internals = (store as unknown as { registryIo: { save: () => void } }).registryIo;
+    const internals = store["registryIo"];
     const save = internals.save.bind(internals);
     let saves = 0;
     const spy = vi.spyOn(internals, "save").mockImplementation(() => { saves++; throw new Error("ENOSPC"); });
@@ -396,7 +396,7 @@ describe("session registry: what the other mutators do with a parked link", () =
 
   it("does not keep a link change in memory when its save fails, also while a bookkeeping change waits to be saved", () => {
     const store = ownerOnOpencode();
-    const internals = (store as unknown as { registryIo: { save: () => void } }).registryIo;
+    const internals = store["registryIo"];
     const save = internals.save.bind(internals);
     let failing = true;
     vi.spyOn(internals, "save").mockImplementation(() => { if (failing) throw new Error("ENOSPC"); save(); });
@@ -664,7 +664,7 @@ describe("session registry: a file this build wrote, read by the build before it
   });
 
   it("keeps both files of such an entry while it stands", () => {
-    const entry = { sdkSessionId: "sdk-rollback", parked: { claude: { id: "sdk-aaa", seenSeq: 7 } } } as unknown as SessionEntry;
+    const entry = { sdkSessionId: "sdk-rollback", parked: { claude: { id: "sdk-aaa", seenSeq: 7 } } } as SessionEntry;
     expect(claudeSessionIdsOf(entry)).toEqual(["sdk-rollback", "sdk-aaa"]);
   });
 });

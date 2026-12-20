@@ -313,7 +313,7 @@ describe("what else task_status says of unread messages", () => {
 describe("the log of a wait for a slot", () => {
   it("has one line when it starts and one when it is delivered, however often the scheduler asks", async () => {
     const info = vi.spyOn(log, "info");
-    const lines = () => info.mock.calls.filter((c) => /(for a free|got a) slot/.test(String(c[1]))).map((c) => c[0] as unknown as Record<string, unknown>);
+    const lines = () => info.mock.calls.filter((c) => /(for a free|got a) slot/.test(String(c[1]))).map((c) => c[0] as Record<string, unknown>);
     const w = await world({ busy: true });
     await w.compact();
     await w.send("ONE");

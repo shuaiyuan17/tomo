@@ -25,7 +25,7 @@ import { sdkOptions, type SessionContext } from "../src/agent/sdk-options.js";
 
 installAgentTestHooks();
 
-const internalServer = { type: "sdk", name: "tomo-internal", instance: {} } as unknown as McpSdkServerConfigWithInstance;
+const internalServer = { type: "sdk", name: "tomo-internal", instance: {} } as McpSdkServerConfigWithInstance;
 
 type Answer = { hookSpecificOutput?: { permissionDecision?: string; updatedInput?: unknown } };
 type Hook = (input: Record<string, unknown>) => Promise<Answer>;

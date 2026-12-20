@@ -146,7 +146,7 @@ describe("on the record", () => {
   });
 
   it("a cloud task's own come from its repository, with no time to check", () => {
-    const remote = { budgetCents: 0, repo: { pullRequests: [{ number: 1, url: ref(1).url, head: "h", base: "main" }, { number: 2, url: "http://nope/", head: "h", base: "main" }] } } as unknown as SubsessionRecord["remote"];
+    const remote = { budgetCents: 0, repo: { pullRequests: [{ number: 1, url: ref(1).url, head: "h", base: "main" }, { number: 2, url: "http://nope/", head: "h", base: "main" }] } } as SubsessionRecord["remote"];
     expect(pullRequestsOf(record({ remote }))).toEqual([ref(1)]);
   });
 });

@@ -43,7 +43,7 @@ import { todosDir } from "../src/todos/store.js";
 installAgentTestHooks();
 useMachineTempDir();
 
-const internalServer = { type: "sdk", name: "tomo-internal", instance: {} } as unknown as McpSdkServerConfigWithInstance;
+const internalServer = { type: "sdk", name: "tomo-internal", instance: {} } as McpSdkServerConfigWithInstance;
 
 /**
  * Variables `buildSdkEnv` reads, sets or removes, cleared before each case.

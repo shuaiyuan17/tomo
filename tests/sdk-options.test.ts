@@ -22,7 +22,7 @@ import { TOMO_SESSION_KEY_ENV } from "../src/restart-reason.js";
 
 installAgentTestHooks();
 
-const internalServer = { type: "sdk", name: "tomo-internal", instance: {} } as unknown as McpSdkServerConfigWithInstance;
+const internalServer = { type: "sdk", name: "tomo-internal", instance: {} } as McpSdkServerConfigWithInstance;
 
 describe("sdkOptions: the session key in the child env", () => {
   it("stamps the session key into the SDK child env for DM sessions", () => {
@@ -236,7 +236,7 @@ describe("sdkOptions: the serving model, named in the system prompt", () => {
     { name: "an id Tomo does not know, as given", config: { model: "future-model-20270101" }, contains: ["# RUNTIME", "future-model-20270101"] },
   ])("$name", ({ config, contains }) => {
     resetConfig(config);
-    const prompt = (sdkOptions(internalServer, undefined, undefined, { sessionKey: "dm:shuai" }).systemPrompt as unknown as string[]).join("\n\n");
+    const prompt = (sdkOptions(internalServer, undefined, undefined, { sessionKey: "dm:shuai" }).systemPrompt as string[]).join("\n\n");
     for (const text of contains) expect(prompt).toContain(text);
   });
 });
@@ -287,7 +287,7 @@ describe("sdkOptions allowedTools", () => {
     const { createTomoInternalMcpServer } = await import("../src/mcp/internal-server.js");
     // Handlers are never called here — only the registered names are read.
     const server = createTomoInternalMcpServer({} as never, "dm:shuai");
-    const registered = (server as unknown as { tools: Array<{ name: string }> }).tools
+    const registered = (server as { tools: Array<{ name: string }> }).tools
       .map((t) => t.name);
     expect(registered.length).toBeGreaterThan(0);
 
@@ -641,7 +641,7 @@ describe("sessionHookArgs: a task's own group folder", () => {
       // The mocks keep memory/ outside the workspace.
       groupAccess: accessFrom(() => ({ groups: { "task:s1": { extraRead: [MEMORY_DIR], extraWrite: [], unsandboxed: false } } })) }, session);
     const gate = installedHooks(args).find((entry) => entry.name === PRIVATE_MEMORY_GATE)!;
-    const hook = (gate.hooks as unknown as { PreToolUse: Array<{ hooks: Array<(input: unknown) => Promise<{ hookSpecificOutput?: { permissionDecision?: string } }>> }> }).PreToolUse[0]!.hooks[0]!;
+    const hook = (gate.hooks as { PreToolUse: Array<{ hooks: Array<(input: unknown) => Promise<{ hookSpecificOutput?: { permissionDecision?: string } }>> }> }).PreToolUse[0]!.hooks[0]!;
     const read = async (dir: string) => (await hook({ tool_name: "Read", tool_input: { file_path: join(MEMORY_DIR, "groups", dir, "notes.md") } })).hookSpecificOutput?.permissionDecision;
     expect(await read("telegram_-100123")).not.toBe("deny");
     expect(await read("telegram_-100888")).toBe("deny");

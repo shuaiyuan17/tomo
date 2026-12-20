@@ -65,13 +65,11 @@ afterEach(async () => {
 
 installAgentTestHooks();
 
-// ---------------------------------------------------------------------------
 // A summoned group runs on the OWNER's dm: session (router `summonGroup`), so
 // the session key says "private DM" for a turn any group participant can
 // steer. These tests drive a real Agent through a real turn and call the real
 // tomo-internal tools from inside it — the only place the turn's audience is
 // observable.
-// ---------------------------------------------------------------------------
 
 const HOME = TMP.home;
 // The root is unique to this run, so nothing else will clean it up.
@@ -372,10 +370,8 @@ describe("private tools during a summoned-group turn", () => {
     // Where this group's turn may save: its own folder (the memory tools hold it there).
     expect(prompt).toContain(`You can save to memory only under groups/telegram_${GROUP_CHAT_ID}/.`);
     // Stated as a norm: naming the blocked tools would tell a refused model
-    // where else to look, and the enforcement is not total (see the residuals
-    // in CHANGELOG.md — the system prompt already carries private people
-    // names; Read/Grep over memory/private are refused by the PreToolUse hook,
-    // which summon-private-memory-hook.test.ts covers).
+    // where else to look. Read/Grep over memory/private are refused by the
+    // PreToolUse hook, which summon-private-memory-hook.test.ts covers.
     expect(prompt).not.toContain("list_people");
     expect(prompt).not.toContain("recall_conversation");
 
@@ -383,12 +379,10 @@ describe("private tools during a summoned-group turn", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
 // The private-memory guard names `send_message` by its hook-visible tool name,
-// spelled out rather than imported (permissions.ts explains why). This is the
+// spelled out rather than imported (private-memory-access.ts explains why). This is the
 // assertion that keeps the two spellings honest: rename the MCP server and
 // this fails here rather than silently unhooking the MEDIA: check.
-// ---------------------------------------------------------------------------
 
 describe("send_message tool name", () => {
   it("is the name the private-memory guard matches on", () => {

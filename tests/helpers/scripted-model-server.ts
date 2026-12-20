@@ -16,7 +16,7 @@ export type ScriptedReply =
 export interface ChatRequest {
   model: string;
   messages: Array<{ role: string; content: unknown; tool_calls?: unknown; tool_call_id?: string }>;
-  tools?: Array<{ function: { name: string; description: string; parameters: any } }>;
+  tools?: Array<{ function: { name: string; description: string; parameters: { type?: string; properties: Record<string, unknown>; required?: string[] } } }>;
 }
 
 export const SCRIPTED_MODEL = "scripted:latest";

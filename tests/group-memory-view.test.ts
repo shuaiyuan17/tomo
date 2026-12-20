@@ -2,13 +2,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-// ---------------------------------------------------------------------------
-// `memory.visible` / `memory.core` in a group's policy (#1075), through the
-// agent: the memory tools, the people tools, the prompt a group session is
-// built with, a change to it, and /summon. The guards' side (file tools,
-// attachments, the shell) is tests/group-memory-view-sandbox.test.ts; the
-// prompt's own text tests/group-memory-view-prompt.test.ts.
-// ---------------------------------------------------------------------------
+// `memory.visible` / `memory.core` in a group's policy, through the agent: the
+// memory tools, the people tools, the prompt a group session is built with, a
+// change to it, and /summon. The guards' side (file tools, attachments, the
+// shell) is tests/group-memory-view-sandbox.test.ts; the prompt's own text
+// tests/group-memory-view-prompt.test.ts.
 
 vi.mock("node:fs", async (importOriginal) =>
   (await import("./helpers/sandbox-exec.js")).fsWithSandboxPresence(await importOriginal()));

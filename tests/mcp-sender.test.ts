@@ -4,11 +4,9 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 
-// ---------------------------------------------------------------------------
-// The turn's sender, told to an MCP server that opts in (`passSender`, #1073):
+// The turn's sender, told to an MCP server that opts in (`passSender`):
 // who counts as the one sender of a turn, the proxy that puts it in
 // `tools/call`'s `_meta`, and the config that turns it on.
-// ---------------------------------------------------------------------------
 
 vi.mock("../src/logger.js", async () => (await import("./helpers/agent-mocks.js")).loggerModuleMock());
 

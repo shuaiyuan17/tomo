@@ -574,7 +574,7 @@ async function everything() {
   return all;
 }
 
-describe("memoryStoreGuardHooks: the same outputs and log lines as before the move", () => {
+describe("memoryStoreGuardHooks: outputs and log lines", () => {
   it("equals the record, case by case", async () => {
     const now = await everything();
     expect(Object.keys(now)).toEqual(Object.keys(RECORDED));
@@ -585,10 +585,10 @@ describe("memoryStoreGuardHooks: the same outputs and log lines as before the mo
     expect(RECORDED["enforce | main | Write a note"].out).toStrictEqual(DENIED);
   });
 
-  // Where the Claude path is not what it was: the SDK types both fields as
+  // The one place the record does not hold: the SDK types both fields as
   // strings, and the adapter refuses a payload where either is anything else
-  // (claude-tool-call.ts). The hook throws and its entry blocks the call; the
-  // old code judged the write and logged the raw values.
+  // (claude-tool-call.ts). The hook throws and its entry blocks the call,
+  // where the recorded hook judged the write and logged the raw values.
   it("an id or type that is not a string is refused by the hook entry", async () => {
     const entry = memoryStoreGuardHooks("dm:owner", tree.ws, () => tree.ws, () => "warn", () => false).PreToolUse[0];
     expect(entry.onFailure).toBe("block");

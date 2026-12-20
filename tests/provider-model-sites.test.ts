@@ -5,11 +5,11 @@ import { configLoader } from "./helpers/config-loader.js";
 import { isProviderModelId } from "../src/runtime/model-ref.js";
 
 // What each place that judges a model name answers with the OpenCode runtime
-// switched off (the default). The fixture was written by this test on main at
-// 1cae5184, before `runtimes.opencode` existed, and is compared whole: with the
-// switch off none of these answers, and none of the warning texts, may move.
-// Regenerate (only when main's own behaviour is changed on purpose) by
-// running this file once with WRITE_MODEL_SITES_FIXTURE=1.
+// switched off (the default). The fixture was recorded by this test before
+// `runtimes.opencode` existed, and is compared whole: with the switch off none
+// of these answers, and none of the warning texts, may move. Regenerate (only
+// when the switched-off behaviour is changed on purpose) by running this file
+// once with WRITE_MODEL_SITES_FIXTURE=1.
 
 const FIXTURE = fileURLToPath(new URL("./fixtures/provider-model-sites-main.json", import.meta.url));
 const WRITE_FIXTURE = process.env.WRITE_MODEL_SITES_FIXTURE === "1";
@@ -122,7 +122,7 @@ describe("config with the OpenCode runtime on", () => {
     // The default model and the compaction model stay Claude's.
     expect(loaded.config.model).toBe("claude-opus-5-5");
     expect(loaded.config.lcm.forceCompactModel).toBe("sonnet");
-    // Each one turned down is named in the warning main gives, in its wording.
+    // Each one turned down is named in the retired-config warning, in its usual wording.
     expect(loaded.retiredConfigNotice()).toBe(
       `${NOTICE} (ignoring model "${GPT}" (using claude-opus-5-5), lcm.forceCompactModel "${GPT}" (using sonnet), `
       + `sessionModelOverrides.telegram:-1001 "${GPT}", sessionModelOverrides.task:abc "${GPT}", sessionModelOverrides.dm:blake "${GPT}")`,

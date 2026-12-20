@@ -3,8 +3,8 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { welcomeText } from "../src/cli/welcome.js";
 
-// npm no longer runs install scripts by default, so the postinstall welcome
-// never showed; a new install now hears it from the first `tomo` command.
+// npm does not run install scripts by default, so a postinstall welcome would
+// never show: a new install hears it from the first `tomo` command.
 describe("the welcome for a new install", () => {
   const argv = (...args: string[]) => ["node", "tomo", ...args];
 

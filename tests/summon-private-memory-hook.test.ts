@@ -49,22 +49,16 @@ afterEach(async () => {
 installAgentTestHooks();
 useMachineTempDir();
 
-// ---------------------------------------------------------------------------
 // `memory/private/` is guarded by a PreToolUse hook, which the SDK applies to
-// its OWN file tools (Read/Bash/Glob/...) — the half of the private-memory
-// boundary that PR #328 left open.
-//
-// The hook used to be installed only for group sessions
-// (`guardPrivateMemory: isGroup`). `/summon` routes a group's messages onto
-// the OWNER's dm: session, `isGroupSessionKey("dm:shuai")` is false, so for
-// exactly the turns a group participant steers there was no guard at all: the
-// model could be asked to `Read memory/private/x.md`, or `cat` it, and the
-// contents came back into a turn whose reply the group can elicit.
+// its OWN file tools (Read/Bash/Glob/...). `/summon` routes a group's messages
+// onto the OWNER's dm: session and `isGroupSessionKey("dm:shuai")` is false, so
+// a guard chosen by session kind would leave exactly the turns a group
+// participant steers unguarded: the model could be asked to `Read
+// memory/private/x.md`, or `cat` it, into a turn whose reply the group can elicit.
 //
 // These tests drive a real Agent through a real turn and call the real hook
 // the harness installed on that session — the turn's audience is only
 // observable from inside it.
-// ---------------------------------------------------------------------------
 
 const OWNER_DM = "dm:shuai";
 const GROUP_CHAT_ID = "-100270";
@@ -83,10 +77,10 @@ type PreToolUseHook = (input: { tool_name: string; tool_input: unknown }) => Pro
 /** The private-memory PreToolUse hook the harness installed on `sessionKey`'s
  *  live session.
  *
- *  The LAST PreToolUse entry, not the first: the guard is registered after
- *  `agentProfileGuardHooks` on purpose, because the CLI takes the last
+ *  The LAST PreToolUse entry, not the first: the guard is registered last
+ *  (after `agentProfileGuardHooks`) on purpose, because the CLI takes the last
  *  `updatedInput` when two hooks return one and the sandbox rewrite must be the
- *  one that survives (see `buildHooksOption`). Reading index 0 here would test
+ *  one that survives (see `installedHooks` in sdk-options.ts). Reading index 0 here would test
  *  the agent-profile guard and report its silence as the private-memory guard's. */
 function guardHookFor(sessionKey: string): PreToolUseHook {
   const entry = [...mockSdk.optionsBySession].reverse().find((o) => o.sessionKey === sessionKey);
@@ -137,7 +131,7 @@ function expectDeniedAsSummoned(probed: Probe): void {
 }
 
 /** The live session object for a key — `isBusy()` and `pendingSteers` are how
- *  the steering tests observe a turn in flight (tests/agent-steering.ts). */
+ *  the steering tests observe a turn in flight (tests/agent-steering.test.ts). */
 function liveSession(agent: AgentType, key: string): { isBusy(): boolean; pendingSteers: unknown[] } {
   return (agent as unknown as {
     liveSessionManager: { liveSessions: Map<string, { isBusy(): boolean; pendingSteers: unknown[] }> };
@@ -149,8 +143,7 @@ function liveSession(agent: AgentType, key: string): { isBusy(): boolean; pendin
  *  An exception raised in `mockSdk.responseFn` never propagates to the test
  *  body — the turn simply never completes, and the assertion dies 5s later as
  *  "Test timed out", which says nothing about why. `guardHookFor` throws when
- *  no guard is installed, which is exactly the base-branch failure this suite
- *  is meant to describe, so the error is captured and re-thrown from the test
+ *  no guard is installed, which is the failure this suite describes, so the error is captured and re-thrown from the test
  *  body where vitest can report it. */
 async function probeDuringTurn(agent: AgentType, key: string): Promise<Probe | Error> {
   try {
@@ -277,12 +270,12 @@ describe("private memory during a summoned-group turn", () => {
   it("fails closed when an owner DM steer lands inside a summoned-group turn", async () => {
     // With `steering`, a message that arrives mid-turn is injected into the
     // live session instead of queueing — so two `runUserTurn` calls overlap on
-    // ONE key, one carrying the group's audience and one the owner's. The
-    // audience bookkeeping used to be a single slot per key: the DM steer
-    // overwrote the group's entry and its `finally` then deleted it, so the
-    // still-running group-steered turn looked like the owner's own and the
-    // guard opened mid-turn. Overlapping turns now union their audiences, and
-    // two distinct audiences fail closed.
+    // ONE key, one carrying the group's audience and one the owner's. With a
+    // single audience slot per key the DM steer would overwrite the group's
+    // entry and its `finally` delete it, so the still-running group-steered
+    // turn would look like the owner's own and the guard would open mid-turn.
+    // Overlapping turns union their audiences, and two distinct audiences fail
+    // closed.
     resetConfig({ identities: [OWNER], steering: true });
     const agent = track(new Agent());
     const tg = new MockChannel("telegram");
@@ -336,12 +329,10 @@ describe("private memory during a summoned-group turn", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
 // groupShellAllowlist on a summoned turn. The session key is the owner's dm:
 // key, so the exemption has to be judged against the key of the group steering
 // the turn, resolved by the same `Agent.scopedCallerKey` the scoped MCP tools
 // use, and only when exactly one group is steering.
-// ---------------------------------------------------------------------------
 
 describe("groupShellAllowlist during a summoned-group turn", () => {
   /** Summon the group, run one group-steered turn, and probe the guard inside it. */

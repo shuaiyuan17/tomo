@@ -9,7 +9,8 @@ import { tmpdir } from "node:os";
  * read, and not never.
  */
 
-// Root-safe rename failure onto the ledger's `.corrupt-` name.
+// The move onto the ledger's `.corrupt-` name fails by a thrown rename, not a chmod,
+// so it fails under root too.
 const failRename = vi.hoisted(() => ({ prefix: null as string | null, attempts: 0 }));
 vi.mock("node:fs", async (importOriginal) => {
   const orig = await importOriginal<typeof import("node:fs")>();

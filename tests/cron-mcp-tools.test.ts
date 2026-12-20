@@ -104,8 +104,7 @@ describe("cron MCP tools", () => {
     const store = new CronStore(TEST_PATH);
     const job = addAt(store, 60_000);
     // Dispatched, then the daemon died mid-turn; recovery parks it (every
-    // interrupted one-shot is) rather than run it again. The agent's only way
-    // back used to be re-creating the job from scratch.
+    // interrupted one-shot is) rather than run it again.
     store.markStarted(job.id);
     new CronStore(TEST_PATH).recoverInterrupted();
     expect(new CronStore(TEST_PATH).list()[0].enabled).toBe(false);
@@ -117,7 +116,7 @@ describe("cron MCP tools", () => {
     expect(summary.lastStatus).toBeNull();
     expect(summary.nextRunAt).toBeTruthy();
 
-    // And the fix sticks: the next daemon start must not settle it as
+    // Enabled, it stays so: the next daemon start must not settle it as
     // interrupted all over again.
     const outcome = new CronStore(TEST_PATH).recoverInterrupted();
     expect(outcome.parked).toHaveLength(0);
@@ -146,8 +145,8 @@ describe("cron MCP tools", () => {
   it("schedule_enable — refuses a recurring job that has run out of occurrences", async () => {
     // `schedule_create` refuses the dead-job shape at creation; this is the
     // same shape reached from the other side. February 30th parses fine and
-    // never comes round, so enabling used to write `enabled: true,
-    // nextRunAt: null` — a job `schedule_list` reports as scheduled and the
+    // never comes round, so enabling could write `enabled: true,
+    // nextRunAt: null`: a job `schedule_list` reports as scheduled and the
     // 30s scan never picks up. The model then tells the user it is on.
     const store = new CronStore(TEST_PATH);
     const job = store.add({
@@ -247,7 +246,7 @@ describe("cron MCP tools", () => {
 
     // parseScheduleString falls through unknown strings to kind: "cron", so
     // croner may reject it at evaluation (a throw) or accept it and report no
-    // future occurrence (null). Both are refusals now: a job the tool reports
+    // future occurrence (null). Both are refusals: a job the tool reports
     // as scheduled must be one the scan can actually pick up.
     expect(result.isError).toBe(true);
     expect(result.content[0].text).toContain("invalid schedule");
@@ -257,11 +256,11 @@ describe("cron MCP tools", () => {
   });
 
   it("schedule_create — a time that has already passed is refused, not stored dead", async () => {
-    // The shape that used to succeed: a perfectly parseable ISO date/time in
-    // the past. computeNextRun returns null (not a throw), so the old trial
-    // waved it through and `add` stored `enabled: true, nextRunAt: null` — a
-    // task reported as scheduled that no scan can ever pick up. The user finds
-    // out when the reminder does not arrive.
+    // A perfectly parseable ISO date/time in the past. computeNextRun returns
+    // null (not a throw), so a trial that only catches throws would let `add`
+    // store `enabled: true, nextRunAt: null`: a task reported as scheduled that
+    // no scan can ever pick up. The user finds out when the reminder does not
+    // arrive.
     const create = findTool("schedule_create");
     const result = await create.handler({
       name: "yesterday",
@@ -279,11 +278,9 @@ describe("cron MCP tools", () => {
   });
 });
 
-// The cron store is one table shared by every session, so before this
-// the tools were the only MCP surface on `internal-server` that let a group
-// chat — where any participant can steer the model — read, delete and aim the
-// owner's private DM jobs. `buildPeopleTools` and `buildRecallTools`, two and
-// five lines below it, were already bound to the caller.
+// The cron store is one table shared by every session. Unscoped, these tools
+// would let a group chat (where any participant can steer the model) read,
+// delete and aim the owner's private DM jobs.
 //
 // The rule is `canManageJob` (src/cron/scope.ts), shared by all four tools;
 // cron-scope.test.ts pins the predicate itself.
@@ -402,8 +399,8 @@ describe("cron MCP tools — session scoping", () => {
     const dm = findTool("schedule_enable", "dm:shuai");
     const onGroup = await dm.handler({ id: groupJob.id }, {});
     const onOrphan = await dm.handler({ id: orphan.id }, {});
-    // Assert the outcome before parsing, so a regression to the old
-    // equality-only rule fails as "was denied" rather than as a JSON error.
+    // Assert the outcome before parsing, so an equality-only rule fails as
+    // "was denied" rather than as a JSON error.
     expect(onGroup.isError).toBeFalsy();
     expect(onOrphan.isError).toBeFalsy();
     expect(JSON.parse(onGroup.content[0].text).enabled).toBe(true);
@@ -485,12 +482,11 @@ describe("cron MCP tools — session scoping", () => {
   });
 
   it("schedule_create — a malformed target is reported as malformed even from a scoped caller", async () => {
-    // Stack reconciliation (#313 round 5 x #319): the shape check must run
-    // BEFORE the scope check, or a group caller who mistypes the key gets
-    // "belongs elsewhere" and is coached to try `tomo cron` instead of being
-    // told the key is wrong. And it must check the resolved target, so a
-    // caller that omits `session` is validated on its own key, not on
-    // `undefined`.
+    // The shape check must run BEFORE the scope check, or a group caller who
+    // mistypes the key gets "belongs elsewhere" and is coached to try
+    // `tomo cron` instead of being told the key is wrong. And it must check the
+    // resolved target, so a caller that omits `session` is validated on its
+    // own key, not on `undefined`.
     const result = await findTool("schedule_create", GROUP).handler({
       name: "typo", schedule: "in 1m", message: "ping", session: "telegram-1001234567",
     }, {});

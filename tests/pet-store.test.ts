@@ -18,7 +18,6 @@ async function runPetTool(name: string, args: Record<string, unknown> = {}) {
   return tool.handler(args as never, {});
 }
 
-/** A fresh pet directory and a frozen clock for every test in the describe. */
 function freshPetAtNewYear() {
   beforeEach(() => {
     mkdirSync(TEST_DIR, { recursive: true });
@@ -51,9 +50,9 @@ describe("PetStore", () => {
     expect(pet.diary[0]).toContain("hatched into a baby");
   });
 
-  // Each later stage is gated on age AND affection; a care mistake raises the
-  // teen -> adult affection bar. One row per side of each gate, so a failure
-  // names the gate that moved.
+  // Each later stage is gated on age AND affection; each care mistake costs 5
+  // effective affection, so it raises every bar (pinned here at teen -> adult).
+  // One row per side of each gate, so a failure names the gate that moved.
   it.each([
     // [from,    age days, affection, care mistakes, expected]
     ["baby", 7, 19, 0, "baby"],

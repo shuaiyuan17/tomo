@@ -28,7 +28,7 @@ import { transcriptFileStem } from "../src/sessions/store.js";
 
 installAgentTestHooks();
 
-// ===== A group's turn while the owner's session is busy (#1005) =====
+// A group's turn while the owner's session is busy.
 //
 // It may only run on the session once that was reloaded without the owner's
 // private context. Until then it waits: nothing is posted in the group, it
@@ -361,7 +361,7 @@ describe("waiting too long", () => {
     const { agent, tg, poll } = await busyWithSummon();
     await tg.simulateMessage(groupMsg("@tomo SLOW-ASK"));
     await drainQueue(agent);
-    const notify = vi.spyOn(agent as unknown as { notifyOwner(text: string): Promise<boolean> }, "notifyOwner").mockResolvedValue(false);
+    const notify = vi.spyOn(agent, "notifyOwner").mockResolvedValue(false);
     let at = Date.now() + WAITING_NOTICE_MS + 1;
     internals(agent).deferredTurns.now = () => at;
     for (let i = 0; i < 5; i++) await poll();

@@ -9,10 +9,10 @@ import { buildPlist, installedPlistRestartsOnlyFailures } from "../src/cli/servi
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 
-// Under the LaunchAgent, a start that failed on something only the person can
-// fix used to exit 1 and be relaunched every 30 seconds, forever. Now the same
-// setup failure a few starts in a row exits 0, which the new plist's KeepAlive
-// does not restart, and the report says so.
+// Under the LaunchAgent, a start that fails on something only the person can
+// fix would exit 1 and be relaunched every 30 seconds, forever. The same setup
+// failure a few starts in a row exits 0 instead, which a plist with
+// `KeepAlive: { SuccessfulExit: false }` does not restart, and the report says so.
 describe("how a failed start ends", () => {
   const launchd = { XPC_SERVICE_NAME: "ai.tomo" };
   const setup = { setup: true, reason: "x" };

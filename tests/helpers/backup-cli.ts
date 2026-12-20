@@ -1,4 +1,4 @@
-import { Readable } from "node:stream";
+import { Readable, Writable } from "node:stream";
 import type { Command } from "commander";
 import { vi } from "vitest";
 
@@ -24,8 +24,8 @@ export interface BackupRun {
  *  middle of `npm test`'s own output. */
 function promptSink(): { stream: NodeJS.WritableStream; text: () => string } {
   let text = "";
-  const stream = { write: (chunk: string | Uint8Array) => { text += String(chunk); return true; } };
-  return { stream: stream as unknown as NodeJS.WritableStream, text: () => text };
+  const stream = new Writable({ write: (chunk: Buffer, _encoding, done) => { text += String(chunk); done(); } });
+  return { stream, text: () => text };
 }
 
 const EXIT_SENTINEL = "__exit__";

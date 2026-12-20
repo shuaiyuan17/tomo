@@ -7,14 +7,13 @@ import { AttachmentUnreadableError } from "../src/channels/types.js";
 import { replyTargetFromRawSessionKey } from "../src/sessions/keys.js";
 import { CAPS_STICKER, DM_GUID, makeChannel } from "./helpers/fake-imsg.js";
 
-// ---------------------------------------------------------------------------
-// A RELATIVE ATTACHMENT PATH HAS ONE MEANING: THE WORKSPACE.
+// A relative attachment path has one meaning: the workspace.
 //
-// The guards judge a relative `MEDIA:` path against the workspace. The senders
-// used to hand it to the channel as spelled, and a channel opens a relative
-// path against the PROCESS cwd, which for the daemon is the user's home. So
-// `MEDIA:.tomo/workspace/memory/private/x.png` was judged as a harmless path
-// under the workspace and opened as private memory.
+// The guards judge a relative `MEDIA:` path against the workspace, so the
+// senders anchor it there too. A channel opens a relative path against the
+// process cwd, which for the daemon is the user's home: handed on as spelled,
+// `MEDIA:.tomo/workspace/memory/private/x.png` would be judged as a harmless
+// path under the workspace and opened as private memory.
 //
 // The fixture is shaped like an install, and the process really runs in the
 // fixture home (vitest runs a test file in its own forked process):
@@ -26,7 +25,6 @@ import { CAPS_STICKER, DM_GUID, makeChannel } from "./helpers/fake-imsg.js";
 //
 // Under node_modules/.cache, not the temp dir: every group turn is granted the
 // temp dirs (same reason as tests/group-sandbox.test.ts).
-// ---------------------------------------------------------------------------
 
 const fx = await vi.hoisted(async () => {
   const fs = await import("node:fs");

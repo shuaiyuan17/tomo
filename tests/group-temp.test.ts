@@ -5,12 +5,10 @@ import { basename, dirname, join } from "node:path";
 import type { GateDecision } from "../src/runtime/tool-gate.js";
 import type { GroupPolicyEntry } from "../src/permissions/policy-config.js";
 
-// ---------------------------------------------------------------------------
 // The temp directory of a group's own session (src/agent/group-temp.ts), RUN:
 // the gate rewrites the command and it is executed under the real sandbox-exec
 // (macOS only), in the machine's real temp directories, with the tools that
 // use them. The real CLI's own files: tests/e2e/group-temp.e2e.ts.
-// ---------------------------------------------------------------------------
 
 const fx = await vi.hoisted(async () => {
   const { realpathSync, mkdirSync, mkdtempSync } = await import("node:fs");

@@ -91,8 +91,8 @@ describe("sub-session memory guard", () => {
     expect(await blind({ name: "apply_patch", kind: "write", path: "notes.md", input: { patch: "*** notes.md" }, background: false })).toEqual({ allow: true });
   });
 
-  // What the hook answered before the guard was moved onto ToolCall, recorded
-  // by running that code: the outputs and log lines here must never change.
+  // Answers recorded by running the hook: the outputs and log lines here must
+  // never change, whatever code implements the guard.
   describe("the recorded answers", () => {
     const DENY = { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: SUBSESSION_MEMORY_WRITE_DENIAL } };
     const ALLOWED = {};
@@ -316,7 +316,7 @@ describe("sub-session tools", () => {
     const owner = buildTaskOwnerTools({ service: () => svc, scope: () => "dm:owner", ownerMessages: () => [] });
     await call(owner, "task_spawn", { title: "Mine", brief: "b" });
     const pauseAs = (kind: "quota" | "stopped_by_owner") => {
-      const store = (svc as unknown as { store: SubsessionStore }).store;
+      const store = svc["store"];
       if (store.get("s1")!.status === "queued") store.transition("s1", "start");
       store.transition("s1", "stuck", { reason: kind === "quota" ? "the weekly (all models) quota window is at 85%" : "stopped by the owner", patch: (r) => { r.pausedBy = kind === "quota" ? { kind, resetsAt: Date.now() + 3_600_000 } : { kind }; } });
     };
@@ -352,7 +352,7 @@ describe("sub-session tools", () => {
     await call(owner, "task_spawn", { title: "Mine", brief: "b" });
     expect((await call(owner, "task_done", { id: "s1", report: 1 })).content[0].text).toContain("asks nothing of the owner");
     // As its first turn leaves it (dispatch is not open here, so nothing else starts it).
-    (svc as unknown as { store: { transition: (id: string, e: string) => unknown } }).store.transition("s1", "start");
+    svc["store"].transition("s1", "start");
     const self = buildTaskSelfTools({ service: () => svc, key: "task:s1" });
     const out = await call(self as never, "task_finish", { report: "PR #4 is open.", owner_action: "Merge PR #4" });
     expect(out.content[0].text).toContain("needing the owner");
@@ -376,7 +376,7 @@ describe("sub-session tools", () => {
     const group = buildTaskOwnerTools({ service: () => svc, scope: () => "telegram:-100123" });
     await call(owner, "task_spawn", { title: "Mine", brief: "b" });
     expect((await call(owner, "task_needs_owner", { id: "s1", action: "Merge PR #4" })).content[0].text).toContain("only a finished task");
-    (svc as unknown as { store: { transition: (id: string, e: string) => unknown } }).store.transition("s1", "start");
+    svc["store"].transition("s1", "start");
     svc.finish("task:s1", "PR #4 is open.", "Merge PR #4");
     const out = await call(owner, "task_message", { id: "s1", text: "they ask", attach_owner_message: true });
     expect(out.content[0].text).toContain('out of "Needs you" (it asked them to: Merge PR #4)');
@@ -417,17 +417,14 @@ describe("sub-session tools", () => {
 
   it("task_spawn's description says how to use it; when to use it is the owner prompt's DELEGATION_NOTE, said once", () => {
     const tools = buildTaskOwnerTools({ service: () => undefined, scope: () => "dm:owner" });
-    const description = (tools.find((t) => t.name === "task_spawn") as unknown as { description: string }).description;
+    const description = (tools.find((t) => t.name === "task_spawn") as { description: string }).description;
     expect(description).toContain("`brief` must say everything it needs");
     expect(description).not.toMatch(/quick question|tell the owner first|silently/);
     expect(DELEGATION_NOTE).toMatch(/Before you call `task_spawn`, tell the owner in one line what you're starting \(and why, if they didn't ask for one\), then stay free to talk/);
-    // Long OR likely to come back; quick one-offs stay; connectors keep work here whatever its length.
-    // Either trigger, and only when the task can be briefed on its own.
     expect(DELEGATION_NOTE).toMatch(/when the work will run long or the owner will likely come back to it with changes or follow-ups, and you can brief it self-contained\./);
     expect(DELEGATION_NOTE).toMatch(/Quick one-off asks stay here/);
     // A task has no memory: only work that can be briefed self-contained goes; a quick ask that grows can go later.
     expect(DELEGATION_NOTE).toMatch(/one that turns out long midway can be handed off then, with where things stand/);
-    // Reuse first: more work on something a task already did goes to that task.
     expect(DELEGATION_NOTE).toMatch(/check `task_status`: more work on an existing task goes to it with `task_message` \(with `attach_owner_message` for the owner's ask\), finished ones included/);
     expect(DELEGATION_NOTE).toMatch(/connectors or external MCP servers stays here however long it runs/);
   });

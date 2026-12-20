@@ -117,7 +117,6 @@ describe("the Context page", () => {
     expect([...html.matchAll(/data-segment="(\w+)"/g)].map((m) => m[1])).toEqual(["conversation", "fixed", "reserved"]);
   });
 
-  // The page used to list every SDK row as if it filled the window, "Free space" and deferred tools included.
   it("does not list free space, the buffer or deferred tools among what fills the window", () => {
     const html = render(context());
     const fills = /<ul aria-label="What fills the window"[^>]*>(.*?)<\/ul>/.exec(html)![1];

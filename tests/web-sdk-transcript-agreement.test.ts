@@ -133,7 +133,7 @@ function ourFacts(items: SubagentItem[]): Fact[] {
 beforeAll(async () => {
   // Resolved: the SDK keys the project directory on the workspace's REAL path,
   // and on macOS the temp dir is behind a symlink (/var -> /private/var), so an
-  // unresolved one put the fixture where the SDK never looks.
+  // unresolved one puts the fixture where the SDK never looks.
   home = realpathSync.native(mkdtempSync(join(tmpdir(), "tomo-sdk-agreement-")));
   workspace = join(home, "workspace");
   mkdirSync(workspace);

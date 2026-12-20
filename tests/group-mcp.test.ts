@@ -3,20 +3,17 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
-// ---------------------------------------------------------------------------
 // Which MCP servers a group may use (`mcpServers` of its policy), through the
 // Agent: each kind of turn, on the call itself and in what its session is
 // given. The real CLI: tests/e2e/group-mcp.e2e.ts.
-// ---------------------------------------------------------------------------
 
 vi.mock("../src/config.js", async () => (await import("./helpers/agent-mocks.js")).configModuleMock());
 vi.mock("../src/workspace/index.js", async () => (await import("./helpers/agent-mocks.js")).workspaceModuleMock());
 vi.mock("@anthropic-ai/claude-agent-sdk", async () => (await import("./helpers/agent-mocks.js")).sdkModuleMock());
 vi.mock("../src/logger.js", async () => (await import("./helpers/agent-mocks.js")).loggerModuleMock());
 
-import { Agent, MockChannel, drainQueue, installAgentTestHooks, makeMsg, mockConfig, mockSdk, ownerIdentity, resetConfig, waitFor } from "./helpers/agent-harness.js";
+import { Agent, agentInternals, MockChannel, drainQueue, installAgentTestHooks, makeMsg, mockConfig, mockSdk, ownerIdentity, resetConfig, waitFor } from "./helpers/agent-harness.js";
 import { agentEnv } from "./helpers/agent-mocks.js";
-import type { TurnAudienceRegistry } from "../src/agent/audience.js";
 import { mcpDenial, mcpToolServerName } from "../src/agent/mcp-access.js";
 import { claudeToolCall } from "../src/agent/claude-tool-call.js";
 import { groupMcpNotice, groupMcpNoticePath } from "../src/agent/group-mcp-notice.js";
@@ -51,12 +48,12 @@ afterEach(async () => {
   started.clear();
 });
 
-const registry = (agent: AgentInstance) => (agent as unknown as { turnAudiences: TurnAudienceRegistry }).turnAudiences;
+const registry = (agent: AgentInstance) => agentInternals(agent).turnAudiences;
 const optionsOf = (key: string) => mockSdk.optionsBySession.filter((o) => o.sessionKey === key).at(-1)!.options as unknown as SessionOptions;
 const save = (value: unknown) => writeFileSync(agentEnv.configFilePath, JSON.stringify(value));
 const inGroup = (tg: MockChannel) => tg.simulateMessage(makeMsg({ chatId: GROUP_CHAT, isGroup: true, isMentioned: true, senderName: "Member", text: "hello" }));
 
-/** Nothing on disk is like an install before this setting; `told` leaves it as one after. */
+/** The owner's chat and the group's, each with a session; `policies` is in the config file as well as the live config. */
 async function boot(policies: Record<string, GroupPolicyEntry> = {}, over: Record<string, unknown> = {}, servers: string[] = SERVERS) {
   resetConfig({
     identities: [ownerIdentity("alex", { telegram: OWNER_CHAT })],
@@ -330,7 +327,7 @@ describe("telling the owner that groups lost their servers", () => {
   it("a group Tomo no longer answers in is not named", async () => {
     const { agent, tg } = await boot();
     mockConfig.channelAllowlists = { ...mockConfig.channelAllowlists, telegram: [OWNER_CHAT] };
-    vi.spyOn((agent as unknown as { router: { isAllowed(channel: string, chat: string): boolean } }).router, "isAllowed").mockImplementation((_channel, chat) => chat === OWNER_CHAT);
+    vi.spyOn(agentInternals(agent).router, "isAllowed").mockImplementation((_channel, chat) => chat === OWNER_CHAT);
     await agent.start();
     await waitFor(() => expect(existsSync(marker())).toBe(true));
     expect(notices(tg)).toEqual([]);

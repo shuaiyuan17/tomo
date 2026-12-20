@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { SteerDeclinedError } from "../src/agent/sdk-result.js";
+import { raw } from "../src/i18n/index.js";
 
 vi.mock("../src/config.js", async () => (await import("./helpers/agent-mocks.js")).configModuleMock());
 vi.mock("../src/workspace/index.js", async () => (await import("./helpers/agent-mocks.js")).workspaceModuleMock());
@@ -57,7 +58,7 @@ function lastAssistant(): { content: string; channel?: string } | undefined {
 
 /** Ring what is waiting to ring now, instead of after the gather delay. */
 async function ringNow(agent: Agent): Promise<void> {
-  await (agent as unknown as { doorbell: { flush(): Promise<void> } }).doorbell.flush();
+  await agent["doorbell"].flush();
 }
 
 describe("proactiveDelivery: chat (the default)", () => {
@@ -191,7 +192,7 @@ describe("proactiveDelivery: app", () => {
 
   it("sends a notice to the chat in full when it cannot be recorded in the conversation", async () => {
     const { agent, tg } = await setup("app");
-    const sessions = (agent as unknown as { sessions: { append: (...args: unknown[]) => void } }).sessions;
+    const sessions = agent["sessions"];
     vi.spyOn(sessions, "append").mockImplementation(() => { throw new Error("ENOSPC"); });
 
     await expect(agent.notifyOwner("disk full" as never)).resolves.toBe(true);
@@ -228,10 +229,9 @@ describe("proactiveDelivery: app", () => {
 
   it("routes a background turn the SDK started after a turn ended", async () => {
     const { agent, tg } = await setup("app");
-    const request = (agent as unknown as { backgroundTurns: { createUnownedTurnRequest(key: string): { onBlock(b: string): Promise<void>; resolve(r: string): Promise<void> } } })
-      .backgroundTurns.createUnownedTurnRequest(OWNER_KEY);
+    const request = agent["backgroundTurns"].createUnownedTurnRequest(OWNER_KEY)!;
 
-    await request.onBlock("the subagent finished: all tests pass");
+    await request.onBlock!("the subagent finished: all tests pass");
     await request.resolve("the subagent finished: all tests pass");
 
     expect(tg.sent).toEqual([]);
@@ -281,7 +281,7 @@ describe("proactiveDelivery: app", () => {
 
   it("sends a routed send_message to the chat in full when the conversation cannot be written", async () => {
     const { agent, tg } = await setup("app");
-    const sessions = (agent as unknown as { sessions: { append: (...args: unknown[]) => void } }).sessions;
+    const sessions = agent["sessions"];
     vi.spyOn(sessions, "append").mockImplementation(() => { throw new Error("ENOSPC"); });
 
     const result = await agent.sendToSession("owner", "report: the build is green");
@@ -326,8 +326,7 @@ describe("proactiveDelivery: app", () => {
 
   it("records a background turn's error in the conversation", async () => {
     const { agent, tg } = await setup("app");
-    const request = (agent as unknown as { backgroundTurns: { createUnownedTurnRequest(key: string): { resolve(r: string): Promise<void> } } })
-      .backgroundTurns.createUnownedTurnRequest(OWNER_KEY);
+    const request = agent["backgroundTurns"].createUnownedTurnRequest(OWNER_KEY)!;
 
     await request.resolve("API Error: 529 overloaded");
 
@@ -355,7 +354,7 @@ describe("proactiveDelivery: app", () => {
 
   it("sends a routed turn's reply to the chat in full, without the ping, when it cannot be recorded", async () => {
     const { agent, tg } = await setup("app");
-    const sessions = (agent as unknown as { sessions: { append: (...args: unknown[]) => void } }).sessions;
+    const sessions = agent["sessions"];
     vi.spyOn(sessions, "append").mockImplementation(() => { throw new Error("ENOSPC"); });
     mockSdk.responseFn = () => "Daily briefing";
 
@@ -368,12 +367,11 @@ describe("proactiveDelivery: app", () => {
 
   it("does the same for a background turn, without throwing", async () => {
     const { agent, tg } = await setup("app");
-    const sessions = (agent as unknown as { sessions: { append: (...args: unknown[]) => void } }).sessions;
+    const sessions = agent["sessions"];
     vi.spyOn(sessions, "append").mockImplementation(() => { throw new Error("ENOSPC"); });
-    const request = (agent as unknown as { backgroundTurns: { createUnownedTurnRequest(key: string): { onBlock(b: string): Promise<void>; resolve(r: string): Promise<void> } } })
-      .backgroundTurns.createUnownedTurnRequest(OWNER_KEY);
+    const request = agent["backgroundTurns"].createUnownedTurnRequest(OWNER_KEY)!;
 
-    await expect(request.onBlock("the subagent finished")).resolves.toBeUndefined();
+    await expect(request.onBlock!("the subagent finished")).resolves.toBeUndefined();
     await request.resolve("the subagent finished");
     await new Promise((r) => setTimeout(r, 10));
     await ringNow(agent);
@@ -398,15 +396,11 @@ describe("proactiveDelivery: app", () => {
 
   it("sends a fallback without the record's delivery markers", async () => {
     const { agent, tg } = await setup("app");
-    const internals = agent as unknown as {
-      sessions: { append: (...args: unknown[]) => void };
-      deliveryRouting: { appendAssistantRecord(key: string, content: string, channel: string): void };
-    };
-    vi.spyOn(internals.sessions, "append").mockImplementation(() => { throw new Error("ENOSPC"); });
+    vi.spyOn(agent["sessions"], "append").mockImplementation(() => { throw new Error("ENOSPC"); });
 
-    internals.deliveryRouting.appendAssistantRecord(OWNER_KEY, 'the chart\n[delivery failed] MEDIA:"/tmp/chart.png"', "app");
-    internals.deliveryRouting.appendAssistantRecord(OWNER_KEY, "[delivery failed] a caption", "app");
-    internals.deliveryRouting.appendAssistantRecord(OWNER_KEY, '[delivery failed] MEDIA:"/tmp/only.png"', "app");
+    agent["deliveryRouting"].appendAssistantRecord(OWNER_KEY, 'the chart\n[delivery failed] MEDIA:"/tmp/chart.png"', "app");
+    agent["deliveryRouting"].appendAssistantRecord(OWNER_KEY, "[delivery failed] a caption", "app");
+    agent["deliveryRouting"].appendAssistantRecord(OWNER_KEY, '[delivery failed] MEDIA:"/tmp/only.png"', "app");
     await new Promise((r) => setTimeout(r, 10));
 
     expect(tg.sent.map((m) => m.text)).toEqual(["the chart", "a caption"]);
@@ -528,8 +522,7 @@ describe("proactiveDelivery: app", () => {
       return "NO_REPLY";
     };
 
-    await (agent as unknown as { backgroundTurns: { processContinuity(prompt: string, key: string, audiences: undefined, turnKind: string, usageSource: string): Promise<unknown> } })
-      .backgroundTurns.processContinuity("a sub-session sent a message", OWNER_KEY, undefined, "relay", "task-relay");
+    await agent["backgroundTurns"].processContinuity("a sub-session sent a message", OWNER_KEY, undefined, raw("relay"), "task-relay");
     await drainQueue(agent);
     await ringNow(agent);
 

@@ -1,6 +1,6 @@
 /**
  * The small state changes, frame by frame in a real browser: a disclosure
- * that used to cut (a skill's More / Less) opens and closes through
+ * (a skill's More / Less) opens and closes through
  * intermediate heights and, toggled mid-way, turns back from where it is; an
  * icon swap cross-fades in place; the top bar's Tasks count rolls; the reply
  * strip leaves with the composer's height following; a deleted cron job
@@ -67,13 +67,13 @@ async function sample(page: Page, read: string, act: () => Promise<unknown>, ms 
   await page.evaluate((read) => {
     const pick = new Function(`return (${read})()`) as () => number | null;
     const state = { out: [] as Array<number | null>, stop: false };
-    (window as unknown as { s$: typeof state }).s$ = state;
+    (window as typeof window & { s$: typeof state }).s$ = state;
     const tick = () => { state.out.push(pick()); if (!state.stop) requestAnimationFrame(tick); };
     requestAnimationFrame(tick);
   }, read);
   await act();
   await page.waitForTimeout(ms);
-  return page.evaluate(() => { const s = (window as unknown as { s$: { out: Array<number | null>; stop: boolean } }).s$; s.stop = true; return s.out; });
+  return page.evaluate(() => { const s = (window as typeof window & { s$: { out: Array<number | null>; stop: boolean } }).s$; s.stop = true; return s.out; });
 }
 const height = (selector: string) => `() => { const el = document.querySelector(${JSON.stringify(selector)}); return el ? Math.round(el.getBoundingClientRect().height * 10) / 10 : null; }`;
 const strictlyBetween = (values: Array<number | null>, low: number, high: number) => values.filter((v): v is number => v !== null && v > low + 1 && v < high - 1);
@@ -82,7 +82,7 @@ const biggestStep = (values: Array<number | null>) => Math.max(...values.slice(1
 
 const skillText = "li:has(> button[aria-expanded]) p";
 
-it("a skill's More / Less: the text opens and closes through the heights between (it used to cut), and toggled mid-way turns back from where it is", async () => {
+it("a skill's More / Less: the text opens and closes through the heights between, and toggled mid-way turns back from where it is", async () => {
   const page = await open("study/skills");
   const more = page.getByRole("button", { name: "More" });
   await browserExpect(more).toBeVisible();
@@ -115,7 +115,7 @@ it("a skill's More / Less: the text opens and closes through the heights between
   expect(values.at(-1)).toBeCloseTo(closed, 0);
 });
 
-it("a collapsible toggled mid-way turns back from where it is (it used to start over)", async () => {
+it("a collapsible toggled mid-way turns back from where it is, not from the start", async () => {
   const page = await open("study/cron");
   const row = page.locator("li[id^=cron-job-]").first();
   await browserExpect(row).toBeVisible();

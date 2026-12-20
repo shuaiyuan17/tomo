@@ -1,6 +1,7 @@
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { existsSync, mkdirSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import type { RuntimeToolResult } from "../src/runtime/types.js";
 
 // A group's turns save only in their own folder, groups/<dir>/, and never
 // read another group's: through the memory tools and through the file tools.
@@ -44,14 +45,18 @@ const put = (rel: string, text: string) => {
   writeFileSync(join(tree.mem, rel), text);
 };
 
-type ToolResult = { content: Array<{ text: string }>; isError?: boolean };
-type ToolHandle = { name: string; handler: (args: Record<string, unknown>, extra: unknown) => Promise<ToolResult> };
+/** The text of a tool result's first block. */
+const textOf = (r: RuntimeToolResult): string => {
+  const block = r.content[0];
+  if (block?.type !== "text") throw new Error("the result has no text block first");
+  return block.text;
+};
 function tools(access: Record<string, unknown>, readOnly = false) {
   const store = new MemoryStore({ memoryDir: tree.mem, historyDir: join(tree.data, "memory-history") });
-  const list = buildMemoryTools({ store: () => store, access: () => access as never, readOnly }) as unknown as ToolHandle[];
+  const list = buildMemoryTools({ store: () => store, access: () => access as never, readOnly });
   return async (name: string, args: Record<string, unknown>) => {
     const r = await list.find((t) => t.name === name)!.handler(args, {});
-    return { text: r.content[0].text, error: r.isError === true };
+    return { text: textOf(r), error: r.isError === true };
   };
 }
 
@@ -128,10 +133,10 @@ describe("memory tools on a group's turn", () => {
       symlinkSync(join(tree.mem, "elsewhere"), join(tree.mem, OWN, "late"));
       return r;
     };
-    const list = buildMemoryTools({ store: () => store, access: () => GROUP as never }) as unknown as ToolHandle[];
+    const list = buildMemoryTools({ store: () => store, access: () => GROUP as never });
     const r = await list.find((t) => t.name === "memory_write")!.handler({ path: `${OWN}/late/x.md`, content: topic("X."), if_version: "new" }, {});
     expect(r.isError).toBe(true);
-    expect(r.content[0].text).toContain(groupWriteRefusal(OWN));
+    expect(textOf(r)).toContain(groupWriteRefusal(OWN));
     expect(existsSync(join(tree.mem, "elsewhere", "x.md"))).toBe(false);
   });
 

@@ -2,6 +2,7 @@ import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
+import type { RuntimeToolResult } from "../src/runtime/types.js";
 
 const ROOT = realpathSync(mkdtempSync(join(tmpdir(), "tomo-test-memory-tools-")));
 afterAll(() => rmSync(ROOT, { recursive: true, force: true }));
@@ -11,8 +12,12 @@ const { MemoryStore, SEARCH_MAX_RESULTS } = await import("../src/memory/store.js
 const { keptAt, keepOldVersion, sweepMemoryHistory } = await import("../src/memory/history.js");
 const { collectMemoryFiles, memoryVersion, readMemoryFile, parseDescription } = await import("../src/workspace/memory-index.js");
 
-type ToolResult = { content: Array<{ type: string; text: string }>; isError?: boolean };
-interface ToolHandle { name: string; handler: (args: Record<string, unknown>, extra: unknown) => Promise<ToolResult> }
+/** The text of a tool result's first block. */
+const textOf = (r: RuntimeToolResult): string => {
+  const block = r.content[0];
+  if (block?.type !== "text") throw new Error("the result has no text block first");
+  return block.text;
+};
 
 const OWNER = { privateBarred: false, canWrite: true, canWriteCore: true };
 const GROUP = { privateBarred: true, canWrite: true, canWriteCore: false, groupDir: "groups/telegram_-100" };
@@ -30,12 +35,12 @@ beforeEach(() => {
 
 function tools(access = OWNER, readOnly = false) {
   const store = new MemoryStore({ memoryDir: mem, historyDir: hist, now: () => now });
-  const list = buildMemoryTools({ store: () => store, access: () => access, readOnly }) as unknown as ToolHandle[];
+  const list = buildMemoryTools({ store: () => store, access: () => access, readOnly });
   const call = async (name: string, args: Record<string, unknown>) => {
     const t = list.find((x) => x.name === name);
     if (!t) throw new Error(`no tool ${name}`);
     const r = await t.handler(args, {});
-    return { text: r.content[0].text, error: r.isError === true };
+    return { text: textOf(r), error: r.isError === true };
   };
   return { names: list.map((t) => t.name), call };
 }
@@ -694,7 +699,7 @@ describe("the provenance reminder (§6.1): a fact line added to a core without i
       expect(r.error, line).toBe(false);
       expect(r.text, line).not.toContain("no source");
     }
-    // Rewording an index line's description (the case that was reminded).
+    // Rewording an index line's description is not a new fact: no reminder.
     const edit = await t.call("memory_str_replace", { path: "MEMORY.md", old: "- [Travel](travel.md) — trips", new: "- [Travel](travel.md) — trips, visas, loyalty numbers" });
     expect(edit.error).toBe(false);
     expect(edit.text).not.toContain("no source");

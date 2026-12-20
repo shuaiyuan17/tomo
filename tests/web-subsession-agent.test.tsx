@@ -5,7 +5,7 @@ import { SubsessionCard } from "../web/src/tasks-panel.js";
 import { i18n } from "../web/src/i18n/index.js";
 import { subsessionView } from "../src/web/subsessions-view.js";
 import type { WebSubsession } from "../src/web/protocol.js";
-import type { SubsessionRecord } from "../src/agent/subsessions/types.js";
+import { taskRecord } from "./helpers/subsession-record.js";
 
 // An agent CLI task (backend acp) shows its agent's label with a terminal, and that its quota is unknown, in the rail and in its opened view.
 describe("agent CLI tasks in the web UI", () => {
@@ -35,9 +35,8 @@ describe("agent CLI tasks in the web UI", () => {
   });
 
   it("the daemon sends backend and the agent's label for an acp task, falling back to the agent's name", () => {
-    const base = { id: "s4", sessionKey: "task:s4", parentKey: "dm:o", title: "t", brief: "b", status: "active", createdAt: 1, lastActivityAt: 1, activeMs: 0,
-      conversationSeq: 0, transitions: [], pendingInput: [] } as unknown as SubsessionRecord;
-    const acp = { ...base, backend: "acp", acp: { agent: "codex", cwd: "/w" } } as SubsessionRecord;
+    const base = taskRecord({ id: "s4", sessionKey: "task:s4", parentKey: "dm:o", title: "t", brief: "b" });
+    const acp = taskRecord({ ...base, backend: "acp", acp: { agent: "codex", cwd: "/w" } });
     expect(subsessionView(acp, "dm:o", 1, false, { agent: "Codex" })).toMatchObject({ backend: "acp", agent: "Codex" });
     expect(subsessionView(acp, "dm:o", 1, false)).toMatchObject({ backend: "acp", agent: "codex" });
     const local = subsessionView(base, "dm:o", 1, false)!;

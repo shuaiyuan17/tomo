@@ -15,9 +15,6 @@ afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
 const never = new Promise<number | null>(() => {});
 
-// `tomo start` (background) used to print "started" the instant it had
-// spawned; the child's pid-file refusal went to tomo.err and both of two
-// concurrent starts reported success. The parent now waits for evidence.
 describe("maintenanceLockRefusal", () => {
   it("says what it always said when no ChatGPT sign-in is open, word for word", () => {
     expect(maintenanceLockRefusal("/home/.tomo/tomo.lock", false)).toEqual({
@@ -33,6 +30,10 @@ describe("maintenanceLockRefusal", () => {
   });
 });
 
+// `tomo start` (background) waits for evidence before it prints "started":
+// printing it the instant the child spawned would send the child's pid-file
+// refusal to tomo.err unseen, and both of two concurrent starts would report
+// success.
 describe("awaitBackgroundClaim", () => {
   it("resolves claimed once the pid file names the child", async () => {
     const p = awaitBackgroundClaim({ pidFile, childPid: 777, exited: never, pollMs: 10, timeoutMs: 5_000 });

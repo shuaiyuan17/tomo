@@ -1,12 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-// ---------------------------------------------------------------------------
 // Every path that closes a live session, as one table: what each one clears,
 // whether it stores an SDK id the registry has not stored yet, what it does
 // when that write fails, and whether the key stays mapped as "closing" until
 // the CLI child has exited. A characterization test: the cells describe what
 // the code does, gaps included, so a refactor that changes one shows up here.
-// ---------------------------------------------------------------------------
 
 interface FakeSession {
   closed: boolean;
@@ -301,9 +299,8 @@ async function runCell(row: Row, link: Link, child: Child): Promise<Cell> {
   return { ended, entry, entryAtCap, promptStale, mcp, fullPromptContext, persist, failedPersist, unpersisted, result };
 }
 
-// ---------------------------------------------------------------------------
-// The table. Base cells per row; `cells` lists what differs per (link, child).
-// ---------------------------------------------------------------------------
+// The table: each row starts from a base cell set and overrides what differs
+// per (link, child).
 
 const closedNow = (over: Partial<Cell> = {}): Cell => ({
   ended: "closed", entry: "dropped", entryAtCap: "-", promptStale: "cleared", mcp: "cleared",
@@ -333,8 +330,8 @@ const EXPECTED: Record<string, Expect> = {
     ? closedClosing(child, { promptStale: "-", result: "reaped" })
     : untouched(child, { result: "skipped" }),
   // Closed like closeToResume: stores an unstored id (a refused write is
-  // logged and it closes anyway) and keeps the entry as closing. It used to
-  // skip both: the next session resumed the registry's id (here none) next
+  // logged and it closes anyway) and keeps the entry as closing. Skipping
+  // either lets the next session resume the registry's id (here none) next
   // to a CLI child still writing.
   "prompt-change retire (retireWhenIdle)": (link, child) => closedClosing(child, {
     persist: link === "stored" ? "none" : link === "unstored" ? "stored" : "write-failed",

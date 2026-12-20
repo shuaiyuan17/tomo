@@ -64,7 +64,7 @@ describe("voice in, voice out", () => {
     const { calls } = await run(
       { voice: true, isGroup: true, chatId: "-100", senderId: "555", senderName: "Alice", isMentioned: true },
       "Noted.",
-      (agent) => (agent as unknown as { router: { summonGroup(channel: string, chatId: string): void } }).router.summonGroup("telegram", "-100"),
+      (agent) => agent["router"].summonGroup("telegram", "-100"),
     );
     expect(calls).toEqual([]);
     expect(mockSdk.promptsBySession.map((p) => p.text).join("\n")).not.toContain('type="voice-reply"');
@@ -105,7 +105,7 @@ describe("the model is told a spoken reply should be short and speakable", () =>
     if (sendVoice) Object.assign(channel, { sendVoice: async () => {} });
     agent.addChannel(channel);
     const appended: string[] = [];
-    const sessions = (agent as unknown as { sessions: { append: (key: string, entry: { content?: unknown }) => unknown } }).sessions;
+    const sessions = agent["sessions"];
     const append = sessions.append.bind(sessions);
     sessions.append = (key, entry) => { appended.push(String(entry.content)); return append(key, entry); };
     agent.setVoiceReplier(Object.assign(async () => null, { speaksIn: speaks }));
@@ -147,7 +147,7 @@ describe("a voice turn is the owner's own private voice message, in a batch too"
     const agent = new Agent();
     const channel = new MockChannel("telegram");
     agent.addChannel(channel);
-    (agent as unknown as { router: { summonGroup(channel: string, chatId: string): void } }).router.summonGroup("telegram", "-100");
+    agent["router"].summonGroup("telegram", "-100");
     const runner = (agent as unknown as { turnRunner: { runTurn(spec: { source?: string; prompt: string; delivery: { voiceReply?: unknown } }): Promise<boolean> } }).turnRunner;
     const runTurn = runner.runTurn.bind(runner);
     const seen: Array<{ prompt: string; voiceReply: unknown }> = [];

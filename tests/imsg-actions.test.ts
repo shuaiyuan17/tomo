@@ -10,16 +10,13 @@ import {
   settle,
 } from "./helpers/fake-imsg.js";
 
-// ImsgChannel tests, split by concern (fakes in tests/helpers/fake-imsg.ts).
-// Message actions on the mutation lane: tapback, unsend, edit, group rename,
-// typing, and mark-as-read.
+// ImsgChannel message actions on the mutation lane: tapback, unsend, edit,
+// group rename, typing, and mark-as-read (fakes in tests/helpers/fake-imsg.ts).
 
 afterEach(() => {
   vi.useRealTimers();
   vi.restoreAllMocks();
 });
-
-// --- Tapback / unsend / edit -----------------------------------------------------
 
 describe("imsg tapback, unsend, and edit", () => {
   it("sends a targeted tapback over RPC with the `kind` param (NOT `reaction`)", async () => {
@@ -29,9 +26,9 @@ describe("imsg tapback, unsend, and edit", () => {
     await channel.reactToMessage(DM_GUID, "target-guid", "love");
 
     const tapback = requests().find((r) => r.method === "tapback");
-    // imsg's shipped tapback RPC honors `kind` (the CLI --kind flag); a
-    // `reaction` field is silently ignored → defaults to 👍. Assert the exact
-    // param name so a rename back to `reaction` regresses loudly.
+    // imsg's shipped tapback RPC honors `kind` (the CLI --kind flag) and
+    // silently ignores a `reaction` field, sending 👍 instead: the exact param
+    // name is the point of this test.
     expect(tapback?.params).toEqual({
       chat_guid: DM_GUID,
       message_guid: "target-guid",
@@ -125,8 +122,6 @@ describe("imsg tapback, unsend, and edit", () => {
     await channel.stop();
   });
 });
-
-// --- Group rename / typing ----------------------------------------------------
 
 describe("imsg group rename and typing", () => {
   it("renames a group via group.rename", async () => {
@@ -251,8 +246,6 @@ describe("imsg bridge check uses a fresh answer, not a stale one", () => {
     await channel.stop();
   });
 });
-
-// --- Mark read ------------------------------------------------------------------
 
 describe("imsg mark-as-read", () => {
   it("marks the chat read after an inbound message when read receipts work", async () => {

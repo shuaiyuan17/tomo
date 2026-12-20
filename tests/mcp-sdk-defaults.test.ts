@@ -17,8 +17,8 @@ import { TodoStore } from "../src/todos/store.js";
  * SDK mock (`toClaudeMcpServer` is the daemon's own way in). `createSdkMcpServer` wraps our field schemas (built with the app's
  * zod) in an object schema built by the SDK's own bundled zod; when the two
  * disagree on how `.default()` marks a key optional, every omitted defaulted
- * argument fails with "expected nonoptional" (zod 4.5 vs an SDK bundling
- * 4.4, the reason zod was once pinned). This drives a real MCP client over the
+ * argument fails with "expected nonoptional" (as zod 4.5 does against an SDK
+ * bundling 4.4). This drives a real MCP client over the
  * in-process server, the same tools/list + tools/call the CLI does.
  */
 let root: string;

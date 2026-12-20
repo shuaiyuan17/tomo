@@ -136,7 +136,7 @@ describe("copy kept in state follows a language switch", () => {
         if (/\bset[A-Z]\w*\(\s*(i18n\.t|t|say|(?!reactFailure|sendFailure)[a-z]\w*(Error|Failure|Text|Label|Notice))\(/.test(line)) offenders.push(`${path}:${i + 1}`);
       });
     } };
-    // From this file, not the working directory: run from elsewhere, "web/src" found nothing and passed.
+    // From this file, not the working directory: run from elsewhere, "web/src" would find nothing and pass.
     walk(fileURLToPath(new URL("../web/src", import.meta.url)));
     expect(scanned).toBeGreaterThan(50);
     expect(offenders).toEqual([]);

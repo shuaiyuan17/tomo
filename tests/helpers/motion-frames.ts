@@ -10,16 +10,16 @@ import { expect } from "vitest";
 export async function frames(target: Page, selector: string, read: string, act: () => Promise<void>, settled: number | null): Promise<Array<number | null>> {
   await target.evaluate(({ selector, read }) => {
     const state = { out: [] as Array<number | null>, stop: false };
-    (window as unknown as { frames$: typeof state }).frames$ = state;
+    (window as typeof window & { frames$: typeof state }).frames$ = state;
     const pick = new Function("el", `return (${read})(el)`) as (el: Element) => number;
     const tick = () => { const el = document.querySelector(selector); state.out.push(el ? pick(el) : null); if (!state.stop) requestAnimationFrame(tick); };
     requestAnimationFrame(tick);
   }, { selector, read });
   await act();
   // Until it has settled (however long the chunk and the frames take), and a little after.
-  await browserExpect.poll(() => target.evaluate(() => (window as unknown as { frames$: { out: Array<number | null> } }).frames$.out.at(-1)), { timeout: 10_000 }).toBe(settled);
+  await browserExpect.poll(() => target.evaluate(() => (window as typeof window & { frames$: { out: Array<number | null> } }).frames$.out.at(-1)), { timeout: 10_000 }).toBe(settled);
   await target.waitForTimeout(100);
-  return target.evaluate(() => { const state = (window as unknown as { frames$: { out: Array<number | null>; stop: boolean } }).frames$; state.stop = true; return state.out; });
+  return target.evaluate(() => { const state = (window as typeof window & { frames$: { out: Array<number | null>; stop: boolean } }).frames$; state.stop = true; return state.out; });
 }
 /**
  * A side column sliding in or out beside `beside`, frame by frame for `ms` after `act`: how much of
@@ -29,7 +29,7 @@ export async function frames(target: Page, selector: string, read: string, act: 
 export async function slideFrames(target: Page, beside: string, panel: string, act: () => Promise<void>, ms = 700): Promise<Array<{ shown: number; gap: number }>> {
   await target.evaluate(({ beside, panel }) => {
     const state = { out: [] as Array<{ shown: number; gap: number }>, stop: false };
-    (window as unknown as { slide$: typeof state }).slide$ = state;
+    (window as typeof window & { slide$: typeof state }).slide$ = state;
     const tick = () => {
       const near = document.querySelector(beside)!;
       // With its margin: a column centred by auto margins reaches as far as them.
@@ -44,7 +44,7 @@ export async function slideFrames(target: Page, beside: string, panel: string, a
   }, { beside, panel });
   await act();
   await target.waitForTimeout(ms);
-  return target.evaluate(() => { const state = (window as unknown as { slide$: { out: Array<{ shown: number; gap: number }>; stop: boolean } }).slide$; state.stop = true; return state.out; });
+  return target.evaluate(() => { const state = (window as typeof window & { slide$: { out: Array<{ shown: number; gap: number }>; stop: boolean } }).slide$; state.stop = true; return state.out; });
 }
 /**
  * The frames of a slide `in` or `out` of a column `full` wide: partway on screen for some frames (it

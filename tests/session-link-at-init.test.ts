@@ -12,8 +12,8 @@ import { Agent, MockChannel, drainQueue, installAgentTestHooks, makeMsg, mockSdk
 
 installAgentTestHooks();
 
-// Issue #627: a new conversation's SDK session link was stored only at its
-// first turn's result, so a daemon that died in that turn lost it.
+// A link stored only at the first turn's result is lost when the daemon dies
+// during that turn.
 describe("a new conversation's SDK session link", () => {
   it("is in the registry once the first turn's init arrives, while that turn is still running", async () => {
     const dir = mkdtempSync(join(tmpdir(), "tomo-link-at-init-"));

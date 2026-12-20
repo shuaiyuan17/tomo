@@ -156,9 +156,9 @@ describe("pruneTools", () => {
 
   it("splices in a complete event the SDK appended after the snapshot, as-is and once", () => {
     const { bigContent } = seedSession();
-    // This used to append BEFORE calling pruneTools, so the line was simply
-    // part of the snapshot and the late-splice read was never reached. The
-    // hook appends between the snapshot and that read instead.
+    // Appending before calling pruneTools would make the line part of the
+    // snapshot and never reach the late-splice read, so the hook appends
+    // between the snapshot and that read.
     const late = mkToolResultEvent(null, "tool-late", "y".repeat(1000));
     afterSnapshot.fn = () => { appendFileSync(path, JSON.stringify(late) + "\n"); };
     const info = vi.spyOn(log, "info");

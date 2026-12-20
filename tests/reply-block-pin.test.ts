@@ -5,18 +5,15 @@
  * `partialReply`). The `onBlock` calls, log lines and watch events are one
  * trace, in the order they happened.
  *
- * The expected values are in tests/fixtures/reply-block-pin.json. They were
- * RECORDED ON MAIN (1a452759), before the per-block rules were moved out of
- * `LiveSession.prepareBlock` into `prepareReplyBlock` (block-render.ts), with
+ * The expected values are in tests/fixtures/reply-block-pin.json, compared
+ * whole. Re-record them only for an intended change to the per-block rules
+ * (`prepareReplyBlock`, block-render.ts), with
  *
  *   npx vitest run tests/reply-block-pin.test.ts -u
  *
- * and the file has not been edited since. The move is a pure move exactly when
- * this test passes on both sides of it. To check: copy this file and the
- * fixture onto main and run it there without `-u`.
- *
- * It drives the session over a scripted SDK and reads only what main already
- * exports, so the same file runs on main and on the branch.
+ * A refactor of those rules is behaviour-preserving exactly when this test
+ * passes unchanged. It drives the session over a scripted SDK and reads only
+ * exported API, so it runs the same on both sides of such a refactor.
  */
 import { describe, expect, it, vi } from "vitest";
 
@@ -221,7 +218,7 @@ async function run(testCase: Case): Promise<Outcome> {
   return outcome;
 }
 
-describe("PIN (recorded on main): what one content block ships", () => {
+describe("PIN: what one content block ships", () => {
   it("has a unique name per case", () => {
     expect(new Set(CASES.map((c) => c.name)).size).toBe(CASES.length);
   });

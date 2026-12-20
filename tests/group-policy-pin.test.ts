@@ -16,7 +16,7 @@ vi.mock("../src/workspace/index.js", async () => {
 vi.mock("@anthropic-ai/claude-agent-sdk", async () => (await import("./helpers/agent-mocks.js")).sdkModuleMock());
 vi.mock("../src/logger.js", async () => (await import("./helpers/agent-mocks.js")).loggerModuleMock());
 
-import { Agent, MockChannel, drainQueue, installAgentTestHooks, makeMsg, mockConfig, mockSdk, ownerIdentity, resetConfig, waitFor } from "./helpers/agent-harness.js";
+import { Agent, agentInternals, MockChannel, drainQueue, installAgentTestHooks, makeMsg, mockConfig, mockSdk, ownerIdentity, resetConfig, waitFor } from "./helpers/agent-harness.js";
 import { agentEnv, GROUP_PROMPT_MARK } from "./helpers/agent-mocks.js";
 import { sandboxPresence } from "./helpers/sandbox-exec.js";
 import { createTomoInternalMcpServer } from "../src/mcp/internal-server.js";
@@ -27,7 +27,6 @@ import { SANDBOX_EXEC_PATH, SANDBOX_SHELL_PATH } from "../src/agent/bash-sandbox
 import { composeGates, type NamedGate, type ToolGate } from "../src/runtime/tool-gate.js";
 import * as selector from "../src/runtime/select.js";
 import { opencodeToolCalls } from "../src/runtime/opencode/tool-call.js";
-import type { TurnAudienceRegistry } from "../src/agent/audience.js";
 
 installAgentTestHooks();
 
@@ -72,8 +71,6 @@ afterEach(async () => {
   started.clear();
 });
 
-// --- The settings ----------------------------------------------------------
-
 const extras = { extraRead: [READ_DIR], extraWrite: [WRITE_DIR], unsandboxed: false };
 const bare = { extraRead: [], extraWrite: [], unsandboxed: false };
 interface Settings { entry?: typeof extras; legacy?: boolean; full?: boolean }
@@ -111,9 +108,7 @@ function configure(s: Settings): void {
   });
 }
 
-// --- A session, and what it may do -----------------------------------------
-
-const registry = (agent: AgentInstance) => (agent as unknown as { turnAudiences: TurnAudienceRegistry }).turnAudiences;
+const registry = (agent: AgentInstance) => agentInternals(agent).turnAudiences;
 const toolsOf = (agent: AgentInstance, key: string) => (createTomoInternalMcpServer(agent, key) as unknown as { tools: SdkTool[] }).tools;
 const optionsOf = (key: string) => mockSdk.optionsBySession.filter((o) => o.sessionKey === key).at(-1)!.options as unknown as SessionOptions;
 

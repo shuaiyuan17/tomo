@@ -4,18 +4,11 @@ import { chmodSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync 
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-// ---------------------------------------------------------------------------
 // Cron jobs in tomo.db: the one-time import of data/cron/jobs.json (daemon
 // only), the placeholder an older Tomo cannot read as "no jobs", the rollback
 // export, and real processes (the `tomo cron` CLI) writing while the daemon
 // does.
-// ---------------------------------------------------------------------------
 
-/**
- * The rename that lands a file at data/cron/jobs.json (the placeholder after
- * an import, the rollback export): `failLegacyRename` makes it fail, as a
- * crash just before it would leave things; `onLegacyRename` runs just before it.
- */
 /**
  * One home for the whole file: `tomo cron` builds its store once, when its
  * module loads, so the in-process commands below cannot follow a fresh
@@ -37,6 +30,12 @@ vi.mock("../src/runtime-paths.js", async (orig) => {
   return { ...actual, defaultRuntimePaths: { ...actual.defaultRuntimePaths, tomoHome: paths.tomoHome, dbPath: paths.dbPath, pidFile: paths.pidFile } };
 });
 
+/**
+ * The rename that lands a file at data/cron/jobs.json (the placeholder after
+ * an import, the rollback export): `failLegacyRename` makes it fail, as a
+ * crash just before it would leave things; `onLegacyRename` runs just before
+ * it. `failLegacyChmod` makes the chmod of that file fail.
+ */
 const fsHook = vi.hoisted(() => ({ failLegacyRename: false, failLegacyChmod: false, onLegacyRename: null as null | (() => void) }));
 vi.mock("node:fs", async (original) => {
   const actual = await original<typeof import("node:fs")>();
@@ -376,7 +375,7 @@ describe("tomo db export cron (rollback)", () => {
 });
 
 describe("the CLI and the daemon writing at once", () => {
-  it("a CLI change waits for the daemon's write and keeps the dispatch record it made (#356)", { timeout: 60_000 }, async () => {
+  it("a CLI change waits for the daemon's write and keeps the dispatch record it made", { timeout: 60_000 }, async () => {
     importLegacyCronJobs(dbPath);
     const job0 = new CronStore(dbPath).add({ name: "hourly", schedule: { kind: "every", everyMs: 3_600_000 }, message: "x", sessionKey: "dm:alice" });
 

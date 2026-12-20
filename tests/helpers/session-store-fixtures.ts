@@ -10,9 +10,10 @@ type StoreOptions = NonNullable<ConstructorParameters<typeof SessionStore>[3]>;
 
 /**
  * A store over `dir`, with the SDK sessions directory defaulted to
- * `<dir>/sdk-sessions` and its database to `<dir>/tomo.db`, as the daemon's
- * store (`dbMaintenance`: it imports and quarantines) (the store insists on an explicit one, so that nothing
- * a test does can reach the developer's real ~/.claude).
+ * `<dir>/sdk-sessions` (the store insists on an explicit one, so that nothing
+ * a test does can reach the developer's real ~/.claude), its database to
+ * `<dir>/tomo.db`, and `dbMaintenance` on (it imports and quarantines), as in
+ * the daemon's store.
  */
 export function makeSessionStore(
   dir: string,

@@ -20,8 +20,8 @@ describe("subagentDeniedTaskTools", () => {
   });
 });
 
-// What the hook answered before the guard was moved onto ToolCall, recorded
-// by running that code: the outputs and log lines here must never change.
+// Answers recorded by running the hook: the outputs and log lines here must
+// never change, whatever code implements the guard.
 describe("subagentTaskToolGuardHooks: the recorded answers", () => {
   const entry = subagentTaskToolGuardHooks("task:s1", "tomo-internal").PreToolUse[0];
   const hook = entry.hooks[0] as unknown as (input: Record<string, unknown>) => Promise<unknown>;

@@ -5,8 +5,7 @@
  * - browser: imports web/src, and from src/ only the shared protocol.
  *   Checked with the web build's settings (tsconfig.tests.json).
  * - backend: no web/src. Checked with the daemon's settings
- *   (tsconfig.tests.node.json, whose `exclude` lists the files that still had
- *   errors when this began: fix one, take it off the list, add none).
+ *   (tsconfig.tests.node.json).
  * - mixed: web/src and server code. Not checked: the server and the browser
  *   each declare their own i18next resources, which cannot share one program.
  *

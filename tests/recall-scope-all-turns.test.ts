@@ -64,9 +64,7 @@ import type { Agent as AgentType } from "../src/agent.js";
 installAgentTestHooks();
 afterAll(() => rmSync(TMP.home, { recursive: true, force: true }));
 
-// ===== recall_conversation scope "all", turn by turn =====
-//
-// scope "all" searches the group chats from the owner's DM. It must be open
+// recall_conversation scope "all" searches the group chats from the owner's DM. It must be open
 // on exactly one kind of turn: the owner's own, on the DM session, running on
 // the full prompt. These drive a real Agent through each kind of turn and call
 // the real tool from inside it, where the turn's audience is observable.

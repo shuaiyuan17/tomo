@@ -15,9 +15,10 @@ import {
   mergeInitConfig,
   precreateOwnerSessionUnlessAdoptable,
   runChannelSetup,
+  type InitChannel,
 } from "../src/cli/init-setup.js";
 import { SessionStore } from "../src/sessions/store.js";
-import { resolveOwner } from "../src/owner.js";
+import { resolveOwner, type OwnerConfig } from "../src/owner.js";
 import { CANCEL, scriptedPrompts as scripted } from "./helpers/scripted-prompts.js";
 
 const TOKEN = "123456:ABC-test-token";
@@ -32,11 +33,11 @@ describe("requireUserName: the name question can't be left empty", () => {
 });
 
 describe("buildInitConfig: tomo init writes `owner`, never `identities`", () => {
-  it.each([
+  it.each<[InitChannel[], OwnerConfig]>([
     [["telegram"], { name: "alex", displayName: "Alex Example", telegram: ["123456789"], imessage: [] }],
     [["imessage"], { name: "alex", displayName: "Alex Example", telegram: [], imessage: ["+15555550123"] }],
     [["telegram", "imessage"], { name: "alex", displayName: "Alex Example", telegram: ["123456789"], imessage: ["+15555550123"] }],
-  ] as const)("channels %j", (channels, owner) => {
+  ])("channels %j", (channels, owner) => {
     const { config } = buildInitConfig({
       userName: "Alex Example",
       channels: [...channels],
@@ -47,7 +48,7 @@ describe("buildInitConfig: tomo init writes `owner`, never `identities`", () => 
     });
     expect(config.owner).toEqual(owner);
     expect(config).not.toHaveProperty("identities");
-    // Allowlists only list groups now; init writes none.
+    // Allowlists only list groups; init writes none.
     const ch = config.channels as Record<string, Record<string, unknown>>;
     for (const entry of Object.values(ch)) expect(entry).not.toHaveProperty("allowlist");
     expect(Boolean(ch.telegram)).toBe(channels.includes("telegram"));
@@ -329,7 +330,7 @@ describe("tomo init --force merges onto the existing config", () => {
   const EXISTING = {
     auth: { method: "api-key", apiKey: "sk-test-existing" },
     sessionModelOverrides: { "dm:alex": "claude-opus-5-5[1m]" },
-    // A key Tomo no longer reads (the removed LiteLLM gateway) is carried over like any other.
+    // A key Tomo does not read (a retired LiteLLM gateway's) is carried over like any other.
     litellm: { baseUrl: "http://localhost:4000" },
     web: { port: 9999 },
     groupSecret: "tomo-existing",
@@ -403,7 +404,7 @@ describe("decideOwnerName", () => {
 
 describe("API key from the environment", () => {
   it("offers to save an API key that is only in the environment (launchd won't see it)", () => {
-    const apiKeyRuntime = { kind: "ok", version: "v", auth: "api-key" } as const;
+    const apiKeyRuntime = { kind: "ok", version: "v", auth: "api-key", keySource: "environment" } as const;
     expect(envApiKeyNeedingSave(apiKeyRuntime, { ANTHROPIC_API_KEY: " sk-env " }, undefined)).toBe("sk-env");
     expect(envApiKeyNeedingSave(apiKeyRuntime, { ANTHROPIC_API_KEY: "sk-env" }, { auth: { method: "subscription" } })).toBe("sk-env");
     // Already saved, or not using a key: nothing to offer.

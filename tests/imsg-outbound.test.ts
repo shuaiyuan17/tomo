@@ -25,10 +25,10 @@ import {
   withTempDir,
 } from "./helpers/fake-imsg.js";
 
-// ImsgChannel tests, split by concern (fakes in tests/helpers/fake-imsg.ts).
-// Outbound sends: text, stickers, threaded photos/stickers/text and what they
-// report when a reply target cannot be applied, captioned photos, the delivery
-// pipeline seam, bare-handle targets, and the RPC param-name contract.
+// ImsgChannel outbound sends: text, stickers, threaded photos/stickers/text and
+// what they report when a reply target cannot be applied, captioned photos, the
+// delivery pipeline seam, bare-handle targets, and the RPC param-name contract
+// (fakes in tests/helpers/fake-imsg.ts).
 
 afterEach(() => {
   vi.useRealTimers();
@@ -42,8 +42,6 @@ const withFile = (fn: (file: string) => Promise<void>) =>
     writeFileSync(file, "fake-png-bytes");
     await fn(file);
   });
-
-// --- Outbound ------------------------------------------------------------------
 
 describe("imsg outbound send", () => {
   it("chunks long text and sends each chunk as a plain send", async () => {
@@ -200,7 +198,6 @@ describe("imsg outbound send", () => {
   });
 });
 
-// --- Fallback when a rich surface fails --------------------------------------
 // Any JSON-RPC error response is a DEFINITE refusal: the channel falls back to
 // the plain AppleScript `send` (which cannot thread, so a reply target it
 // carried is reported dropped). A child that dies with the request in flight
@@ -241,7 +238,7 @@ describe("imsg fallback when a rich surface fails", () => {
       input: (file) => ({ photo: file, text: "", replyTo: "guid-target" }),
       refusal: [-32602, "Invalid params", "no reply target"],
       methods: ["send.attachment", "send"], plain: (file) => ({ chat_guid: DM_GUID, file }), result: { threaded: false } },
-    // send.sticker's refusal is "diagnoses a staging-hygiene refusal" above.
+    // send.sticker's refusal is "diagnoses a staging-hygiene refusal" below.
   ])("falls back to a plain send when $name is refused", async ({ caps, method, input, refusal, methods, plain, result }) => {
     await withFile(async (file) => {
       const { channel, requests } = makeChannel({ caps, responder: refusing(method, ...refusal) });
@@ -300,8 +297,6 @@ describe("imsg fallback when a rich surface fails", () => {
   });
 });
 
-// --- Sticker sends (#259) --------------------------------------------------------
-
 describe("imsg sticker sends", () => {
   it("routes a path-shaped sticker value to send.sticker when the bridge supports it", async () => {
     await withFile(async (stickerPath) => {
@@ -326,8 +321,8 @@ describe("imsg sticker sends", () => {
   it("expands a leading ~ before the existence check and the RPC", async () => {
     // Point HOME at a throwaway directory rather than writing a probe file
     // into the developer's real home. `ImsgChannel.send` reads `homedir()` at
-    // call time, so the stub is what the expansion under test resolves — and
-    // a run killed mid-test can no longer leave a stray file in `~`.
+    // call time, so the stub is what the expansion under test resolves, and
+    // a run killed mid-test leaves no stray file in `~`.
     await withTempDir("tomo-imsg-home-", async (home) => {
       vi.stubEnv("HOME", home);
       const name = "sticker.jpg";
@@ -345,12 +340,12 @@ describe("imsg sticker sends", () => {
     }).finally(() => vi.unstubAllEnvs());
   });
 
-  // Both pre-flight refusals REPORT, they do not report success. These two
-  // used to assert the silent-drop behaviour: nothing was sent and `send`
-  // resolved, so the delivery pipeline recorded a turn that landed while the
-  // recipient got nothing — and unlike a caption-bearing photo, a sticker is
-  // the whole message, so there was nothing left to salvage. Same typed,
-  // definite error `sendAttachment` raises for the identical situation.
+  // Both pre-flight refusals REPORT, they do not report success: a `send` that
+  // resolves with nothing sent makes the delivery pipeline record a turn that
+  // landed while the recipient got nothing, and unlike a caption-bearing
+  // photo, a sticker is the whole message, so nothing is left to salvage.
+  // Same typed, definite error `sendAttachment` raises for the identical
+  // situation.
   it("reports a Telegram file_id-shaped sticker value instead of dropping it (channel-bound id)", async () => {
     const { channel, requests } = makeChannel({ caps: CAPS_STICKER });
     await channel.start();
@@ -391,7 +386,7 @@ describe("imsg sticker sends", () => {
   it("falls back to a plain attachment send when the bridge lacks the sticker surface", async () => {
     await withFile(async (stickerPath) => {
       // CAPS_FULL: bridge up, but no send.sticker RPC / stickerSend selector
-      // (the currently-injected pre-0.13 bridge on a live cutover machine).
+      // (a pre-0.13 bridge still injected in Messages).
       const { channel, requests } = makeChannel({ caps: CAPS_FULL });
       await channel.start();
 
@@ -458,7 +453,7 @@ describe("imsg sticker sends", () => {
 });
 
 /**
- * Threaded attachments and stickers (P2 on #292's second review).
+ * Threaded attachments and stickers.
  *
  * The delivery pipeline hands the turn's reply target to exactly ONE message
  * and considers it spent once that send returns. A channel that accepts a
@@ -521,7 +516,7 @@ describe("imsg threaded photo and sticker sends", () => {
     });
   });
 
-  it.each([
+  it.each<[string, string | undefined, string]>([
     ["", "guid-target", "no caption, threaded"],
     ["Here's the chart", "guid-target", "a caption, threaded"],
     ["", undefined, "no caption, unthreaded"],
@@ -529,9 +524,9 @@ describe("imsg threaded photo and sticker sends", () => {
     const { channel, requests } = makeChannel({ caps: CAPS_ATTACHMENT });
     await channel.start();
 
-    // Thrown, not swallowed: a `{ threaded: false }` return read as "shipped,
-    // unthreaded" to the delivery pipeline, which then recorded the block as
-    // delivered — and a caption handed over with the picture was lost. The
+    // Thrown, not swallowed: a `{ threaded: false }` return reads as "shipped,
+    // unthreaded" to the delivery pipeline, which would record the block as
+    // delivered and lose a caption handed over with the picture. The
     // pipeline owns the caption fallback on this error, so the channel sends
     // neither the caption nor the picture: a channel-side send would be
     // invisible to it.
@@ -587,8 +582,6 @@ describe("imsg threaded photo and sticker sends", () => {
 });
 
 /**
- * P2-1 (#292's third review): the plain-text fallback used to return `void`.
- *
  * `Channel.send` returning nothing means "delivered as asked", and the
  * pipeline retires the turn's reply target on it. But the AppleScript `send`
  * has no `reply_to` param at all — every fallback onto it drops the target on
@@ -649,8 +642,7 @@ describe("imsg threaded text sends report a reply target they could not apply", 
 });
 
 /**
- * P2-2 (#292's third review): a captioned photo left a threadable turn
- * unthreaded. Text threading (`send.rich`) and attachment threading
+ * Text threading (`send.rich`) and attachment threading
  * (`send.attachment`) are SEPARATE bridge surfaces, so an imsg too old for the
  * latter can still thread the caption. And for a final one-block
  * `caption + MEDIA:path` the caption is the last message of the turn — there
@@ -726,11 +718,11 @@ describe("imsg captioned photo hands an unapplied reply target to the caption", 
 });
 
 /**
- * The pipeline and the channel wired together, because the P2-2 regression
- * lived exactly in the seam: the pipeline decided the photo had taken the
- * reply target while the channel threw it away, so NEITHER the photo nor the
- * text after it was threaded. A turn that asks to thread must end with
- * something threaded whenever the channel can thread anything at all.
+ * The pipeline and the channel wired together, because the failure lives in
+ * the seam: if the pipeline decides the photo took the reply target while the
+ * channel throws it away, NEITHER the photo nor the text after it is threaded.
+ * A turn that asks to thread must end with something threaded whenever the
+ * channel can thread anything at all.
  */
 describe("imsg + delivery pipeline: a threaded turn always lands somewhere", () => {
   const pipeline = new DeliveryPipeline({ queuePendingErrorNote: () => {} });
@@ -818,8 +810,8 @@ describe("imsg + delivery pipeline: a threaded turn always lands somewhere", () 
     await withFile(async (mediaPath) => {
       const { channel, requests } = makeChannel({ caps: CAPS_ATTACHMENT });
       await channel.start();
-      // The window the fix is about: the file exists at the pipeline's check
-      // and is gone by the time the channel looks.
+      // The window under test: the file exists at the pipeline's check and is
+      // gone by the time the channel looks.
       const send = channel.send.bind(channel);
       vi.spyOn(channel, "send").mockImplementation(async (message) => {
         if (message.photo) rmSync(message.photo, { force: true });
@@ -870,9 +862,8 @@ describe("imsg + delivery pipeline: a threaded turn always lands somewhere", () 
   });
 });
 
-// --- RPC param-name contract (guards against field-name drift vs the imsg CLI) ---
-// Unit-test mocks don't know imsg's real field names, so a rename (e.g. the
-// tapback `reaction`→`kind` dogfood bug) can pass tests while silently
+// Unit-test mocks don't know imsg's real field names, so a wrong param name (a
+// tapback sent as `reaction` instead of `kind`) can pass tests while silently
 // misbehaving on-device. Every outbound RPC's EXACT params are asserted with
 // `toEqual` where its behaviour is tested, against the verified v0.12.3 imsg
 // handler contract: plain send ("reports the drop when the bridge is down"),
@@ -913,13 +904,11 @@ describe("imsg outbound RPC param-name contract", () => {
   });
 });
 
-// --- Bare-handle targets ------------------------------------------------------
-//
 // imsg's `send` takes EITHER `chat_guid` (a chat selector) OR `to` (a phone
 // number / email) — never both, and no bridge op accepts `to` at all. The
 // identity config binds the bare handle, and that form reaches the adapter
 // for fixed iMessage reply policies, cron/proactive sends before any inbound
-// iMessage, and raw `imessage:+1…` targets. Sending it as `chat_guid` was a
+// iMessage, and raw `imessage:+1…` targets. Sent as `chat_guid`, it is a
 // guaranteed "chat not found".
 
 describe("imsg bare-handle targets", () => {

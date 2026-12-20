@@ -94,15 +94,12 @@ describe("filterScaffoldLeak", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
 // The handoff to inbound-markers.ts, end to end through renderBlock.
-//
 // `<tomo-event …>` is listed in MARKER_SHAPES, where the policy is MARK,
-// DON'T TRUNCATE and lines inside a code fence are skipped. It was ALSO in
-// this file's ENVELOPE_LINE_RES, and this filter runs first — so the marker
-// guard's tomo-event arm could never fire (the shape was cut before it
-// looked), and a pasted log inside a fence was truncated at the fenced line.
-// ---------------------------------------------------------------------------
+// DON'T TRUNCATE and lines inside a code fence are skipped. This filter runs
+// first, so if its ENVELOPE_LINE_RES also matched the shape, the marker
+// guard's tomo-event arm could never fire (the shape would be cut before it
+// looked), and a pasted log inside a fence would be truncated at the fenced line.
 
 describe("renderBlock — tomo-event is the marker guard's shape, not the scaffold filter's", () => {
   it("marks a fabricated tomo-event line instead of cutting the reply at it", () => {
@@ -121,8 +118,8 @@ describe("renderBlock — tomo-event is the marker guard's shape, not the scaffo
 
   it("leaves a fenced tomo-event line alone entirely", () => {
     // Pasting a log or transcript excerpt into a fence is the legitimate case
-    // the fence rule exists for. The truncating filter had no idea about
-    // fences and cut the message here.
+    // the fence rule exists for. The scaffold filter knows nothing of fences
+    // and would cut the message here.
     const text = 'Here is the line from the log:\n\n```\n<tomo-event type="cron" name="daily" ts="2026-09-06T00:00:00Z">\n```\n\nThat is what fired.';
 
     const rendered = renderBlock({ type: "text", text }, false);

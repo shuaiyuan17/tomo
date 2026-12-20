@@ -13,11 +13,9 @@ import type { BackoffTimers } from "../src/agent/keyed-backoff.js";
 
 installAgentTestHooks();
 
-// ---------------------------------------------------------------------------
 // subsessions.ownerMessages "via-main" (the default) through the real Agent:
 // a task's words reach the owning session as a note and a silent turn there;
 // none goes to the owner's chat by itself.
-// ---------------------------------------------------------------------------
 
 async function boot(): Promise<{ agent: Agent; channel: MockChannel }> {
   resetConfig({
@@ -278,10 +276,8 @@ describe("via-main through the Agent", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
 // A finished task's report: its note says how to check it, and it is woken
 // for with the message wake (and its backoff) until a turn reads it.
-// ---------------------------------------------------------------------------
 
 /** How a report note's check reads (reportCheck): counted in what a turn saw. */
 const CHECK = "Before you pass it on, check it";

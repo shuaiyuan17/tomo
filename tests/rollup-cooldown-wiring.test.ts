@@ -1,16 +1,16 @@
 /**
  * The other half of the cooldown-persistence guarantee: that PRODUCTION wires
  * it up. `rollup-cooldown.test.ts` injects a store, so it would still pass if
- * `new RollupRunner(agent)` quietly went back to an in-memory map — which is
- * exactly the bug (daemon up 08:14, `daily 2026-08-28` re-nudged 08:16, an hour
- * after the 07:15 nudge).
+ * `new RollupRunner(agent)` quietly kept the cooldown in an in-memory map,
+ * which re-nudges after every restart (daemon up 08:14, `daily 2026-08-28`
+ * re-nudged 08:16, an hour after the 07:15 nudge).
  *
  * So this file constructs the runner the way `src/cli/start.ts` does — no store
  * argument, just a temp `tomoHome` — and restarts the *module graph* between the
  * two runners (`vi.resetModules()`), which is as close to a process restart as a
  * test gets: fresh module state, same disk. It deliberately imports nothing from
- * the new store module, so on unchanged main it fails at the assertion rather
- * than at module resolution.
+ * the store module, so a runner that stops using the store fails at the
+ * assertion rather than at module resolution.
  */
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
@@ -70,7 +70,7 @@ describe("rollup nudge cooldown — default wiring", () => {
   it("a runner built with no store persists under tomoHome and holds the cooldown across a restart", async () => {
     expect(await bootAndCheck()).toHaveLength(1);
 
-    // 08:14 restart, 08:16 first check — the pair that shipped a duplicate.
+    // 08:14 restart, 08:16 first check — the pair that would send a duplicate.
     vi.setSystemTime(new Date("2026-08-29T08:16:00"));
     expect(await bootAndCheck()).toHaveLength(0);
 

@@ -74,7 +74,7 @@ interface Fixture {
  * SDK's bookkeeping records (attachment, queue-operation, last-prompt)
  * between the messages, then the next day's fresh tail.
  */
-function buildFixture(sessionId = randomUUID(), cwd = "/workspace", opts: { queuedCommandInDay1?: boolean; metaCopyInTail?: boolean } = {}): Fixture {
+function buildFixture(sessionId: string = randomUUID(), cwd = "/workspace", opts: { queuedCommandInDay1?: boolean; metaCopyInTail?: boolean } = {}): Fixture {
   const lines: string[] = [];
   let parent: string | null = null;
   let n = 0;
@@ -299,7 +299,7 @@ describe("LCM rewrite, checked by the SDK's own loader before it is published", 
     expectUntouched(broken, path);
   });
 
-  describe("records the open CLI writes after a compact that reached the end of the file (#665)", () => {
+  describe("records the open CLI writes after a compact that reached the end of the file", () => {
     /** Compact from day 1 through the leaf, then append `parents.length` turns' records as a CLI with the old context would. */
     async function compactToLeaf(f: Fixture) {
       const path = writeFixture(f);

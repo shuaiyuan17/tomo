@@ -73,7 +73,7 @@ describe("settings that contradict each other", () => {
 
 const AS_TYPED: PolicyPlaces = { home: "/h", tomoHome: "/h/.tomo", workspaceDir: "/h/.tomo/workspace", closed: [], readOnly: [], runsLater: [], real: (p) => p };
 
-// --- Directories, on a disk --------------------------------------------------
+// From here on the tests make real directories, under node_modules/.cache.
 
 const cache = join(process.cwd(), "node_modules", ".cache");
 mkdirSync(cache, { recursive: true });

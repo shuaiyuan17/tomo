@@ -9,6 +9,7 @@ import { i18n } from "../web/src/i18n/index.js";
 import { subsessionView } from "../src/web/subsessions-view.js";
 import type { WebSubsession, WebTask } from "../src/web/protocol.js";
 import type { SubsessionRecord } from "../src/agent/subsessions/types.js";
+import { taskRecord } from "./helpers/subsession-record.js";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -38,7 +39,7 @@ describe("a sub-session's row", () => {
     const time = one("[data-row-last-active]")!;
     const meta = one("[data-row-meta]")!;
     expect(title.textContent).toBe("Retry offline pack downloads");
-    // The time is no longer beside the title: it ends the small line.
+    // The time is not beside the title: it ends the small line.
     expect(time.parentElement).not.toBe(title.parentElement);
     expect(time.parentElement).toBe(meta.parentElement);
     expect(time.previousElementSibling).toBe(meta);
@@ -172,16 +173,14 @@ describe("the rail's groups", () => {
 });
 
 describe("the list's question", () => {
-  const base = { id: "s4", sessionKey: "task:s4", parentKey: "dm:o", title: "t", brief: "b", status: "waiting", waitingOn: "owner", createdAt: 1, lastActivityAt: 1, activeMs: 0,
-    conversationSeq: 0, transitions: [], pendingInput: [] } as unknown as SubsessionRecord;
+  const base = taskRecord({ id: "s4", sessionKey: "task:s4", parentKey: "dm:o", title: "t", brief: "b", status: "waiting", waitingOn: "owner" });
 
   it("the daemon sends what a task waiting on the owner asked, on one line and clipped; not why another waits", () => {
-    const view = (over: object) => subsessionView({ ...base, ...over } as SubsessionRecord, "dm:o", 1, false)!;
+    const view = (over: Partial<SubsessionRecord>) => subsessionView({ ...base, ...over }, "dm:o", 1, false)!;
     // The question itself, not the wait's reason, which only names it in the harness's words.
     const asked = { waitingReason: "asked the owner (through the main session): Decode in the…", askViaMain: { at: 1, text: "Decode in the background?\n\n- A: yes\n- B: prefetch only", note: "n1" } };
     expect(view(asked).ask).toBe("Decode in the background? - A: yes - B: prefetch only");
     expect(view({ askViaMain: { at: 1, text: "x".repeat(400) } }).ask).toBe(`${"x".repeat(300)}…`);
-    // Paused instead of asking: why.
     // Paused, it asked nothing: why it waits is the harness's wording, not something to put to the owner as the task's.
     expect(view({ waitingReason: "the weekly quota window is at 92%" }).ask).toBeUndefined();
     expect(view({}).ask).toBeUndefined();

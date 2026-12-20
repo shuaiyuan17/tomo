@@ -47,8 +47,8 @@ interface Built { sessionId: string; uuidsByDay: Map<number, string[]>; lastAssi
 /**
  * Three days of conversation (Nov 22–24), each `perDay` exchanges of ~`chars`
  * characters; a tool round inside day 22; the last assistant reply carries a
- * huge stale usage reading (the 11/25 shape). Optional giant tool result in
- * the last day.
+ * huge stale usage reading, which the CLI takes as its anchor. Optional giant
+ * tool result in the last day.
  */
 function build(opts: { perDay?: number; chars?: number; giantToolResult?: number; usage?: number } = {}): Built {
   const sessionId = randomUUID();
@@ -96,8 +96,9 @@ function build(opts: { perDay?: number; chars?: number; giantToolResult?: number
 }
 
 /** Splice records into a chain at `at`, re-linking parentUuid so they stay on it. */
-function insertOnChain(events: Array<Record<string, any>>, at: number, ...records: Array<Record<string, any>>): void {
-  let parent = at > 0 ? events[at - 1].uuid : null;
+type ChainRecord = { uuid?: unknown; parentUuid?: unknown; [key: string]: unknown };
+function insertOnChain(events: ChainRecord[], at: number, ...records: ChainRecord[]): void {
+  let parent: unknown = at > 0 ? events[at - 1].uuid : null;
   for (const r of records) { r.parentUuid = parent; parent = r.uuid; }
   if (events[at]) events[at].parentUuid = parent;
   events.splice(at, 0, ...records);
@@ -325,7 +326,7 @@ describe("forceCompactSession", () => {
     expect(r.pruned?.entries).toBeGreaterThan(0);
     expect(r.reachedSafe).toBe(true);
     expect(r.summarized).toEqual([]);
-    // ⑤ also after a prune-only run: the stale reading is capped, at the estimate of what is left.
+    // Even after a prune-only run, the stale reading is capped at the estimate of what is left.
     expect(cliAnchorUsage(fileEvents(b.sessionId))).toBe(r.afterTokens);
     expect(r.afterTokens).toBeLessThanOrEqual(Math.floor(w.contextMax * 0.7));
     expect(existsSync(getCompactTriggerPath(b.sessionId, sdkSessionsDir))).toBe(false);

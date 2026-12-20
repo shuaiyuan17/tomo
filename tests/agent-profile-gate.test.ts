@@ -138,9 +138,8 @@ const CASES: Record<string, HookInput[]> = {
 const DENIED = (reason: string) => ({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: reason } });
 
 /**
- * What the hook returned and logged BEFORE it was moved onto `ToolCall`:
- * recorded by running these cases against the old `agentProfileGuardHooks`,
- * not written by hand.
+ * Golden output: what the hook returns and logs for each case, recorded
+ * from a real run of these cases, not written by hand.
  */
 const RECORDED: Record<string, { out: unknown[]; logs: unknown[] }> = {
   'main: denied write': { out: [ {} ], logs: [] },
@@ -959,7 +958,7 @@ async function runCase(inputs: HookInput[]) {
   return { out, logs: logged.calls.map((call) => [...call]) };
 }
 
-describe("agentProfileGuardHooks: the same outputs and log lines as before the move", () => {
+describe("agentProfileGuardHooks: outputs and log lines", () => {
   it("has a record for every case", () => {
     expect(Object.keys(RECORDED)).toEqual(Object.keys(CASES));
   });
@@ -968,10 +967,10 @@ describe("agentProfileGuardHooks: the same outputs and log lines as before the m
     expect(await runCase(CASES[name])).toStrictEqual(RECORDED[name]);
   });
 
-  // The one place the Claude path is not what it was. The SDK types both
-  // fields as strings; the adapter refuses a payload where either is anything
-  // else (claude-tool-call.ts), so the hook throws and its entry blocks the
-  // call. The old code looked the raw value up as a profile key.
+  // The SDK types both fields as strings; the adapter refuses a payload
+  // where either is anything else (claude-tool-call.ts), so the hook throws
+  // and its entry blocks the call, rather than looking the raw value up as
+  // a profile key.
   it("an id or type that is not a string is refused before any profile is consulted", async () => {
     const lookup = vi.fn(() => undefined);
     const entry = agentProfileGuardHooks("dm:owner", lookup).PreToolUse[0];
@@ -1027,7 +1026,7 @@ describe("agentProfileGate: a call that is not Claude's", () => {
     expect(await judge({ name: "find", input: {}, kind: "glob", pattern: "/gate-vault/**", background: false, caller })).toStrictEqual(refused("pattern", "find"));
     expect(await judge({ name: "search", input: {}, kind: "grep", glob: "/gate-vault/*", background: false, caller })).toStrictEqual(refused("glob", "search"));
     expect(await judge({ name: "ls", input: null, kind: "list", path: "/gate-ws/../gate-vault", background: false, caller })).toStrictEqual(refused("path", "ls"));
-    // A raw field is read first, so a call that has both is refused as it always was.
+    // A raw field is read first, so a call that has both is refused.
     expect(await judge({ name: "view", input: { file_path: "/gate-vault/key" }, kind: "read", path: "/gate-vault/key", background: false, caller })).toStrictEqual(refused("file_path", "view"));
   });
 

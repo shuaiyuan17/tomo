@@ -1,13 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-// ---------------------------------------------------------------------------
 // `subsessions` in a group's policy (permissions/group-policy.ts): the group's
 // own chat gets the sub-session tools, its tasks are its own (it sees and
 // steers only those), and a task it starts can do what the group's own chat
 // can, never more: private memory stays out of its reach as far as it is out
 // of the group's. Driven through what a session is handed (its tools and its
 // tool hooks), as tests/group-policy-pin.test.ts does.
-// ---------------------------------------------------------------------------
 
 vi.mock("node:fs", async (importOriginal) =>
   (await import("./helpers/sandbox-exec.js")).fsWithSandboxPresence(await importOriginal()));
@@ -16,13 +14,12 @@ vi.mock("../src/workspace/index.js", async () => (await import("./helpers/agent-
 vi.mock("@anthropic-ai/claude-agent-sdk", async () => (await import("./helpers/agent-mocks.js")).sdkModuleMock());
 vi.mock("../src/logger.js", async () => (await import("./helpers/agent-mocks.js")).loggerModuleMock());
 
-import { Agent, MockChannel, drainQueue, installAgentTestHooks, makeMsg, mockConfig, mockSdk, ownerIdentity, peekPendingNotes, resetConfig, waitFor } from "./helpers/agent-harness.js";
+import { Agent, agentInternals, MockChannel, drainQueue, installAgentTestHooks, makeMsg, mockConfig, mockSdk, ownerIdentity, peekPendingNotes, resetConfig, waitFor } from "./helpers/agent-harness.js";
 import { sandboxPresence } from "./helpers/sandbox-exec.js";
 import { agentEnv } from "./helpers/agent-mocks.js";
 import { writeFileSync } from "node:fs";
 import { createTomoInternalMcpServer } from "../src/mcp/internal-server.js";
 import { SANDBOX_EXEC_PATH, SANDBOX_SHELL_PATH } from "../src/agent/bash-sandbox.js";
-import type { TurnAudienceRegistry } from "../src/agent/audience.js";
 import type { GroupPolicyEntry } from "../src/permissions/policy-config.js";
 
 installAgentTestHooks();
@@ -60,7 +57,7 @@ async function boot(policies: Record<string, GroupPolicyEntry>): Promise<AgentIn
   return agent;
 }
 
-const registry = (agent: AgentInstance) => (agent as unknown as { turnAudiences: TurnAudienceRegistry }).turnAudiences;
+const registry = (agent: AgentInstance) => agentInternals(agent).turnAudiences;
 const toolsOf = (agent: AgentInstance, key: string) => (createTomoInternalMcpServer(agent, key) as unknown as { tools: SdkTool[] }).tools;
 
 /** One tool call on `key`, on a turn of these audiences. */

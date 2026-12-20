@@ -30,7 +30,7 @@ function setup() {
   const agent = new Agent();
   const tg = new MockChannel("telegram");
   agent.addChannel(tg);
-  const queryCalls = () => (sdkMock.query as unknown as { mock: { calls: unknown[] } }).mock.calls.length;
+  const queryCalls = () => vi.mocked(sdkMock.query).mock.calls.length;
   return { agent, tg, store, queryCalls };
 }
 

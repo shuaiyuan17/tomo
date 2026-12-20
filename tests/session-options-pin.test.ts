@@ -2,16 +2,14 @@
  * PIN: the complete options object `sdkOptions` builds for a Claude session
  * (system prompt, env, everything else), over a matrix of session kinds.
  *
- * The expected values are in tests/fixtures/session-options-pin.json. They
- * were RECORDED ON MAIN (1a452759), before the system prompt build and the
- * runtime-neutral half of the session env were lifted out of `sdkOptions` /
- * `buildSdkEnv`, with
+ * The expected values are in tests/fixtures/session-options-pin.json and
+ * tests/fixtures/session-env-pin.json, written with
  *
  *   npx vitest run tests/session-options-pin.test.ts -u
  *
- * and the file has not been edited since. The lift is a pure move exactly when
- * this test passes on both sides of it. To check: copy this file and the
- * fixture onto main and run it there without `-u`.
+ * A refactor of `sdkOptions` / `buildSdkEnv` is a pure move exactly when this
+ * test passes without `-u`; a change meant to alter the options shows up as a
+ * fixture diff to review.
  *
  * What is written down, per case:
  *   - every key of the options object, IN ORDER, with a function shown as
@@ -25,9 +23,6 @@
  *     calls (functions all look alike in the options, so the hooks are told
  *     apart by what they decide: a different group-ness, a missing guard or
  *     another order shows here).
- *
- * It reads only what main already exports, so the same file runs on main and
- * on the branch.
  */
 import { realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -48,9 +43,13 @@ import { todosDir } from "../src/todos/store.js";
 installAgentTestHooks();
 useMachineTempDir();
 
-const internalServer = { type: "sdk", name: "tomo-internal", instance: {} } as unknown as McpSdkServerConfigWithInstance;
+const internalServer = { type: "sdk", name: "tomo-internal", instance: {} } as McpSdkServerConfigWithInstance;
 
-/** Every variable `buildSdkEnv` reads, sets or removes: cleared before each case. */
+/**
+ * Variables `buildSdkEnv` reads, sets or removes, cleared before each case.
+ * Not all of them: CLAUDE_CODE_DISABLE_CLAUDE_MDS is missing, so a machine
+ * that exports it changes the group cases' env diff.
+ */
 const ENV_READ = [
   "ANTHROPIC_BASE_URL",
   "ANTHROPIC_API_KEY",
@@ -327,7 +326,7 @@ function serialize(recorded: Record<string, unknown>): string {
   return `${lines.join("\n")}\n`;
 }
 
-describe("PIN (recorded on main): the options sdkOptions builds for a session", () => {
+describe("PIN: the options sdkOptions builds for a session", () => {
   it("has a unique name per case", () => {
     expect(new Set(CASES.map((c) => c.name)).size).toBe(CASES.length);
   });
@@ -346,7 +345,7 @@ describe("PIN (recorded on main): the options sdkOptions builds for a session", 
   });
 });
 
-describe("PIN (recorded on main): buildSdkEnv called on its own", () => {
+describe("PIN: buildSdkEnv called on its own", () => {
   const CALLS: Array<{ name: string; args: Parameters<typeof buildSdkEnv>[0]; config?: Record<string, unknown>; env?: Record<string, string> }> = [
     { name: "nothing session-specific (pass-through)", args: { disableAutoCompact: false, model: "claude-sonnet-5" } },
     { name: "pass-through, inherited env", args: { disableAutoCompact: false, model: "claude-sonnet-5" }, env: INHERITED },

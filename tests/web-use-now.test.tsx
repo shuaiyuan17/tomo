@@ -63,7 +63,7 @@ describe("useNow", () => {
 });
 
 it("a subagent transcript: jumping to the latest while earlier steps load leaves Load earlier usable", async () => {
-  const task = { sessionId: "s", taskId: "t", taskType: "local_agent", description: "Map", state: "completed", ambient: false, background: false, startedAt: 1, endedAt: 2 } as unknown as WebTask;
+  const task: WebTask = { sessionId: "s", taskId: "t", taskType: "local_agent", description: "Map", state: "completed", ambient: false, startedAt: 1, endedAt: 2 };
   const page: SubagentPage = { items: [{ kind: "text", id: "a", text: "Latest step", truncated: false }], start: 100, end: 200, size: 200, hasEarlier: true };
   vi.stubGlobal("fetch", (url: string, init?: RequestInit) => url.includes("before=")
     ? new Promise((_resolve, reject) => init?.signal?.addEventListener("abort", () => reject(new Error("aborted"))))

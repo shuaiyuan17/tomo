@@ -2,8 +2,7 @@ import { describe, expect, it, vi, beforeEach, afterEach, afterAll } from "vites
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-// ---------------------------------------------------------------------------
-// The sender's local clock on the INBOUND MESSAGE ENVELOPE, end to end: a real
+// The sender's local clock on the inbound message envelope, end to end: a real
 // Agent, a real people registry on disk, and the prompt the SDK actually
 // receives.
 //
@@ -14,7 +13,6 @@ import { join } from "node:path";
 // The host zone is pinned before the Agent ever formats a stamp, so "the
 // sender is somewhere else" and "the sender is right here" are both decidable
 // facts rather than properties of whichever machine runs the suite.
-// ---------------------------------------------------------------------------
 
 const HOST_TZ = "America/Los_Angeles";
 const ORIGINAL_TZ = process.env.TZ;

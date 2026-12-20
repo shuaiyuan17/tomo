@@ -1,8 +1,8 @@
 // The inbound stall watchdog (src/channels/imsg-inbound-watchdog.ts) and the
-// bounded command hand-off (src/agent/command-handoff.ts): the two halves of
-// the 2026-12-10 fix, where a `/login` that never settled held the iMessage
-// watch FIFO and the owner's next messages sat in chat.db, unseen, with the
-// channel still reported as started.
+// bounded command hand-off (src/agent/command-handoff.ts). Without them a
+// command that never settles (a `/login` whose CLI never prints its link)
+// holds the iMessage watch FIFO: the owner's next messages sit in chat.db,
+// unseen, while the channel still reports itself started.
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { IncomingMessage } from "../src/channels/types.js";

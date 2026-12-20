@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
-import { chromium, devices, expect as browserExpect, type Browser, type BrowserContextOptions, type Page } from "@playwright/test";
+import { chromium, expect as browserExpect, type Browser, type BrowserContextOptions, type Page } from "@playwright/test";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
@@ -9,6 +9,7 @@ vi.mock("@anthropic-ai/claude-agent-sdk", async () => (await import("../helpers/
 vi.mock("../../src/logger.js", async () => (await import("../helpers/agent-mocks.js")).loggerModuleMock());
 
 import { Agent, MockChannel, SessionStore, installAgentTestHooks, mockConfig } from "../helpers/agent-harness.js";
+import { IPHONE_14 } from "../helpers/e2e-devices.js";
 import { WebChannel } from "../../src/channels/web.js";
 import { WebSupervisor } from "../../src/web/supervisor.js";
 import { watchBus } from "../../src/watch/bus.js";
@@ -66,7 +67,7 @@ it("a wide table or a long code line fades at its right edge while there is more
 it("the jump-to-latest pill sits at the right edge of the reading column, in line with the composer, not over the middle of a line; on a phone too", async () => {
   const t = Date.now() - 600_000;
   for (let i = 0; i < 40; i++) store.append("dm:owner", { role: i % 2 ? "assistant" : "user", channel: "web", content: `Line ${i}\n\nmore text to make it tall`, timestamp: t + i * 1_000 });
-  for (const options of [{ viewport: { width: 1440, height: 900 } }, { ...devices["iPhone 14"], defaultBrowserType: undefined }]) {
+  for (const options of [{ viewport: { width: 1440, height: 900 } }, IPHONE_14]) {
     const page = await open(options);
     const history = page.getByLabel("Conversation history");
     await browserExpect(history).toContainText("Line 39");

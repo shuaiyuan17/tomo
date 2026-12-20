@@ -11,6 +11,7 @@ import {
   Agent,
   MockChannel,
   agentEnv,
+  agentInternals,
   installAgentTestHooks,
   makeMsg,
   mockConfig,
@@ -30,11 +31,9 @@ import { sharedTomoDb } from "../src/db/index.js";
 
 installAgentTestHooks();
 
-// ---------------------------------------------------------------------------
 // The durable inbox, end to end: a message the channel handed over is written
 // to disk before custody is acknowledged, so a daemon that dies before a turn
 // consumes it answers it on the next start instead of losing it.
-// ---------------------------------------------------------------------------
 
 const NOT_PROCESSED = "[not processed — shutting down]";
 
@@ -396,7 +395,7 @@ describe("durable inbox: the transcript entry of a message", () => {
 
   it("that cannot be written leaves the message for replay instead of closing its record", async () => {
     const first = await boot();
-    const store = (first.agent as unknown as { sessions: { append: (key: string, rec: { role: string }) => unknown } }).sessions;
+    const store = agentInternals(first.agent).sessions;
     const append = store.append.bind(store);
     store.append = (key, rec) => {
       if (rec.role === "user") throw Object.assign(new Error("no space left on device"), { code: "ENOSPC" });
@@ -494,7 +493,7 @@ describe("durable inbox: steered into another turn", () => {
     // still running when the daemon dies.
     let releaseTail: (() => void) | null = null;
     const tailGate = new Promise<void>((r) => { releaseTail = r; });
-    const runner = (agent as unknown as { turnRunner: { runTurn: (spec: { source: string }) => Promise<boolean> } }).turnRunner;
+    const runner = agentInternals(agent).turnRunner;
     const realRunTurn = runner.runTurn.bind(runner);
     runner.runTurn = async (spec) => {
       const ok = await realRunTurn(spec);
@@ -503,7 +502,7 @@ describe("durable inbox: steered into another turn", () => {
     };
 
     void agent.handleCronMessage("CRON JOB", "imessage:573");
-    const live = () => (agent as unknown as { liveSessionManager: { isBusy(k: string): boolean } }).liveSessionManager.isBusy("imessage:573");
+    const live = () => agentInternals(agent).liveSessionManager.isBusy("imessage:573");
     await waitFor(() => expect(live()).toBe(true));
     await channel.simulateMessage(makeMsg({ id: "st1", chatId: "573", text: "steered question" }));
     await waitFor(() => expect(steers(agent, "imessage:573")).toBe(1));
@@ -529,7 +528,7 @@ describe("durable inbox: steered into another turn", () => {
       return "misc";
     };
     const cron = agent.handleCronMessage("CRON JOB", "imessage:574");
-    const live = () => (agent as unknown as { liveSessionManager: { isBusy(k: string): boolean } }).liveSessionManager.isBusy("imessage:574");
+    const live = () => agentInternals(agent).liveSessionManager.isBusy("imessage:574");
     await waitFor(() => expect(live()).toBe(true));
     await channel.simulateMessage(makeMsg({ id: "st2", chatId: "574", text: "another steer" }));
     await waitFor(() => expect(steers(agent, "imessage:574")).toBe(1));
@@ -556,7 +555,7 @@ describe("durable inbox: the interrupted-turn note takes custody", () => {
     await interruptedFirstRun("580", "remember the milk");
     resetConfig({ inbox: true, imessageInboundSettleMs: 0, tomoHome: mockConfig.tomoHome });
     const agent = new Agent();
-    const sessions = (agent as unknown as { sessions: { setPendingNotesWith: (k: string, n: string[], also: () => void) => void } }).sessions;
+    const sessions = agentInternals(agent).sessions;
     const realSet = sessions.setPendingNotesWith.bind(sessions);
     sessions.setPendingNotesWith = (k, n, also) => {
       if (n.some((x) => x.includes("remember the milk"))) throw new Error("EIO");
@@ -664,7 +663,7 @@ describe("durable inbox: start means the SDK took it", () => {
     mockSdk.responseFn = (text) => (text.includes("CRON JOB") ? new Promise(() => {}) : Promise.resolve("misc"));
     void agent.handleCronMessage("CRON JOB", "imessage:583");
     await waitFor(() => expect(steers(agent, "imessage:583")).toBe(0));
-    const live = () => (agent as unknown as { liveSessionManager: { isBusy(k: string): boolean } }).liveSessionManager.isBusy("imessage:583");
+    const live = () => agentInternals(agent).liveSessionManager.isBusy("imessage:583");
     await waitFor(() => expect(live()).toBe(true));
     await channel.simulateMessage(makeMsg({ id: "q-583", chatId: "583", text: "queued not taken" }));
     await waitFor(() => expect(steers(agent, "imessage:583")).toBe(1));

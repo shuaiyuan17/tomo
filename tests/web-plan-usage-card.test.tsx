@@ -4,7 +4,7 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import type { WebRateLimit, WebUsage, WebUsageWindow } from "../src/web/protocol.js";
 
-/** The sidebar's Plan usage card: when it reads again (#1064). */
+/** The sidebar's Plan usage card: when it reads again. */
 
 const asked: string[] = [];
 /** The server's cache, as src/web/usage.ts USAGE_TTL_MS keeps it. */
@@ -86,7 +86,7 @@ describe("the Plan usage card reads again by itself", () => {
   });
 });
 
-describe("the warning line and the bar say one percentage for one limit (#1021)", () => {
+describe("the warning line and the bar say one percentage for one limit", () => {
   const live = (utilization: number, limit = "seven_day"): WebRateLimit => ({ status: "allowed_warning", limit, utilization, resetsAt: Date.now() + 3 * 86_400_000, at: Date.now() });
   const percents = () => host.textContent!.match(/\d+%/g) ?? [];
 

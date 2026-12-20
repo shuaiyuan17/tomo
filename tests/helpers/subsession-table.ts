@@ -3,9 +3,9 @@ import { TERMINAL_STATUSES, type SubsessionStatus } from "../../src/agent/subses
 import { sharedTomoDb, type TomoDb } from "../../src/db/index.js";
 
 /**
- * The sub-session table as tests used to see it, a JSON file, now that it is
- * rows in tomo.db (src/agent/subsessions/store.ts). `path` is the store's
- * path (the old file, beside the database). Rows are read and written raw,
+ * The sub-session table in the shape of its legacy JSON file, read from and
+ * written to its rows in tomo.db (src/agent/subsessions/store.ts). `path` is
+ * the store's path (the legacy file's, beside the database). Rows are read and written raw,
  * bypassing the store's parser, so a test can still plant a record in the
  * shape an older Tomo left it.
  */

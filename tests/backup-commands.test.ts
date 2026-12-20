@@ -8,7 +8,7 @@ import { runBackupCommand } from "./helpers/backup-cli.js";
  * (backup-restore.test.ts) does not cover: where the sessions leg goes, the
  * retention prune, and the "daemon is running" refusal.
  *
- * HERMETIC. `HOME` is redirected in a hoisted block, before any module under
+ * Hermetic. `HOME` is redirected in a hoisted block, before any module under
  * test is imported and therefore before `BACKUPS_DIR` (computed at module
  * load from `homedir()`) exists; `node:os`, `src/config.js` and the daemon PID
  * path are mocked to the same temp tree. Nothing here can touch the real
@@ -121,10 +121,9 @@ function backupName(date: Date): string {
 
 /**
  * `SESSIONS_DIR` moves the session registry and every transcript out of
- * `~/.tomo/data` (runtime-paths.ts). `tomo backup create` copied `data/` and
- * nothing else, so on an overridden install it printed "Backup complete" over
- * an archive with no conversation history in it at all — and the restore that
- * came back empty was the first anyone heard about it.
+ * `~/.tomo/data` (runtime-paths.ts). A backup of `data/` alone would print
+ * "Backup complete" over an archive with no conversation history in it, and
+ * the restore that came back empty would be the first anyone heard of it.
  */
 describe("SESSIONS_DIR outside data/", () => {
   beforeEach(() => { paths.sessionsDir = OVERRIDDEN_SESSIONS; });
@@ -139,7 +138,7 @@ describe("SESSIONS_DIR outside data/", () => {
     const backup = join(paths.backups, names[0]);
     // The claim the command makes...
     expect(logs.join("\n")).toContain("Backup complete");
-    // ...and the transcripts it used to be making it without.
+    // ...and the transcripts it makes it for.
     expect(readFileSync(join(backup, "sessions", "dm-owner.jsonl"), "utf-8")).toBe('{"text":"the only copy"}\n');
     expect(readFileSync(join(backup, "sessions", "registry.json"), "utf-8")).toContain("sessions");
     expect(logs.join("\n")).toContain("[ok] sessions/");
@@ -163,16 +162,14 @@ describe("SESSIONS_DIR outside data/", () => {
 });
 
 /**
- * Restoring a backup taken on a `SESSIONS_DIR` install onto one WITHOUT the
+ * Restoring a backup taken on a `SESSIONS_DIR` install onto one without the
  * override.
  *
- * The restore's `sessions/` leg used to be gated on `externalSessionsDir()`,
- * which answers null when this install keeps its transcripts inside
- * `~/.tomo/data`. A null dest dropped the leg silently: the command printed
- * "Restore complete." over a `sessions/` directory in the backup that nobody
- * read, and the operator's conversation history was gone. Nothing in the output
- * mentioned it — the same failure shape, in the same command, that the backup
- * half of this bug had.
+ * `externalSessionsDir()` answers null when this install keeps its transcripts
+ * inside `~/.tomo/data`. A restore that gated its `sessions/` leg on it would
+ * drop the leg silently: "Restore complete." over a `sessions/` directory in
+ * the backup that nobody read, and the conversation history gone with nothing
+ * in the output to say so.
  */
 describe("restore: backup has sessions/, this install has no SESSIONS_DIR", () => {
   const BACKUP_NAME = "2026-01-01_1200";
@@ -206,7 +203,7 @@ describe("restore: backup has sessions/, this install has no SESSIONS_DIR", () =
 
     expect(errors).toEqual([]);
     expect(logs.join("\n")).toContain("Restore complete.");
-    // The claim the command was making with nothing behind it.
+    // What it claims is really there.
     expect(readFileSync(join(paths.sessionsDir, "dm-owner.jsonl"), "utf-8")).toBe('{"text":"the only copy"}\n');
     expect(readFileSync(join(paths.sessionsDir, "registry.json"), "utf-8")).toContain("sessions");
     expect(logs.join("\n")).toContain("[ok] sessions/");
@@ -228,12 +225,6 @@ describe("restore: backup has sessions/, this install has no SESSIONS_DIR", () =
   });
 });
 
-/**
- * `create` deletes every backup older than the retention window. It is the
- * one path in the command that removes data the user did not name, so what it
- * may touch is pinned: only directories with a backup's exact name, only past
- * the window, never the backup it just made.
- */
 describe("links at and inside the legs", () => {
   it("create copies a leg reached through a link, keeps the links inside as written and pulls in nothing they point at; restore puts them back as written, through no link", async () => {
     liveFixture();
@@ -274,6 +265,12 @@ describe("links at and inside the legs", () => {
   });
 });
 
+/**
+ * `create` deletes every backup older than the retention window. It is the
+ * one path in the command that removes data the user did not name, so what it
+ * may touch is pinned: only directories with a backup's exact name, only past
+ * the window, never the backup it just made.
+ */
 describe("create: retention prune", () => {
   const DAY = 86_400_000;
 
@@ -711,7 +708,7 @@ describe("data/opencode (the OpenCode runtime and its sign-in)", () => {
     expect(restored.logs.join("\n")).toContain("Restore complete.");
     expect(restored.logs.join("\n")).not.toMatch(/opencode/i);
     const added = readdirSync(paths.tomoHome).filter((entry) => !before.includes(entry) && !entry.includes("pre-restore"));
-    // `tomo.lock` is the maintenance lock a restore has always made, and the only new file.
+    // `tomo.lock` is the maintenance lock a restore makes, and the only new file.
     expect(added.sort()).toEqual(["tomo.lock"]);
     expect(filesOf(paths.tomoHome).filter((file) => /opencode/i.test(file))).toEqual([]);
     expect(filesOf(join(paths.tomoHome, "data"))).toEqual(dataBefore);

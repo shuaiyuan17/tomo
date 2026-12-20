@@ -1,6 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
 import { readFileSync, writeFileSync } from "node:fs";
-import type { SessionStore } from "../src/sessions/store.js";
 import { buildTomoInternalTools } from "../src/mcp/internal-server.js";
 import { toolOutcome } from "../src/web/activity.js";
 import { join } from "node:path";
@@ -25,13 +24,11 @@ import {
 
 installAgentTestHooks();
 
-// ===== DM message routing =====
-
 describe("DM message routing", () => {
   it("falls back to the inbound chat as a unit when the fixed reply channel is not registered", async () => {
     // Identity pins replies to iMessage, but only Telegram is running (provider
-    // disabled, say). The fallback must move channel AND chat id together —
-    // the old code kept the iMessage handle and handed it to the Telegram bot.
+    // disabled, say). The fallback must move channel AND chat id together:
+    // keeping the iMessage handle would hand it to the Telegram bot.
     resetConfig({
       identities: [{
         name: "shuai",
@@ -59,17 +56,14 @@ describe("DM message routing", () => {
     // The summon runs the group's messages on the owner's private dm: session
     // and promises its plain output stays private. With the private channel
     // (iMessage) down there is nowhere private to reply — the turn must not
-    // run into the group. Before, it did.
+    // run into the group.
     resetConfig({
       identities: [{ name: "shuai", channels: { imessage: "+15551234567" }, replyPolicy: "last-active" }],
     });
     const agent = new Agent();
     const tg = new MockChannel("telegram");
     agent.addChannel(tg);
-    const internals = agent as unknown as {
-      router: { summonGroup(channel: string, chatId: string, identity: string): void };
-    };
-    internals.router.summonGroup("telegram", "-100270", "shuai");
+    agent["router"].summonGroup("telegram", "-100270");
 
     mockSdk.responseFn = () => "private side-note for the owner";
 
@@ -190,7 +184,7 @@ describe("DM message routing", () => {
     expect(matched).toMatchObject({ ok: true, reacted: { channel: "telegram", at: 1_700_000_000_123, text: "Ship it now" } });
     // The session and timestamp are the transcript record's own.
     const session = (matched as { reacted: { session: string } }).reacted.session;
-    const sessions = (agent as unknown as { sessions: InstanceType<typeof SessionStore> }).sessions;
+    const sessions = agent["sessions"];
     expect(sessions.get(session).messages.filter((m) => m.role === "user" && m.timestamp === 1_700_000_000_123).map((m) => m.content)).toEqual(["Ship   it\nnow"]);
 
     type Tool = { name: string; handler: (args: never, extra: never) => Promise<{ content: Array<{ text: string }> }> };
@@ -255,8 +249,6 @@ describe("DM message routing", () => {
     await agent.stop();
   });
 });
-
-// ===== Allowlist =====
 
 describe("allowlist enforcement", () => {
   it("blocks messages from unknown senders", async () => {
@@ -329,8 +321,6 @@ describe("allowlist enforcement", () => {
     await agent.stop();
   });
 });
-
-// ===== Group chat =====
 
 describe("group chat handling", () => {
   it("ignores group messages when not mentioned", async () => {
@@ -513,8 +503,6 @@ describe("group chat handling", () => {
   });
 });
 
-// ===== Identity multi-channel routing =====
-
 describe("identity multi-channel routing", () => {
   it("unifies sessions under dm: key", async () => {
     resetConfig({
@@ -531,7 +519,6 @@ describe("identity multi-channel routing", () => {
     let n = 0;
     mockSdk.responseFn = () => `reply-${++n}`;
 
-    // Telegram message
     await tg.simulateMessage(makeMsg({ chatId: "12345", text: "From Telegram" }));
     await drainQueue(agent);
 

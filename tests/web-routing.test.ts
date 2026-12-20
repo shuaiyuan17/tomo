@@ -326,7 +326,7 @@ describe("web routing through the real Agent", () => {
     await web.receive({ requestId, text: "question" }); await drainQueue(agent);
     expect(web.send).toHaveBeenCalledOnce();
     const messages = store().get("dm:owner").messages.filter((m) => m.role === "assistant");
-    // P0-5: the reply never reached the browser, so the transcript must not
+    // The reply never reached the browser, so the transcript must not
     // claim it did — the block is recorded with the delivery-failed marker.
     expect(messages).toHaveLength(1); expect(messages[0].content).toBe(`[delivery failed] ${reply}`);
     expect(web.request(requestId).state).toBe("failed");

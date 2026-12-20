@@ -25,7 +25,7 @@ function writeDisk(cfg: unknown): void {
 }
 const disk = () => JSON.parse(readFileSync(CONFIG_PATH, "utf-8")) as Record<string, unknown>;
 
-/** What the daemon's adoption does to config.json (src/agent.ts moveModelOverride). */
+/** What the daemon's adoption does to config.json (moveModelOverride in src/agent/owner-adoption.ts). */
 function daemonMovesOverride(from: string, to: string): void {
   const cfg = disk();
   const overrides = cfg.sessionModelOverrides as Record<string, string>;
@@ -58,8 +58,8 @@ describe("config.json lost updates between `tomo config` and the daemon", () => 
     expect(disk().model).toBe("claude-sonnet-5-5[1m]");
   });
 
-  // The LiteLLM gateway was removed; Tomo ignores the block (config.test.ts).
-  // A save neither refuses the file nor drops what it does not read.
+  // Tomo does not read a litellm block (src/config/retired.ts). A save neither
+  // refuses the file nor drops what it does not read.
   it("a save keeps a key Tomo no longer reads (the removed litellm block), untouched", () => {
     const litellm = { mode: "chatgpt-subscription", baseUrl: "http://localhost:4000", apiKey: "sk-gw" };
     writeDisk({ model: "chatgpt/gpt-5.5", litellm });
@@ -84,7 +84,7 @@ describe("concurrent group activation vs the Groups menu", () => {
   it("the menu adding group A does not drop group B the daemon activated meanwhile; the menu's removal still applies", () => {
     writeDisk({ channels: { telegram: { token: "t", allowlist: ["-100old", "-100gone"] } } });
     const ui = loadConfig();
-    // Daemon: group secret activates B (src/agent.ts activateGroup).
+    // Daemon: group secret activates B (activateGroup in src/agent/inbound-dispatcher.ts).
     const d = disk();
     ((d.channels as Record<string, { allowlist: string[] }>).telegram.allowlist).push("-100B");
     writeDisk(d);

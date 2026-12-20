@@ -7,16 +7,13 @@ import { MESSAGE_WAKE_RETRY_BASE_MS, MESSAGE_WAKE_RETRY_CAP_MS, SubsessionWakes 
 import type { SubsessionService } from "../src/agent/subsessions/service.js";
 import type { BackoffTimers } from "../src/agent/keyed-backoff.js";
 
-// ---------------------------------------------------------------------------
 // The owning session's wakes, with every collaborator faked: a serial turn
 // queue per session, a note table, and retry timers the test fires by hand.
 // docs/subsessions-invariants.md: "a wake is retried until a turn reads the
 // note". This checks the wake side of it: whatever the turns do (throw, end
 // without reading, never run), another wake comes until a turn ran that read
-// the note. That such a turn's
-// prompt carries the note is the turn runner's half, checked through the
-// real Agent in subsessions-via-main-agent.test.ts.
-// ---------------------------------------------------------------------------
+// the note. That such a turn's prompt carries the note is the turn runner's
+// half, checked through the real Agent in subsessions-via-main-agent.test.ts.
 
 /** What one wake's turn does: reads the note, throws, ends without reading it, or never runs (the queue rejects). */
 type Outcome = "read" | "throw" | "unread" | "reject";
@@ -64,7 +61,7 @@ function world(opts: { outcomes?: Outcome[] } = {}): World {
     hasUnseenOwnerWords: (k: string) => w.unseenOwnerWords.has(k),
     mirrorTurnAllowed: () => w.mirrorAllowed,
     mirrorNote: (k: string) => w.mirror.get(k),
-  } as unknown as SubsessionService;
+  } as SubsessionService;
   const next = (): Outcome => w.outcomes.shift() ?? "read";
   w.wakes = new SubsessionWakes({
     enqueue: (key, task) => {
@@ -178,7 +175,7 @@ describe("SubsessionWakes: message wakes", () => {
     expect(w.notes.get("task:s1")).toBe(1);
 
     const broken = world();
-    (broken.wakes as unknown as { deps: { listActiveEntries: () => never } }).deps.listActiveEntries = () => { throw new Error("registry unreadable"); };
+    broken.wakes["deps"].listActiveEntries = () => { throw new Error("registry unreadable"); };
     expect(() => broken.wakes.wakeUnread()).not.toThrow();
   });
 
@@ -216,8 +213,8 @@ describe("SubsessionWakes: message wakes", () => {
     await fc.assert(fc.asyncProperty(fc.array(step, { minLength: 1, maxLength: 6 }), async (steps) => {
       const w = world();
       let maxPending = 0;
-      const origSet = (w.wakes as unknown as { retry: { timerApi: BackoffTimers } }).retry.timerApi.set;
-      (w.wakes as unknown as { retry: { timerApi: BackoffTimers } }).retry.timerApi.set = (fn, ms) => {
+      const origSet = w.wakes["retry"]["timerApi"].set;
+      w.wakes["retry"]["timerApi"].set = (fn, ms) => {
         const h = origSet(fn, ms);
         maxPending = Math.max(maxPending, pendingTimers(w).length);
         return h;

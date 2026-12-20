@@ -76,9 +76,9 @@ function bootstrap(daemon: Daemon): Promise<{ status: number; body: string }> {
   });
 }
 
-// Production deadlines scaled by 1/10: the 20 s RPC deadline is 2 s, and the
-// old hard-coded 5 s one (#731) would be 0.5 s. A 1.2 s stall stands for a
-// 12 s one, a 3.5 s stall for one well past the deadline.
+// Production deadlines scaled by 1/10: the 20 s RPC deadline is 2 s. A 1.2 s
+// stall stands for a 12 s one (past any 5 s deadline), a 3.5 s stall for one
+// well past the real deadline.
 const SCALE = 0.1;
 
 describe("a daemon that stalls (production deadlines, scaled by 1/10)", () => {

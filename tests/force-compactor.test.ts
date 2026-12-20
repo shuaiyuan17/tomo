@@ -22,7 +22,8 @@ const okReport = (over: Partial<ForceCompactReport> = {}): ForceCompactReport =>
 
 const agent: RunningTaskRecord = { sessionKey: "telegram:-100", taskId: "a1", kind: "agent", taskType: "local_agent", subagentType: "general-purpose", description: "research", startedAt: 1, lastActivityAt: 2 };
 
-function makeDeps(over: Partial<ForceCompactorDeps> = {}) {
+/** `notifyOwner` and `queueNote` stay the mocks: the tests read their calls. */
+function makeDeps(over: Partial<Omit<ForceCompactorDeps, "notifyOwner" | "queueNote">> = {}) {
   const events: string[] = [];
   const release = vi.fn(() => { events.push("release"); });
   const deps = {
@@ -32,7 +33,7 @@ function makeDeps(over: Partial<ForceCompactorDeps> = {}) {
     sessionClosed: vi.fn(),
     compact: vi.fn(async () => { events.push("compact"); return okReport(); }),
     queueNote: vi.fn((_k: string, _n: string) => { events.push("note"); return true; }),
-    notifyOwner: vi.fn(async () => { events.push("owner"); return true; }),
+    notifyOwner: vi.fn<ForceCompactorDeps["notifyOwner"]>(async () => { events.push("owner"); return true; }),
     groupTitle: vi.fn(() => "Family"),
     reportInterrupted: vi.fn(() => { events.push("interrupted-note"); }),
     ...over,
@@ -99,7 +100,7 @@ describe("ForceCompactor triggers", () => {
 
   it(`gives up after ${FORCE_COMPACT_MAX_PER_HOUR} runs in an hour and tells the owner once`, async () => {
     let now = 0;
-    const { deps } = makeDeps({ now: () => now } as Partial<ForceCompactorDeps>);
+    const { deps } = makeDeps({ now: () => now });
     const fc = new ForceCompactor(deps);
     for (let i = 0; i < FORCE_COMPACT_MAX_PER_HOUR; i++) {
       expect(fc.maybeStart("dm:owner", reading(990), "threshold")).toBe(true);

@@ -32,11 +32,7 @@ function models(n: number) {
 
 /** The Agent privates these tests reach: the ledger's write chain, the live session map, the registry. */
 function internals(agent: Agent) {
-  return agent as unknown as {
-    usageLedger: { idle(): Promise<void> };
-    liveSessionManager: { closeLiveSession(k: string): void };
-    sessions: { getEntry(k: string): { stats: { totalCostUsd: number } } };
-  };
+  return { usageLedger: agent["usageLedger"], liveSessionManager: agent["liveSessionManager"], sessions: agent["sessions"] };
 }
 
 function ledgerRows(): Array<Record<string, unknown>> {
@@ -122,7 +118,7 @@ describe("usage ledger and the resume baseline", () => {
     expect(rows.reduce((sum, r) => sum + (r.costUsd as number), 0)).toBe(1.75);
     // The registry's totals (tomo status, sessions) follow the landed rows: the
     // turn the CLI started itself, which no managed turn ever reported, included.
-    expect(internals(agent).sessions.getEntry(key).stats.totalCostUsd).toBeCloseTo(1.75);
+    expect(internals(agent).sessions.getEntry(key)!.stats.totalCostUsd).toBeCloseTo(1.75);
   });
 
   it("a row that failed to land is counted by the first turn after the resume, from the ledger's last snapshot", async () => {
@@ -187,7 +183,7 @@ describe("usage ledger and the resume baseline", () => {
       await ledger.idle();
     }
     // The ledger has nothing, and the registry's totals follow the ledger: nothing yet either.
-    expect(internals(agent).sessions.getEntry(key).stats.totalCostUsd).toBe(0);
+    expect(internals(agent).sessions.getEntry(key)!.stats.totalCostUsd).toBe(0);
 
     // The disk recovers, the session is rebuilt and resumes.
     rmSync(join(agentEnv.tmpDir, "data", "usage"));
@@ -202,7 +198,7 @@ describe("usage ledger and the resume baseline", () => {
     expect(rows.map((r) => r.costUsd)).toEqual([1.75]);
     expect(rows[0].noBaseline).toBeUndefined();
     // The first row that lands carries it all, into the registry too.
-    expect(internals(agent).sessions.getEntry(key).stats.totalCostUsd).toBeCloseTo(1.75);
+    expect(internals(agent).sessions.getEntry(key)!.stats.totalCostUsd).toBeCloseTo(1.75);
   });
 
   it("the registry copy follows landed rows, for a resume the ledger cannot answer", async () => {

@@ -19,7 +19,6 @@ import {
 } from "./helpers/agent-harness.js";
 import { OWNER_NOTICE_WINDOW_MS } from "../src/agent/owner-error-notice.js";
 import { TurnInterruptedError } from "../src/agent/live-session.js";
-import type { TurnRequest } from "../src/agent/live-session.js";
 
 installAgentTestHooks();
 
@@ -320,8 +319,7 @@ describe("owner notice for errors kept out of a chat", () => {
     it("a summoned group's failure is labelled as the group's and delivered to the owner's DM, with /rewind", async () => {
       const { agent, tg, im } = await setupTwo();
       tg.clearDelivered();
-      (agent as unknown as { router: { summonGroup(c: string, id: string): void } })
-        .router.summonGroup("imessage", GROUP_CHAT);
+      agent["router"].summonGroup("imessage", GROUP_CHAT);
 
       await groupMessageThatFails(agent, im);
 
@@ -352,10 +350,10 @@ describe("owner notice for errors kept out of a chat", () => {
 
   it("sends nothing for a failure that happens while Tomo is stopping", async () => {
     const { agent, tg, im } = await setup();
-    (agent as unknown as { stopping: boolean }).stopping = true;
+    agent["stopping"] = true;
     await groupMessageThatFails(agent, im);
     await expectNoChangeFor(() => expect(tg.delivered).toEqual([]));
-    (agent as unknown as { stopping: boolean }).stopping = false;
+    agent["stopping"] = false;
     await agent.stop();
   });
 
@@ -364,7 +362,7 @@ describe("owner notice for errors kept out of a chat", () => {
     await tg.simulateMessage(makeMsg({ chatId: "-100group", text: "@tomo hi", isGroup: true, isMentioned: true, chatTitle: "Team" }));
     await drainQueue(agent);
     tg.clearDelivered();
-    const internals = (agent as unknown as { backgroundTurns: { createUnownedTurnRequest(key: string): TurnRequest | undefined } }).backgroundTurns;
+    const internals = agent["backgroundTurns"];
 
     await internals.createUnownedTurnRequest("telegram:-100group")!.reject(new TurnInterruptedError());
     await expectNoChangeFor(() => expect(tg.delivered).toEqual([]));

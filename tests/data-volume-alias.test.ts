@@ -4,12 +4,10 @@ import { dirname, join, resolve as resolvePath } from "node:path";
 import { accessFrom } from "./helpers/group-access.js";
 import type { GateDecision } from "../src/runtime/tool-gate.js";
 
-// ---------------------------------------------------------------------------
 // One file, several names. On macOS `/Users/x` is also
 // `/System/Volumes/Data/Users/x` (a firmlink, which realpath(3) does not
 // undo), and `/.nofollow/Users/x`. Every group turn may read `/System`, so a
 // guard that compares names has to compare the kernel's.
-// ---------------------------------------------------------------------------
 
 const fx = await vi.hoisted(async () => {
   const fs = await import("node:fs");

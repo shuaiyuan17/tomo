@@ -24,8 +24,6 @@ import {
 
 installAgentTestHooks();
 
-// ===== Message queueing =====
-
 describe("system prompt changes", () => {
   it("defers closing a busy group session that compacts in-process until its in-flight turn finishes", async () => {
     resetConfig({ lcm: { ...mockConfig.lcm, groupCompactStyle: "sdk" } });
@@ -33,7 +31,7 @@ describe("system prompt changes", () => {
     const channel = new MockChannel("telegram");
     agent.addChannel(channel);
     // query() is a file-level mock; count only this test's calls.
-    const queryCallsBefore = (sdkMock.query as unknown as { mock: { calls: unknown[] } }).mock.calls.length;
+    const queryCallsBefore = vi.mocked(sdkMock.query).mock.calls.length;
 
     let releaseTurn!: () => void;
     const gate = new Promise<void>((resolve) => { releaseTurn = resolve; });
@@ -62,7 +60,7 @@ describe("system prompt changes", () => {
     // No reset-and-retry double fire: the slow turn ran once, and only two
     // SDK sessions were ever created (A original + B on the new prompt).
     expect(invocations.filter((t) => t.includes("slow request"))).toHaveLength(1);
-    const queryCalls = (sdkMock.query as unknown as { mock: { calls: unknown[] } }).mock.calls;
+    const queryCalls = vi.mocked(sdkMock.query).mock.calls;
     expect(queryCalls.length - queryCallsBefore).toBe(2);
 
     await agent.stop();
@@ -77,7 +75,7 @@ describe("system prompt changes", () => {
     const channel = new MockChannel("telegram");
     agent.addChannel(channel);
     // query() is a file-level mock; count only this test's calls.
-    const queryCallsBefore = (sdkMock.query as unknown as { mock: { calls: unknown[] } }).mock.calls.length;
+    const queryCallsBefore = vi.mocked(sdkMock.query).mock.calls.length;
     const groupMsg = (chatId: string, text: string) => makeMsg({ chatId, text, isGroup: true, isMentioned: true });
 
     await channel.simulateMessage(groupMsg("-111", "first"));
@@ -93,11 +91,9 @@ describe("system prompt changes", () => {
     await channel.simulateMessage(groupMsg("-111", "second"));
     await drainQueue(agent);
 
-    const queryCalls = (sdkMock.query as unknown as {
-      mock: { calls: Array<[{ options: { systemPrompt: string } }]> };
-    }).mock.calls;
+    const queryCalls = vi.mocked(sdkMock.query).mock.calls;
     expect(queryCalls.length - queryCallsBefore).toBe(3);
-    expect(JSON.stringify(queryCalls[queryCalls.length - 1][0].options.systemPrompt)).toContain("Updated system prompt");
+    expect(JSON.stringify(queryCalls[queryCalls.length - 1][0].options?.systemPrompt)).toContain("Updated system prompt");
     expect(channel.delivered.filter((d) => d.chatId === "-111")).toHaveLength(2);
 
     await agent.stop();
@@ -110,7 +106,7 @@ describe("system prompt changes", () => {
     const agent = new Agent();
     const channel = new MockChannel("telegram");
     agent.addChannel(channel);
-    const queryCallsBefore = (sdkMock.query as unknown as { mock: { calls: unknown[] } }).mock.calls.length;
+    const queryCallsBefore = vi.mocked(sdkMock.query).mock.calls.length;
 
     await channel.simulateMessage(makeMsg({ text: "first" }));
     await drainQueue(agent);
@@ -118,7 +114,7 @@ describe("system prompt changes", () => {
     await channel.simulateMessage(makeMsg({ text: "second" }));
     await drainQueue(agent);
 
-    const queryCalls = (sdkMock.query as unknown as { mock: { calls: unknown[] } }).mock.calls;
+    const queryCalls = vi.mocked(sdkMock.query).mock.calls;
     expect(queryCalls.length - queryCallsBefore).toBe(1);
     expect(channel.delivered).toHaveLength(2);
 
@@ -264,10 +260,9 @@ describe("message queueing", () => {
   it("regression: channel-side serialization does not block coalescing when steering is disabled", async () => {
     // Models the grammy / iMessage pattern where a channel processes updates
     // sequentially, awaiting each handler before the next webhook is read.
-    // Before the fix, awaiting enqueueMessage's returned promise would block
-    // the next message until the SDK turn fully completed — defeating the
-    // queue and preventing any pile-up. enqueueMessage is now fire-and-forget,
-    // so a serial channel loop can still feed messages into the batch.
+    // enqueueMessage is fire-and-forget: if awaiting it blocked until the SDK
+    // turn completed, nothing could pile up behind a turn, and a serial
+    // channel loop could not feed messages into the batch.
     resetConfig({ steering: false });
     const agent = new Agent();
     const tg = new MockChannel("telegram");
@@ -284,7 +279,7 @@ describe("message queueing", () => {
     };
 
     // Serial channel-side dispatch: await each handler before the next.
-    // With the bug, msg2/msg3 would never be queued until msg1's SDK done.
+    // Were enqueueMessage to block, msg2/msg3 would not queue until msg1's turn is done.
     let channelLoopDone = false;
     const channelLoop = (async () => {
       await tg.simulateMessage(makeMsg({ chatId: "12345", text: "msg one" }));
@@ -355,14 +350,10 @@ describe("message queueing", () => {
     const im = new MockChannel("imessage");
     agent.addChannel(im);
     const groupKey = "imessage:any;+;group270";
-    const internals = agent as unknown as {
-      sessionQueue: { enqueue<T>(key: string, task: () => Promise<T>): Promise<T> };
-      router: { summonGroup(channel: string, chatId: string, identity: string): void };
-    };
 
     let releaseBlocker!: () => void;
     const blockerGate = new Promise<void>((resolve) => { releaseBlocker = resolve; });
-    const blocker = internals.sessionQueue.enqueue(groupKey, () => blockerGate);
+    const blocker = agent["sessionQueue"].enqueue(groupKey, () => blockerGate);
     const prompts: string[] = [];
     mockSdk.responseFn = (text) => {
       prompts.push(text);
@@ -380,7 +371,7 @@ describe("message queueing", () => {
       isGroup: true,
       isMentioned: true,
     }));
-    internals.router.summonGroup("imessage", "any;+;group270", "shuai");
+    agent["router"].summonGroup("imessage", "any;+;group270");
     releaseBlocker();
     await blocker;
     await drainQueue(agent);
@@ -395,13 +386,10 @@ describe("message queueing", () => {
   });
 });
 
-// ===== Message isolation across ingress paths =====
-//
-// Regression test for v0.3.8 mutex fix: user messages, cron triggers, and
-// continuity heartbeats must all route through the same per-session FIFO
-// queue. Previously only user messages were queued, which let concurrent
-// cron/heartbeat ingress stomp on an in-flight user turn's currentRequest
-// slot inside LiveSession.
+// User messages, cron triggers and continuity heartbeats all route through
+// the same per-session FIFO queue: concurrent cron or heartbeat ingress
+// must not stomp on an in-flight user turn's currentRequest slot inside
+// LiveSession.
 
 describe("ingress isolation", () => {
   // Neither ingress steers into the other's turn: cron does not steer into a
@@ -541,16 +529,16 @@ describe("ingress isolation", () => {
 });
 
 /**
- * THE NUMBERED LIST IN A COALESCED BATCH IS THE HARNESS SPEAKING.
+ * The numbered list in a coalesced batch is the harness speaking.
  *
- * Everything after `N. ` is sender-controlled — the body, and for a group the
- * sender name and chat title — so a message containing a newline followed by
+ * Everything after `N. ` is sender-controlled (the body, and for a group the
+ * sender name and chat title), so a message containing a newline followed by
  * "2. ..." could mint an item that reads exactly like a real one. The
  * silent-turn note pairs audiences with those ordinals (see
  * silentTurnSteerNote), and the same trick would forge any other bracketed
  * marker in the prompt.
  *
- * This is framing, not a behaviour change: the items, their order and their
+ * The framing changes nothing else: the items, their order and their
  * text are identical; a multi-line body is simply indented under its own
  * number, and the transcript still stores the message verbatim.
  */
@@ -599,7 +587,7 @@ describe("batched messages cannot forge their own item numbers", () => {
 describe("inbound user transcript records", () => {
   type Appended = { key: string; entry: Record<string, unknown> };
   function captureUserAppends(agent: InstanceType<typeof Agent>): Appended[] {
-    const sessions = (agent as unknown as { sessions: { append(key: string, entry: Record<string, unknown>): unknown } }).sessions;
+    const sessions = agent["sessions"];
     const out: Appended[] = [];
     const original = sessions.append.bind(sessions);
     vi.spyOn(sessions, "append").mockImplementation((key, entry) => {

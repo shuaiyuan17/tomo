@@ -4,7 +4,6 @@ import { mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync
 import { join } from "node:path";
 import { z } from "zod";
 
-// ---------------------------------------------------------------------------
 // request_permission (src/permissions/broker.ts) end to end: the tool's input,
 // the owner's three answers, the in-group reply rules, the config writer, and the
 // grant reaching the guard's next call, executed under a REAL sandbox-exec.
@@ -15,7 +14,6 @@ import { z } from "zod";
 //
 // Like tests/group-sandbox.test.ts, the fixture is not under the temp dirs
 // every group turn is granted, so "outside" really is outside.
-// ---------------------------------------------------------------------------
 
 const fx = await vi.hoisted(async () => {
   const fs = await import("node:fs");
@@ -112,7 +110,7 @@ interface Harness {
   dm: ReturnType<typeof chatChannel>;
   turns: InstanceType<typeof TurnAudienceRegistry>;
   notes: { sessionKey: string; outcome: Outcome; body: string; onTurnBegin?: (turnId: number) => void }[];
-  /** Begins the turn that carries the latest answer, as Agent.processCronMessage does (and reports its id). */
+  /** Begins the turn that carries the latest answer, as BackgroundTurns.processCronMessage does (and reports its id). */
   answerTurn(): number;
   cards: unknown[][];
   now: { t: number };
@@ -231,8 +229,6 @@ beforeEach(() => {
   sandboxPresence.reset();
 });
 afterEach(() => vi.useRealTimers());
-
-// ---------------------------------------------------------------------------
 
 describe("the tool's input", () => {
   const schema = z.object(permissionToolSchema);
@@ -1028,9 +1024,7 @@ describe("who can answer", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
 // The kernel: the grant reaches the sandbox profile of the next Bash call.
-// ---------------------------------------------------------------------------
 
 
 describe.runIf(sandboxRuns)("under a real sandbox-exec", () => {

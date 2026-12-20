@@ -121,7 +121,7 @@ describe("the web's access to sub-sessions", () => {
     const tasks = web.list().tasks;
     expect(tasks).toHaveLength(5);
     expect(tasks.map((t) => t.model)).toEqual(["claude-sonnet-5[1m]", "claude-fable-5-2", "claude-sonnet-5[1m]", "claude-fable-5-2", "claude-sonnet-5[1m]"]);
-    // Was 1 + one more full read per task listed (the model looked up by key).
+    // One read, not one more per task listed (each task's model looked up by key).
     expect(reads).toHaveBeenCalledTimes(1);
     reads.mockClear();
     expect(web.get("s2")).toMatchObject({ model: "claude-fable-5-2" });

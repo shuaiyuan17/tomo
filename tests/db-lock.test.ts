@@ -6,11 +6,9 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { acquireMaintenanceLock, maintenanceLockPath, type MaintenanceLock } from "../src/db/lock.js";
 
-// ---------------------------------------------------------------------------
 // The lock the daemon and the maintenance commands share (src/db/lock.ts):
 // one holder at a time, across processes, and a holder that dies however it
 // dies lets go of it.
-// ---------------------------------------------------------------------------
 
 const TSX = fileURLToPath(new URL("../node_modules/.bin/tsx", import.meta.url));
 const HOLDER = fileURLToPath(new URL("./fixtures/hold-maintenance-lock.ts", import.meta.url));
@@ -71,8 +69,8 @@ describe("the maintenance lock", () => {
   it("stays held while its holder runs, however long and whatever the GC collects", { timeout: 30_000 }, async () => {
     const { got } = await holder("forever");
     expect(got).toBe(true);
-    // A holder whose connection could be collected (the child forces a GC
-    // every 50 ms) lost it to a waiter within about 80 ms; 1.5 s is ~20x that.
+    // A holder whose connection can be collected (the child forces a GC every
+    // 50 ms) loses it to a waiter within about 80 ms; 1.5 s is ~20x that.
     expect(take(1_500)).toBeNull();
   });
 

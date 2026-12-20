@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { COMPACT_STALE_MS, HomeStatusReducer, MAX_HOME_SUBAGENTS, RATE_LIMIT_MS, subagentId, subsessionVisitorId, toolKind, TROUBLE_ERROR_MS, TURN_STALE_MS, turnSource } from "../src/home/status-reducer.js";
 import { HomeService, STATUS_MIN_INTERVAL_MS, TURN_END_RECHECK_MS } from "../src/home/service.js";
-import { WatchBus } from "../src/watch/bus.js";
+import { WatchBus, type WatchEventInput } from "../src/watch/bus.js";
 import { TaskTracker, type TaskSystemMessage } from "../src/agent/task-tracker.js";
 import type { WatchEvent, WatchTask } from "../src/watch/protocol.js";
 import type { WebEvent, WebSubsession } from "../src/web/protocol.js";
@@ -15,7 +15,7 @@ const GROUP = "telegram:-100123";
 const all = { mayShowTask: () => true };
 const none = { mayShowTask: () => false };
 let ts = 1_000;
-const at = <T extends object>(event: T) => ({ ts: ++ts, ...event }) as unknown as WatchEvent;
+const at = (event: WatchEventInput): WatchEvent => ({ ts: ++ts, ...event }) as WatchEvent;
 const task = (taskId: string, extra: Partial<WatchTask> = {}): WatchTask => ({ taskId, taskType: "local_agent", description: `look into ${taskId}`, ambient: false, background: true, startedAt: ts, ...extra });
 
 describe("home status reducer", () => {
@@ -120,7 +120,7 @@ describe("home status reducer", () => {
       r.apply(at({ type: "turn.start", sessionKey: OWNER, source: "user" }));
       for (const message of order) feed(tracker.apply(message));
       feed(tracker.endTurn());
-      r.apply(at({ type: "turn.end", sessionKey: OWNER }));
+      r.apply(at({ type: "turn.end", sessionKey: OWNER, source: "user", ok: true, durationMs: 1 }));
       const s = r.status(++ts, all);
       expect(s.working).toBe(false);
       expect(s.subagents.length).toBeGreaterThanOrEqual(1);
@@ -306,7 +306,7 @@ describe("home service publishing", () => {
     const last = () => (events.filter((e) => e.type === "home-status").at(-1) as Extract<WebEvent, { type: "home-status" }>).status;
     bus.publish({ type: "turn.start", sessionKey: "task:s1", source: "user" });
     await vi.advanceTimersByTimeAsync(STATUS_MIN_INTERVAL_MS);
-    bus.publish({ type: "turn.end", sessionKey: "task:s1" });
+    bus.publish({ type: "turn.end", sessionKey: "task:s1", source: "user", ok: true, durationMs: 1 });
     expect(last()).toMatchObject({ working: false, subagents: [{ type: "subsession" }] });
     inFlight = false;
     await vi.advanceTimersByTimeAsync(TURN_END_RECHECK_MS);

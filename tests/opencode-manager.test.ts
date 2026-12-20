@@ -280,7 +280,7 @@ describe("which runtime a session is built on", () => {
     const w = world({ opencode: { enabled: false, models: [GPT] }, deps: { getModelOverride, getSdkSessionId } });
     await ownerTurn(w);
     expect(w.claudeOpens.map((request) => request.model)).toEqual([GPT]);
-    // The selector is not asked, and the model is read once, where it always was: after the resume id.
+    // The selector is not asked, and the model is read once, after the resume id.
     expect(w.choicesAsked()).toBe(0);
     expect(getModelOverride).toHaveBeenCalledTimes(1);
     expect(getModelOverride.mock.invocationCallOrder[0]).toBeGreaterThan(getSdkSessionId.mock.invocationCallOrder[0]!);
@@ -295,7 +295,7 @@ describe("which runtime a session is built on", () => {
     expect(w.claudeOpens.map((request) => request.model)).toEqual([GPT]);
     expect(w.host.calls).toEqual([]);
     expect(w.deps.setSdkSessionId).toHaveBeenCalledTimes(1);
-    // The Claude link is written with the arguments it always had: no runtime.
+    // The Claude link is written without a runtime argument.
     expect(vi.mocked(w.deps.setSdkSessionId).mock.calls[0]).toEqual([OWNER, w.claudeOpens[0]!.plannedId]);
   });
 
@@ -1172,8 +1172,8 @@ describe("buildOpencodeRequest", () => {
     const withContext = buildOpencodeRequest(OWNER, { providerID: "openai", modelID: "gpt-test" }, hooks(), { tools: [note, claudeRollup], barred: () => false, context: () => undefined });
     expect(withContext.prepare.tools.map((tool) => tool.name)).toEqual(["note_add", "lcm_rollup"]);
     expect(withContext.prepare.tools[0]).toBe(note);
-    const rollup = withContext.prepare.tools[1] as unknown as { handler: (args: unknown, extra: unknown) => Promise<{ content: Array<{ text: string }> }> };
-    expect((await rollup.handler({ level: "daily", summary: "x" }, {})).content[0]!.text).toContain("no open conversation on OpenCode");
+    const rollup = withContext.prepare.tools[1]!;
+    expect((await rollup.handler({ level: "daily", summary: "x" }, {})).content[0]).toMatchObject({ type: "text", text: expect.stringContaining("no open conversation on OpenCode") });
   });
 
   it("withholds tool output only with the credential broker on", () => {

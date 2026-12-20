@@ -8,11 +8,11 @@ import type { SessionMessage } from "../src/sessions/types.js";
 
 /**
  * A transcript line that is valid JSON but not an object (`null`, a bare
- * number or string, an array) is corruption, the same as a torn line. The
- * readers used to hand it out as a record, and the first field read on it
- * (`.role`, `.seq`, `.timestamp`) threw: loading the session, searching it,
- * counting it, and the next `append` on the message path. Each layout below
- * puts the junk in a different file of the read set.
+ * number or string, an array) is corruption, the same as a torn line. Handed
+ * out as a record, it throws on the first field read (`.role`, `.seq`,
+ * `.timestamp`): loading the session, searching it, counting it, and the next
+ * `append` on the message path. Each layout below puts the junk in a different
+ * file of the read set.
  */
 
 const KEY = "telegram:1";
@@ -29,7 +29,7 @@ function line(msg: SessionMessage): string {
 }
 
 function user(content: string, seq: number, timestamp: number): SessionMessage {
-  return { role: "user", content, timestamp, seq };
+  return { role: "user", content, channel: "telegram", timestamp, seq };
 }
 
 const now = Date.now();
@@ -75,7 +75,7 @@ describe("SessionStore with non-object transcript lines", () => {
 
     // A fresh store has no cached seq, so this append reads the tail itself.
     const fresh = new SessionStore(dir, 20, join(dir, "sdk-sessions"));
-    fresh.append(KEY, { role: "user", content: "after", timestamp: now });
+    fresh.append(KEY, { role: "user", content: "after", channel: "telegram", timestamp: now });
     const written = readFileSync(join(dir, `${STEM}.jsonl`), "utf-8").trimEnd().split("\n");
     const appended = JSON.parse(written[written.length - 1]) as SessionMessage;
     expect(appended.content).toBe("after");

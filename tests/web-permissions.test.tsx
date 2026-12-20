@@ -64,7 +64,7 @@ describe("the permission card", () => {
   });
 });
 
-// END TO END through the real web process: the card arrives in the bootstrap,
+// End to end through the real web process: the card arrives in the bootstrap,
 // and the answer goes through POST /permissions/<id> under the same gate as
 // every write (its rows are in web-http.test.ts's write-gate table). One web
 // process for the file; each test starts from one open request.

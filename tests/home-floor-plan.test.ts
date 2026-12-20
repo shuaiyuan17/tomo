@@ -3,7 +3,7 @@ import { describeCondition, describeReaction, MAX_PLAN_CHARS, renderFloorPlan } 
 import { CONDITIONS, REACTIONS, type HomeScene } from "../src/home/scene.js";
 import { STARTER_SCENE } from "../src/home/starter.js";
 
-/** A fixed room using every part of the format (not the starter: that one is being redesigned). */
+/** A fixed room using every part of the format, so these tests do not move when the starter changes. */
 const SCENE: HomeScene = {
   version: 1,
   name: "Test study",

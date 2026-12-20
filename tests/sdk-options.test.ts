@@ -22,7 +22,7 @@ import { TOMO_SESSION_KEY_ENV } from "../src/restart-reason.js";
 
 installAgentTestHooks();
 
-const internalServer = { type: "sdk", name: "tomo-internal", instance: {} } as unknown as McpSdkServerConfigWithInstance;
+const internalServer = { type: "sdk", name: "tomo-internal", instance: {} } as McpSdkServerConfigWithInstance;
 
 describe("sdkOptions: the session key in the child env", () => {
   it("stamps the session key into the SDK child env for DM sessions", () => {
@@ -51,12 +51,6 @@ describe("sdkOptions: the session key in the child env", () => {
   });
 });
 
-/**
- * `@path` mentions are expanded by the CLI with no tool call, so the PreToolUse
- * private-memory guard cannot see them. CLAUDE_CODE_DISABLE_FILE_MENTIONS must
- * reach EVERY SDK child — including the branch that used to return no env at
- * all (no session context, subscription auth).
- */
 describe("sdkOptions: the id of a new conversation", () => {
   const id = "0b9c2e1a-7a0f-4d55-9c3e-2f6f3c1d8a10";
   it("passes newSdkSessionId as the SDK's sessionId for a new conversation", () => {
@@ -99,6 +93,11 @@ describe("sdkOptions keeps the CLI's own CLAUDE.md loading out of a session a gr
   });
 });
 
+/**
+ * `@path` mentions are expanded by the CLI with no tool call, so the PreToolUse
+ * private-memory guard cannot see them. CLAUDE_CODE_DISABLE_FILE_MENTIONS must
+ * reach EVERY SDK child, including one with no session context.
+ */
 describe("sdkOptions disables @file mentions", () => {
   const cases: Array<[string, () => ReturnType<typeof sdkOptions>]> = [
     ["no session context", () => sdkOptions(internalServer)],
@@ -237,7 +236,7 @@ describe("sdkOptions: the serving model, named in the system prompt", () => {
     { name: "an id Tomo does not know, as given", config: { model: "future-model-20270101" }, contains: ["# RUNTIME", "future-model-20270101"] },
   ])("$name", ({ config, contains }) => {
     resetConfig(config);
-    const prompt = (sdkOptions(internalServer, undefined, undefined, { sessionKey: "dm:shuai" }).systemPrompt as unknown as string[]).join("\n\n");
+    const prompt = (sdkOptions(internalServer, undefined, undefined, { sessionKey: "dm:shuai" }).systemPrompt as string[]).join("\n\n");
     for (const text of contains) expect(prompt).toContain(text);
   });
 });
@@ -280,7 +279,7 @@ describe("sdkOptions: web-only affordances on the owner's DM", () => {
 /**
  * `allowedTools` names every tomo-internal tool explicitly, so a tool added to
  * the MCP server and forgotten here is one the model is offered and then
- * refused. `schedule_enable` and the five `pet_*` tools sat in that gap.
+ * refused.
  */
 describe("sdkOptions allowedTools", () => {
   it("allows every tool the tomo-internal MCP server registers", async () => {
@@ -288,7 +287,7 @@ describe("sdkOptions allowedTools", () => {
     const { createTomoInternalMcpServer } = await import("../src/mcp/internal-server.js");
     // Handlers are never called here — only the registered names are read.
     const server = createTomoInternalMcpServer({} as never, "dm:shuai");
-    const registered = (server as unknown as { tools: Array<{ name: string }> }).tools
+    const registered = (server as { tools: Array<{ name: string }> }).tools
       .map((t) => t.name);
     expect(registered.length).toBeGreaterThan(0);
 
@@ -364,7 +363,7 @@ describe("sdkOptions sub-session (task:) sessions", () => {
   it("loads no claude.ai connector and no external MCP server, even scoped to the owner's DM", () => {
     resetConfig();
     mockConfig.mcpServers = { gmail: { server: { type: "http", url: "https://example.invalid/mcp" } } } as never;
-    mockConfig.mcpAllowedTools = ["mcp__gmail__send"] as never;
+    Object.assign(mockConfig, { mcpAllowedTools: ["mcp__gmail__send"] });
     // A plugin that carries its own .mcp.json.
     const pluginDir = mkdtempSync(join(tmpdir(), "tomo-plugin-"));
     mkdirSync(join(pluginDir, "skills"));
@@ -373,9 +372,9 @@ describe("sdkOptions sub-session (task:) sessions", () => {
     try {
       for (const opts of [
         sdkOptions(internalServer, undefined, undefined, { sessionKey: "task:s1", subsession }),
-        sdkOptions(internalServer, undefined, undefined, { sessionKey: "task:s1", subsession }, undefined, external),
+        sdkOptions(internalServer, undefined, undefined, { sessionKey: "task:s1", subsession }, external),
         // A task key without its context still fails closed.
-        sdkOptions(internalServer, undefined, undefined, { sessionKey: "task:s1" }, undefined, external),
+        sdkOptions(internalServer, undefined, undefined, { sessionKey: "task:s1" }, external),
       ]) {
         expect((opts.settings as { disableClaudeAiConnectors?: boolean }).disableClaudeAiConnectors).toBe(true);
         expect(Object.keys(opts.mcpServers)).toEqual(["tomo-internal"]);
@@ -387,7 +386,7 @@ describe("sdkOptions sub-session (task:) sessions", () => {
         expect(opts.plugins).toEqual([{ type: "local", path: pluginDir, skipMcpDiscovery: true }]);
       }
       // The owner's DM keeps both.
-      const dm = sdkOptions(internalServer, undefined, undefined, { sessionKey: "dm:shuai" }, undefined, external);
+      const dm = sdkOptions(internalServer, undefined, undefined, { sessionKey: "dm:shuai" }, external);
       expect(Object.keys(dm.mcpServers)).toContain("gmail");
       expect(dm.settings).not.toHaveProperty("disableClaudeAiConnectors");
       expect(dm).not.toHaveProperty("strictMcpConfig");
@@ -396,7 +395,7 @@ describe("sdkOptions sub-session (task:) sessions", () => {
       rmSync(pluginDir, { recursive: true, force: true });
       mockConfig.plugins = [];
       mockConfig.mcpServers = undefined;
-      mockConfig.mcpAllowedTools = undefined as never;
+      Object.assign(mockConfig, { mcpAllowedTools: undefined });
       resetConfig();
     }
   });
@@ -442,8 +441,7 @@ describe("sdkOptions auto memory", () => {
   });
 });
 
-// `effort` used to be shown on the web config page but never reached the SDK.
-// These pin the option-level contract: the configured level is what the
+// The option-level contract: the configured level is what the
 // session is started with (Options.effort in sdk.d.ts).
 describe("sdkOptions effort", () => {
   it("passes the configured effort to the SDK, and only the setting changes it", () => {
@@ -475,8 +473,8 @@ describe("sdkOptions effort", () => {
 });
 
 // No session caps its turns. Left out, the SDK passes no --max-turns to the
-// CLI, which then has no tool-round cap; and there is no 75%/90% "turn budget"
-// reminder any more, which a task read as "the whole task is out of turns".
+// CLI, which then has no tool-round cap. A "turn budget" reminder is wrong
+// too: a task reads it as "the whole task is out of turns".
 // An old config that still sets maxTurns / subsessions.maxTurns changes none
 // of this (the keys are ignored, see config.test.ts). That no PostToolBatch
 // hook brings the reminder back is checked once, through the real Agent
@@ -487,8 +485,8 @@ describe("no turn cap on any session", () => {
     ["the owner's DM", () => sdkOptions(internalServer, undefined, undefined, { sessionKey: "dm:shuai", undeliveredReply: () => false })],
     ["a group", () => sdkOptions(internalServer, undefined, undefined, { sessionKey: "telegram:-100123" })],
     ["a task (sub-session)", () => sdkOptions(internalServer, undefined, undefined, {
-      // The old per-task cap rode on the sub-session context; it is passed
-      // here so putting the cap back would show.
+      // A per-task cap on the sub-session context, passed so a cap that
+      // reached the SDK would show.
       sessionKey: "task:s1", subsession: { staticPrompt: "task prompt", groupScope: false, maxTurns: 200 } as never,
     })],
   ] as const;
@@ -499,17 +497,14 @@ describe("no turn cap on any session", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// showThinking has a MODEL-side half.
-//
-// On Sonnet/Opus 4.6+ we request adaptive thinking, and `display: "omitted"`
-// is what hides reasoning: the SDK then emits no `thinking` content blocks at
-// all. LiveSession can only render blocks it is given, so with "omitted"
-// pinned on, `showThinking: true` is a no-op on a real model however the
-// downstream rendering behaves. These assertions live at the option level for
-// exactly that reason — a downstream test that fabricates a thinking block
-// cannot see this.
-// ---------------------------------------------------------------------------
+// showThinking has a MODEL-side half. On Sonnet/Opus 4.6+ we request adaptive
+// thinking, and `display: "omitted"` is what hides reasoning: the SDK's
+// `thinking` blocks then carry no reasoning, only a signature. LiveSession can
+// only render what it is given, so with "omitted" pinned on,
+// `showThinking: true` is a no-op on a real model however the downstream
+// rendering behaves. These assertions live at the option level for exactly
+// that reason — a downstream test that fabricates a thinking block cannot
+// see this.
 
 describe("sdkOptions thinking display", () => {
   // Same model, same everything else: the flag alone flips the display.
@@ -521,7 +516,7 @@ describe("sdkOptions thinking display", () => {
 
     expect(off.thinking).toEqual({ type: "adaptive", display: "omitted" });
     // "summarized" is the only ThinkingAdaptive.display value that yields
-    // thinking content blocks (sdk.d.ts: `display?: 'summarized' | 'omitted'`).
+    // readable reasoning (sdk.d.ts: `display?: 'summarized' | 'omitted'`).
     expect(on.thinking).toEqual({ type: "adaptive", display: "summarized" });
     expect(off.model).toBe(on.model);
   });
@@ -625,7 +620,7 @@ describe("subscription profile SDK options", () => {
     const resumed = sdkOptions(internalServer, "sdk-original", undefined, context);
     expect(resumed.env.CLAUDE_CONFIG_DIR).toBe("/profile-backup");
     expect(resumed.extraArgs).toHaveProperty("allow-account-switch", null);
-    expect(resumed.resume).toBe("sdk-original");
+    expect(resumed).toHaveProperty("resume", "sdk-original");
     expect(sdkOptions(internalServer, undefined, undefined, context).extraArgs ?? {}).not.toHaveProperty("allow-account-switch");
     expect(sdkOptions(internalServer, "sdk-original", undefined, { sessionKey: "dm:owner" }).extraArgs ?? {}).not.toHaveProperty("allow-account-switch");
   });
@@ -642,11 +637,11 @@ describe("sessionHookArgs: a task's own group folder", () => {
 
   it("the installed private-memory gate is built with it: the parent's folder reads, another group's does not", async () => {
     resetConfig();
-    const args = sessionHookArgs({ sessionKey: "task:s1", privateMemoryBar: () => "group-session", subsession: { staticPrompt: "task prompt", groupScope: true, groupKey: "telegram:-100123" },
+    const args = sessionHookArgs({ sessionKey: "task:s1", subsession: { staticPrompt: "task prompt", groupScope: true, groupKey: "telegram:-100123" },
       // The mocks keep memory/ outside the workspace.
       groupAccess: accessFrom(() => ({ groups: { "task:s1": { extraRead: [MEMORY_DIR], extraWrite: [], unsandboxed: false } } })) }, session);
     const gate = installedHooks(args).find((entry) => entry.name === PRIVATE_MEMORY_GATE)!;
-    const hook = (gate.hooks as unknown as { PreToolUse: Array<{ hooks: Array<(input: unknown) => Promise<{ hookSpecificOutput?: { permissionDecision?: string } }>> }> }).PreToolUse[0]!.hooks[0]!;
+    const hook = (gate.hooks as { PreToolUse: Array<{ hooks: Array<(input: unknown) => Promise<{ hookSpecificOutput?: { permissionDecision?: string } }>> }> }).PreToolUse[0]!.hooks[0]!;
     const read = async (dir: string) => (await hook({ tool_name: "Read", tool_input: { file_path: join(MEMORY_DIR, "groups", dir, "notes.md") } })).hookSpecificOutput?.permissionDecision;
     expect(await read("telegram_-100123")).not.toBe("deny");
     expect(await read("telegram_-100888")).toBe("deny");

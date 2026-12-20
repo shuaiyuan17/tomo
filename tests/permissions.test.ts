@@ -3,9 +3,8 @@ import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, 
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 
-// `permissions.ts` imports `config` at module load, which throws if no
-// channels are configured. CI has no config file and no env vars, so the real
-// module would blow up before any test runs. The isPrivateMemoryAccess
+// The guards read `config`, which is otherwise built at import from the
+// machine's ~/.tomo/config.json and environment. The isPrivateMemoryAccess
 // predicate takes its `ctx` as a parameter and never touches `config`, so a
 // minimal stub is enough.
 vi.mock("../src/config.js", () => ({
@@ -66,7 +65,6 @@ const ctx = {
   privateDir: "/ws/memory/private",
 };
 
-// [title, tool, input, denied]: one row per call of the fail-closed predicate.
 type AccessRow = [title: string, tool: string, input: Record<string, unknown>, denied: boolean];
 const accessTable = (rows: AccessRow[]) =>
   it.each<AccessRow>(rows)("%s", (_title, tool, input, denied) => {
@@ -142,14 +140,10 @@ describe("isPrivateMemoryAccess — group-session guard", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// The hook itself: WHICH turns the predicate above is applied to.
-//
-// The predicate has always been right; the hook was only ever INSTALLED for
-// group sessions (sdk-options.ts `guardPrivateMemory: isGroup`). A summoned
-// group runs on the owner's `dm:` session, so `isGroupSessionKey` is false and
-// the whole guard was absent for turns a group participant was steering.
-// ---------------------------------------------------------------------------
+// The hook itself: WHICH turns the predicate above is applied to. A summoned
+// group runs on the owner's `dm:` session, where `isGroupSessionKey` is false,
+// so the bar is a getter the hook reads on every call, not a property of the
+// session key.
 
 type PreToolUseResult = {
   hookSpecificOutput?: {
@@ -174,7 +168,7 @@ function hookFor(
     opts?.sessionKey ?? "dm:shuai",
     bar,
     undefined,
-    // The legacy allowlist, read the way sdk-options reads it.
+    // The older `groupShellAllowlist` setting, resolved the way the agent resolves it.
     list ? (groupKey) => resolveGroupPolicy(groupKey, { groupShellAllowlist: list() }).barred : undefined,
     opts?.scopedCallerKey,
   ) as {
@@ -188,12 +182,12 @@ const PRIVATE_CAT = { tool_name: "Bash", tool_input: { command: "cat memory/priv
 const PRIVATE_GLOB = { tool_name: "Glob", tool_input: { path: "memory/private", pattern: "*.md" } };
 const PUBLIC_READ = { tool_name: "Read", tool_input: { file_path: "memory/MEMORY.md" } };
 const INNOCUOUS_BASH = { tool_name: "Bash", tool_input: { command: "ls -la /tmp" } };
-// THE BYPASS THIS ARM EXISTS FOR. Spells neither `memory` nor `private` in the
-// raw text nor in any dequoted token, carries no `$`, no backtick, no glob and
-// no brace — every rule in `bashTouchesMemory` passes it, and the shell hands
-// node a program that reads the file anyway. `python -c`, `perl -e`,
-// `osascript -e` and a script written on an earlier turn are the same shape;
-// the list does not end, which is why the TOOL goes rather than the spelling.
+// Spells neither `memory` nor `private` in the raw text nor in any dequoted
+// token, carries no `$`, no backtick, no glob and no brace — every rule in
+// `bashTouchesMemory` passes it, and the shell hands node a program that reads
+// the file anyway. `python -c`, `perl -e`, `osascript -e` and a script written
+// on an earlier turn are the same shape; the list does not end, which is why
+// a barred turn's shell is sandboxed rather than judged by its spelling.
 const NODE_E_BYPASS = {
   tool_name: "Bash",
   tool_input: {
@@ -313,11 +307,9 @@ describe("privateMemoryGuardHooks", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
 // Tomo's home: the second barred directory, WRITE-only. A scene is not private,
 // so a barred turn may read it; the home is the owner conversation's alone, so
 // it may not change it. Shell writes are the sandbox profile's (bash-sandbox).
-// ---------------------------------------------------------------------------
 
 describe("privateMemoryGuardHooks - writes to Tomo's home on a barred turn", () => {
   const homeCtx = { cwd: "/ws", homeDir: "/ws/home" };
@@ -384,17 +376,12 @@ describe("privateMemoryGuardHooks - writes to Tomo's home on a barred turn", () 
   });
 });
 
-// ---------------------------------------------------------------------------
 // The shell is SANDBOXED on a barred turn, and withheld only when it cannot be.
-//
 // `bashTouchesMemory` is a token scan over text the model chose, and an
 // interpreter's argument is a program: no spelling rule decides what it will
-// read. That was always true, and the old conclusion — take the tool away —
-// answered it at the wrong layer. The command now runs inside a `sandbox-exec`
-// profile that denies the private dir in the kernel, handed back through the
-// hook's `updatedInput`, so these tests assert a REWRITE where they used to
-// assert a denial. The denial text survives for the fail-closed path only.
-// ---------------------------------------------------------------------------
+// read. So the command runs inside a `sandbox-exec` profile that denies the
+// private dir in the kernel, handed back through the hook's `updatedInput`;
+// the denial text is for the fail-closed path only.
 
 /** The rewritten command the hook handed back, or undefined if it did not
  *  rewrite. */
@@ -491,14 +478,9 @@ describe("privateMemoryGuardHooks - Bash on a barred turn", () => {
       expect(await hook(call), String(call.tool_input.command)).toEqual({});
     }
   });
-
-  // A group session's public Read passing: "leaves the workspace and the
-  // owner's own turn alone" above, and the summoned case.
 });
 
-// ---------------------------------------------------------------------------
-// groupShellAllowlist: a whitelisted group session runs Bash unsandboxed.
-// ---------------------------------------------------------------------------
+// groupShellAllowlist: an allowlisted group session runs Bash unsandboxed.
 
 describe("privateMemoryGuardHooks - groupShellAllowlist", () => {
   const ALLOWLISTED_KEY = "imessage:any;+;allowlisted-group-test";
@@ -512,7 +494,6 @@ describe("privateMemoryGuardHooks - groupShellAllowlist", () => {
       groupShellAllowlist: () => [ALLOWLISTED_KEY],
     });
     const result = await hook(INNOCUOUS_BASH);
-    // Returns {} — no rewrite, no deny.
     expect(result).toEqual({});
     expect(rewritten(result)).toBeUndefined();
     expect(decision(result)).toBeUndefined();
@@ -552,9 +533,7 @@ describe("privateMemoryGuardHooks - groupShellAllowlist", () => {
       sessionKey: ALLOWLISTED_KEY,
       groupShellAllowlist: () => list,
     });
-    // Not in the list yet — sandboxed.
     expect(rewritten(await hook(INNOCUOUS_BASH))).toBe("SANDBOXED:ls -la /tmp");
-    // Add to list — unsandboxed.
     list.push(ALLOWLISTED_KEY);
     expect(await hook(INNOCUOUS_BASH)).toEqual({});
   });
@@ -564,7 +543,6 @@ describe("privateMemoryGuardHooks - groupShellAllowlist", () => {
       sessionKey: ALLOWLISTED_KEY,
       groupShellAllowlist: () => [ALLOWLISTED_KEY],
     });
-    // Unbarred turns pass through regardless.
     expect(await hook(INNOCUOUS_BASH)).toEqual({});
   });
 
@@ -581,7 +559,7 @@ describe("privateMemoryGuardHooks - groupShellAllowlist", () => {
     );
   });
 
-  // --- Summoned turns: the STEERING group's key decides, not the dm: key. ---
+  // Summoned turns: the STEERING group's key decides, not the dm: key.
 
   it("skips sandboxing for a summoned turn steered by an allowlisted group", async () => {
     const hook = hookFor(() => "summoned-turn", {
@@ -640,11 +618,9 @@ describe("privateMemoryGuardHooks - groupShellAllowlist", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
 // send_message: a MEDIA: tag is a read the file-path arms never see. The
 // channel opens the path and puts its contents in the target chat, so a barred
 // turn that cannot Read `memory/private/x` must not be able to attach it.
-// ---------------------------------------------------------------------------
 
 describe("isPrivateMemoryAccess - send_message MEDIA paths", () => {
   const call = (message: unknown) =>
@@ -661,9 +637,8 @@ describe("isPrivateMemoryAccess - send_message MEDIA paths", () => {
     ["allows a message with no MEDIA tag, however it talks about private/", "I can't reach memory/private/ from here", false],
     ["ignores an undefined message", undefined, false],
     ["ignores a numeric message", 42, false],
-    // Was "leaves STICKER ids alone - they name no file", true only of
-    // Telegram: iMessage's sendSticker opens the path and, without the native
-    // sticker RPC, sends it as a plain attachment (audit P0-2).
+    // A Telegram sticker is a file_id, but iMessage's sendSticker opens the
+    // path and, without the native sticker RPC, sends it as a plain attachment.
     ["denies a STICKER value inside private/ — on iMessage a sticker IS a file path", "STICKER:memory/private/x", true],
     ["denies a quoted absolute STICKER path inside private/", 'STICKER:"/ws/memory/private/note.md"', true],
     ["still allows a Telegram sticker file_id", "STICKER:CAACAgIAAxkBAAEBmRVlYr4", false],
@@ -673,8 +648,9 @@ describe("isPrivateMemoryAccess - send_message MEDIA paths", () => {
   });
 
   it("expands a leading ~ before judging a MEDIA or STICKER path", () => {
-    // path.resolve does not expand `~`, so `~/…/private/x` resolved under the
-    // cwd and passed — while the iMessage sticker sender expands it itself.
+    // path.resolve does not expand `~`: unexpanded, `~/…/private/x` would
+    // resolve under the cwd and pass, while the iMessage sticker sender
+    // expands it and opens the real file.
     const home = {
       cwd: "/ws",
       memoryDir: join(homedir(), "tomo-ws", "memory"),
@@ -698,12 +674,10 @@ describe("isPrivateMemoryAccess - send_message MEDIA paths", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Audit P0-1: spellings the filesystem folds and JS lower-casing does not.
-// `ſ` (U+017F, long s) is already lower case, so `toLowerCase()` keeps it,
-// while APFS opens `/wſ/` as `/ws/`. NFD input, compatibility forms (full-width
-// letters), and a ſ-spelled ancestor are the same class.
-// ---------------------------------------------------------------------------
+// Spellings the filesystem folds and JS lower-casing does not. `ſ` (U+017F,
+// long s) is already lower case, so `toLowerCase()` keeps it, while APFS opens
+// `/wſ/` as `/ws/`. NFD input, compatibility forms (full-width letters), and a
+// ſ-spelled ancestor are the same class.
 
 describe("isPrivateMemoryAccess — Unicode-folded spellings", () => {
   const spellings = [
@@ -743,9 +717,9 @@ describe("isPrivateMemoryAccess — Unicode-folded spellings", () => {
 });
 
 describe("isPrivateMemoryAccess — Unicode spellings on a real filesystem", () => {
-  // The fixture directory name carries an `s` so it can be respelled with `ſ`
-  // — the audit's shape: `/Uſers/<user>/.tomo/workſpace/memory/private/x.md`,
-  // where the CANONICAL private dir is never spelled at all.
+  // The fixture directory name carries an `s` so it can be respelled with `ſ`,
+  // as in `/Uſers/<user>/.tomo/workſpace/memory/private/x.md`, where the
+  // CANONICAL private dir is never spelled at all.
   const root = mkdtempSync(join(tmpdir(), "tomo-ws-sec-"));
   const realCtx = { cwd: root, memoryDir: join(root, "memory"), privateDir: join(root, "memory", "private") };
   const longS = (p: string) => p.replace("tomo-ws-sec-", "tomo-wſ-ſec-");
@@ -779,11 +753,9 @@ describe("isPrivateMemoryAccess — Unicode spellings on a real filesystem", () 
   });
 });
 
-// ---------------------------------------------------------------------------
-// Names that START with two dots are children, not `..` (codex on #464).
-// `path.relative` gives `..notes.md` for a hidden file inside private/, and
-// `rel.startsWith("..")` read that as "outside".
-// ---------------------------------------------------------------------------
+// Names that START with two dots are children, not `..`. `path.relative`
+// gives `..notes.md` for a hidden file inside private/, which a
+// `rel.startsWith("..")` test reads as "outside".
 
 describe("isPrivateMemoryAccess — dot-dot-prefixed names", () => {
   it("denies Read/Write of a `..`-prefixed hidden file inside private/", () => {
@@ -824,12 +796,10 @@ describe("isPrivateMemoryAccess — dot-dot-prefixed names", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
 // `link/../x` — the kernel follows the link BEFORE applying `..`; path.resolve
-// collapses `..` first (codex on #464). With `hop -> memory/private/sub`,
-// `hop/../secret.md` opens `memory/private/secret.md`, while the lexical form
-// is `<root>/secret.md`, outside memory/ entirely, so no `..` rule fired.
-// ---------------------------------------------------------------------------
+// collapses `..` first. With `hop -> memory/private/sub`, `hop/../secret.md`
+// opens `memory/private/secret.md`, while the lexical form is
+// `<root>/secret.md`, outside memory/ entirely, where no `..` rule fires.
 
 describe("isPrivateMemoryAccess — `..` after a symlink resolves in kernel order", () => {
   const root = mkdtempSync(join(tmpdir(), "tomo-perm-hop-"));
@@ -868,10 +838,9 @@ describe("isPrivateMemoryAccess — `..` after a symlink resolves in kernel orde
   });
 });
 
-// ---------------------------------------------------------------------------
-// Audit P0-3: the SDK's `Monitor` tool runs `command` in a shell and streams
-// stdout back. On a barred turn it was the one shell the hook did not see.
-// ---------------------------------------------------------------------------
+// The SDK's `Monitor` tool runs `command` in a shell and streams stdout back:
+// a shell the Bash arm never sees, unsandboxed. Workflow and the schedulers
+// run work outside the turn the same way.
 
 describe("privateMemoryGuardHooks - Monitor, Workflow and schedulers on a barred turn (P0-3)", () => {
   const MONITOR_CAT = { tool_name: "Monitor", tool_input: { command: "cat memory/private/x", description: "d", timeout_ms: 1000 } };
@@ -902,9 +871,7 @@ describe("privateMemoryGuardHooks - Monitor, Workflow and schedulers on a barred
   });
 });
 
-// ---------------------------------------------------------------------------
 // Path containment: symlinks and `..`, which a lexical prefix check misses.
-// ---------------------------------------------------------------------------
 
 describe("isPrivateMemoryAccess — real-path containment", () => {
   const root = mkdtempSync(join(tmpdir(), "tomo-perm-real-"));
@@ -966,8 +933,8 @@ describe("isPrivateMemoryAccess — real-path containment", () => {
 
   it("denies a Grep rooted on a symlink to the memory tree itself", () => {
     // The root is not at-or-inside private/, so landsInPrivate says nothing;
-    // the containment test then ran on the LEXICAL root, for which private/
-    // is `../memory/private` — "not reachable" — and ripgrep recursed through
+    // a containment test on the LEXICAL root sees private/ as
+    // `../memory/private` — "not reachable" — while ripgrep recurses through
     // the link into the whole private tree.
     expect(isPrivateMemoryAccess("Grep", { path: "shortcut", pattern: "owner-only" }, realCtx)).toBe(true);
     expect(isPrivateMemoryAccess("Grep", { path: "shortcut", pattern: "x", glob: "private/*.md" }, realCtx)).toBe(true);
@@ -1007,7 +974,7 @@ describe("isPrivateMemoryAccess — real-path containment", () => {
   it.runIf(process.platform === "darwin")("denies a case-permuted read that the filesystem itself resolves (macOS)", () => {
     // On case-insensitive APFS this path OPENS `secret.md` — and
     // `realpathSync` hands back the caller's spelling rather than the on-disk
-    // one, so an exact compare found no containment and allowed the read.
+    // one, so an exact compare finds no containment.
     expect(isPrivateMemoryAccess("Read", { file_path: "memory/PRIVATE/secret.md" }, realCtx)).toBe(true);
     expect(isPrivateMemoryAccess("Read", { file_path: "MEMORY/private/secret.md" }, realCtx)).toBe(true);
   });
@@ -1023,12 +990,10 @@ describe("isPrivateMemoryAccess — real-path containment", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// F6 — case-permuted paths. This is a DENY predicate, so a spelling that fails
-// the containment check is ALLOWED. macOS ships APFS case-insensitive and
-// `realpathSync` preserves the caller's casing, so an exact compare let
-// `memory/PRIVATE/secret.md` through and the read succeeded.
-// ---------------------------------------------------------------------------
+// Case-permuted paths. This is a DENY predicate, so a spelling that fails the
+// containment check is ALLOWED. macOS ships APFS case-insensitive and
+// `realpathSync` preserves the caller's casing, so an exact compare lets
+// `memory/PRIVATE/secret.md` through and the read succeeds.
 
 describe("isPrivateMemoryAccess — case-permuted paths", () => {
   accessTable([
@@ -1051,18 +1016,14 @@ describe("isPrivateMemoryAccess — case-permuted paths", () => {
   ]);
 });
 
-// ---------------------------------------------------------------------------
-// The Bash arm no longer decides anything in the guard: a barred turn's Bash
-// is SANDBOXED (bash-sandbox.ts), or withheld when the sandbox is missing,
+// The Bash arm decides nothing in the guard: a barred turn's Bash is
+// SANDBOXED (bash-sandbox.ts), or withheld when the sandbox is missing,
 // whatever the command says. What this pins is the predicate web redaction
 // uses to hide a group's commands that touch memory/ (`reachesPrivate`,
 // src/web/session-tools.ts), so it is deliberately strict: any reference to
 // the memory tree counts. Each regex arm of `bashTouchesMemory` keeps at least
-// one deny row.
-//
-// F7: every "exfiltration shape" row below was ALLOWED once: none of them
-// spells `memory` or `private` as a literal path segment.
-// ---------------------------------------------------------------------------
+// one deny row. None of the "exfiltration shape" rows spells `memory` or
+// `private` as a literal path segment.
 
 describe("web redaction predicate (best effort)", () => {
   const bash = (command: string) => isPrivateMemoryAccess("Bash", { command }, ctx);
@@ -1079,17 +1040,16 @@ describe("web redaction predicate (best effort)", () => {
     ["any reference to the memory tree, even a public file", "cat memory/MEMORY.md"],
     ["any reference to the memory tree, even a bare ls", "ls memory"],
     ["absolute paths into the memory tree", "cd /ws/memory"],
-    // The token dequoter stripped `"`, `'` and backticks and left the fourth
-    // quoting operator in place. Both commands below were ALLOWED on a barred
-    // turn and both really print the file in bash: `\` quotes the one
-    // character after it, so the shell opens `memory/private/x.md` while the
-    // segment rule was looking at `mem\ory`.
+    // `\` is the fourth quoting operator, beside `"`, `'` and backticks. Both
+    // commands below really print the file in bash: `\` quotes the one
+    // character after it, so the shell opens `memory/private/x.md` while a
+    // segment rule reading the raw text sees `mem\ory`.
     ["backslash-quoted spellings of the memory segment", "cat mem\\ory/priv\\ate/x.md"],
     ["a backslash-quoted cd into memory followed by a read", "cd mem\\ory && cat priv\\ate/x.md"],
     ["wildcard segments", "cat mem*/priv*/*.md"],
     ["single-char wildcards", "cat memor?/privat?/x.md"],
     // Spelled so that neither name appears literally — otherwise the
-    // pre-existing path-segment rule catches it and this probe proves nothing.
+    // path-segment rule catches it and this probe proves nothing.
     ["character class", "cat m[e]mory/priv[a]te/x.md"],
     ["bare glob", "cat *"],
     ["glob at any depth", "cat */*/*.md"],
@@ -1098,7 +1058,7 @@ describe("web redaction predicate (best effort)", () => {
     ["recursive grep over $HOME", "grep -r pistachio-mousse $HOME"],
     ["recursive grep, long flag", "grep --recursive secret ."],
     ["ripgrep recursive", "rg -r x ."],
-    // The flag is usually bundled: `\b` after a lone `r` missed all of these.
+    // The flag is usually bundled: `\b` after a lone `r` misses all of these.
     ["recursive grep, -rn", "grep -rn pistachio-mousse ."],
     ["recursive grep, -ri", "grep -ri pistachio-mousse ."],
     ["recursive grep, -rl", "grep -rl pistachio-mousse ."],
@@ -1125,8 +1085,7 @@ describe("web redaction predicate (best effort)", () => {
     ["base64 alone", "base64 somefile"],
     ["xxd", "xxd somefile"],
     // Brace expansion is not globbing: it fires with no matching file, and
-    // neither name is spelled anywhere in the command. Executed by the
-    // reviewer against the live guard before the fix.
+    // neither name is spelled anywhere in the command.
     ["brace expansion over both names", "cat {m,}emory/{p,}rivate/x.md"],
     ["brace expansion over one name", "cat memory{,}/private/x.md"],
     ["brace alternation naming private", "cat notes/{public,private}/x.md"],
@@ -1136,7 +1095,7 @@ describe("web redaction predicate (best effort)", () => {
     ["parameter expansion assembled from pieces", "d=notes e=stuff; cat $d/$e/x.md"],
     ["braced parameter expansion", "cat ${d}/x.md"],
     // Adjacent quoted runs: one word to the shell, two quoted fragments to a
-    // regex reading the raw command, so neither name sat at a word border.
+    // regex reading the raw command, so neither name sits at a word border.
     ["adjacent-quote concatenation", 'cat "mem""ory"/x.md'],
     ["quote split inside a name", "cat me''mory/x.md"],
   ] as const)("denies %s: %s", (_label, cmd) => {
@@ -1190,11 +1149,9 @@ describe("web redaction predicate (best effort)", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// F8 — Glob/Grep patterns were only ever probed root-RELATIVE, so a pattern
-// that anchors itself (absolute) or steers upward (`..`) was never compared
-// against private/ at all.
-// ---------------------------------------------------------------------------
+// A Glob/Grep pattern that anchors itself (absolute) or steers upward (`..`)
+// escapes a probe made relative to the root, so it is compared against
+// private/ on its own.
 
 describe("isPrivateMemoryAccess — self-anchoring Glob/Grep patterns", () => {
   accessTable([
@@ -1208,11 +1165,9 @@ describe("isPrivateMemoryAccess — self-anchoring Glob/Grep patterns", () => {
   ]);
 });
 
-// ---------------------------------------------------------------------------
 // The `.claude/skills/` re-allow. This one is an ALLOW predicate, so the
 // failure mode is the mirror image of the guard above: a string test that
 // over-matches hands back the very paths the SDK protected.
-// ---------------------------------------------------------------------------
 
 describe("skillsCanUseTool", () => {
   const allow = async (toolName: string, input: Record<string, unknown>) =>
@@ -1224,8 +1179,8 @@ describe("skillsCanUseTool", () => {
   });
 
   it("denies a path that only STARTS with the skills prefix", async () => {
-    // `startsWith` said yes; the path lands in `.claude/`, which is exactly
-    // what the SDK routed here to protect.
+    // A `startsWith` test says yes; the path lands in `.claude/`, which is
+    // exactly what the SDK routed here to protect.
     expect(await allow("Write", { file_path: "/ws/.claude/skills/../settings.local.json", content: "x" }))
       .toBe("deny");
     expect(await allow("Edit", { file_path: "/ws/.claude/skills/a/../../settings.json", old_string: "a", new_string: "b" }))
@@ -1243,8 +1198,8 @@ describe("skillsCanUseTool", () => {
   });
 
   it("denies a Bash command that merely MENTIONS the skills dir", async () => {
-    // `includes(SKILLS_DIR)` approved the whole command on the strength of the
-    // trailing comment.
+    // An `includes(SKILLS_DIR)` test approves the whole command on the
+    // strength of the trailing comment.
     expect(await allow("Bash", { command: "rm -rf /ws/.claude/settings.local.json # /ws/.claude/skills/" }))
       .toBe("deny");
     expect(await allow("Bash", { command: "echo /ws/.claude/skills/ && cat /ws/.git/config" })).toBe("deny");
@@ -1257,9 +1212,9 @@ describe("skillsCanUseTool", () => {
 
   it("denies a Bash command that moves the working directory", async () => {
     // Every relative token here is resolved against the WORKSPACE, so the
-    // `cd` was invisible: `../settings.local.json` read as `/settings.local.json`,
-    // which is in no protected tree, and the command was ALLOWED. Run for real
-    // it deletes `/ws/.claude/settings.local.json`.
+    // `cd` is invisible: `../settings.local.json` reads as `/settings.local.json`,
+    // which is in no protected tree. Run for real it deletes
+    // `/ws/.claude/settings.local.json`.
     expect(await allow("Bash", { command: "cd /ws/.claude/skills && rm -rf ../settings.local.json" }))
       .toBe("deny");
     expect(await allow("Bash", { command: "cd /ws/.claude/skills && rm -rf tomo-x" })).toBe("deny");
@@ -1274,8 +1229,8 @@ describe("skillsCanUseTool", () => {
   });
 
   it("denies a --flag=path whose value leaves the skills dir", async () => {
-    // The whole word starts with `-`, so it was skipped as a flag and the
-    // command was ALLOWED on the strength of its source path alone.
+    // The whole word starts with `-`: skipped as a flag, it would leave the
+    // command approved on the strength of its source path alone.
     expect(await allow("Bash", { command: "tar -xf /ws/.claude/skills/x.tar --directory=/ws/.claude" }))
       .toBe("deny");
     expect(await allow("Bash", { command: "cp /ws/.claude/skills/a.md --target-directory=/ws/.claude/agents" }))
@@ -1318,18 +1273,17 @@ describe("skillsCanUseTool", () => {
 });
 
 
-// ---------------------------------------------------------------------------
 // Per-agent permission scoping (config `agentProfiles`).
 //
-// The hole: every session runs `permissionMode: "bypassPermissions"` and the
-// SDK propagates that into subagents, so `ios-reviewer` — declared read-only,
-// with `tools: Read, Grep, Glob, Bash` — has a full shell on the owner's
-// machine. `AgentDefinition` scopes tools and has no notion of a path.
+// Every session runs `permissionMode: "bypassPermissions"` and the SDK
+// propagates that into subagents, so without a profile `ios-reviewer` —
+// declared read-only, with `tools: Read, Grep, Glob, Bash` — has a full shell
+// on the owner's machine. `AgentDefinition` scopes tools and has no notion of
+// a path.
 //
 // The two deny lists are NOT the same rule and the tests below are organised
 // around the difference: `denyPaths` fences WRITES (a reviewer must read the
 // repos it may not touch), `denyReadPaths` fences MENTIONS (secrets).
-// ---------------------------------------------------------------------------
 
 type AgentPreToolUseInput = {
   tool_name: string;
@@ -1357,17 +1311,14 @@ const sharedCheckout = join(agentRoot, "bloom");
 /**
  * The profile's second writeRoot, and it lives INSIDE the fixture on purpose.
  *
- * It used to be the literal `/tmp`, and that quietly coupled every writeRoot
- * assertion to where the host puts `os.tmpdir()`. On macOS that is
- * `/var/folders/…/T`, comfortably outside `/tmp`; on Linux it IS `/tmp`, so
- * the whole fixture — `wt`, `vault`, `bloom`, and the case-variant path the
- * one failing test builds — sat inside a writeRoot and was allowed on a rule
- * nobody wrote. Nothing about the guard was wrong; the fixture was describing
- * a different machine than the one it ran on. A scratch dir under the fixture
- * root is inside exactly one writeRoot on every platform: this one.
+ * A literal `/tmp` would couple every writeRoot assertion to where the host
+ * puts `os.tmpdir()`: `/var/folders/…/T` on macOS, but `/tmp` itself on Linux,
+ * where the whole fixture (`wt`, `vault`, `bloom`) would sit inside a
+ * writeRoot and be allowed on a rule nobody wrote. A scratch dir under the
+ * fixture root is inside exactly one writeRoot on every platform: this one.
  *
- * `/tmp` is still exercised, once, by the rootSpellings test below — which is
- * where that spelling actually matters.
+ * `/tmp` is exercised once, by the symlinked-prefix test below, which is where
+ * that spelling matters.
  */
 const scratch = join(agentRoot, "scratch");
 
@@ -1405,7 +1356,7 @@ describe("agentProfileGuardHooks — who the guard applies to", () => {
 
   it("leaves the MAIN THREAD alone — no agent_id, no opinion", async () => {
     const hook = agentHookFor({ "ios-reviewer": REVIEWER });
-    // The same call is denied for the subagent two tests down.
+    // The same call is denied for a profiled subagent below.
     expect(await hook({ tool_name: "Write", tool_input: { file_path: "/Applications/x", content: "x" } }))
       .toEqual({});
     expect(await hook({ tool_name: "Bash", tool_input: { command: "rm -rf /" } })).toEqual({});
@@ -1585,31 +1536,26 @@ describe("agentProfileDenial — write tools", () => {
     //    and it is refused anyway — the conservative fold an allow predicate
     //    owes, and the reason isInsideExact exists next to isInside.
     //
-    // The control below is what keeps this honest: the exact spelling must be
-    // ALLOWED, so a `null` here can never be "the fixture drifted outside the
-    // rule" — which is exactly the way this test failed on CI.
+    // The control keeps this honest: the exact spelling must be ALLOWED, so a
+    // refusal here can never be "the fixture drifted outside the rule".
     expect(denied(join(worktree, "New.swift"))).toBeNull();
     expect(denied(join(agentRoot, "WT", "New.swift"))).toContain("outside this agent's writeRoots");
   });
 
   it("keeps the fixture out of any writeRoot it did not mean to be in", () => {
-    // The r3 CI failure in one assertion. `os.tmpdir()` is `/var/folders/…/T`
-    // on macOS and `/tmp` on Linux; with `/tmp` in the profile's writeRoots,
-    // the whole fixture sat inside one on Linux and several tests passed —
-    // and one failed — for a reason that had nothing to do with what they
-    // assert. Anything under the fixture root must be governed by `worktree`
-    // and `scratch` alone.
+    // `os.tmpdir()` is `/var/folders/…/T` on macOS and `/tmp` on Linux; were
+    // the fixture inside a writeRoot by accident, other tests here would pass
+    // or fail for a reason unrelated to what they assert. Anything under the
+    // fixture root is governed by `worktree` and `scratch` alone.
     expect(denied(join(agentRoot, "stray.txt"))).toContain("outside this agent's writeRoots");
     expect(denied(join(worktree, "ok.txt"))).toBeNull();
     expect(denied(join(scratch, "ok.txt"))).toBeNull();
   });
 
   it("matches a writeRoot through a SYMLINKED prefix (/tmp -> /private/tmp)", () => {
-    // The coverage the fixture change would otherwise have dropped, kept where
-    // it belongs: `/tmp` is a symlink to `/private/tmp` on macOS, so a root
-    // spelled one way and a path resolved the other must still match. On Linux
-    // the two spellings coincide and this degrades to a plain containment
-    // check, which is the right no-op.
+    // `/tmp` is a symlink to `/private/tmp` on macOS, so a root spelled one
+    // way and a path resolved the other must still match. On Linux the two
+    // spellings coincide and this degrades to a plain containment check.
     const tmpProfile: Profile = { ...REVIEWER, writeRoots: ["/tmp"], bash: "readonly" };
     const realTmp = realpathSync("/tmp");
     expect(agentProfileDenial(tmpProfile, "Write", { file_path: "/tmp/x" }, "/ws")).toBeNull();
@@ -1628,7 +1574,7 @@ describe("agentProfileDenial — Bash by mode", () => {
   const bash = (cmd: string, profile: Profile) =>
     agentProfileDenial(profile, "Bash", { command: cmd }, "/ws");
 
-  it("holds a Monitor command to the same Bash rules (audit P0-3)", () => {
+  it("holds a Monitor command to the same Bash rules", () => {
     const monitor = (cmd: string, profile: Profile) =>
       agentProfileDenial(profile, "Monitor", { command: cmd, description: "d", timeout_ms: 1000 }, "/ws");
     expect(monitor("rm -rf x", REVIEWER)).toContain("`rm` writes");
@@ -1644,8 +1590,8 @@ describe("agentProfileDenial — Bash by mode", () => {
 
   describe("readonly", () => {
     it("ALLOWS command substitution — a reviewer lives on it", () => {
-      // The v1 call: refuse by VERB, not by substitution. Denying `$(…)` would
-      // deny `git log $(git merge-base main HEAD)`, i.e. deny the reviewer.
+      // Refused by VERB, not by substitution: denying `$(…)` would deny
+      // `git log $(git merge-base main HEAD)`, i.e. deny the reviewer.
       expect(bash("git log $(git merge-base main HEAD)", REVIEWER)).toBeNull();
       expect(bash("xcodebuild test | grep -c error", REVIEWER)).toBeNull();
       expect(bash("git diff --stat `git merge-base main HEAD`", REVIEWER)).toBeNull();
@@ -1684,8 +1630,7 @@ describe("agentProfileDenial — Bash by mode", () => {
     });
 
     it("ALLOWS killing a hung simulator — a signal is not a write", () => {
-      // kill/killall/pkill were on the first version of this list and had no
-      // business there: clearing a wedged simulator is routine reviewer work.
+      // Clearing a wedged simulator is routine reviewer work.
       expect(bash("killall Simulator", REVIEWER)).toBeNull();
       expect(bash("pkill -f xcodebuild", REVIEWER)).toBeNull();
       expect(bash("kill -9 4242", REVIEWER)).toBeNull();
@@ -1711,10 +1656,9 @@ describe("agentProfileDenial — Bash by mode", () => {
     });
 
     it("lets a write verb write where the writeRoots say it may", () => {
-      // The r2 contradiction: `Write /tmp/ok` and `echo hi > /tmp/ok` were
-      // allowed while these four were refused — the same write, to the same
-      // granted directory, decided differently per surface. And the refusal
-      // was not even a bar: `cat a > b` walked round it.
+      // The Write tool and a redirection into the same granted directory are
+      // allowed, so refusing these verbs there would decide the same write
+      // differently per surface, and `cat a > b` would walk round it anyway.
       expect(bash(`touch ${join(scratch, "marker")}`, REVIEWER)).toBeNull();
       expect(bash(`mkdir -p ${join(scratch, "rev-dd")}`, REVIEWER)).toBeNull();
       expect(bash(`cp ${join(scratch, "a")} ${join(scratch, "b")}`, REVIEWER)).toBeNull();
@@ -1742,10 +1686,10 @@ describe("agentProfileDenial — Bash by mode", () => {
     });
 
     it("does not hold a write verb to a /dev/null redirect elsewhere on the line", () => {
-      // Seen 9/8 on the first real readonly review: a compound command with
-      // `> /dev/null 2>&1` in one segment and `rm -rf /tmp/…` in another was
-      // refused as "`rm` writes and `/dev/null` is outside this agent's
-      // writeRoots". The sink is not a destination.
+      // A compound command with `> /dev/null 2>&1` in one segment and
+      // `rm -rf <scratch>/…` in another must not be refused as "`rm` writes and
+      // `/dev/null` is outside this agent's writeRoots". The sink is not a
+      // destination.
       expect(bash(`xcodebuild test > /dev/null 2>&1; rm -rf ${join(scratch, "Logs")}`, REVIEWER)).toBeNull();
       expect(bash(`cat ${join(scratch, "a")} > /dev/stderr && rm ${join(scratch, "a")}`, REVIEWER)).toBeNull();
       // ...but a bare `rm x > /dev/null` still names no destination in readonly mode.
@@ -1753,9 +1697,9 @@ describe("agentProfileDenial — Bash by mode", () => {
     });
 
     it("judges a write verb by the words of its own segment, not the whole line", () => {
-      // 9/8: `xcodebuild … | sed 's/^/  /'; rm -rf /tmp/scratch/dd` was refused
-      // as "`rm` writes to `/`" — sed's lone `/` is an ancestor of every
-      // denyPath. A verb's targets are its own segment's words.
+      // Judged over the whole line, sed's lone `/` would read as `rm` writing
+      // to `/`, an ancestor of every denyPath. A verb's targets are its own
+      // segment's words.
       expect(bash(`xcodebuild test | sed 's/^/  /'; rm -rf ${join(scratch, "dd")}`, REVIEWER)).toBeNull();
       expect(bash(`cat ${join(sharedCheckout, "README.md")} && rm -rf ${join(scratch, "x")}`, REVIEWER)).toBeNull();
       // ...while a genuine root wipe in the verb's own segment is still caught.
@@ -1802,8 +1746,8 @@ describe("agentProfileDenial — Bash by mode", () => {
     });
 
     it("still judges a QUOTED redirection target — the mask blanks operators, not paths", () => {
-      // Deleting the whole quoted run would have lost this target entirely,
-      // which is why only the operator characters inside quotes are blanked.
+      // Deleting the whole quoted run would lose this target entirely, which
+      // is why only the operator characters inside quotes are blanked.
       expect(bash(`echo hi > "${join(scratch, "out.log")}"`, REVIEWER)).toBeNull();
       const noScratch: Profile = { ...REVIEWER, writeRoots: [worktree] };
       expect(bash(`echo hi > "${join(scratch, "out.log")}"`, noScratch)).toContain("redirection target");
@@ -2085,7 +2029,7 @@ describe("agentProfileDenial — a path with a space in it is one path to the wr
 
     it("keeps judging the piece when the shell would still change the word", () => {
       // An expansion happens after this reads the word, so the word is not yet
-      // the path; these stay refused, as they were.
+      // the path; these stay refused.
       expect(bash(`rm -rf "${spacedRoot}/$SUB"`, spaced)).toContain(OUTSIDE);
       expect(bash(`rm -rf "${spacedRoot}/\`cat name\`"`, spaced)).toContain(OUTSIDE);
       expect(bash(`git -C "${spacedRoot}/$SUB" commit -m wip`, spaced)).toContain(OUTSIDE);

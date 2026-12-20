@@ -9,11 +9,9 @@ import * as fsUtils from "../src/fs-utils.js";
 import { TranscriptFiles } from "../src/sessions/transcript-files.js";
 import { makeSessionStore } from "./helpers/session-store-fixtures.js";
 
-// ---------------------------------------------------------------------------
 // Pending notes as rows in tomo.db (src/sessions/pending-notes-store.ts):
 // the one-time import of _pending_notes.json, per-session writes, re-keys,
 // rollback of a write that fails half-way, and a damaged database.
-// ---------------------------------------------------------------------------
 
 const ROOT = mkdtempSync(join(tmpdir(), "tomo-pending-db-"));
 afterAll(() => rmSync(ROOT, { recursive: true, force: true }));
@@ -134,7 +132,7 @@ describe("importing _pending_notes.json", () => {
     const told: string[] = [];
     store.onPendingNotesQuarantined = (aside) => told.push(aside);
 
-    // Main read it as empty, and this write replaced every session's notes.
+    // Were the file read as empty, this write would replace every session's notes.
     store.setPendingNotes("telegram:-987", ["new"]);
     expect(store.getPendingNotes("telegram:-987")).toEqual(["new"]);
     const asides = asidesIn(dir);
@@ -469,7 +467,7 @@ describe("the rollback export (t-67: the mark commits before the file is written
 });
 
 describe("one row per note", () => {
-  it("a write for one session never touches another's (#649)", () => {
+  it("a write for one session never touches another's", () => {
     const dir = freshDir();
     const store = makeSessionStore(dir);
     store.setPendingNotes("dm:alice", ["a1"]);
@@ -518,7 +516,7 @@ describe("re-keying a session", () => {
   function linked(dir: string) {
     const store = makeSessionStore(dir);
     store.setSdkSessionId("telegram:111", "session-old");
-    store.append("telegram:111", { role: "user", content: "before", timestamp: Date.now() });
+    store.append("telegram:111", { role: "user", content: "before", channel: "telegram", timestamp: Date.now() });
     return store;
   }
 
@@ -568,7 +566,7 @@ describe("re-keying a session", () => {
     expect(fresh.getEntry("telegram:111")?.sdkSessionId).toBe("session-old");
     expect(fresh.getEntry("dm:alice")).toBeUndefined();
     // Nothing moved: the old key's history is where it was.
-    expect(fresh.loadTranscript("telegram:111").map((m) => m.content)).toEqual(["before"]);
+    expect(fresh.get("telegram:111").messages.map((m) => m.content)).toEqual(["before"]);
   });
 
   it("is refused before anything moves when the database cannot be opened", () => {
@@ -581,7 +579,7 @@ describe("re-keying a session", () => {
     const fresh = makeSessionStore(dir);
     expect(fresh.getEntry("telegram:111")?.sdkSessionId).toBe("session-old");
     expect(fresh.getEntry("dm:alice")).toBeUndefined();
-    expect(fresh.loadTranscript("telegram:111").map((m) => m.content)).toEqual(["before"]);
+    expect(fresh.get("telegram:111").messages.map((m) => m.content)).toEqual(["before"]);
   });
 });
 

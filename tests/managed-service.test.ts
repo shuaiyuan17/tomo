@@ -17,6 +17,8 @@ import { buildTaskSelfTools } from "../src/mcp/subsession-tools.js";
 import { buildTaskOwnerTools } from "../src/mcp/subsession-tools.js";
 import { FakeManagedApi, type FakeSession } from "./helpers/fake-managed-api.js";
 import type { ManagedEvent } from "../src/agent/managed/api.js";
+import type { SubsessionServiceDeps } from "../src/agent/subsessions/service-types.js";
+import type { RuntimeToolResult } from "../src/runtime/types.js";
 
 let dir = "";
 beforeEach(() => { dir = mkdtempSync(join(tmpdir(), "tomo-managed-svc-")); });
@@ -27,6 +29,8 @@ interface H {
   store: SubsessionStore;
   api: FakeManagedApi;
   backend: ManagedBackend;
+  /** The service's deps, by reference: a test may swap one. */
+  deps: SubsessionServiceDeps;
   notes: Map<string, string[]>;
   notices: string[];
   localTurns: string[];
@@ -51,7 +55,7 @@ function harness(opts: { api?: FakeManagedApi; store?: SubsessionStore; cfg?: Pa
     quietMs: 2_000,
     reconnectDelayMs: 1,
   });
-  h.service = new SubsessionService({
+  h.deps = {
     store,
     config: () => ({ ...DEFAULT_SUBSESSIONS, enabled: true, ...opts.cfg }),
     runTaskTurn: async (key) => { h.localTurns.push(key); return { ok: true }; },
@@ -82,17 +86,32 @@ function harness(opts: { api?: FakeManagedApi; store?: SubsessionStore; cfg?: Pa
     managedBackend: () => (h.enabled ? h.backend : undefined),
     managedLimits: () => (h.enabled ? { budgetCents: 500 } : undefined),
     managedCleanup: () => h.backend,
-  });
+  };
+  h.service = new SubsessionService(h.deps);
   return h;
 }
+
+/** As the agent, call a custom tool; returns the event's id. */
+function emitToolUse(api: FakeManagedApi, sessionId: string, name: string, input: unknown): string {
+  const event = api.emit(sessionId, { type: "agent.custom_tool_use", name, input });
+  if (event.type !== "agent.custom_tool_use") throw new Error(`emitted ${event.type}`);
+  return event.id;
+}
+
+/** The text of a tool result's first block. */
+const firstText = (result: RuntimeToolResult): string => {
+  const block = result.content[0];
+  if (block?.type !== "text") throw new Error("the result has no text block first");
+  return block.text;
+};
 
 /** The agent: on its start message, plan, then finish with a report. */
 function finishingAgent(report: string) {
   return (api: FakeManagedApi, s: FakeSession, sent: ManagedEvent) => {
     if (sent.type === "user.message") {
       api.emit(s.id, { type: "session.status_running" });
-      const plan = api.emit(s.id, { type: "agent.custom_tool_use", name: "task_plan", input: { steps: [{ step: "Read the README", status: "in_progress" }] } });
-      api.emit(s.id, { type: "session.status_idle", stop_reason: { type: "requires_action", event_ids: [plan.id] } });
+      const plan = emitToolUse(api, s.id, "task_plan", { steps: [{ step: "Read the README", status: "in_progress" }] });
+      api.emit(s.id, { type: "session.status_idle", stop_reason: { type: "requires_action", event_ids: [plan] } });
     } else if (sent.type === "user.custom_tool_result") {
       const answered = (sent as { custom_tool_use_id: string }).custom_tool_use_id;
       const finished = s.events.some((e) => e.type === "agent.custom_tool_use" && e.name === "task_finish" && e.id === answered);
@@ -100,8 +119,8 @@ function finishingAgent(report: string) {
       if (finished) {
         api.emit(s.id, { type: "session.status_idle", stop_reason: { type: "end_turn" } });
       } else {
-        const fin = api.emit(s.id, { type: "agent.custom_tool_use", name: "task_finish", input: { report } });
-        api.emit(s.id, { type: "session.status_idle", stop_reason: { type: "requires_action", event_ids: [fin.id] } });
+        const fin = emitToolUse(api, s.id, "task_finish", { report });
+        api.emit(s.id, { type: "session.status_idle", stop_reason: { type: "requires_action", event_ids: [fin] } });
       }
     }
   };
@@ -131,7 +150,7 @@ describe("cloud tasks: spawn", () => {
     expect(h.service.spawn("telegram:-100271", { title: "t", brief: "b", backend: "managed" }))
       .toMatchObject({ ok: false, error: expect.stringContaining("owner's own conversation") });
     expect(h.store.list()).toHaveLength(0);
-    (h.service as unknown as { deps: { ownerEquivalentScope(k: string): boolean } }).deps.ownerEquivalentScope = (k) => k === "telegram:-100271";
+    h.deps.ownerEquivalentScope = (k) => k === "telegram:-100271";
     expect(h.service.spawn("telegram:-100271", { title: "t", brief: "b", backend: "managed" })).toMatchObject({ ok: true });
   });
 
@@ -144,13 +163,13 @@ describe("cloud tasks: spawn", () => {
       .find((t) => t.name === "task_spawn")!;
     const call = (args: Record<string, unknown>) => spawnTool.handler({ title: "t", brief: "b", ...args } as never, {});
     // No message of theirs in the turn: nothing in the code holds it back (the rule is a convention).
-    expect((await call({ backend: "managed" })).content[0].text).toContain("no Anthropic API key");
-    expect((await call({ budget_usd: 1 })).content[0].text).toContain("only for backend");
+    expect(firstText(await call({ backend: "managed" }))).toContain("no Anthropic API key");
+    expect(firstText(await call({ budget_usd: 1 }))).toContain("only for backend");
     ready = undefined;
     h.api.script = finishingAgent("done");
     const ok = await call({ backend: "managed", budget_usd: 1 });
     expect(ok.isError).toBeFalsy();
-    expect(ok.content[0].text).toContain("spend cap of $1.00");
+    expect(firstText(ok)).toContain("spend cap of $1.00");
     expect(h.store.get("s1")).toMatchObject({ backend: "managed", remote: { budgetCents: 100 } });
   });
 });
@@ -205,11 +224,11 @@ describe("cloud tasks: what it says and is told", () => {
     expect(h.service.relay("s1", "see their message", [{ text: token, at: Date.now(), channel: "telegram" }])).toMatchObject({ ok: false, kept: "secret" });
     expect(h.store.get("s1")).toEqual(before);
     const tool = buildTaskOwnerTools({ service: () => h.service, scope: () => "dm:owner" }).find((t) => t.name === "task_message")!;
-    const told = (await tool.handler({ id: "s1", text: token } as never, {})).content[0].text;
+    const told = firstText(await tool.handler({ id: "s1", text: token } as never, {}));
     expect(told).toContain("Take it out and send it again");
     expect(told).not.toContain("Wait for it to catch up");
     // Nor anything while the stored credentials are not known (it can't be checked for them).
-    const deps = (h.service as unknown as { deps: { managedSecretsKnown?: () => boolean } }).deps;
+    const deps = h.deps;
     deps.managedSecretsKnown = () => false;
     expect(h.service.ownerMessage("dm:owner", "s1", "plain words")).toEqual({ ok: false, reason: "unchecked" });
     expect(h.service.relay("s1", "plain words")).toMatchObject({ ok: false, kept: "unchecked" });
@@ -368,7 +387,7 @@ describe("cloud tasks: a run", () => {
   it("a cap notice that could not be sent: the owner's next word gets the notice, and the one after raises the cap", async () => {
     const h = harness();
     const reach = runsToTheCap(h);
-    const deps = (h.service as unknown as { deps: { noticeToScope: (to: string, text: string) => Promise<void> } }).deps;
+    const deps = h.deps;
     const send = deps.noticeToScope;
     deps.noticeToScope = async () => { deps.noticeToScope = send; throw new Error("offline"); };
     h.service.start();
@@ -393,8 +412,8 @@ describe("cloud tasks: a run", () => {
     h.api.script = (api, s, sent) => {
       if (s.budgetCents === 500 && sent.type === "user.message") {
         api.emit(s.id, { type: "session.status_running" });
-        const ask = api.emit(s.id, { type: "agent.custom_tool_use", name: "task_ask", input: { question: "A or B?" } });
-        api.emit(s.id, { type: "session.status_idle", stop_reason: { type: "requires_action", event_ids: [ask.id] } });
+        const ask = emitToolUse(api, s.id, "task_ask", { question: "A or B?" });
+        api.emit(s.id, { type: "session.status_idle", stop_reason: { type: "requires_action", event_ids: [ask] } });
       } else if (s.budgetCents === 500 && sent.type === "user.custom_tool_result") {
         api.emit(s.id, { type: "session.status_running" });
         reach();
@@ -519,7 +538,7 @@ describe("cloud tasks: a run", () => {
   it("refuses a cloud spawn while the credential list is not loaded (the brief can't be checked for them)", () => {
     const h = harness();
     h.service.start();
-    (h.service as unknown as { deps: { managedSecretsKnown: () => boolean } }).deps.managedSecretsKnown = () => false;
+    h.deps.managedSecretsKnown = () => false;
     expect(h.service.spawn("dm:owner", { title: "t", brief: "b", backend: "managed" })).toMatchObject({ ok: false, error: expect.stringContaining("can't check the text against the credentials") });
   });
 
@@ -539,8 +558,8 @@ describe("cloud tasks: a run", () => {
     second.service.start();
     // The remote turn goes on: it calls task_finish, which the new process answers.
     const sessionId = store.get("s1")!.remote!.sessionId!;
-    const fin = api.emit(sessionId, { type: "agent.custom_tool_use", name: "task_finish", input: { report: "finished while Tomo was away" } });
-    api.emit(sessionId, { type: "session.status_idle", stop_reason: { type: "requires_action", event_ids: [fin.id] } });
+    const fin = emitToolUse(api, sessionId, "task_finish", { report: "finished while Tomo was away" });
+    api.emit(sessionId, { type: "session.status_idle", stop_reason: { type: "requires_action", event_ids: [fin] } });
     await vi.waitFor(() => expect(second.store.get("s1")?.status).toBe("finished"), { timeout: 3_000 });
     expect(second.store.get("s1")?.report).toBe("finished while Tomo was away");
     // Only the first life's start message ever went out.

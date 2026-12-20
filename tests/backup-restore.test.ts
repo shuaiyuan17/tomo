@@ -4,26 +4,25 @@ import type { RestoreLeg } from "../src/cli/backup-restore.js";
 import { runBackupCommand, type BackupRun } from "./helpers/backup-cli.js";
 
 /**
- * `tomo backup restore`: the argument guard, the staged restore (issue #312,
- * finding 4), and the checks that a backup cannot be swapped or redirected
- * between validation and copy.
+ * `tomo backup restore`: the argument guard, the staged restore, and the
+ * checks that a backup cannot be swapped or redirected between validation and
+ * copy.
  *
  * Two layers: unit tests of `restoreLegsStaged`, which owns the staging and
- * the rollback, and end-to-end runs of the real `tomo backup restore` action —
- * with a copy that fails part-way (the ENOSPC case the finding describes),
- * with hostile arguments, and with a backup that changes under the prompt.
- * The injectable `node:fs` below is inert unless a test arms it, so the
- * end-to-end cases that need no failure run against the real filesystem.
+ * the rollback, and end-to-end runs of the real `tomo backup restore` action:
+ * with a copy that fails part-way (ENOSPC), with hostile arguments, and with a
+ * backup that changes under the prompt. The injectable `node:fs` below is
+ * inert unless a test arms it, so the end-to-end cases that need no failure
+ * run against the real filesystem.
  *
- * HERMETIC UNDER ANY VERSION OF THE CODE. `HOME` is redirected to a temp
- * directory in a hoisted block, i.e. before any module of the system under
- * test is imported and therefore before `BACKUPS_DIR` (`join(homedir(),
- * "Backups", "tomo")`, resolved at module load) can be computed; `node:os`'s
- * `homedir()`, `src/config.js` and the daemon PID path are all mocked to the
- * same temp tree. Isolation therefore does not depend on the code under test
- * honouring any argument — which matters precisely because these tests are
- * also run against the OLD code to prove they fail there. Nothing here can
- * touch the real `~/Backups/tomo`, `~/.tomo`, or a running daemon.
+ * Hermetic whatever the code under test does. `HOME` is redirected to a temp
+ * directory in a hoisted block, before any module of the system under test is
+ * imported and therefore before `BACKUPS_DIR` (`join(homedir(), "Backups",
+ * "tomo")`, resolved at module load) can be computed; `node:os`'s `homedir()`,
+ * `src/config.js` and the daemon PID path are all mocked to the same temp
+ * tree. Isolation does not depend on the code under test honouring any
+ * argument, so even a broken restore cannot touch the real `~/Backups/tomo`,
+ * `~/.tomo`, or a running daemon.
  */
 const paths = vi.hoisted(() => {
   const home = `/tmp/tomo-restore-staging-${process.pid}`;
@@ -78,9 +77,8 @@ vi.mock("../src/runtime-paths.js", () => ({
 }));
 
 // The only way to provoke a mid-copy failure deterministically. Matches on the
-// SOURCE path, which is the same on both the old code (which copies straight
-// onto the live destination) and the new one (which copies into a sibling), so
-// the end-to-end test is a fair comparison between them.
+// source path, which does not depend on where the copy goes (straight onto the
+// live destination, or into a sibling to swap in).
 vi.mock("node:fs", async (orig) => {
   const actual = await orig<typeof import("node:fs")>();
   return {
@@ -158,10 +156,6 @@ function resetInjections(): void {
   paths.failLstatWhenPathEndsWith = null;
 }
 
-// --------------------------------------------------------------------------
-// restoreLegsStaged
-// --------------------------------------------------------------------------
-
 /** Two source trees and two live trees, each with a distinguishable marker. */
 function unitFixture(): { legs: RestoreLeg[]; live: string[] } {
   const src = join(paths.unit, "backup");
@@ -203,8 +197,8 @@ describe("restoreLegsStaged", () => {
   });
 
   it("leaves the live data intact when the SECOND leg fails to copy", () => {
-    // The finding's scenario: a 2.8 GB backup onto a disk with 1 GB free. The
-    // old code had already deleted the live tree by this point.
+    // A copy that fails part-way, as a 2.8 GB backup onto a disk with 1 GB
+    // free would.
     const { legs, live } = unitFixture();
     const copied: string[] = [];
 
@@ -271,9 +265,9 @@ describe("restoreLegsStaged", () => {
 
   it("never leaves a destination absent when the rollback itself fails", () => {
     // The correlated failure: whatever broke the swap (a volume remounted
-    // read-only, EIO) also breaks putting the original back. The earlier
-    // version stopped after moving the restored tree aside, leaving the live
-    // path ABSENT while the caller printed "nothing was replaced".
+    // read-only, EIO) also breaks putting the original back. Stopping after
+    // moving the restored tree aside would leave the live path absent while
+    // the caller prints "nothing was replaced".
     const { legs, live } = unitFixture();
     let renames = 0;
 
@@ -294,7 +288,7 @@ describe("restoreLegsStaged", () => {
       caught = err;
     }
 
-    // SOMETHING valid occupies the path — the backup's copy, which is wrong
+    // Something valid occupies the path: the backup's copy, which is wrong
     // but complete. An absent directory is neither.
     expect(existsSync(live[0])).toBe(true);
     expect(readFileSync(join(live[0], "file.txt"), "utf-8")).toBe("restored alpha");
@@ -369,10 +363,6 @@ describe("restoreLegsStaged", () => {
   });
 });
 
-// --------------------------------------------------------------------------
-// tomo backup restore, end to end
-// --------------------------------------------------------------------------
-
 const VALID = "2026-08-30_0142";
 const validDir = join(paths.backups, VALID);
 const liveMarker = join(paths.tomoHome, "data", "live.txt");
@@ -404,20 +394,19 @@ describe("tomo backup restore — a leg fails to copy", () => {
   beforeEach(() => { cliFixture(); });
 
   it("leaves every live tree intact when the data/ copy runs out of space", async () => {
-    // data/ is the second leg. On the old code the first leg (config.json)
-    // had already been written over the live file and `rmSync(dataDest)` had
-    // already deleted the live data by the time this throws.
+    // data/ is the second leg, so the first (config.json) has already been
+    // staged when this throws.
     paths.failCopyWhenSrcEndsWith = join(VALID, "data");
 
     // runRestore rejects if anything but process.exit escapes the command.
     const { errors, exitCodes } = await runRestore(VALID);
 
-    // THE DATA FIRST — this is the whole point. On the old code the live
-    // `data/` tree has been deleted by now and is in no backup.
+    // The live data first: a restore that deletes the live tree before its
+    // copy is complete loses data that is in no backup.
     expect(existsSync(liveMarker)).toBe(true);
     expect(readFileSync(liveMarker, "utf-8")).toBe("live");
     expect(existsSync(join(paths.tomoHome, "data", "restored.txt"))).toBe(false);
-    // Nor was the leg that HAD staged successfully applied — all or nothing.
+    // Nor was the leg that had staged applied: all or nothing.
     expect(readFileSync(join(paths.tomoHome, "config.json"), "utf-8")).toContain("live");
     expect(readFileSync(join(paths.tomoHome, "sdk-sessions", "live.jsonl"), "utf-8")).toBe("live session");
     // The workspace leg runs after the staged ones, so it is untouched too.
@@ -446,9 +435,9 @@ describe("tomo backup restore — a leg fails to copy", () => {
 
   it("asks for confirmation on the injected stream, not on the suite's stdout", async () => {
     // `rl.question` echoes its prompt to the readline interface's `output`.
-    // That was `process.stdout` unconditionally, so every restore test wrote
-    // a stray "Proceed? [y/N] " into the middle of `npm test`'s own output —
-    // 15 of them, none attributable to a test.
+    // Were that `process.stdout`, every restore test would write a stray
+    // "Proceed? [y/N] " into the middle of `npm test`'s own output, none of
+    // them attributable to a test.
     const stdoutWrites: string[] = [];
     vi.spyOn(process.stdout, "write").mockImplementation(((chunk: string | Uint8Array) => {
       stdoutWrites.push(String(chunk));
@@ -880,10 +869,6 @@ describe("tomo backup restore — rollback and leftovers, end to end", () => {
   });
 });
 
-// --------------------------------------------------------------------------
-// The argument guard, and a backup that changes under the prompt
-// --------------------------------------------------------------------------
-
 /** A file only present in the backup, so a real restore is observable. */
 const restoredMarker = join(paths.tomoHome, "data", "restored.txt");
 
@@ -944,8 +929,8 @@ describe("tomo backup restore — argument guard", () => {
     // catch it.
     ["a correctly-named symlink pointing outside the backups root", "2026-08-30_0200", null],
     ["a correctly-named entry that is not a directory", "2026-08-30_0300", null],
-    // Regression guard, not a discriminator: non-existence rejects this on
-    // every version. Kept so the plain missing-backup path stays covered.
+    // Not a discriminator: non-existence alone rejects this. Kept so the
+    // plain missing-backup path stays covered.
     ["a well-formed name that does not exist", "2020-01-01_0000", null],
   ])("rejects %s", async (_label, arg, decoy) => {
     if (decoy) expect(existsSync(decoy)).toBe(true);
@@ -973,9 +958,9 @@ describe("tomo backup restore — swapped between validation and copy", () => {
 
   it("aborts, touching nothing live, when the validated directory becomes a symlink while the prompt is pending", async () => {
     const { errors, exitCodes } = await runRestore(VALID, (async function* () {
-      // The prompt is up and the command is parked on it. This is the window
-      // the string-based check could not see: the name still resolves, but no
-      // longer to what was validated.
+      // The prompt is up and the command is parked on it. In this window the
+      // name still resolves, but no longer to what was validated: a check on
+      // the path string alone cannot see it.
       rmSync(validDir, { recursive: true, force: true });
       symlinkSync(paths.outside, validDir, "dir");
       yield "y\n";
@@ -983,8 +968,8 @@ describe("tomo backup restore — swapped between validation and copy", () => {
 
     expect(errors.join("\n")).toContain("changed while waiting for confirmation");
     expect(exitCodes).toContain(1);
-    // The rmSync that would have deleted the live data never ran, and nothing
-    // from the attacker's tree was copied in.
+    // Nothing live was deleted, and nothing from the attacker's tree was
+    // copied in.
     expectLiveUntouched();
   });
 
@@ -996,8 +981,8 @@ describe("tomo backup restore — swapped between validation and copy", () => {
    * Order matters: the replacement is created while the original still
    * exists (renamed aside), so the filesystem cannot hand it the inode it just
    * freed. ext4 reuses freed inodes eagerly, and an rm-then-mkdir swap on
-   * Linux CI produced a "new" directory with the OLD dev+ino — indistinguishable
-   * from no swap at all, which is precisely what the guard keys on.
+   * Linux can produce a "new" directory with the old dev+ino, indistinguishable
+   * from no swap at all, which is what the guard keys on.
    */
   it("aborts, touching nothing live, when the directory is replaced by another directory at the same path", async () => {
     const before = statSync(validDir);
@@ -1027,10 +1012,10 @@ describe("tomo backup restore — a leg of the backup is a symlink or the wrong 
   beforeEach(guardFixture);
 
   it("refuses a backup whose data/ leg redirects outside the tree, before acting on any leg", async () => {
-    // dev+ino identifies the backup DIRECTORY; its children are not covered by
-    // it, and this needs no race at all — the link can predate the command.
+    // dev+ino identifies the backup directory; its children are not covered by
+    // it, and this needs no race at all: the link can predate the command.
     // `existsSync` follows it, so the leg would be read from the link target
-    // while the matching rmSync still deleted the live one.
+    // and swapped in over the live one.
     rmSync(join(validDir, "data"), { recursive: true, force: true });
     symlinkSync(join(paths.outside, "data"), join(validDir, "data"), "dir");
 

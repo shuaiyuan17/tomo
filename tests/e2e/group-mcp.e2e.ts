@@ -160,8 +160,8 @@ it("a group's own session: the one it was given, and a plugin's by its name", as
 }, 120_000);
 
 it("every kind of server Tomo pushes to a live session has a type the CLI takes", async () => {
-  // Since SDK 0.3.352 setMcpServers refuses a server whose `type` is empty or
-  // null. What Tomo pushes: config entries as parsed (a stdio one written
+  // setMcpServers (SDK 0.3.352 and later) refuses a server whose `type` is
+  // empty or null. What Tomo pushes: config entries as parsed (a stdio one written
   // with no `type` stays without one, which is the CLI's default), a
   // `passSender` proxy (an SDK server) and its own server.
   const parsed = parseExternalMcpServers({

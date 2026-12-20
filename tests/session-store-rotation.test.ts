@@ -2,11 +2,11 @@ import { describe, it, expect, beforeEach, afterEach, afterAll, vi } from "vites
 import type { SessionMessage } from "../src/sessions/types.js";
 
 /**
- * Concurrency around transcript rotation (issue #312, finding 5).
+ * Concurrency around transcript rotation.
  *
  * Rotation is reachable from `SessionStore.get()`, and `get()` runs in a
- * SECOND process: `tomo config identities` builds its own store while the
- * daemon is up. So the interesting cases are all "someone else touched the
+ * SECOND process: a CLI command such as `tomo lcm search` builds its own
+ * store while the daemon is up. So the interesting cases are all "someone else touched the
  * file between our read and our rename", which this file reproduces by
  * hooking `writeFileSync` — the moment the rewritten transcript hits its temp
  * path is exactly the middle of that window.
@@ -199,10 +199,10 @@ afterAll(() => {
 
 describe("transcript rotation under concurrency", () => {
   it("keeps a message appended while the rotation is in flight", () => {
-    // The daemon appending an inbound message while the CLI rotates. The old
-    // code read the file once and renamed its rewrite over the top, so this
-    // message was erased — permanently, with no log line, and `getLastSeq`
-    // then handed its seq to the next message as well.
+    // The daemon appending an inbound message while the CLI rotates. Reading
+    // the file once and renaming the rewrite over the top would erase this
+    // message — permanently, with no log line, and `getLastSeq` would then hand
+    // its seq to the next message as well.
     env.hooks.onRotateTempWritten = () => {
       appendFileSync(TRANSCRIPT, JSON.stringify(msg({ content: "arrived mid-rotation", seq: 4 })) + "\n");
     };
@@ -328,7 +328,7 @@ describe("transcript rotation under concurrency", () => {
   it("does not steal a live lock that reused the abandoned one's inode", () => {
     // The Linux case. ext4 hands a freed inode straight back to the next
     // create, so the live lock that replaces an abandoned one can carry the
-    // SAME dev+ino — which is exactly what the takeover used to compare.
+    // SAME dev+ino, so a takeover that compared dev+ino would steal it.
     // Reproduced by construction rather than by luck: the replacement is
     // created with the same content shape but a different token, at the
     // same name, and the identity check must key on the token.
@@ -506,11 +506,10 @@ describe("transcript rotation under concurrency", () => {
 
 /**
  * Rotation must degrade to "don't rotate", never to "don't receive" — the
- * contract written at the top of `acquireRotationLock`. It was only honoured
- * for the failures the body anticipated one at a time; the ones below escaped
- * through `get()` and `append()`, so a single unusable record or one ENOSPC
- * dropped every inbound message for that session until the file was
- * hand-fixed.
+ * contract written at the top of `acquireRotationLock`. Each failure below
+ * would otherwise escape through `get()` and `append()`, so a single unusable
+ * record or one ENOSPC would drop every inbound message for that session until
+ * the file was hand-fixed.
  */
 function linesOf(path: string): string[] {
   return readFileSync(path, "utf-8").trim().split("\n").filter(Boolean);
@@ -534,9 +533,9 @@ describe("transcript rotation never blocks the inbound path", () => {
     for (let i = 0; i < 600; i++) {
       lines.push(JSON.stringify(msg({ content: `jan ${i} ${padding}`, seq: i + 1, timestamp: JAN + i })));
     }
-    // The record that used to end the session: `new Date(undefined)` is an
-    // Invalid Date and `.toISOString()` on it throws RangeError.
-    const undated = msg({ content: "no timestamp", seq: 601 }) as Record<string, unknown>;
+    // A record that can end the session: `new Date(undefined)` is an Invalid
+    // Date and `.toISOString()` on it throws RangeError.
+    const undated: Partial<SessionMessage> = msg({ content: "no timestamp", seq: 601 });
     delete undated.timestamp;
     lines.push(JSON.stringify(undated));
     lines.push(JSON.stringify(msg({ content: "now one", seq: 602 })));
@@ -569,9 +568,10 @@ describe("transcript rotation never blocks the inbound path", () => {
     // `writeFileSync(tmp, ...)` is a bare call: ENOSPC on a full disk, EIO on
     // a failing volume — and it can die AFTER the path exists. The outer
     // catch turns the throw into "don't rotate", so nothing downstream ever
-    // learns the name; with a unique tmp name per pass, every failing
-    // rotation used to drop another `.rotate-tmp.<pid>.<uuid>` beside the
-    // transcript, forever. Every other abandon path unlinks; so must this one.
+    // learns the name; with a unique tmp name per pass, a failing rotation
+    // that did not unlink would drop another `.rotate-tmp.<pid>.<hex>` beside
+    // the transcript every time, forever. Every other abandon path unlinks; so
+    // must this one.
     env.hooks.failTempWrite = true;
     const before = readFileSync(TRANSCRIPT, "utf-8");
 
@@ -592,9 +592,9 @@ describe("transcript rotation never blocks the inbound path", () => {
   it("archives a record whose timestamp is an ISO string, not a number", () => {
     // `monthOf` names an older writer's shape in its own doc comment, and
     // `new Date(x)` has always parsed an ISO string. Rejecting one on type
-    // alone moved those records from "archived under their real month" to
-    // "undated, kept in the active file" — a transcript that can never shrink
-    // below the rows a former version of Tomo wrote.
+    // alone would move those records from "archived under their real month"
+    // to "undated, kept in the active file" — a transcript that can never
+    // shrink below the rows an older version of Tomo wrote.
     mkdirSync(env.dir, { recursive: true });
     const stringDated = { ...msg({ content: "jan as a string", seq: 1 }), timestamp: new Date(JAN).toISOString() };
     const unparseable = { ...msg({ content: "not a date at all", seq: 2 }), timestamp: "last thursday-ish" };
@@ -611,9 +611,9 @@ describe("transcript rotation never blocks the inbound path", () => {
   });
 
   it("keeps receiving when the archive append fails", () => {
-    // A bare appendFileSync onto the month archive: ENOSPC on a full disk,
-    // EACCES on a sessions directory that lost its permissions. It used to
-    // come straight out of `get()`.
+    // The append onto the month archive (`appendFileDurableSync`): ENOSPC on a
+    // full disk, EACCES on a sessions directory that lost its permissions. It
+    // must not come out of `get()`.
     env.hooks.failArchiveAppend = true;
     const before = readFileSync(TRANSCRIPT, "utf-8");
 

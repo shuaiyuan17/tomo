@@ -12,12 +12,9 @@ import { buildManagedSubsessionPrompt, buildSubsessionPrompt } from "../src/agen
 import { buildTaskSelfTools } from "../src/mcp/subsession-tools.js";
 import { appendInput } from "../src/agent/subsessions/types.js";
 
-// ---------------------------------------------------------------------------
 // A task's task_reply / task_ask go to the owning session first, except an
-// answer to a message the owner wrote in the web task panel. (The old
-// ownerMessages "direct", which sent them straight to the owner's chat, is
-// gone; records it left behind still read and finish.)
-// ---------------------------------------------------------------------------
+// answer to a message the owner wrote in the web task panel. Records written
+// by ownerMessages "direct" (straight to the owner's chat) still read and finish.
 
 type H = SubsessionHarness;
 type OnTurn = (key: string, prompt: string, h: H) => TaskTurnOutcome | Promise<TaskTurnOutcome>;
@@ -330,7 +327,8 @@ describe("via-main: task_ask round trip", () => {
     expect(asked).toMatchObject({ ok: true, via: "main", waiting: false, withdrawn: true });
     // The task is told it was not asked (nobody holds the question).
     const tool = buildTaskSelfTools({ service: () => ({ ask: async () => asked }) as never, key: t.sessionKey }).find((x) => x.name === "task_ask")!;
-    const told = (await tool.handler({ question: "which branch?" } as never, {})).content[0].text;
+    const [first] = (await tool.handler({ question: "which branch?" } as never, {})).content;
+    const told = first?.type === "text" ? first.text : "";
     expect(told).toContain("Not asked");
     expect(told).not.toContain("Handed to the main session");
     // The question was taken back before anything read it, and not logged as sent.

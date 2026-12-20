@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { endsWithTrailingNoReply, stripTrailingNoReply } from "../src/agent/text-utils.js";
 
 // Trailing bare-NO_REPLY line(s) mark a response as not-for-the-channel and
-// suppress it whole (owner decision 2026-07-08). Inline mentions never trip
+// suppress it whole. Inline mentions never trip
 // the check — only trailing lines are inspected.
 describe("endsWithTrailingNoReply", () => {
   it("is true for a bare NO_REPLY token", () => {

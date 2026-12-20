@@ -28,23 +28,18 @@ export interface LcmToolDeps {
 }
 
 /**
- * `lcm_rollup` and `lcm_prune` — `tomo lcm <level>` and `tomo lcm prune-tools`
+ * `lcm_rollup` and `lcm_prune`: `tomo lcm <level>` and `tomo lcm prune-tools`
  * as tools, on the caller's own session only. The context and rollup nudges
  * ask for these first; the CLI is the fallback. Always loaded, so a nudge turn
- * does not spend a step on looking up their schemas.
+ * does not spend a step looking up their schemas.
  *
- * Why the rollup one exists: a turn barred from `memory/private/` used to have no Bash at
- * all, and group sessions are barred for their whole life. The rollup nudge kept
- * arriving in those sessions anyway, asking for a CLI command they could not
- * run, and the periods piled up. A barred turn now DOES get a shell — wrapped in
- * a `sandbox-exec` profile that makes the private dir unreadable in the kernel
- * (`agent/bash-sandbox.ts`) — so `tomo lcm <level>` is reachable again, but this
- * tool stays: it is the path that still works when the sandbox cannot be set up
- * (the fallback is withholding Bash, not an unsandboxed shell), and it needs no
- * shell to begin with. This is the same compaction, in-process:
- * it resolves the block range, writes the summary block and archives the
- * source events exactly as the CLI does, and leaves the same trigger file
- * the CLI leaves, so the live session reloads on the same path afterwards.
+ * The rollup tool needs no shell: a turn barred from `memory/private/` gets
+ * Bash only inside a `sandbox-exec` profile (`agent/bash-sandbox.ts`), and
+ * when the sandbox cannot be set up Bash is withheld, so the CLI may be out
+ * of reach. It is the same compaction, in-process: it resolves the block
+ * range, writes the summary block and archives the source events as the CLI
+ * does, and leaves the same trigger file, so the live session reloads the
+ * same way afterwards.
  */
 export function buildLcmTools(deps: LcmToolDeps): RuntimeTool[] {
   const fail = (error: string) => ({
@@ -112,7 +107,7 @@ export function buildLcmTools(deps: LcmToolDeps): RuntimeTool[] {
             dropUnparseable: false,
           }, { workspaceDir: deps.workspaceDir });
         } finally {
-          // Every exit — refused range, failed or successful rewrite, throw —
+          // Every exit (refused range, failed or successful rewrite, throw)
           // finishes the approval; a successful one stays pending until the
           // session reloads at the end of this turn.
           deps.finishCompact(reservation);

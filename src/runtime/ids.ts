@@ -9,11 +9,10 @@ export const DEFAULT_RUNTIME: RuntimeId = "claude";
  * The runtimes whose links the session store treats as its own: the ones
  * `getSdkSessionId` and `listSdkSessionIds` answer with, `hasSessionLink`
  * counts as a conversation to resume, and `cleanupExpired` may end
- * (sessions/store.ts, store-support.ts). NOT the runtimes this build opens
- * sessions on: OpenCode sessions are opened (runtime/select.ts) but are left
- * out on purpose, because the Claude path opens the SDK's files under
- * whatever `getSdkSessionId` returns and must never be handed an OpenCode
- * id (src/agent/AGENTS.md); the OpenCode side reads its link with
+ * (sessions/store.ts, store-support.ts). Not the runtimes sessions are opened
+ * on: OpenCode is left out because the Claude path opens the SDK's files under
+ * whatever `getSdkSessionId` returns and must never be handed an OpenCode id
+ * (src/agent/AGENTS.md); the OpenCode side reads its link with
  * `sessionIdOn(key, "opencode")`. It widens only once the store can end an
  * OpenCode session (src/sessions/AGENTS.md). A runtime known by name alone
  * (its links read and kept) is not in it either.

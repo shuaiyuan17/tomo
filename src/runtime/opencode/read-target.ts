@@ -5,14 +5,14 @@
  * `read` as two calls on the same path: a read of a file and a listing of a
  * directory, because OpenCode decides between them when the tool runs. Asked
  * both, the gates refuse what neither runtime would do: the read twin of a
- * group's OWN memory folder trips the rule for another group's folder (the
+ * group's own memory folder trips the rule for another group's folder (the
  * folder is not a file in it), so a group could not list its own folder on
  * OpenCode while Claude's `LS` of it is allowed. So the plugin looks first
  * and asks only the half that matches what is on disk: the listing for a
  * directory, the read for anything else.
  *
  * When the path cannot be looked at (missing, unreadable, not a string) both
- * halves are asked, as before; a missing path is refused after the gates
+ * halves are asked; a missing path is refused after the gates
  * anyway (plugin.ts, `missingRead`).
  *
  * The look comes before the gates, so on its own a refusal would say what is
@@ -25,9 +25,9 @@
  * path that is a file when looked at and a directory when OpenCode reads it
  * is listed after a read of it was judged. Without a link that swap shows
  * only what the caller put there itself (a directory made where a file was).
- * Through a link it is the turned link of plugin.ts's INSTRUCTION FILES: the
- * gates resolve a link when they judge it, so asking both halves would have
- * judged them against the same target and let the same swap through. A link
+ * Through a link it is the turned link of "Instruction files" in plugin.ts: the
+ * gates resolve a link when they judge it, so asking both halves would judge
+ * them against the same target and let the same swap through. A link
  * turned between the gate and the read is not closed here: a group's shell
  * cannot make one (its sandbox refuses link creation), and a link planted
  * outside the sandbox beforehand is a known gap.

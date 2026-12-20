@@ -6,10 +6,10 @@
  * file URL from the folder it was installed into, and only the version this
  * build names is loaded.
  *
- * WHY THE ENVIRONMENT IS TOUCHED. OpenCode works out its global folders once,
- * when its module is first evaluated, from `XDG_DATA_HOME`, `XDG_CACHE_HOME`,
- * `XDG_CONFIG_HOME` and `XDG_STATE_HOME` (`@opencode/util` global-roots.js),
- * and has no option for them. So those four point into Tomo's own data folder
+ * OpenCode works out its global folders once, when its module is first
+ * evaluated, from `XDG_DATA_HOME`, `XDG_CACHE_HOME`, `XDG_CONFIG_HOME` and
+ * `XDG_STATE_HOME` (`@opencode/util` global-roots.js), and has no option for
+ * them. So those four point into Tomo's own data folder
  * for the length of the first import and are put back in `finally`: nothing
  * of OpenCode's lands in, or is read from, the owner's `~/.config/opencode`,
  * `~/.local/share/opencode`, `~/.local/state/opencode` or `~/.cache/opencode`.
@@ -18,7 +18,7 @@
  * there): `TMPDIR` points into the data folder for the import too.
  *
  * `OPENCODE_TEST_HOME` is what OpenCode takes for the home folder, and it
- * reads it EVERY TIME it asks (`~/.agents`, `~` in a path), not once: it
+ * reads it every time it asks (`~/.agents`, `~` in a path), not once: it
  * cannot be put back, and stays set for as long as the process lives. Only
  * OpenCode reads it, but a child that inherited it and ran an `opencode`
  * command would take Tomo's folder for its home. The plugin's shell hook

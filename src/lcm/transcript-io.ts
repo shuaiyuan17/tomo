@@ -1,6 +1,6 @@
 /**
  * File IO shared by everything that rewrites a live SDK session JSONL file
- * (compact, prune-tools, stale-usage): pinned reads through the last complete
+ * (compact, prune-tools, stale-usage, relink): pinned reads through the last complete
  * line, the post-rename drain of the old inode, and the staging-file sweep.
  */
 import {
@@ -13,9 +13,9 @@ import { isRawJsonlLine, parseJsonl, serializeJsonlRecord, type RawJsonlLine } f
 import { sleepSync } from "../sleep.js";
 
 /**
- * One line of an SDK JSONL file as a rewriting caller sees it: either a parsed
- * event, or an opaque carrier for a line that could not be parsed and is being
- * preserved verbatim. Narrow with `isRawJsonlLine` before touching any field.
+ * One line of an SDK JSONL file as a rewriter sees it: a parsed event, or the
+ * carrier of a line that could not be parsed, kept verbatim. Narrow with
+ * `isRawJsonlLine` before touching any field.
  */
 export type SdkEntry = SdkEvent | RawJsonlLine;
 
@@ -28,22 +28,7 @@ export interface SdkEvent extends TranscriptEvent {
   [key: string]: any;
 }
 
-/**
- * Read the file atomically up through the last complete line.
- *
- * Returns `{text, size, hasPartialTail}`:
- *   - `text`: bytes up to and including the last `\n` (no partial).
- *   - `size`: byte offset of the last-newline+1. The caller uses this as
- *     the cursor for any later append-splice. Pinning to the last-newline
- *     boundary (NOT current EOF) is critical: if the file ends mid-write,
- *     setting the cursor at EOF would cause the late-splice loop to never
- *     re-read those partial bytes once the SDK flushes the rest.
- *   - `hasPartialTail`: true when the file ends without a newline (an SDK
- *     write was in flight at read time). The caller must treat this as a
- *     pending write and refuse to rename until it resolves.
- *
- * Exported for testing only.
- */
+/** `readWholeFileFromFd` on a path. Exported for tests only. */
 export function readWholeFile(path: string): {
   text: string;
   size: number;
@@ -57,23 +42,7 @@ export function readWholeFile(path: string): {
   }
 }
 
-/**
- * Read events appended to a JSONL file after a given byte offset.
- *
- * Returns:
- *   - `events`: parsed events in the bytes read
- *   - `readUpTo`: the byte offset of the END of the last complete line we
- *     consumed. The caller must advance any cursor strictly to this — never
- *     to a fresh statSync, which would skip bytes appended after our internal
- *     fstat but before the outer stat. Partial trailing bytes (SDK mid-write)
- *     stay below `readUpTo` so a subsequent pass can re-read them once the
- *     write completes.
- *   - `hasPartialTail`: true when bytes exist past `readUpTo` (i.e. an SDK
- *     write is mid-flight). The caller must NOT proceed to a destructive
- *     rewrite while this is true — the partial bytes would be clobbered.
- *
- * Exported for testing only.
- */
+/** `readSinceOffsetFromFd` on a path. Exported for tests only. */
 export function readSinceOffset(
   path: string,
   offset: number,
@@ -86,7 +55,16 @@ export function readSinceOffset(
   }
 }
 
-/** Shared with prune-tools, which rewrites the same live JSONL files. */
+/**
+ * Reads the file through `fd` up to its last complete line.
+ *
+ * - `text`: the bytes through the last `\n`.
+ * - `size`: the offset just past that `\n`, the cursor for a later splice. Not
+ *   EOF: a cursor past a partial line would never re-read it once the SDK
+ *   finishes the write.
+ * - `hasPartialTail`: the file ends without a newline (an SDK write in
+ *   flight). The caller must not rename until it resolves.
+ */
 export function readWholeFileFromFd(fd: number): {
   text: string;
   size: number;
@@ -112,7 +90,16 @@ export function readWholeFileFromFd(fd: number): {
   };
 }
 
-/** Shared with prune-tools, which rewrites the same live JSONL files. */
+/**
+ * Reads the complete lines appended after `offset`.
+ *
+ * - `readUpTo`: the end of the last complete line read. Advance the cursor to
+ *   exactly this, never to a fresh stat, which would skip bytes appended
+ *   between this fstat and that stat. A partial line stays past it for the
+ *   next pass.
+ * - `hasPartialTail`: bytes past `readUpTo` (an SDK write in flight). A
+ *   destructive rewrite must not proceed, or it clobbers them.
+ */
 export function readSinceOffsetFromFd(
   fd: number,
   offset: number,
@@ -126,17 +113,13 @@ export function readSinceOffsetFromFd(
     if (n === 0) break;
     total += n;
   }
-  // Locate the last newline. Bytes up to and including that newline form
-  // complete lines; anything after is a partial mid-write tail we leave
-  // alone so the next pass can re-read it.
   const lastNl = buf.subarray(0, total).lastIndexOf(0x0A);
   if (lastNl < 0) {
-    // Entire tail is one partial line — caller's cursor must NOT advance.
+    // The whole tail is one partial line: the cursor must not advance.
     return { events: [], readUpTo: offset, hasPartialTail: total > 0 };
   }
   const completeBytes = buf.subarray(0, lastNl + 1).toString("utf-8");
-  // preserveUnparseable: both callers splice these events straight back into
-  // the file they are rewriting.
+  // Every caller splices these straight back into the file it is rewriting.
   const events: SdkEntry[] = parseJsonl<SdkEvent>(completeBytes, { preserveUnparseable: true });
   return {
     events,
@@ -146,9 +129,10 @@ export function readSinceOffsetFromFd(
 }
 
 /**
- * Shared with prune-tools. Pass empty `removedUuids` (and any value for
- * `summaryUuid`) when the rewrite removed no events — the re-stitch is then
- * a no-op and this purely drains late appends from the old inode.
+ * Appends the complete lines that land on the old inode (through `sourceFd`)
+ * after the rename to the new file, re-pointing parents in `removedUuids` at
+ * `summaryUuid`. A rewrite that removed no events passes an empty set and any
+ * `summaryUuid`.
  */
 export function drainOldInodeAfterRename(args: {
   sourceFd: number;
@@ -210,10 +194,8 @@ export function pathStillOnInode(path: string, fd: number): boolean {
 }
 
 /**
- * Synchronous millisecond sleep. Uses Atomics.wait on a SharedArrayBuffer
- * because compactSession's API contract is sync — we need the loop to yield
- * wall time so the SDK's separate-process appends get scheduled, without
- * restructuring the caller as async.
+ * The rewriters are synchronous, yet their retry loops must let wall time pass
+ * so the SDK's appends in another process get scheduled.
  */
 export function sleepMs(ms: number): void {
   sleepSync(ms);
@@ -223,21 +205,18 @@ export function sleepMs(ms: number): void {
 const STAGING_CORPSE_MAX_AGE_MS = 60 * 60 * 1000;
 
 /**
- * Names every session-rewrite staging file this codebase produces:
- * `<sessionId>.jsonl` plus a per-call suffix and `.tmp` — the
- * `.<pid>.<uuid>.tmp` of `writeFileAtomicSync`, the `.pruning.tmp` prune-tools used to write,
- * and the `.compacting.tmp` compact used to write (both the historical fixed
- * name and the pid+uuid one). Anchored on `.jsonl.` so it can never match a
- * session file itself.
+ * Every session-rewrite staging file: `<sessionId>.jsonl.` plus a suffix ending
+ * in `.tmp`. That covers `writeFileAtomicSync`'s `.<pid>.<uuid>.tmp` and the
+ * `.pruning.tmp` and `.compacting.tmp` names (fixed or with pid + uuid) older
+ * versions left behind. Anchored on `.jsonl.` so it never matches a session
+ * file.
  */
 const STAGING_TMP_RE = /\.jsonl\..+\.tmp$/;
 
 /**
- * Delete session-rewrite staging files older than `maxAgeMs` from `dir`.
- *
- * Best-effort and never throws: this is housekeeping in front of the real
- * work, and a compact must not fail because a directory listing did.
- * Returns the number of files removed (for logging and tests).
+ * Deletes session-rewrite staging files older than `maxAgeMs` from `dir`, and
+ * returns how many. Never throws: a compact must not fail because this
+ * housekeeping did.
  */
 export function sweepStaleStagingFiles(
   dir: string,

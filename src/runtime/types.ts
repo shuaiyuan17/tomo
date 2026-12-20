@@ -1,7 +1,7 @@
 /**
  * What Tomo asks of an agent runtime, in shapes of its own: no import of a
- * runtime's SDK here, so the modules that only describe Tomo (its tools today,
- * its session interface later) do not depend on which runtime runs them. A
+ * runtime's SDK here, so the modules that only describe Tomo (its tools) do
+ * not depend on which runtime runs them. A
  * runtime's adapter converts at its edge (for Claude: `mcp/claude-server.ts`).
  */
 import type { z } from "zod";

@@ -20,8 +20,8 @@ export class PetScheduler {
     log.info("Pet scheduler started");
     this.safeTick();
     this.timer = setInterval(() => this.safeTick(), TICK_INTERVAL_MS);
-    // A toy pet must never hold the process open past shutdown (same rule as
-    // the MCP OAuth sweep in agent.ts).
+    // A toy pet must never hold the process open past shutdown (as the MCP
+    // OAuth sweep in agent/maintenance.ts).
     this.timer.unref();
   }
 

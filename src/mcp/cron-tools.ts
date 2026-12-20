@@ -9,43 +9,27 @@ import type { CronJob, CronRunStatus } from "../cron/types.js";
 import { errorMessage } from "../error-text.js";
 
 /**
- * MCP tool factories for the cron store. Registered onto the
- * `tomo-internal` server alongside `send_message` / `list_sessions`.
+ * The schedule_* tools of the `tomo-internal` server, over `CronStore`.
+ * Deferred (no `alwaysLoad`): most turns do not touch the cron store. The
+ * `cron_jobs` table is shared with `tomo cron`, the scheduler and the web
+ * process; `tomo cron` is the unrestricted audit surface, not built from
+ * these tools.
  *
- * These are deferred (no `alwaysLoad`) so they only consume context when
- * the agent searches for scheduling capability — most turns don't touch
- * the cron store, and when they do, the schemas are small.
- *
- * Core logic stays in `CronStore`. The CLI (`tomo cron …`) is a parallel
- * surface against the same store, kept for human audit.
- *
- * Each handler instantiates a fresh `CronStore` so it picks up writes
- * from the CLI, the scheduler and the web process. The `cron_jobs` table is
- * the single source of truth.
- */
-/**
  * @param storePath  Override the database path (tests).
- * @param caller  The session these tools act on behalf of — a key, or a
+ * @param caller  The session these tools act on behalf of: a key, or a
  *   getter resolved at call time.
  *
  *   Every tool here is scoped by `canManageJob` (src/cron/scope.ts). The cron
- *   store is one table shared by every session, so unscoped a group chat —
- *   where any participant can steer the model — could list the full text of
- *   every reminder the owner scheduled from their private DM, remove any of
- *   them, re-enable a dormant one, or create a job that fires a crafted
- *   message into the owner's DM. Scoping puts these tools on the same footing
- *   as the two factories below them in `internal-server.ts`, which already
- *   bound `buildPeopleTools` and `buildRecallTools` to the caller.
+ *   store is one table shared by every session, so unscoped, a group chat
+ *   (where any participant can steer the model) could list the text of every
+ *   reminder the owner scheduled from their DM, remove or re-enable them, or
+ *   create a job that fires a crafted message into the owner's DM.
  *
- *   A GETTER, not just a key, because the live session a turn runs on is not
- *   always the audience it came from: a summoned group's messages run on the
- *   owner's `dm:` session, so a fixed key would hand every participant of that
- *   group the owner's own DM scope. The getter returns the audience of the
- *   turn in flight — see `Agent.scopedCallerKey`.
+ *   A getter, because a summoned group's messages run on the owner's `dm:`
+ *   session, so a fixed key would hand the group the owner's DM scope. The
+ *   getter returns the audience of the turn in flight (`Agent.scopedCallerKey`).
  *
- *   Left undefined the tools are unscoped, which is what the tests and any
- *   non-session caller want. `tomo cron` remains the unrestricted human audit
- *   surface — it is not built from these tools.
+ *   Left undefined, the tools are unscoped (tests and non-session callers).
  */
 export function buildCronTools(
   storePath?: string,
@@ -55,11 +39,9 @@ export function buildCronTools(
   const callerKey = (): string | undefined => (typeof caller === "function" ? caller() : caller);
   const manageable = (job: Pick<CronJob, "sessionKey">): boolean => canManageJob(job, callerKey());
   /**
-   * May this caller aim a job at `session`? A group may only ever target
-   * itself. An identity DM may still schedule into another session —
-   * "remind the family group every Sunday" is a normal request, and a DM is
-   * the owner's own private surface. The asymmetry is the point: a group is
-   * steerable by anyone in it.
+   * May this caller aim a job at `session`? A group may only target itself,
+   * because anyone in it can steer the model. A DM, the owner's own, may
+   * schedule into another session ("remind the family group every Sunday").
    */
   const canTarget = (session: string): boolean => canManageJob({ sessionKey: session }, callerKey());
   /** Every refusal names the way round it, so the model can tell the user. */
@@ -121,10 +103,9 @@ export function buildCronTools(
             isError: true,
           };
         }
-        // A mixed-audience turn resolves to a sentinel that owns nothing. It
-        // must not be reported as a malformed key (that message coaches the
-        // model on key shape, which is not the problem) nor reach canTarget:
-        // it is refused as "elsewhere", the same as any foreign session.
+        // A mixed-audience turn resolves to a sentinel that owns nothing. It is
+        // refused as "elsewhere", like any foreign session, not as a malformed
+        // key (that message would coach the model on key shape).
         if (target === MIXED_AUDIENCE_KEY) {
           return {
             content: [{ type: "text" as const, text: `schedule_create failed: ${ELSEWHERE}` }],
@@ -132,11 +113,8 @@ export function buildCronTools(
           };
         }
         // Shape before scope: a malformed target is a usage error and gets a
-        // corrective message; the scope check below answers only for real
-        // keys, so it cannot swallow this one.
+        // corrective message. Stored, it would be a job that can never deliver.
         if (!isStorableSessionKey(target)) {
-          // Persisting a malformed target buys a job that can never deliver,
-          // found out days later when the reminder does not arrive.
           return {
             content: [{
               type: "text" as const,
@@ -152,17 +130,12 @@ export function buildCronTools(
             isError: true,
           };
         }
-        // Validate the schedule on its own — not via `store.add`, whose
-        // failures are about the STORE and must not be reported as a bad
-        // schedule. `parseCreatableSchedule` is shared with `tomo cron add`
-        // so the two surfaces cannot drift on what they accept; it separates
-        // the two ways a schedule is unusable, because a THROW is only half of
-        // it. A well-formed schedule with no future occurrence (a date/time
-        // that has already passed, a cron pattern that can never come round
-        // again) does not throw, it returns null — and `add` would then store
-        // `enabled: true, nextRunAt: null`, a job this tool reports as
-        // successfully scheduled and the scan never picks up. The user finds
-        // out when the reminder does not arrive.
+        // Validate the schedule on its own, not via `store.add`, whose failures
+        // are about the store. `parseCreatableSchedule` is shared with `tomo
+        // cron add`. A well-formed schedule with no future occurrence (a past
+        // date, a cron pattern that never comes round) is refused too: stored,
+        // it would be `enabled: true, nextRunAt: null`, reported as scheduled
+        // and never picked up by the scan.
         const parsed = parseCreatableSchedule(schedule);
         if (parsed.kind === "unparseable") {
           return {
@@ -193,8 +166,8 @@ export function buildCronTools(
             content: [{ type: "text" as const, text: JSON.stringify(summarizeJob(job), null, 2) }],
           };
         } catch (err) {
-          // The schedule was fine; the store was not. Say so, or the agent
-          // rewrites a perfectly good schedule string forever.
+          // The schedule was fine; the store was not. Said, or the agent would
+          // keep rewriting a good schedule string.
           const detail = err instanceof CronStoreReadError
             ? `the schedule store could not be read (${err.path}) — the schedule itself is valid`
             : errorMessage(err);
@@ -230,11 +203,10 @@ export function buildCronTools(
         return {
           content: [
             { type: "text" as const, text: JSON.stringify(visible.map(summarizeJob), null, 2) },
-            // A bare count, not a summary: the message text of a reminder the
-            // owner scheduled from their DM is the thing being protected, and
-            // so is which sessions exist. Reported at all because "no tasks"
-            // and "no tasks you can see" are different facts, and the model
-            // will otherwise tell the user there are none.
+            // A bare count: the text of the owner's reminders and which
+            // sessions exist are what is protected. Reported at all because
+            // "no tasks" and "no tasks you can see" differ, and the model would
+            // otherwise tell the user there are none.
             ...(hidden > 0
               ? [{
                 type: "text" as const,
@@ -267,9 +239,8 @@ export function buildCronTools(
       },
       async ({ id, enabled }) => {
         const store = new CronStore(storePath);
-        // Guarded inside setEnabled's own load-modify-save, not against the
-        // constructor's snapshot — a job written by another process after the
-        // snapshot would otherwise skip the check entirely.
+        // Guarded inside setEnabled's write transaction, so a job another
+        // process changed meanwhile is still checked.
         const job = store.setEnabled(id, enabled ?? true, manageable);
         if (job === "refused") {
           // Deliberately does not name the owning session.
@@ -285,13 +256,10 @@ export function buildCronTools(
           return { content: [{ type: "text" as const, text: `Job ${id} not found.` }] };
         }
         if (job === "unschedulable") {
-          // The same dead-job shape `schedule_create` refuses, reached from the
-          // other side: a recurring schedule that has run out of occurrences
-          // since the job was created would come back as `enabled: true,
-          // nextRunAt: null` — reported here as scheduled and never picked up
-          // by the scan. (A one-shot whose time has passed is NOT this: it is
-          // re-armed to fire on the next poll, which is the point of enabling
-          // it.) `store.get` is post-reload, so this is the on-disk schedule.
+          // The dead-job shape `schedule_create` refuses, reached from the
+          // other side: a recurring schedule that ran out of occurrences since
+          // the job was created. (A one-shot whose time has passed is not this:
+          // enabling re-arms it for the next poll.)
           const existing = store.get(id);
           const why = existing ? unschedulableReason(existing.schedule, Date.now()) : "it has no future occurrence";
           return {
@@ -325,11 +293,9 @@ export function buildCronTools(
       },
       async ({ id }) => {
         const store = new CronStore(storePath);
-        // The guard runs inside remove()'s own load-modify-save, against the
-        // job as it exists on disk at that moment. Checking `store.get(id)`
-        // here instead would consult the constructor's snapshot, which
-        // remove() then replaces — a job written by another process in between
-        // would skip the check entirely and be deleted.
+        // The guard runs inside remove()'s write transaction, against the job
+        // as stored at that moment; a separate `store.get(id)` check would
+        // race another process's write.
         const removed = store.remove(id, manageable);
         if (removed === "refused") {
           // Deliberately does not name the owning session.
@@ -338,9 +304,8 @@ export function buildCronTools(
             isError: true,
           };
         }
-        // Not-found is an expected outcome of a list → pick → remove flow,
-        // not an error worth flagging. The text conveys the result; isError
-        // would push the agent toward retry/escalate semantics.
+        // Not found is an expected outcome of list, pick, remove; isError would
+        // push the agent toward retrying.
         return {
           content: [{
             type: "text" as const,

@@ -7,25 +7,25 @@
  *
  * Each summary block takes the place of its stretch, as one user message
  * holding the block's text; tool results any prune mark covers are a short
- * placeholder (marks only add: a result pruned once stays pruned). Nothing else changes: the messages are the hook's own
- * objects, passed on untouched, and a changed one is a new object, so
- * OpenCode's stored history is never written (it is re-read from the
- * database on every step either way).
+ * placeholder (marks only add: a result pruned once stays pruned). Nothing
+ * else changes: the messages are the hook's own objects, passed on untouched,
+ * and a changed one is a new object, so OpenCode's stored history is never
+ * written (it is re-read from the database on every step either way).
  *
- * DETERMINISTIC. The same record and the same messages give the same view,
- * byte for byte: nothing in it is read from a clock, a map's order or the
- * environment. So the provider's prompt cache holds across steps, turns and
- * restarts; only a new block or a moved prune mark changes the view, from
- * the first message it touches on, as a rollup or prune does on the Claude
- * path.
+ * The view is deterministic: the same record and the same messages give the
+ * same view, byte for byte, and nothing in it is read from a clock, a map's
+ * order or the environment. So the provider's prompt cache holds across
+ * steps, turns and restarts; only a new block or a moved prune mark changes
+ * the view, from the first message it touches on, as a rollup or prune does
+ * on the Claude path.
  *
- * WHERE A MARK FALLS. OpenCode's user and assistant messages carry their
+ * Where a mark falls. OpenCode's user and assistant messages carry their
  * stored id (`msg_…`); a `tool` message, the results of the calls the
  * assistant message before it made, carries none. Every range and mark is an
  * id, and its end takes the `tool` messages right after it along: a call and
  * its result are never on two sides of a mark.
  *
- * INSTRUCTION FILES. An `AGENTS.md` OpenCode loads after a `read` is stored
+ * Instruction files. An `AGENTS.md` OpenCode loads after a `read` is stored
  * as a message of its own (`metadata.instruction`), and OpenCode injects each
  * file once per session: it looks for it in the stored history, not in the
  * view. So a block never takes one in: the view carries it, as it is, right
@@ -38,14 +38,13 @@
  * room for. The budget is a number of characters, not of the model's
  * tokens, so it is no promise for a small window: an overflow recovery that
  * is still over its safe line after summarizing leaves every carried file out
- * for the rest of the conversation (context.ts, `carryChars` 0), as before
- * they were carried. And a
- * summary call never reads one (`summaryInput`): a turn that
- * strips them (a group's, a summoned one's; the plugin's context hook drops
- * them from every model call) never sent it, and a summary would carry it
- * into every later call, past that strip.
+ * for the rest of the conversation (context.ts, `carryChars` 0). And a
+ * summary call never reads one (`summaryInput`): a turn that strips them (a
+ * group's, a summoned one's; the plugin's context hook drops them from every
+ * model call) never sent it, and a summary would carry it into every later
+ * call, past that strip.
  *
- * FAILS CLOSED. A block or mark naming an id that is not among the messages,
+ * Fails closed. A block or mark naming an id that is not among the messages,
  * blocks out of order or overlapping: the history is not the one the record
  * was written for, and `renderView` throws rather than guess what to leave
  * out. The caller (context.ts) then sends the plain history for that call
@@ -188,7 +187,7 @@ function pruned(message: unknown, index: number, marks: readonly PlacedMark[], c
 
 /**
  * The messages the model is sent. Throws `ContextViewError` when the record
- * does not fit `messages` (see FAILS CLOSED). `messages` is not changed.
+ * does not fit `messages` (see "Fails closed" in the header). `messages` is not changed.
  */
 export function renderView(messages: readonly unknown[], state: ContextState, onDropped?: (dropped: DroppedInstructions) => void, carryChars = INSTRUCTION_CARRY_CHARS): unknown[] {
   if (state.blocks.length === 0 && !state.pruned?.length) return [...messages];
@@ -204,7 +203,7 @@ export function renderView(messages: readonly unknown[], state: ContextState, on
   for (const span of spans) {
     keep(span.from);
     out.push(blockMessage(span.block));
-    // Instruction files are carried past the block as they are (see INSTRUCTION FILES).
+    // Instruction files are carried past the block as they are (see "Instruction files" in the header).
     for (let i = span.from; i <= span.to; i++) if (carried.has(i)) out.push(messages[i]);
     next = span.to + 1;
   }
@@ -212,7 +211,7 @@ export function renderView(messages: readonly unknown[], state: ContextState, on
   return out;
 }
 
-/** How many characters of instruction files under blocks the view carries at most (see INSTRUCTION FILES). */
+/** How many characters of instruction files under blocks the view carries at most (see "Instruction files" in the header). */
 export const INSTRUCTION_CARRY_CHARS = 32_000;
 
 /** The instruction files under blocks that the view leaves out: how many, and their size. */
@@ -223,8 +222,8 @@ export interface DroppedInstructions {
 
 /**
  * The indexes of the instruction files under `spans` that the view carries:
- * the newest, while they fit in `budget` together (a
- * message's size is its JSON's length). The first one that does not fit and
+ * the newest, while they fit in `budget` together (a message's size is its
+ * JSON's length). The first one that does not fit and
  * every older one are left out, and `onDropped` is told how many.
  */
 function carriedInstructions(messages: readonly unknown[], spans: readonly BlockSpan[], budget: number, onDropped?: (dropped: DroppedInstructions) => void): Set<number> {
@@ -418,8 +417,9 @@ export function withBlock(messages: readonly unknown[], state: ContextState, vie
 }
 
 /**
- * One message as a summary call reads it (as `renderEventForSummary` renders an SDK record).
- * An instruction file is not read at all (see INSTRUCTION FILES).
+ * One message as a summary call reads it (as `renderEventForSummary` renders
+ * an SDK record). An instruction file is not read at all (see "Instruction
+ * files" in the header).
  */
 function renderMessage(message: unknown, stamp: string): string {
   if (isInstruction(message)) return "";

@@ -9,17 +9,17 @@
  * It differs from the Claude adapter (`agent/claude-tool-call.ts`) in three
  * ways, each because of what OpenCode does with a call:
  *
- * ONE CALL CAN BE SEVERAL. `patch` carries any number of files in one text,
+ * One call can be several. `patch` carries any number of files in one text,
  * so the answer is a list, one `write` per file the patch names. `read` is
  * two: it reads a file or lists a directory, whichever the path turns out to
  * be, so it is judged as both.
  *
- * REFUSE BY DEFAULT. A tool this table does not name is refused, not passed
+ * Refuse by default. A tool this table does not name is refused, not passed
  * as `other`: OpenCode offers tools tomo has no rule for (Code Mode's
  * `execute`, `subagent`, `question`, `skill`, `cd`, the `opencode_*` family),
  * and a new release can add more.
  *
- * A MALFORMED CALL IS NOT ALWAYS LEFT TO THE GUARDS. The rule of the seam
+ * A malformed call is not always left to the guards. The rule of the seam
  * holds: nothing is coerced, and a string field of another type gives the
  * call with that field undefined (OpenCode's schema then rejects the call).
  * But OpenCode repairs some malformed inputs itself, in a hook of the same
@@ -35,29 +35,23 @@
  * which names another machine or environment when that feature is on; for
  * `glob`, an absolute pattern and the two words it takes for "no path".
  *
- * WHAT THIS CANNOT SEE, and whoever calls it must close before a session
- * whose guards protect single files by name runs on OpenCode: it reads the
- * call, not the disk. When the file a `read` names does not exist, OpenCode
- * reads the one sibling whose name differs only in look-alike characters (a
- * curly for a straight apostrophe; `alternatePath` in its read tool), and its
- * "file not found" answer lists similar names from that directory. The guards
- * are asked about the path as spelled. A guard over a whole directory is not
- * affected (the sibling is in the same one); a guard over one file is. The
- * plugin refuses a `read` of a missing path before it runs (`missingRead`,
- * plugin.ts), which is what closes this for the sessions on OpenCode, group
- * sessions included; what that look leaves open is written there.
+ * What this cannot see, and whoever calls it must close: it reads the call,
+ * not the disk. When the file a `read` names does not exist, OpenCode reads a
+ * sibling whose name differs only in look-alike characters (`alternatePath`
+ * in its read tool), which the guards were not asked about: a guard over one
+ * file is affected, one over a whole directory is not. The plugin closes this
+ * (`missingRead`, plugin.ts, which says what it leaves open).
  * It does not know the session either: OpenCode resolves a relative path
  * against the session's working directory, the guards against the one they
  * were built with. The caller keeps the two the same (`cd` is refused here,
  * which keeps a session where it started, not where it should have started).
  * After a successful `read`, OpenCode also looks for `AGENTS.md` /
  * `CLAUDE.md` in the directories above the file and puts what it finds into
- * the session as instructions: files no call named and no guard was asked
- * about. The caller switches that off or strips it.
- * And it reads the call, not what becomes of it: a `shell` command still
- * running when its `timeout` ends (two minutes by default) is moved to the
- * background by OpenCode, whatever `background` said. `background` on the
- * call is the flag only.
+ * the session as instructions: files no call named. The plugin puts those to
+ * the gates or strips them (plugin.ts, "Instruction files").
+ * And it reads the call, not what becomes of it: `background` on the call is
+ * the flag only, and OpenCode may still move a `shell` command to the
+ * background (plugin.ts, "Shell timeout").
  */
 import type { ToolCall, ToolCallKind } from "../tool-gate.js";
 
@@ -89,11 +83,11 @@ const refuse = (reason: string): OpencodeCalls => ({ refuse: reason });
  * One OpenCode tool call (`event.tool`, `event.input` of `tool.execute.before`)
  * as tomo's calls. `hostNamespace` is the namespace tomo's own tools are
  * registered under: OpenCode names such a tool `<namespace>_<name>`, with the
- * dots of the namespace as underscores. EVERY tool so named is presented to
+ * dots of the namespace as underscores. Every tool so named is presented to
  * the guards as tomo's own, so the caller passes a namespace it alone
  * registers tools under; an empty one, or one of OpenCode's own prefixes
- * ({@link RESERVED_NAMESPACES}), gives no host tools at all. `name` and `input` are on every call
- * verbatim, `input` by reference.
+ * ({@link RESERVED_NAMESPACES}), gives no host tools at all. `name` and
+ * `input` are on every call verbatim, `input` by reference.
  */
 export function opencodeToolCalls(
   tool: string,
@@ -132,7 +126,7 @@ export function opencodeToolCalls(
       const path = str(fields.path);
       if (path?.startsWith("skill://")) return refuse("Reading a `skill://` address is not available in this session.");
       // OpenCode's `read` of a directory answers with its entries, so the one
-      // call is judged as a read AND as a listing of the same path: the
+      // call is judged as a read and as a listing of the same path: the
       // search rules (a root at, inside or above a barred directory) are
       // about `list`, and a file's path passes them wherever its read does.
       return foreignPath(path) ?? { calls: [call({ kind: "read", path }), call({ kind: "list", path })] };
@@ -158,7 +152,7 @@ export function opencodeToolCalls(
       if (path === "undefined" || path === "null") return refuse("Leave `path` out of `glob` to search the working directory.");
       // OpenCode always searches `path` and matches the pattern under it. The
       // search guards read an absolute pattern the way Claude's Glob does, as
-      // its own root IN PLACE OF `path`, so they would judge a directory that
+      // its own root in place of `path`, so they would judge a directory that
       // is not the one searched.
       const pattern = str(fields.pattern);
       if (pattern !== undefined && /^[/~]/.test(pattern)) {
@@ -229,13 +223,13 @@ const stripHeredoc = (text: string): string => text.match(/^(?:cat\s+)?<<(['"]?)
  * first appearance, each once: the file of every `Add File`, `Delete File`
  * and `Update File` header and the destination of every `Move to`.
  *
- * It is a SUPERSET by construction, not a second parser. `Patch.parse`
+ * It is a superset by construction, not a second parser. `Patch.parse`
  * (`@opencode/util` 2.5.1, patch.js) takes a hunk's path only from a line
  * whose trimmed text starts with one of the three file headers, and a move
  * destination only from a line that starts with `*** Move to: `; the path is
  * the rest of that line, trimmed. Whether such a line is a header or part of
  * a hunk's body depends on the parser's state, which this does not track: it
- * takes EVERY line of the text that has one of those shapes. So no change to
+ * takes every line of the text that has one of those shapes. So no change to
  * how hunks are delimited can make the parser see a path this misses; the
  * cost is that an indented context line spelling a header (` *** Add File:
  * x` inside an update) is judged as a file too. A body line as the grammar
@@ -245,7 +239,7 @@ const stripHeredoc = (text: string): string => text.match(/^(?:cat\s+)?<<(['"]?)
  * goes with the trim). The whole text is scanned, not the text inside a
  * heredoc wrapper, so the list does not rest on unwrapping it the way the
  * parser does. (The wrapper's own lines cannot spell a header, so this
- * changes no answer today; no test can tell the two apart.)
+ * changes no answer; no test can tell the two apart.)
  *
  * Refused: a text that is not a string; one without the `*** Begin Patch` /
  * `*** End Patch` lines (the parser's own first check, so the model reads the

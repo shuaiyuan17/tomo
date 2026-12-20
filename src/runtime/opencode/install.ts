@@ -210,14 +210,14 @@ export async function installOpencodeRuntime(tomoHome: string, deps: InstallOpen
  * the runtime gets nothing OpenCode-related from a restore; this check is
  * what keeps a first install out of a restore that did not take it.
  *
- * WHY THE ORDER HOLDS. A restore takes `restore.lock` first and looks for
- * `data/opencode` and `opencode.lock` after; an install creates
+ * Why neither can miss the other: a restore takes `restore.lock` first and
+ * looks for `data/opencode` and `opencode.lock` after; an install creates
  * `opencode.lock` (by taking it) first and looks at `restore.lock` after
  * (here). Whichever of the two looks second sees what the other made first:
  * if the restore looks after the install took its lock, it finds
  * `opencode.lock`, takes it, and is refused while the install holds it; if
  * it looked before, its `restore.lock` was already there when the install
- * looks, and the install is refused. Neither can miss the other.
+ * looks, and the install is refused.
  */
 function refuseDuringRestore(tomoHome: string): void {
   let pid: number | null;
@@ -261,7 +261,7 @@ function removeWithoutFollowing(path: string): void {
 
 /**
  * The lock of whoever has `data/opencode` open or is changing it: a host
- * running from it (`tomo login openai`; the daemon's own, once it has one),
+ * running from it (`tomo login openai`),
  * `tomo runtime install | remove`, and `tomo backup restore` from before its
  * prompt to its end. One file, `opencode.lock`, in the Tomo home itself and
  * not under `data/`: a restore swaps the whole of `data/`, and a lock file in
@@ -270,10 +270,8 @@ function removeWithoutFollowing(path: string): void {
  *
  * Never waited for: a busy lock is a refusal, so no two holders can wait on
  * each other whatever else they hold. It dies with its process (a killed
- * holder leaves the empty file, unlocked). A restore takes it only when
- * `data/opencode` or this file is there, so an install without the runtime
- * never gets the file from a restore; an install keeps out of a restore that
- * did not take it by `refuseDuringRestore`.
+ * holder leaves the empty file, unlocked). When a restore takes it, and how
+ * an install keeps out of one that did not: `refuseDuringRestore`.
  */
 export const OPENCODE_LOCK_FILENAME = "opencode.lock";
 

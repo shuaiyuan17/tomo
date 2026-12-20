@@ -16,12 +16,12 @@ import { MEMORY_CHECK_LIST_TOOL, MEMORY_CHECK_RESOLVE_TOOL, memoryCheckListAnswe
  *   deleted the file), `dismissed` needs a note, `ask_owner` hands it to the
  *   owner.
  *
- * PRIVATE. Registered only on the owner's own DM session, and only with
+ * Private: registered only on the owner's own DM session, and only with
  * `memory.verify.act` on (internal-server.ts): shadow mode's tool list is
  * stage 2's. The server is built once per live session while the turn's
- * audience changes per turn, so on EVERY call both ask whether the turn in
+ * audience changes per turn, so on every call both ask whether the turn in
  * flight may use them (the owner's own, on the full prompt) and whether the
- * loop still acts; otherwise they refuse with one fixed text BEFORE anything
+ * loop still acts; otherwise they refuse with one fixed text before anything
  * is read, so a group's turn learns nothing, not even whether an id exists.
  * Their calls are withheld wherever tool calls are observed (the log, the
  * watch bus, the web UI: agent/tool-summary.ts isMemoryCheckTool), and no

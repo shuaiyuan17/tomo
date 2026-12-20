@@ -30,13 +30,11 @@ export function estimateTokens(text: string): number {
 }
 
 /**
- * Parse an agent-provided timestamp as LOCAL time.
- *
- * Datetime strings without a timezone ("2026-03-28T16:29") already parse as
- * local per the ECMAScript spec, but date-only strings ("2026-03-28") parse
- * as UTC midnight — shifted by the local UTC offset. Normalize those to the
- * local day: start-of-day for a range start, end-of-day for a range end (so
- * `--to-time 2026-03-28` includes that whole day rather than excluding it).
+ * Parses an agent-provided timestamp as local time. A datetime without a
+ * timezone ("2026-03-28T16:29") already parses as local, but a date alone
+ * ("2026-03-28") parses as UTC midnight, so it is taken as the local day's
+ * start for a range start and its end for a range end (`--to-time 2026-03-28`
+ * includes that whole day).
  */
 function parseLocalTimeBoundary(value: string, edge: "start" | "end"): number {
   const trimmed = value.trim();
@@ -72,8 +70,7 @@ export function resolveTimeRange(
   let lastUuid: string | undefined;
 
   for (const e of events) {
-    // Read-only mode hands out every valid-JSON line as a value, `null` and
-    // arrays included; neither is an event.
+    // The reader already skips lines that are not objects (`isJsonlRecord`).
     if (e === null || typeof e !== "object" || Array.isArray(e)) continue;
     if (e.type !== "user" && e.type !== "assistant") continue;
 
@@ -94,29 +91,24 @@ export function resolveTimeRange(
 }
 
 export interface ContextSection {
-  /** Section index (1-based) */
+  /** 1-based. */
   id: number;
   /**
-   * Bounds of the section, as indices into the MESSAGE sequence this report
-   * walks — the user/assistant messages with content, one entry per message.
-   * NOT line numbers in the JSONL, which also carries tool metadata, summary
-   * blocks and unparseable lines; and not the conversation indices
-   * `resolveTimeRange`/`compactSession` speak in either.
+   * Indices into the message sequence this report walks (user/assistant
+   * messages with content, one entry each). Not JSONL line numbers, which
+   * also count tool metadata, summary blocks and unparseable lines, and not
+   * the conversation indices `resolveTimeRange`/`compactSession` use either.
    */
   fromIdx: number;
   toIdx: number;
-  /** Estimated token count */
+  /** Estimated. */
   tokens: number;
-  /** Number of messages */
   messageCount: number;
-  /** Section type */
   type: "conversation" | "tool_ops" | "mixed";
-  /** Time range */
   earliestAt: string;
   latestAt: string;
-  /** Tool names used (for tool_ops/mixed sections) */
+  /** `name:count` entries, the most used first. */
   toolsUsed: string[];
-  /** Number of tool calls */
   toolCallCount: number;
 }
 
@@ -133,15 +125,12 @@ interface ParsedEvent {
    *  tool_result. "conversation": text or thinking only, or user input. */
   activity: "conversation" | "tool";
   tokens: number;
-  /** Every tool this ONE message called. An assistant message can carry
+  /** Every tool this one message called. An assistant message can carry
    *  several tool_use blocks; it is still one message with one token count. */
   toolNames?: string[];
 }
 
-/**
- * Scan an SDK session JSONL file and segment messages by activity type.
- * Returns sections with token counts and labels.
- */
+/** An SDK session file's messages, segmented by activity, with token counts. */
 export function computeContextStats(
   sdkSessionId: string,
   sdkSessionsDir: string,
@@ -167,14 +156,12 @@ export function computeContextStatsFromEvents(sdkEvents: Iterable<TranscriptEven
 }
 
 /**
- * ONE event per message, whatever it contains. Pushing one per tool_use
- * — each carrying the WHOLE message's token count — multiplied a
- * parallel-tool turn's tokens by its tool count and inflated its share
- * of every section it touched, so `tomo lcm stats` reported tool-heavy
- * ranges as far bigger than they are and pointed compaction at the
- * wrong ones. The per-tool detail lives in `toolNames`, which is what
- * the section's tool tally reads. Null for a record that is no message,
- * or an assistant message with no blocks, or none that says anything.
+ * One event per message, whatever it contains. One per tool_use, each with the
+ * whole message's token count, would multiply a parallel-tool turn's tokens by
+ * its tool count, and `tomo lcm stats` would point compaction at the wrong
+ * ranges. The per-tool detail is in `toolNames`, which the section's tool
+ * tally reads. Null for a record that is no message, or an assistant message
+ * with no blocks, or none that says anything.
  */
 function parseEvent(e: TranscriptEvent): ParsedEvent | null {
   if (e === null || typeof e !== "object" || Array.isArray(e)) return null;
@@ -201,8 +188,7 @@ function parseEvent(e: TranscriptEvent): ParsedEvent | null {
       else if (c?.type === "thinking") tokens += estimateTokens(c.thinking ?? "");
     }
     if (toolNames.length > 0) return { type, timestamp, activity: "tool", tokens, toolNames };
-    // Thinking-only assistant messages used to be dropped entirely — real
-    // tokens, sitting in the window, missing from every section's total.
+    // A thinking-only assistant message counts: its tokens are in the window.
     const says = content.some((c) => (c?.type === "text" && c.text?.trim()) || (c?.type === "thinking" && c.thinking?.trim()));
     return says ? { type, timestamp, activity: "conversation", tokens } : null;
   }
@@ -278,7 +264,7 @@ function splitSections(events: readonly ParsedEvent[]): ContextSection[] {
   return sections;
 }
 
-/** A section is "small" if it has fewer than 10 messages AND under 2K tokens. */
+/** Fewer than 10 messages and under 2K tokens. */
 const isSmall = (section: ContextSection): boolean => section.messageCount < 10 && section.tokens < 2000;
 
 /**

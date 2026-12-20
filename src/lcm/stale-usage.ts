@@ -15,26 +15,25 @@ import {
 } from "./transcript-io.js";
 
 /**
- * STALE USAGE AFTER A REWRITE — why a compacted session can still be refused.
+ * Stale usage after a rewrite: why a compacted session can still be refused.
  *
  * Before it sends a turn, the Claude Code CLI decides locally whether the
  * conversation still fits the window, and it does not count the conversation
  * to decide. It walks the loaded messages back from the end to the newest
  * assistant message that carries a real `message.usage` (not a `<synthetic>`
  * error frame, not an all-zero reading), takes that reading as the size of
- * everything up to it — input + cache creation + cache read + output, from the
- * last valid entry of `usage.iterations` when there is one — and adds a rough
+ * everything up to it (input + cache creation + cache read + output, from the
+ * last valid entry of `usage.iterations` when there is one), and adds a rough
  * character estimate of what came after. Over the blocking limit, the turn
  * ends with "Prompt is too long" without any API call (CLI 2.1.330:
- * `VQr`/`ip`/`Imt`/`EM`; the 11/25 incident: a 977K reading on the last
- * assistant message kept refusing a session that a rewrite had already cut to
- * a fraction of that).
+ * `VQr`/`ip`/`Imt`/`EM`). A 977K reading on the last assistant message keeps
+ * refusing a session a rewrite has cut to a fraction of that.
  *
  * A rewrite that removes or shrinks events does not change that number: the
  * message keeps the usage it was answered with. So a forced compaction ends by
  * capping it: every assistant record whose reading exceeds `ceiling` gets a
  * reading of `ceiling` (iterations dropped, cache fields zeroed, the original
- * total kept in `tomoUsageCapped`). Zeroing it would not work — the CLI skips
+ * total kept in `tomoUsageCapped`). Zeroing it would not work: the CLI skips
  * a zero reading and falls through to the next older one, which is just as
  * stale. Under-reading is safe: the CLI then sends the turn, and the API's
  * reply carries the true usage, which becomes the new anchor. Over-reading is
@@ -138,11 +137,11 @@ export interface CapUsageResult {
 
 /**
  * Per record: `overhead` plus the estimated content of the record and its
- * ANCESTORS (parentUuid walked back, cut at an SDK compact boundary) — what
+ * ancestors (parentUuid walked back, cut at an SDK compact boundary): what
  * the context really held when that reply was written. Never a sum in file
  * order: records of an abandoned branch are no part of any other record's
  * context, and counting them would keep a stale reading above the limit. The
- * CLI adds its own estimate of everything AFTER its anchor, so a ceiling for
+ * CLI adds its own estimate of everything after its anchor, so a ceiling for
  * the whole conversation would count that tail twice. A record without a
  * uuid counts only itself. A record whose ancestry does not resolve to a
  * root or a boundary (a missing parent, a cycle) gets no ceiling (Infinity):
@@ -174,7 +173,7 @@ function ceilingsThrough(entries: SdkEntry[], overhead: number): (index: number)
       if (!e.uuid || !e.parentUuid) break; // a root
       const parent = byUuid.get(e.parentUuid);
       // A parent that is not in the file: the SDK may stitch something else
-      // in its place, so a partial sum would be a ceiling too LOW to be safe.
+      // in its place, so a partial sum would be a ceiling too low to be safe.
       if (!parent) { base = Infinity; break; }
       e = parent;
     }
@@ -193,8 +192,8 @@ function ceilingsThrough(entries: SdkEntry[], overhead: number): (index: number)
 }
 
 /**
- * Rewrite the session file with every stale reading capped at `ceiling`
- * (see above). Same concurrent-append machinery as prune-tools: a pinned
+ * Rewrites the session file with every stale reading capped at its
+ * `ceilingsThrough` ceiling. Same concurrent-append machinery as prune-tools: a pinned
  * snapshot, late appends spliced (and capped too), an atomic rename, the old
  * inode drained. Only usage fields change, so the parentUuid chain is the one
  * that was on disk. Leaves no compact trigger: the caller has already closed

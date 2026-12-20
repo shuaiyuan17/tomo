@@ -24,7 +24,7 @@ import { isRawJsonlLine } from "../jsonl.js";
  *     earlier converted attachment (`n.has(a.uuid)`: the loader then leaves
  *     the attachment as is).
  * Anything else keeps its own uuid. An attachment that is not converted is
- * not shown at all, so its id only matters if it were shared — and the rules
+ * not shown at all, so its id only matters if it were shared, and the rules
  * above leave a source_uuid to at most one event.
  *
  * Not mirrored: `zMe`'s positional gate (`t`: converted only when a reply

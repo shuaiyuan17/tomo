@@ -13,9 +13,9 @@ export const MEMORY_TOOL_NAMES = [...MEMORY_READ_TOOL_NAMES, ...MEMORY_WRITE_TOO
 /**
  * Every memory tool is loaded with the prompt, never deferred behind tool
  * search: a deferred tool's schema is unseen until it is looked up, and the
- * model guessed the parameter names (`old_str` for `old`, a missing
- * `if_version` or `create`) on first use. The eight schemas are about 5.3 KB of JSON, roughly 1.5k tokens
- * a turn, almost all of it in the cached prefix.
+ * model would guess the parameter names (`old_str` for `old`, a missing
+ * `if_version` or `create`) on first use. The eight schemas are about 5.3 KB
+ * of JSON, roughly 1.5k tokens a turn, almost all in the cached prefix.
  */
 const tool: typeof defineTool = (name, description, schema, handler, extras) =>
   defineTool(name, description, schema, handler, { ...extras, alwaysLoad: true });

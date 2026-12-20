@@ -48,8 +48,7 @@ export function isProviderModelId(raw: string): boolean {
 /**
  * Whether `model` may be used as a `provider/model` id: the runtime is
  * switched on, the id parses, and it is one the config lists (compared as
- * written). With the switch off this is false for every input, so every
- * caller answers as it did before the runtime existed.
+ * written). With the switch off this is false for every input.
  */
 export function isListedProviderModel(model: string, opencode: OpencodeRuntimeConfig): boolean {
   return opencode.enabled && isProviderModelId(model) && opencode.models.includes(model);

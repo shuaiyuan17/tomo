@@ -29,9 +29,10 @@ export type RuntimeChoice =
  * is the owner's `dm:` key, a task whose parent is that key or a
  * `groupFullAccess` group's (`ownerEquivalent`) and whose scope is not a
  * group, or, with `runtimes.opencode.groups` on, a group's key.
- * Anything else is Claude (another person's `dm:` key, a group's task). A `provider/model` id that is turned down is not handed to
- * Claude either (it could only fail there): the session runs on the default
- * model and `refused` says why.
+ * Anything else is Claude (another person's `dm:` key, a group's task). A
+ * `provider/model` id that is turned down is not handed to Claude either (it
+ * could only fail there): the session runs on the default model and `refused`
+ * says why.
  *
  * With the switch off the answer is `{ runtime: "claude", model }` for every
  * input, the model untouched.

@@ -28,9 +28,9 @@ export interface ReserveOptions {
 }
 
 /**
- * Ask the daemon over the watch socket — the existing CLI ↔ daemon channel
- * (`tomo watch` uses it) — to approve a rewrite of `sdkSessionId`. The server
- * always opens with a snapshot frame, which this client ignores.
+ * Ask the daemon over the watch socket (the CLI-to-daemon channel `tomo
+ * watch` uses) to approve a rewrite of `sdkSessionId`. The server always
+ * opens with a snapshot frame, which this client ignores.
  */
 export function reserveCompact(socketPath: string, sdkSessionId: string, opts: ReserveOptions): Promise<CompactReserveResult> {
   const timeoutMs = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS;

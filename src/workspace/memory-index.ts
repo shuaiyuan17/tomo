@@ -1,5 +1,5 @@
 // The memory files list: which files exist, their description and version.
-// One set of data for memory_list now and the generated prompt list later.
+// One set of data for memory_list and the prompt's memory files list.
 // Pure fs + path: no runtime-path or config imports.
 import { createHash } from "node:crypto";
 import { closeSync, constants, fstatSync, lstatSync, openSync, readdirSync, readFileSync, readSync, realpathSync, statSync } from "node:fs";
@@ -128,8 +128,8 @@ export interface MemoryViewLike { visible: "all" | readonly string[]; core: bool
 /**
  * Is `rel` (relative to memory/, a file or a folder) within `view`? MEMORY.md
  * when the view has it; the turn's own folder under groups/ always; inbound
- * attachments (`incoming-*`) always, as before (a group reads the files it was
- * sent there); a folder `view.visible` names, and all under it. Compared as
+ * attachments (`incoming-*`) always (a group reads the files it was sent
+ * there); a folder `view.visible` names, and all under it. Compared as
  * written: another spelling of a visible folder is not visible (refuses more).
  * Private memory and other groups' folders are judged elsewhere, and first.
  */
@@ -457,7 +457,7 @@ function groupKeyOfPath(path: string): string | undefined {
 }
 
 /**
- * The memory files list's lines (§5.1 of the design), from the listed files
+ * The memory files list's lines, from the listed files
  * of this audience in path order. Stable on purpose: sorted by path; a
  * folder folds by its own file count, not by the list's total size, so
  * adding a file changes a line or two, and a folder folds once.

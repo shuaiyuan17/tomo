@@ -4,7 +4,7 @@ import { z } from "zod";
  * Tomo's home: the scene Tomo writes (`<workspace>/home/scene.json`) and the
  * web UI draws as a low-poly 3D room.
  *
- * THE SCENE IS DATA. Nothing in it runs: shapes, colours, positions, and
+ * The scene is data; nothing in it runs: shapes, colours, positions, and
  * "when <condition>, do <reaction>" pairs picked from the two closed lists
  * below. A new behaviour is a new entry in REACTIONS implemented in the
  * renderer, never something a scene can define. Sign text is drawn as text;
@@ -19,7 +19,7 @@ import { z } from "zod";
  * sits on y = 0 and is centred on the origin, its back wall at -z and its
  * left wall at -x. Angles are degrees.
  *
- * PLACEMENT, which the checker, the floor plan and the renderer all follow:
+ * Placement, which the checker, the floor plan and the renderer all follow:
  * - `at` is where a part's base centre is, in its parent's frame (the room's
  *   for a top-level object). A part stands on its parent's y = 0.
  * - `turn` is applied around x, then y, then z.
@@ -114,7 +114,7 @@ const when = z.union([condition, z.array(condition).min(1).max(4)]);
  * pulse         grows and shrinks by `amount` (0.08 = 8%, the default; at most 0.5)
  *
  * `speed` is cycles (or turns) per second for the four that move; default 1,
- * spin 0.25. When several reactions of the same kind hold, the first wins.
+ * bob 1.2, spin 0.25. When several reactions of the same kind hold, the first wins.
  * Movement stops under the viewer's reduced-motion setting; the states stay.
  */
 export const REACTION_DEFAULTS = { bob: { amount: 0.06, max: 1, speed: 1.2 }, spin: { speed: 0.25 }, swing: { amount: 12, max: 45, speed: 1 }, pulse: { amount: 0.08, max: 0.5, speed: 1 } } as const;
@@ -204,9 +204,9 @@ const spot = z.object({
  * would make it too wide to pass anything), `height` the clearance it needs
  * (it walks under anything that starts at least this high; lower is in its
  * way). Both default to its sort's size (nav.ts NAV_WALKER, the pet
- * NAV_PET). A wandering stroll goes at
- * `speed`; a move a rule makes goes WALK_RULE_FACTOR times as fast, and
- * takes at most a few seconds however far it is.
+ * NAV_PET). A wandering stroll goes at `speed`; a move a rule makes goes
+ * WALK_RULE_FACTOR times as fast, and takes at most a few seconds however far
+ * it is.
  */
 export const WALK_SPEED_LIMITS = { min: 0.2, max: 3, default: 1 } as const;
 export const WALK_RULE_FACTOR = 1.5;

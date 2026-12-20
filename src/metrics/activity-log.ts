@@ -25,7 +25,7 @@ export interface ActivityLogOptions {
  * event as one NDJSON line, size-rotated. This is the same stream the
  * `tomo watch` TUI renders, in a form Grafana can tail, label, and query.
  *
- * Writes are synchronous appends — bus event rates are a few lines per turn,
+ * Writes are synchronous appends: bus event rates are a few lines per turn,
  * and a subscriber that buffered asynchronously could drop the tail on
  * daemon shutdown.
  */
@@ -36,13 +36,13 @@ export class ActivityLog {
   private readonly maxRotatedFiles: number;
   private unsubscribe: (() => void) | null = null;
   private bytesWritten = 0;
-  /** After a write failure, stay quiet until something succeeds again —
+  /** After a write failure, stay quiet until something succeeds again:
    *  logging per event would flood the daemon log (and the bus). */
   private writeBroken = false;
-  /** Same for rotation failures — and load-bearing, not just politeness:
-   *  log.warn publishes an issue event back onto the watch bus, which
-   *  re-enters write() while still over the size threshold. Without the
-   *  guard a persistent rotation failure recurses until the stack blows. */
+  /** Same for rotation failures, where it is also load-bearing: log.warn
+   *  publishes an issue event back onto the watch bus, which re-enters write()
+   *  while still over the size threshold. Without the guard a persistent
+   *  rotation failure recurses until the stack overflows. */
   private rotationBroken = false;
 
   constructor(private readonly options: ActivityLogOptions) {
@@ -122,10 +122,9 @@ export class ActivityLog {
       }
       if (existsSync(path)) renameSync(path, rotated(1));
     } catch (err) {
-      // Rotation failing must not stop the feed; keep appending to the live
-      // file and try rotating again on the next over-size write. Set the
-      // guard BEFORE logging: the warning itself re-enters write() via the
-      // logger's watch-bus issue tap.
+      // Rotation failing must not stop the feed: keep appending to the live
+      // file and try again on the next over-size write. The guard is set
+      // before logging (see rotationBroken).
       if (!this.rotationBroken) {
         this.rotationBroken = true;
         log.warn({ err, path }, "Activity log rotation failed; suppressing further warnings");

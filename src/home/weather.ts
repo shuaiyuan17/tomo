@@ -4,11 +4,11 @@ import type { HomeSky } from "./status.js";
 
 /**
  * What is outside the home's window: the configured city's weather from
- * wttr.in's structured answer (`?format=j1`), the service the heartbeat
- * already asks for its one-line weather (continuity.ts, left as it is), and
- * the sun computed from the city's position.
+ * wttr.in's structured answer (`?format=j1`), the service the heartbeat also
+ * asks for its one-line weather (continuity.ts), and the sun computed from the
+ * city's position.
  *
- * Day and night are NOT read from the answer's sunrise/sunset strings: those
+ * Day and night are not read from the answer's sunrise/sunset strings: those
  * are in the city's local time with no offset, and the answer carries no
  * local time to anchor them (`observation_time` is UTC). Instead the sun's
  * elevation is computed from `nearest_area[0]`'s latitude and longitude and
@@ -169,7 +169,7 @@ export type FetchLike = (url: string, init: { signal: AbortSignal; headers: Reco
 
 /**
  * The body as text, read as a stream and abandoned the moment it passes `maxBytes`.
- * The count is of DECODED bytes (what fetch hands over after decompression), so neither
+ * The count is of decoded bytes (what fetch hands over after decompression), so neither
  * a missing Content-Length nor a small compressed body that expands can be buffered whole.
  */
 export async function readBodyCapped(response: { body: ReadableStream<Uint8Array> | null }, maxBytes: number): Promise<string> {

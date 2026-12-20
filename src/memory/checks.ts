@@ -1,13 +1,11 @@
-// What the nightly memory check found (`memory_checks` in tomo.db, §5 of the
-// memory-loop design): one row per lens that failed or held on a change.
-// The check run appends `open` rows; `tomo memory status` and `tomo memory
-// checks` read them back. With `memory.verify.act` on (stage 3,
-// memory/close.ts) the owner's DM reads the open ones with
-// `memory_check_list` (listableMemoryChecks, then countMemoryCheckShowings for what it rendered) and closes each with
-// `memory_check_resolve` (resolveMemoryCheck); one shown on
-// MEMORY_CHECK_PARK_AFTER days and still open is parked.
+// What the nightly memory check found (`memory_checks` in tomo.db): one row
+// per lens that failed or held on a change. The check run appends `open`
+// rows; `tomo memory status` and `tomo memory checks` read them back. With
+// `memory.verify.act` on (memory/close.ts) the owner's DM reads the open ones
+// with `memory_check_list` and closes each with `memory_check_resolve`
+// (resolveMemoryCheck).
 //
-// PRIVATE, like the ledger: `lines`, `reason`, `evidence` and `resolution`
+// Private, like the ledger: `lines`, `reason`, `evidence` and `resolution`
 // quote private memory and the owner's conversation. The table is in tomo.db
 // under data/, nothing under src/web reads it (the web's Memory page gets a
 // finding's id, path, lens, verdict, status, time and line numbers, for public
@@ -43,7 +41,6 @@ export const MEMORY_CHECK_PARK_AFTER = 3;
  */
 type MemoryCheckKind = "change" | "recheck";
 
-/** One finding as the check run records it. */
 export interface MemoryCheckFinding {
   /** Default `change`. */
   kind?: MemoryCheckKind;
@@ -66,7 +63,7 @@ export interface MemoryCheckRow extends MemoryCheckFinding {
   runId: number | null;
   status: MemoryCheckStatus;
   timesListed: number;
-  /** When memory_check_resolve took it, and the note it was given (stage 3). */
+  /** When memory_check_resolve took it, and the note it was given. */
   resolvedAt?: number;
   resolution?: string;
   /** When an urgent finding's note was queued (or found already pending). */
@@ -182,7 +179,7 @@ export function listableMemoryChecks(db: TomoDb, today: string, limit: number): 
   });
 }
 
-/** Would showing this finding today count as a new day? Only a day LATER than the last one counts (a clock or time-zone step back never does). */
+/** Would showing this finding today count as a new day? Only a day later than the last one counts (a clock or time-zone step back never does). */
 export function showingCounts(row: Pick<MemoryCheckRow, "lastListedDay">, today: string): boolean {
   return row.lastListedDay === undefined || row.lastListedDay < today;
 }
@@ -288,9 +285,9 @@ export type FixMissing = "pruned" | "no-change";
  * Was the finding addressed? Only writes made after it, to its file, by the
  * owner's own conversation (turn, the daily pass, the weekly upkeep: never a
  * group, a task or an unknown origin) count, and by its lens:
- * - evidence, temporal, placement: the write REMOVED lines that overlap the
+ * - evidence, temporal, placement: the write removed lines that overlap the
  *   quoted ones (a rewrite shows the old line as removed);
- * - preservation: the write ADDED lines that overlap the quoted (lost) ones;
+ * - preservation: the write added lines that overlap the quoted (lost) ones;
  * - placement and preservation: a move or a delete of the file also counts.
  * Quoted lines dropped by retention: never (it cannot be checked). No
  * meaningful quoted lines ever recorded: any such write counts. What `fixed`
@@ -323,7 +320,6 @@ function fixNeeds(lens: MemoryCheckLens): string {
   }
 }
 
-/** What memory_check_resolve answers. */
 export interface MemoryCheckResolution { ok: boolean; text: string }
 
 const RESOLUTION_MAX = 1000;
@@ -366,7 +362,6 @@ export function readMemoryChecksSince(db: TomoDb, since: number): MemoryCheckRow
   return db.all<Record<string, unknown>>("SELECT * FROM memory_checks WHERE created_at >= ? ORDER BY created_at, id", since).map(rowOf);
 }
 
-/** How many findings are open, and when the oldest was made. */
 export function openMemoryCheckSummary(db: TomoDb): { open: number; oldestAt: number | null } {
   const r = db.get<{ n: number; oldest: number | null }>("SELECT count(*) AS n, min(created_at) AS oldest FROM memory_checks WHERE status = 'open'");
   return { open: Number(r?.n ?? 0), oldestAt: r?.oldest === null || r?.oldest === undefined ? null : Number(r.oldest) };

@@ -206,7 +206,6 @@ export class HomeService {
    * time is `no_answer`, not `no_browser`: someone may well be looking.
    */
   async look(revision: string, timeoutMs = LOOK_TIMEOUT_MS): Promise<LookResult> {
-    // Nobody has read /home lately: no page is showing, so ask nobody and wait for nothing.
     if (!this.link || !this.link.available() || this.now() - this.viewedAt > PRESENCE_MS) return { status: "no_browser" };
     this.weather.want();
     if (this.pending.size >= MAX_PENDING_LOOKS) return { status: "no_answer" };

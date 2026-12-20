@@ -25,7 +25,7 @@ function isApproval(value: unknown): value is CompactReservation {
 }
 
 export interface WatchServerDeps {
-  /** Built fresh per client connect — includes vitals and feed backfill. */
+  /** Built fresh per client connect: vitals and feed backfill. */
   getSnapshot(): WatchSnapshot | Promise<WatchSnapshot>;
   /** Route a chat message typed in the TUI into the owner's dm session. */
   sendChat(text: string): Promise<void>;
@@ -62,7 +62,7 @@ export class WatchServer {
 
   start(): void {
     // A stale socket file from a crashed daemon blocks listen(); we hold the
-    // pid file, so no other daemon can own it — safe to remove.
+    // pid file, so no other daemon can own it.
     try {
       if (existsSync(this.socketPath)) unlinkSync(this.socketPath);
     } catch (err) {
@@ -121,9 +121,8 @@ export class WatchServer {
       while ((idx = buffer.indexOf("\n")) !== -1) {
         const line = buffer.slice(0, idx).trim();
         buffer = buffer.slice(idx + 1);
-        // A rejected handler must not become an unhandled rejection: this is
-        // a fire-and-forget dispatch off a socket event, so nothing else is
-        // holding the promise.
+        // Fire-and-forget off a socket event: nothing else holds the promise,
+        // so a rejection must be caught here.
         if (line) {
           this.handleClientLine(socket, line).catch((err) => {
             log.warn({ err }, "Watch client frame handling failed");
@@ -153,9 +152,8 @@ export class WatchServer {
       this.write(socket, { kind: "send-result", ok: false, error: "invalid frame" });
       return;
     }
-    // JSON.parse succeeds for `null`, `42`, `[1]` and `"str"` as well, and the
-    // cast used to hand those straight to `frame.kind` — a TypeError on null,
-    // outside the try, from a fire-and-forget dispatch.
+    // JSON.parse also accepts `null`, `42`, `[1]` and `"str"`; reading
+    // `frame.kind` on null would throw outside the try.
     if (!isClientFrame(parsed)) {
       this.write(socket, { kind: "send-result", ok: false, error: "invalid frame" });
       return;
@@ -174,7 +172,7 @@ export class WatchServer {
       return;
     }
 
-    // The rollup gate. An approval is NOT tied to this connection: the CLI
+    // The rollup gate. An approval is not tied to this connection: the CLI
     // may still be rewriting after it drops, so only an explicit finish (or
     // the reservation's own safety timeout) resolves it.
     const gate = this.deps.compactGate;
@@ -207,18 +205,18 @@ export class WatchServer {
   /**
    * Backpressure guard: a client that stopped reading (suspended terminal,
    * hung SSH) would otherwise make Node buffer frames in daemon memory
-   * without bound. Past the cap we destroy the socket — the TUI's reconnect
-   * loop brings it back with a fresh snapshot once it's responsive again.
+   * without bound. Past the cap the socket is destroyed; the TUI's reconnect
+   * loop brings it back with a fresh snapshot once it is responsive again.
    */
   private static readonly MAX_BUFFERED_BYTES = 1024 * 1024;
 
   private writeLine(socket: Socket, line: string): void {
     if (!socket.writable) return;
     if (socket.writableLength > WatchServer.MAX_BUFFERED_BYTES) {
-      // Destroy BEFORE logging: log.warn feeds a watch-bus issue event back
-      // into this server's broadcast, which re-enters writeLine on this very
-      // socket — it must already be dead (writable=false) by then or the
-      // over-buffer branch recurses until the stack blows.
+      // Destroy before logging: log.warn publishes an issue event back into
+      // this server's broadcast, which re-enters writeLine on this socket. It
+      // must already be unwritable then, or this branch recurses until the
+      // stack overflows.
       const buffered = socket.writableLength;
       this.clients.delete(socket);
       socket.destroy();

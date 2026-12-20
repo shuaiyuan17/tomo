@@ -37,7 +37,7 @@ export function keptAt(name: string): number | undefined {
  * just checked) as `<historyDir>/<relPath>/<time>-<version>.md`, before the
  * caller overwrites, shortens or deletes it.
  *
- * Synchronous, and THROWS on any failure: the caller runs it in the same
+ * Synchronous, and throws on any failure: the caller runs it in the same
  * synchronous stretch as the write and refuses the write when it throws, so
  * nothing is lost without a copy. Written with `wx` and fsynced. A file of
  * the same name that already holds exactly these bytes counts as kept; one

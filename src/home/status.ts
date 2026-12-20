@@ -5,7 +5,7 @@ import type { HomeWeather } from "./scene.js";
  * daemon derives from the watch bus and the page turns into conditions
  * (scene.ts CONDITIONS), sign values and the caption under the room.
  *
- * It says THAT Tomo is busy and with what kind of thing. Text about the work
+ * It says that Tomo is busy and with what kind of thing. Text about the work
  * itself (`task`) is only filled in for conversations the browser may
  * already read, the Tasks panel's rule.
  */

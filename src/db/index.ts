@@ -263,7 +263,7 @@ export function dbFamily(path: string): string[] {
 let durabilityRelaxed = false;
 
 /**
- * TESTS ONLY: connections opened from now on in this process do not fsync.
+ * Tests only: connections opened from now on in this process do not fsync.
  * For tests that model a crash as a process that stops writing, not as a disk
  * losing what was committed, and would spend most of their time in fsync (the
  * sub-session model test). Never called by Tomo itself.
@@ -347,7 +347,7 @@ function migrate(db: TomoDb, migrations: readonly Migration[]): void {
  *
  * A damaged file throws {@link DbDamagedError} and is left as it is: no open
  * moves it or starts a fresh one. Only {@link repairDb} (`tomo db repair`,
- * with Tomo stopped) moves a damaged database aside — nothing is ever written
+ * with Tomo stopped) moves a damaged database aside: nothing is ever written
  * over a database that might still hold data.
  */
 export function openTomoDb(path: string, opts: OpenOptions = {}): TomoDb {
@@ -366,7 +366,7 @@ export function openTomoDb(path: string, opts: OpenOptions = {}): TomoDb {
   }
 
   mkdirSync(dirname(path), { recursive: true });
-  // CHECKED READ-ONLY FIRST. A writable connection to a damaged file is not
+  // Checked read-only first. A writable connection to a damaged file is not
   // harmless: it can rewrite or drop a -wal it does not like, and closing it
   // checkpoints the log into the database. A read-only one leaves the -wal and
   // the main file as they are, for `tomo db repair` to copy. When the
@@ -461,7 +461,7 @@ export function closeSharedTomoDbs(): void {
  * the log), remove the originals and start a fresh database. The caller makes
  * sure Tomo is not running; nothing else moves these files.
  *
- * COPY, FSYNC, THEN DELETE. A failure (or a crash) before the deletes leaves
+ * Copy, fsync, then delete. A failure (or a crash) before the deletes leaves
  * the originals untouched, and a copy is only trusted once it and its
  * directory are fsynced. The log is deleted before the main file (a -wal left
  * beside a fresh database would be replayed into it); stopping between the

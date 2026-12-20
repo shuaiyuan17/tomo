@@ -51,8 +51,8 @@ function indexBytes(lines: string[]): number {
 
 /**
  * The part of MEMORY.md a prompt shows: all of it up to the hard limit, else
- * the longest run of whole lines from the top that fits both limits. THE ONE
- * PLACE the cut is decided: the prompt, the snapshot handed over by
+ * the longest run of whole lines from the top that fits both limits. The one
+ * place the cut is decided: the prompt, the snapshot handed over by
  * buildSystemPrompt and the before-turn re-read (promptContextSnapshot) all
  * go through it, since a snapshot cut differently from the prompt would
  * report lines the prompt never showed as unchanged, or shown ones as added.
@@ -124,7 +124,7 @@ function load(name: string): string {
 
 /**
  * What the owner's DM session is told about private memory while a group chat
- * is part of the conversation (the SHARED variant, see buildSystemPrompt). It
+ * is part of the conversation (the shared variant, see buildSystemPrompt). It
  * takes the place of the Layout lines about private/ and private/MEMORY.md:
  * what it speaks of is what that variant leaves out.
  */
@@ -141,7 +141,7 @@ const GROUP_PRIVATE_NOTE = `## Private memories (DM-only)
 
 Memory files under \`memory/${PRIVATE_MEMORY_SUBDIR}/\` are restricted to DM sessions. They are not in the Memory files list below, and you cannot read them from this group session — the harness will deny the tool call. Two consequences worth knowing before you reach for them: the **shell here runs sandboxed** (every Bash command is wrapped in a \`sandbox-exec\` profile that makes those files unreadable at the kernel level, so assembling the path in an interpreter fails with EPERM rather than working; if the sandbox cannot be set up the Bash tool is withheld for the turn instead), and a \`MEDIA:\` attachment pointing into \`memory/${PRIVATE_MEMORY_SUBDIR}/\` is dropped before it is sent, since attaching a file is a way of reading it out loud.`;
 
-/** The DM's Layout (§15.1 of the memory design, as of stage 3). `shared`: the private lines replaced by SHARED_PRIVATE_MEMORY_NOTE. */
+/** The DM's Layout. `shared`: the private lines replaced by SHARED_PRIVATE_MEMORY_NOTE. */
 function dmLayout(shared: boolean): string {
   const privateLines = shared ? SHARED_PRIVATE_MEMORY_NOTE : `- **private/** is for what must stay between you and the owner; group chats never see it. Put these there, not in the shared files: ${PRIVATE_MEMORY_SUBJECTS}. When unsure, choose private/.
 - **private/MEMORY.md** is loaded into this private conversation only: the private things most conversations need. Its \`## Don't keep\` section, kept at the top, lists subjects the owner asked you to forget.`;
@@ -188,9 +188,9 @@ function loadMemory(isGroup: boolean, lines: string[] | null, privateLines: stri
 - Anything else can wait for the daily memory pass, which runs with the daily rollup.
 - A new topic file needs frontmatter whose \`description:\` (one line, at most 200 characters) says when to read it. It shows up in the Memory files list by itself: MEMORY.md holds no pointers to topic files.`;
 
-  // Stage 3 of the memory design (§15.1): where a fact came from, how a
-  // correction is made, and checking before restating. A group session gets
-  // the one line it can act on; the DM (both variants) the whole of it.
+  // Where a fact came from, how a correction is made, and checking before
+  // restating. A group session gets the one line it can act on; the DM (both
+  // variants) the whole of it.
   const provenance = isGroup
     ? `Record what anyone here says as \`from:group\`, the owner included.`
     : `In MEMORY.md and private/MEMORY.md, write each fact as one line: \`- YYYY-MM-DD [said|inferred|from:<source>] <fact>\`. In topic files, mark the source where it matters; a section or a table can share one mark.
@@ -274,7 +274,7 @@ function viewNote(view: MemoryViewLike | undefined): string {
 }
 
 /** A core file's lines, trimmed; null when absent.
- *  `strict`: only ENOENT counts as absent — `existsSync` also says false for
+ *  `strict`: only ENOENT counts as absent; `existsSync` also says false for
  *  an inaccessible path (EACCES), which a strict read must not take for an
  *  empty file. */
 function coreFileLines(path: string, strict: boolean): string[] | null {
@@ -340,8 +340,9 @@ function memoryFilesLines(withoutPrivate: boolean, strict = false, view?: Memory
   const unreadableDirs = seesAllMemory(view) ? collected.unreadableDirs : collected.unreadableDirs.filter((dir) => isMemoryPathVisible(dir, view!));
   // A scan stopped by its time or file cap ends wherever the disk let it, a
   // different place each time: listing that part would differ from build to
-  // build and tell a live session of a change for nothing. One fixed line instead,
-  // the same for a strict read, so a small edit elsewhere is still a note.
+  // build and tell a live session of a change for nothing. One fixed line
+  // instead, the same for a strict read, so a small edit elsewhere is still a
+  // note.
   if (truncated) return ["(the memory files list could not be built in time: memory_list shows the files)"];
   // A folder that can't be read: its files would read as removed.
   if (strict && unreadableDirs.length > 0) throw new Error("A memory folder could not be read");
@@ -481,12 +482,12 @@ function ownerNotes(subsessions: boolean): string {
 }
 
 /**
- * The parts of the system prompt whose change RETIRES the live sessions that
- * compact in-process (SDK auto-compaction; see the manager's
- * sweepPromptChanges): SOUL, AGENT, IDENTITY and the harness rules. MEMORY.md
- * and the people roster are deliberately not here — they change often (the model itself saves memories
- * as it goes), and retiring every session on each save threw away every
- * session's prompt cache and restarted its CLI and MCP servers. A live session
+ * The parts of the system prompt whose change retires the live sessions that
+ * compact in-process (SDK auto-compaction; see PromptRetirement.sweep): SOUL,
+ * AGENT, IDENTITY and the harness rules. MEMORY.md and the people roster are
+ * not here: they change often (the model saves memories as it goes), and
+ * retiring every session on each save would throw away every session's
+ * prompt cache and restart its CLI and MCP servers. A live session
  * keeps the memory and roster it was built with and is told what changed
  * through {@link promptContextSnapshot}; its next rebuild (idle reap, compact,
  * restart) picks the new text up in the prompt itself.
@@ -507,7 +508,7 @@ export interface PromptContextSnapshot {
 }
 
 /**
- * The MEMORY.md / roster lines a prompt built now would hold — the before-turn
+ * The MEMORY.md / roster lines a prompt built now would hold: the before-turn
  * re-read compared against a live session's snapshot (which comes from
  * buildSystemPrompt's `onContext`). Read-only: never creates the memory
  * directory. `memory` is only what the prompt shows (memorySnapshotLines).
@@ -518,9 +519,9 @@ export interface PromptContextSnapshot {
  * partial roster would read as everyone it could not read being removed.
  * Without `strict` it reads exactly as buildSystemPrompt does.
  *
- * There is no `shared` here on purpose: a dm: session on the shared variant
- * is never compared against a re-read (LiveSessionManager.takePromptContextNote
- * tells it nothing), so its snapshot is only ever the one its own build made.
+ * There is no `shared` here: a dm: session on the shared variant is never
+ * compared against a re-read (PromptContextNotes.take tells it nothing), so
+ * its snapshot is only ever the one its own build made.
  */
 export function promptContextSnapshot(opts: { isGroup?: boolean; strict?: boolean; memoryView?: MemoryViewLike } = {}): PromptContextSnapshot {
   const isGroup = !!opts.isGroup;
@@ -533,9 +534,9 @@ export function promptContextSnapshot(opts: { isGroup?: boolean; strict?: boolea
 
 /**
  * `onContext` receives the MEMORY.md and roster lines this prompt was built
- * from — the same read, filtered for the audience and cut (memorySnapshotLines)
+ * from: the same read, filtered for the audience and cut (memorySnapshotLines)
  * exactly as the prompt shows them. A live session keeps that as its snapshot
- * (see LiveSessionManager.takePromptContextNote): a second read could see
+ * (see PromptContextNotes): a second read could see
  * different files than the prompt did.
  */
 export function buildSystemPrompt(opts: {
@@ -543,12 +544,12 @@ export function buildSystemPrompt(opts: {
   /**
    * The owner's DM session while a group chat is part of it (a summon is
    * active, or the turn's audience is not the owner alone): the DM prompt
-   * WITHOUT what must stay private: private/MEMORY.md, private/ in the files
+   * without what must stay private. private/MEMORY.md, private/ in the files
    * list, MEMORY.md lines that link into private/ and private people records
    * are left out, exactly as for a group, and the Layout says so
-   * (SHARED_PRIVATE_MEMORY_NOTE). Everything
-   * else is the DM prompt. Ignored with `isGroup`. Which turns need it is
-   * decided where they are dispatched (LiveSessionManager).
+   * (SHARED_PRIVATE_MEMORY_NOTE). Everything else is the DM prompt. Ignored
+   * with `isGroup`. Which turns need it is decided where they are dispatched
+   * (LiveSessionManager).
    */
   shared?: boolean;
   /** `subsessions.enabled`: the DM variant then carries DELEGATION_NOTE. One value per process, so it keeps the shared prefix. */
@@ -556,7 +557,7 @@ export function buildSystemPrompt(opts: {
   /**
    * With `isGroup`: the shared memory the group sees (its `memory` policy).
    * MEMORY.md, the memory files list and the people roster hold only that
-   * part. Absent: all of it, as for every group before the setting.
+   * part. Absent: all of it.
    */
   memoryView?: MemoryViewLike;
   onContext?: (context: PromptContextSnapshot) => void;

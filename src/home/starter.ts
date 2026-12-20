@@ -3,10 +3,10 @@ import type { HomeScene } from "./scene.js";
 /**
  * The room Tomo's home starts as, before Tomo has written a scene of its
  * own, and what is shown when there is no valid scene at all. It is also the
- * worked example the home skill points Tomo at, so it uses every part of the
- * format at least once: the four shapes, kinds (nested), parts, `at` /
- * `turn` / `size` / `color`, `on`, signs with live values (a visitor's own
- * `{task}` too), a window onto the real sky, spots, every character, `room`,
+ * worked example the home skill points Tomo at, so it uses most of the
+ * format: four of the shapes, kinds (nested), parts, `at` / `turn` / `size` /
+ * `color`, `on`, signs with live values (a visitor's own `{task}` too), a
+ * window onto the real sky, spots, Tomo, the visitors and the pet, `room`,
  * `light`, every reaction, and conditions alone, negated (`not:`), in lists,
  * and about the weather (`weather:rain`: the umbrella). It has no picture
  * panel only because there are no asset files to point at; one would be

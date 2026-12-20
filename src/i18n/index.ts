@@ -39,7 +39,7 @@ export function joinText(parts: readonly OwnerText[], separator = "\n"): OwnerTe
  * The daemon's i18next instance. No current language lives on it: every
  * message picks its locale explicitly through {@link ownerT}, so one
  * conversation's language can never leak into another's. Text written for
- * the MODEL (system prompt, tomo-event blocks, heartbeat prompts, tool
+ * the model (system prompt, tomo-event blocks, heartbeat prompts, tool
  * descriptions) stays English and never goes through here; so do logs and
  * the CLI.
  */
@@ -79,8 +79,8 @@ export function ownerT<NS extends ServerNamespace>(ns: NS, locale: Locale = owne
 
 /**
  * The locale to hand `Intl` for dates and numbers: config `locale` when it
- * is set, else undefined, the system's own default, exactly as before
- * there was a setting. (Text falls back to English instead: {@link ownerLocale}.)
+ * is set, else undefined (the system's own default). Text falls back to
+ * English instead: {@link ownerLocale}.
  */
 export function formatLocale(): Locale | undefined {
   return config.locale ?? undefined;

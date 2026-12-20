@@ -1,12 +1,12 @@
-// The nightly memory check's input (§4.1 of the memory-loop design),
-// assembled by the harness from the write ledger: the unverified rows, oldest
-// first, up to a night's budget of delta text, grouped per file and cut into
-// chunks that each go to their own session. The rest stays unverified for the
+// The nightly memory check's input, assembled by the harness from the write
+// ledger: the unverified rows, oldest first, up to a night's budget of delta
+// text, grouped per file and cut into chunks that each go to their own
+// session. The rest stays unverified for the
 // next night (status shows it as the backlog); a row left unverified past
 // VERIFY_MAX_AGE_DAYS, or offered to VERIFY_MAX_ATTEMPTS sessions without
 // getting every verdict, is given up on (`not-checked`) and counted.
 //
-// PRIVATE: the rows carry the ledger's text. Read from tomo.db, handed only to
+// Private: the rows carry the ledger's text. Read from tomo.db, handed only to
 // the check session (memory/verify.ts), never logged.
 import type { TomoDb } from "../db/index.js";
 import type { MemoryCheckLens } from "./checks.js";

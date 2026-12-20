@@ -1,14 +1,13 @@
-// The rotating re-check of old content (§7 of the memory-loop design). The
-// nightly check (memory/verify.ts) judges only what changed; a line written
-// once and never touched again ("the visa interview is next Wednesday")
-// stays as it was after its date. So after the changes, in the same run and
-// inside the same night's budget, a few memory files are re-read whole and
-// judged through one lens, `temporal`: is anything stated as upcoming or
-// current that has since passed, or that the owner's conversation shows has
-// changed?
+// The rotating re-check of old content. The nightly check (memory/verify.ts)
+// judges only what changed; a line written once and never touched again ("the
+// visa interview is next Wednesday") stays as it was after its date. So after
+// the changes, in the same run and inside the same night's budget, a few
+// memory files are re-read whole and judged through one lens, `temporal`: is
+// anything stated as upcoming or current that has since passed, or that the
+// owner's conversation shows has changed?
 //
-// It covers a file's first RECHECK_FILE_MAX_BYTES (16 KB): only that is
-// shown and judged, and a judged file counts as re-checked at its version.
+// It covers a file's first RECHECK_FILE_MAX_BYTES: only that is shown and
+// judged, and a judged file counts as re-checked at its version.
 //
 // The rotation: about RECHECK_FILES_PER_NIGHT files a night, never judged
 // first, then the longest since they were last offered. A file whose version
@@ -22,7 +21,7 @@
 // the owner's conversation that removed or rewrote the quoted lines), the
 // same retention (30 days from when the file was read).
 //
-// PRIVATE: the files' text goes to the check's own isolated session only
+// Private: the files' text goes to the check's own isolated session only
 // (the changes' session rules: memory/verify-session.ts); the log gets counts.
 import { realpathSync } from "node:fs";
 import { join } from "node:path";
@@ -39,7 +38,7 @@ import { clip, EVIDENCE_MAX, LINES_MAX, REASON_MAX } from "./verify-report.js";
 export const RECHECK_FILES_PER_NIGHT = 10;
 /** A file judged at its current version is not re-checked again for this many days. */
 export const RECHECK_AFTER_DAYS = 60;
-/** One file is shown up to this much; the re-check covers only what is shown (a file's first 16 KB). */
+/** One file is shown up to this much; the re-check covers only what is shown. */
 const RECHECK_FILE_MAX_BYTES = 16 * 1024;
 /** The re-check's share of a night is at most one check session's worth. */
 export const RECHECK_MAX_BYTES = VERIFY_CHUNK_MAX_BYTES;
@@ -50,7 +49,6 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 /** How the re-check fits the night, for the CLI's dry run. */
 export const VERIFY_RECHECK_NOTE = `It runs after the changes, only when they leave nothing for a later night, in what is left of the night's budget (at most ${RECHECK_MAX_BYTES / 1024} KB, ${RECHECK_FILES_PER_NIGHT} files).`;
 
-/** The name of the re-check's report tool. */
 export const REPORT_RECHECKS_TOOL = "report_rechecks";
 
 /** A file the rotation may offer tonight. */

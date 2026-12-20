@@ -5,7 +5,7 @@ import type { SubagentItem, ToolActivity, ToolOutcome, WebSubsession } from "../
 import { groupRows, viewRows, type ToolRow } from "../web/src/subagent.js";
 import { ActivityCard } from "../web/src/activity-card.js";
 import { ActivityEnvProvider, publishSubsessions, type ActivityEnv } from "../web/src/activity-env.js";
-import { TurnBlock } from "../web/src/tool-calls.js";
+import { TurnBlock, type TurnStep } from "../web/src/tool-calls.js";
 import { isCardRow } from "../web/src/activity.js";
 import { i18n } from "../web/src/i18n/index.js";
 
@@ -187,7 +187,7 @@ describe("the raw-data button", () => {
   });
   it("its open state is kept by the call id in the chat's choices", () => {
     const r = row(call(spawn, { outcome: { id: "s12" } }));
-    const block = { kind: "card" as const, key: `card:${r.toolUseId}`, rows: [r] };
+    const block: TurnStep = { kind: "card", key: `card:${r.toolUseId}`, rows: [r] };
     const shown = renderToStaticMarkup(createElement(TurnBlock, { block, running: false, choices: { [`raw:${r.toolUseId}`]: true }, onChoice: () => undefined }));
     expect(shown).toContain('data-slot="activity-raw"');
   });

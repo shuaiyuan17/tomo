@@ -75,7 +75,7 @@ describe("Cost report: day boundaries", () => {
 
 describe("Cost report: breakdowns", () => {
   it("shows a turn that ran on OpenCode under its provider/model id, beside the Claude rows as they were", () => {
-    const tokens = (costUsd: number) => ({ input: 100, output: 20, cacheRead: 10, cacheCreated: 0, costUsd });
+    const tokens = (costUsd: number) => ({ input: 100, output: 20, cacheRead: 10, cacheCreated: 0, webSearch: 0, costUsd });
     const claude = [row("2026-11-14T09:00:00-08:00", 2, { models: { "claude-opus-5-5": tokens(2) } })];
     write("2026-11.ndjson", claude);
     const before = report({ from: "2026-11-14", to: "2026-11-14" });
@@ -95,7 +95,7 @@ describe("Cost report: breakdowns", () => {
   });
 
   it("merges a natively 1M model's [1m]-tagged id into its untagged row, counting a turn once", () => {
-    const opus = (costUsd: number) => ({ input: 1, output: 1, cacheRead: 10, cacheCreated: 0, costUsd });
+    const opus = (costUsd: number) => ({ input: 1, output: 1, cacheRead: 10, cacheCreated: 0, webSearch: 0, costUsd });
     write("2026-11.ndjson", [
       row("2026-11-14T09:00:00-08:00", 1, { models: { "claude-opus-5-5[1m]": opus(1) } }),
       row("2026-11-14T10:00:00-08:00", 2, { models: { "claude-opus-5-5": opus(2) } }),
@@ -112,7 +112,7 @@ describe("Cost report: breakdowns", () => {
   });
 
   it("splits each model by who started the turn, and models plus the unsplit rest add up to every category", () => {
-    const m = (costUsd: number) => ({ input: 1, output: 1, cacheRead: 10, cacheCreated: 2, costUsd });
+    const m = (costUsd: number) => ({ input: 1, output: 1, cacheRead: 10, cacheCreated: 2, webSearch: 0, costUsd });
     // One turn of every source, $1, $2, $4, …: any source filed in the wrong category changes the sums.
     const rows = USAGE_SOURCES.map((source, i) => row(`2026-11-14T${String(i + 1).padStart(2, "0")}:00:00-08:00`, 2 ** i, {
       source, ...(source === "task" ? { sessionKey: "task:s1", taskId: "s1" } : {}),
@@ -147,7 +147,7 @@ describe("Cost report: breakdowns", () => {
   });
 
   it("keeps the sum when a row's models claim more than the row: the unsplit rest goes negative", () => {
-    const m = (costUsd: number) => ({ input: 1, output: 1, cacheRead: 0, cacheCreated: 0, costUsd });
+    const m = (costUsd: number) => ({ input: 1, output: 1, cacheRead: 0, cacheCreated: 0, webSearch: 0, costUsd });
     write("2026-11.ndjson", [
       row("2026-11-14T09:00:00-08:00", 1, { models: { "claude-opus-5-5": m(3) } }),
       row("2026-11-14T10:00:00-08:00", 2, { source: "heartbeat" }),
@@ -160,7 +160,7 @@ describe("Cost report: breakdowns", () => {
   it("splits by category, session, cron job and model, and ranks the costliest turns", () => {
     write("2026-11.ndjson", [
       row("2026-11-14T09:00:00-08:00", 3, { trigger: "plan my trip", durationMs: 9000, tools: 4, numTurns: 5,
-        models: { "claude-opus": { input: 10, output: 5, cacheRead: 100, cacheCreated: 1, costUsd: 2.5 }, "claude-haiku": { input: 1, output: 1, cacheRead: 0, cacheCreated: 0, costUsd: 0.5 } } }),
+        models: { "claude-opus": { input: 10, output: 5, cacheRead: 100, cacheCreated: 1, webSearch: 0, costUsd: 2.5 }, "claude-haiku": { input: 1, output: 1, cacheRead: 0, cacheCreated: 0, webSearch: 0, costUsd: 0.5 } } }),
       row("2026-11-14T10:00:00-08:00", 1, { sessionKey: "telegram:-1", source: "group" }),
       row("2026-11-14T06:00:00-08:00", 2, { source: "cron", jobId: "j1", jobName: "daily-brief" }),
       row("2026-11-15T06:00:00-08:00", 0.5, { source: "cron", jobId: "j1", jobName: "daily-brief" }),

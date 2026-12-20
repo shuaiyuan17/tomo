@@ -327,7 +327,8 @@ describe("via-main: task_ask round trip", () => {
     expect(asked).toMatchObject({ ok: true, via: "main", waiting: false, withdrawn: true });
     // The task is told it was not asked (nobody holds the question).
     const tool = buildTaskSelfTools({ service: () => ({ ask: async () => asked }) as never, key: t.sessionKey }).find((x) => x.name === "task_ask")!;
-    const told = (await tool.handler({ question: "which branch?" } as never, {})).content[0].text;
+    const [first] = (await tool.handler({ question: "which branch?" } as never, {})).content;
+    const told = first?.type === "text" ? first.text : "";
     expect(told).toContain("Not asked");
     expect(told).not.toContain("Handed to the main session");
     // The question was taken back before anything read it, and not logged as sent.

@@ -338,7 +338,7 @@ describe("sub-session tools", () => {
     expect(svc.get("s1")).toMatchObject({ status: "waiting", waitingOn: "owner" });
   });
 
-  it("the task_message description no longer says a note cannot lift a pause", () => {
+  it("the task_message description says a note alone lifts a harness pause", () => {
     const tool = buildTaskOwnerTools({ service: () => service(), scope: () => "dm:owner" }).find((t) => t.name === "task_message")!;
     expect(tool.description).toContain("goes on with your note alone");
     expect(tool.description).not.toContain("does not let a paused task run");

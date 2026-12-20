@@ -157,7 +157,7 @@ describe("the web outlet files pictures instead of failing the request", () => {
     expect(channel.request(requestId).state).not.toBe("failed");
     await channel.stop();
   });
-  it("a non-image MEDIA file (a .md) is no longer refused: the block carries it as a file card, by id, never its path", async () => {
+  it("a non-image MEDIA file (a .md) is delivered: the block carries it as a file card, by id, never its path", async () => {
     const { channel, events } = setup(store);
     const requestId = randomUUID();
     await channel.receive({ requestId, text: "send me the review" });

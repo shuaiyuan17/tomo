@@ -640,7 +640,7 @@ describe("iMessage handles: one normal form shared with sessions/keys", () => {
     )).toBeDefined();
   });
 
-  it("no longer matches across countries or folds non-phone ids into digits", () => {
+  it("never matches across countries or folds non-phone ids into digits", () => {
     // A bare 10-digit number has no country: it must not match +1…. (Sweden's
     // +46 95 550 123 vs a bare 4695550123 is the case normalizeImessageHandle
     // exists to keep apart.)

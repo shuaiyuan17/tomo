@@ -603,7 +603,7 @@ describe("a turn takes only its own execution (session.ts, A TURN TAKES ONLY ITS
     expect(o.rows).toHaveLength(1);
   });
 
-  it("waits for the id of a prompt still out to tell, and no longer than the bound: then the execution is the turn's, as before", async () => {
+  it("waits for the id of a prompt still out to tell, but not past the bound: then the execution is the turn's", async () => {
     let admit!: () => void;
     o.host.promptGate = new Promise<void>((resolve) => { admit = resolve; });
     const t = await sent("hello");
@@ -837,7 +837,7 @@ describe("a turn takes only its own execution (session.ts, A TURN TAKES ONLY ITS
     expect(o.session.isAlive()).toBe(false);
   });
 
-  it("with no inbox events at all, an execution nobody prompted that a turn claims runs it, as before", async () => {
+  it("with no inbox events at all, an execution nobody prompted that a turn claims runs it", async () => {
     o.emit("session.execution.started");
     await tick();
     const t = await sent("hello");
@@ -849,7 +849,7 @@ describe("a turn takes only its own execution (session.ts, A TURN TAKES ONLY ITS
     await expect(t.done).resolves.toBe("Mine.");
   });
 
-  it("with no inbox events at all, a turn takes the execution as before", async () => {
+  it("with no inbox events at all, a turn takes the execution", async () => {
     const t = await sent("hello");
     await ownExecution(undefined, "Mine.");
     await expect(t.done).resolves.toBe("Mine.");

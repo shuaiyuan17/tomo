@@ -108,6 +108,7 @@
 import { existsSync, realpathSync, statSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { z } from "zod";
+import { isRecord } from "../../is-record.js";
 import { log } from "../../logger.js";
 import { composeGates, type NamedGate, type ToolCall, type ToolGate } from "../tool-gate.js";
 import type { RuntimeTool, RuntimeToolContent } from "../types.js";
@@ -261,7 +262,26 @@ function grants(binding: SessionBinding, action: unknown): boolean {
 
 // The slice of the plugin context this file uses, as OpenCode passes it.
 type Dispose = { dispose: () => Promise<void> };
-type Hook = (name: string, callback: (event: any) => unknown) => Promise<Dispose>;
+/**
+ * A hook's event reaches its callback as `unknown`: `@opencode/plugin` types
+ * them, but it is not a dependency. Each callback checks it is an object and
+ * reads it as one of the shapes below: the fields it reads and writes, under
+ * the names 2.5.1 gives them, each checked where it is read.
+ */
+type Hook = (name: string, callback: (event: unknown) => unknown) => Promise<Dispose>;
+
+/** `tool execute.before` (`ToolHooks`). `input` is written back on a rewrite. */
+interface GateEvent { sessionID?: unknown; messageID?: unknown; id?: unknown; tool?: unknown; codemode?: unknown; input?: unknown }
+/** `session context` and `generate` (`SessionContext`). */
+interface ContextEvent { sessionID?: unknown; system?: unknown; tools?: unknown; messages?: unknown }
+/** `session title` (`SessionTitle`). */
+interface TitleEvent { sessionID?: unknown; result?: unknown }
+/** `shell create.before` (`ShellCreateBefore`). */
+interface ShellEvent { env?: unknown; timeout?: unknown; shell?: unknown }
+/** `permission evaluate` (`PermissionEvaluation`). */
+interface PermissionEvent { sessionID?: unknown; action?: unknown; source?: unknown; effect?: unknown }
+/** `tool execute.after` (`ToolHooks`): `result` when `status` is "completed", `error` when it is "error". */
+interface AfterEvent { sessionID?: unknown; messageID?: unknown; id?: unknown; tool?: unknown; status?: unknown; result?: unknown; error?: unknown }
 interface ToolEditor {
   namespace(namespace: { name: string; description: string }): void;
   add(tool: Record<string, unknown>): void;
@@ -496,8 +516,9 @@ function offers(binding: SessionBinding, tool: string): boolean {
  * `event.tool` is never reassigned. A call it lets through is noted as
  * approved: that note is what the permission hook grants on.
  */
-function gateHook(bindings: SessionBindings, activation: Activation): (event: any) => Promise<void> {
-  return async (event) => {
+function gateHook(bindings: SessionBindings, activation: Activation): (event: unknown) => Promise<void> {
+  return async (input) => {
+    const event: GateEvent | undefined = isRecord(input) ? input : undefined;
     let verdict: Verdict;
     let binding: SessionBinding | undefined;
     try {
@@ -509,8 +530,8 @@ function gateHook(bindings: SessionBindings, activation: Activation): (event: an
       throw new Error(GATE_FAILED, { cause: err });
     }
     if ("refuse" in verdict) throw new Error(verdict.refuse);
-    const key = callKey(event.sessionID, event.messageID, event.id);
-    if (key === undefined || binding === undefined) throw new Error(GATE_FAILED);
+    const key = callKey(event?.sessionID, event?.messageID, event?.id);
+    if (event === undefined || key === undefined || binding === undefined) throw new Error(GATE_FAILED);
     if (activation.approved.size >= MAX_APPROVED) activation.approved.delete(activation.approved.keys().next().value!);
     activation.approved.set(key, binding);
     if (verdict.input !== undefined) event.input = verdict.input;
@@ -527,13 +548,14 @@ const SHELL_NOTE = " In this session a command always runs in the foreground unt
  * refuses: offered, the model would only spend calls on refusals), and no
  * instruction file the gates would not let the session read.
  */
-function contextHook(bindings: SessionBindings): (event: any) => Promise<void> {
-  return async (event) => {
+function contextHook(bindings: SessionBindings): (event: unknown) => Promise<void> {
+  return async (input) => {
+    const event: ContextEvent | undefined = isRecord(input) ? input : undefined;
     const binding = bindings.get(event?.sessionID);
-    if (!binding) throw new Error(NOT_TOMO_SESSION);
+    if (!event || !binding) throw new Error(NOT_TOMO_SESSION);
     event.system = binding.systemPrompt().map((text) => ({ type: "text", text }));
 
-    const offered: Record<string, { description: string; input: unknown }> = binding.barred() ? {} : event.tools ?? {};
+    const offered: Record<string, unknown> = binding.barred() || !isRecord(event.tools) ? {} : event.tools;
     const builtin = new Set(binding.builtinTools());
     const own = new Map(binding.hostTools().map((tool) => [`${HOST_PREFIX}${tool.name}`, tool]));
     for (const name of Object.keys(offered)) {
@@ -544,13 +566,14 @@ function contextHook(bindings: SessionBindings): (event: any) => Promise<void> {
       } else if (!builtin.has(name)) {
         delete offered[name];
       } else if (name === "shell") {
-        offered[name] = shellWithoutTimeout(offered[name]!);
+        offered[name] = shellWithoutTimeout(offered[name]);
       }
     }
     event.tools = offered;
 
     if (Array.isArray(event.messages)) {
-      const messages = binding.view ? binding.view(event.messages, { system: event.system, tools: event.tools }) : event.messages;
+      const stored: unknown[] = event.messages;
+      const messages = binding.view ? binding.view(stored, { system: event.system, tools: event.tools }) : stored;
       event.messages = await withoutUnreadableInstructions(binding, messages);
     }
   };
@@ -559,20 +582,31 @@ function contextHook(bindings: SessionBindings): (event: any) => Promise<void> {
 const COMPACTION_REFUSED = "OpenCode's own compaction is refused in a session Tomo runs: Tomo manages this conversation's context.";
 
 /** The `compaction` callback: see the header. Always throws. */
-function compactionTripwire(): (event: any) => void {
+function compactionTripwire(): (event: unknown) => void {
   return (event) => {
-    log.error({ sessionID: typeof event?.sessionID === "string" ? event.sessionID : undefined }, "OpenCode asked to compact a conversation, which its config turns off; refused");
+    const sessionID = isRecord(event) ? event.sessionID : undefined;
+    log.error({ sessionID: typeof sessionID === "string" ? sessionID : undefined }, "OpenCode asked to compact a conversation, which its config turns off; refused");
     throw new Error(COMPACTION_REFUSED);
   };
 }
 
 /** The `generate` callback: the binding's one-off prompt and no tool, or a refusal. */
-function generateHook(bindings: SessionBindings): (event: any) => void {
-  return (event) => {
+function generateHook(bindings: SessionBindings): (event: unknown) => void {
+  return (input) => {
+    const event: ContextEvent | undefined = isRecord(input) ? input : undefined;
     const system = bindings.get(event?.sessionID)?.generateSystem?.();
-    if (!system || system.length === 0) throw new Error(NOT_TOMO_SESSION);
+    if (!event || !system || system.length === 0) throw new Error(NOT_TOMO_SESSION);
     event.system = system.map((text) => ({ type: "text", text }));
     event.tools = {};
+  };
+}
+
+/** The `title` callback: the binding's fixed title, so no model call is made for one. */
+function titleHook(bindings: SessionBindings): (event: unknown) => void {
+  return (input) => {
+    if (!isRecord(input)) throw new Error(NOT_TOMO_SESSION);
+    const event: TitleEvent = input;
+    event.result = bindings.get(event.sessionID)?.title ?? "Tomo";
   };
 }
 
@@ -614,11 +648,12 @@ async function withoutUnreadableInstructions(binding: SessionBinding, messages: 
   return kept;
 }
 
-function shellWithoutTimeout(tool: { description: string; input: unknown }): { description: string; input: unknown } {
-  const input = tool.input as { properties?: Record<string, unknown> } | undefined;
-  if (input === null || typeof input !== "object" || input.properties === null || typeof input.properties !== "object") return tool;
+function shellWithoutTimeout(tool: unknown): unknown {
+  if (!isRecord(tool)) return tool;
+  const input = tool.input;
+  if (!isRecord(input) || !isRecord(input.properties)) return tool;
   const properties = Object.fromEntries(Object.entries(input.properties).filter(([key]) => key !== "timeout" && key !== "background"));
-  return { description: `${tool.description}${SHELL_NOTE}`, input: { ...input, properties } };
+  return { description: `${String(tool.description)}${SHELL_NOTE}`, input: { ...input, properties } };
 }
 
 /**
@@ -629,11 +664,12 @@ function shellWithoutTimeout(tool: { description: string; input: unknown }): { d
 export const OPENCODE_SHELL = ["/bin/zsh", "/bin/bash", "/bin/sh"].find((shell) => existsSync(shell)) ?? "/bin/sh";
 
 /** The `create.before` callback. See "Shell timeout" in the header; `cwd` and `command` are left as they are. */
-function shellHook(bindings: SessionBindings): (event: any) => void {
-  return (event) => {
-    const binding = bindings.get(event?.env?.[OPENCODE_SESSION_ENV]);
+function shellHook(bindings: SessionBindings): (event: unknown) => void {
+  return (input) => {
+    const event: ShellEvent | undefined = isRecord(input) ? input : undefined;
+    const binding = bindings.get(isRecord(event?.env) ? event.env[OPENCODE_SESSION_ENV] : undefined);
     // No session named: the environment is the daemon's own, and nothing Tomo runs starts a shell that way.
-    if (!binding) throw new Error(NOT_TOMO_SESSION);
+    if (!event || !binding) throw new Error(NOT_TOMO_SESSION);
     const env = { ...binding.shellEnv() };
     // load.ts leaves this one set in the daemon for OpenCode to find its home; a command must not take Tomo's folder for one.
     delete env[OPENCODE_HOME_ENV];
@@ -650,11 +686,13 @@ function shellHook(bindings: SessionBindings): (event: any) => void {
  * bound as it was then, for an action the binding lists. Everything else is
  * `deny`: nobody is there to answer a question.
  */
-function permissionHook(bindings: SessionBindings, activation: Activation): (event: any) => void {
-  return (event) => {
+function permissionHook(bindings: SessionBindings, activation: Activation): (event: unknown) => void {
+  return (input) => {
+    if (!isRecord(input)) throw new Error(NOT_TOMO_SESSION);
+    const event: PermissionEvent = input;
     try {
       const binding = bindings.get(event.sessionID);
-      const source = event.source;
+      const source = isRecord(event.source) ? event.source : undefined;
       const key = source?.type === "tool" ? callKey(event.sessionID, source.messageID, source.id) : undefined;
       // The same binding the gate judged with: a session bound anew since then was not judged by its new gates.
       const granted = activation.armed && binding !== undefined && !binding.barred() && key !== undefined && activation.approved.get(key) === binding && grants(binding, event.action);
@@ -673,14 +711,16 @@ function permissionHook(bindings: SessionBindings, activation: Activation): (eve
  * refusal, and the result would go on as it is. The tripwire reads the result
  * first, as the tool gave it.
  */
-function afterHook(bindings: SessionBindings, activation: Activation, redact: OutputRedactor): (event: any) => Promise<void> {
-  return async (event) => {
+function afterHook(bindings: SessionBindings, activation: Activation, redact: OutputRedactor): (event: unknown) => Promise<void> {
+  return async (input) => {
+    const event: AfterEvent | undefined = isRecord(input) ? input : undefined;
     try {
       // The call is over: nothing more is granted on it.
       const key = callKey(event?.sessionID, event?.messageID, event?.id);
       if (key !== undefined) activation.approved.delete(key);
-      const metadata = event?.tool === "shell" && event.status === "completed" ? event.result?.metadata : undefined;
-      if (metadata?.status === "running" && typeof metadata.shellID === "string") {
+      const result = event?.tool === "shell" && event.status === "completed" && isRecord(event.result) ? event.result : undefined;
+      const metadata = isRecord(result?.metadata) ? result.metadata : undefined;
+      if (event && metadata?.status === "running" && typeof metadata.shellID === "string") {
         log.error({ sessionID: event.sessionID, shellID: metadata.shellID }, "OpenCode: a shell command was left running in the background");
         bindings.get(event.sessionID)?.backgroundShell(metadata.shellID);
       }
@@ -699,16 +739,17 @@ function afterHook(bindings: SessionBindings, activation: Activation, redact: Ou
  * calls, so there should be none, and one that started while the session was
  * bound and ended after it closed is checked by nobody.
  */
-async function redactAfter(bindings: SessionBindings, redact: OutputRedactor, event: any): Promise<void> {
+async function redactAfter(bindings: SessionBindings, redact: OutputRedactor, event: AfterEvent | undefined): Promise<void> {
   const failed = event?.status === "error";
   try {
     const binding = bindings.get(event?.sessionID);
     if (binding && !binding.redactOutput()) return;
     // No binding says whether to redact: a tool that ran for a session nobody bound, or one that outlived its session.
-    if (!binding) throw new Error(NOT_TOMO_SESSION);
+    if (!event || !binding) throw new Error(NOT_TOMO_SESSION);
     if (failed) {
       // OpenCode's error holds the message, and under `error` whatever was thrown, which says it again.
-      const parts = { message: event.error?.message, metadata: event.error?.metadata, thrown: thrownText(event.error?.error) };
+      const error = isRecord(event.error) ? event.error : undefined;
+      const parts = { message: error?.message, metadata: error?.metadata, thrown: thrownText(error?.error) };
       const scrubbed = await redact(parts) as typeof parts;
       if (scrubbed !== parts) event.error = errorOnly(String(scrubbed.message), scrubbed.metadata);
     } else {
@@ -853,7 +894,7 @@ export function tomoPlugin(bindings: SessionBindings, options: TomoPluginOptions
         await ctx.session.hook("generate", generateHook(bindings));
         await ctx.shell.hook("create.before", shellHook(bindings));
         await ctx.permission.hook("evaluate", permissionHook(bindings, activation));
-        await ctx.session.hook("title", (event) => { event.result = bindings.get(event?.sessionID)?.title ?? "Tomo"; });
+        await ctx.session.hook("title", titleHook(bindings));
         await ctx.tool.hook("execute.after", afterHook(bindings, activation, options.redact ?? redactKnownCredentials));
         await ctx.tool.transform((editor) => {
           // A throw from here makes OpenCode take the whole plugin out, later and without a word to Tomo: disarm instead.

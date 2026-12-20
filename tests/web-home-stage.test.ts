@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { PerspectiveCamera } from "three";
 import type { HomeScene } from "../src/home/scene.js";
+import type { HomeStage } from "../web/src/home/three/stage.js";
 import { seeded } from "../web/src/home/wander.js";
 
 /**
@@ -52,6 +54,22 @@ const SCENE: HomeScene = {
       wander: { spots: ["cushion", "window", "pool-side"], every: [30, 90] } },
   },
 };
+type Part = { node: { reactions?: unknown[] }; target: { visible: boolean } };
+type Character = {
+  spot?: string; by?: string; to: number[]; start: number; leaving: boolean; walking: boolean;
+  plan: { kind: string; duration: number } | null; wander: { leaveAt: number } | null;
+  anchor: { scale: { x: number; y: number } }; body: { parts: Part[] };
+};
+/** The stage's private state the tests read or replace. */
+type StageInternals = {
+  characters: Map<string, Character>; built: { parts: Part[] };
+  tick(time: number): void; stepCharacter(c: Character, now: number, dt: number): boolean; drawWindows(): boolean;
+  fast: boolean; fastUntil: number; lastTime: number; cameraGlide: unknown; distance: number;
+  controls: { dampingFactor: number; panSpeed: number; update(): boolean };
+  renderer: { setSize(): void; render(): void }; scene: { background: { getHexString(): string } | null }; camera: PerspectiveCamera;
+};
+const inside = (made: HomeStage) => made as unknown as StageInternals;
+
 const SKY = { known: false, progress: 0.5, weather: "clear" } as never;
 const state = (conditions: string[]) => ({ conditions: new Set(conditions), values: {}, subagents: [], hasPet: false, sky: SKY });
 
@@ -62,7 +80,7 @@ async function stage(reduced = false) {
   made.reducedMotion = reduced;
   made.setScene(structuredClone(SCENE), "r1");
   made.setState(state(["idle", "day"]));
-  const tomo = () => (made as unknown as { characters: Map<string, { spot?: string; by?: string; to: number[]; plan: { duration: number } | null; wander: { leaveAt: number } | null }> }).characters.get("tomo")!;
+  const tomo = () => inside(made).characters.get("tomo")!;
   /** Moves the fake clock on, firing what is due. */
   const wait = (seconds: number) => { clock += seconds; vi.advanceTimersByTime(seconds * 1000); };
   return { made, tomo, wait };
@@ -71,7 +89,7 @@ async function stage(reduced = false) {
 describe("a character's girth", () => {
   it("Tomo widens as the conversation fills and thins again after a compaction, over a few frames", async () => {
     const { made } = await stage();
-    const internals = made as unknown as { tick: (t: number) => void; characters: Map<string, { anchor: { scale: { x: number; y: number } } }> };
+    const internals = inside(made);
     const width = () => internals.characters.get("tomo")!.anchor.scale.x;
     const frames = (n: number) => { for (let i = 0; i < n; i++) { clock += 0.05; internals.tick(clock * 1000); } };
     frames(20);
@@ -189,7 +207,7 @@ describe("the stage keeps characters apart", () => {
         made.random = seeded(seed);
         made.setScene(scene, "r1");
         made.setState({ ...state([...conditions]), hasPet: true });
-        const cast = (made as unknown as { characters: Map<string, { spot?: string }> }).characters;
+        const cast = inside(made).characters;
         expect(cast.get("pet")!.spot).toBe(taken);
         expect(cast.get("tomo")!.spot).not.toBe(taken);
         made.dispose();
@@ -199,8 +217,7 @@ describe("the stage keeps characters apart", () => {
 });
 
 describe("the stage's others", () => {
-  type Cast = Map<string, { spot?: string; by?: string; to: number[]; plan: { duration: number } | null; wander: { leaveAt: number } | null; leaving: boolean;
-    walking: boolean; body: { parts: Array<{ target: { visible: boolean } }> } | null }>;
+  type Cast = StageInternals["characters"];
   const crowd = (): HomeScene => {
     const scene = structuredClone(SCENE);
     scene.kinds!.dog = { parts: [{ shape: "sphere", size: [0.5, 0.35, 0.9] }] };
@@ -222,7 +239,7 @@ describe("the stage's others", () => {
     made.reducedMotion = reduced;
     made.setScene(scene, "r1");
     made.setState({ ...state(conditions), hasPet });
-    return { made, cast: (made as unknown as { characters: Cast }).characters };
+    return { made, cast: inside(made).characters };
   };
   /** Where every character still on the stage is at or heading to: no two the same. */
   const apart = (cast: Cast) => {
@@ -305,15 +322,14 @@ describe("the walking condition", () => {
     made.random = seeded(7);
     made.setScene(scene, "r1");
     made.setState(state(["idle", "day"]));
-    type Body = { walking: boolean; plan: { duration: number } | null; start: number; body: { parts: Array<{ node: { reactions?: unknown[] }; target: { visible: boolean } }> } };
-    const tomo = () => (made as unknown as { characters: Map<string, Body> }).characters.get("tomo")!;
-    const step = () => (made as unknown as { stepCharacter: (c: Body, now: number, dt: number) => boolean }).stepCharacter(tomo(), clock, 1 / 60);
+    const tomo = () => inside(made).characters.get("tomo")!;
+    const step = () => inside(made).stepCharacter(tomo(), clock, 1 / 60);
     const [lid, open] = tomo().body.parts.filter((p) => p.node.reactions?.length);
     const look = () => ({ walking: tomo().walking, lid: lid.target.visible, open: open.target.visible });
     // Placed on the page: standing.
     expect(look()).toEqual({ walking: false, lid: true, open: false });
     // Its stay is over: it strolls off.
-    clock = (made as unknown as { characters: Map<string, { wander: { leaveAt: number } }> }).characters.get("tomo")!.wander.leaveAt + 0.05;
+    clock = tomo().wander!.leaveAt + 0.05;
     vi.advanceTimersByTime(100_000);
     expect(tomo().plan).not.toBeNull();
     expect(look()).toEqual({ walking: true, lid: false, open: true });
@@ -337,8 +353,8 @@ describe("the walking condition", () => {
     made.random = seeded(7);
     made.setScene(scene, "r1");
     made.setState(state(["idle", "day"]));
-    const internals = made as unknown as { built: { parts: Array<{ node: { reactions?: unknown[] }; target: { visible: boolean } }> }; characters: Map<string, { plan: unknown; wander: { leaveAt: number }; body: { parts: Array<{ node: { reactions?: unknown[] }; target: { visible: boolean } }> } }> };
-    clock = internals.characters.get("tomo")!.wander.leaveAt + 0.05;
+    const internals = inside(made);
+    clock = internals.characters.get("tomo")!.wander!.leaveAt + 0.05;
     vi.advanceTimersByTime(100_000);
     expect(internals.characters.get("tomo")!.plan).not.toBeNull();
     expect(internals.built.parts.find((p) => p.node.reactions?.length)!.target.visible).toBe(false);
@@ -363,13 +379,12 @@ describe("the walking condition, not walking", () => {
     scene.spots!["cushion-back"] = { at: [0, 0, 0.5], facing: 180 };
     scene.characters!.tomo = { kind: "crab", spot: "cushion", rules: [{ when: "by:cron", spot: "cushion-back" }, { when: "working", spot: "pen" }] };
     const { HomeStage } = await import("../web/src/home/three/stage.js");
-    type Body = { walking: boolean; plan: { kind: string; duration: number } | null; start: number; body: { parts: Array<{ node: { reactions?: unknown[] }; target: { visible: boolean } }> } };
     for (const [conditions, kind] of [[["working", "by:owner", "day"], "blink"], [["working", "by:cron", "day"], "turn"]] as const) {
       const made = new HomeStage({} as HTMLCanvasElement, (name) => name);
       made.setScene(scene, "r1");
       made.setState(state(["idle", "day"]));
-      const tomo = () => (made as unknown as { characters: Map<string, Body> }).characters.get("tomo")!;
-      const step = () => (made as unknown as { stepCharacter: (c: Body, now: number, dt: number) => boolean }).stepCharacter(tomo(), clock, 1 / 60);
+      const tomo = () => inside(made).characters.get("tomo")!;
+      const step = () => inside(made).stepCharacter(tomo(), clock, 1 / 60);
       const marker = tomo().body.parts.find((p) => p.node.reactions?.length)!;
       made.setState(state([...conditions]));
       expect(tomo().plan?.kind).toBe(kind);
@@ -388,7 +403,7 @@ describe("the walking condition, not walking", () => {
 describe("camera glide", () => {
   it("resetView glides smoothly to default when motion is enabled, and snaps under reduced motion", async () => {
     const { made } = await stage(false);
-    const internals = made as unknown as { tick: (time: number) => void; cameraGlide: unknown };
+    const internals = inside(made);
     const initial = made.view();
     made.turn(0.5);
     expect(internals.cameraGlide).not.toBeNull();
@@ -413,7 +428,7 @@ describe("camera glide", () => {
 
     // Under reduced motion, resetView snaps immediately with no glide.
     const reduced = await stage(true);
-    const reducedInternals = reduced.made as unknown as { cameraGlide: unknown };
+    const reducedInternals = inside(reduced.made);
     const reducedInitial = reduced.made.view();
     reduced.made.turn(0.5);
     expect(reducedInternals.cameraGlide).toBeNull();
@@ -427,7 +442,7 @@ describe("camera glide", () => {
 describe("the view's glide after a drag", () => {
   it("lasts as long at 120 Hz as at 60 Hz: the damping each update takes scales with the frame's length", async () => {
     const { made } = await stage();
-    const internals = made as unknown as { tick: (t: number) => void; fastUntil: number; controls: { dampingFactor: number; update: () => boolean } };
+    const internals = inside(made);
     internals.fastUntil = Infinity; // drawing at full rate, as while the view glides
     let used = 0;
     internals.controls.update = () => { used = internals.controls.dampingFactor; return false; };
@@ -447,7 +462,7 @@ describe("the view's glide after a drag", () => {
 describe("a resize", () => {
   it("draws the room at once (setSize clears the canvas; waiting for the next frame painted it black), not while paused", async () => {
     const { made } = await stage();
-    const renderer = (made as unknown as { renderer: { setSize: () => void; render: () => void } }).renderer;
+    const renderer = inside(made).renderer;
     const order: string[] = [];
     renderer.setSize = () => { order.push("size"); };
     renderer.render = () => { order.push("draw"); };
@@ -462,7 +477,7 @@ describe("a resize", () => {
 describe("what the room sits on", () => {
   it("the scene's backdrop, or a clear canvas the light theme's own backdrop shows through", async () => {
     const { made } = await stage();
-    const scene = () => (made as unknown as { scene: { background: { getHexString(): string } | null } }).scene;
+    const scene = () => inside(made).scene;
     expect(scene().background?.getHexString()).toBe("1b1a19");
     made.setBackdrop("clear");
     expect(scene().background).toBeNull();
@@ -479,7 +494,7 @@ describe("what the room sits on", () => {
 
   it("a picture of a clear canvas is drawn on the light dusk, and the page's canvas is clear again after", async () => {
     const { made } = await stage();
-    const internals = made as unknown as { scene: { background: { getHexString(): string } | null }; renderer: { render: () => void } };
+    const internals = inside(made);
     const drawnOn: (string | null)[] = [];
     internals.renderer.render = () => { drawnOn.push(internals.scene.background?.getHexString() ?? null); };
     made.setBackdrop("clear");
@@ -493,7 +508,7 @@ describe("what the room sits on", () => {
     const { Vector3 } = await import("three");
     const { made } = await stage();
     made.resize(390, 700);
-    const camera = (made as unknown as { camera: import("three").PerspectiveCamera }).camera;
+    const camera = inside(made).camera;
     camera.updateMatrixWorld();
     const [w, h, d] = SCENE.room.size;
     let widest = 0;
@@ -514,7 +529,7 @@ describe("the frame cap", () => {
       const frames: number[] = [];
       made.onFrame = (_cpu, since) => frames.push(since);
       made.maxFps = maxFps;
-      const internals = made as unknown as { tick: (t: number) => void; fast: boolean; stepCharacter: () => boolean; drawWindows: () => boolean };
+      const internals = inside(made);
       internals.drawWindows = () => true; // rain in the window: ambient motion
       internals.stepCharacter = () => walking;
       internals.fast = walking;
@@ -532,7 +547,7 @@ describe("the frame cap", () => {
     let frames = 0;
     made.onFrame = () => frames++;
     made.maxFps = 30;
-    const internals = made as unknown as { tick: (t: number) => void; lastTime: number; drawWindows: () => boolean; stepCharacter: () => boolean };
+    const internals = inside(made);
     internals.drawWindows = () => false; internals.stepCharacter = () => false;
     for (let i = 0; i < 60; i++) { internals.lastTime = 0; internals.tick(1000_000 + i * 1000 / 60); }
     expect(frames).toBe(30);
@@ -543,7 +558,7 @@ describe("insets", () => {
   it("frames the room in what they leave, as a canvas of that size would, and draws to the canvas's own edges", async () => {
     const { Vector3 } = await import("three");
     const { made } = await stage();
-    const internals = made as unknown as { camera: import("three").PerspectiveCamera; distance: number };
+    const internals = inside(made);
     const corner = () => { internals.camera.updateMatrixWorld(); return new Vector3(3, 0, 3).project(internals.camera); };
     made.resize(390, 570);
     const small = corner(), distance = internals.distance;
@@ -560,7 +575,7 @@ describe("insets", () => {
   it("from the sides too, and pans by what they leave", async () => {
     const { Vector3 } = await import("three");
     const { made } = await stage();
-    const internals = made as unknown as { camera: import("three").PerspectiveCamera; controls: { panSpeed: number } };
+    const internals = inside(made);
     const x = () => { internals.camera.updateMatrixWorld(); return (new Vector3(3, 0, 3).project(internals.camera).x + 1) / 2; };
     made.resize(500, 400);
     const small = x() * 500;

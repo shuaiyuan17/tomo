@@ -36,8 +36,8 @@ function fakeSnapshot(): WatchSnapshot {
  * Start a server and wait until it is actually listening (and so has chmodded
  * its socket, which happens in the listen callback registered before ours).
  * `start()` returns before the listen completes; a test that connects or
- * stats the socket straight after it raced the kernel, which is what the old
- * fixed 50 ms sleeps papered over.
+ * stats the socket straight after it races the kernel; a fixed sleep only
+ * hides that.
  */
 async function startServer(socketPath: string, deps: Partial<WatchServerDeps> = {}): Promise<WatchServer> {
   const server = new WatchServer(socketPath, {
@@ -150,7 +150,7 @@ describe("WatchServer", () => {
     expect(frames.find((f) => f.kind === "send-result")).toMatchObject({ ok: false, error: "no dm session" });
   });
 
-  // Each of these but the first parses fine, so the old cast handed it
+  // Each of these but the first parses fine, so a bare cast would hand it
   // straight to `frame.kind` — a TypeError on `null`, raised outside the try of
   // a fire-and-forget handler and surfacing as an unhandled rejection.
   it.each([
@@ -191,7 +191,7 @@ describe("WatchServer", () => {
     server = await startServer(socketPath);
 
     // Publish once BOTH clients hold their snapshot, so both are registered:
-    // the old fixed 100 ms wait did not know whether client b had connected.
+    // a fixed wait cannot know whether client b has connected.
     let snapshots = 0;
     const onFrame = (got: ServerFrame[]) => {
       if (got.length === 1 && ++snapshots === 2) watchBus.publish({ type: "heartbeat" });
@@ -249,9 +249,8 @@ describe("WatchServer", () => {
   it("recovers from a stale socket file on start", async () => {
     // A crashed daemon leaves a file at the path, and listen() then fails
     // with EADDRINUSE. It cannot be made in-process by closing a server
-    // (Node unlinks a Unix socket on close(), which is what the old version
-    // of this test did, so it never had a stale file to recover from), so put
-    // a plain leftover file there.
+    // (Node unlinks a Unix socket on close(), leaving no stale file to
+    // recover from), so put a plain leftover file there.
     writeFileSync(socketPath, "");
 
     server = await startServer(socketPath);

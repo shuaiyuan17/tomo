@@ -18,17 +18,15 @@ import {
 
 installAgentTestHooks();
 
-// ===== The owner's private message while a group is summoned in =====
-//
-// A summoned group's turn runs on the owner's dm: session, and its reminder
-// says plain text goes to the owner's DM and to reply NO_REPLY otherwise. The
-// owner's own DM message can share that turn: coalesced into one batch with
-// the group's message, or steered into the group's turn mid-flight. Plain text
-// in such a turn DOES reach the owner's DM (pinned below); what lost the
-// owner's answer was the framing. The batch called the owner's message a group
-// message, the reminder said "reply NO_REPLY", and a block ending in NO_REPLY
-// is dropped whole. These tests pin the delivery and the hint that now tells
-// the model how to answer the owner in such a turn.
+// The owner's private message while a group is summoned in. A summoned
+// group's turn runs on the owner's dm: session, and its reminder says plain
+// text goes to the owner's DM and to reply NO_REPLY otherwise. The owner's own
+// DM message can share that turn: coalesced into one batch with the group's
+// message, or steered into the group's turn mid-flight. Plain text in such a
+// turn DOES reach the owner's DM, but a block ending in NO_REPLY is dropped
+// whole, so a framing that calls the owner's message a group message, or tells
+// the model to reply NO_REPLY, loses the owner's answer. These tests pin the
+// delivery and the hint that tells the model how to answer the owner.
 
 const OWNER_CHAT = "12345";
 const GROUP_CHAT = "-100270";

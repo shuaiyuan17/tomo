@@ -17,7 +17,7 @@ describe("isNewer — semver precedence", () => {
     ["the same release", "0.9.2", "0.9.2", false],
     ["an older release", "0.9.1", "0.9.2", false],
     ["minor outranks patch", "0.10.0", "0.9.9", true],
-    // Someone running an RC used to never hear about the final release.
+    // Otherwise someone running an RC never hears about the final release.
     ["a release over its own prerelease", "0.9.2", "0.9.2-rc.1", true],
     ["a later release over a prerelease", "0.9.3", "0.9.2-rc.1", true],
     ["a prerelease is below its release", "0.9.2-rc.1", "0.9.2", false],
@@ -45,8 +45,8 @@ describe("isNewer — semver precedence", () => {
 });
 
 describe("fetchLatestVersion — registry response is remote input", () => {
-  // A malformed value used to be returned verbatim and interpolated into a
-  // command line that ran through `sh -c`.
+  // The version ends up in the restart's argv (spawnPostUpdateRestart), so a
+  // malformed value must never come back verbatim.
   it.each([
     ["accepts a plain semver", { version: "0.9.1" }, "0.9.1"],
     ["accepts a prerelease tail", { version: "1.0.0-rc.2" }, "1.0.0-rc.2"],
@@ -73,9 +73,9 @@ describe("fetchLatestVersion — registry response is remote input", () => {
 
 describe("spawnPostUpdateRestart", () => {
   it("passes the reason as a single argv entry", () => {
-    const spawnFn = vi.fn(() => ({ on: vi.fn() }));
+    const spawnFn = vi.fn((_file: string, _args: string[], _options: object) => ({ on: vi.fn() }));
     spawnPostUpdateRestart("0.8.14", "0.8.15", spawnFn as never);
-    const [, args] = spawnFn.mock.calls[0] as unknown as [string, string[], object];
+    const [, args] = spawnFn.mock.calls[0]!;
     expect(args).toContain("--reason");
     expect(args[args.indexOf("--reason") + 1]).toBe("Updated from v0.8.14 to v0.8.15");
     // The whole point: the reason must not have been split into positionals.
@@ -83,9 +83,9 @@ describe("spawnPostUpdateRestart", () => {
   });
 
   it("does not route the command line through a shell", () => {
-    const spawnFn = vi.fn(() => ({ on: vi.fn() }));
+    const spawnFn = vi.fn((_file: string, _args: string[], _options: { shell?: boolean }) => ({ on: vi.fn() }));
     spawnPostUpdateRestart("0.8.14", "0.8.15", spawnFn as never);
-    const [, , options] = spawnFn.mock.calls[0] as unknown as [string, string[], { shell?: boolean }];
+    const [, , options] = spawnFn.mock.calls[0]!;
     expect(options.shell).toBeUndefined();
   });
 });

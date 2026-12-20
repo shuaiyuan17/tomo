@@ -50,10 +50,10 @@ const setPlatform = (value: NodeJS.Platform) => Object.defineProperty(process, "
 /** Runs a read with the default loader; returns the bearer token the request carried. */
 async function read(): Promise<{ result: Awaited<ReturnType<typeof fetchUsage>>; bearer: string | null }> {
   let bearer: string | null = null;
-  const fetchImpl = (async (_url: string, init?: RequestInit) => {
+  const fetchImpl: typeof fetch = async (_url, init) => {
     bearer = new Headers(init?.headers).get("Authorization");
     return new Response("{}", { status: 200 });
-  }) as unknown as typeof fetch;
+  };
   const result = await fetchUsage({ now: () => NOW, fetchImpl });
   return { result, bearer };
 }

@@ -187,7 +187,7 @@ describe("tomo doctor: Tailscale Serve vs web.externalOrigin", () => {
     expect(serveFinding(route("http://127.0.0.1:9465"), { ...web(null), enabled: false })).toBeNull();
   });
   it("is part of tomo doctor", async () => {
-    const env = {
+    const env: DoctorEnv = {
       nodeVersion: "v24.1.0", platform: "darwin", darwinMajor: 24, configIssues: [], authMethod: "subscription", authError: null,
       owner: { name: "sam", telegram: [], imessage: [] }, telegramToken: undefined, imessageEnabled: false, imsgCliPath: "imsg", webEnabled: true,
       claudeAuth: async () => ({ kind: "logged-in", method: "Claude account" }), telegramGetMe: async () => ({ kind: "ok", username: "b", id: 1 }),
@@ -196,7 +196,7 @@ describe("tomo doctor: Tailscale Serve vs web.externalOrigin", () => {
       autostart: { supported: false, enabled: false, drift: null, reinstallCommand: "" },
       web: { port: 9465, externalOrigin: null },
       tailscaleServe: async () => route("http://127.0.0.1:9465"),
-    } as unknown as DoctorEnv;
+    };
     const results = await runDoctorChecks(env);
     expect(results.find((r) => r.name === "Tailscale Serve")).toMatchObject({ status: "warn", fix: "Run `tomo web --tailscale`" });
   });

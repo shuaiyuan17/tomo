@@ -66,22 +66,11 @@ export class InboxReplay {
   }
 
   /**
-   * Settle what the durable inbox still holds from the previous run. Called
-   * once, from start(), after the channels are up (a replayed turn has to be
-   * able to reply).
-   *
-   * - `received` → dispatched again through the normal ingress path, so they
-   *   coalesce, steer and settle exactly as they would have. The session is
-   *   told the messages are being answered late.
-   * - `started` → not re-run: the turn that was consuming them may already
-   *   have called tools or sent part of a reply. The session gets a note to
-   *   check before assuming they were answered.
-   * - `received` and waiting for the owner's session → back in that line.
-   * - too old (`inboxReplayMaxAgeMinutes`), or their channel is gone → the
-   *   transcript records them with a not-processed marker, as a graceful
-   *   shutdown would have.
-   * - replayed {@link INBOX_MAX_REPLAYS} times already → the same, with the
-   *   owner told.
+   * Settle the previous run's inbox, once, after the channels are up.
+   * `received`: dispatched again through normal ingress, told as late (or put
+   * back in line for the owner's session). `started`: not rerun (tools may have
+   * run), with a note to check. Too old, channel gone, or past
+   * {@link INBOX_MAX_REPLAYS} (owner told): recorded as not processed.
    */
   replayInbox(records: InboxRecord[]): void {
     if (!this.inbox || records.length === 0) return;

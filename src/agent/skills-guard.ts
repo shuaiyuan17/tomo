@@ -88,22 +88,12 @@ function hasDotDotSegment(token: string): boolean {
 }
 
 /**
- * May this Bash command be auto-approved as skill-library housekeeping? All
- * required: at least one token really lands inside the skills dir; no token
- * lands elsewhere in a protected tree (`.claude/skills/../settings.local.json`,
- * `.git/config`); and the command has none of the words whose target this
- * cannot see. Anything else is denied, which costs a permission prompt, not a
- * capability. The unseeable words:
- *
- * - `$`, backtick and `~`; `~` is how a mention of the skills path smuggles a
- *   `~/.claude/...` target past a token scan.
- * - `cd`/`pushd`/`popd`/`chdir`: relative tokens are resolved here against the
- *   workspace, not where the command runs. `cd /ws/.claude/skills && rm -rf
- *   ../settings.local.json` would resolve to `/settings.local.json`, in no
- *   protected tree, and delete the file this callback exists to protect.
- * - `..` in any token: `landsInProtectedNonSkills` answers only for the root
- *   this predicate guessed, and a `..` target depends on a directory it does
- *   not know.
+ * May this Bash command be auto-approved as skill-library housekeeping? Only
+ * if a token lands inside the skills dir, none elsewhere in a protected tree,
+ * and it has no word whose target this cannot see: `$`, backtick, `~` (smuggles
+ * `~/.claude/…`), `cd`/`pushd`/`popd`/`chdir` (tokens resolve against the
+ * workspace, so `cd skills && rm ../settings.local.json` would slip by), or
+ * `..` in any token. A denial costs a prompt, not a capability.
  */
 function bashStaysInSkills(cmd: string): boolean {
   if (/[$`~]/.test(cmd)) return false;

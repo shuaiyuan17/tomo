@@ -88,12 +88,13 @@ import { TurnScope, type TurnScopeDeps } from "./turn-scope.js";
 const DEFAULT_DEFERRED_MAX_MINUTES = 360;
 
 /**
- * What an Agent is built from, in the order it is built: each field is made
- * by its initializer, before the Agent's constructor runs. A part read inside
- * a lambda is read when that lambda is called, so it may be one declared
- * further down; read directly in an initializer it must be declared above
- * (the compiler checks that). Tomo's own MCP tools take the Agent itself
- * (mcp/internal-server.ts), so the three that build them are the subclass's.
+ * What an Agent is built from, in build order: each field is made by its
+ * initializer before the Agent's constructor runs. A part read inside a lambda
+ * may be declared further down. One read directly in an initializer must be
+ * declared above: the compiler checks a direct `this.x`, but not reads inside a
+ * helper called from an initializer (`openRouter()`, `quarantineNotice`), which
+ * must likewise read only parts declared above it. Tomo's MCP tools take the
+ * Agent itself, so the three that build them are the subclass's.
  */
 export abstract class AgentParts {
   protected channels: Channel[] = [];
@@ -104,11 +105,9 @@ export abstract class AgentParts {
   protected readonly blockedInbound = new BlockedInboundLog(undefined, undefined,
     (channelName, chatId, at) => (this.ignoredDms ??= new IgnoredDmRecorder(ignoredDmsPath(config.tomoHome))).record(channelName, chatId, at));
   /**
-   * Serializes work on a session key across all ingress paths (user, cron,
-   * continuity), FIFO, so only one send() is in flight per key and
-   * overlapping callers cannot clobber LiveSession's shared currentRequest
-   * slot. With `steering`, a user message may bypass the queue through
-   * LiveSession.steer(), the one sanctioned concurrent path.
+   * Serializes work on a session key across all ingress paths, FIFO, so one
+   * send() is in flight per key. With `steering`, LiveSession.steer() is the
+   * one sanctioned concurrent path.
    */
   protected readonly sessionQueue = new SessionQueue();
   /** The web Tasks panel's board, read by /tasks (unset while the web UI is off). */
@@ -675,21 +674,11 @@ export abstract class AgentParts {
   }
 
   /**
-   * The system-prompt variant the turn being dispatched on `key` needs
-   * (LiveSessionManagerDeps.promptVariant). Only the owner's dm: session has
-   * two: its full prompt, and the shared one without private index lines and
-   * private people (workspace buildSystemPrompt `shared`).
-   *
-   * - A turn that is not the owner's alone must run on the shared one: a
-   *   summoned group's message, a batch mixing the owner with a group, a
-   *   group's delegate, cron job or restart notice handed to this session,
-   *   and any turn overlapping one of those. `isOwnAudienceTurn` is the same
-   *   fail-closed reading every session-scoped tool uses.
-   * - The owner's own turn (and a cron, heartbeat or rollup turn, which
-   *   register no audience) wants the shared one while a group is summoned
-   *   into the session, so the group's next message finds it ready, and the
-   *   full one otherwise: after a summon ends the next turn goes back, with no
-   *   event. Asking also runs the summon's lazy expiry check.
+   * The prompt variant the turn being dispatched on `key` needs
+   * (LiveSessionManagerDeps.promptVariant); only the owner's dm: session has
+   * two. A turn not the owner's alone (`isOwnAudienceTurn`, fail closed) needs
+   * the shared one; the owner's own turn wants shared while a group is summoned
+   * (so it is ready) and full otherwise. Asking runs the summon's lazy expiry.
    */
   protected promptVariantFor(key: string): PromptVariantNeed {
     if (!isDmSessionKey(key)) return { shared: false, required: false };

@@ -32,7 +32,7 @@ export function logInformational(message: SDKInformationalMessage, sessionKey: s
 }
 
 export interface InformationalNoticesDeps {
-  /** The owner-notice path (Agent.notifyOwner): true once delivered. */
+  /** The owner-notice path (OwnerNotices.notifyOwner): true once delivered. */
   notifyOwner(text: OwnerText): Promise<boolean>;
   now?: () => number;
   intervalMs?: number;

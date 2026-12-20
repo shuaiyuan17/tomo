@@ -84,24 +84,11 @@ export function scopedCallerKeyFor(sessionKey: string, audiences: readonly strin
 }
 
 /**
- * The audience a turn started on one session must carry when it is dispatched
- * onto another: `send_message(mode: "delegate")`, and the handoff of a group's
- * background turn into the summoning `dm:` session.
- *
- * A delegated turn runs with `source: "cron"` on the target session; without
- * this, its session-scoped tools would resolve against the target's key, and a
- * summoned group could say "ask your other conversation to remove the clinic
- * reminders" and have it done as the owner. The scope travels with the
- * request.
- *
- * Returns `undefined` when the caller's own audience is unattributable
- * (mixed): the delegate is refused, as in `scopedCallerKeyFor`.
- *
- * - a `dm:` caller speaking privately: `["dm"]`, the owner's scope.
- * - a `dm:` caller carrying a summoned group: `[<group key>]`, so the delegated
- *   turn stays group-scoped even on the owner's session key.
- * - a raw group/chat caller: `[<its own key>]`, since any participant can
- *   steer it.
+ * The audience a turn dispatched onto another session must carry
+ * (`send_message` delegate, a group's background turn handed to the summoning
+ * `dm:`), or its session-scoped tools would act as the target's owner.
+ * Undefined for a mixed caller (refused). A private `dm:` caller: `["dm"]`; one
+ * carrying a summoned group: `[<group key>]`; a group: `[<its key>]`.
  */
 export function originAudienceFor(
   callerSessionKey: string,
@@ -147,20 +134,11 @@ export interface TurnSender {
 }
 
 /**
- * Which turns are live on which session, and therefore what a session-scoped
- * MCP tool should be judged against right now.
- *
- * Per turn, not per session key. With `steering` on (the default)
- * `InboundBatcher` dispatches a drain outside the per-session queue whenever a
- * live session is busy, so two `runUserTurn` calls run concurrently on one
- * key. With one slot per key, the second turn's cleanup would clear the first
- * turn's audience and the resolver would fall back to the session key, handing
- * a summoned group the owner's DM scope.
- *
- * Not `AsyncLocalStorage`: the SDK invokes tool handlers across a transport
- * boundary, so the starting turn's async context may not reach them, and a
- * scheme relying on it fails open. The union of every live turn's audiences
- * needs no attribution: concurrent turns that disagree make
+ * Which turns are live on which session, for judging session-scoped tools.
+ * Per turn, not per key: with `steering` two turns run on one key at once, and
+ * one slot would let the second's cleanup hand a summoned group the owner's
+ * scope. Not `AsyncLocalStorage`: tool handlers come across a transport and
+ * may lose the context (fails open). Disagreeing live turns make
  * `scopedCallerKeyFor` fail closed.
  */
 export class TurnAudienceRegistry {

@@ -103,7 +103,7 @@ export interface OpencodeRequestParts {
   tools: readonly RuntimeTool[];
   /**
    * `memory/private/` is closed to the turn in flight
-   * (`Agent.isPrivateMemoryBarred`). Such a turn gets no tool at all, unless
+   * (`SessionAccess.isPrivateMemoryBarred`). Such a turn gets no tool at all, unless
    * the session was built for it (see BARRED TURNS in `buildOpencodeRequest`).
    */
   barred: () => boolean;

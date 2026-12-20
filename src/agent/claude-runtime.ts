@@ -1,21 +1,11 @@
 /**
- * The Claude runtime: how a `RuntimeSession` (runtime/session.ts) is opened on
- * the Claude Agent SDK.
- *
- * What is Claude-specific in building a live session lives here: the repair of
- * the SDK's own JSONL before a resume (`prepareResume`), the SDK options
- * (`sdkOptions`), and the `LiveSession` that wraps the SDK's `query()`. When a
- * session is built, kept or thrown away is the manager's.
- *
- * Two steps, because the manager awaits between them: the repair runs before
- * the manager's awaits (external MCP setup can take real time on OAuth), and
- * the session is built after them, synchronously, so the manager's re-checks
- * (shutdown, a rewind's hold, the key's generation) follow with no yield.
- *
- * Several callbacks in the request read the session this call returns
- * (`undeliveredReply`, `onCompacted`, `onInit`, `onMcpStatus`). They close over
- * the manager's own variable, assigned from `open()`'s return value; nothing
- * here calls them, and the SDK can only call them from a later event.
+ * The Claude runtime: how a `RuntimeSession` is opened on the Agent SDK (the
+ * JSONL repair before a resume, `sdkOptions`, the `LiveSession`); when to
+ * build or drop one is the manager's. Two steps, because the manager awaits
+ * between them: the repair before its awaits (MCP setup can be slow), the
+ * session built after, synchronously, so its re-checks follow with no yield.
+ * Callbacks reading the returned session close over the manager's variable;
+ * the SDK can only call them from a later event.
  */
 
 import type { McpSdkServerConfigWithInstance, McpServerConfig } from "@anthropic-ai/claude-agent-sdk";

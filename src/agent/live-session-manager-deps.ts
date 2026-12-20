@@ -262,7 +262,7 @@ export interface LiveSessionManagerDeps {
   promptVariant?(key: string): PromptVariantNeed;
   /**
    * Does the turn currently in flight on `key` belong to that session?
-   * (`Agent.isOwnAudienceTurn`.) False while a summoned group is steering a
+   * (`TurnScope.isOwnAudienceTurn`.) False while a summoned group is steering a
    * dm: session, and for a batch spanning several audiences. Read per tool
    * call by the private-memory PreToolUse guard, so it must be a live query
    * and not a value snapshotted at session creation.
@@ -272,10 +272,10 @@ export interface LiveSessionManagerDeps {
   soleSender?(key: string, callId: string | undefined): TurnSender | undefined;
   /** Must a message not steer into what is running on `key` now (a turn routed to the app, agent/doorbell.ts)? Asked at injection. */
   refusesSteer?(key: string): boolean;
-  /** Does the turn in flight on `key` belong to a `groupFullAccess` group? (`Agent.fullAccessGroup`.) A live query, like the one above. */
+  /** Does the turn in flight on `key` belong to a `groupFullAccess` group? (`SessionAccess.fullAccessGroup`.) A live query, like the one above. */
   fullAccess?(key: string, agentId?: string): boolean;
   /**
-   * The key the turn in flight on `key` is scoped to (`Agent.scopedCallerKey`),
+   * The key the turn in flight on `key` is scoped to (`TurnScope.scopedCallerKey`),
    * which is the steering group's key on a summoned turn. Read per tool call by
    * the private-memory guard so a summoned turn inherits its group's
    * access; a live query for the same reason as above.
@@ -315,7 +315,7 @@ export interface LiveSessionManagerDeps {
    */
   refreshExternalMcpToken(serverName: string): Promise<McpAuthRefreshOutcome>;
   /**
-   * The owner-notice path (Agent.notifyOwner), for an MCP server automatic
+   * The owner-notice path (OwnerNotices.notifyOwner), for an MCP server automatic
    * reconnects could not bring back. Absent: logged only.
    */
   notifyOwner?(text: OwnerText): Promise<boolean>;

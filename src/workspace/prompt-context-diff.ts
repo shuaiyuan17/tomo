@@ -1,19 +1,9 @@
 /**
- * What changed in MEMORY.md and the people roster since a live session's
- * system prompt was built, and whether a note can list it or has to tell the
- * model to read the files again (`rereadNote`).
- *
- * A note is only ever a list of whole lines added or removed. That is exact
- * only for a small change that leaves the structure alone: a line's meaning in
- * the index can depend on where it sits (the headings above it), so each
- * noted line carries the full heading path it sits under. A change is noted
- * only when every kept line keeps its relative order and count, no heading
- * line is added or removed, and at most MAX_NOTED_LINES lines
- * (MAX_NOTED_CHARS characters) change in all. For anything else the model reads the files
- * again itself.
- *
- * Pure: no filesystem access, so it is safe to import where the workspace
- * module is mocked.
+ * What changed in MEMORY.md and the roster since a live session's prompt was
+ * built: a note of whole lines (each with its heading path) only when kept
+ * lines keep order and count, no heading changes and the change is small
+ * (MAX_NOTED_LINES, MAX_NOTED_CHARS); else `rereadNote`. Pure (safe where the
+ * workspace module is mocked).
  */
 
 export interface PromptContextLines {

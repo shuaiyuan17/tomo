@@ -18,15 +18,10 @@ const MAX_FILE = 256 * 1024;
 const HEAD_BYTES = 8 * 1024;
 
 /**
- * Read-only, bounded access to the workspace memory tree for the web Study.
- * Never writes memory or follows links.
- *
- * `memory/private/` is never served, listed or searched, not even to the
- * owner's browser. The containment test is the one the agent's PreToolUse
- * guard uses (`landsInPrivate`: lexical, real-path and case-folded), not a
- * second copy of the rule. A private path reads as "not found", so the
- * browser cannot even learn whether a private file exists. Index lines that
- * link into `private/` are withheld the same way group prompts withhold them.
+ * Read-only, bounded memory for the web Study. `memory/private/` is never
+ * served, listed or searched, even to the owner's browser, by the guard's own
+ * `landsInPrivate`; a private path reads as "not found", and index lines into
+ * private/ are withheld.
  */
 export class MemoryReader {
   root: string;
@@ -58,11 +53,7 @@ export class MemoryReader {
     const read = await this.read(path, MAX_FILE, false);
     return { path, content: read.content, modifiedAt: read.modifiedAt, hiddenLines: read.hiddenLines };
   }
-  /**
-   * The first `bytes` of a file (index lines into private/ withheld), with
-   * its size and time: enough for a frontmatter description, under the same
-   * checks as {@link file}. A longer file is cut, never refused.
-   */
+  /** Same checks as {@link file}; a longer file is cut, never refused. */
   async head(path: string, bytes = HEAD_BYTES): Promise<MemoryFile & { cut: boolean; read: number }> {
     const read = await this.read(path, bytes, true);
     return { path, content: read.content, modifiedAt: read.modifiedAt, hiddenLines: read.hiddenLines, cut: read.size > bytes, read: Math.min(read.size, bytes) };
@@ -103,17 +94,9 @@ export class MemoryReader {
     }
   }
   /**
-   * Every public Markdown file under `dir` ("" for memory/ itself) with its
-   * size and time, and every folder, bounded in entries, time and depth like
-   * {@link tree} but wider (a count needs the whole folder; `depth` 0 lists
-   * `dir` alone). Never reads a file. `dir` must be a real folder: a link, a
-   * file or a private path reads as {@link MemoryReadError}.
-   *
-   * As strict as {@link file} about what it names: a file with a second hard
-   * link is left out (it may be a private file's other name), each entry is
-   * judged by where it really is after it was looked at, and a folder whose
-   * chain of folders changed while it was being listed fails the scan, so a
-   * folder swapped for a link into private/ cannot lend its listing.
+   * Public Markdown files and folders under `dir`, bounded. As strict as
+   * {@link file}: hard-linked files left out, entries judged by real location,
+   * and a folder chain that changes mid-listing fails the scan.
    */
   async scan(dir = "", limits: { entries?: number; ms?: number; depth?: number } = {}): Promise<MemoryScan> {
     const files: MemoryScan["files"] = []; const dirs: string[] = []; let truncated = false;

@@ -16,7 +16,7 @@ export interface InterruptedAgentNoticesDeps {
   pendingNotesQueue(): Pick<PendingNotesQueue, "peekNotes">;
   /** Queue a note for a session's next turn; false when it could not be kept. */
   queuePendingNote(sessionKey: string, note: string): boolean;
-  /** Run a task on a session's queue (Agent.enqueueForSession). */
+  /** Run a task on a session's queue (SessionQueue.enqueue). */
   enqueueForSession(sessionKey: string, task: () => Promise<void>): Promise<void>;
   /** A background turn on a session (BackgroundTurns.processContinuity). */
   processContinuity(prompt: string, key: string, audiences: string[] | undefined, turnKind: OwnerText, usageSource: UsageSource): Promise<void>;

@@ -48,7 +48,7 @@ afterEach(async () => {
   started.clear();
 });
 
-const registry = (agent: AgentInstance) => agentInternals(agent).turnAudiences;
+const registry = (agent: AgentInstance) => agentInternals(agent).turnScope.turnAudiences;
 const optionsOf = (key: string) => mockSdk.optionsBySession.filter((o) => o.sessionKey === key).at(-1)!.options as unknown as SessionOptions;
 const save = (value: unknown) => writeFileSync(agentEnv.configFilePath, JSON.stringify(value));
 const inGroup = (tg: MockChannel) => tg.simulateMessage(makeMsg({ chatId: GROUP_CHAT, isGroup: true, isMentioned: true, senderName: "Member", text: "hello" }));
@@ -335,7 +335,7 @@ describe("telling the owner that groups lost their servers", () => {
 
   it("not delivered: again at the next start", async () => {
     const { agent } = await boot();
-    vi.spyOn(agent, "notifyOwner").mockResolvedValue(false);
+    vi.spyOn(agent["ownerNotices"], "notifyOwner").mockResolvedValue(false);
     await agent.start();
     await drainQueue(agent);
     expect(existsSync(marker())).toBe(false);

@@ -143,7 +143,7 @@ describe("restart reason routing", () => {
     afterRestart.addChannel(secondTg);
     mockSdk.responseFn = () => "NO_REPLY";
 
-    await afterRestart.handleRestartForSession(
+    await afterRestart["backgroundTurns"].handleRestartForSession(
       `${RESTART_MARKER} resume the group-owned task`,
       GROUP_KEY,
     );

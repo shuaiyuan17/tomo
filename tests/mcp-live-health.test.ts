@@ -364,7 +364,7 @@ describe("MCP reconnect in a live session", () => {
     // The SDK reporting a failure on its own (init) or on a read starts nothing.
     mockSdk.mcpStatus = [{ name: "tomo-internal", status: "connected" }, { name: "docs", status: "failed" }];
     mockSdk.queryControllers[0].pushEvent({ type: "system", subtype: "init", mcp_servers: [{ name: "docs", status: "failed" }] });
-    await agent.readMcpStatuses();
+    await agent.mcpWeb.readMcpStatuses();
     await expectNoChangeFor(() => expect(mockSdk.mcpReconnects).toEqual([]));
 
     // A gate, not a delay: the reconnect holds until the test releases it.
@@ -389,7 +389,7 @@ describe("MCP reconnect in a live session", () => {
     await tg.simulateMessage(makeMsg({ chatId: "12345", senderId: "12345", text: "hello" }));
     await drainQueue(agent);
     mockSdk.mcpStatus = [{ name: "tomo-internal", status: "connected" }, { name: "docs", status: "failed", error: "token sk-secret rejected" } as never];
-    await agent.readMcpStatuses();
+    await agent.mcpWeb.readMcpStatuses();
     const path = mcpConnectionStatusPath(config.tomoHome);
     await vi.waitFor(() => expect(readMcpConnectionStatus(path)?.servers.docs?.state).toBe("failed"));
     const record = readMcpConnectionStatus(path);
@@ -414,7 +414,7 @@ describe("MCP reconnect in a live session", () => {
       { name: "docs", status: "failed", error: "rejected header plain-header-value" } as never,
       { name: "wiki", status: "connected", tools: [{ name: "search", description: "uses plain-env-value to sign in" }] } as never,
     ];
-    const read = await agent.readMcpStatuses();
+    const read = await agent.mcpWeb.readMcpStatuses();
     const rows = read.flatMap((s) => s.connections ?? []);
     // Both texts are there, each without the value.
     expect(rows.find((c) => c.name === "docs")?.error).toContain("rejected header");
@@ -430,7 +430,7 @@ describe("MCP reconnect in a live session", () => {
       docs: { server: { type: "http", url: "https://docs.example/mcp" }, oauth: { scopes: [], tokenStoreKey: "docs" } },
       plain: { server: { type: "http", url: "https://plain.example/mcp" } },
     };
-    expect(new Agent().mcpOAuthStates()).toEqual([{ name: "docs", oauth: "login-required" }]);
+    expect(new Agent().mcpWeb.mcpOAuthStates()).toEqual([{ name: "docs", oauth: "login-required" }]);
   });
 
   it("a config.json that cannot be written answers an MCP edit with persist_failed, never the error", () => {
@@ -440,7 +440,7 @@ describe("MCP reconnect in a live session", () => {
     const blocker = join(agentEnv.tmpDir, "not-a-folder");
     writeFileSync(blocker, "");
     agentEnv.configFilePath = join(blocker, "config.json");
-    expect(agent.editMcpConfig({ op: "add", servers: { docs: { type: "http", url: "https://docs.example/mcp" } } } as never)).toEqual({ ok: false, error: "persist_failed" });
+    expect(agent.mcpWeb.editConfig({ op: "add", servers: { docs: { type: "http", url: "https://docs.example/mcp" } } } as never)).toEqual({ ok: false, error: "persist_failed" });
   });
 
   it("a restart from the web page is refused while the owner's turn runs", async () => {
@@ -450,7 +450,7 @@ describe("MCP reconnect in a live session", () => {
     agent.addChannel(tg);
     const during: string[] = [];
     mockSdk.responseFn = () => {
-      during.push(agent.restartFromWeb());
+      during.push(agent.mcpWeb.restart());
       return "ok";
     };
     await tg.simulateMessage(makeMsg({ chatId: "12345", senderId: "12345", text: "hello" }));
@@ -472,7 +472,7 @@ describe("MCP reconnect in a live session", () => {
     mockSdk.responseFn = () => new Promise<string>((resolve) => { finishTurn = () => resolve("done"); });
     await tg.simulateMessage(makeMsg({ chatId: "12345", senderId: "12345", text: "long one" }));
     await vi.waitFor(() => expect(mockSdk.promptsBySession.some((p) => p.text.includes("long one"))).toBe(true));
-    expect(await agent.reconnectOwnerMcpServer("docs")).toBe("busy");
+    expect(await agent.mcpWeb.reconnectOwnerServer("docs")).toBe("busy");
     expect(mockSdk.mcpReconnects).toEqual([]);
     finishTurn();
     await drainQueue(agent);
@@ -481,7 +481,7 @@ describe("MCP reconnect in a live session", () => {
     // Idle: it runs, and a turn arriving meanwhile waits for it.
     let releaseReconnect!: () => void;
     mockSdk.onMcpReconnect = () => new Promise<void>((resolve) => { releaseReconnect = resolve; });
-    const manual = agent.reconnectOwnerMcpServer("docs");
+    const manual = agent.mcpWeb.reconnectOwnerServer("docs");
     await vi.waitFor(() => expect(mockSdk.mcpReconnects).toEqual(["docs"]));
     await tg.simulateMessage(makeMsg({ chatId: "12345", senderId: "12345", text: "during" }));
     await expectNoChangeFor(() => expect(mockSdk.promptsBySession.some((p) => p.text.includes("during"))).toBe(false), 50);

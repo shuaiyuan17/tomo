@@ -132,16 +132,16 @@ describe("an OAuth provider's error text", () => {
 
     const web = await startLogin();
     web.searchParams.set("error", RAW);
-    expect(await agent.completeMcpLoginFromWeb(String(web))).toEqual({ status: "failed", server: "docs" });
+    expect(await agent.mcpWeb.completeLogin(String(web))).toEqual({ status: "failed", server: "docs" });
     // A provider that leaves the state out, while one sign-in is waiting.
     const stateless = await startLogin();
     stateless.searchParams.set("error", RAW);
     stateless.searchParams.delete("state");
     // Another local app's address is not it.
-    expect(await agent.completeMcpLoginFromWeb("http://localhost:3000/?error=x")).toEqual({ status: "not-matched" });
-    expect(await agent.completeMcpLoginFromWeb(String(stateless))).toEqual({ status: "failed", server: "docs" });
+    expect(await agent.mcpWeb.completeLogin("http://localhost:3000/?error=x")).toEqual({ status: "not-matched" });
+    expect(await agent.mcpWeb.completeLogin(String(stateless))).toEqual({ status: "failed", server: "docs" });
     // On another site: an ordinary link.
-    expect(await agent.completeMcpLoginFromWeb("https://example.com/?error=x&state=y")).toEqual({ status: "not-matched" });
+    expect(await agent.mcpWeb.completeLogin("https://example.com/?error=x&state=y")).toEqual({ status: "not-matched" });
     expect(logText()).not.toContain(MARK);
   });
 
@@ -171,7 +171,7 @@ describe("an OAuth provider's error text", () => {
     // The address pasted on the web page: its log line is what the page points to.
     const web = await startLogin();
     web.searchParams.set("code", "the-code");
-    expect(await agent.completeMcpLoginFromWeb(String(web))).toEqual({ status: "failed", server: "docs" });
+    expect(await agent.mcpWeb.completeLogin(String(web))).toEqual({ status: "failed", server: "docs" });
     expect(logText()).not.toContain(MARK);
     expect(logText()).toMatch(/"reason":"MCP OAuth: .*MCP sign-in pasted on the web failed/);
   });
@@ -188,7 +188,7 @@ describe("an OAuth provider's error text", () => {
     set();
     await mcp("login docs");
     expectClassified(reason, next);
-    expect(await agent.startMcpLoginFromWeb("docs")).toEqual({ error: "failed" });
+    expect(await agent.mcpWeb.startLogin("docs")).toEqual({ error: "failed" });
     expect(logText()).not.toContain(MARK);
   });
 

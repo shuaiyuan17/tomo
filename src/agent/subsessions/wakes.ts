@@ -21,7 +21,7 @@ export const MESSAGE_WAKE_RETRY_CAP_MS = 5 * 60_000;
 
 /** What the wakes need from the Agent; every call is made when a wake needs it, never cached. */
 export interface SubsessionWakesDeps {
-  /** The session's turn queue (Agent.enqueueForSession). */
+  /** The session's turn queue (SessionQueue.enqueue). */
   enqueue(key: string, task: () => Promise<void>): Promise<unknown>;
   /** The sub-session service; undefined while `subsessions.enabled` is off. */
   subsessions(): SubsessionService | undefined;

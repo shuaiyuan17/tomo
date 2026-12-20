@@ -35,7 +35,7 @@ interface Internals {
   };
   pauses: { pause(rawKey: string, by?: string): void };
   sessions: { getEntry(key: string): unknown };
-  handleMessage(channel: Channel, message: IncomingMessage): Promise<void>;
+  inboundTurns: { handleMessage(channel: Channel, message: IncomingMessage): Promise<void> };
   commands: {
     handleSummonCommand(channel: Channel, command: "summon" | "dismiss", chatId: string, senderName: string, senderId?: string): Promise<void>;
   };
@@ -102,7 +102,7 @@ describe("processing-time allowlist re-check (Agent.processInboundItems)", () =>
   });
 });
 
-describe("handleMessage allowlist check", () => {
+describe("InboundTurns.handleMessage allowlist check", () => {
   it("refuses a chat outside the allowlist even when called past the receipt gate", async () => {
     // Every production caller filters first (enqueueMessage, processInboundItems);
     // this is the last line if a future caller does not.
@@ -112,7 +112,7 @@ describe("handleMessage allowlist check", () => {
     const tg = new MockChannel("telegram");
     agent.addChannel(tg);
 
-    await internals(agent).handleMessage(tg, groupMsg("hello from a closed group"));
+    await internals(agent).inboundTurns.handleMessage(tg, groupMsg("hello from a closed group"));
     await drainQueue(agent);
 
     expect(mockSdk.promptsBySession).toEqual([]);

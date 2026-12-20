@@ -315,7 +315,7 @@ export interface DeliverOptions {
   blockPrivateMedia?: () => boolean;
   /**
    * Given that the turn is barred, must this attachment path be dropped? The
-   * group-aware question (`Agent.isAttachmentBarred`): a sandboxed group may
+   * group-aware question (`SessionAccess.isAttachmentBarred`): a sandboxed group may
    * ship only what it may read. Absent, the private-memory check alone.
    */
   attachmentBarred?: (path: string) => boolean;

@@ -309,7 +309,7 @@ function ownerReply(im: MockChannel, text: string, replyToId: string) {
 describe("groupFullAccess through the Agent", () => {
   beforeEach(() => { vi.clearAllMocks(); mockSdk.responseFn = () => "ok"; });
   const OTHER_GROUP_KEY = "imessage:any;+;group2";
-  const registry = (agent: InstanceType<typeof Agent>) => agent["turnAudiences"];
+  const registry = (agent: InstanceType<typeof Agent>) => agent["turnScope"].turnAudiences;
   const topic = "---\ndescription: x\n---\n- a fact\n";
   const tool = (tools: ToolHandle[], name: string) => tools.find((t) => t.name === name);
   const mem = (...p: string[]) => join(mockConfig.workspaceDir, "memory", ...p);
@@ -325,7 +325,7 @@ describe("groupFullAccess through the Agent", () => {
     registry(agent).begin(GROUP_KEY, [GROUP_KEY]);
     expect(agent.fullAccessGroup(GROUP_KEY)).toBe(GROUP_KEY);
     expect(agent.isPrivateMemoryBarred(GROUP_KEY)).toBe(false);
-    expect(agent.isAttachmentBarred(GROUP_KEY, join(mockConfig.workspaceDir, "memory", "private", "x.md"))).toBe(false);
+    expect(agent["sessionAccess"].isAttachmentBarred(GROUP_KEY, join(mockConfig.workspaceDir, "memory", "private", "x.md"))).toBe(false);
     // Nothing to ask for: the turn is not sandboxed.
     expect((await call(GROUP_KEY, { path: EXTERNAL, access: "write", reason: "x" })).content[0].text).toBe(PERMISSION_NOT_SANDBOXED);
     const own = tools(GROUP_KEY);

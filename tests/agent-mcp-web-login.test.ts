@@ -36,22 +36,22 @@ installAgentTestHooks();
 describe("MCP sign-in from the web page", () => {
   it("hands back the authorize URL", async () => {
     login.start.mockResolvedValueOnce({ url: "https://auth.example/authorize?state=s", reused: false, startedAt: 1 });
-    expect(await new Agent().startMcpLoginFromWeb("docs")).toEqual({ url: "https://auth.example/authorize?state=s", reused: false });
+    expect(await new Agent().mcpWeb.startLogin("docs")).toEqual({ url: "https://auth.example/authorize?state=s", reused: false });
     expect(login.start).toHaveBeenLastCalledWith("docs");
   });
 
   it("names a refusal by its kind, and anything else as failed", async () => {
     login.start.mockRejectedValueOnce(new McpLoginError("no_oauth", "docs"));
-    expect(await new Agent().startMcpLoginFromWeb("docs")).toEqual({ error: "no_oauth" });
+    expect(await new Agent().mcpWeb.startLogin("docs")).toEqual({ error: "no_oauth" });
     login.start.mockRejectedValueOnce(new Error("discovery failed: secret detail"));
-    expect(await new Agent().startMcpLoginFromWeb("docs")).toEqual({ error: "failed" });
+    expect(await new Agent().mcpWeb.startLogin("docs")).toEqual({ error: "failed" });
   });
 
   it("finishes a sign-in from a pasted address without echoing the protocol's error", async () => {
     login.complete.mockResolvedValueOnce({ status: "completed", serverName: "docs", expiresAt: 5 });
-    expect(await new Agent().completeMcpLoginFromWeb("http://127.0.0.1:1/cb?code=c&state=s")).toEqual({ status: "completed", server: "docs" });
+    expect(await new Agent().mcpWeb.completeLogin("http://127.0.0.1:1/cb?code=c&state=s")).toEqual({ status: "completed", server: "docs" });
     login.complete.mockResolvedValueOnce({ status: "failed", serverName: "docs", error: "invalid_grant: secret detail" });
-    expect(await new Agent().completeMcpLoginFromWeb("http://127.0.0.1:1/cb?code=c&state=s")).toEqual({ status: "failed", server: "docs" });
+    expect(await new Agent().mcpWeb.completeLogin("http://127.0.0.1:1/cb?code=c&state=s")).toEqual({ status: "failed", server: "docs" });
     expect(JSON.stringify(vi.mocked(log.warn).mock.calls)).not.toContain("secret detail");
   });
 });

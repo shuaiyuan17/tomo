@@ -268,7 +268,7 @@ export interface LiveSessionManagerDeps {
    * and not a value snapshotted at session creation.
    */
   isOwnAudienceTurn(key: string, agentId?: string): boolean;
-  /** Who sent the turn in flight on `key`, when one person did (Agent.soleSender). Read per MCP call. */
+  /** Who sent the turn in flight on `key`, when one person did (TurnScope.soleSender). Read per MCP call. */
   soleSender?(key: string, callId: string | undefined): TurnSender | undefined;
   /** Must a message not steer into what is running on `key` now (a turn routed to the app, agent/doorbell.ts)? Asked at injection. */
   refusesSteer?(key: string): boolean;

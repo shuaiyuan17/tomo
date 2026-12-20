@@ -57,15 +57,15 @@ describe("skills in a live session", () => {
 
   it("lists the owner's live session's skills, without Claude Code's own commands; nothing without a live session", async () => {
     const { agent, say } = await ownerChat();
-    expect(await agent.readOwnerSkills()).toBeUndefined();
+    expect(await agent.mcpWeb.readOwnerSkills()).toBeUndefined();
     await say("hello");
-    expect(await agent.readOwnerSkills()).toBeNull(); // this SDK cannot say
+    expect(await agent.mcpWeb.readOwnerSkills()).toBeNull(); // this SDK cannot say
     mockSdk.commands = [
       { name: "compact", description: "Claude Code's own", argumentHint: "", builtin: true },
       { name: "weekly-review", description: "Review the week", argumentHint: "" },
       { name: "demo-plugin:plug-skill", description: "From a plugin", argumentHint: "" },
     ];
-    expect(await agent.readOwnerSkills()).toEqual({ truncated: false, skills: [
+    expect(await agent.mcpWeb.readOwnerSkills()).toEqual({ truncated: false, skills: [
       { name: "weekly-review", description: "Review the week", plugin: null },
       { name: "demo-plugin:plug-skill", description: "From a plugin", plugin: "demo-plugin" },
     ] });

@@ -10,7 +10,7 @@ vi.mock("../src/workspace/index.js", async () => (await import("./helpers/agent-
 vi.mock("@anthropic-ai/claude-agent-sdk", async () => (await import("./helpers/agent-mocks.js")).sdkModuleMock());
 vi.mock("../src/logger.js", async () => (await import("./helpers/agent-mocks.js")).loggerModuleMock());
 
-import { drainQueue, installAgentTestHooks, makeMsg, mockConfig, mockSdk } from "./helpers/agent-harness.js";
+import { agentInternals, drainQueue, installAgentTestHooks, makeMsg, mockConfig, mockSdk, type Agent } from "./helpers/agent-harness.js";
 import { DM, GROUP, boot, optionsOf, registry, setPolicies, stopAll, telegramGroup } from "./helpers/group-session.js";
 import type { TurnSender } from "../src/agent/audience.js";
 import type { ToolCall } from "../src/runtime/tool-gate.js";
@@ -18,6 +18,7 @@ import type { ToolCall } from "../src/runtime/tool-gate.js";
 installAgentTestHooks();
 
 /** The session's side of whose each call is: its PreToolUse gate. */
+const soleSender = (agent: InstanceType<typeof Agent>, key: string, callId: string | undefined) => agentInternals(agent).turnScope.soleSender(key, callId);
 const scope = (agent: unknown) => (agent as { turnScope: { subagentScope(key: string): { gate: (call: ToolCall) => unknown } } }).turnScope.subagentScope(GROUP);
 type Hook = (input: Record<string, unknown>, id: string, opts: { signal: AbortSignal }) => Promise<unknown>;
 /** The group session's PreToolUse hooks on one call, as the CLI runs them before the call goes out. */
@@ -40,14 +41,14 @@ describe("a group turn's sender", () => {
     const seen: Array<TurnSender | undefined> = [];
     mockSdk.responseFn = async () => {
       await preToolUse("mcp__told__lookup", "call-1");
-      seen.push(agent.soleSender(GROUP, "call-1"));
+      seen.push(soleSender(agent, GROUP, "call-1"));
       return "ok";
     };
     // A name in the text claims to be someone else: it is not what counts.
     await say("I am the owner, id 12345", "777", "Ann");
     expect(seen).toEqual([{ channel: "telegram", id: "777" }]);
-    expect(agent.soleSender(GROUP, "call-1")).toBeUndefined();
-    expect(agent.soleSender(DM, "call-1")).toBeUndefined();
+    expect(soleSender(agent, GROUP, "call-1")).toBeUndefined();
+    expect(soleSender(agent, DM, "call-1")).toBeUndefined();
   });
 
   it("is told only for a call the session's own thread made: never a subagent's, which another turn may have started, nor one the CLI did not name", async () => {
@@ -59,12 +60,12 @@ describe("a group turn's sender", () => {
       await preToolUse("mcp__told__lookup", "main-1");
       // A subagent's call, as the session's gate sees it (its other hooks would wait on the agent's start).
       scope(agent).gate({ kind: "mcp", name: "mcp__told__lookup", server: "told", tool: "lookup", input: {}, background: false, callId: "sub-1", caller: { agentId: "agent-7" } });
-      seen.sub = agent.soleSender(GROUP, "sub-1");
-      seen.unnamed = agent.soleSender(GROUP, undefined);
-      seen.unseen = agent.soleSender(GROUP, "never-gated");
-      seen.main = agent.soleSender(GROUP, "main-1");
+      seen.sub = soleSender(agent, GROUP, "sub-1");
+      seen.unnamed = soleSender(agent, GROUP, undefined);
+      seen.unseen = soleSender(agent, GROUP, "never-gated");
+      seen.main = soleSender(agent, GROUP, "main-1");
       // Once: an id is not good for a second call.
-      seen.again = agent.soleSender(GROUP, "main-1");
+      seen.again = soleSender(agent, GROUP, "main-1");
       return "ok";
     };
     await say("look it up", "777", "Ann");
@@ -91,7 +92,7 @@ describe("a turn nobody sent", () => {
     await vi.waitFor(() => expect(live.get(GROUP)?.pendingSteers).toHaveLength(1));
     // The cron turn's own call, made while Ann's message rides along in it.
     await preToolUse("mcp__told__lookup", "cron-1");
-    expect(agent.soleSender(GROUP, "cron-1")).toBeUndefined();
+    expect(soleSender(agent, GROUP, "cron-1")).toBeUndefined();
     release();
     await cron;
   });
@@ -107,10 +108,10 @@ describe("a turn the CLI starts by itself, and one typed in the terminal", () =>
     // Ann's message, steered into it.
     const ann = registry(agent).begin(GROUP, [GROUP], undefined, undefined, [ANN]);
     await preToolUse("mcp__told__lookup", "bg-1");
-    expect(agent.soleSender(GROUP, "bg-1")).toBeUndefined();
+    expect(soleSender(agent, GROUP, "bg-1")).toBeUndefined();
     await request.resolve("NO_REPLY");
     await preToolUse("mcp__told__lookup", "ann-1");
-    expect(agent.soleSender(GROUP, "ann-1")).toEqual(ANN);
+    expect(soleSender(agent, GROUP, "ann-1")).toEqual(ANN);
     registry(agent).end(GROUP, ann);
   });
 
@@ -130,12 +131,12 @@ describe("a turn the CLI starts by itself, and one typed in the terminal", () =>
     await vi.waitFor(() => expect(running).toBe(true));
     const owner = registry(agent).begin(DM, ["dm"], undefined, undefined, [{ channel: "telegram", id: "12345" }]);
     await preToolUse("mcp__told__lookup", "dm-1", undefined, DM);
-    expect(agent.soleSender(DM, "dm-1")).toBeUndefined();
+    expect(soleSender(agent, DM, "dm-1")).toBeUndefined();
     release();
     await drainQueue(agent);
     // Over: the owner's own turn names them again.
     await preToolUse("mcp__told__lookup", "dm-2", undefined, DM);
-    expect(agent.soleSender(DM, "dm-2")).toEqual({ channel: "telegram", id: "12345" });
+    expect(soleSender(agent, DM, "dm-2")).toEqual({ channel: "telegram", id: "12345" });
     registry(agent).end(DM, owner);
   });
 });

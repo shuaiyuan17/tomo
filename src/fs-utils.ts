@@ -129,6 +129,34 @@ export function writeAllSync(fd: number, buf: Buffer): void {
   }
 }
 
+/** Does `path` still name the inode `fd` is open on (same dev + ino)? False on any error. */
+export function pathStillOnInode(path: string, fd: number): boolean {
+  try {
+    const opened = fstatSync(fd);
+    const current = statSync(path);
+    return opened.dev === current.dev && opened.ino === current.ino;
+  } catch {
+    return false;
+  }
+}
+
+/** Another writer replaced the file a rewrite read: renaming over it would undo that writer's work. */
+export class FileReplacedError extends Error {
+  constructor(path: string) {
+    super(`${path} was replaced by another writer while it was being rewritten`);
+    this.name = "FileReplacedError";
+  }
+}
+
+/**
+ * The `beforeRename` of a rewrite of `path` read through `fd`: throws
+ * FileReplacedError once `path` names another file, so only the rename itself
+ * is left in the race window.
+ */
+export function refuseIfReplaced(path: string, fd: number): () => void {
+  return () => { if (!pathStillOnInode(path, fd)) throw new FileReplacedError(path); };
+}
+
 export function writeJsonAtomicSync(path: string, value: unknown, opts?: AtomicWriteOptions): void {
   writeFileAtomicSync(path, `${JSON.stringify(value, null, 2)}\n`, opts);
 }

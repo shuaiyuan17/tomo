@@ -1,13 +1,13 @@
 import { closeSync, openSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { dirname } from "node:path";
-import { appendFileDurableSync, fsyncDirQuietly, fsyncFileSync } from "../fs-utils.js";
+import { appendFileDurableSync, fsyncDirQuietly, fsyncFileSync, pathStillOnInode } from "../fs-utils.js";
 import {
   isRawJsonlLine, iterateJsonlBackwardsSync, parseJsonl, reportRawJsonlLines, serializeJsonlRecord, type RawJsonlLine,
 } from "../jsonl.js";
 import { log } from "../logger.js";
 import {
-  acquireRotationLock, isAfterMessage, monthNow, monthOf, readCompleteLinesFromFd, sameInode, spliceAppendsSince,
+  acquireRotationLock, isAfterMessage, monthNow, monthOf, readCompleteLinesFromFd, spliceAppendsSince,
   type RotationLock,
 } from "./transcript-rotation.js";
 import type { SessionMessage } from "./types.js";
@@ -225,7 +225,7 @@ export class TranscriptRotator {
       try { unlinkSync(tmp); } catch { /* best-effort */ }
       return;
     }
-    if (!sameInode(fd, file)) {
+    if (!pathStillOnInode(file, fd)) {
       log.warn({ key, file }, "Abandoning transcript rotation: the transcript was replaced underneath it");
       try { unlinkSync(tmp); } catch { /* best-effort */ }
       return;

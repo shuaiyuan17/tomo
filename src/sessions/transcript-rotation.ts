@@ -239,17 +239,6 @@ function takeOverStaleLock(lockPath: string, token: string, key: string): boolea
   return createLockFile(lockPath, token);
 }
 
-/** Does `path` still name the inode `fd` is open on? False on any error. */
-export function sameInode(fd: number, path: string): boolean {
-  try {
-    const a = fstatSync(fd);
-    const b = statSync(path);
-    return a.dev === b.dev && a.ino === b.ino;
-  } catch {
-    return false;
-  }
-}
-
 /**
  * Read `fd` from `offset` up to the last complete line.
  *

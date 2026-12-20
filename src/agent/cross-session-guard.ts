@@ -1,37 +1,16 @@
 /**
  * Claude Code's cross-session messaging, kept to the session's own subagents.
+ * The CLI lets the model list and message other local sessions, a message to
+ * an idle one starts a turn there, and bypass-mode sessions accept each other's
+ * messages; none of Tomo's fences would see one. So on every session: inbound
+ * refused ({@link CROSS_SESSION_SETTINGS}), `ListAgents` disallowed, and
+ * `SendMessage` (how a subagent is resumed) may target only one of this
+ * session's resumable subagents by id, or `main` from a subagent.
  *
- * The CLI binds an inbox socket for every session (`claude -p` included) and
- * gives the model `ListAgents` and `SendMessage`: other local Claude sessions
- * can be listed and messaged, and a message to an idle session starts a turn
- * there. By default a session that bypasses permission prompts takes a message
- * from another that does too, and every Tomo session runs with
- * `bypassPermissions`. Tomo never uses any of it, and none of its own fences
- * (who a turn is for, what a group may read) would see such a message.
- *
- * Turned off on every session (sdk-options.ts):
- * - inbound: `crossSessionInbound: "refuse"` in the inline settings, so the
- *   CLI drops every message from another session ({@link CROSS_SESSION_SETTINGS});
- * - listing: `ListAgents` is a disallowed tool ({@link CROSS_SESSION_DISALLOWED_TOOLS});
- * - outbound: `SendMessage` stays, because it is how a subagent is resumed
- *   (after an interrupt, or a restart: running-agents-ledger.ts), but this
- *   gate lets `to` be only the id of one of this session's resumable
- *   subagents, or `main` from a subagent (its parent). Nothing else.
- *
- * Ids only, never names: `Agent({ name })` takes any text, another session's
- * name included, and when the CLI finds no subagent of its own by a name it
- * looks for a session of that name. An id is the CLI's own, and the
- * interrupted-agents notice names agents by id. A name is refused with a
- * reason that asks for the id.
- *
- * Which ids. For this process: an id the `SubagentStart` hook reported, and
- * the id in the result of an `Agent` call. Explore and Plan agents are left
- * out: the CLI cannot resume them, and a send to an id it cannot place would
- * go looking elsewhere. From an earlier process (a restart):
- * {@link subagentTranscriptExists}, an id whose transcript is in the folder of
- * the session's current SDK conversation (nothing from before a `/new` or a
- * rewind). Anything else is refused: a resume Tomo cannot place is lost, never
- * sent somewhere else.
+ * Ids only: a name the CLI cannot place among its own subagents is looked up
+ * among sessions. Known ids: those this process saw start (Explore and Plan
+ * excluded: not resumable), or, after a restart, one with a transcript under
+ * the current SDK conversation ({@link subagentTranscriptExists}).
  */
 import { readdirSync, readFileSync } from "node:fs";
 import { dirname } from "node:path";
@@ -88,9 +67,8 @@ export class OwnSubagents {
 }
 
 /**
- * The gate on `SendMessage`. Deny-only. `fromBefore` says whether an id is
- * one of an earlier process's; it is asked only for what this process does
- * not know.
+ * The deny-only gate on `SendMessage`. `fromBefore` (an earlier process's ids)
+ * is asked only for what this process does not know.
  */
 function sendMessageTargetGate(own: OwnSubagents, fromBefore?: (agentId: string) => boolean): ToolGate {
   return (call) => {
@@ -132,7 +110,6 @@ export function ownSubagentHooks(own: OwnSubagents) {
     PostToolUse: [{
       matcher: [...SUBAGENT_TOOLS].join("|"),
       hooks: [async (input: { tool_input?: unknown; tool_response?: unknown }) => {
-        // Only an agent the CLI says it started: its id is in the result.
         const response = isRecord(input.tool_response) ? input.tool_response : undefined;
         const id = response ? text(response.agentId) : undefined;
         const request = isRecord(input.tool_input) ? input.tool_input : {};
@@ -146,11 +123,9 @@ export function ownSubagentHooks(own: OwnSubagents) {
 }
 
 /**
- * Is `agentId` a resumable subagent of the SDK conversation `sdkSessionId`:
- * is `agent-<id>.jsonl` in its `subagents/` folder, by its exact name (the
- * disk may not tell case apart), and is its meta file there, an object that
- * names no agent type the CLI cannot resume? No meta file: not known to be
- * resumable, so no.
+ * Is `agentId` a resumable subagent of `sdkSessionId`: `agent-<id>.jsonl` in its
+ * `subagents/` folder by exact name (the disk may fold case), with a meta file
+ * naming no unresumable type? No meta file: no.
  */
 export function subagentTranscriptExists(sdkSessionsDir: string, sdkSessionId: string | undefined, agentId: string): boolean {
   const file = sdkSessionId ? subagentTranscriptFile(sdkSessionsDir, sdkSessionId, agentId) : undefined;
@@ -164,10 +139,8 @@ export function subagentTranscriptExists(sdkSessionsDir: string, sdkSessionId: s
   if (!names.includes(`agent-${agentId}.jsonl`)) return false;
   try {
     const meta = JSON.parse(readFileSync(subagentMetaFile(file), "utf8")) as unknown;
-    // Only a meta file that is an object and names a type that can be resumed.
     return isRecord(meta) && resumable(meta.agentType);
   } catch {
-    // Missing or unreadable: nothing says it can be resumed.
     return false;
   }
 }

@@ -27,36 +27,21 @@ import { ALLOW, deny, type GateDecision, type ToolCall, type ToolGate } from "..
 import { asPreToolUseHook, claudeToolCall } from "./claude-tool-call.js";
 
 /**
- * Why the turn in flight may not reach `memory/private/`, or `null` when it
- * may.
- *
- * Two bars, because the session key is not the whole story. A group session
- * is barred for its whole life. A `dm:` session is barred only for a summoned
- * turn: `/summon` routes a group's messages onto the owner's dm: session
- * (router `summonGroup`), so `isGroupSessionKey("dm:x")` is false for turns
- * that any participant of that group can steer.
+ * Why the turn in flight may not reach `memory/private/`, or `null`. A group
+ * session is barred for life; a `dm:` session only for a summoned turn, which
+ * any participant of the summoned group can steer.
  */
 export type PrivateMemoryBar = "group-session" | "summoned-turn";
 
 /**
- * The one place the bar is decided, so every enforcement point agrees.
- *
- * Read by the PreToolUse hook (sdk-options.ts; through it, the `send_message`
- * tool), by `Agent.isPrivateMemoryBarred` (the outbound `MEDIA:` check in
- * delivery-pipeline.ts and proactive-send.ts) and `SessionAccess.isAttachmentBarred`,
- * and by the memory tools' `access` and the permission tool's `scope` getters
- * (mcp/internal-server.ts). A second copy of this rule is how one of them
- * ends up open while the others are shut.
- *
- * Takes `isGroup` rather than the session key: parsing keys is
- * `sessions/keys.ts`'s job, and the small import graph lets the guard be
- * unit-tested on its own.
+ * The one place the bar is decided: the tool gate, the outbound `MEDIA:`
+ * checks, the memory and permission tools all ask here, so none ends up open
+ * while the others are shut. Takes `isGroup`, not the key, to stay key-agnostic.
  */
 export function privateMemoryBarFor(
   isGroup: boolean,
   isOwnAudienceTurn?: () => boolean,
-  /** The turn belongs to a `groupFullAccess` group (`Agent.fullAccessGroup`):
-   *  no bar at all, as on the owner's own turn (permissions/group-policy.ts). */
+  /** A `groupFullAccess` group's turn (`Agent.fullAccessGroup`): no bar at all. */
   fullAccess?: () => boolean,
 ): PrivateMemoryBar | null {
   if (fullAccess?.()) return null;
@@ -70,24 +55,20 @@ export const PRIVATE_MEMORY_GROUP_DENIAL =
   `\`memory/${PRIVATE_MEMORY_SUBDIR}/\` is DM-only and not accessible from group sessions. Scans rooted at \`memory/\` are also blocked — use Read on a specific public memory file.`;
 
 /**
- * Denial text for a summoned turn. Names the reason and the way round it, so
- * the model can say why rather than retrying with a different spelling of the
- * same path. Does not say whether the file exists.
+ * Names the reason and the way round it, so the model says why instead of
+ * retrying another spelling. Does not say whether the file exists.
  */
 export const PRIVATE_MEMORY_SUMMONED_DENIAL =
   `\`memory/${PRIVATE_MEMORY_SUBDIR}/\` is unavailable during a summoned turn. This turn's messages come from a group summoned into this session (or span several audiences), so the owner's private memory is not readable from it — the session key says "private DM", but a group is steering. Scans rooted at \`memory/\` are blocked for the same reason: use Read on a specific public memory file, or ask again in the owner's own DM (\`/dismiss\` ends the summon).`;
 
 /**
- * Tomo's own state directories, barred on a barred turn: `<tomoHome>/data/`
- * and the sessions dir (normally inside it, but relocatable). Everything the
- * harness keeps about every conversation lives there.
+ * Tomo's own state, barred on a barred turn: `<tomoHome>/data/`, the sessions
+ * dir (relocatable), and each named profile's on-disk Claude login.
  */
 export function harnessDataDirs(): string[] {
   const dirs = new Set<string>();
   if (config.tomoHome) dirs.add(join(config.tomoHome, "data"));
   if (config.sessionsDir) dirs.add(config.sessionsDir);
-  // A named profile can keep its Claude login on disk. A group grant to a
-  // parent directory must not expose or let the group modify those files.
   for (const profile of config.auth?.profiles ?? []) dirs.add(profile.configDir);
   return [...dirs];
 }
@@ -116,10 +97,7 @@ export const OTHER_GROUP_MEMORY_DENIAL =
 export const AMBIGUOUS_PATH_DENIAL =
   "Not available on this turn: the path goes through a link and back up with `..`, or starts with a special prefix, so it does not name one file. Use the plain absolute path.";
 
-/**
- * Denial text for a write into Tomo's home on a barred turn. The home is the
- * owner conversation's alone: a group may look at the scene, not change it.
- */
+/** Denial text for a write into Tomo's home on a barred turn: a group may read the scene, not change it. */
 export function homeWriteDenialReason(bar: PrivateMemoryBar): string {
   return `\`home/\` (your home, the room the owner sees in the web UI) can only be changed from the owner's own conversation. ${bar === "group-session"
     ? "This is a group session: you may read the scene, not write it."
@@ -127,31 +105,11 @@ export function homeWriteDenialReason(bar: PrivateMemoryBar): string {
 }
 
 /**
- * Why the shell is withheld when it cannot be sandboxed.
- *
- * Filtering the command text cannot scope a shell. {@link bashTouchesMemory}
- * is a token scan over what the model typed, and any interpreter builds a
- * path the text never spells:
- *
- *     node -e 'process.stdout.write(require("node:fs")
- *       .readFileSync("mem"+"ory/pri"+"vate/note.txt","utf8"))'
- *
- * No `memory`, no `private`, no `$`, no backtick, no glob: nothing for a
- * regex to find. `python -c`, `perl -e`, `osascript -e`, `bash ./script.sh`
- * and any script written on an earlier turn are the same shape, and the list
- * cannot be completed: an interpreter's argument is a program.
- *
- * So a barred turn gets its shell wrapped in a `sandbox-exec` profile that
- * denies `memory/private/` in the kernel (`./bash-sandbox.ts`): the path
- * above gets `EPERM` at `open(2)`, where the spelling no longer matters.
- *
- * This text is for when that wrap cannot be built: a malformed tool input
- * (`sandboxedBashInput`), or `sandboxedBashCommand` returning null (no
- * `sandbox-exec` or no shell on the host, a policy marked `unresolvable`, a
- * foreign PreToolUse hook that could rewrite the wrap away, a deny directory
- * whose real path cannot be established, or the profile or command failing
- * to build). The fallback is to withhold the shell, never to run it
- * unsandboxed.
+ * Why the shell is withheld when its `sandbox-exec` wrap cannot be built (a
+ * malformed input, or `sandboxedBashCommand` returning null). A command-text
+ * filter cannot stand in: any interpreter assembles a path the text never
+ * spells (`node -e '…readFileSync("mem"+"ory/pri"+"vate/x")'`). Withhold, never
+ * run unsandboxed.
  */
 export const PRIVATE_MEMORY_BASH_WITHHELD =
   `The Bash tool is not available on this turn. It normally runs inside a \`sandbox-exec\` profile that makes \`memory/${PRIVATE_MEMORY_SUBDIR}/\` unreadable at the kernel level, but that sandbox could not be set up on this host — and an unsandboxed shell is not offered as a substitute, because no filter over command text can scope a shell away from a directory (any interpreter can assemble a path the text never spells). Use Read on a named public file (MEMORY.md is already in your prompt), or Glob/Grep outside the memory tree.`;
@@ -161,10 +119,9 @@ export const LOCAL_FETCH_DENIAL =
   "This group's policy keeps it away from services on this machine, and this address leads to one (or could not be looked up).";
 
 /**
- * A web fetch of a group with `localhost` off. Claude's tool is judged by the
- * address: it follows a redirect on the same host and port only (or between a
- * name and its `www.`). OpenCode's follows any redirect, so there the tool is
- * refused and the sandboxed shell (curl) does the fetching.
+ * A web fetch of a group with `localhost` off. Claude's tool follows a redirect
+ * only on the same host and port, so it is judged by the address; OpenCode's
+ * follows any, so it is refused and curl in the sandboxed shell fetches.
  */
 async function webFetchDecision(call: ToolCall): Promise<GateDecision> {
   if (call.name === "webfetch") return deny("This group's policy keeps it away from services on this machine, which this tool could be led to by a redirect. Fetch with curl in the shell, where that is held, or use websearch.");
@@ -185,19 +142,15 @@ export function tomoToolOffDenial(tool: string): string {
   return `${tool} is turned off for this group: the owner left it out of the group's policy, so it does not run here, and asking for a permission does not change that. Do without it, or say that the owner can do it in their own chat.`;
 }
 
-/**
- * The tool of Tomo's own server that `call` is, by its name there, or
- * undefined. Every runtime names it as an MCP call of `tomo-internal`
- * (claude-tool-call.ts; opencode/tool-call.ts).
- */
+/** The `tomo-internal` tool `call` is, by its name there, or undefined. */
 export function tomoToolOf(call: ToolCall): string | undefined {
   return call.kind === "mcp" && call.server === BUILT_IN_MCP_SERVER ? call.tool : undefined;
 }
 
 /**
  * Why a group's policy refuses this call outright (`fileWrite: false`, a tool in
- * `tomoTools.deny`), or null. On a task session its own reporting tools
- * (task_reply, task_finish, …) are never refused: they are how it ends.
+ * `tomoTools.deny`), or null. A task's own reporting tools are never refused:
+ * they are how it ends.
  */
 export function policyToolDenial(call: ToolCall, access: Pick<BarredGroupAccess, "tomoToolsDeny" | "fileWrite"> | undefined, sessionKey: string | undefined): string | null {
   if (!access) return null;
@@ -213,9 +166,8 @@ export const HIDDEN_MEMORY_DENIAL =
   "Not available on this turn: that part of memory is not open to this group (the owner's policy for it names the folders it sees). Asking for a permission does not change that, and neither does another spelling of the path. Answer from what this chat can read.";
 
 /**
- * Is `path` in memory/ but outside `view` (a group's `memory` policy), by its
- * name or by where it really leads? Compared folded, as the disk opens names.
- * `ownGroupDir`: the turn's own folder under groups/, which it always sees.
+ * Is `path` in memory/ but outside `view`, by its name or where it really
+ * leads? Compared folded. `ownGroupDir`, the turn's own folder, is always seen.
  */
 export function memoryPathHidden(path: string, view: MemoryView, ownGroupDir: string | undefined): boolean {
   if (seesAllMemory(view)) return false;
@@ -236,10 +188,8 @@ export function memoryPathHidden(path: string, view: MemoryView, ownGroupDir: st
 }
 
 /**
- * The paths a file-tool call names (its file, a message's attachments, as
- * written or relative to the workspace), for {@link memoryPathHidden}. A
- * search is judged by the directory it really walks (effectiveSearchRoot: an
- * absolute Glob pattern replaces `path`).
+ * The paths a file-tool call names, for {@link memoryPathHidden}. A search is
+ * judged by the directory it really walks (an absolute Glob pattern replaces `path`).
  */
 function pathsOfCall(call: ToolCall): string[] {
   if (call.kind === "read" || call.kind === "write") return call.path ? [call.path] : [];
@@ -252,11 +202,9 @@ function pathsOfCall(call: ToolCall): string[] {
 }
 
 /**
- * Does a search walk part of memory `view` hides? Its root hidden, or at or
- * above memory/ itself (the workspace, a search with no path): such a walk
- * goes through every folder, so with any limit it is refused, as a search
- * above private memory is. A list of memory/ shows names only, and is judged
- * by its root alone.
+ * Does a search walk part of memory `view` hides? Its root at or above memory/
+ * walks every folder, so with any limit it is refused. A list shows names only
+ * and is judged by its root alone (pathsOfCall).
  */
 function searchWalksHiddenMemory(call: ToolCall, view: MemoryView): boolean {
   if (seesAllMemory(view) || (call.kind !== "glob" && call.kind !== "grep")) return false;
@@ -266,34 +214,20 @@ function searchWalksHiddenMemory(call: ToolCall, view: MemoryView): boolean {
   return [abs(root, config.workspaceDir), ...(real === null ? [] : [real])].some((dir) => memory.some((m) => isInside(m, dir)));
 }
 
-/** The reason handed back for a denied Bash call: why the shell is gone, then
- *  why this turn is barred at all (and, for a summoned turn, the way round). */
+/** Why the shell is gone, then why this turn is barred (and the way round). */
 export function privateMemoryBashDenial(bar: PrivateMemoryBar): string {
   return `${PRIVATE_MEMORY_BASH_WITHHELD}\n\n${privateMemoryDenialReason(bar)}`;
 }
 
-/** The SDK's `Monitor` tool: runs `command` in a shell (or opens a
- *  WebSocket) and streams each line back as an event, for as long as the
- *  watch lasts, past the end of the turn that started it. */
+/** The SDK's `Monitor` tool: a shell (or WebSocket) streaming lines back, past the turn's end. */
 export const MONITOR_TOOL = "Monitor";
 
 /**
- * Tools refused outright on a barred turn.
- *
- * `Monitor` runs `command` in a shell and streams every stdout line back to
- * the model: a shell the Bash arm below never sees, unsandboxed. `Workflow`
- * runs a script of subagents. The schedulers (`CronCreate`, `ScheduleWakeup`,
- * `RemoteTrigger`) fire a fresh SDK-initiated turn later, with no inbound
- * audience attached, which on a `dm:` session resolves to the owner's scope.
- * `EnterWorktree` / `ExitWorktree` run git, with the hooks and commands the
- * repository names, outside the sandbox.
- * None of them is needed in a group; Tomo's own `schedule_create`, which
- * records the caller's scope, is the way to schedule from one.
- *
- * (A background subagent keeps the audiences of the turn that started it,
- * subagent-audiences.ts; a background shell keeps its sandbox.)
- *
- * Returns the denial text, or null when the call may proceed.
+ * Tools refused outright on a barred turn, or null. `Monitor` is a shell the
+ * Bash arm never sees; `Workflow` runs a script of subagents; the schedulers
+ * fire a later turn with no audience, which on a `dm:` session resolves to the
+ * owner's scope (`schedule_create` records the caller's); the worktree tools
+ * run git, and the hooks the repository names, outside the sandbox.
  */
 export function barredToolDenial(toolName: string, bar: PrivateMemoryBar): string | null {
   if (!BARRED_TURN_TOOLS.has(toolName)) return null;
@@ -306,11 +240,7 @@ export const BARRED_TURN_TOOLS: ReadonlySet<string> = new Set([
   "EnterWorktree", "ExitWorktree",
 ]);
 
-/**
- * A subagent asked for with its own worktree. Like `EnterWorktree`, the CLI
- * runs git for it itself, outside the sandbox, and git runs what the
- * repository's config and hooks name, which a group can write.
- */
+/** A subagent with its own worktree: the CLI runs git for it outside the sandbox. */
 function asksForWorktree(call: ToolCall): boolean {
   return call.kind === "subagent" && !!call.input && typeof call.input === "object"
     && (call.input as { isolation?: unknown }).isolation !== undefined;
@@ -320,92 +250,51 @@ function asksForWorktree(call: ToolCall): boolean {
 export const WORKTREE_DENIAL =
   "Not available on this turn: an isolated subagent has its worktree made by git outside the sandbox. Start the subagent without `isolation`, or run `git worktree add` in the shell.";
 
-/** The guard that denies tool calls that could surface DM-only memory in a
- *  session that is not entitled to it, as a {@link ToolGate}: it judges a
- *  runtime-neutral `ToolCall` and answers allow, refuse, or (for the shell)
- *  allow with the input rewritten. {@link privateMemoryGuardHooks} is this
- *  gate as a Claude PreToolUse hook; per SDK docs, PreToolUse denies bypass
- *  canUseTool, so this enforces even in bypassPermissions mode. See
- *  {@link isPrivateMemoryAccess} for per-tool rules: substring matching is not
- *  enough, since parent-dir scans, alternate relative paths and shell `cd`
- *  tricks reach private/ without spelling the full path.
+/**
+ * The guard that keeps DM-only memory from a turn not entitled to it, as a
+ * {@link ToolGate}. PreToolUse denies bypass canUseTool, so it holds under
+ * bypassPermissions. `bar` is read on every call: a `dm:` session's entitlement
+ * changes turn to turn while a group is summoned.
  *
- *  What it reads off the call: the `kind` and its normalized fields wherever
- *  they carry what a rule needs (the shell's `command`, a `read` / `write`
- *  path, a search's `path` and pattern, the MCP server and tool, the caller);
- *  `name` and `input` where they do not: the tools refused by name
- *  ({@link barredToolDenial}), the text of a `send_message`, the path on a
- *  permission card ({@link toolPathOf}), the rewrite (which copies the whole
- *  raw input), and the log lines, which name the tool as the model knows it.
- *
- *  `bar` is a getter, resolved on every tool call. The gate is installed once
- *  per live session, but a dm: session's entitlement changes turn to turn
- *  while a group is summoned into it: a fixed boolean would either leave the
- *  summoned window open or lock the owner out of their own memory for the
- *  life of the session.
- *
- *  While the bar is up the shell is rewritten, not denied: the command is
- *  wrapped in a `sandbox-exec` profile that denies `memory/private/` in the
- *  kernel (`./bash-sandbox.ts`) and handed back as the decision's `rewrite`
- *  (for Claude: the hook's `updatedInput`), so the turn keeps its shell and
- *  the directory stays unreachable however the path is spelled.
- *  `updatedInput` is returned without a `permissionDecision`: the CLI
- *  collects the rewritten input independently of the decision, so a bare
- *  rewrite neither approves the call nor suppresses the other PreToolUse
- *  guards, and a `deny` from any of them still wins. Only when the wrap is
- *  unavailable is the shell denied; see {@link PRIVATE_MEMORY_BASH_WITHHELD}.
- *
- *  Subagents go through here too. The SDK propagates the session's hooks into
- *  Agent-tool children, so a delegated `Bash` call on a barred turn reaches
- *  this same callback and is sandboxed by the same arm. That matters:
- *  `agentProfileGuardHooks` (agent-profile-guard.ts) fails open for a subagent
- *  type with no profile, so a subagent is not a way round the bar only because
- *  this guard is not scoped to the main thread. */
+ * Rules read the call's normalized fields; `name` and raw `input` only for the
+ * tools refused by name, a `send_message`'s text, the permission card's path
+ * and the rewrite. While barred the shell is rewritten into a `sandbox-exec`
+ * profile (`bash-sandbox.ts`), returned without a permission decision so the
+ * other guards still run and any deny wins; withheld only when the wrap cannot
+ * be built. Subagents inherit the session's hooks, so this also covers them
+ * (`agentProfileGuardHooks` fails open for a type with no profile).
+ */
 export function privateMemoryGate(
   sessionKey: string | undefined,
   bar: (agentId?: string) => PrivateMemoryBar | null,
   pluginDirs: () => readonly string[] = () => [],
-  /**
-   * The group's access this call is judged by. `once`: may this call use the
-   * session's Allow-once grants? Only a foreground call of the main agent may
-   * (see {@link callMayUseOnceGrants}); a getter that has no such grants ignores it.
-   */
+  /** `once`: may this call use the session's Allow-once grants ({@link callMayUseOnceGrants}). */
   groupAccess: BarredGroupAccessFor = () => undefined,
   scopedCallerKey: (agentId?: string) => string | undefined = () => undefined,
-  /** Told of each sandboxed shell command and each file-tool call the group
-   *  policy refuses: the card of a later `request_permission` shows it as the
-   *  trigger. Observational only; it decides nothing. */
+  /** Told of each sandboxed command and each refused file-tool call, for a later
+   *  permission card's trigger line. Decides nothing. */
   noteCall: (text: string) => void = () => {},
-  /** On a sub-session: the group whose memory folder is the task's own (its
-   *  parent group; undefined: none). A task key names no group, so on a
-   *  group-scoped task's turn this, not the session key, decides the own
-   *  folder. The access is still looked up under the session key
-   *  (`Agent.barredGroupAccess` → `taskAccess`): a group's extras and
-   *  `unsandboxed` pass to its tasks only while it has `subsessions` on. */
+  /** On a task: the group whose memory folder is its own (a task key names no
+   *  group). Access is still looked up under the session key (`taskAccess`). */
   taskGroup?: { key: string | undefined },
 ): ToolGate {
   const ctx = { cwd: config.workspaceDir, memoryDir: MEMORY_DIR, privateDir: PRIVATE_MEMORY_DIR };
   const homeCtx = { cwd: config.workspaceDir, homeDir: HOME_SCENE_DIR };
   const dataCtx = { cwd: config.workspaceDir, dataDirs: harnessDataDirs() };
   const searchCtx = { cwd: config.workspaceDir, barredDirs: [PRIVATE_MEMORY_DIR, ...dataCtx.dataDirs] };
-  // The settings files the query loads, so the shell arm can refuse when one
-  // of them carries a PreToolUse hook that could undo the sandbox rewrite.
-  // Derived from the same constant the query option uses (setting-sources.ts),
-  // so the list cannot drift.
+  // The settings files the query loads (setting-sources.ts), for the scan for
+  // a foreign PreToolUse hook that could undo the sandbox rewrite.
   const settingsFiles = loadedSettingsFiles(config.workspaceDir);
-  // A gate that throws refuses the call (the adapter's entry says
-  // `onFailure: "block"`): nothing here is caught and turned into an allow.
+  // A gate that throws refuses the call (`onFailure: "block"`).
   return (call: ToolCall): GateDecision | Promise<GateDecision> => {
-    // Cheap check first: `bar()` is a map lookup, the predicates below
-    // can hit the filesystem. Order does not affect the outcome.
-    // A subagent is judged by the turn that started it, not by those live now (subagent-audiences.ts).
+    // `bar()` first: it is a map lookup, the predicates below hit the disk. A
+    // subagent is judged by the turn that started it (subagent-audiences.ts).
     const agentId = call.caller?.agentId;
     const reason = bar(agentId);
     if (!reason) return ALLOW;
     const steering = (): string | undefined => scopedCallerKey(agentId);
     const ownGroupFor = (why: PrivateMemoryBar): string | undefined =>
       why === "group-session" && taskGroup ? taskGroup.key : groupKeyFor(why, sessionKey, steering);
-    // By name: these are single tools of one runtime, and no kind describes them.
     const outlives = barredToolDenial(call.name, reason);
     if (outlives) {
       log.warn(
@@ -418,7 +307,6 @@ export function privateMemoryGate(
       log.warn({ key: sessionKey, tool: call.name, bar: reason }, "Blocked a subagent with its own worktree on a private-memory-barred turn");
       return deny(WORKTREE_DENIAL);
     }
-    // What the group's policy turns off outright: file writes, and Tomo's own tools it names.
     const limits = groupAccessFor(reason, sessionKey, (groupKey) => groupAccess(groupKey, { once: false, agentId }), steering)?.access;
     const off = policyToolDenial(call, limits, sessionKey);
     if (off) {
@@ -443,11 +331,8 @@ export function privateMemoryGate(
     const once = callMayUseOnceGrants(call);
     const accessFor = (groupKey: string) => groupAccess(groupKey, { once, agentId });
     if (isShell) {
-      // A turn belonging to an allowlisted group runs its shell unsandboxed.
-      // That is full trust, not a narrower hole: the Read/Edit/Glob/Grep/
-      // MEDIA denials below still fire, but an unsandboxed shell can read
-      // the same paths, so allowlisting a group hands its participants the
-      // owner's private memory through Bash.
+      // `unsandboxed` is full trust: the file-tool denials below still fire,
+      // but the shell can read the same paths, private memory included.
       const group = groupAccessFor(reason, sessionKey, accessFor, steering);
       if (group?.access.shell === "off") {
         log.warn({ key: sessionKey, tool: call.name, bar: reason }, "Blocked Bash: this group's policy has no shell");
@@ -460,9 +345,8 @@ export function privateMemoryGate(
         );
         return ALLOW;
       }
-      // The turn's own group (the summoned one on a dm: session), which
-      // may have no settings of its own: its memory folder is the one the profile
-      // leaves readable under memory/groups/.
+      // The turn's own group (on a dm: session, the summoned one), whose
+      // memory folder the profile leaves readable.
       const ownGroup = ownGroupFor(reason);
       const sandboxed = sandboxedShellInput(call, {
         settingsFiles,
@@ -477,15 +361,11 @@ export function privateMemoryGate(
         return { allow: true, rewrite: sandboxed.input };
       }
     } else if (!callReachesPrivateMemory(call, ctx)) {
-      // Searches, structurally: rooted at, inside or above any barred dir
-      // is refused, whatever the pattern says (judging the pattern alone
-      // leaks).
+      // Rooted at, inside or above a barred dir is refused whatever the pattern.
       if (callIsBarredSearch(call, searchCtx)) {
         log.warn({ key: sessionKey, tool: call.name, bar: reason }, "Blocked a search over a barred directory");
         return deny(barredSearchDenialReason(reason));
       }
-      // Other groups' memory folders, reads and writes: what one group
-      // saved is not another's to read.
       const ownGroup = ownGroupFor(reason);
       const ownGroupDir = ownGroup ? groupMemoryDir(ownGroup) : undefined;
       const groupCtx = { cwd: config.workspaceDir, memoryDir: MEMORY_DIR, ownGroupDir, otherGroupDirs: otherGroupMemoryDirs(MEMORY_DIR, ownGroupDir) };
@@ -493,17 +373,14 @@ export function privateMemoryGate(
         log.warn({ key: sessionKey, tool: call.name, bar: reason }, "Blocked access to another group's memory folder");
         return deny(OTHER_GROUP_MEMORY_DENIAL);
       }
-      // Shared memory outside what the group's policy lets it see (`memory`), reads and writes.
       if (limits && (searchWalksHiddenMemory(call, limits.memory) || pathsOfCall(call).some((p) => memoryPathHidden(p, limits.memory, ownGroupDir)))) {
         log.warn({ key: sessionKey, tool: call.name, bar: reason }, "Blocked a part of memory this group's policy does not open");
         return deny(HIDDEN_MEMORY_DENIAL);
       }
-      // The third barred directory, reads and writes: Tomo's own data/.
       if (callReachesHarnessData(call, dataCtx)) {
         log.warn({ key: sessionKey, tool: call.name, bar: reason }, "Blocked access to Tomo's data directory on a private-memory-barred turn");
         return deny(harnessDataDenialReason(reason));
       }
-      // The second barred directory, write-only: Tomo's home.
       if (callIsHomeWrite(call, homeCtx)) {
         log.warn({ key: sessionKey, tool: call.name, bar: reason }, "Blocked a write to the home on a private-memory-barred turn");
         return deny(homeWriteDenialReason(reason));
@@ -513,10 +390,8 @@ export function privateMemoryGate(
         log.warn({ key: sessionKey, tool: call.name, bar: reason }, "Blocked a path that does not name one file on a private-memory-barred turn");
         return deny(AMBIGUOUS_PATH_DENIAL);
       }
-      // Everything else: the group path policy the shell sandbox enforces,
-      // so the file tools cannot reach what the shell cannot (the config
-      // file, secrets/, the keychains, anything outside the workspace).
-      // An unsandboxed group keeps the guards above and nothing more.
+      // The path policy the shell sandbox enforces, so the file tools cannot
+      // reach what the shell cannot. An unsandboxed group stops at the guards above.
       const group = groupAccessFor(reason, sessionKey, accessFor, steering);
       if (group?.access.files.everywhere) return ALLOW;
       const policy = groupPolicy(group?.access.files, dataCtx.dataDirs, group?.key, undefined, ownTempDirFor(reason, ownGroup ?? sessionKey));
@@ -535,11 +410,9 @@ export function privateMemoryGate(
 }
 
 /**
- * {@link privateMemoryGate} as the Claude PreToolUse entry: one entry, one
- * hook, `onFailure: "block"` (by default a callback that throws lets the tool
- * call through, and under bypassPermissions nothing else stops it; a security
- * guard must deny instead, so a crash here blocks the call). Same parameters
- * as the gate.
+ * {@link privateMemoryGate} as the Claude PreToolUse entry, `onFailure: "block"`:
+ * by default a throwing callback lets the call through, and under
+ * bypassPermissions nothing else would stop it.
  */
 export function privateMemoryGuardHooks(
   sessionKey: string | undefined,
@@ -554,21 +427,12 @@ export function privateMemoryGuardHooks(
 }
 
 /**
- * The group whose access governs this barred turn, or `undefined` when
- * the turn gets the default policy (no extras, sandboxed).
- *
- * - `group-session`: the session is the group, so its own key decides.
- * - `summoned-turn`: the session key is the owner's `dm:` key and says nothing
- *   about who is steering. The key comes from `scopedCallerKey`, the same
- *   resolution session-scoped MCP tools are judged by (`Agent.scopedCallerKey`
- *   over `scopedCallerKeyFor`), and counts only when it names exactly one
- *   group. {@link MIXED_AUDIENCE_KEY} (several groups, or a group plus the
- *   owner's DM), the session's own key (no group attributable at this instant)
- *   and no key at all fail closed: the default policy, less what any of the
- *   groups in the turn is denied (asked for under {@link MIXED_AUDIENCE_KEY}).
- *
- * Both getters are read per call. A missing access is the default, never a
- * throw: a guard that throws on a barred turn is the wrong failure mode.
+ * The group whose access governs this barred turn, or `undefined` for the
+ * default policy. A group session: its own key. A summoned turn: the steering
+ * key from `scopedCallerKey`, only when it names exactly one group; mixed
+ * audiences, the session's own key or none fail closed to the default policy
+ * less every involved group's denies (asked under {@link MIXED_AUDIENCE_KEY}).
+ * A missing access is the default, never a throw.
  */
 function groupAccessFor(
   reason: PrivateMemoryBar,
@@ -579,8 +443,8 @@ function groupAccessFor(
   if (!sessionKey) return undefined;
   const key = groupKeyFor(reason, sessionKey, scopedCallerKey);
   if (!key) {
-    // No group's directories or shell, but each one's limits: a turn two
-    // groups share may not be a way past what one of them is denied.
+    // No group's directories or shell, but each one's limits: a shared turn
+    // is no way past what one of them is denied.
     const shared = accessOf(MIXED_AUDIENCE_KEY);
     return shared && { access: {
       files: { everywhere: false, read: [], write: [], deny: shared.files.deny, checked: shared.files.checked },
@@ -594,21 +458,13 @@ function groupAccessFor(
 }
 
 /**
- * May this tool call use an Allow-once grant? Only the main agent's own
- * file-tool calls (Read, Write, Edit, Grep, Glob, ...), never the shell.
- *
- * Bash is out entirely, foreground included: a sandbox profile is inherited by
- * every process the command starts, and a child that detaches (`setsid`,
- * `nohup … &`, a daemonizing tool) keeps running, with the grant, after the
- * turn has ended, where neither the turn's end nor a revoke can reach it. A
- * file-tool call is one operation in this process and ends with the call.
- * A subagent (the call's `caller` has an `agentId`; for Claude, the hook input
- * carries `agent_id`) is not the turn the owner answered. Always-allow grants
- * are config, and reach both.
+ * May this call use an Allow-once grant? Only the main agent's file-tool calls.
+ * Never the shell: a child that detaches keeps the sandbox, and the grant, past
+ * the turn's end and any revoke. Never a subagent: it is not the turn the owner
+ * answered. Always-allow grants are config and reach both.
  */
 export function callMayUseOnceGrants(call: ToolCall): boolean {
-  // A subagent made the call exactly when the caller has an id; an agent type
-  // alone is the main thread of an agent session.
+  // An agent type without an id is the main thread of an agent session.
   if (call.caller?.agentId !== undefined) return false;
   return call.kind !== "shell";
 }
@@ -619,10 +475,8 @@ export function mayUseOnceGrants(input: { tool_name: string; tool_input: unknown
 }
 
 /**
- * The one group a barred turn is attributable to, or `undefined` (see
- * {@link groupAccessFor} for the rules). Exported for `request_permission`,
- * which must ask on behalf of exactly the group whose policy the guard will
- * then apply.
+ * The one group a barred turn is attributable to, or `undefined` (rules at
+ * {@link groupAccessFor}). `request_permission` asks for exactly this group.
  */
 export function groupKeyFor(
   reason: PrivateMemoryBar,
@@ -637,10 +491,8 @@ export function groupKeyFor(
 }
 
 /**
- * The path a file tool was pointed at, for the trigger line on a permission
- * card. Read from the raw input, the first of the three fields present
- * whatever the tool, rather than the kind's normalized path (one field per
- * tool: a notebook's `notebook_path`, a search's `path`).
+ * The path on a permission card's trigger line: the first of the three path
+ * fields in the raw input, whatever the tool.
  */
 function toolPathOf(toolInput: unknown): string {
   const ti = toolInput && typeof toolInput === "object" ? toolInput as Record<string, unknown> : {};
@@ -649,13 +501,9 @@ function toolPathOf(toolInput: unknown): string {
 }
 
 /**
- * May this barred turn ship `path` as an attachment (`MEDIA:` / `STICKER:`)?
- * True when it must be dropped. The attachment is a read (the channel opens
- * the file and puts it in the chat), so a sandboxed group is held to the same
- * read policy as its file tools (allowed roots and extras, minus the
- * permanent denies); an unsandboxed group to the private-memory, other-group
- * and permanent denies alone. Used by reply delivery and by direct sends; the
- * tool guard judges `send_message` the same way.
+ * True when this barred turn must drop `path` as an attachment (`MEDIA:` /
+ * `STICKER:`). An attachment is a read, so the file tools' read policy applies
+ * (an unsandboxed group: the private, other-group and permanent denies alone).
  */
 export function attachmentBarredFor(
   path: string,
@@ -666,14 +514,12 @@ export function attachmentBarredFor(
 ): boolean {
   if (isAmbiguousPath(expandTilde(path), config.workspaceDir)) return true;
   if (isPrivateAttachmentPath(path)) return true;
-  // Another group's memory folder, as the tool guard refuses a read of it:
-  // what a turn may not read it may not ship either, sandboxed or not.
+  // What a turn may not read it may not ship, sandboxed or not.
   const ownGroup = groupKeyFor(bar, sessionKey, scopedCallerKey);
   const ownGroupDir = ownGroup ? groupMemoryDir(ownGroup) : undefined;
   const groupCtx = { cwd: config.workspaceDir, memoryDir: MEMORY_DIR, ownGroupDir, otherGroupDirs: otherGroupMemoryDirs(MEMORY_DIR, ownGroupDir) };
   if (isOtherGroupMemoryAccess("Read", { file_path: path }, groupCtx)) return true;
   const group = groupAccessFor(bar, sessionKey, accessOf, scopedCallerKey);
-  // A part of memory the group's policy does not open, as the file tools refuse it.
   if (group && memoryPathHidden(path, group.access.memory, ownGroupDir)) return true;
   if (group?.access.files.everywhere) return false;
   return groupPathDenial("Read", { file_path: expandTilde(path) }, config.workspaceDir, groupPolicy(group?.access.files, undefined, group?.key, undefined, ownTempDirFor(bar, ownGroup))) !== null;
@@ -691,28 +537,21 @@ function isMemoryFolderItself(path: string, rel: string): boolean {
 }
 
 /**
- * For `request_permission`: is the (resolved) `path` already within the
- * group's reach for `access`, never grantable to any group, or worth asking
- * the owner about? Judged by the same policy the guard applies, so "already
- * allowed" means the next call really succeeds and "ask" means it really
- * would not. `onItsOwnSession`: not summoned; the two differ in their temp
- * directories.
+ * For `request_permission`: is `path` already within the group's reach, never
+ * grantable, or worth asking about? The guard's own policy, so "allowed" means
+ * the next call succeeds. `onItsOwnSession` (not summoned) changes the temp dir.
  */
 export function assessGroupPermission(groupAccess: BarredGroupAccess | undefined, path: string, access: "read" | "write", groupKey?: string, onItsOwnSession = false): PermissionAssessment {
-  // Another group's memory folder, before anything else: the file tools
-  // refuse it whatever the group's settings (the guard's other-group check runs
-  // before its unsandboxed one), a sandboxed shell's profile denies it, and
-  // no grant changes either. Without a group key no folder is the turn's own.
+  // Another group's memory folder first: the file tools refuse it whatever the
+  // group's settings, the profile denies it, and no grant changes either.
   const ownGroupDir = groupKey ? groupMemoryDir(groupKey) : undefined;
   const groupCtx = { cwd: config.workspaceDir, memoryDir: MEMORY_DIR, ownGroupDir, otherGroupDirs: otherGroupMemoryDirs(MEMORY_DIR, ownGroupDir) };
-  // The own folder itself, where it really is (not a link to somewhere else),
-  // is not another group's, though the guard refuses naming it whole.
+  // The own folder itself (not a link elsewhere) is not another group's.
   const isOwnDir = ownGroupDir !== undefined && isMemoryFolderItself(path, ownGroupDir);
   if (!isOwnDir && isOtherGroupMemoryAccess(access === "write" ? "Write" : "Read", { file_path: path }, groupCtx)) {
     return { verdict: "never", reason: `${path} is another group chat's memory folder, which no group may be granted` };
   }
-  // What the group's own policy closes is not the owner's to open from here: a
-  // grant would be written beside a setting that says otherwise.
+  // A grant would be written beside a setting that says otherwise.
   if (groupAccess && access === "write" && !groupAccess.fileWrite) {
     return { verdict: "never", reason: "this group chat's policy turns file changes off (fileWrite: false)" };
   }
@@ -740,8 +579,7 @@ export function groupPolicy(
   files: Pick<BarredGroupAccess["files"], "read" | "write"> & Partial<BarredGroupAccess["files"]> | undefined,
   dataDirs: readonly string[] = harnessDataDirs(),
   groupKey?: string,
-  /** For the shell: with it given, the policy denies every group's memory
-   *  folder but `ownGroupKey`'s (all of them when it is undefined). The
+  /** For the shell: deny every group's memory folder but `ownGroupKey`'s. The
    *  file tools judge other groups' folders in the guard instead. */
   shell?: { ownGroupKey: string | undefined; localhost?: boolean; readOnly?: boolean; memory?: MemoryView },
   /** {@link ownTempDirFor}. */
@@ -773,40 +611,25 @@ export function groupPolicy(
 }
 
 /**
- * A `Bash` tool input with its `command` rewritten to run sandboxed, or `null`
- * to fall back to withholding the shell.
- *
- * The rest of the input is carried through unchanged (`description`, `timeout`,
- * `run_in_background`): the CLI validates `updatedInput` against the tool's full
- * schema and drops a rewrite that fails it, so returning `{ command }` alone
- * would quietly lose whichever other fields the model set.
- *
- * A non-string `command` returns `null` rather than being coerced: a shape this
- * code does not recognise is a shape it cannot prove it has sandboxed.
+ * A `Bash` input with `command` rewritten to run sandboxed, or `null` to
+ * withhold the shell. The other fields are kept: the CLI drops an
+ * `updatedInput` that fails the tool's schema. A non-string `command` is not
+ * coerced: a shape this code does not know is one it cannot prove sandboxed.
  */
 export function sandboxedBashInput(
   toolInput: unknown,
-  // Required, not optional: this is the production entry point, and the
-  // foreign-hook scan is a security check. An optional parameter would let a
-  // refactor drop the scan and leave the suite green; a required one makes
-  // that a type error.
+  // Required, so a refactor that drops the foreign-hook scan is a type error.
   scan: { settingsFiles: readonly string[]; pluginDirs: readonly string[] },
-  /** The group path policy the profile enforces. Required for the same reason. */
+  /** Required for the same reason. */
   policy: GroupPathPolicy,
 ): Record<string, unknown> | null {
   return sandboxedShellInput(claudeToolCall("Bash", toolInput), scan, policy)?.input ?? null;
 }
 
 /**
- * {@link sandboxedBashInput} on a `ToolCall`: the complete replacement input
- * and the command it wraps, or `null` to withhold the shell.
- *
- * The command is the call's normalized `command` (set only when the runtime
- * sent a string: never coerced). The replacement is every field of the raw
- * input, copied, with the wrapped line under `command`, the field the Bash
- * tool reads it from: a runtime whose shell tool names that field otherwise
- * has to say so before this rewrite is of use to it. A raw input that is not
- * an object cannot be copied, so it gets no rewrite either.
+ * {@link sandboxedBashInput} on a `ToolCall`: every raw input field copied,
+ * the wrapped line under `command`, plus the original command. A raw input
+ * that is not an object gets no rewrite.
  */
 function sandboxedShellInput(
   call: ToolCall,
@@ -820,26 +643,15 @@ function sandboxedShellInput(
 }
 
 /**
- * Would attaching `p` surface private memory? For the outbound side, where the
- * caller has already decided the turn is barred.
- *
- * Shares {@link landsInPrivate} with the tool guard (lexical containment, the
- * `..`-anywhere-under-memory rule, and the symlink-resolved comparison), so a
- * link parked under a public directory that points into private/ is caught by
- * the path it really opens rather than the one it is spelled with. The two
- * sides of the fence must answer the same question the same way, or what the
- * model cannot read it can still send.
+ * Would attaching `p` surface private memory (or another permanent deny)? Uses
+ * {@link landsInPrivate} like the tool guard: what the model cannot read it
+ * must not be able to send.
  */
 export function isPrivateAttachmentPath(p: string): boolean {
-  // `~` expanded first: `path.resolve` does not, so `~/.tomo/workspace/memory/
-  // private/x` would resolve to `<ws>/~/.tomo/…` and pass, while the iMessage
-  // sticker sender expands it and opens the real file.
+  // `path.resolve` does not expand `~`, while the iMessage sticker sender does.
   const path = expandTilde(p);
   if (landsInPrivate(path, { cwd: config.workspaceDir, memoryDir: MEMORY_DIR, privateDir: PRIVATE_MEMORY_DIR })) return true;
-  // Tomo's data/ is barred the same way (transcripts, the usage ledger), and
-  // so is every other permanent deny of the group path policy (secrets/, the
-  // config file and the rest of Tomo's home, the keychains, ~/.ssh): what no
-  // group turn may read, no group turn may ship as an attachment either.
+  // Every permanent deny of the path policy too (data/, secrets/, the keychains, ~/.ssh).
   const policy = groupPolicy(undefined);
   const denies = [...harnessDataDirs(), ...policy.denyDirs];
   if (denies.some((dir) => landsInPrivate(path, { cwd: config.workspaceDir, memoryDir: dir, privateDir: dir }))) return true;

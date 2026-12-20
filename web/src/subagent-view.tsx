@@ -18,7 +18,6 @@ import { i18n, useTranslation } from "./i18n/index.js";
 import { useAgentName } from "./agent-name.js";
 import { RAIL_SCROLL, useScrollbarInPadding } from "./rail-scroll.js";
 
-/** Keys this file picks at runtime, from a literal map (tests/i18n-catalogs.test.ts). */
 // i18n-dynamic: tasks:control.*
 
 /**

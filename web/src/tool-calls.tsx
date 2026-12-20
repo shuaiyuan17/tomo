@@ -17,15 +17,7 @@ import { useNow } from "./use-now.js";
 import { ActivityCard } from "./activity-card.js";
 import { toolInputView, toolTitleView } from "./tool-input.js";
 
-/**
- * What the agent does in a turn, as the task view and the main chat both
- * show it: every step is one Trace line (components/ui/trace.tsx: icon,
- * title, optional description, running / error state) that opens to its
- * detail. A call opens to its INPUT / OUTPUT (rendered only once opened); a
- * run of calls is one folded group whose summary names the running call,
- * shimmering; thinking opens to its text; the turn's todo list and the pages
- * it used are a line each.
- */
+/** A turn's steps as Trace lines (components/ui/trace.tsx), for the task view and the chat; a call's detail renders only once opened. */
 
 const TOOL_ICONS: Record<string, LucideIcon> = {
   Bash: TerminalIcon, Read: FileTextIcon,
@@ -34,19 +26,12 @@ const TOOL_ICONS: Record<string, LucideIcon> = {
   Agent: BotIcon, Task: BotIcon, TodoWrite: ListTodoIcon,
   SubagentMessage: MessageSquareTextIcon, BackgroundTask: TerminalIcon,
 };
-/**
- * Rows whose title is a sentence, not a command: a subagent's run, a
- * background task reporting back, and a web search (its query is words, often
- * not English). A Bash call the model described says so (`prose`); a command,
- * path, pattern or URL stays monospace.
- */
+/** Titles that are sentences, not commands (a web search's query is words, often not English). */
 const PROSE_TITLES = new Set(["Agent", "Task", "SubagentMessage", "BackgroundTask", "WebSearch"]);
-/** What a row's result is called: a subagent hands back a report, a tool returns output. */
 const useResultLabel = (name: string, isError: boolean) => {
   const { t } = useTranslation("chat");
   return isError ? t("trace.error") : name === "SubagentMessage" || name === "Agent" || name === "Task" ? t("trace.report") : t("trace.output");
 };
-/** A tool's trace icon; the Tasks panel marks its subagent and shell tasks with the same ones. */
 const toolIcon = (name: string) => TOOL_ICONS[name] ?? WrenchIcon;
 
 /** Said to a screen reader after the title: the state the colour or shimmer shows. */
@@ -56,11 +41,7 @@ function StateText({ status }: { status?: TraceStatus }) {
     : status === "error" ? <span className="sr-only">{t("trace.failed")}</span> : null;
 }
 
-/**
- * A line's free-text description: it takes only the room the title leaves (down to a few characters), cut short.
- * Its shrink factor dwarfs the title's, so the title gives up nothing (not even a fraction of a pixel, which would
- * already show an ellipsis) until the description is down to its minimum; then the title gives way too.
- */
+/** Its shrink factor dwarfs the title's, so the title gives up nothing (a fraction of a pixel would show an ellipsis) until this is at its minimum. */
 const YIELDS = "min-w-12 shrink-[10000] truncate";
 
 export const ToolCall = memo(function ToolCall({ row, running }: { row: ToolRow; running: boolean }) {
@@ -70,7 +51,6 @@ export const ToolCall = memo(function ToolCall({ row, running }: { row: ToolRow;
   const status: TraceStatus | undefined = result?.isError ? "error" : !result && running ? "running" : undefined;
   const now = useNow(status === "running");
   const duration = status === "running" ? elapsedSince(row.ts, now) : callDuration(row);
-  // One of Tomo's own tools: a sentence (and what came of it), not the raw call.
   const line = activityLine(row);
   const Icon = status === "running" ? RunningMark : activityIcon(row) ?? toolIcon(row.name);
   const detail = line && (result?.isError ? result.reason : line.detail);

@@ -17,7 +17,6 @@ import { Empty, Status, type Mutator } from "../study-ui.js";
 import { foldersOf, nothingToSave } from "./draft.js";
 import { GroupEditor, serverLabel, type Draft, type Refused, type Typed } from "./editor.js";
 
-/** Keys this file picks at runtime, from a literal map (tests/i18n-catalogs.test.ts). */
 // i18n-dynamic: groups:level.*
 // i18n-dynamic: groups:tag.*
 // i18n-dynamic: groups:restart.*

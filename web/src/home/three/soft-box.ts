@@ -2,17 +2,9 @@ import { BufferGeometry, Float32BufferAttribute } from "three";
 import type { Vec3 } from "../evaluate.js";
 
 /**
- * A box of `size` standing on y = 0 whose edges and corners are round with
- * `radius`, with smooth normals. At the largest radius (half the shortest
- * side) its ends are half-spheres, and a cube is a sphere: this one function
- * draws the rounded box, the capsule and the smooth sphere.
- *
- * Each of the six faces is a grid: `steps` columns over the 45° of the edge
- * on one side, one column across the flat middle (none when there is no flat
- * part), `steps` columns over the other edge. Neighbouring faces meet on the
- * same points with the same normals, so there is no seam. three.js's own
- * RoundedBoxGeometry makes the same surface with unshared vertices (about
- * five times as many) and empty triangles in place of the missing middle.
+ * A rounded box standing on y = 0; at the largest radius it is a capsule or a sphere. Neighbouring faces
+ * share points and normals, so there is no seam (three.js's RoundedBoxGeometry uses about five times the
+ * vertices and leaves empty triangles).
  */
 type Axis = 0 | 1 | 2;
 /** Each face's axis, then the two across it. */

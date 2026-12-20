@@ -21,27 +21,19 @@ export function storedLocale(): Locale | null {
   try { const value = localStorage.getItem(STORAGE_KEY); return isLocale(value) ? value : null; } catch { return null; }
 }
 
-/** The browser's languages in preference order (none outside a browser, so tests and SSR are English). */
+/** None outside a browser, so tests and SSR are English. */
 function browserLanguages(): string[] {
   if (typeof window === "undefined" || typeof navigator === "undefined") return [];
   return [...(navigator.languages ?? []), navigator.language].filter(Boolean);
 }
 
-/**
- * config `locale` as the daemon served it on `<html data-tomo-locale>` (see
- * localizeIndexHtml), read before the first render, so the first paint is in
- * that language; bootstrap's `locale` updates it later.
- */
+/** From `<html data-tomo-locale>` (localizeIndexHtml), so the first paint is in that language. */
 function servedLocale(): string | undefined {
   if (typeof document === "undefined") return undefined;
   return document.documentElement.dataset.tomoLocale || undefined;
 }
 let configured: string | undefined = servedLocale();
 
-/**
- * The UI's locale: the Settings choice, else config `locale`, else the
- * browser's language, else English.
- */
 export function pickLocale(choice: Locale | null, config: string | undefined, browser: readonly string[]): Locale {
   return resolveLocale(choice, config, ...browser);
 }
@@ -63,7 +55,6 @@ void i18n.use(initReactI18next).init({
 });
 
 const registeredNamespaces = new Set<string>(CORE_NAMESPACES);
-/** Register a lazy-route i18n namespace synchronously when its chunk loads. */
 export function registerNamespace<K extends keyof WebResources>(ns: K, en: WebResources[K], zhHans: Record<string, unknown>): void {
   if (registeredNamespaces.has(ns)) return;
   registeredNamespaces.add(ns);
@@ -82,13 +73,7 @@ function locale(): Locale {
   return isLocale(i18n.language) ? i18n.language : DEFAULT_LOCALE;
 }
 
-/**
- * The locale numbers and dates are formatted in, given the UI language and
- * the browser's own language: the browser's regional tag when it is that UI
- * language (en-GB under English keeps day-month dates and its own clock;
- * zh-CN under 简体中文), else the UI locale itself (an en-US browser that
- * picked 简体中文 formats as zh-Hans). Never a region the reader did not choose.
- */
+/** The browser's regional tag when it is the UI language (en-GB under English), else the UI locale: never a region the reader did not choose. */
 const formatLocaleCache = new Map<string, string>();
 export function formatLocaleFor(ui: Locale, browser: string | undefined): string {
   if (!browser || matchLocale(browser) !== ui) return ui;

@@ -10,22 +10,15 @@ import { CodeBlock, codeBlockInfo } from "./code-block.js";
 import { LINK_PROPS, safeHref } from "./links.js";
 import { i18n, useTranslation } from "./i18n/index.js";
 
-/**
- * remark-gfm's parsing half. remark-gfm also registers GFM serializers
- * (mdast-util-to-markdown and friends), which a render-only pipeline never
- * runs but would ship on the chat's critical path.
- */
+/** remark-gfm's parsing half: its serializers would ship on the chat's critical path and never run. */
 function remarkGfm(this: { data(): object }) {
   const data = this.data() as { micromarkExtensions?: unknown[]; fromMarkdownExtensions?: unknown[] };
-  // CommonMark decides whether "**" opens or closes emphasis by the letters and punctuation around it, with
-  // spaces between words in mind: "**要点：**后面的话" stays four asterisks, since the closing pair follows a
-  // colon and runs into a word. The extension counts CJK text beside a "*" or "_" run the way a space counts.
-  // The same for GFM's "~~" (after gfm(), whose own strikethrough it stands in for).
+  // CommonMark leaves "**要点：**后面的话" as four asterisks (the closing pair follows a colon and runs into a
+  // word); these count CJK beside a "*", "_" or "~~" run as a space would. Strikethrough goes after gfm(), replacing its own.
   (data.micromarkExtensions ??= []).push(gfm(), cjkFriendlyExtension(), gfmStrikethroughCjkFriendly());
   (data.fromMarkdownExtensions ??= []).push(gfmFromMarkdown());
 }
 
-// Module constants: the same plugin lists and renderers for every message.
 const PLUGINS = [remarkGfm];
 const PLUGINS_WITH_BREAKS = [remarkGfm, remarkBreaks];
 const markdownComponents: Components = {
@@ -39,15 +32,9 @@ const markdownComponents: Components = {
 };
 
 /**
- * Model output as markdown: no raw HTML, no remote images, safe links only.
- * `breaks`: a single newline is a line break (chat messages, so a list typed
- * one item per line in iMessage stays one per line); code blocks and real
- * markdown lists are unaffected. A fenced code block gets a copy button and,
- * when the fence names a language, a quiet label (code-block.tsx).
- *
- * Memoized on its two props (both primitives): the chat re-renders on every
- * keystroke and SSE event, and a message whose text did not change is not
- * parsed again.
+ * Model output as markdown: no raw HTML, no remote images, safe links only. `breaks`: a single newline
+ * breaks the line (a list typed one item per line in iMessage stays so). Memoized on primitive props:
+ * the chat re-renders on every keystroke and SSE event.
  */
 export const Text = memo(function Text({ children, breaks = false, hide }: { children: string; breaks?: boolean;
   /** Bare links a card stands for (link-cards.tsx), one per line: left out where they end a line. */ hide?: string }) {
@@ -63,12 +50,8 @@ const LINE_REST = /^[\s.,;:!?。，；：！？…]*$/u;
 /** Where a bare link stops when CJK text runs into it (GFM's autolinker would carry on through "。下次见"). */
 const CJK = /[\u3000-\u303f\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af\uff00-\uffef]/u;
 /**
- * Leaves out a bare link (its text is its address) that a card under the
- * message stands for, where it is the only link on its line and ends it:
- * "Here it is: <link>" reads "Here it is", and a link on a line of its own
- * takes the line with it (a list item or quote left empty goes too). A link
- * inside a sentence ("meet at <link> at six", "<a> or <b>") stays, since the
- * sentence would not read without it; so does a link with words of its own.
+ * Leaves out a bare link a card stands for when it is the only link on its line and ends it ("Here it is:
+ * <link>"); a line left empty goes too. A link inside a sentence, or with words of its own, stays.
  */
 function remarkHideLinks(urls: ReadonlySet<string>) {
   return () => (tree: Root) => {
@@ -153,12 +136,7 @@ function splitCjk(list: Nodes[], urls: ReadonlySet<string>): void {
   }
 }
 
-/**
- * Memory's own marks, as small labels: the source tags the memory rules
- * write (`[said]`, `[inferred]`, `[from:…]`) and ISO dates, in monospace.
- * Only plain text is touched (never code or a link's target); a tag shows
- * without its brackets (the label is the bracket), every word as written.
- */
+/** Memory's source tags and ISO dates, as small labels; only plain text is touched (never code or a link's target). */
 const MEMORY_MARK = /\[(said|inferred|from:[^\]\n]{1,60})\]|\b(\d{4}-\d{2}-\d{2})\b/g;
 function markText(node: MdText): MdText[] {
   const out: MdText[] = [];
@@ -187,17 +165,10 @@ function markTree(node: Nodes): void {
 function remarkMemoryMarks() { return (tree: Root) => { markTree(tree); }; }
 const MEMORY_PLUGINS = [remarkGfm, remarkMemoryMarks];
 
-/**
- * Lines of a memory file the memory loop marks (1-based, in the whole file:
- * `offset` is how many lines came before the text rendered, its frontmatter).
- * `changed`: changed in the last days; `check`: a finding of the nightly check
- * points at it. The block holding such a line gets a light tint and a small
- * label at its end (`label`), a change a small note under it (`note`). Never
- * a side bar.
- */
+/** 1-based in the whole file (`offset`: the frontmatter's lines). `check`: a finding of the nightly check points at it. */
 export interface MemoryLineMark { from: number; to: number; kind: "changed" | "check"; label: string; note?: string; checkId?: number }
 
-/** The block a line mark lands on: a list item's own text (not its nested list), a paragraph, a heading, a table. */
+/** A list item's own text (not its nested list), a paragraph, a heading, a table. */
 function markLines(tree: Root, marks: readonly MemoryLineMark[], offset: number): void {
   const visit = (node: Nodes, inItem: boolean) => {
     if (!("children" in node)) return;

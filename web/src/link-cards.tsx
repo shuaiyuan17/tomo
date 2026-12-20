@@ -10,27 +10,17 @@ import { cn } from "@/lib/utils";
 import { i18n, useTranslation } from "./i18n/index.js";
 
 /**
- * Link cards: under a message, a card for a link in it. The server fetches
- * what a card shows (src/web/link-preview/), and every picture and sound
- * comes from the server too, so the browser never connects to the site.
- *
- * A card's size is known from the link alone (link-kind.ts), before anything
- * has come back: its room is held from the first frame and nothing moves when
- * it fills in. A link with nothing to show (the site could not be read) gets a
- * plain card of the same size, its address in full, so the chat still does not
- * move. In a conversation without cards, links stay in the text.
- *
- * Which links get one: an Apple Music or map link always (up to
- * MAX_CARDS a message); any other page only when it is the message's only
- * link, so a reply that cites ten sources is not followed by ten cards.
+ * Link cards. Everything a card shows comes from the server (src/web/link-preview/): the browser never
+ * connects to the site. Its size is known from the link alone (link-kind.ts), so nothing moves when it
+ * fills in or fails. Apple Music and map links always get one (up to MAX_CARDS); another page only when
+ * it is the message's only link.
  */
 
-/** The conversation shows link cards (the server says which may: WebSession.linkPreviews). */
+/** WebSession.linkPreviews. */
 export const LinkCardsEnabled = createContext<{ sessionId: string } | null>(null);
 
 const MAX_CARDS = 3;
 
-/** The links of a message's text, in order, once each: bare URLs and markdown link targets, never inside code. */
 export function messageLinks(text: string): string[] {
   // Code, and a markdown picture's address (never fetched, never a link), are not links.
   const prose = text.replace(/```[\s\S]*?(?:```|$)/g, " ").replace(/`[^`\n]*`/g, " ").replace(/!\[[^\]\n]*\]\([^)\n]*\)/g, " ");
@@ -42,7 +32,6 @@ export function messageLinks(text: string): string[] {
   return found;
 }
 
-/** The links that get a card, with their kind. */
 export function cardLinks(text: string): Array<{ url: string; kind: LinkKind }> {
   const links = messageLinks(text);
   const kinds = links.flatMap((url) => { const kind = linkKind(url); return kind ? [{ url, kind }] : []; });
@@ -51,7 +40,6 @@ export function cardLinks(text: string): Array<{ url: string; kind: LinkKind }> 
   return links.length === 1 && kinds.length === 1 ? kinds : [];
 }
 
-/** A message's cards, for the conversation that shows them; nothing elsewhere. */
 export const LinkCards = memo(function LinkCards({ text }: { text: string }) {
   const enabled = useContext(LinkCardsEnabled);
   if (!enabled) return null;
@@ -62,7 +50,7 @@ export const LinkCards = memo(function LinkCards({ text }: { text: string }) {
   </div>;
 });
 
-// ---- the server's answers, kept for the page's life -------------------------------------------
+// The server's answers, kept for the page's life.
 
 /** `retry`: when a failed request (not the server's "nothing to show") may be made again. */
 type Answer = { state: "loading" } | { state: "none"; retry?: number } | { state: "shown"; preview: WebLinkPreview };
@@ -74,7 +62,7 @@ const RETRY_MS = 30_000;
 const subscribe = (fn: () => void) => { listeners.add(fn); return () => { listeners.delete(fn); }; };
 const tellAll = () => { for (const fn of listeners) fn(); };
 
-/** Asks the server for a link's card, unless the answer is in (a failed request, after a while, is asked again). */
+/** A failed request is asked again after a while. */
 export function ask(sessionId: string, url: string, now = Date.now()): Promise<void> {
   const known = answers.get(url);
   if (known && !(known.state === "none" && known.retry !== undefined && known.retry <= now)) return Promise.resolve();

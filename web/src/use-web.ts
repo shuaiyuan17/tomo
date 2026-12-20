@@ -7,7 +7,6 @@ import { isTransient, TYPING_ACTIVITY, type TurnStatus } from "./composer-status
 import { onResume } from "./resume.js";
 import { localizeHomeStatus, newerStatus, type LocalHomeStatus } from "./home/caption.js";
 
-/** Hidden at least this long, the page reconnects its event stream when it shows again. */
 const RESUME_RECONNECT_MS = 5_000;
 
 /** Tomo's home as the event stream reports it: the latest status, a counter to re-read /home on, and the latest request to look. */
@@ -25,20 +24,17 @@ export interface WebState {
   activity: Record<string, string>;
   tasks: WebTask[];
   compact?: WebCompactState;
-  /** The open credential request (the password card); null: none. Never a value. */
+  /** Never carries the secret value. */
   credentialRequest: WebCredentialRequest | null;
-  /** Every group's open permission request (one card each); empty: none. */
   permissionRequests: WebPermissionRequest[];
-  /** What the SDK last reported about each conversation's turn (retry, tool progress, refusal, error, stopped). */
   turns: Record<string, TurnStatus>;
-  /** The subscription's live rate-limit state, on the local clock. */
+  /** On the local clock. */
   rateLimit?: WebRateLimit;
-  /** The SDK's predicted next message per conversation. */
   suggestions: Record<string, string>;
   revision: number;
   /** Bumped whenever the daemon reports a cron run; Study / Scheduled re-read /cron. */
   cronRevision: number;
-  /** Bumped whenever the daemon reports a sub-session change (and on every (re)connect); the rail re-reads /subsessions. */
+  /** Also bumped on every (re)connect; the rail re-reads /subsessions. */
   subsessionRevision: number;
   home: HomeEvents;
 }
@@ -46,21 +42,13 @@ export interface WebState {
 export interface WebStore {
   getState(): WebState;
   subscribe(listener: () => void): () => void;
-  /**
-   * Tool events, per session. They only make the chat re-read its inline tool
-   * calls, so they go to listeners, not state: a turn's burst of them does not
-   * re-render the whole page.
-   */
+  /** Listeners, not state: a turn's burst of tool events must not re-render the whole page. */
   onToolEvent(listener: (sessionId: string) => void): () => void;
-  /** Drops live blocks the canonical history now records. A block belongs to
-   *  the turn that wrote it (`turnId`), which differs from its request when the
-   *  request joined a running turn. */
+  /** By `turnId`, which differs from the request id when the request joined a running turn. */
   discardRecordedBlocks(recordedIds: Set<string>): void;
   refreshBootstrap(): Promise<WebBootstrap>;
-  /** The POST answer for a message this tab sent: its bubble shows at once,
-   *  before the request event or the transcript catches up. */
+  /** The bubble shows before the request event or the transcript catches up. */
   acceptRequest(request: WebRequest): void;
-  /** The daemon's answer to a mutation of an existing request (dismiss): it replaces the local copy. */
   applyRequest(request: WebRequest): void;
 }
 
@@ -147,11 +135,7 @@ export function createWebStore(): WebStore & {
   };
 }
 
-/**
- * Subscribe to a fine-grained slice of the WebStore so volatile SSE events
- * (streaming blocks, tool progress, home-status, rate limits, task counters)
- * only re-render the components that read them.
- */
+/** So volatile SSE events only re-render the components that read them. */
 export function useWebSelector<T>(store: WebStore, selector: (state: WebState) => T): T {
   return useSyncExternalStore(
     store.subscribe,
@@ -160,10 +144,7 @@ export function useWebSelector<T>(store: WebStore, selector: (state: WebState) =
   );
 }
 
-/**
- * Opens and maintains the daemon event stream in an external store, returning
- * a stable `WebStore` handle whose identity never changes across SSE updates.
- */
+/** The handle's identity never changes across SSE updates. */
 export function useWebStore(): WebStore {
   const storeRef = useRef<ReturnType<typeof createWebStore> | null>(null);
   if (!storeRef.current) storeRef.current = createWebStore();
@@ -215,16 +196,12 @@ export function useWebStore(): WebStore {
     });
 
     const snapshot = (value: WebSnapshot) => {
-      // One notification for the whole snapshot, not one per field.
       setState((old) => applySnapshotState(old, value));
       refresh();
     };
 
     const applyBootstrapSnapshot = (value: WebBootstrap) => {
-      // Single atomic update for bootstrap + initial snapshot. On initial load,
-      // useHistory fetches as soon as selectedId resolves; on reconnect, bump
-      // revision once so history re-syncs without re-fetching /sessions
-      // (bootstrap already carries fresh sessions).
+      // On reconnect, bump revision once so history re-syncs without re-fetching /sessions (bootstrap carries them).
       setState((old) => applySnapshotState(old, value, {
         bootstrap: value,
         revision: old.bootstrap ? old.revision + 1 : old.revision,
@@ -320,7 +297,6 @@ export function useWebStore(): WebStore {
     };
 
     let delay = 1_000;
-    /** The current connection attempt: dropped on its own when the page comes back (see below). */
     let attempt: AbortController | undefined;
     let locked = false;
     let lastSnapshotCursor = "";
@@ -341,9 +317,7 @@ export function useWebStore(): WebStore {
           // A stream aborted by a reconnect or unmount may still deliver a frame it already read: drop it.
           snapshot: (next) => {
             if (own.signal.aborted) return;
-            // The initial SSE snapshot immediately follows bootstrap; skip redundant
-            // revision bumps and /messages + /sessions refetches when the daemon
-            // cursor has not moved and no resync was requested.
+            // Follows bootstrap at once: no refetch when the cursor has not moved and no resync was asked.
             if (lastSnapshotCursor && next.cursor === lastSnapshotCursor && !next.resync) {
               setState((old) => old.connection === "live" ? old : { ...old, connection: "live" });
               return;
@@ -363,10 +337,7 @@ export function useWebStore(): WebStore {
       }
     };
     void connect();
-    // Back from the background (or the back/forward cache): the stream may
-    // be dead without knowing it, and whatever it missed is missed. A fresh
-    // connection re-reads the bootstrap and snapshot (and so /home). A brief
-    // tab switch keeps a stream that is still flowing.
+    // Back from the background or the bfcache the stream may be dead without knowing it: reconnect, unless the tab switch was brief.
     const stopResume = onResume((hiddenFor) => {
       if (locked || hiddenFor < RESUME_RECONNECT_MS) return;
       delay = 1_000;

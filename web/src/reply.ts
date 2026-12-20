@@ -2,21 +2,11 @@ import { parseSendMarker } from "./send-marker.js";
 import { splitThinking } from "./thinking.js";
 
 /**
- * Threaded-reply prefixes tomo writes for iMessage replies and reactions
- * (src/channels/text-utils.ts formatReplyContextMarker):
- *   [replying to: "<excerpt>"] text      — excerpt is one line, at most 60
- *                                           code points then "…", and its
- *                                           [ ] < > are fullwidth lookalikes
- *   [replying to an earlier message] text — original text unavailable
- *   [reacting to: "<excerpt>"] …
- * Other markers (satellite, attachments) may precede it. Telegram replies
- * carry no such prefix.
+ * Reply prefixes from src/channels/text-utils.ts formatReplyContextMarker: `[replying to: "<excerpt>"]`,
+ * `[replying to an earlier message]`, `[reacting to: "<excerpt>"]`. The excerpt is one line, its [ ] < >
+ * fullwidth lookalikes. Other markers may precede it; Telegram replies carry none.
  */
-/**
- * `excerpt` is the quoted text as written in the marker (a trailing "…" kept);
- * `truncated` says it may be a cut (it ends with "…" or reaches the marker's
- * 60-code-point limit). Matching tries the exact text first either way.
- */
+/** `truncated`: it may be a cut. Matching tries the exact text first either way. */
 export interface ReplyContext { verb: "replying" | "reacting"; excerpt: string | null; truncated: boolean }
 /** formatReplyContextMarker cuts excerpts at this many code points (then adds "…"). */
 const REPLY_EXCERPT_LIMIT = 60;
@@ -24,7 +14,7 @@ const REPLY_EXCERPT_LIMIT = 60;
 const PREFIX = /^((?:\[[^\]]*\]\s*)*?)\[(replying|reacting) to(?:: "(.*?)"| an earlier message)\]\s*/s;
 const FULLWIDTH: Record<string, string> = { "［": "[", "］": "]", "＜": "<", "＞": ">" };
 
-/** Pull the reply context off the front of a message; `body` is the rest (other leading markers kept). */
+/** `body` keeps other leading markers. */
 export function parseReply(content: string): { reply?: ReplyContext; body: string } {
   const match = PREFIX.exec(content);
   if (!match) return { body: content };
@@ -38,23 +28,12 @@ export function parseReply(content: string): { reply?: ReplyContext; body: strin
 // A quoted message Tomo sent on its own is recorded with a send marker in front; the quote never has it.
 const normalize = (text: string) => parseReply(parseSendMarker("assistant", text).body).body.replace(/\s+/g, " ").trim();
 
-/**
- * The markers a messaging channel puts in front of an inbound message
- * (attachments: "[Sent an image, saved to: …]", "[Sent 2 files: …]", a
- * Telegram sticker; satellite; a late attachment follow-up). The channel
- * quotes the provider's text, which has none. Only these: a message that
- * itself starts with brackets ("[1, 2, 3]", a markdown link) keeps them.
- */
+/** Only these: a message that itself starts with brackets ("[1, 2, 3]", a markdown link) keeps them. */
 const LEADING_MARKERS = /^(?:\s*\[(?:Sent (?:an?|\d+) [^\]]*|via satellite[^\]]*|Attachments from an earlier message[^\]]*)\])+\s*/;
 /** A picture line Tomo's reply carries (delivery-pipeline MEDIA:/STICKER: tags); never part of the quote. */
 const MEDIA_LINE = /^[ \t]*(?:MEDIA|STICKER):\S.*$/gm;
 
-/**
- * The text a reply or reaction quotes for a message, as a messaging channel
- * would: what the sender wrote, without the markers tomo puts in front
- * (send marker, reply quote, attachments), Tomo's thinking or picture tags.
- * Whitespace is collapsed, as the reply marker does.
- */
+/** As a channel would quote it: without Tomo's markers, thinking or picture tags; whitespace collapsed. */
 export function quotableText(role: string, content: string): string {
   return messageText(role, content).replace(/\s+/g, " ").trim();
 }
@@ -71,8 +50,7 @@ export function messageText(role: string, content: string): string {
 
 interface QuotedMessage { id: string; content: string; timestamp: number; role?: string }
 
-// History pages and their messages are immutable. A prepend changes positions,
-// while mergeLatest keeps unchanged message objects and their normalized text.
+// Messages are immutable and mergeLatest keeps unchanged objects, so this survives a prepend.
 const formsByMessage = new WeakMap<QuotedMessage, string[]>();
 function quoteForms(message: QuotedMessage): string[] {
   let forms = formsByMessage.get(message);
@@ -85,8 +63,7 @@ function quoteForms(message: QuotedMessage): string[] {
   return forms;
 }
 
-// Build only when a quote appears. Both whole and cut excerpts can use
-// the same buckets. A short, cut excerpt needs a full scan.
+// Built only when a quote appears. A short, cut excerpt needs a full scan.
 const KEY_LENGTH = 24;
 const indexes = new WeakMap<readonly QuotedMessage[], Map<string, number[]>>();
 function quoteIndex(messages: readonly QuotedMessage[]): Map<string, number[]> {

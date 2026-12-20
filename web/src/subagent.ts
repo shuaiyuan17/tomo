@@ -4,38 +4,28 @@ import { i18n } from "./i18n/index.js";
 import { formatUnit, formatUnitPair } from "./i18n/format.js";
 import { activityKind, activityKindText, activityLine, isCardRow, MAX_TURN_CARDS, mergesWith } from "./activity.js";
 
-/** Pure state for the read-only subagent view, kept out of React so it is testable. */
+/** Pure state for the read-only subagent view. */
 
 export interface ToolRow {
   kind: "tool"; id: string; toolUseId: string; name: string; summary: string; input: string; inputTruncated: boolean;
   /** `summary` is words the model wrote (a Bash description), not a command: set in the text face. */
   prose?: true;
-  /** When the call was made (ms epoch); with the result's, its duration. */
   ts?: number;
-  /** The page a WebFetch reads. */
   sources?: WebSource[];
-  /** One of Tomo's own tools, as the server read it (activity.ts): the row is a sentence, not the raw call. */
+  /** One of Tomo's own tools (activity.ts): the row is a sentence, not the raw call. */
   activity?: ToolActivity;
-  /** `images`: image blocks in the output (never served; the row shows a chip). `sources`: a WebSearch's links.
-   *  `outcome` / `reason`: what an internal tool's result says happened, or why it failed. */
+  /** `images`: never served; the row shows a chip. */
   result?: { output: string; truncated: boolean; isError: boolean; images?: number; ts?: number; sources?: WebSource[]; outcome?: ToolOutcome; reason?: string };
 }
-/** A subagent's thinking: a folded, muted row. */
 export interface ThinkingRow { kind: "thinking"; id: string; text: string; truncated: boolean }
-/** One TodoWrite call's list. `failed`: its result was an error (the list did not change). */
+/** `failed`: the call errored, so the list did not change. */
 export interface TodosRow { kind: "todos"; id: string; toolUseId: string; todos: TodoEntry[]; more: number; failed: boolean }
 export type ViewRow = { kind: "text" | "message"; id: string; text: string; truncated: boolean } | ToolRow | ThinkingRow | TodosRow;
 
 /**
- * The transcript window has two mutually exclusive modes:
- * - follow (default): pinned to the end; polling appends, and over the cap
- *   the oldest lines are dropped from the front.
- * - browse: entered by "Load earlier". Polling stops at once; paging back
- *   prepends, and over the cap the newest lines are dropped from the back.
- *   "Jump to latest" returns to follow: the window is cleared and reloaded
- *   from the tail.
- * Every request carries the generation it was made in; switching mode or
- * jumping bumps the generation, and a response from an older one is ignored.
+ * follow: polling appends, the oldest lines drop over the cap. browse ("Load earlier"): polling stops,
+ * paging prepends, the newest drop over the cap; "Jump to latest" reloads from the tail. Switching mode
+ * bumps the generation, and a response from an older one is ignored.
  */
 type TranscriptMode = "follow" | "browse";
 type TranscriptStatus = "loading" | "ready" | "missing" | "error" | "gone";
@@ -50,7 +40,7 @@ export interface TranscriptState {
   /** File length at the last read; in follow mode, `end < size` means more to read now. */
   size: number;
   hasEarlier: boolean;
-  /** A page read so far had lines the server could not read: the view says some entries are missing. */
+  /** The view then says some entries are missing. */
   unreadable: boolean;
 }
 export const INITIAL_TRANSCRIPT: TranscriptState = { mode: "follow", gen: 0, status: "loading", items: [], start: 0, end: 0, size: 0, hasEarlier: false, unreadable: false };
@@ -59,15 +49,13 @@ export const MAX_KEPT_ITEMS = 2_000;
 
 export type TranscriptAction =
   | { type: "tail" | "newer" | "older"; gen: number; page: SubagentPage }
-  /** "Load earlier" from follow mode: stop following. */
   | { type: "browse" }
-  /** "Jump to latest": back to follow, reload from the tail. */
   | { type: "jump" }
-  /** A failed read. `gone`: the task left the panel (the server refuses it now). */
+  /** `gone`: the task left the panel (the server refuses it now). */
   | { type: "failed"; gen: number; kind: "gone" | "missing" | "error" };
 
 const lineOf = (item: SubagentItem) => Number(item.id.split(":")[0]);
-/** Whole lines from one end of `items`, as many as fit in MAX_KEPT_ITEMS (at least one line). */
+/** At least one line. */
 function keepLines(items: SubagentItem[], from: "oldest" | "newest"): SubagentItem[] {
   const lines = new Map<number, SubagentItem[]>();
   for (const item of items) lines.set(lineOf(item), [...(lines.get(lineOf(item)) ?? []), item]);
@@ -121,10 +109,9 @@ export function transcriptReducer(state: TranscriptState, action: TranscriptActi
   return { ...state, items, start: page.start, hasEarlier: page.hasEarlier, unreadable: state.unreadable || !!page.unreadable };
 }
 
-/** In follow mode, more lines are already on disk than have been read. */
 export function behind(state: TranscriptState): boolean { return state.mode === "follow" && state.end < state.size; }
 
-/** Pair tool calls with their results (which may arrive on a later page). */
+/** A result may arrive on a later page. */
 export function viewRows(items: SubagentItem[]): ViewRow[] {
   const results = new Map<string, Extract<SubagentItem, { kind: "result" }>>();
   for (const item of items) if (item.kind === "result") results.set(item.toolUseId, item);
@@ -146,23 +133,21 @@ export function viewRows(items: SubagentItem[]): ViewRow[] {
   return rows;
 }
 
-/** How long a call took, "4s" / "1m 12s", when both ends are known and it took a second or more. */
+/** Only when both ends are known and it took a second or more. */
 export function callDuration(row: ToolRow): string | undefined {
   return row.ts !== undefined && row.result?.ts !== undefined ? formatDuration(row.result.ts - row.ts) : undefined;
 }
-/** From the first call's start to the last result: a group's duration. */
 export function groupDuration(tools: readonly ToolRow[]): string | undefined {
   const starts = tools.flatMap((tool) => tool.ts !== undefined ? [tool.ts] : []);
   const ends = tools.flatMap((tool) => tool.result?.ts !== undefined ? [tool.result.ts] : []);
   if (!starts.length || ends.length < tools.length) return undefined;
   return formatDuration(Math.max(...ends) - Math.min(...starts));
 }
-/** When a run of calls began: its first call's time. */
 export function groupStart(tools: readonly ToolRow[]): number | undefined {
   const starts = tools.flatMap((tool) => tool.ts !== undefined ? [tool.ts] : []);
   return starts.length ? Math.min(...starts) : undefined;
 }
-/** A running step's elapsed time so far, "23s" / "5m 3s"; nothing in its first second or with no start. */
+/** Nothing in its first second or with no start. */
 export function elapsedSince(start: number | undefined, now: number): string | undefined {
   return start === undefined ? undefined : formatDuration(Math.max(0, now - start));
 }
@@ -175,31 +160,26 @@ export function formatDuration(ms: number): string | undefined {
   return formatUnitPair(formatUnit(Math.floor(minutes / 60), "hour"), formatUnit(minutes % 60, "minute"));
 }
 
-/** Collapsed tool rows show this much of an input/output; "Show more" reveals the rest (already capped server-side). */
+/** Collapsed rows; the server already capped the rest. */
 export const PREVIEW_CHARS = 1_200;
 export function preview(text: string, expanded: boolean): { text: string; more: boolean } {
   if (expanded || text.length <= PREVIEW_CHARS) return { text, more: false };
   return { text: text.slice(0, PREVIEW_CHARS), more: true };
 }
 
-/** Terminal output is rendered as plain text: drop ANSI/OSC escape sequences. */
 export function stripAnsi(text: string): string {
   // eslint-disable-next-line no-control-regex
   return text.replace(/\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)|\u001b\[[0-?]*[ -/]*[@-~]|\u001b[@-Z\\-_]/g, "");
 }
 
-/** Shell and Monitor tasks have an output tail instead of a transcript. */
 export function isOutputTask(taskType: string): boolean {
   return taskType === "local_bash" || taskType === "monitor";
 }
 
 export const POLL_MS = 2_000;
 /**
- * One step of follow mode: load the tail (first time) or the lines after
- * `end`, then say when to step again: at once while behind the file's end
- * (a backlog, including after the task ended), after POLL_MS while the task
- * runs, or never. `apply` must update the state synchronously (the caller
- * mirrors it in a ref), so the decision sees the page just read.
+ * Steps again at once while behind the file's end (also after the task ended), after POLL_MS while it
+ * runs, or never. `apply` must update state synchronously (mirrored in a ref) so the decision sees the page just read.
  */
 export async function followStep(io: {
   gen: number;

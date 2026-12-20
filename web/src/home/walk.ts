@@ -2,24 +2,11 @@ import type { Vec3 } from "../../../src/home/geometry.js";
 import { findRoute, isFloor, NAV_HOP_ARC, NAV_MAX_HOP, NAV_PERCH_TOLERANCE, type FloorPoint, type Footprint, type NavGrid, type NavRoute } from "../../../src/home/nav.js";
 
 /**
- * How a character gets from where it is to its spot, as a pure function of
- * time: no three.js, no clock. The stage plans a move once, when the target
- * changes, and asks `poseAt` every frame.
- *
- * A move is one of:
- * - a walk along a route nav.ts found: hop down from a perch (a seat, a
- *   cushion) to the floor if it starts on one, walk the straightened path at
- *   an even pace (easing in and out), hop up onto the target if it is a
- *   perch. A hop is a ballistic arc whose top is NAV_HOP_ARC above the perch,
- *   exactly the height nav.ts checked the hop's way against, so the
- *   animation never rises into something the check let it pass under
- *   (hopPhase). No step bounce under something hanging just above the
- *   walker's head room (lowOverhead);
- * - a blink, where there is no route (the target is sealed off, or the
- *   character is stuck): shrink away where it is, grow back at the target;
- * - a turn on the spot, when only the facing changed;
- * - nothing, when it is already there.
- * A move that starts mid-move eases from the fade and bounce it had then.
+ * A character's move to its spot as a pure function of time (no three.js, no clock): planned once when
+ * the target changes, sampled by `poseAt` every frame. A walk along nav.ts's route (hop off a perch, walk,
+ * hop on); a blink where there is no route; a turn on the spot; or nothing.
+ * A hop's top is NAV_HOP_ARC above the perch, the height nav.ts checked its way against, so the animation
+ * never rises into something the check let it pass under.
  */
 
 /** Walking speed, m/s. */
@@ -33,11 +20,10 @@ const HOP_MIN_DURATION = 0.35;
 export const HOP_MAX_DURATION = 0.5;
 /** Metres walked while turning to face a new stretch of the path. */
 const TURN_DISTANCE = 0.2;
-/** Seconds before arriving (on foot) spent turning to the spot's facing; also how long a turn on the spot takes. */
+/** Seconds spent turning to the spot's facing before arriving; also a turn on the spot. */
 export const ARRIVE_TURN = 0.3;
 /** Seconds to shrink away, and again to grow back, in a blink. */
 export const BLINK_TIME = 0.3;
-/** A little bounce per step while walking: one every STEP_LENGTH metres, STEP_HEIGHT high. */
 const STEP_LENGTH = 0.32;
 export const STEP_HEIGHT = 0.07;
 /** Seconds over which a move started mid-move eases out the bounce it had. */
@@ -49,7 +35,6 @@ const SAME = 0.01;
 
 interface HopPhase {
   kind: "hop"; start: number; duration: number;
-  /** Down from the start, or up onto the target. */
   role: "off" | "on";
   from: Vec3; to: Vec3;
   /** Height of the top of the arc. */
@@ -58,10 +43,8 @@ interface HopPhase {
   apexAt: number;
   yaw0: number; yaw1: number;
 }
-/** One straight stretch of a walk. */
 interface Stretch {
   from: Vec3; to: Vec3;
-  /** Distance along the walk at its start and at its end. */
   start: number; end: number;
   /** Facing at its start (what it turns from), and the way it runs. */
   yaw: number; heading: number;
@@ -69,10 +52,8 @@ interface Stretch {
 interface WalkPhase {
   kind: "walk"; start: number; duration: number;
   stretches: [Stretch, ...Stretch[]];
-  /** Floor height at the start and at the end. */
   heights: [number, number];
   length: number;
-  /** Fraction of the walk's time spent easing in (and again out). */
   ramp: number;
   bounce: boolean;
 }
@@ -84,18 +65,18 @@ export interface WalkPlan {
   from: Vec3; to: Vec3;
   fromYaw: number; toYaw: number;
   phases: Phase[];
-  /** Whether it ends with a hop (then it turns to the spot's facing during the hop, not before). */
+  /** Ending with a hop, it turns to the spot's facing during the hop, not before. */
   hopsOn: boolean;
-  /** How faded, and how far up a step, it was when this move started (a new target mid-move): eased back to 1 and 0. */
+  /** Fade and bounce when this move started mid-move: eased back to 1 and 0. */
   carry?: Carry;
 }
 interface Carry { fade?: number; bob?: number }
 
 export interface RouteOptions {
   speed?: number;
-  /** The longest the move may take (a longer way is walked faster). Default WALK_MAX_DURATION; a wandering stroll has none. */
+  /** Default WALK_MAX_DURATION; a wandering stroll has none. */
   maxDuration?: number;
-  /** Bounce per step (off where something hangs just above its head room). Default true. */
+  /** Off where something hangs just above its head room. Default true. */
   bounce?: boolean;
   /** The footprints of what the start, and the target, perch on: the hop stays above their top while over them. */
   perchOff?: readonly Footprint[];
@@ -104,9 +85,8 @@ export interface RouteOptions {
 export interface MoveOptions { speed?: number; maxDuration?: number; fade?: number; bob?: number }
 
 export interface WalkPose {
-  /** Where it is, without the step bounce. */
+  /** Without the step bounce. */
   position: Vec3;
-  /** The step bounce to add to position's height. */
   bob: number;
   yaw: number;
   /** 1 seen in full, 0 shrunk away (a blink). */
@@ -120,14 +100,13 @@ const flat = (a: Vec3, b: Vec3): number => Math.hypot(b[0] - a[0], b[2] - a[2]);
 const heading = (a: Vec3, b: Vec3, otherwise: number): number => flat(a, b) > 0.05 ? Math.atan2(b[0] - a[0], b[2] - a[2]) : otherwise;
 const dist3 = (a: Vec3, b: Vec3): number => Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
 
-/** The height of a hop at fraction `u`: a ballistic arc peaking at `peak`, reached at `apexAt`. */
 function hopHeight(phase: HopPhase, u: number): number {
   const { from, to, peak, apexAt } = phase;
   if (u <= apexAt) { const k = apexAt > 0 ? (apexAt - u) / apexAt : 0; return peak - (peak - from[1]) * k * k; }
   const k = apexAt < 1 ? (u - apexAt) / (1 - apexAt) : 0;
   return peak - (peak - to[1]) * k * k;
 }
-/** The fraction of segment a–b (seen from above) where it first enters, and last leaves, any of `boxes`; undefined if it misses them all. */
+/** Where segment a–b (from above) first enters and last leaves any of `boxes`, as fractions. */
 function overBoxes(a: Vec3, b: Vec3, boxes: readonly Footprint[]): [number, number] | undefined {
   let first = Infinity, last = -Infinity;
   for (const box of boxes) {
@@ -144,7 +123,7 @@ function overBoxes(a: Vec3, b: Vec3, boxes: readonly Footprint[]): [number, numb
   return first <= last ? [first, last] : undefined;
 }
 function hopPhase(role: "off" | "on", from: Vec3, to: Vec3, start: number, yaw0: number, yaw1: number, perch: readonly Footprint[] = []): HopPhase {
-  // The top is NAV_HOP_ARC above the higher end (the perch), as nav.ts's clearHop assumes.
+  // As nav.ts's clearHop assumes.
   const peak = Math.max(from[1], to[1], 0) + NAV_HOP_ARC;
   const rise = Math.sqrt(Math.max(0, peak - from[1])), fall = Math.sqrt(Math.max(0, peak - to[1]));
   let apexAt = rise + fall > 0 ? rise / (rise + fall) : 0.5;
@@ -158,7 +137,6 @@ function hopPhase(role: "off" | "on", from: Vec3, to: Vec3, start: number, yaw0:
   return { kind: "hop", role, start, duration, from, to, peak, apexAt, yaw0, yaw1 };
 }
 
-/** Fraction of a walk's length covered at fraction `u` of its time: even pace, eased in and out over `ramp`. */
 function walked(u: number, ramp: number): number {
   if (ramp <= 0) return u;
   const v = 1 / (1 - ramp);
@@ -167,20 +145,16 @@ function walked(u: number, ramp: number): number {
   return v * (u - ramp / 2);
 }
 
-/** Nothing to do: already there, facing the right way. */
 function planStill(at: Vec3, yaw: number): WalkPlan {
   return { kind: "still", duration: 0, from: at, to: at, fromYaw: yaw, toYaw: yaw, phases: [], hopsOn: false };
 }
-/** Turn on the spot. */
 function planTurn(at: Vec3, fromYaw: number, toYaw: number): WalkPlan {
   return { kind: "turn", duration: ARRIVE_TURN, from: at, to: at, fromYaw, toYaw, phases: [], hopsOn: false };
 }
-/** Shrink away at `from`, grow back at `to`. */
 export function planBlink(from: Vec3, to: Vec3, fromYaw: number, toYaw: number): WalkPlan {
   return { kind: "blink", duration: BLINK_TIME * 2, from, to, fromYaw, toYaw, phases: [], hopsOn: false };
 }
 
-/** Walk `route` (found by nav.ts from `from` to `to`): hop off, walk, hop on. */
 export function planRoute(route: NavRoute, from: Vec3, to: Vec3, fromYaw: number, toYaw: number, options: RouteOptions = {}): WalkPlan {
   const speed = options.speed ?? WALK_SPEED;
   const hopOff = !isFloor(from), hopOn = !isFloor(to);
@@ -207,7 +181,6 @@ export function planRoute(route: NavRoute, from: Vec3, to: Vec3, fromYaw: number
     if (!a) continue;
     const previous = stretches.at(-1);
     const end = length + flat(a, b);
-    // Where the previous stretch's turn had got to by its end.
     const turned = previous ? angleLerp(previous.yaw, previous.heading, smooth((previous.end - previous.start) / TURN_DISTANCE)) : yaw;
     stretches.push({ from: a, to: b, start: length, end, yaw: turned, heading: heading(a, b, previous?.heading ?? yaw) });
     length = end;
@@ -235,7 +208,6 @@ export function planRoute(route: NavRoute, from: Vec3, to: Vec3, fromYaw: number
   return { kind: "walk", duration: t, from, to, fromYaw, toYaw, phases, hopsOn: hopOn };
 }
 
-/** The stretch `d` along the walk is on: the first that ends at or past it, else the last. */
 function stretchAt(walk: WalkPhase, d: number): Stretch {
   let found = walk.stretches[0];
   for (const next of walk.stretches) {
@@ -249,10 +221,7 @@ function walkYaw(walk: WalkPhase, d: number): number {
   return angleLerp(stretch.yaw, stretch.heading, smooth((d - stretch.start) / TURN_DISTANCE));
 }
 
-/**
- * The move from `from` to `to` on `grid` (null: no grid, so no route): the
- * same place is no move (or a turn), no route is a blink, else the walk.
- */
+/** A null grid means no route, so a blink. */
 export function planMove(grid: NavGrid | null, from: Vec3, to: Vec3, fromYaw: number, toYaw: number, options: MoveOptions = {}): WalkPlan {
   return withCarry(move(grid, from, to, fromYaw, toYaw, options.speed, options.maxDuration), { fade: options.fade, bob: options.bob });
 }
@@ -266,23 +235,14 @@ function move(grid: NavGrid | null, from: Vec3, to: Vec3, fromYaw: number, toYaw
     perchOff: isFloor(from) ? [] : perchedOn(grid, from), perchOn: isFloor(to) ? [] : perchedOn(grid, to),
   });
 }
-/**
- * What `at` perches on, by nav.ts's rule (clearHop): its footprint holds
- * `at`, its top is within NAV_PERCH_TOLERANCE of it. Grown by the walker's
- * radius: the body is over it before the feet are.
- */
+/** By nav.ts's rule (clearHop), grown by the walker's radius: the body is over it before the feet are. */
 function perchedOn(grid: NavGrid, at: Vec3): Footprint[] {
   const r = grid.radius;
   return grid.hurdles.filter((h) => Math.abs(h.top - at[1]) <= NAV_PERCH_TOLERANCE
     && at[0] >= h.min[0] && at[0] <= h.max[0] && at[2] >= h.min[1] && at[2] <= h.max[1])
     .map((h): Footprint => ({ min: [h.min[0] - r, h.min[1] - r], max: [h.max[0] + r, h.max[1] + r] }));
 }
-/**
- * Whether anything the walk passes under (within its radius) starts less
- * than a step bounce above its head room, from the highest its feet get
- * (`feet`: a raised floor spot, a pet bed, at either end): the grid let it
- * walk under that, but not bounce into it.
- */
+/** Something it passes under less than a step bounce above its head room (from the highest its feet get): the grid let it walk under that, not bounce into it. */
 function lowOverhead(grid: NavGrid, points: readonly FloorPoint[], feet: number): boolean {
   const low = grid.hurdles.filter((h) => h.bottom >= grid.headroom && h.bottom < grid.headroom + feet + STEP_HEIGHT);
   if (!low.length) return false;
@@ -300,7 +260,7 @@ function lowOverhead(grid: NavGrid, points: readonly FloorPoint[], feet: number)
   }
   return false;
 }
-/** A move started mid-move: it eases from the fade and bounce it had (a still move then lasts long enough to). */
+/** A still move then lasts long enough to ease the carry out. */
 function withCarry(plan: WalkPlan, carry: Carry): WalkPlan {
   const fade = carry.fade ?? 1, bob = carry.bob ?? 0;
   if (fade >= 1 && bob <= 0) return plan;
@@ -308,18 +268,12 @@ function withCarry(plan: WalkPlan, carry: Carry): WalkPlan {
   return { ...plan, duration, carry: { fade, bob } };
 }
 
-/**
- * Whether the character is walking or hopping `t` seconds into the move:
- * only during a walk's own phases. A turn on the spot, a blink, standing
- * still, and the easing a carried-over fade or bounce adds past the last
- * phase, are not walking.
- */
+/** Only during a walk's own phases: not a turn, a blink, or the carry easing past the last phase. */
 export function movingAt(plan: WalkPlan | null, t: number): boolean {
   if (!plan || plan.kind !== "walk" || t < 0) return false;
   return plan.phases.some((p) => t >= p.start && t < p.start + p.duration);
 }
 
-/** Where the move has got to `t` seconds after it started. */
 export function poseAt(plan: WalkPlan, t: number): WalkPose {
   const pose = basePose(plan, t);
   const carry = plan.carry;
@@ -354,7 +308,6 @@ function basePose(plan: WalkPlan, t: number): WalkPose {
     const on = stretchAt(phase, d);
     const stretch = on.end - on.start;
     position = lerp3(on.from, on.to, stretch > 0 ? (d - on.start) / stretch : 1);
-    // Height runs evenly from one end's floor height to the other's.
     const f = phase.length > 0 ? d / phase.length : 1;
     position[1] = phase.heights[0] + (phase.heights[1] - phase.heights[0]) * f;
     yaw = walkYaw(phase, d);

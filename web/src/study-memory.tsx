@@ -21,16 +21,7 @@ import { CoreSelf, CoreSelfSide, isPersonaFile, PersonaFileView } from "./study-
 // i18n-dynamic: study:memory.origin.*
 // i18n-dynamic: study:memory.verdict.*
 
-/**
- * The Study's Memory page (`docs/web-ui.md`, Memory): one page in sections
- * (you, people, groups, topics, folders, journal, other) from
- * `/memory/overview`, each opening a file, a folder or the whole list; a file
- * opens in a reader with the rest of its section beside it on a wide screen.
- * A file is `#study/memory/<path>` (links from activity cards open it the
- * same way); the browser's Back, or the crumbs, return to where the page was.
- * Above it all, Core self: the workspace's persona files (`study-persona.tsx`),
- * which the owner can edit here.
- */
+/** The Study's Memory page: `docs/web-ui.md`, "Memory". */
 
 type Section = "you" | "people" | "groups" | "topics" | "folders" | "journals" | "other" | "tree";
 type View = { kind: "home" } | { kind: "section"; section: Section } | { kind: "folder"; path: string; section: Section } | { kind: "tree" } | { kind: "checks" };
@@ -41,7 +32,6 @@ const SECTION_KEYS = {
 const SECTION_OF: Record<WebMemoryCategory, Section> = {
   you: "you", person: "people", group: "groups", topic: "topics", folder: "folders", journal: "journals", archive: "other", other: "other",
 };
-/** How many of each section the home page shows before **All**. */
 const FIRST = { people: 6, groups: 5, topics: 8, folders: 8 } as const;
 const row = "flex w-full items-start gap-3 px-4 py-3 text-left hover:bg-foreground/[0.06] max-phone:px-3.5";
 const icon = "mt-0.5 size-4 shrink-0 text-muted-foreground";
@@ -50,7 +40,7 @@ const lower = (s: string) => s.toLowerCase();
 const basename = (path: string) => path.split("/").at(-1) ?? path;
 const parentOf = (path: string) => path.split("/").slice(0, -1).join("/");
 
-/** Where the page files `path`, from the overview (for search results and older daemons' files). */
+/** For search results and older daemons' files. */
 function sectionOf(path: string, overview: WebMemoryOverview | undefined): Section {
   if (!overview) return "other";
   if (path === overview.you.core?.path || path === overview.you.person?.path) return "you";
@@ -65,7 +55,6 @@ function sectionOf(path: string, overview: WebMemoryOverview | undefined): Secti
   return overview.folders.some((f) => f.path === parts[0]) ? "folders" : "other";
 }
 
-/** A short time for a list: the time today, "Yesterday", else the date. */
 function useShortWhen() {
   const { t } = useTranslation("study");
   return (ms: number) => {
@@ -76,18 +65,15 @@ function useShortWhen() {
   };
 }
 
-/** The scrolling panel the page sits in: kept and restored around a file, so Back lands where the owner was. */
+/** Restored around a file, so Back lands where the owner was. */
 function scrollPanel(element: HTMLElement | null): HTMLElement | null {
   return element?.closest<HTMLElement>('[role="tabpanel"]') ?? null;
 }
 
 /**
- * Every place on the page is a hash, so the browser's Back and Forward walk
- * it: `#study/memory` (home), `#study/memory/<file path>` (a file: it ends in
- * `.md`), `#study/memory/~people` (a section's whole list), `~tree`, and
- * `~d<folder path>/` (a folder: it ends in `/`, so a folder named `x.md` is
- * still a folder), `~long<n>` (a file whose path is too long for a link) and
- * `~self~SOUL.md` (a persona file, at the workspace root, not in memory/).
+ * Every place is a hash, so Back and Forward walk it: `#study/memory/<file.md>`, `~people` (a section),
+ * `~tree`, `~d<folder>/` (the trailing `/` keeps a folder named `x.md` a folder), `~long<n>` (a path too
+ * long for a link), `~self~SOUL.md` (a persona file at the workspace root).
  */
 type Place = View | { kind: "file"; path: string } | { kind: "self"; name: WebPersonaName };
 const SECTION_ITEMS = ["people", "groups", "topics", "folders"] as const;
@@ -650,7 +636,7 @@ function FolderView({ path, reload, overview, onOpen, onFolder }: { path: string
   </Status>;
 }
 
-/** Every public file, as the folders hold them (the page before sections): what fits no section is found here. */
+/** What fits no section is found here. */
 function TreeView({ reload, onOpen }: { reload: number; onOpen: (path: string) => void }) {
   const { t } = useTranslation("study");
   const [tree] = useResource<WebMemoryTree>("/memory/tree", reload);
@@ -672,7 +658,7 @@ function TreeView({ reload, onOpen }: { reload: number; onOpen: (path: string) =
   </Status>;
 }
 
-/** Literal search (the server leaves journals out), the hits grouped by section. */
+/** The server leaves journals out. */
 function SearchResults({ query, reload, overview, onOpen }: { query: string; reload: number; overview?: WebMemoryOverview; onOpen: (path: string) => void }) {
   const { t } = useTranslation("study");
   const [search] = useResource<WebMemorySearch>(`/memory/search?q=${encodeURIComponent(query)}`, reload);

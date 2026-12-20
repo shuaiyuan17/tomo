@@ -1,14 +1,7 @@
 /**
- * Loading a lazy chunk so that a bad moment does not become a dead view.
- *
- * An `import()` fails when the daemon is restarting, when the network drops,
- * or when the page is older than the server's bundle and the server no longer
- * has its chunk (it keeps them for a while: src/web/kept-assets.ts). Nothing
- * else tries again: React.lazy keeps a rejection for good. And trying again
- * is not always enough: WebKit remembers a module whose own import failed, so
- * the same URL then fails for the life of the page although the file is there.
- * What is left after the retries is a ChunkLoadError, which safe-reload.ts
- * answers with one reload.
+ * Lazy chunks that survive a restart, a dropped network, or a page older than the bundle
+ * (src/web/kept-assets.ts). React.lazy keeps a rejection for good, and WebKit remembers a failed module
+ * URL for the page's life, so retries are not enough: a final ChunkLoadError gets one reload (safe-reload.ts).
  */
 export class ChunkLoadError extends Error {
   constructor(cause: unknown) { super(undefined, { cause }); }

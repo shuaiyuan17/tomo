@@ -23,49 +23,39 @@ import { AgentMark, CloudMark, agentModelLabel } from "./model-badge.js";
 import { RAIL_SCROLL, useScrollbarInPadding } from "./rail-scroll.js";
 import { useMinutesSince, useNow } from "./use-now.js";
 
-/** A task's transcript view: its own chunk, fetched when a task is opened. */
 const loadSubagentView = chunk(() => import("./subagent-view.js"));
 const SubagentView = lazy(() => loadSubagentView().then((m) => ({ default: m.SubagentView })));
 
-/** The owner's sub-sessions as the rail shows them: the list, its revision (an open chat re-reads on it), how to write to one and to mark its report's ask done. */
+/** `revision`: an open chat re-reads on it. */
 export interface RailSubsessions { tasks: WebSubsession[]; revision: number; send?: SubsessionSend; done?: SubsessionDone }
 
-/**
- * Shows what is running. The list itself offers nothing to act on; an opened task of the owner
- * conversation can be stopped or moved to the background (`control`, see TaskControls). The
- * owner conversation's own tasks come first, then the owner's sub-sessions in their own group
- * (one opens as a chat in the rail), then other conversations. Ended sub-sessions from before
- * today stay folded under "N earlier" until asked for.
- */
+/** The list offers nothing to act on; an opened task of the owner conversation can be stopped or backgrounded (`control`). */
 export function TasksPanel({ tasks, sessions, onClose, footer, control, subsessions, openedSub: openedFromOutside, openSubRequest, onOpenSub }: { tasks: WebTask[]; sessions: WebSession[]; onClose?: () => void; footer?: ReactNode; control?: TaskControl; subsessions?: RailSubsessions;
-  /** The sub-session open in the rail, when the page keeps it (an activity card's "Open task" sets it); otherwise the rail keeps its own. */
+  /** When the page keeps it (a card's "Open task"); otherwise the rail keeps its own. */
   openedSub?: string; onOpenSub?: (id: string | undefined) => void;
-  /** Counts the page's own requests to open `openedSub`: asking again for the one already open still brings it to the front. */
+  /** Asking again for the one already open still brings it to the front. */
   openSubRequest?: number }) {
   const { t, i18n: { language } } = useTranslation("tasks");
   const [showAmbient, setShowAmbient] = useState(false);
   const listGutter = useScrollbarInPadding<HTMLDivElement>();
-  /** Open "N shell commands done" rows, per session and parent. */
   const [openFolds, setOpenFolds] = useState<Record<string, boolean>>({});
   const [opened, setOpened] = useState<{ sessionId: string; taskId: string }>();
   const [cameBack, setCameBack] = useState(false);
-  /** The sub-session come back to from one of its own tasks: its view (kept, hidden) slides back in. */
+  /** Back from one of its own tasks, its kept view slides back in. */
   const [backToSub, setBackToSub] = useState<string>();
   const [ownOpenedSub, setOwnOpenedSub] = useState<string>();
   const openedSub = onOpenSub ? openedFromOutside : ownOpenedSub;
   const setOpenedSub = onOpenSub ?? setOwnOpenedSub;
-  // A sub-session opened from outside (a card's "Open task") replaces a subagent view left open, so Back leads to the list,
-  // even when it is the one already open with one of its own tasks in front (the id is the same; the request count is not).
+  // Opened from outside, it replaces a subagent view left open, so Back leads to the list (keyed on the request count: the id may be the same).
   useEffect(() => { if (openedFromOutside !== undefined) setOpened(undefined); }, [openedFromOutside, openSubRequest]);
-  /** Ended sub-sessions from before today are listed too. Not kept: the rail opens tidy again. */
+  /** Not kept: the rail opens tidy again. */
   const [showEarlier, setShowEarlier] = useState(false);
   const today = useToday();
   // As for a task: a sub-session that leaves the list (archived) keeps its last copy while open.
   const lastSub = useRef<WebSubsession | undefined>(undefined);
   const openSub = openedSub !== undefined ? subsessions?.tasks.find((task) => task.id === openedSub) ?? (lastSub.current?.id === openedSub ? lastSub.current : undefined) : undefined;
   lastSub.current = openSub;
-  // The board drops a task a minute after it ends; an open view keeps the
-  // last copy it saw (as ended) rather than vanishing under the reader.
+  // The board drops a task a minute after it ends; an open view keeps its last copy.
   const lastOpened = useRef<WebTask | undefined>(undefined);
   const openTask = opened && (tasks.find((t) => t.sessionId === opened.sessionId && t.taskId === opened.taskId)
     ?? (lastOpened.current && { ...lastOpened.current, state: lastOpened.current.state === "running" ? "ended" as const : lastOpened.current.state }));
@@ -75,15 +65,13 @@ export function TasksPanel({ tasks, sessions, onClose, footer, control, subsessi
   const ambient = useMemo(() => tasks.some((task) => task.ambient), [tasks]);
   const subs = useMemo(() => todaysSubsessions(subsessions?.tasks ?? [], today), [subsessions?.tasks, today]);
   const sections = useMemo(() => railSections(view.groups, !!subsessions?.tasks.length), [view.groups, subsessions?.tasks.length]);
-  // Those that ask the owner something lead the rail, in a group of their own; the rest stay under "Sub-sessions".
   const { asking, rest } = useMemo(() => railSubsessionGroups(subs.shown), [subs.shown]);
   const askingIds = useMemo(() => asking.map((task) => task.id), [asking]);
-  // One that starts to ask drops in at the top while its old row closes up below (and the other way when answered).
-  // Not the list as it first comes: only a row that moves while the rail is looked at.
+  // Only a row that moves while the rail is looked at animates, not the list as it first comes.
   const listed = (subsessions?.tasks.length ?? 0) > 0;
   const arrived = useAppeared(askingIds, "asking", listed, { anywhere: true });
   const settled = useAppeared(useMemo(() => rest.map((task) => task.id), [rest]), "subsessions", listed, { anywhere: true });
-  // A row that only changed group is not also left behind to close up where it was: it is one row, listed once.
+  // A row that changed group is not also left behind to close up where it was.
   const restIds = useMemo(() => new Set(rest.map((task) => task.id)), [rest]);
   const leaving = useExiting(rest, subsessionKey).filter(({ item, exiting }) => !(exiting && askingIds.includes(item.id)));
   const answered = useExiting(asking, subsessionKey).filter(({ item, exiting }) => !(exiting && restIds.has(item.id)));
@@ -95,10 +83,8 @@ export function TasksPanel({ tasks, sessions, onClose, footer, control, subsessi
   const handleOpenTask = useCallback((task: WebTask) => setOpened({ sessionId: task.sessionId, taskId: task.taskId }), []);
   const close = onClose && <Tip label={t("closeTitle")} side="bottom"><Button data-tasks-close variant="ghost" size="icon" aria-label={t("close")} onClick={onClose}
     className="size-8 rounded-lg max-phone:size-10 hover:bg-foreground/[0.07] active:bg-foreground/[0.11] [&_svg:not([class*='size-'])]:size-5"><X strokeWidth={1.75} /></Button></Tip>;
-  // Task list ↔ task view slide: in from the right when opening, from the left when going back.
   // Above the view: its slide-in leaves it a layer of its own, which would cover the button.
-  // Before the sub-session's view: one of its own tasks opens over it, and Back returns to it.
-  // Its tasks are read-only here (Stop and "to background" are the owner conversation's).
+  // A sub-session's own tasks are read-only here (Stop and "to background" are the owner conversation's).
   const taskView = openTask && <div className="motion-from-right relative flex min-h-0 flex-1 flex-col">
     <div className="absolute top-0 right-1 z-10">{close}</div>
     <ChunkBoundary what={t("view")} className="min-h-0 flex-1"><SubagentView key={`${openTask.sessionId}/${openTask.taskId}`} task={openTask} control={openTask.subsessionId === undefined ? control : undefined} onBack={handleBackFromTask} /></ChunkBoundary>

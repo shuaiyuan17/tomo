@@ -3,30 +3,14 @@ import { messageKey, pendingKey, type TimelineEntry, type ToolBlock } from "./in
 import type { DayStamp } from "./message-meta.js";
 
 /**
- * The main chat's scroller rows: pure, so the shapes the Message Scroller
- * depends on are testable without a browser.
- *
- * The scroller (@shadcn/react) reads the transcript's direct children and
- * infers what happened from how their list changed: a new first row is a
- * prepend (keep the reader's place), rows past the old count are appended
- * (it anchors a new turn near the top, under a spacer of nearly a screen),
- * a same-length list that changed is treated as a fresh transcript (it
- * scrolls to the first anchor it has not scrolled to yet).
- * So the list must only ever grow at its ends:
- *
- * - Tool calls are not rows of their own: the calls before a message ride in
- *   that message's row. They load after the messages (and again after "Load
- *   earlier"), and as rows they would be inserted mid-list.
- * - Live content (the running turn's trailing calls, the reply in progress)
- *   rides in the last row, so it grows that row instead of adding and later
- *   swapping rows out.
- * - A web message has one id from pending bubble to recorded message
- *   (`sent:<requestId>`), so recording it keeps the row, and its element.
- * - Only the latest user message is a scroll anchor: it is where a reopened
- *   conversation lands, and with no older anchors there is nothing earlier
- *   for the scroller to jump back to. And only while it is one the
- *   conversation opened with (`openingAnchors`): a turn that comes later goes
- *   in at the end and is followed there, with no spacer under it.
+ * The chat's scroller rows, pure so their shapes are testable. The Message Scroller infers what happened
+ * from how its children changed (a new first row is a prepend; rows past the old count are appended; a
+ * same-length list that changed is a fresh transcript), so the list must only ever grow at its ends:
+ * - Tool calls ride in the row of the message after them: they load later and would be inserted mid-list.
+ * - Live content rides in the last row.
+ * - A web message keeps one id (`sent:<requestId>`) from pending to recorded, so its element stays.
+ * - Only the latest user message the conversation opened with is a scroll anchor (`openingAnchors`); a
+ *   later turn is followed at the end, with no near-screen spacer under it.
  */
 export type ChatRow =
   | { kind: "message"; id: string; key: string; anchor: boolean; tools: ToolBlock[]; message: HistoryMessage }
@@ -34,7 +18,6 @@ export type ChatRow =
   /** Live content with no row to ride in (an empty conversation). */
   | { kind: "live"; id: string; key: string; anchor: false };
 
-/** A history message's row id; a web message keeps its pending bubble's. */
 export function rowId(message: Pick<HistoryMessage, "id" | "role" | "requestId">): string {
   return message.role === "user" && message.requestId ? `sent:${message.requestId}` : message.id;
 }

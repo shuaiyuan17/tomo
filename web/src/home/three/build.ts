@@ -4,12 +4,7 @@ import type { LayoutNode } from "../layout.js";
 import { drawSign, isSmooth, Resources, SIGN_PIXEL_BUDGET, signCanvasSize } from "./resources.js";
 import { windowCanvasSize } from "./sky-canvas.js";
 
-/**
- * A layout tree made into three.js objects, and the per-frame animation of
- * the parts that react. Each node is an anchor (its `at` and `turn`) holding
- * a motion group (what reactions move) holding the mesh or the group's
- * scaled contents, then whatever rests on it.
- */
+/** A layout tree as three.js objects. Each node: an anchor (`at`, `turn`) holding a motion group (what reactions move) holding the scaled content, then what rests on it. */
 
 interface MeshEntry { material: MeshStandardMaterial; base: Color }
 type Weight = "show" | "glow" | "tint" | "bob" | "spin" | "swing" | "pulse";
@@ -21,13 +16,12 @@ export interface PartRuntime {
   phase: number;
   target: PartEffects;
   weights: Record<Weight, number>;
-  /** The last settings each reaction had, so it eases out as it was. */
+  /** So each reaction eases out as it was. */
   last: { glow: Color | null; tint: Color; bob: { amount: number; speed: number }; swing: { amount: number; speed: number }; pulse: { amount: number; speed: number }; spin: number };
   spinAngle: number;
 }
 /** A sign with nothing to say (its values are all empty) is not drawn. */
 export interface SignRuntime { node: LayoutNode; canvas: HTMLCanvasElement; texture: { needsUpdate: boolean }; panel: Object3D | null; text: string | null; color: string; background: string }
-/** A window's sky: redrawn by the stage when the sky changes, and while its weather moves. */
 interface WindowRuntime { canvas: HTMLCanvasElement; texture: { needsUpdate: boolean } }
 export interface Built { root: Object3D; parts: PartRuntime[]; signs: SignRuntime[]; windows: WindowRuntime[]; owned: Array<{ dispose(): void }> }
 
@@ -40,7 +34,7 @@ function phaseOf(key: string): number {
   return ((hash >>> 0) % 6283) / 1000;
 }
 
-/** Sign pixels before any budget scaling, so a scene full of signs is drawn smaller rather than all at full size. */
+/** Before budget scaling: a scene full of signs is drawn smaller. */
 export function signPixels(nodes: LayoutNode[]): number {
   let total = 0;
   const walk = (node: LayoutNode) => {
@@ -57,7 +51,6 @@ export function buildNodes(nodes: LayoutNode[], resources: Resources, signScale 
   for (const node of nodes) root.add(buildNode(node, resources, built, [], signScale, 1));
   return built;
 }
-/** Sign canvases scaled down to fit SIGN_PIXEL_BUDGET across everything drawn. */
 export function signScaleFor(pixels: number): number { return pixels > SIGN_PIXEL_BUDGET ? Math.sqrt(SIGN_PIXEL_BUDGET / pixels) : 1; }
 
 function buildNode(node: LayoutNode, resources: Resources, built: Built, collectors: MeshEntry[][], signScale: number, outerScale: number): Object3D {
@@ -86,7 +79,7 @@ function buildNode(node: LayoutNode, resources: Resources, built: Built, collect
   // `scale` multiplies the content (mesh and parts); what rests on the node rides in `motion`, unscaled.
   const content = node.scale === 1 ? motion : new Group();
   if (content !== motion) { content.scale.setScalar(node.scale); motion.add(content); }
-  // The scales above it and its own: how big it really is in the room, which decides how finely a round part is cut.
+  // Its size in the room decides how finely a round part is cut.
   const scale = outerScale * node.scale;
   const addMesh = (mesh: Mesh, meshScale = node.size) => { mesh.castShadow = true; mesh.receiveShadow = true; mesh.scale.set(...meshScale); content.add(mesh); };
 
@@ -123,11 +116,7 @@ function buildNode(node: LayoutNode, resources: Resources, built: Built, collect
   return anchor;
 }
 
-/**
- * A window: a pane showing the sky (a canvas the stage draws; it gives its
- * own light, so it reads as outside), set in a frame of the part's colour
- * with a cross of glazing bars in front.
- */
+/** The sky pane gives its own light, so it reads as outside. */
 function buildWindow(node: LayoutNode, motion: Object3D, resources: Resources, built: Built,
   material: (color: string, map?: MeshStandardMaterial["map"]) => MeshStandardMaterial): void {
   const [w, h, d] = node.size;
@@ -155,7 +144,6 @@ function buildWindow(node: LayoutNode, motion: Object3D, resources: Resources, b
   built.windows.push({ canvas, texture });
 }
 
-/** Brings each sign's text up to date; true when any changed. */
 export function updateSigns(signs: SignRuntime[], text: (sign: SignRuntime) => string): boolean {
   let changed = false;
   for (const sign of signs) {
@@ -166,7 +154,6 @@ export function updateSigns(signs: SignRuntime[], text: (sign: SignRuntime) => s
   }
   return changed;
 }
-/** Redraws every sign (the sign font arrived). */
 export function redrawSigns(signs: SignRuntime[]): void {
   for (const sign of signs) { drawSign(sign.canvas, sign.text ?? "", sign.color, sign.background); sign.texture.needsUpdate = true; }
 }
@@ -175,7 +162,6 @@ const RATE: Record<Weight, number> = { show: 12, glow: 6, tint: 6, bob: 4, spin:
 const GLOW_INTENSITY = 0.9;
 const MOTIONS = ["bob", "spin", "swing", "pulse"] as const;
 
-/** New conditions: each part's reactions are worked out again (their weights then ease there). */
 export function retarget(part: PartRuntime, effects: PartEffects): void {
   part.target = effects;
   if (effects.glow) part.last.glow = effects.glow === "self" ? null : new Color(effects.glow);
@@ -186,11 +172,7 @@ export function retarget(part: PartRuntime, effects: PartEffects): void {
   if (effects.spin) part.last.spin = effects.spin.speed;
 }
 
-/**
- * Moves a part one frame on (`dt` seconds; `t` the clock). With reduced
- * motion states are applied at once and nothing moves. Returns whether it
- * still needs frames.
- */
+/** With reduced motion states apply at once and nothing moves. Returns whether it still needs frames. */
 export function stepPart(part: PartRuntime, dt: number, t: number, reduced: boolean): boolean {
   const { target, weights, last, motion } = part;
   const goal: Record<Weight, number> = { show: target.visible ? 1 : 0, glow: target.glow ? 1 : 0, tint: target.tint ? 1 : 0,

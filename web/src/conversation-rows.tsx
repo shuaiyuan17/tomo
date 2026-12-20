@@ -17,12 +17,7 @@ import { parseSendMarker, sendMarkerLabel, type SendMarker } from "./send-marker
 import { formatSize } from "./uploads.js";
 import { i18n, useTranslation } from "./i18n/index.js";
 
-/**
- * The chat's rows: recorded messages, this tab's pending ones, and the reply
- * streaming in. A recorded message is memoized on props that are its own
- * (its message object, request, reactions, flags), so a streamed block, a
- * tool event or another request's change re-renders only the rows it touches.
- */
+/** The chat's rows. A recorded message is memoized on its own props, so a streamed block re-renders only the rows it touches. */
 
 /** What the rows can ask of the page. One stable object: rows never re-render because a handler changed. */
 export interface RowActions {
@@ -32,11 +27,9 @@ export interface RowActions {
   dismiss(requestId: string): void;
   /** Asks to confirm a dismiss (null: back to the plain buttons). */
   confirmDismiss(requestId: string | null): void;
-  /** Scrolls to a quoted message and briefly highlights it. */
   showMessage(id: string): void;
 }
 
-/** A message's send marker, reply quote, body and tapback, as written. */
 export interface ParsedMessage { sent?: SendMarker; reply?: ReplyContext; body: string; tapback?: ReturnType<typeof parseTapback> }
 const parsedCache = new WeakMap<HistoryMessage, ParsedMessage>();
 function parseMessage(message: HistoryMessage): ParsedMessage {
@@ -44,7 +37,6 @@ function parseMessage(message: HistoryMessage): ParsedMessage {
   if (!parsed) {
     const { sent, body: content } = parseSendMarker(message.role, message.content);
     const { reply, body } = parseReply(content);
-    // A tapback (the owner's, from any channel) shows as one quiet line, not a bubble.
     const tapback = message.role === "user" ? parseTapback(message.content) : undefined;
     parsed = { sent, reply, body, tapback };
     parsedCache.set(message, parsed);
@@ -52,10 +44,7 @@ function parseMessage(message: HistoryMessage): ParsedMessage {
   return parsed;
 }
 
-/**
- * Each message parsed (cached per message object, which the history keeps
- * while it is unchanged) and the id of the message it quotes (indexed by findQuoted). Indexed like `messages`.
- */
+/** Cached per message object, which the history keeps while it is unchanged. */
 export function parseHistory(messages: readonly HistoryMessage[]): Array<{ message: HistoryMessage; parsed: ParsedMessage; quotedId?: string }> {
   return messages.map((message, index) => {
     const parsed = parseMessage(message);
@@ -64,28 +53,21 @@ export function parseHistory(messages: readonly HistoryMessage[]): Array<{ messa
   });
 }
 
-/**
- * A recorded message that shows nothing: a tapback its pill already says (unless its request waits
- * on the owner's Resend / Dismiss), or Tomo's silence (`NO_REPLY`: a turn that chose not to answer, or
- * was stopped before it said anything). What the turn did show stays: its tool rows, a reaction on a
- * bubble. A turn that failed records its error text, not NO_REPLY, so it still shows.
- */
+/** A pilled tapback (unless awaiting Resend / Dismiss) or `NO_REPLY`. A failed turn records its error text, so it still shows. */
 export function rowHidden(role: HistoryMessage["role"], parsed: ParsedMessage, pilled: boolean, interrupted: boolean): boolean {
   if (parsed.tapback) return pilled && !interrupted;
   return role === "assistant" && parsed.body.trim() === "NO_REPLY";
 }
 
-/** A centred day label before the first row of a day ("Yesterday", "Sat, Nov 8"). */
 export const DayDivider = memo(function DayDivider({ label }: { label: string }) {
   return <div role="separator" aria-label={label} className="mx-auto mb-6 flex max-w-[740px] items-center gap-3 text-[11px] font-medium tracking-[0.02em] text-muted-foreground">
     <span aria-hidden="true" className="h-px flex-1 bg-border" /><span aria-hidden="true">{label}</span><span aria-hidden="true" className="h-px flex-1 bg-border" /></div>;
 });
 
-/** A header's badge: it gives way (cut short) rather than widen the row, since a summoned message's names a whole session key. */
+/** Cut short rather than widen the row: a summoned message's names a whole session key. */
 const metaBadge = "min-w-0 shrink self-center rounded-md tracking-[0.02em] text-[11px] font-normal text-muted-foreground";
 const smallButton = "h-7 rounded-lg text-xs";
 
-/** Resend / Dismiss for an interrupted request awaiting the owner, on its bubble (history or pending). */
 function InterruptedActions({ request, agent, writable, confirming, actions }: { request?: WebRequest; agent: string; writable: boolean; confirming: boolean; actions: RowActions }) {
   if (!request) return null;
   return <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
@@ -98,33 +80,21 @@ function InterruptedActions({ request, agent, writable, confirming, actions }: {
   </div>;
 }
 
-/**
- * The owner's own bubble: as wide as its content (up to 85% of the column, or all of its right-hand
- * column), and, in the owner conversation, the read receipt in its bottom-right corner.
- */
 function OwnBubble({ receipts, receipt, agent, className, children }: { receipts: boolean; receipt?: ReadReceipt; agent: string; className?: string; children?: ReactNode }) {
   return <div className={cn("own-bubble group relative flex w-fit min-w-0 max-w-[85%] flex-col", className)}>{children}
     {receipts && <ReadReceiptMark receipt={receipt} agent={agent} />}</div>;
 }
 
 const bubblePadding = "min-w-0 rounded-2xl bg-secondary py-3.5 pr-7 pl-5 ring-1 ring-foreground/[0.045] ring-inset max-phone:py-3 max-phone:pr-6 max-phone:pl-4";
-/** A participant's bubble in a group: under its header, on the left. */
 const userBubble = cn(bubblePadding, "rounded-tl-md");
-/** The owner's bubble on the right, its small corner at the bottom right (toward the meta line under it). */
 const ownerBubble = cn(bubblePadding, "rounded-br-md");
 
-/**
- * The owner's message in their own conversation, on the right like a message app's: no header, a
- * right-hand column as wide as the content (up to 70% of the column; 85% on a phone), the bubble, its
- * reaction pills, then its meta as a small line under it. A pending bubble and its recorded copy both use
- * it, so the bubble does not move when one replaces the other.
- */
+/** Pending and recorded copies both use it, so the bubble does not move when one replaces the other. */
 function OwnerColumn({ bubble, pills, meta, after }: { bubble: ReactNode; pills: ReactNode; meta: ReactNode; after?: ReactNode }) {
   return <div data-slot="owner-column" className="ml-auto flex w-fit min-w-0 max-w-[70%] flex-col items-end max-phone:max-w-[85%]">
     {/* No header on the owner's side: the sender is still said to a screen reader. */}
     <span className="sr-only">{i18n.t("chat:reaction.who.you")}</span>
-    {/* The bubble and its pills share a box as wide as the bubble, so a pill stays on its lower edge
-        however wide the meta line under it is. */}
+    {/* As wide as the bubble, so a pill stays on its lower edge however wide the meta line is. */}
     <div data-slot="owner-bubble" className="flex min-w-0 max-w-full flex-col items-end">
       {bubble}
       {pills}</div>
@@ -132,20 +102,18 @@ function OwnerColumn({ bubble, pills, meta, after }: { bubble: ReactNode; pills:
     {after}</div>;
 }
 
-/** The owner's tapback line in their own conversation: on the right, with their bubbles. */
 function OwnerTapback({ children }: { children: ReactNode }) {
   return <div data-slot="owner-column" className="flex justify-end">{children}</div>;
 }
 
 export interface RecordedMessageProps {
   message: HistoryMessage; parsed: ParsedMessage; quotedId?: string;
-  /** The web request this message was sent as (its state badges the bubble). */
   request?: WebRequest;
   /** Shown reactions; compared by content, not identity. */
   reactions: readonly ShownReaction[];
-  /** A tapback whose reaction shows as a pill on the message it reacted to (reactions.ts pilledTapbacks): no line of its own. */
+  /** reactions.ts pilledTapbacks: no line of its own. */
   pilled: boolean;
-  /** Its meta line shows the time / the channel outright (message-meta.ts metaShown); otherwise on hover or focus only. */
+  /** message-meta.ts metaShown; otherwise on hover or focus only. */
   showTime: boolean; showChannel: boolean;
   /** Highlighted: its quote was just clicked. */ flash: boolean;
   /** Its interrupted request's Dismiss is being confirmed. */ confirming: boolean;
@@ -153,7 +121,6 @@ export interface RecordedMessageProps {
   agent: string; group: boolean; writable: boolean; live: boolean; sessionId: string; actions: RowActions;
 }
 
-/** A recorded message: a tapback line, or a message with its header, actions and reactions (a silence: nothing). */
 export const RecordedMessage = memo(function RecordedMessage(props: RecordedMessageProps) {
   const { message, parsed, quotedId, request, reactions, pilled, showTime, showChannel, flash, confirming, receipts, agent, group, writable, live, sessionId, actions } = props;
   // Memoized: subscribe, so a language switch re-renders the row.

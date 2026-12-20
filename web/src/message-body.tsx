@@ -18,18 +18,7 @@ import { framesPdf, pdfFrameSrc } from "./pdf-frame.js";
 
 type SentPictures = ReadonlyArray<SentPicture | undefined>;
 
-/**
- * A chat message's body: the reply quote (if any), text with single line
- * breaks kept, images from messaging channels as thumbnails (never the raw
- * path), and other attachments as a named chip.
- *
- * `thinking` (Tomo's replies only): text marked as a thinking block shows as
- * a folded "Thinking" row, never as the reply. `block`: one live content
- * block; `joined`: a recorded turn (see splitThinking).
- *
- * Memoized: the chat re-renders on every keystroke and SSE event; an
- * unchanged body (streamed blocks, the pending bubbles) is skipped.
- */
+/** `thinking` (Tomo's replies only): see splitThinking. Memoized: the chat re-renders on every keystroke and SSE event. */
 export const MessageBody = memo(function MessageBody({ body, reply, sessionId, onQuote, sent, thinking }:
   { body: string; reply?: ReplyContext; sessionId: string; onQuote?: () => void; /** Its pictures as this tab sent them (sent-pictures.ts). */ sent?: SentPictures; thinking?: "block" | "joined" }) {
   // Memoized: subscribe, so a language switch re-renders the body.

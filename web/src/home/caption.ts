@@ -3,25 +3,17 @@ import { CRON_FLASH_MS } from "../../../src/home/status.js";
 import { skyOf, weatherWords } from "./sky.js";
 import { i18n } from "../i18n/index.js";
 
-/** Keys this file picks at runtime, from a literal map (tests/i18n-catalogs.test.ts). */
 // i18n-dynamic: home:source.*
 // i18n-dynamic: home:tool.*
 // i18n-dynamic: home:trouble.*
 // i18n-dynamic: home:troubleIdle.*
 
-/**
- * Pure helpers for the line under the room: what Tomo is doing, in words,
- * from HomeStatus alone. Also the status's clock conversion.
- */
+/** The line under the room, from HomeStatus alone. */
 
-/** A status as the page holds it: its times moved onto the browser's clock, and the daemon's `at` kept for ordering. */
+/** Times on the browser's clock; the daemon's `at` kept for ordering. */
 export interface LocalHomeStatus { status: HomeStatus; daemonAt: number }
 
-/**
- * Every absolute time in the status, moved onto the browser's clock: the
- * daemon's clock read `status.at` when it was computed, and the page got it
- * at `receivedAt` (local), as the Plan usage card does (usage.ts).
- */
+/** As usage.ts localizeUsage: the daemon's `status.at` was local `receivedAt`. */
 export function localizeHomeStatus(status: HomeStatus, receivedAt: number): LocalHomeStatus {
   const shift = receivedAt - status.at;
   const at = (t: number | undefined) => t === undefined ? undefined : t + shift;
@@ -33,14 +25,13 @@ export function localizeHomeStatus(status: HomeStatus, receivedAt: number): Loca
   return { status: local, daemonAt: status.at };
 }
 
-/** The newer of two statuses, by the daemon's clock (a GET and an event can cross). */
+/** By the daemon's clock: a GET and an event can cross. */
 export function newerStatus(a: LocalHomeStatus | undefined, b: LocalHomeStatus | undefined): LocalHomeStatus | undefined {
   if (!a) return b;
   if (!b) return a;
   return b.daemonAt >= a.daemonAt ? b : a;
 }
 
-/** A scheduled job fired within the last CRON_FLASH_MS (local clock). */
 export function cronFlashing(status: HomeStatus, now: number): boolean {
   return status.cronAt !== undefined && now >= status.cronAt - 1_000 && now - status.cronAt < CRON_FLASH_MS;
 }
@@ -75,11 +66,7 @@ const TOOL = {
 const TROUBLE_WORKING = { retry: "home:trouble.retry", rate_limit: "home:trouble.rate_limit", error: "home:trouble.error" } as const satisfies Record<NonNullable<HomeStatus["trouble"]>, string>;
 const TROUBLE_IDLE = { retry: "home:troubleIdle.retry", rate_limit: "home:troubleIdle.rate_limit", error: "home:troubleIdle.error" } as const satisfies Record<NonNullable<HomeStatus["trouble"]>, string>;
 
-/**
- * One quiet line: "Working on your message · 2 helpers", "Running a
- * scheduled job", "Idle for 20 min", "Compacting context · retrying".
- * `status` is on the local clock (localizeHomeStatus).
- */
+/** `status` is on the local clock (localizeHomeStatus). */
 export function homeCaption(status: HomeStatus, now: number): string {
   const parts: string[] = [];
   if (status.compacting) {

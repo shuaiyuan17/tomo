@@ -34,7 +34,6 @@ registerNamespace("shelf", enShelf, zhShelf);
 /** The Study's card surface (study-ui.tsx), restated so this chunk does not pull the Study's in. */
 const card = "rounded-xl border bg-card shadow-(--shadow-card)";
 
-/** Keys this file picks at runtime, from a literal map (tests/i18n-catalogs.test.ts). */
 // i18n-dynamic: shelf:kind.*
 // i18n-dynamic: shelf:filter.*
 // i18n-dynamic: shelf:week.*

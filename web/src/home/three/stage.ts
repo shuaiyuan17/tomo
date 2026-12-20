@@ -17,55 +17,33 @@ import { moversOf, walkerOf, type Mover } from "../../../../src/home/reach.js";
 import { DEFAULT_BACKDROP, WALK_RULE_FACTOR, WALK_SPEED_DEFAULT } from "../contract.js";
 import { placeCharacter, wanders, type Placing, type Random, type WanderState } from "../wander.js";
 
-/**
- * The room as three.js draws it. It renders only while something changes
- * or moves, and not at all while paused (tab hidden, page left). Everything
- * it made is released by `dispose`.
- */
+/** The room as three.js draws it: renders only while something changes or moves, never while paused; `dispose` releases everything. */
 
 export interface StageState { conditions: Conditions; values: SignValues; subagents: HomeSubagent[]; fill?: number; hasPet: boolean; sky: Sky }
 
-/**
- * The default view looks from AZIMUTH_DEFAULT (radians around the room, 0 =
- * straight on) and is framed so the room fits from anywhere between
- * AZIMUTH_MIN and AZIMUTH_MAX. The owner can then orbit all the way round.
- */
+/** Radians around the room (0 = straight on): the default framing fits the room from anywhere between MIN and MAX. */
 const AZIMUTH_MIN = 0.05, AZIMUTH_MAX = 1.45, AZIMUTH_DEFAULT = 0.72;
-/** How high the owner can tilt the view (radians above the floor): never under it, never straight down. */
 const ELEVATION_MIN = 10 * Math.PI / 180, ELEVATION_MAX = 85 * Math.PI / 180;
-/** How far the owner can zoom out, as a multiple of the default distance. */
+/** A multiple of the default distance. */
 const ZOOM_OUT_MAX = 1.8;
-/**
- * The owner's camera limits for a room `size` [w, h, d] whose default view is
- * `distance` away: the target may wander a quarter of the room from its centre,
- * and the camera stays outside the room's walls wherever the target is.
- */
+/** The target may wander a quarter of the room from its centre; the camera stays outside the walls. */
 function viewLimits(size: readonly [number, number, number], distance: number): { minDistance: number; maxDistance: number; maxTargetRadius: number } {
   const [w, , d] = size;
   const maxTargetRadius = Math.max(w, d) / 4;
   const minDistance = Math.min(distance, Math.hypot(w, d) / 2 + maxTargetRadius + 0.3);
   return { minDistance, maxDistance: distance * ZOOM_OUT_MAX, maxTargetRadius };
 }
-/** The camera as the owner left it: distance from what it looks at, angle round the room and above the floor (radians). */
 export interface StageView { distance: number; azimuth: number; elevation: number; target: Vec3 }
-/**
- * How far above the room the camera looks down (radians): the reference
- * angle on a wide view, steeper on a tall one, so a phone in portrait sees
- * the room fill its height instead of a strip with dark bands around it.
- */
+/** Steeper on a tall view, so a phone in portrait sees the room fill its height, not a strip. */
 function elevationFor(aspect: number): number {
   const t = Math.min(1, Math.max(0, (1.1 - aspect) / 0.45));
   return 0.5 + t * 0.55;
 }
-/**
- * How close to the view's edges the room may come at the default framing (normalised device
- * coordinates, 1 = the edge): a little air at the sides on a wide view, more on a tall one
- * (a phone in portrait), so a wall never touches the screen's edge.
- */
+/** In normalised device coordinates (1 = the edge); more air on a tall view, so a wall never touches the edge. */
 function frameMargins(aspect: number): { x: number; y: number } {
   return { x: aspect < 0.8 ? 0.9 : 0.97, y: 0.94 };
 }
-/** What a picture of the room is drawn on when the canvas is clear (Tomo's own look at its room): the light theme's dusk. */
+/** Behind a capture of the room when the canvas is clear (the light theme). */
 const CAPTURE_BACKDROP_LIGHT = "#e4d6bf";
 const FOV = 36;
 const GLOW_LIGHTS = 2;
@@ -88,18 +66,14 @@ function shortestAngle(from: number, to: number): number {
 
 interface Character {
   key: string; kind: string; anchor: Group; body: Built | null;
-  /** Its size for finding a way round the furniture. */
   walker: WalkerSize;
-  /** Where it is headed (its spot), and the way it will face there. */
   to: Vec3; toYaw: number;
-  /** The move under way (see walk.ts), started at `start`; null when it is standing at `to`. */
+  /** Null when standing at `to`. */
   plan: WalkPlan | null; start: number;
-  /** Tomo, the pet and the others: the spot it is at or heading to, why (wander.ts), and its wander (null when not wandering). */
   spot?: string; by?: Placing["by"]; wander: WanderState | null;
-  /** Whether its body's reactions were last aimed with `walking` holding (it is walking or hopping: walk.ts movingAt). */
+  /** Whether its body's reactions were last aimed while walking (walk.ts movingAt). */
   walking: boolean;
   appear: number; leaving: boolean; task: string;
-  /** How wide it stands now, and is becoming (evaluate.ts girth). */
   girth: number; toGirth: number;
 }
 
@@ -116,14 +90,12 @@ export class HomeStage {
   private signScale = 1;
   private home: HomeScene | null = null;
   private characters = new Map<string, Character>();
-  /** Where each size of walker can go in this scene: built when first needed, kept until the scene changes. */
+  /** Per walker size, built when first needed, kept until the scene changes. */
   private grids = new Map<WalkerSize, NavGrid | null>();
   private placement: Placement | null = null;
   private seats = new Map<string, number>();
-  /** Whether a walker can walk from one spot to another, per scene (for picking where to wander). */
   private walkable = new Map<string, boolean>();
   private wanderTimer: ReturnType<typeof setTimeout> | null = null;
-  /** Where the next wander goes (wander.ts takes its dice from the caller). */
   random: Random = Math.random;
   private state: StageState | null = null;
   private light = { hemi: 2, sun: 2, color: new Color("#fff6ea") };
@@ -138,31 +110,28 @@ export class HomeStage {
   private disposed = false;
   private distance = 12;
   private elevation = 0.5;
-  /** The default view looks here (the room's centre, a little up). */
   private center = new Vector3();
   private size: [number, number, number] = [6, 3, 6];
   private readonly controls: OrbitControls;
   /** The owner moved the view: a resize keeps it (within the new limits) instead of reframing. */
   private moved = false;
-  /** A gesture is under way. */
   private held = false;
-  /** Smooth camera glide for resetView / keyboard turn & zoom; cancelled on pointer drag. */
+  /** Cancelled on pointer drag. */
   private cameraGlide: CameraGlide | null = null;
   private scratchVec = new Vector3();
   private scratchColor = new Color();
   private width = 1;
   private height = 1;
-  /** Edges (CSS px) the room is framed inside of: the canvas draws on under them (an app's controls lie there). */
+  /** CSS px the room is framed inside; the canvas still draws under them (an app's controls lie there). */
   private insets = { top: 0, right: 0, bottom: 0, left: 0 };
   private reduced = false;
-  /** Told whenever the view changes (the owner's camera). */
   onView: ((view: StageView) => void) | undefined;
-  /** Told after every frame drawn: what it took on the CPU (ms), and the time since the one before it (ms; 0 after a rest). */
+  /** CPU ms of the frame, and ms since the one before (0 after a rest). */
   onFrame: ((cpuMs: number, sinceLastMs: number) => void) | undefined;
-  /** Never draw faster than this (a phone saving power); ambient motion then goes at half of it. Infinity: no cap. */
+  /** A phone saving power; ambient motion then goes at half of it. */
   maxFps = Infinity;
   get reducedMotion(): boolean { return this.reduced; }
-  /** Reduced motion: the view stops where the owner lets go (no inertia). */
+  /** The view stops where the owner lets go (no inertia). */
   set reducedMotion(value: boolean) {
     const changed = value !== this.reduced;
     this.reduced = value; this.controls.enableDamping = !value;
@@ -170,7 +139,7 @@ export class HomeStage {
     if (changed && this.state && this.home && this.built) { this.placeCharacters(this.state, false); this.invalidate(); }
   }
 
-  /** `assetUrl`: where a picture of the scene's `revision` is, now or once it has arrived (the embedded page is handed its pictures). */
+  /** `assetUrl`: the embedded page is handed its pictures, so one may arrive later. */
   constructor(canvas: HTMLCanvasElement, private readonly assetUrl: (name: string, revision: string) => string | Promise<string>) {
     // Throws without WebGL: the caller says so in words.
     // alpha: the light theme shows the page's own backdrop through a clear canvas (setBackdrop).
@@ -178,9 +147,7 @@ export class HomeStage {
     this.renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = PCFSoftShadowMap;
-    // Orbit (one finger / left drag), zoom (pinch / wheel) and pan (two fingers /
-    // right or Shift drag). The canvas gets touch-action: none, so a gesture on
-    // the room never scrolls the page.
+    // touch-action: none on the canvas, so a gesture on the room never scrolls the page.
     this.controls = new OrbitControls(this.camera, canvas);
     Object.assign(this.controls, { enableDamping: true, dampingFactor: DAMPING_PER_60HZ_FRAME, zoomSpeed: 0.8, rotateSpeed: 0.8,
       minPolarAngle: Math.PI / 2 - ELEVATION_MAX, maxPolarAngle: Math.PI / 2 - ELEVATION_MIN });

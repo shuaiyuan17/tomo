@@ -875,6 +875,22 @@ describe("ManagedBackend: review round 4", () => {
     expect(h.records.get("s1")!.remote?.pendingSend).toBeUndefined();
   });
 
+  it("a pending send the task table cannot be read for is neither skipped by prepare nor sent again", async () => {
+    const api = new FakeManagedApi();
+    const s = api.addSession("sesn_u");
+    api.record(s.id, { type: "session.status_idle", stop_reason: { type: "end_turn" } });
+    const r = record("s1", { sessionId: s.id, pendingSend: { marker: "tomo-send-unread", at: Date.now() - 10 * 60_000, throughSeq: 2 } });
+    // What the wiring hands over when the store throws: no record, and no write.
+    const h = harness({ api, records: [r], deps: {
+      getRecord: () => undefined,
+      updateRemote: () => { throw new Error("task table unreadable"); },
+    } });
+    await expect(h.backend.prepare(r)).rejects.toThrow(/unreadable/);
+    const outcome = await h.backend.runTurn(r, { prompt: "x", bare: false, throughSeq: 2 });
+    expect(outcome.ok).toBe(false);
+    expect(userMessages(api)).toEqual([]);
+  });
+
   it("with no ids in the send's answer, a stale idle before our message is processed does not end the turn", async () => {
     const h = harness();
     h.api.omitSendIds = true;

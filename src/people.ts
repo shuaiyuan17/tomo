@@ -7,17 +7,11 @@ import { canonicalTimeZone, validTimeZone } from "./timezone.js";
 import { normalizeImessageHandle } from "./sessions/keys.js";
 
 /**
- * People registry: one markdown file per person, with `key: value`
- * frontmatter and freeform notes below. The harness resolves group-chat
- * senders against these records deterministically (stable channel ids first,
- * then names/aliases), so recognition does not depend on the model consulting
- * memory.
- *
- * Layout:
- * - `<workspace>/memory/people/`: normal records, visible everywhere.
- * - `<workspace>/memory/private/people/`: DM-only records. They live under the
- *   private memory subtree, so the group-session guard hook blocks file reads,
- *   and they are kept out of group prompts here.
+ * People registry: one markdown file per person, `key: value` frontmatter and
+ * notes. The harness resolves group senders against it (channel ids first,
+ * then names and aliases), so recognition does not depend on the model.
+ * `memory/people/` is visible everywhere; `memory/private/people/` is DM-only,
+ * kept out of group prompts here and blocked by the group file guard.
  */
 
 export interface PersonRecord {
@@ -26,12 +20,7 @@ export interface PersonRecord {
   aliases: string[];
   /** channel name → stable sender id (telegram user id, imessage address). */
   handles: Record<string, string>;
-  /**
-   * IANA identifier for where this person keeps their clock (`Asia/Tokyo`),
-   * kept as the file spells it. Validated at the point of use
-   * (`personTimeZone`), so one unusable value cannot cost the rest of the
-   * record.
-   */
+  /** As the file spells it; validated where used (`personTimeZone`), so a bad value costs only itself. */
   timezone?: string;
   /** Unrecognized frontmatter keys, preserved verbatim on rewrite. */
   extra: Record<string, string>;
@@ -63,24 +52,14 @@ export function defaultPeopleDirs(): PeopleDirs {
   };
 }
 
-/**
- * Normalize a handle the same way the channel normalizes sender ids, so a
- * hand-written `imessage: +1 (415) 555-1234` still matches the wire form.
- * iMessage goes through `normalizeImessageHandle` (src/sessions/keys.ts), the
- * one normal form config, the owner match and the imsg channel already use;
- * other channels' ids are compared trimmed.
- */
+/** As the channel normalizes sender ids; iMessage through `normalizeImessageHandle`, others trimmed. */
 export function normalizeHandle(channel: string, value: string): string {
   return channel === "imessage" ? normalizeImessageHandle(value) : value.trim();
 }
 
 /**
- * The E.164 number a stored iMessage handle means when read the legacy way
- * (every digit and `+` of the value kept), for records written that way.
- * Consulted only for stored values the shared normalizer leaves alone (a
- * `tel:` prefix, a note after the number), and only when that yields an
- * unambiguous `+<8-15 digits>`: never bare digits, which would fold
- * `urn:biz:1234-abc` into `1234`.
+ * For legacy values the shared normalizer leaves alone, only when that yields
+ * an unambiguous `+<8-15 digits>`: never bare digits (`urn:biz:1234-abc`).
  */
 function legacyStoredImessageNumber(stored: string): string | undefined {
   if (stored.includes("@")) return undefined;
@@ -167,13 +146,8 @@ export function serializePersonRecord(record: PersonRecord): string {
 }
 
 /**
- * The reason each path was last warned about, so a broken person file costs
- * one log line rather than one per message: `loadPeople` runs on the inbound
- * message path, and a malformed file would otherwise drown the log.
- *
- * Keyed by reason and cleared on a good load: a file that goes from oversized
- * to unparseable is said once too, and a record repaired and then broken
- * again is reported again.
+ * `loadPeople` runs per message: one log line per broken file and reason,
+ * cleared on a good load so a file broken again is reported again.
  */
 const warnedPeoplePaths = new Map<string, string>();
 
@@ -231,11 +205,11 @@ function loadDir(dir: string, isPrivate: boolean, budget: { remaining: number },
   return records;
 }
 
-/** Group-session callers must pass `includePrivate: false` so private people
- *  never leak into group flows. `strict`: throw when a directory or record
- *  cannot be read (an I/O error) instead of leaving it out, for callers to
- *  whom a partial roster would mean "these people are gone". Oversized or
- *  malformed records are skipped either way. */
+/**
+ * Group callers must pass `includePrivate: false`. `strict`: throw on an
+ * unreadable directory or record (a partial roster would mean "gone").
+ * Malformed records are skipped either way.
+ */
 export function loadPeople(opts: { includePrivate: boolean; dirs?: PeopleDirs; strict?: boolean }): PersonRecord[] {
   const dirs = opts.dirs ?? defaultPeopleDirs();
   const budget = { remaining: MAX_PEOPLE_FILES };
@@ -246,17 +220,10 @@ export function loadPeople(opts: { includePrivate: boolean; dirs?: PeopleDirs; s
 }
 
 /**
- * One registry read, shared by every consumer on one inbound message or batch
- * (the transcript line, the prompt line, the sender's time zone), instead of a
- * synchronous `readdir` plus `stat` and `readFile` per record for each.
- *
- * Request-scoped, not a cache: created at the top of an ingress path and gone
- * with it, so it cannot serve a stale record to a later turn.
- *
- * The read is lazy and takes the widest scope once, deriving the narrower one
- * by filter: the same records `loadPeople({ includePrivate: false })` returns,
- * since public records are read first and the file budget applies in that
- * order. Callers still say which scope they are entitled to.
+ * One registry read shared by every consumer on one inbound message.
+ * Request-scoped, not a cache, so no later turn sees a stale record. Reads the
+ * widest scope lazily and filters the narrower one (public records are read
+ * first, so it equals `loadPeople({ includePrivate: false })`).
  */
 export interface PeopleSnapshot {
   scoped(includePrivate: boolean): PersonRecord[];
@@ -308,11 +275,9 @@ function strippedName(name: string): string {
 const MIN_STRIPPED_MATCH_CHARS = 2;
 
 /**
- * Display-name resolution for wire names: exact name/alias match first; when
- * nothing matches exactly, compare with decorations (emoji, symbols,
- * punctuation) stripped from both sides. Each stage requires a unique match;
- * an exact-stage ambiguity does not fall through. Not used by upsertPerson,
- * whose `match` stays exact so the tool never fuzzy-edits the wrong record.
+ * Exact first, then with decorations stripped; each stage needs a unique
+ * match, and an exact ambiguity does not fall through. upsertPerson stays
+ * exact so it never fuzzy-edits the wrong record.
  */
 export function findPersonByDisplayName(people: PersonRecord[], name: string): PersonRecord | undefined {
   const exact = findPeopleByName(people, name);
@@ -340,24 +305,13 @@ function resolveSender(
   return findPersonByDisplayName(people, senderName);
 }
 
-/**
- * The time zone a record renders with, or undefined: the one gate every
- * surface goes through. An unusable identifier is dropped here (logged once,
- * see src/timezone.ts).
- */
+/** The one gate every surface goes through; an unusable identifier is dropped (logged once). */
 export function personTimeZone(person: PersonRecord | undefined): string | undefined {
   if (!person?.timezone) return undefined;
   return validTimeZone(person.timezone, { person: person.name, file: person.filePath });
 }
 
-/**
- * The sender's own time zone for this message, or undefined when they do not
- * resolve to a record, the record has none, or its value is unusable.
- *
- * `people` decides the visibility scope: a group caller passes a public-only
- * list, so a private record never contributes a time zone to a group's
- * message envelope.
- */
+/** `people` decides the scope: a group passes public records only, so a private one never gives a group a time zone. */
 export function resolveSenderTimeZone(
   people: PersonRecord[],
   channel: string,
@@ -383,15 +337,7 @@ function slugForName(name: string): string {
   return slug || "person";
 }
 
-/**
- * Write a person record atomically.
- *
- * This runs on the message path (`upsert_person`, and auto-binding a group
- * sender), racing every reader of the file. A plain `writeFileSync` truncates
- * first, so a reader in that window would see no frontmatter and the person
- * would stop being recognised; a crash in the window would make that
- * permanent.
- */
+/** On the message path, racing readers: a truncating write would make the person unrecognised for a moment, or for good on a crash. */
 export function savePersonRecord(record: PersonRecord): void {
   mkdirSync(dirname(record.filePath), { recursive: true });
   writeFileAtomicSync(record.filePath, serializePersonRecord(record), { fsync: true });
@@ -420,11 +366,7 @@ export interface UpsertPersonResult {
   created: boolean;
 }
 
-/**
- * Create or update a person record. Matching is by `match` (or `name`) against
- * canonical names and aliases of the loaded scope. Throws on ambiguity so a
- * caller never silently edits the wrong friend.
- */
+/** Throws on ambiguity, so it never edits the wrong friend. */
 export function upsertPerson(
   input: UpsertPersonInput,
   opts: { includePrivate: boolean; dirs?: PeopleDirs },
@@ -523,17 +465,10 @@ export function upsertPerson(
 }
 
 /**
- * Harness-side handle learning: when a sender's display name unambiguously
- * matches exactly one person who has no handle bound for this channel yet,
- * bind the stable id automatically, so people described by name only still
- * get id-stable recognition. A person with a different handle already bound
- * keeps it (a second person may adopt an existing friend's display name).
- *
- * Binding fires on group traffic, so candidates are public records only: a
- * group display-name collision must never mutate a private (DM-only) record.
- * The "already bound?" check still scans private records, so an id owned by a
- * private person is not double-bound onto a same-named public one. Private
- * records never auto-bind; their handles are set via upsert_person from a DM.
+ * Binds a sender's stable id when their display name matches exactly one
+ * person with no handle on this channel; an existing handle is kept. Group
+ * traffic, so only public records bind, but the "already bound?" check scans
+ * private ones too. Private records bind only via upsert_person from a DM.
  */
 export function autoBindHandle(
   channel: string,
@@ -558,12 +493,7 @@ export function autoBindHandle(
   }
 }
 
-/**
- * Render group participants as identity-resolved labels for the system prompt,
- * e.g. `John Appleseed (aka: ja, 约翰; appears as "ja 🚀")`. Sender-id groupings
- * from the session registry are joined against the people registry; names that
- * never arrived with an id are matched by name/alias as a fallback.
- */
+/** e.g. `John Appleseed (aka: ja, 约翰; appears as "ja 🚀")`; names that never came with an id match by name. */
 export function renderParticipantLabels(opts: {
   channelName: string;
   participants: string[];
@@ -584,10 +514,8 @@ export function renderParticipantLabels(opts: {
     if (latest && normalizeName(latest) !== normalizeName(person.name)) {
       details.push(`appears as "${latest}"`);
     }
-    // The IANA name only, never a clock reading or a numeric offset: this is
-    // part of the prompt-cached system prompt, and anything that moves with
-    // the wall clock or DST would invalidate the cache. The live reading rides
-    // the message envelope (agent/inbound-markers.ts).
+    // The IANA name only: anything that moves with the clock would break the
+    // prompt cache. The live reading rides the message envelope.
     const zone = personTimeZone(person);
     if (zone) details.push(zone);
     return details.length > 0 ? `${person.name} (${details.join("; ")})` : person.name;
@@ -620,12 +548,7 @@ export function renderParticipantLabels(opts: {
   return labels;
 }
 
-/**
- * One roster line per person: names, aliases and time zone; no handles, no
- * notes. The time zone is its IANA name only: this goes into the cached
- * system prompt.
-
- */
+/** Names, aliases and IANA zone only (cached system prompt); no handles, no notes. */
 export function renderPeopleRoster(people: PersonRecord[]): string[] {
   return people.map((p) => {
     const parts = [`- ${p.name}`];

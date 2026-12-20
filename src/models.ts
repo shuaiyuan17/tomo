@@ -1,17 +1,8 @@
 /**
- * The 5.5 family plus Fable 5.2, all natively 1M: ids carry no `[1m]` tag.
- *
- * Evidence (Agent SDK 0.3.332): the model registry in the bundled Claude
- * Code binary gives Opus 5.5, Sonnet 5.5, Haiku 5.5, Fable 5.1 and Fable 5.2
- * `context: {window: 1e6, native_1m: true}` (Fable 5.2: max_output 128000,
- * fallback_3p claude-fable-5-1). A native-1M model has the same context with
- * or without the tag, so the tag is dropped everywhere tomo names a model.
- *
- * Older configs, sub-session records and cron entries may hold a tagged id
- * (`claude-opus-5-5[1m]`). resolveModelName accepts it and returns the
- * untagged id (see normalizeModelId); modelLabel labels it the same. Nothing
- * rewrites the config file. Any other direct model id (an older
- * `claude-sonnet-5[1m]`, `claude-opus-4-8`, …) is accepted as is.
+ * The 5.5 family and Fable 5.2 are natively 1M (per the bundled Claude Code
+ * registry), so ids carry no `[1m]` tag. A tagged id in old config or records
+ * is accepted and returned untagged (normalizeModelId); nothing rewrites the
+ * file. Any other direct id is accepted as is.
  */
 export const DEFAULT_MODEL = "claude-opus-5-5";
 
@@ -59,22 +50,13 @@ export const PICKER_MODELS: ReadonlyArray<{ id: string; label: string; hint: str
   { id: "claude-fable-5-2", label: "Claude Fable 5.2", hint: "1M context, most capable, highest price" },
 ];
 
-/**
- * The untagged id of a natively 1M model written with a `[1m]` tag
- * (`claude-opus-5-5[1m]` → `claude-opus-5-5`, any case of the tag); any other
- * string is returned unchanged. Older models whose tag did change the context
- * (`claude-sonnet-5[1m]`) keep it.
- */
+/** Older models whose tag changed the context (`claude-sonnet-5[1m]`) keep it. */
 export function normalizeModelId(model: string): string {
   const [, untagged] = /^(.*)\[1m\]$/i.exec(model) ?? [];
   return untagged !== undefined && NATIVE_1M_MODELS.has(untagged) ? untagged : model;
 }
 
-/**
- * The full id a stored model name stands for: a tomo alias resolved
- * (`opus-1m` → `claude-opus-5-5`), a redundant `[1m]` dropped; anything
- * resolveModelName refuses is returned unchanged.
- */
+/** Alias resolved, redundant `[1m]` dropped; anything refused comes back unchanged. */
 export function canonicalModelId(model: string): string {
   return resolveModelName(model) ?? model;
 }
@@ -94,13 +76,7 @@ function isDirectModelName(model: string): boolean {
   return DIRECT_MODEL_RE.test(model);
 }
 
-/**
- * `acceptProviderModel` is asked about a name that is no Claude alias or id,
- * and says whether it is a `provider/model` id to take (returned as typed,
- * trimmed). By default none is: Claude models only. A caller passes
- * `isListedProviderModel` (src/runtime/model-ref.ts) bound to the config, and
- * to the session where only some sessions may use one.
- */
+/** `acceptProviderModel`: whether a non-Claude name is a `provider/model` id to take; by default none is. */
 export function resolveModelName(input: string, acceptProviderModel: (model: string) => boolean = () => false): string | null {
   const trimmed = input.trim();
   if (!trimmed) return null;

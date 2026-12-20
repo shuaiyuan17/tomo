@@ -35,11 +35,7 @@ export function sdkSessionsDirForWorkspace(workspaceDir: string, homeDir = homed
   return join(homeDir, ".claude", "projects", encodedWorkspace);
 }
 
-/**
- * Set but blank is not an override (as `envVar()` in config/validate.ts, which
- * imports this module): `resolve("")` is the cwd, so `TOMO_WORKSPACE=` would
- * make the launch directory the workspace.
- */
+/** Blank is not an override: `resolve("")` is the cwd. */
 function envOverride(env: NodeJS.ProcessEnv, name: string, ignored: string[]): string | undefined {
   const value = env[name];
   if (value === undefined) return undefined;

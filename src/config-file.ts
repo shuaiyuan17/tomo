@@ -1,12 +1,7 @@
 import { withFileLockSync } from "./file-lock.js";
 import { isRecord } from "./is-record.js";
 
-/**
- * One advisory lock for every config.json writer: the daemon (group
- * activation, `/model`, owner-session adoption) and the long-lived `tomo
- * config` UI. Each writer re-reads the file under it, so a write can never be
- * based on a snapshot another writer has already replaced.
- */
+/** One lock for every config.json writer, each re-reading under it, so none writes from a replaced snapshot. */
 export function configLockPath(configPath: string): string {
   return `${configPath}.lock`;
 }
@@ -19,13 +14,7 @@ function same(a: unknown, b: unknown): boolean {
   return JSON.stringify(a) === JSON.stringify(b);
 }
 
-/**
- * Arrays that are sets of chat ids / handles, or of a group's extra
- * directories: concurrent additions on both sides must survive (the menu adds
- * group A while the daemon's group secret activates group B, or an "Always
- * allow" lands while `tomo config` is open). Other arrays (e.g. an MCP
- * server's `args`) are ordered and stay atomic.
- */
+/** Id sets, merged so concurrent additions on both sides survive; other arrays (an MCP server's `args`) stay atomic. */
 const SET_ARRAY_KEYS = new Set(["allowlist", "passiveGroups", "groupShellAllowlist", "groupFullAccess", "telegram", "imessage", "extraRead", "extraWrite", "read", "write", "deny"]);
 
 function isStringArray(value: unknown): value is string[] {
@@ -41,20 +30,11 @@ function mergeStringSet(base: string[], mine: string[], theirs: string[]): strin
 }
 
 /**
- * Field-level three-way merge of a config edit (the same idea as the cron
- * store's merge): `base` is what the editor loaded, `mine` what it wants to
- * write, `theirs` what is on disk now.
- *
- * - a field the editor did not change keeps the disk's current value (so a
- *   concurrent daemon write, say a model override moved by adoption, is not
- *   reverted by a stale snapshot);
- * - a field only the editor changed takes the editor's value;
- * - both changed: plain objects merge recursively; id-set arrays
- *   (`allowlist`, `passiveGroups`, owner handles, …) merge as set diffs from
- *   `base`, keeping both sides' additions and applying the editor's removals;
- *   anything else takes the editor's value: the user's explicit edit wins.
- *
- * `undefined` stands for "absent", so deletions merge the same way.
+ * Field-level three-way merge (`base` loaded, `mine` to write, `theirs` on
+ * disk): a field the editor left keeps the disk's value, so a stale snapshot
+ * reverts nothing. Both changed: objects merge recursively, id sets as set
+ * diffs from `base`, anything else takes the editor's value. `undefined` is
+ * "absent", so deletions merge too.
  */
 export function threeWayMerge(base: unknown, mine: unknown, theirs: unknown, key?: string): unknown {
   if (same(mine, base)) return theirs;

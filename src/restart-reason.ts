@@ -3,28 +3,14 @@ import { dirname } from "node:path";
 import { writeFileAtomicSync } from "./fs-utils.js";
 
 /**
- * Restart-reason persistence with initiator attribution.
+ * A restart reason ("what I was doing") is delivered on boot only to the
+ * session that initiated it; elsewhere it would leak that context. The
+ * initiator rides TOMO_SESSION_KEY, set on every SDK child and inherited by
+ * its Bash. Unattributed restarts go to the current blessed session.
  *
- * A restart reason often encodes "what I was doing and should resume", so on
- * boot it is delivered to the session that initiated the restart, and only
- * there: anywhere else it leaks that session's context (worst case, private
- * DM context into a group) and reads like the receiver's own pending work.
- *
- * Attribution rides an env var: every live session's SDK child process is
- * spawned with TOMO_SESSION_KEY=<its session key> (buildSdkEnv in
- * agent/sdk-options.ts), which the Bash tool inherits, so `tomo restart
- * --reason ...` from a session's shell knows its initiator without model
- * cooperation. Restarts with no attributable initiator (auto-update from a
- * terminal, a human typing `tomo restart`) stay unattributed and go to the
- * current blessed session.
- *
- * On-disk format: the reason file is always plain text, readable by older and
- * newer binaries alike (rollback and upgrade). Attribution lives in a sidecar
- * (`<reason-file>.session`) that echoes the reason text it was written for: an
- * older binary never removes the sidecar, so after a rollback a stale one
- * could attach itself to a different reason written later. The echo check
- * degrades that case, and any missing or garbage sidecar, to an unattributed
- * reason, never to a crash or a wrong session.
+ * The reason file is plain text for any binary version; attribution sits in a
+ * sidecar that echoes the reason it was written for, so a stale sidecar left
+ * by a rollback degrades to unattributed, never to a wrong session.
  */
 
 /** Env var naming the session whose SDK child process (and Bash subshells)
@@ -32,17 +18,9 @@ import { writeFileAtomicSync } from "./fs-utils.js";
 export const TOMO_SESSION_KEY_ENV = "TOMO_SESSION_KEY";
 
 /**
- * Env var carrying the PID of the daemon that spawned the session.
- *
- * Attribution (TOMO_SESSION_KEY) and liveness are different questions, and
- * the deferred-restart path needs the second. An env var outlives its daemon:
- * a terminal or script that captured a session's environment still carries a
- * plausible session key, and deferring there would write a request file no
- * live daemon watches, print "restart scheduled", and never restart.
- *
- * Pairing the key with the spawning daemon's PID makes the claim checkable
- * against the pidfile: same PID and still running means a daemon that can
- * observe the request stamped this environment.
+ * An env var outlives its daemon: a captured environment would defer a
+ * restart no daemon watches. Pairing the key with this PID lets the CLI check
+ * it against the pidfile.
  */
 export const TOMO_DAEMON_PID_ENV = "TOMO_DAEMON_PID";
 
@@ -66,12 +44,10 @@ export function resolveRestartInitiator(
   return explicitSession?.trim() || env[TOMO_SESSION_KEY_ENV]?.trim() || undefined;
 }
 
-/** Persist a restart reason: plain-text reason file (always), plus the
- *  attribution sidecar when a session key is known. An unattributed write
- *  removes any stale sidecar so it can never attach to the new reason.
- *  The sidecar goes first and each file is replaced whole: a write cut
- *  short leaves the previous reason, or a sidecar with no reason of its
- *  own, never half a reason delivered unattributed. */
+/**
+ * An unattributed write removes any stale sidecar. Sidecar first, each file
+ * replaced whole: a cut write never delivers half a reason unattributed.
+ */
 export function writeRestartReasonFile(file: string, entry: RestartReason): void {
   mkdirSync(dirname(file), { recursive: true });
   const sidecar = restartReasonSessionFile(file);
@@ -83,12 +59,7 @@ export function writeRestartReasonFile(file: string, entry: RestartReason): void
   writeFileAtomicSync(file, entry.reason);
 }
 
-/**
- * Read-and-delete the reason file and its attribution sidecar. Returns null
- * when the reason is absent or blank (an orphaned sidecar is cleaned up
- * regardless). Attribution is best-effort: a missing, unreadable, malformed,
- * or reason-mismatched sidecar degrades to an unattributed reason.
- */
+/** Read and delete. Null when absent or blank; a bad or mismatched sidecar degrades to unattributed. */
 export function consumeRestartReasonFile(file: string): RestartReason | null {
   const sidecar = restartReasonSessionFile(file);
   const rawReason = readQuietly(file);

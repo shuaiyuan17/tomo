@@ -1,20 +1,11 @@
 /**
- * Unified envelope for harness-composed "system-ish" user-turn messages. Every
- * harness producer wraps its body in one XML envelope:
- *
- *   <tomo-event type="cron" name="daily-backup" ts="2026-07-04T09:30:00-07:00">
- *   Scheduled task "daily-backup" triggered. ...
- *   </tomo-event>
- *
- * Old transcripts carry the legacy forms, a bare `System: ...` prefix and a
- * bracketed `[System: ...]` note, with the same bodies. They are never
- * migrated, so consumers stay tolerant of both.
+ * The envelope for harness-composed user-turn messages:
+ * `<tomo-event type="cron" name="…" ts="…">body</tomo-event>`. Old
+ * transcripts carry `System: …` and `[System: …]` and are never migrated, so
+ * readers accept both.
  */
 
-/**
- * Opening tag of the envelope. Exported for the outlet-side guard that notices
- * when the model writes one into its own reply (src/agent/inbound-markers.ts).
- */
+/** Exported for the guard that notices the model writing one (src/agent/inbound-markers.ts). */
 export const TOMO_EVENT_OPEN_TAG = "<tomo-event";
 
 /** Legacy bare harness prefix, found in old transcripts. */
@@ -90,20 +81,10 @@ function unescapeAttr(value: string): string {
 }
 
 /**
- * Body escaping: parts of the body are user-controlled (cron messages,
- * direct-send echoes, delegate requests), and parsing resolves the envelope
- * at the first closing tag, so body text must never close the envelope early.
- * Only the closing-tag sequence is neutralized; everything else stays
- * byte-identical.
- *
- * The scheme is injective (round-trips exactly):
- *   1. every `&` that heads a chain resolving to the escaped closer
- *      (`&(amp;)*lt;/tomo-event>`) gains one more `&amp;` level, then
- *   2. every literal `</tomo-event>` becomes `&lt;/tomo-event>`.
- * After encoding, `&lt;/tomo-event>` can only mean an escaped closer, and the
- * encoded body never contains a literal closer. A fake opening tag in the
- * body is harmless: parseTomoEvent reads attributes from the envelope's own
- * opening tag, anchored at the start.
+ * Body text is partly user-controlled and must never close the envelope.
+ * Injective: each `&` heading a chain to the escaped closer gains one
+ * `&amp;`, then each literal `</tomo-event>` becomes `&lt;/tomo-event>`. A fake
+ * opening tag is harmless: attributes come from the anchored real one.
  */
 function escapeBody(body: string): string {
   return body
@@ -166,16 +147,10 @@ function readsAsEnvelopeName(text: string, at: number): boolean {
 }
 
 /**
- * Text from outside the harness (a person's message, caption, display name
- * or group title; a tool's output, a web page, another model's words), as the
- * model will read it: every `<` (or `&lt;`) that opens or closes something a
- * reader would take for the envelope becomes the fullwidth `＜`, the same
- * lookalike channels use for quoted text (`neutralizeMarkerDelimiters`).
- * Anyone in a group can type `<tomo-event type="permission">`; only
- * formatTomoEvent makes a real one. The name is matched as a reader sees it
- * (case, spacing, invisible and combining characters, look-alike letters and
- * the joiner vary), so a block list of spellings is not needed. Everything
- * else stays as written. Never applied to formatTomoEvent's own output.
+ * For text from outside the harness: any `<` (or `&lt;`) a reader would take
+ * for the envelope's tag becomes `＜`. The name is matched as a reader sees it
+ * (case, spacing, invisible and look-alike characters), so no spelling list
+ * is needed. Never applied to formatTomoEvent's output.
  */
 export function neutralizeTomoEventTags(text: string): string {
   if (!text.includes("<") && !text.includes("&")) return text;
@@ -193,12 +168,7 @@ export function isoTimestampWithOffset(d: Date = new Date()): string {
     `${sign}${pad(Math.floor(abs / 60))}:${pad(abs % 60)}`;
 }
 
-/**
- * The single composer for all harness-injected user-turn messages: producers
- * must not hand-roll `System:` / `[System: ...]` strings or `<tomo-event>`
- * tags. The body is escaped (see escapeBody); parseTomoEvent restores it
- * exactly.
- */
+/** The single composer: nothing else writes `System:` or `<tomo-event>`. parseTomoEvent restores the body exactly. */
 export function formatTomoEvent(type: TomoEventType, body: string, opts: TomoEventOptions = {}): string {
   const name = opts.name !== undefined ? ` name="${escapeAttr(opts.name)}"` : "";
   const ts = isoTimestampWithOffset(opts.ts);
@@ -209,11 +179,9 @@ const OWNER_AUDIENCE_ATTR = ' audience="owner"';
 const LEADING_OPEN_TAG_RE = /^<tomo-event\b[^>]*>/;
 
 /**
- * Mark a pending note as the owner's alone (a message the owner wrote to a
- * sub-session, a task's words). Such a note is held back from a turn on the
- * owner's session that is not the owner's own (a summoned group steering
- * it), and waits for the owner's next turn. Only a note that starts with an
- * envelope can be marked; anything else is returned unchanged.
+ * Held back from a turn on the owner's session that is not the owner's own (a
+ * summoned group's) until the owner's next turn. Only a note starting with an
+ * envelope can be marked.
  */
 export function markOwnerAudience(note: string): string {
   const m = LEADING_OPEN_TAG_RE.exec(note);
@@ -223,13 +191,7 @@ export function markOwnerAudience(note: string): string {
 
 const FULL_PROMPT_ATTR = ' prompt="full"';
 
-/**
- * Mark a note as the owner's alone and for a turn on the full prompt only:
- * it quotes private memory (the nightly check's urgent findings). Held back
- * like an owner-only note, and also from the owner's own turn while it runs
- * on the shared prompt (a group summoned in): such a session is one a group
- * reads. Implies {@link markOwnerAudience}.
- */
+/** It quotes private memory: also held back from the owner's turn on the shared prompt. Implies {@link markOwnerAudience}. */
 export function markOwnerPrivate(note: string): string {
   const owner = markOwnerAudience(note);
   const m = LEADING_OPEN_TAG_RE.exec(owner);
@@ -272,11 +234,7 @@ function parseAttrs(raw: string): Map<string, string> {
   return attrs;
 }
 
-/**
- * Parse a `<tomo-event>` envelope at the start of `text`. Null when the text
- * does not begin with a complete envelope (including legacy `System:` /
- * `[System: ...]` messages).
- */
+/** Null without a complete leading envelope (legacy forms included). */
 export function parseTomoEvent(text: string): ParsedTomoEvent | null {
   const [, rawAttrs, rawBody] = LEADING_ENVELOPE_RE.exec(text.trimStart()) ?? [];
   if (rawAttrs === undefined || rawBody === undefined) return null;
@@ -292,29 +250,11 @@ export function parseTomoEvent(text: string): ParsedTomoEvent | null {
 }
 
 /**
- * Append a line to the body of the envelope at the start of `text`, in place.
- *
- * Inside the envelope, not after it: a sentence after `</tomo-event>` is
- * ordinary conversational text to every reader downstream. LCM's
- * `isWarmTailCandidate` strips the leading envelopes and classifies the rest,
- * so a silent housekeeping nudge with a trailing note would take a warm-tail
- * slot meant for something the owner said, and the sentence would persist in
- * the SDK JSONL as if the user had typed it. (Heartbeats compose the sentence
- * into their body before wrapping; this is for producers that hand over an
- * already-wrapped event.)
- *
- * The envelope's attributes (including its `ts`) are kept byte-for-byte,
- * leading whitespace is kept, and anything after the envelope (a second
- * envelope such as the summon reminder) stays where it is.
- *
- * With no envelope to append into (plain text, or a malformed one), the line
- * is wrapped in its own `note` envelope rather than added as bare text, for
- * the same reason.
- *
- * Idempotent: text that already carries `extra` is returned untouched, so a
- * prompt that passes through twice (a summoned background turn re-entering
- * BackgroundTurns.processCronMessage, a producer that already composed the
- * sentence into its body) does not accumulate duplicate lines.
+ * Inside the envelope, not after it: text after `</tomo-event>` reads as the
+ * user's words (it would take a warm-tail slot and persist as typed). The
+ * attributes, leading whitespace and anything after stay as they are. With no
+ * envelope, the line gets its own `note` envelope. Idempotent, so a prompt
+ * passing through twice does not gain duplicate lines.
  */
 export function appendToTomoEventBody(text: string, extra: string): string {
   const prefix = text.slice(0, text.length - text.trimStart().length);
@@ -329,11 +269,7 @@ export function appendToTomoEventBody(text: string, extra: string): string {
   return `${prefix}<tomo-event${rawAttrs}>\n${escapeBody(`${body}\n${extra}`)}\n</tomo-event>${tail}`;
 }
 
-/**
- * Strip complete `<tomo-event>...</tomo-event>` envelopes (plus trailing
- * whitespace) from the start of `text`, repeatedly, so a transcript
- * classifier can see whether real conversation follows prepended notes.
- */
+/** Repeatedly, so a classifier can see whether real conversation follows. */
 export function stripLeadingTomoEvents(text: string): string {
   let out = text;
   for (let prev = ""; out !== prev; ) {

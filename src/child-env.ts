@@ -1,28 +1,10 @@
 /**
- * The environment a child process of the daemon starts with.
- *
- * Loading the OpenCode runtime (runtime/opencode/load.ts: only with
- * `runtimes.opencode.enabled`, at daemon start) changes the daemon's own
- * environment in two ways:
- *
- * - While the import runs, the four `XDG_*_HOME` variables and `TMPDIR` point
- *   into Tomo's OpenCode folder (the loader puts them back when it is done).
- *   Parts of the daemon are already running by then (the continuity runner,
- *   the version check, recovered sub-sessions), and a child one of them
- *   starts in that window must not take those folders for its own.
- * - For as long as the daemon lives, `OPENCODE_TEST_HOME` is Tomo's folder:
- *   OpenCode reads it every time it asks for its home, so it cannot be put
- *   back. Only OpenCode reads it, but a child that inherited it and ran an
- *   `opencode` command would take Tomo's folder for its home.
- *
- * So every place the daemon starts a process, or builds an environment for
- * one, takes it from here (tests/child-env.test.ts holds the list), and the
- * child gets each of those variables as the daemon itself was started with
- * it, set or not.
- *
- * Until the loader is about to run (`opencodeLoadStarts`), which is never with
- * the switch off, nothing changes: `inheritedEnv()` is `undefined`, so a child
- * given no `env` still inherits, and `childEnv()` is a plain copy.
+ * The environment a daemon child starts with. Loading the OpenCode runtime
+ * points `XDG_*_HOME` and `TMPDIR` into Tomo's OpenCode folder while it
+ * imports, and sets `OPENCODE_TEST_HOME` for good; a child must not inherit
+ * either. So every spawn takes its environment from here (the list is in
+ * tests/child-env.test.ts), with those variables as the daemon started with
+ * them. Until the loader starts, `inheritedEnv()` is `undefined`.
  */
 
 /** The same name as `OPENCODE_HOME_ENV` (runtime/opencode/load.ts), which is not imported outside its folder. */
@@ -35,11 +17,7 @@ let home: { before: string | undefined } | undefined;
 /** Set while an import is in flight: what the variables it moves were before. */
 let loading: Map<string, string | undefined> | undefined;
 
-/**
- * Call right before the OpenCode runtime is loaded, and call what it returns
- * when the load has ended, however it ended. For the home variable only the
- * first call counts: later, the value is the loader's.
- */
+/** Right before the load; call the result when it ends. For the home variable only the first call counts. */
 export function opencodeLoadStarts(env: NodeJS.ProcessEnv = process.env): () => void {
   home ??= { before: env[OPENCODE_HOME_ENV_NAME] };
   const saved = new Map(OPENCODE_LOAD_ENV_NAMES.map((name) => [name as string, env[name]]));
@@ -65,11 +43,7 @@ export function childEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEn
   return withoutDaemonOwnedEnv({ ...env });
 }
 
-/**
- * The `env` option for a child that is given no environment of its own:
- * `undefined` (the child inherits, exactly as with no option) until the
- * loader has been started, `childEnv()` from then on.
- */
+/** `undefined` (plain inheritance) until the loader started, `childEnv()` after. */
 export function inheritedEnv(): NodeJS.ProcessEnv | undefined {
   return home ? childEnv() : undefined;
 }

@@ -11,17 +11,10 @@ const REQUEST_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[
 const DEFAULT_REQUEST_DIR = join(dirname(defaultRuntimePaths.restartReasonFile), "restart-requests");
 
 /**
- * How long a request survives across turns.
- *
- * Not applied to the end-of-turn fallback: a turn ending is evidence that its
- * own request is current, however long the turn ran (a tool loop can spend
- * half an hour between `tomo restart` and the turn's end). Gating on age
- * there would silently break the promise the CLI already printed.
- *
- * The TTL is for a request that outlived its turn (the daemon died, the
- * session was torn down). Those are swept at startup, and a marker surfacing
- * that late, in some later turn, is refused: age is the only signal, and a
- * restart out of nowhere is worse than a missed one.
+ * For a request that outlived its turn: swept at startup, refused when it
+ * surfaces later (a restart from nowhere is worse than a missed one). Not
+ * applied to the end-of-turn fallback: a turn ending proves its own request
+ * current, however long it ran.
  */
 export const RESTART_REQUEST_TTL_MS = 10 * 60 * 1000;
 
@@ -35,22 +28,12 @@ type RestartRequestDiscardDetail =
   | { reason: "superseded"; request: RestartRequest }
   /** The daemon is going down on purpose; a restart would resurrect it. */
   | { reason: "shutting-down"; request: RestartRequest }
-  /**
-   * A Bash result carried a valid marker, but its request file was already
-   * gone: something else claimed it (another process sharing the request
-   * directory), so the promised restart will not come from here. Nothing was
-   * removed; reported so that is never silent.
-   */
+  /** The marker was valid but another process claimed the file first; reported so it is never silent. */
   | { reason: "missing"; requestId: string };
 
 export type RestartRequestDiscard = RestartRequestDiscardDetail & { path: string };
 
-/**
- * Discard notifications. A callback rather than a logger import: `tomo
- * restart` loads this module on the CLI side, and nothing under src/cli/
- * imports the logger (pino and the watch bus). The daemon passes a callback
- * that logs at warn.
- */
+/** A callback, not the logger: `tomo restart` loads this module, and src/cli/ never imports the logger. */
 export type OnRestartRequestDiscard = (discard: RestartRequestDiscard) => void;
 
 function isExpired(request: RestartRequest, now: number): boolean {
@@ -61,10 +44,7 @@ function isExpired(request: RestartRequest, now: number): boolean {
   return now - requestedAt >= RESTART_REQUEST_TTL_MS;
 }
 
-/**
- * "unreadable" (gone, a permission, a directory) is left where it is: it may
- * be a request someone is still waiting on, so it is never removed as malformed.
- */
+/** "unreadable" is left in place: someone may still be waiting on it. */
 function readRequest(path: string): RestartRequest | "malformed" | "unreadable" {
   let raw: string;
   try {
@@ -125,16 +105,9 @@ function listRequestFiles(requestDir: string): string[] {
 }
 
 /**
- * Drop every request this daemon can never honour.
- *
- * Called once at daemon startup: the only thing between a previous daemon's
- * pending requests and a spurious restart. A request still inside the TTL
- * when its daemon died looks live, so the next daemon's first unrelated turn
- * end would claim it and restart, announcing a reason from before the outage.
- * `daemonPid` tells them apart: anything not filed by this process is gone,
- * whatever its age.
- *
- * Returns the number of files removed, for the startup log.
+ * At startup: anything not filed by this daemon's pid goes, whatever its age,
+ * or the first unrelated turn end would restart for a reason from before the
+ * outage. Returns how many were removed.
  */
 export function sweepStaleRestartRequests(
   requestDir: string = DEFAULT_REQUEST_DIR,
@@ -168,14 +141,7 @@ interface ClaimedRequest {
   path: string;
 }
 
-/**
- * Take every request for `sessionKey` off disk, oldest first.
- *
- * Malformed files encountered on the way are discarded and reported; other
- * sessions' requests are left alone (their own session's turn end, or the next
- * startup sweep, deals with them). Reporting the claimed ones is the caller's
- * job, because only the caller knows whether it is about to act on one.
- */
+/** Oldest first; malformed files discarded and reported, other sessions' left alone. Reporting the claimed ones is the caller's. */
 function claimForSession(
   sessionKey: string,
   requestDir: string,
@@ -199,17 +165,9 @@ function claimForSession(
 }
 
 /**
- * Claim every request belonging to `sessionKey`, returning the one to act on.
- *
- * The end-of-turn fallback. `consumeRestartRequestFromToolResult` is the happy
- * path and fires mid-turn; this makes the CLI's "Tomo will restart" true even
- * when the marker never reached a tool result. No TTL here (see
- * RESTART_REQUEST_TTL_MS).
- *
- * Every request for the session is claimed, not just the returned one: two
- * `tomo restart` calls in one turn are one restart, and a second file left
- * behind would fire again after the daemon came back. The extras are
- * reported as superseded; the returned one is the caller's to report or act on.
+ * The end-of-turn fallback, so "Tomo will restart" holds when the marker never
+ * reached a tool result. No TTL. Claims all the session's requests (two
+ * `tomo restart`s are one restart), reporting the extras as superseded.
  */
 export function takePendingRestartRequest(
   sessionKey: string,
@@ -224,15 +182,7 @@ export function takePendingRestartRequest(
   return taken.request;
 }
 
-/**
- * Claim every request for `sessionKey` and honour none of them.
- *
- * For the two cases where a restart must not happen but the files must not
- * survive either: one is already in flight, or the daemon is deliberately
- * going down. Every claimed request is reported, so a restart the owner was
- * promised never disappears without a line saying so. Returns how many were
- * dropped.
- */
+/** When a restart is in flight or the daemon is going down: every claimed request is reported. */
 export function drainRestartRequests(
   sessionKey: string,
   reason: "superseded" | "shutting-down",
@@ -248,24 +198,12 @@ export function drainRestartRequests(
 
 export interface RestartRequest {
   id: string;
-  /**
-   * The session that can claim this request: always the one whose shell ran
-   * the command, the only session whose turn end and tool results the daemon
-   * matches it against.
-   */
+  /** The session whose shell ran the command: the only one matched against. */
   sessionKey: string;
-  /**
-   * PID of the daemon whose session filed this. Only that process may act on
-   * it: honouring the file on a new daemon would mean a restart out of nowhere
-   * at the end of some unrelated turn.
-   */
+  /** Only this daemon may act on it. */
   daemonPid: number;
   reason?: string;
-  /**
-   * Session the reason is about, when `tomo restart --session <other>` names
-   * one explicitly. Kept apart from `sessionKey` so an explicit attribution
-   * cannot file the request under a session that will never claim it.
-   */
+  /** `--session <other>`; kept apart so attribution cannot file it under a session that never claims it. */
   attributedSessionKey?: string;
   requestedAt: string;
 }
@@ -298,10 +236,7 @@ export function createRestartRequest(
       : {}),
     requestedAt: new Date().toISOString(),
   };
-  // Written under a name the scanners skip (not ending in `.json`), then
-  // renamed into place: other sessions claim or sweep every `.json` here and
-  // delete one they cannot parse, so a request must never be visible
-  // half-written.
+  // Written under a non-`.json` name, then renamed: others delete a `.json` they cannot parse.
   const path = requestPath(request.id, requestDir);
   const tmp = `${path}.tmp`;
   writeFileSync(tmp, `${JSON.stringify(request)}\n`, {
@@ -325,13 +260,7 @@ export function formatRestartRequestResult(request: RestartRequest): string {
   ].join("\n");
 }
 
-/**
- * Env switch that stops the daemon from launching the restart helper:
- * `TOMO_RESTART_HELPER=off`. Set by the test setup (tests/setup/isolate-home.ts),
- * where `process.argv[1]` is the test runner, not the tomo CLI, and a claimed
- * request would otherwise start a real detached `<runner> restart` process.
- * A test that exercises the launch mocks `spawn` and unsets it.
- */
+/** Set by tests/setup/isolate-home.ts: there argv[1] is the runner, and a launch would start a real `<runner> restart`. */
 const RESTART_HELPER_ENV = "TOMO_RESTART_HELPER";
 
 export function restartHelperDisabled(env: NodeJS.ProcessEnv = process.env): boolean {
@@ -373,12 +302,7 @@ function toolResultText(content: unknown): string {
     .join("\n");
 }
 
-/**
- * Consume only the request named by an observed Bash result from the same
- * session. Seeing this marker is the acknowledgement boundary: the SDK has
- * emitted the tool-result event, so restarting can no longer replace it with
- * the CLI's misleading interrupted/rejected fallback.
- */
+/** Only the request named by an observed Bash result: once the SDK emitted it, restarting cannot replace it with an "interrupted" fallback. */
 export function consumeRestartRequestFromToolResult(
   content: unknown,
   sessionKey: string,

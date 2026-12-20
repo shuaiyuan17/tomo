@@ -1,10 +1,6 @@
 /**
- * Which Node.js versions Tomo runs on (package.json `engines`), checked before
- * anything else loads. npm only warns about `engines`, and on an older Node
- * the first sign would be a crash loading `node:sqlite`.
- *
- * No imports, and nothing newer than the syntax every Node since 16 parses:
- * this module runs first, on whatever Node the person has.
+ * Checked before anything else loads: npm only warns about `engines`, and an
+ * older Node would crash on `node:sqlite`. No imports and old syntax only.
  */
 const SUPPORTED_NODE = "24 or newer";
 

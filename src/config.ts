@@ -80,10 +80,7 @@ export interface TomoConfig extends OwnerSettings, ImessageSettings, TurnSetting
   /** Optional local script to run once per continuity heartbeat and append to the heartbeat prompt. */
   continuityScript: ContinuityScriptConfig | null;
   city: string | null;
-  /** `locale`: the language for the fixed text Tomo writes to people (`ownerT`,
-   *  src/i18n/) and the web UI's default (sent in the bootstrap). Null =
-   *  unset: English. Never the language of model-facing text (system prompt,
-   *  tomo-events), which stays English. */
+  /** For fixed text Tomo writes to people and the web UI's default. Null: English. Never model-facing text. */
   locale: Locale | null;
   /** `agent.name`: what the web UI calls the agent. Unset: IDENTITY.md's Name line, else "Tomo". */
   agentName: string | null;
@@ -102,18 +99,12 @@ export interface TomoConfig extends OwnerSettings, ImessageSettings, TurnSetting
   /** Minutes of group inactivity after which a /summon lapses and the group is
    *  handed back to its own session. 0 disables expiry. Default 60. */
   summonExpiryMinutes: number;
-  /** If true, inbound images and PDFs are persisted under workspace/memory/:
-   *  images to incoming-images/, PDFs to incoming-documents/. Every other MIME
-   *  type follows `saveInboundFiles`, which only defaults to this value.
-   *  Default true. */
+  /** Images and PDFs under workspace/memory/. Default true; `saveInboundFiles` defaults to it. */
   saveInboundImages: boolean;
-  /** If true, inbound attachments whose MIME is neither an image nor a
-   *  supported document are persisted to workspace/memory/incoming-files/.
-   *  The bytes are not attached to the message or sent to the API: the agent
-   *  is told the file arrived, its type, size and path, and can open it. When
-   *  unspecified this follows `saveInboundImages`, so an install that opted
-   *  out of inbound storage stays opted out. Turning it off does not silence
-   *  the notice: the agent is still told a file arrived, without a path. */
+  /**
+   * Any other MIME, stored and named by path, never sent to the API. Unset:
+   * follows `saveInboundImages`. Off, the agent is still told a file arrived.
+   */
   saveInboundFiles: boolean;
   /** Claude Code plugins to load into every session. Entries are local paths
    *  ("./x", "~/x", "/x") or CLI-installed plugin refs ("name" or
@@ -127,10 +118,7 @@ export interface TomoConfig extends OwnerSettings, ImessageSettings, TurnSetting
    *  for every key not already in `groupSandbox` (permissions/group-policy.ts).
    *  Group session keys whose Bash calls skip the `sandbox-exec` wrapper. */
   groupShellAllowlist: string[];
-  /** Group session keys with full access (`src/permissions/group-policy.ts`):
-   *  the group's turns are handled as the owner's own (private memory, data/,
-   *  every tool, an unsandboxed shell, no permission requests). Only slash
-   *  commands stay the owner's. Empty by default. */
+  /** Handled as the owner's own (`src/permissions/group-policy.ts`); only slash commands stay the owner's. */
   groupFullAccess: string[];
   /** Per-group path policy for group turns (`src/agent/group-fs-policy.ts`):
    *  extra read / write directories, or `unsandboxed` for full trust. A group
@@ -146,10 +134,7 @@ export interface TomoConfig extends OwnerSettings, ImessageSettings, TurnSetting
   /** The credential broker (`src/credentials/`). Off by default: off means no
    *  tools and no inbound interception. See SECURITY.md. */
   credentialBroker: { enabled: boolean };
-  /** Experimental, off by default. `subscriptionProfiles` turns on routing over `auth.profiles`
-   *  (several Claude subscriptions of your own, one assigned per conversation). `subscriptionFailover`
-   *  additionally lets a conversation move to another account when its own is full (higher
-   *  terms-of-service risk; see docs/configuration.md). */
+  /** `subscriptionFailover` moves a conversation to another of the owner's accounts when its own is full (higher ToS risk). */
   experimental: { subscriptionProfiles: boolean; subscriptionFailover: boolean };
   lcm: LcmConfig;
   metrics: MetricsConfig;
@@ -185,21 +170,10 @@ function parseTodoConfig(raw: unknown): TodoConfig {
 }
 
 /**
- * Reject a workspace path that could not be interpolated into a one-line
- * attachment marker safely.
- *
- * `formatFileMarker` in channels/fileStore.ts writes a single `[…]` line:
- * sender-controlled parts are reduced (filenames to `[A-Za-z0-9._-]`, MIMEs to
- * an RFC 2045 token), but the saved path derives from `workspaceDir`, and
- * `TOMO_WORKSPACE` can hold a newline or a `]`.
- *
- * Validated here, not neutralised in the notice: the notice hands the
- * assistant a path to open, and `neutralizeMarkerDelimiters` would print a
- * full-width `］` in a path that does not exist on disk.
- *
- * Recorded as an issue rather than defaulted: every other path derives from
- * this one, so there is no sane fallback. The daemon refuses to start via
- * `assertConfigValid()`, while `tomo init` / `tomo config` keep working.
+ * The saved-file path in the one-line attachment marker derives from this, and
+ * `TOMO_WORKSPACE` can hold a newline or `]`. Validated, not neutralised: the
+ * notice hands over a path to open. An issue, not a default (every path
+ * derives from it): the daemon refuses to start, repair commands still run.
  */
 function checkWorkspaceDirRenderable(workspaceDir: string): void {
   // eslint-disable-next-line no-control-regex
@@ -347,11 +321,7 @@ export function assertAuthConfigured(cfg: Pick<TomoConfig, "auth"> = config): vo
   if (cfg.auth.error) throw new Error(cfg.auth.error);
 }
 
-/**
- * Refuse daemon startup while the config has validation problems. Called at
- * startup, not during config build, so repair commands (`tomo init`,
- * `tomo config`) still work against a broken file.
- */
+/** At startup, not at build, so repair commands still work on a broken file. */
 export function assertConfigValid(issueList: readonly string[] = configIssues): void {
   if (issueList.length === 0) return;
   throw new Error([
@@ -361,12 +331,7 @@ export function assertConfigValid(issueList: readonly string[] = configIssues): 
   ].join("\n"));
 }
 
-/**
- * Refuse daemon startup on a machine where `tomo init` never ran: no config
- * file and no owner (an owner-less daemon's web page could only say "Choose an
- * owner in web.ownerIdentity"). A config file without an owner still starts
- * (groups can work); `tomo start` prints `ownerMissingWarning` instead.
- */
+/** No config file and no owner means `tomo init` never ran; a file without an owner still starts (with a warning). */
 export function assertSetUp(
   cfg: Pick<TomoConfig, "owner"> = config,
   configFileExists: boolean = existsSync(CONFIG_PATH),
@@ -382,11 +347,7 @@ export function ownerMissingWarning(cfg: Pick<TomoConfig, "owner"> = config): st
   return "Tomo doesn't know who you are yet, so it won't answer your DMs or the web chat. Run `tomo config` → Owner, then `tomo restart`.";
 }
 
-/**
- * Validate that there is a way to talk to Tomo: a chat channel, or the web UI
- * on its own. Called at daemon startup, not during config build, so CLI
- * commands work on a fresh install with no config.
- */
+/** A chat channel, or the web UI alone. At startup, so CLI commands work on a fresh install. */
 export function assertChannelsConfigured(cfg: Pick<TomoConfig, "telegramToken" | "imessageProvider" | "web"> = config): void {
   if (!cfg.telegramToken && !imessageConfigured(cfg) && !cfg.web?.enabled) {
     throw new Error(

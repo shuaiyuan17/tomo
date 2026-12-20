@@ -8,34 +8,14 @@ import { errorMessage } from "./error-text.js";
 import { sleep } from "./sleep.js";
 
 /**
- * Size-based rotation for the daemon log (`~/.tomo/logs/tomo.log`).
- *
- * Layout, newest first:
- *   tomo.log        the live file, the one every reader (`tomo logs`, the
- *                   watch tail, scripts that `tail` / `grep` it) opens;
- *   tomo.log.1      the previous file, kept plain so a reader that needs a
- *                   little more than the live file holds can still `tail` it;
- *   tomo.log.2.gz … tomo.log.<keep>.gz   older files, gzipped.
- * An oversized `.1` (the first rotation of a log that was never rotated, or a
- * lowered limit) is gzipped too, as `tomo.log.1.gz`.
- *
- * How a rotation keeps every line and never writes into a removed file:
- *  - the live file is renamed, never copied and truncated: the open
- *    descriptor follows the inode, so whatever is still buffered or in flight
- *    lands whole in `.1`, and only then does the destination reopen the path
- *    (sonic-boom's `reopen` waits for a write in progress before it switches);
- *  - the file deleted at the far end is `.<keep>`, which nothing has had open
- *    since it stopped being the live file several rotations ago;
- *  - another process appending to the same path (O_APPEND keeps its lines
- *    whole) is seen by `check()`: a path whose inode is no longer the one this
- *    stream holds was rotated or removed by someone else, so this stream
- *    reopens instead of writing on into the renamed or deleted file. The
- *    rotation itself and every compression run under a lock file next to the
- *    log, so two processes never shift the same files at once.
- *
- * The stream never logs through pino (it is pino's destination): a failure is
- * one line on stderr (the launchd error log), then quiet until a rotation
- * succeeds again.
+ * Size-based rotation for `~/.tomo/logs/tomo.log`: `.1` stays plain (to
+ * `tail`), `.2.gz` … `.<keep>.gz` are gzipped. No line is lost and none goes
+ * into a removed file: the live file is renamed (the open descriptor follows
+ * the inode) and only then reopened; the file deleted is one nothing has had
+ * open for rotations; a path whose inode changed under us (another process
+ * rotated it) is reopened. Rotation and compression run under a lock file.
+ * The stream is pino's destination, so it never logs through pino: one stderr
+ * line per failure streak.
  */
 
 export interface LogRotationLimits {
@@ -78,12 +58,7 @@ export interface RotatingLogFileOptions {
   /** Liveness of a lock holder. Defaults to `isPidAlive`. */
   isAlive?: (pid: number) => boolean;
   now?: () => number;
-  /**
-   * A rotated file is compressed (and so unlinked) only once nothing has
-   * written to it for this long: another process still holding the old file
-   * notices the rotation at its next check and reopens, and its last lines
-   * must land before the plain file goes. Defaults to two check intervals.
-   */
+  /** A rotated file is compressed only once quiet this long, so another process's last lines land first. */
   settleMs?: number;
 }
 
@@ -156,13 +131,7 @@ export class RotatingLogFile {
     }
   }
 
-  /**
-   * Turn rotation on (or change its limits). Until this is called the stream
-   * only follows the path (reopens after someone else rotated it), so a CLI
-   * process that happens to log to the same file never rotates it with
-   * limits that are not the configured ones. Checks the size at once: a log
-   * already over the limit rotates now.
-   */
+  /** Until called the stream only follows the path, so a CLI process never rotates with unconfigured limits. */
   configure(limits: LogRotationLimits | null): void {
     this.limits = limits ? { maxBytes: Math.max(1, Math.floor(limits.maxBytes)), keep: Math.max(1, Math.floor(limits.keep)) } : null;
     this.check();
@@ -217,11 +186,7 @@ export class RotatingLogFile {
     }
   }
 
-  /**
-   * Stat the path: reopen if it is no longer the file this stream writes
-   * (rotated or removed by another process, or by hand), rotate if it is over
-   * the limit.
-   */
+  /** Reopen if the path is no longer our file; rotate if over the limit. */
   check(): void {
     this.lastCheckAt = this.now();
     // Still opening (at start, or after a reopen): the path may not exist
@@ -263,10 +228,7 @@ export class RotatingLogFile {
     }
   }
 
-  /**
-   * Reopen the path, once: while a reopen is in flight (the new file may not
-   * exist yet) a second one would only queue another open behind it.
-   */
+  /** Once: a second reopen in flight would only queue another open. */
   private reopen(): void {
     if (this.reopenInFlight()) return;
     const from = this.dest.fd;
@@ -281,13 +243,9 @@ export class RotatingLogFile {
   }
 
   /**
-   * Give a destination whose open failed a descriptor directly. Not through
-   * sonic-boom's reopen(): with no saved path it throws, and once the new
-   * file is open it closes the old descriptor, which here is -1: a
-   * synchronous ERR_OUT_OF_RANGE inside an event listener. Nothing was
-   * written to it meanwhile (write() drops lines while the open is failed),
-   * so it has no buffered data and is not mid-write: handing it an fd is all
-   * a successful open would have done.
+   * Not sonic-boom's reopen(): with no saved path it throws, and it would close
+   * the old descriptor, -1. Nothing was buffered while the open failed, so
+   * handing it an fd is all a successful open would have done.
    */
   private recoverFailedOpen(): void {
     try {
@@ -302,12 +260,7 @@ export class RotatingLogFile {
     }
   }
 
-  /**
-   * True while a reopen this stream asked for is still opening: the
-   * destination still holds the descriptor it had when asked (a synchronous
-   * destination switches at once, an asynchronous one when the open
-   * completes). Bounded in time: an open that fails never switches.
-   */
+  /** Until the destination switches descriptors; bounded, since a failed open never switches. */
   private reopenInFlight(): boolean {
     if (this.reopenFrom === null) return false;
     if (this.dest.fd !== this.reopenFrom || this.now() - this.reopenAt > READY_FALLBACK_MS * 2) {
@@ -420,10 +373,7 @@ export class RotatingLogFile {
     });
   }
 
-  /**
-   * Take the rotation lock, or return null when another live process holds
-   * it. A lock whose holder is gone (or that is very old) is taken over.
-   */
+  /** Null when a live process holds it; a dead or very old holder's lock is taken over. */
   private lock(): (() => void) | null {
     for (let attempt = 0; attempt < 2; attempt++) {
       try {

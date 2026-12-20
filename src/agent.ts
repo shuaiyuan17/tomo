@@ -35,7 +35,7 @@ import {
   ACP_SHUTDOWN_TIMEOUT_MS, CHANNEL_QUIESCE_TIMEOUT_MS, CHANNEL_TEARDOWN_TIMEOUT_MS, MCP_SWEEP_SHUTDOWN_TIMEOUT_MS,
   OPENCODE_SHUTDOWN_TIMEOUT_MS, REWIND_SHUTDOWN_TIMEOUT_MS, USAGE_LEDGER_SHUTDOWN_TIMEOUT_MS, boundedShutdownStep,
 } from "./agent/shutdown-step.js";
-import { queueWatchChat, watchOverview } from "./agent/watch-chat.js";
+import { isSilentReply } from "./agent/text-utils.js";
 
 export class Agent extends AgentParts {
   protected override tomoTools(key: string): RuntimeTool[] { return buildTomoInternalTools(this, key); }
@@ -441,13 +441,57 @@ export class Agent extends AgentParts {
 
   /** Channel + per-session vitals snapshot for the watch server. */
   watchOverview(): { channels: string[]; sessions: WatchSessionInfo[] } {
-    return watchOverview(this.channels, this.sessions);
+    return {
+      channels: this.channels.map((ch) => ch.name),
+      sessions: this.sessions.listActiveEntries().map((e) => ({
+        key: e.channelKey,
+        ...(e.chatTitle ? { chatTitle: e.chatTitle } : {}),
+        lastActiveAt: e.lastActiveAt,
+        contextUsed: e.stats?.contextUsed ?? 0,
+        contextMax: e.stats?.contextMax ?? 0,
+        totalCostUsd: e.stats?.totalCostUsd ?? 0,
+        totalQueries: e.stats?.totalQueries ?? 0,
+      })),
+    };
   }
 
-  /** A chat message typed in the `tomo watch` TUI, queued as an owner turn (agent/watch-chat.ts). */
+  /**
+   * Route a chat message typed in the `tomo watch` TUI into the owner's dm
+   * session. Returns once the turn is queued: the reply reaches the TUI as a
+   * transcript event (and the dm channel like any other reply), so callers
+   * don't wait out a multi-minute turn for an ack.
+   */
   async handleWatchChat(text: string): Promise<void> {
-    const { router, deliveryRouting, sessions, sessionQueue, turnScope, turnRunner } = this;
-    queueWatchChat({ router, deliveryRouting, sessions, sessionQueue, turnScope, turnRunner }, text);
+    const key = this.router.ownerSessionKey();
+    if (!key) throw new Error("No dm session yet — message Tomo from a connected channel first");
+    const delivery = this.deliveryRouting.resolveDeliveryTargetForSession(key, "Watch chat");
+    if (!delivery) throw new Error("No delivery target for the dm session");
+    const { channel, chatId } = delivery;
+    const record: SessionMessage = { role: "user", content: text, channel: "terminal", timestamp: Date.now() };
+    this.sessions.append(key, record);
+
+    // Typed in the terminal, with no channel sender to name: no sole sender while it runs (passSender).
+    this.sessionQueue.enqueue(key, async () => {
+      const id = this.turnScope.turnAudiences.beginUnsent(key);
+      try {
+        return await this.turnRunner.runTurn({
+          key,
+          source: "user",
+          prompt: text,
+          ...(record.seq !== undefined ? { transcriptSeqs: [record.seq] } : {}),
+          stampChannelName: "terminal",
+          delivery: { kind: "send", channel, chatId },
+          silentMatcher: isSilentReply,
+          silentLog: "Watch chat completed silently (no reply sent)",
+          transcript: "on-delivery",
+          errors: { visibleError: "reply", response: "deliver", thrown: "deliver", thrownLogMessage: "Watch chat turn failed" },
+        });
+      } finally {
+        this.turnScope.turnAudiences.endUnsent(key, id);
+      }
+    }).catch((err) => {
+      log.error({ err, sessionKey: key }, "Watch chat failed in queue");
+    });
   }
 
   /**

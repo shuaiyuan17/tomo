@@ -183,6 +183,13 @@ function suppressedAttachmentsNote(paths: readonly string[]): string {
     + `but that turn's text is never delivered, so nobody received ${paths.length === 1 ? "it" : "them"}. To show ${paths.length === 1 ? "it" : "them"}, send with send_message.`;
 }
 
+/** The next turn's note for attachments a block named that the turn's audience may not read: dropped before the send, the rest delivered. */
+function withheldAttachmentsNote(paths: readonly string[]): string {
+  const shown = paths.slice(0, 5).map((path) => excerptOf(path, 120)).join(", ") + (paths.length > 5 ? `, and ${paths.length - 5} more` : "");
+  return `[not delivered] Your reply named ${paths.length === 1 ? "an attachment" : `${paths.length} attachments`} (${shown}) that this turn's audience may not read `
+    + `(under \`memory/private/\`, or outside what this group may read), so ${paths.length === 1 ? "it was" : "they were"} not sent; the rest of the message was.`;
+}
+
 /** How one block's send went, for the post-turn `always` append (makeBlockSink). */
 interface BlockOutcome {
   failed: boolean;
@@ -990,6 +997,7 @@ export class TurnRunner {
       try {
         const receipt = await sender.deliver(outgoing);
         if (receipt) outcome.withheld = true;
+        if (receipt?.withheld?.length) this.queueDeliveryNote(spec.key, withheldAttachmentsNote(receipt.withheld));
         // Sent, even with a piece withheld by policy (a private attachment):
         // its text went out.
         delivered = true;
@@ -1016,6 +1024,7 @@ export class TurnRunner {
             try {
               const retryReceipt = await sender.deliver(outgoing);
               if (retryReceipt) outcome.withheld = true;
+              if (retryReceipt?.withheld?.length) this.queueDeliveryNote(spec.key, withheldAttachmentsNote(retryReceipt.withheld));
               slot.settle(deliveredEntry(block, retryReceipt));
               return true;
             } catch (retryErr) {
@@ -1033,6 +1042,7 @@ export class TurnRunner {
         // Recorded marked: dropping it loses that the turn wrote it, recording
         // it clean asserts a delivery. Withheld stays withheld across a failure.
         if (failure instanceof PartialDeliveryError && failure.withheld) outcome.withheld = true;
+        if (failure instanceof PartialDeliveryError && failure.withheldPaths.length > 0) this.queueDeliveryNote(spec.key, withheldAttachmentsNote(failure.withheldPaths));
         slot.settle(failedDeliveryEntry(block, failure));
         // Its text went out even though another piece (a picture, a sticker) failed.
         if (failure instanceof PartialDeliveryError) delivered = failure.segments.some((s) => s.delivered && s.caption === true);

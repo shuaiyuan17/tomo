@@ -54,6 +54,8 @@ export class PartialDeliveryError extends Error {
     readonly segments: readonly DeliverySegment[],
     /** Some piece was also withheld by policy (not merely failed). */
     readonly withheld = false,
+    /** The paths withheld by policy, as the block named them (anchored). */
+    readonly withheldPaths: readonly string[] = [],
   ) {
     const failed = segments.filter((s) => !s.delivered).length;
     // The message is the short form (it can be shown); the full diagnostic
@@ -70,6 +72,8 @@ export class PartialDeliveryError extends Error {
  */
 export interface DeliveryReceipt {
   segments: readonly DeliverySegment[];
+  /** The `MEDIA:` / `STICKER:` paths withheld by policy, for the turn's own note to the model. */
+  withheld?: readonly string[];
 }
 
 /** The transcript entry for a block whose send resolved: the block verbatim,
@@ -390,8 +394,8 @@ export class DeliveryPipeline {
         const shipped = (path: string) => {
           try { options.onMediaShipped?.(path); } catch (err) { log.warn({ err, chatId }, "Could not file a delivered attachment for the web view"); }
         };
-        /** Some piece was refused by policy: reported in the receipt. */
-        let withheld = false;
+        /** The pieces refused by policy: reported in the receipt. */
+        const withheldPaths: string[] = [];
         const isBarred = (path: string) => barred && (options.attachmentBarred ?? isPrivateAttachmentPath)(path);
 
         // Text and pictures as one grouped message where the channel can, only
@@ -425,7 +429,7 @@ export class DeliveryPipeline {
             for (const { path } of media) {
               if (isBarred(path)) {
                 log.warn({ chatId, path }, "Dropped an attachment the turn may not read (under memory/private/, or outside what this group may read)");
-                withheld = true;
+                withheldPaths.push(path);
               }
             }
           }
@@ -435,7 +439,7 @@ export class DeliveryPipeline {
           // caption falls through to `deliverText`.
           if (isBarred(path)) {
             log.warn({ chatId, path }, "Dropped an attachment the turn may not read (under memory/private/, or outside what this group may read)");
-            withheld = true;
+            withheldPaths.push(path);
             continue;
           }
           if (!existsSync(path)) continue;
@@ -494,7 +498,7 @@ export class DeliveryPipeline {
           // the same check, dropped and recorded as not delivered.
           if (barred && (options.attachmentBarred ?? isPrivateAttachmentPath)(id)) {
             log.warn({ chatId, sticker: id }, "Dropped a sticker the turn may not read (under memory/private/, or outside what this group may read)");
-            withheld = true;
+            withheldPaths.push(id);
             continue;
           }
           try {
@@ -510,11 +514,11 @@ export class DeliveryPipeline {
         // caller marks exactly those pieces (failedDeliveryEntry). A failure
         // the block fully recovered from is a warn line.
         if (failure && segments.some((s) => !s.delivered)) {
-          throw new PartialDeliveryError(failure.err, segments, withheld);
+          throw new PartialDeliveryError(failure.err, segments, withheldPaths.length > 0, withheldPaths);
         }
-        // A policy refusal is not a failure (nothing to retry, no error to
-        // surface), but it is a piece the reader did not get.
-        if (withheld) return { segments };
+        // A policy refusal is not a failure (nothing to retry), but it is a
+        // piece the reader did not get, and the model has to be told.
+        if (withheldPaths.length > 0) return { segments, withheld: withheldPaths };
       },
     };
   }

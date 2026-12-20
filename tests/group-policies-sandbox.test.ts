@@ -214,6 +214,53 @@ describe("files.deny", () => {
   }, 20_000);
 });
 
+// An attachment is a read: what the group's file tools may read it may ship,
+// on its own session and summoned into the owner's alike. Private memory and
+// Tomo's state stay closed to an unsandboxed group; a sandboxed one also keeps
+// the permanent denies (the Shelf, secrets/).
+describe("attachments follow the preset's reach", () => {
+  const SHELF_CLIP = join(fx.ws, "shelf", "clip.mp4");
+  const SECRET = join(fx.ws, "secrets", "token.txt");
+  const DATA = join(fx.tomoHome, "data", "usage.ndjson");
+  beforeEach(() => { put(SHELF_CLIP, "MP4\n"); put(SECRET); put(DATA); });
+  const UNSANDBOXED: GroupPolicyEntry = { preset: "unsandboxed" };
+  const SANDBOXED: GroupPolicyEntry = { preset: "sandboxed" };
+  /** On the group's own session, and summoned into the owner's session with the group steering. */
+  const barred = (entry: GroupPolicyEntry, path: string) => {
+    const access = accessOf(entry);
+    const own = attachmentBarredFor(path, "group-session", GROUP, () => undefined, () => access);
+    const summoned = attachmentBarredFor(path, "summoned-turn", "dm:owner", () => GROUP, () => access);
+    expect(summoned, `summoned and own differ for ${path}`).toBe(own);
+    return own;
+  };
+
+  it("an unsandboxed group ships a Shelf file, as its file tools read it", () => {
+    expect(may(UNSANDBOXED, "Read", SHELF_CLIP)).toBe(true);
+    expect(barred(UNSANDBOXED, SHELF_CLIP)).toBe(false);
+    expect(barred(UNSANDBOXED, join(PROJECT, "plan.txt"))).toBe(false);
+  });
+
+  it("an unsandboxed group still may not ship private memory or Tomo's state", () => {
+    expect(barred(UNSANDBOXED, PRIVATE)).toBe(true);
+    expect(barred(UNSANDBOXED, DATA)).toBe(true);
+  });
+
+  it("for an unsandboxed group an attachment is refused exactly where a Read is", () => {
+    for (const path of [SHELF_CLIP, SECRET, DATA, PRIVATE, join(PROJECT, "plan.txt"), join(fx.home, ".ssh", "id")]) {
+      expect(barred(UNSANDBOXED, path), path).toBe(!may(UNSANDBOXED, "Read", path));
+    }
+  });
+
+  it("a sandboxed or work group ships neither the Shelf nor secrets/", () => {
+    for (const entry of [SANDBOXED, WORK]) {
+      expect(barred(entry, SHELF_CLIP), entry.preset).toBe(true);
+      expect(barred(entry, SECRET), entry.preset).toBe(true);
+      expect(barred(entry, PRIVATE), entry.preset).toBe(true);
+    }
+    expect(barred(WORK, join(PROJECT, "plan.txt"))).toBe(false);
+  });
+});
+
 describe("sign-ins", () => {
   const CONFIG = join(fx.home, ".config");
   beforeEach(() => {

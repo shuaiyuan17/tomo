@@ -502,8 +502,10 @@ function toolPathOf(toolInput: unknown): string {
 
 /**
  * True when this barred turn must drop `path` as an attachment (`MEDIA:` /
- * `STICKER:`). An attachment is a read, so the file tools' read policy applies
- * (an unsandboxed group: the private, other-group and permanent denies alone).
+ * `STICKER:`). An attachment is a read, so the file tools' read policy applies:
+ * an unsandboxed group ships what its file tools and shell may read (private
+ * memory, Tomo's state and other groups' memory stay closed); any other group
+ * also keeps the permanent denies (the Shelf, `secrets/`, the keychains).
  */
 export function attachmentBarredFor(
   path: string,
@@ -512,8 +514,10 @@ export function attachmentBarredFor(
   scopedCallerKey: () => string | undefined,
   accessOf: (groupKey: string) => BarredGroupAccess | undefined,
 ): boolean {
-  if (isAmbiguousPath(expandTilde(path), config.workspaceDir)) return true;
-  if (isPrivateAttachmentPath(path)) return true;
+  const expanded = expandTilde(path);
+  if (isAmbiguousPath(expanded, config.workspaceDir)) return true;
+  if (landsInPrivate(expanded, { cwd: config.workspaceDir, memoryDir: MEMORY_DIR, privateDir: PRIVATE_MEMORY_DIR })) return true;
+  if (harnessDataDirs().some((dir) => landsInPrivate(expanded, { cwd: config.workspaceDir, memoryDir: dir, privateDir: dir }))) return true;
   // What a turn may not read it may not ship, sandboxed or not.
   const ownGroup = groupKeyFor(bar, sessionKey, scopedCallerKey);
   const ownGroupDir = ownGroup ? groupMemoryDir(ownGroup) : undefined;
@@ -522,7 +526,8 @@ export function attachmentBarredFor(
   const group = groupAccessFor(bar, sessionKey, accessOf, scopedCallerKey);
   if (group && memoryPathHidden(path, group.access.memory, ownGroupDir)) return true;
   if (group?.access.files.everywhere) return false;
-  return groupPathDenial("Read", { file_path: expandTilde(path) }, config.workspaceDir, groupPolicy(group?.access.files, undefined, group?.key, undefined, ownTempDirFor(bar, ownGroup))) !== null;
+  if (isPrivateAttachmentPath(path)) return true;
+  return groupPathDenial("Read", { file_path: expanded }, config.workspaceDir, groupPolicy(group?.access.files, undefined, group?.key, undefined, ownTempDirFor(bar, ownGroup))) !== null;
 }
 
 /** Is `path` the folder `rel` under memory/, named as it is or by its real location, and no link itself (or not made yet)? */

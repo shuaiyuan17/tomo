@@ -10,7 +10,7 @@ import { isAudioAttachment, voiceTranscriptMarkers, type VoiceTranscriber } from
 import { log } from "../logger.js";
 import { splitText, formatReactionMarker, formatReplyContextMarker, isSatelliteService, SATELLITE_MARKER } from "./text-utils.js";
 import { MessageGuidDedupeStore } from "./imessage-dedupe.js";
-import { ChatDbServiceLookup, type ServiceLookup } from "./imsg-satellite.js";
+import { ChatDbServiceLookup, ChatDbUnreadableError, type ServiceLookup } from "./imsg-satellite.js";
 import { isStickerStagingRefusal, stickerStagingDiagnosis } from "./imsg-sticker-staging.js";
 import { isImessageGroupGuid, normalizeImessageHandle } from "../sessions/keys.js";
 import type { ImsgChannelConfig } from "./imsg-channel-config.js";
@@ -1456,12 +1456,16 @@ export class ImsgChannel implements Channel {
    * approval). Group or DM goes by the chat GUID alone, as admission does
    * (OwnerRouter.isAllowed), never by the row's own `is_group`. A service
    * chat.db does not give throws: the row replays, and one that never
-   * resolves is skipped and the owner told (handleWatchMessage).
+   * resolves is skipped and the owner told (handleWatchMessage). While
+   * chat.db cannot be opened at all no row is skipped: they wait for it.
    */
   private rowOrigin(row: ImsgWatchRowFields): RowOrigin | undefined {
     const service = this.serviceLookup.serviceForGuid(row.guid);
     if (service === undefined) {
-      this.noteChatDbOutage();
+      if (this.serviceLookup.isUnreadable()) {
+        this.noteChatDbOutage();
+        throw new ChatDbUnreadableError("imsg: chat.db cannot be opened, so no message's service is known");
+      }
       throw new Error(`imsg: chat.db gave no service for message ${row.guid || "(no guid)"}`);
     }
     this.chatDbOutageTold = false;

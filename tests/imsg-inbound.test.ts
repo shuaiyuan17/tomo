@@ -454,7 +454,7 @@ describe("imsg message service", () => {
     });
   });
 
-  it("tells the owner once per outage that chat.db cannot be opened, and admits nothing meanwhile", async () => {
+  it("tells the owner once per outage that chat.db cannot be opened, admits nothing meanwhile, and skips no row", async () => {
     const state = { unreadable: true, lookups: 0 };
     const serviceLookup: ServiceLookup = {
       serviceForGuid: () => {
@@ -468,7 +468,7 @@ describe("imsg message service", () => {
     const second = inboundMessage({ id: 500, guid: "second" });
     const rows = [first];
     const { channel, watchChildren } = makeChannel({
-      config: { serviceLookup, restartDelaysMs: [1] },
+      config: { serviceLookup, restartDelaysMs: [1], rowGiveUpMs: 0 },
       responder: (req, child) => {
         defaultResponder(req, child);
         if (req.method === "watch.subscribe") setTimeout(() => { for (const row of rows) child.notifyMessage(row); }, 1);
@@ -480,8 +480,9 @@ describe("imsg message service", () => {
     channel.onMessage(async (msg) => { seen.push(msg.id); return true; });
     await channel.start();
 
-    // The row is replayed again and again while chat.db stays shut.
-    await waitFor(() => expect(state.lookups).toBeGreaterThan(3));
+    // The row is replayed again and again while chat.db stays shut, and is
+    // never given up on: past five failures it still waits.
+    await waitFor(() => expect(state.lookups).toBeGreaterThan(8));
     expect(seen).toEqual([]);
     expect(notices).toEqual([{ kind: "imsgChatDbUnreadable" }]);
 

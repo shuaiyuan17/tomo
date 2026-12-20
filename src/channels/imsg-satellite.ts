@@ -23,6 +23,11 @@ export interface ServiceLookup {
 /** How long after a failed open the lookup tries chat.db again. */
 const REOPEN_INTERVAL_MS = 60_000;
 
+/** chat.db cannot be opened at all: a failure of the store, which says nothing about the row being read. */
+export class ChatDbUnreadableError extends Error {
+  override readonly name = "ChatDbUnreadableError";
+}
+
 // The node:sqlite surface used here, so this file type-checks without @types
 // for the experimental built-in.
 interface SqliteStatement {
